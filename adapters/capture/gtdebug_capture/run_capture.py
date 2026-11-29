@@ -159,7 +159,47 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--max_lidar_points", type=int, default=120000,
                    help="--no-model: stride-subsample lidar to at most this many points per frame (0 = all)")
     p.add_argument("--lidar_dtype", choices=["f32", "f16"], default="f16", help="--no-model: lidar point dtype")
+    from . import patches as _patches
+    from . import recorder as _recorder
+
+    _recorder.add_cli(p)
+    _patches.add_cli(p)
     return p.parse_args(argv)
+
+
+def schema14_options(args: argparse.Namespace) -> tuple[Any, Any]:
+    """(RecorderConfig, PatchConfig) from the CLI; both disabled by default. Raises SystemExit on invalid flags."""
+    from .patches import config_from_args as patch_cfg
+    from .recorder import RecorderConfigError
+    from .recorder import config_from_args as rec_cfg
+
+    try:
+        rec, pat = rec_cfg(args), patch_cfg(args)
+    except (RecorderConfigError, ValueError, OSError) as e:
+        raise SystemExit(f"invalid recorder / patch options: {e}") from e
+    level = effective_level(args.level)
+    if rec.enabled and level_rank(level) < level_rank("standard"):
+        raise SystemExit("--recorder needs --level standard or above (triggers read standard-level tensors)")
+    if pat.enabled and level_rank(level) < level_rank("detailed"):
+        raise SystemExit("--patches needs --level detailed, full or explain (sampling points)")
+    if rec.enabled:  # fail fast on unknown triggers / bad custom import paths
+        from .recorder.triggers import build_triggers
+
+        try:
+            build_triggers(rec.triggers)
+        except (ValueError, ImportError, AttributeError) as e:
+            raise SystemExit(f"invalid --trigger: {e}") from e
+    return rec, pat
+
+
+def needs_points(rec: Any, pat: Any) -> bool:
+    """Point clouds from the batch are extracted only when a 1.4 feature uses them."""
+    if pat.enabled:
+        return True
+    if not rec.enabled:
+        return False
+    ids = [t for t, _ in rec.triggers] or ["unsupported_birth"]
+    return any(t in ("unsupported_birth", "sensor_disagreement", "custom") for t in ids)
 
 
 def attention_mode(args: argparse.Namespace) -> str:
@@ -187,7 +227,6 @@ def tracer_env_for(args: argparse.Namespace, run_dir: Path) -> dict[str, str]:
 def build_config(args: argparse.Namespace, run_dir: Path, reference: Path) -> tuple[Any, list[str]]:
     """Compose the run config like load_config_with_overrides, without argv parsing or cwd writes."""
     from omegaconf import OmegaConf
-
     from xcontract.training.run_mode import RunMode
     from xtorch_common.config.config_manager import IOSettings, load_raw_config
     from xtorch_common.environment import RuntimeEnvironment
@@ -483,6 +522,8 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("--checkpoint is required (or --random_weights for plumbing tests)")
     xflags = flags_from_args(args)  # schema 1.3 explain flags (all off unless requested)
     hook_level = effective_level(args.level)
+    rcfg, pcfg = schema14_options(args)  # schema 1.4 recorder / patches (off unless requested)
+    with_points = needs_points(rcfg, pcfg)
 
     # --- isolation (before any torch / reference import) ---------------------------------------------------------
     layout = safety.resolve_layout()  # workspace or integrated (gt_workbench/gtdebug.toml)
@@ -502,7 +543,7 @@ def main(argv: list[str] | None = None) -> int:
 
     import torch
 
-    from .convert import EgoPoseTracker, classes_from_mapping
+    from .convert import EgoPoseTracker
     from .hooks import CaptureHooks
 
     safety.assert_bytecode_disabled()
@@ -531,7 +572,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         selected = select_tasks(list(heads), args.task)
     except ValueError as e:
-        raise SystemExit(str(e))
+        raise SystemExit(str(e)) from e
     unsupported = unsupported_tasks(all_task_heads(model), heads)
     missing = [t for t in selected if t not in sd_tasks]
     if missing:
@@ -563,10 +604,22 @@ def main(argv: list[str] | None = None) -> int:
                                      device=device)
             explain.register()
             points = hooks.hook_points
+        tap = None
+        if pcfg.enabled:
+            from .patches.torch_glue import PatchTap
+
+            tap = PatchTap(hooks, model)
+            tap.register()
+            points = hooks.hook_points
+        schema = SCHEMA_VERSION_EXPLAIN if explain is not None else None
+        if rcfg.enabled or pcfg.enabled:
+            from .patches import SCHEMA_VERSION_14
+
+            schema = SCHEMA_VERSION_14
         writer = BundleWriter(
             out_dir, run_id=f"{run_id}__{tid}" if multi else run_id,
             forbidden_roots=[reference, *pythonpath_roots], overwrite=False,
-            schema_version=SCHEMA_VERSION_EXPLAIN if explain is not None else None,
+            schema_version=schema, live=rcfg.enabled or bool(getattr(args, "live_progress", False)),
             source={
                 "kind": "capture",
                 "config_name": args.config_name,
@@ -587,7 +640,15 @@ def main(argv: list[str] | None = None) -> int:
         with open(run_dir / "_env" / f"hook_points__{tid}.json", "w", encoding="utf-8") as fh:
             json.dump([p.__dict__ for p in points], fh, indent=1)
         caps[tid] = {"hooks": hooks, "writer": writer, "task": sd_tasks[tid], "counters": {}, "temporal": True,
-                     "explain": explain}
+                     "explain": explain, "tap": tap, "recorder": None, "prev_sel": None}
+        if rcfg.enabled:
+            from .recorder.core import FlightRecorder
+            from .recorder.triggers import build_triggers
+
+            caps[tid]["recorder"] = FlightRecorder(rcfg, build_triggers(rcfg.triggers), sink=writer.write_frame,
+                                                   event_sink=writer.write_event)
+            writer.add_note(f"flight recorder: {json.dumps(rcfg.manifest_params())}, triggers "
+                            f"{[t.id for t in caps[tid]['recorder'].triggers]}")
         if explain is not None:
             writer.add_note(f"explain flags: {json.dumps(xflags.as_dict())}")
             if xflags.dn or xflags.attrib:
@@ -595,7 +656,17 @@ def main(argv: list[str] | None = None) -> int:
 
     taken: set[str] = set()
     seq_ids: dict[str, str] = {}
-    ego = EgoPoseTracker()
+    from xcontract.data.definitions.inputs import InputDataId
+
+    from .egomotion import FrameEgo
+
+    first_head = next(iter(caps.values()))["hooks"].head
+    ego = FrameEgo(fallback=EgoPoseTracker(),  # schema 1.4: EgoMotionData from the batch, model rel chain fallback
+                   preferred_keys=[getattr(InputDataId, "ODOM", None)])
+    em_key_head = getattr(getattr(first_head, "_data_hook", None), "_em_key", None)
+    if em_key_head is not None:
+        ego.preferred.insert(0, em_key_head)
+    sensor_specs: dict[str, Any] = {}
     last_seq = None
     t0 = time.time()
     n_frames = 0
@@ -612,14 +683,29 @@ def main(argv: list[str] | None = None) -> int:
                 if seq_name != last_seq:
                     ego.reset()
                     last_seq = seq_name
+                    for c in caps.values():
+                        c["prev_sel"] = None
                 batch = transfer(module, batch, device)
                 for c in caps.values():
                     c["hooks"].reset_frame()
                     if c["explain"] is not None:
                         c["explain"].reset_frame()
+                    if c["tap"] is not None:
+                        c["tap"].reset_frame()
                 preds = module.predict_step(batch, batch_idx)  # one forward; every task's hooks fire
                 gt, ts = extract_gt(batch)
-                pose = None
+                ego_fields: dict | None = None
+                ego_checks: dict = {}
+                pindex, kinds = None, {}
+                if with_points:
+                    from .points import PointIndex
+                    from .sensor_export import batch_clouds
+
+                    clouds = batch_clouds(batch, config, sensor_specs,
+                                          lambda n: [c2["writer"].add_note(n) for c2 in caps.values()],
+                                          args.max_lidar_points, "f32")
+                    pindex = {k: PointIndex(v[1]) for k, v in clouds.items()}
+                    kinds = {k: sensor_specs[k]["kind"] for k in clouds if sensor_specs.get(k)}
                 sid = seq_ids[seq_name]
                 for tid, c in caps.items():
                     hooks, writer = c["hooks"], c["writer"]
@@ -628,28 +714,62 @@ def main(argv: list[str] | None = None) -> int:
                     raw = hooks.pop_frame()
                     if raw.get("batch_size", 1) != 1:
                         raise SystemExit("batch_size_val must be 1")
-                    if pose is None:  # the ego pose is the same for all tasks
-                        rel = raw.get("rel_ego_pose")
-                        pose = ego.update(rel.tolist() if rel is not None else None)
+                    if ego_fields is None:  # the ego pose is the same for all tasks (schema 1.4 ego motion)
+                        ego_fields, ego_checks = ego.frame_fields(batch, ts, model_rel=raw.get("rel_ego_pose"),
+                                                                  model_dt_s=raw.get("rel_dt_s"))
+                        if ego.key is None and not ego.missing_noted:
+                            for c2 in caps.values():
+                                c2["writer"].add_note("ego motion: no EgoMotionData in the batch; ego_pose chained "
+                                                      "from the model's rel_odometry (EgoPoseTracker)")
+                            ego.missing_noted = True
+                        if not ts and ego_fields.get("ego_motion"):
+                            ts = int(ego_fields["ego_motion"]["timestamp_ns"])
                     if n_frames == 0:
                         c["temporal"] = int(raw.get("num_memory", 0)) > 0
                         writer.update_model(**model_fields(config, args, tid, c["task"], hooks, raw, profile_notes))
-                    frame, tensors = frame_record(raw, gt, pose, hook_level, src_idx, temporal=c["temporal"])
+                        if rcfg.enabled or pcfg.enabled:
+                            thr = getattr(task_config(config, tid), "eval_objectness_threshold", None)
+                            if thr is not None:
+                                writer.update_model(score_threshold=float(thr))
+                    frame, tensors = frame_record(raw, gt, ego_fields.get("ego_pose"), hook_level, src_idx,
+                                                  temporal=c["temporal"])
+                    for k in ("ego_motion", "rel_ego"):
+                        if ego_fields.get(k) is not None:
+                            frame[k] = ego_fields[k]
+                    frame["capture_checks"]["ego"] = ego_checks
                     if c["explain"] is not None:  # schema 1.3 (after the decoder call: hooks have all fired)
                         x_tensors, x_checks = c["explain"].finish_frame(raw, frame)
                         tensors.update(x_tensors)
                         frame["capture_checks"]["explain"] = x_checks
+                    if c["tap"] is not None:  # schema 1.4 feature patches
+                        tensors.update(patch_tensors(pcfg, c["tap"], raw, frame, tensors, writer.model, pindex,
+                                                     kinds, sensor_specs))
                     idx = c["counters"].get(sid, 0)
                     c["counters"][sid] = idx + 1
-                    writer.write_frame(sid, idx, timestamp_ns=ts, frame=frame, tensors=tensors)
+                    if c["recorder"] is not None:  # schema 1.4 flight recorder decides what is written
+                        from .recorder.triggers import context_from_capture
+
+                        ctx = context_from_capture(sid, idx, ts, frame, tensors, writer.model,
+                                                   prev_memory_selected=c["prev_sel"], points=pindex,
+                                                   sensor_kinds=kinds)
+                        c["prev_sel"] = frame.get("memory_selected_slots")
+                        c["recorder"].push(ctx, frame, tensors, timestamp_ns=ts)
+                    else:
+                        writer.write_frame(sid, idx, timestamp_ns=ts, frame=frame, tensors=tensors)
                     if (n_frames + 1) % 10 == 0:
                         writer.flush_manifest()
                     del raw, frame, tensors, head_out
                 n_frames += 1
                 del preds, batch
     finally:
+        failed = sys.exc_info()[0] is not None
         for c in caps.values():
             c["hooks"].remove()
+            if c["recorder"] is not None:
+                c["writer"].source["recorder"] = c["recorder"].finish()
+            if c["tap"] is not None:
+                c["tap"].remove()
+                c["writer"].update_model(**patch_manifest_fields(pcfg, c["tap"], c["writer"].model, sensor_specs))
             ex = c["explain"]
             if ex is not None:
                 c["writer"].update_model(**ex.manifest_fields(c["writer"].model.get("capabilities", {})))
@@ -662,12 +782,60 @@ def main(argv: list[str] | None = None) -> int:
                     if not same:
                         print("ERROR: head parameters changed during the explain capture", file=sys.stderr)
             c["writer"].add_note(f"frames captured: {n_frames} in {time.time() - t0:.1f}s")
-            c["writer"].finalize()
+            c["writer"].finalize("failed" if failed else "finished")
     for tid, c in caps.items():
         print(f"bundle written: {c['writer'].run_dir} (task {tid}, {n_frames} frames)")
     print(f"env redirected: {sorted(env)}")
     print("NEXT: run `py -I -B tools/integrity/integrity.py verify` against the reference checkout.")
     return 0
+
+
+def _lidar_radar_sensors(kinds: dict) -> tuple[list[str], list[str]]:
+    return ([k for k, v in kinds.items() if v == "lidar"], [k for k, v in kinds.items() if v == "radar"])
+
+
+def patch_tensors(pcfg: Any, tap: Any, raw: dict, frame: dict, tensors: dict, model: dict, pindex: dict | None,
+                  kinds: dict, sensor_specs: dict) -> dict:
+    """Schema 1.4 ``p.*`` tensors of one frame and task (RECORDER_PATCHES_DESIGN.md §2)."""
+    from .convert import tolist
+    from .patches import select_slots
+    from .patches.extract import build_patch_tensors
+
+    thr = pcfg.score_thr if pcfg.score_thr is not None else float(model.get("score_threshold") or 0.3)
+    prio = tensors.get("x.slots")
+    slots = select_slots(frame.get("detections") or [], score_thr=thr, max_slots=pcfg.max_slots,
+                         priority=tolist(prio[1]) if prio is not None else (), num_slots=raw.get("num_slots"))
+    sp = [tolist(x) for x in raw.get("sample_point") or []]
+    images, fmaps = tap.frame_inputs(frame.get("cameras") or [])
+    br = model.get("bev_range") or {}
+    bev = (br["x"][0], br["y"][0], br["z"][0], br["x"][1], br["y"][1], br["z"][1]) if br else None
+    ranges = {"lidar": tuple(raw.get("lidar_detection_range") or ()) or bev, "radar": bev}
+    lidar_ids, radar_ids = _lidar_radar_sensors(kinds)
+    radar_fields = [f["name"] for f in sensor_specs[radar_ids[0]]["fields"]] if radar_ids else []
+    pindex = pindex or {}
+    return build_patch_tensors(pcfg, slots=slots, sample_points=sp, cameras=frame.get("cameras") or [],
+                               feature_maps=model.get("feature_maps") or [], images=images, fmaps=fmaps,
+                               det_ranges=ranges, lidar=[pindex[k] for k in lidar_ids if k in pindex],
+                               radar=pindex.get(radar_ids[0]) if radar_ids else None, radar_fields=radar_fields)
+
+
+def patch_manifest_fields(pcfg: Any, tap: Any, model: dict, sensor_specs: dict) -> dict:
+    """``manifest.model`` additions of a patch capture (capabilities.feature_patches, patches)."""
+    from .patches import bytes_per_frame
+
+    kinds = {k: v["kind"] for k, v in sensor_specs.items() if v}
+    lidar_ids, radar_ids = _lidar_radar_sensors(kinds)
+    fields = [f["name"] for f in sensor_specs[radar_ids[0]]["fields"]] if radar_ids else []
+    caps = dict(model.get("capabilities") or {})
+    caps["feature_patches"] = True
+    info = pcfg.manifest(radar_fields=fields, lidar_sensors=lidar_ids, radar_sensors=radar_ids,
+                         rgb_conversion=tap.rgb_conversion, point_index=0)
+    info["image_source"] = tap.image_source
+    info["image_type"] = tap.image_type
+    info["max_bytes_per_frame"] = bytes_per_frame(pcfg, int(model.get("num_layers") or 1),
+                                                  len(model.get("cameras") or []),
+                                                  len(model.get("feature_maps") or []), len(fields))
+    return {"capabilities": caps, "patches": info}
 
 
 def model_fields(config: Any, args: argparse.Namespace, task_id: str, task: Any, hooks: Any, raw: dict,

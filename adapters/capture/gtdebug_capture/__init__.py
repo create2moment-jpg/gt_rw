@@ -4,7 +4,10 @@ Pure-stdlib modules (importable anywhere): ``safety``, ``bundle_writer``, ``geom
 GPU-machine modules (import torch lazily, inside functions): ``hooks``, ``run_capture``, ``equivalence``.
 Schema-1.3 explain capture: ``explain`` (pure bookkeeping, stdlib-tested; torch glue imported lazily) and
 ``explain.report`` (bundle checks without torch).
+Schema-1.4 (off by default): ``recorder`` (flight recorder: triggers, ring buffer, windows), ``patches`` (feature
+patches at the sampling points; ``patches.torch_glue`` lazy torch), ``egomotion`` (ego motion from the batch
+EgoMotionData), ``points`` and ``schema14`` (bundle checks), all stdlib except the glue.
 """
 
-CAPTURE_CODE_VERSION = "gtdebug_capture 0.3.0"
+CAPTURE_CODE_VERSION = "gtdebug_capture 0.4.0"
 SCHEMA_VERSION = "1.1.0"

@@ -133,3 +133,84 @@ print('rollout ok')"
 ## E7 Hand-off
 Copy `artifacts/runs/explain_*` to the workstation, run `py -3.13 -I -B -m gtdebug_capture.explain.report <run>`
 there too (stdlib), and load the runs in the workbench (Explain / Sparse Internals tabs).
+
+## R Flight recorder and ego motion (schema 1.4) — GPU machine
+
+R0. **Off by default.** A capture without `--recorder/--patches/--live-progress` must produce the same bundle as
+before (no `progress.json`, `frames.jsonl`, `events.jsonl`, no `recorder` / `p.*`); ego fields are additive.
+Diff the manifest/frames of `--level detailed --max_frames 5` against a run from the previous capture version.
+
+R1. **Ego motion from EgoMotionData.** `--level standard --max_frames 30`: every frame has `ego_motion.source ==
+"loomy_odometry"`, `rel_ego.source == "model_input"`; `report` (`schema_1_4`) shows no `ego consistency` problems
+(translation ≤ 1 mm, yaw ≤ 0.01°, dt ≤ 1 ms vs the model's rel_odometry). If the note "no EgoMotionData in the
+batch" appears, record the batch keys (`python -c "print(list(batch))"` in a debugger) and the head `_em_key`.
+Repeat with `--no-model`: `ego_pose` is no longer identity and the first frame of each sequence is identity.
+Also compare `ego_motion.yaw_rate` with `-yaw(rel_ego.curr_T_prev)/dt_s` over a turn (should agree to ~1 deg/s).
+
+R2. **Triggers fire and windows merge.** GT config, `--level explain --recorder --recorder-pre 5 --recorder-post 3
+--max_frames 200` (all default triggers). Check `manifest.source.recorder.unavailable_triggers` is empty (every
+trigger had its inputs), `stats.frames_full + frames_background == frames_seen`, `report` ok. Open three events of
+different triggers in the workbench and confirm the summary matches the frame (e.g. `fp_burst` value = FP count of the
+backend summary at the same thresholds).
+
+R3. **1v5r / no GT / 15 Hz.** A release (radar-slot) config on a GT-less split: `--level detailed --recorder
+--trigger unsupported_birth --trigger score_spike --trigger ego_yaw_spike --trigger fp_burst --trigger
+track_flicker:w_s=0.7`. Expected: no exception, `fp_burst` summaries say "new tracks (no GT)", `score_spike` events
+on radar slots only via track id (radar/learned slots have no memory predecessor).
+
+R4. **Memory cap.** `--recorder --recorder-pre 50 --recorder-max-mb 50 --level full`: process RSS stays bounded
+(`/usr/bin/time -v`), `stats.max_buffer_bytes` ≤ ~50 MB + one frame, `stats.pre_truncated` > 0, `report` ok.
+
+R5. **Following a running capture.** While R2 runs, poll `progress.json` and read `frames.jsonl`
+(`tail -f`) and open every listed frame (`python -c` loop with `json.load`): no partial file errors; at the end
+`progress.state == "finished"` and `frames_written` equals the manifest frame count. Kill a run with Ctrl-C:
+`state == "failed"`, the manifest is still readable.
+
+R6. **Speed.** Note seconds/frame with and without `--recorder` (the point extraction for `unsupported_birth` /
+`sensor_disagreement` converts the clouds to Python lists: expect +0.1–0.5 s/frame at 120k lidar points; lower with
+`--max_lidar_points` or drop those triggers).
+
+## P Feature patches (schema 1.4) — GPU machine
+
+P0. `--level detailed --patches --max_frames 5` on the GT config: `report` ok (`schema_1_4.patches.frames_checked`
+= 5), `manifest.model.patches.image_type` = `{"color": "yuv444", "bit_depth": 10}` for the GT loader (RGB configs:
+`rgb`, 8), `rgb_conversion` starts with `reference Yuv2Rgb` (not the BT.601 fallback), `image_source` is set.
+
+P1. **Colours.** Dump the crops of one frame to PNG and look at them:
+```bash
+python -B -c "
+import json, sys, zlib, struct
+sys.path.insert(0, 'adapters/capture')
+from gtdebug_capture.explain.report import read_tensors
+run, seq, i = sys.argv[1], sys.argv[2], int(sys.argv[3])
+fr = json.load(open(f'{run}/frames/{seq}/{i:06d}.json'))
+idx, t = read_tensors(__import__('pathlib').Path(run), fr['tensors'], ['p.cam.rgb', 'p.cam.valid', 'p.slots'])
+def png(rows, path):
+    h, w = len(rows), len(rows[0]); raw = b''.join(b'\0' + bytes(v for px in r for v in px) for r in rows)
+    c = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
+    open(path, 'wb').write(b'\x89PNG\r\n\x1a\n' + c(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + c(b'IDAT', zlib.compress(raw)) + c(b'IEND', b''))
+for s, slot in enumerate(t['p.slots']):
+    for c, ok in enumerate(t['p.cam.valid'][s][-1]):
+        if ok: png(t['p.cam.rgb'][s][-1][c], f'crop_slot{slot}_cam{c}.png')
+" <run> <seq> 0
+```
+Natural colours (no green/magenta cast = YUV handled; no washed-out image = bit depth right).
+
+P2. **Image ↔ camera mapping and crop geometry.** For a frame with a clearly visible GT car: take a TP slot, the
+last-layer crop of the camera where `cam_valid` is 1 must show that car near the crop centre. Check one detection per
+camera (GT: all `camera_tv_*` ids; a trifocal config: every view). A car in the wrong camera's crop = the
+`<sensor>_<idx>` → image order assumption in `patches/torch_glue.py` is wrong (report `image_source` and the
+backbone input mapping keys). If `p.cam.valid` is 0 everywhere while `q.layer.cam_valid` is 1, the image tap found
+no image (aspect-ratio guard or strategy failure): report the image tensor shapes.
+
+P3. **Feature-map cells.** For P = 1 configs compare `p.fm.center_val` with `q.layer.sensor_norm`: they differ
+(bilinear of norms vs norm of the bilinear vector) but must correlate strongly (Spearman > 0.9 over valid samples);
+for a sample exactly on a cell centre they agree to 1e-3 relative. A low correlation for BEV maps means the BEV
+row/col orientation or the detection range used for the grid is wrong (`lidar_detection_range` from the hooks,
+radar: `manifest.model.bev_range`).
+
+P4. **BEV windows.** For a TP slot, `p.bev.lidar` at the last layer shows the object's points around the centre cell;
+radar rows (`p.bev.radar_n` > 0 near radar-visible objects) have the fields of `manifest.model.patches.fields`.
+
+P5. **Size and time.** Bundle bytes per frame ≤ `max_bytes_per_frame` + the level's size; note seconds/frame (crops
+use `grid_sample` per sample and camera; S·L·C calls per frame).

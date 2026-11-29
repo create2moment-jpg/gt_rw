@@ -99,7 +99,12 @@ unverified until V1-V3 pass there.
 | `gtdebug_capture/run_capture.py` | CLI: build model like evaluate.py, temporal loop, write bundle | yes (lazy) |
 | `gtdebug_capture/equivalence.py` | V1 (hooks on/off), V2 (shapes), V3 (projection vs grid_sample input); with `--level explain` also the explain replays and the loss-forward assignment check | yes (lazy) |
 | `gtdebug_capture/explain/` | schema 1.3 explain capture (EXPLAIN_DESIGN §2): `scoring`, `matching`, `contrib`, `dn`, `attrib` (pure bookkeeping + lazy torch glue), `runtime` (hooks, per-frame finishing), `report` (bundle checks, stdlib) | glue only (lazy) |
-| `EXPLAIN_VALIDATION.md` | GPU-machine checklist for the explain capture (E0-E7) | - |
+| `EXPLAIN_VALIDATION.md` | GPU-machine checklist for the explain capture (E0-E7) and the recorder / patches (R, P) | - |
+| `gtdebug_capture/recorder/` | schema 1.4 flight recorder: `__init__` (config, CLI, TOML), `triggers` (all triggers, config-agnostic), `core` (ring buffer, windows, in-order emission) | no |
+| `gtdebug_capture/patches/` | schema 1.4 feature patches: `__init__` (config, CLI, specs, slot selection, size bound), `extract` (crops, fm / BEV / radar patches), `torch_glue` (image + native feature-map taps, YUV->RGB) | glue only (lazy) |
+| `gtdebug_capture/egomotion.py` | ego pose / motion / relative pose from the batch `EgoMotionData`, consistency with the model's rel_odometry | no |
+| `gtdebug_capture/points.py` | point grid index, points-in-box counts (triggers, patches) | no |
+| `gtdebug_capture/schema14.py` | schema 1.4 bundle checks (recorder, patches, ego, live files); part of `explain.report` | no |
 
 ## Setup on the GPU machine
 
@@ -279,6 +284,20 @@ N = 1152 slots, L = 4, C = 5 cameras, M = 7 feature maps, K = 8, E = 512.
 | full | `q.layer.embedding` (f16, 4.7 MB), `fm.<id>` u8 maps (<= 192x384 each, <= 0.5 MB total), `x.layer.grid_cam_norm` (extra, 0.18 MB) | ~6 MB | same |
 
 1000 frames at `detailed` ~ 0.9 GB, at `full` ~ 6 GB. GPU/CPU memory is bounded: one frame is held at a time.
+
+### Schema 1.4 (recorder, patches, live following)
+
+- `--recorder`: frames are decided in order once no future trigger can reach them; the ring buffer holds at most
+  `pre` frames and `--recorder-max-mb` (in-memory estimate; numpy `nbytes`, 32 B per python scalar). Background
+  frames keep only the standard tensors (~176 KB). Disk per run ~ (window frames x level size) + (other frames x
+  176 KB or 0).
+- `--patches`: bound per frame in `manifest.model.patches.max_bytes_per_frame` (S x L x (C x (3R^2 + 17) + M x
+  (r^2 + 11) + r^2 + 4KF + 4) + 4S bytes); point clouds are taken from the batch like `--no-model` (lidar
+  stride-subsampled to `--max_lidar_points`).
+- Live files: `progress.json` replaced per frame, `frames.jsonl` / `events.jsonl` appended; all other files are
+  `.part` + rename (rename retried while a Windows reader holds the target).
+- Ego motion: `EgoMotionData` from the batch (no manual input); `EgoPoseTracker` chaining of the model's
+  rel_odometry stays the fallback.
 
 ## Safety measures
 

@@ -7,6 +7,8 @@ Two kinds of checks (adapters/capture/EXPLAIN_VALIDATION.md):
   recomputations with the reference functions / the model's own outputs, guards (parameters, memory, gradients).
 - **bundle checks** recomputed here from the stored tensors: contribution shares sum to 1 − bias share, cost terms
   + bias sum to the stored total, assignments are one-to-one, top-k / memory counts, code ranges, shapes.
+- **schema 1.4** (``gtdebug_capture.schema14``): recorder windows merged and consistent with frame levels and
+  ``events.jsonl``, patch tensor shapes / dtypes / validity masks / caps, ego-motion fields, live progress files.
 """
 
 from __future__ import annotations
@@ -16,8 +18,9 @@ import json
 import math
 import struct
 import sys
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 # (fp32 tolerance, autocast tolerance); None = boolean / exact checks below
 TOLERANCES = {
@@ -88,7 +91,7 @@ def read_tensors(run_dir: Path, bin_rel: str, names: Iterable[str] | None = None
     for name, meta in idx["tensors"].items():
         if want is not None and name not in want:
             continue
-        code, size = _FMT[meta["dtype"]]
+        code, _size = _FMT[meta["dtype"]]
         n = math.prod(meta["shape"])
         flat = list(struct.unpack(f"<{n}{code}", data[meta["offset"]: meta["offset"] + meta["nbytes"]]))
         out[name] = _reshape(flat, meta["shape"])
@@ -101,9 +104,9 @@ def bundle_frame_checks(t: dict, shapes: dict, *, max_detections: int | None = N
     bad: list[str] = []
     if "q.layer.contrib" in t and "q.layer.contrib_bias" in t:
         worst = 0.0
-        for l, layer in enumerate(t["q.layer.contrib"]):
+        for layer_idx, layer in enumerate(t["q.layer.contrib"]):
             for n, shares in enumerate(layer):
-                b = t["q.layer.contrib_bias"][l][n]
+                b = t["q.layer.contrib_bias"][layer_idx][n]
                 if all(s == 0.0 for s in shares) and b == 0.0:
                     continue  # zero update
                 worst = max(worst, abs(sum(shares) + b - 1.0))
@@ -123,12 +126,12 @@ def bundle_frame_checks(t: dict, shapes: dict, *, max_detections: int | None = N
         if worst > cost_rel_tol:
             bad.append(f"cost terms + bias differ from the stored total by rel {worst:.3g} (f16 storage)")
     if "m.assign" in t:
-        for l, row in enumerate(t["m.assign"]):
+        for layer_idx, row in enumerate(t["m.assign"]):
             used = [g for g in row if g >= 0]
             if len(used) != len(set(used)):
-                bad.append(f"layer {l}: a GT row is assigned to more than one slot")
+                bad.append(f"layer {layer_idx}: a GT row is assigned to more than one slot")
             if "m.gt_rows" in t and used and max(used) >= len(t["m.gt_rows"]):
-                bad.append(f"layer {l}: assigned GT row out of range")
+                bad.append(f"layer {layer_idx}: assigned GT row out of range")
     if "post.topk_keep" in t and max_detections is not None:
         k = sum(t["post.topk_keep"])
         if k != min(max_detections, len(t["post.topk_keep"])):
@@ -136,7 +139,7 @@ def bundle_frame_checks(t: dict, shapes: dict, *, max_detections: int | None = N
     if "mem.keep" in t and memory_size:
         if sum(t["mem.keep"]) != memory_size:
             bad.append(f"memory keeps {sum(t['mem.keep'])} slots, expected {memory_size}")
-        if "mem.kept_by_boost" in t and any(b and not k for b, k in zip(t["mem.kept_by_boost"], t["mem.keep"])):
+        if "mem.kept_by_boost" in t and any(b and not k for b, k in zip(t["mem.kept_by_boost"], t["mem.keep"], strict=False)):
             bad.append("kept_by_boost set for a slot that is not kept")
     if "trk.decision" in t and any(c not in (0, 1, 2, 3, 4) for c in t["trk.decision"]):
         bad.append("trk.decision has codes outside 0..4")
@@ -162,12 +165,11 @@ def frame_consistency(frame: dict, t: dict) -> list[str]:
         if wrong:
             bad.append(f"post.out_index disagrees with detections[].query for {len(wrong)} detections")
     sel = frame.get("memory_selected_slots")
-    if "mem.keep" in t and sel:
-        if sorted(i for i, k in enumerate(t["mem.keep"]) if k) != sorted(int(s) for s in sel):
-            bad.append("mem.keep differs from memory_selected_slots")
+    if "mem.keep" in t and sel and sorted(i for i, k in enumerate(t["mem.keep"]) if k) != sorted(int(s) for s in sel):
+        bad.append("mem.keep differs from memory_selected_slots")
     if "trk.decision" in t and "q.track_id" in t:
         alive = {1, 2, 3}
-        wrong = sum(1 for d, tid in zip(t["trk.decision"], t["q.track_id"]) if (d in alive) != (int(tid) != -1))
+        wrong = sum(1 for d, tid in zip(t["trk.decision"], t["q.track_id"], strict=False) if (d in alive) != (int(tid) != -1))
         if wrong:
             bad.append(f"trk.decision inconsistent with q.track_id for {wrong} slots")
     return bad
@@ -199,9 +201,12 @@ def check_bundle(run_dir: Path | str, *, autocast: bool | None = None, max_frame
                 for p in found:
                     problems.append(f"{seq['id']}/{fr['index']}: {p}")
     cap = evaluate_checks(per_frame_checks, autocast=autocast)
-    return {"ok": cap["ok"] and not problems, "schema_version": man.get("schema_version"),
+    from ..schema14 import check_schema14  # schema 1.4: recorder, feature patches, ego motion, live files
+
+    s14 = check_schema14(run_dir, max_frames=max_frames)
+    return {"ok": cap["ok"] and not problems and s14["ok"], "schema_version": man.get("schema_version"),
             "capabilities": {k: v for k, v in caps.items() if k.startswith("explain_")},
-            "capture_checks": cap, "bundle_problems": problems, "frames": n}
+            "capture_checks": cap, "bundle_problems": problems, "frames": n, "schema_1_4": s14}
 
 
 def _explain_names() -> list[str]:

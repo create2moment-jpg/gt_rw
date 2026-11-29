@@ -7,6 +7,16 @@ Layout written::
     <run_dir>/tensors/<seq_id>/<index:06d>.bin
     <run_dir>/tensors/<seq_id>/<index:06d>.idx.json
     <run_dir>/images/<seq_id>/<index:06d>/<camera_id>.png      (optional, PNG pass-through)
+    <run_dir>/progress.json, <run_dir>/frames.jsonl              (optional, ``live=True``; schema 1.4)
+    <run_dir>/events.jsonl                                       (optional, flight recorder; schema 1.4)
+
+Streaming safety (schema 1.4): every file is written to ``<name>.part`` and renamed (``os.replace``, retried while a
+reader holds the target open on Windows); per frame the tensor blob and index are written before the frame JSON, so a
+frame JSON that exists is complete. With ``live=True`` each written frame is appended to ``frames.jsonl`` (one line
+``{"n", "seq_id", "index", "level", "t"}``, ``n`` = 0-based write counter) and ``progress.json`` is replaced
+(``{"state": "running|finished|failed", "frames_written", "last", "events", "updated", ...}``). Readers following a
+running capture poll ``progress.json`` and read ``frames.jsonl`` lines with ``n >= since``; a trailing line without a
+newline is still being written and must be ignored.
 
 Tensor values may be nested Python lists/tuples/scalars, or array-like objects exposing ``__array_interface__``
 (numpy arrays; numpy is never imported here). Each frame is written to disk immediately; the writer only keeps
@@ -24,8 +34,10 @@ import re
 import shutil
 import struct
 import sys
+import time
+from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any
 
 SCHEMA = "gtdebug.artifact"
 SCHEMA_VERSION = "1.1.0"  # config-agnostic additions (slot groups, capabilities, notes, task ids)
@@ -124,7 +136,13 @@ def encode_tensor(value: Any, dtype: str, shape: Iterable[int] | None = None) ->
         raise BundleError(f"unsupported dtype {dtype!r}; allowed: {sorted(DTYPES)}")
     typestr, itemsize = DTYPES[dtype]
     iface = getattr(value, "__array_interface__", None)
-    if iface is not None:
+    if isinstance(value, (bytes, bytearray, memoryview)):  # raw little-endian payload (e.g. u8 image crops)
+        if shape is None:
+            raise BundleError("raw bytes need an explicit shape")
+        data, arr_shape = bytes(value), [len(value) // itemsize]
+        if len(data) % itemsize:
+            raise BundleError("raw bytes length is not a multiple of the dtype size")
+    elif iface is not None:
         arr_shape = [int(s) for s in value.shape]
         src = iface.get("typestr")
         if src in _TYPESTR_ALIASES and _TYPESTR_ALIASES[src] == dtype:
@@ -163,12 +181,19 @@ def _json_safe(obj: Any) -> Any:
     return obj
 
 
-def _atomic_write_bytes(path: Path, data: bytes) -> None:
+def _atomic_write_bytes(path: Path, data: bytes, retries: int = 20) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".part")
     with open(tmp, "wb") as fh:
         fh.write(data)
-    os.replace(tmp, path)
+    for attempt in range(retries):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:  # Windows: a reader (live workbench) has the target open; retry briefly
+            if attempt == retries - 1:
+                raise
+            time.sleep(0.01 * (attempt + 1))
 
 
 def _atomic_write_json(path: Path, obj: Any) -> None:
@@ -250,6 +275,7 @@ class BundleWriter:
         forbidden_roots: Iterable[Path | str] = (),
         overwrite: bool = False,
         schema_version: str | None = None,
+        live: bool = False,
     ) -> None:
         from .safety import is_inside  # local import keeps this module usable standalone
 
@@ -258,9 +284,9 @@ class BundleWriter:
         for root in forbidden_roots:
             if is_inside(self.run_dir, root):
                 raise BundleError(f"refusing to write bundle inside forbidden root {root}")
-        if self.run_dir.exists() and any(self.run_dir.iterdir()) and not overwrite:
-            if (self.run_dir / "manifest.json").exists() or (self.run_dir / "frames").exists():
-                raise BundleError(f"run dir {self.run_dir} already contains a bundle (use overwrite=True)")
+        if (self.run_dir.exists() and any(self.run_dir.iterdir()) and not overwrite
+                and ((self.run_dir / "manifest.json").exists() or (self.run_dir / "frames").exists())):
+            raise BundleError(f"run dir {self.run_dir} already contains a bundle (use overwrite=True)")
         self.run_dir.mkdir(parents=True, exist_ok=True)
         self.run_id = _check_id(run_id or self.run_dir.name, "run_id")
         src = {k: None for k in self.REQUIRED_SOURCE_KEYS}
@@ -269,9 +295,17 @@ class BundleWriter:
         src["notes"] = src["notes"] or ""
         self.source = src
         self.model: dict[str, Any] = dict(model or {})
-        self.created = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
+        self.created = _dt.datetime.now(_dt.UTC).isoformat(timespec="seconds")
         self._sequences: dict[str, dict[str, Any]] = {}
         self._finalized = False
+        self.live = bool(live)
+        self.frames_written = 0
+        self.events_written = 0
+        self.progress_extra: dict[str, Any] = {}
+        self._last: dict | None = None
+        if self.live:
+            (self.run_dir / "frames.jsonl").write_text("", encoding="utf-8")
+            self.write_progress("running")
 
     # -- paths ---------------------------------------------------------------------------------------------------
     @staticmethod
@@ -361,7 +395,34 @@ class BundleWriter:
             record["tensors"] = bin_rel
         _atomic_write_json(self.run_dir / self.frame_relpath(seq_id, index), record)
         seq["frames"].append({"index": index, "timestamp_ns": int(timestamp_ns)})
+        if self.live:
+            level = (record.get("recorder") or {}).get("level")
+            self.append_jsonl("frames.jsonl", {"n": self.frames_written, "seq_id": seq_id, "index": index,
+                                               "level": level, "t": round(time.time(), 3)})
+            self._last = {"seq_id": seq_id, "index": index}
+        self.frames_written += 1
+        if self.live:
+            self.write_progress("running")
         return record
+
+    # -- live following (schema 1.4) -------------------------------------------------------------------------------
+    def append_jsonl(self, name: str, obj: Any) -> None:
+        """Append one complete JSON line (single write + flush) to ``<run_dir>/<name>``."""
+        line = json.dumps(_json_safe(obj), separators=(",", ":"), allow_nan=False) + "\n"
+        with open(self.run_dir / name, "a", encoding="utf-8") as fh:
+            fh.write(line)
+            fh.flush()
+
+    def write_event(self, event: Mapping[str, Any]) -> None:
+        """Flight-recorder event -> ``events.jsonl``."""
+        self.append_jsonl("events.jsonl", dict(event))
+        self.events_written += 1
+
+    def write_progress(self, state: str) -> None:
+        _atomic_write_json(self.run_dir / "progress.json", {
+            "schema": "gtdebug.progress", "run_id": self.run_id, "state": state, "schema_version": self.schema_version,
+            "frames_written": self.frames_written, "events": self.events_written, "last": self._last,
+            "updated": _dt.datetime.now(_dt.UTC).isoformat(timespec="milliseconds"), **self.progress_extra})
 
     def manifest(self) -> dict:
         seqs = []
@@ -382,7 +443,9 @@ class BundleWriter:
         """Write the manifest as it is now (safe to call periodically so a crashed run stays readable)."""
         _atomic_write_json(self.run_dir / "manifest.json", self.manifest())
 
-    def finalize(self) -> Path:
+    def finalize(self, state: str = "finished") -> Path:
         self.flush_manifest()
         self._finalized = True
+        if self.live:
+            self.write_progress(state)
         return self.run_dir / "manifest.json"

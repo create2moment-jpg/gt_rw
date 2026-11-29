@@ -57,3 +57,27 @@ patch panel in the Sampling Microscope.
   `tests/capture/**`, `schemas/README.md` (Schema 1.4 section).
 - Workbench agent: `tools/synth/**` (synthetic run with recorder windows/events and patches), backend
   `recorder/`, `patches/`, `ext/recorder.py`, `ext/patches.py`, frontend tabs/panels, tests, feature pages.
+
+## 4. Capture implementation: refinements of this contract (2026-11-29)
+All additive; the full field list is `schemas/README.md`, "Schema 1.4". Readers built against §1–§2 keep working.
+- **Live following files** (run root): `progress.json` (`{state: running|finished|failed, frames_written, events,
+  last: {seq_id, index}, updated, ...}`, replaced atomically per frame) and `frames.jsonl` (`{n, seq_id, index, level,
+  t}` per written frame, append-only, `n` = 0-based write counter = the `since` of the `tail` route). Every file is
+  written as `<name>.part` + rename; per frame the tensors come before the frame JSON. Trailing partial JSONL lines
+  are still being written and must be ignored.
+- **Frame indices** keep the per-sequence capture counter; with `background = "none"` the manifest frame list has gaps.
+- `frame.recorder.events` = the events fired **at** that frame; every event's frame is written at full level.
+- `manifest.source.recorder` also has `num_events`, `stats` (incl. `pre_truncated`: frames forced out of the ring
+  buffer by `max_mb`, which shortens that pre-window), `unavailable_triggers` (trigger → reason when the run lacks its
+  inputs) and `events_file`. Window starts are clipped to the oldest frame still buffered.
+- **Patches:** extra tensor `p.fm.valid` u8 [S,L,M]; `p.cam.box` is NaN when the crop is invalid and is in
+  `image_size` pixels (as `q.layer.cam_uv`); `p.fm.norm` uses native map rows/cols (BEV maps: row = +x, col = +y, as
+  `grid_sample` reads them), `p.bev.lidar` uses the same orientation; `p.bev.radar_n` = stored rows (≤ K).
+  `--patch-max-slots` caps the **total** S (explain-selected slots first, then by score) so the size stays bounded.
+  For P > 1 sampling points the patches use point 0 (`patches.sampling_point_index`). `manifest.model.patches` also
+  has `max_slots, radar_k, score_thr, lidar_sensors, radar_sensors, rgb_conversion, image_source, image_type,
+  orientation, max_bytes_per_frame`. Extra CLI flag `--patch-radar-k` (default 32).
+- **Ego motion from the data interface** (owner request): frames get `ego_pose` from the batch `EgoMotionData`,
+  `ego_motion {velocity [3], yaw_rate, angular_rates, speed, source: "loomy_odometry", timestamp_ns}`, `rel_ego
+  {curr_T_prev, dt_s, source}` and `capture_checks.ego` (consistency with the model's `rel_odometry`); the
+  `ego_yaw_spike` trigger reads `ego_motion.yaw_rate`.

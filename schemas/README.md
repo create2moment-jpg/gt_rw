@@ -274,6 +274,93 @@ N slots (head order, `slot_groups`), L layers, K classes, M feature maps (`featu
 
 Readers must treat every tensor as optional and check the capability flag.
 
+## Schema 1.4: flight recorder, feature patches, ego motion, live following
+
+All additions are **optional** (minor bump). Contract and rationale: `docs/architecture/RECORDER_PATCHES_DESIGN.md`.
+Producer: `run_capture --recorder ...` / `--patches ...` (`adapters/capture/gtdebug_capture/recorder/`, `patches/`,
+`egomotion.py`); writers that use the recorder or patches set `schema_version: "1.4.0"`. Bundle checks:
+`python -B -m gtdebug_capture.explain.report <run>` (block `schema_1_4`, code `gtdebug_capture/schema14.py`).
+1.0–1.3 readers ignore everything below.
+
+### Flight recorder
+- `manifest.source.recorder`: `{enabled, pre, post, background: "standard"|"none", max_mb, triggers: [{id, params}],
+  dropped_frames, windows: [{seq_id, start, end, events: [event_id]}], num_events, stats: {frames_seen, frames_full,
+  frames_background, dropped_frames, pre_truncated, max_buffer_bytes, max_buffer_frames}, unavailable_triggers:
+  {id: reason}, events_file: "events.jsonl"}`. Windows are inclusive frame-index ranges, sorted and merged (no two
+  windows of a sequence overlap or touch), clipped to the sequence start/end and to the oldest frame still in the
+  ring buffer (`pre_truncated` > 0 means the memory cap shortened some pre-windows).
+- `events.jsonl` (run root): one JSON line per event `{event_id, trigger, seq_id, index, slot?, track_id?, value,
+  threshold, summary}` (`event_id` = `ev<6 digits>`, run-unique; `index` = the frame where it fired, always written
+  at full level). Appended as events fire; a trailing line without `\n` is still being written.
+- Frame `recorder: {level: "full"|"background", events: [event_id]}` (`events` = events fired **at** this frame).
+  `full` frames carry every tensor of the capture level; `background` frames only the standard-level tensors
+  (`q.slot_type, q.track_id, q.num_misses, q.ref_point, q.layer.score/cls/center/size/yaw`) and no
+  `capture_checks.explain`. Frames keep the capture's per-sequence counter as `index`, so with `background = "none"`
+  `manifest.sequences[].frames` has gaps (memory lineage across a gap is not defined).
+- Trigger ids and parameters (`--trigger id:k=v,...`, `--trigger-config file.toml`); all work without GT, with radar
+  slots and at any frame rate; common parameters `cooldown` (frames per key), `max_events` (per frame, default 8):
+
+| id | fires when | parameters (default) |
+|---|---|---|
+| `unsupported_birth` | new track (track id, or proximity for non-tracking configs) with score ≥ `score` and < `min_points` sensor points (any sensor, box + `margin`) | `min_points` 3, `score` (= `score_threshold`), `margin` 0.25, `sensors` (`lidar+radar`), `dist` 2.0 |
+| `score_spike` | last-layer score of a slot rises by ≥ `delta` vs its predecessor (memory lineage via `memory_selected_slots`, else same track id), ≥ `min_score`, no same-class GT within `gt_dist` (or no GT) | `delta` 0.3, `min_score`, `gt_dist` 2.0 |
+| `sensor_disagreement` | share of the dominant sensor group (`q.layer.contrib`, else normalised `q.layer.sensor_norm`, last layer, maps grouped camera/lidar/radar) ≥ `share` while every other point sensor has < `min_points` in the box | `share` 0.8, `min_points` 3, `min_score`, `margin` 0.5 |
+| `kept_by_boost_fp` | `mem.kept_by_boost` and no same-class GT within `gt_dist` (GT) or score < `score` for `k` frames (no GT) | `k` 3, `score`, `gt_dist` 2.0, `cooldown` 10 |
+| `ego_yaw_spike` | \|`ego_motion.yaw_rate`\| (else −yaw(`rel_ego`)/dt) ≥ `deg_s` | `deg_s` 15, `cooldown` 5 |
+| `track_flicker` | a track id appears/disappears (score ≥ `score`) ≥ `n` times within `w` frames (or `w_s` seconds) | `n` 3, `w` 10, `w_s`, `score` |
+| `fp_burst` | FPs (greedy same-class BEV match, `gt_dist`) or, without GT, new tracks in a frame ≥ `thr` | `thr` 5, `score`, `gt_dist` 2.0 |
+| `custom` | `path=pkg.module:function` returns truthy / a number / event dicts; arbitrary code in the capture process | `path` + free parameters |
+
+### Live following (optional; `--recorder` or `--live-progress`)
+- All bundle files are written to `<name>.part` and renamed; per frame tensors first, frame JSON last.
+- `progress.json` (run root, replaced atomically after every frame): `{schema: "gtdebug.progress", run_id, state:
+  "running"|"finished"|"failed", schema_version, frames_written, events, last: {seq_id, index}, updated}`.
+- `frames.jsonl` (run root, appended): `{n, seq_id, index, level, t}` per written frame in write order, `n` = 0-based
+  counter (the `since` of `GET /api/x/recorder/runs/{run}/tail?since=<n>`). `manifest.json` is flushed every 10 frames
+  and at the end, so a follower uses `frames.jsonl` for the newest frames.
+
+### Feature patches (`manifest.model.capabilities.feature_patches`)
+`manifest.model.patches = {max_slots, cam_px, R, r, bev_m, radar_k, score_thr, fields (radar field names = F axis),
+lidar_sensors, radar_sensors, rgb_conversion, image_source, image_type: {color, bit_depth}, sampling_point_index,
+orientation, max_bytes_per_frame}`. S slots (`p.slots`), L layers, C cameras (`model.cameras` order), M feature maps
+(`model.feature_maps` order), K = `radar_k`, F = `len(fields)`. Slot selection: explain-selected slots (`x.slots`)
+first, then output detections with score ≥ threshold by score; S ≤ `max_slots` in total. For P > 1 sampling points
+the patches use point 0.
+
+| Name | dtype | Shape | Meaning |
+|---|---|---|---|
+| `p.slots` | i32 | [S] | slots with patches (ascending) |
+| `p.cam.rgb` | u8 | [S,L,C,R,R,3] | RGB crop: `cam_px` × `cam_px` image pixels centred on the projected sample, bilinear to R×R, zeros outside the image / when invalid |
+| `p.cam.valid` | u8 | [S,L,C] | z > 0.5, inside the image and an input image exists |
+| `p.cam.box` | f32 | [S,L,C,4] | crop rectangle [x0,y0,x1,y1] in `image_size` pixels (same coordinates as `q.layer.cam_uv`); NaN when invalid |
+| `p.fm.norm` | u8 | [S,L,M,r,r] | channel-L2-norm of map m around the sample cell (native map rows/cols), min-max scaled per patch; 0 outside the map / when invalid |
+| `p.fm.scale` | f32 | [S,L,M,2] | min / max of that patch (NaN when invalid) |
+| `p.fm.center_val` | f16 | [S,L,M] | bilinear of the norm map at the exact sample location (zero padding) |
+| `p.fm.valid` | u8 | [S,L,M] | sample inside map m (cameras: also z-valid) |
+| `p.bev.lidar` | u8 | [S,L,r,r] | lidar point count per cell (all lidar sensors, all z, clipped 255) in a `bev_m` window; row = +x, col = +y ascending |
+| `p.bev.radar` | f32 | [S,L,K,F] | up to K radar points of the window, nearest to the sample first, all fields; NaN rows beyond `radar_n` |
+| `p.bev.radar_n` | i32 | [S,L] | stored radar rows (≤ K) |
+
+Size bound per frame = `manifest.model.patches.max_bytes_per_frame` (defaults S = 16, R = 48, r = 9, K = 32: 1.9 MB
+for 4 cameras / 7 maps / 4 layers, 0.52 MB for one camera + radar (1v5r); dominated by the crops). Background frames of a
+recorder run carry no patches.
+
+### Ego motion (any capture; from the data interface, never entered by hand)
+- Source: `EgoMotionData` of the batch (`batch["odometry"][DATA]`; key discovered: the head's ego-motion key, then
+  `InputDataId.ODOM`, then `"odometry"`, then any value with `ego_poses`). Measurement: index 0 (one measurement per
+  frame after the Loomy synchronisation), else the latest with timestamp ≤ the frame timestamp.
+- Frame `ego_pose`: world_from_ego, world = ego frame of the first frame of the sequence (as before). Without
+  EgoMotionData model captures chain the model's `rel_odometry` (the 1.0 behaviour), sensor exports keep identity.
+- Frame `ego_motion`: `{velocity: [vx, vy, vz] (m/s, rear axle, ego axes), yaw_rate (rad/s), angular_rates: [roll,
+  pitch, yaw], speed, source: "loomy_odometry", timestamp_ns, measurement_index}` (extends the 1.2 field; readers that
+  expect `[vx, vy]` read the first two components).
+- Frame `rel_ego`: `{curr_T_prev: 4x4, dt_s, source: "model_input" | "derived"}` (the model's input when a model
+  runs, else derived as inv(T_curr)·T_prev; identity / 0 s on the first frame of a sequence).
+- `capture_checks.ego` (model captures with EgoMotionData): `{source, translation_err_m, yaw_err_deg, max_abs_diff,
+  dt_err_s}` of the pose-derived curr_T_prev vs the model input (checked ≤ 1 mm / 0.01° / 1 ms).
+- When the frame has no GT timestamp (no-GT runs) `timestamp_ns` is the ego-motion timestamp.
+- The `--no-model` sensor export writes these frame fields but keeps `schema_version: "1.2.0"`.
+
 ## Workbench HTTP API (backend v1)
 
 Base `http://127.0.0.1:8765`. JSON unless noted. Query params in brackets.
