@@ -103,6 +103,9 @@ class App:
         # Browser unit tests of the frontend (tests/frontend next to frontend/), read-only.
         self.frontend_tests_dir = os.path.realpath(os.path.join(os.path.dirname(self.frontend_dir), "tests", "frontend"))
         self.verbose = verbose
+        # Workspace root (parent of frontend/): extension modules keep their data under it (e.g. artifacts/evidence).
+        self.workspace_root = os.path.dirname(self.frontend_dir)
+        self.ext_state: dict = {}  # per-extension caches, keyed by extension name
 
 
 def _segments(path: str) -> list[str]:
@@ -250,6 +253,26 @@ def make_handler(app: App):
                 raise BadRequest(f"body too large ({n} bytes)")
             return self.rfile.read(n)
 
+        # ---------------------------------------------------------- extensions
+        def _extension(self, method: str, parts: list[str], q: dict, t0: float):
+            """/api/x/<name>/... -> gtdebug_backend.ext.<name>.handle(app, method, rest, query, body).
+
+            handle() returns a JSON-serialisable object, or an ExtResponse(status, body_bytes, content_type).
+            Errors are raised as store.BadRequest / NotFound / StoreError and become JSON error envelopes.
+            """
+            from . import ext
+
+            if not parts:
+                return self._json({"extensions": ext.available()}, t0=t0)
+            mod = ext.get(parts[0])
+            if mod is None:
+                raise NotFound(f"no extension {parts[0]!r} (available: {ext.available()})")
+            body = self._read_body() if method in ("POST", "PUT") else None
+            res = mod.handle(app, method, parts[1:], q, body)
+            if isinstance(res, ext.ExtResponse):
+                return self._send_bytes(res.status, res.body, res.content_type, head=method == "HEAD")
+            return self._json(res, t0=t0)
+
         # ---------------------------------------------------------- routing
         def _route(self, method: str, s: list[str], q: dict, t0: float):
             read = method in ("GET", "HEAD")
@@ -278,6 +301,8 @@ def make_handler(app: App):
             a = s[1:]
             if a[0] == "sessions":
                 return self._sessions(method, a, t0)
+            if a[0] == "x":
+                return self._extension(method, a[1:], q, t0)
             if not read:
                 raise BadRequest(f"{method} not allowed on /api/{'/'.join(a)}")
             if a == ["health"]:
