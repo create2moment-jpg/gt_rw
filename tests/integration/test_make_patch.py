@@ -96,8 +96,8 @@ class MakePatchTests(unittest.TestCase):
         self.assertTrue(any("already exists" in p for p in problems), problems)
 
     def test_unsafe_targets_are_rejected(self):
-        for bad in ("../outside", "/abs/path", "."):
-            self.changeset(f'[[files]]\nsource = "adapters/tool/core.py"\ntarget = "{bad}"\n')
+        for bad in ("../outside", "/abs/path", ".", "C:/x", "C:x", "D:\\evil"):
+            self.changeset(f"[[files]]\nsource = 'adapters/tool/core.py'\ntarget = '{bad}'\n")
             with self.assertRaises(ChangeSetError):
                 self.build("demo")
 

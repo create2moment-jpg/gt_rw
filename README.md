@@ -32,6 +32,18 @@ Read [PROJECT_RULES.md](PROJECT_RULES.md) before doing anything.
 | `tools/integration/` | `make_patch.py`: builds a reviewable patch for the reference from a change set (read-only towards the reference) |
 | `artifacts/`, `logs/` | Generated outputs (git-ignored) |
 
+## Development tools (decision 0003, T0)
+
+```powershell
+uv sync                                  # creates .venv from uv.lock (ruff, pytest, hypothesis)
+```
+
+```powershell
+uv run python tools/dev/check.py         # lint report + every test suite
+```
+
+The pre-commit hook blocks commits that add ruff findings to a file (ratchet), once `.venv` exists.
+
 ## Integrity check
 
 ```powershell

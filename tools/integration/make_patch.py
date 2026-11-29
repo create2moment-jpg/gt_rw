@@ -30,7 +30,7 @@ import json
 import sys
 import tomllib
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 WORKSPACE = Path(__file__).resolve().parents[2]
 CONFIG = WORKSPACE / "config" / "reference_project.toml"
@@ -82,7 +82,8 @@ def guard_output(path: Path, workspace: Path, reference: Path) -> None:
 
 def clean_target(target: str) -> str:
     p = PurePosixPath(target.replace("\\", "/"))
-    if p.is_absolute() or ".." in p.parts or str(p) in ("", "."):
+    w = PureWindowsPath(str(p))  # "C:x" or "C:/x" is relative for POSIX but leaves the reference on Windows
+    if p.is_absolute() or w.drive or w.root or ".." in p.parts or str(p) in ("", "."):
         raise ChangeSetError(f"target must be a relative path inside the reference: {target!r}")
     return str(p)
 
@@ -220,7 +221,7 @@ def build(name: str, workspace: Path = WORKSPACE, reference: Path | None = None,
         "version": cs.get("version", "0.0.0"),
         "status": cs.get("status", "draft"),
         "decision_record": cs.get("decision_record"),
-        "built_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+        "built_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
         "patch_file": patch_path.name,
         "patch_sha256": sha256(patch_text.encode("utf-8")),
         "summary": {"added": sum(c.kind == "add" for c in changes),

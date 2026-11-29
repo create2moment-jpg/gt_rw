@@ -1,0 +1,41 @@
+# Workspace tooling (decision 0003, step T0). The workbench itself still runs on the stdlib;
+# these are development tools only. Lock: uv.lock. Set up with:  uv sync
+[project]
+name = "gt-research-workspace"
+version = "0.1.0"
+description = "GT Research Workspace: debugging workbench for the GT model"
+# The capture adapter runs in the model environment (Python 3.12); the workstation uses 3.13.
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "ruff==0.17.6",
+    "pytest==9.2.0",
+    "hypothesis==6.170.24",
+]
+
+[tool.uv]
+package = false
+
+# ---------------------------------------------------------------- ruff
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+extend-exclude = ["artifacts", "logs", "sessions", "frontend", "knowledge"]
+
+[tool.ruff.lint]
+# Correctness-first rule set: pyflakes, pycodestyle errors, bugbear, import sorting, pyupgrade, simplify.
+select = ["F", "E", "W", "B", "I", "UP", "SIM", "RUF"]
+ignore = [
+    "E501",   # long lines are left to the formatter
+    "RUF001", "RUF002", "RUF003",  # docs use ×, –, etc. on purpose
+]
+
+# ---------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+# importlib mode: test files with the same name in different suites (test_geometry.py) do not clash.
+addopts = ["--import-mode=importlib", "-p", "no:cacheprovider"]
+testpaths = ["tests"]
+# The suites import sibling helpers by bare name (test_geometry, helpers), so each suite runs in its own
+# process with the import paths from its conftest.py: use  python tools/dev/check.py  (or pytest tests/<suite>).

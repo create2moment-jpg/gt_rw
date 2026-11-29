@@ -118,11 +118,34 @@ the schema round-trips are the acceptance gate.
 
 | Step | What | Packages to approve |
 |---|---|---|
-| T0 | Tooling: `pyproject.toml`, uv lock, ruff, pyright, pytest + hypothesis in the pre-commit hook and CI | uv, ruff, pyright, pytest, hypothesis |
+| T0 | Tooling: `pyproject.toml`, uv lock, ruff, pyright, pytest + hypothesis in the pre-commit hook and CI. **Approved 2026-11-29; done except the type checker** (see the T0 status below) | uv, ruff, pyright, pytest, hypothesis |
 | T1 | Backend on FastAPI + Pydantic, same HTTP API v1; numpy in analyses | fastapi, pydantic, uvicorn, numpy |
 | T2 | Data: Parquet tables + safetensors tensors (schema 2.0, with a reader for 1.x bundles); DuckDB for the evidence platform; Polars in studies | pyarrow, duckdb, polars, safetensors, zarr |
 | T3 | Frontend on Vite + React + TS, tab by tab behind the same API; three.js, deck.gl, ECharts, TanStack | Node.js LTS + the npm packages listed in §3 |
 | T4 | Optional viewers and integrations: Rerun export/embed (W17), FiftyOne export, MLflow reader | rerun-sdk, fiftyone, mlflow |
+
+### T0 status (2026-11-29)
+- **In place:**
+  - `pyproject.toml` with uv 0.13.10 and `uv.lock`;
+  - ruff 0.17.6, pytest 9.2.0 and hypothesis 6.170.24 in the `dev` group;
+  - `.python-version` pinned to 3.13;
+  - per-suite `conftest.py` files;
+  - one gate, `tools/dev/check.py`.
+- **Tests:** all suites run under pytest unchanged. The stdlib `run_tests.py` runners still work.
+- **Lint baseline:** 672 ruff findings. The pre-commit hook enforces a **ratchet**: a commit may not add findings to
+  a file, and new files must be clean.
+  - A bulk auto-fix was tried and reverted. Import sorting moved `helpers` (which sets `sys.path`) below the
+    imports that need it, and the unused-`noqa` cleanup removed intent comments.
+  - The cleanup is a separate, coordinated commit. Start with the 57 `B023` (closure over a loop variable)
+    findings, which can be real bugs.
+- **Formatting:** reported, not enforced. 169 files would change, so the reformat is a one-off commit made
+  when no other session has uncommitted work.
+- **First catch by hypothesis:** `make_patch.clean_target` accepted `C:/x`. That is relative for POSIX but on
+  Windows `reference / "C:/x"` escapes the reference. Fixed, with tests.
+- **Type checker:** pending. pyright needs a Node.js runtime (the PyPI wrappers download one), and Node is
+  part of T3. Choose one of:
+  - (a) approve Node now and use pyright/basedpyright;
+  - (b) use **Pyrefly** (stable 1.x, a single Rust binary, used by PyTorch) for T0 and revisit at T3.
 
 ## 6. "Why not X?" register
 

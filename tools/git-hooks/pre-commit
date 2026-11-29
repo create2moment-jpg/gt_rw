@@ -1,6 +1,8 @@
 #!/bin/sh
-# Blocks commits in the workspace if the read-only reference project has changed
-# since the baseline (quick check: structure, size, mtime). See PROJECT_RULES.md section 6.
+# 1. Blocks commits in the workspace if the read-only reference project has changed
+#    since the baseline (quick check: structure, size, mtime). See PROJECT_RULES.md section 6.
+# 2. Lint ratchet (decision 0003, T0): blocks a commit that adds ruff findings to a staged Python file.
+#    Skipped with a notice when the dev environment (.venv, from `uv sync`) is not set up.
 cd "$(git rev-parse --show-toplevel)" || exit 1
 if command -v py >/dev/null 2>&1; then PY="py"; else PY="python"; fi
 $PY -I -B tools/integrity/integrity.py verify --quick --allow-missing
@@ -9,5 +11,19 @@ if [ $status -ne 0 ]; then
   echo ""
   echo "COMMIT BLOCKED: the reference project differs from the baseline."
   echo "Investigate integrity/reports/ before continuing (PROJECT_RULES.md section 6)."
+  exit $status
+fi
+
+VENV_PY=".venv/Scripts/python.exe"
+[ -x "$VENV_PY" ] || VENV_PY=".venv/bin/python"
+if [ -x "$VENV_PY" ]; then
+  "$VENV_PY" -B tools/dev/check.py --staged
+  status=$?
+  if [ $status -ne 0 ]; then
+    echo ""
+    echo "COMMIT BLOCKED: fix the new lint findings above (existing ones may stay; see decision 0003, T0)."
+  fi
+else
+  echo "note: dev tools not set up (run: uv sync); lint ratchet skipped."
 fi
 exit $status
