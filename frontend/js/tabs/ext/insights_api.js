@@ -1,0 +1,61 @@
+// @ts-check
+/**
+ * Thin client for /api/x/insights/... (not cached: results change when studies run). Errors become ApiError
+ * with the backend envelope message, status and code.
+ */
+import { ApiError } from '../../api/client.js';
+
+/** @param {Record<string, any> | null | undefined} params */
+function qs(params) {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(params || {})) if (v !== undefined && v !== null && v !== '') p.set(k, String(v));
+  const s = p.toString();
+  return s ? `?${s}` : '';
+}
+
+export class InsightsApi {
+  /** @param {string} base backend origin ('' = same origin) @param {typeof fetch} [fetchImpl] */
+  constructor(base, fetchImpl) {
+    this.base = (base || '').replace(/\/+$/, '');
+    this.fetch = fetchImpl || ((/** @type {any} */ u, /** @type {any} */ o) => fetch(u, o));
+  }
+
+  /** @param {string} method @param {string} path @param {any} [body] */
+  async req(method, path, body) {
+    const url = `${this.base}/api/x/insights/${path}`;
+    const res = await this.fetch(url, {
+      method, headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const text = await res.text();
+    /** @type {any} */ let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch { data = null; }
+    if (!res.ok) {
+      const env = data && data.error ? data.error : null;
+      const err = new ApiError(env ? env.message : `${res.status} ${res.statusText}`, res.status, url);
+      err.code = env ? env.code : null;
+      /** @type {any} */ (err).details = env ? env.details : null;
+      throw err;
+    }
+    return data;
+  }
+
+  studies() { return this.req('GET', 'studies'); }
+  prompts() { return this.req('GET', 'prompts'); }
+  health() { return this.req('GET', 'health'); }
+  config() { return this.req('GET', 'config'); }
+  /** @param {string} run @param {string | null} [runB] */
+  applicable(run, runB) { return this.req('GET', `applicable/${encodeURIComponent(run)}${qs({ run_b: runB && runB !== run ? runB : null })}`); }
+  /** @param {any} body */
+  run(body) { return this.req('POST', 'run', body); }
+  /** @param {string} run @param {string | null} runB @param {Record<string, any>} [params] */
+  results(run, runB, params) { return this.req('GET', `results/${encodeURIComponent(run)}${qs({ run_b: runB && runB !== run ? runB : null, ...params })}`); }
+  /** @param {string} run @param {string | null} runB @param {Record<string, any>} [params] */
+  exportDoc(run, runB, params) { return this.req('GET', `export/${encodeURIComponent(run)}${qs({ run_b: runB && runB !== run ? runB : null, ...params })}`); }
+  /** @param {any} body */
+  context(body) { return this.req('POST', 'context', body); }
+  /** @param {any} body */
+  chat(body) { return this.req('POST', 'chat', body); }
+  /** @param {string} promptId @param {Record<string, any>} values */
+  render(promptId, values) { return this.req('POST', 'prompts/render', { prompt_id: promptId, values }); }
+}

@@ -1,0 +1,215 @@
+"""Sensor-data studies over raw sensor tensors s0.<sensor>.points (schema 1.2), sampled frames."""
+from __future__ import annotations
+
+from ..matching import FN, FP, TP
+from .core import Skip, finding, sev_from, study
+from .stats import describe, mean, ratio, rnd
+
+C = "sensors"
+REQ = ("sensors",)
+CAPS = {"radar": 100000, "lidar": 80000}   # F-59 radar loader cap; F-88 pillar cap (pillars, not points: indicative)
+
+
+def _stats(ctx, p):
+    st = ctx.sensor_stats(int(p.get("max_frames", 40)))
+    if not st:
+        raise Skip("no sensor tensors could be read")
+    return st
+
+
+@study("sd.point_counts", "Points per frame per sensor", C, requires=REQ, params={"max_frames": 40},
+       how="Point count per frame for each raw sensor tensor. Counts at exactly a round cap suggest truncation "
+           "(radar loader keeps the first 100k points, F-59).",
+       next="Compare counts with the sensor's nominal rate (docs/sensors/).", refs=("F-59", "F-88", "FM-S14"))
+def point_counts(ctx, p):
+    """Counts and cap hits."""
+    st = _stats(ctx, p)
+    out = []
+    for sid, s in st.items():
+        counts = [f["count"] for f in s["frames"] if f["count"] is not None]
+        if not counts:
+            out.append(finding("medium", f"{sid}: tensor present but unreadable in the sampled frames"))
+            continue
+        cap = CAPS.get(s["meta"]["kind"])
+        hits = sum(1 for c in counts if cap and c >= cap)
+        same = len(set(counts)) == 1 and len(counts) > 3
+        sev = "high" if hits else ("low" if same else "info")
+        out.append(finding(sev, f"{sid} ({s['meta']['kind']}): median {describe(counts)['median']:.0f} points/frame"
+                                + (f"; {hits} frames at the {cap} cap" if hits else "")
+                                + ("; identical count in every frame (subsampled or capped?)" if same else ""),
+                           metrics={"median": describe(counts)["median"], "cap_hits": hits},
+                           evidence={"counts": describe(counts)}))
+    return out
+
+
+@study("sd.nonfinite", "Non-finite sensor values (F-58)", C, requires=REQ, params={"max_frames": 40},
+       how="NaN / inf share per field. Loomy lidar delta_t can be NaN (F-58); a NaN in any field can invalidate the "
+           "point in the voxeliser (FM-S01).", next="Run the check_lidar_nan check on real data (adapters/capture).",
+       refs=("F-58", "FM-S01", "OPP-01"))
+def nonfinite(ctx, p):
+    """NaN/inf per field."""
+    out = []
+    for sid, s in _stats(ctx, p).items():
+        for f in s["fields"] or []:
+            if f["nonfinite"]:
+                share = f["nonfinite"] / max(1, f["n"])
+                out.append(finding(sev_from(share, 0.5, 0.05, 0.0001), f"{sid}.{f['name']}: {100 * share:.2f}% "
+                                   f"non-finite values", metrics={"share": rnd(share), "n": f["nonfinite"]},
+                                   score=share))
+    return out or [finding("info", "No NaN or inf in any sampled sensor field")]
+
+
+@study("sd.constant_fields", "Constant or degenerate fields (F-60)", C, requires=REQ, params={"max_frames": 40},
+       how="Fields with a single distinct value or very few distinct values across sampled points. A constant field "
+           "carries no information (not loaded, zero-filled or quantised: F-60, F-75).",
+       next="Check the loader's field list against docs/sensors/radar.md.", refs=("F-60", "F-75"))
+def constant_fields(ctx, p):
+    """Fields with <= 2 distinct values."""
+    out = []
+    for sid, s in _stats(ctx, p).items():
+        for f in s["fields"] or []:
+            if f["n"] >= 50 and f["n_distinct"] <= 2:
+                out.append(finding("low", f"{sid}.{f['name']} has {f['n_distinct']} distinct value(s) "
+                                          f"(min {f['min']}, max {f['max']})", metrics={"distinct": f["n_distinct"]}))
+    return out or [finding("info", "Every sampled field varies")]
+
+
+@study("sd.field_ranges", "Field value ranges", C, requires=REQ, params={"max_frames": 40},
+       how="Min / max / mean per field with the manifest unit. Use it to spot unit errors (e.g. degrees vs radians, "
+           "Doppler resolution steps F-75).", next="Compare with the sensor docs.", refs=("F-75", "F-97"))
+def field_ranges(ctx, p):
+    """Field statistics table."""
+    table = {}
+    for sid, s in _stats(ctx, p).items():
+        table[sid] = [{"field": f["name"], "unit": s["meta"]["units"].get(f["name"]), "min": rnd(f["min"]),
+                       "max": rnd(f["max"]), "mean": rnd(f["sum"] / max(1, f["n"] - f["nonfinite"])),
+                       "distinct_sampled": f["n_distinct"]} for f in s["fields"] or []]
+    return [finding("info", f"Field ranges of {len(table)} sensors", evidence={"fields": table})]
+
+
+@study("sd.points_in_gt", "Sensor points inside GT boxes", C, requires=REQ + ("gt",), params={"max_frames": 40},
+       how="Points of each sensor inside each GT box (BEV, +0.2 m margin), TP vs FN, by range. FNs with zero points "
+           "were not observable by that sensor; FNs with many points are model misses (FM-S02).",
+       next="Sensor player box inspector on the examples.", refs=("FM-S02", "FM-S13", "SC-12"))
+def points_in_gt(ctx, p):
+    """Points in box by status."""
+    out = []
+    for sid, s in _stats(ctx, p).items():
+        ib = s["in_box"]
+        if not ib:
+            continue
+        tp = [b["count"] for b in ib if b["status"] == TP]
+        fn = [b["count"] for b in ib if b["status"] == FN]
+        fn0 = sum(1 for c in fn if c == 0)
+        out.append(finding("info" if not fn else "low" if fn0 / len(fn) < 0.5 else "medium",
+                           f"{sid}: median points in box TP {describe(tp).get('median')} vs FN {describe(fn).get('median')}; "
+                           f"{fn0} of {len(fn)} FNs have no {sid} point", "correlation",
+                           metrics={"fn_zero": fn0, "fn": len(fn)},
+                           evidence={"tp": describe(tp), "fn": describe(fn)},
+                           examples=[{"label": f"{b['seq']}#{b['index']} GT {b['gt_id']} ({b['range']:.0f} m, "
+                                               f"{b['count']} pts)",
+                                      "link": ctx.link("player", b["seq"], b["index"], gt=b["gt_id"])}
+                                     for b in ib if b["status"] == FN][:5]))
+    return out or [finding("info", "No GT box in the sampled sensor frames")]
+
+
+@study("sd.ego_returns", "Points near the ego (self returns)", C, requires=REQ, params={"max_frames": 40},
+       how="Points within 3 m of the ego origin. Without an ego crop, self returns can produce near-ego FPs "
+           "(F-167, FM-S06).", next="Ego crop (I-20).", refs=("F-167", "FM-S06"))
+def ego_returns(ctx, p):
+    """Near-ego points."""
+    out = []
+    for sid, s in _stats(ctx, p).items():
+        share = s["near_ego"] / max(1, s["total"])
+        out.append(finding(sev_from(share, 0.05, 0.01, 0.001) if s["near_ego"] else "info",
+                           f"{sid}: {s['near_ego']} points ({100 * share:.2f}%) within 3 m of the ego",
+                           metrics={"n": s["near_ego"], "share": rnd(share)}))
+    return out
+
+
+@study("sd.z_out_of_range", "Points outside z ∈ [-5, 5] m", C, requires=REQ, params={"max_frames": 40},
+       how="Points cut away by the head's hard-coded z range (F-175) and the single-z pillar volume (F-176).",
+       next="Check ramps/bridges scenes (SC-14).", refs=("F-174", "F-175", "F-176", "SC-14"))
+def z_out(ctx, p):
+    """Out-of-z points."""
+    return [finding("info", f"{sid}: {s['z_out']} points outside z [-5, 5] m ({100 * s['z_out'] / max(1, s['total']):.2f}%)",
+                    metrics={"n": s["z_out"]}) for sid, s in _stats(ctx, p).items()]
+
+
+@study("sd.empty_frames", "Frames without points (outages)", C, requires=REQ, params={"max_frames": 40},
+       how="Sampled frames where a sensor delivered zero points: outages or dropped frames. The model sees zeroed "
+           "encoder outputs there, unlike a modelled outage (F-114, F-164).", next="Check sensor health logs.",
+       refs=("F-114", "F-164", "SC-07"))
+def empty_frames(ctx, p):
+    """Zero-count frames."""
+    out = []
+    for sid, s in _stats(ctx, p).items():
+        empty = [f for f in s["frames"] if f["count"] == 0]
+        if empty:
+            out.append(finding("medium", f"{sid}: {len(empty)} sampled frames have no points",
+                               examples=[ctx.frame_example(f["seq"], f["index"], tab="player") for f in empty[:5]]))
+    return out or [finding("info", "Every sampled frame has points from every sensor")]
+
+
+@study("sd.radar_doppler", "Radar Doppler distribution", C, requires=REQ, params={"max_frames": 40},
+       how="If a radar field with 'velocity' or 'doppler' in its name exists: its range and the share of near-zero "
+           "values. In ego-motion-compensated data most returns are static (≈ 0).",
+       next="Doppler vs azimuth scatter in the Sensor player.", refs=("F-60", "F-75"))
+def radar_doppler(ctx, p):
+    """Doppler field summary."""
+    out = []
+    for sid, s in _stats(ctx, p).items():
+        if s["meta"]["kind"] != "radar":
+            continue
+        for f in s["fields"] or []:
+            n = f["name"].lower()
+            if "veloc" in n or "doppler" in n:
+                out.append(finding("info", f"{sid}.{f['name']}: range [{rnd(f['min'], 2)}, {rnd(f['max'], 2)}], "
+                                           f"{f["n_distinct"]}{"+" if f["n_distinct"] >= 64 else ""} distinct sampled values"))
+    if not out:
+        raise Skip("no radar velocity field")
+    return out
+
+
+@study("sd.fp_sensor_support", "Sensor support of FPs vs TPs", C, requires=REQ + ("gt",), params={"max_frames": 40},
+       how="Uses points-in-GT-box counts as a proxy for TPs; for FPs, counts the points in the predicted box. FPs "
+           "with no lidar support are candidates for camera/radar ghosts (FM-S15) or anchor artefacts.",
+       next="Sensor player on the examples.", refs=("FM-S15", "FM-S04"))
+def fp_support(ctx, p):
+    """Points in FP boxes."""
+    from ..geometry import point_in_box_bev
+    sts = _stats(ctx, p)
+    frames = set(ctx.sensor_frames(int(p.get("max_frames", 40))))
+    out = []
+    for sid, s in sts.items():
+        names = [f["name"] for f in s["fields"] or []]
+        if len(names) < 2:
+            continue
+        ix = names.index("x") if "x" in names else 0
+        iy = names.index("y") if "y" in names else 1
+        zero = []
+        n = 0
+        for r in ctx.above():
+            if r["status"] != FP or (r["seq"], r["index"]) not in frames:
+                continue
+            if n >= 200:
+                break
+            t = ctx.run.tensor(r["seq"], r["index"], s["meta"]["tensor"])
+            if t is None:
+                continue
+            K, F = t.shape
+            d = t.data
+            cnt = 0
+            for j in range(K):
+                x, y = d[j * F + ix], d[j * F + iy]
+                if abs(x - r["x"]) < 6 and abs(y - r["y"]) < 6 and point_in_box_bev(x, y, [r["x"], r["y"]],
+                                                                                    [r["l"] + 0.4, r["w"] + 0.4], r["yaw"]):
+                    cnt += 1
+            n += 1
+            if cnt == 0:
+                zero.append(r)
+        if n:
+            out.append(finding("low" if len(zero) / n > 0.5 else "info", f"{sid}: {len(zero)} of {n} sampled FPs have "
+                               f"no {sid} point in their box", "correlation", metrics={"zero": len(zero), "n": n},
+                               examples=[ctx.det_example(r, "player") for r in zero[:5]]))
+    return out or [finding("info", "No FP in the sampled sensor frames")]

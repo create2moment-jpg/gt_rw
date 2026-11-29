@@ -1,0 +1,751 @@
+{
+ "category": "evaluation_metrics",
+ "title": "Evaluation and metrics",
+ "description": "Matching, thresholds, KPIs, subsets, scenario coverage.",
+ "prompts": [
+  {
+   "id": "evaluation_metrics.matching_gates",
+   "title": "Matching distances",
+   "template": "Explain why detection metric, tracking metric and evil use different matching distances (F-54) and interpret de.dist_threshold_sensitivity for run {run}.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "summary",
+    "docs"
+   ],
+   "why": "Numbers across tools are not comparable.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-07_evaluation_pipeline.md",
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "evaluation_metrics.threshold",
+   "title": "Score threshold choice",
+   "template": "Interpret sc.best_threshold for run {run}. Should the operating point change, and how would that interact with the birth threshold (0.35)?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "summary",
+    "docs"
+   ],
+   "why": "Operating point.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-07_evaluation_pipeline.md",
+    "docs/ground_truth/07_inference_and_tracking.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "evaluation_metrics.evil_subsets",
+   "title": "evil subsets",
+   "template": "Explain the evil subset definitions and their pitfalls (F-129, F-162) and which subsets would matter for run {run}'s weaknesses.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "summary",
+    "docs"
+   ],
+   "why": "Subset semantics.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-07_evaluation_pipeline.md",
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "evaluation_metrics.range_bins",
+   "title": "Range bins",
+   "template": "evil range bins do not match the 192 m BEV edge (F-170). How should range-binned results of run {run} be read?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "summary",
+    "docs"
+   ],
+   "why": "Binning artefacts.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/ground_truth/deep_dives/DD-07_evaluation_pipeline.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "evaluation_metrics.headline",
+   "title": "Headline metric limits",
+   "template": "The headline is mAP ≤ 120 m only (F-131). What does that hide for GT quality?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "summary",
+    "docs"
+   ],
+   "why": "Headline vs north star.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/ground_truth/deep_dives/DD-07_evaluation_pipeline.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "evaluation_metrics.class_agnostic",
+   "title": "Class-agnostic evil matching",
+   "template": "Explain F-130 (class-agnostic matching excludes misclassified pairs) and how the workbench per-class match differs.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "summary",
+    "docs"
+   ],
+   "why": "Metric definitions.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/ground_truth/deep_dives/DD-07_evaluation_pipeline.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "evaluation_metrics.decode_mismatch",
+   "title": "Two candidate pools",
+   "template": "Explain DD07-C1: metrics decode 256 while NPZ saver/evil decode 300. Which numbers of run {run} are affected?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "summary",
+    "docs"
+   ],
+   "why": "Silent evaluation inconsistency.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-07_evaluation_pipeline.md",
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "evaluation_metrics.cohort_eval",
+   "title": "Cohort evaluation",
+   "template": "Design a cohort evaluation (e.g. far, fast, occluded objects) for the weakness found by {study_id}, with counts and Wilson intervals.",
+   "placeholders": [
+    "study_id"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "summary",
+    "docs"
+   ],
+   "why": "Population-level evidence.",
+   "docs": [
+    "docs/architecture/EVIDENCE_PLATFORM_DESIGN.md",
+    "docs/ground_truth/deep_dives/DD-07_evaluation_pipeline.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "evaluation_metrics.significance",
+   "title": "Is this difference real?",
+   "template": "The finding '{finding_title}' compares bins with n samples each. Explain how to judge significance (Wilson interval, multiple comparisons across hundreds of studies).",
+   "placeholders": [
+    "finding_title"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "summary",
+    "docs"
+   ],
+   "why": "Avoids chasing noise.",
+   "docs": [
+    "backend/README.md",
+    "docs/ground_truth/deep_dives/DD-07_evaluation_pipeline.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "evaluation_metrics.expectation_matrix",
+   "title": "Expected performance",
+   "template": "Using scenario_study/03_expectation_matrix.md, what performance should we expect for run {run}'s conditions, and where is it below expectation?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "summary",
+    "docs"
+   ],
+   "why": "Expectation vs measurement.",
+   "docs": [
+    "scenario_study/03_expectation_matrix.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "evaluation_metrics.label_acceptance",
+   "title": "Label acceptance",
+   "template": "Define a label-acceptance check for GT output on manual labels (OPP-03): metrics, thresholds, and which workbench studies support it.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "summary",
+    "docs"
+   ],
+   "why": "GT is a product.",
+   "docs": [
+    "docs/design_study/SUMMARY.md",
+    "docs/ground_truth/deep_dives/DD-07_evaluation_pipeline.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "evaluation_metrics.kpi_15hz",
+   "title": "KPIs at deployment rate",
+   "template": "Why is there no KPI at the 15 Hz deployment rate for 1v5r (F-101), and how would you build one?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "summary",
+    "docs"
+   ],
+   "why": "1v5r evaluation gap.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/online_1v5r/11_findings.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "evaluation_metrics.calibration_metric",
+   "title": "Calibration metrics",
+   "template": "Explain ECE and reliability curves as used in sc.ece, and when calibration matters for GT vs 1v5r.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "summary",
+    "docs"
+   ],
+   "why": "Metric literacy.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-07_evaluation_pipeline.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "evaluation_metrics.tracking_gate",
+   "title": "Tracking gate 2 m",
+   "template": "Explain F-137 (2 m tracking gate at Δt ≈ 0.467 s) and what fraction of run {run}'s LOC errors approach it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "summary",
+    "docs"
+   ],
+   "why": "Gate vs propagation error.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/ground_truth/deep_dives/DD-07_evaluation_pipeline.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "evaluation_metrics.motion_strata",
+   "title": "Missing strata",
+   "template": "Explain F-161 (no evil strata for motion state or adverse conditions) and propose strata computable from run {run}.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "summary",
+    "docs"
+   ],
+   "why": "Better evaluation design.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "scenario_study/02_operating_conditions.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "evaluation_metrics.fm_fm_d01",
+   "title": "Check FM-D01: Head decodes top-256, task saver 300",
+   "template": "Failure mode FM-D01 (DD-08): Head decodes top-256, task saver 300. Symptom: FN in dense scenes; torch vs ONNX disagreement. Expected workbench signature: Compare torch vs ONNX runs; frames where all 256 boxes are above threshold. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-D01 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-D01"
+   ]
+  },
+  {
+   "id": "evaluation_metrics.fm_fm_d02",
+   "title": "Check FM-D02: No NMS, no score threshold in the forward",
+   "template": "Failure mode FM-D02 (DD-08): No NMS, no score threshold in the forward. Symptom: FP at low thresholds, DUP. Expected workbench signature: Detections min-score filter; Overview PR. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-D02 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-D02"
+   ]
+  },
+  {
+   "id": "evaluation_metrics.fm_fm_d03",
+   "title": "Check FM-D03: Matching distances differ: tracking 2 m, evil 10 m, detectio",
+   "template": "Failure mode FM-D03 (DD-08): Matching distances differ: tracking 2 m, evil 10 m, detection matcher. Symptom: LOC errors of 2-10 m are TP in evil but FP + FN in tracking. Expected workbench signature: Overview centre-distance slider vs evil numbers. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-D03 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-D03"
+   ]
+  },
+  {
+   "id": "evaluation_metrics.fm_fm_d04",
+   "title": "Check FM-D04: Coasting error exceeds the 2 m tracking gate",
+   "template": "Failure mode FM-D04 (DD-08): Coasting error exceeds the 2 m tracking gate. Symptom: FP + FN in tracking KPIs although the ID is right. Expected workbench signature: Tracking: track keeps ID while frames are FP/FN. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-D04 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-D04"
+   ]
+  },
+  {
+   "id": "evaluation_metrics.fm_fm_d05",
+   "title": "Check FM-D05: Tolerant checkpoint loading in the Loomy Browser; finetune c",
+   "template": "Failure mode FM-D05 (DD-08): Tolerant checkpoint loading in the Loomy Browser; finetune checkpoint precedence. Symptom: everything looks weak. Expected workbench signature: run card (capture loads strictly). Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-D05 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-D05"
+   ]
+  },
+  {
+   "id": "evaluation_metrics.fm_fm_d06",
+   "title": "Check FM-D06: IDs unique only per",
+   "template": "Failure mode FM-D06 (DD-08): IDs unique only per. Symptom: apparent IDSW in cross-run comparison. Expected workbench signature: Compare: IDs differ while boxes agree. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-D06 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-D06"
+   ]
+  },
+  {
+   "id": "evaluation_metrics.fm_fm_d07",
+   "title": "Check FM-D07: Torch vs QNN FOV masking differ under subset variants",
+   "template": "Failure mode FM-D07 (DD-08): Torch vs QNN FOV masking differ under subset variants. Symptom: FP in QNN KPIs. Expected workbench signature: [1v5r]. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-D07 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-D07"
+   ]
+  },
+  {
+   "id": "evaluation_metrics.fm_fm_d08",
+   "title": "Check FM-D08: Trace tag filter drops the frame delimiter",
+   "template": "Failure mode FM-D08 (DD-08): Trace tag filter drops the frame delimiter. Symptom: misaligned debug traces (tooling). Expected workbench signature: traces without frame boundaries. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-D08 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-D08"
+   ]
+  },
+  {
+   "id": "evaluation_metrics.scenario_sc_01",
+   "title": "SC-01: Fast ego rotation (high yaw rate: U-turns, roundabouts, tight j",
+   "template": "Scenario SC-01: Fast ego rotation (high yaw rate: U-turns, roundabouts, tight junction turns, parking manoeuvres). Using scenario_study/scenarios/SC-01_fast_ego_rotation.md and the study findings, how does run {run} cope with this scenario, which capability level is reached, and which weakness is most visible?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Scenario-based evaluation of the run (SC-01).",
+   "docs": [
+    "scenario_study/scenarios/SC-01_fast_ego_rotation.md",
+    "scenario_study/03_expectation_matrix.md"
+   ],
+   "refs": [
+    "SC-01"
+   ]
+  },
+  {
+   "id": "evaluation_metrics.scenario_sc_02",
+   "title": "SC-02: Cross traffic and high relative speed (target motion within and",
+   "template": "Scenario SC-02: Cross traffic and high relative speed (target motion within and between sensor measurements). Using scenario_study/scenarios/SC-02_cross_traffic_target_motion.md and the study findings, how does run {run} cope with this scenario, which capability level is reached, and which weakness is most visible?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Scenario-based evaluation of the run (SC-02).",
+   "docs": [
+    "scenario_study/scenarios/SC-02_cross_traffic_target_motion.md",
+    "scenario_study/03_expectation_matrix.md"
+   ],
+   "refs": [
+    "SC-02"
+   ]
+  },
+  {
+   "id": "evaluation_metrics.scenario_sc_03",
+   "title": "SC-03: Target turning and accelerating (intersections, cut-ins, brakin",
+   "template": "Scenario SC-03: Target turning and accelerating (intersections, cut-ins, braking lead vehicle, stop-and-go). Using scenario_study/scenarios/SC-03_target_turning_accelerating.md and the study findings, how does run {run} cope with this scenario, which capability level is reached, and which weakness is most visible?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Scenario-based evaluation of the run (SC-03).",
+   "docs": [
+    "scenario_study/scenarios/SC-03_target_turning_accelerating.md",
+    "scenario_study/03_expectation_matrix.md"
+   ],
+   "refs": [
+    "SC-03"
+   ]
+  },
+  {
+   "id": "evaluation_metrics.scenario_sc_04",
+   "title": "SC-04: False positives from clutter and ghosts (radar multipath, mirro",
+   "template": "Scenario SC-04: False positives from clutter and ghosts (radar multipath, mirror ghosts, sign bridges, tunnels, lidar blooming/spray/exhaust, camera reflections). Using scenario_study/scenarios/SC-04_clutter_and_ghost_false_positives.md and the study findings, how does run {run} cope with this scenario, which capability level is reached, and which weakness is most visible?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Scenario-based evaluation of the run (SC-04).",
+   "docs": [
+    "scenario_study/scenarios/SC-04_clutter_and_ghost_false_positives.md",
+    "scenario_study/03_expectation_matrix.md"
+   ],
+   "refs": [
+    "SC-04"
+   ]
+  },
+  {
+   "id": "evaluation_metrics.scenario_sc_05",
+   "title": "SC-05: Stationary and stopped objects (end of jam, broken-down vehicle",
+   "template": "Scenario SC-05: Stationary and stopped objects (end of jam, broken-down vehicle, parked cars, static clutter vs real obstacles). Using scenario_study/scenarios/SC-05_stationary_and_stopped_objects.md and the study findings, how does run {run} cope with this scenario, which capability level is reached, and which weakness is most visible?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Scenario-based evaluation of the run (SC-05).",
+   "docs": [
+    "scenario_study/scenarios/SC-05_stationary_and_stopped_objects.md",
+    "scenario_study/03_expectation_matrix.md"
+   ],
+   "refs": [
+    "SC-05"
+   ]
+  },
+  {
+   "id": "evaluation_metrics.scenario_sc_06",
+   "title": "SC-06: Adverse conditions (rain, spray, fog, snow, night, glare, low s",
+   "template": "Scenario SC-06: Adverse conditions (rain, spray, fog, snow, night, glare, low sun, tunnel transitions). Using scenario_study/scenarios/SC-06_adverse_conditions.md and the study findings, how does run {run} cope with this scenario, which capability level is reached, and which weakness is most visible?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Scenario-based evaluation of the run (SC-06).",
+   "docs": [
+    "scenario_study/scenarios/SC-06_adverse_conditions.md",
+    "scenario_study/03_expectation_matrix.md"
+   ],
+   "refs": [
+    "SC-06"
+   ]
+  },
+  {
+   "id": "evaluation_metrics.scenario_sc_07",
+   "title": "SC-07: Sensor degradation and failure (blocked camera, missing radar, ",
+   "template": "Scenario SC-07: Sensor degradation and failure (blocked camera, missing radar, lidar dropout, miscalibration, timestamp skew). Using scenario_study/scenarios/SC-07_sensor_degradation.md and the study findings, how does run {run} cope with this scenario, which capability level is reached, and which weakness is most visible?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Scenario-based evaluation of the run (SC-07).",
+   "docs": [
+    "scenario_study/scenarios/SC-07_sensor_degradation.md",
+    "scenario_study/03_expectation_matrix.md"
+   ],
+   "refs": [
+    "SC-07"
+   ]
+  },
+  {
+   "id": "evaluation_metrics.scenario_sc_08",
+   "title": "SC-08: Occlusion and reappearance (track continuity, ID persistence)",
+   "template": "Scenario SC-08: Occlusion and reappearance (track continuity, ID persistence). Using scenario_study/scenarios/SC-08_occlusion_and_reappearance.md and the study findings, how does run {run} cope with this scenario, which capability level is reached, and which weakness is most visible?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Scenario-based evaluation of the run (SC-08).",
+   "docs": [
+    "scenario_study/scenarios/SC-08_occlusion_and_reappearance.md",
+    "scenario_study/03_expectation_matrix.md"
+   ],
+   "refs": [
+    "SC-08"
+   ]
+  },
+  {
+   "id": "evaluation_metrics.scenario_sc_09",
+   "title": "SC-09: Dense traffic exceeding query and memory capacity",
+   "template": "Scenario SC-09: Dense traffic exceeding query and memory capacity. Using scenario_study/scenarios/SC-09_dense_traffic_capacity.md and the study findings, how does run {run} cope with this scenario, which capability level is reached, and which weakness is most visible?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Scenario-based evaluation of the run (SC-09).",
+   "docs": [
+    "scenario_study/scenarios/SC-09_dense_traffic_capacity.md",
+    "scenario_study/03_expectation_matrix.md"
+   ],
+   "refs": [
+    "SC-09"
+   ]
+  },
+  {
+   "id": "evaluation_metrics.scenario_sc_10",
+   "title": "SC-10: Near field and cut-ins (blind spots, truncation, FoV borders)",
+   "template": "Scenario SC-10: Near field and cut-ins (blind spots, truncation, FoV borders). Using scenario_study/scenarios/SC-10_near_field_and_cut_ins.md and the study findings, how does run {run} cope with this scenario, which capability level is reached, and which weakness is most visible?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Scenario-based evaluation of the run (SC-10).",
+   "docs": [
+    "scenario_study/scenarios/SC-10_near_field_and_cut_ins.md",
+    "scenario_study/03_expectation_matrix.md"
+   ],
+   "refs": [
+    "SC-10"
+   ]
+  },
+  {
+   "id": "evaluation_metrics.scenario_sc_11",
+   "title": "SC-11: Vulnerable road users (small, crowded, partially visible)",
+   "template": "Scenario SC-11: Vulnerable road users (small, crowded, partially visible). Using scenario_study/scenarios/SC-11_vulnerable_road_users.md and the study findings, how does run {run} cope with this scenario, which capability level is reached, and which weakness is most visible?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Scenario-based evaluation of the run (SC-11).",
+   "docs": [
+    "scenario_study/scenarios/SC-11_vulnerable_road_users.md",
+    "scenario_study/03_expectation_matrix.md"
+   ],
+   "refs": [
+    "SC-11"
+   ]
+  },
+  {
+   "id": "evaluation_metrics.scenario_sc_12",
+   "title": "SC-12: Long range (highway L3: 150-250 m)",
+   "template": "Scenario SC-12: Long range (highway L3: 150-250 m). Using scenario_study/scenarios/SC-12_long_range.md and the study findings, how does run {run} cope with this scenario, which capability level is reached, and which weakness is most visible?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Scenario-based evaluation of the run (SC-12).",
+   "docs": [
+    "scenario_study/scenarios/SC-12_long_range.md",
+    "scenario_study/03_expectation_matrix.md"
+   ],
+   "refs": [
+    "SC-12"
+   ]
+  },
+  {
+   "id": "evaluation_metrics.scenario_sc_13",
+   "title": "SC-13: Large and articulated vehicles (trucks, trailers, buses)",
+   "template": "Scenario SC-13: Large and articulated vehicles (trucks, trailers, buses). Using scenario_study/scenarios/SC-13_large_articulated_vehicles.md and the study findings, how does run {run} cope with this scenario, which capability level is reached, and which weakness is most visible?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Scenario-based evaluation of the run (SC-13).",
+   "docs": [
+    "scenario_study/scenarios/SC-13_large_articulated_vehicles.md",
+    "scenario_study/03_expectation_matrix.md"
+   ],
+   "refs": [
+    "SC-13"
+   ]
+  },
+  {
+   "id": "evaluation_metrics.scenario_sc_14",
+   "title": "SC-14: Elevation (ramps, bridges, tunnels, hills; z range ±5 m, ground",
+   "template": "Scenario SC-14: Elevation (ramps, bridges, tunnels, hills; z range ±5 m, ground). Using scenario_study/scenarios/SC-14_elevation_ramps_bridges.md and the study findings, how does run {run} cope with this scenario, which capability level is reached, and which weakness is most visible?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Scenario-based evaluation of the run (SC-14).",
+   "docs": [
+    "scenario_study/scenarios/SC-14_elevation_ramps_bridges.md",
+    "scenario_study/03_expectation_matrix.md"
+   ],
+   "refs": [
+    "SC-14"
+   ]
+  }
+ ],
+ "schema": "gtdebug.prompts",
+ "schema_version": "1.0.0"
+}

@@ -1,0 +1,497 @@
+{
+ "category": "temporal",
+ "title": "Temporal memory",
+ "description": "Memory selection, propagation, frame rate, carry-over.",
+ "prompts": [
+  {
+   "id": "temporal.frame_rate",
+   "title": "Frame spacing",
+   "template": "tt.frame_rate reports the frame spacing of run {run}. Explain why every temporal constant of the GT model is sized to ≈ 0.467 s (F-99) and what changes at 15 Hz (F-101).",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Frame rate changes the meaning of temporal rules.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/ground_truth/deep_dives/DD-06_temporal_dynamics.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "temporal.cv_propagation",
+   "title": "Constant-velocity propagation",
+   "template": "Explain the constant-velocity propagation of memory (FM-T08) and estimate the position error for a braking car after 3 coast frames at the run's frame spacing.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Quantifies coasting error.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-06_temporal_dynamics.md",
+    "docs/ground_truth/deep_dives/DD-04_math_appendix.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "temporal.ego_rotation",
+   "title": "Memory and ego rotation",
+   "template": "Explain why memory content is not rotated by ego motion (DC-Q-07, FM-T10) and interpret tt.ego_turn_yaw_error for run {run}.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Ego turns stress memory.",
+   "docs": [
+    "docs/design_study/queries_temporal/README.md",
+    "docs/ground_truth/deep_dives/DD-06_temporal_dynamics.md",
+    "scenario_study/scenarios/SC-01_fast_ego_rotation.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "temporal.memory_selection",
+   "title": "Memory selection",
+   "template": "Explain how memory_selected_slots is computed (top-K by score, prioritise_tracks=False) and why it evicts live tracks (F-32).",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Core temporal mechanism.",
+   "docs": [
+    "docs/design_study/queries_temporal/README.md",
+    "docs/ground_truth/07_inference_and_tracking.md",
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "temporal.turnover",
+   "title": "Memory turnover",
+   "template": "Interpret tt.memory_turnover: how much of the memory is refilled from learned slots each frame in run {run}, and what that means for track continuity.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Turnover vs continuity.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-06_temporal_dynamics.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "temporal.carryover",
+   "title": "Temporal carry-over FPs",
+   "template": "Explain the temporal_carryover hypothesis and the coasting band [0.25, 0.35) (FM-T03). Does run {run} show ghost continuation after objects vanish?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Ghost continuation diagnosis.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/ground_truth/deep_dives/DD-06_temporal_dynamics.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "temporal.horizon",
+   "title": "Beyond the training horizon",
+   "template": "Training sequences are 10 frames without BPTT (F-28, FM-T12). What does tt.track_age_vs_score show for ages beyond 9 frames in run {run}?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Out-of-distribution track ages.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-06_temporal_dynamics.md",
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "temporal.birth_velocity",
+   "title": "Birth-velocity gap",
+   "template": "Explain the birth-velocity gap (F-107, FM-T09) and how it shows in velocity error by track age.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Newborn tracks are poorly propagated.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-06_temporal_dynamics.md",
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "temporal.state_reset",
+   "title": "State reset between sequences",
+   "template": "How would you verify from run {run} that memory is reset at sequence starts (FM-T19)?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Leaked state corrupts results.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-06_temporal_dynamics.md",
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "temporal.lineage_q",
+   "title": "Lineage of a memory slot",
+   "template": "Trace slot {slot} in {seq} frame {frame} back through memory: which learned slot gave birth to it and how many frames was it carried?",
+   "placeholders": [
+    "frame",
+    "seq",
+    "slot"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Concrete temporal history.",
+   "docs": [
+    "docs/ground_truth/04_query_lifecycle.md",
+    "docs/ground_truth/deep_dives/DD-06_temporal_dynamics.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "temporal.multi_frame_memory",
+   "title": "More memory frames",
+   "template": "What would memory_num_frames > 1 (F-20, OPP-23) change for occlusion recovery in GT, and why is it not exportable for 1v5r?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Design trade-off.",
+   "docs": [
+    "docs/design_study/queries_temporal/README.md",
+    "docs/design_study/SUMMARY.md",
+    "docs/design_study/1v5r/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "temporal.dt_input",
+   "title": "No Δt input",
+   "template": "The decoder has no Δt or ego-motion input (F-100). Which failure modes does that cause at irregular frame spacing?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Missing inputs limit robustness.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/ground_truth/deep_dives/DD-06_temporal_dynamics.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "temporal.sync",
+   "title": "Sensor synchronisation",
+   "template": "Explain the ±50 ms nearest-neighbour synchronisation (F-104) and how it can bias localisation of fast objects.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Timing errors look like LOC errors.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/ground_truth/deep_dives/DD-01_data_pipeline.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "temporal.coast_gate",
+   "title": "Coasting vs tracking gate",
+   "template": "When does coasting error exceed the 2 m tracking gate (FM-D04, DD08-C6) at this run's frame spacing?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Explains FP+FN pairs in tracking KPIs.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/ground_truth/deep_dives/DD-07_evaluation_pipeline.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "temporal.radar_age",
+   "title": "Radar evidence age",
+   "template": "Radar evidence is ≥ 80 ms old and accumulated over 0.6 s (F-158, F-105). How does that interact with memory propagation?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Sensor age vs memory.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/sensors/radar.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "temporal.fm_fm_t03",
+   "title": "Check FM-T03: Coasting band [0.25, 0.35) never accumulates misses; ghost c",
+   "template": "Failure mode FM-T03 (DD-08): Coasting band [0.25, 0.35) never accumulates misses; ghost continuation. Symptom: FP after the object vanished; ghost tracks. Expected workbench signature: FP/FN temporal_carryover; Tracking score trace in the band after the GT ends. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-T03 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-T03"
+   ]
+  },
+  {
+   "id": "temporal.fm_fm_t04",
+   "title": "Check FM-T04: 256 identical zero memory tokens at the ego origin on frame ",
+   "template": "Failure mode FM-T04 (DD-08): 256 identical zero memory tokens at the ego origin on frame 0. Symptom: FP stack near ego; birth burst; DUP. Expected workbench signature: Detections at frame 0, slot type memory, near ego; Tracking births at frame 0 from memory slots. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-T04 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-T04"
+   ]
+  },
+  {
+   "id": "temporal.fm_fm_t08",
+   "title": "Check FM-T08: Constant-velocity propagation, error grows with Δt²",
+   "template": "Failure mode FM-T08 (DD-08): Constant-velocity propagation, error grows with Δt². Symptom: LOC of memory slots, IDSW, DUP on reacquisition. Expected workbench signature: TRACE before/after compensation; Tracking per-track history. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-T08 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-T08"
+   ]
+  },
+  {
+   "id": "temporal.fm_fm_t10",
+   "title": "Check FM-T10: Memory content not rotated by ego motion",
+   "template": "Failure mode FM-T10 (DD-08): Memory content not rotated by ego motion. Symptom: YAW (and VEL direction) of tracked objects during ego turns. Expected workbench signature: L-vs-T or Compare: yaw error memory vs learned slots, by ego yaw rate (ego yaw from frame poses). Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-T10 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-T10"
+   ]
+  },
+  {
+   "id": "temporal.fm_fm_t11",
+   "title": "Check FM-T11: 3x2 velocity rotation shifts z",
+   "template": "Failure mode FM-T11 (DD-08): 3x2 velocity rotation shifts z. Symptom: LOC (z) of memory slots. Expected workbench signature: per-slot z residual memory vs learned. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-T11 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-T11"
+   ]
+  },
+  {
+   "id": "temporal.fm_fm_t12",
+   "title": "Check FM-T12: Track ages beyond training",
+   "template": "Failure mode FM-T12 (DD-08): Track ages beyond training. Symptom: quality degrading with track age: SIZE/VEL drift, ghost persistence. Expected workbench signature: Tracking: score/size over track age; metrics by age bin. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-T12 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-T12"
+   ]
+  },
+  {
+   "id": "temporal.fm_fm_t15",
+   "title": "Check FM-T15: Only one memory frame",
+   "template": "Failure mode FM-T15 (DD-08): Only one memory frame. Symptom: FRAG after occlusions (no older evidence). Expected workbench signature: via FM-T02. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-T15 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-T15"
+   ]
+  },
+  {
+   "id": "temporal.fm_fm_t16",
+   "title": "Check FM-T16: First-frame rule = \"no track born yet\"; bias on every memory",
+   "template": "Failure mode FM-T16 (DD-08): First-frame rule = \"no track born yet\"; bias on every memory slot incl. background. Symptom: DUP/FP from memory slots (training dynamics). Expected workbench signature: [TR]; indirect via L-vs-T. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-T16 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-T16"
+   ]
+  },
+  {
+   "id": "temporal.fm_fm_t18",
+   "title": "Check FM-T18: Training memory written in train mode by older weights",
+   "template": "Failure mode FM-T18 (DD-08): Training memory written in train mode by older weights. Symptom: CAL of memory slots differs between train and eval. Expected workbench signature: L-vs-T score distributions, eval vs train-mode validation. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-T18 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-T18"
+   ]
+  },
+  {
+   "id": "temporal.fm_fm_t19",
+   "title": "Check FM-T19: State reset disabled or sequence start misflagged",
+   "template": "Failure mode FM-T19 (DD-08): State reset disabled or sequence start misflagged. Symptom: FP ghosts at sequence start; IDs continuing across recordings. Expected workbench signature: Tracking: a track spanning a sequence boundary; frame 0 with non-empty memory. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-T19 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-T19"
+   ]
+  }
+ ],
+ "schema": "gtdebug.prompts",
+ "schema_version": "1.0.0"
+}

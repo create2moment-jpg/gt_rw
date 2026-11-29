@@ -54,7 +54,7 @@ The goal is a competitive edge: understand the sparse-detection head deeply, ana
 | W11 | **Scenario study**: SAE levels and 39 capabilities, operating conditions (2 Hz training vs 15 Hz inference), 14 scenarios, expectation matrix, improvement plan | `scenario_study/` | ✅ Done |
 | W12 | **Sensor player** (Loomy points with all properties, 3D labels, inspection, 83 interpretation hints, no-model/no-GT mode) | `ext/player`, Player tab | ✅ Done on synthetic (`bb4c73f`); real export ⛔ B1 |
 | W13 | **Evidence platform** (owner brief): versioned SQLite state, read-only SQL, cohorts, Wilson CIs, model comparison, FP forensics | `evidence/`, Query & Cohorts tab | ✅ Done on synthetic (`50d15ba`) |
-| W14 | **Studies (no AI) + local AI assistant** (127.0.0.1:8081/v1, prompt library) | `studies/`, Insights tab | 🔵 In progress |
+| W14 | **Studies (no AI) + local AI assistant** (670 studies, 371 prompts, 127.0.0.1:8081/v1 localhost-only) | `studies/`, Insights tab | ✅ Done on synthetic; real local model not yet exercised |
 | W15 | **Loss-balancing study + Training & Loss tool** | `docs/research/loss_balancing_study.md`, Training tab | ✅ Done (`949cffa`) |
 | W16 | **Evaluation and metrics study** | `docs/research/evaluation_study.md` | ✅ Done (`eac6712`) |
 | W17 | **Rerun export** (optional; own GUI stays primary) | backlog | ⬜ To do |

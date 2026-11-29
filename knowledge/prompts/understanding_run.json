@@ -1,0 +1,614 @@
+{
+ "category": "understanding_run",
+ "title": "Understanding the run",
+ "description": "What is this run, what model produced it, how good is it overall.",
+ "prompts": [
+  {
+   "id": "understanding_run.summary",
+   "title": "Summarise this run",
+   "template": "Summarise run {run} (config {config_name}): model profile, capabilities, overall precision/recall and the three most severe study findings. Cite reference code as path:line from the docs, say '(inference)' when you infer, and label each claim as observation, correlation or hypothesis.",
+   "placeholders": [
+    "config_name",
+    "run"
+   ],
+   "context": [
+    "run",
+    "summary",
+    "findings",
+    "docs"
+   ],
+   "why": "A grounded first read of a new run.",
+   "docs": [
+    "docs/ground_truth/01_architecture_overview.md",
+    "backend/README.md",
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.capabilities",
+   "title": "What can be analysed for this run?",
+   "template": "Given the profile of run {run}, which workbench views and studies are available and which are unavailable (and why)? Use the capability table in schemas/README.md.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run"
+   ],
+   "why": "Avoids looking for data the capture does not have.",
+   "docs": [
+    "schemas/README.md",
+    "docs/decisions/0002-config-agnostic-workbench.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.top_findings",
+   "title": "Explain the top findings",
+   "template": "Explain the five highest-ranked study findings of run {run} to an engineer new to the model. For each: what was measured, the evidence level, which F-/FM-/DC- ids it relates to, and the next check.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Turns a ranked list into an investigation plan.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.plan",
+   "title": "Investigation plan",
+   "template": "Using the findings of run {run} and the diagnostic flowchart in DD-08 §8, write a step-by-step investigation plan (max 8 steps) with the workbench tab to use at each step.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Structured next steps instead of ad-hoc browsing.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "features/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.model_notes",
+   "title": "Model notes",
+   "template": "The manifest of run {run} carries model notes. Explain each note, where it comes from in the code, and which views it affects.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "docs"
+   ],
+   "why": "Model knowledge travels with the data.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "schemas/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.gt_vs_1v5r",
+   "title": "Which consumer is this?",
+   "template": "Is run {run} (config {config_name}) the offline GT model or the online 1v5r model? List the architectural differences that matter when reading its results.",
+   "placeholders": [
+    "config_name",
+    "run"
+   ],
+   "context": [
+    "run",
+    "docs"
+   ],
+   "why": "GT and 1v5r need different conclusions.",
+   "docs": [
+    "docs/ground_truth/01_architecture_overview.md",
+    "docs/online_1v5r/01_architecture_overview.md",
+    "docs/design_study/1v5r/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.no_gt",
+   "title": "Working without GT",
+   "template": "Run {run} may have no ground truth. Which studies and views still give evidence without GT, and what can and cannot be concluded from them?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings"
+   ],
+   "why": "No-GT runs need different reasoning.",
+   "docs": [
+    "docs/architecture/EVIDENCE_PLATFORM_DESIGN.md",
+    "features/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.per_class",
+   "title": "Per-class picture",
+   "template": "Describe the per-class precision and recall of run {run}. Which class is weakest, and which mechanisms in DD-08 §7 are most likely for that class?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "summary",
+    "docs"
+   ],
+   "why": "Class-specific weaknesses have class-specific causes.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.calibration",
+   "title": "Is the score calibrated?",
+   "template": "Interpret the calibration of run {run} (sc.ece and the Overview reliability curve). What does over- or under-confidence imply for choosing the score threshold?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "summary",
+    "findings",
+    "docs"
+   ],
+   "why": "Threshold choice depends on calibration.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-07_evaluation_pipeline.md",
+    "docs/ground_truth/06_training_and_losses.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.worst_frames",
+   "title": "Worst frames",
+   "template": "List what the worst frames of run {run} have in common (density, range, ego motion, slot kinds) and which scenario of scenario_study they resemble.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "summary",
+    "findings",
+    "docs"
+   ],
+   "why": "Patterns over worst frames point at scenarios.",
+   "docs": [
+    "scenario_study/02_operating_conditions.md",
+    "scenario_study/03_expectation_matrix.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.glossary",
+   "title": "Explain the vocabulary",
+   "template": "Explain these terms as used in this workspace: learned query, memory token, memory selection, eviction, explicit death, DN query, ignore box, top-K decode. Keep each to two sentences.",
+   "placeholders": [],
+   "context": [
+    "docs"
+   ],
+   "why": "Shared vocabulary for the team.",
+   "docs": [
+    "docs/ground_truth/10_glossary.md",
+    "docs/ground_truth/04_query_lifecycle.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.free",
+   "title": "Free question about the run",
+   "template": "{question} (Answer for run {run}; ground every claim in the provided context and docs.)",
+   "placeholders": [
+    "question",
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Free-form question with run context.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/ground_truth/09_code_navigation.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.study_explain",
+   "title": "Explain one study",
+   "template": "Explain study {study_id}: what it computes, how to read it, why it matters for this model, and what would make its finding a false alarm.",
+   "placeholders": [
+    "study_id"
+   ],
+   "context": [
+    "findings",
+    "docs"
+   ],
+   "why": "Understand a study before trusting it.",
+   "docs": [
+    "backend/README.md",
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.finding_explain",
+   "title": "Explain one finding",
+   "template": "Explain the finding '{finding_title}' of study {study_id} for run {run}. Which mechanisms could produce it (with FM-/F- ids) and which single experiment would discriminate between them?",
+   "placeholders": [
+    "finding_title",
+    "run",
+    "study_id"
+   ],
+   "context": [
+    "findings",
+    "run",
+    "docs"
+   ],
+   "why": "From a number to a testable hypothesis.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.compare_brief",
+   "title": "Brief comparison with run B",
+   "template": "Compare run {run} with run {run_b}: totals, per class, FP hypotheses, track end reasons. Which changes are real (enough samples) and which could be noise?",
+   "placeholders": [
+    "run",
+    "run_b"
+   ],
+   "context": [
+    "run",
+    "compare",
+    "findings"
+   ],
+   "why": "Quick A/B reading with uncertainty in mind.",
+   "docs": [
+    "features/README.md",
+    "docs/ground_truth/deep_dives/DD-07_evaluation_pipeline.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.data_sanity",
+   "title": "Data sanity before analysis",
+   "template": "Before trusting results of run {run}: which data/label sanity studies flagged issues (box cap F-98, ignore boxes, timestamps, poses) and how could they distort the metrics?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Garbage in, garbage out.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/ground_truth/deep_dives/DD-01_data_pipeline.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.operating_conditions",
+   "title": "Operating conditions covered",
+   "template": "Which operating conditions of scenario_study/02_operating_conditions.md does run {run} cover (speeds, density, range), judged from the study breakdowns?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Know what the run can and cannot say.",
+   "docs": [
+    "scenario_study/02_operating_conditions.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.capture_level",
+   "title": "Capture level limits",
+   "template": "What does the capture level of run {run} include and what is missing for deeper analysis (sampling tensors, attention, embeddings, feature maps)?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "docs"
+   ],
+   "why": "Plan the next capture.",
+   "docs": [
+    "schemas/README.md",
+    "features/model_capture.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.kpi_story",
+   "title": "One-paragraph status",
+   "template": "Write a one-paragraph status for run {run} suitable for a team update: headline metrics, top two issues with evidence, and the next experiment. No claims beyond the context.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "summary",
+    "findings"
+   ],
+   "why": "Communicable summary.",
+   "docs": [
+    "features/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.triage_match",
+   "title": "Which triage items are visible?",
+   "template": "Which items of the 11_findings Triage (top 10 for GT, top 5 for 1v5r) can be observed or ruled out with run {run}'s data and studies?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Connects the run to the known-issue register.",
+   "docs": [
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.category_query_slots",
+   "title": "Explain the query and slot findings",
+   "template": "Explain the query and slot study findings of run {run}: what they measure, which are severe, which may be artefacts of small samples, and which DD-08 mechanisms they point to.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Category-level reading of the query and slot studies.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "backend/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.category_scores",
+   "title": "Explain the score and calibration findings",
+   "template": "Explain the score and calibration study findings of run {run}: what they measure, which are severe, which may be artefacts of small samples, and which DD-08 mechanisms they point to.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Category-level reading of the score and calibration studies.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "backend/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.category_layers",
+   "title": "Explain the decoder-layer findings",
+   "template": "Explain the decoder-layer study findings of run {run}: what they measure, which are severe, which may be artefacts of small samples, and which DD-08 mechanisms they point to.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Category-level reading of the decoder-layer studies.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "backend/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.category_sampling",
+   "title": "Explain the sampling findings",
+   "template": "Explain the sampling study findings of run {run}: what they measure, which are severe, which may be artefacts of small samples, and which DD-08 mechanisms they point to.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Category-level reading of the sampling studies.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "backend/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.category_attention",
+   "title": "Explain the self-attention findings",
+   "template": "Explain the self-attention study findings of run {run}: what they measure, which are severe, which may be artefacts of small samples, and which DD-08 mechanisms they point to.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Category-level reading of the self-attention studies.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "backend/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.category_temporal",
+   "title": "Explain the temporal and tracking findings",
+   "template": "Explain the temporal and tracking study findings of run {run}: what they measure, which are severe, which may be artefacts of small samples, and which DD-08 mechanisms they point to.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Category-level reading of the temporal and tracking studies.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "backend/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.category_errors",
+   "title": "Explain the detection error findings",
+   "template": "Explain the detection error study findings of run {run}: what they measure, which are severe, which may be artefacts of small samples, and which DD-08 mechanisms they point to.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Category-level reading of the detection error studies.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "backend/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.category_duplicates",
+   "title": "Explain the duplicate findings",
+   "template": "Explain the duplicate study findings of run {run}: what they measure, which are severe, which may be artefacts of small samples, and which DD-08 mechanisms they point to.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Category-level reading of the duplicate studies.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "backend/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.category_breakdowns",
+   "title": "Explain the breakdown findings",
+   "template": "Explain the breakdown study findings of run {run}: what they measure, which are severe, which may be artefacts of small samples, and which DD-08 mechanisms they point to.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Category-level reading of the breakdown studies.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "backend/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.category_sensors",
+   "title": "Explain the sensor findings",
+   "template": "Explain the sensor study findings of run {run}: what they measure, which are severe, which may be artefacts of small samples, and which DD-08 mechanisms they point to.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Category-level reading of the sensor studies.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "backend/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.category_comparison",
+   "title": "Explain the comparison findings",
+   "template": "Explain the comparison study findings of run {run}: what they measure, which are severe, which may be artefacts of small samples, and which DD-08 mechanisms they point to.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Category-level reading of the comparison studies.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "backend/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "understanding_run.category_data_sanity",
+   "title": "Explain the data sanity findings",
+   "template": "Explain the data sanity study findings of run {run}: what they measure, which are severe, which may be artefacts of small samples, and which DD-08 mechanisms they point to.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Category-level reading of the data sanity studies.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "backend/README.md"
+   ],
+   "refs": []
+  }
+ ],
+ "schema": "gtdebug.prompts",
+ "schema_version": "1.0.0"
+}

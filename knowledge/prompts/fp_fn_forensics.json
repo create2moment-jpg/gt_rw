@@ -1,0 +1,893 @@
+{
+ "category": "fp_fn_forensics",
+ "title": "FP / FN forensics",
+ "description": "Why a detection is false or an object was missed, evidence first.",
+ "prompts": [
+  {
+   "id": "fp_fn_forensics.hyp_duplicate_explain",
+   "title": "Explain the 'duplicate' hypothesis",
+   "template": "Detection {det_id} in {seq} frame {frame} of run {run} carries the 'duplicate' hypothesis (a TP of the same class within the duplicate distance). Using the evidence JSON, judge whether the hypothesis holds, list competing explanations, and name the workbench view that would decide.",
+   "placeholders": [
+    "det_id",
+    "frame",
+    "run",
+    "seq"
+   ],
+   "context": [
+    "selection",
+    "run",
+    "docs"
+   ],
+   "why": "The 'duplicate' rule is a suggestion; this asks for a judgement with evidence.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/design_study/queries_temporal/README.md",
+    "docs/ground_truth/07_inference_and_tracking.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.hyp_duplicate_mechanisms",
+   "title": "Mechanisms behind 'duplicate' FPs",
+   "template": "In run {run}, which code mechanisms (FM-/F- ids from DD-08) typically produce FPs with the 'duplicate' hypothesis, and which of them are consistent with the bd.hyp_duplicate.* breakdown findings?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "findings",
+    "run",
+    "docs"
+   ],
+   "why": "From a rule to code mechanisms.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/design_study/queries_temporal/README.md",
+    "docs/ground_truth/07_inference_and_tracking.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.hyp_duplicate_fix",
+   "title": "Reduce 'duplicate' FPs",
+   "template": "Propose the two most promising changes to reduce 'duplicate' FPs for the GT model, each with cost, risk, 1v5r effect, and an experiment with a workbench statistic.",
+   "placeholders": [],
+   "context": [
+    "findings",
+    "docs"
+   ],
+   "why": "Fix proposals in the format of AGENTS.md §4.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/design_study/queries_temporal/README.md",
+    "docs/ground_truth/07_inference_and_tracking.md",
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.hyp_localization_explain",
+   "title": "Explain the 'localization' hypothesis",
+   "template": "Detection {det_id} in {seq} frame {frame} of run {run} carries the 'localization' hypothesis (the nearest same-class GT just beyond the match distance). Using the evidence JSON, judge whether the hypothesis holds, list competing explanations, and name the workbench view that would decide.",
+   "placeholders": [
+    "det_id",
+    "frame",
+    "run",
+    "seq"
+   ],
+   "context": [
+    "selection",
+    "run",
+    "docs"
+   ],
+   "why": "The 'localization' rule is a suggestion; this asks for a judgement with evidence.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/design_study/fusion_decoder/README.md",
+    "docs/ground_truth/05_feature_extraction_and_sampling.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.hyp_localization_mechanisms",
+   "title": "Mechanisms behind 'localization' FPs",
+   "template": "In run {run}, which code mechanisms (FM-/F- ids from DD-08) typically produce FPs with the 'localization' hypothesis, and which of them are consistent with the bd.hyp_localization.* breakdown findings?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "findings",
+    "run",
+    "docs"
+   ],
+   "why": "From a rule to code mechanisms.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/design_study/fusion_decoder/README.md",
+    "docs/ground_truth/05_feature_extraction_and_sampling.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.hyp_localization_fix",
+   "title": "Reduce 'localization' FPs",
+   "template": "Propose the two most promising changes to reduce 'localization' FPs for the GT model, each with cost, risk, 1v5r effect, and an experiment with a workbench statistic.",
+   "placeholders": [],
+   "context": [
+    "findings",
+    "docs"
+   ],
+   "why": "Fix proposals in the format of AGENTS.md §4.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/design_study/fusion_decoder/README.md",
+    "docs/ground_truth/05_feature_extraction_and_sampling.md",
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.hyp_class_confusion_explain",
+   "title": "Explain the 'class_confusion' hypothesis",
+   "template": "Detection {det_id} in {seq} frame {frame} of run {run} carries the 'class_confusion' hypothesis (an other-class GT at the position). Using the evidence JSON, judge whether the hypothesis holds, list competing explanations, and name the workbench view that would decide.",
+   "placeholders": [
+    "det_id",
+    "frame",
+    "run",
+    "seq"
+   ],
+   "context": [
+    "selection",
+    "run",
+    "docs"
+   ],
+   "why": "The 'class_confusion' rule is a suggestion; this asks for a judgement with evidence.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/ground_truth/06_training_and_losses.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.hyp_class_confusion_mechanisms",
+   "title": "Mechanisms behind 'class_confusion' FPs",
+   "template": "In run {run}, which code mechanisms (FM-/F- ids from DD-08) typically produce FPs with the 'class_confusion' hypothesis, and which of them are consistent with the bd.hyp_class_confusion.* breakdown findings?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "findings",
+    "run",
+    "docs"
+   ],
+   "why": "From a rule to code mechanisms.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/ground_truth/06_training_and_losses.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.hyp_class_confusion_fix",
+   "title": "Reduce 'class_confusion' FPs",
+   "template": "Propose the two most promising changes to reduce 'class_confusion' FPs for the GT model, each with cost, risk, 1v5r effect, and an experiment with a workbench statistic.",
+   "placeholders": [],
+   "context": [
+    "findings",
+    "docs"
+   ],
+   "why": "Fix proposals in the format of AGENTS.md §4.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/ground_truth/06_training_and_losses.md",
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.hyp_background_explain",
+   "title": "Explain the 'background' hypothesis",
+   "template": "Detection {det_id} in {seq} frame {frame} of run {run} carries the 'background' hypothesis (no GT within the background radius). Using the evidence JSON, judge whether the hypothesis holds, list competing explanations, and name the workbench view that would decide.",
+   "placeholders": [
+    "det_id",
+    "frame",
+    "run",
+    "seq"
+   ],
+   "context": [
+    "selection",
+    "run",
+    "docs"
+   ],
+   "why": "The 'background' rule is a suggestion; this asks for a judgement with evidence.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/sensors/lidar.md",
+    "docs/sensors/radar.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.hyp_background_mechanisms",
+   "title": "Mechanisms behind 'background' FPs",
+   "template": "In run {run}, which code mechanisms (FM-/F- ids from DD-08) typically produce FPs with the 'background' hypothesis, and which of them are consistent with the bd.hyp_background.* breakdown findings?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "findings",
+    "run",
+    "docs"
+   ],
+   "why": "From a rule to code mechanisms.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/sensors/lidar.md",
+    "docs/sensors/radar.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.hyp_background_fix",
+   "title": "Reduce 'background' FPs",
+   "template": "Propose the two most promising changes to reduce 'background' FPs for the GT model, each with cost, risk, 1v5r effect, and an experiment with a workbench statistic.",
+   "placeholders": [],
+   "context": [
+    "findings",
+    "docs"
+   ],
+   "why": "Fix proposals in the format of AGENTS.md §4.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/sensors/lidar.md",
+    "docs/sensors/radar.md",
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.hyp_temporal_carryover_explain",
+   "title": "Explain the 'temporal_carryover' hypothesis",
+   "template": "Detection {det_id} in {seq} frame {frame} of run {run} carries the 'temporal_carryover' hypothesis (a memory slot whose parent was not TP in the previous frame). Using the evidence JSON, judge whether the hypothesis holds, list competing explanations, and name the workbench view that would decide.",
+   "placeholders": [
+    "det_id",
+    "frame",
+    "run",
+    "seq"
+   ],
+   "context": [
+    "selection",
+    "run",
+    "docs"
+   ],
+   "why": "The 'temporal_carryover' rule is a suggestion; this asks for a judgement with evidence.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/ground_truth/deep_dives/DD-06_temporal_dynamics.md",
+    "docs/ground_truth/07_inference_and_tracking.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.hyp_temporal_carryover_mechanisms",
+   "title": "Mechanisms behind 'temporal_carryover' FPs",
+   "template": "In run {run}, which code mechanisms (FM-/F- ids from DD-08) typically produce FPs with the 'temporal_carryover' hypothesis, and which of them are consistent with the bd.hyp_temporal_carryover.* breakdown findings?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "findings",
+    "run",
+    "docs"
+   ],
+   "why": "From a rule to code mechanisms.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/ground_truth/deep_dives/DD-06_temporal_dynamics.md",
+    "docs/ground_truth/07_inference_and_tracking.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.hyp_temporal_carryover_fix",
+   "title": "Reduce 'temporal_carryover' FPs",
+   "template": "Propose the two most promising changes to reduce 'temporal_carryover' FPs for the GT model, each with cost, risk, 1v5r effect, and an experiment with a workbench statistic.",
+   "placeholders": [],
+   "context": [
+    "findings",
+    "docs"
+   ],
+   "why": "Fix proposals in the format of AGENTS.md §4.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/ground_truth/deep_dives/DD-06_temporal_dynamics.md",
+    "docs/ground_truth/07_inference_and_tracking.md",
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.hyp_fov_border_explain",
+   "title": "Explain the 'fov_border' hypothesis",
+   "template": "Detection {det_id} in {seq} frame {frame} of run {run} carries the 'fov_border' hypothesis (the sample point valid in at most one camera). Using the evidence JSON, judge whether the hypothesis holds, list competing explanations, and name the workbench view that would decide.",
+   "placeholders": [
+    "det_id",
+    "frame",
+    "run",
+    "seq"
+   ],
+   "context": [
+    "selection",
+    "run",
+    "docs"
+   ],
+   "why": "The 'fov_border' rule is a suggestion; this asks for a judgement with evidence.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/design_study/fusion_decoder/README.md",
+    "docs/ground_truth/05_feature_extraction_and_sampling.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.hyp_fov_border_mechanisms",
+   "title": "Mechanisms behind 'fov_border' FPs",
+   "template": "In run {run}, which code mechanisms (FM-/F- ids from DD-08) typically produce FPs with the 'fov_border' hypothesis, and which of them are consistent with the bd.hyp_fov_border.* breakdown findings?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "findings",
+    "run",
+    "docs"
+   ],
+   "why": "From a rule to code mechanisms.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/design_study/fusion_decoder/README.md",
+    "docs/ground_truth/05_feature_extraction_and_sampling.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.hyp_fov_border_fix",
+   "title": "Reduce 'fov_border' FPs",
+   "template": "Propose the two most promising changes to reduce 'fov_border' FPs for the GT model, each with cost, risk, 1v5r effect, and an experiment with a workbench statistic.",
+   "placeholders": [],
+   "context": [
+    "findings",
+    "docs"
+   ],
+   "why": "Fix proposals in the format of AGENTS.md §4.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/design_study/fusion_decoder/README.md",
+    "docs/ground_truth/05_feature_extraction_and_sampling.md",
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.hyp_late_layer_rise_explain",
+   "title": "Explain the 'late_layer_rise' hypothesis",
+   "template": "Detection {det_id} in {seq} frame {frame} of run {run} carries the 'late_layer_rise' hypothesis (the score crossing the threshold only in later layers). Using the evidence JSON, judge whether the hypothesis holds, list competing explanations, and name the workbench view that would decide.",
+   "placeholders": [
+    "det_id",
+    "frame",
+    "run",
+    "seq"
+   ],
+   "context": [
+    "selection",
+    "run",
+    "docs"
+   ],
+   "why": "The 'late_layer_rise' rule is a suggestion; this asks for a judgement with evidence.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/ground_truth/04_query_lifecycle.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.hyp_late_layer_rise_mechanisms",
+   "title": "Mechanisms behind 'late_layer_rise' FPs",
+   "template": "In run {run}, which code mechanisms (FM-/F- ids from DD-08) typically produce FPs with the 'late_layer_rise' hypothesis, and which of them are consistent with the bd.hyp_late_layer_rise.* breakdown findings?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "findings",
+    "run",
+    "docs"
+   ],
+   "why": "From a rule to code mechanisms.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/ground_truth/04_query_lifecycle.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.hyp_late_layer_rise_fix",
+   "title": "Reduce 'late_layer_rise' FPs",
+   "template": "Propose the two most promising changes to reduce 'late_layer_rise' FPs for the GT model, each with cost, risk, 1v5r effect, and an experiment with a workbench statistic.",
+   "placeholders": [],
+   "context": [
+    "findings",
+    "docs"
+   ],
+   "why": "Fix proposals in the format of AGENTS.md §4.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/ground_truth/04_query_lifecycle.md",
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.hyp_ignore_region_explain",
+   "title": "Explain the 'ignore_region' hypothesis",
+   "template": "Detection {det_id} in {seq} frame {frame} of run {run} carries the 'ignore_region' hypothesis (the centre inside an ignore box). Using the evidence JSON, judge whether the hypothesis holds, list competing explanations, and name the workbench view that would decide.",
+   "placeholders": [
+    "det_id",
+    "frame",
+    "run",
+    "seq"
+   ],
+   "context": [
+    "selection",
+    "run",
+    "docs"
+   ],
+   "why": "The 'ignore_region' rule is a suggestion; this asks for a judgement with evidence.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/ground_truth/06_training_and_losses.md",
+    "docs/ground_truth/deep_dives/DD-07_evaluation_pipeline.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.hyp_ignore_region_mechanisms",
+   "title": "Mechanisms behind 'ignore_region' FPs",
+   "template": "In run {run}, which code mechanisms (FM-/F- ids from DD-08) typically produce FPs with the 'ignore_region' hypothesis, and which of them are consistent with the bd.hyp_ignore_region.* breakdown findings?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "findings",
+    "run",
+    "docs"
+   ],
+   "why": "From a rule to code mechanisms.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/ground_truth/06_training_and_losses.md",
+    "docs/ground_truth/deep_dives/DD-07_evaluation_pipeline.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.hyp_ignore_region_fix",
+   "title": "Reduce 'ignore_region' FPs",
+   "template": "Propose the two most promising changes to reduce 'ignore_region' FPs for the GT model, each with cost, risk, 1v5r effect, and an experiment with a workbench statistic.",
+   "placeholders": [],
+   "context": [
+    "findings",
+    "docs"
+   ],
+   "why": "Fix proposals in the format of AGENTS.md §4.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/ground_truth/06_training_and_losses.md",
+    "docs/ground_truth/deep_dives/DD-07_evaluation_pipeline.md",
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.fp_card",
+   "title": "Explain this FP",
+   "template": "Explain why detection {det_id} (slot {slot}, {slot_kind}) in {seq} frame {frame} of run {run} is a false positive. Use the evidence card JSON (hypotheses, layer scores, sampling, lineage). Separate observation, correlation and hypothesis.",
+   "placeholders": [
+    "det_id",
+    "frame",
+    "run",
+    "seq",
+    "slot",
+    "slot_kind"
+   ],
+   "context": [
+    "selection",
+    "run",
+    "docs"
+   ],
+   "why": "The core forensic question.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/ground_truth/09_code_navigation.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.fn_card",
+   "title": "Explain this miss",
+   "template": "GT box {gt_id} ({cls}) in {seq} frame {frame} of run {run} is a false negative. Using the evidence (nearest detections, scores, range, camera visibility), classify it: no candidate, below threshold, or taken/misclassified, and give the likely mechanism.",
+   "placeholders": [
+    "cls",
+    "frame",
+    "gt_id",
+    "run",
+    "seq"
+   ],
+   "context": [
+    "selection",
+    "run",
+    "docs"
+   ],
+   "why": "Classifying misses decides the fix.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/ground_truth/09_code_navigation.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.fp_disambiguate",
+   "title": "What capture would disambiguate?",
+   "template": "For detection {det_id} in {seq} frame {frame}, which additional capture (tensors, capture level, sensor export) would disambiguate between its hypotheses?",
+   "placeholders": [
+    "det_id",
+    "frame",
+    "seq"
+   ],
+   "context": [
+    "selection",
+    "docs"
+   ],
+   "why": "Turns uncertainty into a capture request.",
+   "docs": [
+    "schemas/README.md",
+    "features/model_capture.md",
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.fp_lineage",
+   "title": "Follow the lineage",
+   "template": "Detection {det_id} comes from slot {slot}. Using its lineage, describe its history (birth slot, frames carried, scores) and whether it is a ghost continuation (FM-T03).",
+   "placeholders": [
+    "det_id",
+    "slot"
+   ],
+   "context": [
+    "selection",
+    "docs"
+   ],
+   "why": "Temporal FPs need history.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-06_temporal_dynamics.md",
+    "docs/ground_truth/07_inference_and_tracking.md",
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.fp_layers",
+   "title": "Layer evolution of an FP",
+   "template": "Describe the decoder-layer evolution (score, class, centre) of detection {det_id}. At which layer does it become an FP, and what does that suggest?",
+   "placeholders": [
+    "det_id"
+   ],
+   "context": [
+    "selection",
+    "docs"
+   ],
+   "why": "Layer-wise view of an error.",
+   "docs": [
+    "docs/ground_truth/04_query_lifecycle.md",
+    "docs/design_study/fusion_decoder/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.fp_sampling",
+   "title": "Where did this FP look?",
+   "template": "Using the sampling data of slot {slot} at layer {layer}, describe where it sampled in each camera and in BEV, which cameras were valid and how large the out-of-view contribution was (F-10).",
+   "placeholders": [
+    "layer",
+    "slot"
+   ],
+   "context": [
+    "selection",
+    "docs"
+   ],
+   "why": "Sensor evidence for an FP.",
+   "docs": [
+    "docs/ground_truth/05_feature_extraction_and_sampling.md",
+    "docs/design_study/fusion_decoder/README.md",
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.fp_attention",
+   "title": "Did the duplicate see its twin?",
+   "template": "For detection {det_id} (slot {slot}), does its self-attention top-K include the TP it duplicates? What does that say about duplicate suppression (FM-Q05, FM-T05)?",
+   "placeholders": [
+    "det_id",
+    "slot"
+   ],
+   "context": [
+    "selection",
+    "docs"
+   ],
+   "why": "Self-attention is the only suppression without NMS.",
+   "docs": [
+    "docs/ground_truth/04_query_lifecycle.md",
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.fn_far",
+   "title": "Far-range misses",
+   "template": "Run {run} misses many objects at {range_bin}. Which sensor and model mechanisms (FM-S02, FM-Q01, FM-Q02, F-131) explain far-range FNs, and what would you measure next?",
+   "placeholders": [
+    "range_bin",
+    "run"
+   ],
+   "context": [
+    "findings",
+    "docs"
+   ],
+   "why": "Long range is a known GT weakness.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/sensors/lidar.md",
+    "scenario_study/scenarios/SC-12_long_range.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.fn_dense",
+   "title": "Misses in dense scenes",
+   "template": "Run {run} shows FNs in dense frames. Using F-01 (top-256 decode), F-32 (eviction) and F-98 (box cap), which explanation fits the evidence best?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "findings",
+    "docs"
+   ],
+   "why": "Capacity effects masquerade as model errors.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "scenario_study/scenarios/SC-09_dense_traffic_capacity.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.fn_after_track_end",
+   "title": "Misses after a track ended",
+   "template": "GT {gt_id} is missed after its track ended. Was the track evicted or explicitly killed, and why is reacquisition slow (FM-T14)?",
+   "placeholders": [
+    "gt_id"
+   ],
+   "context": [
+    "selection",
+    "findings",
+    "docs"
+   ],
+   "why": "FNs caused by tracking.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-06_temporal_dynamics.md",
+    "docs/ground_truth/07_inference_and_tracking.md",
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.fp_near_ego",
+   "title": "FPs near the ego",
+   "template": "Run {run} has FPs within a few metres of the ego. Distinguish ego returns (FM-S06), the frame-0 memory stack (FM-T04) and zero-padded ignore rows (FM-L06) using the evidence.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Three mechanisms with the same symptom.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/ground_truth/deep_dives/DD-06_temporal_dynamics.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.fp_static",
+   "title": "Persistent FPs at fixed positions",
+   "template": "The de.persistent_fp study found world-fixed FP clusters. What static structures typically cause them for lidar and radar (FM-S04, FM-S15), and what sensor evidence would confirm?",
+   "placeholders": [],
+   "context": [
+    "findings",
+    "docs"
+   ],
+   "why": "Static clutter is a classic ghost source.",
+   "docs": [
+    "docs/sensors/lidar.md",
+    "docs/sensors/radar.md",
+    "scenario_study/scenarios/SC-04_clutter_and_ghost_false_positives.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.unexplained",
+   "title": "Unexplained FPs",
+   "template": "Look at the unexplained FPs of run {run} (no hypothesis fired). What do the examples have in common, and propose a new hypothesis rule with its evidence fields.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "findings",
+    "docs"
+   ],
+   "why": "Grows the rule set where it is blind.",
+   "docs": [
+    "backend/README.md",
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.high_score_fp",
+   "title": "Confident FPs",
+   "template": "Explain the highest-scoring FPs of run {run}. Why would the model be confident here, and which training mechanism (FM-L01, FM-L02, FM-L10) could cause it?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "findings",
+    "docs"
+   ],
+   "why": "Confident FPs are the most harmful.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/ground_truth/06_training_and_losses.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.fp_velocity",
+   "title": "Moving FPs next to moving objects",
+   "template": "FPs near moving GT also carry velocity in run {run}. Explain the F-49 mechanism (negative DN queries trained toward GT motion) and how to test it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "findings",
+    "docs"
+   ],
+   "why": "Links a training bug to an inference symptom.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/ground_truth/06_training_and_losses.md",
+    "docs/ground_truth/deep_dives/DD-04_math_appendix.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.class_confusion_pair",
+   "title": "A specific class confusion",
+   "template": "Detections of class {cls} are often confused with another class in run {run}. Which features would separate them and which loss/label issues could cause the confusion?",
+   "placeholders": [
+    "cls",
+    "run"
+   ],
+   "context": [
+    "findings",
+    "docs"
+   ],
+   "why": "Targeted class-confusion analysis.",
+   "docs": [
+    "docs/ground_truth/06_training_and_losses.md",
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.loc_bias",
+   "title": "Localisation bias",
+   "template": "TP residuals in run {run} show a lateral/longitudinal bias. Which mechanisms (FM-S07 time offset, FM-S17 radar smear, FM-T08 CV propagation) fit, and how does the bias vary with speed?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "findings",
+    "docs"
+   ],
+   "why": "Biases reveal timing/geometry problems.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/ground_truth/deep_dives/DD-06_temporal_dynamics.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.size_bias",
+   "title": "Size errors of large vehicles",
+   "template": "Large vehicles in run {run} have size errors. Explain FM-Q03 (one sampling point) and FM-L11 (L1 on log size), and propose an ablation.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "findings",
+    "docs"
+   ],
+   "why": "Large-object quality matters for GT.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/design_study/fusion_decoder/README.md",
+    "scenario_study/scenarios/SC-13_large_articulated_vehicles.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.yaw_flips",
+   "title": "Heading flips",
+   "template": "Some TPs in run {run} have 180° heading flips. Explain why sin/cos regression produces flips on symmetric objects and how a direction-aware loss would help.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "findings",
+    "docs"
+   ],
+   "why": "Yaw flips hurt tracking and size.",
+   "docs": [
+    "docs/ground_truth/06_training_and_losses.md",
+    "docs/ground_truth/deep_dives/DD-04_math_appendix.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.fp_ignore",
+   "title": "FPs near ignore boxes",
+   "template": "FPs just outside ignore boxes: explain the radial ignore tolerance (F-85, FM-L07) and whether these FPs are real errors or evaluation artefacts.",
+   "placeholders": [],
+   "context": [
+    "findings",
+    "docs"
+   ],
+   "why": "Separate eval artefacts from model errors.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/ground_truth/deep_dives/DD-07_evaluation_pipeline.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "fp_fn_forensics.error_cluster",
+   "title": "Cluster the errors",
+   "template": "Group the FPs and FNs of run {run} into at most five clusters by their evidence (range, slot kind, hypothesis, frame position) and name a mechanism per cluster.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "findings",
+    "summary",
+    "docs"
+   ],
+   "why": "Clusters scale better than single cases.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": []
+  }
+ ],
+ "schema": "gtdebug.prompts",
+ "schema_version": "1.0.0"
+}

@@ -1,0 +1,558 @@
+{
+ "category": "query_behaviour",
+ "title": "Query behaviour",
+ "description": "Learned, memory and radar slots, anchors, layers and self-attention.",
+ "prompts": [
+  {
+   "id": "query_behaviour.slot_kinds",
+   "title": "Learned vs memory vs radar",
+   "template": "Compare how learned, memory and radar slots behave in run {run} (detection share, precision, calibration, localisation). What does the difference say about the temporal pipeline?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Slot groups have different failure modes.",
+   "docs": [
+    "docs/ground_truth/04_query_lifecycle.md",
+    "docs/design_study/queries_temporal/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "query_behaviour.anchor_coverage",
+   "title": "Anchor coverage",
+   "template": "Using qs.learned_coverage_holes and qs.ref_point_density, are there regions where learned anchors cannot reach objects (F-13 ±10 m clip, F-14 unconstrained anchors)?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Coverage holes cause unfixable FNs.",
+   "docs": [
+    "docs/design_study/queries_temporal/README.md",
+    "docs/ground_truth/11_findings.md",
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "query_behaviour.stuck_slots",
+   "title": "Stuck slots",
+   "template": "Some slots fire FPs in many frames (qs.persistent_fp_slots). Is that a stuck anchor or static structure? How would you tell from the data?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Persistent per-slot FPs have two very different causes.",
+   "docs": [
+    "docs/ground_truth/04_query_lifecycle.md",
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "query_behaviour.memory_occupancy",
+   "title": "Memory occupancy",
+   "template": "How full is the memory of run {run} (qs.memory_occupancy), and at what occupancy do evictions of live tracks become likely (F-32)?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Capacity planning for memory.",
+   "docs": [
+    "docs/design_study/queries_temporal/README.md",
+    "docs/ground_truth/deep_dives/DD-06_temporal_dynamics.md",
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "query_behaviour.frame0",
+   "title": "Frame-0 memory",
+   "template": "Explain the frame-0 memory stack (FM-T04, DC-Q-12): what the 256 zero tokens do and which symptoms appear in run {run}.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Sequence starts are special.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-06_temporal_dynamics.md",
+    "docs/design_study/queries_temporal/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "query_behaviour.query_type_embedding",
+   "title": "Missing memory type embedding",
+   "template": "Memory queries have no query-type embedding (F-46). How does that affect duplicate formation and self-attention between learned and memory copies?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "An architectural gap with a measurable signature.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/ground_truth/04_query_lifecycle.md",
+    "docs/design_study/fusion_decoder/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "query_behaviour.slot_lifecycle",
+   "title": "Life of a query slot",
+   "template": "Walk through the lifecycle of slot {slot} in {seq} frame {frame}: where its reference point comes from, how it is refined over layers, whether it enters memory.",
+   "placeholders": [
+    "frame",
+    "seq",
+    "slot"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Concrete understanding of the query pipeline.",
+   "docs": [
+    "docs/ground_truth/04_query_lifecycle.md",
+    "docs/ground_truth/deep_dives/DD-02_one_frame_worked_example.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "query_behaviour.layers_refine",
+   "title": "Do later layers refine?",
+   "template": "From ld.layer_convergence and ld.centre_displacement, do later decoder layers refine localisation in run {run}? Relate to F-13 (no iterative reference refinement).",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Tests a known architectural limit.",
+   "docs": [
+    "docs/design_study/fusion_decoder/README.md",
+    "docs/ground_truth/11_findings.md",
+    "docs/ground_truth/deep_dives/DD-04_math_appendix.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "query_behaviour.late_rise",
+   "title": "Late layer rise",
+   "template": "Many detections cross the threshold only in later layers. Are they mostly FPs here, and what does that imply for using intermediate layer scores?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Layer-wise scores as a quality signal.",
+   "docs": [
+    "docs/ground_truth/04_query_lifecycle.md",
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "query_behaviour.class_flips",
+   "title": "Class flips over layers",
+   "template": "Explain the class flips between decoder layers found in run {run}, and whether they correlate with FPs.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Instability across layers signals ambiguity.",
+   "docs": [
+    "docs/ground_truth/04_query_lifecycle.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "query_behaviour.self_attention_role",
+   "title": "Role of self-attention",
+   "template": "Explain what the self-attention between queries does in this head (duplicate suppression, context) and what the sa.* studies show for run {run}.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Self-attention replaces NMS.",
+   "docs": [
+    "docs/ground_truth/04_query_lifecycle.md",
+    "docs/design_study/fusion_decoder/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "query_behaviour.dup_mutual",
+   "title": "Duplicates that ignore each other",
+   "template": "sa.dup_mutual_attention says some duplicate pairs do not attend to each other. Which mechanisms (FM-Q05 low-frequency positional MLP, F-46) explain it?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Directly testable architecture question.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/design_study/fusion_decoder/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "query_behaviour.radar_queries",
+   "title": "Radar proposals",
+   "template": "How productive are radar queries in run {run} (qs.radar_slot_yield)? Relate to F-159 (proposal capacity) and F-140 (two proposal-count fields).",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "1v5r relies on radar proposals.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/design_study/1v5r/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "query_behaviour.query_count",
+   "title": "How many queries are needed?",
+   "template": "Given anchor usage concentration (qs.slot_usage_concentration) and coverage, would fewer or more learned queries help for GT? Consider compute (DD-05).",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Query count is a cost/quality knob.",
+   "docs": [
+    "docs/design_study/queries_temporal/README.md",
+    "docs/ground_truth/deep_dives/DD-05_compute_memory_budget.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "query_behaviour.memory_vs_learned_loc",
+   "title": "Memory vs learned localisation",
+   "template": "Do memory-slot TPs localise better or worse than learned-slot TPs in run {run}? Which temporal mechanisms (FM-T08, FM-T10) could explain a gap?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Memory quality vs fresh detection.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-06_temporal_dynamics.md",
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "query_behaviour.decode_topk",
+   "title": "Top-K decode",
+   "template": "Explain how the decoded top-K is chosen (no NMS, no threshold, F-01) and what qs.decoded_capacity says about saturation in run {run}.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Decoding limits recall in dense scenes.",
+   "docs": [
+    "docs/ground_truth/07_inference_and_tracking.md",
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "query_behaviour.ref_outside",
+   "title": "Reference points outside the BEV",
+   "template": "Some reference points lie outside the BEV range. Why can memory positions drift outside (FM-Q06, F-113) and what would clamping change?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Small fix, measurable effect.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "query_behaviour.embedding_stats",
+   "title": "Query embeddings",
+   "template": "If embeddings are captured (capture level full), how would you check for collapsed or duplicate query embeddings across layers?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Embedding diagnostics need full capture.",
+   "docs": [
+    "docs/ground_truth/08_tensor_reference.md",
+    "schemas/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "query_behaviour.slot_selection",
+   "title": "Which slot became the detection?",
+   "template": "Detection {det_id} came from slot {slot} ({slot_kind}). Why that slot and not another nearby one? Use its layer scores and attention.",
+   "placeholders": [
+    "det_id",
+    "slot",
+    "slot_kind"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Understanding query competition.",
+   "docs": [
+    "docs/ground_truth/04_query_lifecycle.md",
+    "docs/ground_truth/07_inference_and_tracking.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "query_behaviour.dn_queries",
+   "title": "Denoising queries",
+   "template": "Explain the DN queries of the GT head (positives, negatives, F-30, F-49) and why they never appear in inference captures.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "DN shapes training but is invisible at inference.",
+   "docs": [
+    "docs/ground_truth/06_training_and_losses.md",
+    "docs/ground_truth/deep_dives/DD-04_math_appendix.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "query_behaviour.fm_fm_q01",
+   "title": "Check FM-Q01: No iterative reference refinement; one fixed anchor for 4 la",
+   "template": "Failure mode FM-Q01 (DD-08): No iterative reference refinement; one fixed anchor for 4 layers; ±10 m clip. Symptom: LOC (systematic residual), FN beyond reach. Expected workbench signature: FP/FN decoder-layer evolution: displacement saturating at 10 m; Microscope: sample far from the object. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-Q01 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-Q01"
+   ]
+  },
+  {
+   "id": "query_behaviour.fm_fm_q02",
+   "title": "Check FM-Q02: Learned reference points unconstrained and pulled by weight ",
+   "template": "Failure mode FM-Q02 (DD-08): Learned reference points unconstrained and pulled by weight decay; coverage holes. Symptom: FN clustered in space. Expected workbench signature: Queries: coverage vs GT density; FP/FN query origin (\"no learned query within ±10 m\"). Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-Q02 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-Q02"
+   ]
+  },
+  {
+   "id": "query_behaviour.fm_fm_q05",
+   "title": "Check FM-Q05: No memory type embedding",
+   "template": "Failure mode FM-Q05 (DD-08): No memory type embedding. Symptom: DUP (learned and memory copies look alike), LOC. Expected workbench signature: SelfAttn mutual attention in duplicate pairs. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-Q05 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-Q05"
+   ]
+  },
+  {
+   "id": "query_behaviour.fm_fm_q06",
+   "title": "Check FM-Q06: Memory positions not clamped",
+   "template": "Failure mode FM-Q06 (DD-08): Memory positions not clamped. Symptom: FP ghost near range edges; odd boxes after objects leave. Expected workbench signature: Queries: points outside the BEV canvas. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-Q06 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-Q06"
+   ]
+  },
+  {
+   "id": "query_behaviour.fm_fm_q07",
+   "title": "Check FM-Q07: FFN BatchNorm over DN + padded tokens; possible double updat",
+   "template": "Failure mode FM-Q07 (DD-08): FFN BatchNorm over DN + padded tokens; possible double update under checkpointing. Symptom: CAL and global FP/recall shift between training and eval. Expected workbench signature: not observable (no FFN hooks) [TR]. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-Q07 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-Q07"
+   ]
+  },
+  {
+   "id": "query_behaviour.fm_fm_q08",
+   "title": "Check FM-Q08: No modality dropout at B = 1",
+   "template": "Failure mode FM-Q08 (DD-08): No modality dropout at B = 1. Symptom: FN under sensor outage for models trained at B = 1. Expected workbench signature: [TR]; eval with drop_*_in_inference. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-Q08 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-Q08"
+   ]
+  },
+  {
+   "id": "query_behaviour.fm_fm_q09",
+   "title": "Check FM-Q09: Radar queries from zeroed radar under per-sample dropout",
+   "template": "Failure mode FM-Q09 (DD-08): Radar queries from zeroed radar under per-sample dropout. Symptom: FP (polluted query pool in training). Expected workbench signature: [1v5r] [TR]. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-Q09 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-Q09"
+   ]
+  },
+  {
+   "id": "query_behaviour.fm_fm_q10",
+   "title": "Check FM-Q10: Low learned-query density",
+   "template": "Failure mode FM-Q10 (DD-08): Low learned-query density. Symptom: FN outside radar support; FP/FN like F-10 for radar. Expected workbench signature: [1v5r]. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-Q10 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-Q10"
+   ]
+  }
+ ],
+ "schema": "gtdebug.prompts",
+ "schema_version": "1.0.0"
+}

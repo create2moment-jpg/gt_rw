@@ -1,0 +1,694 @@
+{
+ "category": "sensors",
+ "title": "Sensors",
+ "description": "Lidar, radar and camera data, artefacts and observability.",
+ "prompts": [
+  {
+   "id": "sensors.lidar_nan",
+   "title": "Lidar NaN delta_t",
+   "template": "Explain F-58 / FM-S01 (Loomy lidar delta_t NaN) and what sd.nonfinite reports for run {run}. How would we confirm on real data?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Possibly the highest-impact input bug.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/sensors/lidar.md",
+    "docs/ground_truth/deep_dives/DD-01_data_pipeline.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sensors.radar_cap",
+   "title": "Radar 100k point cap",
+   "template": "Explain F-59 (radar loader keeps the first 100k points) and how sd.point_counts would reveal truncation.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Silent data loss.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/sensors/radar.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sensors.radar_fields",
+   "title": "Unused radar fields",
+   "template": "Which radar fields are present but not loaded (F-60)? Using sd.field_ranges, which unused fields would most help ghost rejection?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Free information left on the table.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/sensors/radar.md",
+    "docs/sensors/IDEAS.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sensors.points_in_box",
+   "title": "Points in missed boxes",
+   "template": "Interpret sd.points_in_gt: are the FNs of run {run} observable by the sensors (points in box) or not? What does that say about model vs sensor limits?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Observable vs unobservable misses.",
+   "docs": [
+    "docs/sensors/lidar.md",
+    "docs/architecture/SENSOR_EXPLORER_DESIGN.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sensors.radar_ghosts",
+   "title": "Radar ghosts",
+   "template": "Describe radar ghost mechanisms (multipath, guardrail mirrors, gantries, FM-S15) and which point properties (RCS, Doppler) would flag a ghost.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Radar-specific FP source.",
+   "docs": [
+    "docs/sensors/radar.md",
+    "scenario_study/scenarios/SC-04_clutter_and_ghost_false_positives.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sensors.doppler",
+   "title": "Doppler interpretation",
+   "template": "For sensor {sensor} field {field}: explain what the field means physically, its expected range and how to compensate it for ego motion.",
+   "placeholders": [
+    "field",
+    "sensor"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Correct physical reading of a field.",
+   "docs": [
+    "docs/sensors/radar.md",
+    "docs/sensors/IDEAS.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sensors.lidar_artefacts",
+   "title": "Lidar artefacts",
+   "template": "List the lidar artefacts in docs/sensors/lidar.md (blooming, spray, ego returns, no deskew) with their workbench signature and whether run {run} shows them.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Artefact checklist.",
+   "docs": [
+    "docs/sensors/lidar.md",
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sensors.camera_artefacts",
+   "title": "Camera artefacts",
+   "template": "List camera artefacts (exposure, blur, rolling shutter, soiling) and which would affect sampling at FOV borders.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Camera-side failure modes.",
+   "docs": [
+    "docs/sensors/camera.md",
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sensors.ego_crop",
+   "title": "Ego returns",
+   "template": "Interpret sd.ego_returns. Should an ego crop (I-20) be added for GT, and what is its risk?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Cheap fix candidate.",
+   "docs": [
+    "docs/sensors/IDEAS.md",
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sensors.z_range",
+   "title": "Height limits",
+   "template": "Interpret sd.z_out_of_range and ds.gt_z_range with F-174/F-175/F-176. Which scenarios (SC-14) are affected?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Elevation edge cases.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "scenario_study/scenarios/SC-14_elevation_ramps_bridges.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sensors.sensor_outage",
+   "title": "Sensor outages",
+   "template": "sd.empty_frames found frames without points. How does the model react to a real outage vs a simulated dropout (F-114, F-164)?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Robustness to degradation.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "scenario_study/scenarios/SC-07_sensor_degradation.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sensors.classical",
+   "title": "Classical methods",
+   "template": "Which classical sensor processing ideas from docs/sensors/IDEAS.md would most help the weaknesses found in run {run}? Rank by effort.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Cheap wins outside the network.",
+   "docs": [
+    "docs/sensors/IDEAS.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sensors.field_hist",
+   "title": "Field distribution",
+   "template": "Describe the distribution of {sensor}.{field} and what an anomaly in it (constant, NaN, quantised) would mean.",
+   "placeholders": [
+    "field",
+    "sensor"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Field-level sanity.",
+   "docs": [
+    "docs/sensors/radar.md",
+    "docs/sensors/lidar.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sensors.intensity",
+   "title": "Intensity scale",
+   "template": "Explain FM-S09 (intensity scale differs between lidar models) and how to check it across recordings.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Domain shift in inputs.",
+   "docs": [
+    "docs/sensors/lidar.md",
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sensors.multi_sweep",
+   "title": "Multi-sweep lidar",
+   "template": "What would multi-sweep lidar (OPP-10) change for far and occluded recall, and what does it depend on (OPP-01)?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "High-value input change.",
+   "docs": [
+    "docs/design_study/SUMMARY.md",
+    "docs/sensors/lidar.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sensors.fm_fm_s01",
+   "title": "Check FM-S01: Loomy lidar delta_t = NaN invalidates every point in the Poi",
+   "template": "Failure mode FM-S01 (DD-08): Loomy lidar delta_t = NaN invalidates every point in the PointPillars voxeliser. Symptom: FN (all ranges, worst where cameras are weak), LOC (depth from cameras only), VEL. Expected workbench signature: [SE] S1 valid points / pillar occupancy, S2 lidar map stats (dead map). Today: Microscope lidar norm share nearly constant across queries. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-S01 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-S01"
+   ]
+  },
+  {
+   "id": "sensors.fm_fm_s02",
+   "title": "Check FM-S02: Lidar sparsity ∝ 1/R², single sweep, 0.125 m pillars degener",
+   "template": "Failure mode FM-S02 (DD-08): Lidar sparsity ∝ 1/R², single sweep, 0.125 m pillars degenerate at range. Symptom: FN far, LOC far, SIZE (partial extent). Expected workbench signature: [SE] L9 points-in-box vs range (TP vs FN); FP/FN FN list sorted by distance. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-S02 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-S02"
+   ]
+  },
+  {
+   "id": "sensors.fm_fm_s03",
+   "title": "Check FM-S03: No motion evidence in one frame: single sweep, NaN delta_t, ",
+   "template": "Failure mode FM-S03 (DD-08): No motion evidence in one frame: single sweep, NaN delta_t, no radar in GT. Symptom: VEL at track age 0-1; DUP/FRAG 1-2 frames after birth of fast objects. Expected workbench signature: Tracking: new birth on the same GT within 2 frames of a birth; velocity error vs track age (backend computation). Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-S03 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-S03"
+   ]
+  },
+  {
+   "id": "sensors.fm_fm_s04",
+   "title": "Check FM-S04: Lidar blooming at retro-reflectors",
+   "template": "Failure mode FM-S04 (DD-08): Lidar blooming at retro-reflectors. Symptom: FP near signs/plates, SIZE (rear widened). Expected workbench signature: [SE] L5 halo detector; FP/FN background at static structures. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-S04 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-S04"
+   ]
+  },
+  {
+   "id": "sensors.fm_fm_s05",
+   "title": "Check FM-S05: Spray, rain, fog, exhaust",
+   "template": "Failure mode FM-S05 (DD-08): Spray, rain, fog, exhaust. Symptom: FP behind vehicles, SIZE (length +), FN far in fog. Expected workbench signature: [SE] L6 near-range noise; FP/FN background behind vehicles. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-S05 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-S05"
+   ]
+  },
+  {
+   "id": "sensors.fm_fm_s06",
+   "title": "Check FM-S06: Ego-vehicle returns, no ego crop",
+   "template": "Failure mode FM-S06 (DD-08): Ego-vehicle returns, no ego crop. Symptom: FP < 3 m. Expected workbench signature: Detections filter dist<3; [SE] L7 static hot pillars. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-S06 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-S06"
+   ]
+  },
+  {
+   "id": "sensors.fm_fm_s07",
+   "title": "Check FM-S07: No deskew, unknown lidar/camera time offset",
+   "template": "Failure mode FM-S07 (DD-08): No deskew, unknown lidar/camera time offset. Symptom: LOC biased with relative speed and azimuth; DUP when camera and lidar evidence separate. Expected workbench signature: Detections camera view vs BEV offset; [SE] L8 seam step, C6 offset vs speed. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-S07 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-S07"
+   ]
+  },
+  {
+   "id": "sensors.fm_fm_s08",
+   "title": "Check FM-S08: One z layer, ground mixed into object pillars",
+   "template": "Failure mode FM-S08 (DD-08): One z layer, ground mixed into object pillars. Symptom: FN low objects, LOC (z) on slopes. Expected workbench signature: [SE] L3 z histograms, z_min/z_max. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-S08 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-S08"
+   ]
+  },
+  {
+   "id": "sensors.fm_fm_s09",
+   "title": "Check FM-S09: Intensity scale differs between lidar models/recordings",
+   "template": "Failure mode FM-S09 (DD-08): Intensity scale differs between lidar models/recordings. Symptom: FN/FP shift between recordings. Expected workbench signature: [SE] L4 intensity histograms; Compare across recordings. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-S09 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-S09"
+   ]
+  },
+  {
+   "id": "sensors.fm_fm_s10",
+   "title": "Check FM-S10: Extrinsic drift lidar/camera",
+   "template": "Failure mode FM-S10 (DD-08): Extrinsic drift lidar/camera. Symptom: LOC lateral ∝ range; DUP from camera/lidar disagreement. Expected workbench signature: Detections camera projection residual; [SE] L10, C5. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-S10 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-S10"
+   ]
+  },
+  {
+   "id": "sensors.fm_fm_s11",
+   "title": "Check FM-S11: TV deformed-cylinder cameras sampled as plain cylinders",
+   "template": "Failure mode FM-S11 (DD-08): TV deformed-cylinder cameras sampled as plain cylinders. Symptom: LOC, FN in TV views, worse at image edges. Expected workbench signature: Microscope: projected sample vs object in TV image; [SE] C4. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-S11 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-S11"
+   ]
+  },
+  {
+   "id": "sensors.fm_fm_s12",
+   "title": "Check FM-S12: Camera exposure, blur, rolling shutter, soiling",
+   "template": "Failure mode FM-S12 (DD-08): Camera exposure, blur, rolling shutter, soiling. Symptom: FN, LOC (lateral). Expected workbench signature: [SE] C1-C3, C8. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-S12 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-S12"
+   ]
+  },
+  {
+   "id": "sensors.fm_fm_s13",
+   "title": "Check FM-S13: No free/unknown distinction; occlusion counted as absence",
+   "template": "Failure mode FM-S13 (DD-08): No free/unknown distinction; occlusion counted as absence. Symptom: FN occluded; drives T-misses (FM-T02). Expected workbench signature: [SE] visibility map; Tracking misses during occlusion. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-S13 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-S13"
+   ]
+  },
+  {
+   "id": "sensors.fm_fm_s14",
+   "title": "Check FM-S14: Radar loader keeps the first 100k points",
+   "template": "Failure mode FM-S14 (DD-08): Radar loader keeps the first 100k points. Symptom: FN for truncated sensors/scans. Expected workbench signature: [SE] R0 counts vs cap. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-S14 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-S14"
+   ]
+  },
+  {
+   "id": "sensors.fm_fm_s15",
+   "title": "Check FM-S15: Radar ghosts: multipath, guardrail mirrors, gantries",
+   "template": "Failure mode FM-S15 (DD-08): Radar ghosts: multipath, guardrail mirrors, gantries. Symptom: FP. Expected workbench signature: [SE] R7; planned radar_ghost_candidate. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-S15 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-S15"
+   ]
+  },
+  {
+   "id": "sensors.fm_fm_s16",
+   "title": "Check FM-S16: Radar line of sight not encoded; SNR, raw v_r, quality not l",
+   "template": "Failure mode FM-S16 (DD-08): Radar line of sight not encoded; SNR, raw v_r, quality not loaded. Symptom: VEL (direction), LOC far/FOV edge. Expected workbench signature: [SE] R2, R6. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-S16 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-S16"
+   ]
+  },
+  {
+   "id": "sensors.fm_fm_s17",
+   "title": "Check FM-S17: Radar multi-scan smearing; online latency cut also applied o",
+   "template": "Failure mode FM-S17 (DD-08): Radar multi-scan smearing; online latency cut also applied offline. Symptom: LOC along velocity, SIZE (length +) of moving objects. Expected workbench signature: [SE] R8 position vs delta_t. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-S17 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-S17"
+   ]
+  },
+  {
+   "id": "sensors.fm_fm_s18",
+   "title": "Check FM-S18: LOCAL override changes sensor layouts but not the head range",
+   "template": "Failure mode FM-S18 (DD-08): LOCAL override changes sensor layouts but not the head range. Symptom: everything (LOC offsets, FN) in local runs. Expected workbench signature: run card; the capture F-33 guard refuses such runs. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-S18 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-S18"
+   ]
+  },
+  {
+   "id": "sensors.fm_fm_s19",
+   "title": "Check FM-S19: Camera init absent unless an env var is set; TV init ReLU6 v",
+   "template": "Failure mode FM-S19 (DD-08): Camera init absent unless an env var is set; TV init ReLU6 vs ReLU. Symptom: FN in camera-only regions; weak camera branch. Expected workbench signature: run card / logs. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-S19 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-S19"
+   ]
+  },
+  {
+   "id": "sensors.fm_fm_s20",
+   "title": "Check FM-S20: MAPE softmax over channels: pillar features scale with point",
+   "template": "Failure mode FM-S20 (DD-08): MAPE softmax over channels: pillar features scale with point count. Symptom: CAL varying with range/density (inference). Expected workbench signature: [SE] S2 channel stats vs range. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-S20 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-S20"
+   ]
+  }
+ ],
+ "schema": "gtdebug.prompts",
+ "schema_version": "1.0.0"
+}

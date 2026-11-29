@@ -1,0 +1,676 @@
+{
+ "category": "sampling",
+ "title": "Sampling and sensor contributions",
+ "description": "Where queries sample, camera validity, the out-of-view leak.",
+ "prompts": [
+  {
+   "id": "sampling.oov_leak",
+   "title": "The out-of-view leak (F-10)",
+   "template": "Explain F-10: what ReLU6(calib_embed) adds for cameras that cannot see a query, and interpret sm.oov_leak / sm.norm_floor_per_camera for run {run}.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "The most visible fusion artefact.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/design_study/fusion_decoder/README.md",
+    "docs/ground_truth/05_feature_extraction_and_sampling.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sampling.oov_fp",
+   "title": "Does the leak cause FPs?",
+   "template": "sm.oov_leak_fp_vs_tp compares the leak share of FPs and TPs. Is the difference large enough to support the hypothesis that F-10 causes FPs? What ablation would test it (OPP-08)?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Correlation vs causation for F-10.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/design_study/SUMMARY.md",
+    "docs/design_study/fusion_decoder/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sampling.validity",
+   "title": "Camera validity rule",
+   "template": "Explain the camera validity rule (only z_cam > 0.5, F-115) and why a sample can be 'valid' outside the useful image region.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Validity semantics matter for every sampling study.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/ground_truth/05_feature_extraction_and_sampling.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sampling.one_point",
+   "title": "One sampling point",
+   "template": "Explain the single sampling point per query and layer (F-12, DC-F-05) and its consequences for large and near objects in run {run}.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Core architectural limit.",
+   "docs": [
+    "docs/design_study/fusion_decoder/README.md",
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sampling.multi_point",
+   "title": "Multi-point sampling",
+   "template": "For a P > 1 run, what do sm.multi_point_spread and the xattn weights show? Would P = 4 help the GT model, and is it exportable for 1v5r?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "OPP-14 trade-off.",
+   "docs": [
+    "docs/design_study/fusion_decoder/README.md",
+    "docs/design_study/1v5r/README.md",
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sampling.norm_shares",
+   "title": "Sensor norm shares",
+   "template": "Interpret the per-feature-map norm shares for TP vs FP (sm.sensor_share_by_status). Which sensor dominates FPs?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Which sensor is responsible.",
+   "docs": [
+    "docs/ground_truth/05_feature_extraction_and_sampling.md",
+    "docs/design_study/fusion_decoder/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sampling.lidar_weak",
+   "title": "Is lidar contributing?",
+   "template": "If BEV maps carry a small share of the sensor sum (sm.lidar_share), which input problems (FM-S01 NaN delta_t, F-58) should be ruled out first?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Everything-weak scenario from DD-08 §7.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/sensors/lidar.md",
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sampling.query_sampling",
+   "title": "Where did this query sample?",
+   "template": "Describe where slot {slot} sampled at layer {layer} in {seq} frame {frame}: BEV position, valid cameras, projected pixels, norm per map.",
+   "placeholders": [
+    "frame",
+    "layer",
+    "seq",
+    "slot"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Microscope reading as text.",
+   "docs": [
+    "docs/ground_truth/05_feature_extraction_and_sampling.md",
+    "docs/ground_truth/deep_dives/DD-02_one_frame_worked_example.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sampling.sample_inside",
+   "title": "Sample point vs own box",
+   "template": "sm.sample_point_inside_box shows how often the last sample point is inside the predicted box. Why can it be outside (F-13 clipped delta), and does that correlate with errors?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Geometric sanity of sampling.",
+   "docs": [
+    "docs/design_study/fusion_decoder/README.md",
+    "docs/ground_truth/05_feature_extraction_and_sampling.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sampling.tv_cameras",
+   "title": "TV camera projection",
+   "template": "Explain F-11 (TV deformed cylinders projected as plain cylinders) and how to see the resulting offset in the Microscope.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Known projection inaccuracy.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/ground_truth/05_feature_extraction_and_sampling.md",
+    "docs/sensors/camera.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sampling.camera_seams",
+   "title": "Camera seams",
+   "template": "Do azimuth breakdowns of run {run} show weaknesses at camera seams or FOV borders? Relate to F-10 and F-115.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Seams are classic fusion weak spots.",
+   "docs": [
+    "docs/design_study/fusion_decoder/README.md",
+    "docs/sensors/camera.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sampling.xattn",
+   "title": "Cross-attention weights",
+   "template": "If xattn weights are captured, interpret sm.xattn_entropy: does the model rely on one feature map, and does that differ for FPs?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Learned weighting vs fixed sum.",
+   "docs": [
+    "docs/design_study/fusion_decoder/README.md",
+    "docs/design_study/1v5r/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sampling.masking_cost",
+   "title": "Cost of validity masking",
+   "template": "Estimate the compute and export cost of masking invalid samples after embedding (OPP-08) for GT and for 1v5r (QNN static shapes).",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Design with export constraints.",
+   "docs": [
+    "docs/design_study/SUMMARY.md",
+    "docs/design_study/1v5r/README.md",
+    "docs/ground_truth/deep_dives/DD-05_compute_memory_budget.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sampling.modality_dropout",
+   "title": "Modality dropout semantics",
+   "template": "Explain why modality dropout zeroes encoder outputs (F-114) and why a real sensor outage looks different from a simulated one.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Robustness assumptions.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/ground_truth/06_training_and_losses.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sampling.fm_maps",
+   "title": "Feature-map norms",
+   "template": "If fm.* maps are captured, how would you check that the lidar BEV map responds at the positions of FNs?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Encoder-level evidence for misses.",
+   "docs": [
+    "docs/ground_truth/08_tensor_reference.md",
+    "schemas/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "sampling.fm_fm_q03",
+   "title": "Check FM-Q03: One sampling point per query per layer, fixed sum over maps",
+   "template": "Failure mode FM-Q03 (DD-08): One sampling point per query per layer, fixed sum over maps. Symptom: LOC and SIZE for large/near objects; FN small/far. Expected workbench signature: Microscope: one point per map; SIZE residual vs object length. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-Q03 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-Q03"
+   ]
+  },
+  {
+   "id": "sampling.fm_fm_q04",
+   "title": "Check FM-Q04: Out-of-view camera samples add ReLU6(calib_embed)",
+   "template": "Failure mode FM-Q04 (DD-08): Out-of-view camera samples add ReLU6(calib_embed). Symptom: FP at FOV borders; FN where few cameras see. Expected workbench signature: FP/FN fov_border; Microscope out-of-view cameras and norm shares; [SE] C7 leak share. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-Q04 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-Q04"
+   ]
+  },
+  {
+   "id": "sampling.dc_dc_f_01",
+   "title": "DC-F-01: Sparse query fusion vs BEV vs hybrid",
+   "template": "Design record DC-F-01 (docs/design_study/fusion_decoder/README.md): Sparse query fusion vs BEV vs hybrid. Summarise the options and the separate GT and 1v5r verdicts, and say which evidence from run {run} supports or weakens the recommended option.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Grounds design question DC-F-01 in this run.",
+   "docs": [
+    "docs/design_study/fusion_decoder/README.md"
+   ],
+   "refs": [
+    "DC-F-01"
+   ]
+  },
+  {
+   "id": "sampling.dc_dc_f_02",
+   "title": "DC-F-02: Embedding placement per sensor; out-of-view leak (F-10)",
+   "template": "Design record DC-F-02 (docs/design_study/fusion_decoder/README.md): Embedding placement per sensor; out-of-view leak (F-10). Summarise the options and the separate GT and 1v5r verdicts, and say which evidence from run {run} supports or weakens the recommended option.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Grounds design question DC-F-02 in this run.",
+   "docs": [
+    "docs/design_study/fusion_decoder/README.md"
+   ],
+   "refs": [
+    "DC-F-02"
+   ]
+  },
+  {
+   "id": "sampling.dc_dc_f_03",
+   "title": "DC-F-03: Calibration embedding as learned conditioning",
+   "template": "Design record DC-F-03 (docs/design_study/fusion_decoder/README.md): Calibration embedding as learned conditioning. Summarise the options and the separate GT and 1v5r verdicts, and say which evidence from run {run} supports or weakens the recommended option.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Grounds design question DC-F-03 in this run.",
+   "docs": [
+    "docs/design_study/fusion_decoder/README.md"
+   ],
+   "refs": [
+    "DC-F-03"
+   ]
+  },
+  {
+   "id": "sampling.dc_dc_f_04",
+   "title": "DC-F-04: Camera models (cylinder, deformed cylinder, pinhole)",
+   "template": "Design record DC-F-04 (docs/design_study/fusion_decoder/README.md): Camera models (cylinder, deformed cylinder, pinhole). Summarise the options and the separate GT and 1v5r verdicts, and say which evidence from run {run} supports or weakens the recommended option.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Grounds design question DC-F-04 in this run.",
+   "docs": [
+    "docs/design_study/fusion_decoder/README.md"
+   ],
+   "refs": [
+    "DC-F-04"
+   ]
+  },
+  {
+   "id": "sampling.dc_dc_f_05",
+   "title": "DC-F-05: One sampling point, metric offsets from a Linear",
+   "template": "Design record DC-F-05 (docs/design_study/fusion_decoder/README.md): One sampling point, metric offsets from a Linear. Summarise the options and the separate GT and 1v5r verdicts, and say which evidence from run {run} supports or weakens the recommended option.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Grounds design question DC-F-05 in this run.",
+   "docs": [
+    "docs/design_study/fusion_decoder/README.md"
+   ],
+   "refs": [
+    "DC-F-05"
+   ]
+  },
+  {
+   "id": "sampling.dc_dc_f_06",
+   "title": "DC-F-06: Aggregation: fixed sum vs learned weights vs softmax; heads",
+   "template": "Design record DC-F-06 (docs/design_study/fusion_decoder/README.md): Aggregation: fixed sum vs learned weights vs softmax; heads. Summarise the options and the separate GT and 1v5r verdicts, and say which evidence from run {run} supports or weakens the recommended option.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Grounds design question DC-F-06 in this run.",
+   "docs": [
+    "docs/design_study/fusion_decoder/README.md"
+   ],
+   "refs": [
+    "DC-F-06"
+   ]
+  },
+  {
+   "id": "sampling.dc_dc_f_07",
+   "title": "DC-F-07: BEV levels for lidar and radar",
+   "template": "Design record DC-F-07 (docs/design_study/fusion_decoder/README.md): BEV levels for lidar and radar. Summarise the options and the separate GT and 1v5r verdicts, and say which evidence from run {run} supports or weakens the recommended option.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Grounds design question DC-F-07 in this run.",
+   "docs": [
+    "docs/design_study/fusion_decoder/README.md"
+   ],
+   "refs": [
+    "DC-F-07"
+   ]
+  },
+  {
+   "id": "sampling.dc_dc_f_08",
+   "title": "DC-F-08: Decoder layer: post-norm, LN/DyT, dropout",
+   "template": "Design record DC-F-08 (docs/design_study/fusion_decoder/README.md): Decoder layer: post-norm, LN/DyT, dropout. Summarise the options and the separate GT and 1v5r verdicts, and say which evidence from run {run} supports or weakens the recommended option.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Grounds design question DC-F-08 in this run.",
+   "docs": [
+    "docs/design_study/fusion_decoder/README.md"
+   ],
+   "refs": [
+    "DC-F-08"
+   ]
+  },
+  {
+   "id": "sampling.dc_dc_f_09",
+   "title": "DC-F-09: FFN with BatchNorm, width 2048 (F-18)",
+   "template": "Design record DC-F-09 (docs/design_study/fusion_decoder/README.md): FFN with BatchNorm, width 2048 (F-18). Summarise the options and the separate GT and 1v5r verdicts, and say which evidence from run {run} supports or weakens the recommended option.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Grounds design question DC-F-09 in this run.",
+   "docs": [
+    "docs/design_study/fusion_decoder/README.md"
+   ],
+   "refs": [
+    "DC-F-09"
+   ]
+  },
+  {
+   "id": "sampling.dc_dc_f_10",
+   "title": "DC-F-10: Activation checkpointing of decoder layers (F-40, F-50)",
+   "template": "Design record DC-F-10 (docs/design_study/fusion_decoder/README.md): Activation checkpointing of decoder layers (F-40, F-50). Summarise the options and the separate GT and 1v5r verdicts, and say which evidence from run {run} supports or weakens the recommended option.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Grounds design question DC-F-10 in this run.",
+   "docs": [
+    "docs/design_study/fusion_decoder/README.md"
+   ],
+   "refs": [
+    "DC-F-10"
+   ]
+  },
+  {
+   "id": "sampling.dc_dc_f_11",
+   "title": "DC-F-11: Number of decoder layers",
+   "template": "Design record DC-F-11 (docs/design_study/fusion_decoder/README.md): Number of decoder layers. Summarise the options and the separate GT and 1v5r verdicts, and say which evidence from run {run} supports or weakens the recommended option.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Grounds design question DC-F-11 in this run.",
+   "docs": [
+    "docs/design_study/fusion_decoder/README.md"
+   ],
+   "refs": [
+    "DC-F-11"
+   ]
+  },
+  {
+   "id": "sampling.dc_dc_f_12",
+   "title": "DC-F-12: No iterative reference refinement, ±10 m clip (F-13)",
+   "template": "Design record DC-F-12 (docs/design_study/fusion_decoder/README.md): No iterative reference refinement, ±10 m clip (F-13). Summarise the options and the separate GT and 1v5r verdicts, and say which evidence from run {run} supports or weakens the recommended option.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Grounds design question DC-F-12 in this run.",
+   "docs": [
+    "docs/design_study/fusion_decoder/README.md"
+   ],
+   "refs": [
+    "DC-F-12"
+   ]
+  },
+  {
+   "id": "sampling.dc_dc_f_13",
+   "title": "DC-F-13: Prediction head shared across layers",
+   "template": "Design record DC-F-13 (docs/design_study/fusion_decoder/README.md): Prediction head shared across layers. Summarise the options and the separate GT and 1v5r verdicts, and say which evidence from run {run} supports or weakens the recommended option.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Grounds design question DC-F-13 in this run.",
+   "docs": [
+    "docs/design_study/fusion_decoder/README.md"
+   ],
+   "refs": [
+    "DC-F-13"
+   ]
+  },
+  {
+   "id": "sampling.dc_dc_f_14",
+   "title": "DC-F-14: Box parameterisation",
+   "template": "Design record DC-F-14 (docs/design_study/fusion_decoder/README.md): Box parameterisation. Summarise the options and the separate GT and 1v5r verdicts, and say which evidence from run {run} supports or weakens the recommended option.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Grounds design question DC-F-14 in this run.",
+   "docs": [
+    "docs/design_study/fusion_decoder/README.md"
+   ],
+   "refs": [
+    "DC-F-14"
+   ]
+  },
+  {
+   "id": "sampling.dc_dc_f_15",
+   "title": "DC-F-15: Quality head (present, off)",
+   "template": "Design record DC-F-15 (docs/design_study/fusion_decoder/README.md): Quality head (present, off). Summarise the options and the separate GT and 1v5r verdicts, and say which evidence from run {run} supports or weakens the recommended option.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Grounds design question DC-F-15 in this run.",
+   "docs": [
+    "docs/design_study/fusion_decoder/README.md"
+   ],
+   "refs": [
+    "DC-F-15"
+   ]
+  },
+  {
+   "id": "sampling.dc_dc_f_16",
+   "title": "DC-F-16: Token halting (present, off)",
+   "template": "Design record DC-F-16 (docs/design_study/fusion_decoder/README.md): Token halting (present, off). Summarise the options and the separate GT and 1v5r verdicts, and say which evidence from run {run} supports or weakens the recommended option.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Grounds design question DC-F-16 in this run.",
+   "docs": [
+    "docs/design_study/fusion_decoder/README.md"
+   ],
+   "refs": [
+    "DC-F-16"
+   ]
+  },
+  {
+   "id": "sampling.dc_dc_f_17",
+   "title": "DC-F-17: Modality dropout as fusion regulariser",
+   "template": "Design record DC-F-17 (docs/design_study/fusion_decoder/README.md): Modality dropout as fusion regulariser. Summarise the options and the separate GT and 1v5r verdicts, and say which evidence from run {run} supports or weakens the recommended option.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Grounds design question DC-F-17 in this run.",
+   "docs": [
+    "docs/design_study/fusion_decoder/README.md"
+   ],
+   "refs": [
+    "DC-F-17"
+   ]
+  }
+ ],
+ "schema": "gtdebug.prompts",
+ "schema_version": "1.0.0"
+}

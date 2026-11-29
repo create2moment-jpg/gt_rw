@@ -1,0 +1,476 @@
+{
+ "category": "tracking",
+ "title": "Tracking",
+ "description": "Births, deaths, evictions, fragmentation, ID switches.",
+ "prompts": [
+  {
+   "id": "tracking.end_reasons",
+   "title": "Why tracks end",
+   "template": "Interpret tt.end_reasons and tt.evicted_alive for run {run}: how many live tracks were evicted (F-32) vs explicitly killed, and what that means for fragmentation.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Separates F-32 from FM-T02.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/ground_truth/07_inference_and_tracking.md",
+    "docs/ground_truth/deep_dives/DD-06_temporal_dynamics.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "tracking.track_story",
+   "title": "Story of one track",
+   "template": "Tell the story of track {track_id} in {seq}: birth slot, scores, misses, end reason, GT association and ID switches.",
+   "placeholders": [
+    "seq",
+    "track_id"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Concrete track narrative.",
+   "docs": [
+    "docs/ground_truth/07_inference_and_tracking.md",
+    "docs/ground_truth/deep_dives/DD-06_temporal_dynamics.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "tracking.fragmentation",
+   "title": "Fragmentation",
+   "template": "tt.fragmentation shows GT tracks with several IDs. For each cause (eviction, explicit death, duplicate birth), what evidence in the Tracking tab distinguishes it?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Fragmentation has several causes.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/ground_truth/07_inference_and_tracking.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "tracking.id_switch",
+   "title": "ID switches",
+   "template": "Explain how an ID switch can happen without birth or death (FM-T07, no identity term in matching) and what neighbour separation makes it likely at this frame rate.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Identity mechanics.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/design_study/queries_temporal/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "tracking.prioritise_tracks",
+   "title": "prioritise_tracks=True",
+   "template": "What would prioritise_tracks=True at inference change for run {run}'s evictions (OPP-04), and what new failure mode could it introduce (F-66)?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "The main F-32 fix candidate.",
+   "docs": [
+    "docs/design_study/SUMMARY.md",
+    "docs/ground_truth/11_findings.md",
+    "docs/design_study/queries_temporal/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "tracking.duplicates_ids",
+   "title": "Two IDs on one object",
+   "template": "tt.duplicate_ids_same_gt found objects with two track IDs. Distinguish FM-T05 (learned + memory copy at birth) from FM-T06 (two memory tokens converge).",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Persistent duplicates.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/ground_truth/07_inference_and_tracking.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "tracking.birth_rules",
+   "title": "Birth and death rules",
+   "template": "Explain the TrackIdManager rules (birth at s ≥ 0.35, death after 5 low frames, no confirmation, F-102) and their time meaning at the run's frame spacing.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Frame-counted rules depend on rate.",
+   "docs": [
+    "docs/ground_truth/07_inference_and_tracking.md",
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "tracking.ghosts",
+   "title": "Ghost tracks",
+   "template": "Interpret tt.ghost_tracks: what are the long unmatched tracks in run {run}, and which hypotheses do their detections carry?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Persistent FPs via memory.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/ground_truth/07_inference_and_tracking.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "tracking.rebirth",
+   "title": "Reacquisition gaps",
+   "template": "tt.rebirth_gap lists gaps between a track's end and the re-birth on the same object. Why are learned queries slow to reacquire (FM-T14)?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "FN periods caused by tracking.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md",
+    "docs/ground_truth/deep_dives/DD-06_temporal_dynamics.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "tracking.offline_association",
+   "title": "Offline association",
+   "template": "Design an offline association / track refinement pass for GT (OPP-05): inputs from the capture, algorithm, and which tracking studies would measure its effect.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "GT can use the future.",
+   "docs": [
+    "docs/design_study/SUMMARY.md",
+    "docs/sensors/fusion_and_tracking.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "tracking.birth_latency",
+   "title": "Birth latency",
+   "template": "Interpret tt.birth_latency for run {run}. Which objects are tracked late and why?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Latency at 2 Hz is large in seconds.",
+   "docs": [
+    "docs/ground_truth/07_inference_and_tracking.md",
+    "docs/ground_truth/deep_dives/DD-06_temporal_dynamics.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "tracking.tracking_metric",
+   "title": "Tracking vs detection metrics",
+   "template": "Why can a detection be TP in the detection metric but FN in the tracking metric (FM-T13, the [0.3, 0.35) band)?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Metric definitions differ.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-07_evaluation_pipeline.md",
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "tracking.track_quality",
+   "title": "Track-level quality",
+   "template": "Propose track-level quality metrics (size std per track, yaw flips, IDF1) for GT label acceptance and how to compute them from captures.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "GT is consumed as tracks.",
+   "docs": [
+    "docs/design_study/SUMMARY.md",
+    "docs/ground_truth/deep_dives/DD-07_evaluation_pipeline.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "tracking.hota",
+   "title": "HOTA vs MOTA",
+   "template": "Which tracking metric (HOTA, MOTA, IDF1) best reflects the eviction problem of run {run}, and why?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Choosing the right KPI.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-07_evaluation_pipeline.md",
+    "docs/sensors/fusion_and_tracking.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "tracking.dense_tracking",
+   "title": "Tracking in dense traffic",
+   "template": "How do tracking failures in dense frames of run {run} relate to SC-09 (capacity)? Use evictions vs density.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "selection",
+    "docs"
+   ],
+   "why": "Scenario-specific tracking.",
+   "docs": [
+    "scenario_study/scenarios/SC-09_dense_traffic_capacity.md",
+    "docs/ground_truth/deep_dives/DD-06_temporal_dynamics.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "tracking.fm_fm_t01",
+   "title": "Check FM-T01: Active tracks evicted when below the 256th score",
+   "template": "Failure mode FM-T01 (DD-08): Active tracks evicted when below the 256th score. Symptom: FRAG, IDSW, FN. Expected workbench signature: Tracking: \"evicted with misses ≤ tolerance\". Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-T01 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-T01"
+   ]
+  },
+  {
+   "id": "tracking.fm_fm_t02",
+   "title": "Check FM-T02: Explicit death on the 5th low frame, no resurrection",
+   "template": "Failure mode FM-T02 (DD-08): Explicit death on the 5th low frame, no resurrection. Symptom: FRAG after occlusions > 4 frames (1.87 s). Expected workbench signature: Tracking: end reason \"explicit death\", then a new birth on the same GT. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-T02 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-T02"
+   ]
+  },
+  {
+   "id": "tracking.fm_fm_t05",
+   "title": "Check FM-T05: Learned + memory copy both ≥ 0.35, no spatial gate at birth",
+   "template": "Failure mode FM-T05 (DD-08): Learned + memory copy both ≥ 0.35, no spatial gate at birth. Symptom: DUP (persistent second ID). Expected workbench signature: FP/FN duplicate with one learned and one memory slot; SelfAttn mutual attention; Tracking two IDs on one GT. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-T05 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-T05"
+   ]
+  },
+  {
+   "id": "tracking.fm_fm_t06",
+   "title": "Check FM-T06: Two memory tokens converge on one object, both keep IDs",
+   "template": "Failure mode FM-T06 (DD-08): Two memory tokens converge on one object, both keep IDs. Symptom: DUP, persistent. Expected workbench signature: as FM-T05 but both slots memory. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-T06 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-T06"
+   ]
+  },
+  {
+   "id": "tracking.fm_fm_t07",
+   "title": "Check FM-T07: No identity term in matching; token can drift to the neighbo",
+   "template": "Failure mode FM-T07 (DD-08): No identity term in matching; token can drift to the neighbour; swap threshold = half the separation. Symptom: IDSW without birth/death. Expected workbench signature: Tracking ID-switch tile; selected track's GT association changes. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-T07 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-T07"
+   ]
+  },
+  {
+   "id": "tracking.fm_fm_t09",
+   "title": "Check FM-T09: Birth-velocity gap",
+   "template": "Failure mode FM-T09 (DD-08): Birth-velocity gap. Symptom: VEL at age 0-1; DUP/FRAG in the first frames. Expected workbench signature: Tracking: re-birth on the same GT within 2 frames; FP/FN lineage. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-T09 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-T09"
+   ]
+  },
+  {
+   "id": "tracking.fm_fm_t13",
+   "title": "Check FM-T13: Tracking metric counts only active IDs; new detections in [0",
+   "template": "Failure mode FM-T13 (DD-08): Tracking metric counts only active IDs; new detections in [0.3, 0.35) have ID -1. Symptom: FN in tracking only (TP in detection). Expected workbench signature: Detections: track -1 and score 0.3-0.35. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-T13 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-T13"
+   ]
+  },
+  {
+   "id": "tracking.fm_fm_t14",
+   "title": "Check FM-T14: Reacquisition suppressed after eviction or death: learned qu",
+   "template": "Failure mode FM-T14 (DD-08): Reacquisition suppressed after eviction or death: learned queries trained silent near tracks. Symptom: FN for some frames after FM-T01/T02. Expected workbench signature: Tracking: gap between end and new birth while GT visible. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-T14 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-T14"
+   ]
+  },
+  {
+   "id": "tracking.fm_fm_t17",
+   "title": "Check FM-T17: 1v5r decodes 256 but keeps 192",
+   "template": "Failure mode FM-T17 (DD-08): 1v5r decodes 256 but keeps 192. Symptom: FRAG (one-frame IDs). Expected workbench signature: [1v5r]. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-T17 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-T17"
+   ]
+  }
+ ],
+ "schema": "gtdebug.prompts",
+ "schema_version": "1.0.0"
+}

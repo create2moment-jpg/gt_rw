@@ -1,0 +1,244 @@
+{
+ "category": "code_navigation",
+ "title": "Code navigation",
+ "description": "Where in the reference code something happens, with doc references.",
+ "prompts": [
+  {
+   "id": "code_navigation.where_concept",
+   "title": "Where is a concept implemented?",
+   "template": "Where in the reference code is '{question}' implemented? Give path:line from docs/ground_truth/09_code_navigation.md and the relevant DD-03 walkthrough section.",
+   "placeholders": [
+    "question"
+   ],
+   "context": [
+    "docs"
+   ],
+   "why": "Fast code lookup.",
+   "docs": [
+    "docs/ground_truth/09_code_navigation.md",
+    "docs/ground_truth/deep_dives/DD-03_code_walkthrough.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "code_navigation.tensor_origin",
+   "title": "Where does a tensor come from?",
+   "template": "Which reference function produces the captured tensor behind '{metric}' and with which shape? Use 08_tensor_reference.md.",
+   "placeholders": [
+    "metric"
+   ],
+   "context": [
+    "docs"
+   ],
+   "why": "Tensor provenance.",
+   "docs": [
+    "docs/ground_truth/08_tensor_reference.md",
+    "schemas/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "code_navigation.memory_manager",
+   "title": "Memory manager code",
+   "template": "Walk through SD/memory_manager.py: selection, propagation, track ids. Cite lines from the docs.",
+   "placeholders": [],
+   "context": [
+    "docs"
+   ],
+   "why": "Core temporal code.",
+   "docs": [
+    "docs/ground_truth/09_code_navigation.md",
+    "docs/design_study/queries_temporal/README.md",
+    "docs/ground_truth/07_inference_and_tracking.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "code_navigation.cross_attention",
+   "title": "Deformable cross-attention code",
+   "template": "Walk through SD/deformable_cross_attention.py: projection, validity, sampling, the sensor sum. Where is the F-10 constant added?",
+   "placeholders": [],
+   "context": [
+    "docs"
+   ],
+   "why": "Core fusion code.",
+   "docs": [
+    "docs/ground_truth/09_code_navigation.md",
+    "docs/ground_truth/05_feature_extraction_and_sampling.md",
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "code_navigation.fusion_head",
+   "title": "Fusion head forward",
+   "template": "Outline the forward of SD/fusion_head.py from queries to decoded boxes, citing line ranges from DD-03.",
+   "placeholders": [],
+   "context": [
+    "docs"
+   ],
+   "why": "Orientation in the main module.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-03_code_walkthrough.md",
+    "docs/ground_truth/03_module_reference.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "code_navigation.loss_code",
+   "title": "Loss code",
+   "template": "Where are the Hungarian matcher and FusionHeadLoss defined, and where are DN masks applied (F-23, F-49)?",
+   "placeholders": [],
+   "context": [
+    "docs"
+   ],
+   "why": "Loss code navigation.",
+   "docs": [
+    "docs/ground_truth/09_code_navigation.md",
+    "docs/ground_truth/06_training_and_losses.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "code_navigation.config_chain",
+   "title": "Config chain",
+   "template": "How is the GT config composed (GT/ task_config, model.py, overrides)? Where would one set prioritise_tracks?",
+   "placeholders": [],
+   "context": [
+    "docs"
+   ],
+   "why": "Config navigation.",
+   "docs": [
+    "docs/ground_truth/02_configuration_reference.md",
+    "docs/research/discovery/01_config_chain.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "code_navigation.eval_code",
+   "title": "Evaluation code",
+   "template": "Where are the detection metric, tracking metric and evil matching implemented (F-54)?",
+   "placeholders": [],
+   "context": [
+    "docs"
+   ],
+   "why": "Eval navigation.",
+   "docs": [
+    "docs/ground_truth/12_evaluation_and_visualization_infra.md",
+    "docs/ground_truth/deep_dives/DD-07_evaluation_pipeline.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "code_navigation.loader_code",
+   "title": "Data loading code",
+   "template": "Where does the Loomy lidar/radar loading happen and where would the delta_t fix (OPP-01) go?",
+   "placeholders": [],
+   "context": [
+    "docs"
+   ],
+   "why": "Data pipeline navigation.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-01_data_pipeline.md",
+    "docs/ground_truth/09_code_navigation.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "code_navigation.workbench_backend",
+   "title": "Workbench backend",
+   "template": "Which workbench backend module computes '{metric}' and how (matching rules, hypotheses)? Use backend/README.md.",
+   "placeholders": [
+    "metric"
+   ],
+   "context": [
+    "docs"
+   ],
+   "why": "Tool internals.",
+   "docs": [
+    "backend/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "code_navigation.capture_adapter",
+   "title": "Capture adapter",
+   "template": "How does the capture adapter hook the model to record tensors without modifying the reference?",
+   "placeholders": [],
+   "context": [
+    "docs"
+   ],
+   "why": "Instrumentation design.",
+   "docs": [
+    "adapters/capture/README.md",
+    "docs/architecture/OPERATING_MODES.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "code_navigation.integration",
+   "title": "Integration package",
+   "template": "How would a proposed fix be delivered to the reference project (patch, approval, rollback)?",
+   "placeholders": [],
+   "context": [
+    "docs"
+   ],
+   "why": "Process for changes.",
+   "docs": [
+    "integration_package/README.md",
+    "PROJECT_RULES.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "code_navigation.1v5r_code",
+   "title": "1v5r differences in code",
+   "template": "Where does the 1v5r config differ from GT in code (radar queries, memory 192, QNN export)?",
+   "placeholders": [],
+   "context": [
+    "docs"
+   ],
+   "why": "Second consumer.",
+   "docs": [
+    "docs/online_1v5r/09_code_navigation.md",
+    "docs/design_study/1v5r/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "code_navigation.knowledge_index",
+   "title": "Find a topic",
+   "template": "Where is '{question}' discussed in the workspace docs? Use docs/KNOWLEDGE_INDEX.md and list the top three places.",
+   "placeholders": [
+    "question"
+   ],
+   "context": [
+    "docs"
+   ],
+   "why": "Doc navigation.",
+   "docs": [
+    "docs/KNOWLEDGE_INDEX.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "code_navigation.glossary_code",
+   "title": "Term to code",
+   "template": "Map the term '{question}' to its code location and tensor name.",
+   "placeholders": [
+    "question"
+   ],
+   "context": [
+    "docs"
+   ],
+   "why": "Vocabulary to code.",
+   "docs": [
+    "docs/ground_truth/10_glossary.md",
+    "docs/ground_truth/09_code_navigation.md"
+   ],
+   "refs": []
+  }
+ ],
+ "schema": "gtdebug.prompts",
+ "schema_version": "1.0.0"
+}

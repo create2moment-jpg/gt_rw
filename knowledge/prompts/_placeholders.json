@@ -1,0 +1,102 @@
+{
+ "schema": "gtdebug.prompt_placeholders",
+ "schema_version": "1.0.0",
+ "context_keys": {
+  "run": "run manifest and resolved profile summary",
+  "summary": "run summary totals",
+  "findings": "selected / top-ranked study findings",
+  "selection": "evidence JSON of the current selection",
+  "docs": "doc excerpts retrieved by keyword",
+  "compare": "run B summary"
+ },
+ "placeholders": {
+  "run": {
+   "source": "run",
+   "description": "current run id (top bar run A)"
+  },
+  "run_b": {
+   "source": "run_b",
+   "description": "comparison run id (run B)"
+  },
+  "config_name": {
+   "source": "profile",
+   "description": "config name from the run profile"
+  },
+  "seq": {
+   "source": "selection",
+   "description": "current sequence id"
+  },
+  "frame": {
+   "source": "selection",
+   "description": "current frame index"
+  },
+  "det_id": {
+   "source": "selection",
+   "description": "selected detection id"
+  },
+  "slot": {
+   "source": "selection",
+   "description": "selected query slot"
+  },
+  "slot_kind": {
+   "source": "selection",
+   "description": "slot kind of the selected slot (learned / memory / radar)"
+  },
+  "track_id": {
+   "source": "selection",
+   "description": "selected track id"
+  },
+  "gt_id": {
+   "source": "selection",
+   "description": "selected GT box id"
+  },
+  "cls": {
+   "source": "selection",
+   "description": "class name of the selected detection or GT"
+  },
+  "layer": {
+   "source": "selection",
+   "description": "selected decoder layer"
+  },
+  "score_thr": {
+   "source": "filters",
+   "description": "score threshold in use"
+  },
+  "dist_thr": {
+   "source": "filters",
+   "description": "centre-distance match threshold in use"
+  },
+  "study_id": {
+   "source": "findings",
+   "description": "id of the selected study"
+  },
+  "finding_title": {
+   "source": "findings",
+   "description": "title of the selected finding"
+  },
+  "hypothesis": {
+   "source": "user",
+   "description": "an FP hypothesis code (duplicate, localization, ...)"
+  },
+  "sensor": {
+   "source": "user",
+   "description": "a sensor id (e.g. lidar, a radar id)"
+  },
+  "field": {
+   "source": "user",
+   "description": "a sensor field name"
+  },
+  "range_bin": {
+   "source": "user",
+   "description": "a range bin, e.g. '120-160 m'"
+  },
+  "metric": {
+   "source": "user",
+   "description": "a metric name, e.g. recall"
+  },
+  "question": {
+   "source": "user",
+   "description": "free-text question"
+  }
+ }
+}

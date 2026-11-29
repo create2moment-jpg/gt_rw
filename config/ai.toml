@@ -1,0 +1,22 @@
+# Local AI assistant of the GT Observability Workbench (Insights & AI tab, backend ext "insights").
+#
+# The backend proxies POST /api/x/insights/chat to <base_url>/chat/completions (OpenAI-compatible).
+# Nothing leaves the machine: base_url must point to localhost / 127.0.0.1 / [::1]. Any other host is
+# refused unless allow_remote = true is set here deliberately by the owner.
+# Changes are picked up on the next request (the file is re-read when its mtime changes).
+
+[ai]
+base_url = "http://127.0.0.1:8081/v1"
+model = "local-model"          # sent as "model"; many local servers ignore it
+timeout_s = 120                # chat request timeout
+health_timeout_s = 3           # GET <base_url>/models timeout for the status badge
+max_context_chars = 24000      # budget for the assembled context (run, findings, selection, docs)
+temperature = 0.2
+max_tokens = 1500
+allow_remote = false           # keep false: refuse non-localhost base_url
+
+[retrieval]
+# Workspace folders searched for doc excerpts (simple keyword / BM25 retrieval over markdown sections).
+roots = ["docs", "features", "scenario_study", "AGENTS.md"]
+max_excerpts = 6
+excerpt_chars = 1400

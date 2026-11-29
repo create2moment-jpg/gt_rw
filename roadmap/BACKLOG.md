@@ -128,7 +128,7 @@ How to integrate: [../integration_package/README.md](../integration_package/READ
   - FP categories and representative cases with deep links.
   - Read-only enforcement tested.
 
-### W14. Studies (no AI) and local AI assistant 🔵
+### W14. Studies (no AI) and local AI assistant ✅ (synthetic; 670 studies, 371 prompts)
 - **Scope:** a registry of deterministic studies (target: hundreds, many parametrised) with findings and "how to read / what to do" hints; works without GT where possible. A local OpenAI-compatible assistant (`127.0.0.1:8081/v1`) with a prompt library of hundreds of templates. Design §4.
 - **Acceptance:**
   - Run all studies on a synthetic run.

@@ -1,0 +1,1350 @@
+{
+ "category": "design_questions",
+ "title": "Design questions",
+ "description": "What to change, at what cost, for GT and for 1v5r.",
+ "prompts": [
+  {
+   "id": "design_questions.fix_template",
+   "title": "Propose a change",
+   "template": "For the problem '{finding_title}', propose a change in the AGENTS.md §4 format: change (files, config keys), expected effect (hypothesis), cost, risk, experiment, workbench observation, and the effect on 1v5r export.",
+   "placeholders": [
+    "finding_title"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "The standard improvement format.",
+   "docs": [
+    "AGENTS.md",
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "design_questions.cheapest_two",
+   "title": "Cheapest two fixes",
+   "template": "From the confirmed findings in 11_findings.md that affect GT recall, write the change set for the two cheapest fixes.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "From AGENTS.md ready-made prompts.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "integration_package/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "design_questions.gt_vs_r",
+   "title": "Good for GT, bad for 1v5r?",
+   "template": "For the change '{question}', state its effect on the GT model and on 1v5r (static shapes, QNN-friendly ops, DC-R records).",
+   "placeholders": [
+    "question"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Every change has two consumers.",
+   "docs": [
+    "docs/design_study/1v5r/README.md",
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "design_questions.multi_point_qnn",
+   "title": "QNN-exportable multi-point sampling",
+   "template": "Using docs/design_study/fusion_decoder/README.md (DC-F-xx on sampling), propose a multi-point weighted sampling variant that stays QNN-exportable for 1v5r and estimate its cost.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "From AGENTS.md ready-made prompts.",
+   "docs": [
+    "docs/design_study/fusion_decoder/README.md",
+    "docs/design_study/1v5r/README.md",
+    "docs/ground_truth/deep_dives/DD-05_compute_memory_budget.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "design_questions.radar_preproc",
+   "title": "Radar preprocessing for 1v5r",
+   "template": "Using docs/sensors/radar.md, suggest radar preprocessing for 1v5r that reduces ghost FPs, with the workbench statistic that would measure it.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "From AGENTS.md ready-made prompts.",
+   "docs": [
+    "docs/sensors/radar.md",
+    "docs/design_study/1v5r/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "design_questions.roadmap",
+   "title": "Next experiments",
+   "template": "Given the findings of run {run}, which items of docs/research/ROADMAP.md (P0-P4) should move up, and why?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evidence-driven prioritisation.",
+   "docs": [
+    "docs/research/ROADMAP.md",
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "design_questions.improvement_plan",
+   "title": "Scenario improvement plan",
+   "template": "Which steps of scenario_study/04_improvement_plan.md address the weaknesses of run {run}?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Connects analysis to plan.",
+   "docs": [
+    "scenario_study/04_improvement_plan.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "design_questions.experiment_design",
+   "title": "Design an ablation",
+   "template": "Design an ablation for '{question}': data, metric with interval, number of seeds, and which studies to rerun on the captures.",
+   "placeholders": [
+    "question"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Rigorous experiments.",
+   "docs": [
+    "docs/design_study/SUMMARY.md",
+    "docs/ground_truth/deep_dives/DD-07_evaluation_pipeline.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "design_questions.decision_record",
+   "title": "Write a decision record",
+   "template": "Draft a decision record in docs/decisions/ style for '{question}': context, options, decision, consequences, references.",
+   "placeholders": [
+    "question"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Decisions need records.",
+   "docs": [
+    "docs/decisions/0002-config-agnostic-workbench.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "design_questions.capture_plan",
+   "title": "Capture plan",
+   "template": "Which capture (sequences, capture level, sensors) would settle the open runtime checks of the 11_findings Triage table?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Turns open checks into a plan.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "features/model_capture.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "design_questions.finding_f_32",
+   "title": "F-32: what it means here",
+   "template": "Finding F-32 (ARCH): Active tracks evicted when leaving top-256 memory (prioritise_tracks=False). Explain the mechanism with code references from 11_findings.md, whether run {run} can show its effect (which study or view), and the cheapest experiment to measure it. State the effect for GT and for 1v5r.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Connects known issue F-32 to evidence in this run.",
+   "docs": [
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": [
+    "F-32"
+   ]
+  },
+  {
+   "id": "design_questions.finding_f_01",
+   "title": "F-01: what it means here",
+   "template": "Finding F-01 (CFG): Head decodes top-256 although task sets max_num_detections=300. Explain the mechanism with code references from 11_findings.md, whether run {run} can show its effect (which study or view), and the cheapest experiment to measure it. State the effect for GT and for 1v5r.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Connects known issue F-01 to evidence in this run.",
+   "docs": [
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": [
+    "F-01"
+   ]
+  },
+  {
+   "id": "design_questions.finding_f_85",
+   "title": "F-85: what it means here",
+   "template": "Finding F-85 (CFG): Ignore-box radial tolerance relative_r_ignore_tolerance=0.15 (default, not overridden; SD/fusion_head_loss.py:192,604-607). At 192 m an ignore box sil. Explain the mechanism with code references from 11_findings.md, whether run {run} can show its effect (which study or view), and the cheapest experiment to measure it. State the effect for GT and for 1v5r.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Connects known issue F-85 to evidence in this run.",
+   "docs": [
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": [
+    "F-85"
+   ]
+  },
+  {
+   "id": "design_questions.finding_f_10",
+   "title": "F-10: what it means here",
+   "template": "Finding F-10 (ARCH): Out-of-view camera samples contribute ReLU6(calib_embed) instead of 0. Explain the mechanism with code references from 11_findings.md, whether run {run} can show its effect (which study or view), and the cheapest experiment to measure it. State the effect for GT and for 1v5r.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Connects known issue F-10 to evidence in this run.",
+   "docs": [
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": [
+    "F-10"
+   ]
+  },
+  {
+   "id": "design_questions.finding_f_114",
+   "title": "F-114: what it means here",
+   "template": "Finding F-114 (ARCH): Modality dropout and invalid sensors zero the **encoder outputs** (torch.where(dropout, 0, features), SD/head.py:392,440-441,516-519,972-977). The mod. Explain the mechanism with code references from 11_findings.md, whether run {run} can show its effect (which study or view), and the cheapest experiment to measure it. State the effect for GT and for 1v5r.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Connects known issue F-114 to evidence in this run.",
+   "docs": [
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": [
+    "F-114"
+   ]
+  },
+  {
+   "id": "design_questions.finding_f_13",
+   "title": "F-13: what it means here",
+   "template": "Finding F-13 (ARCH): No iterative reference refinement; all layers sample at the learned initial point. Explain the mechanism with code references from 11_findings.md, whether run {run} can show its effect (which study or view), and the cheapest experiment to measure it. State the effect for GT and for 1v5r.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Connects known issue F-13 to evidence in this run.",
+   "docs": [
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": [
+    "F-13"
+   ]
+  },
+  {
+   "id": "design_questions.finding_f_49",
+   "title": "F-49: what it means here",
+   "template": "Finding F-49 (BUG): Negative DN queries still receive motion L1 loss toward the source GT's motion (06_training_and_losses.md; SD/fusion_head_loss.py:817-822,1187-1189). Explain the mechanism with code references from 11_findings.md, whether run {run} can show its effect (which study or view), and the cheapest experiment to measure it. State the effect for GT and for 1v5r.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Connects known issue F-49 to evidence in this run.",
+   "docs": [
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": [
+    "F-49"
+   ]
+  },
+  {
+   "id": "design_questions.finding_f_56",
+   "title": "F-56: what it means here",
+   "template": "Finding F-56 (BUG): Radar-dropout guard radar_dropout.all() (SD/head.py:446) can never be true for batch ≥ 2, because ModalityDropout always keeps the minimum-draw sample. Explain the mechanism with code references from 11_findings.md, whether run {run} can show its effect (which study or view), and the cheapest experiment to measure it. State the effect for GT and for 1v5r.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Connects known issue F-56 to evidence in this run.",
+   "docs": [
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": [
+    "F-56"
+   ]
+  },
+  {
+   "id": "design_questions.finding_f_61",
+   "title": "F-61: what it means here",
+   "template": "Finding F-61 (CFG): 1v5r decodes top-256 (TC/:454) but memory keeps 192 tokens (R1/:359, S1/:387). The decoded set is not the memory set, so IDs born on decoded ranks 193. Explain the mechanism with code references from 11_findings.md, whether run {run} can show its effect (which study or view), and the cheapest experiment to measure it. State the effect for GT and for 1v5r.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Connects known issue F-61 to evidence in this run.",
+   "docs": [
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": [
+    "F-61"
+   ]
+  },
+  {
+   "id": "design_questions.finding_f_64",
+   "title": "F-64: what it means here",
+   "template": "Finding F-64 (ARCH): On radar dropout, out-of-camera-FOV GT is **removed**, not turned into ignore boxes (SD/head.py:795-826, applied at :561-566 and again in SD/loss.py:8. Explain the mechanism with code references from 11_findings.md, whether run {run} can show its effect (which study or view), and the cheapest experiment to measure it. State the effect for GT and for 1v5r.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Connects known issue F-64 to evidence in this run.",
+   "docs": [
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": [
+    "F-64"
+   ]
+  },
+  {
+   "id": "design_questions.finding_f_04",
+   "title": "F-04: what it means here",
+   "template": "Finding F-04 (CFG): LR warmup sized from release epoch length, frozen before GT changes it. Same pattern in S1 (1v5r SD-only): release 650k vs own 678,296 frames, about 4. Explain the mechanism with code references from 11_findings.md, whether run {run} can show its effect (which study or view), and the cheapest experiment to measure it. State the effect for GT and for 1v5r.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Connects known issue F-04 to evidence in this run.",
+   "docs": [
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": [
+    "F-04"
+   ]
+  },
+  {
+   "id": "design_questions.finding_f_02",
+   "title": "F-02: what it means here",
+   "template": "Finding F-02 (BUG): dn_class_average_factor=0.22 never passed to FusionHeadLoss. Explain the mechanism with code references from 11_findings.md, whether run {run} can show its effect (which study or view), and the cheapest experiment to measure it. State the effect for GT and for 1v5r.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Connects known issue F-02 to evidence in this run.",
+   "docs": [
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": [
+    "F-02"
+   ]
+  },
+  {
+   "id": "design_questions.finding_f_159",
+   "title": "F-159: what it means here",
+   "template": "Finding F-159 (ARCH): Radar proposal capacity and content: objectness threshold 0.01, class-agnostic max-pool NMS with radius 4 cells on a 2 m grid (effective peak spacing . Explain the mechanism with code references from 11_findings.md, whether run {run} can show its effect (which study or view), and the cheapest experiment to measure it. State the effect for GT and for 1v5r.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Connects known issue F-159 to evidence in this run.",
+   "docs": [
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": [
+    "F-159"
+   ]
+  },
+  {
+   "id": "design_questions.finding_f_75",
+   "title": "F-75: what it means here",
+   "template": "Finding F-75 (QNN): QUANT_OVERRIDES_CAMERA_FC1 omits the 16-bit _cross_attn/_cam_embedder regex present in QUANT_OVERRIDES_CAMERA_FC1_TV (QD/:155-158,162-170). The radar . Explain the mechanism with code references from 11_findings.md, whether run {run} can show its effect (which study or view), and the cheapest experiment to measure it. State the effect for GT and for 1v5r.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Connects known issue F-75 to evidence in this run.",
+   "docs": [
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": [
+    "F-75"
+   ]
+  },
+  {
+   "id": "design_questions.finding_f_68",
+   "title": "F-68: what it means here",
+   "template": "Finding F-68 (EVAL): Prediction FOV filtering uses RadarDropoutInfo only for torch SparseDetectionHeadOutput; the QNN/ONNX tuple path gets dropout_info=None (SD/metrics/ac. Explain the mechanism with code references from 11_findings.md, whether run {run} can show its effect (which study or view), and the cheapest experiment to measure it. State the effect for GT and for 1v5r.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Connects known issue F-68 to evidence in this run.",
+   "docs": [
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": [
+    "F-68"
+   ]
+  },
+  {
+   "id": "design_questions.finding_f_12",
+   "title": "F-12: what it means here",
+   "template": "Finding F-12 (ARCH): One sampling point per query, unweighted sum over sensors. Explain the mechanism with code references from 11_findings.md, whether run {run} can show its effect (which study or view), and the cheapest experiment to measure it. State the effect for GT and for 1v5r.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Connects known issue F-12 to evidence in this run.",
+   "docs": [
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": [
+    "F-12"
+   ]
+  },
+  {
+   "id": "design_questions.finding_f_21",
+   "title": "F-21: what it means here",
+   "template": "Finding F-21 (CFG): Focal params differ between matching (α .25, γ 2) and loss (α .4, γ 1). Explain the mechanism with code references from 11_findings.md, whether run {run} can show its effect (which study or view), and the cheapest experiment to measure it. State the effect for GT and for 1v5r.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Connects known issue F-21 to evidence in this run.",
+   "docs": [
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": [
+    "F-21"
+   ]
+  },
+  {
+   "id": "design_questions.finding_f_102",
+   "title": "F-102: what it means here",
+   "template": "Finding F-102 (ARCH): TrackIdManager is frame-counted and has no confirmation or resurrection stage: birth on the first frame with s ≥ 0.35, death at the 5th frame with s <. Explain the mechanism with code references from 11_findings.md, whether run {run} can show its effect (which study or view), and the cheapest experiment to measure it. State the effect for GT and for 1v5r.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Connects known issue F-102 to evidence in this run.",
+   "docs": [
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": [
+    "F-102"
+   ]
+  },
+  {
+   "id": "design_questions.finding_f_107",
+   "title": "F-107: what it means here",
+   "template": "Finding F-107 (ARCH): Birth-velocity gap: a newborn has one frame of evidence (single sweep, no radar in GT), and its first propagation uses that velocity (FH/:1554-1565). . Explain the mechanism with code references from 11_findings.md, whether run {run} can show its effect (which study or view), and the cheapest experiment to measure it. State the effect for GT and for 1v5r.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Connects known issue F-107 to evidence in this run.",
+   "docs": [
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": [
+    "F-107"
+   ]
+  },
+  {
+   "id": "design_questions.finding_f_54",
+   "title": "F-54: what it means here",
+   "template": "Finding F-54 (EVAL): Detection metric, tracking metric and evil use different matching distances (12 §3.3). Explain the mechanism with code references from 11_findings.md, whether run {run} can show its effect (which study or view), and the cheapest experiment to measure it. State the effect for GT and for 1v5r.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Connects known issue F-54 to evidence in this run.",
+   "docs": [
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": [
+    "F-54"
+   ]
+  },
+  {
+   "id": "design_questions.finding_f_137",
+   "title": "F-137: what it means here",
+   "template": "Finding F-137 (EVAL): The tracking metric gate is 2.0 m (XE/metrics/tracking/tracking.py:107, not overridden). At Δt ≈ 0.467 s a braking or turning vehicle coasting 3 frame. Explain the mechanism with code references from 11_findings.md, whether run {run} can show its effect (which study or view), and the cheapest experiment to measure it. State the effect for GT and for 1v5r.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Connects known issue F-137 to evidence in this run.",
+   "docs": [
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": [
+    "F-137"
+   ]
+  },
+  {
+   "id": "design_questions.finding_f_46",
+   "title": "F-46: what it means here",
+   "template": "Finding F-46 (ARCH): Memory queries receive no query-type embedding (learned queries do) (03_module_reference.md). Explain the mechanism with code references from 11_findings.md, whether run {run} can show its effect (which study or view), and the cheapest experiment to measure it. State the effect for GT and for 1v5r.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Connects known issue F-46 to evidence in this run.",
+   "docs": [
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": [
+    "F-46"
+   ]
+  },
+  {
+   "id": "design_questions.finding_f_14",
+   "title": "F-14: what it means here",
+   "template": "Finding F-14 (ARCH): Learned reference points unconstrained (no sigmoid/clamp). Explain the mechanism with code references from 11_findings.md, whether run {run} can show its effect (which study or view), and the cheapest experiment to measure it. State the effect for GT and for 1v5r.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Connects known issue F-14 to evidence in this run.",
+   "docs": [
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": [
+    "F-14"
+   ]
+  },
+  {
+   "id": "design_questions.finding_f_28",
+   "title": "F-28: what it means here",
+   "template": "Finding F-28 (CFG): backprop_for_n_states has no effect (memory detached). Explain the mechanism with code references from 11_findings.md, whether run {run} can show its effect (which study or view), and the cheapest experiment to measure it. State the effect for GT and for 1v5r.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Connects known issue F-28 to evidence in this run.",
+   "docs": [
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": [
+    "F-28"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_01",
+   "title": "OPP-01: Confirm and fix lidar NaN delta_t",
+   "template": "Opportunity OPP-01 from docs/design_study/SUMMARY.md: Confirm and fix lidar NaN delta_t. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-01 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-01"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_02",
+   "title": "OPP-02: Camera init audit",
+   "template": "Opportunity OPP-02 from docs/design_study/SUMMARY.md: Camera init audit. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-02 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-02"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_03",
+   "title": "OPP-03: Measurement correctness",
+   "template": "Opportunity OPP-03 from docs/design_study/SUMMARY.md: Measurement correctness. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-03 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-03"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_04",
+   "title": "OPP-04: Stop implicit track death",
+   "template": "Opportunity OPP-04 from docs/design_study/SUMMARY.md: Stop implicit track death. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-04 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-04"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_05",
+   "title": "OPP-05: Offline association and track refinement",
+   "template": "Opportunity OPP-05 from docs/design_study/SUMMARY.md: Offline association and track refinement. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-05 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-05"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_06",
+   "title": "OPP-06: DN and loss correctness bundle",
+   "template": "Opportunity OPP-06 from docs/design_study/SUMMARY.md: DN and loss correctness bundle. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-06 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-06"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_07",
+   "title": "OPP-07: Optimiser hygiene",
+   "template": "Opportunity OPP-07 from docs/design_study/SUMMARY.md: Optimiser hygiene. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-07 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-07"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_08",
+   "title": "OPP-08: Validity-mask sensor samples after embedding",
+   "template": "Opportunity OPP-08 from docs/design_study/SUMMARY.md: Validity-mask sensor samples after embedding. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-08 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-08"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_09",
+   "title": "OPP-09: Iterative reference refinement",
+   "template": "Opportunity OPP-09 from docs/design_study/SUMMARY.md: Iterative reference refinement. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-09 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-09"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_10",
+   "title": "OPP-10: Multi-sweep lidar, past + future",
+   "template": "Opportunity OPP-10 from docs/design_study/SUMMARY.md: Multi-sweep lidar, past + future. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-10 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-10"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_11",
+   "title": "OPP-11: Data-dependent lidar queries",
+   "template": "Opportunity OPP-11 from docs/design_study/SUMMARY.md: Data-dependent lidar queries. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-11 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-11"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_12",
+   "title": "OPP-12: Foundation camera backbone",
+   "template": "Opportunity OPP-12 from docs/design_study/SUMMARY.md: Foundation camera backbone. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-12 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-12"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_13",
+   "title": "OPP-13: Enable camera focal heads in GT",
+   "template": "Opportunity OPP-13 from docs/design_study/SUMMARY.md: Enable camera focal heads in GT. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-13 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-13"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_14",
+   "title": "OPP-14: Multi-point keypoint sampling with learned weights",
+   "template": "Opportunity OPP-14 from docs/design_study/SUMMARY.md: Multi-point keypoint sampling with learned weights. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-14 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-14"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_15",
+   "title": "OPP-15: Quality-aware classification",
+   "template": "Opportunity OPP-15 from docs/design_study/SUMMARY.md: Quality-aware classification. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-15 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-15"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_16",
+   "title": "OPP-16: Contrastive DN",
+   "template": "Opportunity OPP-16 from docs/design_study/SUMMARY.md: Contrastive DN. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-16 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-16"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_17",
+   "title": "OPP-17: Track rule tuning and hygiene",
+   "template": "Opportunity OPP-17 from docs/design_study/SUMMARY.md: Track rule tuning and hygiene. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-17 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-17"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_18",
+   "title": "OPP-18: Memory propagation and memory-query hygiene",
+   "template": "Opportunity OPP-18 from docs/design_study/SUMMARY.md: Memory propagation and memory-query hygiene. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-18 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-18"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_19",
+   "title": "OPP-19: Consumer-specific ignore tolerance",
+   "template": "Opportunity OPP-19 from docs/design_study/SUMMARY.md: Consumer-specific ignore tolerance. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-19 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-19"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_20",
+   "title": "OPP-20: Label-noise handling",
+   "template": "Opportunity OPP-20 from docs/design_study/SUMMARY.md: Label-noise handling. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-20 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-20"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_21",
+   "title": "OPP-21: TTA and checkpoint/model ensembling",
+   "template": "Opportunity OPP-21 from docs/design_study/SUMMARY.md: TTA and checkpoint/model ensembling. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-21 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-21"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_22",
+   "title": "OPP-22: Identity-aware assignment",
+   "template": "Opportunity OPP-22 from docs/design_study/SUMMARY.md: Identity-aware assignment. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-22 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-22"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_23",
+   "title": "OPP-23: Temporal training depth",
+   "template": "Opportunity OPP-23 from docs/design_study/SUMMARY.md: Temporal training depth. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-23 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-23"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_24",
+   "title": "OPP-24: One-to-many / group assignment",
+   "template": "Opportunity OPP-24 from docs/design_study/SUMMARY.md: One-to-many / group assignment. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-24 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-24"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_25",
+   "title": "OPP-25: Lidar encoder restructuring",
+   "template": "Opportunity OPP-25 from docs/design_study/SUMMARY.md: Lidar encoder restructuring. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-25 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-25"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_26",
+   "title": "OPP-26: Uncertainty and existence",
+   "template": "Opportunity OPP-26 from docs/design_study/SUMMARY.md: Uncertainty and existence. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-26 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-26"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_27",
+   "title": "OPP-27: 1v5r output and eval consistency",
+   "template": "Opportunity OPP-27 from docs/design_study/SUMMARY.md: 1v5r output and eval consistency. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-27 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-27"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_28",
+   "title": "OPP-28: 1v5r radar-dropout bundle",
+   "template": "Opportunity OPP-28 from docs/design_study/SUMMARY.md: 1v5r radar-dropout bundle. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-28 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-28"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_29",
+   "title": "OPP-29: Distil GT into 1v5r",
+   "template": "Opportunity OPP-29 from docs/design_study/SUMMARY.md: Distil GT into 1v5r. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-29 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-29"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_30",
+   "title": "OPP-30: 1v5r camera stride 16",
+   "template": "Opportunity OPP-30 from docs/design_study/SUMMARY.md: 1v5r camera stride 16. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-30 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-30"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_31",
+   "title": "OPP-31: Radar input hygiene and enrichment",
+   "template": "Opportunity OPP-31 from docs/design_study/SUMMARY.md: Radar input hygiene and enrichment. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-31 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-31"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_32",
+   "title": "OPP-32: Offline radar window for GT _5v5r1l",
+   "template": "Opportunity OPP-32 from docs/design_study/SUMMARY.md: Offline radar window for GT _5v5r1l. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-32 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-32"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_33",
+   "title": "OPP-33: Robustness and rate augmentation",
+   "template": "Opportunity OPP-33 from docs/design_study/SUMMARY.md: Robustness and rate augmentation. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-33 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-33"
+   ]
+  },
+  {
+   "id": "design_questions.opp_opp_34",
+   "title": "OPP-34: Training efficiency and normalisation hygiene",
+   "template": "Opportunity OPP-34 from docs/design_study/SUMMARY.md: Training efficiency and normalisation hygiene. Given the findings of run {run}, how much would it help here (expected effect as a hypothesis), what does it cost and risk, what is its 1v5r status, and which workbench study would measure the change?",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Evaluates design opportunity OPP-34 against this run's evidence.",
+   "docs": [
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": [
+    "OPP-34"
+   ]
+  }
+ ],
+ "schema": "gtdebug.prompts",
+ "schema_version": "1.0.0"
+}

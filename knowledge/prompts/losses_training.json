@@ -1,0 +1,524 @@
+{
+ "category": "losses_training",
+ "title": "Losses and training",
+ "description": "Loss terms, DN, uncertainty weighting, schedules, labels.",
+ "prompts": [
+  {
+   "id": "losses_training.loss_overview",
+   "title": "Loss overview",
+   "template": "Summarise the loss of the GT head: Hungarian matching, focal classification, box L1, DN losses, uncertainty weighting. Cite files.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Foundation for every training question.",
+   "docs": [
+    "docs/ground_truth/06_training_and_losses.md",
+    "docs/ground_truth/deep_dives/DD-04_math_appendix.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "losses_training.uw_equilibrium",
+   "title": "Uncertainty weighting equilibrium",
+   "template": "Explain why a constant factor on a subloss cancels at the uncertainty-weighting equilibrium (DD04-C2) and what that means for F-02 and F-36.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Prevents chasing no-op fixes.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-04_math_appendix.md",
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "losses_training.focal_mismatch",
+   "title": "Focal parameter mismatch",
+   "template": "Explain F-21 (different focal α/γ for matching and loss) and its expected effect on calibration (sc.ece).",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Training/matching consistency.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/ground_truth/06_training_and_losses.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "losses_training.dn_negatives",
+   "title": "DN negatives",
+   "template": "Explain F-30 and F-49: two thirds of DN queries are negatives and negatives get motion loss. How would you fix both (OPP-06)?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "DN correctness bundle.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/ground_truth/06_training_and_losses.md",
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "losses_training.lr_warmup",
+   "title": "LR warmup",
+   "template": "Explain F-04 (warmup sized from the release epoch length) and its effect on GT training.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Schedule bug.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/design_study/training/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "losses_training.box_cap",
+   "title": "250-box label cap",
+   "template": "Explain F-98: what happens to boxes beyond 250 and to ignore boxes in such frames, and why dense scenes then teach suppression. What does ds.box_cap show?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Top-1 GT triage item.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/ground_truth/deep_dives/DD-01_data_pipeline.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "losses_training.ignore_mask",
+   "title": "Ignore handling in the loss",
+   "template": "Explain how ignore boxes enter the loss (radial tolerance F-85, zero-padded rows F-24) and the consequences for FPs near ignore boxes and near the ego.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Ignore handling creates blind spots.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/ground_truth/06_training_and_losses.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "losses_training.label_noise",
+   "title": "Auto-label noise",
+   "template": "95% of GT labels are auto labels without a noise model (DC-T-15). How should training and evaluation account for it (OPP-20)?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Label quality bounds model quality.",
+   "docs": [
+    "docs/design_study/training/README.md",
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "losses_training.iou_loss",
+   "title": "IoU auxiliary loss",
+   "template": "Would an IoU auxiliary loss fix size bias and yaw flips (FM-L11, DC-T-07)? Cost and risk for GT and 1v5r.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Common improvement.",
+   "docs": [
+    "docs/design_study/training/README.md",
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "losses_training.quality_focal",
+   "title": "Quality-aware classification",
+   "template": "Propose a quality-aware classification target (varifocal, OPP-15) and how sc.score_vs_iou would measure success.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Improves calibration and ranking.",
+   "docs": [
+    "docs/design_study/SUMMARY.md",
+    "docs/design_study/training/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "losses_training.weight_decay",
+   "title": "Weight decay on log-sigmas",
+   "template": "Explain F-27 (weight decay on log-sigmas, norms, biases) and its expected effect.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Optimiser hygiene.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/design_study/training/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "losses_training.bptt",
+   "title": "Temporal training depth",
+   "template": "Explain why memory is detached (F-28) and what k-frame TBPTT (OPP-23) would cost.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Temporal training limits.",
+   "docs": [
+    "docs/design_study/queries_temporal/README.md",
+    "docs/design_study/SUMMARY.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "losses_training.modality_dropout_train",
+   "title": "Modality dropout bugs",
+   "template": "Explain F-56 and F-57 (radar-dropout guard never fires at B ≥ 2; no dropout at B = 1).",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Robustness training bugs.",
+   "docs": [
+    "docs/ground_truth/11_findings.md",
+    "docs/ground_truth/06_training_and_losses.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "losses_training.loss_balance_tool",
+   "title": "Loss balancing",
+   "template": "How would you check the effective weight of each subloss over training (w·e^{-2s}) and detect imbalance? Which logs are needed?",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Links to the training tab.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-04_math_appendix.md",
+    "docs/design_study/training/README.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "losses_training.unknown_classes",
+   "title": "Unknown-class labels",
+   "template": "Explain F-121 (unknown-class labels become background) and how to measure its impact.",
+   "placeholders": [],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Silent label loss.",
+   "docs": [
+    "docs/ground_truth/11_findings.md"
+   ],
+   "refs": []
+  },
+  {
+   "id": "losses_training.fm_fm_l01",
+   "title": "Check FM-L01: dn_class_average_factor=0.22 never passed",
+   "template": "Failure mode FM-L01 (DD-08): dn_class_average_factor=0.22 never passed. Symptom: DUP, FP (weaker rejection), CAL. Expected workbench signature: Overview calibration; duplicate rate. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-L01 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-L01"
+   ]
+  },
+  {
+   "id": "losses_training.fm_fm_l02",
+   "title": "Check FM-L02: Focal parameters differ between matching and loss",
+   "template": "Failure mode FM-L02 (DD-08): Focal parameters differ between matching and loss. Symptom: CAL; best-scoring query not the matched one, DUP. Expected workbench signature: Overview calibration curve. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-L02 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-L02"
+   ]
+  },
+  {
+   "id": "losses_training.fm_fm_l03",
+   "title": "Check FM-L03: 66% of DN queries negatives, threshold includes z",
+   "template": "Failure mode FM-L03 (DD-08): 66% of DN queries negatives, threshold includes z. Symptom: LOC refinement weaker. Expected workbench signature: [TR]; LOC residual by class. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-L03 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-L03"
+   ]
+  },
+  {
+   "id": "losses_training.fm_fm_l04",
+   "title": "Check FM-L04: Negative DN queries still receive motion L1 toward the GT's ",
+   "template": "Failure mode FM-L04 (DD-08): Negative DN queries still receive motion L1 toward the GT's motion. Symptom: VEL: background-labelled off-centre queries learn object motion; FPs near moving objects carry velocity and are propagat. Expected workbench signature: Detections: FP velocity near moving GT. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-L04 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-L04"
+   ]
+  },
+  {
+   "id": "losses_training.fm_fm_l05",
+   "title": "Check FM-L05: DN loss ignores batch_mask and sample weights",
+   "template": "Failure mode FM-L05 (DD-08): DN loss ignores batch_mask and sample weights. Symptom: noise from invalid frames. Expected workbench signature: [TR]. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-L05 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-L05"
+   ]
+  },
+  {
+   "id": "losses_training.fm_fm_l06",
+   "title": "Check FM-L06: Zero-padded ignore rows sit at the origin: r_tol = max(0, 1)",
+   "template": "Failure mode FM-L06 (DD-08): Zero-padded ignore rows sit at the origin: r_tol = max(0, 1) = 1 m, φ_tol = 1 rad, so unmatched predictions within 1 m of the ego origin in a ±57° forward wedge. Symptom: FP near the ego, incl. the frame-0 origin stack (FM-T04) not pushed down. Expected workbench signature: Detections: FPs within 1 m ahead of the origin, frame 0. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-L06 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-L06"
+   ]
+  },
+  {
+   "id": "losses_training.fm_fm_l07",
+   "title": "Check FM-L07: Ignore radial tolerance 15% of range: 57.6 m strip at 192 m",
+   "template": "Failure mode FM-L07 (DD-08): Ignore radial tolerance 15% of range: 57.6 m strip at 192 m. Symptom: FP near far ignore boxes not penalised; eval disagreement (FP-5). Expected workbench signature: FP/FN ignore_region and FPs just outside ignore boxes. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-L07 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-L07"
+   ]
+  },
+  {
+   "id": "losses_training.fm_fm_l08",
+   "title": "Check FM-L08: Ghost-filter centre match abs(sum(diff)); in-place GT mutati",
+   "template": "Failure mode FM-L08 (DD-08): Ghost-filter centre match abs(sum(diff)); in-place GT mutation; training filter at eval. Symptom: FN/FP artefacts near gantries; eval GT differs from raw GT. Expected workbench signature: Detections GT vs raw labels. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-L08 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-L08"
+   ]
+  },
+  {
+   "id": "losses_training.fm_fm_l09",
+   "title": "Check FM-L09: 95% auto labels, no noise model",
+   "template": "Failure mode FM-L09 (DD-08): 95% auto labels, no noise model. Symptom: SIZE, YAW, LOC bias; ID noise in labels. Expected workbench signature: Overview per subset (manual vs auto). Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-L09 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-L09"
+   ]
+  },
+  {
+   "id": "losses_training.fm_fm_l10",
+   "title": "Check FM-L10: Hard one-hot classification, no localisation quality",
+   "template": "Failure mode FM-L10 (DD-08): Hard one-hot classification, no localisation quality. Symptom: CAL: poorly localised TPs scored high. Expected workbench signature: Overview calibration; score vs IoU scatter. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-L10 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-L10"
+   ]
+  },
+  {
+   "id": "losses_training.fm_fm_l11",
+   "title": "Check FM-L11: L1 on log size and sin/cos, no IoU loss",
+   "template": "Failure mode FM-L11 (DD-08): L1 on log size and sin/cos, no IoU loss. Symptom: SIZE (large-vehicle bias), YAW 180° flips. Expected workbench signature: SIZE residual vs length; bimodal yaw error at 180°. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-L11 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-L11"
+   ]
+  },
+  {
+   "id": "losses_training.fm_fm_l12",
+   "title": "Check FM-L12: Warmup frozen from release",
+   "template": "Failure mode FM-L12 (DD-08): Warmup frozen from release. Symptom: no specific symptom; global quality and CAL. Expected workbench signature: Overview only. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-L12 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-L12"
+   ]
+  },
+  {
+   "id": "losses_training.fm_fm_l13",
+   "title": "Check FM-L13: Modality-dropout window drifts against sequences",
+   "template": "Failure mode FM-L13 (DD-08): Modality-dropout window drifts against sequences. Symptom: behaviour at sensor transitions (onset/recovery mid-sequence). Expected workbench signature: [TR]; eval with mid-sequence drop. Does run {run} show this signature? Use the study findings as evidence, say which part is observed, which is only correlated, and which capture or experiment would confirm it.",
+   "placeholders": [
+    "run"
+   ],
+   "context": [
+    "run",
+    "findings",
+    "docs"
+   ],
+   "why": "Tests the run against catalogued mechanism FM-L13 with its documented signature.",
+   "docs": [
+    "docs/ground_truth/deep_dives/DD-08_failure_mode_catalogue.md"
+   ],
+   "refs": [
+    "FM-L13"
+   ]
+  }
+ ],
+ "schema": "gtdebug.prompts",
+ "schema_version": "1.0.0"
+}
