@@ -116,7 +116,7 @@ How to integrate: [../integration_package/README.md](../integration_package/READ
     and writes only below an output root outside it (4 new tests).
   - ⬜ The owner reviews and applies it. ⛔ Validation steps 2-3 on the GPU machine (B1).
 
-### 14. Move to the best-in-class stack (T0-T4, decision 0003) 🔵 T0 approved and in place (type checker pending); T1-T4 ⛔ (B3)
+### 14. Move to the best-in-class stack (T0-T4, decision 0003) 🔵 T0 ✅ done (uv, ruff, Pyrefly, pytest, hypothesis); T1-T4 ⛔ (B3)
 - **Scope:** the migration plan in `docs/decisions/0003-technology-stack.md` §5:
   - T0: tooling (uv, ruff, pyright, pytest + hypothesis);
   - T1: FastAPI + Pydantic + numpy backend;

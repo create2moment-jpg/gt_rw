@@ -35,14 +35,14 @@ Read [PROJECT_RULES.md](PROJECT_RULES.md) before doing anything.
 ## Development tools (decision 0003, T0)
 
 ```powershell
-uv sync                                  # creates .venv from uv.lock (ruff, pytest, hypothesis)
+uv sync                                  # creates .venv from uv.lock (ruff, Pyrefly, pytest, hypothesis)
 ```
 
 ```powershell
 uv run python tools/dev/check.py         # lint report + every test suite
 ```
 
-The pre-commit hook blocks commits that add ruff findings to a file (ratchet), once `.venv` exists.
+The pre-commit hook blocks commits that add ruff findings or new Pyrefly type errors to a staged file (ratchet), once `.venv` exists.
 
 ## Integrity check
 

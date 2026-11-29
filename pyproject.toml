@@ -13,6 +13,7 @@ dev = [
     "ruff==0.17.6",
     "pytest==9.2.0",
     "hypothesis==6.170.24",
+    "pyrefly==1.4.1",
 ]
 
 [tool.uv]
@@ -39,3 +40,18 @@ addopts = ["--import-mode=importlib", "-p", "no:cacheprovider"]
 testpaths = ["tests"]
 # The suites import sibling helpers by bare name (test_geometry, helpers), so each suite runs in its own
 # process with the import paths from its conftest.py: use  python tools/dev/check.py  (or pytest tests/<suite>).
+
+# ---------------------------------------------------------------- pyrefly (type checker, decision 0003 T0)
+[tool.pyrefly]
+python-version = "3.12"
+project-includes = ["backend", "adapters", "tools", "tests"]
+project-excludes = ["**/artifacts/**", "**/node_modules/**", "**/__pycache__/**"]
+search-path = ["backend", "adapters/capture", "adapters/live", "tools/integration", "tools/synth", "tools/dev",
+               "tests/backend", "tests/capture", "tests/live", "tests/integration"]
+# Model-environment packages (GPU machine only; imported lazily by the adapters). Not installed here.
+ignore-missing-imports = ["torch", "torch.*", "numpy", "numpy.*", "scipy", "scipy.*", "h5py", "tree", "omegaconf",
+                          "omegaconf.*", "xtorch", "xtorch.*", "xtorch_common", "xtorch_common.*", "xtorch_usecases",
+                          "xtorch_usecases.*", "xtorch_extensions", "xtorch_extensions.*", "xcontract", "xcontract.*"]
+# Existing errors are recorded here; `pyrefly check` fails only on NEW ones (ratchet). Refresh after fixing errors:
+#   pyrefly check --baseline tools/dev/pyrefly-baseline.json --prune-baseline
+baseline = "tools/dev/pyrefly-baseline.json"

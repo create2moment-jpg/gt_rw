@@ -48,7 +48,7 @@ not core. **Watch** = re-evaluate at the next review.
 |---|---|---|---|
 | **uv** (environments, lock, Python install) | 0.13.x | Adopt | pip + venv, Poetry, PDM. uv is the de facto standard: fastest, lock files, workspaces. Astral is being acquired by OpenAI (2026-03), which says the tools stay open source. Watch the governance |
 | **ruff** (lint + format) | 0.17.x | Adopt | Black + flake8 + isort, which ruff replaces in one tool |
-| **pyright** (type check, CI) | 1.1.41x | Adopt | mypy 2.x is mature but slower. **Pyrefly** (Meta, 1.x since 2026-05, used by PyTorch) is a strong stable rival: Watch. **ty** (Astral) is still 0.0.x beta: Watch |
+| **Pyrefly** (type check, pre-commit and CI) | 1.4.1 | **Adopted in T0** | pyright: the most established choice, but it needs Node.js (T3). Re-evaluate against Pyrefly once Node is in. mypy 2.x: mature but slower. **ty** (Astral): still 0.0.x beta, Watch |
 | **pytest** + **hypothesis** | 9.2 / 6.x | Adopt | unittest (today). pytest is the standard; hypothesis adds property tests for geometry, matching and schema round-trips. Existing unittest tests run under pytest unchanged |
 
 ### Backend
@@ -118,7 +118,7 @@ the schema round-trips are the acceptance gate.
 
 | Step | What | Packages to approve |
 |---|---|---|
-| T0 | Tooling: `pyproject.toml`, uv lock, ruff, pyright, pytest + hypothesis in the pre-commit hook and CI. **Approved 2026-11-29; done except the type checker** (see the T0 status below) | uv, ruff, pyright, pytest, hypothesis |
+| T0 | Tooling: `pyproject.toml`, uv lock, ruff, Pyrefly, pytest + hypothesis in the pre-commit hook and CI. **Approved and done 2026-11-29** (see the T0 status below) | uv, ruff, Pyrefly (instead of pyright, see below), pytest, hypothesis |
 | T1 | Backend on FastAPI + Pydantic, same HTTP API v1; numpy in analyses | fastapi, pydantic, uvicorn, numpy |
 | T2 | Data: Parquet tables + safetensors tensors (schema 2.0, with a reader for 1.x bundles); DuckDB for the evidence platform; Polars in studies | pyarrow, duckdb, polars, safetensors, zarr |
 | T3 | Frontend on Vite + React + TS, tab by tab behind the same API; three.js, deck.gl, ECharts, TanStack | Node.js LTS + the npm packages listed in §3 |
@@ -142,10 +142,15 @@ the schema round-trips are the acceptance gate.
   when no other session has uncommitted work.
 - **First catch by hypothesis:** `make_patch.clean_target` accepted `C:/x`. That is relative for POSIX but on
   Windows `reference / "C:/x"` escapes the reference. Fixed, with tests.
-- **Type checker:** pending. pyright needs a Node.js runtime (the PyPI wrappers download one), and Node is
-  part of T3. Choose one of:
-  - (a) approve Node now and use pyright/basedpyright;
-  - (b) use **Pyrefly** (stable 1.x, a single Rust binary, used by PyTorch) for T0 and revisit at T3.
+- **Type checker: Pyrefly 1.4.1** (owner delegated the choice, 2026-11-29).
+  - pyright needs a Node.js runtime, and Node belongs to T3.
+  - Pyrefly is stable, a single binary, and PyTorch uses it.
+  - Model-environment packages (torch, xtorch*, numpy, ...) are configured as ignored missing imports.
+  - The 1,226 existing errors are recorded in `tools/dev/pyrefly-baseline.json`. Matching uses path, column and
+    message, not line numbers, so ordinary edits do not trip it. Only **new** errors fail: in `check.py` and in
+    the pre-commit hook (staged files only).
+  - Pay the baseline down with `--prune-baseline`. Start with the `unbound-name` (8) and `bad-return` (4) errors,
+    which are the likeliest real bugs.
 
 ## 6. "Why not X?" register
 
@@ -157,6 +162,6 @@ the schema round-trips are the acceptance gate.
 | W&B | Not adopted | Proprietary server; would duplicate Azure ML |
 | torch.export / torch.fx for capture | Rejected | The stateful temporal model with custom kernels does not export reliably; hooks observe the real eval path |
 | HDF5 for bundles | Rejected for the browser path | No browser access, single writer; Zarr v3 / safetensors instead. h5py is still used to read the reference tracer output |
-| ty, Pyrefly, Oxlint, granian, Lance | Watch | Strong but either beta or not needed yet; re-checked each quarter |
+| ty, Oxlint, granian, Lance | Watch | Strong but either beta or not needed yet; re-checked each quarter |
 
 New questions: add a row, give the verdict, and update §3 if the verdict changes a choice.

@@ -4,7 +4,7 @@ From the workspace root, inside the uv environment:
 
     uv run python tools/dev/check.py            # lint report + all test suites (fails if a test fails)
     uv run python tools/dev/check.py --fast     # lint report only
-    uv run python tools/dev/check.py --staged   # pre-commit ratchet: no staged file may gain lint findings
+    uv run python tools/dev/check.py --staged   # pre-commit ratchet: no staged file may gain lint findings or type errors
 
 The code base predates the linter and formatter, so full `ruff check` and `ruff format --check` are reported, and the
 enforced part is the ratchet. A one-off cleanup and reformat is a separate, coordinated commit (decision 0003, T0).
@@ -74,13 +74,19 @@ def main() -> int:
     args = ap.parse_args()
     py = sys.executable
 
+    pyrefly = [py, "-m", "pyrefly", "check", "--summarize-errors"]
     if args.staged:
-        return 0 if ratchet(py) else 1
+        lint_ok = ratchet(py)
+        files = staged_python()
+        # Only the staged files, so another session's unfinished work cannot block this commit.
+        types_ok = not files or run([*pyrefly, *files], "pyrefly (staged, new errors only)")
+        return 0 if lint_ok and types_ok else 1
 
     # Full lint is reported (the ratchet in pre-commit is the enforced part until the backlog is paid down).
     run([py, "-m", "ruff", "check", "--statistics", "."], "ruff check (report)")
-    results: dict[str, bool] = {}
     run([py, "-m", "ruff", "format", "--check", "--quiet", "."], "ruff format (report only)")
+    # Types: errors recorded in tools/dev/pyrefly-baseline.json are tolerated, new ones fail.
+    results: dict[str, bool] = {"pyrefly (new errors)": run(pyrefly, "pyrefly")}
     if not args.fast:
         for suite in SUITES:
             results[suite] = run([py, "-B", "-m", "pytest", "-q", suite], f"pytest {suite}")
