@@ -8,6 +8,7 @@ Read [PROJECT_RULES.md](PROJECT_RULES.md) before doing anything.
 
 | Path | Purpose |
 |---|---|
+| `roadmap/` | **Project status: what is implemented and what is to do** (start here) |
 | `config/` | Workspace config, including the reference project path |
 | `docs/architecture/` | Platform design, operating modes |
 | `docs/research/` | Repository analysis and research reports |

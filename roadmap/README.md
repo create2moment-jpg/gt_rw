@@ -1,0 +1,127 @@
+# Project roadmap: GT Research Workspace
+
+What is implemented, what is in progress and what is still to do. This is the single status page for the project; update it whenever a commit changes the status of an item.
+
+- **Detailed backlog** with acceptance criteria: [BACKLOG.md](BACKLOG.md)
+- **Model-improvement research** (P0-P4 proposals for the GT model itself): [../docs/research/ROADMAP.md](../docs/research/ROADMAP.md)
+
+Last updated: 2026-11-29 (after commit `4f7303a`).
+
+## Legend
+
+| Mark | Meaning |
+|---|---|
+| ✅ Done | Implemented, committed and verified (tests or review) |
+| 🟡 Partial | Implemented but not fully verified, or verified only here and not on the model machine |
+| 🔵 In progress | Work started, not finished or not committed |
+| ⬜ To do | Not started |
+| ⛔ Blocked | Needs a decision, approval or resource (see "Blockers") |
+
+## Milestones
+
+| # | Milestone | Status | Evidence |
+|---|---|---|---|
+| 0 | Isolated workspace, reference integrity | ✅ Done | `PROJECT_RULES.md`, `tools/integrity/`, baseline in `integrity/manifests/`, pre-commit guard |
+| 1 | Discovery: complete repository understanding | ✅ Done | `docs/ground_truth/PHASE1_DISCOVERY_REPORT.md`, `docs/research/discovery/01-05` |
+| 2 | Reverse engineering: verified architecture | 🟡 Partial | Docs 01-08; 9 findings hand-confirmed, the rest "reported" (`docs/ground_truth/11_findings.md`). Tensor shapes marked *(inference)* await a real capture |
+| 3 | Comprehensive technical documentation | ✅ Done | `docs/ground_truth/00-12` (about 260 KB) |
+| 4 | Research: ranked improvement proposals | 🟡 Partial | `docs/research/ROADMAP.md` (P0-P4) written; no experiments run; the "Advanced Research Challenge" pass is not done |
+| 5 | Debugger design (backend, frontend, instrumentation) | ✅ Done | `docs/architecture/DEBUGGER_DESIGN.md`, `schemas/README.md` (artifact schema v1 + API) |
+| 6 | MVP: detection, evaluation, FP investigation | 🔵 In progress | Backend ✅; frontend code written but not yet run in a browser or committed |
+| 7 | Advanced visualisation: queries, sampling, features, attention, denoising | 🔵 In progress | Query, microscope, self-attention and learned-vs-tracked tabs written (unverified); feature-map and denoising views ⬜ |
+| 8 | Tracking analysis: temporal views, query lineage | 🔵 In progress | Backend track analytics and lineage ✅; tracking tab written (unverified) |
+| 9 | Validation: performance, correctness, regression | 🟡 Partial | 129 stdlib tests pass here (7 integrity, 50 capture, 72 backend); V1-V5 need the GPU machine |
+| 10 | Final platform: fully documented research workstation | ⬜ To do | |
+
+## Component status
+
+### Workspace and safety
+| Item | Status | Notes |
+|---|---|---|
+| Workspace structure, README, rules, `.gitignore` | ✅ Done | |
+| Reference path config (`config/reference_project.toml`) | ✅ Done | Includes the GT entry-point config |
+| Baseline manifest (SHA-256 of 94,377 files, 28 GB) | ✅ Done | `integrity/manifests/baseline_20261129T022019.*` |
+| Integrity verify (quick and full) | ✅ Done | Reference **UNCHANGED** at every commit so far |
+| Pre-commit guard blocking commits if the reference changed | ✅ Done | `tools/git-hooks/pre-commit` |
+| Integrity tool tests | ✅ Done | 7 tests |
+
+### Documentation (`docs/ground_truth/`)
+| Doc | Status |
+|---|---|
+| 00 Plan, discovery report | ✅ Done |
+| 01 Architecture overview | ✅ Done |
+| 02 Configuration reference | ✅ Done |
+| 03 Module reference | ✅ Done |
+| 04 Query lifecycle | ✅ Done |
+| 05 Feature extraction and sampling | ✅ Done |
+| 06 Training and losses | ✅ Done |
+| 07 Inference and tracking | ✅ Done |
+| 08 Tensor reference | 🟡 Partial: some shapes are inferences until a capture confirms them |
+| 09 Code navigation | ✅ Done |
+| 10 Glossary | ✅ Done |
+| 11 Findings register (F-01..F-55) | 🟡 Partial: 9 hand-confirmed, the rest reported |
+| 12 Evaluation and visualisation infrastructure | ✅ Done |
+| User guide for the workbench (setup, workflows) | ⬜ To do |
+
+### Workbench
+| Component | Status | Notes |
+|---|---|---|
+| Artifact schema v1 + API contract | ✅ Done | `schemas/README.md` |
+| Synthetic run generator | ✅ Done | `tools/synth/`; runs `synthetic_baseline`, `synthetic_improved` (generated locally, git-ignored) |
+| Backend (stdlib): store, matching, hypotheses, lineage, tracks, compare, summary, sessions, HTTP API | ✅ Done | 72 tests; frame analysis ~31 ms cold |
+| Capture adapter (forward hooks, bundle writer, geometry mirror, safety) | 🟡 Partial | 50 stdlib tests pass; torch-side code **unverified** until run on the GPU machine |
+| Equivalence tooling (V1-V3) | 🟡 Partial | Written, not run (needs torch + GPU) |
+| Frontend shell (store, router, top bar, inspector, keyboard) | 🔵 In progress | Written, not yet run in a browser |
+| Tab: Overview | 🔵 In progress | Written, unverified |
+| Tab: Detections | 🔵 In progress | Written, unverified |
+| Tab: FP / FN Investigation | 🔵 In progress | Written, unverified |
+| Tab: Queries | 🔵 In progress | Written, unverified |
+| Tab: Learned vs Tracked | 🔵 In progress | Written, unverified |
+| Tab: Sampling Microscope | 🔵 In progress | Written, unverified |
+| Tab: Self-attention | 🔵 In progress | Written, unverified |
+| Tab: Tracking | 🔵 In progress | Written, unverified |
+| Tab: Compare | 🔵 In progress | Written, unverified |
+| Tab: Sessions and export | 🔵 In progress | Written, unverified |
+| Tab: Feature maps | ⬜ To do | Schema has `fm.*` maps; no view yet |
+| Tab: Denoising explorer | ⬜ To do | Needs training-mode capture (not supported yet) |
+| Tab: Training diagnostics | ⬜ To do | |
+| Frontend tests page | 🔵 In progress | `tests/frontend/`, not yet run |
+| Frontend README | ⬜ To do | |
+
+### Validation (from `DEBUGGER_DESIGN.md` §10)
+| ID | Check | Status |
+|---|---|---|
+| V1 | Predictions unchanged with capture on/off | ⛔ Blocked (GPU machine) |
+| V2 | Captured shapes match tensor reference | ⛔ Blocked (GPU machine) |
+| V3 | Recomputed projections equal the model's sampling grid | ⛔ Blocked (GPU machine) |
+| V4 | Overlays align with images | ⬜ To do (synthetic here, real data later) |
+| V5 | Workbench matching equals reference matcher | ⛔ Blocked (GPU machine) |
+| V6 | Schema, backend, frontend tests | 🟡 Partial (backend + capture done, frontend pending) |
+| V7 | Large sequence performance (1000 frames) | ⬜ To do |
+
+### Model improvements (from `docs/research/ROADMAP.md`)
+| Item | Status |
+|---|---|
+| P0-1..P0-8 correctness fixes (DN factor, 256 vs 300, camera out-of-view leak, warmup, `prioritise_tracks`, GT filter, DN masks, focal params) | ⬜ To do: proposals only; any reference change needs a written proposal and approval |
+| P1 architectural (lidar query init, iterative refinement, multi-point weighted sampling, offline temporal refinement, ID-consistent supervision) | ⬜ To do |
+| P2-P4 | ⬜ To do |
+
+### Integration package
+| Item | Status |
+|---|---|
+| Approved patches, adapter instructions, rollback docs | ⬜ To do (nothing approved yet) |
+
+## Blockers and decisions needed
+
+| # | Blocker | Unblocks |
+|---|---|---|
+| B1 | **GPU/Linux model environment** to run capture (this PC has no torch, no GPU) | V1-V3, V5, real captures, confirming inferred shapes |
+| B2 | **Location of a trained GT checkpoint** (none in the repo) | Meaningful debugging of real model behaviour |
+| B3 | **Approval to download tools**: Node.js LTS (React/TS frontend) and pip packages (FastAPI, numpy) | Upgrade path; v1 works without them |
+| B4 | Class names of `boxes_generic_extended_vru_veh_only_5class`; camera image sizes; which variant is production (default vs `_5v5r1l` / 1V5R) | Accurate labels and docs |
+| B5 | Approval for any change to the reference project (P0 fixes) | Model experiments |
+
+## How to update this page
+1. Change the status mark in the relevant row and put evidence (file, test count, commit) in Notes.
+2. Move finished items' acceptance criteria in `BACKLOG.md` to "Done".
+3. Commit with the change it describes.
