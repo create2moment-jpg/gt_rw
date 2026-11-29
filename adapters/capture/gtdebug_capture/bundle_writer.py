@@ -1,0 +1,383 @@
+"""Pure-stdlib writer for gtdebug artifact bundles, schema v1 (see schemas/README.md).
+
+Layout written::
+
+    <run_dir>/manifest.json
+    <run_dir>/frames/<seq_id>/<index:06d>.json
+    <run_dir>/tensors/<seq_id>/<index:06d>.bin
+    <run_dir>/tensors/<seq_id>/<index:06d>.idx.json
+    <run_dir>/images/<seq_id>/<index:06d>/<camera_id>.png      (optional, PNG pass-through)
+
+Tensor values may be nested Python lists/tuples/scalars, or array-like objects exposing ``__array_interface__``
+(numpy arrays; numpy is never imported here). Each frame is written to disk immediately; the writer only keeps
+the per-sequence frame index in memory (bounded memory).
+"""
+
+from __future__ import annotations
+
+import array
+import datetime as _dt
+import json
+import math
+import os
+import re
+import shutil
+import struct
+import sys
+from pathlib import Path
+from typing import Any, Iterable, Mapping
+
+SCHEMA = "gtdebug.artifact"
+SCHEMA_VERSION = "1.0.0"
+ALIGNMENT = 8
+
+# dtype -> (numpy typestr little-endian, itemsize)
+DTYPES: dict[str, tuple[str, int]] = {
+    "u8": ("|u1", 1),
+    "i32": ("<i4", 4),
+    "f16": ("<f2", 2),
+    "f32": ("<f4", 4),
+}
+_TYPESTR_ALIASES = {"|u1": "u8", "<u1": "u8", "<i4": "i32", "<f2": "f16", "<f4": "f32"}
+_SAFE_ID = re.compile(r"^[A-Za-z0-9_.\-]+$")
+_PNG_SIG = b"\x89PNG\r\n\x1a\n"
+_F16_MAX = 65504.0
+
+
+class BundleError(ValueError):
+    """Invalid input for the bundle writer."""
+
+
+def _check_id(value: str, what: str) -> str:
+    if not isinstance(value, str) or not _SAFE_ID.match(value) or value in (".", ".."):
+        raise BundleError(f"invalid {what} {value!r}: use [A-Za-z0-9_.-]")
+    return value
+
+
+def align_up(n: int, alignment: int = ALIGNMENT) -> int:
+    return (n + alignment - 1) // alignment * alignment
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Encoding
+# ---------------------------------------------------------------------------------------------------------------
+
+
+def _flatten(value: Any) -> tuple[list[Any], list[int]]:
+    """Flatten nested lists/tuples into (flat values, shape). Raises on ragged input."""
+    if not isinstance(value, (list, tuple)):
+        return [value], []
+    if len(value) == 0:
+        return [], [0]
+    flats: list[Any] = []
+    sub_shape: list[int] | None = None
+    for item in value:
+        f, s = _flatten(item)
+        if sub_shape is None:
+            sub_shape = s
+        elif s != sub_shape:
+            raise BundleError("ragged nested list")
+        flats.extend(f)
+    return flats, [len(value), *(sub_shape or [])]
+
+
+def _f16_safe(x: float) -> float:
+    x = float(x)
+    if math.isnan(x) or math.isinf(x):
+        return x
+    if x > _F16_MAX:
+        return math.inf
+    if x < -_F16_MAX:
+        return -math.inf
+    return x
+
+
+def _encode_flat(values: list[Any], dtype: str) -> bytes:
+    n = len(values)
+    if dtype == "f16":
+        return struct.pack(f"<{n}e", *(_f16_safe(v) for v in values))
+    if dtype == "f32":
+        arr = array.array("f", (float(v) for v in values))
+    elif dtype == "i32":
+        code = "i" if array.array("i").itemsize == 4 else "l"
+        ints = [int(v) for v in values]
+        for v in ints:
+            if not -(2**31) <= v < 2**31:
+                raise BundleError(f"value {v} out of i32 range")
+        arr = array.array(code, ints)
+    elif dtype == "u8":
+        ints = [int(v) for v in values]
+        for v in ints:
+            if not 0 <= v <= 255:
+                raise BundleError(f"value {v} out of u8 range")
+        return bytes(ints)
+    else:
+        raise BundleError(f"unsupported dtype {dtype!r}")
+    if sys.byteorder == "big":
+        arr.byteswap()
+    return arr.tobytes()
+
+
+def encode_tensor(value: Any, dtype: str, shape: Iterable[int] | None = None) -> tuple[bytes, list[int]]:
+    """Encode ``value`` as little-endian ``dtype`` bytes; returns (bytes, shape)."""
+    if dtype not in DTYPES:
+        raise BundleError(f"unsupported dtype {dtype!r}; allowed: {sorted(DTYPES)}")
+    typestr, itemsize = DTYPES[dtype]
+    iface = getattr(value, "__array_interface__", None)
+    if iface is not None:
+        arr_shape = [int(s) for s in value.shape]
+        src = iface.get("typestr")
+        if src in _TYPESTR_ALIASES and _TYPESTR_ALIASES[src] == dtype:
+            data = value.tobytes(order="C")
+        elif hasattr(value, "astype"):
+            # numpy casts out-of-range floats to +-inf for f16, matching the list path (_f16_safe)
+            data = value.astype(typestr).tobytes(order="C")
+        else:  # pragma: no cover - exotic array-likes
+            raise BundleError(f"cannot convert array of typestr {src!r} to {dtype}")
+    else:
+        flat, arr_shape = _flatten(value)
+        data = _encode_flat(flat, dtype)
+    if shape is not None:
+        want = [int(s) for s in shape]
+        if math.prod(want) != math.prod(arr_shape):
+            raise BundleError(f"shape {want} incompatible with data of shape {arr_shape}")
+        arr_shape = want
+    if len(data) != math.prod(arr_shape) * itemsize:
+        raise BundleError("encoded size mismatch")
+    return data, arr_shape
+
+
+def _json_safe(obj: Any) -> Any:
+    """Recursively replace non-finite floats by None (strict JSON) and convert tuples to lists."""
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, Mapping):
+        return {str(k): _json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_json_safe(v) for v in obj]
+    if hasattr(obj, "item") and callable(obj.item) and not isinstance(obj, (str, bytes)):
+        try:
+            return _json_safe(obj.item())  # numpy scalar
+        except (TypeError, ValueError):
+            pass
+    return obj
+
+
+def _atomic_write_bytes(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".part")
+    with open(tmp, "wb") as fh:
+        fh.write(data)
+    os.replace(tmp, path)
+
+
+def _atomic_write_json(path: Path, obj: Any) -> None:
+    text = json.dumps(_json_safe(obj), indent=None, separators=(",", ":"), allow_nan=False)
+    _atomic_write_bytes(path, text.encode("utf-8"))
+
+
+def write_tensor_blob(bin_path: Path, idx_path: Path, tensors: Mapping[str, tuple]) -> dict:
+    """Write one ``.bin`` + ``.idx.json`` pair.
+
+    ``tensors`` maps name -> (dtype, value) or (dtype, value, shape). Returns the index dict.
+    """
+    index: dict[str, Any] = {"byte_order": "little", "tensors": {}}
+    chunks: list[bytes] = []
+    offset = 0
+    for name, spec in tensors.items():
+        if not isinstance(name, str) or not name:
+            raise BundleError(f"invalid tensor name {name!r}")
+        if len(spec) == 2:
+            dtype, value = spec
+            shape = None
+        elif len(spec) == 3:
+            dtype, value, shape = spec
+        else:
+            raise BundleError(f"tensor spec for {name} must be (dtype, value[, shape])")
+        data, arr_shape = encode_tensor(value, dtype, shape)
+        pad = align_up(offset) - offset
+        if pad:
+            chunks.append(b"\x00" * pad)
+            offset += pad
+        index["tensors"][name] = {"dtype": dtype, "shape": arr_shape, "offset": offset, "nbytes": len(data)}
+        chunks.append(data)
+        offset += len(data)
+    tail = align_up(offset) - offset
+    if tail:
+        chunks.append(b"\x00" * tail)
+    _atomic_write_bytes(bin_path, b"".join(chunks))
+    _atomic_write_json(idx_path, index)
+    return index
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Bundle writer
+# ---------------------------------------------------------------------------------------------------------------
+
+
+class BundleWriter:
+    """Writes a schema-v1 bundle frame by frame.
+
+    Args:
+        run_dir: target directory (must not exist or be empty unless ``overwrite``).
+        run_id: unique run id (defaults to the run dir name).
+        source: ``manifest.source`` block (missing keys are filled with None).
+        model: ``manifest.model`` block (may be completed later via :meth:`update_model`).
+        forbidden_roots: directories the writer must never write into (e.g. the reference project).
+    """
+
+    REQUIRED_SOURCE_KEYS = (
+        "kind",
+        "config_name",
+        "checkpoint",
+        "checkpoint_sha256",
+        "reference_baseline_manifest_sha256",
+        "capture_level",
+        "capture_code_version",
+        "notes",
+    )
+
+    def __init__(
+        self,
+        run_dir: Path | str,
+        *,
+        run_id: str | None = None,
+        source: Mapping[str, Any] | None = None,
+        model: Mapping[str, Any] | None = None,
+        forbidden_roots: Iterable[Path | str] = (),
+        overwrite: bool = False,
+    ) -> None:
+        from .safety import is_inside  # local import keeps this module usable standalone
+
+        self.run_dir = Path(run_dir)
+        for root in forbidden_roots:
+            if is_inside(self.run_dir, root):
+                raise BundleError(f"refusing to write bundle inside forbidden root {root}")
+        if self.run_dir.exists() and any(self.run_dir.iterdir()) and not overwrite:
+            if (self.run_dir / "manifest.json").exists() or (self.run_dir / "frames").exists():
+                raise BundleError(f"run dir {self.run_dir} already contains a bundle (use overwrite=True)")
+        self.run_dir.mkdir(parents=True, exist_ok=True)
+        self.run_id = _check_id(run_id or self.run_dir.name, "run_id")
+        src = {k: None for k in self.REQUIRED_SOURCE_KEYS}
+        src.update(dict(source or {}))
+        src["kind"] = src["kind"] or "capture"
+        src["notes"] = src["notes"] or ""
+        self.source = src
+        self.model: dict[str, Any] = dict(model or {})
+        self.created = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
+        self._sequences: dict[str, dict[str, Any]] = {}
+        self._finalized = False
+
+    # -- paths ---------------------------------------------------------------------------------------------------
+    @staticmethod
+    def frame_relpath(seq_id: str, index: int) -> str:
+        return f"frames/{seq_id}/{index:06d}.json"
+
+    @staticmethod
+    def tensor_relpath(seq_id: str, index: int) -> str:
+        return f"tensors/{seq_id}/{index:06d}.bin"
+
+    @staticmethod
+    def image_relpath(seq_id: str, index: int, camera_id: str) -> str:
+        return f"images/{seq_id}/{index:06d}/{camera_id}.png"
+
+    # -- api -----------------------------------------------------------------------------------------------------
+    def update_model(self, **fields: Any) -> None:
+        self.model.update(fields)
+
+    def add_note(self, note: str) -> None:
+        self.source["notes"] = (self.source["notes"] + "\n" + note).strip()
+
+    def begin_sequence(self, seq_id: str, name: str | None = None) -> None:
+        _check_id(seq_id, "seq_id")
+        self._sequences.setdefault(seq_id, {"id": seq_id, "name": name, "frames": []})
+
+    def write_image(self, seq_id: str, index: int, camera_id: str, png: bytes | Path | str) -> str:
+        """PNG pass-through. ``png`` is PNG bytes or a path to an existing .png file. Returns the relative path."""
+        _check_id(seq_id, "seq_id")
+        _check_id(camera_id, "camera_id")
+        rel = self.image_relpath(seq_id, index, camera_id)
+        dst = self.run_dir / rel
+        if isinstance(png, (bytes, bytearray)):
+            if not bytes(png[:8]) == _PNG_SIG:
+                raise BundleError("image bytes are not a PNG")
+            _atomic_write_bytes(dst, bytes(png))
+        else:
+            src = Path(png)
+            with open(src, "rb") as fh:
+                if fh.read(8) != _PNG_SIG:
+                    raise BundleError(f"{src} is not a PNG")
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dst)
+        return rel
+
+    def write_frame(
+        self,
+        seq_id: str,
+        index: int,
+        *,
+        timestamp_ns: int,
+        frame: Mapping[str, Any],
+        tensors: Mapping[str, tuple] | None = None,
+    ) -> dict:
+        """Write frame JSON (+ tensor blob). ``frame`` holds the schema fields; ids/paths are filled in here."""
+        if self._finalized:
+            raise BundleError("writer already finalized")
+        _check_id(seq_id, "seq_id")
+        index = int(index)
+        if index < 0:
+            raise BundleError("frame index must be >= 0")
+        self.begin_sequence(seq_id)
+        seq = self._sequences[seq_id]
+        if any(f["index"] == index for f in seq["frames"]):
+            raise BundleError(f"frame {seq_id}/{index} written twice")
+
+        record = {
+            "seq_id": seq_id,
+            "index": index,
+            "timestamp_ns": int(timestamp_ns),
+            "ego_pose": [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]],
+            "cameras": [],
+            "gt": [],
+            "detections": [],
+            "memory_selected_slots": [],
+            "tensors": None,
+            "dn": None,
+        }
+        for key, value in frame.items():
+            if key in ("seq_id", "index", "timestamp_ns", "tensors"):
+                continue
+            record[key] = value
+        if tensors:
+            bin_rel = self.tensor_relpath(seq_id, index)
+            write_tensor_blob(
+                self.run_dir / bin_rel, self.run_dir / bin_rel.replace(".bin", ".idx.json"), tensors
+            )
+            record["tensors"] = bin_rel
+        _atomic_write_json(self.run_dir / self.frame_relpath(seq_id, index), record)
+        seq["frames"].append({"index": index, "timestamp_ns": int(timestamp_ns)})
+        return record
+
+    def manifest(self) -> dict:
+        seqs = []
+        for seq in self._sequences.values():
+            frames = sorted(seq["frames"], key=lambda f: f["index"])
+            seqs.append({"id": seq["id"], "name": seq["name"], "frames": frames})
+        return {
+            "schema": SCHEMA,
+            "schema_version": SCHEMA_VERSION,
+            "run_id": self.run_id,
+            "created": self.created,
+            "source": self.source,
+            "model": self.model,
+            "sequences": seqs,
+        }
+
+    def flush_manifest(self) -> None:
+        """Write the manifest as it is now (safe to call periodically so a crashed run stays readable)."""
+        _atomic_write_json(self.run_dir / "manifest.json", self.manifest())
+
+    def finalize(self) -> Path:
+        self.flush_manifest()
+        self._finalized = True
+        return self.run_dir / "manifest.json"
