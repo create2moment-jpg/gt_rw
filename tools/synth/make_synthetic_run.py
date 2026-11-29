@@ -34,6 +34,8 @@ from gtdebug_backend.geometry import (box_corners_3d, camera_rotation, make_proj
                                       point_in_box_bev, vehicle_to_camera, wrap_angle)
 from gtdebug_backend.writer import encode_png_rgb, write_json, write_tensor_bundle  # noqa: E402
 
+SCHEMA_VERSION = "1.1.0"
+GEN_VERSION = "tools/synth/make_synthetic_run.py 1.1.0"
 CLASSES = ["car", "truck", "pedestrian", "cyclist"]
 CLS_SIZE = {0: (4.5, 1.9, 1.6), 1: (10.0, 2.6, 3.4), 2: (0.7, 0.7, 1.75), 3: (1.8, 0.7, 1.7)}
 CLS_COLOR = {0: (205, 45, 45), 1: (45, 95, 205), 2: (240, 200, 40), 3: (40, 180, 90)}
@@ -55,6 +57,42 @@ CAMERAS = [
     {"id": "fc1", "yaw": 0.0, "pitch": 0.0, "t": [1.8, 0.0, 1.4], "f": 460.0, "stride": 8},
 ]
 LIDAR_MAPS = [("lidar_s4", 4, 2.0), ("lidar_s32", 32, 4.0)]  # id, model stride, stored cell size (m)
+
+FINDINGS = "docs/ground_truth/11_findings.md"
+GT_NOTES = [
+    {"id": "F-10", "level": "warning",
+     "text": "Out-of-view cameras contribute ReLU6(calib_embed) instead of 0 to the fixed sum (sensor_norm floor).",
+     "ref": FINDINGS + "#f-10"},
+    {"id": "F-12", "level": "info", "text": "One sampling point per query, fixed unweighted sum over sensors.",
+     "ref": FINDINGS + "#f-12"},
+    {"id": "F-13", "level": "info",
+     "text": "No iterative reference refinement: every layer samples at the same reference point + clipped delta.",
+     "ref": FINDINGS + "#f-13"},
+    {"id": "F-32", "level": "warning",
+     "text": "Active tracks are evicted when they leave the top-256 memory (implicit track death, ID switches).",
+     "ref": FINDINGS + "#f-32"},
+]
+
+# Model profiles (decision 0002). Slot order follows the reference FusionHead: radar queries are prepended
+# (fusion_head.py:842-844), memory tokens appended (:1327-1332) -> [radar | learned | memory].
+# `grid` lays the learned reference points out as nx x ny cells over the BEV range.
+PROFILES = {
+    "gt": {"nl": 896, "nr": 0, "nm": 256, "layers": 4, "points": 1, "embed": 512, "grid": (56, 16), "ndet": 256,
+           "xattn": False, "camera_heads": False, "subclasses": False, "temporal": True, "attn": True,
+           "config_name": "sparse_detection_temporal_ground_truth_loomy", "task_id": "sparse_detection",
+           "notes": GT_NOTES, "match_max": 10.0},
+    "release": {"nl": 256, "nr": 32, "nm": 64, "layers": 4, "points": 4, "embed": 256, "grid": (32, 8),
+                "ndet": 256, "xattn": True, "camera_heads": True, "subclasses": False, "temporal": True,
+                "attn": True, "config_name": "release_temporal_loomy_trifocal", "task_id": "sparse_detection",
+                "notes": [{"id": "SYNTH-R", "level": "info",
+                           "text": "Synthetic release-like profile: 4 sampling points with cross-attention weights "
+                                   "(the real release builder has 1 point and no weights)."}],
+                "match_max": 16.0},
+    "nontemporal": {"nl": 300, "nr": 0, "nm": 0, "layers": 3, "points": 1, "embed": 256, "grid": (30, 10),
+                    "ndet": 100, "xattn": False, "camera_heads": False, "subclasses": False, "temporal": False,
+                    "attn": True, "config_name": "synthetic_nontemporal_sparse_detection",
+                    "task_id": "sparse_detection", "notes": [], "match_max": 16.0},
+}
 
 VARIANTS = {
     "a": {"bg_fp_mean": 2.5, "dup_p": 0.07, "fov_p": 0.5, "ign_p": 0.5, "carry_p": 0.65, "conf_obj_p": 0.12,
@@ -326,10 +364,10 @@ class Grid:
         return out
 
 
-def learned_refs(seed):
+def learned_refs(seed, grid=(56, 16)):
     rng = random.Random(f"refs:{seed}")
     refs = []
-    nx, ny = 56, 16
+    nx, ny = grid
     sx = (BEV["x"][1] - BEV["x"][0]) / nx
     sy = (BEV["y"][1] - BEV["y"][0]) / ny
     for i in range(nx):
@@ -357,15 +395,36 @@ def clip_delta(ref, c, lim=10.0):
     return [ref[i] + clamp(c[i] - ref[i], -lim, lim) for i in range(3)]
 
 
-def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, refs, out_dir, images):
+def _layer_map(L):
+    """Index into the 4-entry per-layer schedules for each of L layers (identity for L = 4)."""
+    if L == 1:
+        return [3]
+    return [int(round(li * 3 / (L - 1))) for li in range(L)]
+
+
+def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, refs, out_dir, images, prof=None):
+    prof = prof or PROFILES["gt"]
     V = VARIANTS[variant]
     rng = random.Random(f"model:{seed}:{variant}:{seq_idx}")
     nrng = random.Random(f"noise:{seed}:{seq_idx}")   # image / fm noise (variant independent)
+    # extras of non-GT profiles (radar refs, extra sampling points, xattn, aux detections) use their own stream so
+    # the GT profile's output is unchanged
+    xrng = random.Random(f"extra:{seed}:{variant}:{seq_idx}")
+    NL, NR, NM, L, NP = prof["nl"], prof["nr"], prof["nm"], prof["layers"], prof["points"]
+    LS, MS = NR, NR + NL          # learned start, memory start  ([radar | learned | memory])
+    N = MS + NM
+    NDET = min(prof["ndet"], N)
+    TEMPORAL = prof["temporal"]
+    MATCH_MAX = prof["match_max"]
+    LM = _layer_map(L)
+    lrefs = [None] * N
+    for i, r in enumerate(refs):
+        lrefs[LS + i] = r
     projs = [c["_proj"] for c in cams]
     C = len(cams)
     ref_grid = Grid(6.0)
-    for n, (x, y, _) in enumerate(refs):
-        ref_grid.add(n, x, y)
+    for i, (x, y, _) in enumerate(refs):
+        ref_grid.add(LS + i, x, y)
     objs = scene["objects"]
     # per-object model traits
     conf_obj = {o.id for o in objs if rng.random() < V["conf_obj_p"]}
@@ -456,8 +515,22 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
             score[n] = sc
 
         # learned slots: fixed reference points
-        for n in range(NL):
-            ref[n] = list(refs[n])
+        for n in range(LS, MS):
+            ref[n] = list(lrefs[n])
+        # radar slots: reference points at (noisy) radar returns of vehicles, the rest clutter
+        radar_grid = Grid(6.0)
+        if NR:
+            veh = sorted((g for g in gts if g["cls"] in (0, 1)), key=lambda g: math.hypot(*g["center"][:2]))
+            for k in range(NR):
+                if k < len(veh) and k < int(NR * 0.7):
+                    g = veh[k]
+                    ref[k] = [g["center"][0] + xrng.gauss(0, 0.8), g["center"][1] + xrng.gauss(0, 0.6), 0.8]
+                else:
+                    ref[k] = [xrng.uniform(BEV["x"][0], BEV["x"][1]), xrng.uniform(BEV["y"][0], BEV["y"][1]), 0.8]
+                ref[k][0] = clamp(ref[k][0], BEV["x"][0], BEV["x"][1] - 0.01)
+                ref[k][1] = clamp(ref[k][1], BEV["y"][0], BEV["y"][1] - 0.01)
+                lrefs[k] = tuple(ref[k])
+                radar_grid.add(k, ref[k][0], ref[k][1])
         # memory slots
         rel = None
         if prev_pose is not None:
@@ -465,7 +538,7 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
         tracked = {}
         evicted_now = set()
         for j in range(NM):
-            n = NL + j
+            n = MS + j
             P = prev_rec[prev_sel[j]] if prev_sel is not None else None
             if P is None:
                 ref[n] = [rng.uniform(BEV["x"][0], BEV["x"][1]), rng.uniform(BEV["y"][0], BEV["y"][1]),
@@ -533,22 +606,30 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
                 bg_pred(n)
                 vel[n] = (0.0, 0.0)
 
-        # learned slots
-        for n in range(NL):
+        # radar + learned slots
+        for n in range(MS):
             bg_pred(n)
         used = set()
 
-        def nearest_learned(x, y, max_d=10.0):
+        def nearest_learned(x, y, max_d=MATCH_MAX):
             best, bn = max_d, -1
-            for rings in (1, 2):
+            for rings in (1, 2, 3):
                 for n in ref_grid.near(x, y, rings):
                     if n in used:
                         continue
-                    d = math.hypot(refs[n][0] - x, refs[n][1] - y)
+                    d = math.hypot(lrefs[n][0] - x, lrefs[n][1] - y)
                     if d < best:
                         best, bn = d, n
                 if bn >= 0:
                     break
+            return bn
+
+        def nearest_radar(x, y, max_d=2.5):
+            best, bn = max_d, -1
+            for n in radar_grid.near(x, y, 1):
+                d = math.hypot(ref[n][0] - x, ref[n][1] - y)
+                if n not in used and d < best:
+                    best, bn = d, n
             return bn
 
         def far_from_gt(x, y, dmin):
@@ -561,7 +642,9 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
             oid = g["track_id"]
             if oid in tracked or oid in evicted_now:
                 continue
-            n = nearest_learned(g["center"][0], g["center"][1])
+            n = nearest_radar(g["center"][0], g["center"][1]) if NR else -1
+            if n < 0:
+                n = nearest_learned(g["center"][0], g["center"][1])
             if n < 0:
                 continue
             used.add(n)
@@ -611,12 +694,12 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
         # background FPs
         for _ in range(poisson(rng, V["bg_fp_mean"])):
             for _try in range(30):
-                n = rng.randrange(NL)
-                if n in used or not far_from_gt(refs[n][0], refs[n][1], 7.0):
+                n = LS + rng.randrange(NL)
+                if n in used or not far_from_gt(lrefs[n][0], lrefs[n][1], 7.0):
                     continue
                 used.add(n)
                 bg_pred(n)
-                cen[n] = [refs[n][0] + rng.gauss(0, 0.5), refs[n][1] + rng.gauss(0, 0.5), 0.8]
+                cen[n] = [lrefs[n][0] + rng.gauss(0, 0.5), lrefs[n][1] + rng.gauss(0, 0.5), 0.8]
                 score[n] = rng.uniform(0.32, 0.62)
                 kind[n] = "fp"
                 late[n] = rng.random() < V["late_bg_p"]
@@ -659,23 +742,23 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
         tid = [-1] * N
         mis = [0] * N
         for n in range(N):
-            if n >= NL and inherited_tid[n] >= 0:
+            if n >= MS and inherited_tid[n] >= 0:
                 tid[n] = inherited_tid[n]
                 mis[n] = 0 if score[n] >= TRACK_THR else inherited_miss[n] + 1
                 if mis[n] > MISS_TOL:
                     injections.append({"kind": "explicit_death", "slot": n, "track_id": tid[n]})
                     tid[n], mis[n] = -1, 0
                     kind[n], target[n] = "bg", None
-            elif score[n] >= BIRTH_THR:
+            elif TEMPORAL and score[n] >= BIRTH_THR:
                 tid[n] = next_tid
                 next_tid += 1
 
-        # ---------------- top-256: detections == memory selection
+        # ---------------- top-K detections (K = NDET) and top-NM memory selection (GT: both top-256)
         order = sorted(range(N), key=lambda n: (-score[n], n))
         sel = order[:NM]
         dets = []
         slot_det = {}
-        for rank, n in enumerate(sel):
+        for rank, n in enumerate(order[:NDET]):
             slot_det[n] = rank
             dets.append({"id": rank, "query": n, "cls": cls[n], "score": r4(score[n]),
                          "center": [r3(v) for v in cen[n]], "size": [r3(v) for v in size[n]], "yaw": r4(yaw[n]),
@@ -693,7 +776,7 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
         lay_scores = [[0.0] * N for _ in range(L)]
         for n in range(N):
             r, c, s = ref[n], cen[n], score[n]
-            mem = n >= NL
+            mem = n >= MS
             alphas = (0.85, 0.95, 0.99, 1.0) if mem else (0.55, 0.8, 0.93, 1.0)
             sig = (0.6, 0.3, 0.12, 0.0)
             ns = 0.3 if mem else 1.0
@@ -701,8 +784,8 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
                 if conv[n]:
                     lc = list(c)
                 else:
-                    a = alphas[li]
-                    lc = [r[i] + (c[i] - r[i]) * a + (rng.gauss(0, sig[li] * ns) if li < L - 1 else 0.0)
+                    a = alphas[LM[li]]
+                    lc = [r[i] + (c[i] - r[i]) * a + (rng.gauss(0, sig[LM[li]] * ns) if li < L - 1 else 0.0)
                           for i in range(3)]
                 layer_centers[li][n] = lc
             if late[n] and s >= 0.3:
@@ -720,7 +803,7 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
             else:
                 ls = [clamp(s * f, 0.0, 1.0) for f in (1.1, 1.05, 1.02, 1.0)]
             for li in range(L):
-                lay_scores[li][n] = ls[li]
+                lay_scores[li][n] = ls[LM[li]]
         for li in range(L):
             for n in range(N):
                 L_score.append(lay_scores[li][n])
@@ -746,34 +829,57 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
                     sp = clip_delta(r, layer_centers[li - 1][n])
                 samples[li][n] = sp
         tgt_g = {g["track_id"]: g for g in gts}
+        L_xw = []
         for li in range(L):
+            spread = 1.2 * (L - li) / L   # extra points (P > 1) spread around point 0, tighter in later layers
             for n in range(N):
-                sp = samples[li][n]
-                L_sp.extend(sp)
-                vflags = []
-                for ci in range(C):
-                    u, v, ok = projs[ci](sp[0], sp[1], sp[2])
-                    L_uv.append(u)
-                    L_uv.append(v)
-                    L_valid.append(1 if ok else 0)
-                    vflags.append(ok)
-                # nearness to an object (drives sensor norms)
-                near = 0.0
-                g = tgt_g.get(target[n]) if target[n] is not None else None
-                cands = [g] if g is not None else obj_grid.near(sp[0], sp[1])
-                for gg in cands:
-                    d = math.hypot(gg["center"][0] - sp[0], gg["center"][1] - sp[1]) - max(gg["size"][:2]) / 2
-                    near = max(near, math.exp(-max(0.0, d) / 2.0))
-                weak = 0.35 if kind[n] == "weak" else 1.0
-                rr = math.hypot(sp[0], sp[1])
-                vis = math.exp(-max(0.0, rr - 60.0) / 60.0)
-                for ci in range(C):
-                    if vflags[ci]:
-                        L_norm.append(max(0.0, 3.5 + 7.0 * near * vis * weak + rng.gauss(0, 0.4)))
+                sp0 = samples[li][n]
+                for pi in range(NP):
+                    # point 0 is the 1.0 sampling point (main rng); extra points use the extras stream
+                    prng = rng if pi == 0 else xrng
+                    if pi == 0:
+                        sp = sp0
                     else:
-                        L_norm.append(CALIB[ci] + rng.gauss(0, 0.01))
-                L_norm.append(max(0.0, 2.0 + 10.0 * near * math.exp(-rr / 90.0) * weak + rng.gauss(0, 0.3)))
-                L_norm.append(max(0.0, 1.5 + 5.0 * near * weak + rng.gauss(0, 0.3)))
+                        s_ = 0.05 if conv[n] else spread
+                        sp = [sp0[0] + xrng.gauss(0, s_), sp0[1] + xrng.gauss(0, s_), sp0[2] + xrng.gauss(0, 0.2 * s_)]
+                    L_sp.extend(sp)
+                    vflags = []
+                    for ci in range(C):
+                        u, v, ok = projs[ci](sp[0], sp[1], sp[2])
+                        L_uv.append(u)
+                        L_uv.append(v)
+                        L_valid.append(1 if ok else 0)
+                        vflags.append(ok)
+                    # nearness to an object (drives sensor norms)
+                    near = 0.0
+                    g = tgt_g.get(target[n]) if target[n] is not None else None
+                    cands = [g] if g is not None else obj_grid.near(sp[0], sp[1])
+                    for gg in cands:
+                        d = math.hypot(gg["center"][0] - sp[0], gg["center"][1] - sp[1]) - max(gg["size"][:2]) / 2
+                        near = max(near, math.exp(-max(0.0, d) / 2.0))
+                    weak = 0.35 if kind[n] == "weak" else 1.0
+                    rr = math.hypot(sp[0], sp[1])
+                    vis = math.exp(-max(0.0, rr - 60.0) / 60.0)
+                    norms = []
+                    for ci in range(C):
+                        if vflags[ci]:
+                            norms.append(max(0.0, 3.5 + 7.0 * near * vis * weak + prng.gauss(0, 0.4)))
+                        else:
+                            norms.append(CALIB[ci] + prng.gauss(0, 0.01))
+                    norms.append(max(0.0, 2.0 + 10.0 * near * math.exp(-rr / 90.0) * weak + prng.gauss(0, 0.3)))
+                    norms.append(max(0.0, 1.5 + 5.0 * near * weak + prng.gauss(0, 0.3)))
+                    L_norm.extend(norms)
+                    if prof["xattn"]:
+                        # unnormalised weight: informative maps get more, out-of-view cameras almost none
+                        L_xw.extend((math.exp(0.35 * v_) if (ci >= C or vflags[ci]) else 0.05)
+                                    for ci, v_ in enumerate(norms))
+        if prof["xattn"]:   # head-averaged weights normalised over (point, feature map) per (layer, slot)
+            M_ = C + len(LIDAR_MAPS)
+            blk = NP * M_
+            for o in range(0, len(L_xw), blk):
+                tot = sum(L_xw[o:o + blk]) or 1.0
+                for k in range(o, o + blk):
+                    L_xw[k] /= tot
         # self-attention top-K (head averaged): nearest reference points, duplicates attend primaries
         agrid = Grid(12.0)
         for n in range(N):
@@ -818,8 +924,19 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
         fid = f"{t:06d}"
         cam_json = []
         fm_tensors = []
+        aux = []
         for ci, c in enumerate(cams):
             rects = object_rects(c, all_gt)
+            if prof["camera_heads"]:
+                # camera focal head (2D, per camera): a few of the visible objects, display only
+                for u0, v0, u1, v1, gcls, rng_ in sorted(rects, key=lambda r: r[5])[:4]:
+                    if xrng.random() < 0.25:
+                        continue
+                    j = [xrng.gauss(0, 2.0) for _ in range(4)]
+                    aux.append({"head": "camera_focal", "camera_id": c["id"], "cls": gcls,
+                                "score": r4(clamp(0.9 - rng_ / 300.0 + xrng.gauss(0, 0.05), 0.05, 0.99)),
+                                "box2d": [r3(clamp(u0 + j[0], 0, IMG_W)), r3(clamp(v0 + j[1], 0, IMG_H)),
+                                          r3(clamp(u1 + j[2], 0, IMG_W)), r3(clamp(v1 + j[3], 0, IMG_H))]})
             img_rel = None
             if images:
                 img_rel = f"images/{seq_id}/{fid}/{c['id']}.png"
@@ -841,23 +958,31 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
         tens_rel = f"tensors/{seq_id}/{fid}.bin"
         frame = {"seq_id": seq_id, "index": t, "timestamp_ns": seq_idx * 10**11 + t * 10**8,
                  "ego_pose": [[round(v, 6) for v in row] for row in T], "cameras": cam_json,
-                 "gt": gt_json, "detections": dets, "memory_selected_slots": sel,
+                 "gt": gt_json, "detections": dets, "memory_selected_slots": sel if TEMPORAL else None,
                  "tensors": tens_rel, "dn": None, "synthetic_injections": injections}
+        if prof["camera_heads"]:
+            frame["aux_detections"] = aux
         write_json(os.path.join(out_dir, "frames", seq_id, fid + ".json"), frame)
-        tensors = [
-            ("q.slot_type", "u8", [N], [0] * NL + [1] * NM),
-            ("q.track_id", "i32", [N], tid),
-            ("q.num_misses", "i32", [N], mis),
+        M = C + len(LIDAR_MAPS)
+        pt = [] if NP == 1 else [NP]   # rank rules: the point axis only exists for P > 1
+        tensors = [("q.slot_type", "u8", [N], [2] * NR + [0] * NL + [1] * NM)]
+        if TEMPORAL:
+            tensors += [("q.track_id", "i32", [N], tid), ("q.num_misses", "i32", [N], mis)]
+        tensors += [
             ("q.ref_point", "f32", [N, 3], [v for r in ref for v in r]),
             ("q.layer.score", "f32", [L, N], L_score),
             ("q.layer.cls", "u8", [L, N], L_cls),
             ("q.layer.center", "f32", [L, N, 3], L_cen),
             ("q.layer.size", "f32", [L, N, 3], L_size),
             ("q.layer.yaw", "f32", [L, N], L_yaw),
-            ("q.layer.sample_point", "f32", [L, N, 3], L_sp),
-            ("q.layer.cam_uv", "f32", [L, N, C, 2], L_uv),
-            ("q.layer.cam_valid", "u8", [L, N, C], L_valid),
-            ("q.layer.sensor_norm", "f32", [L, N, C + len(LIDAR_MAPS)], L_norm),
+            ("q.layer.sample_point", "f32", [L, N, *pt, 3], L_sp),
+            ("q.layer.cam_uv", "f32", [L, N, *pt, C, 2], L_uv),
+            ("q.layer.cam_valid", "u8", [L, N, *pt, C], L_valid),
+            ("q.layer.sensor_norm", "f32", [L, N, *pt, M], L_norm),
+        ]
+        if prof["xattn"]:
+            tensors.append(("q.layer.xattn_w", "f32", [L, N, *pt, M], L_xw))
+        tensors += [
             ("q.layer.attn_topk_idx", "i32", [L, N, K], L_aidx),
             ("q.layer.attn_topk_w", "f32", [L, N, K], L_aw),
         ] + fm_tensors
@@ -875,7 +1000,17 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
     return frames_meta
 
 
-def build_manifest(run_id, seed, variant, seqs, created, cams):
+def slot_groups(prof):
+    groups, pos = [], 0
+    for gid, count in (("radar", prof["nr"]), ("learned", prof["nl"]), ("memory", prof["nm"])):
+        if count:
+            groups.append({"id": gid, "kind": gid, "start": pos, "count": count})
+            pos += count
+    return groups
+
+
+def build_manifest(run_id, seed, variant, seqs, created, cams, profile="gt"):
+    prof = PROFILES[profile]
     fms = []
     for ci, c in enumerate(CAMERAS):
         s = c["stride"]
@@ -887,26 +1022,39 @@ def build_manifest(run_id, seed, variant, seqs, created, cams):
         fms.append({"id": fm_id, "sensor": "lidar", "kind": "bev", "stride": stride, "fm_shape": [h, w],
                     "fm_cell_m": cell, "fm_layout": "row i: x = x_min + (i+0.5)*cell; col j: y = y_min + (j+0.5)*cell"})
     return {
-        "schema": "gtdebug.artifact", "schema_version": "1.0.0", "run_id": run_id, "created": created,
-        "source": {"kind": "synthetic", "config_name": "sparse_detection_temporal_ground_truth_loomy",
+        "schema": "gtdebug.artifact", "schema_version": SCHEMA_VERSION, "run_id": run_id, "created": created,
+        "source": {"kind": "synthetic", "config_name": prof["config_name"], "task_id": prof["task_id"],
+                   "profile": f"synthetic:{profile}", "unsupported_tasks": [],
                    "checkpoint": None, "checkpoint_sha256": None, "reference_baseline_manifest_sha256": None,
-                   "capture_level": "detailed", "capture_code_version": "tools/synth/make_synthetic_run.py 1.0.0",
-                   "notes": f"synthetic variant '{variant}' ({VARIANTS[variant]['name']}), seed {seed}; "
-                            "tensors are simulated, not model outputs"},
-        "model": {"num_learned_queries": NL, "num_memory_tokens": NM, "num_layers": L, "embed_dim": 512,
+                   "capture_level": "detailed", "capture_code_version": GEN_VERSION,
+                   "notes": f"synthetic profile '{profile}', variant '{variant}' ({VARIANTS[variant]['name']}), "
+                            f"seed {seed}; tensors are simulated, not model outputs"},
+        "model": {"num_learned_queries": prof["nl"], "num_memory_tokens": prof["nm"], "num_layers": prof["layers"],
+                  "embed_dim": prof["embed"],
                   "classes": CLASSES, "bev_range": BEV,
                   "cameras": [{"id": c["id"], "model": "cylindrical", "image_size": c["image_size"]} for c in cams],
                   "feature_maps": fms, "attn_topk": K, "score_threshold_tracking": TRACK_THR,
-                  "miss_tolerance": MISS_TOL},
-        "synthetic": {"seed": seed, "variant": variant},
+                  "miss_tolerance": MISS_TOL,
+                  "config_name": prof["config_name"], "task_id": prof["task_id"], "head_type": "sparse_fusion",
+                  "slot_groups": slot_groups(prof),
+                  "capabilities": {"temporal_memory": prof["temporal"], "memory_size": prof["nm"],
+                                   "cross_attn_weights": prof["xattn"], "num_sampling_points": prof["points"],
+                                   "radar_queries": prof["nr"] > 0, "camera_heads": prof["camera_heads"],
+                                   "subclasses": prof["subclasses"], "self_attention": prof["attn"]},
+                  "notes": [dict(n) for n in prof["notes"]],
+                  "max_detections": prof["ndet"]},
+        "synthetic": {"seed": seed, "variant": variant, "profile": profile},
         "sequences": seqs,
     }
 
 
 def generate(out_dir, seed=7, variant="a", n_seq=2, n_frames=40, images=True, run_id=None,
-             created="2026-01-01T00:00:00Z", quiet=False):
+             created="2026-01-01T00:00:00Z", quiet=False, profile="gt"):
     if variant not in VARIANTS:
         raise ValueError(f"unknown variant {variant!r}")
+    if profile not in PROFILES:
+        raise ValueError(f"unknown profile {profile!r} (choose from {sorted(PROFILES)})")
+    prof = PROFILES[profile]
     out_dir = os.path.abspath(out_dir)
     mpath = os.path.join(out_dir, "manifest.json")
     if os.path.isfile(mpath):
@@ -920,18 +1068,19 @@ def generate(out_dir, seed=7, variant="a", n_seq=2, n_frames=40, images=True, ru
     cams = build_cameras()
     for c in cams:
         c["_proj"] = make_projector(c)
-    refs = learned_refs(seed)
+    refs = learned_refs(seed, prof["grid"])
+    assert len(refs) == prof["nl"], (len(refs), prof["nl"])
     seqs = []
     for s in range(n_seq):
         seq_id = f"seq_{s + 1:04d}"
         scene = make_scene(seed, s, n_frames)
-        fm = simulate_sequence(seed, variant, s, seq_id, n_frames, scene, cams, refs, out_dir, images)
+        fm = simulate_sequence(seed, variant, s, seq_id, n_frames, scene, cams, refs, out_dir, images, prof)
         seqs.append({"id": seq_id, "name": f"synthetic sequence {s + 1}", "frames": fm})
         if not quiet:
             print(f"  {run_id}: {seq_id} {n_frames} frames", flush=True)
     for c in cams:
         del c["_proj"]
-    write_json(mpath, build_manifest(run_id, seed, variant, seqs, created, cams), indent=1)
+    write_json(mpath, build_manifest(run_id, seed, variant, seqs, created, cams, profile), indent=1)
     return out_dir
 
 
@@ -940,6 +1089,9 @@ def main(argv=None):
     ap.add_argument("--out", required=True, help="run directory, e.g. artifacts/runs/synthetic_baseline")
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--variant", choices=sorted(VARIANTS), default="a")
+    ap.add_argument("--profile", choices=["gt", "release", "nontemporal"], default="gt",
+                    help="model profile: gt (896+256 slots, P=1), release (32 radar + 256 learned + 64 memory, "
+                         "P=4 with xattn_w, camera heads), nontemporal (300 learned, no memory/tracking, 3 layers)")
     ap.add_argument("--sequences", type=int, default=2)
     ap.add_argument("--frames", type=int, default=40)
     ap.add_argument("--no-images", action="store_true")
@@ -948,7 +1100,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.frames < 12:
         ap.error("--frames must be >= 12 (error modes need room)")
-    out = generate(a.out, a.seed, a.variant, a.sequences, a.frames, not a.no_images, a.run_id, a.created)
+    out = generate(a.out, a.seed, a.variant, a.sequences, a.frames, not a.no_images, a.run_id, a.created,
+                   profile=a.profile)
     print(f"wrote {out}")
     return 0
 

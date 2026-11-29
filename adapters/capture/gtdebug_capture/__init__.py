@@ -1,8 +1,8 @@
-"""gtdebug capture adapter: writes schema-v1 debug bundles next to the reference GT model.
+"""gtdebug capture adapter: writes schema-1.1 debug bundles next to a Loomy sparse-detection model (GT or any other config, decision 0002).
 
-Pure-stdlib modules (importable anywhere): ``safety``, ``bundle_writer``, ``geometry``, ``convert``.
+Pure-stdlib modules (importable anywhere): ``safety``, ``bundle_writer``, ``geometry``, ``convert``, ``profiles``.
 GPU-machine modules (import torch lazily, inside functions): ``hooks``, ``run_capture``, ``equivalence``.
 """
 
-CAPTURE_CODE_VERSION = "gtdebug_capture 0.1.0"
-SCHEMA_VERSION = "1.0.0"
+CAPTURE_CODE_VERSION = "gtdebug_capture 0.2.0"
+SCHEMA_VERSION = "1.1.0"

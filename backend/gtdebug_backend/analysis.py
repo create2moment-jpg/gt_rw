@@ -50,13 +50,30 @@ def layer_scores_fn(run: Run, seq: str, index: int):
 
 
 def cam_valid_last_fn(run: Run, seq: str, index: int):
-    t = run.tensor(seq, index, "q.layer.cam_valid")
-    if t is None or len(t.shape) != 3:
+    """slot -> [C] validity at the last layer. With P > 1 sampling points ([L,N,P,C]) a camera counts as valid
+    when any of the slot's points is valid in it."""
+    t, P = run.point_tensor(seq, index, "q.layer.cam_valid")
+    if t is None:
         return None
-    L, N, C = t.shape
     data = t.data
-    base = (L - 1) * N * C
-    return lambda slot: list(data[base + slot * C: base + slot * C + C]) if 0 <= slot < N else None
+    if len(t.shape) == 3:
+        L, N, C = t.shape
+        base = (L - 1) * N * C
+        return lambda slot: list(data[base + slot * C: base + slot * C + C]) if 0 <= slot < N else None
+    L, N, P, C = t.shape
+    base = (L - 1) * N * P * C
+
+    def fn(slot):
+        if not 0 <= slot < N:
+            return None
+        o = base + slot * P * C
+        return [1 if any(data[o + p * C + c] for p in range(P)) else 0 for c in range(C)]
+    return fn
+
+
+def unavailable_hypotheses(run: Run) -> list[str]:
+    """Hypothesis codes that can never fire for this run's model (capabilities)."""
+    return [] if run.temporal else ["temporal_carryover"]
 
 
 def _status_by_slot(run: Run, seq: str, index: int, p: Params) -> dict:
@@ -87,7 +104,8 @@ def _analyze(run: Run, seq: str, index: int, p: Params) -> dict:
         prev = {"index": pi, "sel": pf.get("memory_selected_slots"),
                 "status_by_slot": _status_by_slot(run, seq, pi, p)}
     ctx = FrameContext(fr, m, p, run.num_learned, run.camera_ids,
-                       layer_scores_fn(run, seq, index), cam_valid_last_fn(run, seq, index), prev)
+                       layer_scores_fn(run, seq, index), cam_valid_last_fn(run, seq, index), prev,
+                       memory_start=run.memory_start, memory_size=run.num_memory, temporal=run.temporal)
 
     real = [(gi, g["center"][0], g["center"][1]) for gi, g in enumerate(gts) if not g.get("ignore")]
     hypot = math.hypot
@@ -140,6 +158,7 @@ def _analyze(run: Run, seq: str, index: int, p: Params) -> dict:
         "gt": gt_out,
         "duplicates": find_duplicates(dets, p.score_thr, p.dup_dist),
         "has_tensors": ctx.layer_scores is not None,
+        "unavailable_hypotheses": unavailable_hypotheses(run),
         "note": "hypotheses are suggested explanations, not causal findings",
     }
 

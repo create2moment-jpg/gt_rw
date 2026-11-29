@@ -10,6 +10,7 @@ from typing import Any, Sequence
 
 from . import geometry
 from .hooks import level_rank
+from .profiles import slot_groups, slot_type_codes
 
 IDENTITY4 = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
 
@@ -131,30 +132,74 @@ def detection_records(det: dict) -> list[dict]:
 # --------------------------------------------------------------------------------------------------------------
 
 
-def project_sample_points(
-    sample_points: Sequence[Sequence[Sequence[float]]], cameras: Sequence[dict]
-) -> tuple[list, list, list]:
-    """Per layer/query/camera pixel coords, bundle validity and the model's normalized grid.
+def _project_one(p: Sequence[float], cameras: Sequence[dict]) -> tuple[list, list, list]:
+    uv_q, val_q, grid_q = [], [], []
+    for cam in cameras:
+        r = geometry.project_vehicle_point(p, cam)
+        uv_q.append([r["u"], r["v"]])
+        val_q.append(1 if r["valid"] else 0)
+        grid_q.append(list(r["grid"]))
+    return uv_q, val_q, grid_q
 
-    Returns (cam_uv [L][N][C][2], cam_valid [L][N][C] (0/1), grid [L][N][C][2]).
+
+def project_sample_points(
+    sample_points: Sequence[Sequence[Any]], cameras: Sequence[dict]
+) -> tuple[list, list, list]:
+    """Per layer/query(/point)/camera pixel coords, bundle validity and the model's normalized grid.
+
+    Rank rules (schema 1.1): sample points [L][N][3] (P = 1) give (cam_uv [L][N][C][2], cam_valid [L][N][C],
+    grid [L][N][C][2]); sample points [L][N][P][3] give [L][N][P][C][2], [L][N][P][C], [L][N][P][C][2].
     """
     uv_all, valid_all, grid_all = [], [], []
     for layer in sample_points:
         uv_l, val_l, grid_l = [], [], []
-        for p in layer:
-            uv_q, val_q, grid_q = [], [], []
-            for cam in cameras:
-                r = geometry.project_vehicle_point(p, cam)
-                uv_q.append([r["u"], r["v"]])
-                val_q.append(1 if r["valid"] else 0)
-                grid_q.append(list(r["grid"]))
-            uv_l.append(uv_q)
-            val_l.append(val_q)
-            grid_l.append(grid_q)
+        for q in layer:
+            if q and isinstance(q[0], (list, tuple)):  # [P][3]
+                parts = [_project_one(p, cameras) for p in q]
+                uv_l.append([a for a, _, _ in parts])
+                val_l.append([b for _, b, _ in parts])
+                grid_l.append([c for _, _, c in parts])
+            else:
+                uv_q, val_q, grid_q = _project_one(q, cameras)
+                uv_l.append(uv_q)
+                val_l.append(val_q)
+                grid_l.append(grid_q)
         uv_all.append(uv_l)
         valid_all.append(val_l)
         grid_all.append(grid_l)
     return uv_all, valid_all, grid_all
+
+
+# Shapes by rank (schemas/README.md, "Tensor additions and rank rules"); C cameras, M feature maps.
+def point_tensor_shape(name: str, L: int, N: int, P: int, C: int = 0, M: int = 0) -> list[int]:
+    """Expected shape of a per-point tensor: the point axis (dim 2) exists only for P > 1."""
+    tail = {"q.layer.sample_point": [3], "q.layer.cam_uv": [C, 2], "q.layer.cam_valid": [C],
+            "q.layer.sensor_norm": [M], "q.layer.xattn_w": [M]}[name]
+    return [L, N, *([P] if P > 1 else []), *tail]
+
+
+def aux_records(raw_aux: Sequence[dict] | None, cameras: Sequence[dict]) -> list[dict]:
+    """Frame ``aux_detections`` from camera focal-head captures.
+
+    ``box2d`` = [u_min, v_min, u_max, v_max] in pixels of the camera's ``image_size``, from the head's normalized
+    (cx, cy, w, h). The box stays normalized (``box2d_norm``) when the camera id is unknown.
+    """
+    sizes = {c["id"]: c.get("image_size") for c in cameras or []}
+    out = []
+    for a in raw_aux or []:
+        cx, cy, w, h = (float(v) for v in a["cxcywh_norm"])
+        rec = {"head": a.get("head", "camera_focal"), "camera_id": a.get("camera_id"), "cls": int(a["cls"]),
+               "score": float(a["score"])}
+        size = sizes.get(a.get("camera_id"))
+        if size:
+            W, H = float(size[0]), float(size[1])
+            rec["box2d"] = [round(v, 3) for v in ((cx - w / 2) * W, (cy - h / 2) * H,
+                                                  (cx + w / 2) * W, (cy + h / 2) * H)]
+        else:
+            rec["box2d"] = None
+            rec["box2d_norm"] = [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2]
+        out.append(rec)
+    return out
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -176,8 +221,9 @@ def build_tensors(raw: dict, level: str, *, cam_uv: Any = None, cam_valid: Any =
     n = raw.get("num_slots")
     if r >= level_rank("standard") and n is not None:
         num_memory = int(raw.get("num_memory", 0))
-        num_learned = n - num_memory
-        t["q.slot_type"] = ("u8", [0] * num_learned + [1] * num_memory)
+        num_radar = int(raw.get("num_radar", 0))
+        num_learned = n - num_memory - num_radar
+        t["q.slot_type"] = ("u8", slot_type_codes(slot_groups(num_radar, num_learned, num_memory)))
         if raw.get("track_id") is not None:
             t["q.track_id"] = ("i32", raw["track_id"])
         if raw.get("num_misses") is not None:
@@ -202,6 +248,8 @@ def build_tensors(raw: dict, level: str, *, cam_uv: Any = None, cam_valid: Any =
             t["q.layer.cam_valid"] = ("u8", cam_valid)
         if raw.get("sensor_norm"):
             t["q.layer.sensor_norm"] = ("f32", _stack(raw["sensor_norm"]))
+        if raw.get("xattn_w"):  # only when the model computes cross-attention weights
+            t["q.layer.xattn_w"] = ("f32", _stack(raw["xattn_w"]))
         if raw.get("attn_topk_idx"):
             t["q.layer.attn_topk_idx"] = ("i32", _stack(raw["attn_topk_idx"]))
             t["q.layer.attn_topk_w"] = ("f32", _stack(raw["attn_topk_w"]))

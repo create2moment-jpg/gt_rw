@@ -16,6 +16,7 @@ from collections import OrderedDict
 from typing import Any, Callable
 
 from . import SCHEMA_NAME, SUPPORTED_SCHEMA_MAJOR
+from .profile import CODE_SLOT_KINDS, SlotMap, model_profile, profile_problems
 
 # ---------------------------------------------------------------- errors
 
@@ -133,9 +134,11 @@ def validate_manifest(m: Any, source: str = "manifest.json") -> None:
     if not isinstance(model, dict):
         p.append("model: expected object")
     else:
-        for k in ("num_learned_queries", "num_memory_tokens", "num_layers"):
+        for k in ("num_learned_queries", "num_layers"):
             if not _is_int(model.get(k)) or model.get(k) <= 0:
                 p.append(f"model.{k}: expected positive integer")
+        if not _is_int(model.get("num_memory_tokens")) or model.get("num_memory_tokens") < 0:
+            p.append("model.num_memory_tokens: expected non-negative integer (0 = no temporal memory)")
         cls = model.get("classes")
         if not isinstance(cls, list) or not cls or not all(isinstance(c, str) for c in cls):
             p.append("model.classes: expected non-empty list of strings")
@@ -151,6 +154,8 @@ def validate_manifest(m: Any, source: str = "manifest.json") -> None:
         fms = model.get("feature_maps", [])
         if not isinstance(fms, list) or not all(isinstance(f, dict) and isinstance(f.get("id"), str) for f in fms):
             p.append("model.feature_maps: expected list of objects with string id")
+        if not p:
+            p.extend(profile_problems(model))  # schema 1.1 additions (slot groups, capabilities, notes)
     seqs = m.get("sequences")
     if not isinstance(seqs, list):
         p.append("sequences: expected list")
@@ -177,11 +182,16 @@ def validate_manifest(m: Any, source: str = "manifest.json") -> None:
         raise SchemaError(source, p)
 
 
-def validate_frame(fr: Any, source: str, model: dict, seq_id: str | None = None, index: int | None = None) -> None:
+def validate_frame(fr: Any, source: str, model: dict, seq_id: str | None = None, index: int | None = None,
+                   profile: dict | None = None) -> None:
     p: list[str] = []
     if not isinstance(fr, dict):
         raise SchemaError(source, ["top level: expected object"])
-    n_slots = model["num_learned_queries"] + model["num_memory_tokens"]
+    if profile is None:
+        profile = model_profile({"model": model})
+    n_slots = profile["num_slots"]
+    caps = profile["capabilities"]
+    mem_size = caps["memory_size"] if caps["temporal_memory"] else 0
     n_cls = len(model["classes"])
     if not isinstance(fr.get("seq_id"), str):
         p.append("seq_id: expected string")
@@ -228,8 +238,9 @@ def validate_frame(fr: Any, source: str, model: dict, seq_id: str | None = None,
                 break
     mss = fr.get("memory_selected_slots")
     if mss is not None:
-        if not isinstance(mss, list) or len(mss) != model["num_memory_tokens"]:
-            p.append(f"memory_selected_slots: expected list of {model['num_memory_tokens']} integers")
+        if not isinstance(mss, list) or len(mss) != mem_size:
+            p.append(f"memory_selected_slots: expected list of {mem_size} integers (capabilities.memory_size"
+                     + ("" if mem_size else "; null or [] without temporal memory") + ")")
         elif not all(_is_int(s) and 0 <= s < n_slots for s in mss):
             p.append(f"memory_selected_slots: values must be integers in [0, {n_slots})")
     cams = fr.get("cameras")
@@ -368,10 +379,17 @@ class Run:
         validate_manifest(m, f"{run_key}/manifest.json")
         self.manifest = m
         self.model = m["model"]
-        self.num_learned = int(self.model["num_learned_queries"])
-        self.num_memory = int(self.model["num_memory_tokens"])
-        self.num_slots = self.num_learned + self.num_memory
+        # The profile (profile.py) is the only source of slot layout and capabilities.
+        self.profile = model_profile(m)
+        self.slots = SlotMap(self.profile)
+        self.caps = self.profile["capabilities"]
+        self.temporal = self.slots.temporal
+        self.num_learned = int(self.model["num_learned_queries"])  # kept for old callers; use self.slots
+        self.num_memory = self.slots.memory_size
+        self.memory_start = self.slots.memory_start
+        self.num_slots = self.slots.num_slots
         self.num_layers = int(self.model["num_layers"])
+        self._resolved_profile = None
         self.classes = list(self.model["classes"])
         self.camera_ids = [c["id"] for c in self.model.get("cameras", [])]
         self.feature_map_ids = [f["id"] for f in self.model.get("feature_maps", [])]
@@ -423,7 +441,7 @@ class Run:
             fr = _read_json(path)
         except json.JSONDecodeError as e:
             raise SchemaError(src, [f"invalid JSON: {e}"])
-        validate_frame(fr, src, self.model, seq, index)
+        validate_frame(fr, src, self.model, seq, index, profile=self.profile)
         for g in fr["gt"]:
             g.setdefault("track_id", -1)
             g.setdefault("ignore", False)
@@ -436,11 +454,35 @@ class Run:
         fr.setdefault("dn", None)
         return fr
 
+    # ---- profile / slots
+    def resolved_profile(self) -> dict:
+        """The profile with `self_attention` resolved by probing the first frame with tensors (GET .../profile)."""
+        if self._resolved_profile is None:
+            self._resolved_profile = model_profile(self.manifest, self._probe_self_attention)
+        return self._resolved_profile
+
+    def _probe_self_attention(self) -> bool:
+        for seq, idxs in self.seq_frames.items():
+            for index in idxs[:3]:
+                try:
+                    if "q.layer.attn_topk_idx" in self.idx(seq, index)["tensors"]:
+                        return True
+                    return False
+                except (NotFound, SchemaError):
+                    continue
+        return False
+
+    def slot_kind(self, slot: int, slot_type_code: int | None = None) -> str:
+        """learned | memory | radar | other, from q.slot_type when captured, else from the slot groups."""
+        if slot_type_code is not None and slot_type_code in CODE_SLOT_KINDS:
+            return CODE_SLOT_KINDS[slot_type_code]
+        return self.slots.kind(slot)
+
     def selected_inverse(self, seq: str, index: int) -> dict[int, int] | None:
-        """slot -> memory position j for this frame's memory_selected_slots (None if absent)."""
+        """slot -> memory position j for this frame's memory_selected_slots (None if absent / not temporal)."""
         def build():
             mss = self.frame(seq, index).get("memory_selected_slots")
-            if mss is None:
+            if mss is None or not self.temporal:
                 return None
             inv = {}
             for j, s in enumerate(mss):
@@ -498,12 +540,36 @@ class Run:
             return TensorArray(name, t["dtype"], t["shape"], raw)
         return self._tensors.get((seq, index, name), load)
 
+    def point_tensor(self, seq: str, index: int, name: str) -> tuple[TensorArray | None, int | None]:
+        """(tensor, P) for a per-point tensor, deciding the layout by rank (schemas/README.md, rank rules).
+
+        P = 1 (1.0 layout) when the rank is the base rank, P = shape[2] when it is base rank + 1; any other rank
+        is not understood and gives (None, None).
+        """
+        base = POINT_TENSOR_BASE_RANK[name]
+        t = self.tensor(seq, index, name)
+        if t is None:
+            return None, None
+        if len(t.shape) == base:
+            return t, 1
+        if len(t.shape) == base + 1:
+            return t, int(t.shape[2])
+        return None, None
+
     def summary_row(self) -> dict:
         m = self.manifest
+        pr = self.profile
         return {"run_id": self.key, "manifest_run_id": m["run_id"], "created": m.get("created"),
                 "source_kind": (m.get("source") or {}).get("kind"),
                 "capture_level": (m.get("source") or {}).get("capture_level"),
+                "schema_version": m.get("schema_version"),
+                "config_name": pr["config_name"], "task_id": pr["task_id"], "head_type": pr["head_type"],
                 "num_sequences": len(self.seq_frames), "num_frames": self.num_frames()}
+
+
+# Base rank (P = 1 layout) of the tensors with an optional point axis at dim 2 (schema 1.1 rank rules).
+POINT_TENSOR_BASE_RANK = {"q.layer.sample_point": 3, "q.layer.cam_uv": 4, "q.layer.cam_valid": 3,
+                          "q.layer.sensor_norm": 3, "q.layer.xattn_w": 3}
 
 
 class Store:

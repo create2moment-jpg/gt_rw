@@ -24,8 +24,22 @@ from .matching import TP
 from .store import Run
 
 
+TRACKS_UNAVAILABLE = "no temporal memory in this model"
+
+
 def compute_tracks(run: Run, seq: str, p: Params) -> list[dict]:
+    """Track list of a sequence; [] when the model has no temporal memory (no tracking)."""
+    if not run.temporal:
+        return []
     return run.derived_cache.get(("tracks", seq) + p.key(), lambda: _compute(run, seq, p))
+
+
+def tracks_payload(run: Run, seq: str, p: Params):
+    """Body of GET /tracks/{seq}: the list for temporal runs (unchanged), and for a model without temporal memory
+    {"tracks": [], "unavailable": "no temporal memory in this model", "capability": "temporal_memory"}."""
+    if not run.temporal:
+        return {"tracks": [], "unavailable": TRACKS_UNAVAILABLE, "capability": "temporal_memory"}
+    return compute_tracks(run, seq, p)
 
 
 def _compute(run: Run, seq: str, p: Params) -> list[dict]:
@@ -112,7 +126,7 @@ def _compute(run: Run, seq: str, p: Params) -> list[dict]:
             "num_misses": tr["misses"],
             "birth": tr["frames"][0], "end": end, "end_reason": end_reason_check(reason),
             "end_reason_source": source, "last_num_misses": last_miss,
-            "birth_slot_type": "learned" if tr["slots"][0] < run.num_learned else "memory",
+            "birth_slot_type": run.slot_kind(tr["slots"][0]),
             "gt_track_id": gt_tid, "gt_votes": {str(k): c[0] for k, c in v.items()},
             "num_matched": sum(c[0] for c in v.values()),
             "id_switch_frames": switches.get(tid, []),

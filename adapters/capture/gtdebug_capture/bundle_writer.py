@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 SCHEMA = "gtdebug.artifact"
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = "1.1.0"  # config-agnostic additions (slot groups, capabilities, notes, task ids)
 ALIGNMENT = 8
 
 # dtype -> (numpy typestr little-endian, itemsize)
@@ -235,6 +235,9 @@ class BundleWriter:
         "capture_level",
         "capture_code_version",
         "notes",
+        "task_id",
+        "profile",
+        "unsupported_tasks",
     )
 
     def __init__(

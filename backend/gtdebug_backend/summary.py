@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import time
 
-from .analysis import analyze_frame, match_cached
+from .analysis import analyze_frame, match_cached, unavailable_hypotheses
 from .hypotheses import CODES, Params
 from .matching import FN, FP, TP
 from .store import Run
@@ -90,6 +90,7 @@ def _summary(run: Run, p: Params, worst_n: int) -> dict:
         "calibration": calibration,
         "calibration_note": "un-thresholded match (score_thr=0) at dist_thr",
         "fp_hypotheses": hyp,
+        "unavailable_hypotheses": unavailable_hypotheses(run),
         "worst_frames": frames[:worst_n],
         "compute_ms": round((time.perf_counter() - t0) * 1000.0, 1),
     }

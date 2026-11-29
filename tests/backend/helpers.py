@@ -66,6 +66,7 @@ class BundleBuilder:
         self.cameras = list(cameras)
         self.seqs: dict[str, list] = {}
         self.manifest_overrides: dict = {}
+        self.model_extra: dict = {}   # schema 1.1 model fields (slot_groups, capabilities, ...); sets 1.1.0
 
     def manifest(self) -> dict:
         m = {"schema": "gtdebug.artifact", "schema_version": "1.0.0", "run_id": self.run_id,
@@ -77,6 +78,9 @@ class BundleBuilder:
                        "feature_maps": [{"id": c + "_s16", "sensor": c, "kind": "camera"} for c in self.cameras]},
              "sequences": [{"id": s, "frames": [{"index": i, "timestamp_ns": i * 100} for i in sorted(fr)]}
                            for s, fr in self.seqs.items()]}
+        m["model"].update(self.model_extra)
+        if self.model_extra:
+            m["schema_version"] = "1.1.0"
         m.update(self.manifest_overrides)
         return m
 
@@ -86,7 +90,7 @@ class BundleBuilder:
         fid = f"{index:06d}"
         fr = {"seq_id": seq, "index": index, "timestamp_ns": index * 100, "ego_pose": None, "cameras": [],
               "gt": gts, "detections": dets,
-              "memory_selected_slots": mss if mss is not None else list(range(self.nm)),
+              "memory_selected_slots": mss if mss is not None else (list(range(self.nm)) if self.nm else None),
               "tensors": f"tensors/{seq}/{fid}.bin", "dn": None}
         if extra:
             fr.update(extra)
@@ -122,3 +126,19 @@ def synth_runs() -> dict:
             _synth.update({"root": root, "runs_dir": runs, "a": os.path.join(runs, "synth_a"),
                            "b": os.path.join(runs, "synth_b"), "frames": 24, "seqs": ["seq_0001"]})
         return dict(_synth)
+
+
+_profile_runs: dict = {}
+
+
+def synth_profile_runs() -> dict:
+    """Generate (once) small release / nontemporal synthetic runs: {"runs_dir", "release", "nontemporal"}."""
+    with _synth_lock:
+        if not _profile_runs:
+            import make_synthetic_run as msr
+            runs = os.path.join(tmpdir(), "runs")
+            for prof in ("release", "nontemporal"):
+                msr.generate(os.path.join(runs, "synth_" + prof), seed=5, variant="a", n_seq=1, n_frames=12,
+                             images=False, quiet=True, profile=prof)
+            _profile_runs.update({"runs_dir": runs, "release": "synth_release", "nontemporal": "synth_nontemporal"})
+        return dict(_profile_runs)

@@ -4,12 +4,13 @@ Routes (GET unless noted):
   /api/health
   /api/runs
   /api/runs/{run}/manifest
+  /api/runs/{run}/profile                    resolved model profile (slot groups, capabilities, notes)
   /api/runs/{run}/summary                    [dist_thr, score_thr]
   /api/runs/{run}/frames/{seq}/{index}       [dist_thr, score_thr, dup_dist, loc_max, bg_dist, fov_max_valid]
   /api/runs/{run}/frames/{seq}/{index}/tensors
   /api/runs/{run}/frames/{seq}/{index}/blob  (Range)
   /api/runs/{run}/queries/{seq}/{index}/{slot}
-  /api/runs/{run}/tracks/{seq}               [dist_thr, score_thr]
+  /api/runs/{run}/tracks/{seq}               [dist_thr, score_thr]  list; {"tracks": [], "unavailable"} without memory
   /api/compare/{runA}/{runB}/frames/{seq}/{index} [dist_thr, score_thr]
   /api/sessions, /api/sessions/{id} (GET, PUT, DELETE)
   /artifacts/{run}/...   static files from the run dir (Range)
@@ -29,14 +30,14 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import __version__
+from . import SCHEMA_VERSION, __version__
 from .analysis import frame_with_analysis, params_from_query
 from .compare import check_same_frames, compare_frame
 from .lineage import query_record
 from .sessions import MAX_BYTES, SessionStore
 from .store import BadRequest, Forbidden, NotFound, SchemaError, Store, StoreError, safe_join
 from .summary import run_summary
-from .tracks import compute_tracks
+from .tracks import tracks_payload
 
 ORIGIN_RE = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$")
 CONTENT_TYPES = {".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
@@ -280,7 +281,8 @@ def make_handler(app: App):
             if not read:
                 raise BadRequest(f"{method} not allowed on /api/{'/'.join(a)}")
             if a == ["health"]:
-                return self._json({"ok": True, "version": __version__, "schema_version": "1.0.0",
+                return self._json({"ok": True, "version": __version__, "schema_version": SCHEMA_VERSION,
+                                   "supported_schema_versions": ["1.0", "1.1"],
                                    "runs_dir": app.store.runs_dir}, t0=t0)
             if a == ["runs"]:
                 return self._json(app.store.list_runs(), t0=t0)
@@ -289,6 +291,8 @@ def make_handler(app: App):
                 rest = a[2:]
                 if rest == ["manifest"]:
                     return self._json(run.manifest, t0=t0)
+                if rest == ["profile"]:
+                    return self._json(run.resolved_profile(), t0=t0)
                 if rest == ["summary"]:
                     return self._json(run_summary(run, params_from_query(q)), t0=t0)
                 if rest[0] == "frames" and len(rest) in (3, 4):
@@ -307,7 +311,7 @@ def make_handler(app: App):
                 if rest[0] == "tracks" and len(rest) == 2:
                     if rest[1] not in run.seq_frames:
                         raise NotFound(f"run {run.key!r}: unknown sequence {rest[1]!r}")
-                    return self._json(compute_tracks(run, rest[1], params_from_query(q)), t0=t0)
+                    return self._json(tracks_payload(run, rest[1], params_from_query(q)), t0=t0)
             if a[0] == "compare" and len(a) == 6 and a[3] == "frames":
                 ra, rb = app.store.get(a[1]), app.store.get(a[2])
                 seq, index = a[4], _int(a[5], "frame index")

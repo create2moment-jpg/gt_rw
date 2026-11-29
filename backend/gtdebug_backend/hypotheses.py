@@ -52,7 +52,13 @@ class FrameContext:
                  camera_ids: list[str] | None = None,
                  layer_scores: Callable[[int], list | None] | None = None,
                  cam_valid_last: Callable[[int], list | None] | None = None,
-                 prev: dict | None = None):
+                 prev: dict | None = None, *, memory_start: int | None = None,
+                 memory_size: int | None = None, temporal: bool = True):
+        # Memory slots are [memory_start, memory_start + memory_size) from the run's slot groups; the old
+        # positional `num_learned` (memory = everything from num_learned on) is used when they are not given.
+        self.memory_start = num_learned if memory_start is None else memory_start
+        self.memory_size = memory_size
+        self.temporal = temporal
         self.frame = frame
         self.dets = frame["detections"]
         self.gts = frame["gt"]
@@ -135,9 +141,11 @@ def h_background(ctx: FrameContext, di: int):
 def h_temporal_carryover(ctx: FrameContext, di: int):
     d = ctx.dets[di]
     slot = d["query"]
-    if slot < ctx.num_learned or ctx.prev is None or ctx.prev.get("sel") is None:
+    if not ctx.temporal or ctx.prev is None or ctx.prev.get("sel") is None:
         return None
-    j = slot - ctx.num_learned
+    j = slot - ctx.memory_start
+    if j < 0 or (ctx.memory_size is not None and j >= ctx.memory_size):
+        return None
     sel = ctx.prev["sel"]
     if j >= len(sel):
         return None

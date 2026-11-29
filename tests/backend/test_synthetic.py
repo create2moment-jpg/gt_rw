@@ -35,9 +35,16 @@ class SyntheticTests(unittest.TestCase):
 
     def test_manifest_contract(self):
         m = self.a.manifest
-        self.assertEqual(m["schema_version"], "1.0.0")
+        self.assertEqual(m["schema_version"], "1.1.0")
         self.assertEqual(m["model"]["num_learned_queries"], 896)
         self.assertEqual(m["model"]["num_memory_tokens"], 256)
+        self.assertEqual(m["model"]["slot_groups"], [{"id": "learned", "kind": "learned", "start": 0, "count": 896},
+                                                     {"id": "memory", "kind": "memory", "start": 896, "count": 256}])
+        self.assertEqual([n["id"] for n in m["model"]["notes"]], ["F-10", "F-12", "F-13", "F-32"])
+        self.assertTrue(all(n["ref"].startswith("docs/ground_truth/11_findings.md") for n in m["model"]["notes"]))
+        self.assertEqual(m["model"]["config_name"], "sparse_detection_temporal_ground_truth_loomy")
+        self.assertEqual(m["source"]["profile"], "synthetic:gt")
+        self.assertFalse(m["model"]["capabilities"]["cross_attn_weights"])
         self.assertEqual(len(m["model"]["cameras"]), 5)
         self.assertEqual([f["id"] for f in m["model"]["feature_maps"]][-2:], ["lidar_s4", "lidar_s32"])
         self.assertEqual(m["source"]["capture_level"], "detailed")

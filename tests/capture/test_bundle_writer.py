@@ -115,7 +115,7 @@ class WriterTests(unittest.TestCase):
         self.assertIsNone(frame["dn"])
         man = read_json(self.run / "manifest.json")
         self.assertEqual(man["schema"], "gtdebug.artifact")
-        self.assertEqual(man["schema_version"], "1.0.0")
+        self.assertEqual(man["schema_version"], "1.1.0")
         self.assertEqual(man["run_id"], "run_x")
         self.assertEqual(man["sequences"][0]["frames"], [{"index": 0, "timestamp_ns": 123}])
         for key in BundleWriter.REQUIRED_SOURCE_KEYS:

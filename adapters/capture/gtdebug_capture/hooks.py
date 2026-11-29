@@ -22,7 +22,14 @@ attribute path                                         class                    
 ``..._layers[i]._cross_attn._position_projector``      PositionProjector                   deformable_cross_attention.py:307-361 detailed (V3)
 ``..._layers[i]._cross_attn._reducer`` (pre-hook)      ReduceConv1x1                       deformable_cross_attention.py:606-610 detailed
 ``_decoder``                                           InferenceBoxDecoder                 fusion_head.py:571-592 minimal
+``..._layers[i]._cross_attn._attention_predictor``     AttentionPredictor                  deformable_cross_attention.py:383-466 detailed (compute_weights only)
+``_camera_heads[k]``                                   FocalHead                           head.py:403-419, camera_head.py:40-56 minimal (camera heads only)
 =====================================================  ==================================  ==========  ==========
+
+Config-agnostic (decision 0002): one ``CaptureHooks`` per selected ``SparseDetectionHead`` (``find_sparse_heads``
+maps heads to task ids through ``TemporalMultiTaskModel.task_heads``, ``xtorch/nn/models/temporal_multi_task.py:48-53,
+90-93``). Per-point tensors keep the point axis when P > 1 (schema 1.1 rank rules): sample points ``[Lq, P, 3]``,
+sensor norms ``[Lq, P, M]``, cross-attention weights ``[Lq, P, M]``; P = 1 gives the 1.0 shapes.
 """
 
 from __future__ import annotations
@@ -56,6 +63,34 @@ class FrameMeta:
 
     cameras: list[dict] = field(default_factory=list)  # [{"id","model","image_size":[W,H],"sensor"}]
     feature_maps: list[dict] = field(default_factory=list)  # [{"id","sensor","kind","stride"}]
+    camera_types: list[str] = field(default_factory=list)  # sensor value per camera backbone output (head order)
+
+
+def find_sparse_heads(model: Any) -> list[tuple[str, str, Any]]:
+    """``[(task_id, module_path, head)]`` for every ``SparseDetectionHead`` in the model, in model order.
+
+    Task ids come from ``model.task_heads`` (ModuleDict keyed by ``task.identifier()``, e.g. ``sparse_detection``,
+    ``sparse_detection_camera_only``); heads not reachable that way use the last component of their module path.
+    """
+    from xtorch_usecases.multimodal.tasks.sparse_detection.head import SparseDetectionHead
+
+    names = {id(m): n for n, m in model.named_modules()}
+    by_obj: dict[int, str] = {}
+    th = getattr(model, "task_heads", None)
+    if th is not None:
+        for tid, head in th.items():
+            by_obj.setdefault(id(head), str(tid))
+    out = []
+    for n, m in model.named_modules():
+        if isinstance(m, SparseDetectionHead):
+            out.append((by_obj.get(id(m), n.rsplit(".", 1)[-1] or "sparse_detection"), names.get(id(m), n), m))
+    return out
+
+
+def all_task_heads(model: Any) -> list[tuple[str, str]]:
+    """``[(task_id, head class name)]`` from ``model.task_heads`` (empty if the model has no task dict)."""
+    th = getattr(model, "task_heads", None)
+    return [(str(t), type(h).__name__) for t, h in th.items()] if th is not None else []
 
 
 def _stride_number(stride: Any) -> int | None:
@@ -90,8 +125,16 @@ class CaptureHooks:
         attn_topk: int = 8,
         fm_max_hw: tuple[int, int] = (192, 384),
         batch_index: int = 0,
+        head: Any = None,
+        head_path: str | None = None,
+        aux_topk: int = 10,
+        aux_min_score: float = 0.3,
     ) -> None:
         self.model = model
+        self._given_head = head
+        self._given_head_path = head_path
+        self.aux_topk = aux_topk
+        self.aux_min_score = aux_min_score
         self.level = level
         self.rank = level_rank(level)
         self.attn_topk = attn_topk
@@ -103,17 +146,21 @@ class CaptureHooks:
         self._buf: dict[str, Any] = {}
         self.head = None
         self.num_layers = 0
+        self.cross_attn_weights = False
+        self.num_points = 1
 
     # ------------------------------------------------------------------------------------------------------------
     # registration
     # ------------------------------------------------------------------------------------------------------------
     def _resolve(self):
-        from xtorch_usecases.multimodal.tasks.sparse_detection.head import SparseDetectionHead
-
-        heads = [(n, m) for n, m in self.model.named_modules() if isinstance(m, SparseDetectionHead)]
+        if self._given_head is not None:
+            self.head = self._given_head
+            self.head_path = self._given_head_path or type(self.head).__name__
+            return self.head
+        heads = find_sparse_heads(self.model)
         if len(heads) != 1:
-            raise RuntimeError(f"expected exactly one SparseDetectionHead, found {[n for n, _ in heads]}")
-        self.head_path, self.head = heads[0]
+            raise RuntimeError(f"pass head=...: found {len(heads)} SparseDetectionHeads {[t for t, _, _ in heads]}")
+        _, self.head_path, self.head = heads[0]
         return self.head
 
     def _add(
@@ -192,6 +239,17 @@ class CaptureHooks:
                 assert isinstance(ca._reducer, ReduceConv1x1)
                 self._add(ca._reducer, f"{base}._cross_attn._reducer", self._make_reducer_hook(i, ca._num_pts),
                           "deformable_cross_attention.py:606-610", "detailed", pre=True)
+            else:
+                # weighted sum (deformable_cross_attention.py:603-605, 640): the reducer is not called, so no
+                # sensor_norm; the head-averaged weights are captured instead (q.layer.xattn_w)
+                self._add(ca._attention_predictor, f"{base}._cross_attn._attention_predictor",
+                          self._make_xattn_hook(i, ca._num_pts), "deformable_cross_attention.py:383-466,640",
+                          "detailed")
+        self.cross_attn_weights = bool(dec._layers[0]._cross_attn._compute_weights) if num_layers else False
+        self.num_points = int(dec._layers[0]._cross_attn._num_pts) if num_layers else 1
+        for k, cam_head in enumerate(getattr(head, "_camera_heads", ()) or ()):
+            self._add(cam_head, f"_camera_heads.{k}", self._make_camera_head_hook(k), "head.py:403-419",
+                      "minimal")
         decoder = head._decoder
         assert isinstance(decoder, InferenceBoxDecoder)
         self._add(decoder, "_decoder", self._on_box_decoder, "fusion_head.py:571-592", "minimal", with_kwargs=True)
@@ -269,6 +327,7 @@ class CaptureHooks:
         tensors: list[Any] = []
         cams = output.camera_backbone_outputs or ()
         strides = list(self.head._params.camera_strides)
+        self.meta.camera_types = [str(getattr(k, "value", k)) for k in cam_keys[:len(cams)]]
         for key, stride, cbo in zip(cam_keys, strides, cams):
             sensor = str(getattr(key, "value", key))
             for idx, feat in enumerate(cbo.image_features[stride]):
@@ -319,6 +378,9 @@ class CaptureHooks:
         n = int(track.shape[-1])
         self._buf["num_slots"] = n
         self._buf["num_memory"] = int(module._num_memory_tokens)
+        # [radar R | learned Q | memory TR] (fusion_head.py:842-844, 1327-1332); R is the runtime count
+        self._buf["num_learned"] = int(module._num_query)
+        self._buf["num_radar"] = n - int(module._num_query) - int(module._num_memory_tokens)
         self._buf["track_id"] = self._cpu(track, torch.int32)
         self._buf["batch_size"] = int(fho.track_indices.shape[0])
         if self.rank < level_rank("standard"):
@@ -422,7 +484,9 @@ class CaptureHooks:
     def _make_pos_hook(self, layer: int):
         def hook(module: Any, args: tuple, output: Any) -> None:
             p = int(module._num_pts)
-            pts = output[self.b, 0].detach().float().reshape(-1, p, 3)[:, 0]  # [L_q, 3], P=1 in GT
+            pts = output[self.b, 0].detach().float().reshape(-1, p, 3)  # [L_q, P, 3] (P inner, :196-200)
+            if p == 1:
+                pts = pts[:, 0]  # 1.0 layout [L_q, 3]
             self._buf.setdefault("sample_point", {})[layer] = self._cpu(pts)
 
         return hook
@@ -451,8 +515,48 @@ class CaptureHooks:
             # [B, P*M*C, 1, L] with channel index p*M*C + m*C + c (deformable_cross_attention.py:601-608,
             # reduce_conv.py in_ch = tensor_idx*C + out_ch)
             norms = x[self.b, :, 0, :].detach().float().reshape(m_total, c, lq).norm(dim=1)  # [P*M, L]
-            norms = norms.reshape(num_pts, m_total // num_pts, lq)[0].transpose(0, 1)  # [L, M]
+            norms = norms.reshape(num_pts, m_total // num_pts, lq).permute(2, 0, 1)  # [L, P, M] (p-major)
+            if num_pts == 1:
+                norms = norms[:, 0]  # 1.0 layout [L, M]
             self._buf.setdefault("sensor_norm", {})[layer] = self._cpu(norms)
+
+        return hook
+
+    def _make_xattn_hook(self, layer: int, num_pts: int):
+        def hook(module: Any, args: tuple, output: Any) -> None:
+            # [B, L_q, P*M, H]; the weight at index k multiplies the sampled feature k = p*M + m (features are
+            # reshaped point-major, deformable_cross_attention.py:601-604, 645-649), so k is decoded p-major too.
+            w = output[self.b].detach().float().mean(dim=-1)  # head average -> [L_q, P*M]
+            lq, k = w.shape
+            w = w.reshape(lq, num_pts, k // num_pts)
+            if num_pts == 1:
+                w = w[:, 0]
+            self._buf.setdefault("xattn_w", {})[layer] = self._cpu(w)
+
+        return hook
+
+    def _make_camera_head_hook(self, k: int):
+        def hook(module: Any, args: tuple, output: Any) -> None:
+            # FocalHeadOutput: class_logits [B,N,H,W,K], centerness_logits [B,N,H,W,1], bboxes [B,N,H,W,4]
+            # normalized (cx, cy, w, h) (camera_head.py:40-56). Score = sigmoid(max class) * sigmoid(centerness)
+            # (an approximation; display only). Top aux_topk per view above aux_min_score.
+            cls_logits = output.class_logits[self.b].detach().float()
+            ctr = output.centerness_logits[self.b].detach().float()[..., 0].sigmoid()
+            best, cls = cls_logits.sigmoid().max(dim=-1)
+            score = (best * ctr).flatten(1)  # [N, H*W]
+            boxes = output.bboxes[self.b].detach().float().flatten(1, 2)  # [N, H*W, 4]
+            kk = min(self.aux_topk, score.shape[1])
+            vals, idx = score.topk(kk, dim=1)
+            cls = cls.flatten(1)
+            sensor = self.meta.camera_types[k] if k < len(self.meta.camera_types) else f"camera_head_{k}"
+            out = []
+            for v in range(score.shape[0]):
+                for s, i in zip(vals[v].tolist(), idx[v].tolist()):
+                    if s < self.aux_min_score:
+                        continue
+                    out.append({"head": "camera_focal", "camera_id": f"{sensor}_{v}", "cls": int(cls[v, i]),
+                                "score": float(s), "cxcywh_norm": [float(x) for x in boxes[v, i].tolist()]})
+            self._buf.setdefault("aux_camera", []).extend(out)
 
         return hook
 

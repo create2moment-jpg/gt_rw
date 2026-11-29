@@ -101,7 +101,12 @@ def default_run_id(level: str) -> str:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="gtdebug_capture.run_capture", description=__doc__.split("\n")[0])
-    p.add_argument("--config_name", default=DEFAULT_CONFIG)
+    p.add_argument("--config_name", default=DEFAULT_CONFIG,
+                   help="any MULTIMODAL_CONFIGS name with a sparse-detection task (GT, release_temporal_*, ...)")
+    p.add_argument("--task", action="append", default=None,
+                   help="sparse-detection task id to capture (repeatable; default: all SparseDetectionHeads). "
+                        "With more than one task each gets its own bundle <out>__<task_id>")
+    p.add_argument("--profiles", default=None, help="capture profiles TOML (default adapters/capture/profiles.toml)")
     p.add_argument("--checkpoint", help="torch .ckpt to load (required unless --random_weights)")
     p.add_argument("--random_weights", action="store_true", help="skip checkpoint loading (plumbing tests only)")
     p.add_argument("--split", default="TINY_VAL", help="xtorch Usage member for the predict split (TINY_VAL = tiny_test)")
@@ -216,28 +221,40 @@ def build_config(args: argparse.Namespace, run_dir: Path, reference: Path) -> tu
         raise SystemExit(f"local dataset {data_path} is inside the reference; copy it into the workspace and pass "
                          "--data_root, or pass --allow_data_read_from_reference (read-only, verify integrity after)")
 
-    check_geometry(config, args, notes)
     with open(run_dir / "_env" / "composed_config.yaml", "w", encoding="utf-8") as fh:
         fh.write(OmegaConf.to_yaml(OmegaConf.structured(config), resolve=True))
     return config, notes
 
 
-def check_geometry(config: Any, args: argparse.Namespace, notes: list[str]) -> None:
-    """Guard (F-33): task bev_layout must match the fusion head detection range used for lidar sampling."""
-    sd = config.task_configs.sparse_detection
-    bev = sd.bev_layout
-    det = tuple(float(v) for v in sd.head_config.fusion_head_params.detection_range.as_tuple())
-    bev_xy = (float(bev.x_min), float(bev.y_min), float(bev.x_max), float(bev.y_max))
-    det_xy = (det[0], det[1], det[3], det[4])
-    if any(abs(a - b) > 1e-6 for a, b in zip(bev_xy, det_xy)):
-        msg = (f"bev_layout xy {bev_xy} != fusion detection_range xy {det_xy} (finding F-33: lidar sampling "
-               "normalizes with detection_range, head.py:520-523, deformable_cross_attention.py:346-359)")
+def task_config(config: Any, task_id: str) -> Any:
+    """``config.task_configs.<task_id>`` (TaskConfigs fields are named like the task ids, configs/run.py:172-178)."""
+    tc = getattr(config.task_configs, task_id, None)
+    if tc is None:
+        raise SystemExit(f"config has no task_configs.{task_id}")
+    return tc
+
+
+def task_layout(tc: Any) -> Any:
+    """The layout the head's detection range is built from: ``fusion_bev_layout or bev_layout``
+    (configs/model/sparse_detection_temporal/task_config.py:241, 376-383)."""
+    return getattr(tc, "fusion_bev_layout", None) or tc.bev_layout
+
+
+def check_geometry(config: Any, args: argparse.Namespace, notes: list[str], task_ids: list[str]) -> None:
+    """Guard (F-33), per task: its BEV layout must match its head detection range used for lidar/radar sampling."""
+    from .profiles import geometry_problem, layout_xy, range_xy
+
+    for tid in task_ids:
+        tc = task_config(config, tid)
+        det_xy = range_xy(tc.head_config.fusion_head_params.detection_range.as_tuple())
+        msg = geometry_problem(tid, layout_xy(task_layout(tc)), det_xy)
+        if msg is None:
+            notes.append(f"geometry check ok ({tid}): bev layout xy == detection_range xy {det_xy}")
+            continue
         if not args.allow_local_geometry:
             raise SystemExit("refusing to capture: " + msg + ". Pass --allow-local-geometry to override.")
         print("WARNING: " + msg, file=sys.stderr)
         notes.append("WARNING geometry mismatch accepted: " + msg)
-    else:
-        notes.append(f"geometry check ok: bev_layout xy == detection_range xy {det_xy}")
 
 
 def load_weights(inference_module: Any, checkpoint: str, allow_partial: bool) -> dict:
@@ -273,16 +290,18 @@ def load_weights(inference_module: Any, checkpoint: str, allow_partial: bool) ->
     return report
 
 
-def build_inference_module(config: Any) -> tuple[Any, Any, Any]:
+def build_inference_module(config: Any) -> tuple[Any, dict[str, Any], Any]:
+    """(module, {task_id: SparseDetectionTask}, backend). Other task types are built too (the model needs them)."""
     from xtorch_usecases.multimodal.modules.training import MultiModalUseCaseInferenceModule
     from xtorch_usecases.multimodal.tasks.sparse_detection.task import SparseDetectionTask
 
     tasks, deps = config.multi_task_collection().trainable_tasks_and_dependencies()
     module = MultiModalUseCaseInferenceModule(config, tasks, task_dependencies=deps, dont_build_metrics=True)
-    sd_tasks = [t for t in tasks if isinstance(t, SparseDetectionTask)]
-    if len(sd_tasks) != 1:
-        raise SystemExit(f"expected one SparseDetectionTask, got {len(sd_tasks)}")
-    return module, sd_tasks[0], module.backends[0]
+    sd_tasks = {t.identifier(): t for t in tasks if isinstance(t, SparseDetectionTask)}
+    if not sd_tasks:
+        raise SystemExit(f"config {config.config_name!r} has no sparse-detection task "
+                         f"(tasks: {[t.identifier() for t in tasks]}); other heads are not supported (decision 0002)")
+    return module, sd_tasks, module.backends[0]
 
 
 def autocast_context(config: Any, device: str, disabled: bool) -> Any:
@@ -392,8 +411,9 @@ def extract_gt(batch: Any) -> tuple[list[dict], int]:
     return recs, ts_val
 
 
-def frame_record(raw: dict, gt: list[dict], ego_pose: list, level: str, source_frame_idx: int) -> tuple[dict, dict]:
-    from .convert import build_tensors, detection_records, project_sample_points, tolist
+def frame_record(raw: dict, gt: list[dict], ego_pose: list, level: str, source_frame_idx: int,
+                 temporal: bool = True) -> tuple[dict, dict]:
+    from .convert import aux_records, build_tensors, detection_records, project_sample_points, tolist
 
     cams = raw.get("cameras") or []
     frame = {
@@ -401,7 +421,8 @@ def frame_record(raw: dict, gt: list[dict], ego_pose: list, level: str, source_f
         "cameras": [dict(c, image=None) for c in cams],
         "gt": gt,
         "detections": detection_records(raw["detections"]) if raw.get("detections") else [],
-        "memory_selected_slots": tolist(raw.get("memory_selected_slots")) or [],
+        # without temporal memory there is no memory selection (schema 1.1: null)
+        "memory_selected_slots": (tolist(raw.get("memory_selected_slots")) or []) if temporal else None,
         "dn": None,
         "source_frame_idx": source_frame_idx,
         "capture_checks": {
@@ -409,11 +430,14 @@ def frame_record(raw: dict, gt: list[dict], ego_pose: list, level: str, source_f
             "detection_query_verified": (raw.get("detections") or {}).get("query_verified"),
         },
     }
+    if raw.get("aux_camera") is not None:
+        frame["aux_detections"] = aux_records(raw["aux_camera"], cams)
     cam_uv = cam_valid = None
     if level_rank(level) >= level_rank("detailed") and raw.get("sample_point") and cams:
         pts = [tolist(x) for x in raw["sample_point"]]
-        cam_uv, cam_valid, grid = project_sample_points(pts, cams)
-        if raw.get("grid_cam_norm"):  # V3 inline: recomputed grid vs grid_sample input captured from the model
+        cam_uv, cam_valid, grid = project_sample_points(pts, cams)  # rank rules: [L][N]([P])[C]...
+        single_point = bool(pts and pts[0]) and not isinstance(pts[0][0][0], (list, tuple))
+        if raw.get("grid_cam_norm") and single_point:  # V3 inline (P = 1 only): recomputed vs grid_sample input
             worst = 0.0
             for l_idx, g_model in enumerate(raw["grid_cam_norm"]):
                 gm = tolist(g_model)
@@ -455,7 +479,7 @@ def main(argv: list[str] | None = None) -> int:
     config, notes = build_config(args, run_dir, reference)
     notes.append(f"attention capture: {attention_mode(args)}; tracer env: {sorted(extra_env)}")
     setup_determinism(config, args.deterministic)
-    module, sd_task, backend = build_inference_module(config)
+    module, sd_tasks, backend = build_inference_module(config)
     ckpt_sha = None
     if args.checkpoint:
         notes.append("checkpoint load report: " + json.dumps(load_weights(module, args.checkpoint,
@@ -469,93 +493,157 @@ def main(argv: list[str] | None = None) -> int:
     notes.append(f"precision: {precision} (autocast {'off' if args.no_autocast else 'as trainer'}); "
                  f"deterministic={args.deterministic}; device={args.device}")
 
-    hooks = CaptureHooks(model, level=args.level, attn_topk=args.attn_topk)
-    points = hooks.register()
+    # --- tasks: every SparseDetectionHead of the model, one bundle each (decision 0002) ------------------------------
+    from .hooks import all_task_heads, find_sparse_heads
+    from .profiles import bundle_dir, load_profiles, match_profile, select_tasks, unsupported_tasks
+
+    heads = {tid: (path, head) for tid, path, head in find_sparse_heads(model)}
+    try:
+        selected = select_tasks(list(heads), args.task)
+    except ValueError as e:
+        raise SystemExit(str(e))
+    unsupported = unsupported_tasks(all_task_heads(model), heads)
+    missing = [t for t in selected if t not in sd_tasks]
+    if missing:
+        raise SystemExit(f"heads {missing} have no SparseDetectionTask in the task collection")
+    check_geometry(config, args, notes, selected)
+    multi = len(selected) > 1
+    profile_name, profile_notes = match_profile(args.config_name, load_profiles(args.profiles))
+    notes.append(f"capture profile: {profile_name} ({len(profile_notes)} notes); tasks: {selected}; "
+                 f"unsupported: {[u['task_id'] for u in unsupported]}")
+
     from xtorch.nn.module import ModuleState
 
-    if hooks.head.module_state != ModuleState.EVALUATION:
-        raise SystemExit(f"head is in {hooks.head.module_state}, expected EVALUATION (per-layer outputs)")
+    caps: dict[str, dict] = {}
+    for tid in selected:
+        path, head = heads[tid]
+        out_dir = bundle_dir(run_dir, tid, multi)
+        safety.assert_output_allowed(out_dir, reference=reference, workspace_root=ws)
+        safety.assert_not_inside_any(out_dir, pythonpath_roots)
+        hooks = CaptureHooks(model, level=args.level, attn_topk=args.attn_topk, head=head, head_path=path)
+        points = hooks.register()
+        if hooks.head.module_state != ModuleState.EVALUATION:
+            raise SystemExit(f"head {tid} is in {hooks.head.module_state}, expected EVALUATION (per-layer outputs)")
+        writer = BundleWriter(
+            out_dir, run_id=f"{run_id}__{tid}" if multi else run_id,
+            forbidden_roots=[reference, *pythonpath_roots], overwrite=False,
+            source={
+                "kind": "capture",
+                "config_name": args.config_name,
+                "task_id": tid,
+                "profile": profile_name,
+                "unsupported_tasks": unsupported,
+                "checkpoint": args.checkpoint,
+                "checkpoint_sha256": ckpt_sha,
+                "reference_baseline_manifest_sha256": (latest_baseline_manifest_sha256(layout.config_root)
+                                                        if layout.config_root else None),
+                "capture_level": args.level,
+                "capture_code_version": CAPTURE_CODE_VERSION,
+                "notes": "",
+            },
+        )
+        for n in notes:
+            writer.add_note(n)
+        with open(run_dir / "_env" / f"hook_points__{tid}.json", "w", encoding="utf-8") as fh:
+            json.dump([p.__dict__ for p in points], fh, indent=1)
+        caps[tid] = {"hooks": hooks, "writer": writer, "task": sd_tasks[tid], "counters": {}, "temporal": True}
 
-    writer = BundleWriter(
-        run_dir, run_id=run_id, forbidden_roots=[reference, *pythonpath_roots], overwrite=False,
-        source={
-            "kind": "capture",
-            "config_name": args.config_name,
-            "checkpoint": args.checkpoint,
-            "checkpoint_sha256": ckpt_sha,
-            "reference_baseline_manifest_sha256": (latest_baseline_manifest_sha256(layout.config_root)
-                                                    if layout.config_root else None),
-            "capture_level": args.level,
-            "capture_code_version": CAPTURE_CODE_VERSION,
-            "notes": "",
-        },
-    )
-    for n in notes:
-        writer.add_note(n)
-    with open(run_dir / "_env" / "hook_points.json", "w", encoding="utf-8") as fh:
-        json.dump([p.__dict__ for p in points], fh, indent=1)
-
-    task_id = sd_task.identifier()
     taken: set[str] = set()
     seq_ids: dict[str, str] = {}
-    counters: dict[str, int] = {}
     ego = EgoPoseTracker()
     last_seq = None
     t0 = time.time()
     n_frames = 0
-    fh_mod = hooks.fusion_head
     try:
         with torch.inference_mode(), autocast:
             for batch_idx, (seq_name, src_idx, batch) in enumerate(iterate_batches(config, args)):
                 if seq_name not in seq_ids:
                     seq_ids[seq_name] = sanitize_seq_id(seq_name, taken)
-                    writer.begin_sequence(seq_ids[seq_name], name=seq_name)
+                    for c in caps.values():
+                        c["writer"].begin_sequence(seq_ids[seq_name], name=seq_name)
                 if seq_name != last_seq:
                     ego.reset()
                     last_seq = seq_name
                 batch = transfer(module, batch, device)
-                hooks.reset_frame()
-                preds = module.predict_step(batch, batch_idx)
-                head_out = preds[backend.name][task_id]
-                hooks.head.decoder(head_out.fusion_head_output)  # same call as head.py:636 -> decoder hook fires
-                raw = hooks.pop_frame()
-                if raw.get("batch_size", 1) != 1:
-                    raise SystemExit("batch_size_val must be 1")
+                for c in caps.values():
+                    c["hooks"].reset_frame()
+                preds = module.predict_step(batch, batch_idx)  # one forward; every task's hooks fire
                 gt, ts = extract_gt(batch)
-                rel = raw.get("rel_ego_pose")
-                pose = ego.update(rel.tolist() if rel is not None else None)
-                frame, tensors = frame_record(raw, gt, pose, args.level, src_idx)
+                pose = None
                 sid = seq_ids[seq_name]
-                idx = counters.get(sid, 0)
-                counters[sid] = idx + 1
-                writer.write_frame(sid, idx, timestamp_ns=ts, frame=frame, tensors=tensors)
+                for tid, c in caps.items():
+                    hooks, writer = c["hooks"], c["writer"]
+                    head_out = preds[backend.name][tid]
+                    hooks.head.decoder(head_out.fusion_head_output)  # same call as head.py:636 -> decoder hook
+                    raw = hooks.pop_frame()
+                    if raw.get("batch_size", 1) != 1:
+                        raise SystemExit("batch_size_val must be 1")
+                    if pose is None:  # the ego pose is the same for all tasks
+                        rel = raw.get("rel_ego_pose")
+                        pose = ego.update(rel.tolist() if rel is not None else None)
+                    if n_frames == 0:
+                        c["temporal"] = int(raw.get("num_memory", 0)) > 0
+                        writer.update_model(**model_fields(config, args, tid, c["task"], hooks, raw, profile_notes))
+                    frame, tensors = frame_record(raw, gt, pose, args.level, src_idx, temporal=c["temporal"])
+                    idx = c["counters"].get(sid, 0)
+                    c["counters"][sid] = idx + 1
+                    writer.write_frame(sid, idx, timestamp_ns=ts, frame=frame, tensors=tensors)
+                    if (n_frames + 1) % 10 == 0:
+                        writer.flush_manifest()
+                    del raw, frame, tensors, head_out
                 n_frames += 1
-                if n_frames == 1:
-                    writer.update_model(
-                        num_learned_queries=int(raw["num_slots"]) - int(raw["num_memory"]),
-                        num_memory_tokens=int(raw["num_memory"]),
-                        num_layers=hooks.num_layers,
-                        embed_dim=int(fh_mod._embed_dim),
-                        classes=classes_from_mapping(sd_task._build_class_names_to_ids()),
-                        bev_range=_bev_range(config),
-                        cameras=hooks.meta.cameras,
-                        feature_maps=hooks.meta.feature_maps,
-                    )
-                if n_frames % 10 == 0:
-                    writer.flush_manifest()
-                del raw, frame, tensors, preds, head_out, batch
+                del preds, batch
     finally:
-        hooks.remove()
-        writer.add_note(f"frames captured: {n_frames} in {time.time() - t0:.1f}s")
-        writer.finalize()
-    print(f"bundle written: {run_dir} ({n_frames} frames)")
+        for c in caps.values():
+            c["hooks"].remove()
+            c["writer"].add_note(f"frames captured: {n_frames} in {time.time() - t0:.1f}s")
+            c["writer"].finalize()
+    for tid, c in caps.items():
+        print(f"bundle written: {c['writer'].run_dir} (task {tid}, {n_frames} frames)")
     print(f"env redirected: {sorted(env)}")
     print("NEXT: run `py -I -B tools/integrity/integrity.py verify` against the reference checkout.")
     return 0
 
 
-def _bev_range(config: Any) -> dict:
-    det = config.task_configs.sparse_detection.head_config.fusion_head_params.detection_range.as_tuple()
+def model_fields(config: Any, args: argparse.Namespace, task_id: str, task: Any, hooks: Any, raw: dict,
+                 notes: list[dict]) -> dict:
+    """manifest.model for one task: architecture from the instantiated head + the first frame (schema 1.1)."""
+    from .convert import classes_from_mapping
+    from .profiles import model_info_from_params, slot_groups
+
+    tc = task_config(config, task_id)
+    head = hooks.head
+    radar_input = getattr(tc, "radar_data_id", None) is not None
+    self_attn = bool(raw.get("attn_topk_idx"))
+    try:
+        info = model_info_from_params(head._params, radar_input=radar_input, runtime_num_slots=int(raw["num_slots"]),
+                                      self_attention=self_attn)
+    except ValueError as e:  # trust the runtime layout, say so
+        info = model_info_from_params(head._params, radar_input=radar_input, self_attention=self_attn)
+        info["slot_groups"] = slot_groups(int(raw.get("num_radar", 0)), int(raw["num_learned"]),
+                                          int(raw["num_memory"]))
+        info["capabilities"]["radar_queries"] = int(raw.get("num_radar", 0)) > 0
+        print(f"WARNING ({task_id}): {e}; using the runtime slot layout", file=sys.stderr)
+    # the hooks see what actually runs; prefer them over the configuration where both exist
+    info["num_layers"] = hooks.num_layers
+    info["capabilities"]["cross_attn_weights"] = hooks.cross_attn_weights
+    info["capabilities"]["num_sampling_points"] = hooks.num_points
+    info["capabilities"]["camera_heads"] = len(getattr(head, "_camera_heads", ()) or ()) > 0
+    info["embed_dim"] = int(hooks.fusion_head._embed_dim)
+    return {
+        **info,
+        "config_name": args.config_name,
+        "task_id": task_id,
+        "classes": classes_from_mapping(task._build_class_names_to_ids()),
+        "bev_range": _bev_range(config, task_id),
+        "cameras": hooks.meta.cameras,
+        "feature_maps": hooks.meta.feature_maps,
+        "notes": notes,
+    }
+
+
+def _bev_range(config: Any, task_id: str = "sparse_detection") -> dict:
+    det = task_config(config, task_id).head_config.fusion_head_params.detection_range.as_tuple()
     return {"x": [float(det[0]), float(det[3])], "y": [float(det[1]), float(det[4])],
             "z": [float(det[2]), float(det[5])]}
 

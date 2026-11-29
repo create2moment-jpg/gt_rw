@@ -38,9 +38,13 @@ from .hooks import level_rank
 # ----------------------------------------------------------------------------------------------------------------
 
 
-def expected_shapes(n: int, layers: int, cams: int, maps: int, topk: int, embed: int) -> dict[str, list[int]]:
-    """Schema-v1 tensor shapes (schemas/README.md table)."""
-    return {
+def expected_shapes(n: int, layers: int, cams: int, maps: int, topk: int, embed: int,
+                    points: int = 1, weights: bool = False) -> dict[str, list[int]]:
+    """Schema tensor shapes (schemas/README.md table; P > 1 adds the point axis at dim 2, rank rules 1.1).
+
+    With cross-attention weights the capture writes q.layer.xattn_w instead of q.layer.sensor_norm."""
+    pt = [points] if points > 1 else []
+    exp = {
         "q.slot_type": [n],
         "q.track_id": [n],
         "q.num_misses": [n],
@@ -50,14 +54,17 @@ def expected_shapes(n: int, layers: int, cams: int, maps: int, topk: int, embed:
         "q.layer.center": [layers, n, 3],
         "q.layer.size": [layers, n, 3],
         "q.layer.yaw": [layers, n],
-        "q.layer.sample_point": [layers, n, 3],
-        "q.layer.cam_uv": [layers, n, cams, 2],
-        "q.layer.cam_valid": [layers, n, cams],
-        "q.layer.sensor_norm": [layers, n, maps],
+        "q.layer.sample_point": [layers, n, *pt, 3],
+        "q.layer.cam_uv": [layers, n, *pt, cams, 2],
+        "q.layer.cam_valid": [layers, n, *pt, cams],
+        "q.layer.sensor_norm": [layers, n, *pt, maps],
         "q.layer.attn_topk_idx": [layers, n, topk],
         "q.layer.attn_topk_w": [layers, n, topk],
         "q.layer.embedding": [layers, n, embed],
     }
+    if weights:
+        exp["q.layer.xattn_w"] = exp.pop("q.layer.sensor_norm")
+    return exp
 
 
 def check_shapes(index: dict, expected: dict[str, list[int]]) -> dict:
@@ -245,18 +252,26 @@ def main(argv: list[str] | None = None) -> int:
 
     config, notes = build_config(args, run_dir, reference)
     setup_determinism(config, args.deterministic)
-    module, sd_task, backend = build_inference_module(config)
+    module, sd_tasks, backend = build_inference_module(config)
     if args.checkpoint:
         notes.append(json.dumps(load_weights(module, args.checkpoint, args.allow_partial_checkpoint)))
     device = torch.device(args.device)
     module.to(device)
     module.eval()
 
+    from .hooks import find_sparse_heads
+    from .profiles import select_tasks
+    from .run_capture import check_geometry
+
+    heads = {tid: (path, head) for tid, path, head in find_sparse_heads(backend.model)}
+    task_id = select_tasks(list(heads), args.task)[0]  # V1-V3 run on one task (the first selected)
+    check_geometry(config, args, notes, [task_id])
     batches = [batch for _, _, batch in iterate_batches(config, args)]
-    hooks = CaptureHooks(backend.model, level=args.level, attn_topk=args.attn_topk)
+    hooks = CaptureHooks(backend.model, level=args.level, attn_topk=args.attn_topk, head=heads[task_id][1],
+                         head_path=heads[task_id][0])
     hooks._resolve()
     ctx = {
-        "module": module, "backend": backend, "task_id": sd_task.identifier(), "device": device, "head": hooks.head,
+        "module": module, "backend": backend, "task_id": task_id, "device": device, "head": hooks.head,
         "autocast_factory": lambda: autocast_context(config, args.device, args.no_autocast)[0],
     }
 
@@ -286,7 +301,7 @@ def main(argv: list[str] | None = None) -> int:
 
     for raw in raws:
         frame, tensors = frame_record(raw, [], [[1.0 if i == j else 0.0 for j in range(4)] for i in range(4)],
-                                      args.level, -1)
+                                      args.level, -1, temporal=int(raw.get("num_memory", 0)) > 0)
         checks.append(frame["capture_checks"])
         idx = {"tensors": {}}
         for name, spec in tensors.items():
@@ -294,9 +309,11 @@ def main(argv: list[str] | None = None) -> int:
             idx["tensors"][name] = {"shape": shape}
         n = int(raw["num_slots"])
         exp = expected_shapes(n, hooks.num_layers, len(raw.get("cameras") or []),
-                              len(hooks.meta.feature_maps), args.attn_topk, int(hooks.fusion_head._embed_dim))
+                              len(hooks.meta.feature_maps), args.attn_topk, int(hooks.fusion_head._embed_dim),
+                              hooks.num_points, hooks.cross_attn_weights)
         v2.append(check_shapes(idx, exp))
-        if level_rank(args.level) >= level_rank("detailed") and raw.get("grid_cam_norm") and raw.get("sample_point"):
+        if (level_rank(args.level) >= level_rank("detailed") and raw.get("grid_cam_norm") and raw.get("sample_point")
+                and hooks.num_points == 1):  # V3 compares one grid row per query (P = 1)
             v3.append(grid_projection_diff([tolist(x) for x in raw["sample_point"]], raw["cameras"],
                                            [tolist(x) for x in raw["grid_cam_norm"]]))
     report["V2_shapes"] = {"ok": all(r["ok"] for r in v2), "per_frame": v2}

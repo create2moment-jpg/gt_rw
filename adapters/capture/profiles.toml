@@ -1,0 +1,37 @@
+# Capture profiles (decision 0002): model-specific notes keyed by config-name patterns.
+#
+# - The first profile whose `patterns` (fnmatch, case-sensitive) match --config_name wins.
+# - Its notes are written to manifest.model.notes, and its name to manifest.source.profile.
+# - No match: profile "default" with no notes.
+# - Notes are data, not code. The UI shows them only when present.
+
+[[profile]]
+name = "ground_truth"
+patterns = ["sparse_detection_temporal_ground_truth*", "*ground_truth*"]
+
+  [[profile.notes]]
+  id = "F-10"
+  level = "warning"
+  text = "Out-of-view cameras contribute ReLU6(calib_embed) instead of 0 to the fixed sum (sensor_norm floor)."
+  ref = "docs/ground_truth/11_findings.md#f-10"
+
+  [[profile.notes]]
+  id = "F-12"
+  level = "info"
+  text = "One sampling point per query, fixed unweighted sum over sensors."
+  ref = "docs/ground_truth/11_findings.md#f-12"
+
+  [[profile.notes]]
+  id = "F-13"
+  level = "info"
+  text = "No iterative reference refinement: every layer samples at the same reference point + clipped delta."
+  ref = "docs/ground_truth/11_findings.md#f-13"
+
+  [[profile.notes]]
+  id = "F-32"
+  level = "warning"
+  text = "Active tracks are evicted when they leave the top-256 memory (implicit track death, ID switches)."
+  ref = "docs/ground_truth/11_findings.md#f-32"
+
+# Release / other sparse-detection configs: no model-specific notes yet. Add a [[profile]] block here
+# (e.g. patterns = ["release_temporal_*"]) when findings exist for them.

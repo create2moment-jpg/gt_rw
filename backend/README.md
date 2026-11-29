@@ -13,6 +13,19 @@ py -3.13 -I -B tools\synth\make_synthetic_run.py --out artifacts/runs/synthetic_
 py -3.13 -I -B tools\synth\make_synthetic_run.py --out artifacts/runs/synthetic_improved --seed 7 --variant b
 ```
 
+Model profiles (decision 0002, schema 1.1): `--profile gt|release|nontemporal` (default `gt`).
+
+```powershell
+py -3.13 -I -B tools\synth\make_synthetic_run.py --out artifacts/runs/synthetic_release --seed 7 --profile release --sequences 2 --frames 20
+py -3.13 -I -B tools\synth\make_synthetic_run.py --out artifacts/runs/synthetic_nontemporal --seed 7 --profile nontemporal --sequences 2 --frames 20
+```
+
+| Profile | Slots (in order) | Layers / embed | P | Extras | config_name |
+|---|---|---|---|---|---|
+| `gt` | learned 896, memory 256 | 4 / 512 | 1 | GT notes F-10, F-12, F-13, F-32; output identical to the 1.0 generator apart from the manifest | `sparse_detection_temporal_ground_truth_loomy` |
+| `release` | radar 32, learned 256, memory 64 (radar first, as the reference prepends radar queries, `fusion_head.py:842-844`) | 4 / 256 | 4 | `q.layer.xattn_w`, `aux_detections` (camera focal), top-256 detections vs top-64 memory | `release_temporal_loomy_trifocal` |
+| `nontemporal` | learned 300 | 3 / 256 | 1 | no memory, no tracking (`q.track_id`/`q.num_misses` absent, `memory_selected_slots: null`), top-100 detections | `synthetic_nontemporal_sparse_detection` (placeholder) |
+
 Options: `--sequences 2 --frames 40 --no-images --run-id ID --created ISO8601`. Each run is about
 70 MB (2 x 40 frames at capture level `detailed`) and takes about 20 s. Output is deterministic for a given
 seed and variant. The scene (GT, ego motion, images) depends only on the seed, so the two variants
@@ -51,6 +64,7 @@ They generate a small synthetic run (1 x 24 frames, both variants) themselves. `
 
 | Module | Responsibility |
 |---|---|
+| `profile.py` | `model_profile(manifest)`: the one place that resolves slot groups, capabilities, notes, config/task/head ids (1.0 defaults); `SlotMap` slot -> group lookups; schema-1.1 validation (`profile_problems`) |
 | `store.py` | Run discovery (`artifacts/runs/<dir>/manifest.json`; dirs starting with `_` or `.` are skipped), manifest/frame/idx loading with LRU caches, schema-v1 validation (`SchemaError` lists every `path: problem`), tensor reading (`array` + `memoryview`, f16 via `struct 'e'`), `safe_join` path-traversal guard |
 | `geometry.py` | Camera rotation helper, cylindrical projection (`make_projector`), BEV/3D box corners, rotated BEV IoU (Sutherland-Hodgman), point-in-box, poses |
 | `matching.py` | Greedy centre-distance matcher that mirrors the reference `_match_boxes`, duplicate pairs |
@@ -65,6 +79,35 @@ They generate a small synthetic run (1 x 24 frames, both variants) themselves. `
 | `writer.py` | Bundle writer helpers (tensor blob + idx, JSON, PNG encoder), used by the generator and the tests |
 
 ## Semantics (these choices fill gaps in the contract)
+
+**Schema 1.0 and 1.1** (decision 0002): both are read. Nothing in the backend assumes "896 learned then 256 memory";
+every slot question goes through the resolved profile (`profile.py`):
+- **1.0 defaults:** learned `[0, num_learned)`, memory `[num_learned, +num_memory)`. Capabilities as in the spec table;
+  `radar_queries` = "a radar slot group exists". `self_attention` = "`q.layer.attn_topk_idx` is in the first frame
+  with tensors" (probed lazily for the profile route). `task_id` = `model.task_id`, then `source.task_id`, then
+  `"sparse_detection"`. `head_type` = `"sparse_fusion"`. `config_name` = `model.config_name`, then
+  `source.config_name`. `notes` = `[]`. Each defaulted field is listed in `defaults_applied`.
+- **Validation (422 `schema_error`):** slot groups must be contiguous, ordered, start at 0, with kinds `learned|radar|memory|other`
+  and at most one memory group. The learned/memory totals must equal `num_learned_queries`/`num_memory_tokens`.
+  `capabilities.memory_size` must equal the memory slot count. `temporal_memory` must match "memory slots exist".
+  `num_memory_tokens` may be 0. `memory_selected_slots` must have `memory_size` entries, or be null/[] without memory.
+- **Slots:** `q.slot_type` codes 0 learned, 1 memory, 2 radar, 3 other; the slot groups are used when the tensor is missing.
+  Memory slot j is `memory.start + j` (lineage, carry-over, forward following).
+- **Rank rules:** `sample_point`, `cam_uv`, `cam_valid`, `sensor_norm`, `xattn_w` are read by rank. At the base rank
+  they use the 1.0 layout (P = 1). At base rank + 1, dim 2 is the point axis P. Other ranks are ignored (value null).
+- **Without temporal memory:** lineage is empty, `memory_position` is null, `temporal_carryover` never fires, and the
+  tracks route returns an object (below). Frame `analysis` and `summary` carry
+  `unavailable_hypotheses: ["temporal_carryover"]` (else `[]`).
+
+**Profile route** `GET /api/runs/{run}/profile`:
+`{schema_version, config_name, task_id, head_type, profile, num_slots, num_layers, embed_dim, num_classes, camera_ids,
+feature_map_ids, slot_groups: [{id, kind, start, count}], memory_group: {id, kind, start, count} | null,
+capabilities: {temporal_memory, memory_size, cross_attn_weights, num_sampling_points, radar_queries, camera_heads,
+subclasses, self_attention}, unavailable: [...], notes: [{id, level, text, ref}], unsupported_tasks: [{task_id, reason}],
+defaults_applied: [...]}`. `unavailable` lists the views/analyses that cannot apply:
+- `tracks`, `lineage`, `temporal_carryover` when there is no temporal memory
+- `self_attention` when it is false
+- `xattn_w` when `cross_attn_weights` is false
 
 **Matching** (`dist_thr`=2.0, `score_thr`=0.3): per class, detections with `score >= score_thr` in descending score
 order (ties: lower detection id first) take the nearest untaken GT by BEV (x, y) centre distance. A detection is TP
@@ -105,10 +148,18 @@ Rules that need tensors or a previous frame do not fire when that data is missin
 (score_thr = 0, same dist_thr): `{bin_lo, bin_hi, count, precision, mean_score}`; `fp_hypotheses` always has all 8
 codes; `worst_frames` lists the top 10 frames by fp + fn.
 
-**Queries route:** `{seq_id, index, slot, slot_type: learned|memory, track_id, num_misses, ref_point, layers[L],
-detection_id, memory_position, camera_ids, feature_map_ids, lineage}`. Each layer is `{score, cls, center, size, yaw,
-sample_point, cam_uv: [[u, v]] x C, cam_valid: [0/1] x C, sensor_norm: [M], attn_topk: [[slot, w]] x K}`; a value is
-null when its tensor was not captured. `memory_position` is j if this slot becomes memory slot j of the next frame.
+**Queries route:** `{seq_id, index, slot, slot_type: learned|memory|radar|other, slot_group, track_id, num_misses,
+ref_point, num_sampling_points, point_axis, temporal_memory, layers[L], detection_id, memory_position, camera_ids,
+feature_map_ids, lineage}`. Each layer is `{score, cls, center, size, yaw, sample_point, cam_uv, cam_valid,
+sensor_norm, xattn_w, attn_topk: [[slot, w]] x K}`; a value is null when its tensor was not captured.
+- **`point_axis: false`** (1.0 layout, P = 1): `sample_point [x,y,z]`, `cam_uv [[u,v]] x C`, `cam_valid [0/1] x C`,
+  `sensor_norm [M]`, `xattn_w [M]`.
+- **`point_axis: true`** (P > 1): each of these gets one more leading list over the P points:
+  `sample_point [P][3]`, `cam_uv [P][C][2]`, `cam_valid [P][C]`, `sensor_norm [P][M]`, `xattn_w [P][M]`.
+- `xattn_w` is the head-averaged cross-attention weight per (point, feature map); `feature_map_ids` gives the M order.
+- `num_sampling_points` is P from the tensor rank (else the capability).
+- `memory_position` is j if this slot becomes memory slot j of the next frame.
+- `fov_border` with P > 1: a camera counts as valid when any of the slot's points is valid in it (last layer).
 `lineage.back` runs from the previous frame backwards and ends at the birth (learned) slot or at frame 0.
 `lineage.forward` runs from the next frame onwards. Neither list includes the starting slot.
 
@@ -120,6 +171,10 @@ otherwise `explicit` if its slot in its last frame **was** in `memory_selected_s
 `gt_track_id` is the majority GT track over the track's TP frames. An ID switch happens when the pred track matched to a
 GT track differs from the one that matched it most recently; that frame is listed in the **new** track's
 `id_switch_frames`. Short tracks from duplicates and FPs are included; filter with `num_matched`.
+`birth_slot_type` is the slot kind of the first slot (`learned`, `radar`, `memory` or `other`).
+**Without temporal memory** (`capabilities.temporal_memory` false) the route returns an object instead of the list:
+`{"tracks": [], "unavailable": "no temporal memory in this model", "capability": "temporal_memory"}`.
+Clients should check `Array.isArray(body)`. Temporal runs still get the plain list, unchanged.
 
 **Compare route:** only detections with score >= `score_thr`. A/B pairs are matched greedily by ascending distance
 (same class, `< dist_thr`). `change`: `improved` (FP->TP), `regressed` (TP->FP), `same_fp`, `same_tp` (same GT),
@@ -128,7 +183,9 @@ GT track differs from the one that matched it most recently; that frame is liste
 have the same GT id list, else by `track_id` (`gt_paired_by`). `gt_changes` lists only GTs whose status differs:
 `{gt_id, track_id, cls, a_status, b_status, a_det_id, b_det_id}`. Also `counts`, `a_counts`, `b_counts`.
 
-**Runs route:** `run_id` is the directory name (`manifest_run_id` is also returned). A run with an invalid manifest
+**Runs route:** `[{run_id, manifest_run_id, created, source_kind, capture_level, schema_version, config_name, task_id,
+head_type, num_sequences, num_frames}]`. `config_name`, `task_id` and `head_type` are resolved like the profile, so
+1.0 runs get the defaults. `run_id` is the directory name (`manifest_run_id` is also returned). A run with an invalid manifest
 appears as `{run_id, error}`. Any route on that run then returns 422 `schema_error`.
 
 **Sessions:** ids are `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`, and the body must be a JSON object (5 MB max), stored verbatim.
