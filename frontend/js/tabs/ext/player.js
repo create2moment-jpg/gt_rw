@@ -1,0 +1,779 @@
+// @ts-check
+/**
+ * Sensor Player (extension tab, backend /api/x/player/...): radar / lidar points of schema-1.2 bundles with all their
+ * fields, next to GT boxes (and detections), in BEV, a 3D orbit view and the cameras. Colour-by any field (legend),
+ * size-by, per-sensor toggles, value-range filters. Click a point or a box for raw fields, derived quantities and
+ * interpretation hints (knowledge/sensor_hints.json; always hypotheses). Statistics: histogram of any field and 2D
+ * scatter of any two fields (Doppler vs azimuth with the static-world curve, RCS vs range by class, ...).
+ * Works without GT (boxes table falls back to detections). Frame scrubbing uses the global frame store.
+ */
+import { h, clear, LRU, isAbortError } from '../../core/util.js';
+import { palette } from '../../core/colors.js';
+import { frameList } from '../../core/frameIndex.js';
+import { BevCanvas } from '../../components/BevCanvas.js';
+import { createChart } from '../../components/charts.js';
+import { card, kv, selectEl, segmented, empty, errorBox, badge, loading } from '../../components/ui.js';
+import { frameBevItems, frameCameraBoxes, pickTooltip, visibleObjects } from '../../components/scene.js';
+import { watchFrame, stateOverlay, applyPick } from '../_shared.js';
+import { OrbitView } from '../../components/ext/OrbitView.js';
+import { SensorCamera, projectPoints } from '../../components/ext/SensorCamera.js';
+import { ScatterPlot } from '../../components/ext/ScatterPlot.js';
+import { PointSplatter } from '../../components/ext/pointSplat.js';
+import {
+  parseCloud, colorScale, packColors, pointSizes, filterMask, whereParam, countMask, defaultColorField, legendTicks,
+  categoryLabel, categoryRGB, nearestScreenPoint, STATS_PRESETS, presetQuery, fmtField, isCategorical,
+} from './player_logic.js';
+
+/** @typedef {import('../registry.js').AppContext} AppContext */
+/** @typedef {import('./player_logic.js').Cloud} Cloud */
+
+const API = '/api/x/player';
+const enc = encodeURIComponent;
+
+/** @param {AppContext} ctx @param {string} path @param {Record<string, any>} [params] @param {{signal?: AbortSignal, binary?: boolean, cache?: boolean}} [o] */
+function apiGet(ctx, path, params, o = {}) {
+  return ctx.client.get(`${API}${path}`, params, { signal: o.signal, as: o.binary ? 'binary' : 'json', cache: o.cache ?? !o.binary });
+}
+
+/**
+ * @param {HTMLElement} root
+ * @param {AppContext} ctx
+ */
+export function mount(root, ctx) {
+  injectStyles();
+  const ts = ctx.tabState('player');
+  ts.enabled = ts.enabled ?? {};          // sensor id -> bool
+  ts.colorBy = ts.colorBy ?? {};          // sensor id -> field
+  ts.colorRange = ts.colorRange ?? {};    // sensor id -> {lo, hi} manual range
+  ts.sizeBy = ts.sizeBy ?? 'none';
+  ts.pointSize = ts.pointSize ?? 2;
+  ts.view = ts.view ?? 'both';            // both | bev | 3d
+  ts.filters = ts.filters ?? [];          // [{field, min, max}]
+  ts.cams = ts.cams ?? true;
+  ts.stats = ts.stats ?? { sensor: null, histField: null, x: 'azimuth_deg', y: 'radial_velocity', group: 'box_class', scope: 'frame', curve: true, bins: 40 };
+  /** @type {{sensor: string, i: number} | null} */
+  let selPoint = null;
+  /** @type {any} */
+  let bundle = null;
+  /** @type {any} */
+  let meta = null;
+  /** @type {string | null} */
+  let metaRun = null;
+  /** @type {Map<string, Cloud>} */
+  let clouds = new Map();
+  /** @type {LRU<string, Promise<Cloud | null>>} */
+  const cloudCache = new LRU(10);
+  /** @type {{sensor: string, i: number, frame: number} | null} */
+  let pendingSelect = null;
+  let fittedOnce = false;
+  const disposers = /** @type {Array<() => void>} */ ([]);
+
+  // ------------------------------------------------------------------ DOM
+  const toolbar = h('div', { class: 'player-toolbar' });
+  const filterHost = h('div', { class: 'player-filters' });
+  const legendHost = h('div', { class: 'player-legends' });
+  const bevHost = h('div', { class: 'player-view panel' });
+  const orbitHost = h('div', { class: 'player-view panel' });
+  const sideHost = h('div', { class: 'player-side' });
+  const main = h('div', { class: 'player-main' }, bevHost, orbitHost, sideHost);
+  const camHost = h('div', { class: 'player-cams' });
+  const statsHost = h('div', { class: 'player-stats' });
+  const boxesHost = h('div', { class: 'player-boxes' });
+  const notice = h('div', { class: 'player-notice' });
+  const body = h('div', { class: 'player-body' }, notice, main, legendHost, camHost, statsHost, boxesHost);
+  const tab = h('div', { class: 'tab player' }, h('div', { class: 'tab-head' }, toolbar), h('div', { class: 'tab-toolbar' }, filterHost), body);
+  root.append(tab);
+  const overlay = stateOverlay(body, () => watcher.reload());
+
+  // ------------------------------------------------------------------ views
+  const splat = new PointSplatter();
+  /** @type {Map<string, {sx: Float32Array, sy: Float32Array, vis: Uint8Array}>} */
+  let bevScreen = new Map();
+  /** @type {Map<string, {mask: Uint8Array, colors: Uint32Array, sizes: Uint8Array | null, scale: any, field: string}>} */
+  let layers = new Map();
+
+  const bev = new BevCanvas(bevHost, {
+    onPick: (pick, ev) => onBevPick(pick, ev),
+    tooltip: (p) => (bundle ? pickTooltip(bundle, p) : null),
+    overlay: (c, bv) => drawBevPoints(c, bv),
+    onViewChange: (v) => { ts.bevView = v; },
+    ariaLabel: 'Sensor points, bird’s-eye view',
+  });
+  if (ts.bevView) bev.setView(ts.bevView, { silent: true });
+  const orbit = new OrbitView(orbitHost, { onPick: (p) => onViewPick(p) });
+
+  /** @type {SensorCamera[]} */
+  let cams = [];
+
+  // ------------------------------------------------------------------ loading
+  const watcher = watchFrame(ctx, (b, signal) => { onFrame(b, signal); }, { tensors: false, onState: (st, err) => overlay.set(st, err) });
+
+  /** @param {any} b @param {AbortSignal} signal */
+  async function onFrame(b, signal) {
+    const frameChanged = !bundle || bundle.run !== b.run || bundle.seq !== b.seq || bundle.index !== b.index;
+    bundle = b;
+    if (frameChanged) selPoint = null;
+    if (ctx.client.mode === 'mock') {
+      showNotice(empty('The sensor player needs the real backend', 'Mock mode (?mock=1) has no /api/x/player routes. Start backend/run_backend.py and open a schema-1.2 run (e.g. synthetic_sensors).'));
+      return;
+    }
+    try {
+      if (metaRun !== b.run) {
+        meta = await apiGet(ctx, `/runs/${enc(b.run)}/sensors`, undefined, { signal });
+        metaRun = b.run;
+        for (const s of pointSensors()) if (ts.enabled[s.id] === undefined) ts.enabled[s.id] = true;
+      }
+      const ps = pointSensors();
+      if (!ps.length) {
+        showNotice(empty('This run has no sensor points', 'Sensor points come with schema 1.2 bundles: `run_capture --no-model` on the model machine, or tools/synth/make_synthetic_run.py --sensors.'));
+        clouds = new Map();
+        renderAll();
+        return;
+      }
+      showNotice(null);
+      const loaded = await Promise.all(ps.map((s) => loadCloud(b.run, b.seq, b.index, s.id, signal)));
+      if (signal.aborted || bundle !== b) return;
+      clouds = new Map();
+      ps.forEach((s, k) => { if (loaded[k]) clouds.set(s.id, /** @type {Cloud} */ (loaded[k])); });
+      if (!ts.stats.sensor || !clouds.has(ts.stats.sensor)) ts.stats.sensor = clouds.has('radar') ? 'radar' : (clouds.keys().next().value ?? null);
+      layers = new Map();
+      renderAll();
+      if (!fittedOnce) {
+        fittedOnce = true;
+        // fit after layout (the BEV may have been sized while hidden); keep a view the user set in this tab before
+        requestAnimationFrame(() => { if (ts.bevView && ts.bevView.scale > 1) bev.setView(ts.bevView); else bev.fit({ x: [-40, 110], y: [-35, 35] }); });
+      }
+      if (pendingSelect && pendingSelect.frame === b.index) {
+        selectPoint(pendingSelect.sensor, pendingSelect.i);
+        pendingSelect = null;
+      } else if (selPoint) loadPointInspector();
+      else if (ctx.store.getState().selectedGt !== null || ctx.store.getState().selectedDet !== null) loadBoxInspector();
+      else renderSideDefault();
+      loadStats();
+      loadBoxes();
+      prefetch(b);
+    } catch (err) {
+      if (isAbortError(err)) return;
+      showNotice(errorBox(err, () => watcher.reload()));
+    }
+  }
+
+  function pointSensors() {
+    return ((meta && meta.sensors) || []).filter((/** @type {any} */ s) => s.kind !== 'camera');
+  }
+
+  /** @param {string} run @param {string} seq @param {number} index @param {string} sensor @param {AbortSignal} [signal] */
+  function loadCloud(run, seq, index, sensor, signal) {
+    const key = `${run}/${seq}/${index}/${sensor}`;
+    let p = cloudCache.get(key);
+    if (!p) {
+      p = apiGet(ctx, `/runs/${enc(run)}/frames/${enc(seq)}/${index}/points`, { sensor, format: 'bin' }, { binary: true })
+        .then((buf) => parseCloud(buf), (err) => {
+          cloudCache.delete(key);
+          if (err && err.status === 404) return null;   // this frame has no points for the sensor
+          throw err;
+        });
+      cloudCache.set(key, p);
+    }
+    if (!signal) return p;
+    return new Promise((res, rej) => {
+      const onAbort = () => rej(new DOMException('Aborted', 'AbortError'));
+      signal.addEventListener('abort', onAbort, { once: true });
+      /** @type {Promise<Cloud | null>} */ (p).then((v) => { signal.removeEventListener('abort', onAbort); res(v); }, (e) => { signal.removeEventListener('abort', onAbort); rej(e); });
+    });
+  }
+
+  /** @param {any} b */
+  function prefetch(b) {
+    const frames = frameList(b.manifest, b.seq);
+    const pos = frames.indexOf(b.index);
+    const next = frames[pos + 1];
+    if (next === undefined) return;
+    for (const s of pointSensors()) loadCloud(b.run, b.seq, next, s.id).catch(() => {});
+  }
+
+  // ------------------------------------------------------------------ layers (mask, colours, sizes)
+  /** @param {string} sid */
+  function layerOf(sid) {
+    const cl = clouds.get(sid);
+    if (!cl) return null;
+    let L = layers.get(sid);
+    const field = ts.colorBy[sid] && cl.cols[ts.colorBy[sid]] ? ts.colorBy[sid] : defaultColorField(cl.header.kind, cl.header.columns);
+    if (!L || L.field !== field) {
+      const mask = filterMask(cl, ts.filters);
+      const rng = ts.colorRange[sid] || {};
+      const scale = colorScale(field, cl.cols[field], { lo: rng.lo, hi: rng.hi, mask });
+      const colors = packColors(cl.cols[field], scale.rgb);
+      const sizes = ts.sizeBy !== 'none' && cl.cols[ts.sizeBy] ? pointSizes(cl.cols[ts.sizeBy], ts.pointSize, 3) : null;
+      L = { mask, colors, sizes, scale, field };
+      layers.set(sid, L);
+    }
+    return L;
+  }
+
+  function invalidateLayers() {
+    layers = new Map();
+  }
+
+  /** @param {string} sid */
+  function sensorSize(sid) {
+    const cl = clouds.get(sid);
+    return cl && cl.header.kind === 'radar' ? ts.pointSize + 2 : ts.pointSize;
+  }
+
+  function activeSensors() {
+    // lidar first so radar draws on top
+    return Array.from(clouds.keys()).filter((s) => ts.enabled[s] !== false)
+      .sort((a, b) => (clouds.get(a)?.header.kind === 'radar' ? 1 : 0) - (clouds.get(b)?.header.kind === 'radar' ? 1 : 0));
+  }
+
+  // ------------------------------------------------------------------ rendering
+  function renderAll() {
+    renderToolbar();
+    renderFilters();
+    main.classList.toggle('one-view', ts.view !== 'both');
+    bevHost.hidden = ts.view === '3d';
+    orbitHost.hidden = ts.view === 'bev';
+    refreshViews();
+    renderLegends();
+  }
+
+  function refreshViews() {
+    if (!bundle) return;
+    const s = ctx.store.getState();
+    const vis = visibleObjects(bundle, s);
+    bev.setItems(frameBevItems(bundle, s, { ...vis, dupLinks: false }));
+    const counts = activeSensors().map((sid) => {
+      const L = layerOf(sid);
+      return `${sid} ${L ? countMask(L.mask) : 0}/${clouds.get(sid)?.header.total ?? 0}`;
+    }).join(' · ');
+    bev.setHud(`${s.seq} · frame ${s.frame} · ${counts || 'no points'} · GT ${(bundle.frame.gt || []).length}${(bundle.frame.gt || []).length ? '' : ' (no GT)'}`);
+    // 3D
+    const pal = palette();
+    const olayers = activeSensors().map((sid) => {
+      const cl = /** @type {Cloud} */ (clouds.get(sid));
+      const L = /** @type {any} */ (layerOf(sid));
+      return { sensor: sid, xs: cl.cols.x, ys: cl.cols.y, zs: cl.cols.z, colors: L.colors, sizes: L.sizes, size: sensorSize(sid), visible: L.mask };
+    });
+    const boxes = [];
+    for (const g of vis.gts) boxes.push({ center: g.center, size: g.size, yaw: g.yaw, color: g.ignore ? pal.ignored : pal.gt, dash: [5, 3], selected: s.selectedGt === g.id, pick: { type: 'gt', id: g.id } });
+    for (const d of vis.dets) {
+      const a = bundle.fi.detAna.get(d.id);
+      const st = a ? a.status : 'BELOW';
+      if (st === 'BELOW') continue;
+      boxes.push({ center: d.center, size: d.size, yaw: d.yaw, color: st === 'TP' ? pal.tp : pal.fp, selected: s.selectedDet === d.id, pick: { type: 'det', id: d.id } });
+    }
+    if (ts.view !== 'bev') orbit.setScene({ layers: olayers, boxes, selected: selPoint });
+    renderCams(vis);
+  }
+
+  /** @param {CanvasRenderingContext2D} c @param {BevCanvas} bv */
+  function drawBevPoints(c, bv) {
+    const W = bv.width, H = bv.height, dpr = bv.dpr, v = bv.view;
+    splat.begin(W * dpr, H * dpr);
+    bevScreen = new Map();
+    for (const sid of activeSensors()) {
+      const cl = /** @type {Cloud} */ (clouds.get(sid));
+      const L = layerOf(sid);
+      if (!L) continue;
+      const n = cl.n;
+      const sx = new Float32Array(n), sy = new Float32Array(n);
+      const xs = cl.cols.x, ys = cl.cols.y;
+      for (let i = 0; i < n; i++) {
+        sx[i] = (W / 2 - (ys[i] - v.cy) * v.scale) * dpr;
+        sy[i] = (H / 2 - (xs[i] - v.cx) * v.scale) * dpr;
+      }
+      splat.draw(sx, sy, L.colors, L.sizes, Math.max(1, Math.round(sensorSize(sid) * dpr)), L.mask, null);
+      bevScreen.set(sid, { sx, sy, vis: L.mask });
+    }
+    splat.end(c);
+    if (selPoint) {
+      const s = bevScreen.get(selPoint.sensor);
+      if (s) {
+        c.strokeStyle = palette().select;
+        c.lineWidth = 2;
+        c.beginPath();
+        c.arc(s.sx[selPoint.i] / dpr, s.sy[selPoint.i] / dpr, 7, 0, Math.PI * 2);
+        c.stroke();
+      }
+    }
+  }
+
+  /** @param {any} pick @param {MouseEvent} ev */
+  function onBevPick(pick, ev) {
+    const r = bev.canvas.getBoundingClientRect();
+    const x = (ev.clientX - r.left) * bev.dpr, y = (ev.clientY - r.top) * bev.dpr;
+    /** @type {{sensor: string, i: number} | null} */
+    let best = null;
+    let bd = 6 * bev.dpr;
+    for (const [sid, s] of bevScreen) {
+      const i = nearestScreenPoint(s.sx, s.sy, s.vis, x, y, bd);
+      if (i >= 0) {
+        const d = Math.hypot(s.sx[i] - x, s.sy[i] - y);
+        if (d <= bd) { bd = d; best = { sensor: sid, i }; }
+      }
+    }
+    if (best) selectPoint(best.sensor, best.i);
+    else onViewPick(pick);
+  }
+
+  /** @param {any} p */
+  function onViewPick(p) {
+    if (p && p.type === 'point') { selectPoint(p.sensor, p.i); return; }
+    selPoint = null;
+    applyPick(ctx, bundle, p && (p.type === 'gt' || p.type === 'det') ? p : null);
+    if (!p) { renderSideDefault(); refreshViews(); bev.requestDraw(); }
+  }
+
+  /** @param {{dets: any[], gts: any[]}} vis */
+  function renderCams(vis) {
+    const frameCams = (bundle && bundle.frame.cameras) || [];
+    if (!ts.cams || !frameCams.length) {
+      cams.forEach((c) => c.destroy());
+      cams = [];
+      clear(camHost);
+      camHost.hidden = true;
+      return;
+    }
+    camHost.hidden = false;
+    if (cams.length !== frameCams.length) {
+      cams.forEach((c) => c.destroy());
+      cams = [];
+      clear(camHost);
+      for (let k = 0; k < frameCams.length; k++) cams.push(new SensorCamera(camHost, { onPick: (p) => onViewPick(p) }));
+    }
+    const s = ctx.store.getState();
+    const boxes = frameCameraBoxes(bundle, s, vis);
+    cams.forEach((cv, k) => {
+      const cam = frameCams[k];
+      cv.setCamera(cam, ctx.client.artifactUrl(bundle.run, cam.image));
+      const lay = activeSensors().map((sid) => {
+        const cl = /** @type {Cloud} */ (clouds.get(sid));
+        const L = /** @type {any} */ (layerOf(sid));
+        return { sensor: sid, proj: projectPoints(cam, cl.cols.x, cl.cols.y, cl.cols.z, L.mask), colors: L.colors, size: Math.max(1, sensorSize(sid) - 1) };
+      });
+      cv.setContent(lay, boxes, selPoint);
+    });
+  }
+
+  // ------------------------------------------------------------------ toolbar, filters, legend
+  function allColumns() {
+    /** @type {Set<string>} */
+    const set = new Set();
+    for (const c of clouds.values()) c.header.columns.forEach((n) => set.add(n));
+    return Array.from(set);
+  }
+
+  function renderToolbar() {
+    clear(toolbar);
+    toolbar.append(h('span', { class: 'player-title' }, 'Sensor Player'));
+    if (!meta) return;
+    const pal = palette();
+    for (const s of pointSensors()) {
+      const cl = clouds.get(s.id);
+      const on = ts.enabled[s.id] !== false;
+      toolbar.append(h('button', {
+        class: `chip ${on ? 'on' : ''}`, 'aria-pressed': on ? 'true' : 'false', title: `${s.kind} · ${(s.fields || []).length} fields${s.notes ? ' · ' + s.notes : ''}`,
+        style: `--chip-color:${s.kind === 'radar' ? pal.radar : pal.accent}`,
+        onclick: () => { ts.enabled[s.id] = !on; renderAll(); bev.requestDraw(); loadStats(); },
+      }, `${s.id} ${cl ? `(${cl.header.total})` : '(—)'}`));
+    }
+    for (const sid of clouds.keys()) {
+      if (ts.enabled[sid] === false) continue;
+      const cl = /** @type {Cloud} */ (clouds.get(sid));
+      const cur = layerOf(sid)?.field || '';
+      toolbar.append(h('label', { class: 'field', title: `Colour ${sid} points by any raw or derived field` }, h('span', { class: 'fb-label' }, `${sid} colour`),
+        selectEl(cl.header.columns.filter((n) => n !== 'x' && n !== 'y').map((n) => ({ value: n, label: n })), cur, (v) => {
+          ts.colorBy[sid] = v; delete ts.colorRange[sid]; invalidateLayers(); renderAll(); bev.requestDraw();
+        })));
+    }
+    const cols = allColumns();
+    toolbar.append(
+      h('label', { class: 'field', title: 'Point size by field (larger = higher value)' }, h('span', { class: 'fb-label' }, 'size by'),
+        selectEl([{ value: 'none', label: 'none' }, ...cols.filter((n) => !isCategorical(n)).map((n) => ({ value: n, label: n }))], ts.sizeBy, (v) => { ts.sizeBy = v; invalidateLayers(); renderAll(); bev.requestDraw(); })),
+      h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'px'),
+        selectEl(['1', '2', '3', '4'].map((v) => ({ value: v, label: v })), String(ts.pointSize), (v) => { ts.pointSize = Number(v); invalidateLayers(); renderAll(); bev.requestDraw(); })),
+      segmented([{ value: 'both', label: 'BEV + 3D' }, { value: 'bev', label: 'BEV' }, { value: '3d', label: '3D' }], ts.view, (v) => { ts.view = v; renderAll(); }, 'Views'),
+      h('label', { class: 'field', title: 'Project points into the camera images' }, h('input', { type: 'checkbox', checked: ts.cams, onchange: (/** @type {Event} */ e) => { ts.cams = /** @type {HTMLInputElement} */ (e.target).checked; refreshViews(); } }), h('span', null, 'cameras')),
+      h('span', { class: 'spacer' }),
+      h('button', { class: 'btn btn-ghost', title: 'Fit BEV', onclick: () => bev.fit() }, 'Fit'),
+      h('button', { class: 'btn btn-ghost', title: 'Reset the 3D camera', onclick: () => orbit.reset() }, 'Reset 3D'),
+    );
+  }
+
+  function renderFilters() {
+    clear(filterHost);
+    const cols = allColumns().filter((n) => n !== 'x' && n !== 'y');
+    filterHost.append(h('span', { class: 'fb-label', title: 'Value-range filters apply to every sensor that has the field (and to the statistics)' }, 'Filters'));
+    ts.filters.forEach((/** @type {any} */ f, k) => {
+      const num = (/** @type {'min' | 'max'} */ key) => {
+        const inp = /** @type {HTMLInputElement} */ (h('input', { type: 'number', class: 'num', step: 'any', value: f[key] ?? '', placeholder: key, style: 'width:72px', 'aria-label': `${f.field} ${key}` }));
+        inp.addEventListener('change', () => { f[key] = inp.value === '' ? null : Number(inp.value); applyFilters(); });
+        return inp;
+      };
+      filterHost.append(h('span', { class: 'player-filter' },
+        selectEl(cols.map((n) => ({ value: n, label: n })), f.field, (v) => { f.field = v; applyFilters(); }),
+        num('min'), h('span', null, '…'), num('max'),
+        h('button', { class: 'btn btn-ghost', title: 'Remove filter', onclick: () => { ts.filters.splice(k, 1); applyFilters(); } }, '×')));
+    });
+    filterHost.append(h('button', { class: 'btn btn-ghost', onclick: () => { ts.filters.push({ field: cols.includes('rcs') ? 'rcs' : cols[0] || 'z', min: null, max: null }); renderFilters(); } }, '+ filter'));
+    const presets = [
+      { label: 'moving radar (|v_r_og| > 1)', f: [{ field: 'abs_vr_og', min: 1, max: null }] },
+      { label: 'static radar', f: [{ field: 'abs_vr_og', min: null, max: 0.5 }] },
+      { label: 'above ground (> 0.3 m)', f: [{ field: 'height_above_ground_m', min: 0.3, max: null }] },
+      { label: 'in GT boxes', f: [{ field: 'gt_id', min: 0, max: null }] },
+    ];
+    filterHost.append(selectEl([{ value: '', label: 'presets…' }, ...presets.map((p, k) => ({ value: String(k), label: p.label }))], '', (v) => {
+      if (v === '') return;
+      ts.filters = presets[Number(v)].f.map((x) => ({ ...x }));
+      applyFilters();
+    }));
+  }
+
+  function applyFilters() {
+    invalidateLayers();
+    renderFilters();
+    refreshViews();
+    renderLegends();
+    bev.requestDraw();
+    loadStats();
+  }
+
+  function renderLegends() {
+    clear(legendHost);
+    for (const sid of activeSensors()) {
+      const L = layerOf(sid);
+      if (!L) continue;
+      const cl = /** @type {Cloud} */ (clouds.get(sid));
+      const unit = cl.header.units[cl.header.columns.indexOf(L.field)] || '';
+      const sc = L.scale;
+      const head = h('span', { class: 'player-legend-title' }, `${sid}: ${L.field}${unit ? ' [' + unit + ']' : ''}`);
+      if (sc.type === 'cat') {
+        const devices = (pointSensors().find((/** @type {any} */ s) => s.id === sid) || {}).devices || [];
+        legendHost.append(h('div', { class: 'player-legend' }, head, sc.categories.slice(0, 24).map((/** @type {number} */ v) => {
+          const [r, g, b] = sc.rgb(v);
+          return h('span', { class: 'legend-item' }, h('span', { class: 'legend-swatch', style: `background:rgb(${r},${g},${b})` }), categoryLabel(L.field, v, { classes: meta?.classes, tags: meta?.synthetic_point_tags, devices }));
+        })));
+      } else {
+        const stops = [0, 0.25, 0.5, 0.75, 1].map((t) => { const [r, g, b] = sc.rgb(sc.lo + t * (sc.hi - sc.lo)); return `rgb(${r},${g},${b}) ${t * 100}%`; }).join(',');
+        const ticks = legendTicks(sc.lo, sc.hi, 5);
+        const lo = /** @type {HTMLInputElement} */ (h('input', { type: 'number', class: 'num', step: 'any', value: +sc.lo.toPrecision(4), style: 'width:64px', title: 'colour range min' }));
+        const hi = /** @type {HTMLInputElement} */ (h('input', { type: 'number', class: 'num', step: 'any', value: +sc.hi.toPrecision(4), style: 'width:64px', title: 'colour range max' }));
+        const setRange = () => { ts.colorRange[sid] = { lo: Number(lo.value), hi: Number(hi.value) }; invalidateLayers(); refreshViews(); renderLegends(); bev.requestDraw(); };
+        lo.addEventListener('change', setRange);
+        hi.addEventListener('change', setRange);
+        legendHost.append(h('div', { class: 'player-legend' }, head, lo,
+          h('span', { class: 'player-ramp', style: `background:linear-gradient(90deg,${stops})`, title: ticks.join(' · ') }), hi,
+          h('button', { class: 'btn btn-ghost', title: 'automatic range (2nd-98th percentile)', onclick: () => { delete ts.colorRange[sid]; invalidateLayers(); refreshViews(); renderLegends(); bev.requestDraw(); } }, 'auto')));
+      }
+    }
+  }
+
+  /** @param {Node | null} node */
+  function showNotice(node) {
+    clear(notice);
+    notice.hidden = !node;
+    if (node) notice.append(node);
+    main.hidden = !!node && !clouds.size;
+  }
+
+  // ------------------------------------------------------------------ inspector
+  /** @param {string} sensor @param {number} i */
+  function selectPoint(sensor, i) {
+    selPoint = { sensor, i };
+    bev.requestDraw();
+    refreshViews();
+    loadPointInspector();
+  }
+
+  let inspectorCtl = /** @type {AbortController | null} */ (null);
+  function newInspectorSignal() {
+    if (inspectorCtl) inspectorCtl.abort();
+    inspectorCtl = new AbortController();
+    return inspectorCtl.signal;
+  }
+
+  async function loadPointInspector() {
+    if (!selPoint || !bundle) return;
+    const signal = newInspectorSignal();
+    clear(sideHost);
+    sideHost.append(loading('Loading point…'));
+    try {
+      const r = await apiGet(ctx, `/runs/${enc(bundle.run)}/frames/${enc(bundle.seq)}/${bundle.index}/point`, { sensor: selPoint.sensor, i: selPoint.i }, { signal });
+      clear(sideHost);
+      sideHost.append(pointCard(r));
+    } catch (err) {
+      if (isAbortError(err)) return;
+      clear(sideHost);
+      sideHost.append(errorBox(err, () => loadPointInspector()));
+    }
+  }
+
+  async function loadBoxInspector() {
+    if (!bundle) return;
+    const s = ctx.store.getState();
+    const kind = s.selectedGt !== null ? 'gt' : s.selectedDet !== null ? 'det' : null;
+    const id = kind === 'gt' ? s.selectedGt : s.selectedDet;
+    if (!kind || id === null) { renderSideDefault(); return; }
+    const signal = newInspectorSignal();
+    clear(sideHost);
+    sideHost.append(loading('Loading box statistics…'));
+    try {
+      const r = await apiGet(ctx, `/runs/${enc(bundle.run)}/frames/${enc(bundle.seq)}/${bundle.index}/box`, { kind, id }, { signal });
+      clear(sideHost);
+      sideHost.append(boxCard(r));
+    } catch (err) {
+      if (isAbortError(err)) return;
+      clear(sideHost);
+      sideHost.append(errorBox(err, () => loadBoxInspector()));
+    }
+  }
+
+  function renderSideDefault() {
+    if (inspectorCtl) inspectorCtl.abort();
+    clear(sideHost);
+    const em = bundle && bundle.frame.ego_motion;
+    sideHost.append(card('Inspector', [
+      h('p', { class: 'dim' }, 'Click a point (BEV, 3D or camera) for its raw fields, derived quantities and interpretation hints. Click a box for its point statistics and Doppler consistency.'),
+      meta ? kv([
+        ['run', meta.run], ['schema', meta.schema_version], ['GT', meta.has_gt ? 'yes' : 'no GT in this run'],
+        ['sensors', pointSensors().map((/** @type {any} */ s) => `${s.id} (${s.kind})`).join(', ')],
+        ['ego motion', em && em.velocity ? `${fmtField(em.velocity[0], 'm/s')}, yaw rate ${fmtField(em.yaw_rate, 'rad/s')} (${em.source || 'frame'})` : 'from ego poses / radar fit (backend)'],
+      ]) : null,
+      meta && meta.problems && meta.problems.length ? h('div', { class: 'player-warn' }, 'manifest problems: ' + meta.problems.join('; ')) : null,
+    ], { kind: 'observation' }));
+  }
+
+  /** @param {any[]} hints */
+  function hintsBlock(hints) {
+    if (!hints || !hints.length) return h('div', { class: 'dim' }, 'No hint rule matches.');
+    return h('div', null, hints.map((x) => h('details', { class: 'player-hint' },
+      h('summary', null, badge('hint', 'hyp', x.label), ' ', h('b', null, x.title), h('span', { class: 'dim' }, ` · ${x.confidence}`)),
+      h('div', null, x.hint),
+      h('div', { class: 'player-hint-sub' }, h('b', null, 'Physics: '), x.physics),
+      h('div', { class: 'player-hint-sub' }, h('b', null, 'How to distinguish: '), x.distinguish),
+      h('div', { class: 'player-hint-sub mono' }, 'evidence: ', Object.entries(x.evidence || {}).map(([k, v]) => `${k}=${fmtField(v)}`).join(', ')),
+      h('div', { class: 'player-hint-sub mono' }, 'source: ', x.source, x.section ? ` (${x.section})` : ''))));
+  }
+
+  /** @param {any} r */
+  function pointCard(r) {
+    const rows = (/** @type {any[]} */ list) => kv(list.map((f) => [f.name, h('span', { title: f.description || '' }, fmtField(f.value, f.unit))]));
+    const ctxRows = Object.entries(r.context || {}).map(([k, v]) => [k, fmtField(v)]);
+    const box = r.gt_box;
+    return h('div', null,
+      card(`${r.sensor} point #${r.i}`, [
+        r.synthetic_tag ? h('div', { class: 'player-warn', title: 'Only in synthetic runs: the simulated ground truth of what produced this point. Use it to check the hints.' }, `synthetic truth: ${r.synthetic_tag.name ?? r.synthetic_tag.code}`) : null,
+        h('div', { class: 'section-title' }, 'Raw fields (as loaded)'), rows(r.raw),
+      ], { kind: 'observation', subtitle: `LoS from ${r.los_origin}` }),
+      card('Derived', [rows(r.derived.filter((/** @type {any} */ f) => f.value !== null)), h('div', { class: 'section-title' }, 'Context'), kv(/** @type {any} */ (ctxRows)),
+        h('div', { class: 'dim' }, `ground: ${r.ground}; ego: ${r.ego_motion ? `${fmtField(r.ego_motion.vx, 'm/s')} (${r.ego_motion.source})` : 'unknown'}`)], { kind: 'observation' }),
+      card('Box', box ? kv([['GT', `gt ${box.id} ${box.class_name} · track ${box.track_id}`], ['velocity', `${fmtField(box.velocity?.[0])}, ${fmtField(box.velocity?.[1])} m/s`],
+        ['', h('button', { class: 'btn btn-ghost', onclick: () => { selPoint = null; applyPick(ctx, bundle, { type: 'gt', id: box.id }); } }, 'inspect box')]])
+        : h('div', { class: 'dim' }, r.has_gt ? 'not inside any GT box' : 'no GT in this run'), { kind: 'observation', subtitle: r.in_det_box ? `inside a detection (score ${fmtField(r.det_score)})` : '' }),
+      card(`Interpretation hints (${r.hints.length})`, hintsBlock(r.hints), { kind: 'hypothesis', subtitle: r.hint_label }),
+    );
+  }
+
+  /** @param {any} r */
+  function boxCard(r) {
+    const st = r.stats;
+    const sens = Object.entries(st.sensors).map(([sid, s]) => {
+      /** @type {Array<[string, any]>} */
+      const rows = [['points', s.points]];
+      if (s.kind === 'radar') {
+        rows.push(['points (raw gate)', s.points_raw_gate], ['RCS max / mean', `${fmtField(s.rcs.max, 'dBsm')} / ${fmtField(s.rcs.mean, 'dBsm')}`],
+          ['RCS sum (linear)', fmtField(s.rcs_sum_dbsm, 'dBsm')], ['SNR max', s.snr ? fmtField(s.snr.max, 'dB') : '—'],
+          ['v_r_og median / std', `${fmtField(s.vr_og.median, 'm/s')} / ${fmtField(s.vr_og.std, 'm/s')}`], ['static fraction', fmtField(s.static_frac)],
+          ['Doppler consistent', s.doppler.consistent_frac === null ? '—' : `${(s.doppler.consistent_frac * 100).toFixed(0)}% (|e| ≤ ${s.doppler.threshold_mps} m/s, median |e| ${fmtField(s.doppler.residual_median_abs_mps, 'm/s')})`],
+          ['scans', s.scans]);
+      } else {
+        rows.push(['expected (upper bound)', fmtField(s.expected_upper_bound)], ['observed / expected', fmtField(s.observed_ratio)],
+          ['intensity max / mean', `${fmtField(s.intensity.max)} / ${fmtField(s.intensity.mean)}`], ['≥ 250 fraction', fmtField(s.frac_intensity_ge_250)], ['z span', fmtField(s.z_span_m, 'm')]);
+      }
+      return card(`${sid} (${s.kind})`, kv(rows), { kind: 'observation' });
+    });
+    return h('div', null,
+      card(`${st.kind} ${st.id} · ${st.class_name ?? '?'}`, kv([['range', fmtField(st.range_m, 'm')], ['azimuth', fmtField(st.azimuth_deg, 'deg')], ['speed', fmtField(st.speed_mps, 'm/s')],
+        ['size', `${fmtField(st.length_m)} × ${fmtField(st.width_m)} × ${fmtField(st.height_m)} m`], ['bottom above ground', fmtField(st.box_bottom_hag_m, 'm')],
+        st.score !== null && st.score !== undefined ? ['score', fmtField(st.score)] : ['track', st.track_id]]), { kind: 'observation' }),
+      ...sens,
+      card(`Interpretation hints (${r.hints.length})`, hintsBlock(r.hints), { kind: 'hypothesis', subtitle: r.hint_label }),
+      h('div', { class: 'dim' }, st.kind === 'gt' ? 'Radar gate: BEV box + 0.5 m, each point moved by -v_box·delta_t (scan time). Doppler e = v_r_og − v_box·u.' : 'Detection: same gates, detection velocity.'),
+    );
+  }
+
+  // ------------------------------------------------------------------ statistics
+  let statsCtl = /** @type {AbortController | null} */ (null);
+  /** @type {any} */
+  let histChart = null;
+  const scatter = new ScatterPlot(h('div'), { height: 280, onPick: (p) => {
+    if (!bundle || !ts.stats.sensor) return;
+    if (p.frame === bundle.index) selectPoint(ts.stats.sensor, p.i);
+    else { pendingSelect = { sensor: ts.stats.sensor, i: p.i, frame: p.frame }; ctx.store.set({ frame: p.frame }); }
+  } });
+
+  function loadStats() {
+    clear(statsHost);
+    if (!bundle || !clouds.size) return;
+    const sid = ts.stats.sensor && clouds.has(ts.stats.sensor) ? ts.stats.sensor : clouds.keys().next().value;
+    if (!sid) return;
+    ts.stats.sensor = sid;
+    const cl = /** @type {Cloud} */ (clouds.get(sid));
+    const cols = cl.header.columns;
+    if (!ts.stats.histField || !cols.includes(ts.stats.histField)) ts.stats.histField = defaultColorField(cl.header.kind, cols);
+    if (!cols.includes(ts.stats.x)) ts.stats.x = cols.includes('azimuth_deg') ? 'azimuth_deg' : cols[0];
+    if (!cols.includes(ts.stats.y)) ts.stats.y = cl.header.kind === 'radar' ? (cols.includes('radial_velocity') ? 'radial_velocity' : 'radial_velocity_over_ground') : 'intensity';
+    const opt = (/** @type {string[]} */ xs) => xs.map((n) => ({ value: n, label: n }));
+    const groups = ['none', 'box_class', ...(cols.includes('device_role') ? ['device_role'] : []), ...(cols.includes('synthetic_tag') ? ['synthetic_tag'] : [])];
+    if (!groups.includes(ts.stats.group)) ts.stats.group = 'box_class';
+    const head = h('div', { class: 'player-stats-head' },
+      h('b', null, 'Statistics'),
+      selectEl(opt(Array.from(clouds.keys())), sid, (v) => { ts.stats.sensor = v; loadStats(); }, { title: 'sensor' }),
+      segmented([{ value: 'frame', label: 'frame' }, { value: 'seq', label: 'sequence', title: 'all frames of the sequence (sampled, max 40)' }], ts.stats.scope, (v) => { ts.stats.scope = v; loadStats(); }, 'Scope'),
+      h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'group'), selectEl(opt(groups), ts.stats.group, (v) => { ts.stats.group = v; loadStats(); })),
+      selectEl([{ value: '', label: 'scatter presets…' }, ...STATS_PRESETS.filter((p) => p.kind === cl.header.kind).map((p) => ({ value: p.id, label: p.label }))], '', (v) => {
+        const p = STATS_PRESETS.find((x) => x.id === v);
+        if (!p) return;
+        const q = presetQuery(p, sid, cols);
+        ts.stats.x = q.x; ts.stats.y = q.y; ts.stats.group = groups.includes(q.group) ? q.group : 'box_class'; ts.stats.curve = !!q.curve;
+        loadStats();
+      }),
+      h('span', { class: 'dim' }, ts.filters.length ? `filters: ${whereParam(ts.filters, cols) || 'none for this sensor'}` : ''));
+    const histHead = h('div', { class: 'player-stats-sub' }, h('span', { class: 'fb-label' }, 'histogram'),
+      selectEl(opt(cols), ts.stats.histField, (v) => { ts.stats.histField = v; loadStats(); }));
+    const histBox = h('div', { class: 'player-chart' });
+    const scHead = h('div', { class: 'player-stats-sub' }, h('span', { class: 'fb-label' }, 'scatter x'),
+      selectEl(opt(cols), ts.stats.x, (v) => { ts.stats.x = v; loadStats(); }), h('span', { class: 'fb-label' }, 'y'),
+      selectEl(opt(cols), ts.stats.y, (v) => { ts.stats.y = v; loadStats(); }),
+      h('label', { class: 'field', title: 'static-world Doppler curve per radar (x = azimuth_deg, y = radial_velocity / v_r_og)' }, h('input', { type: 'checkbox', checked: ts.stats.curve, onchange: (/** @type {Event} */ e) => { ts.stats.curve = /** @type {HTMLInputElement} */ (e.target).checked; loadStats(); } }), h('span', null, 'static curve')));
+    const scBox = h('div', { class: 'player-chart' });
+    statsHost.append(head, h('div', { class: 'player-stats-grid' }, h('div', null, histHead, histBox), h('div', null, scHead, scBox)));
+    scBox.append(scatter.root);
+    if (statsCtl) statsCtl.abort();
+    statsCtl = new AbortController();
+    const signal = statsCtl.signal;
+    const base = `/runs/${enc(bundle.run)}/frames/${enc(bundle.seq)}/${bundle.index}/stats`;
+    const where = whereParam(ts.filters, cols);
+    const group = ts.stats.group === 'none' ? undefined : ts.stats.group;
+    const labelFn = (/** @type {string} */ g) => labelGroup(ts.stats.group, g, sid);
+    apiGet(ctx, `${base}/hist`, { sensor: sid, field: ts.stats.histField, bins: ts.stats.bins, group, scope: ts.stats.scope, where: where || undefined }, { signal, cache: false })
+      .then((r) => {
+        if (histChart) histChart.destroy();
+        const labels = r.counts.map((/** @type {number} */ _, k) => fmtField((r.edges[k] + r.edges[k + 1]) / 2));
+        const series = r.groups ? Object.keys(r.groups).sort().map((g, k) => {
+          const [cr, cg, cb] = /outside|no GT|NaN/.test(g) ? [140, 140, 140] : categoryRGB(k);
+          return { name: labelFn(g), values: r.groups[g], color: `rgb(${cr},${cg},${cb})` };
+        }) : [{ name: r.field, values: r.counts }];
+        histChart = createChart(histBox, 'bar', { labels, series, stacked: true }, { height: 240, title: `${r.field}${r.unit ? ' [' + r.unit + ']' : ''} · n=${r.n - r.nan} · p50 ${fmtField(r.summary.p50)} · ${r.scope}${r.frames > 1 ? ' (' + r.frames + ' frames)' : ''}` });
+      })
+      .catch((err) => { if (!isAbortError(err)) histBox.append(errorBox(err)); });
+    apiGet(ctx, `${base}/scatter`, { sensor: sid, x: ts.stats.x, y: ts.stats.y, bins: 70, group, scope: ts.stats.scope, where: where || undefined, curve: ts.stats.curve ? 'static' : undefined, max_points: 4000 }, { signal, cache: false })
+      .then((r) => scatter.setData(r, labelFn))
+      .catch((err) => { if (!isAbortError(err)) scBox.append(errorBox(err)); });
+  }
+
+  /** @param {string} group @param {string} g @param {string} sid */
+  function labelGroup(group, g, sid) {
+    if (group === 'device_role') {
+      const devices = (pointSensors().find((/** @type {any} */ s) => s.id === sid) || {}).devices || [];
+      return categoryLabel('device_role', Number(g), { devices });
+    }
+    return g;
+  }
+
+  // ------------------------------------------------------------------ boxes table
+  let boxesCtl = /** @type {AbortController | null} */ (null);
+  function loadBoxes() {
+    clear(boxesHost);
+    if (!bundle || !clouds.size) return;
+    const kind = (bundle.frame.gt || []).length ? 'gt' : 'det';
+    if (boxesCtl) boxesCtl.abort();
+    boxesCtl = new AbortController();
+    const b = bundle;
+    apiGet(ctx, `/runs/${enc(b.run)}/frames/${enc(b.seq)}/${b.index}/boxes`, { kind, min_score: ctx.store.getState().filters.scoreThr }, { signal: boxesCtl.signal })
+      .then((r) => {
+        if (bundle !== b) return;
+        const s = ctx.store.getState();
+        const head = ['id', 'class', 'range m', 'speed', 'radar', 'raw gate', 'lidar', 'expected', 'obs/exp', 'RCS max', 'Doppler ok', kind === 'det' ? 'score' : 'track', 'hints'];
+        const rows = r.rows.map((/** @type {any} */ x) => h('tr', {
+          class: `clickable ${(kind === 'gt' ? s.selectedGt : s.selectedDet) === x.id ? 'row-active' : ''}`,
+          onclick: () => { selPoint = null; applyPick(ctx, bundle, { type: kind, id: x.id }); },
+        }, [x.id, x.class_name, fmtField(x.range_m), fmtField(x.speed_mps), x.radar_points ?? '—', x.radar_points_raw_gate ?? '—', x.lidar_points ?? '—',
+          fmtField(x.lidar_points_expected), fmtField(x.lidar_observed_ratio), fmtField(x.rcs_max), x.doppler_consistent_frac === null || x.doppler_consistent_frac === undefined ? '—' : `${Math.round(x.doppler_consistent_frac * 100)}%`,
+          kind === 'det' ? fmtField(x.score) : x.track_id, h('span', { title: x.hints.join('\n') }, x.hints.length ? `${x.hints.length}: ${x.hints.slice(0, 2).join(', ')}${x.hints.length > 2 ? '…' : ''}` : '')].map((c) => h('td', null, c))));
+        boxesHost.append(card(kind === 'gt' ? 'Point statistics per GT box' : 'Point statistics per detection (no GT in this frame)',
+          h('div', { class: 'player-table-wrap' }, h('table', { class: 'tbl compact clickable num-right' }, h('thead', null, h('tr', null, head.map((x) => h('th', null, x)))), h('tbody', null, rows))),
+          { kind: 'observation', subtitle: `${r.rows.length} boxes · hints are hypotheses` }));
+      })
+      .catch((err) => { if (!isAbortError(err)) boxesHost.append(errorBox(err)); });
+  }
+
+  // ------------------------------------------------------------------ store links
+  disposers.push(ctx.store.subscribe(() => {
+    if (!bundle) return;
+    refreshViews();
+    const s = ctx.store.getState();
+    if (s.selectedGt !== null || s.selectedDet !== null) { selPoint = null; loadBoxInspector(); }
+    else if (!selPoint) renderSideDefault();
+    loadBoxes();
+  }, (s) => [s.selectedDet, s.selectedGt]));
+  disposers.push(ctx.store.subscribe(() => { if (bundle) { refreshViews(); bev.requestDraw(); } }, (s) => [s.filters.showGt, s.filters.showDet, s.filters.minScore, s.filters.classes, s.filters.statuses]));
+
+  renderToolbar();
+  renderSideDefault();
+
+  return {
+    unmount() {
+      watcher.dispose();
+      disposers.forEach((d) => d());
+      if (statsCtl) statsCtl.abort();
+      if (boxesCtl) boxesCtl.abort();
+      if (inspectorCtl) inspectorCtl.abort();
+      bev.destroy();
+      orbit.destroy();
+      cams.forEach((c) => c.destroy());
+      scatter.destroy();
+      if (histChart) histChart.destroy();
+    },
+  };
+}
+
+const STYLE_ID = 'player-ext-styles';
+function injectStyles() {
+  if (document.getElementById(STYLE_ID)) return;
+  const css = `
+.tab.player { overflow: auto; }
+.player .tab-head { flex-wrap: wrap; }
+.player-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.player-title { font-weight: 600; margin-right: 4px; }
+.player-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.player-filter { display: inline-flex; align-items: center; gap: 3px; padding: 1px 4px; border: 1px solid var(--border); border-radius: var(--radius); }
+.player-body { padding: 8px; display: flex; flex-direction: column; gap: 8px; position: relative; }
+.player-main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(300px, 380px); gap: 8px; height: 520px; }
+.player-main.one-view { grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); }
+.player-view { position: relative; min-width: 0; min-height: 0; }
+.player-view[hidden] { display: none; }
+.player-view > .bev { height: 100%; }
+.player-side { overflow-y: auto; min-width: 0; }
+.player-side .kv { font-size: var(--fs-xs); }
+.player-legends { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; font-size: var(--fs-xs); }
+.player-legend { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.player-legend-title { font-family: var(--font-mono); color: var(--text-dim); }
+.player-ramp { display: inline-block; width: 160px; height: 10px; border-radius: 2px; border: 1px solid var(--border); }
+.player-cams { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 6px; }
+.player-cams[hidden] { display: none; }
+.player-stats-head, .player-stats-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 4px; }
+.player-stats-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.player-chart { position: relative; min-width: 0; }
+.player-hint { border-left: 3px solid var(--warn); background: var(--bg-2); padding: 4px 8px; margin: 6px 0; border-radius: var(--radius-sm); font-size: var(--fs-sm); }
+.player-hint summary { cursor: pointer; }
+.player-hint-sub { margin-top: 3px; color: var(--text-dim); font-size: var(--fs-xs); }
+.player-warn { color: var(--warn); font-size: var(--fs-xs); margin-bottom: 4px; }
+.player-notice[hidden] { display: none; }
+.player-table-wrap { max-height: 320px; overflow: auto; }
+.orbit-canvas { display: block; cursor: grab; }
+@media (max-width: 1100px) { .player-main, .player-main.one-view { grid-template-columns: minmax(0, 1fr); height: auto; } .player-view { height: 420px; } .player-stats-grid { grid-template-columns: minmax(0, 1fr); } }
+`;
+  document.head.append(h('style', { id: STYLE_ID }, css));
+}

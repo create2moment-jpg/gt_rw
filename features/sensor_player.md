@@ -1,0 +1,61 @@
+# Sensor player 🟡 (synthetic data verified; real captures pending)
+
+## What it answers
+- What did each sensor deliver in this frame, with **all** loaded point fields (radar `radial_velocity_over_ground`, `rcs`, `delta_t`, `device_role`, ...; lidar `intensity`, `delta_t`)?
+- What do the values mean? For a clicked point: range, azimuth, elevation, height above ground, expected static Doppler, ego-compensation residual, the box it belongs to, and **interpretation hints** with the physics behind them.
+- For a box: how many radar / lidar points, RCS and intensity distribution, expected lidar points, and is the radar Doppler consistent with the box velocity?
+- How do car, pedestrian, guard rail, ghost and bridge differ in the data? (Doppler vs azimuth with the static-world curve, RCS vs range by class, intensity vs range, ...)
+
+Hints are **hypotheses** (labelled so everywhere), never classifications.
+
+## How to use
+1. Get a schema-1.2 bundle:
+   - synthetic (any PC):
+     ```powershell
+     py -3.13 -I -B tools\synth\make_synthetic_run.py --out artifacts/runs/synthetic_sensors --seed 11 --sequences 2 --frames 15 --sensors
+     py -3.13 -I -B tools\synth\make_synthetic_run.py --out artifacts/runs/synthetic_sensors_nogt --seed 12 --sequences 1 --frames 15 --sensors --no-gt --lidar-dtype f16
+     ```
+   - real data (model machine, no checkpoint, no GPU needed; set up as in `adapters/capture/README.md`):
+     ```bash
+     python -B -m gtdebug_capture.run_capture --no-model --data_root ~/GT_Research_Workspace/artifacts/data/dyo_ground_truth_loomy \
+         --split TINY_VAL --max_frames 20 [--max_lidar_points 120000] [--lidar_dtype f16|f32] [--config_name ...]
+     ```
+     It reads batches through the config's Loomy data module (same `build_config` / `iterate_batches` as model captures), takes `InputDataId.REF_LIDAR`, `FRONT_LIDAR` and `RADAR` point clouds, drops the loader's NaN padding, and writes every loaded field with the loader's names (`RADAR_FEATURES_TO_LOAD` / `LIDAR_FEATURES_TO_LOAD`) plus the GT boxes.
+2. Start the backend (`py -3.13 -I -B backend\run_backend.py`) and open the **Sensor Player** tab (`#/player?run=synthetic_sensors`).
+3. In the tab:
+   - **Toolbar:** sensor toggles, colour-by per sensor (any raw or derived field; legend with editable range, "auto" = 2nd-98th percentile), size-by, point size, BEV + 3D / BEV / 3D, camera overlay.
+   - **Filters:** value ranges on any field (`+ filter`, presets such as "moving radar"); they also apply to the statistics.
+   - **Views:** BEV (wheel zoom after a click), 3D orbit (drag orbit, shift-drag pan, double-click reset), cameras with projected points and boxes. Frame scrubbing uses the normal timeline / arrow keys.
+   - **Click a point** (any view) → inspector: raw fields, derived quantities, context (lidar support, static boundary, blooming neighbours, ...), GT box, hints with physics, how to distinguish, evidence values and the cited doc section. Synthetic runs also show the simulated "truth" of the point.
+   - **Click a box** (view or table) → point statistics per sensor, Doppler consistency (e = v_r_og − v_box·u), expected vs observed lidar points, box hints.
+   - **Statistics:** histogram of any field and scatter of any two (presets: Doppler vs azimuth with the static-world curve per radar, v_r_og vs azimuth, RCS vs range by class, SNR vs range, ego residual vs sensor azimuth, radar z vs range, lidar intensity / height vs range); group by class, radar id or synthetic tag; scope frame or sequence. Click a scatter point to inspect it (jumps to its frame).
+   - **Boxes table:** per GT box (or per detection when the frame has no GT).
+
+## What it needs
+- Schema 1.2 sensor tensors `s0.<sensor>.points` and `manifest.model.sensors` (`schemas/README.md`, "Schema 1.2: sensor data"). Runs without sensors show an explanation; mock mode (`?mock=1`) has no player routes.
+- Radar mounts (`devices`) for the sensor line of sight; without them the vehicle origin is used (flagged in the inspector).
+- Ego motion: `frame.ego_motion`, else ego poses, else a radar Doppler fit (needs the raw `radial_velocity` field).
+- Works without GT (no-GT runs: statistics group "no GT", boxes table uses detections).
+
+## Pieces
+| Piece | Path |
+|---|---|
+| Backend extension (routes) | `backend/gtdebug_backend/ext/player.py` |
+| Points, derived quantities, statistics, hint engine | `backend/gtdebug_backend/sensors/` |
+| Hint knowledge base (83 cited entries) | `knowledge/sensor_hints.json` (sources: `docs/sensors/radar.md`, `lidar.md`, `camera.md`, `IDEAS.md`, `docs/architecture/SENSOR_EXPLORER_DESIGN.md`) |
+| Frontend tab and components | `frontend/js/tabs/ext/player.js`, `player_logic.js`, `frontend/js/components/ext/` (OrbitView, SensorCamera, ScatterPlot, pointSplat) |
+| Synthetic sensor simulation | `tools/synth/make_synthetic_run.py` (`--sensors`, `--no-gt`, `--lidar-dtype`) |
+| Capture `--no-model` | `adapters/capture/gtdebug_capture/sensor_export.py` (+ flag in `run_capture.py`) |
+| Tests | `tests/backend/test_player.py`, `tests/capture/test_sensor_export.py`, `tests/frontend/test_player.js` |
+
+## Limits
+- **Real data not yet seen.** `export_main` (torch, Loomy batches) is written against the reference code and has not run; batch layout (`InputDataId.RADAR` → `RadarPointCloudData(point_cloud, point_features)`) is from `check_lidar_nan.py` / the loaders. The integration patch (`integration_package/`) has not been rebuilt with the new module.
+- `--no-model` exports no ego pose (identity) and no camera calibration/images, and Loomy loads no raw `radial_velocity` by default: the static-world curve, ego residual and expected static Doppler are then unavailable on real exports (they work on synthetic data).
+- The synthetic sensor physics is simplified (no occlusion for radar, flat ground, few hundred radar points per frame instead of 20-100k); numbers say nothing about real sensors. Overlapping synthetic GT boxes (e.g. a parked car inside a truck) occur.
+- Hint thresholds are starting values, not calibrated on real sensors. The static boundary (guard-rail line) is a simple lateral histogram of static radar points; without GT a parked-car row can form the "boundary".
+- Sequence-scope statistics on dense lidar are slow (~3 s for 15 frames); frame scope is the default.
+
+## Related
+- `docs/architecture/EVIDENCE_PLATFORM_DESIGN.md` §1, `docs/architecture/SENSOR_EXPLORER_DESIGN.md`
+- `docs/sensors/` (the physics behind every hint)
+- [sensor_data_explorer.md](sensor_data_explorer.md), [gt_only_capture.md](gt_only_capture.md), [synthetic_runs.md](synthetic_runs.md)

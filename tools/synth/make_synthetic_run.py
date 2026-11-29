@@ -2,6 +2,11 @@
 
     py -3.13 -I -B tools\\synth\\make_synthetic_run.py --out artifacts/runs/synthetic_baseline --seed 7 --variant a
     py -3.13 -I -B tools\\synth\\make_synthetic_run.py --out artifacts/runs/synthetic_improved --seed 7 --variant b
+    py -3.13 -I -B tools\\synth\\make_synthetic_run.py --out artifacts/runs/synthetic_sensors --seed 11 --sequences 2 --frames 15 --sensors
+    py -3.13 -I -B tools\\synth\\make_synthetic_run.py --out artifacts/runs/synthetic_sensors_nogt --seed 12 --sequences 1 --frames 15 --sensors --no-gt --lidar-dtype f16
+
+--sensors adds schema-1.2 sensor points (simulated 5-radar cloud + spinning lidar, see the "sensor points" section);
+--no-gt writes empty gt lists (an offline run without labels).
 
 The scene (ego motion, GT objects, ignore boxes, camera images) depends only on --seed, so the
 two variants are directly comparable frame by frame. The "model" is a simulation of the GT
@@ -402,8 +407,10 @@ def _layer_map(L):
     return [int(round(li * 3 / (L - 1))) for li in range(L)]
 
 
-def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, refs, out_dir, images, prof=None):
+def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, refs, out_dir, images, prof=None,
+                      sensors=False, no_gt=False, lidar_dtype="f32"):
     prof = prof or PROFILES["gt"]
+    world = make_world(seed, seq_idx) if sensors else None
     V = VARIANTS[variant]
     rng = random.Random(f"model:{seed}:{variant}:{seq_idx}")
     nrng = random.Random(f"noise:{seed}:{seq_idx}")   # image / fm noise (variant independent)
@@ -955,6 +962,15 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
                     "size": [r3(v) for v in g["size"]], "yaw": r4(g["yaw"]),
                     "velocity": [r3(g["velocity"][0]), r3(g["velocity"][1])], "ignore": g["ignore"],
                     "manual": g["manual"]} for g in all_gt]
+        if no_gt:
+            gt_json = []   # offline run without labels (schema 1.2: gt may be empty)
+        sensor_tensors = []
+        if sensors:
+            nxt = scene["poses"][t + 1] if t + 1 < n_frames else None
+            prv = scene["poses"][t - 1] if t > 0 else None
+            yaw_rate = ((nxt[2] - pose[2]) if nxt else (pose[2] - prv[2]) if prv else 0.0) / DT
+            sensor_tensors, ego_motion, sensor_counts = sensor_frame(seed, seq_idx, t, pose, all_gt, world, yaw_rate,
+                                                                     lidar_dtype)
         tens_rel = f"tensors/{seq_id}/{fid}.bin"
         frame = {"seq_id": seq_id, "index": t, "timestamp_ns": seq_idx * 10**11 + t * 10**8,
                  "ego_pose": [[round(v, 6) for v in row] for row in T], "cameras": cam_json,
@@ -962,6 +978,9 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
                  "tensors": tens_rel, "dn": None, "synthetic_injections": injections}
         if prof["camera_heads"]:
             frame["aux_detections"] = aux
+        if sensors:
+            frame["ego_motion"] = ego_motion
+            frame["sensor_stats"] = {"points": sensor_counts}
         write_json(os.path.join(out_dir, "frames", seq_id, fid + ".json"), frame)
         M = C + len(LIDAR_MAPS)
         pt = [] if NP == 1 else [NP]   # rank rules: the point axis only exists for P > 1
@@ -985,7 +1004,7 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
         tensors += [
             ("q.layer.attn_topk_idx", "i32", [L, N, K], L_aidx),
             ("q.layer.attn_topk_w", "f32", [L, N, K], L_aw),
-        ] + fm_tensors
+        ] + fm_tensors + sensor_tensors
         write_tensor_bundle(os.path.join(out_dir, "tensors", seq_id, fid + ".bin"),
                             os.path.join(out_dir, "tensors", seq_id, fid + ".idx.json"), tensors)
         frames_meta.append({"index": t, "timestamp_ns": frame["timestamp_ns"]})
@@ -1000,6 +1019,456 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
     return frames_meta
 
 
+# ============================================================== sensor points (schema 1.2, --sensors)
+#
+# A stdlib simulation of what the Loomy loaders deliver, in the current ego (vehicle) frame:
+#  - radar: 5 Bosch-like radars (front + 4 corners), accumulated over 9 scans (delta_t -0.02 .. -0.50 s), fields as in
+#    the PCD headers (x y z radial_velocity_over_ground rcs delta_t device_role device_model radial_velocity
+#    signal_to_noise_ratio). Static clutter has v_r_og ~ 0 and raw v_r on the ego-motion curve -v_s.u; moving targets
+#    have v_r_og = v_obj.u; mirror ghosts behind the guard rail, double-bounce multipath, a sign gantry with poor
+#    elevation, Doppler aliasing, rain clutter; RCS per class with SNR ~ RCS - 40 log10 R and CFAR-like threshold.
+#  - lidar: spinning lidar (30 rings, 0.5 deg azimuth) ray-cast against GT boxes and static structures (guard rail,
+#    walls, gantry, poles, a retro-reflective sign) and the ground; 1/R^2 sparsity and range dropout, lane markings,
+#    licence plates and a sign with blooming halos, a few ego self-returns.
+# Docs: docs/sensors/radar.md, docs/sensors/lidar.md. The physics is simplified; numbers say nothing about real sensors.
+# Uses its own RNG streams, so runs without --sensors are byte-identical to before.
+
+SENSOR_SCHEMA_VERSION = "1.2.0"
+LIDAR_MOUNT = (1.0, 0.0, 2.0)
+LIDAR_RINGS_DEG = [-24.0, -20.0, -17.0, -14.5, -12.5, -10.8, -9.3, -8.0, -7.0, -6.1, -5.3, -4.6, -4.0, -3.45, -2.95,
+                   -2.5, -2.1, -1.75, -1.4, -1.1, -0.8, -0.5, -0.2, 0.15, 0.55, 1.0, 1.6, 2.4, 3.6, 5.5]
+LIDAR_AZ_STEP_DEG = 0.5
+LIDAR_MAX_RANGE = 120.0
+LIDAR_FIELDS = [
+    {"name": "x", "unit": "m", "description": "vehicle frame"}, {"name": "y", "unit": "m", "description": "vehicle frame"},
+    {"name": "z", "unit": "m", "description": "vehicle frame"},
+    {"name": "intensity", "unit": "0..255", "description": "calibrated reflectivity (101-255 retro-reflective)"},
+    {"name": "delta_t", "unit": "s", "description": "point time relative to the frame time (rolling scan, synthetic; "
+                                                    "the real Loomy loader delivers NaN, F-58)"},
+]
+RADAR_FIELDS = [
+    {"name": "x", "unit": "m", "description": "vehicle frame"}, {"name": "y", "unit": "m", "description": "vehicle frame"},
+    {"name": "z", "unit": "m", "description": "vehicle frame (poor elevation)"},
+    {"name": "radial_velocity_over_ground", "unit": "m/s", "description": "ego-motion compensated Doppler"},
+    {"name": "rcs", "unit": "dBsm", "description": "radar cross section"},
+    {"name": "delta_t", "unit": "s", "description": "scan time relative to the frame time"},
+    {"name": "device_role", "unit": "id", "description": "radar id (see devices)"},
+    {"name": "device_model", "unit": "id", "description": "generation (5 = Gen5, synthetic coding)"},
+    {"name": "radial_velocity", "unit": "m/s", "description": "raw Doppler (not compensated)"},
+    {"name": "signal_to_noise_ratio", "unit": "dB", "description": "detection SNR"},
+]
+RADARS = [
+    {"role": 0, "id": "front", "mount": (3.7, 0.0, 0.5), "yaw": 0.0, "fov": 120.0, "range": 200.0},
+    {"role": 1, "id": "front_left", "mount": (3.4, 0.85, 0.5), "yaw": 45.0, "fov": 150.0, "range": 90.0},
+    {"role": 2, "id": "front_right", "mount": (3.4, -0.85, 0.5), "yaw": -45.0, "fov": 150.0, "range": 90.0},
+    {"role": 3, "id": "rear_left", "mount": (-0.9, 0.85, 0.5), "yaw": 135.0, "fov": 150.0, "range": 90.0},
+    {"role": 4, "id": "rear_right", "mount": (-0.9, -0.85, 0.5), "yaw": -135.0, "fov": 150.0, "range": 90.0},
+]
+RADAR_SCANS, RADAR_SCAN_PERIOD, RADAR_NEWEST = 9, 0.06, -0.02
+RADAR_V_MAX = 19.5            # unambiguous radial velocity (radar.md section 1 example)
+RADAR_SNR_C, RADAR_SNR_MIN = 83.0, 8.0
+CLS_RCS = {0: (10.0, 6.0), 1: (20.0, 6.0), 2: (-6.0, 4.0), 3: (-1.0, 4.0)}
+CLS_RADAR_RATE = {0: 2.2, 1: 3.5, 2: 0.8, 3: 1.0}   # detections per scan and radar at 20 m
+CLS_REFL = {0: (12, 60), 1: (25, 70), 2: (8, 35), 3: (15, 40)}
+RAIL_Y = -18.0
+POINT_TAGS = {"0": "static clutter", "1": "object (GT)", "2": "guard rail", "3": "mirror ghost",
+              "4": "multipath ghost", "5": "gantry / sign bridge", "6": "rain / noise", "7": "doppler alias",
+              "8": "ground", "9": "bloom halo", "10": "retro-reflector", "11": "wall / building", "12": "pole / sign",
+              "13": "ego self-return", "14": "lane marking"}
+
+
+def sensor_specs():
+    return [
+        {"id": "lidar", "kind": "lidar", "frame": "vehicle", "fields": [dict(f) for f in LIDAR_FIELDS],
+         "tensor": "s0.lidar.points", "mount": list(LIDAR_MOUNT),
+         "resolution": {"azimuth_deg": LIDAR_AZ_STEP_DEG, "elevation_deg": 0.45},
+         "notes": "synthetic spinning lidar, 30 rings"},
+        {"id": "radar", "kind": "radar", "frame": "vehicle", "fields": [dict(f) for f in RADAR_FIELDS],
+         "tensor": "s0.radar.points",
+         "devices": [{"role": r["role"], "id": r["id"], "mount": list(r["mount"]), "yaw_deg": r["yaw"],
+                      "fov_deg": r["fov"], "max_range_m": r["range"]} for r in RADARS],
+         "notes": f"5 radars accumulated over {RADAR_SCANS} scans (all sensors in one cloud, as loaded)"},
+    ] + [{"id": c["id"], "kind": "camera", "frame": "vehicle", "camera_id": c["id"], "fields": []} for c in CAMERAS]
+
+
+def make_world(seed, seq_idx):
+    """Static structures in world coordinates (guard rail, walls, gantry, poles, a retro-reflective sign)."""
+    rng = random.Random(f"world:{seed}:{seq_idx}")
+    gx = rng.uniform(55.0, 80.0)
+    sx = rng.uniform(25.0, 40.0)
+    walls = []
+    x = rng.uniform(-60.0, -20.0)
+    while x < 260.0:
+        ln = rng.uniform(25.0, 60.0)
+        walls.append((x, x + ln))
+        x += ln + rng.uniform(15.0, 40.0)
+    poles = [p0 for p0 in [rng.uniform(0, 30) + 35.0 * k - 70.0 for k in range(10)]]
+    return {"gantry_x": gx, "sign_x": sx, "sign_y": -19.2, "walls": walls, "wall_y": 26.0, "poles": poles,
+            "pole_y": -18.7}
+
+
+def _obb(cx, cy, l, w, yaw, z0, z1, tag, refl, gt=-1, cls=-1):
+    return {"cx": cx, "cy": cy, "l": l, "w": w, "yaw": yaw, "z0": z0, "z1": z1, "tag": tag, "refl": refl, "gt": gt,
+            "cls": cls}
+
+
+def world_obbs_ego(world, pose):
+    """Static structures as OBBs in the current ego frame."""
+    out = []
+    ex = pose[0]
+    dyaw = -pose[2]
+
+    def add(wx, wy, l, w, z0, z1, tag, refl):
+        x, y = world_to_ego(pose, wx, wy)
+        out.append(_obb(x, y, l, w, dyaw, z0, z1, tag, refl))
+
+    add(ex + 50.0, RAIL_Y, 400.0, 0.25, 0.45, 0.8, 2, 45)
+    for a, b in world["walls"]:
+        add((a + b) / 2, world["wall_y"], b - a, 0.4, 0.0, 7.0, 11, 25)
+    gx = world["gantry_x"]
+    add(gx, 0.0, 1.0, 36.0, 5.2, 6.2, 5, 35)
+    for sy in (-18.3, 18.3):
+        add(gx, sy, 0.5, 0.5, 0.0, 6.2, 5, 35)
+    for px in world["poles"]:
+        add(px, world["pole_y"], 0.25, 0.25, 0.0, 8.0, 12, 30)
+    add(world["sign_x"], world["sign_y"], 0.08, 1.4, 1.8, 2.6, 10, 255)
+    add(world["sign_x"] + 0.06, world["sign_y"], 0.08, 0.1, 0.0, 1.8, 12, 30)
+    return out
+
+
+def _slab(ob, sx, sy, ca, sa):
+    """Horizontal-distance interval [t0, t1] of a ray (unit dir ca, sa) through a 2D OBB, or None."""
+    c, s = math.cos(ob["yaw"]), math.sin(ob["yaw"])
+    ox, oy = sx - ob["cx"], sy - ob["cy"]
+    lx, ly = c * ox + s * oy, -s * ox + c * oy
+    dx, dy = c * ca + s * sa, -s * ca + c * sa
+    t0, t1 = -1e9, 1e9
+    for o, d, half in ((lx, dx, ob["l"] / 2), (ly, dy, ob["w"] / 2)):
+        if abs(d) < 1e-12:
+            if abs(o) > half:
+                return None
+            continue
+        a, b = (-half - o) / d, (half - o) / d
+        if a > b:
+            a, b = b, a
+        t0, t1 = max(t0, a), min(t1, b)
+        if t0 > t1:
+            return None
+    if t1 < 0.3:
+        return None
+    return max(t0, 0.3), t1
+
+
+def _ang_interval(ob, sx, sy):
+    """(centre angle, half width) of the OBB seen from the sensor (None if the sensor is inside)."""
+    c, s = math.cos(ob["yaw"]), math.sin(ob["yaw"])
+    ca = math.atan2(ob["cy"] - sy, ob["cx"] - sx)
+    hw = 0.0
+    for a, b in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+        px = ob["cx"] + c * a * ob["l"] / 2 - s * b * ob["w"] / 2
+        py = ob["cy"] + s * a * ob["l"] / 2 + c * b * ob["w"] / 2
+        d = math.atan2(py - sy, px - sx) - ca
+        d = math.atan2(math.sin(d), math.cos(d))
+        hw = max(hw, abs(d))
+    return ca, hw + 1e-3
+
+
+def _lane_marking(wx, wy):
+    for ly in (-8.75, -5.25, -1.75, 1.75, 5.25, 8.75):
+        if abs(wy - ly) < 0.08:
+            return (wx % 9.0) < 3.0
+    return False
+
+
+def lidar_points(rng, pose, gts, statics):
+    """Ray-cast spinning lidar -> list of (x, y, z, intensity, delta_t, tag)."""
+    sx, sy, sz = LIDAR_MOUNT
+    obbs = list(statics)
+    for g in gts:
+        lo, hi = CLS_REFL[g["cls"]]
+        refl = random.Random(f"refl:{g['track_id']}").uniform(lo, hi)
+        obbs.append(_obb(g["center"][0], g["center"][1], g["size"][0], g["size"][1], g["yaw"], 0.0, g["size"][2], 1,
+                         refl, gt=g["id"], cls=g["cls"]))
+    cands = []
+    for ob in obbs:
+        if math.hypot(ob["cx"] - sx, ob["cy"] - sy) - math.hypot(ob["l"], ob["w"]) / 2 > LIDAR_MAX_RANGE:
+            continue
+        ca, hw = _ang_interval(ob, sx, sy)
+        cands.append((ca, hw, ob))
+    rings = [(e, math.tan(math.radians(e))) for e in LIDAR_RINGS_DEG]
+    step = math.radians(LIDAR_AZ_STEP_DEG)
+    ncol = int(round(2 * math.pi / step))
+    pts = []
+    halo_seeds = []
+    for ci in range(ncol):
+        az = -math.pi + (ci + 0.5) * step
+        ca_, sa_ = math.cos(az), math.sin(az)
+        hits = []
+        for ang, hw, ob in cands:
+            d = az - ang
+            d = math.atan2(math.sin(d), math.cos(d))
+            if abs(d) > hw:
+                continue
+            iv = _slab(ob, sx, sy, ca_, sa_)
+            if iv is not None and iv[0] < LIDAR_MAX_RANGE:
+                hits.append((iv[0], iv[1], ob))
+        hits.sort(key=lambda h: h[0])
+        dt = -0.05 + 0.1 * ((az + math.pi) / (2 * math.pi))
+        for el, te in rings:
+            t_hit, ob_hit, face = None, None, "side"
+            for t0, t1, ob in hits:
+                z_in = sz + t0 * te
+                if ob["z0"] <= z_in <= ob["z1"]:
+                    t_hit, ob_hit = t0, ob
+                    break
+                if te < 0 and z_in > ob["z1"]:
+                    tt = (ob["z1"] - sz) / te
+                    if t0 <= tt <= t1:
+                        t_hit, ob_hit, face = tt, ob, "top"
+                        break
+                if te > 0 and z_in < ob["z0"]:
+                    tt = (ob["z0"] - sz) / te
+                    if t0 <= tt <= t1:
+                        t_hit, ob_hit, face = tt, ob, "bottom"
+                        break
+            if te < 0:
+                tg = -sz / te
+                if tg < LIDAR_MAX_RANGE and (t_hit is None or tg < t_hit):
+                    t_hit, ob_hit = tg, None
+            if t_hit is None:
+                continue
+            refl = ob_hit["refl"] if ob_hit is not None else 8.0
+            r0 = 55.0 + 0.9 * min(100.0, refl)
+            if rng.random() > math.exp(-((t_hit / r0) ** 2)):
+                continue
+            t = t_hit + rng.gauss(0, 0.02)
+            x, y, z = sx + t * ca_, sy + t * sa_, sz + t * te
+            tag = 8
+            if ob_hit is None:
+                wx, wy = ego_to_world(pose, x, y)
+                inten = rng.uniform(5.0, 12.0)
+                if _lane_marking(wx, wy):
+                    inten, tag = rng.uniform(55.0, 90.0), 14
+                z = rng.gauss(0.0, 0.025)
+            else:
+                tag = ob_hit["tag"]
+                inten = max(0.0, refl * rng.uniform(0.85, 1.15)) if refl < 250 else rng.uniform(250.0, 255.0)
+                if ob_hit["gt"] >= 0 and ob_hit["cls"] in (0, 1) and face == "side":
+                    # licence plate on the rear face: retro-reflective patch
+                    c, s = math.cos(ob_hit["yaw"]), math.sin(ob_hit["yaw"])
+                    lx = c * (x - ob_hit["cx"]) + s * (y - ob_hit["cy"])
+                    ly = -s * (x - ob_hit["cx"]) + c * (y - ob_hit["cy"])
+                    if lx < -ob_hit["l"] / 2 + 0.15 and abs(ly) < 0.3 and 0.3 <= z <= 0.6:
+                        inten, tag = rng.uniform(248.0, 255.0), 10
+                        halo_seeds.append((az, t, z, ob_hit))
+                elif tag == 10:
+                    halo_seeds.append((az, t, z, None))
+            pts.append((x, y, z, min(255.0, inten), dt, tag))
+    # blooming halos: dim points at the reflector's range, spread over a few degrees (lidar.md 3.1)
+    for az, t, z, ob in halo_seeds:
+        for _ in range(2 if ob is not None else 5):
+            daz = math.radians(rng.choice([-1, 1]) * rng.uniform(0.6, 2.4 if ob is None else 1.2))
+            a = az + daz
+            tt = t + rng.gauss(0, 0.08)
+            x, y = sx + tt * math.cos(a), sy + tt * math.sin(a)
+            pts.append((x, y, z + rng.gauss(0, 0.25), rng.uniform(4.0, 40.0), -0.05 + 0.1 * ((a + math.pi) % (2 * math.pi)) / (2 * math.pi), 9))
+    for _ in range(14):   # ego self-returns (roof edge / hood), lidar.md 3.4
+        pts.append((rng.uniform(1.8, 3.2), rng.uniform(-0.8, 0.8), rng.uniform(1.0, 1.3), rng.uniform(15, 30), 0.0, 13))
+    return pts
+
+
+def ego_to_world(pose, x, y):
+    c, s = math.cos(pose[2]), math.sin(pose[2])
+    return pose[0] + c * x - s * y, pose[1] + s * x + c * y
+
+
+def _reflect(px, py, ax, ay, dx, dy):
+    """Mirror point p across the line a + s*d (d unit)."""
+    vx, vy = px - ax, py - ay
+    t = vx * dx + vy * dy
+    fx, fy = ax + t * dx, ay + t * dy
+    return 2 * fx - px, 2 * fy - py
+
+
+def _surface_point(rng, g, mx, my):
+    """Random point on the outline of a GT box, on a face visible from (mx, my)."""
+    c, s = math.cos(g["yaw"]), math.sin(g["yaw"])
+    l, w = g["size"][0], g["size"][1]
+    faces = []
+    for nx, ny, half_len, off in ((1, 0, w / 2, l / 2), (-1, 0, w / 2, l / 2), (0, 1, l / 2, w / 2), (0, -1, l / 2, w / 2)):
+        wnx, wny = c * nx - s * ny, s * nx + c * ny
+        fx, fy = g["center"][0] + wnx * off, g["center"][1] + wny * off
+        if (mx - fx) * wnx + (my - fy) * wny > 0:
+            faces.append((nx, ny, half_len, off, 2 * half_len))
+    if not faces:
+        return g["center"][0], g["center"][1], False
+    tot = sum(f[4] for f in faces)
+    r = rng.uniform(0, tot)
+    for nx, ny, half_len, off, ln in faces:
+        if r <= ln:
+            break
+        r -= ln
+    u = rng.uniform(-half_len, half_len)
+    corner = abs(u) > 0.8 * half_len
+    lx, ly = (nx * off, u) if nx else (u, ny * off)
+    return g["center"][0] + c * lx - s * ly, g["center"][1] + s * lx + c * ly, corner
+
+
+def radar_points(rng, pose, gts, world, ego_v, yaw_rate):
+    """Accumulated 5-radar cloud -> list of (x, y, z, vrog, rcs, dt, role, model, vr, snr, tag)."""
+    ax, ay = world_to_ego(pose, pose[0] - 200.0, RAIL_Y)
+    bx, by = world_to_ego(pose, pose[0] + 200.0, RAIL_Y)
+    rl = math.hypot(bx - ax, by - ay)
+    rdx, rdy = (bx - ax) / rl, (by - ay) / rl
+    gxe, gye = world_to_ego(pose, world["gantry_x"], 0.0)
+    walls_e = [(world_to_ego(pose, a, world["wall_y"]), world_to_ego(pose, b, world["wall_y"])) for a, b in world["walls"]]
+    poles_e = [world_to_ego(pose, px, world["pole_y"]) for px in world["poles"]]
+    sign_e = world_to_ego(pose, world["sign_x"], world["sign_y"])
+    out = []
+    for dev in RADARS:
+        mx, my, mz = dev["mount"]
+        byaw = math.radians(dev["yaw"])
+        half = math.radians(dev["fov"] / 2)
+        vsx, vsy = ego_v - yaw_rate * my, yaw_rate * mx
+
+        def visible(px, py, max_r=None):
+            r = math.hypot(px - mx, py - my)
+            a = math.atan2(py - my, px - mx) - byaw
+            a = math.atan2(math.sin(a), math.cos(a))
+            return 1.0 <= r <= (max_r or dev["range"]) and abs(a) <= half, r
+
+        def emit(px, py, pz, v_obj, rcs, dt, tag, snr_extra=0.0, alias_ok=True, perturb=True):
+            ok, r = visible(px, py)
+            if not ok:
+                return None
+            snr = rcs + RADAR_SNR_C - 40.0 * math.log10(max(r, 1.0)) + rng.gauss(0, 1.5) + snr_extra
+            if snr < RADAR_SNR_MIN:
+                return None
+            if perturb:
+                sig = math.radians(0.25) * math.sqrt(10 ** ((20.0 - min(snr, 30.0)) / 10.0))
+                th = math.atan2(py - my, px - mx) + rng.gauss(0, min(sig, math.radians(3.0)))
+                rr = r + rng.gauss(0, 0.08)
+                px, py = mx + rr * math.cos(th), my + rr * math.sin(th)
+            ux, uy = (px - mx) / max(1e-6, math.hypot(px - mx, py - my)), (py - my) / max(1e-6, math.hypot(px - mx, py - my))
+            vrog = v_obj[0] * ux + v_obj[1] * uy + rng.gauss(0, 0.08)
+            vr = vrog - (vsx * ux + vsy * uy)
+            if alias_ok and abs(vr) > RADAR_V_MAX and rng.random() < 0.25:
+                vr -= math.copysign(2 * RADAR_V_MAX, vr)
+                vrog = vr + (vsx * ux + vsy * uy)
+                tag = 7
+            rec = (px, py, pz, vrog, rcs, dt, float(dev["role"]), 5.0, vr, snr, tag)
+            out.append(rec)
+            return rec
+
+        for k in range(RADAR_SCANS):
+            dt = RADAR_NEWEST - RADAR_SCAN_PERIOD * k + rng.gauss(0, 0.002)
+            for g in gts:
+                vx, vy = g["velocity"]
+                cx, cy = g["center"][0] + vx * dt, g["center"][1] + vy * dt
+                ok, r = visible(cx, cy)
+                if not ok:
+                    continue
+                lam = CLS_RADAR_RATE[g["cls"]] * clamp((20.0 / max(r, 1.0)) ** 0.7, 0.12, 2.0)
+                mu, sd = CLS_RCS[g["cls"]]
+                speed = math.hypot(vx, vy)
+                gg = dict(g, center=[cx, cy, g["center"][2]])
+                for _ in range(poisson(rng, lam)):
+                    px, py, corner = _surface_point(rng, gg, mx, my)
+                    rcs = mu + rng.gauss(0, sd) + (4.0 if corner else 0.0)
+                    v = [vx, vy]
+                    if g["cls"] == 2:
+                        v = [vx + rng.gauss(0, 0.5), vy + rng.gauss(0, 0.5)]
+                        if rng.random() < 0.5:
+                            j = rng.uniform(-1.2, 1.2)
+                            v = [v[0] + j * vx / max(speed, 0.1), v[1] + j * vy / max(speed, 0.1)]
+                    elif g["cls"] == 3:
+                        v = [vx + rng.gauss(0, 0.4), vy + rng.gauss(0, 0.4)]
+                    elif speed > 1.0 and rng.random() < 0.12:   # wheel returns
+                        f = rng.uniform(-0.9, 0.9)
+                        v = [vx * (1 + f), vy * (1 + f)]
+                    pz = rng.uniform(0.2, g["size"][2] * 0.8) + rng.gauss(0, 0.4)
+                    rec = emit(px, py, pz, v, rcs, dt, 1)
+                    if rec is None:
+                        continue
+                    # mirror ghost across the guard rail (radar.md 3.4)
+                    if dev["role"] in (0, 2, 4) and speed > 1.0 and rng.random() < 0.3:
+                        side = (px - ax) * rdy - (py - ay) * rdx
+                        if side < 0:  # object on the road side of the rail
+                            gpx, gpy = _reflect(px, py, ax, ay, rdx, rdy)
+                            t_ = vx * rdx + vy * rdy
+                            gvx, gvy = 2 * t_ * rdx - vx, 2 * t_ * rdy - vy
+                            emit(gpx, gpy, pz, (gvx, gvy), rcs - 9.0 + rng.gauss(0, 2.0), dt, 3, perturb=False)
+                    # double-bounce multipath for a vehicle close ahead (radar.md 3.4)
+                    if dev["role"] == 0 and g["cls"] in (0, 1) and 4.0 < cx < 35.0 and abs(cy) < 2.5 and rng.random() < 0.35:
+                        ux, uy = (rec[0] - mx) / math.hypot(rec[0] - mx, rec[1] - my), (rec[1] - my) / math.hypot(rec[0] - mx, rec[1] - my)
+                        r2 = 2 * math.hypot(rec[0] - mx, rec[1] - my)
+                        qx, qy = mx + r2 * ux, my + r2 * uy
+                        vr2 = 2 * rec[8]
+                        ok2, rq = visible(qx, qy)
+                        if ok2:
+                            rcs2 = rcs - 12.0
+                            snr2 = rcs2 + RADAR_SNR_C - 40.0 * math.log10(rq) + rng.gauss(0, 1.5)
+                            if snr2 >= RADAR_SNR_MIN:
+                                out.append((qx, qy, pz, vr2 + (vsx * ux + vsy * uy), rcs2, dt, float(dev["role"]), 5.0,
+                                            vr2, snr2, 4))
+            still = (0.0, 0.0)
+            # guard rail: strong near normal incidence
+            lam_rail = {0: 4.0, 1: 1.0, 2: 10.0, 3: 1.0, 4: 8.0}[dev["role"]]
+            for _ in range(poisson(rng, lam_rail)):
+                s_ = rng.uniform(80.0, 330.0)
+                px, py = ax + rdx * s_, ay + rdy * s_
+                ok, r = visible(px, py, 110.0)
+                if not ok:
+                    continue
+                cos_inc = abs(((py - my) / r) * rdx - ((px - mx) / r) * rdy)
+                emit(px, py, rng.gauss(0.6, 0.4), still, -2.0 + 20.0 * cos_inc ** 4 + rng.gauss(0, 3.0), dt, 2,
+                     alias_ok=False)
+            lam_wall = {0: 1.0, 1: 2.5, 2: 0.3, 3: 2.0, 4: 0.3}[dev["role"]]
+            for _ in range(poisson(rng, lam_wall)):
+                (wa, wb) = walls_e[rng.randrange(len(walls_e))]
+                f = rng.random()
+                px, py = wa[0] + f * (wb[0] - wa[0]), wa[1] + f * (wb[1] - wa[1])
+                emit(px, py, rng.gauss(1.5, 1.0), still, rng.gauss(6.0, 5.0), dt, 11, alias_ok=False)
+            if dev["role"] == 0:
+                for _ in range(poisson(rng, 2.0)):   # gantry: high static RCS, elevation poorly resolved
+                    emit(gxe + rng.gauss(0, 0.3), gye + rng.uniform(-16.0, 16.0), 5.7 + rng.gauss(0, 1.8), still,
+                         rng.gauss(24.0, 3.0), dt, 5, alias_ok=False)
+            for pxe, pye in poles_e:
+                if rng.random() < 0.25:
+                    emit(pxe, pye, rng.uniform(0.5, 5.0), still, rng.gauss(8.0, 3.0), dt, 12, alias_ok=False)
+            if rng.random() < 0.5:
+                emit(sign_e[0], sign_e[1], rng.gauss(2.2, 0.5), still, rng.gauss(14.0, 3.0), dt, 12, alias_ok=False)
+            for _ in range(poisson(rng, 1.5)):   # manholes, cans: weak static clutter on the road
+                a = byaw + rng.uniform(-half, half)
+                rr = rng.uniform(5.0, 60.0)
+                emit(mx + rr * math.cos(a), my + rr * math.sin(a), rng.gauss(0.0, 0.3), still, rng.gauss(-12.0, 4.0),
+                     dt, 0, alias_ok=False)
+            for _ in range(poisson(rng, 0.5)):   # rain / interference: weak, random Doppler
+                a = byaw + rng.uniform(-half, half)
+                rr = rng.uniform(5.0, 50.0)
+                emit(mx + rr * math.cos(a), my + rr * math.sin(a), rng.gauss(0.5, 1.0),
+                     (rng.uniform(-8, 8), rng.uniform(-8, 8)), rng.gauss(-18.0, 3.0), dt, 6, snr_extra=6.0,
+                     alias_ok=False)
+    return out
+
+
+def sensor_frame(seed, seq_idx, t, pose, gts, world, yaw_rate, lidar_dtype="f32"):
+    """Tensors (s0.lidar.points, s0.radar.points, synthetic tags) and the frame's ego_motion for one frame."""
+    rng = random.Random(f"sensors:{seed}:{seq_idx}:{t}")
+    phys = [g for g in gts if not g["ignore"]]
+    statics = world_obbs_ego(world, pose)
+    lp = lidar_points(rng, pose, phys, statics)
+    rp = radar_points(rng, pose, phys, world, pose[3], yaw_rate)
+    tensors = [
+        ("s0.lidar.points", lidar_dtype, [len(lp), 5], [v for p in lp for v in p[:5]]),
+        ("synthetic.s0.lidar.points.tag", "u8", [len(lp)], [p[5] for p in lp]),
+        ("s0.radar.points", "f32", [len(rp), 10], [v for p in rp for v in p[:10]]),
+        ("synthetic.s0.radar.points.tag", "u8", [len(rp)], [p[10] for p in rp]),
+    ]
+    ego = {"velocity": [r3(pose[3]), 0.0], "yaw_rate": r4(yaw_rate), "source": "synthetic"}
+    return tensors, ego, {"lidar": len(lp), "radar": len(rp)}
+
+
 def slot_groups(prof):
     groups, pos = [], 0
     for gid, count in (("radar", prof["nr"]), ("learned", prof["nl"]), ("memory", prof["nm"])):
@@ -1009,7 +1478,7 @@ def slot_groups(prof):
     return groups
 
 
-def build_manifest(run_id, seed, variant, seqs, created, cams, profile="gt"):
+def build_manifest(run_id, seed, variant, seqs, created, cams, profile="gt", sensors=False, no_gt=False):
     prof = PROFILES[profile]
     fms = []
     for ci, c in enumerate(CAMERAS):
@@ -1021,7 +1490,7 @@ def build_manifest(run_id, seed, variant, seqs, created, cams, profile="gt"):
         w = int((BEV["y"][1] - BEV["y"][0]) / cell)
         fms.append({"id": fm_id, "sensor": "lidar", "kind": "bev", "stride": stride, "fm_shape": [h, w],
                     "fm_cell_m": cell, "fm_layout": "row i: x = x_min + (i+0.5)*cell; col j: y = y_min + (j+0.5)*cell"})
-    return {
+    m = {
         "schema": "gtdebug.artifact", "schema_version": SCHEMA_VERSION, "run_id": run_id, "created": created,
         "source": {"kind": "synthetic", "config_name": prof["config_name"], "task_id": prof["task_id"],
                    "profile": f"synthetic:{profile}", "unsupported_tasks": [],
@@ -1046,10 +1515,21 @@ def build_manifest(run_id, seed, variant, seqs, created, cams, profile="gt"):
         "synthetic": {"seed": seed, "variant": variant, "profile": profile},
         "sequences": seqs,
     }
+    if sensors:  # schema 1.2: sensor points (s0.<sensor>.points) described in model.sensors
+        m["schema_version"] = SENSOR_SCHEMA_VERSION
+        m["model"]["sensors"] = sensor_specs()
+        m["synthetic"]["sensors"] = True
+        m["synthetic"]["point_tags"] = dict(POINT_TAGS)
+        m["source"]["notes"] += "; sensor points simulated (radar 5R + lidar)"
+        m["source"]["capture_level"] = "detailed"
+    if no_gt:
+        m["synthetic"]["no_gt"] = True
+        m["source"]["notes"] += "; GT removed (offline run without labels)"
+    return m
 
 
 def generate(out_dir, seed=7, variant="a", n_seq=2, n_frames=40, images=True, run_id=None,
-             created="2026-01-01T00:00:00Z", quiet=False, profile="gt"):
+             created="2026-01-01T00:00:00Z", quiet=False, profile="gt", sensors=False, no_gt=False, lidar_dtype="f32"):
     if variant not in VARIANTS:
         raise ValueError(f"unknown variant {variant!r}")
     if profile not in PROFILES:
@@ -1074,13 +1554,14 @@ def generate(out_dir, seed=7, variant="a", n_seq=2, n_frames=40, images=True, ru
     for s in range(n_seq):
         seq_id = f"seq_{s + 1:04d}"
         scene = make_scene(seed, s, n_frames)
-        fm = simulate_sequence(seed, variant, s, seq_id, n_frames, scene, cams, refs, out_dir, images, prof)
+        fm = simulate_sequence(seed, variant, s, seq_id, n_frames, scene, cams, refs, out_dir, images, prof,
+                               sensors=sensors, no_gt=no_gt, lidar_dtype=lidar_dtype)
         seqs.append({"id": seq_id, "name": f"synthetic sequence {s + 1}", "frames": fm})
         if not quiet:
             print(f"  {run_id}: {seq_id} {n_frames} frames", flush=True)
     for c in cams:
         del c["_proj"]
-    write_json(mpath, build_manifest(run_id, seed, variant, seqs, created, cams, profile), indent=1)
+    write_json(mpath, build_manifest(run_id, seed, variant, seqs, created, cams, profile, sensors, no_gt), indent=1)
     return out_dir
 
 
@@ -1097,11 +1578,15 @@ def main(argv=None):
     ap.add_argument("--no-images", action="store_true")
     ap.add_argument("--run-id", default=None)
     ap.add_argument("--created", default="2026-01-01T00:00:00Z")
+    ap.add_argument("--sensors", action="store_true",
+                    help="add schema-1.2 sensor points: 5-radar cloud + lidar (s0.radar.points, s0.lidar.points)")
+    ap.add_argument("--no-gt", dest="no_gt", action="store_true", help="write frames with empty gt (no-GT run)")
+    ap.add_argument("--lidar-dtype", dest="lidar_dtype", choices=["f32", "f16"], default="f32")
     a = ap.parse_args(argv)
     if a.frames < 12:
         ap.error("--frames must be >= 12 (error modes need room)")
     out = generate(a.out, a.seed, a.variant, a.sequences, a.frames, not a.no_images, a.run_id, a.created,
-                   profile=a.profile)
+                   profile=a.profile, sensors=a.sensors, no_gt=a.no_gt, lidar_dtype=a.lidar_dtype)
     print(f"wrote {out}")
     return 0
 

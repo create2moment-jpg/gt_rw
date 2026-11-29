@@ -1,0 +1,257 @@
+// @ts-check
+/**
+ * Simple 3D orbit view of point clouds and 3D boxes (Canvas 2D + perspective projection, depth-tested splats).
+ * Drag: orbit · Shift/right drag: pan · wheel (after a click, or with Ctrl): zoom · double-click: reset.
+ */
+import { h, rafCoalesce } from '../../core/util.js';
+import { palette, withAlpha } from '../../core/colors.js';
+import { boxCorners3d, BOX_EDGES } from '../../core/geometry.js';
+import { orbitProjector, nearestScreenPoint } from '../../tabs/ext/player_logic.js';
+import { PointSplatter } from './pointSplat.js';
+
+/**
+ * @typedef {Object} OrbitLayer
+ * @property {string} sensor
+ * @property {Float32Array} xs @property {Float32Array} ys @property {Float32Array} zs
+ * @property {Uint32Array} colors
+ * @property {Uint8Array | null} sizes
+ * @property {number} size
+ * @property {Uint8Array} visible
+ */
+/**
+ * @typedef {Object} OrbitBox
+ * @property {ArrayLike<number>} center @property {ArrayLike<number>} size @property {number} yaw
+ * @property {string} color @property {boolean} [selected] @property {number[]} [dash] @property {any} [pick]
+ */
+
+const DEFAULT_CAM = { yaw: Math.PI + 0.35, pitch: 0.45, dist: 70, target: /** @type {[number, number, number]} */ ([25, 0, 0]), fov: 50 };
+
+export class OrbitView {
+  /**
+   * @param {HTMLElement} parent
+   * @param {{onPick?: (pick: any) => void}} [opts]
+   */
+  constructor(parent, opts = {}) {
+    this.opts = opts;
+    this.canvas = /** @type {HTMLCanvasElement} */ (h('canvas', { class: 'orbit-canvas', tabindex: '0', role: 'img', 'aria-label': '3D orbit view of sensor points' }));
+    this.hud = h('div', { class: 'bev-hud' }, 'drag: orbit · shift-drag: pan · wheel: zoom (click first) · dbl-click: reset');
+    this.root = h('div', { class: 'bev orbit' }, this.canvas, this.hud);
+    parent.appendChild(this.root);
+    const ctx = this.canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D not available');
+    this.ctx = ctx;
+    this.cam = { ...DEFAULT_CAM, target: /** @type {[number, number, number]} */ ([...DEFAULT_CAM.target]) };
+    /** @type {OrbitLayer[]} */
+    this.layers = [];
+    /** @type {OrbitBox[]} */
+    this.boxes = [];
+    /** @type {{sensor: string, i: number} | null} */
+    this.selected = null;
+    /** @type {Map<string, {sx: Float32Array, sy: Float32Array, vis: Uint8Array}>} */
+    this.screen = new Map();
+    /** @type {Array<{x: number, y: number, pick: any}>} */
+    this.boxPicks = [];
+    this.splat = new PointSplatter();
+    this.width = 0;
+    this.height = 0;
+    this.dpr = 1;
+    this.requestDraw = rafCoalesce(() => this.draw());
+    this._bind();
+    this.ro = new ResizeObserver(() => this._resize());
+    this.ro.observe(this.root);
+    this._resize();
+  }
+
+  /** @param {{layers: OrbitLayer[], boxes: OrbitBox[], selected?: {sensor: string, i: number} | null}} s */
+  setScene(s) {
+    this.layers = s.layers;
+    this.boxes = s.boxes;
+    this.selected = s.selected || null;
+    this.requestDraw();
+  }
+
+  /** @param {number} x @param {number} y @param {number} [z] */
+  focus(x, y, z = 0) {
+    this.cam.target = [x, y, z];
+    this.cam.dist = Math.min(this.cam.dist, 30);
+    this.requestDraw();
+  }
+
+  reset() {
+    this.cam = { ...DEFAULT_CAM, target: /** @type {[number, number, number]} */ ([...DEFAULT_CAM.target]) };
+    this.requestDraw();
+  }
+
+  destroy() {
+    this.ro.disconnect();
+    window.removeEventListener('mousemove', this._move);
+    window.removeEventListener('mouseup', this._up);
+    this.root.remove();
+  }
+
+  _resize() {
+    const r = this.root.getBoundingClientRect();
+    const w = Math.max(10, Math.floor(r.width)), hh = Math.max(10, Math.floor(r.height));
+    const dpr = window.devicePixelRatio || 1;
+    if (w === this.width && hh === this.height && dpr === this.dpr) return;
+    this.width = w; this.height = hh; this.dpr = dpr;
+    this.canvas.width = Math.round(w * dpr);
+    this.canvas.height = Math.round(hh * dpr);
+    this.canvas.style.width = w + 'px';
+    this.canvas.style.height = hh + 'px';
+    this.requestDraw();
+  }
+
+  _bind() {
+    const c = this.canvas;
+    /** @type {{x: number, y: number, cam: any, pan: boolean, moved: boolean} | null} */
+    let drag = null;
+    c.addEventListener('contextmenu', (e) => e.preventDefault());
+    c.addEventListener('mousedown', (e) => {
+      drag = { x: e.clientX, y: e.clientY, cam: { ...this.cam, target: [...this.cam.target] }, pan: e.shiftKey || e.button === 2, moved: false };
+      c.focus({ preventScroll: true });
+      e.preventDefault();
+    });
+    /** @param {MouseEvent} e */
+    this._move = (e) => {
+      if (!drag) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (!drag.moved && Math.hypot(dx, dy) < 3) return;
+      drag.moved = true;
+      if (drag.pan) {
+        const k = drag.cam.dist / 600;
+        const cy = Math.cos(drag.cam.yaw), sy = Math.sin(drag.cam.yaw);
+        // screen right = (sy, -cy), screen up (projected on ground) = (-cy, -sy)
+        this.cam.target = [drag.cam.target[0] - (dx * sy - dy * -cy) * k, drag.cam.target[1] - (-dx * cy - dy * -sy) * k, drag.cam.target[2]];
+      } else {
+        this.cam.yaw = drag.cam.yaw - dx * 0.008;
+        this.cam.pitch = Math.max(0.03, Math.min(1.5, drag.cam.pitch + dy * 0.006));
+      }
+      this.requestDraw();
+    };
+    /** @param {MouseEvent} e */
+    this._up = (e) => {
+      if (!drag) return;
+      const moved = drag.moved;
+      drag = null;
+      if (moved || e.target !== c) return;
+      const r = c.getBoundingClientRect();
+      this._click(e.clientX - r.left, e.clientY - r.top);
+    };
+    window.addEventListener('mousemove', this._move);
+    window.addEventListener('mouseup', this._up);
+    c.addEventListener('wheel', (e) => {
+      if (!(e.ctrlKey || e.metaKey || document.activeElement === c)) return;
+      e.preventDefault();
+      this.cam.dist = Math.max(3, Math.min(400, this.cam.dist * Math.pow(1.0015, e.deltaY * (e.deltaMode === 1 ? 30 : 1))));
+      this.requestDraw();
+    }, { passive: false });
+    c.addEventListener('dblclick', () => this.reset());
+  }
+
+  /** @param {number} x @param {number} y CSS px */
+  _click(x, y) {
+    if (!this.opts.onPick) return;
+    const d = this.dpr;
+    let best = null;
+    let bd = 7;
+    for (const [sensor, s] of this.screen) {
+      const i = nearestScreenPoint(s.sx, s.sy, s.vis, x * d, y * d, 7 * d);
+      if (i >= 0) {
+        const dd = Math.hypot(s.sx[i] - x * d, s.sy[i] - y * d) / d;
+        if (dd < bd) { bd = dd; best = { type: 'point', sensor, i }; }
+      }
+    }
+    if (!best) {
+      let bb = 16;
+      for (const p of this.boxPicks) {
+        const dd = Math.hypot(p.x - x, p.y - y);
+        if (dd < bb) { bb = dd; best = p.pick; }
+      }
+    }
+    this.opts.onPick(best);
+  }
+
+  draw() {
+    const ctx = this.ctx;
+    const pal = palette();
+    const W = this.width, H = this.height, dpr = this.dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = pal.bg;
+    ctx.fillRect(0, 0, W, H);
+    const P = orbitProjector(this.cam, W, H);
+    // ground grid (10 m) around the target
+    ctx.strokeStyle = pal.grid;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    const R = 100, step = 10;
+    const tx = Math.round(this.cam.target[0] / step) * step, ty = Math.round(this.cam.target[1] / step) * step;
+    for (let k = -R; k <= R; k += step) {
+      this._seg(ctx, P, [tx + k, ty - R, 0], [tx + k, ty + R, 0]);
+      this._seg(ctx, P, [tx - R, ty + k, 0], [tx + R, ty + k, 0]);
+    }
+    ctx.stroke();
+    // ego
+    ctx.fillStyle = pal.accent;
+    const e0 = P.project(0, 0, 0);
+    if (e0) { ctx.beginPath(); ctx.arc(e0[0], e0[1], 4, 0, Math.PI * 2); ctx.fill(); }
+    // points
+    this.splat.begin(W * dpr, H * dpr);
+    this.screen = new Map();
+    for (const L of this.layers) {
+      const n = L.xs.length;
+      const sx = new Float32Array(n), sy = new Float32Array(n), dep = new Float32Array(n);
+      const vis = new Uint8Array(n);
+      for (let i = 0; i < n; i++) {
+        if (!L.visible[i]) continue;
+        const p = P.project(L.xs[i], L.ys[i], L.zs[i]);
+        if (!p) continue;
+        sx[i] = p[0] * dpr; sy[i] = p[1] * dpr; dep[i] = p[2]; vis[i] = 1;
+      }
+      this.splat.draw(sx, sy, L.colors, L.sizes, Math.max(1, Math.round(L.size * dpr)), vis, dep);
+      this.screen.set(L.sensor, { sx, sy, vis });
+    }
+    this.splat.end(ctx);
+    // boxes
+    this.boxPicks = [];
+    for (const b of this.boxes) {
+      const cs = boxCorners3d(b.center, b.size, b.yaw);
+      ctx.strokeStyle = b.selected ? pal.select : b.color;
+      ctx.lineWidth = b.selected ? 2.2 : 1.2;
+      ctx.setLineDash(b.dash || []);
+      ctx.beginPath();
+      for (const [a, c] of BOX_EDGES) this._seg(ctx, P, cs[a], cs[c]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const pc = P.project(b.center[0], b.center[1], b.center[2]);
+      if (pc && b.pick !== undefined) this.boxPicks.push({ x: pc[0], y: pc[1], pick: b.pick });
+    }
+    // selected point
+    if (this.selected) {
+      const s = this.screen.get(this.selected.sensor);
+      if (s && s.vis[this.selected.i]) {
+        ctx.strokeStyle = pal.select;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(s.sx[this.selected.i] / dpr, s.sy[this.selected.i] / dpr, 7, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    ctx.fillStyle = withAlpha(pal.textDim, 0.9);
+    ctx.font = '10px var(--font-mono, monospace)';
+    ctx.fillText(`yaw ${(this.cam.yaw * 180 / Math.PI).toFixed(0)}° pitch ${(this.cam.pitch * 180 / Math.PI).toFixed(0)}° dist ${this.cam.dist.toFixed(0)} m`, 6, H - 6);
+  }
+
+  /**
+   * Clipped segment (both ends in front of the camera).
+   * @param {CanvasRenderingContext2D} ctx @param {ReturnType<typeof orbitProjector>} P
+   * @param {ArrayLike<number>} a @param {ArrayLike<number>} b
+   */
+  _seg(ctx, P, a, b) {
+    const pa = P.project(a[0], a[1], a[2]);
+    const pb = P.project(b[0], b[1], b[2]);
+    if (!pa || !pb) return;
+    ctx.moveTo(pa[0], pa[1]);
+    ctx.lineTo(pb[0], pb[1]);
+  }
+}

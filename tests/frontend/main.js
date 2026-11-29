@@ -10,7 +10,10 @@ const base = new URL(params.get('base') || '../../frontend/', location.href).hre
 const baseEl = document.getElementById('base');
 if (baseEl) baseEl.textContent = base;
 
-const SUITES = ['./test_core.js', './test_geometry.js', './test_data.js', './test_ui_logic.js', './test_profile.js'];
+const SUITES = ['./test_core.js', './test_geometry.js', './test_data.js', './test_ui_logic.js', './test_profile.js', './test_insights.js'];
+SUITES.push('./test_training.js');
+SUITES.push('./test_cohorts.js');
+SUITES.push('./test_player.js');
 
 (async () => {
   const out = /** @type {HTMLElement} */ (document.getElementById('results'));

@@ -1,0 +1,774 @@
+{
+  "schema": "gtdebug.sensor_hints",
+  "version": "1.0.0",
+  "updated": "2026-11-29",
+  "label": "hint / hypothesis",
+  "disclaimer": "Every entry is an interpretation HINT (a hypothesis with the physics behind it), never a classification. A match means the point or box has the listed signature; other explanations remain possible. Thresholds are conservative starting values, not calibrated on the real sensors.",
+  "evaluated_by": "backend/gtdebug_backend/sensors/hints.py",
+  "condition_language": {
+    "ops": ["<", "<=", ">", ">=", "==", "!=", "between", "outside", "abs<", "abs>", "in", "true", "false", "exists", "missing"],
+    "when": "list of conditions, all must hold",
+    "any": "optional list of condition groups; at least one group must hold (combined with 'when' by AND)",
+    "missing_field": "a condition on a field that is absent is false (except 'missing')",
+    "fields": "raw point fields (aliases snr, v_r_og, v_r), derived quantities and context fields: GET /api/x/player/fields"
+  },
+  "sources": {
+    "radar": "docs/sensors/radar.md",
+    "lidar": "docs/sensors/lidar.md",
+    "camera": "docs/sensors/camera.md",
+    "ideas": "docs/sensors/IDEAS.md",
+    "explorer": "docs/architecture/SENSOR_EXPLORER_DESIGN.md"
+  },
+  "entries": [
+    {
+      "id": "R-P-STATIC-WORLD", "sensor": "radar", "scope": "point", "confidence": "high",
+      "title": "Static-world return",
+      "when": [{"f": "abs_vr_og", "op": "<", "v": 0.5}, {"f": "in_gt_box", "op": "false"}],
+      "hint": "Ground-relative Doppler is about zero: the reflector does not move over ground (infrastructure, parked object, clutter).",
+      "physics": "v_r_og = v_obj . u after ego-motion compensation, so every stationary reflector maps to ~0 regardless of where it is (Kellner et al. 2013 use exactly this for ego-motion estimation).",
+      "distinguish": "Doppler alone cannot separate a parked car from a guard rail, pole or manhole. Use geometry: a guard rail forms a long line, a parked car a compact cluster with lidar support, a gantry sits in-lane with high RCS.",
+      "source": "docs/sensors/radar.md#37-stationary-vs-moving-clutter", "section": "radar.md 3.7", "tags": ["static", "doppler"]
+    },
+    {
+      "id": "R-P-MOVING-NO-GT", "sensor": "radar", "scope": "point", "confidence": "medium",
+      "title": "Moving return outside every GT box",
+      "when": [{"f": "abs_vr_og", "op": ">", "v": 1.5}, {"f": "in_gt_box", "op": "false"}, {"f": "has_gt", "op": "true"}],
+      "hint": "Something moving that no GT box explains: an unlabelled object, a ghost (mirror / multipath / alias), moving clutter (fans, vegetation, rain) or a trail point outside a box.",
+      "physics": "Moving reflectors produce v_r_og != 0; ghosts inherit a plausible but mirrored or doubled velocity, so a non-zero Doppler alone is not proof of a real object.",
+      "distinguish": "Real objects: several points, lidar support, consistent Doppler over scans. Ghost: behind a static boundary or at double range, no lidar support. Clutter: isolated, weak RCS, random v_r.",
+      "source": "docs/sensors/radar.md#34-ghost-targets", "section": "radar.md 3.4, 3.7", "tags": ["moving", "ghost", "label"]
+    },
+    {
+      "id": "R-P-GHOST-MIRROR", "sensor": "radar", "scope": "point", "confidence": "medium",
+      "title": "Mirror-ghost candidate behind a static boundary",
+      "when": [{"f": "behind_static_boundary", "op": "true"}, {"f": "abs_vr_og", "op": ">", "v": 1.0}],
+      "hint": "Moving point on the far side of the fitted guard-rail / wall line: classic mirror ghost of a real vehicle reflected by the flat structure.",
+      "physics": "The wave bounces off the flat reflector and returns along the mirrored path, so the target appears mirrored across the reflector line with a Doppler consistent with the mirrored motion. Typical on highways with guard rails, tunnels and noise barriers.",
+      "distinguish": "Mirror ghost: mirrored position of a real moving object, lower RCS, no lidar/camera support, in a 'lane' that does not exist. A real vehicle behind a barrier (parallel road) has lidar support and its own consistent track.",
+      "source": "docs/sensors/radar.md#34-ghost-targets", "section": "radar.md 3.4; IDEAS I-25", "tags": ["ghost", "guard_rail", "multipath"]
+    },
+    {
+      "id": "R-P-GHOST-MIRROR-NOLIDAR", "sensor": "radar", "scope": "point", "confidence": "medium",
+      "title": "Behind-boundary moving point without lidar support",
+      "when": [{"f": "behind_static_boundary", "op": "true"}, {"f": "abs_vr_og", "op": ">", "v": 1.0}, {"f": "lidar_support_1m", "op": "==", "v": 0}],
+      "hint": "Stronger mirror-ghost signature: the lidar sees nothing at this position although radar reports a moving reflector.",
+      "physics": "A ghost exists only in the radar's multipath geometry; lidar (optical, specular paths irrelevant at this geometry) does not reproduce it.",
+      "distinguish": "If lidar is blocked by the barrier itself, missing support is expected for real targets too: check the camera and the point's track over frames.",
+      "source": "docs/sensors/radar.md#34-ghost-targets", "section": "radar.md 3.4 (check: ghost candidate score)", "tags": ["ghost", "cross_sensor"]
+    },
+    {
+      "id": "R-P-MULTIPATH-DOUBLE", "sensor": "radar", "scope": "point", "confidence": "medium",
+      "title": "Double-bounce multipath candidate",
+      "when": [{"f": "multipath_double_candidate", "op": "true"}],
+      "hint": "A stronger return of the same radar sits at about half this range and the same azimuth: possible radar -> object -> ego bumper -> object -> radar double bounce.",
+      "physics": "The double-bounce path is twice as long and the relative radial velocity is doubled, so the ghost appears at ~2R, same azimuth, ~2 v_r (raw).",
+      "distinguish": "Check the raw radial_velocity: a multipath ghost has ~2x the raw v_r of the primary. A real second vehicle further ahead has its own lidar points and Doppler.",
+      "source": "docs/sensors/radar.md#34-ghost-targets", "section": "radar.md 3.4 (multipath double bounce); checklist R7", "tags": ["ghost", "multipath"]
+    },
+    {
+      "id": "R-P-OVERHEAD-STRUCTURE", "sensor": "radar", "scope": "point", "confidence": "medium",
+      "title": "Sign bridge / overhead structure projected into the lane",
+      "when": [{"f": "abs_vr_og", "op": "<", "v": 0.5}, {"f": "rcs", "op": ">", "v": 18}, {"f": "y", "op": "abs<", "v": 9}],
+      "any": [[{"f": "z", "op": ">", "v": 3.0}], [{"f": "lidar_support_1m", "op": "==", "v": 0}]],
+      "hint": "Static, strong return in or near the driving lanes that is either measured high or has no lidar support at road level: typical of gantries, bridges and tunnel entrances whose height the radar resolves poorly.",
+      "physics": "With little or no elevation aperture the radar cannot separate an overhead structure from an in-lane obstacle; the high-RCS static return is projected onto the road. The GT pipeline filters sign-bridge ghost labels for this reason (TC/:321, inference).",
+      "distinguish": "Stopped car: compact lidar cluster at road level, RCS 0-20 dBsm. Gantry: lidar sees a beam above 5 m (cut by the z volume), radar points repeat at the same world x across frames.",
+      "source": "docs/sensors/radar.md#34-ghost-targets", "section": "radar.md 3.4 (sign bridge), 3.8", "tags": ["static", "bridge", "elevation"]
+    },
+    {
+      "id": "R-P-Z-HIGH", "sensor": "radar", "scope": "point", "confidence": "low",
+      "title": "Radar elevation unusually high",
+      "when": [{"f": "z", "op": ">", "v": 3.5}],
+      "hint": "Measured height above 3.5 m: an overhead structure (sign, bridge, tree) or simply a noisy elevation estimate.",
+      "physics": "Automotive radar elevation is coarse or absent; the model normalises z with +-15 m so it occupies a narrow band and carries little signal.",
+      "distinguish": "Repeatable high z at the same world position over frames suggests structure; random high z on a moving target is elevation noise.",
+      "source": "docs/sensors/radar.md#38-elevation-ambiguity", "section": "radar.md 3.8; IDEAS I-07", "tags": ["elevation"]
+    },
+    {
+      "id": "R-P-Z-BELOW-GROUND", "sensor": "radar", "scope": "point", "confidence": "low",
+      "title": "Radar point below the ground",
+      "any": [[{"f": "height_above_ground_m", "op": "<", "v": -1.0}], [{"f": "z", "op": "<", "v": -1.5}]],
+      "hint": "Elevation below the road: ground-bounce / elevation multipath or elevation noise.",
+      "physics": "Direct and ground-reflected paths interfere; the reflected path appears below the ground and RCS fades with range in an interference pattern.",
+      "distinguish": "Ground bounce follows a real target (same range and Doppler); pure noise is random. Do not trust z of radar points for height reasoning.",
+      "source": "docs/sensors/radar.md#38-elevation-ambiguity", "section": "radar.md 3.4 (ground bounce), 3.8", "tags": ["elevation", "multipath"]
+    },
+    {
+      "id": "R-P-SPECULAR-STATIC", "sensor": "radar", "scope": "point", "confidence": "medium",
+      "title": "Strong static return beside the road",
+      "when": [{"f": "abs_vr_og", "op": "<", "v": 0.5}, {"f": "rcs", "op": ">", "v": 15}, {"f": "y", "op": "abs>", "v": 8}],
+      "hint": "Likely guard rail, wall, pole or sign seen near normal incidence (specular), or a parked vehicle.",
+      "physics": "Flat specular surfaces return very large RCS when the line of sight is perpendicular to them; along the rail the RCS drops quickly with incidence angle.",
+      "distinguish": "Guard rail: a long line of static points at constant lateral offset, strongest where the LoS is perpendicular. Parked car: compact, 0-20 dBsm, lidar box-shaped cluster.",
+      "source": "docs/sensors/radar.md#31-rcs", "section": "radar.md 3.1, 3.7", "tags": ["static", "guard_rail", "rcs"]
+    },
+    {
+      "id": "R-P-GUARDRAIL-LINE", "sensor": "radar", "scope": "point", "confidence": "medium",
+      "title": "Part of a static line (guard rail / wall)",
+      "when": [{"f": "abs_vr_og", "op": "<", "v": 0.5}, {"f": "static_boundary_dist_m", "op": "abs<", "v": 1.0}, {"f": "in_gt_box", "op": "false"}],
+      "hint": "The point lies on the fitted static boundary: most likely a guard rail or wall element.",
+      "physics": "Static radar points along road boundaries accumulate into lines; classical static grid maps use them as the road boundary for ghost suppression.",
+      "distinguish": "Points behind this line that move are ghost candidates (R-P-GHOST-MIRROR).",
+      "source": "docs/sensors/radar.md#37-stationary-vs-moving-clutter", "section": "radar.md 3.7; 4 (static grid map)", "tags": ["static", "guard_rail"]
+    },
+    {
+      "id": "R-P-LOW-SNR", "sensor": "radar", "scope": "point", "confidence": "high",
+      "title": "Low SNR: position and RCS are noisy",
+      "when": [{"f": "signal_to_noise_ratio", "op": "<", "v": 10}],
+      "hint": "Near the detection threshold: angle (lateral position) and RCS of this point are unreliable.",
+      "physics": "Angle noise scales ~1/sqrt(SNR) (Cramer-Rao); RCS is estimated from SNR*R^4 so its noise grows at low SNR. The model does not get SNR (not loaded), so it cannot down-weight such points.",
+      "distinguish": "Weak real targets (pedestrians at range) and clutter both look like this; only consistency over scans helps.",
+      "source": "docs/sensors/radar.md#32-snr-and-detection-probability", "section": "radar.md 3.2; IDEAS I-08", "tags": ["snr", "noise"]
+    },
+    {
+      "id": "R-P-LATERAL-ERROR-FAR", "sensor": "radar", "scope": "point", "confidence": "medium",
+      "title": "Large lateral uncertainty at range",
+      "when": [{"f": "range_m", "op": ">", "v": 80}, {"f": "signal_to_noise_ratio", "op": "<", "v": 15}],
+      "hint": "Far and weak: the lateral position error R * sigma_theta can exceed a lane width.",
+      "physics": "Radar is precise in range and radial velocity but coarse in angle; 1 deg at 50 m is ~0.87 m, worse at low SNR and towards the FOV edge.",
+      "distinguish": "Do not judge lateral alignment with GT on single far points; use the cluster centre over scans.",
+      "source": "docs/sensors/radar.md#1-measurement-principle-fmcw-brief-with-numbers", "section": "radar.md 1, 3.2", "tags": ["angle", "range"]
+    },
+    {
+      "id": "R-P-RCS-CLIP-HIGH", "sensor": "radar", "scope": "point", "confidence": "high",
+      "title": "RCS at or above the normalisation maximum",
+      "when": [{"f": "rcs", "op": ">=", "v": 35.2}],
+      "hint": "RCS is clipped by the model's normalisation range [-41, 35.2] dBsm; very strong reflectors are indistinguishable from each other in the model input.",
+      "physics": "Min-max normalisation with fixed statistics (ALLIANCE_RADAR_FEATURE_STATISTICS) saturates values outside the range.",
+      "distinguish": "Typically trucks at normal incidence, metal walls, gantries.",
+      "source": "docs/sensors/radar.md#01-fields-present-vs-loaded-vs-used", "section": "radar.md 0.1, 3.1", "tags": ["rcs", "normalisation"]
+    },
+    {
+      "id": "R-P-RCS-CLIP-LOW", "sensor": "radar", "scope": "point", "confidence": "high",
+      "title": "RCS at or below the normalisation minimum",
+      "when": [{"f": "rcs", "op": "<=", "v": -41}],
+      "hint": "RCS is at the lower clip of the model's normalisation; such points are probably noise.",
+      "physics": "Values below -41 dBsm are outside the dataset statistics used for min-max scaling.",
+      "distinguish": "Check SNR: a genuine weak target has SNR above threshold, noise sits at it.",
+      "source": "docs/sensors/radar.md#31-rcs", "section": "radar.md 3.1 (clipping fraction)", "tags": ["rcs", "normalisation"]
+    },
+    {
+      "id": "R-P-PEDESTRIAN-LIKE", "sensor": "radar", "scope": "point", "confidence": "low",
+      "title": "Weak, slow mover: pedestrian- or cyclist-like signature",
+      "when": [{"f": "rcs", "op": "between", "v": [-15, 3]}, {"f": "abs_vr_og", "op": "between", "v": [0.4, 3.5]}],
+      "hint": "Low RCS and walking-speed Doppler are consistent with a pedestrian (or cyclist); weak moving clutter (vegetation, flags) looks similar.",
+      "physics": "Pedestrians are about -10 to 0 dBsm, bicycles about -5 to 5 dBsm; limbs spread the Doppler around the bulk velocity (micro-Doppler).",
+      "distinguish": "Pedestrian: several points with a Doppler spread over a narrow area, lidar cluster 1.5-1.9 m high. Vegetation: static lidar structure, random small v_r. Car at oblique aspect: higher RCS on corners and rear.",
+      "source": "docs/sensors/radar.md#31-rcs", "section": "radar.md 3.1, 3.12", "tags": ["class_cue", "pedestrian", "rcs"]
+    },
+    {
+      "id": "R-P-VEHICLE-LIKE", "sensor": "radar", "scope": "point", "confidence": "low",
+      "title": "Vehicle-like moving return",
+      "when": [{"f": "rcs", "op": "between", "v": [0, 30]}, {"f": "abs_vr_og", "op": ">", "v": 3.0}],
+      "hint": "Moderate-to-strong RCS at vehicle speed: consistent with a car or truck. RCS is a weak class cue on a single point.",
+      "physics": "A car is about 0-30 dBsm depending on aspect (strong at corners and rear, weak at oblique angles); RCS fluctuates strongly with aspect (Swerling models).",
+      "distinguish": "Truck: more points, larger extent, often > 20 dBsm side returns. Mirror ghost: same velocity magnitude but behind a boundary and lower RCS.",
+      "source": "docs/sensors/radar.md#31-rcs", "section": "radar.md 3.1", "tags": ["class_cue", "vehicle", "rcs"]
+    },
+    {
+      "id": "R-P-VERY-STRONG-MOVER", "sensor": "radar", "scope": "point", "confidence": "low",
+      "title": "Very strong moving reflector (large flat surface)",
+      "when": [{"f": "rcs", "op": ">", "v": 25}, {"f": "abs_vr_og", "op": ">", "v": 1.0}],
+      "hint": "Large specular surface in motion: truck or bus side at normal incidence. Strong targets also create sidelobe (angle) ghosts nearby and mask weak neighbours via CFAR.",
+      "physics": "Specular flat surfaces give very large returns at normal incidence; a strong target leaks into angle sidelobes (same range and v_r, other angle, lower RCS) and raises the CFAR threshold around it.",
+      "distinguish": "Sidelobe ghost of this target: same range and Doppler at another angle with lower RCS. Masked neighbour: a pedestrian beside the truck may have no radar points at all.",
+      "source": "docs/sensors/radar.md#33-cfar-effects-and-masking", "section": "radar.md 3.1, 3.3, 3.4 (sidelobe)", "tags": ["rcs", "truck", "cfar"]
+    },
+    {
+      "id": "R-P-DOPPLER-INCONSISTENT-IN-BOX", "sensor": "radar", "scope": "point", "confidence": "medium",
+      "title": "Doppler inconsistent with the box velocity",
+      "when": [{"f": "in_gt_box", "op": "true"}, {"f": "box_doppler_residual_mps", "op": "abs>", "v": 2.0}],
+      "hint": "This in-box point's v_r_og does not match the GT box velocity projected on the line of sight: micro-Doppler (wheel, limb), a different object or clutter in the gate, a ghost, or a wrong GT velocity.",
+      "physics": "For a rigid object with velocity v, the predicted ground radial velocity is v . u; classical Doppler gating rejects measurements with a large residual e = v_r_og - v . u.",
+      "distinguish": "Wheels: residual up to +-|v| (top of the wheel at 2v, contact point at 0). Wrong GT velocity: all points of the box share the same offset. Clutter / ghost: isolated outliers.",
+      "source": "docs/sensors/radar.md#311-doppler-consistency-track-to-measurement", "section": "radar.md 3.11, 3.12", "tags": ["doppler", "consistency"]
+    },
+    {
+      "id": "R-P-DOPPLER-CONSISTENT-IN-BOX", "sensor": "radar", "scope": "point", "confidence": "medium",
+      "title": "Doppler consistent with the box",
+      "when": [{"f": "in_gt_box", "op": "true"}, {"f": "box_doppler_residual_mps", "op": "abs<", "v": 0.5}],
+      "hint": "Measured v_r_og agrees with the box velocity along the line of sight: strong evidence that this return belongs to the labelled object (and that the GT velocity is plausible).",
+      "physics": "Doppler is measured directly and precisely (~0.1 m/s resolution), so agreement with v . u is a sharp test.",
+      "distinguish": "Agreement on one point can be coincidental for slow objects (residual small anyway); look at the box-level consistent fraction.",
+      "source": "docs/sensors/radar.md#311-doppler-consistency-track-to-measurement", "section": "radar.md 3.11", "tags": ["doppler", "consistency"]
+    },
+    {
+      "id": "R-P-DOPPLER-ALIAS", "sensor": "radar", "scope": "point", "confidence": "low",
+      "title": "Doppler-alias candidate",
+      "when": [{"f": "radial_velocity", "op": "abs>", "v": 12}],
+      "any": [[{"f": "box_doppler_residual_mps", "op": "abs>", "v": 12}], [{"f": "abs_vr_og", "op": ">", "v": 35}]],
+      "hint": "Large raw radial velocity and a residual of the order of the unambiguous interval: the velocity may have wrapped (wrong ambiguity resolution).",
+      "physics": "Radial velocities outside +-v_max = lambda / (4 T_c) wrap modulo 2 v_max (about +-19.5 m/s for T_c = 50 us); wrong resolution gives outliers at +-2 v_max offsets. Fast oncoming traffic is the typical case.",
+      "distinguish": "Alias: a jump of about the interval width while position stays on the track. Real fast object: consistent over scans and with lidar motion.",
+      "source": "docs/sensors/radar.md#35-doppler-ambiguity", "section": "radar.md 3.5", "tags": ["doppler", "alias", "ghost"]
+    },
+    {
+      "id": "R-P-VR-CUT", "sensor": "radar", "scope": "point", "confidence": "high",
+      "title": "Removed by the |v_r_og| <= 50 m/s cut",
+      "when": [{"f": "abs_vr_og", "op": ">", "v": 50}],
+      "hint": "The voxeliser drops this point (|v_r_og| > 50 m/s), so the model never sees it.",
+      "physics": "RadarPypillarsVoxelizer valid mask includes |v_r_og| <= 50 m/s; values beyond are physically implausible over ground (aliasing or errors).",
+      "distinguish": "Usually an alias or compensation error rather than a real object.",
+      "source": "docs/sensors/radar.md#0-what-the-model-actually-receives-verified-path", "section": "radar.md 0, 3.5", "tags": ["model_input", "doppler"]
+    },
+    {
+      "id": "R-P-EGO-RESIDUAL", "sensor": "radar", "scope": "point", "confidence": "medium",
+      "title": "Ego-motion compensation residual",
+      "when": [{"f": "ego_comp_residual_mps", "op": "abs>", "v": 0.5}],
+      "hint": "The measured ego component (v_r_og - v_r) differs from the odometry prediction v_s . u: mounting yaw error, sensor time offset, wrong mount position in the manifest, or an ego-velocity error.",
+      "physics": "For a stationary world v_r = -v_s . u traces a cosine over sensor azimuth; a yaw error shifts the cosine (sinusoidal residual vs azimuth), a time offset gives a residual correlated with acceleration and yaw rate.",
+      "distinguish": "Plot ego_comp_residual_mps vs sensor_azimuth_deg per device_role: structure = calibration problem; scattered = noise. A missing mount (vehicle-origin LoS) also produces a residual near the corner radars.",
+      "source": "docs/sensors/radar.md#36-ego-motion-compensation-and-radial_velocity_over_ground", "section": "radar.md 3.6, 3.15; IDEAS I-03", "tags": ["ego_motion", "calibration"]
+    },
+    {
+      "id": "R-P-RAW-VR-MISSING", "sensor": "radar", "scope": "point", "confidence": "high",
+      "title": "Raw radial velocity not available",
+      "when": [{"f": "radial_velocity", "op": "missing"}, {"f": "radial_velocity_over_ground", "op": "exists"}],
+      "hint": "Only the compensated Doppler is present (as in RADAR_FEATURES_TO_LOAD): the ego-Doppler audit (v_r_og - v_r vs prediction) is not possible for this cloud.",
+      "physics": "radial_velocity is in the PCD but not loaded; v_r_og - v_r gives the ego Doppler component per point.",
+      "distinguish": "Export with the raw field (capture --no-model passes every loaded field; add radial_velocity to the loaded features to enable it).",
+      "source": "docs/sensors/radar.md#01-fields-present-vs-loaded-vs-used", "section": "radar.md 0.1, 3.6", "tags": ["fields", "ego_motion"]
+    },
+    {
+      "id": "R-P-OLD-SCAN", "sensor": "radar", "scope": "point", "confidence": "medium",
+      "title": "Old scan (more than 0.4 s)",
+      "when": [{"f": "delta_t", "op": "<", "v": -0.4}],
+      "hint": "Point from one of the oldest accumulated scans: on a moving object it lags by v * |delta_t| (8 m at 20 m/s for 0.4 s).",
+      "physics": "Scans are accumulated over 0.5-0.6 s; ego motion is compensated, object motion is not, so moving objects leave trails.",
+      "distinguish": "Trail points line up along the object's velocity with position vs delta_t slope = object speed.",
+      "source": "docs/sensors/radar.md#310-multi-scan-accumulation-and-smearing", "section": "radar.md 3.10", "tags": ["timing", "smearing"]
+    },
+    {
+      "id": "R-P-LATENCY-CUT", "sensor": "radar", "scope": "point", "confidence": "medium",
+      "title": "Newer than the Gen5 latency cut",
+      "when": [{"f": "delta_t", "op": "between", "v": [-0.08, 0.0]}],
+      "hint": "For Gen5 radars the voxeliser removes points newer than -80 ms before taking the 6 most recent scans, so this point would not reach the model (Gen7: -10 ms).",
+      "physics": "Latency simulation (RADAR_LATENCY_SECONDS): the radar evidence is always at least 80 ms older than the reference time for Gen5.",
+      "distinguish": "Check device_model (generation) of the point; only one generation per cloud is allowed.",
+      "source": "docs/sensors/radar.md#02-other-facts-that-matter-for-debugging", "section": "radar.md 0.2", "tags": ["model_input", "timing"]
+    },
+    {
+      "id": "R-P-DT-OUTSIDE-WINDOW", "sensor": "radar", "scope": "point", "confidence": "high",
+      "title": "delta_t outside the accumulation window",
+      "any": [[{"f": "delta_t", "op": "<", "v": -0.6}], [{"f": "delta_t", "op": ">", "v": 0.0}]],
+      "hint": "delta_t is outside [-0.6, 0] s: the voxeliser drops the point; a positive value hints at a timing/synchronisation problem.",
+      "physics": "RADAR_ACCUMULATION_WINDOW_SECONDS = [-0.6, 0]; it is also the normalisation range of delta_t.",
+      "distinguish": "Many such points in one device_role: that sensor's clock or the reference time is off.",
+      "source": "docs/sensors/radar.md#0-what-the-model-actually-receives-verified-path", "section": "radar.md 0, 3.15", "tags": ["model_input", "timing"]
+    },
+    {
+      "id": "R-P-TRAIL", "sensor": "radar", "scope": "point", "confidence": "medium",
+      "title": "Smearing trail of a fast object",
+      "when": [{"f": "in_gt_box", "op": "true"}, {"f": "box_speed_mps", "op": ">", "v": 5}, {"f": "delta_t", "op": "<", "v": -0.25}],
+      "hint": "Assigned to the box only after undoing the object motion since its scan: the raw position trails behind the box.",
+      "physics": "A vehicle at 20 m/s produces a 10 m trail over 0.5 s of accumulation; the player's gate moves each point by -v_box * delta_t (radial de-smearing idea R-3).",
+      "distinguish": "Compare radar_points vs radar_points_raw_gate of the box: a large difference means strong smearing.",
+      "source": "docs/sensors/radar.md#310-multi-scan-accumulation-and-smearing", "section": "radar.md 3.10 (R-3)", "tags": ["smearing", "timing"]
+    },
+    {
+      "id": "R-P-ISOLATED-MOVER", "sensor": "radar", "scope": "point", "confidence": "low",
+      "title": "Isolated moving return",
+      "when": [{"f": "radar_neighbours_2m", "op": "==", "v": 0}, {"f": "abs_vr_og", "op": ">", "v": 1.0}, {"f": "in_gt_box", "op": "false"}],
+      "hint": "No other radar point within 2 m: rain, moving clutter, interference or a single-scan ghost rather than an object.",
+      "physics": "A real car gives 1-10 detections per scan and 5-60 after accumulation; random clutter rarely repeats at the same place.",
+      "distinguish": "A far real object can also be isolated; check range and SNR.",
+      "source": "docs/sensors/radar.md#39-sparsity-and-noise", "section": "radar.md 3.7, 3.9, 3.13", "tags": ["clutter", "noise"]
+    },
+    {
+      "id": "R-P-CORNER-LOS", "sensor": "radar", "scope": "point", "confidence": "medium",
+      "title": "Line of sight far from the origin direction (corner radar, near range)",
+      "when": [{"f": "sensor_range_m", "op": "<", "v": 15}, {"f": "sensor_azimuth_deg", "op": "abs>", "v": 40}],
+      "hint": "Near a corner radar the sensor line of sight differs strongly from the direction seen from the vehicle origin; v_r_og is along the sensor LoS, which the model does not know.",
+      "physics": "u is the direction from the sensor; the model only has positions relative to the origin and no sensor id, so the velocity direction of v_r_og is ambiguous (e.g. a point at (4, 3) m from a front-corner radar: almost lateral from the sensor but ~37 deg from the origin).",
+      "distinguish": "Use derived sensor_azimuth_deg (needs mounts) instead of azimuth_deg when interpreting Doppler here.",
+      "source": "docs/sensors/radar.md#36-ego-motion-compensation-and-radial_velocity_over_ground", "section": "radar.md 3.6; IDEAS I-09", "tags": ["geometry", "los"]
+    },
+    {
+      "id": "R-P-FOV-EDGE", "sensor": "radar", "scope": "point", "confidence": "medium",
+      "title": "Near the radar FOV edge",
+      "when": [{"f": "sensor_azimuth_deg", "op": "abs>", "v": 60}],
+      "hint": "Angle resolution degrades towards the FOV edge (about 1/cos theta): lateral position and extent are worse here.",
+      "physics": "The virtual array's effective aperture shrinks with off-boresight angle.",
+      "distinguish": "Prefer points from a radar seeing the object closer to boresight (overlapping FOVs of corner and front radars).",
+      "source": "docs/sensors/radar.md#1-measurement-principle-fmcw-brief-with-numbers", "section": "radar.md 1", "tags": ["geometry", "angle"]
+    },
+    {
+      "id": "R-P-PARKED-STATIC", "sensor": "radar", "scope": "point", "confidence": "medium",
+      "title": "Return of a stationary labelled object",
+      "when": [{"f": "in_gt_box", "op": "true"}, {"f": "box_speed_mps", "op": "<", "v": 0.5}],
+      "hint": "Point on a parked / stopped object: by Doppler it is indistinguishable from infrastructure; the model must use geometry, RCS and accumulation.",
+      "physics": "Classical trackers separate moving and stationary targets early; stationary objects are hard to tell from guard rails, poles or bridges by Doppler alone.",
+      "distinguish": "Parked car: compact cluster, lidar box, RCS 0-20 dBsm. Infrastructure: lines (rails), tall thin (poles), high in-lane static (gantries).",
+      "source": "docs/sensors/radar.md#37-stationary-vs-moving-clutter", "section": "radar.md 3.7", "tags": ["static", "class_cue"]
+    },
+    {
+      "id": "R-P-STATIC-IN-MOVING-BOX", "sensor": "radar", "scope": "point", "confidence": "low",
+      "title": "Static return inside a moving box",
+      "when": [{"f": "in_gt_box", "op": "true"}, {"f": "box_speed_mps", "op": ">", "v": 3}, {"f": "abs_vr_og", "op": "<", "v": 0.5}],
+      "hint": "A ~0 m/s return inside a moving object's gate: the wheel contact patch (micro-Doppler), static clutter overlapping the gate, or ground.",
+      "physics": "Rotating wheels span 0 (contact) to 2v (top); static clutter close to the object passes a purely geometric gate.",
+      "distinguish": "Wheel: near the box bottom corners at the axles. Clutter: also present in frames when the object is elsewhere.",
+      "source": "docs/sensors/radar.md#312-micro-doppler", "section": "radar.md 3.12", "tags": ["micro_doppler", "association"]
+    },
+    {
+      "id": "R-P-NO-LIDAR-SUPPORT", "sensor": "radar", "scope": "point", "confidence": "low",
+      "title": "Moving radar point without lidar support at short range",
+      "when": [{"f": "lidar_support_1m", "op": "==", "v": 0}, {"f": "abs_vr_og", "op": ">", "v": 1.0}, {"f": "range_m", "op": "<", "v": 60}],
+      "hint": "Within lidar range but no lidar point within 1 m: ghost or clutter candidate (or the lidar is occluded / the object is lidar-dark).",
+      "physics": "Lidar is dense at short range; a real reflector of radar size almost always also returns laser points.",
+      "distinguish": "Occlusion: lidar shadow behind a closer object. Dark object: few lidar points but some. Ghost: nothing and often behind a boundary.",
+      "source": "docs/architecture/SENSOR_EXPLORER_DESIGN.md#per-object-sensor-evidence-the-key-debugging-link", "section": "explorer design (FP triage: radar ghost candidate)", "tags": ["ghost", "cross_sensor"]
+    },
+    {
+      "id": "R-P-UNDER-UNMATCHED-DET", "sensor": "radar", "scope": "point", "confidence": "low",
+      "title": "Radar point under a detection that has no GT",
+      "when": [{"f": "in_det_box", "op": "true"}, {"f": "in_gt_box", "op": "false"}, {"f": "has_gt", "op": "true"}, {"f": "abs_vr_og", "op": ">", "v": 1.0}],
+      "hint": "A moving radar return under a detection outside every GT box: possible radar-ghost-driven false positive.",
+      "physics": "Ghost points enter the radar pillars like real points and can produce FP boxes outside the road.",
+      "distinguish": "Check the detection's box statistics: radar-only support and inconsistent Doppler strengthen the ghost hypothesis.",
+      "source": "docs/sensors/radar.md#34-ghost-targets", "section": "radar.md 3.4 (in the inputs), checklist R6", "tags": ["fp_triage", "ghost"]
+    },
+    {
+      "id": "R-P-WEAK-CLUTTER", "sensor": "radar", "scope": "point", "confidence": "low",
+      "title": "Weak isolated clutter",
+      "when": [{"f": "rcs", "op": "<", "v": -15}, {"f": "signal_to_noise_ratio", "op": "<", "v": 12}, {"f": "radar_neighbours_2m", "op": "<=", "v": 1}],
+      "hint": "Very weak and isolated: rain, vegetation, a drink can or manhole cover rather than a road user.",
+      "physics": "Moving clutter includes rain (weak, low RCS, random v_r); small metal objects on the road are static and weak; CFAR lets some through.",
+      "distinguish": "Real pedestrians at the same range give more points and a consistent walking Doppler.",
+      "source": "docs/sensors/radar.md#37-stationary-vs-moving-clutter", "section": "radar.md 3.7", "tags": ["clutter"]
+    },
+    {
+      "id": "R-P-IN-EGO", "sensor": "radar", "scope": "point", "confidence": "medium",
+      "title": "Radar point inside the ego footprint",
+      "when": [{"f": "in_ego_footprint", "op": "true"}],
+      "hint": "Inside the ego vehicle outline: bumper multipath, mounting reflections or a calibration error.",
+      "physics": "Near-field returns from the own bumper/fascia and multipath through the ego vehicle occur at very short range.",
+      "distinguish": "Fixed position in the vehicle frame across frames = mounting artefact.",
+      "source": "docs/sensors/radar.md#34-ghost-targets", "section": "radar.md 3.4 (multipath via ego bumper), 3.15", "tags": ["ego", "multipath"]
+    },
+    {
+      "id": "R-B-NOT-OBSERVED", "sensor": "radar", "scope": "box", "confidence": "medium",
+      "title": "Box without radar returns at medium range",
+      "when": [{"f": "has_radar_sensor", "op": "true"}, {"f": "radar_points", "op": "==", "v": 0}, {"f": "range_m", "op": "<", "v": 80}],
+      "hint": "No radar evidence for this object although it is within typical radar range: CFAR masking by a strong neighbour, low RCS (pedestrian), occlusion, outside all radar FOVs, or a label without a physical object.",
+      "physics": "CA-CFAR raises the threshold near strong targets, masking weak ones; everything CFAR suppressed never reaches the model (it sees post-CFAR detections only).",
+      "distinguish": "Masking: a strong object (RCS > 20 dBsm) within 3 m of range and 5 deg of angle. Label error: also no lidar points.",
+      "source": "docs/sensors/radar.md#33-cfar-effects-and-masking", "section": "radar.md 2, 3.3", "tags": ["observability", "cfar"]
+    },
+    {
+      "id": "R-B-SPARSE-FAR", "sensor": "radar", "scope": "box", "confidence": "medium",
+      "title": "Sparse radar evidence at long range",
+      "when": [{"f": "radar_points", "op": "between", "v": [1, 2]}, {"f": "range_m", "op": ">", "v": 80}],
+      "hint": "One or two radar points: position (especially lateral) and extent cannot be inferred; detection relies on accumulation over frames.",
+      "physics": "SNR falls with sigma / R^4, so far objects produce few detections per scan; lateral error is R * sigma_theta.",
+      "distinguish": "Plot points-in-box vs range by class (radar observability curve) to see whether this is typical for the class.",
+      "source": "docs/sensors/radar.md#39-sparsity-and-noise", "section": "radar.md 3.2, 3.9", "tags": ["observability", "range"]
+    },
+    {
+      "id": "R-B-DOPPLER-INCONSISTENT", "sensor": "radar", "scope": "box", "confidence": "medium",
+      "title": "Box Doppler inconsistent",
+      "when": [{"f": "radar_points", "op": ">=", "v": 3}, {"f": "doppler_consistent_frac", "op": "<", "v": 0.5}],
+      "hint": "Most in-box radar points disagree with the box velocity along the line of sight: either the box velocity is wrong (if the points agree among themselves) or the gate collects ghost / clutter / neighbour points.",
+      "physics": "Doppler gating: e = v_r_og - v . u has a small variance for true associations; ghost and clutter points fail it.",
+      "distinguish": "Velocity error: residuals share one sign and magnitude. Association problem: residuals scattered, often with a static subset (static_frac).",
+      "source": "docs/sensors/radar.md#311-doppler-consistency-track-to-measurement", "section": "radar.md 3.11; IDEAS I-14", "tags": ["doppler", "consistency", "velocity"]
+    },
+    {
+      "id": "R-B-DOPPLER-CONSISTENT", "sensor": "radar", "scope": "box", "confidence": "medium",
+      "title": "Box Doppler consistent",
+      "when": [{"f": "radar_points", "op": ">=", "v": 3}, {"f": "doppler_consistent_frac", "op": ">=", "v": 0.8}],
+      "hint": "Radar Doppler supports both the object and its labelled velocity.",
+      "physics": "Agreement of several independent radial measurements from different lines of sight constrains the 2D velocity (dual-Doppler idea, Kellner et al. 2014).",
+      "distinguish": "For slow objects this test is weak (all residuals small).",
+      "source": "docs/sensors/radar.md#311-doppler-consistency-track-to-measurement", "section": "radar.md 3.11", "tags": ["doppler", "consistency"]
+    },
+    {
+      "id": "R-B-RADAR-ONLY", "sensor": "radar", "scope": "box", "confidence": "medium",
+      "title": "Radar-only evidence",
+      "when": [{"f": "radar_only", "op": "true"}],
+      "hint": "Radar returns inside the box but no lidar points: radar ghost candidate, or an object the lidar cannot see (occluded, too far, very dark, outside the lidar volume).",
+      "physics": "Per-object sensor evidence is the key link for FP/FN triage: radar without lidar support is the classic ghost signature in the GT model's data.",
+      "distinguish": "Ghost: inconsistent Doppler, behind a boundary, no camera support. Real far object: consistent Doppler over frames, camera confirms.",
+      "source": "docs/architecture/SENSOR_EXPLORER_DESIGN.md#per-object-sensor-evidence-the-key-debugging-link", "section": "explorer design (radar_only, radar_ghost_candidate)", "tags": ["cross_sensor", "ghost", "observability"]
+    },
+    {
+      "id": "R-B-MICRO-DOPPLER-VRU", "sensor": "radar", "scope": "box", "confidence": "low",
+      "title": "Doppler spread of a vulnerable road user",
+      "when": [{"f": "class_name", "op": "in", "v": ["pedestrian", "cyclist", "bicycle", "person", "motorcyclist"]}, {"f": "vr_og_std", "op": ">", "v": 0.4}],
+      "hint": "The v_r_og spread inside the box is consistent with limb / leg micro-Doppler: a class and heading cue the radar actually delivers.",
+      "physics": "Swinging limbs and pedalling legs spread the Doppler around the bulk velocity; spread and periodicity are class cues (Chen 2011).",
+      "distinguish": "Cars of equal speed should show a smaller spread (except wheel returns). If pedestrians and cars look alike, the cue is not present in these detections.",
+      "source": "docs/sensors/radar.md#312-micro-doppler", "section": "radar.md 3.12; checklist R9", "tags": ["micro_doppler", "class_cue", "pedestrian"]
+    },
+    {
+      "id": "R-B-MICRO-DOPPLER-VEHICLE", "sensor": "radar", "scope": "box", "confidence": "low",
+      "title": "Large Doppler spread on a vehicle",
+      "when": [{"f": "class_name", "op": "in", "v": ["car", "truck", "bus", "van"]}, {"f": "vr_og_std", "op": ">", "v": 1.5}, {"f": "speed_mps", "op": ">", "v": 2}],
+      "hint": "Vehicle with a wide v_r_og spread: wheel returns, mixed association (neighbour or clutter in the gate) or a turning object.",
+      "physics": "Rotating wheels range from 0 to 2v; a rigid body otherwise gives a narrow spread.",
+      "distinguish": "Wheels: outliers near the axles at the box bottom. Mixed association: a separate cluster of points with another velocity.",
+      "source": "docs/sensors/radar.md#312-micro-doppler", "section": "radar.md 3.12", "tags": ["micro_doppler", "association"]
+    },
+    {
+      "id": "R-B-STATIONARY-OBJECT", "sensor": "radar", "scope": "box", "confidence": "medium",
+      "title": "Stationary object among static clutter",
+      "when": [{"f": "speed_mps", "op": "<", "v": 0.5}, {"f": "radar_points", "op": ">=", "v": 1}],
+      "hint": "Parked or stopped: radar returns look like infrastructure; correct detection depends on geometry and accumulation, a known hard case.",
+      "physics": "Most radar points have v_r_og ~ 0; separating parked vehicles from guard rails and poles needs shape and context.",
+      "distinguish": "FP/FN split by 'static object' (|v| < 0.5 m/s) vs moving is the recommended check; compare static clutter density nearby.",
+      "source": "docs/sensors/radar.md#37-stationary-vs-moving-clutter", "section": "radar.md 3.7", "tags": ["static", "observability"]
+    },
+    {
+      "id": "R-B-LOW-RCS-VEHICLE", "sensor": "radar", "scope": "box", "confidence": "low",
+      "title": "Vehicle with unusually low RCS",
+      "when": [{"f": "class_name", "op": "in", "v": ["car", "truck", "bus", "van"]}, {"f": "rcs_max", "op": "<", "v": 0}, {"f": "radar_points", "op": ">=", "v": 2}],
+      "hint": "All returns below 0 dBsm: oblique aspect, low SNR at range, or the gate collects clutter rather than the vehicle.",
+      "physics": "Car RCS depends strongly on aspect: strong at corners and rear, weak at oblique angles.",
+      "distinguish": "Check SNR and range; with high SNR and low RCS a calibration problem (missing RCS-vs-range envelope) is possible.",
+      "source": "docs/sensors/radar.md#31-rcs", "section": "radar.md 3.1", "tags": ["rcs", "class_cue"]
+    },
+    {
+      "id": "R-B-HIGH-RCS-PEDESTRIAN", "sensor": "radar", "scope": "box", "confidence": "low",
+      "title": "Pedestrian box with a vehicle-like RCS",
+      "when": [{"f": "class_name", "op": "in", "v": ["pedestrian", "person"]}, {"f": "rcs_max", "op": ">", "v": 10}],
+      "hint": "The strongest return is far above pedestrian RCS: the gate probably contains a nearby car, pole or sign, or the label class is wrong.",
+      "physics": "Pedestrians are about -10 to 0 dBsm; values above ~10 dBsm come from larger metallic structures.",
+      "distinguish": "Look at the point positions: returns at the box edge with static Doppler usually belong to neighbouring infrastructure.",
+      "source": "docs/sensors/radar.md#31-rcs", "section": "radar.md 3.1, 3.3", "tags": ["rcs", "class_cue", "association"]
+    },
+    {
+      "id": "R-B-SMEARED", "sensor": "radar", "scope": "box", "confidence": "medium",
+      "title": "Strong accumulation smearing",
+      "when": [{"f": "speed_mps", "op": ">", "v": 5}],
+      "any": [[{"f": "radar_points_raw_gate", "op": "==", "v": 0}, {"f": "radar_points", "op": ">=", "v": 2}], [{"f": "radar_points", "op": ">=", "v": 4}, {"f": "radar_points_raw_gate", "op": "<=", "v": 1}]],
+      "hint": "Most radar points fall into the box only after compensating the object motion since their scan: the raw radar evidence trails behind the object.",
+      "physics": "Ego motion is compensated in the accumulated cloud, object motion is not; the Gen5 latency cut adds a lag of v * 0.08 s even for the newest scan.",
+      "distinguish": "Position vs delta_t of the in-box points should have slope = box velocity (checklist R8); a different slope means GT velocity or radar timing is off.",
+      "source": "docs/sensors/radar.md#310-multi-scan-accumulation-and-smearing", "section": "radar.md 3.10, 0.2", "tags": ["smearing", "timing"]
+    },
+    {
+      "id": "R-B-FEW-SCANS", "sensor": "radar", "scope": "box", "confidence": "low",
+      "title": "Radar evidence from only one or two scans",
+      "when": [{"f": "radar_points", "op": ">=", "v": 3}, {"f": "radar_scans", "op": "<=", "v": 2}],
+      "hint": "All in-box points come from 1-2 scans: intermittent detection (low P_D), a short-lived ghost, or scans missing for that sensor.",
+      "physics": "With ~6+ scans per sensor accumulated, a steadily detected object contributes points from most scans.",
+      "distinguish": "Check the delta_t histogram per device_role for missing scans (checklist R1) before blaming the object.",
+      "source": "docs/sensors/radar.md#310-multi-scan-accumulation-and-smearing", "section": "radar.md 3.10; checklist R1, R6", "tags": ["timing", "observability"]
+    },
+    {
+      "id": "R-B-DET-GHOST-FP", "sensor": "radar", "scope": "box", "confidence": "medium",
+      "title": "Detection supported by radar only (ghost-FP candidate)",
+      "when": [{"f": "source", "op": "==", "v": "det"}, {"f": "radar_points", "op": ">=", "v": 1}, {"f": "lidar_points", "op": "==", "v": 0}, {"f": "has_lidar_sensor", "op": "true"}],
+      "hint": "A detection whose only point support is radar: radar ghost candidate if it is also an FP (check the Detections / Investigation tabs).",
+      "physics": "Ghost candidate score per FP: radar points in the box, missing lidar/camera support, Doppler residual.",
+      "distinguish": "Real far object: camera confirms and the detection persists with consistent Doppler; ghost: often behind a guard rail or at double range of a real target.",
+      "source": "docs/sensors/radar.md#34-ghost-targets", "section": "radar.md 3.4 (check: ghost candidate score)", "tags": ["fp_triage", "ghost"]
+    },
+    {
+      "id": "B-DET-NO-SUPPORT", "sensor": "any", "scope": "box", "confidence": "low",
+      "title": "Detection without any point support",
+      "when": [{"f": "source", "op": "==", "v": "det"}, {"f": "radar_points", "op": "==", "v": 0}, {"f": "lidar_points", "op": "==", "v": 0}],
+      "hint": "Neither radar nor lidar points inside the detection: a camera-only cue, a memory carry-over of a vanished object, or a hallucination.",
+      "physics": "A physical object at reasonable range returns at least some lidar points; detections without any range-sensor evidence rely on images or temporal memory only.",
+      "distinguish": "Carry-over: the detection comes from a memory slot whose track lost its GT (Tracking tab). Camera cue: object visible in the image at the projected position.",
+      "source": "docs/architecture/SENSOR_EXPLORER_DESIGN.md#per-object-sensor-evidence-the-key-debugging-link", "section": "explorer design (FP triage)", "tags": ["fp_triage", "cross_sensor"]
+    },
+    {
+      "id": "B-RADAR-LAG-VS-CAMERA", "sensor": "any", "scope": "box", "confidence": "low",
+      "title": "Fast object: sensors disagree in time",
+      "when": [{"f": "speed_mps", "op": ">", "v": 10}, {"f": "radar_points", "op": ">=", "v": 1}],
+      "hint": "At this speed the radar evidence (>= 80 ms old for Gen5), the lidar sweep (100 ms spread) and the camera exposure describe positions metres apart.",
+      "physics": "Fusing without time alignment produces offsets of v * dt: 50 ms at 30 m/s is 1.5 m between camera and range-sensor evidence of the same object.",
+      "distinguish": "A centre offset along the velocity direction that scales with speed is a timing effect, not a localisation error of the model.",
+      "source": "docs/sensors/camera.md#16-synchronisation", "section": "camera.md 1.6; radar.md 0.2", "tags": ["timing", "cross_sensor"]
+    },
+    {
+      "id": "L-P-RETRO-REFLECTOR", "sensor": "lidar", "scope": "point", "confidence": "medium",
+      "title": "Retro-reflector / saturated return",
+      "when": [{"f": "intensity", "op": ">=", "v": 250}],
+      "hint": "Near-maximum intensity: traffic sign, licence plate, reflective vest, road stud or guard-rail reflector (or receiver saturation).",
+      "physics": "Velodyne reports calibrated reflectivity where 101-255 is retro-reflective (inference for this sensor); retro-reflectors saturate the receiver, causing blooming and range walk.",
+      "distinguish": "Plate: small patch at 0.3-0.8 m height on a vehicle rear. Vest: on a pedestrian box. Sign: on a pole, 1.5-3 m high, static.",
+      "source": "docs/sensors/lidar.md#31-blooming-and-retro-reflectors", "section": "lidar.md 1, 3.1", "tags": ["intensity", "reflector"]
+    },
+    {
+      "id": "L-P-BLOOM-HALO", "sensor": "lidar", "scope": "point", "confidence": "medium",
+      "title": "Blooming halo candidate",
+      "when": [{"f": "max_intensity_same_range", "op": ">=", "v": 250}, {"f": "intensity", "op": "<", "v": 80}, {"f": "same_range_neighbours", "op": ">=", "v": 6}],
+      "hint": "Low-intensity point at the same range as a saturated neighbour within +-2 deg: likely a halo / ghost point around a retro-reflector, not a real surface.",
+      "physics": "Saturation makes neighbouring detectors fire and stretches the pulse, producing a halo of points at about the same range, sometimes a 'ghost wall' spanning several degrees; it can widen a vehicle's rear face by tens of centimetres.",
+      "distinguish": "Real surface at the same range (a wall) has consistent intensity and no saturated core; a halo is an arc of pillars at one radius around a bright core.",
+      "source": "docs/sensors/lidar.md#31-blooming-and-retro-reflectors", "section": "lidar.md 3.1 (same-range angular neighbourhood detector); checklist L5", "tags": ["blooming", "artefact"]
+    },
+    {
+      "id": "L-P-INTENSITY-OVER-255", "sensor": "lidar", "scope": "point", "confidence": "high",
+      "title": "Intensity above the scaling range",
+      "when": [{"f": "intensity", "op": ">", "v": 255}],
+      "hint": "The voxeliser scales intensity with a fixed [0, 255] range without clipping, so this value lands outside [-1, 1].",
+      "physics": "The PCD stores intensity as u32; values above 255 would exceed the expected feature range.",
+      "distinguish": "Check the raw intensity histogram per sensor model (Velodyne vs Innoviz use different scales).",
+      "source": "docs/sensors/lidar.md#38-intensity-calibration-and-its-unreliability-zero_out_intensity", "section": "lidar.md 3.8", "tags": ["intensity", "normalisation"]
+    },
+    {
+      "id": "L-P-DELTA-T-NAN", "sensor": "lidar", "scope": "point", "confidence": "high",
+      "title": "delta_t is NaN (F-58)",
+      "when": [{"f": "delta_t_is_nan", "op": "true"}],
+      "hint": "The Loomy lidar loader fills delta_t with NaN; the PointPillars voxeliser marks any-NaN points invalid. Whether this empties the lidar input must be measured (check_lidar_nan).",
+      "physics": "mask_invalid_point = isnan(points).any(-1) over [x, y, z, intensity, delta_t] (static reading of the code).",
+      "distinguish": "Run gtdebug_capture.check_lidar_nan on the model machine for the verdict.",
+      "source": "docs/sensors/lidar.md#01-open-check-nan-delta_t-versus-the-any-nan-validity-mask-verify-first", "section": "lidar.md 0.1; IDEAS I-01", "tags": ["model_input", "f58"]
+    },
+    {
+      "id": "L-P-GROUND", "sensor": "lidar", "scope": "point", "confidence": "medium",
+      "title": "Ground return",
+      "when": [{"f": "height_above_ground_m", "op": "abs<", "v": 0.15}, {"f": "in_gt_box", "op": "false"}],
+      "hint": "On the local ground: road surface, lane marking (higher intensity) or kerb base.",
+      "physics": "Ground returns are the majority of points within ~40 m; with one z layer per pillar, ground and object points in the same pillar are pooled.",
+      "distinguish": "Lane markings: ground points with intensity well above the asphalt; kerbs: a step of 0.1-0.2 m.",
+      "source": "docs/sensors/lidar.md#37-ground", "section": "lidar.md 3.7; IDEAS I-23", "tags": ["ground"]
+    },
+    {
+      "id": "L-P-LOW-OBJECT", "sensor": "lidar", "scope": "point", "confidence": "low",
+      "title": "Low object close to the ground",
+      "when": [{"f": "height_above_ground_m", "op": "between", "v": [0.15, 0.5]}, {"f": "in_gt_box", "op": "false"}],
+      "hint": "Slightly above the ground outside any box: kerb, debris, tyre, a child or animal, or ground-fit error on a slope.",
+      "physics": "Low objects mix with ground in a single-layer pillar; only offset-to-mean features (dz) separate them, so a height-above-ground feature helps.",
+      "distinguish": "Kerb: continuous line along the road edge. Debris: compact, isolated. Slope: ground model residual over a large area.",
+      "source": "docs/sensors/lidar.md#37-ground", "section": "lidar.md 3.7; IDEAS I-23", "tags": ["ground", "small_object"]
+    },
+    {
+      "id": "L-P-ABOVE-VOLUME", "sensor": "lidar", "scope": "point", "confidence": "high",
+      "title": "Above the model's z volume",
+      "when": [{"f": "z", "op": ">", "v": 5.0}],
+      "hint": "z > 5 m is cut by the voxeliser (volume z in [-5, 5] m): overhead signs, gantries, bridges and tree canopies are invisible to the model.",
+      "physics": "The PointPillars volume keeps x [-96, 192], y [-48, 48], z [-5, 5] m.",
+      "distinguish": "For radar sign-bridge returns, this lidar evidence is what shows the structure is overhead.",
+      "source": "docs/sensors/lidar.md#0-what-the-model-actually-receives-verified-path", "section": "lidar.md 0, 3.1", "tags": ["model_input", "bridge"]
+    },
+    {
+      "id": "L-P-OUTSIDE-BEV", "sensor": "lidar", "scope": "point", "confidence": "high",
+      "title": "Outside the BEV volume",
+      "any": [[{"f": "x", "op": ">", "v": 192}], [{"f": "x", "op": "<", "v": -96}], [{"f": "y", "op": "abs>", "v": 48}]],
+      "hint": "Outside x [-96, 192] / y [-48, 48] m: loaded (|x|, |y| < 304 m filter) but not voxelised.",
+      "physics": "Loader filter is square (304 m); the model volume is smaller.",
+      "distinguish": "Objects labelled beyond the volume cannot be detected from lidar.",
+      "source": "docs/sensors/lidar.md#0-what-the-model-actually-receives-verified-path", "section": "lidar.md 0", "tags": ["model_input"]
+    },
+    {
+      "id": "L-P-BELOW-GROUND", "sensor": "lidar", "scope": "point", "confidence": "low",
+      "title": "Below the road surface",
+      "when": [{"f": "height_above_ground_m", "op": "<", "v": -0.3}],
+      "hint": "Points below the fitted ground: specular reflection on a wet road (mirrored points), multipath, or a ground-model error on slopes.",
+      "physics": "Wet roads reflect specularly, giving missing ground returns and mirrored points below the road.",
+      "distinguish": "Mirror points appear under bright objects (vehicles) at mirrored height; slope errors cover large areas.",
+      "source": "docs/sensors/lidar.md#33-rain-fog-snow-spray-exhaust", "section": "lidar.md 3.3, 3.7", "tags": ["weather", "ground"]
+    },
+    {
+      "id": "L-P-NEAR-NOISE", "sensor": "lidar", "scope": "point", "confidence": "low",
+      "title": "Isolated near-range point",
+      "when": [{"f": "isolated", "op": "true"}, {"f": "range_m", "op": "<", "v": 15}],
+      "hint": "No neighbour within 0.5 m close to the car: rain, snow, fog backscatter, spray, exhaust, dust or crosstalk.",
+      "physics": "Fog gives a dense low-intensity shell within a few metres; rain and snow give sparse random near-range points (DROR addresses this).",
+      "distinguish": "Weather: many such points per frame, low intensity. Crosstalk / sun: sector-shaped clusters of isolated points.",
+      "source": "docs/sensors/lidar.md#33-rain-fog-snow-spray-exhaust", "section": "lidar.md 3.3, 3.6; checklist L6", "tags": ["weather", "noise"]
+    },
+    {
+      "id": "L-P-ISOLATED-FREE-SPACE", "sensor": "lidar", "scope": "point", "confidence": "low",
+      "title": "Isolated point in free space",
+      "when": [{"f": "isolated", "op": "true"}, {"f": "range_m", "op": ">=", "v": 15}, {"f": "range_m", "op": "<", "v": 60}, {"f": "in_gt_box", "op": "false"}],
+      "hint": "A lone point at medium range: crosstalk from another lidar, sunlight, or a far sparse return.",
+      "physics": "Pulses from other lidars or inter-channel crosstalk are accepted as echoes, producing isolated spurious points; one such point creates a non-empty pillar with zero z-spread.",
+      "distinguish": "Count isolated points per azimuth sector over time; spikes towards the sun or other test vehicles are the signature.",
+      "source": "docs/sensors/lidar.md#36-crosstalk-and-interference", "section": "lidar.md 3.6", "tags": ["noise", "crosstalk"]
+    },
+    {
+      "id": "L-P-EGO-RETURN", "sensor": "lidar", "scope": "point", "confidence": "medium",
+      "title": "Self-return from the ego vehicle",
+      "when": [{"f": "in_ego_footprint", "op": "true"}],
+      "hint": "Inside the ego outline: roof, mirrors, hood, rack or the sensor mount. A fixed pattern that can create near-range FP evidence.",
+      "physics": "Roof-mounted lidars see parts of their own vehicle; these points are static in the vehicle frame. No ego crop was found in the loader (inference).",
+      "distinguish": "Present at the same vehicle-frame position in every frame (static hot pillars).",
+      "source": "docs/sensors/lidar.md#34-ego-vehicle-returns-and-mounting-structures", "section": "lidar.md 3.4; checklist L7", "tags": ["ego", "artefact"]
+    },
+    {
+      "id": "L-P-SPRAY", "sensor": "lidar", "scope": "point", "confidence": "low",
+      "title": "Low-intensity low cloud near the road (spray / exhaust candidate)",
+      "when": [{"f": "range_m", "op": "<", "v": 30}, {"f": "in_gt_box", "op": "false"}, {"f": "height_above_ground_m", "op": "between", "v": [0.2, 2.0]}, {"f": "intensity", "op": "<", "v": 6}],
+      "hint": "Very dark points 0.2-2 m above the road outside every box: possibly spray from tyres or an exhaust plume (or a dark real surface).",
+      "physics": "Spray behind and beside wheels on wet roads forms a dense low-intensity cloud 0.3-2 m high that can extend a vehicle's box or produce separate FP boxes.",
+      "distinguish": "Spray: behind or beside a moving vehicle, changes shape frame to frame. Dark object: rigid shape persistent over frames.",
+      "source": "docs/sensors/lidar.md#33-rain-fog-snow-spray-exhaust", "section": "lidar.md 3.3", "tags": ["weather", "spray"]
+    },
+    {
+      "id": "L-P-DARK-SURFACE", "sensor": "lidar", "scope": "point", "confidence": "low",
+      "title": "Very dark surface on an object",
+      "when": [{"f": "in_gt_box", "op": "true"}, {"f": "intensity", "op": "<", "v": 5}],
+      "hint": "Low reflectivity (black paint, tyres, dark clothing): such objects return fewer points and fall below detection range earlier.",
+      "physics": "Received power depends on reflectance; small and dark objects drop out first as range grows.",
+      "distinguish": "Compare the box's observed / expected point ratio with similar boxes at the same range.",
+      "source": "docs/sensors/lidar.md#39-sparsity-vs-range", "section": "lidar.md 1, 3.9", "tags": ["intensity", "observability"]
+    },
+    {
+      "id": "L-P-FAR-SPARSE", "sensor": "lidar", "scope": "point", "confidence": "medium",
+      "title": "Far lidar point",
+      "when": [{"f": "range_m", "op": ">", "v": 100}],
+      "hint": "Beyond 100 m objects get only a handful of points; at 0.125 m pillars they occupy isolated pillars with degenerate offset features.",
+      "physics": "Points on an object scale with ~1/R^2; ring spacing on the ground grows as r^2 * dtheta / h.",
+      "distinguish": "Use the points-in-box vs range scatter per class to judge whether a far miss was observable.",
+      "source": "docs/sensors/lidar.md#39-sparsity-vs-range", "section": "lidar.md 0.2, 3.9", "tags": ["range", "observability"]
+    },
+    {
+      "id": "L-P-HIGH-INTENSITY-GROUND", "sensor": "lidar", "scope": "point", "confidence": "low",
+      "title": "Bright ground point (marking / stud)",
+      "when": [{"f": "height_above_ground_m", "op": "abs<", "v": 0.15}, {"f": "intensity", "op": ">", "v": 40}],
+      "hint": "Ground return much brighter than asphalt: lane marking, road stud or painted symbol.",
+      "physics": "Intensity separates lane markings from asphalt; wet roads reduce the contrast.",
+      "distinguish": "Markings form dashed lines along the lanes; studs are small bright spots.",
+      "source": "docs/sensors/lidar.md#38-intensity-calibration-and-its-unreliability-zero_out_intensity", "section": "lidar.md 2, 3.8", "tags": ["intensity", "ground"]
+    },
+    {
+      "id": "L-P-TALL-STRUCTURE", "sensor": "lidar", "scope": "point", "confidence": "low",
+      "title": "Tall static structure",
+      "when": [{"f": "height_above_ground_m", "op": ">", "v": 3.5}, {"f": "in_gt_box", "op": "false"}],
+      "hint": "High above the road outside every box: pole, sign, building facade, tree or bridge.",
+      "physics": "Infrastructure extends above vehicle height; vehicles rarely exceed 4 m.",
+      "distinguish": "Poles are thin vertical columns; facades are planes; bridges span the road above 5 m.",
+      "source": "docs/sensors/lidar.md#37-ground", "section": "lidar.md 3.7, 4.2", "tags": ["infrastructure"]
+    },
+    {
+      "id": "L-B-UNDER-OBSERVED", "sensor": "lidar", "scope": "box", "confidence": "medium",
+      "title": "Under-observed by lidar",
+      "when": [{"f": "lidar_observed_ratio", "op": "<", "v": 0.1}, {"f": "lidar_points_expected", "op": ">", "v": 20}],
+      "hint": "Far fewer lidar points than the geometric expectation: occlusion, dark surface, weather, or a label without a visible object.",
+      "physics": "Expected count = visible face area / (R^2 * d_az * d_el) is an upper bound for ideal reflectance; occluded objects have points only on visible faces, shadows have none.",
+      "distinguish": "Occlusion: a closer object on the same line of sight. Label error: also no radar and no image evidence.",
+      "source": "docs/sensors/lidar.md#310-occlusion-and-shadows", "section": "lidar.md 3.9, 3.10", "tags": ["observability", "occlusion"]
+    },
+    {
+      "id": "L-B-NO-LIDAR", "sensor": "lidar", "scope": "box", "confidence": "medium",
+      "title": "No lidar points at short range",
+      "when": [{"f": "has_lidar_sensor", "op": "true"}, {"f": "lidar_points", "op": "==", "v": 0}, {"f": "range_m", "op": "<", "v": 60}],
+      "hint": "A box within 60 m without a single lidar point: fully occluded, outside the lidar FOV/volume, a very dark object in bad weather, or a wrong label.",
+      "physics": "At this range even small objects normally return many points; an empty box is either shadowed or not physically there.",
+      "distinguish": "Check the camera image and the radar points; a visible object without lidar points points to a lidar data problem (F-58, sensor outage).",
+      "source": "docs/sensors/lidar.md#310-occlusion-and-shadows", "section": "lidar.md 3.10", "tags": ["observability", "label"]
+    },
+    {
+      "id": "L-B-FEW-FAR", "sensor": "lidar", "scope": "box", "confidence": "medium",
+      "title": "Few lidar points at range",
+      "when": [{"f": "lidar_points", "op": "between", "v": [1, 5]}, {"f": "range_m", "op": ">", "v": 60}],
+      "hint": "A handful of lidar points: shape, size and yaw are poorly constrained; far small objects are at the observability limit.",
+      "physics": "Points per object fall ~1/R^2; label policies often down-weight labels with fewer than N points.",
+      "distinguish": "Classes differ: a car at 100 m gets a few dozen points, a pedestrian a handful.",
+      "source": "docs/sensors/lidar.md#39-sparsity-vs-range", "section": "lidar.md 3.9; checklist L9", "tags": ["observability", "range"]
+    },
+    {
+      "id": "L-B-PLATE-BLOOM", "sensor": "lidar", "scope": "box", "confidence": "low",
+      "title": "Retro-reflective parts on a vehicle",
+      "when": [{"f": "class_name", "op": "in", "v": ["car", "truck", "bus", "van"]}, {"f": "frac_intensity_ge_250", "op": ">", "v": 0.01}],
+      "hint": "Saturated points on the vehicle (licence plate, reflectors): blooming can widen the rear face by tens of centimetres and bias the box size/centre.",
+      "physics": "Saturation causes halos and range walk at retro-reflectors; in the DLE variant points are sorted by intensity, so saturated points are always kept first.",
+      "distinguish": "Bloomed rear: in-box points beyond the true body outline at the same range as the plate.",
+      "source": "docs/sensors/lidar.md#31-blooming-and-retro-reflectors", "section": "lidar.md 3.1", "tags": ["blooming", "box_quality"]
+    },
+    {
+      "id": "L-B-VEST", "sensor": "lidar", "scope": "box", "confidence": "low",
+      "title": "Reflective clothing",
+      "when": [{"f": "class_name", "op": "in", "v": ["pedestrian", "person", "cyclist"]}, {"f": "intensity_max", "op": ">=", "v": 250}],
+      "hint": "Retro-reflective vest or strips: very bright, possibly with a halo that inflates the apparent size.",
+      "physics": "Reflective vests are retro-reflectors like signs and plates.",
+      "distinguish": "A sign next to the pedestrian also gives 250+ but on a pole above head height.",
+      "source": "docs/sensors/lidar.md#31-blooming-and-retro-reflectors", "section": "lidar.md 3.1", "tags": ["intensity", "pedestrian"]
+    },
+    {
+      "id": "L-B-FLAT-Z", "sensor": "lidar", "scope": "box", "confidence": "low",
+      "title": "In-box lidar points span very little height",
+      "when": [{"f": "lidar_points", "op": ">=", "v": 10}, {"f": "lidar_z_span_m", "op": "<", "v": 0.3}, {"f": "height_m", "op": ">", "v": 1.0}],
+      "hint": "Many points but all at one height: they are probably ground or a single surface (e.g. roof) rather than the object's side; the object may be occluded or the box misplaced.",
+      "physics": "A visible vehicle side spans most of its height in lidar rings; L-shape fitting on in-box points is the classical sanity check.",
+      "distinguish": "Ground in the gate: z_min ~ ground height. Roof only: z ~ box top, object occluded from below.",
+      "source": "docs/sensors/lidar.md#43-l-shape-and-box-fitting", "section": "lidar.md 4.3, 3.7", "tags": ["box_quality", "label"]
+    },
+    {
+      "id": "L-B-FLOATING-BOX", "sensor": "any", "scope": "box", "confidence": "low",
+      "title": "Box bottom not on the ground",
+      "when": [{"f": "box_bottom_hag_m", "op": "abs>", "v": 0.5}],
+      "hint": "The box's bottom is more than 0.5 m from the local ground estimate: a ramp or slope, an elevated road, a label z error, or a poor ground fit.",
+      "physics": "Absolute z is ambiguous on slopes and ramps; height above local ground is the robust quantity (I-23).",
+      "distinguish": "Slope: neighbouring boxes show the same offset. Label error: one box only.",
+      "source": "docs/sensors/IDEAS.md#i-23-height-above-ground-feature", "section": "IDEAS I-23; lidar.md 3.7", "tags": ["label", "ground"]
+    },
+    {
+      "id": "L-B-DET-NO-LIDAR", "sensor": "lidar", "scope": "box", "confidence": "medium",
+      "title": "Detection without lidar support at short range",
+      "when": [{"f": "source", "op": "==", "v": "det"}, {"f": "has_lidar_sensor", "op": "true"}, {"f": "lidar_points", "op": "==", "v": 0}, {"f": "range_m", "op": "<", "v": 60}],
+      "hint": "No lidar point inside a detection within 60 m: FP candidate (ghost, carry-over, blooming halo nearby) unless the area is occluded.",
+      "physics": "Detections without a supporting cluster are classical FP candidates (clustering as a debug tool).",
+      "distinguish": "Bloom: a bright reflector at the same range nearby. Occlusion: closer object on the line of sight.",
+      "source": "docs/sensors/lidar.md#42-clustering", "section": "lidar.md 4.2", "tags": ["fp_triage"]
+    },
+    {
+      "id": "L-B-DET-BLOOM-FP", "sensor": "lidar", "scope": "box", "confidence": "low",
+      "title": "Detection on a bright cluster (blooming FP candidate)",
+      "when": [{"f": "source", "op": "==", "v": "det"}, {"f": "frac_intensity_ge_250", "op": ">", "v": 0.05}],
+      "hint": "The detection contains many saturated points: a sign or plate halo may be driving it ('lidar blooming candidate').",
+      "physics": "Blooming produces a halo or ghost wall at the reflector's range that can look like an object face.",
+      "distinguish": "Real object: points with normal intensity over its whole extent. Halo: bright core, dim arc at one radius.",
+      "source": "docs/sensors/lidar.md#31-blooming-and-retro-reflectors", "section": "lidar.md 3.1 (FP triage)", "tags": ["fp_triage", "blooming"]
+    },
+    {
+      "id": "D-GUARDRAIL-VS-PARKED", "sensor": "radar", "scope": "box", "confidence": "low",
+      "title": "Stationary vehicle near the road edge: guard-rail confusion risk",
+      "when": [{"f": "speed_mps", "op": "<", "v": 0.5}, {"f": "radar_points", "op": ">=", "v": 1}, {"f": "static_frac", "op": ">=", "v": 0.8}],
+      "hint": "All radar evidence of this box is static: the radar cannot tell it from the neighbouring infrastructure; lidar shape decides.",
+      "physics": "Stationary targets are separated from infrastructure by geometry, not Doppler; guard rails return strong static points along a line.",
+      "distinguish": "Parked car: lidar cluster with vehicle dimensions and a gap to the rail. Guard rail: thin, long, 0.5-0.8 m high, continuous.",
+      "source": "docs/sensors/radar.md#37-stationary-vs-moving-clutter", "section": "radar.md 3.7", "tags": ["static", "class_cue", "guard_rail"]
+    },
+    {
+      "id": "D-PED-VS-CAR-RCS", "sensor": "radar", "scope": "box", "confidence": "low",
+      "title": "RCS level typical of a vulnerable road user",
+      "when": [{"f": "radar_points", "op": ">=", "v": 2}, {"f": "rcs_max", "op": "<", "v": 3}, {"f": "speed_mps", "op": "between", "v": [0.5, 8]}],
+      "hint": "Weak returns at walking / cycling speed: the radar signature fits a pedestrian or cyclist better than a car (hint only; RCS is a noisy class cue).",
+      "physics": "Pedestrian -10 to 0 dBsm, bicycle -5 to 5 dBsm, car 0-30 dBsm depending on aspect.",
+      "distinguish": "Combine with lidar height (1.5-1.9 m for pedestrians) and the Doppler spread (micro-Doppler).",
+      "source": "docs/sensors/radar.md#31-rcs", "section": "radar.md 3.1, 3.12", "tags": ["class_cue", "pedestrian"]
+    },
+    {
+      "id": "D-TRUCK-SIGNATURE", "sensor": "radar", "scope": "box", "confidence": "low",
+      "title": "Truck-like radar signature",
+      "when": [{"f": "rcs_max", "op": ">", "v": 22}, {"f": "radar_points", "op": ">=", "v": 6}, {"f": "length_m", "op": ">", "v": 6}],
+      "hint": "Many strong returns over a long box: consistent with a truck / bus. Expect sidelobe ghosts and CFAR masking of small neighbours.",
+      "physics": "Large flat sides are specular reflectors; strong targets leak into angle sidelobes and raise the CFAR threshold locally.",
+      "distinguish": "Articulated vehicles may produce points between tractor and trailer boxes; check neighbouring small-object FNs.",
+      "source": "docs/sensors/radar.md#33-cfar-effects-and-masking", "section": "radar.md 3.1, 3.3, 3.4", "tags": ["class_cue", "truck", "cfar"]
+    },
+    {
+      "id": "D-GHOST-VS-REAL", "sensor": "radar", "scope": "box", "confidence": "low",
+      "title": "Ghost-vs-real check suggested",
+      "when": [{"f": "radar_points", "op": ">=", "v": 2}, {"f": "lidar_points", "op": "<=", "v": 2}, {"f": "doppler_consistent_frac", "op": "<", "v": 0.5}],
+      "hint": "Little lidar support and inconsistent Doppler together: the classic ghost signature. Verify in the camera before trusting this box.",
+      "physics": "Ghosts have plausible but geometrically inconsistent Doppler and no optical counterpart.",
+      "distinguish": "Real object: camera evidence at the projected position, lidar points on its visible face, consistent Doppler over frames.",
+      "source": "docs/sensors/radar.md#34-ghost-targets", "section": "radar.md 3.4, 3.11", "tags": ["ghost", "cross_sensor"]
+    },
+    {
+      "id": "C-B-ROLLING-SHUTTER", "sensor": "any", "scope": "box", "confidence": "low",
+      "title": "Fast object near the camera: projection offsets expected",
+      "when": [{"f": "speed_mps", "op": ">", "v": 8}, {"f": "range_m", "op": "<", "v": 25}],
+      "hint": "Projected lidar/radar points and boxes may be offset from the image of this object: rolling-shutter row delays and sensor time offsets matter at short range and high speed.",
+      "physics": "A point imaged in row v is captured at t0 + v * t_row (10-30 ms readout, inference); the head assumes a global shutter.",
+      "distinguish": "Rolling shutter: residual proportional to image row, strongest during ego yaw. Calibration error: residual independent of speed.",
+      "source": "docs/sensors/camera.md#13-rolling-shutter", "section": "camera.md 1.3, 1.6", "tags": ["camera", "timing"]
+    },
+    {
+      "id": "C-B-OUT-OF-RANGE-SENSORS", "sensor": "any", "scope": "box", "confidence": "low",
+      "title": "Beyond dense range-sensor coverage",
+      "when": [{"f": "range_m", "op": ">", "v": 120}],
+      "hint": "Beyond ~120 m lidar returns are very sparse and radar lateral errors large: detection at this range relies mainly on the long-focal camera and accumulation.",
+      "physics": "Lidar points ~1/R^2; radar lateral error R * sigma_theta; FC1 resolves far objects best but with angular (not range) accuracy.",
+      "distinguish": "Long-range misses with good camera visibility but no range-sensor points are observability limits, not necessarily model faults.",
+      "source": "docs/sensors/lidar.md#39-sparsity-vs-range", "section": "lidar.md 3.9; radar.md 1", "tags": ["range", "observability"]
+    }
+  ]
+}

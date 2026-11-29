@@ -1,0 +1,419 @@
+"""Sensor player extension: sensor points (schema 1.2), derived quantities, statistics and interpretation hints.
+
+Routes (GET, under /api/x/player/):
+  ""                                            this route list
+  fields                                        raw field catalogue, aliases, derived quantities
+  hints [scope, sensor, q]                      knowledge/sensor_hints.json (+ validation problems)
+  runs/{run}/sensors                            sensor specs (manifest.model.sensors + discovered), counts, has_gt
+  runs/{run}/frames/{seq}/{i}/summary           per-sensor counts, ego motion, ground model, static boundary
+  runs/{run}/frames/{seq}/{i}/points            [sensor, format=bin|json, derived=1, fields=a,b, max=N]
+        bin:  b"GTPC" + u32 header length + JSON header + float32 columns (column-major [C][K], NaN = missing)
+        json: {columns, rows (row-major), ...}; refused above 10000 rows unless max is given
+  runs/{run}/frames/{seq}/{i}/point             [sensor, i]  raw fields, derived, context, containing boxes, hints
+  runs/{run}/frames/{seq}/{i}/boxes             [kind=gt|det, min_score]  per-box point statistics table
+  runs/{run}/frames/{seq}/{i}/box               [kind=gt|det, id]  point statistics + hints (+ point indices)
+  runs/{run}/frames/{seq}/{i}/stats/hist        [sensor, field, bins, min, max, group, scope=frame|seq, where]
+  runs/{run}/frames/{seq}/{i}/stats/scatter     [sensor, x, y, bx, by, xmin, xmax, ymin, ymax, group, scope, where,
+                                                 curve=static, max_points]
+``where`` = ``field:min:max;field:min:max`` (empty bound = open). ``group`` = box_class | device_role |
+synthetic_tag | sensor | any field. Hints are hypotheses, never classifications.
+"""
+from __future__ import annotations
+
+import array
+import json
+import math
+import struct
+import sys
+
+from ..store import BadRequest, NotFound
+from ..sensors import fields as F
+from ..sensors import hints as H
+from ..sensors.derived import frame_context, point_context, radar_mounts, static_curve, ORIGIN
+from ..sensors.points import sensor_problems, sensor_specs
+from ..sensors.stats import binned2d, box_context, box_stats, group_labels, histogram, mask_where, parse_where
+from . import ExtResponse
+
+NAME = "player"
+DESCRIPTION = "Sensor player: radar/lidar points with all fields, derived quantities, statistics, interpretation hints"
+JSON_MAX_ROWS = 10000
+MAGIC = b"GTPC"
+SEQ_SCOPE_MAX_FRAMES = 40
+
+ROUTES = [line.strip() for line in __doc__.split("\n") if line.strip().startswith(("runs/", "fields", "hints", '""'))]
+
+
+def _q(q: dict, key: str, default=None):
+    v = q.get(key, default)
+    if isinstance(v, list):
+        v = v[-1] if v else default
+    return v
+
+
+def _qf(q: dict, key: str, default: float | None = None) -> float | None:
+    v = _q(q, key)
+    if v in (None, ""):
+        return default
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        raise BadRequest(f"{key} must be a number, got {v!r}")
+    if not math.isfinite(x):
+        raise BadRequest(f"{key} must be finite")
+    return x
+
+
+def _qi(q: dict, key: str, default: int, lo: int = 0, hi: int = 10**9) -> int:
+    x = _qf(q, key, None)
+    if x is None:
+        return default
+    return max(lo, min(hi, int(x)))
+
+
+def _index(s: str) -> int:
+    if not s.isdigit() or len(s) > 9:
+        raise BadRequest(f"frame index must be a non-negative integer, got {s!r}")
+    return int(s)
+
+
+def _clean(v):
+    if isinstance(v, float):
+        return v if math.isfinite(v) else None
+    return v
+
+
+def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
+    if method not in ("GET", "HEAD"):
+        raise BadRequest(f"{method} not allowed on /api/x/player")
+    if not parts:
+        return {"name": NAME, "description": DESCRIPTION, "routes": ROUTES}
+    if parts == ["fields"]:
+        return F.catalogue()
+    if parts == ["hints"]:
+        return _hints(app, query)
+    if parts[0] == "runs" and len(parts) >= 3:
+        run = app.store.get(parts[1])
+        rest = parts[2:]
+        if rest == ["sensors"]:
+            return _sensors(run)
+        if rest[0] == "frames" and len(rest) >= 4:
+            seq, index = rest[1], _index(rest[2])
+            run.check_frame(seq, index)
+            tail = rest[3:]
+            fc = frame_context(run, seq, index)
+            if tail == ["summary"]:
+                return _summary(fc)
+            if tail == ["points"]:
+                return _points(fc, query)
+            if tail == ["point"]:
+                return _point(app, fc, query)
+            if tail == ["boxes"]:
+                return _boxes(app, fc, query)
+            if tail == ["box"]:
+                return _box(app, fc, query)
+            if tail == ["stats", "hist"]:
+                return _hist(fc, query)
+            if tail == ["stats", "scatter"]:
+                return _scatter(fc, query)
+    raise NotFound(f"no player route /api/x/player/{'/'.join(parts)}")
+
+
+# ---------------------------------------------------------------- catalogue / hints / sensors
+
+
+def _hints(app, q: dict) -> dict:
+    res = H.load(app.workspace_root)
+    entries = res["kb"].get("entries", [])
+    scope, sensor, text = _q(q, "scope"), _q(q, "sensor"), (_q(q, "q") or "").lower()
+    if scope:
+        entries = [e for e in entries if e.get("scope") == scope]
+    if sensor:
+        entries = [e for e in entries if e.get("sensor") in (sensor, "any")]
+    if text:
+        entries = [e for e in entries if text in json.dumps(e).lower()]
+    kb = {k: v for k, v in res["kb"].items() if k != "entries"}
+    return {**kb, "entries": entries, "count": len(entries), "problems": res["problems"], "label": H.LABEL}
+
+
+def _sensors(run) -> dict:
+    specs = sensor_specs(run)
+    first = None
+    for seq, idxs in run.seq_frames.items():
+        if idxs:
+            first = (seq, idxs[0])
+            break
+    has_gt = False
+    for seq, idxs in run.seq_frames.items():
+        for index in idxs[:: max(1, len(idxs) // 5)][:5]:
+            if run.frame(seq, index).get("gt"):
+                has_gt = True
+                break
+        if has_gt:
+            break
+    out = []
+    for s in specs:
+        e = {k: v for k, v in s.items()}
+        if s["kind"] != "camera" and first is not None:
+            try:
+                t = run.idx(*first)["tensors"].get(s["tensor"])
+            except Exception:  # noqa: BLE001 - a frame without tensors is fine here
+                t = None
+            e["first_frame"] = {"dtype": t["dtype"], "shape": t["shape"]} if t else None
+        out.append(e)
+    return {"run": run.key, "schema_version": run.manifest.get("schema_version"), "sensors": out,
+            "problems": sensor_problems(run.model), "has_gt": has_gt,
+            "classes": run.classes, "cameras": run.camera_ids,
+            "synthetic_point_tags": (run.manifest.get("synthetic") or {}).get("point_tags"),
+            "derived": [{"name": k, **v} for k, v in F.DERIVED_FIELDS.items()]}
+
+
+def _summary(fc) -> dict:
+    sensors = {}
+    for sid, c in fc.clouds.items():
+        sensors[sid] = {"kind": c.kind, "points": c.k, "dtype": c.dtype, "fields": c.names,
+                        "has_synthetic_tag": "synthetic_tag" in c.extra}
+    return {"seq": fc.seq, "index": fc.index, "sensors": sensors, "ego_motion": fc.ego,
+            "ground": fc.ground.source, "static_boundary": fc.static_boundary(), "has_gt": fc.has_gt,
+            "num_gt": len(fc.gts), "num_detections": len(fc.dets)}
+
+
+# ---------------------------------------------------------------- points
+
+
+def _cloud(fc, q: dict):
+    sid = _q(q, "sensor")
+    if not sid:
+        raise BadRequest(f"sensor is required (have {sorted(fc.clouds)})")
+    if sid not in fc.clouds:
+        raise NotFound(f"frame {fc.seq}/{fc.index} has no points for sensor {sid!r} (have {sorted(fc.clouds)})")
+    return sid, fc.clouds[sid]
+
+
+def _column_list(fc, sid: str, c, q: dict) -> list[tuple[str, str, object]]:
+    """[(name, kind raw|derived|synthetic, column)]."""
+    want = [w for w in (_q(q, "fields") or "").split(",") if w]
+    cols = [(n, "raw", c.cols[n]) for n in c.names]
+    if "synthetic_tag" in c.extra:
+        cols.append(("synthetic_tag", "synthetic", c.extra["synthetic_tag"]))
+    if _q(q, "derived", "1") not in ("0", "false", "no"):
+        for n, col in fc.derived_columns(sid).items():
+            cols.append((n, "derived", col))
+    if want:
+        cols = [x for x in cols if x[0] in want or F.canonical(x[0]) in want]
+    return cols
+
+
+def _points(fc, q: dict):
+    sid, c = _cloud(fc, q)
+    cols = _column_list(fc, sid, c, q)
+    mx = _qi(q, "max", 0, 0)
+    stride = max(1, math.ceil(c.k / mx)) if mx and c.k > mx else 1
+    rows = range(0, c.k, stride)
+    n = len(rows)
+    header = {"sensor": sid, "kind": c.kind, "count": n, "total": c.k, "stride": stride,
+              "columns": [name for name, _, _ in cols], "column_kinds": [k for _, k, _ in cols],
+              "units": [F.field_info(name, c.spec.get("fields")).get("unit", "") for name, _, _ in cols],
+              "source_dtype": c.dtype, "layout": "column-major float32 [C][count]; NaN = missing",
+              "ego_motion": fc.ego}
+    fmt = _q(q, "format", "bin")
+    if fmt == "json":
+        if n > JSON_MAX_ROWS:
+            raise BadRequest(f"{n} points: too many for JSON (limit {JSON_MAX_ROWS}); use format=bin or max=")
+        header["rows"] = [[_clean(float(col[i])) for _, _, col in cols] for i in rows]
+        return header
+    if fmt != "bin":
+        raise BadRequest("format must be bin or json")
+    buf = array.array("f")
+    for _, _, col in cols:
+        if stride == 1 and isinstance(col, array.array) and col.typecode == "f":
+            buf.extend(col)
+        else:
+            buf.extend(float(col[i]) for i in rows)
+    if sys.byteorder != "little":
+        buf.byteswap()
+    hj = json.dumps(_sanitize(header), separators=(",", ":"), allow_nan=False).encode("utf-8")
+    hj += b" " * ((-len(hj)) % 4)
+    return ExtResponse(200, MAGIC + struct.pack("<I", len(hj)) + hj + buf.tobytes(), "application/octet-stream")
+
+
+def _sanitize(o):
+    if isinstance(o, float):
+        return o if math.isfinite(o) else None
+    if isinstance(o, dict):
+        return {k: _sanitize(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_sanitize(v) for v in o]
+    return o
+
+
+# ---------------------------------------------------------------- inspector
+
+
+def _box_brief(b: dict, classes: list[str]) -> dict:
+    return {"id": b["id"], "cls": b["cls"], "class_name": classes[b["cls"]] if 0 <= b["cls"] < len(classes) else None,
+            "center": b["center"], "size": b["size"], "yaw": b["yaw"], "velocity": b.get("velocity"),
+            "track_id": b.get("track_id"), "score": b.get("score")}
+
+
+def _point(app, fc, q: dict) -> dict:
+    sid, c = _cloud(fc, q)
+    i = _qi(q, "i", -1, -1)
+    if not 0 <= i < c.k:
+        raise BadRequest(f"i must be in [0, {c.k})")
+    ctx = point_context(fc, sid, i)
+    spec_fields = c.spec.get("fields")
+    raw = [{**F.field_info(n, spec_fields), "value": _clean(c.value(n, i))} for n in c.names]
+    derived = [{**F.field_info(n), "value": ctx.get(n)} for n in fc.derived_columns(sid)]
+    extra = {k: ctx.get(k) for k in F.POINT_CONTEXT_FIELDS if k in ctx}
+    mount, origin = fc.mount_of(sid, i)
+    gid = ctx.get("gt_id")
+    gt = next((g for g in fc.gts if gid is not None and g["id"] == int(gid)), None)
+    kb = H.load(app.workspace_root)
+    hints = H.evaluate(kb["kb"], ctx, "point", c.kind)
+    tags = (fc.run.manifest.get("synthetic") or {}).get("point_tags") or {}
+    return {"sensor": sid, "kind": c.kind, "i": i, "raw": raw, "derived": derived, "context": extra,
+            "gt_box": _box_brief(gt, fc.run.classes) if gt else None,
+            "in_det_box": ctx.get("in_det_box"), "det_score": ctx.get("det_score"),
+            "los_origin": origin, "mount": {k: mount[k] for k in ("x", "y", "z") if k in mount} | {"id": mount.get("id")},
+            "ego_motion": fc.ego, "ground": fc.ground.source, "has_gt": fc.has_gt,
+            "synthetic_tag": ({"code": ctx["synthetic_tag"], "name": tags.get(str(ctx["synthetic_tag"]))}
+                              if "synthetic_tag" in ctx else None),
+            "hints": hints, "hint_label": H.LABEL, "hint_problems": kb["problems"][:5]}
+
+
+def _boxes_of(fc, kind: str, q: dict) -> list[dict]:
+    if kind == "gt":
+        return fc.gts
+    if kind == "det":
+        ms = _qf(q, "min_score", 0.3)
+        return [d for d in fc.dets if d.get("score", 0) >= ms]
+    raise BadRequest("kind must be gt or det")
+
+
+def _boxes(app, fc, q: dict) -> dict:
+    kind = _q(q, "kind", "gt")
+    kb = H.load(app.workspace_root)["kb"]
+    rows = []
+    for b in _boxes_of(fc, kind, q):
+        st = box_stats(fc, b, kind)
+        ctx = box_context(st)
+        hs = H.evaluate(kb, ctx, "box", None)
+        rows.append({k: _clean(ctx.get(k)) for k in (
+            "class_name", "range_m", "speed_mps", "radar_points", "radar_points_raw_gate", "lidar_points",
+            "lidar_points_expected", "lidar_observed_ratio", "rcs_max", "rcs_sum_dbsm", "snr_max",
+            "doppler_consistent_frac", "doppler_residual_median_abs", "vr_og_std", "intensity_max", "score",
+            "radar_only")} | {"id": b["id"], "kind": kind, "track_id": b.get("track_id"),
+                              "hints": [h["id"] for h in hs]})
+    return {"kind": kind, "has_gt": fc.has_gt, "rows": rows, "sensors": sorted(fc.clouds)}
+
+
+def _box(app, fc, q: dict) -> dict:
+    kind = _q(q, "kind", "gt")
+    bid = _qi(q, "id", -1, -1)
+    boxes = fc.gts if kind == "gt" else fc.dets if kind == "det" else None
+    if boxes is None:
+        raise BadRequest("kind must be gt or det")
+    b = next((x for x in boxes if x["id"] == bid), None)
+    if b is None:
+        raise NotFound(f"no {kind} box {bid} in frame {fc.seq}/{fc.index}")
+    st = box_stats(fc, b, kind, with_indices=True)
+    ctx = box_context(st)
+    kbres = H.load(app.workspace_root)
+    return {"box": _box_brief(b, fc.run.classes), "stats": st, "context": ctx,
+            "hints": H.evaluate(kbres["kb"], ctx, "box", None), "hint_label": H.LABEL, "ego_motion": fc.ego}
+
+
+# ---------------------------------------------------------------- statistics
+
+
+def _scope_contexts(fc, q: dict) -> list:
+    scope = _q(q, "scope", "frame")
+    if scope == "frame":
+        return [fc]
+    if scope != "seq":
+        raise BadRequest("scope must be frame or seq")
+    idxs = fc.run.seq_frames[fc.seq]
+    mx = _qi(q, "max_frames", SEQ_SCOPE_MAX_FRAMES, 1, 400)
+    step = max(1, math.ceil(len(idxs) / mx))
+    return [frame_context(fc.run, fc.seq, i) for i in idxs[::step]]
+
+
+def _gather(fcs: list, sid: str, names: list[str], group: str | None, where) -> tuple[list[list[float]], list, list]:
+    cols: list[list[float]] = [[] for _ in names]
+    groups: list = [] if group and group != "none" else None
+    refs: list = []
+    for f in fcs:
+        if sid not in f.clouds:
+            continue
+        cs = [f.column(sid, n) for n in names]
+        for n, col in zip(names, cs):
+            if col is None:
+                raise BadRequest(f"unknown field {n!r} for sensor {sid!r} (raw: {f.clouds[sid].names}, "
+                                 f"derived: {sorted(F.DERIVED_FIELDS)})")
+        keep = mask_where(f, sid, where) if where else None
+        gl = group_labels(f, sid, group) if groups is not None else None
+        for i in range(f.clouds[sid].k):
+            if keep is not None and not keep[i]:
+                continue
+            for j, col in enumerate(cs):
+                cols[j].append(float(col[i]))
+            if gl is not None:
+                groups.append(gl[i])
+            refs.append((f.index, i))
+    return cols, groups, refs
+
+
+def _hist(fc, q: dict) -> dict:
+    sid = _q(q, "sensor")
+    field = _q(q, "field")
+    if not sid or not field:
+        raise BadRequest("sensor and field are required")
+    fcs = _scope_contexts(fc, q)
+    group = _q(q, "group")
+    (vals,), groups, _ = _gather(fcs, sid, [field], group, parse_where(_q(q, "where")))
+    h = histogram(vals, _qi(q, "bins", 40, 1, 400), _qf(q, "min"), _qf(q, "max"), groups)
+    info = F.field_info(field, (fc.specs.get(sid) or {}).get("fields"))
+    return {"sensor": sid, "field": field, "unit": info.get("unit"), "description": info.get("description"),
+            "scope": _q(q, "scope", "frame"), "frames": len(fcs), **h}
+
+
+def _scatter(fc, q: dict) -> dict:
+    sid, xf, yf = _q(q, "sensor"), _q(q, "x"), _q(q, "y")
+    if not sid or not xf or not yf:
+        raise BadRequest("sensor, x and y are required")
+    fcs = _scope_contexts(fc, q)
+    group = _q(q, "group")
+    (xs, ys), groups, refs = _gather(fcs, sid, [xf, yf], group, parse_where(_q(q, "where")))
+    bins = _qi(q, "bins", 80, 1, 400)
+    out = binned2d(xs, ys, _qi(q, "bx", bins, 1, 400), _qi(q, "by", bins, 1, 400),
+                   (_qf(q, "xmin"), _qf(q, "xmax")), (_qf(q, "ymin"), _qf(q, "ymax")), groups,
+                   _qi(q, "max_points", 3000, 0, 20000))
+    for p in out["points"]:
+        fr, i = refs[p[3]]
+        p[3] = i
+        p.append(fr)
+    spec = fc.specs.get(sid) or {}
+    res = {"sensor": sid, "x": xf, "y": yf, "x_unit": F.field_info(xf, spec.get("fields")).get("unit"),
+           "y_unit": F.field_info(yf, spec.get("fields")).get("unit"), "scope": _q(q, "scope", "frame"),
+           "frames": len(fcs), "point_columns": ["x", "y", "group", "i", "frame"], **out, "curves": []}
+    if _q(q, "curve") == "static" and xf in ("azimuth_deg",) and fc.ego:
+        res["curves"] = _static_curves(fc, sid, yf)
+    return res
+
+
+def _static_curves(fc, sid: str, yf: str) -> list[dict]:
+    """Static-world reference for Doppler-vs-azimuth plots (radar.md 3.6)."""
+    canon = F.canonical(yf)
+    spec = fc.specs.get(sid) or {}
+    if canon == "radial_velocity_over_ground" or yf == "abs_vr_og":
+        return [{"name": "static world (v_r_og = 0)", "points": [[-180.0, 0.0], [180.0, 0.0]]}]
+    if canon not in ("radial_velocity", "static_doppler_expected_mps"):
+        return []
+    mounts = radar_mounts(spec)
+    if not mounts:
+        return [{"name": "static world (origin approx.)", "points": static_curve(fc.ego, ORIGIN)}]
+    out = []
+    for role, m in sorted(mounts.items()):
+        out.append({"name": f"static world, {m.get('id', role)}", "device_role": role,
+                    "points": static_curve(fc.ego, m, fov_deg=m.get("fov_deg"))})
+    return out

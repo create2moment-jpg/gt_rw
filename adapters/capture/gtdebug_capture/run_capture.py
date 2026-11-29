@@ -136,6 +136,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--no_autocast", action="store_true", help="ignore config.trainer.precision (debug only)")
     p.add_argument("--allow-partial-checkpoint", "--allow_partial_checkpoint", dest="allow_partial_checkpoint",
                    action="store_true", help="load despite missing/unexpected/mismatched keys (reported in notes)")
+    p.add_argument("--no-model", "--no_model", dest="no_model", action="store_true",
+                   help="sensor export (schema 1.2): points as loaded by the Loomy data module + GT, no checkpoint, "
+                        "no model (gtdebug_capture.sensor_export)")
+    p.add_argument("--max_lidar_points", type=int, default=120000,
+                   help="--no-model: stride-subsample lidar to at most this many points per frame (0 = all)")
+    p.add_argument("--lidar_dtype", choices=["f32", "f16"], default="f16", help="--no-model: lidar point dtype")
     return p.parse_args(argv)
 
 
@@ -451,6 +457,9 @@ def frame_record(raw: dict, gt: list[dict], ego_pose: list, level: str, source_f
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if args.no_model:  # sensor export through the data module only (no checkpoint, no hooks)
+        from .sensor_export import export_main
+        return export_main(args)
     if not args.checkpoint and not args.random_weights:
         raise SystemExit("--checkpoint is required (or --random_weights for plumbing tests)")
 

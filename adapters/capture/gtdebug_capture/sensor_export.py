@@ -1,0 +1,254 @@
+"""``run_capture --no-model``: export sensor points (schema 1.2) through the config's Loomy data module, no checkpoint.
+
+What is written per frame (schemas/README.md, "Schema 1.2: sensor data"):
+  - ``s0.<sensor>.points`` [K, F]: every point field **as loaded**, padding rows (NaN xyz) removed, field names in
+    ``manifest.model.sensors[].fields`` (x, y, z, then the loader's feature names in order)
+  - GT boxes (``extract_gt``, the same code as model captures), empty when the split has no labels
+  - no detections, no query tensors; ``manifest.model`` is a minimal placeholder (1 slot, 1 layer) so readers that
+    expect a model block still load the bundle, and ``manifest.source.kind = "sensor_export"``
+
+The pure parts (field names, padding removal, subsampling, the model placeholder, sensor specs and the frame writer)
+are stdlib and unit-tested (tests/capture/test_sensor_export.py). ``export_main`` needs torch and the model
+environment and has **not been run** (this workstation has no torch); usage in features/sensor_player.md.
+"""
+from __future__ import annotations
+
+import math
+from typing import Any, Iterable, Sequence
+
+# Fields the Alliance loaders deliver (xtorch_common/datasets/alliance/definitions.py:60-68); used only when the
+# loader object does not expose its own list.
+DEFAULT_LIDAR_FEATURES = ("intensity", "delta_t")
+DEFAULT_RADAR_FEATURES = ("radial_velocity_over_ground", "rcs", "delta_t", "device_role", "device_model")
+
+FIELD_INFO: dict[str, tuple[str, str]] = {
+    "x": ("m", "vehicle frame"), "y": ("m", "vehicle frame"), "z": ("m", "vehicle frame"),
+    "intensity": ("0..255", "lidar reflectivity as loaded"),
+    "delta_t": ("s", "point time relative to the frame (lidar: NaN from the Loomy loader, F-58)"),
+    "radial_velocity_over_ground": ("m/s", "ego-motion compensated Doppler"),
+    "radial_velocity": ("m/s", "raw Doppler"),
+    "rcs": ("dBsm", "radar cross section"),
+    "signal_to_noise_ratio": ("dB", "detection SNR"),
+    "device_role": ("id", "radar sensor id"),
+    "device_model": ("id", "radar generation"),
+}
+
+SENSOR_SCHEMA_VERSION = "1.2.0"
+
+# InputDataId member name -> (sensor id, kind)
+SENSOR_STREAMS = {"REF_LIDAR": ("lidar", "lidar"), "FRONT_LIDAR": ("front_lidar", "lidar"), "RADAR": ("radar", "radar")}
+
+
+class SensorExportError(ValueError):
+    pass
+
+
+def field_names(kind: str, features: Sequence[str] | None, num_features: int) -> tuple[list[str], str | None]:
+    """(names for x, y, z + features, note). Falls back to f<k> names when the count does not match."""
+    feats = list(features) if features is not None else list(DEFAULT_RADAR_FEATURES if kind == "radar"
+                                                            else DEFAULT_LIDAR_FEATURES)
+    if len(feats) == num_features:
+        return ["x", "y", "z", *feats], None
+    names = ["x", "y", "z", *[f"f{k}" for k in range(num_features)]]
+    return names, (f"{kind}: loader reports {num_features} feature channels but the feature list {feats} has "
+                   f"{len(feats)}; exported as f0..f{num_features - 1}")
+
+
+def sensor_spec(sensor_id: str, kind: str, names: Sequence[str], source: str, extra: dict | None = None) -> dict:
+    fields = []
+    for n in names:
+        unit, desc = FIELD_INFO.get(n, ("", ""))
+        fields.append({"name": n, "unit": unit, "description": desc})
+    spec = {"id": sensor_id, "kind": kind, "frame": "vehicle", "fields": fields, "tensor": f"s0.{sensor_id}.points",
+            "source": source}
+    spec.update(extra or {})
+    return spec
+
+
+def real_rows(xyz: Iterable[Sequence[float]], feats: Iterable[Sequence[float]]) -> list[list[float]]:
+    """Concatenate xyz and features per point, dropping padding rows (any non-finite xyz, loader fixed length)."""
+    out = []
+    for p, f in zip(xyz, feats):
+        if len(p) < 3 or not all(isinstance(v, (int, float)) and math.isfinite(v) for v in p[:3]):
+            continue
+        out.append([float(p[0]), float(p[1]), float(p[2]), *[float(v) for v in f]])
+    return out
+
+
+def subsample(rows: list, max_points: int | None) -> tuple[list, int]:
+    """Deterministic stride subsample to at most max_points rows; returns (rows, stride)."""
+    if not max_points or len(rows) <= max_points:
+        return rows, 1
+    stride = math.ceil(len(rows) / max_points)
+    return rows[::stride], stride
+
+
+def sensor_writer(run_dir: Any, **kw: Any):
+    """A BundleWriter whose manifest declares schema 1.2.0 (sensor points); everything else unchanged."""
+    from .bundle_writer import BundleWriter
+
+    class SensorBundleWriter(BundleWriter):
+        def manifest(self) -> dict:
+            m = super().manifest()
+            m["schema_version"] = SENSOR_SCHEMA_VERSION
+            return m
+
+    return SensorBundleWriter(run_dir, **kw)
+
+
+def placeholder_model(classes: Sequence[str], bev_range: dict | None, config_name: str, sensors: list[dict]) -> dict:
+    """manifest.model for a bundle without a model (schema 1.2 sensor export)."""
+    return {"num_learned_queries": 1, "num_memory_tokens": 0, "num_layers": 1, "embed_dim": 0,
+            "classes": list(classes) or ["object"],
+            "bev_range": bev_range or {"x": [-96.0, 192.0], "y": [-48.0, 48.0], "z": [-5.0, 5.0]},
+            "cameras": [], "feature_maps": [], "config_name": config_name, "task_id": "sensor_export",
+            "head_type": "none", "sensors": sensors}
+
+
+def write_sensor_frame(writer: Any, seq_id: str, index: int, timestamp_ns: int, gt: list, ego_pose: Any,
+                       clouds: dict[str, tuple], extra: dict | None = None) -> dict:
+    """One frame: GT + ``s0.<sensor>.points`` tensors.
+
+    ``clouds`` = {sensor_id: (dtype f32|f16, rows[, width])}; width (number of fields) keeps an empty cloud [0, F].
+    """
+    tensors = {}
+    counts = {}
+    for sid, spec in clouds.items():
+        dtype, rows = spec[0], spec[1]
+        if dtype not in ("f32", "f16"):
+            raise SensorExportError(f"{sid}: dtype must be f32 or f16")
+        width = len(rows[0]) if rows else (int(spec[2]) if len(spec) > 2 else 0)
+        if len(spec) > 2 and rows and width != int(spec[2]):
+            raise SensorExportError(f"{sid}: rows have {width} fields, expected {spec[2]}")
+        if any(len(r) != width for r in rows):
+            raise SensorExportError(f"{sid}: ragged point rows")
+        tensors[f"s0.{sid}.points"] = (dtype, rows if rows else [], [len(rows), width])
+        counts[sid] = len(rows)
+    frame = {"gt": gt, "detections": [], "memory_selected_slots": None, "cameras": [],
+             "sensor_stats": {"points": counts}}
+    if ego_pose is not None:
+        frame["ego_pose"] = ego_pose
+    frame.update(extra or {})
+    return writer.write_frame(seq_id, index, timestamp_ns=timestamp_ns, frame=frame, tensors=tensors or None)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# model-environment part (torch); unverified on this workstation
+# ---------------------------------------------------------------------------------------------------------------
+
+
+def _loader_features(config: Any, kind: str) -> list[str] | None:
+    """Feature names the config's loaders use, if exposed; else the Alliance definitions."""
+    try:
+        from xtorch_common.datasets.alliance import definitions as d
+        return list(d.RADAR_FEATURES_TO_LOAD if kind == "radar" else d.LIDAR_FEATURES_TO_LOAD)
+    except Exception:  # noqa: BLE001 - names are best effort; counts are checked in field_names()
+        return None
+
+
+def _to_lists(t: Any) -> list:
+    import torch
+
+    if isinstance(t, torch.Tensor):
+        return t.detach().float().cpu().tolist()
+    return [list(r) for r in t]
+
+
+def export_main(args: Any) -> int:
+    """Called by run_capture.main for --no-model (after the same isolation as a model capture)."""
+    import json
+    import time
+    from pathlib import Path
+
+    from . import CAPTURE_CODE_VERSION, safety
+    layout = safety.resolve_layout()
+    ws, reference = layout.output_root, layout.reference
+    run_id = args.run_id or f"{time.strftime('%Y%m%dT%H%M%S')}_sensor_export"
+    run_dir = Path(args.out) if args.out else ws / "artifacts" / "runs" / run_id
+    safety.assert_output_allowed(run_dir, reference=reference, workspace_root=ws)
+    import os
+    pythonpath_roots = [p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p]
+    safety.assert_not_inside_any(run_dir, pythonpath_roots)
+    safety.apply_isolation(run_dir, reference=reference, workspace_root=ws, extra_env={})
+    (run_dir / "_env" / "cwd").mkdir(parents=True, exist_ok=True)
+    os.chdir(run_dir / "_env" / "cwd")
+
+    import torch  # noqa: F401  (after isolation)
+    from xcontract.data.definitions.inputs import InputDataId
+    from xcontract.data.definitions.usage import ValueKey
+
+    from .run_capture import build_config, extract_gt, iterate_batches, sanitize_seq_id
+
+    safety.assert_bytecode_disabled()
+    config, notes = build_config(args, run_dir, reference)
+    writer = sensor_writer(run_dir, run_id=run_id, forbidden_roots=[reference, *pythonpath_roots], overwrite=False,
+                          source={"kind": "sensor_export", "config_name": args.config_name, "task_id": "sensor_export",
+                                  "profile": None, "unsupported_tasks": [], "checkpoint": None,
+                                  "checkpoint_sha256": None, "capture_level": "sensors",
+                                  "capture_code_version": CAPTURE_CODE_VERSION, "notes": ""})
+    for n in notes:
+        writer.add_note(n)
+    writer.add_note("run_capture --no-model: sensor points as loaded by the config's Loomy data module; no model, "
+                    "no detections; ego_pose not exported (identity); camera calibration not exported")
+    specs: dict[str, dict] = {}
+    taken: set[str] = set()
+    seq_ids: dict[str, str] = {}
+    counters: dict[str, int] = {}
+    classes: list[str] = []
+    n = 0
+    try:
+        for seq_name, src_idx, batch in iterate_batches(config, args):
+            if seq_name not in seq_ids:
+                seq_ids[seq_name] = sanitize_seq_id(seq_name, taken)
+                writer.begin_sequence(seq_ids[seq_name], name=seq_name)
+            sid_seq = seq_ids[seq_name]
+            clouds: dict[str, tuple] = {}
+            for member, (sid, kind) in SENSOR_STREAMS.items():
+                key = getattr(InputDataId, member, None)
+                if key is None or key not in batch:
+                    continue
+                data = batch[key][ValueKey.DATA]
+                if type(data).__name__ == "VoxelizedPointCloud":
+                    writer.add_note(f"{sid}: pre-voxelized input, not exported")
+                    continue
+                pc, pf = data[0], data[1]   # (point_cloud [B,N,3], point_features [B,N,F]) as in check_lidar_nan
+                xyz, feats = _to_lists(pc[0]), _to_lists(pf[0])
+                num_f = len(feats[0]) if feats else 0
+                if sid not in specs:
+                    names, note = field_names(kind, _loader_features(config, kind), num_f)
+                    if note:
+                        writer.add_note(note)
+                    specs[sid] = sensor_spec(sid, kind, names, f"InputDataId.{member}")
+                rows = real_rows(xyz, feats)
+                mx = args.max_lidar_points if kind == "lidar" else None
+                rows, stride = subsample(rows, mx)
+                if stride > 1:
+                    specs[sid]["subsampled_stride_max"] = max(stride, specs[sid].get("subsampled_stride_max", 1))
+                clouds[sid] = (args.lidar_dtype if kind == "lidar" else "f32", rows, len(specs[sid]["fields"]))
+            gt, ts = extract_gt(batch)
+            idx = counters.get(sid_seq, 0)
+            counters[sid_seq] = idx + 1
+            write_sensor_frame(writer, sid_seq, idx, ts, gt, None, clouds, {"source_frame_idx": src_idx})
+            n += 1
+            if n % 10 == 0:
+                writer.update_model(**placeholder_model(classes, None, args.config_name, list(specs.values())))
+                writer.flush_manifest()
+    finally:
+        try:
+            from .run_capture import task_config  # noqa: F401
+            tasks = config.multi_task_collection().trainable_tasks_and_dependencies()[0]
+            for t in tasks:
+                if hasattr(t, "_build_class_names_to_ids"):
+                    from .convert import classes_from_mapping
+                    classes = classes_from_mapping(t._build_class_names_to_ids())
+                    break
+        except Exception as e:  # noqa: BLE001
+            writer.add_note(f"classes not resolved: {type(e).__name__}: {e}")
+        writer.update_model(**placeholder_model(classes, None, args.config_name, list(specs.values())))
+        writer.add_note(f"frames exported: {n}")
+        writer.finalize()
+    with open(run_dir / "_env" / "sensor_specs.json", "w", encoding="utf-8") as fh:
+        json.dump(list(specs.values()), fh, indent=1)
+    print(f"sensor bundle written: {run_dir} ({n} frames, sensors {sorted(specs)})")
+    print("NEXT: run `py -I -B tools/integrity/integrity.py verify` against the reference checkout.")
+    return 0

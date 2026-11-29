@@ -181,6 +181,53 @@ All additions are **optional**. Writers set `schema_version: "1.1.0"`. Readers a
 ### Frame additions (optional)
 - **`aux_detections`:** `[{"head": "camera_focal|radar_bev", "camera_id"?, "cls", "score", "center"?, "size"?, "yaw"?, "box2d"?}]`. Auxiliary-head outputs when `camera_heads` / radar head exist. Display only; not matched.
 
+## Schema 1.2: sensor data
+
+All additions are **optional** (minor bump). Writers that add sensor points set `schema_version: "1.2.0"`; 1.0/1.1 readers ignore the new fields and tensors. Producers: `run_capture --no-model` (sensor export through the config's Loomy data module, `adapters/capture/gtdebug_capture/sensor_export.py`), model captures (later), and `tools/synth/make_synthetic_run.py --sensors`. Reader: the sensor player (`backend/gtdebug_backend/ext/player.py`).
+
+### `manifest.model.sensors`
+```json
+[
+  {"id": "radar", "kind": "radar", "frame": "vehicle", "tensor": "s0.radar.points",
+   "fields": [{"name": "x", "unit": "m", "description": "vehicle frame"}, {"name": "y", "unit": "m"}, {"name": "z", "unit": "m"},
+              {"name": "radial_velocity_over_ground", "unit": "m/s", "description": "ego-motion compensated Doppler"},
+              {"name": "rcs", "unit": "dBsm"}, {"name": "delta_t", "unit": "s"}, {"name": "device_role", "unit": "id"}],
+   "devices": [{"role": 0, "id": "front", "mount": [3.7, 0.0, 0.5], "yaw_deg": 0.0, "fov_deg": 120, "max_range_m": 200}]},
+  {"id": "lidar", "kind": "lidar", "frame": "vehicle", "tensor": "s0.lidar.points",
+   "fields": [{"name": "x"}, {"name": "y"}, {"name": "z"}, {"name": "intensity", "unit": "0..255"}, {"name": "delta_t", "unit": "s"}],
+   "mount": [1.0, 0.0, 2.0], "resolution": {"azimuth_deg": 0.5, "elevation_deg": 0.45}},
+  {"id": "tv_front", "kind": "camera", "camera_id": "tv_front", "fields": []}
+]
+```
+- `id`: `[A-Za-z0-9_-]`, unique. `kind`: `lidar | radar | camera` (camera entries only reference `model.cameras`; they have no points).
+- `fields`: the column order of the points tensor. The first three are always `x, y, z` (vehicle frame of the frame, metres); the rest are the loaded features **with the loader's names** (e.g. radar `radial_velocity_over_ground, rcs, delta_t, device_role, device_model`, lidar `intensity, delta_t`), plus any extra PCD field the producer loads (`radial_velocity`, `signal_to_noise_ratio`, quality flags). Strings instead of objects are accepted (`["x", "y", "z", "rcs"]`).
+- `tensor`: default `s0.<id>.points`. `frame`: `vehicle` (the only value so far).
+- Optional: `devices` (radar: `role` = the value in the `device_role` column, mount position, boresight yaw, FOV, range; used for the line of sight and the static-world Doppler curve), `mount` (lidar), `resolution` (lidar angular spacing, used for the expected point count), `notes`, `source`.
+
+### Tensors
+| Name | dtype | Shape | Meaning |
+|---|---|---|---|
+| `s0.<sensor>.points` | f32 (or f16) | [K, F] | K real points (loader padding removed), F = `len(fields)`; NaN = missing value (e.g. the Loomy lidar `delta_t`, F-58) |
+| `synthetic.s0.<sensor>.points.tag` | u8 | [K] | synthetic runs only: what produced each point (`manifest.synthetic.point_tags`); for testing hints |
+
+K may differ per frame (and be 0, shape `[0, F]`). f16 halves the size (resolution 0.06 m at 100 m; fine for display, not for metrology).
+
+### Frame additions (optional)
+- `gt` may be an empty list for runs without labels (no-GT runs). Detections may be empty (`--no-model`).
+- `ego_motion`: `{"velocity": [vx, vy], "yaw_rate": w, "source": "..."}` in current ego axes (m/s, rad/s). Without it the player uses the ego-pose finite difference, else a least-squares fit of `v_r_og - v_r = v_s . u` over the radar points (needs the raw `radial_velocity`).
+- `sensor_stats`: `{"points": {sensor: K}}` (small aggregates for run-level plots).
+
+### Sensor player API (`/api/x/player/...`, GET)
+| Path | Returns |
+|---|---|
+| `runs/{run}/sensors` | normalised sensor specs (+ first-frame dtype/shape), `has_gt`, classes, synthetic tag names, derived-quantity catalogue |
+| `runs/{run}/frames/{seq}/{i}/points [sensor, format=bin\|json, derived=1, fields, max]` | `bin`: `GTPC` + u32 header length + JSON header (padded to 4 bytes) + float32 columns `[C][K]`; `json`: `{columns, rows}` (≤ 10000 rows) |
+| `.../point [sensor, i]` | raw fields, derived quantities, point context, containing GT box, hints |
+| `.../box [kind=gt\|det, id]`, `.../boxes [kind, min_score]` | per-box point statistics (counts per sensor, RCS/SNR/intensity stats, Doppler consistency, expected lidar points) + hints |
+| `.../stats/hist`, `.../stats/scatter` | histogram / 2D binned scatter of any raw or derived field, `group`, `where`, `scope=frame\|seq`, `curve=static` |
+| `fields`, `hints` | field catalogue; `knowledge/sensor_hints.json` |
+| `.../summary` | per-sensor counts, ego motion, ground model, static boundary |
+
 ## Workbench HTTP API (backend v1)
 
 Base `http://127.0.0.1:8765`. JSON unless noted. Query params in brackets.
