@@ -1,0 +1,103 @@
+/* Design tokens. Dark is the default; [data-theme="light"] overrides. Canvas code reads these via
+   getComputedStyle (js/core/colors.js), so both DOM and canvas follow the theme. */
+:root {
+  --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+  --fs-xs: 10.5px;
+  --fs-sm: 11.5px;
+  --fs-md: 12.5px;
+  --fs-lg: 14px;
+  --radius: 4px;
+  --radius-sm: 3px;
+  --gap: 8px;
+  --gap-sm: 4px;
+  --topbar-h: 44px;
+  --bottombar-h: 46px;
+  --nav-w: 172px;
+  --inspector-w: 320px;
+  --row-h: 24px;
+
+  --bg: #0b0e13;
+  --bg-1: #11151c;
+  --bg-2: #171c25;
+  --bg-3: #1f2632;
+  --border: #283040;
+  --border-strong: #38435a;
+  --text: #d7dde5;
+  --text-dim: #8a96a6;
+  --text-faint: #5f6a7a;
+  --accent: #4ea1ff;
+  --accent-ink: #06121f;
+  --focus: #7cc4ff;
+  --select: #ffd166;
+  --hover-ink: #ffffff;
+
+  --tp: #3ecf8e;
+  --fp: #ff5c5c;
+  --fn: #ffa94d;
+  --below: #6b7686;
+  --ignored: #8f8f8f;
+  --gt: #c3cad4;
+  --learned: #4ea1ff;
+  --memory: #c58cff;
+  --warn: #ffb020;
+  --err: #ff5c5c;
+  --ok: #3ecf8e;
+  --hyp: #e7a6ff;
+
+  --canvas-bg: #0d1117;
+  --canvas-grid: #1a212b;
+  --canvas-grid-strong: #2b3544;
+
+  --cls-0: #4ea1ff; --cls-1: #ffa94d; --cls-2: #3ecf8e; --cls-3: #ff6b9a;
+  --cls-4: #c58cff; --cls-5: #ffd166; --cls-6: #5ad1e6; --cls-7: #b0b8c4;
+  --layer-0: #5ad1e6; --layer-1: #4ea1ff; --layer-2: #c58cff; --layer-3: #ff6b9a; --layer-4: #ffd166; --layer-5: #3ecf8e;
+  --sensor-0: #4ea1ff; --sensor-1: #5ad1e6; --sensor-2: #3ecf8e; --sensor-3: #a3d977;
+  --sensor-4: #ffd166; --sensor-5: #ff8f5c; --sensor-6: #ff6b9a; --sensor-7: #c58cff;
+
+  --shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --bg: #f3f5f8;
+  --bg-1: #ffffff;
+  --bg-2: #f7f8fa;
+  --bg-3: #e9edf2;
+  --border: #d5dbe3;
+  --border-strong: #b7c0cc;
+  --text: #1b2330;
+  --text-dim: #5a6576;
+  --text-faint: #8b95a3;
+  --accent: #1f6fd1;
+  --accent-ink: #ffffff;
+  --focus: #1f6fd1;
+  --select: #c98a00;
+  --hover-ink: #000000;
+
+  --tp: #13915a;
+  --fp: #d93636;
+  --fn: #d0730f;
+  --below: #8a94a3;
+  --ignored: #8f8f8f;
+  --gt: #44505f;
+  --learned: #1f6fd1;
+  --memory: #8a3fd1;
+  --warn: #b77800;
+  --err: #d93636;
+  --ok: #13915a;
+  --hyp: #8a3fd1;
+
+  --canvas-bg: #fbfcfd;
+  --canvas-grid: #e8ecf1;
+  --canvas-grid-strong: #c9d1dc;
+
+  --cls-0: #1f6fd1; --cls-1: #d0730f; --cls-2: #13915a; --cls-3: #c2185b;
+  --cls-4: #8a3fd1; --cls-5: #a07900; --cls-6: #0f8aa0; --cls-7: #5a6576;
+  --layer-0: #0f8aa0; --layer-1: #1f6fd1; --layer-2: #8a3fd1; --layer-3: #c2185b; --layer-4: #a07900; --layer-5: #13915a;
+  --sensor-0: #1f6fd1; --sensor-1: #0f8aa0; --sensor-2: #13915a; --sensor-3: #5f8f1f;
+  --sensor-4: #a07900; --sensor-5: #d0590f; --sensor-6: #c2185b; --sensor-7: #8a3fd1;
+
+  --shadow: 0 6px 24px rgba(20, 30, 50, 0.18);
+  color-scheme: light;
+}

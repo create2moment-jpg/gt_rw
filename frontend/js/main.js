@@ -1,0 +1,473 @@
+// @ts-check
+/**
+ * App shell: API client (real or mock), store, router, top bar (run / run B / sequence / frame
+ * transport / layer / thresholds), left navigation, lazily mounted tabs, right inspector, bottom
+ * frame timeline, keyboard shortcuts, playback and selection-follow on frame change.
+ */
+import { h, clear, debounce, isAbortError } from './core/util.js';
+import { createStore } from './core/store.js';
+import { startRouter } from './core/router.js';
+import { bus } from './core/events.js';
+import { frameList, stepFrame, modelInfo } from './core/frameIndex.js';
+import { carrySelection } from './core/selection.js';
+import { invalidatePalette, palette } from './core/colors.js';
+import { installShortcuts } from './core/keyboard.js';
+import { createClientFromLocation } from './api/client.js';
+import { DataService } from './api/data.js';
+import { TABS, TAB_IDS, DEFAULT_TAB, tabDef } from './tabs/registry.js';
+import { mountInspector } from './components/Inspector.js';
+import { Timeline } from './components/Timeline.js';
+import { loading, errorBox, badge } from './components/ui.js';
+
+/** @typedef {import('./tabs/registry.js').AppContext} AppContext */
+/** @typedef {import('./core/store.js').AppState} AppState */
+
+const THEME_KEY = 'gtwb.theme';
+
+function loadTheme() {
+  try {
+    const t = localStorage.getItem(THEME_KEY);
+    if (t === 'light' || t === 'dark') return t;
+  } catch {
+    /* ignore */
+  }
+  return 'dark';
+}
+
+/** @param {'dark' | 'light'} t */
+function applyTheme(t) {
+  document.documentElement.dataset.theme = t;
+  try {
+    localStorage.setItem(THEME_KEY, t);
+  } catch {
+    /* ignore */
+  }
+  invalidatePalette();
+}
+
+/** @param {string} id */
+function $(id) {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`#${id} missing in index.html`);
+  return el;
+}
+
+async function boot() {
+  const { client, forceMock } = createClientFromLocation();
+  const store = createStore({ theme: /** @type {'dark' | 'light'} */ (loadTheme()) });
+  applyTheme(store.getState().theme);
+  const data = new DataService(client, store);
+  /** @type {Map<string, Record<string, any>>} */
+  const tabStates = new Map();
+  /** @type {AppContext} */
+  const ctx = {
+    store, data, client, bus,
+    navigate: (tab, patch = {}) => store.set({ ...patch, tab }),
+    tabState: (id) => {
+      let s = tabStates.get(id);
+      if (!s) tabStates.set(id, (s = {}));
+      return s;
+    },
+  };
+  /** @type {any} */ (window).gtwb = ctx; // debugging handle
+
+  const workspace = $('workspace');
+  workspace.append(loading('Connecting to the backend…'));
+  await client.init({
+    forceMock,
+    createMock: async () => new (await import('./api/mock.js')).MockBackend(),
+  });
+  bus.emit('mode', client.mode);
+  const banner = $('banner');
+  if (client.mode === 'mock') {
+    banner.hidden = false;
+    banner.textContent = forceMock
+      ? 'MOCK mode: synthetic data generated in the browser (?mock=1). Nothing shown is model output.'
+      : 'Backend unreachable at /api/health: showing synthetic MOCK data generated in the browser. Start backend/run_backend.py and reload.';
+  }
+
+  startRouter(store, { validTabs: TAB_IDS, defaultTab: DEFAULT_TAB });
+
+  // ---------------- top bar ----------------
+  const topbar = $('topbar');
+  const runSel = /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Run A', title: 'Run (A)' }));
+  const runBSel = /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Run B', title: 'Run B for comparison' }));
+  const seqSel = /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Sequence' }));
+  const slider = /** @type {HTMLInputElement} */ (h('input', { type: 'range', class: 'range frame-slider', min: '0', max: '0', step: '1', value: '0', 'aria-label': 'Frame' }));
+  const frameInput = /** @type {HTMLInputElement} */ (h('input', { type: 'number', class: 'num', min: '0', step: '1', style: 'width:64px', 'aria-label': 'Frame index' }));
+  const frameInfo = h('span', { class: 'frame-info mono' });
+  const playBtn = h('button', { class: 'btn btn-icon', title: 'Play / pause (Space)', 'aria-label': 'Play' }, '▶');
+  const layerSeg = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Decoder layer ([ ])' });
+  const scoreInput = /** @type {HTMLInputElement} */ (h('input', { type: 'number', class: 'num', min: '0', max: '1', step: '0.05', style: 'width:58px', 'aria-label': 'Score threshold', title: 'score_thr: analysis threshold sent to the backend' }));
+  const distInput = /** @type {HTMLInputElement} */ (h('input', { type: 'number', class: 'num', min: '0.1', max: '10', step: '0.5', style: 'width:52px', 'aria-label': 'Distance threshold', title: 'dist_thr: centre-distance matching threshold (m)' }));
+  const modeBadge = client.mode === 'mock' ? badge('MOCK', 'warn', 'Synthetic data generated in the browser') : badge('API', 'tp', `Backend ${client.base || location.origin} ${client.health && client.health.version ? 'v' + client.health.version : ''}`);
+  const themeBtn = h('button', { class: 'btn btn-icon', title: 'Toggle theme (t)', 'aria-label': 'Toggle theme' }, '◐');
+  const helpBtn = h('button', { class: 'btn btn-icon', title: 'Keyboard shortcuts (?)', 'aria-label': 'Keyboard shortcuts' }, '?');
+  const btn = (/** @type {string} */ label, /** @type {string} */ title, /** @type {() => void} */ fn) => h('button', { class: 'btn btn-icon', title, 'aria-label': title, onclick: fn }, label);
+
+  topbar.append(
+    h('div', { class: 'brand', title: 'GT Observability Workbench' }, h('span', { class: 'brand-mark' }, 'GT'), h('span', { class: 'brand-name' }, 'Observability Workbench')),
+    h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'run'), runSel),
+    h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'B'), runBSel),
+    h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'seq'), seqSel),
+    h('div', { class: 'transport' },
+      btn('⏮', 'First frame (Home)', () => stepTo('first')),
+      btn('◀', 'Previous frame (←)', () => step(-1)),
+      playBtn,
+      btn('▶▏', 'Next frame (→)', () => step(1)),
+      btn('⏭', 'Last frame (End)', () => stepTo('last')),
+      slider, frameInput, frameInfo),
+    h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'layer'), layerSeg),
+    h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'score≥'), scoreInput),
+    h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'dist<'), distInput),
+    h('span', { class: 'spacer' }),
+    modeBadge, themeBtn, helpBtn,
+  );
+
+  /** @type {any[]} */
+  let runs = [];
+  /** @type {any} */
+  let manifest = null;
+  let runBDefaulted = false;
+  const frames = () => frameList(manifest, store.getState().seq);
+
+  /** @param {number} delta */
+  const step = (delta) => {
+    const s = store.getState();
+    const fl = frames();
+    if (!fl.length) return;
+    store.set({ frame: stepFrame(fl, s.frame, delta) });
+  };
+  /** @param {'first' | 'last'} where */
+  const stepTo = (where) => {
+    const fl = frames();
+    if (fl.length) store.set({ frame: where === 'first' ? fl[0] : fl[fl.length - 1] });
+  };
+
+  runSel.addEventListener('change', () => store.set({ run: runSel.value || null }));
+  runBSel.addEventListener('change', () => store.set({ runB: runBSel.value || null }));
+  seqSel.addEventListener('change', () => store.set({ seq: seqSel.value || null }));
+  const sliderSet = debounce((/** @type {number} */ pos) => {
+    const fl = frames();
+    if (fl[pos] !== undefined) store.set({ frame: fl[pos] });
+  }, 30);
+  slider.addEventListener('input', () => sliderSet(Number(slider.value)));
+  frameInput.addEventListener('change', () => {
+    const v = Number(frameInput.value);
+    const fl = frames();
+    if (fl.includes(v)) store.set({ frame: v });
+    else if (fl.length) store.set({ frame: stepFrame(fl, v, 0) });
+  });
+  playBtn.addEventListener('click', () => store.set({ playing: !store.getState().playing }));
+  scoreInput.addEventListener('change', () => {
+    const v = Number(scoreInput.value);
+    if (Number.isFinite(v) && v >= 0 && v <= 1) store.setFilters({ scoreThr: v });
+  });
+  distInput.addEventListener('change', () => {
+    const v = Number(distInput.value);
+    if (Number.isFinite(v) && v > 0) store.setFilters({ distThr: v });
+  });
+  themeBtn.addEventListener('click', () => store.set({ theme: store.getState().theme === 'dark' ? 'light' : 'dark' }));
+  const help = /** @type {HTMLDialogElement} */ ($('help'));
+  helpBtn.addEventListener('click', () => help.showModal());
+
+  /**
+   * @param {HTMLSelectElement} sel
+   * @param {Array<{value: string, label: string, disabled?: boolean}>} opts
+   * @param {string | null} value
+   */
+  const fillSelect = (sel, opts, value) => {
+    const sig = opts.map((o) => `${o.value}|${o.label}|${o.disabled ? 1 : 0}`).join(';');
+    if (sel.dataset.sig !== sig) {
+      clear(sel);
+      for (const o of opts) sel.append(h('option', { value: o.value, disabled: o.disabled || false }, o.label));
+      sel.dataset.sig = sig;
+    }
+    sel.value = value ?? '';
+  };
+
+  const updateTopbar = () => {
+    const s = store.getState();
+    const runOpts = runs.map((r) => ({ value: r.run_id, label: r.error ? `${r.run_id} (invalid manifest)` : r.run_id, disabled: !!r.error }));
+    fillSelect(runSel, runOpts.length ? runOpts : [{ value: '', label: 'no runs' }], s.run);
+    fillSelect(runBSel, [{ value: '', label: '—' }, ...runOpts.filter((o) => o.value !== s.run)], s.runB);
+    const seqs = manifest ? (manifest.sequences || []).map((/** @type {any} */ x) => ({ value: x.id, label: x.name ? `${x.id} · ${x.name}` : x.id })) : [];
+    fillSelect(seqSel, seqs.length ? seqs : [{ value: '', label: '—' }], s.seq);
+    const fl = frames();
+    slider.max = String(Math.max(0, fl.length - 1));
+    const pos = fl.indexOf(s.frame);
+    if (document.activeElement !== slider) slider.value = String(Math.max(0, pos));
+    if (document.activeElement !== frameInput) frameInput.value = String(s.frame);
+    frameInfo.textContent = fl.length ? `${pos + 1}/${fl.length}` : '—';
+    playBtn.textContent = s.playing ? '⏸' : '▶';
+    playBtn.setAttribute('aria-label', s.playing ? 'Pause' : 'Play');
+    playBtn.classList.toggle('on', s.playing);
+    const L = manifest ? modelInfo(manifest).numLayers : 4;
+    if (layerSeg.childElementCount !== L || layerSeg.dataset.layer !== String(s.layer)) {
+      clear(layerSeg);
+      for (let l = 0; l < L; l++) {
+        layerSeg.append(h('button', { class: `seg-btn ${l === s.layer ? 'on' : ''}`, role: 'radio', 'aria-checked': l === s.layer ? 'true' : 'false', onclick: () => store.set({ layer: l }) }, `L${l}`));
+      }
+      layerSeg.dataset.layer = String(s.layer);
+    }
+    if (document.activeElement !== scoreInput) scoreInput.value = String(s.filters.scoreThr);
+    if (document.activeElement !== distInput) distInput.value = String(s.filters.distThr);
+  };
+  store.subscribe(updateTopbar, (s) => [s.run, s.runB, s.seq, s.frame, s.layer, s.playing, s.filters.scoreThr, s.filters.distThr]);
+
+  // ---------------- runs / manifest validation ----------------
+  const ensureValid = async () => {
+    const s = store.getState();
+    if (!runs.length) return;
+    const valid = runs.filter((r) => !r.error);
+    if (!s.run || !valid.some((r) => r.run_id === s.run)) {
+      if (valid.length) store.set({ run: valid[0].run_id });
+      return; // the subscription re-enters
+    }
+    try {
+      manifest = await data.manifest(s.run);
+    } catch (err) {
+      manifest = null;
+      bus.emit('toast', { message: `Manifest of ${s.run} failed: ${/** @type {any} */ (err).message}`, kind: 'error' });
+      updateTopbar();
+      return;
+    }
+    const cur = store.getState();
+    if (cur.run !== s.run) return;
+    /** @type {Partial<AppState>} */
+    const patch = {};
+    const seqs = (manifest.sequences || []).map((/** @type {any} */ x) => x.id);
+    let seq = cur.seq;
+    if (!seq || !seqs.includes(seq)) {
+      seq = seqs[0] ?? null;
+      patch.seq = seq;
+    }
+    const fl = frameList(manifest, seq);
+    if (fl.length && !fl.includes(cur.frame)) patch.frame = stepFrame(fl, cur.frame, 0);
+    const L = modelInfo(manifest).numLayers;
+    if (cur.layer > L - 1 || cur.layer < 0) patch.layer = L - 1;
+    if (cur.runB && (cur.runB === cur.run || !valid.some((r) => r.run_id === cur.runB))) patch.runB = null;
+    if (!runBDefaulted) {
+      runBDefaulted = true;
+      const other = valid.find((r) => r.run_id !== cur.run);
+      if (!cur.runB && other) patch.runB = other.run_id;
+    }
+    if (Object.keys(patch).length) store.set(patch);
+    updateTopbar();
+    requestMarkers();
+  };
+  // Timeline markers are set up further below; until then this is a no-op (avoids a TDZ error
+  // when ensureValid runs during boot before `loadMarkers` is initialised).
+  /** @type {() => void} */
+  let requestMarkers = () => {};
+  store.subscribe(() => { ensureValid(); }, (s) => [s.run, s.seq, s.runB]);
+
+  try {
+    runs = await client.runs();
+    if (!Array.isArray(runs)) runs = [];
+  } catch (err) {
+    runs = [];
+    clear(workspace);
+    workspace.append(errorBox(err, () => location.reload()));
+  }
+  // ensureValid also defaults run B once to another valid run (handy for Compare / Overview deltas).
+  await ensureValid();
+  updateTopbar();
+
+  // ---------------- navigation + tabs ----------------
+  const nav = $('nav');
+  for (const t of TABS) {
+    nav.append(h('button', { class: 'nav-btn', dataset: { tab: t.id }, title: `${t.title} (${t.key})`, onclick: () => store.set({ tab: t.id }) },
+      h('span', { class: 'nav-key' }, t.key), h('span', { class: 'nav-label' }, t.label)));
+  }
+  const updateNav = () => {
+    const s = store.getState();
+    for (const b of Array.from(nav.querySelectorAll('.nav-btn'))) {
+      const on = /** @type {HTMLElement} */ (b).dataset.tab === s.tab;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-current', on ? 'page' : 'false');
+    }
+    document.title = `${tabDef(s.tab).label} · GT Workbench`;
+  };
+  /** @type {{id: string, inst: import('./tabs/registry.js').TabInstance} | null} */
+  let current = null;
+  let token = 0;
+  /** @param {string} id */
+  const showTab = async (id) => {
+    const my = ++token;
+    if (current) {
+      try { current.inst.unmount(); } catch (e) { console.error(e); }
+      current = null;
+    }
+    clear(workspace);
+    workspace.append(loading(`Loading ${tabDef(id).label}…`));
+    try {
+      const mod = await tabDef(id).load();
+      if (my !== token) return;
+      clear(workspace);
+      const host = h('div', { class: 'tab-host' });
+      workspace.append(host);
+      current = { id, inst: mod.mount(host, ctx) };
+    } catch (err) {
+      if (my !== token || isAbortError(err)) return;
+      console.error(err);
+      clear(workspace);
+      workspace.append(errorBox(err, () => showTab(id)));
+    }
+    updateNav();
+  };
+  store.subscribe(() => showTab(store.getState().tab), (s) => [s.tab]);
+  updateNav();
+  showTab(store.getState().tab);
+
+  // ---------------- inspector ----------------
+  const inspector = mountInspector($('inspector'), ctx);
+
+  // ---------------- bottom timeline ----------------
+  const tl = new Timeline($('bottombar'), { height: 44, onSeek: (f) => store.set({ frame: f }), ariaLabel: 'Frame timeline (worst frames and bookmarks)' });
+  /** @type {any[]} */
+  let worst = [];
+  const drawMarkers = () => {
+    const s = store.getState();
+    const pal = palette();
+    const fl = frames();
+    tl.setFrames(fl);
+    tl.setCursor(s.frame);
+    const mine = worst.filter((w) => w.seq_id === s.seq);
+    const mx = Math.max(1, ...mine.map((w) => (w.fp || 0) + (w.fn || 0)));
+    const marks = mine.map((w) => ({ frame: w.index, value: ((w.fp || 0) + (w.fn || 0)) / mx, color: (w.fp || 0) >= (w.fn || 0) ? pal.fp : pal.fn, title: `FP ${w.fp} FN ${w.fn} (worst frames)` }));
+    for (const b of s.session.bookmarks) if (b.run === s.run && b.seq === s.seq) marks.push({ frame: b.frame, value: 0.35, color: pal.select, title: `bookmark${b.note ? ': ' + b.note : ''}` });
+    tl.setMarkers(marks);
+  };
+  /** @type {AbortController | null} */
+  let markCtl = null;
+  const loadMarkers = debounce(async () => {
+    const s = store.getState();
+    drawMarkers();
+    if (!s.run) return;
+    if (markCtl) markCtl.abort();
+    markCtl = new AbortController();
+    try {
+      const sum = await data.summary(s.run, markCtl.signal);
+      worst = (sum && sum.worst_frames) || [];
+      drawMarkers();
+    } catch (e) {
+      if (!isAbortError(e)) worst = [];
+    }
+  }, 200);
+  requestMarkers = () => loadMarkers();
+  store.subscribe(() => loadMarkers(), (s) => [s.run, s.filters.scoreThr, s.filters.distThr]);
+  store.subscribe(() => drawMarkers(), (s) => [s.seq, s.frame, s.session.bookmarks]);
+  loadMarkers();
+
+  // ---------------- selection follows frame changes ----------------
+  store.subscribe((s, prev) => {
+    const selKeys = /** @type {const} */ (['selectedDet', 'selectedQuery', 'selectedTrack', 'selectedGt']);
+    const selChanged = selKeys.some((k) => s[k] !== prev[k]);
+    if (selChanged) return; // the same update chose a selection for the new frame
+    if (s.run !== prev.run || s.seq !== prev.seq) {
+      if (prev.run !== null) store.clearSelection();
+      return;
+    }
+    if (s.frame === prev.frame) return;
+    const sel = { selectedDet: s.selectedDet, selectedQuery: s.selectedQuery, selectedTrack: s.selectedTrack, selectedGt: s.selectedGt };
+    if (selKeys.every((k) => sel[k] === null) || !s.run || !s.seq) return;
+    const run = s.run, seq = s.seq, from = prev.frame, to = s.frame;
+    const fl = frames();
+    const stepN = fl.indexOf(to) - fl.indexOf(from);
+    Promise.all([data.frame(run, seq, from), data.frame(run, seq, to)]).then(([oldF, newF]) => {
+      const cur = store.getState();
+      if (cur.run !== run || cur.seq !== seq || cur.frame !== to) return;
+      if (selKeys.some((k) => cur[k] !== sel[k])) return;
+      const nl = manifest ? modelInfo(manifest).numLearned : 896;
+      store.set(carrySelection(sel, oldF, newF, nl, stepN));
+    }).catch(() => {});
+  }, (s) => [s.run, s.seq, s.frame]);
+
+  // ---------------- playback ----------------
+  let playing = false;
+  const playLoop = async () => {
+    if (playing) return;
+    playing = true;
+    while (store.getState().playing) {
+      const s = store.getState();
+      const fl = frames();
+      const next = stepFrame(fl, s.frame, 1);
+      if (!s.run || !s.seq || next === s.frame) {
+        store.set({ playing: false });
+        break;
+      }
+      try {
+        await data.frame(s.run, s.seq, next); // wait until the next frame is loaded
+      } catch {
+        store.set({ playing: false });
+        break;
+      }
+      if (!store.getState().playing) break;
+      store.set({ frame: next });
+      data.prefetchAround(false);
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    playing = false;
+  };
+  store.subscribe(() => { if (store.getState().playing) playLoop(); }, (s) => [s.playing]);
+  store.subscribe(() => data.prefetchAround(false), (s) => [s.run, s.seq, s.frame]);
+
+  // ---------------- theme ----------------
+  store.subscribe(() => {
+    applyTheme(store.getState().theme);
+    bus.emit('theme', store.getState().theme);
+    showTab(store.getState().tab); // canvases read the palette when drawing
+    inspector.refresh();
+    drawMarkers();
+  }, (s) => [s.theme]);
+
+  // ---------------- toasts ----------------
+  const toasts = $('toasts');
+  bus.on('toast', (/** @type {any} */ t) => {
+    const el = h('div', { class: `toast toast-${t.kind || 'info'}`, role: t.kind === 'error' ? 'alert' : 'status' }, t.message);
+    toasts.append(el);
+    setTimeout(() => el.remove(), t.kind === 'error' ? 7000 : 3500);
+  });
+
+  // ---------------- keyboard ----------------
+  installShortcuts({
+    step,
+    jump: stepTo,
+    togglePlay: () => store.set({ playing: !store.getState().playing }),
+    layer: (d) => {
+      const L = manifest ? modelInfo(manifest).numLayers : 4;
+      store.set({ layer: Math.max(0, Math.min(L - 1, store.getState().layer + d)) });
+    },
+    focusSearch: () => {
+      const el = /** @type {HTMLInputElement | null} */ (workspace.querySelector('[data-search]'));
+      if (el) {
+        el.focus();
+        el.select();
+      }
+    },
+    clearSelection: () => {
+      if (help.open) help.close();
+      else store.clearSelection();
+    },
+    tabKey: (k) => {
+      const t = TABS.find((x) => x.key === k);
+      if (t) store.set({ tab: t.id });
+    },
+    bookmark: async () => {
+      const m = await import('./tabs/sessions.js');
+      m.addBookmark(ctx);
+    },
+    toggleTheme: () => store.set({ theme: store.getState().theme === 'dark' ? 'light' : 'dark' }),
+    help: () => (help.open ? help.close() : help.showModal()),
+  });
+}
+
+boot().catch((err) => {
+  console.error(err);
+  const ws = document.getElementById('workspace');
+  if (ws) {
+    clear(ws);
+    ws.append(errorBox(err, () => location.reload()));
+  }
+});

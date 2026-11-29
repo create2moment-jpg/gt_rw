@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GT Observability Workbench</title>
+  <!-- Served by the backend: page at "/", assets under "/static/". A static <base> (not a script)
+       so the browser's preload scanner resolves asset URLs correctly on the first request. -->
+  <base href="/static/">
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/layout.css">
+  <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/tabs.css">
+  <script type="module" src="js/main.js"></script>
+</head>
+<body>
+  <button class="skip-link" type="button" onclick="document.getElementById('workspace').focus()">Skip to workspace</button>
+  <div class="app">
+    <header id="topbar" class="topbar" role="banner"></header>
+    <div id="banner" class="banner" role="status" hidden></div>
+    <nav id="nav" class="sidenav" aria-label="Tabs"></nav>
+    <main id="workspace" class="workspace" tabindex="-1"></main>
+    <aside id="inspector" class="inspector" aria-label="Inspector"></aside>
+    <footer id="bottombar" class="bottombar" aria-label="Frame timeline"></footer>
+  </div>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <dialog id="help" class="help" aria-label="Keyboard shortcuts">
+    <h2>Keyboard shortcuts</h2>
+    <table class="tbl compact">
+      <tbody>
+        <tr><td><kbd>&larr;</kbd> <kbd>&rarr;</kbd></td><td>previous / next frame (<kbd>Shift</kbd>: 10 frames)</td></tr>
+        <tr><td><kbd>Home</kbd> <kbd>End</kbd></td><td>first / last frame</td></tr>
+        <tr><td><kbd>Space</kbd></td><td>play / pause</td></tr>
+        <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>previous / next decoder layer</td></tr>
+        <tr><td><kbd>/</kbd></td><td>focus the search box of the current tab</td></tr>
+        <tr><td><kbd>Esc</kbd></td><td>clear selection / leave input</td></tr>
+        <tr><td><kbd>1</kbd>&hellip;<kbd>9</kbd>, <kbd>0</kbd></td><td>switch tab</td></tr>
+        <tr><td><kbd>b</kbd></td><td>bookmark current selection</td></tr>
+        <tr><td><kbd>t</kbd></td><td>toggle dark / light theme</td></tr>
+        <tr><td><kbd>?</kbd></td><td>this help</td></tr>
+        <tr><td>BEV</td><td>wheel zoom once focused (click it) or with <kbd>Ctrl</kbd>; otherwise the wheel scrolls the page; drag pan, double-click or <kbd>0</kbd> fit, <kbd>+</kbd>/<kbd>-</kbd> zoom (when focused)</td></tr>
+        <tr><td>Tables</td><td><kbd>&uarr;</kbd>/<kbd>&darr;</kbd>, <kbd>PgUp</kbd>/<kbd>PgDn</kbd>, <kbd>Enter</kbd>; click headers to sort</td></tr>
+        <tr><td>Track lanes</td><td>wheel scroll rows, <kbd>Ctrl</kbd>+wheel zoom frames, <kbd>Shift</kbd>+wheel pan</td></tr>
+      </tbody>
+    </table>
+    <p class="hint">Labels: <span class="kind kind-observation">observation</span> computed value, <span class="kind kind-correlation">correlation</span> statistic over many objects, <span class="kind kind-hypothesis">hypothesis</span> suggested explanation.</p>
+    <form method="dialog"><button class="btn">Close</button></form>
+  </dialog>
+</body>
+</html>

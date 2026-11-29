@@ -1,0 +1,235 @@
+// @ts-check
+/**
+ * Helpers shared by tabs: frame watching with cancellation, linked picking, filter toolbar,
+ * hypothesis verdicts, small formatting helpers.
+ */
+import { h, clear, debounce, isAbortError, fmt } from '../core/util.js';
+import { linkFromDetection, linkFromGt, linkFromQuery, linkFromTrack } from '../core/selection.js';
+import { DET_STATUSES, GT_STATUSES } from '../core/filters.js';
+import { palette, statusColor, classColor } from '../core/colors.js';
+import { loading, empty, errorBox, chips, segmented, badge } from '../components/ui.js';
+
+/** @typedef {import('./registry.js').AppContext} AppContext */
+/** @typedef {import('../api/data.js').FrameBundle} FrameBundle */
+/** @typedef {import('../core/store.js').AppState} AppState */
+
+/**
+ * Reload when run/seq/frame/thresholds (and optional extra keys) change. Aborts stale loads.
+ * @param {AppContext} ctx
+ * @param {(b: FrameBundle, signal: AbortSignal) => void} onLoad
+ * @param {{tensors?: boolean, keys?: (s: AppState) => any[], run?: (s: AppState) => string | null,
+ *          onState?: (state: 'loading' | 'ready' | 'error' | 'empty', err?: any) => void, debounceMs?: number}} [opts]
+ */
+export function watchFrame(ctx, onLoad, opts = {}) {
+  /** @type {AbortController | null} */
+  let ctl = null;
+  let disposed = false;
+  /** @param {AppState} s */
+  const keyOf = (s) => [s.run, s.seq, s.frame, s.filters.scoreThr, s.filters.distThr, ...(opts.keys ? opts.keys(s) : [])];
+  const run = async () => {
+    if (ctl) ctl.abort();
+    ctl = new AbortController();
+    const signal = ctl.signal;
+    opts.onState && opts.onState('loading');
+    try {
+      const s = ctx.store.getState();
+      const b = await ctx.data.current({ signal, tensors: opts.tensors !== false, run: opts.run ? opts.run(s) : undefined });
+      if (signal.aborted || disposed) return;
+      if (!b) {
+        opts.onState && opts.onState('empty');
+        return;
+      }
+      opts.onState && opts.onState('ready');
+      onLoad(b, signal);
+    } catch (err) {
+      if (isAbortError(err) || disposed) return;
+      console.error(err);
+      opts.onState && opts.onState('error', err);
+    }
+  };
+  const load = debounce(run, opts.debounceMs ?? 20);
+  const unsub = ctx.store.subscribe(() => load(), keyOf);
+  run();
+  return {
+    dispose() {
+      disposed = true;
+      unsub();
+      load.cancel();
+      if (ctl) ctl.abort();
+    },
+    reload: () => run(),
+  };
+}
+
+/**
+ * Overlay element that renders loading / empty / error states over a tab body while keeping
+ * stale content visible during quick frame changes.
+ * @param {HTMLElement} host positioned container
+ * @param {() => void} [retry]
+ */
+export function stateOverlay(host, retry) {
+  const el = h('div', { class: 'overlay', hidden: true });
+  host.appendChild(el);
+  /** @type {any} */ let timer = null;
+  let hasContent = false;
+  return {
+    /** @param {'loading' | 'ready' | 'error' | 'empty'} st @param {any} [err] */
+    set(st, err) {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      host.classList.toggle('is-stale', st === 'loading' && hasContent);
+      if (st === 'ready') {
+        hasContent = true;
+        el.hidden = true;
+        clear(el);
+        return;
+      }
+      if (st === 'loading') {
+        if (hasContent) return; // keep stale content; subtle class only
+        timer = setTimeout(() => {
+          clear(el);
+          el.append(loading());
+          el.hidden = false;
+        }, 120);
+        return;
+      }
+      hasContent = false;
+      clear(el);
+      el.append(st === 'empty' ? empty('No run / sequence selected', 'Pick a run in the top bar (or open with ?mock=1).') : errorBox(err, retry));
+      el.hidden = false;
+    },
+  };
+}
+
+/**
+ * Apply a pick from any view (BEV, camera, table) with linked selection.
+ * @param {AppContext} ctx
+ * @param {FrameBundle | null} b
+ * @param {{type: string, id: number} | null} pick
+ */
+export function applyPick(ctx, b, pick) {
+  if (!pick) {
+    ctx.store.clearSelection();
+    return;
+  }
+  if (!b) return;
+  /** @type {any} */
+  let patch = null;
+  if (pick.type === 'det') patch = linkFromDetection(b.frame, pick.id);
+  else if (pick.type === 'gt') patch = linkFromGt(b.frame, pick.id);
+  else if (pick.type === 'query') patch = linkFromQuery(b.frame, pick.id, b.tensors);
+  else if (pick.type === 'track') patch = linkFromTrack(b.frame, pick.id);
+  if (patch) ctx.store.set(patch);
+}
+
+/**
+ * Filter toolbar (classes, statuses, min score, slot type, search). Writes to store.filters.
+ * @param {AppContext} ctx
+ * @param {string[]} classes
+ * @param {{search?: boolean, slotType?: boolean, statuses?: boolean}} [o]
+ */
+export function filterBar(ctx, classes, o = {}) {
+  const root = h('div', { class: 'filterbar', role: 'toolbar', 'aria-label': 'Filters' });
+  let cls = classes;
+  const render = () => {
+    clear(root);
+    const f = ctx.store.getState().filters;
+    const pal = palette();
+    const classes = cls;
+    const clsSet = new Set((f.classes ?? classes.map((_, i) => i)).map(String));
+    root.append(
+      h('span', { class: 'fb-label' }, 'Class'),
+      chips(classes.map((c, i) => ({ value: String(i), label: c, color: classColor(i, pal) })), clsSet, (next) => {
+        const arr = Array.from(next).map(Number).sort((a, b) => a - b);
+        ctx.store.setFilters({ classes: arr.length === classes.length ? null : arr });
+      }, 'Classes'),
+    );
+    if (o.statuses !== false) {
+      const all = Array.from(new Set([...DET_STATUSES, ...GT_STATUSES]));
+      root.append(h('span', { class: 'fb-label' }, 'Status'),
+        chips(all.map((s) => ({ value: s, label: s, color: statusColor(s, pal) })), new Set(f.statuses), (next) => ctx.store.setFilters({ statuses: Array.from(next) }), 'Statuses'));
+    }
+    const minInput = /** @type {HTMLInputElement} */ (h('input', { type: 'range', min: '0', max: '1', step: '0.01', value: String(f.minScore), class: 'range', 'aria-label': 'Minimum display score' }));
+    const minVal = h('span', { class: 'mono fb-val' }, fmt(f.minScore));
+    minInput.addEventListener('input', () => { minVal.textContent = fmt(Number(minInput.value)); });
+    minInput.addEventListener('change', () => ctx.store.setFilters({ minScore: Number(minInput.value) }));
+    root.append(h('label', { class: 'field', title: 'Display-only score floor (analysis threshold is in the top bar)' }, h('span', { class: 'fb-label' }, 'Min score'), minInput, minVal));
+    if (o.slotType !== false) {
+      root.append(h('span', { class: 'fb-label' }, 'Slot'),
+        segmented([{ value: 'all', label: 'All' }, { value: 'learned', label: 'Learned' }, { value: 'memory', label: 'Memory' }], f.slotType, (v) => ctx.store.setFilters({ slotType: /** @type {any} */ (v) }), 'Slot type'));
+    }
+    root.append(
+      h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'GT'), h('input', { type: 'checkbox', checked: f.showGt, onchange: (/** @type {Event} */ e) => ctx.store.setFilters({ showGt: /** @type {HTMLInputElement} */ (e.target).checked }) })),
+      h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'Det'), h('input', { type: 'checkbox', checked: f.showDet, onchange: (/** @type {Event} */ e) => ctx.store.setFilters({ showDet: /** @type {HTMLInputElement} */ (e.target).checked }) })),
+    );
+    if (o.search !== false) {
+      const inp = /** @type {HTMLInputElement} */ (h('input', {
+        type: 'search', class: 'input', value: f.search, 'data-search': '1', placeholder: 'search: cls:car score>0.5 hyp:dup status:fp … (/)',
+        'aria-label': 'Search detections', style: 'min-width:260px',
+      }));
+      const apply = debounce(() => ctx.store.setFilters({ search: inp.value }), 250);
+      inp.addEventListener('input', apply);
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') apply.flush(); });
+      root.append(inp);
+    }
+  };
+  render();
+  const unsub = ctx.store.subscribe(() => {
+    // Do not re-render while the user is typing in the search box.
+    if (root.contains(document.activeElement) && /** @type {HTMLElement} */ (document.activeElement).tagName === 'INPUT' && /** @type {HTMLInputElement} */ (document.activeElement).type === 'search') return;
+    render();
+  }, (s) => [s.filters.classes, s.filters.statuses, s.filters.minScore, s.filters.slotType, s.filters.showGt, s.filters.showDet, s.filters.search]);
+  return {
+    root,
+    dispose: unsub,
+    /** @param {string[]} next */
+    setClasses(next) {
+      if (next.join('|') === cls.join('|')) return;
+      cls = next;
+      render();
+    },
+  };
+}
+
+/** @param {AppState} s @param {number} det @param {string} code */
+export function verdictKey(s, det, code) {
+  return `${s.run}/${s.seq}/${s.frame}/${det}/${code}`;
+}
+
+/**
+ * @param {AppContext} ctx @param {number} det @param {string} code @param {string} v
+ */
+export function setVerdict(ctx, det, code, v) {
+  const s = ctx.store.getState();
+  const key = verdictKey(s, det, code);
+  const verdicts = { ...s.session.verdicts };
+  if (verdicts[key] === v) delete verdicts[key];
+  else verdicts[key] = /** @type {any} */ (v);
+  ctx.store.setSession({ verdicts });
+}
+
+/** @param {string} status */
+export function statusBadge(status) {
+  return badge(status, (status || 'neutral').toLowerCase(), status);
+}
+
+/** @param {number} slot @param {number} numLearned */
+export function slotBadge(slot, numLearned) {
+  return slot < numLearned ? badge(`learned #${slot}`, 'learned', 'Learned query slot [0, num_learned)') : badge(`memory #${slot}`, 'memory', `Memory/tracked slot ${slot - numLearned} of [num_learned, num_learned+num_memory)`);
+}
+
+/**
+ * Section header with an optional observation/correlation/hypothesis tag (design doc section 1).
+ * @param {string} text @param {'observation' | 'correlation' | 'hypothesis'} [kind]
+ */
+export function sectionTitle(text, kind) {
+  return h('div', { class: 'section-title' }, text, kind ? h('span', { class: `kind kind-${kind}` }, kind) : null);
+}
+
+/**
+ * Two-pane split with a resizable left side (CSS var).
+ * @param {HTMLElement} left @param {HTMLElement} right @param {string} [cls]
+ */
+export function split(left, right, cls = '') {
+  return h('div', { class: `split ${cls}` }, left, right);
+}

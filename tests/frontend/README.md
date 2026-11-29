@@ -1,0 +1,26 @@
+# Frontend unit tests
+
+Dependency-free browser tests for the pure frontend modules: store, router, filters, f16, keyboard, util, geometry, tensors, frame index and selection, API client and mock contract shape, charts, colours, sessions export, compare and tracking helpers.
+
+## Run
+1. From the workspace root, start the backend:
+   ```powershell
+   py -3.13 -I -B backend\run_backend.py --port 8765
+   ```
+2. Open `http://127.0.0.1:8765/tests/frontend/index.html?base=/static/`.
+
+The backend serves this folder read-only at `/tests/frontend/`. The page title shows `PASS n/n` or `FAIL k/n`, and failures list the assertion and stack.
+
+`?base=` sets where the app modules are imported from (default `/static/`).
+
+## Files
+| File | Content |
+|---|---|
+| `runner.js` | Minimal `describe` / `it` / `expect` runner |
+| `main.js` | Imports the suites and renders results |
+| `test_core.js` | store, router, filters, f16, keyboard, util |
+| `test_geometry.js` | boxes, IoU, cylindrical projection |
+| `test_data.js` | tensors, frame index, selection, API client, mock contract |
+| `test_ui_logic.js` | charts, colours, evidence text, sessions, compare, tracking filters |
+
+Last run: 60/60 passed (2026-11-29).

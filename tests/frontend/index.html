@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>GT Workbench frontend tests</title>
+  <style>
+    body { font: 13px/1.45 system-ui, sans-serif; margin: 16px; background: #0e1116; color: #d7dde5; }
+    h1 { font-size: 16px; } h3 { font-size: 13px; margin: 12px 0 2px; color: #8a96a6; }
+    .summary { font-weight: 700; padding: 6px 10px; border-radius: 4px; }
+    .pass { background: #123d2a; } .fail { background: #4a1616; }
+    .ok { color: #3ecf8e; } .bad { color: #ff5c5c; }
+    pre { white-space: pre-wrap; color: #ffb3b3; margin: 2px 0 8px 18px; font-size: 11px; }
+    code { background: #1f2630; padding: 0 4px; border-radius: 3px; }
+  </style>
+</head>
+<body>
+  <h1>GT Observability Workbench: frontend unit tests</h1>
+  <p>Frontend base: <code id="base"></code> (override with <code>?base=/static/</code>). See README.md.</p>
+  <div id="results">Running&hellip;</div>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

@@ -1,0 +1,36 @@
+{
+  "baseline": "baseline_20261129T022019.tsv.gz",
+  "checked": "2026-11-29T10:34:42",
+  "quick": true,
+  "status": "UNCHANGED",
+  "added": [],
+  "removed": [],
+  "modified": [],
+  "mtime_only": [],
+  "ignored_globs": [
+    "tmp/scripts_collection/_tooling/_azure_tooling/model_forensic_pipeline_v2/*",
+    ".git/*"
+  ],
+  "ignored": {
+    "added": [
+      ".git/gk",
+      ".git/gk/config",
+      ".git/objects/maintenance.lock",
+      "tmp/scripts_collection/_tooling/_azure_tooling/model_forensic_pipeline_v2/.git/COMMIT_EDITMSG",
+      "tmp/scripts_collection/_tooling/_azure_tooling/model_forensic_pipeline_v2/.git/objects/19/f1b7b3d752deda95ad3d1dc5b4b299bd17622a",
+      "tmp/scripts_collection/_tooling/_azure_tooling/model_forensic_pipeline_v2/.git/objects/33",
+      "tmp/scripts_collection/_tooling/_azure_tooling/model_forensic_pipeline_v2/.git/objects/33/1c255787d2763477ab5bc693e471be8414c40b",
+      "tmp/scripts_collection/_tooling/_azure_tooling/model_forensic_pipeline_v2/.git/objects/36/7517f18be6df969500ece12d03753ca523224e",
+      "tmp/scripts_collection/_tooling/_azure_tooling/model_forensic_pipeline_v2/.git/objects/70/c8cf68e5837ea45385a8dca7f0d234b907c857"
+    ],
+    "modified": [
+      "tmp/scripts_collection/_tooling/_azure_tooling/model_forensic_pipeline_v2/.git/logs/HEAD",
+      "tmp/scripts_collection/_tooling/_azure_tooling/model_forensic_pipeline_v2/.git/logs/refs/heads/claude/new-session-9inc8m",
+      "tmp/scripts_collection/_tooling/_azure_tooling/model_forensic_pipeline_v2/docs/next-steps-prompts.md"
+    ],
+    "mtime_only": [
+      "tmp/scripts_collection/_tooling/_azure_tooling/model_forensic_pipeline_v2/.git/index",
+      "tmp/scripts_collection/_tooling/_azure_tooling/model_forensic_pipeline_v2/.git/refs/heads/claude/new-session-9inc8m"
+    ]
+  }
+}

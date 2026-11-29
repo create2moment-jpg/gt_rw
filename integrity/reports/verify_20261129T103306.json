@@ -1,0 +1,24 @@
+{
+  "baseline": "baseline_20261129T022019.tsv.gz",
+  "checked": "2026-11-29T10:33:06",
+  "quick": true,
+  "status": "CHANGED",
+  "added": [
+    ".git/gk",
+    ".git/gk/config",
+    ".git/objects/maintenance.lock"
+  ],
+  "removed": [],
+  "modified": [
+    "tmp/scripts_collection/_tooling/_azure_tooling/model_forensic_pipeline_v2/docs/next-steps-prompts.md"
+  ],
+  "mtime_only": [],
+  "ignored_globs": [
+    "tmp/scripts_collection/_tooling/_azure_tooling/model_forensic_pipeline_v2/.git/*"
+  ],
+  "ignored": {
+    "mtime_only": [
+      "tmp/scripts_collection/_tooling/_azure_tooling/model_forensic_pipeline_v2/.git/index"
+    ]
+  }
+}

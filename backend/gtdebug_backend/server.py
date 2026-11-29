@@ -15,6 +15,7 @@ Routes (GET unless noted):
   /artifacts/{run}/...   static files from the run dir (Range)
   /  and /index.html     frontend/index.html
   /static/...            files under frontend/
+  /tests/frontend/...    browser unit tests (tests/frontend/), read-only
 Errors are JSON: {"error": {"status", "code", "message", "details"}}.
 """
 from __future__ import annotations
@@ -98,6 +99,8 @@ class App:
         self.store = Store(runs_dir)
         self.sessions = SessionStore(sessions_dir)
         self.frontend_dir = os.path.realpath(frontend_dir)
+        # Browser unit tests of the frontend (tests/frontend next to frontend/), read-only.
+        self.frontend_tests_dir = os.path.realpath(os.path.join(os.path.dirname(self.frontend_dir), "tests", "frontend"))
         self.verbose = verbose
 
 
@@ -260,6 +263,10 @@ def make_handler(app: App):
                 if not read or len(s) < 2:
                     raise NotFound("not found")
                 return self._file(safe_join(app.frontend_dir, "/".join(s[1:])))
+            if s[:2] == ["tests", "frontend"]:
+                if not read or not os.path.isdir(app.frontend_tests_dir):
+                    raise NotFound("not found")
+                return self._file(safe_join(app.frontend_tests_dir, "/".join(s[2:]) or "index.html"))
             if s[0] == "artifacts":
                 if not read or len(s) < 3:
                     raise NotFound("not found")

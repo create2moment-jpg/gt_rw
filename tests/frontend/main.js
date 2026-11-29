@@ -1,0 +1,28 @@
+// @ts-check
+/**
+ * Test entry: resolves the frontend base URL (default ../../frontend/, override ?base=...),
+ * imports the test modules and runs them.
+ */
+import { run } from './runner.js';
+
+const params = new URLSearchParams(location.search);
+const base = new URL(params.get('base') || '../../frontend/', location.href).href;
+const baseEl = document.getElementById('base');
+if (baseEl) baseEl.textContent = base;
+
+const SUITES = ['./test_core.js', './test_geometry.js', './test_data.js', './test_ui_logic.js'];
+
+(async () => {
+  const out = /** @type {HTMLElement} */ (document.getElementById('results'));
+  try {
+    for (const s of SUITES) {
+      const mod = await import(s);
+      await mod.register(base);
+    }
+    await run(out);
+  } catch (e) {
+    out.textContent = `Failed to load tests: ${/** @type {any} */ (e).stack || e}`;
+    /** @type {any} */ (window).__testResults = { total: 0, failed: 1, error: String(e) };
+    document.title = 'FAIL (load error) · frontend tests';
+  }
+})();

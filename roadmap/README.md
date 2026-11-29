@@ -5,7 +5,7 @@ What is implemented, what is in progress and what is still to do. This is the si
 - **Detailed backlog** with acceptance criteria: [BACKLOG.md](BACKLOG.md)
 - **Model-improvement research** (P0-P4 proposals for the GT model itself): [../docs/research/ROADMAP.md](../docs/research/ROADMAP.md)
 
-Last updated: 2026-11-29 (after commit `4f7303a`).
+Last updated: 2026-11-29 (frontend verified in the browser).
 
 ## Legend
 
@@ -27,10 +27,10 @@ Last updated: 2026-11-29 (after commit `4f7303a`).
 | 3 | Comprehensive technical documentation | ✅ Done | `docs/ground_truth/00-12` (about 260 KB) |
 | 4 | Research: ranked improvement proposals | 🟡 Partial | `docs/research/ROADMAP.md` (P0-P4) written; no experiments run; the "Advanced Research Challenge" pass is not done |
 | 5 | Debugger design (backend, frontend, instrumentation) | ✅ Done | `docs/architecture/DEBUGGER_DESIGN.md`, `schemas/README.md` (artifact schema v1 + API) |
-| 6 | MVP: detection, evaluation, FP investigation | 🔵 In progress | Backend ✅; frontend code written but not yet run in a browser or committed |
-| 7 | Advanced visualisation: queries, sampling, features, attention, denoising | 🔵 In progress | Query, microscope, self-attention and learned-vs-tracked tabs written (unverified); feature-map and denoising views ⬜ |
-| 8 | Tracking analysis: temporal views, query lineage | 🔵 In progress | Backend track analytics and lineage ✅; tracking tab written (unverified) |
-| 9 | Validation: performance, correctness, regression | 🟡 Partial | 129 stdlib tests pass here (7 integrity, 50 capture, 72 backend); V1-V5 need the GPU machine |
+| 6 | MVP: detection, evaluation, FP investigation | 🟡 Partial | Backend + frontend verified in the browser on **synthetic** runs; real-model data pending (B1, B2) |
+| 7 | Advanced visualisation: queries, sampling, features, attention, denoising | 🟡 Partial | Queries, microscope, self-attention, learned-vs-tracked verified on synthetic data; feature-map and denoising views ⬜ |
+| 8 | Tracking analysis: temporal views, query lineage | 🟡 Partial | Track analytics, lineage and tracking tab verified on synthetic data |
+| 9 | Validation: performance, correctness, regression | 🟡 Partial | 190 tests pass here (7 integrity, 50 capture, 73 backend, 60 frontend); V1-V5 need the GPU machine |
 | 10 | Final platform: fully documented research workstation | ⬜ To do | |
 
 ## Component status
@@ -71,22 +71,22 @@ Last updated: 2026-11-29 (after commit `4f7303a`).
 | Backend (stdlib): store, matching, hypotheses, lineage, tracks, compare, summary, sessions, HTTP API | ✅ Done | 72 tests; frame analysis ~31 ms cold |
 | Capture adapter (forward hooks, bundle writer, geometry mirror, safety) | 🟡 Partial | 50 stdlib tests pass; torch-side code **unverified** until run on the GPU machine |
 | Equivalence tooling (V1-V3) | 🟡 Partial | Written, not run (needs torch + GPU) |
-| Frontend shell (store, router, top bar, inspector, keyboard) | 🔵 In progress | Written, not yet run in a browser |
-| Tab: Overview | 🔵 In progress | Written, unverified |
-| Tab: Detections | 🔵 In progress | Written, unverified |
-| Tab: FP / FN Investigation | 🔵 In progress | Written, unverified |
-| Tab: Queries | 🔵 In progress | Written, unverified |
-| Tab: Learned vs Tracked | 🔵 In progress | Written, unverified |
-| Tab: Sampling Microscope | 🔵 In progress | Written, unverified |
-| Tab: Self-attention | 🔵 In progress | Written, unverified |
-| Tab: Tracking | 🔵 In progress | Written, unverified |
-| Tab: Compare | 🔵 In progress | Written, unverified |
-| Tab: Sessions and export | 🔵 In progress | Written, unverified |
+| Frontend shell (store, router, top bar, inspector, keyboard, themes) | ✅ Done | Verified in browser; boot TDZ crash, wheel trap, asset 404s fixed |
+| Tab: Overview | ✅ Done | Verified on synthetic runs |
+| Tab: Detections | ✅ Done | Verified on synthetic runs |
+| Tab: FP / FN Investigation | ✅ Done | Verified: evidence cards, hypotheses, layer evolution, lineage, sensor contributions, sampling |
+| Tab: Queries | ✅ Done | Verified on synthetic runs |
+| Tab: Learned vs Tracked | ✅ Done | Verified on synthetic runs |
+| Tab: Sampling Microscope | ✅ Done | Verified on synthetic runs |
+| Tab: Self-attention | ✅ Done | Verified on synthetic runs |
+| Tab: Tracking | ✅ Done | Verified: evictions vs explicit deaths (F-32) |
+| Tab: Compare | ✅ Done | Verified baseline vs improved |
+| Tab: Sessions and export | ✅ Done | Renders; save/export not exercised end to end in the browser |
 | Tab: Feature maps | ⬜ To do | Schema has `fm.*` maps; no view yet |
 | Tab: Denoising explorer | ⬜ To do | Needs training-mode capture (not supported yet) |
 | Tab: Training diagnostics | ⬜ To do | |
-| Frontend tests page | 🔵 In progress | `tests/frontend/`, not yet run |
-| Frontend README | ⬜ To do | |
+| Frontend tests page | ✅ Done | 60/60 pass at `/tests/frontend/` |
+| Frontend README | ✅ Done | `frontend/README.md` |
 
 ### Validation (from `DEBUGGER_DESIGN.md` §10)
 | ID | Check | Status |
@@ -96,7 +96,7 @@ Last updated: 2026-11-29 (after commit `4f7303a`).
 | V3 | Recomputed projections equal the model's sampling grid | ⛔ Blocked (GPU machine) |
 | V4 | Overlays align with images | ⬜ To do (synthetic here, real data later) |
 | V5 | Workbench matching equals reference matcher | ⛔ Blocked (GPU machine) |
-| V6 | Schema, backend, frontend tests | 🟡 Partial (backend + capture done, frontend pending) |
+| V6 | Schema, backend, frontend tests | ✅ Done (73 backend, 50 capture, 60 frontend) |
 | V7 | Large sequence performance (1000 frames) | ⬜ To do |
 
 ### Model improvements (from `docs/research/ROADMAP.md`)

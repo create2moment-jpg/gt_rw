@@ -1,0 +1,48 @@
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: var(--fs-md)/1.4 var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+h1, h2, h3, h4 { margin: 0; font-weight: 600; }
+h2 { font-size: var(--fs-lg); }
+h3 { font-size: var(--fs-md); }
+h4 { font-size: var(--fs-md); margin: 6px 0 4px; display: flex; align-items: center; gap: 6px; }
+kbd {
+  font: var(--fs-xs) var(--font-mono);
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-sm);
+  padding: 0 4px;
+  background: var(--bg-2);
+}
+.mono { font-family: var(--font-mono); font-size: var(--fs-sm); }
+.dim { color: var(--text-dim); }
+.hint { color: var(--text-dim); font-size: var(--fs-sm); margin-top: 4px; }
+.trunc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spacer { flex: 1 1 auto; }
+.row { display: flex; gap: var(--gap-sm); align-items: center; flex-wrap: wrap; margin: 4px 0; }
+.c-tp { color: var(--tp); } .c-fp { color: var(--fp); } .c-fn { color: var(--fn); } .c-warn { color: var(--warn); }
+
+/* Focus: always visible for keyboard users. */
+:focus { outline: none; }
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+  border-radius: var(--radius-sm);
+}
+canvas:focus-visible { outline-offset: -2px; }
+
+.skip-link {
+  position: absolute; left: 8px; top: -40px; z-index: 100;
+  background: var(--accent); color: var(--accent-ink); border: 0; padding: 6px 10px; border-radius: var(--radius);
+}
+.skip-link:focus { top: 8px; }
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 6px; border: 2px solid var(--bg-1); }
+::-webkit-scrollbar-track { background: transparent; }

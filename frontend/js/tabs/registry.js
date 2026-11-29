@@ -1,0 +1,59 @@
+// @ts-check
+/**
+ * Tab registry. Each tab is a lazily imported ES module exporting
+ *   mount(root: HTMLElement, ctx: AppContext) => { unmount(): void }
+ * To add a tab: create js/tabs/<name>.js with `export function mount(root, ctx)` and add an entry
+ * here. The id becomes the hash route (#/<id>), `key` the number shortcut.
+ */
+
+/**
+ * @typedef {Object} AppContext
+ * @property {import('../core/store.js').Store} store
+ * @property {import('../api/data.js').DataService} data
+ * @property {import('../api/client.js').ApiClient} client
+ * @property {import('../core/events.js').Emitter} bus
+ * @property {(tab: string, patch?: Partial<import('../core/store.js').AppState>) => void} navigate
+ * @property {(tabId: string) => Record<string, any>} tabState  per-tab view state that survives tab switches
+ */
+
+/**
+ * @typedef {Object} TabInstance
+ * @property {() => void} unmount
+ */
+
+/**
+ * @typedef {Object} TabModule
+ * @property {(root: HTMLElement, ctx: AppContext) => TabInstance} mount
+ */
+
+/**
+ * @typedef {Object} TabDef
+ * @property {string} id
+ * @property {string} label
+ * @property {string} short   2-3 letter label for the collapsed nav
+ * @property {string} key     keyboard shortcut
+ * @property {string} title   tooltip
+ * @property {() => Promise<TabModule>} load
+ */
+
+/** @type {TabDef[]} */
+export const TABS = [
+  { id: 'overview', label: 'Overview', short: 'OV', key: '1', title: 'Run metadata, per-class TP/FP/FN, calibration, worst frames', load: () => import('./overview.js') },
+  { id: 'detections', label: 'Detections', short: 'DT', key: '2', title: 'BEV + camera views with TP/FP/FN colouring and filters', load: () => import('./detections.js') },
+  { id: 'investigation', label: 'FP / FN Investigation', short: 'FX', key: '3', title: 'Ranked errors with evidence cards', load: () => import('./investigation.js') },
+  { id: 'queries', label: 'Queries', short: 'QY', key: '4', title: 'All 1152 query slots, coverage of learned reference points', load: () => import('./queries.js') },
+  { id: 'learned-vs-tracked', label: 'Learned vs Tracked', short: 'LT', key: '5', title: 'Slots [0,896) vs [896,1152) side by side', load: () => import('./learnedVsTracked.js') },
+  { id: 'microscope', label: 'Sampling Microscope', short: 'SM', key: '6', title: 'One query x layer: sample points in BEV and cameras, sensor contributions', load: () => import('./microscope.js') },
+  { id: 'attention', label: 'Self-attention', short: 'SA', key: '7', title: 'Top-K self-attention partners per layer (head-averaged)', load: () => import('./attention.js') },
+  { id: 'tracking', label: 'Tracking', short: 'TR', key: '8', title: 'Tracks x frames: births, deaths, evictions, ID switches', load: () => import('./tracking.js') },
+  { id: 'compare', label: 'Compare', short: 'CP', key: '9', title: 'Run A vs run B on the same frame', load: () => import('./compare.js') },
+  { id: 'sessions', label: 'Sessions', short: 'SS', key: '0', title: 'Save / load / export investigations', load: () => import('./sessions.js') },
+];
+
+export const TAB_IDS = TABS.map((t) => t.id);
+export const DEFAULT_TAB = 'overview';
+
+/** @param {string} id */
+export function tabDef(id) {
+  return TABS.find((t) => t.id === id) || TABS[0];
+}

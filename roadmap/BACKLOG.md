@@ -4,7 +4,7 @@ Ordered by priority. Each item has acceptance criteria so "done" is unambiguous.
 
 ## Now (next work items)
 
-### 1. Finish and verify the frontend MVP 🔵
+### 1. Finish and verify the frontend MVP ✅ (done 2026-11-29 on synthetic runs; save/export to be exercised once in the browser)
 - **Scope:** shell, Overview, Detections, FP/FN Investigation, Queries, Tracking, Compare, Sessions.
 - **Acceptance:**
   - The workbench opens at `http://127.0.0.1:8765/` with `synthetic_baseline` and has no console errors.
@@ -82,3 +82,5 @@ Ordered by priority. Each item has acceptance criteria so "done" is unambiguous.
 | GT documentation 09, 12, prior-work survey | `7620c49` |
 | Capture adapter (stdlib-tested) | `86bc646` |
 | Backend and synthetic generator (72 tests) | `4f7303a` |
+| Roadmap folder | `903e557` |
+| Frontend verified in browser, 4 bugs fixed, 60 frontend tests, READMEs | this commit (see `git log -- frontend`) |

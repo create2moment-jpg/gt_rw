@@ -24,6 +24,10 @@ class ApiTests(unittest.TestCase):
             f.write("<!doctype html><title>wb</title>")
         with open(os.path.join(cls.frontend, "js", "app.js"), "w") as f:
             f.write("export const x = 1;\n")
+        # browser unit tests live in <root>/tests/frontend next to <root>/frontend
+        os.makedirs(os.path.join(root, "tests", "frontend"))
+        with open(os.path.join(root, "tests", "frontend", "index.html"), "w") as f:
+            f.write("<!doctype html><title>fe tests</title>")
         # a broken run next to the synthetic ones
         b = BundleBuilder(s["runs_dir"], "broken_run")
         b.add_frame("s1", 0, [], [])
@@ -216,6 +220,18 @@ class ApiTests(unittest.TestCase):
         st, _, _ = self.req("GET", "/static/missing.js")
         self.assertEqual(st, 404)
 
+    def test_frontend_tests_route(self):
+        for p in ("/tests/frontend/", "/tests/frontend/index.html"):
+            st, h, data = self.req("GET", p)
+            self.assertEqual((st, data), (200, b"<!doctype html><title>fe tests</title>"), p)
+            self.assertTrue(h["content-type"].startswith("text/html"))
+        st, _, _ = self.req("GET", "/tests/frontend/missing.js")
+        self.assertEqual(st, 404)
+        st, _, _ = self.req("GET", "/tests/backend/test_api.py")  # only tests/frontend is exposed
+        self.assertEqual(st, 404)
+        st, _, _ = self.req("PUT", "/tests/frontend/index.html")
+        self.assertIn(st, (400, 404, 405))
+
     def test_path_traversal_rejected(self):
         bad = ["/artifacts/synth_a/../synth_b/manifest.json",
                "/artifacts/synth_a/..%2F..%2F..%2FREADME.md",
@@ -225,6 +241,8 @@ class ApiTests(unittest.TestCase):
                "/static/../../PROJECT_RULES.md",
                "/static/%2e%2e/%2e%2e/%2e%2e/PROJECT_RULES.md",
                "/static/..%5c..%5cREADME.md",
+               "/tests/frontend/../../PROJECT_RULES.md",
+               "/tests/frontend/%2e%2e/%2e%2e/PROJECT_RULES.md",
                "/artifacts/..%2f..%2fPROJECT_RULES.md/x",
                "/api/runs/..%2fsynth_a/manifest",
                "/artifacts/_tmp/manifest.json"]
