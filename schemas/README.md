@@ -112,6 +112,75 @@ dtypes: `u8, i32, f16, f32`. Offsets are 8-byte aligned.
 
 Readers must tolerate missing tensors (capture level dependent) and unknown extra tensors.
 
+## Schema 1.1: config-agnostic additions (decision 0002)
+
+All additions are **optional**. Writers set `schema_version: "1.1.0"`. Readers accept 1.0.x and 1.1.x and apply the defaults below when a field is missing.
+
+### `manifest.model` additions
+```json
+{
+  "config_name": "sparse_detection_temporal_ground_truth_loomy",
+  "task_id": "sparse_detection",
+  "head_type": "sparse_fusion",
+  "slot_groups": [
+    {"id": "learned", "kind": "learned", "start": 0,   "count": 896},
+    {"id": "radar",   "kind": "radar",   "start": 896, "count": 32},
+    {"id": "memory",  "kind": "memory",  "start": 928, "count": 256}
+  ],
+  "capabilities": {
+    "temporal_memory": true,
+    "memory_size": 256,
+    "cross_attn_weights": false,
+    "num_sampling_points": 1,
+    "radar_queries": false,
+    "camera_heads": false,
+    "subclasses": false,
+    "self_attention": true
+  },
+  "notes": [{"id": "F-12", "level": "info", "text": "One sampling point per query, fixed unweighted sum over sensors.", "ref": "docs/ground_truth/11_findings.md#f-12"}]
+}
+```
+
+**Slot groups:**
+- They are contiguous, ordered and cover `[0, N)`.
+- Group `kind` is one of `learned | radar | memory | other`.
+- `q.slot_type` codes are 0 learned, 1 memory, 2 radar, 3 other.
+- Default (1.0 bundles): `learned [0, num_learned_queries)`, then `memory [num_learned, num_learned + num_memory_tokens)`.
+
+**Capability defaults (1.0 bundles):**
+
+| Capability | Default |
+|---|---|
+| `temporal_memory` | `num_memory_tokens > 0` |
+| `memory_size` | `num_memory_tokens` |
+| `cross_attn_weights` | false |
+| `num_sampling_points` | 1 |
+| `radar_queries` | false |
+| `camera_heads` | false |
+| `subclasses` | false |
+| `self_attention` | true if `q.layer.attn_topk_idx` exists in a frame |
+
+**Memory selection:** `memory_selected_slots` (frame) has length `memory_size`; memory slot j of the next frame is `memory.start + j`.
+
+### `manifest.source` additions
+- `task_id`
+- `unsupported_tasks`: `[{"task_id", "reason"}]`
+- `profile`: the name of the capture profile that supplied `notes`
+
+### Tensor additions and rank rules
+`P = capabilities.num_sampling_points`. Readers decide by **rank**:
+
+| Name | P = 1 (1.0 layout) | P > 1 |
+|---|---|---|
+| `q.layer.sample_point` | f32 [L,N,3] | f32 [L,N,P,3] |
+| `q.layer.cam_uv` | f32 [L,N,C,2] | f32 [L,N,P,C,2] |
+| `q.layer.cam_valid` | u8 [L,N,C] | u8 [L,N,P,C] |
+| `q.layer.sensor_norm` | f32 [L,N,M] | f32 [L,N,P,M] |
+| `q.layer.xattn_w` (new, only if `cross_attn_weights`) | f32 [L,N,M] | f32 [L,N,P,M], head-averaged weights over (point, feature map) |
+
+### Frame additions (optional)
+- **`aux_detections`:** `[{"head": "camera_focal|radar_bev", "camera_id"?, "cls", "score", "center"?, "size"?, "yaw"?, "box2d"?}]`. Auxiliary-head outputs when `camera_heads` / radar head exist. Display only; not matched.
+
 ## Workbench HTTP API (backend v1)
 
 Base `http://127.0.0.1:8765`. JSON unless noted. Query params in brackets.
