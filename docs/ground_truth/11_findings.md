@@ -45,7 +45,28 @@ Nothing here has been changed in the reference. Fixes are proposals (see `docs/d
 | F-28 | CFG | `backprop_for_n_states` has no effect (memory detached) | Reported | No temporal gradient |
 | F-29 | ARCH | First-frame rule `max_track_id == -1`; cost bias on all memory slots incl. empty | Reported | Matching bias semantics unclear |
 | F-31 | BUG | Finetune checkpoint precedence; `str(None)` before assert | Reported | Wrong checkpoint loaded silently |
-| F-33 | CFG | `image_logging_frequency` not consumed by sparse detection | Reported | None |
+| F-33 | CFG | LOCAL override changes lidar/radar layouts but not head `detection_range` / metric configs, so local runs sample at wrong positions (`02_configuration_reference.md` §3) | Reported | **Local debugging runs are not representative** |
+| F-34 | CFG | KUBERNETES path-rewrite regex does not match the default GT dataset URL | Reported | Reads from blob or fails |
+| F-35 | - | (unused ID) | - | - |
+| F-36 | CFG | Post-UW normalisation cancels most of `uw_fusion_head_loss_weight=1.5` | Reported | Intended layer-count compensation absent |
+| F-37 | PERF | Lightweight variant keeps jumbo Hungarian although 640 < 1024 | Reported | 10-15% matcher slowdown |
+| F-38 | CFG | `optimizer_epsilon` ignored on the AdamW path | Reported | CLI override no effect |
+| F-39 | CFG | `visualization_score_threshold` unused (image writer off) | Reported | None |
+| F-40 | PERF | Decoder activation checkpointing always on, also on H200 | Reported | Speed |
+| F-41 | CFG | Local `train_epoch_length` from release frame count | Reported | Local long runs only |
+| F-42 | CFG | Finetune `perform_online_eval=False` not step-gated | Reported | May affect evaluate steps |
+| F-43 | CFG | `DYO_OFFLINE_CHECK_VAL_EVERY_N_EPOCH` unused constant | Reported | None |
+| F-44 | CFG | `image_logging_frequency` not consumed by sparse detection callbacks (note 04; `02` lists generic consumers) | Reported | None |
+| F-45 | BUG (minor) | `TrackIdManager` mutates `max_track_id` in place despite `in_place=False` (`03_module_reference.md`) | Reported | State aliasing in replay/debugging |
+| F-46 | ARCH | Memory queries receive no query-type embedding (learned queries do) (`03_module_reference.md`) | Reported | Self-attention must infer slot type from content |
+| F-47 | ARCH | Velocity compensation uses a 3x2 pose block, also shifting predicted z (`03_module_reference.md`) | Reported | Small z drift of propagated queries |
+| F-48 | PERF | ~1.84 M frozen `ReduceConv1x1` weights per layer; folded FFN weights (`03_module_reference.md`) | Reported | Memory only |
+| F-49 | BUG | Negative DN queries still receive motion L1 loss toward the source GT's motion (`06_training_and_losses.md`; `SD/fusion_head_loss.py:817-822,1187-1189`) | Reported (code confirmed by agent) | Wrong motion supervision on 66% of DN queries |
+| F-50 | ARCH | Decoder layers activation-checkpointed; FFN BatchNorm running stats may update twice per step (`SD/transformer.py:223-227`) | Reported (double update unverified) | BN statistics bias |
+
+Notes from `04`/`07` (not findings): the 256 decoded boxes are exactly the 256 tokens selected into memory (same top-k), so "born but not kept" only arises in the 300-box saver path; tracks scoring in [0.25, 0.35) coast without accumulating misses; track death happens at `num_misses > 4` (5th low-score frame).
+
+ID ranges: F-01..F-32 discovery notes; F-33..F-43 assigned in `02_configuration_reference.md` §3 (authoritative detail there); F-44 onward assigned here. New docs must take the next free ID from this table.
 
 ## Details (confirmed)
 
