@@ -178,3 +178,42 @@ How to integrate: [../integration_package/README.md](../integration_package/READ
 | Roadmap folder | `903e557` |
 | Frontend verified in browser, 4 bugs fixed, 60 frontend tests, READMEs | `856cc42` |
 | Independent-vendor philosophy, integration package and patch builder | this commit (see `git log -- integration_package`) |
+
+## Real-time debugging gaps (review 2026-11-29, after W18)
+
+Everything up to W18 is post-hoc: a bundle is captured, then inspected. These items close the loop between
+looking and testing a hypothesis. Ranked by expected difference in day-to-day debugging.
+
+### W19. Live what-if replay (interventions) 🔵
+- **Why:** the FP backtrace says "lidar drove it" or "it lost matching on the box term"; the next question is always
+  "what if…". Today that needs a new capture run.
+- **Scope:** a localhost replay server on the model machine holding the model and the cached head inputs of the
+  selected frames (encoders run once). The UI sends an intervention and gets the re-run head output plus a diff in
+  well under a second: drop/scale a sensor or feature map (globally or for one slot), clear or edit memory, move a
+  query's reference point or inject a query at a clicked BEV location, change score threshold / top-k / memory size,
+  shift Δt (2 Hz vs 15 Hz) or ego pose/calibration, disable self-attention between two slots. A synthetic backend
+  with the same API makes it usable and testable here.
+- **Acceptance:** What-if tab; interventions round-trip on the synthetic server; diff view (detections appear /
+  vanish / move, score deltas, matching changes); the model server never writes outside its output root, binds to
+  127.0.0.1 only, and asserts weights unchanged.
+
+### W20. FP population search by trace signature 🔵
+- **Why:** one explained FP becomes actionable when you know it is one of 300 of the same kind.
+- **Scope:** materialise each FP's trace factors (and key measured values) into the evidence store; "find similar"
+  from a trace; FP clusters by signature with counts, examples and cohort context (distance, class, ego motion).
+- **Acceptance:** from a trace, one click lists similar FPs across the run/dataset; cluster table per run.
+
+### W21. Trace diff between two runs (regression explanation) 🔵
+- **Why:** "why does checkpoint B produce this FP and A not?"
+- **Scope:** align the same object/slot region across runs A/B and diff the evidence chain link by link
+  (contributions, matching margins, funnel, memory).
+- **Acceptance:** trace diff view reachable from Compare and FP Backtrace.
+
+### W22. Flight recorder (triggered capture for long and 15 Hz runs) ⬜
+- **Scope:** ring buffer in the capture adapter; persist the N frames around trigger events (track birth with no
+  support, score spike, sensor disagreement, kept-by-boost FP, ego yaw-rate spike) so long or GT-less online runs
+  can be debugged without capturing everything; live tail mode in the workbench.
+
+### W23. Feature patches at sampled locations ⬜ (extends item 7)
+- **Scope:** store the camera crop / lidar BEV patch / radar cell around each sampled point of selected slots, so
+  "what did the query actually see" is visible, not only its norm.
