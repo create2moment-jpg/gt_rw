@@ -46,6 +46,10 @@ The goal is a competitive edge: understand the sparse-detection head deeply, ana
 | W4 | **Classical sensor processing, fusion and tracking**: lidar and radar properties and artefacts, classical fusion and tracking (KF/IMM, JPDA/MHT/PMBM, CFAR, ghosts, multipath, …) mapped to ideas, preprocessing layers and debugger checks for this model | `docs/sensors/` | 🔵 In progress |
 | W5 | **Sensor data explorer in the workbench**: read data at the needed place (raw inputs, encoder outputs, head inputs, sampled features) and plot statistics | capture points + workbench tab | ⬜ To do (design first) |
 | W6 | **Config-agnostic workbench**: any Loomy sparse-detection config and task (decision 0002) | schema 1.1, backend, frontend, capture | 🔵 In progress |
+| W7 | **Encoder study**: existing camera (YOLOv4-tiny), lidar (PointPillars/UNet, DLE) and radar (DeepRadarNet) encoders vs the most appropriate encoders for best-possible GT (offline) and for 1v5r (online); builds on the owner's ConvNeXt camera-encoder study | `docs/design_study/encoders/` | 🔵 In progress |
+| W8 | **Data clean-up** (label quality, ghost/duplicate labels, auto vs manual label noise, sensor-data defects) | backlog | ⬜ To do (backlog) |
+
+**North star:** the best ground truth possible. Every workstream ranks its proposals by expected impact on GT quality, with 1v5r transfer as a secondary column.
 
 **Scope note:** `project/tmp/` is the owner's personal collection (productivity tooling, notes), **not part of the project**. Docs may mention it as background, never as a source of truth about the model. `tmp/.../model_forensic_pipeline_v2` is a separate project built by another Claude session.
 

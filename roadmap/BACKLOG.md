@@ -112,6 +112,17 @@ How to integrate: [../integration_package/README.md](../integration_package/READ
 ### 14. Frontend upgrade to Vite + React + TypeScript ⛔ (B3)
 - **Acceptance:** the same features, with type-checked sources and a component test suite. It needs approval to install Node.js.
 
+### W8. Data clean-up (backlog, owner request 2026-11-29) ⬜
+- **Scope:**
+  - **Label quality:** duplicate or ghost boxes (extend the existing `sign_bridge_ghosts` filter idea), inconsistent class or size along tracks, track-ID breaks.
+  - **Manual vs auto label noise:** 5% manual / 95% auto in training; find auto-label errors by disagreement with manual labels and the model.
+  - **Sensor-data defects:** missing sweeps, calibration drift, timestamp skew, blooming, radar ghosts (see `docs/sensors/`).
+  - **Label/observability mismatch:** boxes with zero sensor evidence.
+- **Tools:** the sensor data explorer (per-object evidence, W5) and the GT-only capture mode; dataset-level statistics.
+- **Acceptance:**
+  - A ranked list of suspicious labels and frames for one dataset version, with evidence per item and an estimated share of affected samples.
+  - A proposal (decision record) for automatic filters or relabelling.
+
 ## Done
 
 | Item | Commit |
