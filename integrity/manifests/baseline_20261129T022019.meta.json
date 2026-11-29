@@ -1,0 +1,16 @@
+{
+  "reference_path": "C:\\Users\\aneesh\\work\\projects\\collection\\project",
+  "created": "20261129T022019",
+  "duration_s": 557.1,
+  "hashed": true,
+  "algorithm": "sha256",
+  "counts": {
+    "d": 32494,
+    "f": 94377,
+    "l": 499,
+    "E": 0
+  },
+  "total_bytes": 28055483207,
+  "manifest": "baseline_20261129T022019.tsv.gz",
+  "manifest_sha256": "fa3ab6753e064d1c76e5cd009ff648aeccb942e9656ecc62c72899036fedf8e3"
+}
