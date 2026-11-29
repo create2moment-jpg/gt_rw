@@ -34,6 +34,21 @@ Last updated: 2026-11-29 (frontend verified in the browser).
 | 9 | Validation: performance, correctness, regression | 🟡 Partial | 190 tests pass here (7 integrity, 50 capture, 73 backend, 60 frontend); V1-V5 need the GPU machine |
 | 10 | Final platform: fully documented research workstation | ⬜ To do | |
 
+## Workstreams (owner vision, 2026-11-29)
+
+The goal is a competitive edge: understand the sparse-detection head deeply, analyse and debug models fast, and get concrete improvement ideas for DYO ground truth and the 1v5r online model.
+
+| WS | Workstream | Output | Status |
+|---|---|---|---|
+| W1 | **Design-choice study of the detection and tracking head** (`MM/tasks/sparse_detection`, shared by GT and 1v5r): per decision, what is implemented, the options, the likely motivation, a verdict and improvements | `docs/design_study/` | 🔵 In progress |
+| W2 | **1v5r camera-radar online model study**: same head, lighter online config; its design choices and deltas versus GT | `docs/design_study/1v5r/` | 🔵 In progress |
+| W3 | **Copilot-ready knowledge base**: docs indexed by file, class and decision, plus assistant instructions, so anyone can ask Copilot/Claude for grounded improvements | `AGENTS.md`, `.github/copilot-instructions.md`, `docs/KNOWLEDGE_INDEX.md` | ⬜ To do |
+| W4 | **Classical sensor processing, fusion and tracking**: lidar and radar properties and artefacts, classical fusion and tracking (KF/IMM, JPDA/MHT/PMBM, CFAR, ghosts, multipath, …) mapped to ideas, preprocessing layers and debugger checks for this model | `docs/sensors/` | 🔵 In progress |
+| W5 | **Sensor data explorer in the workbench**: read data at the needed place (raw inputs, encoder outputs, head inputs, sampled features) and plot statistics | capture points + workbench tab | ⬜ To do (design first) |
+| W6 | **Config-agnostic workbench**: any Loomy sparse-detection config and task (decision 0002) | schema 1.1, backend, frontend, capture | 🔵 In progress |
+
+**Scope note:** `project/tmp/` is the owner's personal collection (productivity tooling, notes), **not part of the project**. Docs may mention it as background, never as a source of truth about the model. `tmp/.../model_forensic_pipeline_v2` is a separate project built by another Claude session.
+
 ## Component status
 
 ### Workspace and safety
