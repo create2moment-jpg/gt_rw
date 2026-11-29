@@ -265,9 +265,9 @@ Measurement: torch vs QNN tensor comparison (`callbacks_comparison.py`, `../grou
 
 | ID | Category | Title | Evidence | Status |
 |---|---|---|---|---|
-| 1V-C3 | EVAL | Camera visibility is defined three ways: projected from the camera pose (model), azimuth ±60° from the ego origin (loader GT mask) and ±55.8° from the ego origin (metric sectors). Near-range boxes in the `fc1` sector can be invisible to the camera | `DCA:222-229,282-289`; `RFT/:129-131,304-314`; `V5/model.py:400-403` | Mechanism confirmed; the size of the near-range effect depends on the camera mounting (not verified) |
-| 1V-C5 | CFG (minor) | The trifocal convert crops/shapes come from `fc1_yuv444_trifocal_input_config`, while the trained backbone uses `fc1_rgb_trifocal_input_config`. Sizes and crops are identical today, so there is no effect, but the two can drift | `V5/model.py:287-291`; `CBK:110-119`; `RT/:703`; `ICFG:96-159,164-226` | Confirmed by reading |
-| 1V-C6 | ARCH (minor) | Radar FPN top-down upsampling uses bilinear `align_corners=True`, which aligns corners instead of cell centres between levels (sub-cell shift in the HALF map) | `FPN:127-135` | Mechanism by reading; effect unmeasured |
+| F-73 (1V-C3) | EVAL | Camera visibility is defined three ways: projected from the camera pose (model), azimuth ±60° from the ego origin (loader GT mask) and ±55.8° from the ego origin (metric sectors). Near-range boxes in the `fc1` sector can be invisible to the camera | `DCA:222-229,282-289`; `RFT/:129-131,304-314`; `V5/model.py:400-403` | Mechanism confirmed; the size of the near-range effect depends on the camera mounting (not verified) |
+| F-141 (1V-C5) | CFG (minor) | The trifocal convert crops/shapes come from `fc1_yuv444_trifocal_input_config`, while the trained backbone uses `fc1_rgb_trifocal_input_config`. Sizes and crops are identical today, so there is no effect, but the two can drift | `V5/model.py:287-291`; `CBK:110-119`; `RT/:703`; `ICFG:96-159,164-226` | Confirmed by reading |
+| F-142 (1V-C6) | ARCH (minor) | Radar FPN top-down upsampling uses bilinear `align_corners=True`, which aligns corners instead of cell centres between levels (sub-cell shift in the HALF map) | `FPN:127-135` | Mechanism by reading; effect unmeasured |
 
 Related existing items: F-10, F-12, F-13, F-14, F-56, F-57, F-59, F-60, CF-R-4, CF-R-5, CF-R-9 (`../design_study/1v5r/README.md` §6), CF-6 (`../design_study/queries_temporal/README.md`).
 

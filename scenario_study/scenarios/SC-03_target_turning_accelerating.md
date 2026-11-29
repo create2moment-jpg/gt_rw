@@ -182,5 +182,5 @@ Same CV propagation at 15 Hz. Two consequences of the narrow FOV:
 
 | ID | Category | Title | Evidence | Status |
 |---|---|---|---|---|
-| SC03-C1 | ARCH | Acceleration and yaw rate are regressed, supervised and exported, but propagation is CV only. Memory stores no yaw, acceleration or yaw rate, so the trained motion heads have no effect on tracking (confirms CF-5 from the tracking side) | `SD/fusion_head.py:1410-1411,1473-1474,1561-1563`; `SD/memory_manager.py:63-83` | Confirmed by reading |
-| SC03-C2 | DATA (to verify) | The source and quality of acceleration and yaw-rate labels (smoothed trajectory vs per-frame model output in auto-labels) is not documented in this repository. CAP-16 evaluation is only meaningful once it is known | `docs/design_study/1v5r/README.md` §3.3 (95% auto-labels) | Open question |
+| F-77 (SC03-C1) | ARCH | Acceleration and yaw rate are regressed, supervised and exported, but propagation is CV only. Memory stores no yaw, acceleration or yaw rate, so the trained motion heads have no effect on tracking (confirms CF-5 from the tracking side) | `SD/fusion_head.py:1410-1411,1473-1474,1561-1563`; `SD/memory_manager.py:63-83` | Confirmed by reading |
+| no F-id: open question (SC03-C2) | DATA (to verify) | The source and quality of acceleration and yaw-rate labels (smoothed trajectory vs per-frame model output in auto-labels) is not documented in this repository. CAP-16 evaluation is only meaningful once it is known | `docs/design_study/1v5r/README.md` §3.3 (95% auto-labels) | Open question |

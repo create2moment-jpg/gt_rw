@@ -205,7 +205,7 @@ Torch savers keep 100 of these 256 boxes (`TC:285`; CF-R-8). For metrics, predic
 
 | ID | Category | Title | Evidence | Status |
 |---|---|---|---|---|
-| 1V-C10 | QNN (to check) | The radar map entering the head graph (`radar_encoder_output`) and the pre-sampling `_radar_embedder` have no 16-bit override, while every consumer downstream of sampling runs at 16 bit. The planned 16-bit `[0, 1]` override for the voxel input is commented out. Refines CF-R-10: the camera embedder and the radar projector are probably covered by the decoder regex through call-site scoping, but the radar map itself is not | `QD:54,155-158,172-185`; `SD/head.py:172-176,482`; `LNM:339-341` | Unverified (needs an exported graph and a QNN-vs-torch tensor comparison) |
+| F-75 (1V-C10) | QNN (to check) | The radar map entering the head graph (`radar_encoder_output`) and the pre-sampling `_radar_embedder` have no 16-bit override, while every consumer downstream of sampling runs at 16 bit. The planned 16-bit `[0, 1]` override for the voxel input is commented out. Refines CF-R-10: the camera embedder and the radar projector are probably covered by the decoder regex through call-site scoping, but the radar map itself is not | `QD:54,155-158,172-185`; `SD/head.py:172-176,482`; `LNM:339-341` | Unverified (needs an exported graph and a QNN-vs-torch tensor comparison) |
 
 Other candidates referenced here are defined in `03_module_reference.md` (1V-C1, 1V-C9) and `05_feature_extraction_and_sampling.md`.
 
