@@ -692,15 +692,15 @@ Status: code read at the cited lines; impact not measured. To be assigned F-numb
 
 | ID | Cat | Finding | Evidence |
 |---|---|---|---|
-| C-1 | BUG | Radar-head skip guard `radar_dropout.all()` can never be True in training because `ModalityDropout` always keeps the min-$u$ sample; per-sample-dropped radar still produces radar-head proposals from zeroed features that enter the 1v5r query pool | `SD/head.py:446-451,473`; `SD/head.py:930` |
-| C-2 | BUG (minor) | `ModalityDropout` never drops anything at batch size 1 (`values != values.min()` is False for the only sample) | `SD/head.py:929-930` |
-| C-3 | ARCH | Radar analogue of F-10: dropped radar is zeroed before the BN embedder (constant map), and the 1v5r post-sampling expander `Conv2d(64, 256)` has a bias, so zero (out-of-range) samples contribute $b_{r2}$ | `SD/head.py:169-176,440-441,481-485` |
-| C-4 | DOC/ARCH | Quality-loss docstring says the losses "only train the quality head", but `QualityHead` gets non-detached decoder outputs, so quality gradients reach all decoder layers | `SD/fusion_head_loss.py:853-856`; `FH:1019` |
-| C-5 | CFG | Inconsistent defaults for the weighted path: layer params `cross_attn_compute_weights=True`, `avoid_softmax=True` vs module defaults `compute_weights=True`, `avoid_softmax=False`, `num_deformed_points=13`, `bias=1.0`; switching `compute_weights` changes the aggregate scale from sum to mean (factor M·P) | `SD/sparse_detection_parameters.py:55-56,64`; `DCA:482-490,395,416-436,607-610` |
-| C-6 | DOC | `PositionPredictor` docstring "single coordinates are computed to allow separate quantization ranges" does not match the single `Linear(C, 3P)` | `DCA:165-182,196` |
-| C-7 | DOC | `PredictionHead` docstring gives size order (log w, log l, log h); targets are (log l, log w, log h) | `FH:1445`; `MM/utils/bbox.py:366-379` (doc 06) |
-| C-8 | PERF | 1v5r FFN width 2048 is 8x C = 256 (dataclass default never adapted); ~63% of decoder MACs (derived) | `SD/sparse_detection_parameters.py:57`; `TC:333` |
-| C-9 | ARCH | Token halting saves no compute: halted tokens are only masked as keys and their outputs restored; cross-attention, FFN and heads still run on all tokens | `SD/transformer.py:150,204-207`; `XT/nn/blocks/skip_attention.py:153-165` |
+| C-1 → F-56 | BUG | Radar-head skip guard `radar_dropout.all()` can never be True in training because `ModalityDropout` always keeps the min-$u$ sample; per-sample-dropped radar still produces radar-head proposals from zeroed features that enter the 1v5r query pool | `SD/head.py:446-451,473`; `SD/head.py:930` |
+| C-2 → F-57 | BUG (minor) | `ModalityDropout` never drops anything at batch size 1 (`values != values.min()` is False for the only sample) | `SD/head.py:929-930` |
+| C-3 → F-63 | ARCH | Radar analogue of F-10: dropped radar is zeroed before the BN embedder (constant map), and the 1v5r post-sampling expander `Conv2d(64, 256)` has a bias, so zero (out-of-range) samples contribute $b_{r2}$ | `SD/head.py:169-176,440-441,481-485` |
+| C-4 → F-78 | DOC/ARCH | Quality-loss docstring says the losses "only train the quality head", but `QualityHead` gets non-detached decoder outputs, so quality gradients reach all decoder layers | `SD/fusion_head_loss.py:853-856`; `FH:1019` |
+| C-5 → F-79 | CFG | Inconsistent defaults for the weighted path: layer params `cross_attn_compute_weights=True`, `avoid_softmax=True` vs module defaults `compute_weights=True`, `avoid_softmax=False`, `num_deformed_points=13`, `bias=1.0`; switching `compute_weights` changes the aggregate scale from sum to mean (factor M·P) | `SD/sparse_detection_parameters.py:55-56,64`; `DCA:482-490,395,416-436,607-610` |
+| C-6 → F-80 | DOC | `PositionPredictor` docstring "single coordinates are computed to allow separate quantization ranges" does not match the single `Linear(C, 3P)` | `DCA:165-182,196` |
+| C-7 → F-80 | DOC | `PredictionHead` docstring gives size order (log w, log l, log h); targets are (log l, log w, log h) | `FH:1445`; `MM/utils/bbox.py:366-379` (doc 06) |
+| C-8 → F-81 | PERF | 1v5r FFN width 2048 is 8x C = 256 (dataclass default never adapted); ~63% of decoder MACs (derived) | `SD/sparse_detection_parameters.py:57`; `TC:333` |
+| C-9 → F-82 | ARCH | Token halting saves no compute: halted tokens are only masked as keys and their outputs restored; cross-attention, FFN and heads still run on all tokens | `SD/transformer.py:150,204-207`; `XT/nn/blocks/skip_attention.py:153-165` |
 
 Already-registered findings confirmed or refined here: F-10 (also triggers outside the single-camera FOV for every 1v5r rear query), F-12, F-13 (plus: the hard clip removes the gradient of $W_{pos}$ beyond ±10 m), F-16 (verified at `DCA:601-604` vs `:451-465`), F-18, F-40, F-48, F-50.
 
