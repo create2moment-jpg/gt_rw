@@ -8,10 +8,11 @@
  *   cls:car | cls:0      class by name or index
  *   status:fp            TP / FP / BELOW / FN / IGNORED (case-insensitive)
  *   hyp:duplicate        has hypothesis code (prefix match)
- *   type:memory          slot type learned | memory
+ *   type:memory          slot kind learned | memory | radar | other
  *   score>0.5  dist<=40  iou<0.3   numeric comparisons (dist = ego range in metres)
  */
 import { egoDistance } from './geometry.js';
+import { slotKind } from './profile.js';
 
 /**
  * @typedef {Object} Filters
@@ -21,7 +22,7 @@ import { egoDistance } from './geometry.js';
  * @property {string[]} statuses   visible statuses (det: TP/FP/BELOW, gt: TP/FN/IGNORED)
  * @property {number} minScore     display-only score floor for detections
  * @property {string} search
- * @property {'all' | 'learned' | 'memory'} slotType
+ * @property {'all' | import('./profile.js').SlotKind} slotType
  * @property {number | null} maxRange  max ego distance in metres, null = no limit
  * @property {boolean} showGt
  * @property {boolean} showDet
@@ -168,10 +169,10 @@ export function rowMatchesSearch(row, ps) {
  * @param {any} det frame detection
  * @param {any} ana analysis.det entry (may be undefined)
  * @param {string[]} classNames
- * @param {number} numLearned
+ * @param {import('./profile.js').LayoutLike} layout Profile, or legacy numLearned
  * @returns {SearchRow}
  */
-export function detSearchRow(det, ana, classNames, numLearned) {
+export function detSearchRow(det, ana, classNames, layout) {
   return {
     id: det.id,
     query: det.query ?? null,
@@ -183,7 +184,7 @@ export function detSearchRow(det, ana, classNames, numLearned) {
     dist: egoDistance(det.center),
     iou: ana ? ana.iou_bev ?? null : null,
     hyps: ana && ana.hypotheses ? ana.hypotheses.map((/** @type {any} */ x) => x.code) : [],
-    type: det.query === null || det.query === undefined ? null : det.query < numLearned ? 'learned' : 'memory',
+    type: slotKind(layout, det.query),
     gt: ana ? ana.gt_id ?? null : null,
   };
 }
@@ -217,10 +218,10 @@ export function gtSearchRow(gt, ana, classNames) {
  * @param {Map<number, any>} anaById
  * @param {Filters} f
  * @param {string[]} classNames
- * @param {number} numLearned
+ * @param {import('./profile.js').LayoutLike} layout Profile, or legacy numLearned
  * @returns {any[]}
  */
-export function filterDetections(dets, anaById, f, classNames, numLearned) {
+export function filterDetections(dets, anaById, f, classNames, layout) {
   const ps = parseSearch(f.search);
   const classSet = f.classes ? new Set(f.classes) : null;
   const statusSet = new Set(f.statuses);
@@ -233,11 +234,10 @@ export function filterDetections(dets, anaById, f, classNames, numLearned) {
     const st = ana ? ana.status : null;
     if (st && !statusSet.has(st) && !(st === 'BELOW' && statusSet.has('BELOW'))) continue;
     if (f.slotType !== 'all' && d.query !== null && d.query !== undefined) {
-      const isMem = d.query >= numLearned;
-      if ((f.slotType === 'memory') !== isMem) continue;
+      if (slotKind(layout, d.query) !== f.slotType) continue;
     }
     if (f.maxRange !== null && egoDistance(d.center) > f.maxRange) continue;
-    if ((ps.terms.length || ps.text.length) && !rowMatchesSearch(detSearchRow(d, ana, classNames, numLearned), ps)) continue;
+    if ((ps.terms.length || ps.text.length) && !rowMatchesSearch(detSearchRow(d, ana, classNames, layout), ps)) continue;
     out.push(d);
   }
   return out;

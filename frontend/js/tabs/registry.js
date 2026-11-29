@@ -41,8 +41,9 @@ export const TABS = [
   { id: 'overview', label: 'Overview', short: 'OV', key: '1', title: 'Run metadata, per-class TP/FP/FN, calibration, worst frames', load: () => import('./overview.js') },
   { id: 'detections', label: 'Detections', short: 'DT', key: '2', title: 'BEV + camera views with TP/FP/FN colouring and filters', load: () => import('./detections.js') },
   { id: 'investigation', label: 'FP / FN Investigation', short: 'FX', key: '3', title: 'Ranked errors with evidence cards', load: () => import('./investigation.js') },
-  { id: 'queries', label: 'Queries', short: 'QY', key: '4', title: 'All 1152 query slots, coverage of learned reference points', load: () => import('./queries.js') },
-  { id: 'learned-vs-tracked', label: 'Learned vs Tracked', short: 'LT', key: '5', title: 'Slots [0,896) vs [896,1152) side by side', load: () => import('./learnedVsTracked.js') },
+  { id: 'queries', label: 'Queries', short: 'QY', key: '4', title: 'All query slots by slot group, coverage of learned reference points', load: () => import('./queries.js') },
+  // The id stays 'learned-vs-tracked' for URL compatibility; the nav label comes from the run's slot groups (profile.tabLabel).
+  { id: 'learned-vs-tracked', label: 'Slot groups', short: 'SG', key: '5', title: 'Two slot groups side by side (e.g. learned vs memory)', load: () => import('./learnedVsTracked.js') },
   { id: 'microscope', label: 'Sampling Microscope', short: 'SM', key: '6', title: 'One query x layer: sample points in BEV and cameras, sensor contributions', load: () => import('./microscope.js') },
   { id: 'attention', label: 'Self-attention', short: 'SA', key: '7', title: 'Top-K self-attention partners per layer (head-averaged)', load: () => import('./attention.js') },
   { id: 'tracking', label: 'Tracking', short: 'TR', key: '8', title: 'Tracks x frames: births, deaths, evictions, ID switches', load: () => import('./tracking.js') },

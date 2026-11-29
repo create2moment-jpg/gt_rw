@@ -63,7 +63,7 @@ export function mountInspector(container, ctx) {
               ['yaw', fmt(d.yaw, 3)],
               ['velocity', fmtVec(d.velocity, 2)],
               ['range', `${fmt(egoDistance(d.center), 1)} m`],
-              ['slot', slotBadge(d.query, b.model.numLearned)],
+              ['slot', slotBadge(d.query, b.model.profile)],
               ['track', d.track_id >= 0 ? String(d.track_id) : 'none'],
               [a && a.status === 'TP' ? 'matched GT' : 'nearest GT', a && a.gt_id !== null && a.gt_id !== undefined ? h('button', { class: 'link', onclick: () => applyPick(ctx, b, { type: 'gt', id: a.gt_id }) }, `gt ${a.gt_id} · ${fmt(a.dist)} m · IoU ${fmt(a.iou_bev)}`) : 'none'],
             ]),
@@ -99,7 +99,7 @@ export function mountInspector(container, ctx) {
       }
       if (s.selectedQuery !== null) {
         const q = queryFromTensors(b.tensors, s.selectedQuery, b.model.numLayers);
-        const sec = h('section', { class: 'insp-sec' }, h('h4', null, `Query slot ${s.selectedQuery} `, slotBadge(s.selectedQuery, b.model.numLearned)));
+        const sec = h('section', { class: 'insp-sec' }, h('h4', null, `Query slot ${s.selectedQuery} `, slotBadge(s.selectedQuery, b.model.profile)));
         if (!q || q.layers[0].score === null) sec.append(empty('Query tensors not captured', b.tensorError || undefined));
         else {
           sec.append(kv([

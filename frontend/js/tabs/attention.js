@@ -12,6 +12,7 @@ import { card, empty, segmented } from '../components/ui.js';
 import { frameBevItems, pickTooltip } from '../components/scene.js';
 import { attentionCard } from '../components/evidence.js';
 import { watchFrame, stateOverlay, applyPick } from './_shared.js';
+import { tabGate } from '../core/profile.js';
 
 /** @typedef {import('./registry.js').AppContext} AppContext */
 /** @typedef {import('../api/data.js').FrameBundle} FrameBundle */
@@ -77,6 +78,12 @@ export function mount(root, ctx) {
     const pal = palette();
     const L = b.model.numLayers;
     const ctxItems = frameBevItems(b, s, { dim: true, dupLinks: false });
+    const gate = tabGate(b.model.profile, 'attention');
+    if (!gate.available) {
+      bev.setItems(ctxItems);
+      side.append(empty('Self-attention not available for this model', gate.reason || undefined));
+      return;
+    }
     if (!T || !T.has('q.layer.attn_topk_idx')) {
       bev.setItems(ctxItems);
       side.append(empty('Self-attention top-K not captured', 'Needs capture level "detailed" (q.layer.attn_topk_idx / _w).'));
@@ -149,7 +156,7 @@ export function mount(root, ctx) {
       bottom.append(card('Partner persistence across layers', persist.length ? h('ul', { class: 'sim-list' }, ...persist.map(([p, ls]) => {
         const det = b.fi.detBySlot.get(p);
         return h('li', null, h('button', { class: 'link', onclick: () => onPick({ type: 'query', id: p }) }, `slot ${p}`),
-          ` ${p < b.model.numLearned ? 'learned' : 'memory'} · layers ${ls.map((l) => 'L' + l).join(' ')}${det ? ` · det ${det.id} (${b.fi.detAna.get(det.id)?.status ?? '?'})` : ''}`);
+          ` ${b.model.kindOf(p)} · layers ${ls.map((l) => 'L' + l).join(' ')}${det ? ` · det ${det.id} (${b.fi.detAna.get(det.id)?.status ?? '?'})` : ''}`);
       })) : empty('No partners'), { kind: 'observation' }));
     }
 

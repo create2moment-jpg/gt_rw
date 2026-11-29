@@ -1,14 +1,16 @@
 // @ts-check
 /**
- * Tracking: tracks x frames timeline with births, explicit deaths, evictions (F-32) and ID
+ * Tracking: tracks x frames timeline with births, explicit deaths, evictions (memory top-K) and ID
  * switches; end-reason statistics; selected-track detail (scores, misses, slots per frame).
+ * Only for models with temporal memory (capabilities.temporal_memory); otherwise an empty state.
  */
 import { h, clear, fmt, debounce } from '../core/util.js';
 import { frameList } from '../core/frameIndex.js';
-import { palette } from '../core/colors.js';
+import { palette, slotColor } from '../core/colors.js';
 import { Timeline } from '../components/Timeline.js';
 import { createChart } from '../components/charts.js';
-import { card, kv, empty, segmented, badge, asyncRegion } from '../components/ui.js';
+import { card, kv, empty, segmented, asyncRegion, noteBadge } from '../components/ui.js';
+import { noteFor, slotKind, tabGate } from '../core/profile.js';
 import { sectionTitle } from './_shared.js';
 
 /** @typedef {import('./registry.js').AppContext} AppContext */
@@ -38,6 +40,22 @@ export function filterTracks(tracks, f) {
 }
 
 /**
+ * Pure: normalise the tracks route response. Backends return a plain list, or (no temporal memory)
+ * an object `{unavailable: true, reason?, tracks?}`.
+ * @param {any} resp
+ * @returns {{tracks: any[], unavailable: boolean, reason: string | null}}
+ */
+export function normalizeTracks(resp) {
+  if (Array.isArray(resp)) return { tracks: resp, unavailable: false, reason: null };
+  if (resp && typeof resp === 'object') {
+    const tracks = Array.isArray(resp.tracks) ? resp.tracks : [];
+    const unavailable = !!resp.unavailable;
+    return { tracks: unavailable ? [] : tracks, unavailable, reason: unavailable ? String(resp.reason || 'tracks unavailable for this run') : null };
+  }
+  return { tracks: [], unavailable: false, reason: null };
+}
+
+/**
  * @param {HTMLElement} root
  * @param {AppContext} ctx
  */
@@ -52,6 +70,8 @@ export function mount(root, ctx) {
   let tracks = [];
   /** @type {any} */
   let manifest = null;
+  /** @type {import('../core/profile.js').Profile | null} */
+  let profile = null;
   /** @type {Array<() => void>} */
   let bag = [];
   const toolbar = h('div', { class: 'tab-toolbar' });
@@ -60,9 +80,10 @@ export function mount(root, ctx) {
   const detail = h('div', { class: 'side-scroll' });
   const loadHost = h('div');
   const body = h('div', { class: 'tab-body trk-body' },
-    h('div', { class: 'trk-main' }, statsHost, h('div', { class: 'panel trk-tl' }, tlHost), loadHost),
+    h('div', { class: 'trk-main' }, statsHost, h('div', { class: 'panel trk-tl' }, tlHost)),
     h('div', { class: 'panel trk-side' }, detail));
-  root.append(h('div', { class: 'tab tracking' }, toolbar, body));
+  // loadHost sits outside `body` so the capability empty state stays visible when the body is hidden.
+  root.append(h('div', { class: 'tab tracking' }, toolbar, loadHost, body));
 
   const tl = new Timeline(tlHost, {
     mode: 'lanes', labelWidth: 120, rowHeight: 14, ariaLabel: 'Track timeline',
@@ -106,7 +127,7 @@ export function mount(root, ctx) {
     statsHost.append(
       tile('tracks', tracks.length, 'all tracks in this sequence (unfiltered)'),
       tile('explicit deaths', by.explicit, 'killed by the tracker (misses > tolerance)'),
-      tile('evictions', by.evicted, 'left the top-256 memory while alive (F-32)'),
+      tile('evictions', by.evicted, `left the top-${profile ? profile.capabilities.memory_size : 'K'} memory selection while alive${noteFor(profile, 'tracking.eviction') ? ` (${noteFor(profile, 'tracking.eviction')?.id})` : ''}`),
       tile('evicted, misses ≤ 4', evLow, 'evictions within miss tolerance'),
       tile('sequence end', by.sequence_end, ''),
       tile('ID switches', sw, 'frames where a GT track changed its predicted track'),
@@ -132,7 +153,7 @@ export function mount(root, ctx) {
         color,
         selected: s.selectedTrack === t.track_id,
         events: /** @type {import('../components/Timeline.js').TimelineEvent[]} */ ([
-          { frame: t.birth ?? fr[0], kind: 'birth', color: t.birth_slot_type === 'memory' ? pal.memory : pal.learned, title: `birth (${t.birth_slot_type || 'learned'} slot)` },
+          { frame: t.birth ?? fr[0], kind: 'birth', color: slotColor(birthKind(t), pal), title: `birth (${birthKind(t)} slot)` },
           ...(endKind !== 'sequence_end' ? [{ frame: t.end ?? fr[fr.length - 1], kind: endKind, color: endKind === 'evicted' ? pal.fp : pal.fn, title: `${t.end_reason}${t.end_reason_source ? ' (' + t.end_reason_source + ')' : ''}` }] : []),
           ...(t.id_switch_frames || []).map((/** @type {number} */ f) => ({ frame: f, kind: 'id_switch', color: pal.warn, title: 'ID switch' })),
         ]),
@@ -156,8 +177,11 @@ export function mount(root, ctx) {
     const present = fr.includes(s.frame);
     detail.append(sectionTitle(`Track ${t.track_id}`, 'observation'), kv([
       ['frames', `${fr.length} (${t.birth} → ${t.end})`],
-      ['birth slot', t.birth_slot_type || (t.slots && t.slots[0] !== undefined ? String(t.slots[0]) : '—')],
-      ['end', h('span', null, t.end_reason, t.end_reason === 'evicted' ? ' ' : '', t.end_reason === 'evicted' ? badge('F-32', 'warn', 'left the top-256 memory while still alive') : null, t.end_reason_source ? h('span', { class: 'dim' }, ` via ${t.end_reason_source}`) : null)],
+      ['birth slot', `${birthKind(t)}${t.slots && t.slots[0] !== undefined ? ` (slot ${t.slots[0]})` : ''}`],
+      ['end', h('span', null, t.end_reason,
+        t.end_reason === 'evicted' ? h('span', { class: 'dim' }, ` (left the top-${profile ? profile.capabilities.memory_size : 'K'} memory while alive) `) : null,
+        t.end_reason === 'evicted' ? noteBadge(noteFor(profile, 'tracking.eviction')) : null,
+        t.end_reason_source ? h('span', { class: 'dim' }, ` via ${t.end_reason_source}`) : null)],
       ['last misses', t.last_num_misses ?? '—'],
       ['GT track', t.gt_track_id ?? 'none'],
       ['matched frames', t.num_matched ?? '—'],
@@ -174,24 +198,41 @@ export function mount(root, ctx) {
       fmtRight: (/** @type {number} */ v) => v.toFixed(0),
     }, { height: 160 });
     bag.push(() => c.destroy());
-    const nl = manifest ? (manifest.model?.num_learned_queries ?? 896) : 896;
     detail.append(card('Slot per frame', h('div', { class: 'chain' }, ...fr.map((/** @type {number} */ f, i) => {
       const sl = t.slots ? t.slots[i] : null;
+      const k = sl !== null && sl !== undefined && profile ? slotKind(profile, sl) : null;
       return h('button', {
-        class: `chain-node ${f === s.frame ? 'current' : ''} ${sl !== null && sl >= nl ? 'mem' : 'learned'}`,
+        class: `chain-node ${f === s.frame ? 'current' : ''} ${k === 'memory' ? 'mem' : k || ''}`,
         title: `frame ${f}, slot ${sl}, score ${fmt(t.scores ? t.scores[i] : null)}`,
         onclick: () => ctx.store.set({ frame: f, selectedTrack: t.track_id, selectedDet: null, selectedQuery: null, selectedGt: null }),
       }, `f${f}`, h('small', null, ` s${sl}`));
-    })), { kind: 'observation', subtitle: 'learned slot at birth, memory slots afterwards' }));
+    })), { kind: 'observation', subtitle: 'non-memory slot at birth, memory slots afterwards' }));
   };
+
+  /** Kind of the birth slot: backend label, else from the first slot and the profile. @param {any} t */
+  const birthKind = (t) => t.birth_slot_type || (t.slots && t.slots[0] !== undefined && profile ? slotKind(profile, t.slots[0]) : 'learned');
 
   const region = asyncRegion(loadHost);
   const load = () => region.run(async (signal) => {
     const s = ctx.store.getState();
     if (!s.run || !s.seq) return empty('No sequence selected');
-    const [m, t] = await Promise.all([ctx.data.manifest(s.run, signal), ctx.data.tracks(s.run, s.seq, signal)]);
-    manifest = m;
-    tracks = Array.isArray(t) ? t : [];
+    const mi = await ctx.data.model(s.run, signal);
+    manifest = await ctx.data.manifest(s.run, signal);
+    profile = mi.profile;
+    const gate = tabGate(profile, 'tracking');
+    /** @param {string | null} reason */
+    const unavailable = (reason) => {
+      tracks = [];
+      body.hidden = true;
+      toolbar.hidden = true;
+      return empty('Tracking is not available for this run', reason || undefined);
+    };
+    if (!gate.available) return unavailable(gate.reason);
+    const nt = normalizeTracks(await ctx.data.tracks(s.run, s.seq, signal));
+    if (nt.unavailable) return unavailable(`The backend reports no tracks: ${nt.reason}.`);
+    body.hidden = false;
+    toolbar.hidden = false;
+    tracks = nt.tracks;
     renderStats();
     renderTracks();
     renderDetail();

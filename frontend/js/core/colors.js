@@ -10,7 +10,8 @@
  * @property {string} text @property {string} textDim @property {string} accent @property {string} select
  * @property {string} hover @property {string} tp @property {string} fp @property {string} fn
  * @property {string} below @property {string} ignored @property {string} gt @property {string} learned
- * @property {string} memory @property {string} warn @property {string} err @property {string} ok
+ * @property {string} memory @property {string} radar @property {string} otherSlot @property {string} aux
+ * @property {string} warn @property {string} err @property {string} ok
  * @property {string[]} cls @property {string[]} layers @property {string[]} sensors
  */
 
@@ -20,7 +21,7 @@ let cached = null;
 const FALLBACK = {
   bg: '#0e1116', panel: '#151a21', grid: '#1f2630', gridStrong: '#2c3643', text: '#d7dde5', textDim: '#8a96a6',
   accent: '#4ea1ff', select: '#ffd166', hover: '#ffffff', tp: '#3ecf8e', fp: '#ff5c5c', fn: '#ffa94d', below: '#6b7686',
-  ignored: '#8f8f8f', gt: '#c3cad4', learned: '#4ea1ff', memory: '#c58cff', warn: '#ffb020', err: '#ff5c5c', ok: '#3ecf8e',
+  ignored: '#8f8f8f', gt: '#c3cad4', learned: '#4ea1ff', memory: '#c58cff', radar: '#ff8f5c', otherSlot: '#a3d977', aux: '#5ad1e6', warn: '#ffb020', err: '#ff5c5c', ok: '#3ecf8e',
 };
 
 /** @returns {Palette} */
@@ -55,6 +56,9 @@ export function palette() {
     gt: v('--gt', FALLBACK.gt),
     learned: v('--learned', FALLBACK.learned),
     memory: v('--memory', FALLBACK.memory),
+    radar: v('--radar', FALLBACK.radar),
+    otherSlot: v('--slot-other', FALLBACK.otherSlot),
+    aux: v('--aux', FALLBACK.aux),
     warn: v('--warn', FALLBACK.warn),
     err: v('--err', FALLBACK.err),
     ok: v('--ok', FALLBACK.ok),
@@ -78,6 +82,19 @@ export function statusColor(status, pal) {
     case 'BELOW': return pal.below;
     case 'IGNORED': return pal.ignored;
     default: return pal.textDim;
+  }
+}
+
+/**
+ * Colour of a slot kind (learned / memory / radar / other).
+ * @param {string | null | undefined} kind @param {Palette} pal
+ */
+export function slotColor(kind, pal) {
+  switch (kind) {
+    case 'learned': return pal.learned;
+    case 'memory': return pal.memory;
+    case 'radar': return pal.radar;
+    default: return pal.otherSlot;
   }
 }
 

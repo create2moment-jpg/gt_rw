@@ -15,13 +15,13 @@ What the GT Research Workspace can do for you, and where to read how. One page p
 | Detection explorer | What did the model detect in this frame, and which detections are TP, FP or FN? | ✅ | [detection_explorer.md](detection_explorer.md) |
 | FP / FN investigation | Why is this a false positive or a miss? What evidence supports each explanation? | ✅ | [fp_fn_investigation.md](fp_fn_investigation.md) |
 | Query explorer | Where are the queries, which slots produce detections, and do learned reference points cover the scene? | ✅ | [query_explorer.md](query_explorer.md) |
-| Slot-group comparison | How do learned, memory (tracked) and radar queries behave differently? | ✅ (generalising: 🔵) | [query_explorer.md](query_explorer.md#slot-group-comparison) |
+| Slot-group comparison | How do learned, memory (tracked) and radar queries behave differently? | ✅ | [query_explorer.md](query_explorer.md#slot-group-comparison) |
 | Sampling microscope | Where exactly did a query look, in which sensor, at each decoder layer, and how much did each sensor contribute? | ✅ | [sampling_microscope.md](sampling_microscope.md) |
 | Self-attention explorer | Which other queries did this query attend to, and do duplicates suppress each other? | ✅ | [self_attention.md](self_attention.md) |
 | Tracking analysis | When are tracks born, killed or evicted from memory, and where do ID switches happen? | ✅ | [tracking_analysis.md](tracking_analysis.md) |
 | Run comparison | What improved or regressed between two checkpoints or configs on the same frame? | ✅ | [run_comparison.md](run_comparison.md) |
 | Investigation sessions | How do I save, reopen and share an investigation? | 🟡 | [sessions_and_export.md](sessions_and_export.md) |
-| Config-agnostic runs | Can I use the tool for any Loomy sparse-detection config (GT, 1v5r, release), not just GT? | 🔵 | [config_agnostic_runs.md](config_agnostic_runs.md) |
+| Config-agnostic runs | Can I use the tool for any Loomy sparse-detection config (GT, 1v5r, release), not just GT? | ✅ (synthetic; real capture pending) | [config_agnostic_runs.md](config_agnostic_runs.md) |
 | Sensor data explorer | What did the sensors actually see (raw data, encoder features), and was a missed object even observable? | ⬜ | [sensor_data_explorer.md](sensor_data_explorer.md) |
 | Feature-map explorer, denoising explorer, training diagnostics, dataset-level error discovery | (see backlog) | ⬜ | `roadmap/BACKLOG.md` items 7-10 |
 

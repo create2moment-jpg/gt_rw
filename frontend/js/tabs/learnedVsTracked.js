@@ -1,20 +1,37 @@
 // @ts-check
 /**
- * Learned vs Tracked: synchronised side-by-side views and statistics for learned slots
- * [0, num_learned) and memory/tracked slots [num_learned, num_learned + num_memory).
+ * Slot groups (tab id 'learned-vs-tracked', kept for URL compatibility): synchronised side-by-side
+ * views and statistics for two slot groups of the run's profile, by default the learned group vs
+ * the memory group (GT-like configs) or the next group (e.g. radar). Any two groups can be picked.
  * Both BEVs share pan/zoom; every chart overlays both groups on the same axes.
  */
 import { h, clear, fmt, fmtPct, mean } from '../core/util.js';
 import { egoDistance } from '../core/geometry.js';
-import { palette } from '../core/colors.js';
+import { palette, slotColor } from '../core/colors.js';
 import { BevCanvas } from '../components/BevCanvas.js';
 import { createChart, histogram } from '../components/charts.js';
-import { card, kv, empty } from '../components/ui.js';
+import { card, kv, empty, selectEl } from '../components/ui.js';
 import { frameBevItems, queryPoints, pickTooltip } from '../components/scene.js';
+import { defaultGroupPair, groupRangeText, perPoint, reducePoints, sensorView, tabGate } from '../core/profile.js';
 import { watchFrame, stateOverlay, applyPick } from './_shared.js';
 
 /** @typedef {import('./registry.js').AppContext} AppContext */
 /** @typedef {import('../api/data.js').FrameBundle} FrameBundle */
+/** @typedef {import('../core/profile.js').SlotGroup} SlotGroup */
+
+/**
+ * Pure: the two groups to compare given the tab state (ids may be stale after a run switch).
+ * @param {import('../core/profile.js').Profile} p
+ * @param {{a?: string, b?: string}} ts
+ * @returns {[SlotGroup | null, SlotGroup | null]}
+ */
+export function pickGroups(p, ts) {
+  const [da, db] = defaultGroupPair(p);
+  const a = p.slotGroups.find((g) => g.id === ts.a) || da;
+  let b = p.slotGroups.find((g) => g.id === ts.b && g !== a) || null;
+  if (!b) b = db && db !== a ? db : p.slotGroups.find((g) => g !== a) || null;
+  return [a, b];
+}
 
 /**
  * @param {HTMLElement} root
@@ -28,14 +45,16 @@ export function mount(root, ctx) {
   let bag = [];
   const hostA = h('div', { class: 'bev-host' });
   const hostB = h('div', { class: 'bev-host' });
+  const titleA = h('div', { class: 'lvt-title' });
+  const titleB = h('div', { class: 'lvt-title' });
   const statsA = h('div');
   const statsB = h('div');
   const charts = h('div', { class: 'grid-cards' });
-  const body = h('div', { class: 'tab-body lvt-body' },
-    h('div', { class: 'lvt-cols' },
-      h('div', { class: 'panel lvt-col' }, h('div', { class: 'lvt-title learned' }, 'Learned slots'), h('div', { class: 'lvt-bev' }, hostA), statsA),
-      h('div', { class: 'panel lvt-col' }, h('div', { class: 'lvt-title memory' }, 'Memory / tracked slots'), h('div', { class: 'lvt-bev' }, hostB), statsB)),
-    h('div', { class: 'lvt-charts' }, charts));
+  const gatedHost = h('div');
+  const cols = h('div', { class: 'lvt-cols' },
+    h('div', { class: 'panel lvt-col' }, titleA, h('div', { class: 'lvt-bev' }, hostA), statsA),
+    h('div', { class: 'panel lvt-col' }, titleB, h('div', { class: 'lvt-bev' }, hostB), statsB));
+  const body = h('div', { class: 'tab-body lvt-body' }, gatedHost, cols, h('div', { class: 'lvt-charts' }, charts));
   root.append(h('div', { class: 'tab lvt tab-scroll' }, body));
   const overlay = stateOverlay(body, () => watcher.reload());
 
@@ -52,18 +71,33 @@ export function mount(root, ctx) {
   });
   if (ts.view) { bevA.setView(ts.view, { silent: true }); bevB.setView(ts.view, { silent: true }); }
 
+  /** @returns {[SlotGroup | null, SlotGroup | null]} */
+  const groups = () => (bundle ? pickGroups(bundle.model.profile, ts) : [null, null]);
+
+  /** @param {HTMLElement} el @param {SlotGroup | null} g @param {'a' | 'b'} side */
+  const renderTitle = (el, g, side) => {
+    clear(el);
+    if (!bundle || !g) return;
+    el.className = `lvt-title ${g.kind}`;
+    const opts = bundle.model.slotGroups.map((x) => ({ value: x.id, label: `${x.label} ${groupRangeText(x)}` }));
+    el.append(`${g.label} slots ${groupRangeText(g)}`,
+      selectEl(opts, g.id, (v) => { ts[side] = v; refreshBev(); render(); }, { 'aria-label': `Slot group ${side.toUpperCase()}` }));
+  };
+
   const refreshBev = () => {
     if (!bundle) return;
     const b = bundle;
     const s = ctx.store.getState();
-    const NL = b.model.numLearned;
-    const N = b.model.numSlots;
+    const [ga, gb] = groups();
+    if (!ga || !gb) return;
     const ctxItems = frameBevItems(b, { ...s, filters: { ...s.filters, showDet: false } }, { dim: true, dupLinks: false });
-    const detsA = (b.frame.detections || []).filter((/** @type {any} */ d) => d.query < NL);
-    const detsB = (b.frame.detections || []).filter((/** @type {any} */ d) => d.query >= NL);
+    const inG = (/** @type {SlotGroup} */ g) => (/** @type {any} */ d) => d.query >= g.start && d.query < g.end;
     const f = { ...s, filters: { ...s.filters, showGt: false } };
-    bevA.setItems([...ctxItems, ...queryPoints(b, s, { range: [0, NL], minScore: 0.02 }), ...frameBevItems(b, f, { dets: detsA.filter((/** @type {any} */ d) => d.score >= s.filters.minScore), gts: [], dupLinks: false })]);
-    bevB.setItems([...ctxItems, ...queryPoints(b, s, { range: [NL, N], minScore: 0.0 }), ...frameBevItems(b, f, { dets: detsB.filter((/** @type {any} */ d) => d.score >= s.filters.minScore), gts: [], dupLinks: false })]);
+    /** @param {SlotGroup} g */
+    const items = (g) => [...ctxItems, ...queryPoints(b, s, { range: [g.start, g.end], minScore: g.kind === 'memory' ? 0 : 0.02 }),
+      ...frameBevItems(b, f, { dets: (b.frame.detections || []).filter(inG(g)).filter((/** @type {any} */ d) => d.score >= s.filters.minScore), gts: [], dupLinks: false })];
+    bevA.setItems(items(ga));
+    bevB.setItems(items(gb));
   };
 
   const render = () => {
@@ -72,18 +106,29 @@ export function mount(root, ctx) {
     clear(statsA);
     clear(statsB);
     clear(charts);
+    clear(gatedHost);
     if (!bundle) return;
     const b = bundle;
+    const gate = tabGate(b.model.profile, 'learned-vs-tracked');
+    cols.hidden = !gate.available;
+    if (!gate.available) {
+      gatedHost.append(empty('Nothing to compare for this model', gate.reason || undefined));
+      return;
+    }
     const s = ctx.store.getState();
     const pal = palette();
-    const NL = b.model.numLearned;
     const N = b.model.numSlots;
     const L = b.model.numLayers;
     const T = b.tensors;
     const lay = Math.min(s.layer, L - 1);
-    const groups = [{ name: 'learned', lo: 0, hi: NL, color: pal.learned }, { name: 'memory', lo: NL, hi: N, color: pal.memory }];
-    const stats = groups.map((g) => {
-      const dets = (b.frame.detections || []).filter((/** @type {any} */ d) => d.query >= g.lo && d.query < g.hi);
+    const [ga, gb] = groups();
+    if (!ga || !gb) return;
+    renderTitle(titleA, ga, 'a');
+    renderTitle(titleB, gb, 'b');
+    const temporal = b.model.caps.temporal_memory;
+    const stats = [ga, gb].map((g) => {
+      const color = slotColor(g.kind, pal);
+      const dets = (b.frame.detections || []).filter((/** @type {any} */ d) => d.query >= g.start && d.query < g.end);
       let tp = 0, fp = 0, below = 0;
       for (const d of dets) {
         const a = b.fi.detAna.get(d.id);
@@ -97,13 +142,13 @@ export function mount(root, ctx) {
       const tracks = new Set();
       const sc = T ? T.get('q.layer.score') : null;
       const tid = T ? T.get('q.track_id') : null;
-      for (let i = g.lo; i < g.hi; i++) {
+      for (let i = g.start; i < g.end; i++) {
         const v = sc ? sc[lay * N + i] : NaN;
         scores.push(v);
         if (v >= s.filters.scoreThr) active++;
         if (tid && tid[i] >= 0) tracks.add(tid[i]);
       }
-      return { g, dets, tp, fp, below, scores, active, tracks: tracks.size };
+      return { g: { name: g.id, lo: g.start, hi: g.end, color }, dets, tp, fp, below, scores, active, tracks: tracks.size };
     });
     const kvFor = (/** @type {any} */ st) => kv([
       ['slots', `${st.g.hi - st.g.lo} [${st.g.lo}, ${st.g.hi})`],
@@ -112,7 +157,7 @@ export function mount(root, ctx) {
       ['TP / FP / below', `${st.tp} / ${st.fp} / ${st.below}`],
       ['precision', fmtPct(st.tp + st.fp ? st.tp / (st.tp + st.fp) : null)],
       ['mean decoded score', fmt(mean(st.dets.map((/** @type {any} */ d) => d.score)))],
-      ['active track ids', T ? String(st.tracks) : '—'],
+      ...(temporal ? [/** @type {[string, any]} */ (['active track ids', T ? String(st.tracks) : '—'])] : []),
     ]);
     statsA.append(kvFor(stats[0]));
     statsB.append(kvFor(stats[1]));
@@ -152,7 +197,7 @@ export function mount(root, ctx) {
         values: Array.from({ length: L }, (_, l) => mean(st.dets.map((/** @type {any} */ d) => (sc ? sc[l * N + d.query] : NaN)))),
       })),
       yMin: 0, yMax: 1, refLine: s.filters.scoreThr,
-    }, 'Memory queries usually start high at L0 (they carry content); learned queries rise over the layers.');
+    }, ga.kind === 'learned' && gb.kind === 'memory' ? 'Memory queries usually start high at L0 (they carry content); learned queries rise over the layers.' : undefined);
     // range distribution of TP/FP
     const rng = (/** @type {any} */ st, /** @type {string} */ status) => st.dets.filter((/** @type {any} */ d) => b.fi.detAna.get(d.id)?.status === status).map((/** @type {any} */ d) => egoDistance(d.center));
     const hb = { bins: 12, min: 0, max: 200 };
@@ -161,23 +206,27 @@ export function mount(root, ctx) {
     addChart('Ego range of TP / FP (m)', 'bar', {
       labels: hA.edges.slice(0, -1).map((e) => e.toFixed(0)),
       series: [
-        { name: 'learned TP', values: hA.counts, color: pal.learned }, { name: 'learned FP', values: hAf.counts, color: pal.fp },
-        { name: 'memory TP', values: hB.counts, color: pal.memory }, { name: 'memory FP', values: hBf.counts, color: pal.fn },
+        { name: `${ga.id} TP`, values: hA.counts, color: stats[0].g.color }, { name: `${ga.id} FP`, values: hAf.counts, color: pal.fp },
+        { name: `${gb.id} TP`, values: hB.counts, color: stats[1].g.color }, { name: `${gb.id} FP`, values: hBf.counts, color: pal.fn },
       ], fmt: (/** @type {number} */ v) => v.toFixed(0),
     });
-    // sensor norms
-    const shape = T.shape('q.layer.sensor_norm');
-    const norm = T.get('q.layer.sensor_norm');
-    if (shape && norm) {
-      const M = shape[2];
+    // sensor contributions: model weights when present, else norms (mean over sampling points)
+    const mode = sensorView(b.model.profile, T);
+    const name = mode === 'weights' ? 'q.layer.xattn_w' : 'q.layer.sensor_norm';
+    const shape = T.shape(name);
+    if (shape) {
+      const M = shape[shape.length - 1];
       const labels = b.model.featureMaps.length === M ? b.model.featureMaps.map((m) => m.id) : Array.from({ length: M }, (_, i) => `map${i}`);
-      addChart(`Mean sensor norm @ L${lay} (decoded detections)`, 'bar', {
+      const vec = (/** @type {number} */ slot) => reducePoints(perPoint(T, name, lay, slot), mode === 'weights' ? 'sum' : 'mean');
+      addChart(`Mean sensor ${mode === 'weights' ? 'weight (model)' : 'norm'} @ L${lay} (decoded detections)`, 'bar', {
         labels,
-        series: stats.map((st) => ({
-          name: st.g.name, color: st.g.color,
-          values: labels.map((_, m) => mean(st.dets.map((/** @type {any} */ d) => norm[(lay * N + d.query) * M + m]))),
-        })),
-      }, 'Observation: norms of the sampled vectors that enter the fixed sum (no learned weights).');
+        series: stats.map((st) => {
+          const vs = st.dets.map((/** @type {any} */ d) => vec(d.query)).filter(Boolean);
+          return { name: st.g.name, color: st.g.color, values: labels.map((_, m) => mean(vs.map((/** @type {any} */ v) => v[m]))) };
+        }),
+      }, mode === 'weights'
+        ? 'Observation: head-averaged cross-attention weights of the model, summed over sampling points.'
+        : 'Observation: norms of the sampled vectors per feature map (this model has no cross-attention weights).');
     }
     // centre shift from reference
     const ref = T.get('q.ref_point');
@@ -191,7 +240,7 @@ export function mount(root, ctx) {
       const s0 = histogram(shift(stats[0]), hs), s1 = histogram(shift(stats[1]), hs);
       addChart(`|centre − reference| @ L${lay} (m)`, 'bar', {
         labels: s0.edges.slice(0, -1).map((e) => e.toFixed(0)),
-        series: [{ name: 'learned', values: s0.counts, color: pal.learned }, { name: 'memory', values: s1.counts, color: pal.memory }],
+        series: [{ name: ga.id, values: s0.counts, color: stats[0].g.color }, { name: gb.id, values: s1.counts, color: stats[1].g.color }],
         fmt: (/** @type {number} */ v) => v.toFixed(0),
       }, 'Predictions are a residual clipped at ±10 m around the reference point.');
     }
@@ -199,8 +248,8 @@ export function mount(root, ctx) {
 
   const watcher = watchFrame(ctx, (b) => {
     bundle = b;
-    refreshBev();
     render();
+    refreshBev();
   }, { tensors: true, onState: (st, err) => overlay.set(st, err) });
   const unsubSel = ctx.store.subscribe(() => refreshBev(), (s) => [s.selectedDet, s.selectedQuery, s.selectedGt, s.filters.minScore]);
   const unsubLayer = ctx.store.subscribe(() => { refreshBev(); render(); }, (s) => [s.layer]);

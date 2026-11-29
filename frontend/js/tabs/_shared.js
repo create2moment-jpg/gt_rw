@@ -7,7 +7,8 @@ import { h, clear, debounce, isAbortError, fmt } from '../core/util.js';
 import { linkFromDetection, linkFromGt, linkFromQuery, linkFromTrack } from '../core/selection.js';
 import { DET_STATUSES, GT_STATUSES } from '../core/filters.js';
 import { palette, statusColor, classColor } from '../core/colors.js';
-import { loading, empty, errorBox, chips, segmented, badge } from '../components/ui.js';
+import { loading, empty, errorBox, chips, segmented, badge, slotKindBadge } from '../components/ui.js';
+import { groupOfSlot, groupRangeText, slotTypeOptions } from '../core/profile.js';
 
 /** @typedef {import('./registry.js').AppContext} AppContext */
 /** @typedef {import('../api/data.js').FrameBundle} FrameBundle */
@@ -131,6 +132,8 @@ export function applyPick(ctx, b, pick) {
 export function filterBar(ctx, classes, o = {}) {
   const root = h('div', { class: 'filterbar', role: 'toolbar', 'aria-label': 'Filters' });
   let cls = classes;
+  /** @type {import('../core/profile.js').Profile | null} */
+  let profile = null;
   const render = () => {
     clear(root);
     const f = ctx.store.getState().filters;
@@ -156,7 +159,7 @@ export function filterBar(ctx, classes, o = {}) {
     root.append(h('label', { class: 'field', title: 'Display-only score floor (analysis threshold is in the top bar)' }, h('span', { class: 'fb-label' }, 'Min score'), minInput, minVal));
     if (o.slotType !== false) {
       root.append(h('span', { class: 'fb-label' }, 'Slot'),
-        segmented([{ value: 'all', label: 'All' }, { value: 'learned', label: 'Learned' }, { value: 'memory', label: 'Memory' }], f.slotType, (v) => ctx.store.setFilters({ slotType: /** @type {any} */ (v) }), 'Slot type'));
+        segmented(slotTypeOptions(profile), f.slotType, (v) => ctx.store.setFilters({ slotType: /** @type {any} */ (v) }), 'Slot type'));
     }
     root.append(
       h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'GT'), h('input', { type: 'checkbox', checked: f.showGt, onchange: (/** @type {Event} */ e) => ctx.store.setFilters({ showGt: /** @type {HTMLInputElement} */ (e.target).checked }) })),
@@ -188,6 +191,13 @@ export function filterBar(ctx, classes, o = {}) {
       cls = next;
       render();
     },
+    /** Slot-type options follow the run's slot groups. @param {import('../core/profile.js').Profile} p */
+    setProfile(p) {
+      const sig = (/** @type {any} */ x) => (x ? x.slotGroups.map((/** @type {any} */ g) => g.kind).join('|') : '');
+      if (profile && sig(p) === sig(profile)) return;
+      profile = p;
+      render();
+    },
   };
 }
 
@@ -213,9 +223,24 @@ export function statusBadge(status) {
   return badge(status, (status || 'neutral').toLowerCase(), status);
 }
 
-/** @param {number} slot @param {number} numLearned */
-export function slotBadge(slot, numLearned) {
-  return slot < numLearned ? badge(`learned #${slot}`, 'learned', 'Learned query slot [0, num_learned)') : badge(`memory #${slot}`, 'memory', `Memory/tracked slot ${slot - numLearned} of [num_learned, num_learned+num_memory)`);
+/**
+ * Badge for a query slot, labelled with its slot group (from the profile).
+ * @param {number | null | undefined} slot
+ * @param {import('../core/profile.js').Profile} profile
+ */
+export function slotBadge(slot, profile) {
+  if (slot === null || slot === undefined) return badge('no slot', 'neutral');
+  const g = groupOfSlot(profile, slot);
+  if (!g) return badge(`slot #${slot}`, 'other', 'Slot outside the manifest slot groups');
+  return slotKindBadge(g.kind, `${g.id} #${slot}`, `${g.label} slot ${slot - g.start} of ${g.id} ${groupRangeText(g)}`);
+}
+
+/**
+ * Explanatory empty state for a tab whose capability is missing (see core/profile.js tabGate).
+ * @param {string} title @param {string | null} reason
+ */
+export function gatedState(title, reason) {
+  return h('div', { class: 'tab-scroll' }, empty(title, reason || undefined));
 }
 
 /**

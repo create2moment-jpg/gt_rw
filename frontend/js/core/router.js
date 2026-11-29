@@ -76,7 +76,7 @@ export function parseHash(hash, validTabs, defaultTab) {
   const st = p.get('st');
   if (st) filters.statuses = st.split(',').filter(Boolean);
   const slot = p.get('slot');
-  if (slot === 'learned' || slot === 'memory' || slot === 'all') filters.slotType = slot;
+  if (slot === 'learned' || slot === 'memory' || slot === 'radar' || slot === 'other' || slot === 'all') filters.slotType = slot;
   const s = p.get('s');
   if (s) filters.search = s;
   const range = toFloat(p.get('range'));

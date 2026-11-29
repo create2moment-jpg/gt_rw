@@ -3,6 +3,7 @@
  * Lookup structures over one frame JSON (with `analysis`) and manifest helpers.
  * Pure; results are memoised per frame object.
  */
+import { resolveProfile, slotKind as slotKindOf } from './profile.js';
 
 /**
  * @typedef {Object} FrameIndex
@@ -76,23 +77,32 @@ export function indexFrame(frame) {
 }
 
 /**
- * Model constants with contract defaults.
+ * Model facts for the UI, resolved through the profile (schema 1.0 defaults applied, nothing
+ * config-specific hard-coded). `profile` carries slot groups, capabilities and notes.
  * @param {any} manifest
+ * @param {{server?: any, hasAttention?: boolean | null, numSlots?: number | null}} [opts] see resolveProfile
  */
-export function modelInfo(manifest) {
+export function modelInfo(manifest, opts) {
   const m = (manifest && manifest.model) || {};
-  const numLearned = m.num_learned_queries ?? 896;
-  const numMemory = m.num_memory_tokens ?? 256;
+  const profile = resolveProfile(manifest, opts);
   return {
-    numLearned,
-    numMemory,
-    numSlots: numLearned + numMemory,
-    numLayers: m.num_layers ?? 4,
+    profile,
+    numLearned: profile.numLearned,
+    numMemory: profile.numMemory,
+    numSlots: profile.numSlots,
+    memoryStart: profile.memoryStart,
+    slotGroups: profile.slotGroups,
+    caps: profile.capabilities,
+    notes: profile.notes,
+    numLayers: /** @type {number} */ (m.num_layers ?? 4),
     classes: /** @type {string[]} */ (m.classes || []),
     bevRange: m.bev_range || { x: [-96, 192], y: [-48, 48], z: [-5, 5] },
     cameras: /** @type {any[]} */ (m.cameras || []),
     featureMaps: /** @type {any[]} */ (m.feature_maps || []),
-    embedDim: m.embed_dim ?? 512,
+    /** @type {number | null} */
+    embedDim: m.embed_dim ?? null,
+    /** @param {number | null | undefined} slot */
+    kindOf: (slot) => slotKindOf(profile, slot),
   };
 }
 
@@ -131,9 +141,12 @@ export function stepFrame(frames, current, delta) {
   return frames[np];
 }
 
-/** @param {number} slot @param {number} numLearned */
-export function slotKind(slot, numLearned) {
-  return slot < numLearned ? 'learned' : 'memory';
+/**
+ * Kind of a slot. `layout` is a Profile or a legacy `numLearned` number.
+ * @param {number} slot @param {import('./profile.js').LayoutLike} layout
+ */
+export function slotKind(slot, layout) {
+  return slotKindOf(layout, slot);
 }
 
 /** @param {string[]} classes @param {number} cls */

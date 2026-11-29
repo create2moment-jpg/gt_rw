@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * Queries: all 1152 slots in BEV (reference points or per-layer centres, coloured by score or
+ * Queries: all query slots (every slot group of the profile) in BEV (reference points or per-layer centres, coloured by score or
  * slot type), coverage of learned reference points vs GT density (+-10 m residual), a virtualised
  * slot table, and the selected query's history (layer evolution + lineage).
  */
@@ -15,6 +15,11 @@ import { card, kv, empty, segmented, legend, badge } from '../components/ui.js';
 import { frameBevItems, queryPoints, queryTrajectory, pickTooltip } from '../components/scene.js';
 import { decoderEvolutionCard, queryOriginCard } from '../components/evidence.js';
 import { watchFrame, stateOverlay, applyPick } from './_shared.js';
+import { groupRangeText } from '../core/profile.js';
+import { slotColor } from '../core/colors.js';
+
+/** Non-learned slot group ids, e.g. "memory / radar". @param {import('../api/data.js').FrameBundle} b */
+const otherGroups = (b) => b.model.slotGroups.filter((g) => g.kind !== 'learned').map((g) => g.id).join(' / ');
 
 /** @typedef {import('./registry.js').AppContext} AppContext */
 /** @typedef {import('../api/data.js').FrameBundle} FrameBundle */
@@ -90,12 +95,15 @@ export function mount(root, ctx) {
       h('span', { class: 'fb-label' }, 'position'),
       segmented([{ value: 'ref', label: 'reference point' }, { value: 'center', label: 'centre @ layer' }], ts.position, (v) => { ts.position = v; renderToolbar(); refresh(); }, 'Position'),
       h('span', { class: 'fb-label' }, 'slots'),
-      segmented([{ value: 'all', label: 'all 1152' }, { value: 'learned', label: 'learned' }, { value: 'memory', label: 'memory' }], ts.range, (v) => { ts.range = v; renderToolbar(); refresh(); }, 'Slot range'),
+      segmented([
+        { value: 'all', label: bundle ? `all ${bundle.model.numSlots}` : 'all' },
+        ...(bundle ? bundle.model.slotGroups : []).map((g) => ({ value: g.id, label: `${g.id} ${g.count}`, title: `${g.label} slots ${groupRangeText(g)}` })),
+      ], ts.range, (v) => { ts.range = v; renderToolbar(); refresh(); }, 'Slot range'),
       h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'min score'),
         h('input', { type: 'number', class: 'num', min: '0', max: '1', step: '0.05', value: String(ts.minScore), style: 'width:64px', onchange: (/** @type {Event} */ e) => { ts.minScore = Number(/** @type {HTMLInputElement} */ (e.target).value) || 0; refresh(); } })),
       h('span', { class: 'spacer' }),
       ts.colorBy === 'type'
-        ? legend([{ label: 'learned', color: pal.learned }, { label: 'memory', color: pal.memory }])
+        ? legend((bundle ? bundle.model.slotGroups : []).map((g) => ({ label: g.id, color: slotColor(g.kind, pal) })))
         : h('span', { class: 'ramp-legend' }, 'score 0', h('span', { class: 'ramp', style: `background:linear-gradient(90deg, ${[0, 0.25, 0.5, 0.75, 1].map((t) => rampColor(t)).join(',')})` }), '1 (√ scale)'),
     );
   };
@@ -110,8 +118,8 @@ export function mount(root, ctx) {
       bev.setHud('query tensors not captured for this frame');
       return;
     }
-    const NL = b.model.numLearned;
-    const range = /** @type {[number, number]} */ (ts.range === 'learned' ? [0, NL] : ts.range === 'memory' ? [NL, b.model.numSlots] : [0, b.model.numSlots]);
+    const grp = b.model.slotGroups.find((g) => g.id === ts.range);
+    const range = /** @type {[number, number]} */ (grp ? [grp.start, grp.end] : [0, b.model.numSlots]);
     const gtItems = frameBevItems(b, { ...s, filters: { ...s.filters, showDet: false } }, { dim: true, dupLinks: false });
     const pts = queryPoints(b, s, { colorBy: /** @type {any} */ (ts.colorBy), position: /** @type {any} */ (ts.position), range, minScore: ts.minScore });
     const traj = s.selectedQuery !== null ? queryTrajectory(b, s.selectedQuery, { layer: s.layer, showBoxes: true }) : [];
@@ -143,7 +151,7 @@ export function mount(root, ctx) {
       const a = det ? b.fi.detAna.get(det.id) : null;
       const ci = (lay * N + i) * 3;
       rows[i] = {
-        slot: i, type: i < b.model.numLearned ? 'learned' : 'memory',
+        slot: i, type: b.model.kindOf(i),
         score: score ? score[lay * N + i] : null,
         clsName: cls ? className(b.model.classes, cls[lay * N + i]) : '—',
         track: track ? track[i] : null, misses: misses ? misses[i] : null,
@@ -168,7 +176,10 @@ export function mount(root, ctx) {
       return;
     }
     const pal = palette();
-    const NL = b.model.numLearned;
+    // Learned slots of every learned group (fixed reference points per checkpoint).
+    /** @type {number[]} */
+    const learned = [];
+    for (const grp of b.model.slotGroups) if (grp.kind === 'learned') for (let i = grp.start; i < grp.end; i++) learned.push(i);
     const gts = (b.frame.gt || []).filter((/** @type {any} */ g) => !g.ignore);
     const bins = [0, 25, 50, 75, 100, 150, 200, 300];
     const covered = new Array(bins.length - 1).fill(0);
@@ -177,7 +188,7 @@ export function mount(root, ctx) {
     const gaps = [];
     for (const g of gts) {
       let best = Infinity;
-      for (let i = 0; i < NL; i++) {
+      for (const i of learned) {
         const d = Math.hypot(ref[i * 3] - g.center[0], ref[i * 3 + 1] - g.center[1]);
         if (d < best) best = d;
       }
@@ -195,7 +206,7 @@ export function mount(root, ctx) {
     const step = (xb[1] - xb[0]) / nb;
     const refHist = new Array(nb).fill(0);
     const gtHist = new Array(nb).fill(0);
-    for (let i = 0; i < NL; i++) {
+    for (const i of learned) {
       const k = Math.floor((ref[i * 3] - xb[0]) / step);
       if (k >= 0 && k < nb) refHist[k]++;
     }
@@ -222,7 +233,7 @@ export function mount(root, ctx) {
           h('button', { class: 'link', onclick: () => applyPick(ctx, b, { type: 'gt', id: x.g.id }) }, `gt ${x.g.id}`),
           ` ${className(b.model.classes, x.g.cls)} · nearest learned ref ${fmt(x.best, 1)} m · range ${fmt(egoDistance(x.g.center), 0)} m `,
           badge('coverage gap', 'hyp', 'hypothesis: unreachable by a learned query'))))) : null,
-      h('div', { class: 'hint' }, 'Learned reference points are fixed per checkpoint (no data-dependent query selection). Current frame only; memory queries can still cover objects outside the learned coverage.'),
+      h('div', { class: 'hint' }, `Learned reference points are fixed per checkpoint (no data-dependent query selection). Current frame only.${otherGroups(b) ? ` ${otherGroups(b)} queries can still cover objects outside the learned coverage.` : ''}`),
     ], { kind: 'correlation' }));
     const c1 = createChart(h1, 'bar', {
       labels, series: [

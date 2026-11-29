@@ -27,6 +27,9 @@
 .lvt-title { font-weight: 600; font-size: var(--fs-sm); margin-bottom: 4px; }
 .lvt-title.learned { color: var(--learned); }
 .lvt-title.memory { color: var(--memory); }
+.lvt-title.radar { color: var(--radar); }
+.lvt-title.other { color: var(--slot-other); }
+.lvt-title select { margin-left: 6px; }
 .lvt-bev { height: 340px; margin-bottom: 6px; }
 .lvt-charts { margin-top: 8px; }
 .lvt.tab-scroll { overflow-y: auto; }

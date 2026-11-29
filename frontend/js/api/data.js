@@ -9,6 +9,7 @@
 import { LRU, isAbortError } from '../core/util.js';
 import { TensorBundle } from '../core/tensors.js';
 import { indexFrame, modelInfo, frameList } from '../core/frameIndex.js';
+import { perPoint, reducePoints } from '../core/profile.js';
 
 /** @typedef {import('./client.js').ApiClient} ApiClient */
 /** @typedef {import('../core/store.js').Store} Store */
@@ -38,6 +39,8 @@ export class DataService {
     this.tensorCache = new LRU(10);
     /** @type {Map<string, string>} */
     this.tensorErrors = new Map();
+    /** @type {Map<string, Promise<any | null>>} */
+    this.profileCache = new Map();
   }
 
   thresholds() {
@@ -48,6 +51,33 @@ export class DataService {
   /** @param {string} run @param {AbortSignal} [signal] */
   manifest(run, signal) {
     return this.client.manifest(run, { signal });
+  }
+
+  /**
+   * Optional server-resolved profile (GET /api/runs/{run}/profile). Resolves to null when the
+   * route is missing or fails: the profile is always resolvable client-side from the manifest.
+   * @param {string} run
+   * @returns {Promise<any | null>}
+   */
+  serverProfile(run) {
+    let p = this.profileCache.get(run);
+    if (!p) {
+      p = this.client.profile(run).then(
+        (v) => (v && typeof v === 'object' ? v : null),
+        () => null,
+      );
+      this.profileCache.set(run, p);
+    }
+    return p;
+  }
+
+  /**
+   * Resolved model facts + profile of a run (manifest first, /profile only fills gaps).
+   * @param {string} run @param {AbortSignal} [signal]
+   */
+  async model(run, signal) {
+    const [manifest, server] = await Promise.all([this.manifest(run, signal), withSignal(this.serverProfile(run), signal)]);
+    return modelInfo(manifest, { server });
   }
 
   /** @param {string} run @param {string} seq @param {number} index @param {AbortSignal} [signal] */
@@ -104,13 +134,20 @@ export class DataService {
    * @returns {Promise<FrameBundle>}
    */
   async bundle(run, seq, index, opts = {}) {
-    const [manifest, frame, tensors] = await Promise.all([
+    const [manifest, frame, tensors, server] = await Promise.all([
       this.manifest(run, opts.signal),
       this.frame(run, seq, index, opts.signal),
       opts.tensors === false ? Promise.resolve(null) : this.tensors(run, seq, index, opts.signal),
+      withSignal(this.serverProfile(run), opts.signal),
     ]);
+    const slotShape = tensors ? tensors.shape('q.slot_type') : null;
+    const model = modelInfo(manifest, {
+      server,
+      hasAttention: tensors ? tensors.has('q.layer.attn_topk_idx') : null,
+      numSlots: slotShape ? slotShape[0] : null,
+    });
     return {
-      run, seq, index, manifest, model: modelInfo(manifest), frame, fi: indexFrame(frame), tensors,
+      run, seq, index, manifest, model, frame, fi: indexFrame(frame), tensors,
       tensorError: opts.tensors === false ? null : this.tensorErrors.get(`${run}/${seq}/${index}`) ?? null,
     };
   }
@@ -187,13 +224,23 @@ export function withSignal(p, signal) {
  */
 export function queryFromTensors(T, slot, numLayers) {
   if (!T) return null;
-  const C = T.shape('q.layer.cam_valid')?.[2] ?? 0;
+  const vShape = T.shape('q.layer.cam_valid');
+  const C = vShape ? vShape[vShape.length - 1] : 0;
   const K = T.shape('q.layer.attn_topk_idx')?.[2] ?? 0;
   /** @param {any} v */
   const arr = (v) => (v ? Array.from(v) : null);
+  /** @param {ArrayLike<number>[] | null} blocks */
+  const arrs = (blocks) => (blocks ? blocks.map((b) => Array.from(b)) : null);
   const layers = [];
   for (let l = 0; l < numLayers; l++) {
-    const uv = T.sub('q.layer.cam_uv', l, slot);
+    // Rank rules (schema 1.1): P > 1 adds a point axis; *_pp fields hold one entry per point and
+    // the classic fields hold the per-query summary (first point / any-valid / mean norm / summed weight).
+    const sp = perPoint(T, 'q.layer.sample_point', l, slot);
+    const uvp = perPoint(T, 'q.layer.cam_uv', l, slot);
+    const vp = perPoint(T, 'q.layer.cam_valid', l, slot);
+    const np = perPoint(T, 'q.layer.sensor_norm', l, slot);
+    const xp = perPoint(T, 'q.layer.xattn_w', l, slot);
+    const uv = uvp ? uvp[0] : null;
     const idx = T.sub('q.layer.attn_topk_idx', l, slot);
     const w = T.sub('q.layer.attn_topk_w', l, slot);
     const emb = T.sub('q.layer.embedding', l, slot);
@@ -209,10 +256,15 @@ export function queryFromTensors(T, slot, numLayers) {
       center: arr(T.sub('q.layer.center', l, slot)),
       size: arr(T.sub('q.layer.size', l, slot)),
       yaw: T.at('q.layer.yaw', l, slot),
-      sample_point: arr(T.sub('q.layer.sample_point', l, slot)),
+      sample_point: sp ? Array.from(sp[0]) : null,
+      sample_points: arrs(sp),
       cam_uv: uv ? Array.from({ length: C }, (_, c) => [uv[c * 2], uv[c * 2 + 1]]) : null,
-      cam_valid: arr(T.sub('q.layer.cam_valid', l, slot)),
-      sensor_norm: arr(T.sub('q.layer.sensor_norm', l, slot)),
+      cam_valid: reducePoints(vp, 'any'),
+      cam_valid_pp: arrs(vp),
+      sensor_norm: reducePoints(np, 'mean'),
+      sensor_norm_pp: arrs(np),
+      xattn_w: reducePoints(xp, 'sum'),
+      xattn_w_pp: arrs(xp),
       attn_topk: idx && w ? Array.from({ length: K }, (_, k) => [idx[k], w[k]]) : null,
       embedding_norm: embNorm,
     });

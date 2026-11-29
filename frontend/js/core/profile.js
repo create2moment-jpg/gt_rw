@@ -1,0 +1,468 @@
+// @ts-check
+/**
+ * Model profile (schema 1.1, docs/decisions/0002-config-agnostic-workbench.md).
+ *
+ * One function, `resolveProfile`, turns a manifest (1.0 or 1.1) into everything the UI needs to
+ * stay config-agnostic: slot groups, capabilities, model notes, config/task names. Missing 1.1
+ * fields get the 1.0 defaults of schemas/README.md ("Schema 1.1"). The backend's optional
+ * GET /api/runs/{run}/profile response can be passed as `opts.server`; it only fills fields the
+ * manifest does not carry (the manifest stays the source of truth).
+ *
+ * Also here (all pure, unit-tested in tests/frontend/test_profile.js):
+ *  - slot lookup helpers (kind of a slot, memory slot j, legacy "numLearned" numbers),
+ *  - tensor rank rules for P sampling points per query,
+ *  - capability gating of tabs and views,
+ *  - the view -> note-id mapping for contextual note badges.
+ */
+
+/** @typedef {'learned' | 'memory' | 'radar' | 'other'} SlotKind */
+
+/** q.slot_type codes (schemas/README.md). */
+export const SLOT_TYPE_CODE = /** @type {const} */ ({ learned: 0, memory: 1, radar: 2, other: 3 });
+/** @type {SlotKind[]} */
+export const SLOT_KINDS = ['learned', 'memory', 'radar', 'other'];
+
+/** @param {number | null | undefined} code @returns {SlotKind} */
+export function slotKindFromCode(code) {
+  return SLOT_KINDS[code ?? 3] ?? 'other';
+}
+
+/** @param {any} k @returns {SlotKind} */
+function normKind(k) {
+  return SLOT_KINDS.includes(k) ? k : 'other';
+}
+
+/**
+ * @typedef {Object} SlotGroup
+ * @property {string} id
+ * @property {SlotKind} kind
+ * @property {number} start
+ * @property {number} count
+ * @property {number} end      start + count (exclusive)
+ * @property {number} code     q.slot_type code of the kind
+ * @property {string} label    display name ("Learned", "Radar", ...)
+ */
+
+/**
+ * @typedef {Object} Capabilities
+ * @property {boolean} temporal_memory
+ * @property {number} memory_size
+ * @property {boolean} cross_attn_weights
+ * @property {number} num_sampling_points
+ * @property {boolean} radar_queries
+ * @property {boolean} camera_heads
+ * @property {boolean} subclasses
+ * @property {boolean | null} self_attention  null = unknown (1.0 bundle and no frame tensors seen yet)
+ */
+
+/** @typedef {{id: string, level: string, text: string, ref: string | null}} ModelNote */
+
+/**
+ * @typedef {Object} Profile
+ * @property {string} schemaVersion
+ * @property {boolean} explicit       true when the manifest carried 1.1 slot_groups/capabilities
+ * @property {string | null} configName
+ * @property {string | null} taskId
+ * @property {string | null} headType
+ * @property {string | null} profileName  manifest.source.profile (capture profile that supplied notes)
+ * @property {SlotGroup[]} slotGroups
+ * @property {number} numSlots
+ * @property {number} numLearned     total slots of kind "learned"
+ * @property {number} numMemory      total slots of kind "memory"
+ * @property {number} memoryStart    start of the (first) memory group; numSlots when there is none
+ * @property {Capabilities} capabilities
+ * @property {ModelNote[]} notes
+ * @property {string[]} warnings     layout problems found while resolving
+ */
+
+/** @param {string} id */
+function labelOf(id) {
+  return id ? id.charAt(0).toUpperCase() + id.slice(1).replace(/_/g, ' ') : 'Group';
+}
+
+/** @param {any} v @returns {number | null} */
+function num(v) {
+  return typeof v === 'number' && Number.isFinite(v) ? v : null;
+}
+
+/**
+ * Resolve the model profile of a run.
+ * @param {any} manifest
+ * @param {{server?: any, hasAttention?: boolean | null, numSlots?: number | null}} [opts]
+ *   server: optional /profile response; hasAttention: whether a frame's tensors contain
+ *   q.layer.attn_topk_idx (1.0 default of self_attention); numSlots: N from tensor shapes,
+ *   used only when the manifest has no slot layout at all.
+ * @returns {Profile}
+ */
+export function resolveProfile(manifest, opts = {}) {
+  const m = (manifest && manifest.model) || {};
+  const src = (manifest && manifest.source) || {};
+  const srv = opts.server && typeof opts.server === 'object' ? opts.server : {};
+  /** @type {string[]} */
+  const warnings = [];
+
+  // ---- slot groups ----
+  const rawGroups = Array.isArray(m.slot_groups) ? m.slot_groups : Array.isArray(srv.slot_groups) ? srv.slot_groups : null;
+  /** @type {SlotGroup[]} */
+  let groups = [];
+  if (rawGroups && rawGroups.length) {
+    groups = rawGroups
+      .map((/** @type {any} */ g, /** @type {number} */ i) => {
+        const kind = normKind(g && g.kind);
+        const start = num(g && g.start) ?? 0;
+        const count = Math.max(0, num(g && g.count) ?? 0);
+        const id = String((g && g.id) || kind || `group${i}`);
+        return { id, kind, start, count, end: start + count, code: SLOT_TYPE_CODE[kind], label: labelOf(id) };
+      })
+      .sort((/** @type {SlotGroup} */ a, /** @type {SlotGroup} */ b) => a.start - b.start);
+    let expect = 0;
+    for (const g of groups) {
+      if (g.start !== expect) warnings.push(`slot group ${g.id} starts at ${g.start}, expected ${expect} (groups must be contiguous from 0)`);
+      expect = g.end;
+    }
+  } else {
+    const nl = num(m.num_learned_queries);
+    const nm = num(m.num_memory_tokens);
+    if (nl !== null || nm !== null) {
+      const L = Math.max(0, nl ?? 0);
+      const M = Math.max(0, nm ?? 0);
+      if (L > 0) groups.push({ id: 'learned', kind: 'learned', start: 0, count: L, end: L, code: 0, label: 'Learned' });
+      if (M > 0) groups.push({ id: 'memory', kind: 'memory', start: L, count: M, end: L + M, code: 1, label: 'Memory' });
+    } else if (opts.numSlots) {
+      warnings.push('manifest has no slot layout; all slots shown as one group');
+      groups.push({ id: 'slots', kind: 'other', start: 0, count: opts.numSlots, end: opts.numSlots, code: 3, label: 'Slots' });
+    } else {
+      warnings.push('manifest has no slot layout (num_learned_queries / slot_groups)');
+    }
+  }
+  const numSlots = groups.reduce((acc, g) => Math.max(acc, g.end), 0);
+  const sumKind = (/** @type {SlotKind} */ k) => groups.filter((g) => g.kind === k).reduce((a, g) => a + g.count, 0);
+  const numLearned = sumKind('learned');
+  const numMemory = sumKind('memory');
+  const memGroup = groups.find((g) => g.kind === 'memory');
+  const memoryStart = memGroup ? memGroup.start : numSlots;
+
+  // ---- capabilities ----
+  const mc = m.capabilities && typeof m.capabilities === 'object' ? m.capabilities : null;
+  const sc = srv.capabilities && typeof srv.capabilities === 'object' ? srv.capabilities : {};
+  const raw = { ...sc, ...(mc || {}) };
+  /** @param {string} k @param {boolean} d */
+  const bool = (k, d) => (typeof raw[k] === 'boolean' ? raw[k] : d);
+  const memorySize = num(raw.memory_size) ?? numMemory;
+  /** @type {Capabilities} */
+  const capabilities = {
+    temporal_memory: bool('temporal_memory', numMemory > 0),
+    memory_size: memorySize,
+    cross_attn_weights: bool('cross_attn_weights', false),
+    num_sampling_points: Math.max(1, num(raw.num_sampling_points) ?? 1),
+    radar_queries: bool('radar_queries', groups.some((g) => g.kind === 'radar')),
+    camera_heads: bool('camera_heads', false),
+    subclasses: bool('subclasses', false),
+    self_attention: typeof raw.self_attention === 'boolean' ? raw.self_attention : opts.hasAttention ?? null,
+  };
+
+  // ---- notes ----
+  const rawNotes = Array.isArray(m.notes) ? m.notes : Array.isArray(srv.notes) ? srv.notes : [];
+  /** @type {ModelNote[]} */
+  const notes = rawNotes
+    .filter((/** @type {any} */ n) => n && (n.id || n.text))
+    .map((/** @type {any} */ n) => ({ id: String(n.id ?? ''), level: String(n.level ?? 'info'), text: String(n.text ?? ''), ref: n.ref ? String(n.ref) : null }));
+
+  /** @param {...any} xs */
+  const first = (...xs) => {
+    for (const x of xs) if (x !== undefined && x !== null && x !== '') return String(x);
+    return null;
+  };
+  return {
+    schemaVersion: String((manifest && manifest.schema_version) || '1.0.0'),
+    explicit: !!(m.slot_groups || mc),
+    configName: first(m.config_name, src.config_name, srv.config_name),
+    taskId: first(m.task_id, src.task_id, srv.task_id),
+    headType: first(m.head_type, srv.head_type),
+    profileName: first(src.profile, srv.profile),
+    slotGroups: groups,
+    numSlots,
+    numLearned,
+    numMemory,
+    memoryStart,
+    capabilities,
+    notes,
+    warnings,
+  };
+}
+
+// ---------------- slot helpers ----------------
+
+/**
+ * Slot layout accepted by the helpers below: a Profile, or a legacy number `numLearned`
+ * (1.0 layout: learned [0, n), memory [n, ...)).
+ * @typedef {Profile | number} LayoutLike
+ */
+
+/**
+ * Group containing a slot (null when outside every group).
+ * @param {Profile} profile @param {number} slot
+ * @returns {SlotGroup | null}
+ */
+export function groupOfSlot(profile, slot) {
+  for (const g of profile.slotGroups) if (slot >= g.start && slot < g.end) return g;
+  return null;
+}
+
+/**
+ * Kind of a slot.
+ * @param {LayoutLike} layout @param {number | null | undefined} slot
+ * @returns {SlotKind | null}
+ */
+export function slotKind(layout, slot) {
+  if (slot === null || slot === undefined) return null;
+  if (typeof layout === 'number') return slot < layout ? 'learned' : 'memory';
+  const g = groupOfSlot(layout, slot);
+  return g ? g.kind : 'other';
+}
+
+/** @param {LayoutLike} layout */
+export function memoryStartOf(layout) {
+  return typeof layout === 'number' ? layout : layout.memoryStart;
+}
+
+/**
+ * Index j of a memory slot inside the memory group (-1 when the slot is not a memory slot).
+ * @param {LayoutLike} layout @param {number} slot
+ */
+export function memoryIndex(layout, slot) {
+  if (slotKind(layout, slot) !== 'memory') return -1;
+  return slot - memoryStartOf(layout);
+}
+
+/**
+ * Slot of memory entry j in the next frame (memory_selected_slots[j] -> memory.start + j).
+ * @param {LayoutLike} layout @param {number} j
+ */
+export function memorySlot(layout, j) {
+  return memoryStartOf(layout) + j;
+}
+
+/**
+ * True when a slot keeps its identity across frames without memory (learned queries with fixed
+ * reference points). Radar / other queries are data-dependent per frame.
+ * @param {LayoutLike} layout @param {number} slot
+ */
+export function isPersistentSlot(layout, slot) {
+  return slotKind(layout, slot) === 'learned';
+}
+
+/** @param {SlotGroup} g */
+export function groupRangeText(g) {
+  return `[${g.start}, ${g.end})`;
+}
+
+/**
+ * One-line slot layout, e.g. "896 learned [0, 896) + 256 memory [896, 1152)".
+ * @param {Profile} p
+ */
+export function slotLayoutText(p) {
+  if (!p.slotGroups.length) return 'unknown slot layout';
+  return p.slotGroups.map((g) => `${g.count} ${g.id} ${groupRangeText(g)}`).join(' + ');
+}
+
+/**
+ * Slot-type filter options for the current profile ("all" + one per kind present).
+ * @param {Profile | null} p
+ * @returns {Array<{value: string, label: string}>}
+ */
+export function slotTypeOptions(p) {
+  const kinds = p ? Array.from(new Set(p.slotGroups.map((g) => g.kind))) : ['learned', 'memory'];
+  return [{ value: 'all', label: 'All' }, ...kinds.map((k) => ({ value: k, label: labelOf(k) }))];
+}
+
+// ---------------- rank rules (P sampling points) ----------------
+
+/** 1.0 (P = 1) rank of tensors that gain a point axis at dim 2 when P > 1. */
+export const BASE_RANK = /** @type {Record<string, number>} */ ({
+  'q.layer.sample_point': 3,
+  'q.layer.cam_uv': 4,
+  'q.layer.cam_valid': 3,
+  'q.layer.sensor_norm': 3,
+  'q.layer.xattn_w': 3,
+});
+
+/**
+ * Decide the point axis by rank: rank == base -> 1.0 layout (P = 1), rank == base + 1 -> P = shape[2].
+ * @param {string} name @param {number[] | null | undefined} shape
+ * @returns {{P: number, hasPointAxis: boolean}}
+ */
+export function pointAxis(name, shape) {
+  const base = BASE_RANK[name];
+  if (!shape || base === undefined) return { P: 1, hasPointAxis: false };
+  if (shape.length === base + 1) return { P: shape[2], hasPointAxis: true };
+  return { P: 1, hasPointAxis: false };
+}
+
+/**
+ * @typedef {{shape: (name: string) => number[] | null, sub: (name: string, ...lead: number[]) => ArrayLike<number> | null, has?: (name: string) => boolean}} TensorLike
+ */
+
+/**
+ * Per-point blocks of a per-layer, per-slot tensor: an array with one entry per sampling point
+ * (length 1 for 1.0 layouts). Each entry is the trailing block (xyz, C×2 uv, C validity, M norms).
+ * @param {TensorLike | null} T @param {string} name @param {number} layer @param {number} slot
+ * @returns {ArrayLike<number>[] | null}
+ */
+export function perPoint(T, name, layer, slot) {
+  if (!T) return null;
+  const shape = T.shape(name);
+  if (!shape) return null;
+  const { P, hasPointAxis } = pointAxis(name, shape);
+  if (!hasPointAxis) {
+    const v = T.sub(name, layer, slot);
+    return v ? [v] : null;
+  }
+  /** @type {ArrayLike<number>[]} */
+  const out = [];
+  for (let p = 0; p < P; p++) {
+    const v = T.sub(name, layer, slot, p);
+    if (v) out.push(v);
+  }
+  return out.length ? out : null;
+}
+
+/**
+ * Element-wise reduction over points ("sum" for weights, "mean" for norms, "any" for validity).
+ * @param {ArrayLike<number>[] | null} blocks @param {'sum' | 'mean' | 'any'} op
+ * @returns {number[] | null}
+ */
+export function reducePoints(blocks, op) {
+  if (!blocks || !blocks.length) return null;
+  const n = blocks[0].length;
+  const out = new Array(n).fill(0);
+  for (const b of blocks) for (let i = 0; i < n; i++) out[i] = op === 'any' ? (out[i] || b[i] ? 1 : 0) : out[i] + b[i];
+  if (op === 'mean') for (let i = 0; i < n; i++) out[i] /= blocks.length;
+  return out;
+}
+
+/**
+ * Number of sampling points captured in a bundle (rank rule on sample_point, else the profile).
+ * @param {TensorLike | null} T @param {Profile | null} [p]
+ */
+export function samplingPoints(T, p) {
+  const shape = T ? T.shape('q.layer.sample_point') : null;
+  if (shape) return pointAxis('q.layer.sample_point', shape).P;
+  return p ? p.capabilities.num_sampling_points : 1;
+}
+
+// ---------------- capability gating ----------------
+
+/** @typedef {{available: boolean, reason: string | null}} Gate */
+
+/**
+ * Whether a tab can show content for this model, with the explanation shown otherwise.
+ * Unavailable tabs stay reachable (URL compatibility) and render the reason as an empty state.
+ * @param {Profile | null} p @param {string} tabId
+ * @returns {Gate}
+ */
+export function tabGate(p, tabId) {
+  const ok = { available: true, reason: null };
+  if (!p) return ok;
+  switch (tabId) {
+    case 'tracking':
+      return p.capabilities.temporal_memory ? ok : { available: false, reason: 'This model has no temporal memory (capabilities.temporal_memory is false): there are no tracks, births, evictions or query lineage to show.' };
+    case 'attention':
+      return p.capabilities.self_attention === false ? { available: false, reason: 'Self-attention was not captured for this model (capabilities.self_attention is false).' } : ok;
+    case 'learned-vs-tracked':
+      return p.slotGroups.length >= 2 ? ok : { available: false, reason: 'This model has a single slot group, so there is nothing to compare side by side.' };
+    default:
+      return ok;
+  }
+}
+
+/**
+ * Navigation label of a tab for this profile (only the slot-group tab changes).
+ * @param {Profile | null} p @param {string} tabId @param {string} fallback
+ */
+export function tabLabel(p, tabId, fallback) {
+  if (tabId !== 'learned-vs-tracked' || !p) return fallback;
+  const [a, b] = defaultGroupPair(p);
+  if (p.slotGroups.length === 2 && a && b) return `${a.label} vs ${b.label}`;
+  return 'Slot groups';
+}
+
+/**
+ * Default pair of groups for the slot-group comparison: the first learned group and the memory
+ * group (or the next group of another kind).
+ * @param {Profile} p
+ * @returns {[SlotGroup | null, SlotGroup | null]}
+ */
+export function defaultGroupPair(p) {
+  const gs = p.slotGroups;
+  if (!gs.length) return [null, null];
+  const a = gs.find((g) => g.kind === 'learned') || gs[0];
+  const b = gs.find((g) => g !== a && g.kind === 'memory') || gs.find((g) => g !== a) || null;
+  return [a, b];
+}
+
+/**
+ * Which sensor-contribution view applies: model cross-attention weights when the model has them
+ * (and they were captured), otherwise per-sensor sampled-vector norms.
+ * @param {Profile | null} p @param {TensorLike | null} [T]
+ * @returns {'weights' | 'norms'}
+ */
+export function sensorView(p, T) {
+  if (!p || !p.capabilities.cross_attn_weights) return 'norms';
+  if (T && T.has && !T.has('q.layer.xattn_w')) return 'norms';
+  return 'weights';
+}
+
+/** @param {Profile | null} p */
+export function hasLineage(p) {
+  return !p || p.capabilities.temporal_memory;
+}
+
+// ---------------- model notes ----------------
+
+/**
+ * View context -> note id. A contextual badge is shown only when the run's manifest carries a note
+ * with that id (model knowledge is data, decision 0002). Without notes every view stays neutral.
+ */
+export const VIEW_NOTES = /** @type {Record<string, string>} */ ({
+  'tracking.eviction': 'F-32',
+  'investigation.eviction': 'F-32',
+  'sampling.points': 'F-12',
+  'sensor.contributions': 'F-12',
+  'sensor.out_of_view': 'F-10',
+  'microscope.validity': 'F-10',
+  'decoder.refinement': 'F-13',
+});
+
+/**
+ * Note relevant to a view, or null.
+ * @param {Profile | null} p @param {string} viewKey
+ * @param {Record<string, string>} [map]
+ * @returns {ModelNote | null}
+ */
+export function noteFor(p, viewKey, map = VIEW_NOTES) {
+  if (!p) return null;
+  const id = map[viewKey];
+  if (!id) return null;
+  return p.notes.find((n) => n.id === id) || null;
+}
+
+/**
+ * Short config description for the top bar and run selector, e.g. "sparse_detection_x · sparse_detection".
+ * @param {{configName?: string | null, taskId?: string | null, config_name?: string | null, task_id?: string | null}} x
+ */
+export function configLabel(x) {
+  const c = x.configName ?? x.config_name ?? null;
+  const t = x.taskId ?? x.task_id ?? null;
+  return [c, t].filter(Boolean).join(' · ');
+}
+
+/**
+ * Same config and task? Unknown values compare as equal (nothing to warn about).
+ * @param {Profile | null} a @param {Profile | null} b
+ */
+export function sameConfig(a, b) {
+  if (!a || !b) return true;
+  const eq = (/** @type {string | null} */ x, /** @type {string | null} */ y) => x === null || y === null || x === y;
+  return eq(a.configName, b.configName) && eq(a.taskId, b.taskId);
+}

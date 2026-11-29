@@ -6,7 +6,8 @@
 import { h, fmt, fmtPct, debounce } from '../core/util.js';
 import { modelInfo, className } from '../core/frameIndex.js';
 import { palette } from '../core/colors.js';
-import { card, kv, simpleTable, asyncRegion, empty, badge } from '../components/ui.js';
+import { card, kv, simpleTable, asyncRegion, empty, badge, noteBadge, slotKindBadge } from '../components/ui.js';
+import { groupRangeText } from '../core/profile.js';
 import { createChart } from '../components/charts.js';
 import { sectionTitle } from './_shared.js';
 
@@ -24,10 +25,11 @@ export function mount(root, ctx) {
   const load = () => region.run(async (signal) => {
     const s = ctx.store.getState();
     if (!s.run) return empty('No run selected', 'Choose a run in the top bar.');
-    const [manifest, summary, runs] = await Promise.all([
+    const [manifest, summary, runs, server] = await Promise.all([
       ctx.data.manifest(s.run, signal),
       ctx.data.summary(s.run, signal),
       ctx.client.runs({ signal }),
+      ctx.data.serverProfile(s.run),
     ]);
     let summaryB = null;
     if (s.runB && s.runB !== s.run) {
@@ -37,7 +39,7 @@ export function mount(root, ctx) {
         summaryB = null;
       }
     }
-    return render(ctx, manifest, summary, summaryB, runs);
+    return render(ctx, manifest, summary, summaryB, runs, server);
   });
   const reload = debounce(load, 50);
   const unsub = ctx.store.subscribe(() => reload(), (s) => [s.run, s.runB, s.filters.scoreThr, s.filters.distThr]);
@@ -52,13 +54,14 @@ export function mount(root, ctx) {
 }
 
 /**
- * @param {AppContext} ctx @param {any} manifest @param {any} summary @param {any} summaryB @param {any[]} runs
+ * @param {AppContext} ctx @param {any} manifest @param {any} summary @param {any} summaryB @param {any[]} runs @param {any} server optional /profile response
  */
-function render(ctx, manifest, summary, summaryB, runs) {
+function render(ctx, manifest, summary, summaryB, runs, server) {
   const s = ctx.store.getState();
-  const m = modelInfo(manifest);
+  const m = modelInfo(manifest, { server });
   const pal = palette();
   const src = manifest.source || {};
+  const unsupported = Array.isArray(src.unsupported_tasks) ? src.unsupported_tasks : [];
   const runRow = (runs || []).find((r) => r.run_id === manifest.run_id) || {};
   const wrap = h('div', { class: 'grid-cards' });
 
@@ -77,22 +80,42 @@ function render(ctx, manifest, summary, summaryB, runs) {
     ['notes', src.notes || '—'],
   ]), { cls: 'span-1' }));
 
+  const p = m.profile;
+  const caps = p.capabilities;
+  const yes = (/** @type {boolean | null} */ v) => (v === null ? badge('unknown', 'neutral', 'Not in the manifest; decided from the first frame with tensors') : v ? badge('yes', 'tp') : badge('no', 'neutral'));
   wrap.append(card('Model', h('div', null,
     kv([
-      ['queries', `${m.numLearned} learned [0,${m.numLearned}) + ${m.numMemory} memory [${m.numLearned},${m.numSlots})`],
+      ['config', p.configName ?? '—'],
+      ['task / head', `${p.taskId ?? '—'} · ${p.headType ?? '—'}`],
+      ['slot groups', h('span', null, ...p.slotGroups.map((g, i) => h('span', null, i ? ' + ' : '', slotKindBadge(g.kind, g.id), ` ${g.count} ${groupRangeText(g)}`)))],
+      ['slots total', String(p.numSlots)],
       ['decoder layers', m.numLayers],
-      ['embed dim', m.embedDim],
+      ['embed dim', m.embedDim ?? '—'],
       ['classes', m.classes.join(', ')],
       ['cameras', m.cameras.map((c) => `${c.id} (${c.model}, ${c.image_size?.join('×')})`).join(', ')],
       ['feature maps', m.featureMaps.map((f) => f.id).join(', ')],
       ['BEV range', `x ${m.bevRange.x.join('..')} · y ${m.bevRange.y.join('..')} · z ${m.bevRange.z.join('..')} m`],
     ]),
-    h('ul', { class: 'facts' },
-      h('li', null, 'One 3D sampling point per query per layer, summed over sensors (F-12): there are ', h('b', null, 'no cross-attention weights'), '; the UI shows per-sensor sampled-vector norms instead.'),
-      h('li', null, 'All layers sample around the same learned reference point (no iterative refinement, F-13); predictions are a clipped ±10 m residual.'),
-      h('li', null, 'Memory = previous frame top-256 (F-32): active tracks can be evicted when they drop out of the top-256.'),
-      h('li', null, 'Out-of-view camera samples add a constant vector (F-10); see the Microscope for per-camera validity.'),
-    )), { cls: 'span-1' }));
+    h('div', { class: 'section-title' }, `Capabilities ${p.explicit ? '(manifest, schema 1.1)' : '(schema 1.0 defaults)'}`),
+    kv([
+      ['temporal memory', h('span', null, yes(caps.temporal_memory), caps.temporal_memory ? ` top-${caps.memory_size}` : '')],
+      ['cross-attention weights', yes(caps.cross_attn_weights)],
+      ['sampling points / query', String(caps.num_sampling_points)],
+      ['radar queries', yes(caps.radar_queries)],
+      ['camera heads', yes(caps.camera_heads)],
+      ['subclasses', yes(caps.subclasses)],
+      ['self-attention captured', yes(caps.self_attention)],
+    ]),
+    p.warnings.length ? h('div', { class: 'warn-box' }, ...p.warnings.map((w) => h('div', null, w))) : null,
+    unsupported.length ? h('div', { class: 'hint' }, `Skipped tasks: ${unsupported.map((/** @type {any} */ t) => `${t.task_id} (${t.reason})`).join(', ')}`) : null,
+  ), { cls: 'span-1' }));
+
+  wrap.append(card('Model notes', p.notes.length
+    ? h('div', null,
+      h('ul', { class: 'notes-list' }, ...p.notes.map((n) => h('li', null, noteBadge(n), h('span', null, n.text), n.ref ? h('span', { class: 'note-ref' }, n.ref) : null))),
+      h('div', { class: 'hint' }, `From the capture profile${p.profileName ? ` "${p.profileName}"` : ''} (manifest.model.notes). Model knowledge travels with the data; views show a note badge where it applies.`))
+    : empty('No model notes for this run', 'Notes come from the capture profile matching the config (manifest.model.notes). Views stay neutral without them.'),
+  { cls: 'span-1' }));
 
   const t = summary.totals || {};
   const tB = summaryB ? summaryB.totals || {} : null;

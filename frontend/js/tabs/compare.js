@@ -12,6 +12,7 @@ import { BevCanvas } from '../components/BevCanvas.js';
 import { DataTable } from '../components/DataTable.js';
 import { empty, segmented, legend, asyncRegion } from '../components/ui.js';
 import { applyPick, statusBadge } from './_shared.js';
+import { configLabel, sameConfig } from '../core/profile.js';
 
 /** @typedef {import('./registry.js').AppContext} AppContext */
 
@@ -34,6 +35,22 @@ export function changeMaps(cmp) {
   for (const x of cmp.only_a || []) a.set(idOf(x), 'disappeared');
   for (const x of cmp.only_b || []) b.set(idOf(x), 'appeared');
   return { a, b, pairOfA, pairOfB };
+}
+
+/**
+ * Pure: warning text when runs A and B come from different configs (or class lists), else null.
+ * Compare stays detection-level (boxes, classes, scores, matching), which is meaningful across
+ * configs; slot-level views are per run.
+ * @param {import('../core/profile.js').Profile | null} pa
+ * @param {import('../core/profile.js').Profile | null} pb
+ * @param {string[]} [classesA] @param {string[]} [classesB]
+ * @returns {string | null}
+ */
+export function compareWarning(pa, pb, classesA, classesB) {
+  const parts = [];
+  if (!sameConfig(pa, pb)) parts.push(`Runs come from different configs (A: ${configLabel(pa || {}) || '?'}, B: ${configLabel(pb || {}) || '?'}). The comparison is detection-level only: slot ids, layers and tensors are not comparable.`);
+  if (classesA && classesB && classesA.join('|') !== classesB.join('|')) parts.push('The class lists differ: pairs are matched by class index.');
+  return parts.length ? parts.join(' ') : null;
 }
 
 /**
@@ -74,7 +91,7 @@ export function mount(root, ctx) {
     const d = fi.detById.get(p.id);
     const an = fi.detAna.get(p.id);
     const ch = (side === 'a' ? state.maps.a : state.maps.b).get(p.id) || 'below thr';
-    return d ? `${side.toUpperCase()} det ${d.id} ${className(state.classes, d.cls)} ${fmt(d.score)} ${an ? an.status : ''} · ${ch}` : null;
+    return d ? `${side.toUpperCase()} det ${d.id} ${className(side === 'a' ? state.classes : state.classesB, d.cls)} ${fmt(d.score)} ${an ? an.status : ''} · ${ch}` : null;
   };
   const bevA = new BevCanvas(hostA, {
     tooltip: tip('a'),
@@ -168,16 +185,20 @@ export function mount(root, ctx) {
       clear(gtHost);
       return empty('Choose a run B in the top bar', 'Compare needs two different runs on the same sequence.');
     }
-    const [cmp, bundleA, fb] = await Promise.all([
+    const [cmp, bundleA, fb, modelB] = await Promise.all([
       ctx.data.compare(s.run, s.runB, s.seq, s.frame, signal),
       ctx.data.bundle(s.run, s.seq, s.frame, { signal, tensors: false }),
       ctx.data.frame(s.runB, s.seq, s.frame, signal),
+      ctx.data.model(s.runB, signal),
     ]);
     const classes = bundleA.model.classes;
+    const classesB = modelB.classes.length ? modelB.classes : classes;
     const maps = changeMaps(cmp);
-    state = { cmp, bundleA, fa: bundleA.frame, fb, maps, classes };
-    titleA.textContent = `A: ${s.run}`;
-    titleB.textContent = `B: ${s.runB}`;
+    state = { cmp, bundleA, fa: bundleA.frame, fb, maps, classes, classesB };
+    const pa = bundleA.model.profile, pb = modelB.profile;
+    titleA.textContent = `A: ${s.run}${configLabel(pa) ? ` · ${configLabel(pa)}` : ''}`;
+    titleB.textContent = `B: ${s.runB}${configLabel(pb) ? ` · ${configLabel(pb)}` : ''}`;
+    const warn = compareWarning(pa, pb, classes, classesB);
     const fia = indexFrame(bundleA.frame);
     const fib = indexFrame(fb);
     /** @type {any[]} */
@@ -200,7 +221,7 @@ export function mount(root, ctx) {
     for (const x of cmp.only_b || []) {
       const id = idOf(x);
       const d = fib.detById.get(id);
-      rows.push({ key: `b:${id}`, change: 'appeared', a: null, b: id, clsName: className(classes, d?.cls ?? x.cls), aScore: null, bScore: d?.score ?? x.score, aStatus: null, bStatus: fib.detAna.get(id)?.status ?? x.status, range: d ? egoDistance(d.center) : null });
+      rows.push({ key: `b:${id}`, change: 'appeared', a: null, b: id, clsName: className(classesB, d?.cls ?? x.cls), aScore: null, bScore: d?.score ?? x.score, aStatus: null, bStatus: fib.detAna.get(id)?.status ?? x.status, range: d ? egoDistance(d.center) : null });
     }
     table.setRows(rows);
     // counts + GT changes
@@ -218,7 +239,7 @@ export function mount(root, ctx) {
         h('tbody', null, ...gc.map((/** @type {any} */ g) => h('tr', { tabindex: '0', onclick: () => applyPick(ctx, bundleA, { type: 'gt', id: g.gt_id }) },
           h('td', null, String(g.gt_id)), h('td', null, String(g.track_id ?? '—')), h('td', null, statusBadge(g.a_status)), h('td', null, statusBadge(g.b_status)))))) : empty('No GT status changes'));
     drawAll();
-    return null;
+    return warn ? h('div', { class: 'warn-box', role: 'note' }, warn) : null;
   });
   load();
   const unsubLoad = ctx.store.subscribe(() => load(), (s) => [s.run, s.runB, s.seq, s.frame, s.filters.scoreThr, s.filters.distThr]);

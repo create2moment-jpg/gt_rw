@@ -281,6 +281,8 @@ export class ApiClient {
   runs(o) { return this.get('/api/runs', undefined, o); }
   /** @param {string} run @param {RequestOpts} [o] */
   manifest(run, o) { return this.get(`/api/runs/${enc(run)}/manifest`, undefined, o); }
+  /** Resolved model profile (optional backend route; may 404 on older backends). @param {string} run @param {RequestOpts} [o] */
+  profile(run, o) { return this.get(`/api/runs/${enc(run)}/profile`, undefined, o); }
   /** @param {string} run @param {{score_thr?: number, dist_thr?: number}} p @param {RequestOpts} [o] */
   summary(run, p, o) { return this.get(`/api/runs/${enc(run)}/summary`, p, o); }
   /** @param {string} run @param {string} seq @param {number} idx @param {{score_thr?: number, dist_thr?: number}} p @param {RequestOpts} [o] */
@@ -316,12 +318,13 @@ export class ApiClient {
 }
 
 /**
- * Build a client from the page URL: `?mock=1` forces mock, `?api=http://host:port` sets the base.
- * @returns {{client: ApiClient, forceMock: boolean}}
+ * Build a client from the page URL: `?mock=1` forces mock, `?api=http://host:port` sets the base,
+ * `?profile=gt|release|nontemporal|all` picks the mock model profile.
+ * @returns {{client: ApiClient, forceMock: boolean, mockProfile: string | null}}
  */
 export function createClientFromLocation() {
   const p = new URLSearchParams(typeof location !== 'undefined' ? location.search : '');
   const forceMock = p.get('mock') === '1' || (typeof location !== 'undefined' && location.protocol === 'file:');
   const base = p.get('api') || '';
-  return { client: new ApiClient({ base }), forceMock };
+  return { client: new ApiClient({ base }), forceMock, mockProfile: p.get('profile') };
 }

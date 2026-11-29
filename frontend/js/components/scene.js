@@ -3,7 +3,8 @@
  * Shared scene builders: turn a FrameBundle (+filters, selection) into BevCanvas items and
  * CameraView boxes so every tab draws detections / GT / queries the same way.
  */
-import { palette, statusColor, withAlpha, rampColor, rampRGB, layerColor } from '../core/colors.js';
+import { palette, statusColor, withAlpha, rampColor, rampRGB, layerColor, slotColor, classColor } from '../core/colors.js';
+import { perPoint } from '../core/profile.js';
 import { filterDetections, filterGt } from '../core/filters.js';
 import { className } from '../core/frameIndex.js';
 import { fmt } from '../core/util.js';
@@ -19,7 +20,7 @@ import { fmt } from '../core/util.js';
  */
 export function visibleObjects(b, s) {
   const f = s.filters;
-  const dets = f.showDet ? filterDetections(b.frame.detections || [], b.fi.detAna, f, b.model.classes, b.model.numLearned) : [];
+  const dets = f.showDet ? filterDetections(b.frame.detections || [], b.fi.detAna, f, b.model.classes, b.model.profile) : [];
   const gts = f.showGt ? filterGt(b.frame.gt || [], b.fi.gtAna, f, b.model.classes) : [];
   return { dets, gts };
 }
@@ -103,7 +104,7 @@ export function pickTooltip(b, pick) {
     const a = b.fi.detAna.get(pick.id);
     if (!d) return null;
     const hyps = a && a.hypotheses && a.hypotheses.length ? ` · hyp: ${a.hypotheses.map((/** @type {any} */ x) => x.code).join(',')}` : '';
-    return `det ${d.id} ${className(b.model.classes, d.cls)} ${fmt(d.score)} ${a ? a.status : ''} · slot ${d.query}${d.query >= b.model.numLearned ? ' (mem)' : ''} · trk ${d.track_id}${a && a.dist !== null && a.dist !== undefined ? ` · ${fmt(a.dist)} m to gt${a.gt_id}` : ''}${hyps}`;
+    return `det ${d.id} ${className(b.model.classes, d.cls)} ${fmt(d.score)} ${a ? a.status : ''} · slot ${d.query} (${b.model.kindOf(d.query) ?? '?'}) · trk ${d.track_id}${a && a.dist !== null && a.dist !== undefined ? ` · ${fmt(a.dist)} m to gt${a.gt_id}` : ''}${hyps}`;
   }
   if (pick.type === 'gt') {
     const g = b.fi.gtById.get(pick.id);
@@ -116,7 +117,7 @@ export function pickTooltip(b, pick) {
     const L = b.model.numLayers;
     const sc = T ? T.at('q.layer.score', L - 1, pick.id) : null;
     const tid = T ? T.at('q.track_id', pick.id) : null;
-    return `slot ${pick.id} (${pick.id < b.model.numLearned ? 'learned' : 'memory'}) · score ${fmt(sc)} · trk ${tid}`;
+    return `slot ${pick.id} (${b.model.kindOf(pick.id)}) · score ${fmt(sc)} · trk ${tid}`;
   }
   return null;
 }
@@ -147,10 +148,11 @@ export function queryPoints(b, s, o = {}) {
     if (o.minScore !== undefined && sc < o.minScore) continue;
     const x = pos[posOff + i * 3];
     const y = pos[posOff + i * 3 + 1];
-    const isMem = i >= b.model.numLearned;
-    const fill = o.colorBy === 'type' ? (isMem ? pal.memory : pal.learned) : rampColor(Math.sqrt(Math.max(0, sc)));
+    const kind = b.model.kindOf(i);
+    const isMem = kind === 'memory';
+    const fill = o.colorBy === 'type' ? slotColor(kind, pal) : rampColor(Math.sqrt(Math.max(0, sc)));
     items.push({
-      kind: 'point', x, y, r: isMem ? 3 : 2.2, fill, shape: isMem ? 'diamond' : 'circle',
+      kind: 'point', x, y, r: isMem ? 3 : 2.2, fill, shape: isMem ? 'diamond' : kind === 'radar' ? 'triangle' : 'circle',
       selected: s.selectedQuery === i, pick: { type: 'query', id: i }, priority: sc,
       alpha: 0.35 + 0.65 * Math.min(1, sc * 2),
     });
@@ -178,7 +180,8 @@ export function queryTrajectory(b, slot, o = {}) {
   const centers = [];
   for (let l = 0; l < L; l++) {
     const c = T.sub('q.layer.center', l, slot);
-    const sp = T.sub('q.layer.sample_point', l, slot);
+    // Rank rule: one block per sampling point (P = 1 for 1.0 layouts).
+    const sps = perPoint(T, 'q.layer.sample_point', l, slot) || [];
     const color = layerColor(l, pal);
     const active = o.layer === null || o.layer === undefined || o.layer === l;
     if (c) {
@@ -190,13 +193,62 @@ export function queryTrajectory(b, slot, o = {}) {
       }
       items.push({ kind: 'point', x: c[0], y: c[1], r: 3, fill: color, shape: 'circle', label: `c${l}`, alpha: active ? 1 : 0.4 });
     }
-    if (sp) {
-      items.push({ kind: 'point', x: sp[0], y: sp[1], r: 4.5, fill: color, stroke: pal.bg, shape: 'square', label: `s${l}`, alpha: active ? 1 : 0.4 });
+    sps.forEach((sp, p) => {
+      const label = sps.length > 1 ? `s${l}.${p}` : `s${l}`;
+      items.push({ kind: 'point', x: sp[0], y: sp[1], r: sps.length > 1 ? 3.5 : 4.5, fill: color, stroke: pal.bg, shape: 'square', label, alpha: active ? 1 : 0.4 });
       if (ref) items.push({ kind: 'line', points: [ref, sp], stroke: color, width: 1, dash: [3, 3], alpha: active ? 0.8 : 0.3 });
-    }
+    });
   }
   if (centers.length > 1) items.push({ kind: 'line', points: centers, stroke: pal.textDim, width: 1.2, arrow: true });
   return items;
+}
+
+/**
+ * Auxiliary-head outputs of a frame (schema 1.1 `aux_detections`): display only, never matched.
+ * @param {any} frame
+ * @returns {any[]}
+ */
+export function auxDetections(frame) {
+  return Array.isArray(frame && frame.aux_detections) ? frame.aux_detections : [];
+}
+
+/**
+ * BEV overlay items for aux detections that carry a 3D centre (e.g. radar_bev heads).
+ * @param {FrameBundle} b
+ * @returns {BevItem[]}
+ */
+export function auxBevItems(b) {
+  const pal = palette();
+  /** @type {BevItem[]} */
+  const items = [];
+  for (const a of auxDetections(b.frame)) {
+    if (!Array.isArray(a.center)) continue;
+    if (Array.isArray(a.size) && typeof a.yaw === 'number') {
+      items.push({ kind: 'box', center: a.center, size: a.size, yaw: a.yaw, stroke: pal.aux, width: 1, dash: [1, 2], alpha: 0.85 });
+    } else {
+      items.push({ kind: 'point', x: a.center[0], y: a.center[1], r: 3, shape: 'triangle', stroke: pal.aux, fill: withAlpha(pal.aux, 0.3) });
+    }
+  }
+  return items;
+}
+
+/**
+ * Camera overlays for aux detections: 2D boxes (box2d on this camera) and 3D boxes.
+ * @param {FrameBundle} b @param {string} camId
+ * @returns {{rects: import('./CameraView.js').CamRect[], boxes: import('./CameraView.js').CamBox[]}}
+ */
+export function auxCameraItems(b, camId) {
+  const pal = palette();
+  /** @type {import('./CameraView.js').CamRect[]} */
+  const rects = [];
+  /** @type {import('./CameraView.js').CamBox[]} */
+  const boxes = [];
+  for (const a of auxDetections(b.frame)) {
+    const label = `${a.head || 'aux'} ${className(b.model.classes, a.cls)} ${fmt(a.score)}`;
+    if (Array.isArray(a.box2d) && (!a.camera_id || a.camera_id === camId)) rects.push({ box: a.box2d, color: classColor(a.cls ?? 0, pal), label, dash: [3, 2] });
+    else if (Array.isArray(a.center) && Array.isArray(a.size) && typeof a.yaw === 'number') boxes.push({ center: a.center, size: a.size, yaw: a.yaw, color: pal.aux, dash: [1, 2], width: 1 });
+  }
+  return { rects, boxes };
 }
 
 /**

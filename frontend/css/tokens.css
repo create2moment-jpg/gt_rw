@@ -40,6 +40,9 @@
   --gt: #c3cad4;
   --learned: #4ea1ff;
   --memory: #c58cff;
+  --radar: #ff8f5c;
+  --slot-other: #a3d977;
+  --aux: #5ad1e6;
   --warn: #ffb020;
   --err: #ff5c5c;
   --ok: #3ecf8e;
@@ -83,6 +86,9 @@
   --gt: #44505f;
   --learned: #1f6fd1;
   --memory: #8a3fd1;
+  --radar: #c4501a;
+  --slot-other: #4f8a1c;
+  --aux: #137f94;
   --warn: #b77800;
   --err: #d93636;
   --ok: #13915a;

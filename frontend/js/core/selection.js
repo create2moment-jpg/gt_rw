@@ -8,6 +8,7 @@
  * and how selections follow when the frame changes.
  */
 import { indexFrame } from './frameIndex.js';
+import { isPersistentSlot, memoryIndex, memorySlot } from './profile.js';
 
 /** @typedef {{selectedDet: number|null, selectedQuery: number|null, selectedTrack: number|null, selectedGt: number|null}} SelectionPatch */
 
@@ -75,36 +76,38 @@ export function linkFromGt(frame, gtId) {
 
 /**
  * Follow a query slot across a one-frame step using memory_selected_slots:
- *   forward  (new = old + 1): slot s selected into memory at position j -> memory slot numLearned + j;
+ *   forward  (new = old + 1): slot s selected into memory at position j -> memory slot memory.start + j;
  *                             a learned slot that was not kept stays the same learned slot; else null.
- *   backward (new = old - 1): memory slot numLearned + j came from oldPrev.memory_selected_slots[j]
- *                             where oldPrev is the NEW frame; learned slots stay.
+ *   backward (new = old - 1): memory slot memory.start + j came from newFrame.memory_selected_slots[j];
+ *                             learned slots stay; radar / other slots (per-frame queries) are dropped.
  * For larger jumps only learned slots are kept.
  * @param {number} slot
  * @param {any} oldFrame frame JSON the slot belongs to
  * @param {any} newFrame target frame JSON
- * @param {number} numLearned
+ * @param {import('./profile.js').LayoutLike} layout Profile, or legacy numLearned (memory starts there)
  * @param {number} [step] newFrame.index - oldFrame.index in sequence positions (default from indices)
  * @returns {number | null}
  */
-export function followSlot(slot, oldFrame, newFrame, numLearned, step) {
+export function followSlot(slot, oldFrame, newFrame, layout, step) {
   const d = step ?? newFrame.index - oldFrame.index;
   if (d === 0) return slot;
+  const keep = isPersistentSlot(layout, slot) ? slot : null;
   if (d === 1) {
     const sel = oldFrame.memory_selected_slots || [];
     const j = sel.indexOf(slot);
-    if (j >= 0) return numLearned + j;
-    return slot < numLearned ? slot : null;
+    if (j >= 0) return memorySlot(layout, j);
+    return keep;
   }
   if (d === -1) {
-    if (slot >= numLearned) {
+    const j = memoryIndex(layout, slot);
+    if (j >= 0) {
       const sel = newFrame.memory_selected_slots || [];
-      const v = sel[slot - numLearned];
+      const v = sel[j];
       return v === undefined ? null : v;
     }
-    return slot;
+    return keep;
   }
-  return slot < numLearned ? slot : null;
+  return keep;
 }
 
 /**
@@ -113,17 +116,17 @@ export function followSlot(slot, oldFrame, newFrame, numLearned, step) {
  * @param {SelectionPatch} sel previous selection
  * @param {any | null} oldFrame
  * @param {any} newFrame
- * @param {number} numLearned
+ * @param {import('./profile.js').LayoutLike} layout
  * @param {number} [step]
  * @returns {SelectionPatch}
  */
-export function carrySelection(sel, oldFrame, newFrame, numLearned, step) {
+export function carrySelection(sel, oldFrame, newFrame, layout, step) {
   if (sel.selectedTrack !== null) {
     const p = linkFromTrack(newFrame, sel.selectedTrack);
     return p;
   }
   if (sel.selectedQuery !== null) {
-    const slot = oldFrame ? followSlot(sel.selectedQuery, oldFrame, newFrame, numLearned, step) : sel.selectedQuery;
+    const slot = oldFrame ? followSlot(sel.selectedQuery, oldFrame, newFrame, layout, step) : sel.selectedQuery;
     if (slot === null) return { selectedDet: null, selectedQuery: null, selectedTrack: null, selectedGt: null };
     return linkFromQuery(newFrame, slot);
   }

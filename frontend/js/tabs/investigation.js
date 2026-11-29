@@ -15,9 +15,10 @@ import { className, frameList, indexFrame } from '../core/frameIndex.js';
 import { errorSimilarity } from '../core/filters.js';
 import { palette, statusColor } from '../core/colors.js';
 import { DataTable } from '../components/DataTable.js';
-import { card, kv, empty, badge, hypBadge, segmented, selectEl, loading, errorBox, evidenceText } from '../components/ui.js';
+import { card, kv, empty, badge, hypBadge, segmented, selectEl, loading, errorBox, evidenceText, noteBadge } from '../components/ui.js';
 import { decoderEvolutionCard, sensorContributionCard, samplingCard, attentionCard, queryOriginCard } from '../components/evidence.js';
 import { watchFrame, stateOverlay, applyPick, setVerdict, verdictKey, statusBadge, slotBadge } from './_shared.js';
+import { memorySlot, noteFor, hasLineage } from '../core/profile.js';
 
 /** @typedef {import('./registry.js').AppContext} AppContext */
 /** @typedef {import('../api/data.js').FrameBundle} FrameBundle */
@@ -91,7 +92,7 @@ export function mount(root, ctx) {
         if (!d || (classes && !classes.has(d.cls))) continue;
         const codes = (a.hypotheses || []).map((/** @type {any} */ x) => x.code);
         if (ts.hyp === 'none' ? codes.length : ts.hyp !== 'all' && !codes.includes(ts.hyp)) continue;
-        rows.push({ key: `det:${d.id}`, kind: 'FP', id: d.id, clsName: className(b.model.classes, d.cls), score: d.score, range: egoDistance(d.center), dist: a.dist, type: d.query >= b.model.numLearned ? 'memory' : 'learned', hyps: codes, sortKey: -d.score });
+        rows.push({ key: `det:${d.id}`, kind: 'FP', id: d.id, clsName: className(b.model.classes, d.cls), score: d.score, range: egoDistance(d.center), dist: a.dist, type: b.model.kindOf(d.query) ?? '—', hyps: codes, sortKey: -d.score });
       }
     }
     if (ts.mode !== 'FP' && (ts.hyp === 'all' || ts.hyp === 'none')) {
@@ -169,7 +170,7 @@ function detEvidence(ctx, b, detId, bag) {
     ['class / score', `${className(b.model.classes, d.cls)} · ${fmt(d.score, 3)}`],
     ['centre / size / yaw', `${fmtVec(d.center, 1)} · ${fmtVec(d.size, 1)} · ${fmt(d.yaw)}`],
     ['ego range', `${fmt(egoDistance(d.center), 1)} m`],
-    ['slot', slotBadge(d.query, b.model.numLearned)],
+    ['slot', slotBadge(d.query, b.model.profile)],
     ['track', d.track_id >= 0 ? String(d.track_id) : 'none'],
     [a.status === 'TP' ? 'matched GT' : 'nearest GT', gt ? h('button', { class: 'link', onclick: () => onPick({ type: 'gt', id: gt.id }) }, `gt ${gt.id} (${className(b.model.classes, gt.cls)}${gt.cls !== d.cls ? ', other class' : ''})`) : 'none'],
     ['distance / BEV IoU', gt ? `${fmt(a.dist)} m · IoU ${fmt(a.iou_bev ?? iouBev(d, gt))}` : '—'],
@@ -201,7 +202,7 @@ function detEvidence(ctx, b, detId, bag) {
 function similarCard(ctx, b, d, a) {
   const pal = palette();
   const feat = (/** @type {any} */ x, /** @type {any} */ xa) => ({
-    score: x.score, dist: egoDistance(x.center), cls: x.cls, slotType: x.query >= b.model.numLearned ? 'memory' : 'learned',
+    score: x.score, dist: egoDistance(x.center), cls: x.cls, slotType: b.model.kindOf(x.query),
     hyp: xa && xa.hypotheses && xa.hypotheses[0] ? xa.hypotheses[0].code : null,
   });
   const me = feat(d, a);
@@ -222,7 +223,7 @@ function similarCard(ctx, b, d, a) {
   const list = (/** @type {any[]} */ arr) => arr.length ? h('ul', { class: 'sim-list' }, ...arr.slice(0, 6).map((e) => h('li', null,
     h('button', { class: 'link', onclick: () => applyPick(ctx, b, { type: 'det', id: e.x.id }) }, `det ${e.x.id}`),
     h('span', { style: `color:${statusColor(e.xa.status, pal)}` }, ` ${e.xa.status}`),
-    ` · ${fmt(e.x.score)} · ${fmt(egoDistance(e.x.center), 0)} m · ${e.x.query >= b.model.numLearned ? 'mem' : 'learned'}`,
+    ` · ${fmt(e.x.score)} · ${fmt(egoDistance(e.x.center), 0)} m · ${b.model.kindOf(e.x.query)}`,
     e.xa.hypotheses && e.xa.hypotheses.length ? h('span', { class: 'dim' }, ` · ${e.xa.hypotheses.map((/** @type {any} */ y) => y.code).join(',')}`) : null,
     h('span', { class: 'dim' }, ` (d=${fmt(e.sim, 2)})`)))) : empty('none of the same class');
   return card('Similar errors and TPs (this frame)', h('div', { class: 'two-col' },
@@ -262,18 +263,22 @@ function gtEvidence(ctx, b, gtId, bag) {
     h('tbody', null, ...cands.map((/** @type {any} */ c) => h('tr', { tabindex: '0', onclick: () => onPick({ type: 'det', id: c.d.id }) },
       h('td', null, String(c.d.id)), h('td', null, className(b.model.classes, c.d.cls)), h('td', { class: 'num' }, fmt(c.d.score)),
       h('td', { style: `color:${statusColor(c.a ? c.a.status : 'BELOW', pal)}` }, c.a ? c.a.status : '?'), h('td', { class: 'num' }, fmt(c.dist)),
-      h('td', { class: 'num' }, fmt(iouBev(c.d, g))), h('td', null, slotBadge(c.d.query, b.model.numLearned)))))) : empty('No decoded detection within 6 m', 'The miss is not a threshold problem: nothing in the top-K came close.'),
+      h('td', { class: 'num' }, fmt(iouBev(c.d, g))), h('td', null, slotBadge(c.d.query, b.model.profile)))))) : empty('No decoded detection within 6 m', 'The miss is not a threshold problem: nothing in the top-K came close.'),
   { kind: 'observation', subtitle: 'below-threshold candidates point to scoring, far ones to localisation or coverage' }));
 
   // Learned reference-point coverage (the +-10 m residual).
   const T = b.tensors;
   if (T && T.has('q.ref_point')) {
     const refs = T.get('q.ref_point');
-    const N = b.model.numLearned;
     const L = b.model.numLayers;
     /** @type {Array<{slot: number, d: number}>} */
     const near = [];
-    if (refs) for (let i = 0; i < N; i++) near.push({ slot: i, d: Math.hypot(refs[i * 3] - g.center[0], refs[i * 3 + 1] - g.center[1]) });
+    if (refs) {
+      for (const grp of b.model.slotGroups) {
+        if (grp.kind !== 'learned') continue;
+        for (let i = grp.start; i < grp.end; i++) near.push({ slot: i, d: Math.hypot(refs[i * 3] - g.center[0], refs[i * 3 + 1] - g.center[1]) });
+      }
+    }
     near.sort((x, y) => x.d - y.d);
     const top = near.slice(0, 6);
     const within = near.filter((x) => x.d <= 10).length;
@@ -296,7 +301,7 @@ function gtEvidence(ctx, b, gtId, bag) {
         ['nearest learned refs', h('span', null, ...top.map((x) => h('button', { class: 'link', onclick: () => onPick({ type: 'query', id: x.slot }) }, `s${x.slot} (${fmt(x.d, 1)} m, ${fmt(T.at('q.layer.score', L - 1, x.slot))}) `)))],
         ['best query near GT (≤ 4 m, last layer)', best >= 0 ? h('button', { class: 'link', onclick: () => onPick({ type: 'query', id: best }) }, `slot ${best} · score ${fmt(bestScore)}`) : 'none'],
       ]),
-      h('div', { class: 'hint' }, 'Learned queries start at fixed reference points and predict a clipped ±10 m residual, so an object with no learned reference point within 10 m can only be found by a memory query.'),
+      h('div', { class: 'hint' }, `Learned queries start at fixed reference points and predict a clipped ±10 m residual, so an object with no learned reference point within 10 m ${coverageFallback(b.model.profile)}.`),
     ], { kind: 'observation' }));
     if (best >= 0) {
       out.push(decoderEvolutionCard(b, best, { gt: g, bag, scoreThr: s.filters.scoreThr, layer: s.layer }));
@@ -308,6 +313,16 @@ function gtEvidence(ctx, b, gtId, bag) {
   }
   out.push(previousFrameCard(ctx, b, g, bag));
   return out;
+}
+
+/**
+ * Which other slot groups can still reach an object outside the learned coverage.
+ * @param {import('../core/profile.js').Profile} p
+ */
+export function coverageFallback(p) {
+  const kinds = Array.from(new Set(p.slotGroups.filter((g) => g.kind !== 'learned').map((g) => g.kind)));
+  if (!kinds.length) return 'cannot be found by any query of this model';
+  return `can only be found by a ${kinds.join(' or ')} query`;
 }
 
 /**
@@ -336,18 +351,23 @@ function previousFrameCard(ctx, b, g, bag) {
       const pa = pfi.gtAna.get(pg.id) || {};
       const pd = pa.det_id !== null && pa.det_id !== undefined ? pfi.detById.get(pa.det_id) : null;
       const kept = pd ? (pf.memory_selected_slots || []).indexOf(pd.query) : -1;
+      const temporal = hasLineage(b.model.profile);
       host.append(kv([
         [`frame ${prevIdx}`, statusBadge(pa.status || '?')],
-        ['detected by', pd ? `det ${pd.id}, slot ${pd.query}${pd.query >= b.model.numLearned ? ' (memory)' : ' (learned)'}, track ${pd.track_id}, score ${fmt(pd.score)}` : 'nothing'],
-        ['kept into memory', pd ? (kept >= 0 ? `yes → memory slot ${b.model.numLearned + kept} in this frame` : 'no (dropped from top-256)') : '—'],
+        ['detected by', pd ? `det ${pd.id}, slot ${pd.query} (${b.model.kindOf(pd.query)}), track ${pd.track_id}, score ${fmt(pd.score)}` : 'nothing'],
+        ...(temporal ? [/** @type {[string, any]} */ (['kept into memory', pd ? (kept >= 0 ? `yes → memory slot ${memorySlot(b.model.profile, kept)} in this frame` : `no (dropped from the top-${b.model.caps.memory_size} memory)`) : '—'])] : []),
       ]));
-      if (pd && kept >= 0) {
-        const memSlot = b.model.numLearned + kept;
+      if (!temporal) {
+        host.append(h('div', { class: 'hint' }, 'This model has no temporal memory: each frame is decoded independently.'));
+      } else if (pd && kept >= 0) {
+        const memSlot = memorySlot(b.model.profile, kept);
         const sc = b.tensors ? b.tensors.at('q.layer.score', b.model.numLayers - 1, memSlot) : null;
         host.append(h('div', { class: 'hint' }, 'The track’s memory query exists in this frame but scored ', h('b', null, fmt(sc)), ' → ',
           h('button', { class: 'link', onclick: () => applyPick(ctx, b, { type: 'query', id: memSlot }) }, `inspect memory slot ${memSlot}`)));
       } else if (pd) {
-        host.append(h('div', { class: 'hint' }, badge('hypothesis', 'hyp'), ' Detected last frame but not carried in memory: possible eviction (top-256 memory, F-32).'));
+        const ev = noteFor(b.model.profile, 'investigation.eviction');
+        host.append(h('div', { class: 'hint' }, badge('hypothesis', 'hyp'), ` Detected last frame but not carried in memory: possible eviction from the top-${b.model.caps.memory_size} memory selection.`,
+          ev ? h('span', null, ' ', noteBadge(ev)) : null));
       }
     }).catch((err) => {
       if (isAbortError(err)) return;

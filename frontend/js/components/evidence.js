@@ -10,9 +10,10 @@
 import { h, fmt, fmtVec, isAbortError } from '../core/util.js';
 import { dist2d, projectCylindrical } from '../core/geometry.js';
 import { className } from '../core/frameIndex.js';
-import { palette, layerColor, statusColor, withAlpha } from '../core/colors.js';
+import { palette, layerColor, statusColor, withAlpha, slotColor } from '../core/colors.js';
 import { queryFromTensors } from '../api/data.js';
-import { card, empty, kv, badge, errorBox, loading, simpleTable } from './ui.js';
+import { groupOfSlot, groupRangeText, hasLineage, memorySlot, noteFor, perPoint, pointAxis, reducePoints, samplingPoints, sensorView } from '../core/profile.js';
+import { card, empty, kv, badge, errorBox, loading, simpleTable, noteBadge, slotKindBadge } from './ui.js';
 import { createChart } from './charts.js';
 import { BevCanvas } from './BevCanvas.js';
 import { CameraView } from './CameraView.js';
@@ -62,54 +63,78 @@ export function decoderEvolutionCard(b, slot, o) {
     fmtVec(l.center, 1), fmt(disp[i]), o.gt ? fmt(dgt[i]) : '—',
     l.sample_point && q.ref_point ? fmt(dist2d(l.sample_point, q.ref_point)) : '—',
   ]);
-  const note = h('div', { class: 'hint' }, `Δ centre at L0 is measured from the reference point. Dashed line = score threshold ${o.scoreThr}. All layers start from the same reference point (no iterative refinement, F-13).`);
+  const refNote = noteFor(b.model.profile, 'decoder.refinement');
+  const note = h('div', { class: 'hint' }, `Δ centre at L0 is measured from the reference point. Dashed line = score threshold ${o.scoreThr}.`,
+    refNote ? h('span', null, ' ', noteBadge(refNote), ` ${refNote.text}`) : null);
   return card('Decoder-layer evolution', [host, simpleTable(['layer', 'score', 'cls', 'centre', '|Δ| m', '→GT m', 'sample↔ref m'], rows, { cls: 'num-right compact' }), note], { kind: 'observation', subtitle: `slot ${slot}` });
 }
 
 /**
- * Per-sensor sampled-vector norms per layer (the replacement for cross-attention weights).
+ * Per-sensor contributions per layer. Shows the model's cross-attention weights (q.layer.xattn_w,
+ * summed over the P sampling points) when capabilities.cross_attn_weights; otherwise the
+ * per-sensor sampled-vector norms (mean over points) with an explanation.
  * @param {FrameBundle} b
  * @param {number} slot
  * @param {{layer: number, bag: Bag, height?: number}} o
  */
 export function sensorContributionCard(b, slot, o) {
   const T = b.tensors;
-  const shape = T ? T.shape('q.layer.sensor_norm') : null;
+  const p = b.model.profile;
+  const mode = sensorView(p, T);
+  const name = mode === 'weights' ? 'q.layer.xattn_w' : 'q.layer.sensor_norm';
+  const shape = T ? T.shape(name) : null;
   if (!T || !shape) return card('Sensor contributions', empty(NOT_CAPTURED), { kind: 'observation' });
   const pal = palette();
   const L = shape[0];
-  const M = shape[2];
+  const M = shape[shape.length - 1];
+  const P = pointAxis(name, shape).P;
+  const reduce = mode === 'weights' ? 'sum' : 'mean';
+  /** @param {number} l */
+  const valuesAt = (l) => reducePoints(perPoint(T, name, l, slot), reduce);
   const maps = b.model.featureMaps.length === M ? b.model.featureMaps : Array.from({ length: M }, (_, i) => ({ id: `map${i}`, sensor: '?', kind: '?' }));
   const camIds = (b.frame.cameras || []).map((/** @type {any} */ c) => c.id);
   const labels = maps.map((m) => m.id);
   const series = [];
   for (let l = 0; l < L; l++) {
-    const v = T.sub('q.layer.sensor_norm', l, slot);
-    series.push({ name: `L${l}`, values: v ? Array.from(v) : [], color: layerColor(l, pal) });
+    const v = valuesAt(l);
+    series.push({ name: `L${l}`, values: v || [], color: layerColor(l, pal) });
   }
   const host = h('div');
-  const chart = createChart(host, 'bar', { labels, series, fmt: (/** @type {number} */ v) => v.toFixed(2) }, { height: o.height ?? 150 });
+  const chart = createChart(host, 'bar', { labels, series, fmt: (/** @type {number} */ v) => v.toFixed(mode === 'weights' ? 3 : 2) }, { height: o.height ?? 150 });
   o.bag.push(() => chart.destroy());
   const lay = Math.min(o.layer, L - 1);
-  const v = T.sub('q.layer.sensor_norm', lay, slot);
-  const valid = T.sub('q.layer.cam_valid', lay, slot);
+  const v = valuesAt(lay);
+  const validPP = perPoint(T, 'q.layer.cam_valid', lay, slot);
+  const oov = noteFor(p, 'sensor.out_of_view');
   let total = 0;
   if (v) for (let i = 0; i < v.length; i++) total += v[i];
   const rows = maps.map((m, i) => {
     const ci = camIds.indexOf(m.sensor);
     const isCam = m.kind === 'camera' && ci >= 0;
-    const vis = isCam && valid ? valid[ci] === 1 : null;
+    const nIn = isCam && validPP ? validPP.filter((x) => x[ci] === 1).length : null;
+    let validity = /** @type {any} */ ('—');
+    if (isCam && nIn !== null) {
+      const txt = P > 1 ? `${nIn}/${validPP ? validPP.length : P} in view` : nIn ? 'in view' : 'out of view';
+      validity = nIn ? badge(txt, nIn === (validPP ? validPP.length : 1) ? 'tp' : 'warn') : h('span', null, badge(txt, 'fp', 'Projection invalid for this camera'), oov ? h('span', null, ' ', noteBadge(oov)) : null);
+    }
     return [
       h('span', { class: 'mono' }, m.id), m.kind,
-      v ? fmt(v[i]) : '—',
+      v ? fmt(v[i], mode === 'weights' ? 3 : 2) : '—',
       v && total > 0 ? h('span', { class: 'bar-cell' }, h('span', { class: 'bar-fill', style: `width:${(100 * v[i]) / total}%;background:${pal.sensors[i % pal.sensors.length]}` }), `${((100 * v[i]) / total).toFixed(1)}%`) : '—',
-      isCam ? (vis ? badge('in view', 'tp') : badge('out of view', 'fp', 'Projection invalid: the sampled feature is zero, the embedder still adds a constant vector (F-10)')) : '—',
+      validity,
     ];
   });
-  return card('Sensor contributions per layer', [
+  const sensNote = noteFor(p, 'sensor.contributions');
+  const dim = b.model.embedDim ? `${b.model.embedDim}-d ` : '';
+  const pts = P > 1 ? ` (${reduce === 'sum' ? 'summed' : 'averaged'} over ${P} sampling points)` : '';
+  const hint = mode === 'weights'
+    ? h('div', { class: 'hint' }, `Weights (model): head-averaged cross-attention weights over (sampling point, feature map)${pts}, as captured in q.layer.xattn_w. They are the model's own weighting, still not a causal attribution.`)
+    : h('div', { class: 'hint' }, `L2 norm of each feature map’s sampled ${dim}vector${pts}. This model has no cross-attention weights${p && p.capabilities.cross_attn_weights ? ' captured for this frame' : ''}, so the norms stand in for them; norm share is an observation, not an attribution.`,
+      sensNote ? h('span', null, ' ', noteBadge(sensNote), ` ${sensNote.text}`) : null);
+  return card(`Sensor contributions per layer · ${mode === 'weights' ? 'weights (model)' : 'norm share'}`, [
     host,
-    simpleTable(['feature map', 'kind', `norm L${lay}`, 'share of sum', 'camera validity'], rows, { cls: 'compact' }),
-    h('div', { class: 'hint' }, 'L2 norm of each feature map’s sampled 512-d vector that enters the fixed (unweighted) sum. There are no cross-attention weights in this model (F-12). Norm share is an observation, not an attribution.'),
+    simpleTable(['feature map', 'kind', mode === 'weights' ? `weight L${lay}` : `norm L${lay}`, mode === 'weights' ? 'share' : 'share of sum', 'camera validity'], rows, { cls: 'compact' }),
+    hint,
   ], { kind: 'observation', subtitle: `slot ${slot}` });
 }
 
@@ -148,28 +173,33 @@ export function samplingCard(b, slot, o) {
     if (centre) bev.setView({ cx: centre[0], cy: centre[1], scale: 9 }, { silent: true });
   });
   const cams = b.frame.cameras || [];
-  const uvShape = T.shape('q.layer.cam_uv');
+  const P = samplingPoints(T, b.model.profile);
   let shown = 0;
   cams.forEach((/** @type {any} */ cam, ci) => {
     /** @type {import('./CameraView.js').CamPoint[]} */
     const pts = [];
     let anyValid = false;
     for (let l = 0; l < L; l++) {
-      let u = null, v = null, valid = false;
-      const uv = uvShape ? T.sub('q.layer.cam_uv', l, slot, ci) : null;
-      const vv = T.sub('q.layer.cam_valid', l, slot);
-      if (uv) { u = uv[0]; v = uv[1]; valid = vv ? vv[ci] === 1 : true; }
-      else {
-        const sp = T.sub('q.layer.sample_point', l, slot);
-        if (sp) {
-          const r = projectCylindrical(sp, cam);
+      // Rank rules: one uv / validity block per sampling point; project the 3D point when uv is absent.
+      const uvs = perPoint(T, 'q.layer.cam_uv', l, slot);
+      const vvs = perPoint(T, 'q.layer.cam_valid', l, slot);
+      const sps = perPoint(T, 'q.layer.sample_point', l, slot) || [];
+      const n = uvs ? uvs.length : sps.length;
+      for (let p = 0; p < n; p++) {
+        let u = null, v = null, valid = false;
+        const uv = uvs ? uvs[p] : null;
+        if (uv) {
+          u = uv[ci * 2]; v = uv[ci * 2 + 1];
+          valid = vvs && vvs[p] ? vvs[p][ci] === 1 : true;
+        } else if (sps[p]) {
+          const r = projectCylindrical(sps[p], cam);
           u = r.u; v = r.v; valid = r.valid;
         }
+        if (u === null || v === null || u === undefined || v === undefined) continue;
+        anyValid = anyValid || valid;
+        const active = o.layer === null || o.layer === l;
+        pts.push({ u, v, color: layerColor(l, pal), r: (active ? 5 : 3.5) * (n > 1 ? 0.8 : 1), valid, label: n > 1 ? `s${l}.${p}` : `s${l}`, selected: o.layer === l && valid });
       }
-      if (u === null || v === null) continue;
-      anyValid = anyValid || valid;
-      const active = o.layer === null || o.layer === l;
-      pts.push({ u, v, color: layerColor(l, pal), r: active ? 5 : 3.5, valid, label: `s${l}`, selected: o.layer === l && valid });
     }
     const focusVisible = (o.focus || []).some((f) => projectCylindrical(f.center, cam).valid);
     if (!o.allCameras && !anyValid && !focusVisible) return;
@@ -184,14 +214,23 @@ export function samplingCard(b, slot, o) {
   const vvShape = T.shape('q.layer.cam_valid');
   if (vvShape) {
     for (let l = 0; l < L; l++) {
-      const vv = T.sub('q.layer.cam_valid', l, slot);
-      validRows.push([h('span', { style: `color:${layerColor(l, pal)}` }, `L${l}`), ...cams.map((_c, ci) => (vv && vv[ci] ? '●' : '·'))]);
+      const vvs = perPoint(T, 'q.layer.cam_valid', l, slot) || [];
+      validRows.push([h('span', { style: `color:${layerColor(l, pal)}` }, `L${l}`), ...cams.map((_c, ci) => {
+        const k = vvs.filter((vv) => vv[ci] === 1).length;
+        if (vvs.length <= 1) return k ? '●' : '·';
+        return k ? `${k}/${vvs.length}` : '·';
+      })]);
     }
   }
+  const spNote = noteFor(b.model.profile, 'sampling.points');
+  const lastL = L - 1;
+  const pText = P > 1 ? `${P} sampling points per query and layer (s<layer>.<point>)` : 'one sampling point per query and layer';
   return card(o.title || 'Sampling points per layer', [
     bevHost,
-    h('div', { class: 'hint' }, 'Cross = learned/propagated reference point; squares s0..s3 = 3D sampling point per layer (one point per query, F-12); circles c0..c3 = predicted centre per layer. Click the view (or hold Ctrl) and use the wheel to zoom.'),
+    h('div', { class: 'hint' }, `Cross = reference point; squares s0..s${lastL} = 3D sampling points (${pText}); circles c0..c${lastL} = predicted centre per layer. Click the view (or hold Ctrl) and use the wheel to zoom.`,
+      spNote ? h('span', null, ' ', noteBadge(spNote), ` ${spNote.text}`) : null),
     vvShape ? simpleTable(['layer', ...cams.map((/** @type {any} */ c) => c.id)], validRows, { cls: 'compact center' }) : null,
+    vvShape && P > 1 ? h('div', { class: 'hint' }, 'k/P = number of the P sampling points that project validly into the camera.') : null,
     shown ? camHost : empty('Sample point is not inside any camera image at any layer.'),
   ], { kind: 'observation', subtitle: `slot ${slot}` });
 }
@@ -229,7 +268,7 @@ export function attentionCard(b, slot, o) {
     },
     h('td', null, String(k + 1)),
     h('td', { class: 'mono' }, p === slot ? `${p} (self)` : String(p)),
-    h('td', null, p < b.model.numLearned ? badge('learned', 'learned') : badge('memory', 'memory')),
+    h('td', null, slotKindBadge(b.model.kindOf(p))),
     h('td', null, h('span', { class: 'bar-cell' }, h('span', { class: 'bar-fill', style: `width:${(100 * w[k]) / (wmax || 1)}%;background:${pal.accent}` }), fmt(w[k], 3))),
     h('td', { class: 'num' }, fmt(T.at('q.layer.score', lay, p))),
     h('td', null, det ? h('span', { style: `color:${statusColor(a ? a.status : 'BELOW', pal)}` }, `det ${det.id} ${a ? a.status : ''}`) : '—'),
@@ -249,17 +288,25 @@ export function attentionCard(b, slot, o) {
  */
 export function queryOriginCard(b, slot, o) {
   const T = b.tensors;
-  const isMem = slot >= b.model.numLearned;
+  const prof = b.model.profile;
+  const group = groupOfSlot(prof, slot);
+  const kind = group ? group.kind : 'other';
+  const temporal = hasLineage(prof);
+  const memSize = prof.capabilities.memory_size;
   const tid = T ? T.at('q.track_id', slot) : null;
   const misses = T ? T.at('q.num_misses', slot) : null;
   const ref = T ? T.sub('q.ref_point', slot) : null;
   const det = b.fi.detBySlot.get(slot);
   const memPos = (b.frame.memory_selected_slots || []).indexOf(slot);
-  const lineageHost = h('div', { class: 'lineage' }, loading('Loading lineage…'));
+  const lineageHost = h('div', { class: 'lineage' }, temporal ? loading('Loading lineage…') : empty('No lineage', 'This model has no temporal memory: queries are not carried between frames.'));
   const tlHost = h('div', { class: 'lineage-tl' });
   const ctl = new AbortController();
   o.bag.push(() => ctl.abort());
-  o.data.query(b.run, b.seq, b.index, slot, ctl.signal).then((q) => {
+  /** @param {number} s */
+  const kindOf = (s) => b.model.kindOf(s) || 'other';
+  /** @param {string} k */
+  const chainCls = (k) => (k === 'memory' ? 'mem' : k);
+  if (temporal) o.data.query(b.run, b.seq, b.index, slot, ctl.signal).then((q) => {
     lineageHost.textContent = '';
     const back = (q.lineage && q.lineage.back) || [];
     const fwd = (q.lineage && q.lineage.forward) || [];
@@ -269,14 +316,15 @@ export function queryOriginCard(b, slot, o) {
     const jump = (/** @type {any} */ c) => o.store.set({ frame: c.index, selectedQuery: c.slot, selectedDet: null, selectedTrack: null, selectedGt: null });
     chain.forEach((c, i) => {
       if (i) list.append(h('span', { class: 'chain-arrow' }, '→'));
-      const mem = c.slot >= b.model.numLearned;
+      const k = kindOf(c.slot);
       list.append(h('button', {
-        class: `chain-node ${c.current ? 'current' : ''} ${mem ? 'mem' : 'learned'}`, title: `${c.seq_id} frame ${c.index}, slot ${c.slot} (${mem ? 'memory' : 'learned'})`,
+        class: `chain-node ${c.current ? 'current' : ''} ${chainCls(k)}`, title: `${c.seq_id} frame ${c.index}, slot ${c.slot} (${k})`,
         onclick: () => !c.current && jump(c),
       }, `f${c.index}`, h('small', null, ` s${c.slot}`)));
     });
+    const origin = back.length ? back[back.length - 1] : null;
     lineageHost.append(
-      h('div', { class: 'hint' }, back.length ? `Carried for ${back.length} frame(s); origin: ${back.length ? (back[back.length - 1].slot < b.model.numLearned ? 'learned slot ' + back[back.length - 1].slot : 'memory slot ' + back[back.length - 1].slot) + ' @ frame ' + back[back.length - 1].index : ''}.` : 'No earlier lineage: this slot did not come from the previous frame’s memory selection.'),
+      h('div', { class: 'hint' }, origin ? `Carried for ${back.length} frame(s); origin: ${kindOf(origin.slot)} slot ${origin.slot} @ frame ${origin.index}.` : 'No earlier lineage: this slot did not come from the previous frame’s memory selection.'),
       list,
     );
     const frames = chain.map((c) => c.index);
@@ -287,7 +335,7 @@ export function queryOriginCard(b, slot, o) {
       o.bag.push(() => tl.destroy());
       tl.setFrames(all);
       tl.setCursor(b.index);
-      tl.setMarkers(chain.map((c) => ({ frame: c.index, value: 1, color: c.slot >= b.model.numLearned ? pal.memory : pal.learned, title: `slot ${c.slot}` })));
+      tl.setMarkers(chain.map((c) => ({ frame: c.index, value: 1, color: slotColor(kindOf(c.slot), pal), title: `slot ${c.slot}` })));
     }
     if (q.layers && !T) {
       lineageHost.append(h('div', { class: 'hint' }, `Per-layer data from the query endpoint: last-layer score ${fmt(q.layers[q.layers.length - 1]?.score)}.`));
@@ -297,16 +345,20 @@ export function queryOriginCard(b, slot, o) {
     lineageHost.textContent = '';
     lineageHost.append(errorBox(err));
   });
-  return card('Query origin & lineage', [
-    kv([
-      ['slot', h('span', null, String(slot), ' ', isMem ? badge('memory', 'memory') : badge('learned', 'learned'))],
-      ['range', isMem ? `[${b.model.numLearned}, ${b.model.numSlots}) memory/tracked` : `[0, ${b.model.numLearned}) learned (fixed reference point)`],
-      ['track id', tid === null ? '—' : tid < 0 ? 'inactive (−1)' : String(tid)],
-      ['misses', misses ?? '—'],
-      ['reference point', fmtVec(ref, 2)],
-      ['decoded as', det ? `detection ${det.id} (score ${fmt(det.score)})` : 'not in the decoded top-K'],
-      ['kept in memory', memPos >= 0 ? `yes → memory slot ${b.model.numLearned + memPos} next frame` : 'no (not in top-256 selection)'],
-    ]),
-    lineageHost, tlHost,
-  ], { kind: 'observation' });
+  const groupDesc = {
+    learned: 'learned (fixed reference point)', memory: 'memory (carried from the previous frame)',
+    radar: 'radar (per-frame reference point from radar)', other: 'other',
+  };
+  /** @type {Array<[string, any]>} */
+  const rows = [
+    ['slot', h('span', null, String(slot), ' ', slotKindBadge(kind, group ? group.id : kind))],
+    ['range', group ? `${groupRangeText(group)} ${groupDesc[kind]}` : 'outside the manifest slot groups'],
+    ['reference point', fmtVec(ref, 2)],
+    ['decoded as', det ? `detection ${det.id} (score ${fmt(det.score)})` : 'not in the decoded top-K'],
+  ];
+  if (temporal) {
+    rows.splice(2, 0, ['track id', tid === null ? '—' : tid < 0 ? 'inactive (−1)' : String(tid)], ['misses', misses ?? '—']);
+    rows.push(['kept in memory', memPos >= 0 ? `yes → memory slot ${memorySlot(prof, memPos)} next frame` : `no (not in the top-${memSize} memory selection)`]);
+  }
+  return card(temporal ? 'Query origin & lineage' : 'Query origin', [kv(rows), lineageHost, tlHost], { kind: 'observation' });
 }

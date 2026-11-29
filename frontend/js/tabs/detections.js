@@ -11,7 +11,7 @@ import { BevCanvas } from '../components/BevCanvas.js';
 import { CameraView } from '../components/CameraView.js';
 import { DataTable } from '../components/DataTable.js';
 import { legend, segmented } from '../components/ui.js';
-import { frameBevItems, frameCameraBoxes, pickTooltip, visibleObjects, bevFeatureMaps, featureMapUnderlay } from '../components/scene.js';
+import { frameBevItems, frameCameraBoxes, pickTooltip, visibleObjects, bevFeatureMaps, featureMapUnderlay, auxDetections, auxBevItems, auxCameraItems } from '../components/scene.js';
 import { watchFrame, stateOverlay, applyPick, filterBar } from './_shared.js';
 
 /** @typedef {import('./registry.js').AppContext} AppContext */
@@ -26,6 +26,7 @@ export function mount(root, ctx) {
   ts.fm = ts.fm ?? 'off';
   ts.labels = ts.labels ?? false;
   ts.follow = ts.follow ?? true;
+  ts.aux = ts.aux ?? true;
   const pal = palette();
   /** @type {FrameBundle | null} */
   let bundle = null;
@@ -109,6 +110,9 @@ export function mount(root, ctx) {
       legendEl,
       h('span', { class: 'spacer' }),
       h('label', { class: 'field' }, h('input', { type: 'checkbox', checked: ts.labels, onchange: (/** @type {Event} */ e) => { ts.labels = /** @type {HTMLInputElement} */ (e.target).checked; refresh(); } }), h('span', null, 'ids')),
+      bundle && auxDetections(bundle.frame).length ? h('label', { class: 'field', title: 'Auxiliary-head outputs (aux_detections: camera focal 2D boxes, radar BEV boxes). Display only, not matched.' },
+        h('input', { type: 'checkbox', checked: ts.aux, onchange: (/** @type {Event} */ e) => { ts.aux = /** @type {HTMLInputElement} */ (e.target).checked; refresh(); } }),
+        h('span', { style: `color:${pal.aux}` }, `aux heads (${auxDetections(bundle.frame).length})`)) : '',
       h('label', { class: 'field', title: 'Centre the BEV on the selected object' }, h('input', { type: 'checkbox', checked: ts.follow, onchange: (/** @type {Event} */ e) => { ts.follow = /** @type {HTMLInputElement} */ (e.target).checked; } }), h('span', null, 'follow')),
       fmNames.length ? h('span', { class: 'field' }, h('span', { class: 'fb-label' }, 'BEV map'),
         segmented([{ value: 'off', label: 'off' }, ...fmNames.map((n) => ({ value: n, label: n.slice(3), title: 'channel-L2-norm map (rows = x, cols = y, per manifest fm_layout)' }))], ts.fm, (v) => { ts.fm = v; renderToolbar(); refresh(); ensureTensors(); }, 'Feature map underlay')) : null,
@@ -123,7 +127,8 @@ export function mount(root, ctx) {
     const s = ctx.store.getState();
     const vis = visibleObjects(b, s);
     underlay = ts.fm !== 'off' ? featureMapUnderlay(b, ts.fm) : undefined;
-    bev.setItems(frameBevItems(b, s, { ...vis, labels: ts.labels }));
+    const showAux = ts.aux && auxDetections(b.frame).length > 0;
+    bev.setItems([...(showAux ? auxBevItems(b) : []), ...frameBevItems(b, s, { ...vis, labels: ts.labels })]);
     bev.setHud(`${s.seq} · frame ${s.frame} · TP ${b.fi.counts.tp} FP ${b.fi.counts.fp} FN ${b.fi.counts.fn} · shown ${vis.dets.length} det / ${vis.gts.length} gt`);
     const boxes = frameCameraBoxes(b, s, vis);
     const frameCams = b.frame.cameras || [];
@@ -131,7 +136,9 @@ export function mount(root, ctx) {
     cams.forEach((cv, i) => {
       const cam = frameCams[i];
       cv.setCamera(cam, ctx.client.artifactUrl(b.run, cam.image));
-      cv.setBoxes(boxes);
+      const aux = showAux ? auxCameraItems(b, cam.id) : { rects: [], boxes: [] };
+      cv.setBoxes([...aux.boxes, ...boxes]);
+      cv.setRects(aux.rects);
     });
     const tableKey = `${b.run}/${b.seq}/${b.index}/${JSON.stringify(s.filters)}`;
     if (tableKey !== lastTableKey) {
@@ -172,6 +179,7 @@ export function mount(root, ctx) {
     const needCams = !bundle || (bundle.frame.cameras || []).length !== (b.frame.cameras || []).length;
     bundle = b;
     fb.setClasses(b.model.classes);
+    fb.setProfile(b.model.profile);
     if (needCams) buildCams();
     renderToolbar();
     refresh();
@@ -208,7 +216,7 @@ function tableRows(b, vis) {
     rows.push({
       key: `det:${d.id}`, kind: 'det', id: d.id, clsName: className(b.model.classes, d.cls), score: d.score,
       status: a ? a.status : '?', range: egoDistance(d.center), dist: a ? a.dist : null, iou: a ? a.iou_bev : null,
-      slot: d.query, type: d.query >= b.model.numLearned ? 'memory' : 'learned', track: d.track_id,
+      slot: d.query, type: b.model.kindOf(d.query) ?? '—', track: d.track_id,
       hyps: a && a.hypotheses ? a.hypotheses.map((/** @type {any} */ x) => x.code) : [],
     });
   }

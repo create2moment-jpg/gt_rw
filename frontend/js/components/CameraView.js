@@ -31,6 +31,15 @@ import { palette, withAlpha } from '../core/colors.js';
  * @property {boolean} [selected]
  */
 
+/**
+ * 2D image-space rectangle (e.g. an aux camera head's box2d), image pixels [u0, v0, u1, v1].
+ * @typedef {Object} CamRect
+ * @property {ArrayLike<number>} box
+ * @property {string} color
+ * @property {string} [label]
+ * @property {number[]} [dash]
+ */
+
 /** @type {Map<string, HTMLImageElement>} */
 const imageCache = new Map();
 
@@ -56,6 +65,8 @@ export class CameraView {
     this.boxes = [];
     /** @type {CamPoint[]} */
     this.points = [];
+    /** @type {CamRect[]} */
+    this.rects = [];
     /** @type {Array<{u: number, v: number, pick: any}>} */
     this.pickables = [];
     this.scale = 1;
@@ -111,6 +122,12 @@ export class CameraView {
   /** @param {CamPoint[]} points */
   setPoints(points) {
     this.points = points;
+    this.requestDraw();
+  }
+
+  /** 2D overlay rectangles (aux heads). @param {CamRect[]} rects */
+  setRects(rects) {
+    this.rects = rects;
     this.requestDraw();
   }
 
@@ -189,6 +206,19 @@ export class CameraView {
         ctx.fillStyle = b.selected ? pal.select : b.color;
         ctx.font = `${10 / s}px monospace`;
         ctx.fillText(b.label, c.u + 4 / s, c.v - 4 / s);
+      }
+    }
+    for (const rc of this.rects) {
+      const [u0, v0, u1, v1] = Array.from(rc.box);
+      ctx.lineWidth = 1.2 / s;
+      ctx.strokeStyle = rc.color;
+      ctx.setLineDash((rc.dash || []).map((x) => x / s));
+      ctx.strokeRect(u0, v0, u1 - u0, v1 - v0);
+      ctx.setLineDash([]);
+      if (rc.label) {
+        ctx.fillStyle = rc.color;
+        ctx.font = `${9 / s}px monospace`;
+        ctx.fillText(rc.label, u0 + 2 / s, v0 - 3 / s);
       }
     }
     for (const p of this.points) {

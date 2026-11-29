@@ -65,6 +65,8 @@ textarea.input { height: auto; width: 100%; resize: vertical; font-family: var(-
 .badge-tp { color: var(--tp); } .badge-fp { color: var(--fp); } .badge-fn { color: var(--fn); }
 .badge-below { color: var(--below); } .badge-ignored { color: var(--ignored); }
 .badge-learned { color: var(--learned); } .badge-memory { color: var(--memory); }
+.badge-radar { color: var(--radar); } .badge-other { color: var(--slot-other); } .badge-aux { color: var(--aux); }
+.badge-info { color: var(--accent); } .badge-note { color: var(--warn); border-style: dotted; cursor: help; }
 .badge-warn { color: var(--warn); } .badge-hyp { color: var(--hyp); border-style: dashed; }
 .badge-neutral { color: var(--text-dim); }
 .st { font: 600 var(--fs-xs) var(--font-mono); }
@@ -202,6 +204,8 @@ div.dt-th { cursor: default; }
 .chain-node { border: 1px solid var(--border-strong); background: var(--bg-2); border-radius: 3px; padding: 0 5px; font: var(--fs-xs) var(--font-mono); cursor: pointer; color: var(--text); }
 .chain-node.learned { border-color: var(--learned); }
 .chain-node.mem { border-color: var(--memory); }
+.chain-node.radar { border-color: var(--radar); }
+.chain-node.other { border-color: var(--slot-other); }
 .chain-node.current { background: var(--select); color: #111; }
 .chain-node small { color: inherit; opacity: .75; }
 .chain-arrow { color: var(--text-faint); font-size: var(--fs-xs); }
@@ -219,3 +223,12 @@ div.dt-th { cursor: default; }
 .help { background: var(--bg-1); color: var(--text); border: 1px solid var(--border-strong); border-radius: 6px; box-shadow: var(--shadow); max-width: 640px; }
 .help::backdrop { background: rgba(0, 0, 0, .45); }
 .help h2 { margin-bottom: 8px; }
+
+/* Model notes (manifest.model.notes) and config chips */
+.notes-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.notes-list li { display: flex; gap: 8px; align-items: baseline; font-size: var(--fs-sm); }
+.notes-list .note-ref { color: var(--text-dim); font: var(--fs-xs) var(--font-mono); }
+.cfg-chip { font: var(--fs-xs) var(--font-mono); color: var(--text-dim); border: 1px solid var(--border-strong); border-radius: 3px; padding: 1px 6px; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cfg-chip.cfg-warn { color: var(--warn); border-color: var(--warn); }
+.warn-box { border: 1px solid var(--warn); color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); border-radius: 4px; padding: 6px 10px; margin: 6px 0; font-size: var(--fs-sm); }
+.nav-btn.gated { opacity: .55; }

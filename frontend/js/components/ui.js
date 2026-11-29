@@ -38,6 +38,27 @@ export function badge(text, kind = 'neutral', title) {
 }
 
 /**
+ * Contextual badge for a model note (manifest.model.notes); null when there is no note, so views
+ * without notes stay neutral. Hover shows the note text and reference.
+ * @param {{id: string, level?: string, text: string, ref?: string | null} | null} note
+ */
+export function noteBadge(note) {
+  if (!note) return null;
+  return badge(note.id || 'note', 'note', `${note.text}${note.ref ? `\n(${note.ref})` : ''}`);
+}
+
+/**
+ * Badge for a slot kind.
+ * @param {string | null | undefined} kind learned | memory | radar | other
+ * @param {string} [text] defaults to the kind
+ * @param {string} [title]
+ */
+export function slotKindBadge(kind, text, title) {
+  const k = kind === 'learned' || kind === 'memory' || kind === 'radar' ? kind : 'other';
+  return badge(text ?? (kind || 'other'), k, title);
+}
+
+/**
  * Human-readable evidence: the backend sends an object (e.g. {gt_id, dist}), the mock a string.
  * @param {any} ev
  * @returns {string}

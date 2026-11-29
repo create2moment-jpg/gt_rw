@@ -9,7 +9,8 @@ import { createStore } from './core/store.js';
 import { startRouter } from './core/router.js';
 import { bus } from './core/events.js';
 import { frameList, stepFrame, modelInfo } from './core/frameIndex.js';
-import { carrySelection } from './core/selection.js';
+import { carrySelection, linkFromDetection, linkFromQuery } from './core/selection.js';
+import { tabGate, tabLabel, configLabel, sameConfig } from './core/profile.js';
 import { invalidatePalette, palette } from './core/colors.js';
 import { installShortcuts } from './core/keyboard.js';
 import { createClientFromLocation } from './api/client.js';
@@ -53,7 +54,7 @@ function $(id) {
 }
 
 async function boot() {
-  const { client, forceMock } = createClientFromLocation();
+  const { client, forceMock, mockProfile } = createClientFromLocation();
   const store = createStore({ theme: /** @type {'dark' | 'light'} */ (loadTheme()) });
   applyTheme(store.getState().theme);
   const data = new DataService(client, store);
@@ -75,14 +76,14 @@ async function boot() {
   workspace.append(loading('Connecting to the backend…'));
   await client.init({
     forceMock,
-    createMock: async () => new (await import('./api/mock.js')).MockBackend(),
+    createMock: async () => new (await import('./api/mock.js')).MockBackend({ profile: mockProfile }),
   });
   bus.emit('mode', client.mode);
   const banner = $('banner');
   if (client.mode === 'mock') {
     banner.hidden = false;
     banner.textContent = forceMock
-      ? 'MOCK mode: synthetic data generated in the browser (?mock=1). Nothing shown is model output.'
+      ? `MOCK mode: synthetic data generated in the browser (?mock=1, profile ${mockProfile || 'gt'}; also &profile=release | nontemporal | legacy | all). Nothing shown is model output.`
       : 'Backend unreachable at /api/health: showing synthetic MOCK data generated in the browser. Start backend/run_backend.py and reload.';
   }
 
@@ -100,6 +101,7 @@ async function boot() {
   const layerSeg = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Decoder layer ([ ])' });
   const scoreInput = /** @type {HTMLInputElement} */ (h('input', { type: 'number', class: 'num', min: '0', max: '1', step: '0.05', style: 'width:58px', 'aria-label': 'Score threshold', title: 'score_thr: analysis threshold sent to the backend' }));
   const distInput = /** @type {HTMLInputElement} */ (h('input', { type: 'number', class: 'num', min: '0.1', max: '10', step: '0.5', style: 'width:52px', 'aria-label': 'Distance threshold', title: 'dist_thr: centre-distance matching threshold (m)' }));
+  const cfgChip = h('span', { class: 'cfg-chip', title: 'config_name · task_id of run A' }, '');
   const modeBadge = client.mode === 'mock' ? badge('MOCK', 'warn', 'Synthetic data generated in the browser') : badge('API', 'tp', `Backend ${client.base || location.origin} ${client.health && client.health.version ? 'v' + client.health.version : ''}`);
   const themeBtn = h('button', { class: 'btn btn-icon', title: 'Toggle theme (t)', 'aria-label': 'Toggle theme' }, '◐');
   const helpBtn = h('button', { class: 'btn btn-icon', title: 'Keyboard shortcuts (?)', 'aria-label': 'Keyboard shortcuts' }, '?');
@@ -108,6 +110,7 @@ async function boot() {
   topbar.append(
     h('div', { class: 'brand', title: 'GT Observability Workbench' }, h('span', { class: 'brand-mark' }, 'GT'), h('span', { class: 'brand-name' }, 'Observability Workbench')),
     h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'run'), runSel),
+    cfgChip,
     h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'B'), runBSel),
     h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'seq'), seqSel),
     h('div', { class: 'transport' },
@@ -188,7 +191,10 @@ async function boot() {
 
   const updateTopbar = () => {
     const s = store.getState();
-    const runOpts = runs.map((r) => ({ value: r.run_id, label: r.error ? `${r.run_id} (invalid manifest)` : r.run_id, disabled: !!r.error }));
+    const runOpts = runs.map((r) => {
+      const cfg = configLabel(r) || configLabel(profiles.get(r.run_id) || {});
+      return { value: r.run_id, label: r.error ? `${r.run_id} (invalid manifest)` : cfg ? `${r.run_id} — ${cfg}` : r.run_id, disabled: !!r.error };
+    });
     fillSelect(runSel, runOpts.length ? runOpts : [{ value: '', label: 'no runs' }], s.run);
     fillSelect(runBSel, [{ value: '', label: '—' }, ...runOpts.filter((o) => o.value !== s.run)], s.runB);
     const seqs = manifest ? (manifest.sequences || []).map((/** @type {any} */ x) => ({ value: x.id, label: x.name ? `${x.id} · ${x.name}` : x.id })) : [];
@@ -212,6 +218,33 @@ async function boot() {
     }
     if (document.activeElement !== scoreInput) scoreInput.value = String(s.filters.scoreThr);
     if (document.activeElement !== distInput) distInput.value = String(s.filters.distThr);
+    // config_name · task_id of run A, warning when run B is a different config.
+    const pa = s.run ? profiles.get(s.run) || null : null;
+    const pb = s.runB ? profiles.get(s.runB) || null : null;
+    const label = pa ? configLabel(pa) : '';
+    const differs = !!(pa && pb && !sameConfig(pa, pb));
+    cfgChip.textContent = label ? (differs ? `⚠ ${label}` : label) : '';
+    cfgChip.hidden = !label;
+    cfgChip.classList.toggle('cfg-warn', differs);
+    cfgChip.title = differs
+      ? `Run A: ${configLabel(pa || {})}\nRun B: ${configLabel(pb || {})}\nRuns come from different configs: only detection-level comparisons are meaningful.`
+      : `config_name · task_id of run A${pa && pa.headType ? ` (head ${pa.headType})` : ''}`;
+  };
+  /** Resolved profiles of runs whose manifest was loaded (run selector labels, gating, B warning). @type {Map<string, import('./core/profile.js').Profile>} */
+  const profiles = new Map();
+  /** Set once the navigation exists (avoids a TDZ error when a profile arrives during boot). @type {() => void} */
+  let refreshNav = () => {};
+  /** @param {string | null} run */
+  const learnProfile = async (run) => {
+    if (!run || profiles.has(run)) return;
+    try {
+      const mi = await data.model(run);
+      profiles.set(run, mi.profile);
+      updateTopbar();
+      refreshNav();
+    } catch {
+      /* manifest errors are reported by ensureValid */
+    }
   };
   store.subscribe(updateTopbar, (s) => [s.run, s.runB, s.seq, s.frame, s.layer, s.playing, s.filters.scoreThr, s.filters.distThr]);
 
@@ -255,6 +288,8 @@ async function boot() {
     if (Object.keys(patch).length) store.set(patch);
     updateTopbar();
     requestMarkers();
+    learnProfile(cur.run);
+    learnProfile(store.getState().runB);
   };
   // Timeline markers are set up further below; until then this is a no-op (avoids a TDZ error
   // when ensureValid runs during boot before `loadMarkers` is initialised).
@@ -282,13 +317,25 @@ async function boot() {
   }
   const updateNav = () => {
     const s = store.getState();
+    const p = s.run ? profiles.get(s.run) || null : null;
     for (const b of Array.from(nav.querySelectorAll('.nav-btn'))) {
-      const on = /** @type {HTMLElement} */ (b).dataset.tab === s.tab;
+      const el = /** @type {HTMLElement} */ (b);
+      const id = el.dataset.tab || '';
+      const def = tabDef(id);
+      const on = id === s.tab;
       b.classList.toggle('on', on);
       b.setAttribute('aria-current', on ? 'page' : 'false');
+      // Capability gating: unavailable tabs stay reachable (URL compatibility) but are dimmed and explain why.
+      const gate = tabGate(p, id);
+      b.classList.toggle('gated', !gate.available);
+      el.title = gate.available ? `${def.title} (${def.key})` : `${gate.reason} (${def.key})`;
+      const lab = el.querySelector('.nav-label');
+      if (lab) lab.textContent = tabLabel(p, id, def.label);
     }
-    document.title = `${tabDef(s.tab).label} · GT Workbench`;
+    document.title = `${tabLabel(p, s.tab, tabDef(s.tab).label)} · Workbench`;
   };
+  refreshNav = updateNav;
+  store.subscribe(() => updateNav(), (s) => [s.run]);
   /** @type {{id: string, inst: import('./tabs/registry.js').TabInstance} | null} */
   let current = null;
   let token = 0;
@@ -379,10 +426,39 @@ async function boot() {
       const cur = store.getState();
       if (cur.run !== run || cur.seq !== seq || cur.frame !== to) return;
       if (selKeys.some((k) => cur[k] !== sel[k])) return;
-      const nl = manifest ? modelInfo(manifest).numLearned : 896;
-      store.set(carrySelection(sel, oldF, newF, nl, stepN));
+      if (!manifest) return;
+      store.set(carrySelection(sel, oldF, newF, modelInfo(manifest).profile, stepN));
     }).catch(() => {});
   }, (s) => [s.run, s.seq, s.frame]);
+
+  // ---------------- complete partial selections (deep links such as #/microscope?...&det=3) ----------------
+  // A click fills det, query, track and gt together; a hand-written or shared URL may carry only one of them.
+  // Fill in the missing ones with the same linking rules, never overwriting a field that is already set.
+  let completedKey = '';
+  const completeSelection = () => {
+    const s = store.getState();
+    if (!s.run || !s.seq || s.frame === null || s.frame === undefined) return;
+    const needDet = s.selectedDet !== null && s.selectedQuery === null;
+    const needQuery = s.selectedQuery !== null && s.selectedDet === null && s.selectedTrack === null;
+    if (!needDet && !needQuery) return;
+    const key = `${s.run}|${s.seq}|${s.frame}|${s.selectedDet}|${s.selectedQuery}`;
+    if (key === completedKey) return; // already completed (or nothing to add) for this exact state
+    completedKey = key;
+    const { run, seq, frame } = s;
+    data.frame(run, seq, frame).then((f) => {
+      const cur = store.getState();
+      if (cur.run !== run || cur.seq !== seq || cur.frame !== frame) return;
+      const patch = needDet ? linkFromDetection(f, /** @type {number} */ (cur.selectedDet))
+        : linkFromQuery(f, /** @type {number} */ (cur.selectedQuery));
+      /** @type {Record<string, any>} */
+      const fill = {};
+      for (const [k, v] of Object.entries(patch)) if (/** @type {any} */ (cur)[k] === null && v !== null) fill[k] = v;
+      if (Object.keys(fill).length) store.set(fill);
+    }).catch(() => {});
+  };
+  store.subscribe(() => completeSelection(),
+    (s) => [s.run, s.seq, s.frame, s.selectedDet, s.selectedQuery, s.selectedTrack]);
+  completeSelection();
 
   // ---------------- playback ----------------
   let playing = false;
