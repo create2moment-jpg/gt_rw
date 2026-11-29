@@ -47,7 +47,8 @@ python-version = "3.12"
 project-includes = ["backend", "adapters", "tools", "tests"]
 project-excludes = ["**/artifacts/**", "**/node_modules/**", "**/__pycache__/**"]
 search-path = ["backend", "adapters/capture", "adapters/live", "tools/integration", "tools/synth", "tools/dev",
-               "tests/backend", "tests/capture", "tests/live", "tests/integration"]
+               "tests/backend", "tests/capture", "tests/live", "tests/integration",
+               "adapters/loomy_direct", "tests/loomy_direct"]
 # Model-environment packages (GPU machine only; imported lazily by the adapters). Not installed here.
 ignore-missing-imports = ["torch", "torch.*", "numpy", "numpy.*", "scipy", "scipy.*", "h5py", "tree", "omegaconf",
                           "omegaconf.*", "xtorch", "xtorch.*", "xtorch_common", "xtorch_common.*", "xtorch_usecases",

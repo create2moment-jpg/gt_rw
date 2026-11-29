@@ -13,11 +13,12 @@ is an approximation that is poor for corner radars at short range (radar.md 3.6,
 """
 from __future__ import annotations
 
+import array
 import math
 from typing import Iterable
 
 from ..geometry import point_in_box_bev
-from ..store import LRU, Run
+from ..store import CostLRU, Run
 from .points import PointCloud, frame_clouds, sensor_specs
 
 NAN = float("nan")
@@ -401,7 +402,7 @@ class FrameContext:
         return self._derived[key]
 
     # ---- derived columns for a whole cloud
-    def derived_columns(self, sid: str) -> dict[str, list[float]]:
+    def derived_columns(self, sid: str) -> dict[str, array.array[float]]:
         key = ("cols", sid)
         if key in self._derived:
             return self._derived[key]
@@ -463,11 +464,14 @@ class FrameContext:
                     out["ego_doppler_mps"][i] = a - b
                     if vs is not None:
                         out["ego_comp_residual_mps"][i] = (a - b) - (vs[0] * ux + vs[1] * uy)
-                if gid >= 0:
+                if gid >= 0 and gts[gid].get("velocity_known", True) is not False:
                     gv = gts[gid].get("velocity") or [0.0, 0.0]
                     out["box_doppler_residual_mps"][i] = a - (gv[0] * ux + gv[1] * uy)
-        self._derived[key] = out
-        return out
+        # float32 arrays, as the points route sends them: 4 B instead of ~32 B per value (a real 380k-point lidar
+        # frame: ~11 MB instead of ~75 MB per cached frame context)
+        packed = {n: array.array("f", v) for n, v in out.items()}
+        self._derived[key] = packed
+        return packed
 
     def column(self, sid: str, name: str):
         """Raw (alias-aware), derived or synthetic column; None when unknown."""
@@ -525,10 +529,14 @@ class FrameContext:
         return res
 
 
+CTX_POINT_BUDGET = 4_000_000  # ~10 real frames (lidar 380k + radar 30-100k points), ~60 B per point cached
+
+
 def frame_context(run: Run, seq: str, index: int) -> FrameContext:
     c = getattr(run, "_player_ctx", None)
     if c is None:
-        c = LRU(24)
+        # ~300 B per point once grids / derived columns exist: 24 frames, at most ~1.5M points (real lidar: ~4 frames)
+        c = CostLRU(24, CTX_POINT_BUDGET, lambda fc: sum(cl.k for cl in fc.clouds.values()))
         run._player_ctx = c
     return c.get((seq, index), lambda: FrameContext(run, seq, index))
 
@@ -561,7 +569,8 @@ def point_context(fc: FrameContext, sid: str, i: int) -> dict:
     g = next((b for b in fc.gts if b["id"] == gid), None)
     classes = fc.run.classes
     ctx["box_class_name"] = classes[g["cls"]] if g is not None and 0 <= g["cls"] < len(classes) else None
-    ctx["box_speed_mps"] = math.hypot(*(g.get("velocity") or [0, 0])[:2]) if g is not None else None
+    ctx["box_speed_mps"] = (math.hypot(*(g.get("velocity") or [0, 0])[:2])
+                            if g is not None and g.get("velocity_known", True) is not False else None)
     det = None
     if x is not None and y is not None:
         for dd in fc.dets:

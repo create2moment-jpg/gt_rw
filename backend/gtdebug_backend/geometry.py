@@ -7,6 +7,8 @@ Conventions (schemas/README.md):
   x right, y down.
 - cylindrical: u = u0 + fu*atan2(x, z), v = v0 + fv*y/sqrt(x^2+z^2);
   valid iff z > 0.5 and 0 <= u < W and 0 <= v < H.
+- deformed cylinder (real Loomy TV cameras): intrinsics.cut_angle > 0 (rad); cylindrical for |elevation| <= cut_angle,
+  shifted spherical (equidistant) parts above / below, as xtorch/camera_models/deformed_cylinder.py:87-181,184-279.
 """
 from __future__ import annotations
 
@@ -47,6 +49,29 @@ def project_cylindrical(p: Sequence[float], cam: dict) -> tuple[float, float, bo
     return make_projector(cam)(p[0], p[1], p[2])
 
 
+def deformed_uv(x: float, y: float, z: float, fu: float, fv: float, u0: float, v0: float,
+                cut: float) -> tuple[float, float]:
+    """Pixel of camera-frame (x right, y down, z forward) under the deformed cylinder model (reference
+    xtorch/src/xtorch/camera_models/deformed_cylinder.py: get_deformed_cylinder_projection, _get_spherical_projection,
+    _squeeze_factor)."""
+    r = math.hypot(x, z)
+    if r < 1e-6:
+        r = 1e-6
+    alpha = math.atan2(y, r)
+    if abs(alpha) <= cut:
+        return u0 + fu * math.atan2(x, z), v0 + fv * y / r
+    ch = math.tan(cut)
+    delta = math.asin(max(-1.0, min(1.0, ch * math.cos(alpha))))
+    beta, shift = (alpha + delta, -ch) if alpha < -cut else (alpha - delta, ch)
+    sin_phi, cos_phi = -x / r, z / r
+    sx, sy, sz = -math.cos(beta) * sin_phi, math.sin(beta), math.cos(beta) * cos_phi
+    rd = max(math.hypot(sx, sy), 1e-6)
+    f = math.atan2(rd, sz) / rd
+    u = u0 + sx * f * fu
+    w = ((u - u0) / fu) * 0.6366197723675814
+    return u, (v0 + shift * fv) + sy * f * (1.0 - 0.329594 * w * w) * fv
+
+
 def make_projector(cam: dict):
     """Return a fast closure f(x, y, z) -> (u, v, valid) for one camera.
 
@@ -58,6 +83,7 @@ def make_projector(cam: dict):
     intr = cam["intrinsics"]
     fu, fv, u0, v0 = float(intr["fu"]), float(intr["fv"]), float(intr["u0"]), float(intr["v0"])
     W, H = cam["image_size"]
+    cut = float(intr.get("cut_angle") or 0.0)
     r00, r01, r02 = R[0]
     r10, r11, r12 = R[1]
     r20, r21, r22 = R[2]
@@ -70,11 +96,14 @@ def make_projector(cam: dict):
         cx = r00 * dx + r10 * dy + r20 * dz
         cyy = r01 * dx + r11 * dy + r21 * dz
         cz = r02 * dx + r12 * dy + r22 * dz
-        u = u0 + fu * atan2(cx, cz)
-        r = sqrt(cx * cx + cz * cz)
-        if r < 1e-6:
-            r = 1e-6
-        v = v0 + fv * cyy / r
+        if cut > 0.0:
+            u, v = deformed_uv(cx, cyy, cz, fu, fv, u0, v0, cut)
+        else:
+            u = u0 + fu * atan2(cx, cz)
+            r = sqrt(cx * cx + cz * cz)
+            if r < 1e-6:
+                r = 1e-6
+            v = v0 + fv * cyy / r
         valid = cz > MIN_DEPTH and 0.0 <= u < W and 0.0 <= v < H
         return u, v, valid
 

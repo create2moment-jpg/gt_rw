@@ -200,10 +200,11 @@ def box_stats(fc: FrameContext, box: dict, kind: str = "gt", with_indices: bool 
     cls = fc.run.classes
     cx, cy = box["center"][0], box["center"][1]
     vx, vy = (box.get("velocity") or [0.0, 0.0])[:2]
+    v_known = box.get("velocity_known", True) is not False  # False only for GT without motion labels
     out: dict = {"kind": kind, "id": box["id"], "cls": box.get("cls"),
                  "class_name": cls[box["cls"]] if 0 <= box.get("cls", -1) < len(cls) else None,
                  "range_m": math.hypot(cx, cy), "azimuth_deg": math.degrees(math.atan2(cy, cx)),
-                 "speed_mps": math.hypot(vx, vy), "length_m": box["size"][0], "width_m": box["size"][1],
+                 "speed_mps": math.hypot(vx, vy) if v_known else None, "length_m": box["size"][0], "width_m": box["size"][1],
                  "height_m": box["size"][2], "score": box.get("score"), "track_id": box.get("track_id"),
                  "box_bottom_hag_m": box["center"][2] - box["size"][2] / 2 - fc.ground.height(cx, cy),
                  "sensors": {}}
@@ -242,7 +243,8 @@ def box_stats(fc: FrameContext, box: dict, kind: str = "gt", with_indices: bool 
                     r = float(roles[i]) if roles is not None else NAN
                     m = mounts.get(int(r)) if math.isfinite(r) else None
                     ux, uy, _ = los(float(c.col("x")[i]), float(c.col("y")[i]), m or ORIGIN)
-                    res.append(a - (vx * ux + vy * uy))
+                    if v_known:
+                        res.append(a - (vx * ux + vy * uy))
             s["vr_og"] = _stats(vog)
             s["static_frac"] = (sum(1 for a in vog if abs(a) < STATIC_VR_OG) / len(vog)) if vog else None
             ar = [abs(e) for e in res]
@@ -252,7 +254,8 @@ def box_stats(fc: FrameContext, box: dict, kind: str = "gt", with_indices: bool 
                 "consistent_frac": (sum(1 for e in ar if e <= DOPPLER_CONSISTENT) / len(ar)) if ar else None,
                 "residual_mean_mps": (sum(res) / len(res)) if res else None,
                 "threshold_mps": DOPPLER_CONSISTENT,
-                "definition": "e = v_r_og - v_box . u over in-box radar points (radar.md 3.11); u from the mount",
+                "definition": "e = v_r_og - v_box . u over in-box radar points (radar.md 3.11); u from the mount"
+                              + ("" if v_known else " (box velocity not labelled: not computed)"),
             }
             dts = c.col("delta_t")
             s["scans"] = len({round(float(dts[i]), 3) for i in idxs if math.isfinite(float(dts[i]))}) if dts is not None else None

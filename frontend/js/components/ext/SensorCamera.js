@@ -5,7 +5,7 @@
  */
 import { h, rafCoalesce } from '../../core/util.js';
 import { palette } from '../../core/colors.js';
-import { projectBoxEdges, projectCylindrical, Z_MIN } from '../../core/geometry.js';
+import { cameraUV, projectBoxEdges, projectCylindrical, Z_MIN } from '../../core/geometry.js';
 import { nearestScreenPoint } from '../../tabs/ext/player_logic.js';
 import { PointSplatter } from './pointSplat.js';
 
@@ -24,6 +24,7 @@ export function projectPoints(cam, xs, ys, zs, mask) {
   const valid = new Uint8Array(n);
   const R = cam.R, t = cam.t;
   const { fu, fv, u0, v0 } = cam.intrinsics;
+  const cut = cam.intrinsics.cut_angle || 0;
   const [W, H] = cam.image_size;
   let count = 0;
   for (let i = 0; i < n; i++) {
@@ -34,8 +35,13 @@ export function projectPoints(cam, xs, ys, zs, mask) {
     const cz = R[0][2] * dx + R[1][2] * dy + R[2][2] * dz;
     if (!(cz > Z_MIN)) continue;
     const rho = Math.sqrt(cx * cx + cz * cz);
-    const uu = u0 + fu * Math.atan2(cx, cz);
-    const vv = v0 + fv * (rho > 1e-9 ? cy / rho : 0);
+    let uu, vv;
+    if (cut > 0) {
+      [uu, vv] = cameraUV(cx, cy, cz, cam.intrinsics);
+    } else {
+      uu = u0 + fu * Math.atan2(cx, cz);
+      vv = v0 + fv * (rho > 1e-9 ? cy / rho : 0);
+    }
     if (!(uu >= 0 && uu < W && vv >= 0 && vv < H)) continue;
     u[i] = uu; v[i] = vv; depth[i] = rho; valid[i] = 1;
     count++;

@@ -91,6 +91,43 @@ class LRU:
         return len(self._d)
 
 
+class CostLRU(LRU):
+    """LRU bounded by entry count **and** a total cost (e.g. points held), keeping at least ``min_entries``.
+
+    Real Loomy frames carry ~380k lidar points; a count-only bound of 24-48 frames then holds several GB
+    (perf probe tests/loomy_direct/perf_frame_switch.py: backend RSS 3.4 GB after 60 switches).
+    """
+
+    def __init__(self, maxsize: int, max_cost: float, cost: Callable[[Any], float], min_entries: int = 2):
+        super().__init__(maxsize)
+        self.max_cost = max_cost
+        self.cost = cost
+        self.min_entries = min_entries
+        self._costs: dict = {}
+
+    def get(self, key, factory: Callable[[], Any]):
+        with self._lock:
+            if key in self._d:
+                self._d.move_to_end(key)
+                return self._d[key]
+        value = factory()
+        c = float(self.cost(value) or 0.0)
+        with self._lock:
+            self._d[key] = value
+            self._costs[key] = c
+            self._d.move_to_end(key)
+            total = sum(self._costs.values())
+            while len(self._d) > self.min_entries and (len(self._d) > self.maxsize or total > self.max_cost):
+                k, _ = self._d.popitem(last=False)
+                total -= self._costs.pop(k, 0.0)
+        return value
+
+    def clear(self):
+        with self._lock:
+            self._d.clear()
+            self._costs.clear()
+
+
 # ---------------------------------------------------------------- validation
 
 _NUM = (int, float)
@@ -150,8 +187,8 @@ def validate_manifest(m: Any, source: str = "manifest.json") -> None:
             for i, c in enumerate(cams):
                 if not isinstance(c, dict) or not isinstance(c.get("id"), str):
                     p.append(f"model.cameras[{i}].id: expected string")
-                elif c.get("model", "cylindrical") != "cylindrical":
-                    p.append(f"model.cameras[{i}].model: only 'cylindrical' is supported")
+                elif c.get("model", "cylindrical") not in ("cylindrical", "deformed_cylinder"):
+                    p.append(f"model.cameras[{i}].model: only 'cylindrical' / 'deformed_cylinder' are supported")
         fms = model.get("feature_maps", [])
         if not isinstance(fms, list) or not all(isinstance(f, dict) and isinstance(f.get("id"), str) for f in fms):
             p.append("model.feature_maps: expected list of objects with string id")
@@ -363,6 +400,15 @@ def safe_join(root: str, rel: str) -> str:
 # ---------------------------------------------------------------- run
 
 
+def _tensor_nbytes(t) -> int:
+    if t is None:
+        return 0
+    n = 1
+    for s in t.shape:
+        n *= int(s)
+    return n * {"u8": 1, "f16": 2}.get(t.dtype, 4)
+
+
 def _read_json(path: str):
     with open(path, "r", encoding="utf-8") as f:
         return json.load(f)
@@ -400,7 +446,8 @@ class Run:
         self._pos = {sid: {ix: i for i, ix in enumerate(fr)} for sid, fr in self.seq_frames.items()}
         self._frames = LRU(512)
         self._idx = LRU(512)
-        self._tensors = LRU(192)
+        # count- and byte-bounded: real lidar point tensors are ~9 MB each (192 of them would be ~1.7 GB)
+        self._tensors = CostLRU(192, 512 * 2**20, lambda t: _tensor_nbytes(t), min_entries=4)
         self._sel_inv = LRU(1024)
         self.analysis_cache = LRU(1024)   # used by analysis.py
         self.derived_cache = LRU(64)      # summary / tracks
@@ -494,6 +541,9 @@ class Run:
             g.setdefault("track_id", -1)
             g.setdefault("ignore", False)
             g.setdefault("manual", False)
+            # labels without motion GT (e.g. real manual Loomy labels, bev_box3d_loader.py:431-443) carry no velocity:
+            # keep the [0, 0] default for readers but flag it, so Doppler / speed statistics do not assume "static"
+            g.setdefault("velocity_known", g.get("velocity") is not None)
             g.setdefault("velocity", [0.0, 0.0])
         for d in fr["detections"]:
             d.setdefault("track_id", -1)

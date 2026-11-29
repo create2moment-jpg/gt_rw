@@ -75,7 +75,7 @@ class RecordEvaluationEngine:
                             "loc_err_m": _r(math.hypot(p["x_m"] - g["x_m"], p["y_m"] - g["y_m"])),
                             "loc_err_3d_m": _r(math.sqrt((p["x_m"] - g["x_m"]) ** 2 + (p["y_m"] - g["y_m"]) ** 2
                                                          + (p["z_m"] - g["z_m"]) ** 2)),
-                            "vel_err_m_s": _r(math.hypot(dvx, dvy)),
+                            "vel_err_m_s": _r(math.hypot(dvx, dvy)) if g["vx_m_s"] is not None else None,
                             "yaw_err_deg": _r(abs(wrap_angle(((p["yaw_deg"] or 0.0) - (g["yaw_deg"] or 0.0)) * RAD)) / RAD),
                             "size_err": _r(1.0 - aligned_iou_3d(g, p)), "iou_bev": _r(iou_bev(_box(p), _box(g))),
                             "id_switch": id_switch})

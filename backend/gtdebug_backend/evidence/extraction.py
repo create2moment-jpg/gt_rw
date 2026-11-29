@@ -170,7 +170,11 @@ class FrameSensors:
         rcs = [self.radar.rcs[j] for j in idx if self.radar.rcs[j] is not None]
         res = []
         vx, vy = (box.get("velocity") or [0.0, 0.0])[:2]
-        for j in idx:
+        if box.get("velocity_known", True) is False:  # GT without motion labels: no Doppler residual
+            idx_res: list[int] = []
+        else:
+            idx_res = idx
+        for j in idx_res:
             vr = self.radar.vr[j]
             if vr is None:
                 continue
@@ -190,12 +194,14 @@ class FrameSensors:
 def _geom(box: dict) -> dict:
     c, s = box["center"], box["size"]
     v = box.get("velocity") or [0.0, 0.0]
+    known = box.get("velocity_known", True) is not False  # real manual labels carry no velocity: NULL, not 0
     x, y = float(c[0]), float(c[1])
     return {"x_m": _r(x), "y_m": _r(y), "z_m": _r(c[2]), "length_m": _r(s[0]), "width_m": _r(s[1]),
             "height_m": _r(s[2]), "yaw_deg": _r(wrap_angle(float(box["yaw"])) * DEG),
             "distance_m": _r(math.hypot(x, y)), "azimuth_deg": _r(math.atan2(y, x) * DEG),
             "side": "left" if y >= 0 else "right", "lateral_m": _r(y), "longitudinal_m": _r(x),
-            "vx_m_s": _r(v[0]), "vy_m_s": _r(v[1]), "speed_m_s": _r(math.hypot(v[0], v[1]))}
+            "vx_m_s": _r(v[0]) if known else None, "vy_m_s": _r(v[1]) if known else None,
+            "speed_m_s": _r(math.hypot(v[0], v[1])) if known else None}
 
 
 class CameraModel:
@@ -465,7 +471,7 @@ def build_track_state(objs: list[dict], seq_frames: dict[str, tuple[list[int], l
             if cur_start is not None:
                 longest = max(longest, rows[-1]["timestamp_s"] - rows[cur_start]["timestamp_s"])
         dist = [r["distance_m"] for r in rows]
-        spd = [r["speed_m_s"] for r in rows]
+        spd = [r["speed_m_s"] for r in rows if r["speed_m_s"] is not None]  # None: no motion labels
         out.append({
             "seq_id": seq, "track_id": tid, "class": Counter(r["class"] for r in rows).most_common(1)[0][0],
             "first_frame": rows[0]["frame_index"], "last_frame": rows[-1]["frame_index"],
@@ -481,7 +487,7 @@ def build_track_state(objs: list[dict], seq_frames: dict[str, tuple[list[int], l
             "recovered_after_occlusion": None if any(v is None for v in vis) else recovered,
             "enters_late": int(p[0] > 0), "leaves_early": int(p[-1] < len(idxs) - 1),
             "min_distance_m": _r(min(dist)), "mean_distance_m": _r(sum(dist) / len(dist)), "max_distance_m": _r(max(dist)),
-            "mean_speed_m_s": _r(sum(spd) / len(spd)), "max_speed_m_s": _r(max(spd)),
+            "mean_speed_m_s": _r(sum(spd) / len(spd)) if spd else None, "max_speed_m_s": _r(max(spd)) if spd else None,
             "manual_fraction": _r(sum(r["manual"] for r in rows) / len(rows)),
         })
     return out
@@ -508,7 +514,8 @@ def scene_row(seq, idxs, ts, meta, frames, objs, tracks) -> dict:
             "ego_abs_accel_max_m_s2": _r(max(ac)) if ac else None, "ego_abs_yaw_rate_max_deg_s": _r(max(yr)) if yr else None,
             "ego_path_length_m": _r(path), "gt_per_frame_mean": _r(sum(ngt) / len(ngt)) if ngt else None,
             "gt_per_frame_max": max(ngt) if ngt else None, "num_gt_tracks": len(tr),
-            "static_track_fraction": _r(sum(1 for t in tr if t["mean_speed_m_s"] < 0.5) / len(tr)) if tr else None,
+            "static_track_fraction": (_r(sum(1 for t in trv if t["mean_speed_m_s"] < 0.5) / len(trv))
+                                      if (trv := [t for t in tr if t["mean_speed_m_s"] is not None]) else None),
             "ignore_boxes_per_frame_mean": _r(sum(f["num_gt_ignored"] for f in fr) / len(fr)) if fr else None,
             "manual_fraction": _r(sum(o["manual"] for o in real) / len(real)) if real else None,
             "metadata_json": json.dumps(extra, sort_keys=True) if extra else None}

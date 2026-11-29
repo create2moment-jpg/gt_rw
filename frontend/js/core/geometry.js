@@ -197,7 +197,37 @@ export function vehicleToCamera(p, R, t) {
 }
 
 /**
- * Cylindrical projection of a vehicle-frame point.
+ * Pixel of a camera-frame point (x right, y down, z forward): cylindrical, or the deformed cylinder of the real
+ * Loomy TV cameras when `intr.cut_angle` > 0 (rad): cylindrical for |elevation| <= cut_angle, shifted spherical parts
+ * above / below (reference xtorch/src/xtorch/camera_models/deformed_cylinder.py; backend geometry.deformed_uv).
+ * @param {number} x @param {number} y @param {number} z
+ * @param {{fu: number, fv: number, u0: number, v0: number, cut_angle?: number}} intr
+ * @returns {[number, number]}
+ */
+export function cameraUV(x, y, z, intr) {
+  const { fu, fv, u0, v0 } = intr;
+  const cut = intr.cut_angle || 0;
+  const rho = Math.sqrt(x * x + z * z);
+  const r = rho > 1e-6 ? rho : 1e-6;
+  const alpha = Math.atan2(y, r);
+  if (!(cut > 0) || Math.abs(alpha) <= cut) {
+    return [u0 + fu * Math.atan2(x, z), v0 + fv * (rho > 1e-9 ? y / rho : 0)];
+  }
+  const ch = Math.tan(cut);
+  const delta = Math.asin(Math.max(-1, Math.min(1, ch * Math.cos(alpha))));
+  const upper = alpha < -cut;
+  const beta = upper ? alpha + delta : alpha - delta;
+  const shift = upper ? -ch : ch;
+  const sx = -Math.cos(beta) * (-x / r), sy = Math.sin(beta), sz = Math.cos(beta) * (z / r);
+  const rd = Math.max(Math.hypot(sx, sy), 1e-6);
+  const f = Math.atan2(rd, sz) / rd;
+  const u = u0 + sx * f * fu;
+  const w = ((u - u0) / fu) * 0.6366197723675814;
+  return [u, (v0 + shift * fv) + sy * f * (1 - 0.329594 * w * w) * fv];
+}
+
+/**
+ * Cylindrical (or deformed-cylinder, see cameraUV) projection of a vehicle-frame point.
  * `valid` follows the model: z > 0.5 and inside the image. `front` is z > 0.5 only.
  * @param {ArrayLike<number>} p
  * @param {Camera} cam
@@ -205,10 +235,7 @@ export function vehicleToCamera(p, R, t) {
  */
 export function projectCylindrical(p, cam) {
   const [x, y, z] = vehicleToCamera(p, cam.R, cam.t);
-  const { fu, fv, u0, v0 } = cam.intrinsics;
-  const rho = Math.sqrt(x * x + z * z);
-  const u = u0 + fu * Math.atan2(x, z);
-  const v = v0 + fv * (rho > 1e-9 ? y / rho : 0);
+  const [u, v] = cameraUV(x, y, z, cam.intrinsics);
   const front = z > Z_MIN;
   const W = cam.image_size[0];
   const H = cam.image_size[1];

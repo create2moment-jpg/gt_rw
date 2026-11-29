@@ -85,6 +85,23 @@ export async function register(base) {
       expect(g.projectCylindrical([-10, 0, 1.5], frontCam).valid).toBe(false); // behind
       expect(g.projectCylindrical([11.5, 0, -40], frontCam).valid).toBe(false); // v below the image
     });
+    it('deformed cylinder (real Loomy TV cameras): same pixels as the backend geometry.deformed_uv', () => {
+      const intr = { fu: 458.3662, fv: 458.3662, u0: 768.0, v0: 606.0584, cut_angle: 20 * Math.PI / 180 };
+      const tv = { R: [[0, 0, 1], [-1, 0, 0], [0, -1, 0]], t: [3.84, -0.1, 0.64], image_size: [1536, 1536], intrinsics: intr };
+      // lower spherical part (values from tests/backend/test_real_data_fixes.py)
+      const r = g.projectCylindrical([4.84, -0.1, -1.36], tv);
+      expect(r.u).toBeCloseTo(768.0, 1e-6);
+      expect(r.v).toBeCloseTo(1205.4267682477864, 1e-6);
+      expect(r.valid).toBe(true);
+      // inside the +-cut band it is the plain cylinder
+      const [u, v] = g.cameraUV(0.3, 0.1, 2.0, intr);
+      expect(u).toBeCloseTo(768 + 458.3662 * Math.atan2(0.3, 2.0), 1e-9);
+      expect(v).toBeCloseTo(606.0584 + 458.3662 * 0.1 / Math.hypot(0.3, 2.0), 1e-9);
+      // without cut_angle: unchanged cylindrical behaviour
+      const [u2, v2] = g.cameraUV(0.0, 2.0, 1.0, { fu: 458.3662, fv: 458.3662, u0: 768.0, v0: 606.0584 });
+      expect(u2).toBeCloseTo(768, 1e-9);
+      expect(v2).toBeCloseTo(606.0584 + 458.3662 * 2.0, 1e-9);
+    });
     it('box edge projection: polylines in front, none behind', () => {
       const front = g.projectBoxEdges({ center: [20, 0, 1], size: [4, 2, 1.5], yaw: 0 }, frontCam, 4);
       expect(front.length).toBe(12);

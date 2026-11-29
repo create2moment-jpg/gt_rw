@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 import re
 
-from ..store import LRU, NotFound, Run, SchemaError
+from ..store import LRU, CostLRU, NotFound, Run, SchemaError
 from .fields import KNOWN_FIELDS, canonical
 
 SENSOR_KINDS = ("lidar", "radar", "camera")
@@ -128,10 +128,13 @@ class PointCloud:
         return {n: self.value(n, i) for n in self.names}
 
 
+CLOUD_POINT_BUDGET = 4_000_000  # ~10 real lidar frames (2 x 4 B x K x F each: tensor + columns)
+
+
 def _cloud_cache(run: Run) -> LRU:
     c = getattr(run, "_player_clouds", None)
     if c is None:
-        c = LRU(48)
+        c = CostLRU(48, CLOUD_POINT_BUDGET, lambda pc: pc.k if pc is not None else 0)
         run._player_clouds = c  # per Run object: a reloaded run (new mtime) gets a fresh cache
     return c
 

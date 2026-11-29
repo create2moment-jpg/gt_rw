@@ -363,8 +363,15 @@ def make_handler(app: App):
     return Handler
 
 
+class _Server(ThreadingHTTPServer):
+    # listen backlog: the stdlib default of 5 refused connections (WinError 10061) when a frame switch on real data
+    # (several 1-10 s point / stats requests, 5 images, prefetch) overlapped with rapid switching
+    # (tests/loomy_direct/perf_frame_switch.py, features/real_test_data.md)
+    request_queue_size = 128
+
+
 def make_server(app: App, host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServer:
-    srv = ThreadingHTTPServer((host, port), make_handler(app))
+    srv = _Server((host, port), make_handler(app))
     srv.daemon_threads = True
     return srv
 

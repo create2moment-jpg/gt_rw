@@ -380,7 +380,7 @@ def gt_velocity(ctx, p):
     n = 0
     for (s, tid), rows in ctx.gt_tracks().items():
         for a, b in zip(rows, rows[1:]):
-            if b["pos"] != a["pos"] + 1:
+            if b["pos"] != a["pos"] + 1 or not b.get("speed_known", True):  # no labelled speed to compare
                 continue
             fa, fb = ctx.frame_row(s, a["index"]), ctx.frame_row(s, b["index"])
             if not fa or not fb or fa["ex"] is None or fb["ex"] is None or not fb["dt"]:

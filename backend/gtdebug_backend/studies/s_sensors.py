@@ -31,7 +31,8 @@ def point_counts(ctx, p):
             out.append(finding("medium", f"{sid}: tensor present but unreadable in the sampled frames"))
             continue
         cap = CAPS.get(s["meta"]["kind"])
-        hits = sum(1 for c in counts if cap and c >= cap)
+        # exactly at the cap = truncation; real Loomy lidar has ~380k points, far above the 80k pillar figure
+        hits = sum(1 for c in counts if cap and c == cap)
         same = len(set(counts)) == 1 and len(counts) > 3
         sev = "high" if hits else ("low" if same else "info")
         out.append(finding(sev, f"{sid} ({s['meta']['kind']}): median {describe(counts)['median']:.0f} points/frame"

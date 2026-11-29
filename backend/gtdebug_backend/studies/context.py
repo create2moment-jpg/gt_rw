@@ -367,6 +367,7 @@ class RunContext:
                     "cls": int(g["cls"]), "x": x, "y": y, "z": z, "range": math.hypot(x, y),
                     "az": math.degrees(math.atan2(y, x)), "l": l, "w": w, "h": hh, "yaw": float(g["yaw"]),
                     "speed": math.hypot(vx, vy), "vx": float(vx), "vy": float(vy),
+                    "speed_known": g.get("velocity_known", True) is not False,  # real manual labels: no velocity
                     "ignore": bool(g.get("ignore")), "manual": bool(g.get("manual")),
                     "status": ag["status"], "det_id": ag["det_id"], "nearest_det_dist": ag["nearest_det_dist"],
                     "nearest_any_det_dist": ag["nearest_any_det_dist"],
