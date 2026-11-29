@@ -2,6 +2,7 @@
 
 What is implemented, what is in progress and what is still to do. This is the single status page for the project; update it whenever a commit changes the status of an item.
 
+- **Guiding philosophy:** the workbench is built like an independent vendor's product and delivered to the GT project as reviewable patches. See [BACKLOG.md](BACKLOG.md#guiding-philosophy-build-it-like-an-independent-vendor-integrate-it-as-a-patch) and [../integration_package/README.md](../integration_package/README.md).
 - **Detailed backlog** with acceptance criteria: [BACKLOG.md](BACKLOG.md)
 - **Model-improvement research** (P0-P4 proposals for the GT model itself): [../docs/research/ROADMAP.md](../docs/research/ROADMAP.md)
 
@@ -109,7 +110,10 @@ Last updated: 2026-11-29 (frontend verified in the browser).
 ### Integration package
 | Item | Status |
 |---|---|
-| Approved patches, adapter instructions, rollback docs | ⬜ To do (nothing approved yet) |
+| Integration guide (apply, validate, rollback) and change-set template | ✅ Done: `integration_package/README.md`, `integration_package/docs/` |
+| Patch builder: change set to patch + manifest, pre-apply check | ✅ Done: `tools/integration/make_patch.py`, tests in `tests/integration/` |
+| First change set: capture adapter (backlog 14a) | ⬜ To do (needs the owner to choose the target folder) |
+| Approved patches | ⬜ To do (nothing approved yet) |
 
 ## Blockers and decisions needed
 

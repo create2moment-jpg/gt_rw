@@ -2,6 +2,36 @@
 
 Ordered by priority. Each item has acceptance criteria so "done" is unambiguous. Status marks match [README.md](README.md).
 
+## Guiding philosophy: build it like an independent vendor, integrate it as a patch
+
+This applies to every item below.
+
+We build the workbench (backend, frontend, capture adapter, tools) as if a third-party company had been
+given the job. It is a separate product with its own repository, environment, tests and docs. It does
+not depend on being inside the GT project. Because we know the full reference code, we can still design
+the delivery so that the owner can integrate it with little effort.
+
+What this means in practice:
+
+1. **Standalone first.** Each feature runs and is tested in the workspace alone, on synthetic data or on
+   schema-v1 bundles. A feature is not done if it only works when copied into the reference.
+2. **One narrow integration surface.** The tool reaches the GT code only through `adapters/`. Those adapters
+   use public entry points, forward hooks and config, not edits. Everything else talks to the
+   versioned data schema in `schemas/`. When a new touch point is needed, it is written down in the change set.
+3. **Delivery as a patch.** Anything that belongs in the reference ships as a change set in
+   `integration_package/changesets/`. The workspace turns that change set into a reviewable
+   `integration_package/patches/<name>.patch` plus a manifest. The owner applies it; nothing is applied
+   automatically (PROJECT_RULES §4).
+4. **Reversible and verifiable.** Every patch has a pre-apply check, a validation procedure and a rollback
+   (`git apply -R`). The manifest records hashes so the owner can confirm what was applied.
+5. **Prefer additive changes.** New files in a separate folder are better than edits to existing files.
+   An edit to an existing reference file needs a decision record in `docs/decisions/`.
+6. **Use what we know of the code.** We have read the reference, so each change set names the exact
+   target paths, the config entry points and the expected behaviour. The integration guide is specific
+   to this codebase, not generic.
+
+How to integrate: [../integration_package/README.md](../integration_package/README.md).
+
 ## Now (next work items)
 
 ### 1. Finish and verify the frontend MVP ✅ (done 2026-11-29 on synthetic runs; save/export to be exercised once in the browser)
@@ -66,6 +96,17 @@ Ordered by priority. Each item has acceptance criteria so "done" is unambiguous.
 ### 13. Model-change proposals (ROADMAP P0) ⬜
 - **Scope:** one decision record per fix in `docs/decisions/` with the diff in `integration_package/patches/`. Each awaits approval (PROJECT_RULES §4).
 
+### 14a. First integration change set: capture adapter ⬜
+- **Scope:** package `adapters/capture/gtdebug_capture` as a change set, following the guiding philosophy
+  above. It should add files only and touch no existing reference file.
+- **Needs from the owner:** the target folder inside the reference (for example a new folder beside
+  `xtorch_extensions/`), recorded in `integration_package/changesets/capture_adapter/changeset.toml`.
+- **Acceptance:**
+  - `make_patch.py build capture_adapter` produces a patch and a manifest.
+  - `make_patch.py check capture_adapter` passes against the current reference.
+  - The patch applies cleanly to a scratch copy of the reference.
+  - The validation steps in the integration guide are written for this change set.
+
 ### 14. Frontend upgrade to Vite + React + TypeScript ⛔ (B3)
 - **Acceptance:** the same features, with type-checked sources and a component test suite. It needs approval to install Node.js.
 
@@ -83,4 +124,5 @@ Ordered by priority. Each item has acceptance criteria so "done" is unambiguous.
 | Capture adapter (stdlib-tested) | `86bc646` |
 | Backend and synthetic generator (72 tests) | `4f7303a` |
 | Roadmap folder | `903e557` |
-| Frontend verified in browser, 4 bugs fixed, 60 frontend tests, READMEs | this commit (see `git log -- frontend`) |
+| Frontend verified in browser, 4 bugs fixed, 60 frontend tests, READMEs | `856cc42` |
+| Independent-vendor philosophy, integration package and patch builder | this commit (see `git log -- integration_package`) |

@@ -1,0 +1,18 @@
+# Change set: copy this folder to integration_package/changesets/<name>/ and edit.
+# Build:  py -I -B tools\integration\make_patch.py build <name>
+
+title = "Short title of what this delivers"
+version = "0.1.0"
+# draft -> ready (reviewed in the workspace) -> approved (owner) -> applied
+status = "draft"
+
+# Required only if any target is an EXISTING reference file (PROJECT_RULES section 4).
+# decision_record = "docs/decisions/0001-<name>.md"
+
+# Extra fnmatch globs to skip (relative to each source folder). Caches are always skipped.
+exclude = []
+
+# One entry per file or folder. source: workspace path. target: path relative to the reference root.
+[[files]]
+source = "adapters/example"
+target = "path/inside/reference/example"

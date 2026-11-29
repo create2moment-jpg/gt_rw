@@ -22,7 +22,8 @@ Read [PROJECT_RULES.md](PROJECT_RULES.md) before doing anything.
 | `experiments/` | Modified model variants, compared against the reference baseline |
 | `schemas/` | Versioned debugging data-exchange schemas |
 | `tests/` | Workspace tests |
-| `integration_package/` | Approved patches, integration and rollback docs |
+| `integration_package/` | Change sets, generated patches, integration and rollback guide ([start here](integration_package/README.md)) |
+| `tools/integration/` | `make_patch.py`: builds a reviewable patch for the reference from a change set (read-only towards the reference) |
 | `artifacts/`, `logs/` | Generated outputs (git-ignored) |
 
 ## Integrity check
