@@ -63,6 +63,13 @@ Nothing here has been changed in the reference. Fixes are proposals (see `docs/d
 | F-48 | PERF | ~1.84 M frozen `ReduceConv1x1` weights per layer; folded FFN weights (`03_module_reference.md`) | Reported | Memory only |
 | F-49 | BUG | Negative DN queries still receive motion L1 loss toward the source GT's motion (`06_training_and_losses.md`; `SD/fusion_head_loss.py:817-822,1187-1189`) | Reported (code confirmed by agent) | Wrong motion supervision on 66% of DN queries |
 | F-50 | ARCH | Decoder layers activation-checkpointed; FFN BatchNorm running stats may update twice per step (`SD/transformer.py:223-227`) | Reported (double update unverified) | BN statistics bias |
+| F-51 | DOC | Introspection docstring claims per-process subfolder; code writes `process_<pid>_trace.h5` (`12` §5) | Reported | Tooling confusion |
+| F-52 | DEBUG | Tag filter `+tracking,attention` drops the untagged `frame_meta_data` delimiter; use `+no_tags,tracking,attention` or `all` (`12` §5) | Reported | Traces without frame boundaries |
+| F-53 | DEBUG | Loomy Browser loads checkpoints tolerating name/shape mismatches without failing (`12`) | Reported | Wrong checkpoint looks like a weak model |
+| F-54 | EVAL | Detection metric, tracking metric and evil use different matching distances (`12` §3.3) | Reported | TP/FP labels depend on the tool |
+| F-55 | EVAL | No persisted artifact carries per-detection TP/FP or the query slot (`12` §4) | Reported | Motivates the workbench |
+
+Prior owner work (`docs/research/discovery/05_prior_owner_work.md`): large vehicles predicted ~1.1 m too long on hand-picked tracks (possibly a release model, no root cause); owner's newer GT work is a 1V5R radar variant on an unmerged branch; the GT combined metric is detection-only.
 
 Notes from `04`/`07` (not findings): the 256 decoded boxes are exactly the 256 tokens selected into memory (same top-k), so "born but not kept" only arises in the 300-box saver path; tracks scoring in [0.25, 0.35) coast without accumulating misses; track death happens at `num_misses > 4` (5th low-score frame).
 
