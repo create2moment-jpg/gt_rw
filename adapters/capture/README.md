@@ -1,8 +1,70 @@
 # gtdebug capture adapter
 
-Runs **next to** the reference GT model on a Linux GPU machine and writes schema-v1 debug bundles
-(`schemas/README.md`) into `artifacts/runs/<run_id>/`. The bundles are then copied to the workstation and
-opened with `backend/` + `frontend/`.
+Runs **next to** a Loomy sparse-detection model on a Linux GPU machine and writes schema-1.1 debug bundles
+(`schemas/README.md`) into `artifacts/runs/<run_id>/`. The model can be the GT config or any other config with a
+`SparseDetectionHead`, such as `release_temporal_*` or `sparse_detection_*` (decision 0002). The bundles are then
+copied to the workstation and opened with `backend/` + `frontend/`.
+
+## Config-agnostic capture (decision 0002)
+
+- **One bundle per sparse-detection task.**
+  - The capture walks the instantiated model and finds every `SparseDetectionHead`
+    (`hooks.find_sparse_heads`).
+  - It maps each head to its task id through `TemporalMultiTaskModel.task_heads`, a ModuleDict keyed by
+    `task.identifier()`, e.g. `sparse_detection`, `sparse_detection_camera_only`
+    (`xtorch/nn/models/temporal_multi_task.py:48-53, 90-93`).
+  - `--task ID` (repeatable) selects tasks; the default is all sparse tasks.
+  - With more than one task, each bundle goes to `<out>__<task_id>` (run id `<run_id>__<task_id>`). The shared
+    `_env/` (composed config, `hook_points__<task_id>.json`, cwd) stays in `<out>`.
+  - All tasks are captured from the **same forward pass**.
+- **Unsupported tasks:** every other head in `task_heads` (occupancy, lanes, ...) goes to
+  `manifest.source.unsupported_tasks` as `[{task_id, reason}]` and is skipped.
+- **Architecture comes from the model, not from constants** (`profiles.model_info_from_params` plus the hooks):
+  - **Slot groups** in the model's slot order `[radar R | learned Q | memory TR]`:
+    - Radar queries are prepended (`SD/fusion_head.py:842-844`) and memory tokens appended (`:1327-1332`).
+    - Q = `fusion_head_params.num_queries`.
+    - TR = `memory_num_tokens` if `temporal_mode`, else 0 (`:676`).
+    - R = the runtime count, N − Q − TR, checked against `num_radar_queries` / `use_radar_queries` and the task
+      having a radar input.
+  - **Capabilities:**
+    - `temporal_memory` / `memory_size` from TR.
+    - `num_sampling_points` from `cross_attn_num_points`; `cross_attn_weights` from `cross_attn_compute_weights`
+      (both read from the instantiated `_cross_attn` modules).
+    - `radar_queries` from R > 0; `camera_heads` from `num_camera_heads` / `_camera_heads`.
+    - `subclasses` from `predict_subclasses`.
+    - `self_attention`: the top-K was captured (tracer active).
+  - **Other fields:** layers, embed dim, classes, BEV range (the task's own detection range), cameras and feature maps.
+  - `config_name`, `task_id` and `head_type: "sparse_fusion"` go into `manifest.model`; `task_id` also into
+    `manifest.source`.
+- **Notes are data** (`adapters/capture/profiles.toml`):
+  - Profiles are keyed by fnmatch config-name patterns; the first match wins, and no match gives profile `default`
+    with no notes.
+  - The GT patterns carry F-10, F-12, F-13 and F-32.
+  - The notes go to `manifest.model.notes`, and the profile name to `manifest.source.profile`.
+  - Override the file with `--profiles path.toml`.
+- **Rank rules (schema 1.1):** with P > 1 sampling points the per-point tensors keep the point axis at dim 2:
+  - `q.layer.sample_point [L,N,P,3]`
+  - `cam_uv [L,N,P,C,2]`
+  - `cam_valid [L,N,P,C]`
+  - `sensor_norm [L,N,P,M]`
+  - `xattn_w [L,N,P,M]`
+
+  With P = 1 they keep the 1.0 shapes.
+- **Cross-attention weights:** when `compute_weights` is on, the features are weighted and summed, so the reducer
+  is not called and there is no `sensor_norm` (`SD/deformable_cross_attention.py:603-605`). The hook reads the
+  output of `_attention_predictor` instead (`[B, Lq, P*M, H]`, `:383-466, 640`). It averages over heads and
+  decodes the index as k = p·M + m, the same point-major order as the features it multiplies (`:601-604, 645-649`).
+- **Without temporal memory:** `memory_selected_slots` is `null`, and `q.track_id`/`q.num_misses` are not written.
+- **`aux_detections`:** taken from the camera focal heads (`FocalHeadOutput`, `SD/camera_head.py:40-56`). These run
+  in EVALUATION state (`SD/head.py:403`).
+  - Per view, the top 10 cells with score ≥ 0.3 are kept, where score = sigmoid(max class logit) · sigmoid(centerness).
+  - `box2d` = `[u_min, v_min, u_max, v_max]` pixels from the normalized (cx, cy, w, h).
+  - `camera_id` = `<camera type>_<view>`.
+  - `cls` is the focal head's class index (not mapped to `model.classes`).
+  - These are for display only.
+- **Geometry guard (F-33), per task:** each task's `fusion_bev_layout or bev_layout` (the layout its detection
+  range is built from, `configs/model/sparse_detection_temporal/task_config.py:241, 376-383`) must equal
+  `task_configs.<task>.head_config.fusion_head_params.detection_range` in xy.
 
 **Two ways to run it** (`safety.resolve_layout()` picks the mode automatically):
 - *Workspace mode*: from this workspace, as described below.
@@ -30,7 +92,9 @@ unverified until V1-V3 pass there.
 | `gtdebug_capture/safety.py` | reference path from `config/reference_project.toml`, output/cwd guards, env redirection | no |
 | `gtdebug_capture/bundle_writer.py` | manifest, frame JSON, `.bin` + `.idx.json` (8-byte aligned, u8/i32/f16/f32), PNG pass-through | no |
 | `gtdebug_capture/geometry.py` | cylindrical projection mirroring the model, validity rule, yaw/size conversions | no |
-| `gtdebug_capture/convert.py` | raw captures -> frame records and schema tensors; ego-pose accumulation | no |
+| `gtdebug_capture/convert.py` | raw captures -> frame records and schema tensors (rank rules), aux detections; ego-pose accumulation | no |
+| `gtdebug_capture/profiles.py` | capture profiles (notes by config pattern), slot groups / capabilities from head params, task selection, bundle naming, generic geometry guard | no |
+| `profiles.toml` | notes per config-name pattern (GT findings) | - |
 | `gtdebug_capture/hooks.py` | `CaptureHooks`: read-only forward hooks | yes (lazy) |
 | `gtdebug_capture/run_capture.py` | CLI: build model like evaluate.py, temporal loop, write bundle | yes (lazy) |
 | `gtdebug_capture/equivalence.py` | V1 (hooks on/off), V2 (shapes), V3 (projection vs grid_sample input) | yes (lazy) |
@@ -71,7 +135,14 @@ python -B -m gtdebug_capture.run_capture --checkpoint /ckpts/gt.ckpt \
 # detailed level incl. self-attention top-8 (tracer activated with a no-op tag), deterministic kernels
 python -B -m gtdebug_capture.run_capture --checkpoint /ckpts/gt.ckpt --data_root ... --level detailed \
     --sequences 2 --max_frames 30 --deterministic
-# V1/V2/V3 report (writes artifacts/runs/equiv_<id>/equivalence_report.json, no bundle)
+# a release multitask config: both sparse heads, one forward pass
+#   -> artifacts/runs/rel1__sparse_detection and artifacts/runs/rel1__sparse_detection_camera_only
+python -B -m gtdebug_capture.run_capture --config_name release_temporal_loomy_trifocal --checkpoint /ckpts/rel.ckpt \
+    --data_root ... --level detailed --max_frames 20 --run_id rel1
+# only the camera-only head of that config (single bundle, no suffix)
+python -B -m gtdebug_capture.run_capture --config_name release_temporal_loomy_trifocal --checkpoint /ckpts/rel.ckpt \
+    --data_root ... --task sparse_detection_camera_only --level standard
+# V1/V2/V3 report (writes artifacts/runs/equiv_<id>/equivalence_report.json, no bundle; first selected task)
 python -B -m gtdebug_capture.equivalence --checkpoint /ckpts/gt.ckpt --data_root ... --level detailed \
     --frames 8 --deterministic --dump
 # tracer on vs off across processes (the tracer is fixed at import time)
@@ -80,12 +151,40 @@ python -B -m gtdebug_capture.equivalence ... --attention hooks --dump --out arti
 python -B -m gtdebug_capture.equivalence --compare artifacts/runs/eq_off/_env/v1_outputs.pt artifacts/runs/eq_on/_env/v1_outputs.pt
 ```
 
-Main options: `--config_name` (default `sparse_detection_temporal_ground_truth_loomy`), `--checkpoint`,
+Main options: `--config_name` (default `sparse_detection_temporal_ground_truth_loomy`; any registry name with a
+sparse-detection task), `--task` (repeatable, default all sparse tasks), `--profiles`, `--checkpoint`,
 `--split` (xtorch `Usage` member; `TINY_VAL` = `tiny_test`), `--sequences` (names or a count), `--max_frames`
 (per sequence, contiguous from the start so the temporal state is correct), `--max_total_frames`, `--level`,
 `--out` (default `<workspace>/artifacts/runs/<run_id>`), `--device`, `--environment` (default `none`),
 `--run_mode` (default `long`), `--overrides k=v ...`, `--attention auto|off|hooks|trace`,
 `--allow-local-geometry`, `--allow-partial-checkpoint`.
+
+## Runtime check for F-58 (lidar `delta_t` NaN)
+
+Finding F-58 (`docs/ground_truth/11_findings.md`) says the Loomy lidar loader sets `delta_t = NaN`, and that the PointPillars voxelizer then drops every point with any NaN channel. This check measures whether that actually happens. It needs the model environment, but **no checkpoint and no GPU**:
+
+```bash
+python -B -m gtdebug_capture.check_lidar_nan --data_root ~/GT_Research_Workspace/artifacts/data/dyo_ground_truth_loomy --frames 5
+```
+
+- **Data and loader:** the same config build and Loomy predict loader as `run_capture` (`--config_name`, `--split`, `--environment`, `--overrides` work the same way).
+- **Reported for each frame:**
+  - real (non-padded) lidar points
+  - NaN count per feature channel (`[intensity, delta_t]`)
+  - valid points and occupied pillars from the config's own `PointPillarsVoxelizer`, both as loaded and with NaN `delta_t` replaced by 0.0
+- **Verdict:**
+
+| Verdict | Exit code |
+|---|---|
+| `NOT_REPRODUCED` | 0 |
+| `CONFIRMED` | 2 |
+| `LIKELY` / `PARTIAL` | 3 |
+| `INCONCLUSIVE` | 4 |
+
+- **Report:** written to `artifacts/checks/f58_<timestamp>/report.json`.
+- **Options:**
+  - `--no_voxelizer`: data stage only.
+  - `--lidar_id`: another lidar stream, default `REF_LIDAR`.
 
 ## How the model is run
 
@@ -105,8 +204,9 @@ Main options: `--config_name` (default `sparse_detection_temporal_ground_truth_l
   - Local data: dotlist `loomy_data_config.use_local_dataset=True` (+ `local_dataset_basepath`/`name` when given),
     the same switches the owner's `tmp/scripts_collection/.../evaluate_locally.py` uses. Then
     `batch_size_val=1`, `num_workers_val=--num_workers`, `dataset_split=Usage[--split]`, torch backend only.
-  - **Geometry guard**: the run is refused when `task_configs.sparse_detection.bev_layout` xy differs from
-    `head_config.fusion_head_params.detection_range` xy (override: `--allow-local-geometry`, recorded as a warning).
+  - **Geometry guard** (per selected task): the run is refused when `task_configs.<task>.fusion_bev_layout or
+    bev_layout` xy differs from that task's `head_config.fusion_head_params.detection_range` xy (override:
+    `--allow-local-geometry`, recorded as a warning).
   - Environment, run mode, dotlist, dataset path, precision and the checkpoint key report are written to
     `manifest.source.notes`.
 - **Module**: `MultiModalUseCaseInferenceModule(config, *trainable_tasks_and_dependencies(), dont_build_metrics=True)`
@@ -146,6 +246,12 @@ The resolved paths and classes of a run are written to `<run>/_env/hook_points.j
 | `..._layers.{i}._cross_attn._position_projector` | `PositionProjector` | `SD/deformable_cross_attention.py:307-361` | normalized grids per camera = `grid_sample` input (V3) | detailed |
 | `..._layers.{i}._cross_attn._reducer` (pre-hook) | `ReduceConv1x1` | `SD/deformable_cross_attention.py:606-610` | L2 norm of each feature map's sampled 512-d vector (input layout `[B, P*M*C, 1, L]`, channel `p*M*C + m*C + c`) | detailed |
 | `_decoder` (kwargs) | `InferenceBoxDecoder` | `SD/fusion_head.py:571-592` | decoded top-256; slot index recomputed with `_compute_scores_indices_labels_keep_slot` (`:126-178`) and verified against decoded centres | minimal |
+| `..._layers.{i}._cross_attn._attention_predictor` | `AttentionPredictor` | `SD/deformable_cross_attention.py:383-466, 640` | head-averaged cross-attention weights `[Lq, (P,) M]` (only when `compute_weights`; replaces the reducer hook) | detailed |
+| `_camera_heads.{k}` | `FocalHead` | `SD/head.py:403-419`, `SD/camera_head.py:40-56` | top-10 2D focal detections per view -> `aux_detections` (only with camera heads) | minimal |
+
+With several sparse tasks there is one `CaptureHooks` per head; the paths are relative to that head and written to
+`<out>/_env/hook_points__<task_id>.json`. The position predictor keeps all P points (`[Lq, P, 3]`), and the reducer
+pre-hook keeps `[Lq, P, M]` when P > 1.
 
 Self-attention weights are only returned when `need_weights=is_tracer_active()` is true (`SD/transformer.py:174`).
 In eval mode the attention runs through `SlicedMultiheadAttention._forward_inference`
@@ -226,3 +332,17 @@ N = 1152 slots, L = 4, C = 5 cameras, M = 7 feature maps, K = 8, E = 512.
 15. `--sequences N` only stops early once all N sequences are complete; otherwise the loader is read to the end.
 16. Batch size must be 1 (enforced).
 17. PNG camera images are not exported by `run_capture` yet (the writer supports pass-through).
+18. **Config-agnostic parts are unverified on a GPU as well.** Multi-task discovery, the radar count, P > 1 hooks,
+    `_attention_predictor` weights and the camera focal-head decoding are written against the code only.
+19. **Release configs as built today** use `cross_attn_compute_weights=False` and P = 1
+    (`configs/model/sparse_detection_temporal/task_config.py:338`). Their bundles therefore carry `sensor_norm`,
+    not `xattn_w`. The P > 1 / weights paths are exercised by the synthetic `release` profile and the unit tests
+    only.
+20. **With `compute_weights` on** there is no `sensor_norm`, because the reducer is skipped. Per-sensor norms of the
+    weighted path would need hooks on the embedders, which are shared across layers; not done.
+21. **V3** (grid vs projection) is only checked for P = 1.
+22. **Focal-head score** = sigmoid(max class) · sigmoid(centerness) is an approximation chosen here. The reference's
+    own 2D decoding was not traced. The focal class ids are not mapped to the 3D class list. The radar auxiliary head
+    (`_radar_head`) is not exported to `aux_detections` (limitation).
+23. **Radar slot count:** taken from the runtime N − Q − TR. A config with dynamic radar query counts would change N
+    per frame; this is not supported (the schema has a fixed N per run).

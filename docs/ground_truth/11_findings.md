@@ -109,6 +109,8 @@ So "not used" does not hold for this path: the NaN `delta_t` reaches the validit
 
 Option 1 is the smallest and matches existing behaviour.
 
+**Runtime check script (2026-11-29):** `python -B -m gtdebug_capture.check_lidar_nan --data_root <dataset copy> --frames 5` on the model machine (see `adapters/capture/README.md`, "Runtime check for F-58"). It needs no checkpoint and no GPU, prints `CONFIRMED` / `NOT_REPRODUCED` / `PARTIAL` / `LIKELY` / `INCONCLUSIVE`, and writes `artifacts/checks/f58_*/report.json`. Update this entry with its result.
+
 Prior owner work (`docs/research/discovery/05_prior_owner_work.md`): large vehicles predicted ~1.1 m too long on hand-picked tracks (possibly a release model, no root cause); owner's newer GT work is a 1V5R radar variant on an unmerged branch; the GT combined metric is detection-only.
 
 Notes from `04`/`07` (not findings): the 256 decoded boxes are exactly the 256 tokens selected into memory (same top-k), so "born but not kept" only arises in the 300-box saver path; tracks scoring in [0.25, 0.35) coast without accumulating misses; track death happens at `num_misses > 4` (5th low-score frame).
