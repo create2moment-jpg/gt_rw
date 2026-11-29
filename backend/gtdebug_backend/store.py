@@ -1,0 +1,556 @@
+"""Run discovery, bundle loading (manifest, frames, tensor index), validation and tensor reading.
+
+Everything is lazy and LRU-cached. Tensors are read with `array` from the byte range named
+in the .idx.json (f16 decoded via struct 'e').
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import struct
+import sys
+import threading
+from array import array
+from collections import OrderedDict
+from typing import Any, Callable
+
+from . import SCHEMA_NAME, SUPPORTED_SCHEMA_MAJOR
+
+# ---------------------------------------------------------------- errors
+
+
+class StoreError(Exception):
+    status = 500
+    code = "internal_error"
+
+    def __init__(self, message: str, details: Any = None):
+        super().__init__(message)
+        self.message = message
+        self.details = details
+
+
+class NotFound(StoreError):
+    status = 404
+    code = "not_found"
+
+
+class BadRequest(StoreError):
+    status = 400
+    code = "bad_request"
+
+
+class Forbidden(StoreError):
+    status = 403
+    code = "forbidden"
+
+
+class SchemaError(StoreError):
+    """A bundle file violates schema v1. `details` is a list of 'path: problem' strings."""
+    status = 422
+    code = "schema_error"
+
+    def __init__(self, source: str, problems: list[str]):
+        shown = problems[:20]
+        more = f" (+{len(problems) - 20} more)" if len(problems) > 20 else ""
+        super().__init__(f"{source}: schema v1 violation: " + "; ".join(shown) + more, problems)
+        self.source = source
+        self.problems = problems
+
+
+# ---------------------------------------------------------------- LRU
+
+
+class LRU:
+    """Small thread-safe LRU cache with a get-or-compute helper."""
+
+    def __init__(self, maxsize: int = 128):
+        self.maxsize = maxsize
+        self._d: OrderedDict = OrderedDict()
+        self._lock = threading.Lock()
+
+    def get(self, key, factory: Callable[[], Any]):
+        with self._lock:
+            if key in self._d:
+                self._d.move_to_end(key)
+                return self._d[key]
+        value = factory()  # computed outside the lock; a racing duplicate is harmless
+        with self._lock:
+            self._d[key] = value
+            self._d.move_to_end(key)
+            while len(self._d) > self.maxsize:
+                self._d.popitem(last=False)
+        return value
+
+    def clear(self):
+        with self._lock:
+            self._d.clear()
+
+    def __len__(self):
+        return len(self._d)
+
+
+# ---------------------------------------------------------------- validation
+
+_NUM = (int, float)
+DTYPES = {"u8": ("B", 1), "i32": ("i", 4), "f16": ("e", 2), "f32": ("f", 4)}
+RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$")
+SEQ_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$")
+
+
+def _is_num(x) -> bool:
+    return isinstance(x, _NUM) and not isinstance(x, bool)
+
+
+def _is_int(x) -> bool:
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
+def _vec(x, n) -> bool:
+    if type(x) is not list or len(x) != n:
+        return False
+    for v in x:
+        t = type(v)
+        if t is not float and t is not int:
+            return False
+    return True
+
+
+def validate_manifest(m: Any, source: str = "manifest.json") -> None:
+    p: list[str] = []
+    if not isinstance(m, dict):
+        raise SchemaError(source, ["top level: expected object"])
+    if m.get("schema") != SCHEMA_NAME:
+        p.append(f"schema: expected '{SCHEMA_NAME}', got {m.get('schema')!r}")
+    ver = m.get("schema_version")
+    if not isinstance(ver, str) or not re.match(r"^\d+\.\d+\.\d+$", ver):
+        p.append(f"schema_version: expected semver string, got {ver!r}")
+    elif int(ver.split(".")[0]) != SUPPORTED_SCHEMA_MAJOR:
+        p.append(f"schema_version: major {ver.split('.')[0]} not supported (reader supports {SUPPORTED_SCHEMA_MAJOR}.x)")
+    if not isinstance(m.get("run_id"), str) or not m.get("run_id"):
+        p.append("run_id: expected non-empty string")
+    model = m.get("model")
+    if not isinstance(model, dict):
+        p.append("model: expected object")
+    else:
+        for k in ("num_learned_queries", "num_memory_tokens", "num_layers"):
+            if not _is_int(model.get(k)) or model.get(k) <= 0:
+                p.append(f"model.{k}: expected positive integer")
+        cls = model.get("classes")
+        if not isinstance(cls, list) or not cls or not all(isinstance(c, str) for c in cls):
+            p.append("model.classes: expected non-empty list of strings")
+        cams = model.get("cameras", [])
+        if not isinstance(cams, list):
+            p.append("model.cameras: expected list")
+        else:
+            for i, c in enumerate(cams):
+                if not isinstance(c, dict) or not isinstance(c.get("id"), str):
+                    p.append(f"model.cameras[{i}].id: expected string")
+                elif c.get("model", "cylindrical") != "cylindrical":
+                    p.append(f"model.cameras[{i}].model: only 'cylindrical' is supported")
+        fms = model.get("feature_maps", [])
+        if not isinstance(fms, list) or not all(isinstance(f, dict) and isinstance(f.get("id"), str) for f in fms):
+            p.append("model.feature_maps: expected list of objects with string id")
+    seqs = m.get("sequences")
+    if not isinstance(seqs, list):
+        p.append("sequences: expected list")
+    else:
+        seen = set()
+        for i, s in enumerate(seqs):
+            if not isinstance(s, dict) or not isinstance(s.get("id"), str):
+                p.append(f"sequences[{i}].id: expected string")
+                continue
+            if not SEQ_ID_RE.match(s["id"]):
+                p.append(f"sequences[{i}].id: invalid characters in {s['id']!r}")
+            if s["id"] in seen:
+                p.append(f"sequences[{i}].id: duplicate {s['id']!r}")
+            seen.add(s["id"])
+            fr = s.get("frames")
+            if not isinstance(fr, list):
+                p.append(f"sequences[{i}].frames: expected list")
+                continue
+            for j, f in enumerate(fr):
+                if not isinstance(f, dict) or not _is_int(f.get("index")) or f["index"] < 0:
+                    p.append(f"sequences[{i}].frames[{j}].index: expected non-negative integer")
+                    break
+    if p:
+        raise SchemaError(source, p)
+
+
+def validate_frame(fr: Any, source: str, model: dict, seq_id: str | None = None, index: int | None = None) -> None:
+    p: list[str] = []
+    if not isinstance(fr, dict):
+        raise SchemaError(source, ["top level: expected object"])
+    n_slots = model["num_learned_queries"] + model["num_memory_tokens"]
+    n_cls = len(model["classes"])
+    if not isinstance(fr.get("seq_id"), str):
+        p.append("seq_id: expected string")
+    elif seq_id is not None and fr["seq_id"] != seq_id:
+        p.append(f"seq_id: {fr['seq_id']!r} does not match path sequence {seq_id!r}")
+    if not _is_int(fr.get("index")):
+        p.append("index: expected integer")
+    elif index is not None and fr["index"] != index:
+        p.append(f"index: {fr['index']} does not match path index {index}")
+    for key, need in (("gt", ("id", "cls", "center", "size", "yaw")),
+                      ("detections", ("id", "query", "cls", "score", "center", "size", "yaw"))):
+        items = fr.get(key)
+        if not isinstance(items, list):
+            p.append(f"{key}: expected list")
+            continue
+        ids = set()
+        for i, o in enumerate(items):
+            if not isinstance(o, dict):
+                p.append(f"{key}[{i}]: expected object")
+                continue
+            for k in need:
+                if k not in o:
+                    p.append(f"{key}[{i}].{k}: missing")
+            if "id" in o:
+                if not _is_int(o["id"]):
+                    p.append(f"{key}[{i}].id: expected integer")
+                elif o["id"] in ids:
+                    p.append(f"{key}[{i}].id: duplicate id {o['id']}")
+                else:
+                    ids.add(o["id"])
+            if "cls" in o and (not _is_int(o["cls"]) or not 0 <= o["cls"] < n_cls):
+                p.append(f"{key}[{i}].cls: expected integer in [0, {n_cls})")
+            for k in ("center", "size"):
+                if k in o and not _vec(o[k], 3):
+                    p.append(f"{key}[{i}].{k}: expected 3 numbers")
+            if "yaw" in o and not _is_num(o["yaw"]):
+                p.append(f"{key}[{i}].yaw: expected number")
+            if key == "detections":
+                if "score" in o and not _is_num(o["score"]):
+                    p.append(f"{key}[{i}].score: expected number")
+                if "query" in o and (not _is_int(o["query"]) or not 0 <= o["query"] < n_slots):
+                    p.append(f"{key}[{i}].query: expected integer in [0, {n_slots})")
+            if len(p) > 40:
+                break
+    mss = fr.get("memory_selected_slots")
+    if mss is not None:
+        if not isinstance(mss, list) or len(mss) != model["num_memory_tokens"]:
+            p.append(f"memory_selected_slots: expected list of {model['num_memory_tokens']} integers")
+        elif not all(_is_int(s) and 0 <= s < n_slots for s in mss):
+            p.append(f"memory_selected_slots: values must be integers in [0, {n_slots})")
+    cams = fr.get("cameras")
+    if cams is not None:
+        if not isinstance(cams, list):
+            p.append("cameras: expected list")
+        else:
+            for i, c in enumerate(cams):
+                if not isinstance(c, dict):
+                    p.append(f"cameras[{i}]: expected object")
+                    continue
+                for k in ("id", "image_size", "intrinsics", "R", "t"):
+                    if k not in c:
+                        p.append(f"cameras[{i}].{k}: missing")
+    if p:
+        raise SchemaError(source, p)
+
+
+def validate_idx(idx: Any, source: str, blob_size: int | None = None) -> None:
+    p: list[str] = []
+    if not isinstance(idx, dict):
+        raise SchemaError(source, ["top level: expected object"])
+    if idx.get("byte_order", "little") != "little":
+        p.append("byte_order: only 'little' is supported")
+    ts = idx.get("tensors")
+    if not isinstance(ts, dict):
+        p.append("tensors: expected object")
+    else:
+        for name, t in ts.items():
+            if not isinstance(t, dict):
+                p.append(f"tensors.{name}: expected object")
+                continue
+            dt = t.get("dtype")
+            if dt not in DTYPES:
+                p.append(f"tensors.{name}.dtype: unknown dtype {dt!r} (allowed {sorted(DTYPES)})")
+                continue
+            shape, off, nb = t.get("shape"), t.get("offset"), t.get("nbytes")
+            if not isinstance(shape, list) or not all(_is_int(s) and s >= 0 for s in shape):
+                p.append(f"tensors.{name}.shape: expected list of non-negative integers")
+                continue
+            if not _is_int(off) or off < 0 or off % 8:
+                p.append(f"tensors.{name}.offset: expected non-negative multiple of 8, got {off!r}")
+            n = 1
+            for s in shape:
+                n *= s
+            if nb != n * DTYPES[dt][1]:
+                p.append(f"tensors.{name}.nbytes: {nb!r} != prod(shape)*itemsize = {n * DTYPES[dt][1]}")
+            if blob_size is not None and _is_int(off) and _is_int(nb) and off + nb > blob_size:
+                p.append(f"tensors.{name}: range [{off}, {off + nb}) exceeds blob size {blob_size}")
+    if p:
+        raise SchemaError(source, p)
+
+
+# ---------------------------------------------------------------- tensors
+
+
+class TensorArray:
+    """A decoded tensor: flat `data` (array or list) plus shape, with block helpers."""
+
+    __slots__ = ("name", "dtype", "shape", "data", "strides")
+
+    def __init__(self, name: str, dtype: str, shape: list[int], raw):
+        self.name, self.dtype, self.shape = name, dtype, list(shape)
+        mv = memoryview(raw)
+        if dtype == "f16":
+            self.data = list(struct.unpack("<%de" % (len(mv) // 2), mv))
+        else:
+            arr = array(DTYPES[dtype][0])
+            arr.frombytes(mv)
+            if sys.byteorder != "little":
+                arr.byteswap()
+            self.data = arr
+        st = []
+        acc = 1
+        for s in reversed(self.shape):
+            st.append(acc)
+            acc *= s
+        self.strides = list(reversed(st))
+
+    def offset(self, *idx: int) -> int:
+        o = 0
+        for i, v in enumerate(idx):
+            if not 0 <= v < self.shape[i]:
+                raise IndexError(f"{self.name}: index {v} out of range for dim {i} (size {self.shape[i]})")
+            o += v * self.strides[i]
+        return o
+
+    def block(self, *prefix: int) -> list:
+        """Flat list of all values under the index prefix (e.g. block(l, n) of [L,N,C,2] -> 2C values)."""
+        o = self.offset(*prefix)
+        n = self.strides[len(prefix) - 1] if prefix else len(self.data)
+        return list(self.data[o:o + n])
+
+    def at(self, *idx: int):
+        return self.data[self.offset(*idx)]
+
+
+# ---------------------------------------------------------------- paths
+
+
+def safe_join(root: str, rel: str) -> str:
+    """Join `rel` (forward-slash relative path) under `root`; raise Forbidden if it escapes."""
+    if not isinstance(rel, str) or "\x00" in rel or rel.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", rel):
+        raise Forbidden(f"illegal path {rel!r}")
+    parts = rel.replace("\\", "/").split("/")
+    if any(p == ".." or ":" in p for p in parts):
+        raise Forbidden(f"path traversal rejected: {rel!r}")
+    root_abs = os.path.realpath(root)
+    full = os.path.realpath(os.path.join(root_abs, *[p for p in parts if p not in ("", ".")]))
+    try:
+        inside = os.path.commonpath([root_abs, full]) == root_abs
+    except ValueError:
+        inside = False
+    if not inside:
+        raise Forbidden(f"path escapes root: {rel!r}")
+    return full
+
+
+# ---------------------------------------------------------------- run
+
+
+def _read_json(path: str):
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+class Run:
+    def __init__(self, path: str, run_key: str):
+        self.path = os.path.realpath(path)
+        self.key = run_key
+        mpath = os.path.join(self.path, "manifest.json")
+        try:
+            m = _read_json(mpath)
+        except json.JSONDecodeError as e:
+            raise SchemaError(f"{run_key}/manifest.json", [f"invalid JSON: {e}"])
+        validate_manifest(m, f"{run_key}/manifest.json")
+        self.manifest = m
+        self.model = m["model"]
+        self.num_learned = int(self.model["num_learned_queries"])
+        self.num_memory = int(self.model["num_memory_tokens"])
+        self.num_slots = self.num_learned + self.num_memory
+        self.num_layers = int(self.model["num_layers"])
+        self.classes = list(self.model["classes"])
+        self.camera_ids = [c["id"] for c in self.model.get("cameras", [])]
+        self.feature_map_ids = [f["id"] for f in self.model.get("feature_maps", [])]
+        self.seq_frames: dict[str, list[int]] = {}
+        for s in m["sequences"]:
+            self.seq_frames[s["id"]] = sorted(int(f["index"]) for f in s["frames"])
+        self._pos = {sid: {ix: i for i, ix in enumerate(fr)} for sid, fr in self.seq_frames.items()}
+        self._frames = LRU(512)
+        self._idx = LRU(512)
+        self._tensors = LRU(192)
+        self._sel_inv = LRU(1024)
+        self.analysis_cache = LRU(1024)   # used by analysis.py
+        self.derived_cache = LRU(64)      # summary / tracks
+        self.mtime = os.path.getmtime(mpath)
+
+    # ---- index helpers
+    def check_frame(self, seq: str, index: int) -> None:
+        if seq not in self.seq_frames:
+            raise NotFound(f"run {self.key!r}: unknown sequence {seq!r}")
+        if index not in self._pos[seq]:
+            raise NotFound(f"run {self.key!r}: sequence {seq!r} has no frame {index}")
+
+    def prev_index(self, seq: str, index: int) -> int | None:
+        p = self._pos[seq][index]
+        return self.seq_frames[seq][p - 1] if p > 0 else None
+
+    def next_index(self, seq: str, index: int) -> int | None:
+        p = self._pos[seq][index]
+        fr = self.seq_frames[seq]
+        return fr[p + 1] if p + 1 < len(fr) else None
+
+    def num_frames(self) -> int:
+        return sum(len(v) for v in self.seq_frames.values())
+
+    # ---- frames
+    def frame_path(self, seq: str, index: int) -> str:
+        return os.path.join(self.path, "frames", seq, f"{index:06d}.json")
+
+    def frame(self, seq: str, index: int) -> dict:
+        self.check_frame(seq, index)
+        return self._frames.get((seq, index), lambda: self._load_frame(seq, index))
+
+    def _load_frame(self, seq: str, index: int) -> dict:
+        path = self.frame_path(seq, index)
+        src = f"{self.key}/frames/{seq}/{index:06d}.json"
+        if not os.path.isfile(path):
+            raise NotFound(f"{src}: file missing")
+        try:
+            fr = _read_json(path)
+        except json.JSONDecodeError as e:
+            raise SchemaError(src, [f"invalid JSON: {e}"])
+        validate_frame(fr, src, self.model, seq, index)
+        for g in fr["gt"]:
+            g.setdefault("track_id", -1)
+            g.setdefault("ignore", False)
+            g.setdefault("manual", False)
+            g.setdefault("velocity", [0.0, 0.0])
+        for d in fr["detections"]:
+            d.setdefault("track_id", -1)
+            d.setdefault("velocity", [0.0, 0.0])
+        fr.setdefault("cameras", [])
+        fr.setdefault("dn", None)
+        return fr
+
+    def selected_inverse(self, seq: str, index: int) -> dict[int, int] | None:
+        """slot -> memory position j for this frame's memory_selected_slots (None if absent)."""
+        def build():
+            mss = self.frame(seq, index).get("memory_selected_slots")
+            if mss is None:
+                return None
+            inv = {}
+            for j, s in enumerate(mss):
+                inv.setdefault(s, j)
+            return inv
+        return self._sel_inv.get((seq, index), build)
+
+    # ---- tensors
+    def tensor_paths(self, seq: str, index: int) -> tuple[str, str]:
+        fr = self.frame(seq, index)
+        rel = fr.get("tensors") or f"tensors/{seq}/{index:06d}.bin"
+        bin_path = safe_join(self.path, rel)
+        idx_path = bin_path[:-4] + ".idx.json" if bin_path.endswith(".bin") else bin_path + ".idx.json"
+        return bin_path, idx_path
+
+    def has_tensors(self, seq: str, index: int) -> bool:
+        b, i = self.tensor_paths(seq, index)
+        return os.path.isfile(b) and os.path.isfile(i)
+
+    def idx(self, seq: str, index: int) -> dict:
+        self.check_frame(seq, index)
+
+        def load():
+            b, i = self.tensor_paths(seq, index)
+            src = f"{self.key}/{os.path.relpath(i, self.path).replace(os.sep, '/')}"
+            if not os.path.isfile(i):
+                raise NotFound(f"{src}: no tensor index for this frame")
+            try:
+                d = _read_json(i)
+            except json.JSONDecodeError as e:
+                raise SchemaError(src, [f"invalid JSON: {e}"])
+            size = os.path.getsize(b) if os.path.isfile(b) else None
+            if size is None:
+                raise NotFound(f"{src}: tensor blob missing")
+            validate_idx(d, src, size)
+            return d
+        return self._idx.get((seq, index), load)
+
+    def tensor(self, seq: str, index: int, name: str) -> TensorArray | None:
+        """Decoded tensor or None if the frame has no tensors or lacks this tensor."""
+        def load():
+            try:
+                ix = self.idx(seq, index)
+            except NotFound:
+                return None
+            t = ix["tensors"].get(name)
+            if t is None:
+                return None
+            b, _ = self.tensor_paths(seq, index)
+            with open(b, "rb") as f:
+                f.seek(t["offset"])
+                raw = f.read(t["nbytes"])
+            if len(raw) != t["nbytes"]:
+                raise SchemaError(name, [f"short read: {len(raw)} of {t['nbytes']} bytes"])
+            return TensorArray(name, t["dtype"], t["shape"], raw)
+        return self._tensors.get((seq, index, name), load)
+
+    def summary_row(self) -> dict:
+        m = self.manifest
+        return {"run_id": self.key, "manifest_run_id": m["run_id"], "created": m.get("created"),
+                "source_kind": (m.get("source") or {}).get("kind"),
+                "capture_level": (m.get("source") or {}).get("capture_level"),
+                "num_sequences": len(self.seq_frames), "num_frames": self.num_frames()}
+
+
+class Store:
+    """Discovers runs under `runs_dir` (each a directory with manifest.json).
+
+    Directories whose names start with '_' or '.' are skipped. The run key used in URLs is the
+    directory name.
+    """
+
+    def __init__(self, runs_dir: str):
+        self.runs_dir = os.path.realpath(runs_dir)
+        self._runs: dict[str, Run] = {}
+        self._lock = threading.Lock()
+
+    def run_keys(self) -> list[str]:
+        if not os.path.isdir(self.runs_dir):
+            return []
+        out = []
+        for name in sorted(os.listdir(self.runs_dir)):
+            if name.startswith(("_", ".")) or not RUN_ID_RE.match(name):
+                continue
+            if os.path.isfile(os.path.join(self.runs_dir, name, "manifest.json")):
+                out.append(name)
+        return out
+
+    def list_runs(self) -> list[dict]:
+        rows = []
+        for k in self.run_keys():
+            try:
+                rows.append(self.get(k).summary_row())
+            except SchemaError as e:
+                rows.append({"run_id": k, "error": e.message})
+        return rows
+
+    def get(self, run_key: str) -> Run:
+        if not isinstance(run_key, str) or not RUN_ID_RE.match(run_key) or run_key.startswith(("_", ".")):
+            raise NotFound(f"unknown run {run_key!r}")
+        path = os.path.join(self.runs_dir, run_key)
+        mpath = os.path.join(path, "manifest.json")
+        if not os.path.isfile(mpath):
+            raise NotFound(f"unknown run {run_key!r}")
+        mtime = os.path.getmtime(mpath)
+        with self._lock:
+            r = self._runs.get(run_key)
+            if r is not None and r.mtime == mtime:
+                return r
+        r = Run(path, run_key)
+        with self._lock:
+            self._runs[run_key] = r
+        return r

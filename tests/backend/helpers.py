@@ -1,0 +1,124 @@
+"""Shared test helpers: paths, temp dirs (under artifacts/runs/_tmp_tests), crafted bundles,
+and a once-per-process synthetic run fixture."""
+from __future__ import annotations
+
+import atexit
+import os
+import sys
+import tempfile
+import threading
+
+WS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+BACKEND = os.path.join(WS, "backend")
+SYNTH = os.path.join(WS, "tools", "synth")
+for p in (BACKEND, SYNTH):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+sys.dont_write_bytecode = True
+
+from gtdebug_backend.writer import write_json, write_tensor_bundle  # noqa: E402
+
+TMP_ROOT = os.path.join(WS, "artifacts", "runs", "_tmp_tests")
+_tmps: list[tempfile.TemporaryDirectory] = []
+
+
+def tmpdir() -> str:
+    os.makedirs(TMP_ROOT, exist_ok=True)
+    t = tempfile.TemporaryDirectory(dir=TMP_ROOT)
+    _tmps.append(t)
+    return t.name
+
+
+@atexit.register
+def _cleanup():
+    for t in _tmps:
+        try:
+            t.cleanup()
+        except OSError:
+            pass
+    try:
+        os.rmdir(TMP_ROOT)
+    except OSError:
+        pass
+
+
+CLASSES = ["car", "truck", "pedestrian", "cyclist"]
+
+
+def gt(id, cls, x, y, track_id=None, ignore=False, size=(4.0, 2.0, 1.5), yaw=0.0):
+    return {"id": id, "track_id": id if track_id is None else track_id, "cls": cls, "center": [x, y, 0.75],
+            "size": list(size), "yaw": yaw, "velocity": [0.0, 0.0], "ignore": ignore, "manual": False}
+
+
+def det(id, query, cls, score, x, y, track_id=-1, size=(4.0, 2.0, 1.5), yaw=0.0):
+    return {"id": id, "query": query, "cls": cls, "score": score, "center": [x, y, 0.75], "size": list(size),
+            "yaw": yaw, "velocity": [0.0, 0.0], "track_id": track_id}
+
+
+class BundleBuilder:
+    """Write a small schema-v1 bundle by hand."""
+
+    def __init__(self, runs_dir: str, run_id: str = "crafted", nl: int = 8, nm: int = 4, layers: int = 2,
+                 cameras=("cam_a", "cam_b", "cam_c")):
+        self.dir = os.path.join(runs_dir, run_id)
+        self.run_id = run_id
+        self.nl, self.nm, self.L = nl, nm, layers
+        self.cameras = list(cameras)
+        self.seqs: dict[str, list] = {}
+        self.manifest_overrides: dict = {}
+
+    def manifest(self) -> dict:
+        m = {"schema": "gtdebug.artifact", "schema_version": "1.0.0", "run_id": self.run_id,
+             "created": "2026-01-01T00:00:00Z",
+             "source": {"kind": "synthetic", "capture_level": "detailed"},
+             "model": {"num_learned_queries": self.nl, "num_memory_tokens": self.nm, "num_layers": self.L,
+                       "embed_dim": 8, "classes": CLASSES, "bev_range": {"x": [-96, 192], "y": [-48, 48], "z": [-5, 5]},
+                       "cameras": [{"id": c, "model": "cylindrical", "image_size": [100, 50]} for c in self.cameras],
+                       "feature_maps": [{"id": c + "_s16", "sensor": c, "kind": "camera"} for c in self.cameras]},
+             "sequences": [{"id": s, "frames": [{"index": i, "timestamp_ns": i * 100} for i in sorted(fr)]}
+                           for s, fr in self.seqs.items()]}
+        m.update(self.manifest_overrides)
+        return m
+
+    def add_frame(self, seq: str, index: int, gts: list, dets: list, mss=None, tensors=None, extra=None):
+        self.seqs.setdefault(seq, [])
+        self.seqs[seq].append(index)
+        fid = f"{index:06d}"
+        fr = {"seq_id": seq, "index": index, "timestamp_ns": index * 100, "ego_pose": None, "cameras": [],
+              "gt": gts, "detections": dets,
+              "memory_selected_slots": mss if mss is not None else list(range(self.nm)),
+              "tensors": f"tensors/{seq}/{fid}.bin", "dn": None}
+        if extra:
+            fr.update(extra)
+        write_json(os.path.join(self.dir, "frames", seq, fid + ".json"), fr)
+        if tensors is not None:
+            write_tensor_bundle(os.path.join(self.dir, "tensors", seq, fid + ".bin"),
+                                os.path.join(self.dir, "tensors", seq, fid + ".idx.json"), tensors)
+        return fr
+
+    def write(self):
+        write_json(os.path.join(self.dir, "manifest.json"), self.manifest(), indent=1)
+        return self.dir
+
+
+_synth_lock = threading.Lock()
+_synth: dict = {}
+
+
+def synth_runs() -> dict:
+    """Generate (once) runs/synth_a (variant a, images) and runs/synth_b (variant b) in a temp dir.
+
+    Returns {"runs_dir", "a", "b", "frames", "seqs"}.
+    """
+    with _synth_lock:
+        if not _synth:
+            import make_synthetic_run as msr
+            root = tmpdir()
+            runs = os.path.join(root, "runs")
+            msr.generate(os.path.join(runs, "synth_a"), seed=7, variant="a", n_seq=1, n_frames=24, images=True,
+                         quiet=True)
+            msr.generate(os.path.join(runs, "synth_b"), seed=7, variant="b", n_seq=1, n_frames=24, images=False,
+                         quiet=True)
+            _synth.update({"root": root, "runs_dir": runs, "a": os.path.join(runs, "synth_a"),
+                           "b": os.path.join(runs, "synth_b"), "frames": 24, "seqs": ["seq_0001"]})
+        return dict(_synth)

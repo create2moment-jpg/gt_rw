@@ -1,0 +1,957 @@
+"""Deterministic synthetic gtdebug bundle (schema v1, capture level 'detailed').
+
+    py -3.13 -I -B tools\\synth\\make_synthetic_run.py --out artifacts/runs/synthetic_baseline --seed 7 --variant a
+    py -3.13 -I -B tools\\synth\\make_synthetic_run.py --out artifacts/runs/synthetic_improved --seed 7 --variant b
+
+The scene (ego motion, GT objects, ignore boxes, camera images) depends only on --seed, so the
+two variants are directly comparable frame by frame. The "model" is a simulation of the GT
+sparse detector: 896 learned query slots with fixed reference points over the BEV range plus
+256 memory slots that carry tracks via top-256 memory selection (memory slot j at t+1 is slot
+memory_selected_slots[j] at t). Variant 'a' (baseline) injects every error mode the workbench
+knows; variant 'b' ("improved model") has fewer FPs / duplicates / evictions.
+
+Injected error modes (recorded per frame in the extra key `synthetic_injections`):
+duplicate, localization, class_confusion, background, fov_border, ignore_region,
+late_layer_rise, temporal carry-over, fn (missed small/far objects), eviction (track leaves
+top-256 with num_misses <= 4, F-32) which leads to an ID switch on re-birth.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import random
+import shutil
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+WS = os.path.dirname(os.path.dirname(HERE))
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(WS, "backend"))
+
+from gtdebug_backend.geometry import (box_corners_3d, camera_rotation, make_projector,  # noqa: E402
+                                      point_in_box_bev, vehicle_to_camera, wrap_angle)
+from gtdebug_backend.writer import encode_png_rgb, write_json, write_tensor_bundle  # noqa: E402
+
+CLASSES = ["car", "truck", "pedestrian", "cyclist"]
+CLS_SIZE = {0: (4.5, 1.9, 1.6), 1: (10.0, 2.6, 3.4), 2: (0.7, 0.7, 1.75), 3: (1.8, 0.7, 1.7)}
+CLS_COLOR = {0: (205, 45, 45), 1: (45, 95, 205), 2: (240, 200, 40), 3: (40, 180, 90)}
+CONFUSE = {0: 1, 1: 0, 2: 3, 3: 2}
+BEV = {"x": [-96.0, 192.0], "y": [-48.0, 48.0], "z": [-5.0, 5.0]}
+NL, NM, L, K = 896, 256, 4, 8
+N = NL + NM
+DT = 0.1
+IMG_W, IMG_H = 480, 270
+TRACK_THR, BIRTH_THR, MISS_TOL = 0.3, 0.4, 4
+CARRY_SCHEDULE = [0.62, 0.47, 0.36, 0.22, 0.16, 0.13, 0.11, 0.10, 0.09, 0.09, 0.08]
+CALIB = [2.1, 1.8, 2.4, 1.9, 2.6]   # ReLU6(calib_embed) norm for out-of-view cameras (F-10)
+
+CAMERAS = [
+    {"id": "tv_front", "yaw": 0.0, "pitch": 0.05, "t": [3.8, 0.0, 1.0], "f": 150.0, "stride": 16},
+    {"id": "tv_left", "yaw": math.pi / 2, "pitch": 0.05, "t": [2.0, 1.0, 1.0], "f": 150.0, "stride": 16},
+    {"id": "tv_rear", "yaw": math.pi, "pitch": 0.05, "t": [-1.0, 0.0, 1.0], "f": 150.0, "stride": 16},
+    {"id": "tv_right", "yaw": -math.pi / 2, "pitch": 0.05, "t": [2.0, -1.0, 1.0], "f": 150.0, "stride": 16},
+    {"id": "fc1", "yaw": 0.0, "pitch": 0.0, "t": [1.8, 0.0, 1.4], "f": 460.0, "stride": 8},
+]
+LIDAR_MAPS = [("lidar_s4", 4, 2.0), ("lidar_s32", 32, 4.0)]  # id, model stride, stored cell size (m)
+
+VARIANTS = {
+    "a": {"bg_fp_mean": 2.5, "dup_p": 0.07, "fov_p": 0.5, "ign_p": 0.5, "carry_p": 0.65, "conf_obj_p": 0.12,
+          "conf_frame_p": 0.45, "loc_p": 0.04, "evictions": 2, "fn_scale": 1.0, "late_bg_p": 0.35,
+          "late_tp_p": 0.15, "name": "baseline"},
+    "b": {"bg_fp_mean": 0.8, "dup_p": 0.02, "fov_p": 0.15, "ign_p": 0.25, "carry_p": 0.3, "conf_obj_p": 0.06,
+          "conf_frame_p": 0.3, "loc_p": 0.02, "evictions": 1, "fn_scale": 0.7, "late_bg_p": 0.25,
+          "late_tp_p": 0.1, "name": "improved"},
+}
+
+
+def r3(x):
+    return round(float(x), 3)
+
+
+def r4(x):
+    return round(float(x), 4)
+
+
+def clamp(x, lo, hi):
+    return lo if x < lo else hi if x > hi else x
+
+
+def in_range(x, y):
+    return BEV["x"][0] <= x < BEV["x"][1] and BEV["y"][0] <= y < BEV["y"][1]
+
+
+# ============================================================== cameras
+
+def build_cameras():
+    cams = []
+    for c in CAMERAS:
+        cams.append({"id": c["id"], "image_size": [IMG_W, IMG_H],
+                     "intrinsics": {"fu": c["f"], "fv": c["f"], "u0": IMG_W / 2.0, "v0": IMG_H / 2.0},
+                     "R": [[round(v, 9) for v in row] for row in camera_rotation(c["yaw"], c["pitch"])],
+                     "t": list(c["t"])})
+    return cams
+
+
+# ============================================================== scene
+
+class Obj:
+    def __init__(self, oid, cls, x, y, vx, vy, yaw, birth, death, manual):
+        self.id, self.cls = oid, cls
+        base = CLS_SIZE[cls]
+        self.size = None
+        self.x, self.y, self.vx, self.vy, self.yaw = x, y, vx, vy, yaw
+        self.birth, self.death, self.manual = birth, death, manual
+        self.states = {}  # frame -> (x, y, vx, vy, yaw) world
+        self.base = base
+
+
+def make_scene(seed: int, seq_idx: int, n_frames: int):
+    rng = random.Random(f"scene:{seed}:{seq_idx}")
+    # ego trajectory (world_from_ego)
+    speed = rng.uniform(8.0, 12.0)
+    yaw_rate = rng.uniform(-0.02, 0.02)
+    ex, ey, eyaw = 0.0, 0.0, 0.0
+    poses = []
+    for _ in range(n_frames):
+        poses.append((ex, ey, eyaw, speed))
+        eyaw += yaw_rate * DT
+        ex += speed * math.cos(eyaw) * DT
+        ey += speed * math.sin(eyaw) * DT
+    objs = []
+    n_obj = 28
+    for k in range(n_obj):
+        cls = rng.choices([0, 1, 2, 3], weights=[0.5, 0.15, 0.2, 0.15])[0]
+        if cls in (0, 1):
+            if rng.random() < 0.25:
+                y = rng.choice([-11.0, 11.0]) + rng.uniform(-0.3, 0.3)
+                vx = 0.0
+                yaw = rng.choice([0.0, math.pi]) + rng.uniform(-0.05, 0.05)
+            else:
+                lane = rng.choice([-7.0, -3.5, 0.0, 3.5, 7.0])
+                y = lane + rng.uniform(-0.3, 0.3)
+                vx = rng.uniform(6, 14) if lane <= 0 else -rng.uniform(8, 14)
+                yaw = 0.0 if vx >= 0 else math.pi
+            x = rng.uniform(-60, 170)
+            if abs(y) < 2 and abs(x) < 15:
+                x += 30
+            vy = 0.0
+        elif cls == 2:
+            y = rng.choice([-1, 1]) * rng.uniform(13, 16)
+            x = rng.uniform(-30, 120)
+            if rng.random() < 0.25:
+                vx, vy = 0.0, -math.copysign(rng.uniform(0.8, 1.4), y)
+            else:
+                vx, vy = rng.choice([-1, 1]) * rng.uniform(0.8, 1.6), 0.0
+            yaw = math.atan2(vy, vx)
+        else:
+            y = rng.choice([-9.0, 9.0]) + rng.uniform(-0.4, 0.4)
+            x = rng.uniform(-40, 140)
+            vx = rng.uniform(3, 6) if y < 0 else -rng.uniform(3, 6)
+            vy = 0.0
+            yaw = 0.0 if vx >= 0 else math.pi
+        r = rng.random()
+        if r < 0.2:
+            birth, death = rng.randint(4, n_frames // 2), n_frames
+        elif r < 0.42:
+            birth, death = 0, rng.randint(max(2, n_frames // 4), max(3, n_frames - 6))
+        else:
+            birth, death = 0, n_frames
+        o = Obj(k, cls, x, y, vx, vy, wrap_angle(yaw), birth, death, rng.random() < 0.3)
+        o.size = tuple(s * rng.uniform(0.9, 1.1) for s in o.base)
+        # integrate constant velocity + noise
+        px, py, pvx, pvy = x, y, vx, vy
+        for t in range(n_frames):
+            if birth <= t < death:
+                o.states[t] = (px, py, pvx, pvy, o.yaw if abs(pvx) + abs(pvy) < 0.2 else math.atan2(pvy, pvx))
+            if cls in (0, 1, 3) and (vx != 0 or vy != 0):
+                pvx += rng.gauss(0, 0.05)
+                pvy += rng.gauss(0, 0.01)
+            elif cls == 2:
+                pvx += rng.gauss(0, 0.02)
+                pvy += rng.gauss(0, 0.02)
+            px += pvx * DT
+            py += pvy * DT
+        objs.append(o)
+    ign = {"x": rng.uniform(40, 80), "y": rng.choice([-1, 1]) * rng.uniform(19, 23),
+           "size": (14.0, 8.0, 3.0), "yaw": 0.0}
+    return {"poses": poses, "objects": objs, "ignore": ign}
+
+
+def pose_matrix(ex, ey, eyaw):
+    c, s = math.cos(eyaw), math.sin(eyaw)
+    return [[c, -s, 0.0, ex], [s, c, 0.0, ey], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
+
+
+def world_to_ego(pose, x, y):
+    ex, ey, eyaw = pose[0], pose[1], pose[2]
+    c, s = math.cos(eyaw), math.sin(eyaw)
+    dx, dy = x - ex, y - ey
+    return c * dx + s * dy, -s * dx + c * dy
+
+
+def rot_to_ego(pose, vx, vy):
+    c, s = math.cos(pose[2]), math.sin(pose[2])
+    return c * vx + s * vy, -s * vx + c * vy
+
+
+# ============================================================== rendering
+
+def background_rows(proj, cam_spec):
+    """Sky/road gradient rows for one camera; horizon from projecting a far point."""
+    yaw = cam_spec["yaw"]
+    far = (cam_spec["t"][0] + 1000 * math.cos(yaw), cam_spec["t"][1] + 1000 * math.sin(yaw), cam_spec["t"][2])
+    _, hv, _ = proj(*far)
+    hv = int(clamp(hv, 5, IMG_H - 5))
+    rows = []
+    for v in range(IMG_H):
+        if v < hv:
+            f = v / max(1, hv)
+            col = (int(90 + 110 * f), int(140 + 80 * f), int(210 + 30 * f))
+        else:
+            f = (v - hv) / max(1, IMG_H - hv)
+            col = (int(125 - 55 * f), int(125 - 55 * f), int(128 - 50 * f))
+        rows.append(bytes(col) * IMG_W)
+    return rows, hv
+
+
+def object_rects(cam, gts_ego):
+    """Screen rectangles (u0, v0, u1, v1, cls, range) of GT boxes fully in front of the camera."""
+    R, t = cam["R"], cam["t"]
+    proj = cam["_proj"]
+    rects = []
+    for g in gts_ego:
+        if g["ignore"]:
+            continue
+        corners = box_corners_3d(g["center"], g["size"], g["yaw"])
+        ok = True
+        us, vs = [], []
+        for p in corners:
+            if vehicle_to_camera(p, R, t)[2] <= 0.5:
+                ok = False
+                break
+            u, v, _ = proj(*p)
+            us.append(u)
+            vs.append(v)
+        if not ok:
+            continue
+        u0, u1 = int(max(0, min(us))), int(min(IMG_W, math.ceil(max(us))))
+        v0, v1 = int(max(0, min(vs))), int(min(IMG_H, math.ceil(max(vs))))
+        if u1 - u0 < 1 or v1 - v0 < 1:
+            continue
+        rects.append((u0, v0, u1, v1, g["cls"], math.hypot(g["center"][0], g["center"][1])))
+    rects.sort(key=lambda r: -r[5])
+    return rects
+
+
+def render_png(base_rows, rects):
+    rows = [bytearray(r) for r in base_rows]
+    for u0, v0, u1, v1, cls, rng_ in rects:
+        shade = clamp(1.0 - rng_ / 220.0, 0.45, 1.0)
+        col = bytes(int(c * shade) for c in CLS_COLOR[cls])
+        edge = bytes(int(c * shade * 0.5) for c in CLS_COLOR[cls])
+        fill = col * (u1 - u0)
+        for v in range(v0, v1):
+            rows[v][u0 * 3:u1 * 3] = fill
+        line = edge * (u1 - u0)
+        rows[v0][u0 * 3:u1 * 3] = line
+        rows[v1 - 1][u0 * 3:u1 * 3] = line
+        for v in range(v0, v1):
+            rows[v][u0 * 3:u0 * 3 + 3] = edge
+            rows[v][(u1 - 1) * 3:u1 * 3] = edge
+    return encode_png_rgb(IMG_W, IMG_H, rows)
+
+
+def camera_fm(rects, stride, rng, hv):
+    h, w = -(-IMG_H // stride), -(-IMG_W // stride)
+    vals = []
+    for i in range(h):
+        base = 18 if i * stride < hv else 45
+        vals.extend(clamp(base + rng.randint(-8, 8), 0, 255) for _ in range(w))
+    for u0, v0, u1, v1, cls, rng_ in rects:
+        val = int(clamp(150 + 105 * (1 - rng_ / 200.0), 120, 255))
+        for i in range(v0 // stride, min(h, -(-v1 // stride))):
+            for j in range(u0 // stride, min(w, -(-u1 // stride))):
+                vals[i * w + j] = max(vals[i * w + j], val)
+    return h, w, vals
+
+
+def lidar_fm(cell, gts_ego, rng):
+    h = int((BEV["x"][1] - BEV["x"][0]) / cell)
+    w = int((BEV["y"][1] - BEV["y"][0]) / cell)
+    vals = []
+    for i in range(h):
+        x = BEV["x"][0] + (i + 0.5) * cell
+        for j in range(w):
+            y = BEV["y"][0] + (j + 0.5) * cell
+            r = math.hypot(x, y)
+            vals.append(int(clamp(60 * math.exp(-r / 70.0) + rng.randint(0, 10), 0, 255)))
+    for g in gts_ego:
+        if g["ignore"]:
+            continue
+        cx, cy = g["center"][0], g["center"][1]
+        r = math.hypot(cx, cy)
+        val = int(clamp(255 * math.exp(-r / 160.0), 60, 255))
+        ext = max(g["size"][0], g["size"][1]) / 2
+        for i in range(int((cx - ext - BEV["x"][0]) // cell), int((cx + ext - BEV["x"][0]) // cell) + 1):
+            for j in range(int((cy - ext - BEV["y"][0]) // cell), int((cy + ext - BEV["y"][0]) // cell) + 1):
+                if 0 <= i < h and 0 <= j < w:
+                    xx = BEV["x"][0] + (i + 0.5) * cell
+                    yy = BEV["y"][0] + (j + 0.5) * cell
+                    if point_in_box_bev(xx, yy, g["center"], (g["size"][0] + cell, g["size"][1] + cell), g["yaw"]):
+                        vals[i * w + j] = max(vals[i * w + j], val)
+    return h, w, vals
+
+
+# ============================================================== model simulation
+
+class Grid:
+    def __init__(self, cell):
+        self.cell = cell
+        self.d = {}
+
+    def key(self, x, y):
+        return (int(math.floor(x / self.cell)), int(math.floor(y / self.cell)))
+
+    def add(self, item, x, y):
+        self.d.setdefault(self.key(x, y), []).append(item)
+
+    def near(self, x, y, rings=1):
+        kx, ky = self.key(x, y)
+        out = []
+        for i in range(kx - rings, kx + rings + 1):
+            for j in range(ky - rings, ky + rings + 1):
+                out.extend(self.d.get((i, j), ()))
+        return out
+
+
+def learned_refs(seed):
+    rng = random.Random(f"refs:{seed}")
+    refs = []
+    nx, ny = 56, 16
+    sx = (BEV["x"][1] - BEV["x"][0]) / nx
+    sy = (BEV["y"][1] - BEV["y"][0]) / ny
+    for i in range(nx):
+        for j in range(ny):
+            x = BEV["x"][0] + (i + 0.5) * sx + rng.uniform(-0.3, 0.3) * sx
+            y = BEV["y"][0] + (j + 0.5) * sy + rng.uniform(-0.3, 0.3) * sy
+            refs.append((x, y, rng.gauss(0.8, 0.5)))
+    return refs
+
+
+def bg_score(rng):
+    return clamp(math.exp(rng.gauss(math.log(0.02), 0.6)), 0.001, 0.25)
+
+
+def poisson(rng, lam):
+    lim, k, p = math.exp(-lam), 0, 1.0
+    while True:
+        p *= rng.random()
+        if p <= lim:
+            return k
+        k += 1
+
+
+def clip_delta(ref, c, lim=10.0):
+    return [ref[i] + clamp(c[i] - ref[i], -lim, lim) for i in range(3)]
+
+
+def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, refs, out_dir, images):
+    V = VARIANTS[variant]
+    rng = random.Random(f"model:{seed}:{variant}:{seq_idx}")
+    nrng = random.Random(f"noise:{seed}:{seq_idx}")   # image / fm noise (variant independent)
+    projs = [c["_proj"] for c in cams]
+    C = len(cams)
+    ref_grid = Grid(6.0)
+    for n, (x, y, _) in enumerate(refs):
+        ref_grid.add(n, x, y)
+    objs = scene["objects"]
+    # per-object model traits
+    conf_obj = {o.id for o in objs if rng.random() < V["conf_obj_p"]}
+    carry_obj = {o.id for o in objs if rng.random() < V["carry_p"]}
+    long_lived = [o for o in objs if o.death - o.birth >= 14]
+    rng.shuffle(long_lived)
+    evict_at = {}
+    for o in long_lived[:V["evictions"]]:
+        evict_at[o.id] = rng.randint(o.birth + 5, o.death - 5)
+    base_rows = []
+    for ci, c in enumerate(cams):
+        base_rows.append(background_rows(projs[ci], CAMERAS[ci]))
+    ign = scene["ignore"]
+
+    prev_rec = None       # slot -> record of previous frame (selected slots only)
+    prev_sel = None
+    prev_pose = None
+    next_tid = 0
+    frames_meta = []
+    for t in range(n_frames):
+        pose = scene["poses"][t]
+        T = pose_matrix(pose[0], pose[1], pose[2])
+        # ---------------- GT in ego frame
+        gts = []
+        present = {}
+        for o in objs:
+            st = o.states.get(t)
+            if st is None:
+                continue
+            x, y = world_to_ego(pose, st[0], st[1])
+            if not in_range(x, y):
+                continue
+            vx, vy = rot_to_ego(pose, st[2], st[3])
+            yaw = wrap_angle(st[4] - pose[2])
+            g = {"track_id": o.id, "cls": o.cls, "center": [x, y, o.size[2] / 2.0], "size": list(o.size),
+                 "yaw": yaw, "velocity": [vx, vy], "ignore": False, "manual": o.manual}
+            gts.append(g)
+            present[o.id] = g
+        gts.sort(key=lambda g: g["track_id"])
+        ix, iy = world_to_ego(pose, ign["x"], ign["y"])
+        ign_box = None
+        if in_range(ix, iy):
+            ign_box = {"track_id": -1, "cls": 0, "center": [ix, iy, 1.5], "size": list(ign["size"]),
+                       "yaw": wrap_angle(ign["yaw"] - pose[2]), "velocity": [0.0, 0.0], "ignore": True,
+                       "manual": False}
+        all_gt = gts + ([ign_box] if ign_box else [])
+        for i, g in enumerate(all_gt):
+            g["id"] = i
+        obj_grid = Grid(8.0)
+        for g in gts:
+            obj_grid.add(g, g["center"][0], g["center"][1])
+
+        # ---------------- slot state
+        ref = [None] * N
+        kind = ["bg"] * N
+        target = [None] * N
+        cen = [None] * N
+        size = [None] * N
+        yaw = [0.0] * N
+        cls = [0] * N
+        score = [0.0] * N
+        vel = [(0.0, 0.0)] * N
+        late = [False] * N
+        conv = [False] * N
+        conf_layer0 = [None] * N
+        inherited_tid = [-1] * N
+        inherited_miss = [0] * N
+        carry_step = [0] * N
+        injections = []
+
+        def bg_pred(n):
+            r = ref[n]
+            cen[n] = [clamp(r[0] + rng.gauss(0, 1.5), BEV["x"][0], BEV["x"][1] - 0.01),
+                      clamp(r[1] + rng.gauss(0, 1.5), BEV["y"][0], BEV["y"][1] - 0.01), r[2] + rng.gauss(0, 0.3)]
+            c = rng.choices([0, 1, 2, 3], weights=[0.5, 0.15, 0.2, 0.15])[0]
+            cls[n] = c
+            size[n] = [s * rng.uniform(0.85, 1.15) for s in CLS_SIZE[c]]
+            yaw[n] = rng.uniform(-math.pi, math.pi)
+            score[n] = bg_score(rng)
+
+        def obj_pred(n, g, sc, noise=0.12):
+            cen[n] = [g["center"][0] + rng.gauss(0, noise), g["center"][1] + rng.gauss(0, noise),
+                      g["center"][2] + rng.gauss(0, 0.05)]
+            size[n] = [s * (1 + rng.gauss(0, 0.04)) for s in g["size"]]
+            yaw[n] = wrap_angle(g["yaw"] + rng.gauss(0, 0.04))
+            cls[n] = g["cls"]
+            vel[n] = (g["velocity"][0] + rng.gauss(0, 0.2), g["velocity"][1] + rng.gauss(0, 0.2))
+            score[n] = sc
+
+        # learned slots: fixed reference points
+        for n in range(NL):
+            ref[n] = list(refs[n])
+        # memory slots
+        rel = None
+        if prev_pose is not None:
+            rel = (prev_pose, pose)
+        tracked = {}
+        evicted_now = set()
+        for j in range(NM):
+            n = NL + j
+            P = prev_rec[prev_sel[j]] if prev_sel is not None else None
+            if P is None:
+                ref[n] = [rng.uniform(BEV["x"][0], BEV["x"][1]), rng.uniform(BEV["y"][0], BEV["y"][1]),
+                          rng.gauss(0.8, 0.5)]
+                kind[n] = "empty"
+                bg_pred(n)
+                continue
+            px = P["center"][0] + P["vel"][0] * DT
+            py = P["center"][1] + P["vel"][1] * DT
+            wx = rel[0][0] + math.cos(rel[0][2]) * px - math.sin(rel[0][2]) * py
+            wy = rel[0][1] + math.sin(rel[0][2]) * px + math.cos(rel[0][2]) * py
+            ex, ey = world_to_ego(pose, wx, wy)
+            ref[n] = [ex, ey, P["center"][2]]
+            dyaw = pose[2] - prev_pose[2]
+            vel[n] = rot_to_ego((0, 0, dyaw), P["vel"][0], P["vel"][1])
+            inherited_tid[n] = P["track_id"]
+            inherited_miss[n] = P["misses"]
+            k_ = P["kind"]
+            tgt = P["target"]
+            kind[n], target[n] = k_, tgt
+            if k_ == "obj":
+                g = present.get(tgt)
+                if g is not None:
+                    if evict_at.get(tgt) == t:
+                        cen[n], size[n], yaw[n], cls[n] = list(ref[n]), list(P["size"]), P["yaw"], P["cls"]
+                        score[n] = rng.uniform(0.001, 0.004)
+                        evicted_now.add(tgt)
+                        injections.append({"kind": "eviction", "slot": n, "obj_track_id": tgt,
+                                           "track_id": P["track_id"]})
+                    else:
+                        obj_pred(n, g, clamp(0.93 + rng.gauss(0, 0.04), 0.7, 0.99))
+                        tracked[tgt] = n
+                        if rng.random() < V["loc_p"] * 0.5:
+                            a = rng.uniform(-math.pi, math.pi)
+                            dd = rng.uniform(2.3, 3.6)
+                            cen[n][0] += dd * math.cos(a)
+                            cen[n][1] += dd * math.sin(a)
+                            injections.append({"kind": "localization", "slot": n, "obj_track_id": tgt})
+                        if tgt in conf_obj and rng.random() < V["conf_frame_p"]:
+                            conf_layer0[n] = cls[n]
+                            cls[n] = CONFUSE[cls[n]]
+                            injections.append({"kind": "class_confusion", "slot": n, "obj_track_id": tgt})
+                else:
+                    cen[n], size[n], yaw[n], cls[n] = list(ref[n]), list(P["size"]), P["yaw"], P["cls"]
+                    if tgt in carry_obj:
+                        kind[n] = "carry"
+                        carry_step[n] = 0
+                        score[n] = CARRY_SCHEDULE[0] * (1 + rng.gauss(0, 0.02))
+                        injections.append({"kind": "carryover", "slot": n, "obj_track_id": tgt, "step": 0})
+                    else:
+                        kind[n] = "lost"
+                        score[n] = rng.uniform(0.004, 0.02)
+            elif k_ == "carry":
+                step = P["carry_step"] + 1
+                carry_step[n] = step
+                cen[n], size[n], yaw[n], cls[n] = list(ref[n]), list(P["size"]), P["yaw"], P["cls"]
+                score[n] = CARRY_SCHEDULE[min(step, len(CARRY_SCHEDULE) - 1)] * (1 + rng.gauss(0, 0.02))
+                injections.append({"kind": "carryover", "slot": n, "obj_track_id": tgt, "step": step})
+            elif k_ in ("dup", "fp", "lost", "weak"):
+                cen[n] = [ref[n][0] + rng.gauss(0, 0.2), ref[n][1] + rng.gauss(0, 0.2), ref[n][2]]
+                size[n], yaw[n], cls[n] = list(P["size"]), P["yaw"], P["cls"]
+                score[n] = P["score"] * rng.uniform(0.2, 0.4)
+            else:
+                kind[n] = "bg"
+                bg_pred(n)
+                vel[n] = (0.0, 0.0)
+
+        # learned slots
+        for n in range(NL):
+            bg_pred(n)
+        used = set()
+
+        def nearest_learned(x, y, max_d=10.0):
+            best, bn = max_d, -1
+            for rings in (1, 2):
+                for n in ref_grid.near(x, y, rings):
+                    if n in used:
+                        continue
+                    d = math.hypot(refs[n][0] - x, refs[n][1] - y)
+                    if d < best:
+                        best, bn = d, n
+                if bn >= 0:
+                    break
+            return bn
+
+        def far_from_gt(x, y, dmin):
+            for g in all_gt:
+                if math.hypot(g["center"][0] - x, g["center"][1] - y) < dmin + (max(g["size"][:2]) / 2 if g["ignore"] else 0):
+                    return False
+            return True
+
+        for g in gts:
+            oid = g["track_id"]
+            if oid in tracked or oid in evicted_now:
+                continue
+            n = nearest_learned(g["center"][0], g["center"][1])
+            if n < 0:
+                continue
+            used.add(n)
+            rng_ = math.hypot(g["center"][0], g["center"][1])
+            p_fn = {0: 0.02, 1: 0.02, 2: 0.06, 3: 0.05}[g["cls"]]
+            if g["cls"] in (2, 3) and rng_ > 50:
+                p_fn += 0.55
+            if rng_ > 130:
+                p_fn += 0.3
+            p_fn *= V["fn_scale"]
+            if rng.random() < p_fn:
+                obj_pred(n, g, rng.uniform(0.06, 0.25), noise=0.5)
+                kind[n], target[n] = "weak", oid
+                injections.append({"kind": "fn", "slot": n, "obj_track_id": oid, "range": r3(rng_)})
+                continue
+            obj_pred(n, g, rng.uniform(0.55, 0.92), noise=0.2)
+            kind[n], target[n] = "obj", oid
+            if rng.random() < V["loc_p"]:
+                a = rng.uniform(-math.pi, math.pi)
+                dd = rng.uniform(2.3, 3.6)
+                cen[n][0] += dd * math.cos(a)
+                cen[n][1] += dd * math.sin(a)
+                injections.append({"kind": "localization", "slot": n, "obj_track_id": oid})
+            elif oid in conf_obj and rng.random() < V["conf_frame_p"]:
+                conf_layer0[n] = cls[n]
+                cls[n] = CONFUSE[cls[n]]
+                injections.append({"kind": "class_confusion", "slot": n, "obj_track_id": oid})
+            if rng.random() < V["late_tp_p"]:
+                late[n] = True
+        for oid, mslot in tracked.items():
+            g = present[oid]
+            n = nearest_learned(g["center"][0], g["center"][1])
+            if n < 0:
+                continue
+            used.add(n)
+            if rng.random() < V["dup_p"]:
+                obj_pred(n, g, rng.uniform(0.35, 0.68), noise=0.05)
+                a = rng.uniform(-math.pi, math.pi)
+                dd = rng.uniform(0.25, 0.75)
+                cen[n][0] += dd * math.cos(a)
+                cen[n][1] += dd * math.sin(a)
+                kind[n], target[n] = "dup", oid
+                injections.append({"kind": "duplicate", "slot": n, "obj_track_id": oid, "primary_slot": mslot})
+            else:
+                obj_pred(n, g, rng.uniform(0.03, 0.12), noise=0.8)
+                kind[n], target[n] = "bg", None
+        # background FPs
+        for _ in range(poisson(rng, V["bg_fp_mean"])):
+            for _try in range(30):
+                n = rng.randrange(NL)
+                if n in used or not far_from_gt(refs[n][0], refs[n][1], 7.0):
+                    continue
+                used.add(n)
+                bg_pred(n)
+                cen[n] = [refs[n][0] + rng.gauss(0, 0.5), refs[n][1] + rng.gauss(0, 0.5), 0.8]
+                score[n] = rng.uniform(0.32, 0.62)
+                kind[n] = "fp"
+                late[n] = rng.random() < V["late_bg_p"]
+                injections.append({"kind": "background", "slot": n, "late_layer_rise": late[n]})
+                break
+        # FOV-border FP: lateral band seen by a single TV camera
+        if rng.random() < V["fov_p"]:
+            for _try in range(30):
+                px_ = rng.uniform(0.2, 3.0)
+                py_ = rng.choice([-1, 1]) * rng.uniform(8, 30)
+                pz_ = rng.uniform(0.3, 1.2)
+                nvalid = sum(1 for pr in projs if pr(px_, py_, pz_)[2])
+                if nvalid > 1 or not far_from_gt(px_, py_, 5.0):
+                    continue
+                n = nearest_learned(px_, py_)
+                if n < 0:
+                    continue
+                used.add(n)
+                bg_pred(n)
+                cen[n] = [px_, py_, pz_]
+                score[n] = rng.uniform(0.33, 0.55)
+                kind[n], conv[n] = "fp", True
+                injections.append({"kind": "fov_border", "slot": n, "num_valid": nvalid})
+                break
+        # FP inside the ignore region
+        if ign_box is not None and rng.random() < V["ign_p"]:
+            bx = ign_box["center"][0] + rng.uniform(-0.4, 0.4) * ign_box["size"][0]
+            by = ign_box["center"][1] + rng.uniform(-0.4, 0.4) * ign_box["size"][1]
+            n = nearest_learned(bx, by)
+            if n >= 0:
+                used.add(n)
+                obj_pred(n, {"center": [bx, by, 0.8], "size": list(CLS_SIZE[0]), "yaw": ign_box["yaw"],
+                             "cls": 0, "velocity": [0.0, 0.0]}, rng.uniform(0.35, 0.6), noise=0.0)
+                kind[n] = "fp"
+                injections.append({"kind": "ignore_region", "slot": n})
+
+        # ---------------- residual clip + track update
+        for n in range(N):
+            cen[n] = clip_delta(ref[n], cen[n])
+        tid = [-1] * N
+        mis = [0] * N
+        for n in range(N):
+            if n >= NL and inherited_tid[n] >= 0:
+                tid[n] = inherited_tid[n]
+                mis[n] = 0 if score[n] >= TRACK_THR else inherited_miss[n] + 1
+                if mis[n] > MISS_TOL:
+                    injections.append({"kind": "explicit_death", "slot": n, "track_id": tid[n]})
+                    tid[n], mis[n] = -1, 0
+                    kind[n], target[n] = "bg", None
+            elif score[n] >= BIRTH_THR:
+                tid[n] = next_tid
+                next_tid += 1
+
+        # ---------------- top-256: detections == memory selection
+        order = sorted(range(N), key=lambda n: (-score[n], n))
+        sel = order[:NM]
+        dets = []
+        slot_det = {}
+        for rank, n in enumerate(sel):
+            slot_det[n] = rank
+            dets.append({"id": rank, "query": n, "cls": cls[n], "score": r4(score[n]),
+                         "center": [r3(v) for v in cen[n]], "size": [r3(v) for v in size[n]], "yaw": r4(yaw[n]),
+                         "velocity": [r3(vel[n][0]), r3(vel[n][1])], "track_id": tid[n]})
+        for inj in injections:
+            if "slot" in inj:
+                inj["det_id"] = slot_det.get(inj["slot"])
+            if inj["kind"] in ("background", "fov_border") and late[inj["slot"]]:
+                inj["late_layer_rise"] = True
+
+        # ---------------- per-layer arrays
+        L_score, L_cls, L_cen, L_size, L_yaw, L_sp = [], [], [], [], [], []
+        L_uv, L_valid, L_norm, L_aidx, L_aw = [], [], [], [], []
+        layer_centers = [[None] * N for _ in range(L)]
+        lay_scores = [[0.0] * N for _ in range(L)]
+        for n in range(N):
+            r, c, s = ref[n], cen[n], score[n]
+            mem = n >= NL
+            alphas = (0.85, 0.95, 0.99, 1.0) if mem else (0.55, 0.8, 0.93, 1.0)
+            sig = (0.6, 0.3, 0.12, 0.0)
+            ns = 0.3 if mem else 1.0
+            for li in range(L):
+                if conv[n]:
+                    lc = list(c)
+                else:
+                    a = alphas[li]
+                    lc = [r[i] + (c[i] - r[i]) * a + (rng.gauss(0, sig[li] * ns) if li < L - 1 else 0.0)
+                          for i in range(3)]
+                layer_centers[li][n] = lc
+            if late[n] and s >= 0.3:
+                ls = [rng.uniform(0.08, 0.15), rng.uniform(0.16, 0.22), rng.uniform(0.23, 0.29), s]
+            elif kind[n] in ("obj", "dup", "weak") and not mem:
+                ls = [s * 0.6, s * 0.8, s * 0.93, s]
+                if s >= 0.3:
+                    ls[0] = max(ls[0], 0.305)
+            elif mem and kind[n] in ("obj", "carry"):
+                ls = [s * 0.9, s * 0.96, s * 0.99, s]
+                if s >= 0.3:
+                    ls[0] = max(ls[0], 0.305)
+            elif s >= 0.3:
+                ls = [max(0.305, s * 0.95), s * 0.97, s * 0.99, s]
+            else:
+                ls = [clamp(s * f, 0.0, 1.0) for f in (1.1, 1.05, 1.02, 1.0)]
+            for li in range(L):
+                lay_scores[li][n] = ls[li]
+        for li in range(L):
+            for n in range(N):
+                L_score.append(lay_scores[li][n])
+                if li == 0 and conf_layer0[n] is not None:
+                    L_cls.append(conf_layer0[n])
+                else:
+                    L_cls.append(cls[n])
+                L_cen.extend(layer_centers[li][n])
+                k_ = (L - 1 - li) / (L - 1)
+                L_size.extend(max(0.05, v * (1 + rng.gauss(0, 0.08 * k_))) for v in size[n])
+                L_yaw.append(wrap_angle(yaw[n] + rng.gauss(0, 0.1 * k_)))
+        # sampling points (F-13: reference + clipped delta of the previous layer's estimate)
+        samples = [[None] * N for _ in range(L)]
+        for n in range(N):
+            r = ref[n]
+            for li in range(L):
+                if conv[n]:
+                    sp = list(cen[n])
+                elif li == 0:
+                    c0 = layer_centers[0][n]
+                    sp = [r[i] + 0.3 * (c0[i] - r[i]) for i in range(3)]
+                else:
+                    sp = clip_delta(r, layer_centers[li - 1][n])
+                samples[li][n] = sp
+        tgt_g = {g["track_id"]: g for g in gts}
+        for li in range(L):
+            for n in range(N):
+                sp = samples[li][n]
+                L_sp.extend(sp)
+                vflags = []
+                for ci in range(C):
+                    u, v, ok = projs[ci](sp[0], sp[1], sp[2])
+                    L_uv.append(u)
+                    L_uv.append(v)
+                    L_valid.append(1 if ok else 0)
+                    vflags.append(ok)
+                # nearness to an object (drives sensor norms)
+                near = 0.0
+                g = tgt_g.get(target[n]) if target[n] is not None else None
+                cands = [g] if g is not None else obj_grid.near(sp[0], sp[1])
+                for gg in cands:
+                    d = math.hypot(gg["center"][0] - sp[0], gg["center"][1] - sp[1]) - max(gg["size"][:2]) / 2
+                    near = max(near, math.exp(-max(0.0, d) / 2.0))
+                weak = 0.35 if kind[n] == "weak" else 1.0
+                rr = math.hypot(sp[0], sp[1])
+                vis = math.exp(-max(0.0, rr - 60.0) / 60.0)
+                for ci in range(C):
+                    if vflags[ci]:
+                        L_norm.append(max(0.0, 3.5 + 7.0 * near * vis * weak + rng.gauss(0, 0.4)))
+                    else:
+                        L_norm.append(CALIB[ci] + rng.gauss(0, 0.01))
+                L_norm.append(max(0.0, 2.0 + 10.0 * near * math.exp(-rr / 90.0) * weak + rng.gauss(0, 0.3)))
+                L_norm.append(max(0.0, 1.5 + 5.0 * near * weak + rng.gauss(0, 0.3)))
+        # self-attention top-K (head averaged): nearest reference points, duplicates attend primaries
+        agrid = Grid(12.0)
+        for n in range(N):
+            agrid.add(n, ref[n][0], ref[n][1])
+        partner = {}
+        for inj in injections:
+            if inj["kind"] == "duplicate":
+                partner[inj["slot"]] = inj["primary_slot"]
+                partner.setdefault(inj["primary_slot"], inj["slot"])
+        neigh = []
+        for n in range(N):
+            x, y = ref[n][0], ref[n][1]
+            cand = [(math.hypot(ref[m][0] - x, ref[m][1] - y), m) for m in agrid.near(x, y) if m != n]
+            cand.sort()
+            lst = [(0.0, n)]
+            if n in partner:
+                lst.append((0.5, partner[n]))
+            for d, m in cand:
+                if len(lst) >= K:
+                    break
+                if m not in (n, partner.get(n)):
+                    lst.append((d, m))
+            while len(lst) < K:
+                m = rng.randrange(N)
+                if all(m != e[1] for e in lst):
+                    lst.append((60.0, m))
+            neigh.append(lst)
+        for li in range(L):
+            mass = 0.55 + 0.1 * li
+            tau = 4.0 + 2.0 * li
+            for n in range(N):
+                lst = neigh[n]
+                raw = [math.exp(-d / tau) * (1.6 if i == 0 else 1.0) for i, (d, _) in enumerate(lst)]
+                tot = sum(raw)
+                ws = [mass * w / tot for w in raw]
+                order_k = sorted(range(K), key=lambda i: -ws[i])
+                for i in order_k:
+                    L_aidx.append(lst[i][1])
+                    L_aw.append(ws[i])
+
+        # ---------------- write frame
+        fid = f"{t:06d}"
+        cam_json = []
+        fm_tensors = []
+        for ci, c in enumerate(cams):
+            rects = object_rects(c, all_gt)
+            img_rel = None
+            if images:
+                img_rel = f"images/{seq_id}/{fid}/{c['id']}.png"
+                path = os.path.join(out_dir, *img_rel.split("/"))
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "wb") as f:
+                    f.write(render_png(base_rows[ci][0], rects))
+            cam_json.append({"id": c["id"], "image": img_rel, "image_size": c["image_size"],
+                             "intrinsics": c["intrinsics"], "R": c["R"], "t": c["t"]})
+            h, w, vals = camera_fm(rects, CAMERAS[ci]["stride"], nrng, base_rows[ci][1])
+            fm_tensors.append((f"fm.{c['id']}_s{CAMERAS[ci]['stride']}", "u8", [h, w], vals))
+        for fm_id, _stride, cell in LIDAR_MAPS:
+            h, w, vals = lidar_fm(cell, all_gt, nrng)
+            fm_tensors.append((f"fm.{fm_id}", "u8", [h, w], vals))
+        gt_json = [{"id": g["id"], "track_id": g["track_id"], "cls": g["cls"], "center": [r3(v) for v in g["center"]],
+                    "size": [r3(v) for v in g["size"]], "yaw": r4(g["yaw"]),
+                    "velocity": [r3(g["velocity"][0]), r3(g["velocity"][1])], "ignore": g["ignore"],
+                    "manual": g["manual"]} for g in all_gt]
+        tens_rel = f"tensors/{seq_id}/{fid}.bin"
+        frame = {"seq_id": seq_id, "index": t, "timestamp_ns": seq_idx * 10**11 + t * 10**8,
+                 "ego_pose": [[round(v, 6) for v in row] for row in T], "cameras": cam_json,
+                 "gt": gt_json, "detections": dets, "memory_selected_slots": sel,
+                 "tensors": tens_rel, "dn": None, "synthetic_injections": injections}
+        write_json(os.path.join(out_dir, "frames", seq_id, fid + ".json"), frame)
+        tensors = [
+            ("q.slot_type", "u8", [N], [0] * NL + [1] * NM),
+            ("q.track_id", "i32", [N], tid),
+            ("q.num_misses", "i32", [N], mis),
+            ("q.ref_point", "f32", [N, 3], [v for r in ref for v in r]),
+            ("q.layer.score", "f32", [L, N], L_score),
+            ("q.layer.cls", "u8", [L, N], L_cls),
+            ("q.layer.center", "f32", [L, N, 3], L_cen),
+            ("q.layer.size", "f32", [L, N, 3], L_size),
+            ("q.layer.yaw", "f32", [L, N], L_yaw),
+            ("q.layer.sample_point", "f32", [L, N, 3], L_sp),
+            ("q.layer.cam_uv", "f32", [L, N, C, 2], L_uv),
+            ("q.layer.cam_valid", "u8", [L, N, C], L_valid),
+            ("q.layer.sensor_norm", "f32", [L, N, C + len(LIDAR_MAPS)], L_norm),
+            ("q.layer.attn_topk_idx", "i32", [L, N, K], L_aidx),
+            ("q.layer.attn_topk_w", "f32", [L, N, K], L_aw),
+        ] + fm_tensors
+        write_tensor_bundle(os.path.join(out_dir, "tensors", seq_id, fid + ".bin"),
+                            os.path.join(out_dir, "tensors", seq_id, fid + ".idx.json"), tensors)
+        frames_meta.append({"index": t, "timestamp_ns": frame["timestamp_ns"]})
+
+        # ---------------- memory records for next frame
+        rec = {}
+        for n in sel:
+            rec[n] = {"center": cen[n], "vel": vel[n], "kind": kind[n], "target": target[n], "track_id": tid[n],
+                      "misses": mis[n], "cls": cls[n], "size": size[n], "yaw": yaw[n], "score": score[n],
+                      "carry_step": carry_step[n]}
+        prev_rec, prev_sel, prev_pose = rec, sel, pose
+    return frames_meta
+
+
+def build_manifest(run_id, seed, variant, seqs, created, cams):
+    fms = []
+    for ci, c in enumerate(CAMERAS):
+        s = c["stride"]
+        fms.append({"id": f"{c['id']}_s{s}", "sensor": c["id"], "kind": "camera", "stride": s,
+                    "fm_shape": [-(-IMG_H // s), -(-IMG_W // s)]})
+    for fm_id, stride, cell in LIDAR_MAPS:
+        h = int((BEV["x"][1] - BEV["x"][0]) / cell)
+        w = int((BEV["y"][1] - BEV["y"][0]) / cell)
+        fms.append({"id": fm_id, "sensor": "lidar", "kind": "bev", "stride": stride, "fm_shape": [h, w],
+                    "fm_cell_m": cell, "fm_layout": "row i: x = x_min + (i+0.5)*cell; col j: y = y_min + (j+0.5)*cell"})
+    return {
+        "schema": "gtdebug.artifact", "schema_version": "1.0.0", "run_id": run_id, "created": created,
+        "source": {"kind": "synthetic", "config_name": "sparse_detection_temporal_ground_truth_loomy",
+                   "checkpoint": None, "checkpoint_sha256": None, "reference_baseline_manifest_sha256": None,
+                   "capture_level": "detailed", "capture_code_version": "tools/synth/make_synthetic_run.py 1.0.0",
+                   "notes": f"synthetic variant '{variant}' ({VARIANTS[variant]['name']}), seed {seed}; "
+                            "tensors are simulated, not model outputs"},
+        "model": {"num_learned_queries": NL, "num_memory_tokens": NM, "num_layers": L, "embed_dim": 512,
+                  "classes": CLASSES, "bev_range": BEV,
+                  "cameras": [{"id": c["id"], "model": "cylindrical", "image_size": c["image_size"]} for c in cams],
+                  "feature_maps": fms, "attn_topk": K, "score_threshold_tracking": TRACK_THR,
+                  "miss_tolerance": MISS_TOL},
+        "synthetic": {"seed": seed, "variant": variant},
+        "sequences": seqs,
+    }
+
+
+def generate(out_dir, seed=7, variant="a", n_seq=2, n_frames=40, images=True, run_id=None,
+             created="2026-01-01T00:00:00Z", quiet=False):
+    if variant not in VARIANTS:
+        raise ValueError(f"unknown variant {variant!r}")
+    out_dir = os.path.abspath(out_dir)
+    mpath = os.path.join(out_dir, "manifest.json")
+    if os.path.isfile(mpath):
+        with open(mpath, "r", encoding="utf-8") as f:
+            old = json.load(f)
+        if (old.get("source") or {}).get("kind") != "synthetic":
+            raise SystemExit(f"refusing to overwrite non-synthetic run at {out_dir}")
+        shutil.rmtree(out_dir)
+    os.makedirs(out_dir, exist_ok=True)
+    run_id = run_id or os.path.basename(out_dir)
+    cams = build_cameras()
+    for c in cams:
+        c["_proj"] = make_projector(c)
+    refs = learned_refs(seed)
+    seqs = []
+    for s in range(n_seq):
+        seq_id = f"seq_{s + 1:04d}"
+        scene = make_scene(seed, s, n_frames)
+        fm = simulate_sequence(seed, variant, s, seq_id, n_frames, scene, cams, refs, out_dir, images)
+        seqs.append({"id": seq_id, "name": f"synthetic sequence {s + 1}", "frames": fm})
+        if not quiet:
+            print(f"  {run_id}: {seq_id} {n_frames} frames", flush=True)
+    for c in cams:
+        del c["_proj"]
+    write_json(mpath, build_manifest(run_id, seed, variant, seqs, created, cams), indent=1)
+    return out_dir
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--out", required=True, help="run directory, e.g. artifacts/runs/synthetic_baseline")
+    ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--variant", choices=sorted(VARIANTS), default="a")
+    ap.add_argument("--sequences", type=int, default=2)
+    ap.add_argument("--frames", type=int, default=40)
+    ap.add_argument("--no-images", action="store_true")
+    ap.add_argument("--run-id", default=None)
+    ap.add_argument("--created", default="2026-01-01T00:00:00Z")
+    a = ap.parse_args(argv)
+    if a.frames < 12:
+        ap.error("--frames must be >= 12 (error modes need room)")
+    out = generate(a.out, a.seed, a.variant, a.sequences, a.frames, not a.no_images, a.run_id, a.created)
+    print(f"wrote {out}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
