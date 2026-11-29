@@ -29,6 +29,13 @@ What this means in practice:
 6. **Use what we know of the code.** We have read the reference, so each change set names the exact
    target paths, the config entry points and the expected behaviour. The integration guide is specific
    to this codebase, not generic.
+7. **Best-in-class tools, chosen on the record.** Like a strong vendor, we use the leading, stable, actively
+   maintained tool in each area: no hand-written replacement for a mature library. Each choice and the
+   alternatives considered are recorded in
+   [../docs/decisions/0003-technology-stack.md](../docs/decisions/0003-technology-stack.md). Any "why not X?"
+   goes into its register and gets a written answer. The stack is re-checked every quarter (next: 2027-02-28).
+   Stdlib-only code is kept only where it is the better engineering choice: the integrity and patch tools, and the
+   capture adapter that ships into the GT project.
 
 How to integrate: [../integration_package/README.md](../integration_package/README.md).
 
@@ -109,8 +116,19 @@ How to integrate: [../integration_package/README.md](../integration_package/READ
     and writes only below an output root outside it (4 new tests).
   - ⬜ The owner reviews and applies it. ⛔ Validation steps 2-3 on the GPU machine (B1).
 
-### 14. Frontend upgrade to Vite + React + TypeScript ⛔ (B3)
-- **Acceptance:** the same features, with type-checked sources and a component test suite. It needs approval to install Node.js.
+### 14. Move to the best-in-class stack (T0-T4, decision 0003) ⛔ (B3)
+- **Scope:** the migration plan in `docs/decisions/0003-technology-stack.md` §5:
+  - T0: tooling (uv, ruff, pyright, pytest + hypothesis);
+  - T1: FastAPI + Pydantic + numpy backend;
+  - T2: Parquet + safetensors + DuckDB + Polars data;
+  - T3: Vite + React 19 + TypeScript frontend with three.js, deck.gl, ECharts and TanStack;
+  - T4: Rerun, FiftyOne and MLflow integrations (optional).
+- **Acceptance:**
+  - Each step passes the same API contract and schema round-trip tests as the stdlib v1. v1 keeps running until then.
+  - Lock files pin exact versions.
+  - Lint and type checks run in the pre-commit hook.
+- **Blocked on:** B3, the owner's approval of the package list in §5. T0 is the cheapest and safest first step.
+- **Quarterly:** re-check the landscape and the "why not X?" register (next 2027-02-28).
 
 ### W12. Sensor player (owner request 2026-11-29) ✅ (synthetic, `bb4c73f`)
 - **Scope:** a player for Loomy data: radar/lidar points with every property, 3D labels, point and box inspection, colour/filter by any field, field statistics, and interpretation hints (radar RCS / Doppler / velocity, lidar intensity / reflectivity). Data enters via `run_capture --no-model` sensor export (schema 1.2). Design: `docs/architecture/EVIDENCE_PLATFORM_DESIGN.md` §1.

@@ -161,7 +161,7 @@ The goal is a competitive edge: understand the sparse-detection head deeply, ana
 |---|---|---|
 | B1 | **GPU/Linux model environment** to run capture (this PC has no torch, no GPU) | V1-V3, V5, real captures, confirming inferred shapes |
 | B2 | **Location of a trained GT checkpoint** (none in the repo) | Meaningful debugging of real model behaviour |
-| B3 | **Approval to download tools**: Node.js LTS (React/TS frontend) and pip packages (FastAPI, numpy) | Upgrade path; v1 works without them |
+| B3 | **Approval to download tools**: the package list per step T0-T4 in `docs/decisions/0003-technology-stack.md` §5 (uv, ruff, pyright, pytest; FastAPI, numpy; Arrow, DuckDB, Polars; Node.js LTS + React/TS/Vite) | The move to the best-in-class stack (backlog 14); v1 works without them |
 | B4 | Class names of `boxes_generic_extended_vru_veh_only_5class`; camera image sizes; which variant is production (default vs `_5v5r1l` / 1V5R) | Accurate labels and docs |
 | B5 | Approval for any change to the reference project (P0 fixes) | Model experiments |
 

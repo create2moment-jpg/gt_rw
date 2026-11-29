@@ -19,7 +19,7 @@ Status: v1 design. It is grounded in what the GT model actually computes (`docs/
 |---|---|
 | Model needs Linux + CUDA (jumbo Hungarian, flash-attn-3, aimet); this PC has no torch, GPU or Node | **Artifact-driven**: capture where the model runs, analyse and view anywhere |
 | Reference is read-only | Capture uses `register_forward_hook` and the existing `TRACE()` tracer (env-var controlled, output directed outside the reference). No monkeypatching by default, no source edits |
-| No package downloads without owner approval | v1 backend and tooling are **Python stdlib only**; frontend is **build-free ES modules**. React/TypeScript/FastAPI are a later, non-breaking upgrade |
+| No package downloads without owner approval | v1 backend and tooling are **Python stdlib only**; frontend is **build-free ES modules**. This is an interim constraint: the target is the best-in-class stack in [decision 0003](../decisions/0003-technology-stack.md), once B3 is approved |
 | Large tensors (feature maps up to [512, 576, 192]) | Capture levels; feature maps stored downsampled or as ROI crops; tensors as raw binary, loaded lazily |
 
 ## 3. Architecture
@@ -155,6 +155,14 @@ A session JSON holds `run_id`(s), bundle manifest hashes, frame, selections, fil
 
 ## 11. Upgrade path (needs owner approval: downloads)
 
-- Node.js LTS + Vite + React + TypeScript for the frontend, keeping the store and module boundaries. The ES modules are written with JSDoc types so `tsc --checkJs` works later.
-- FastAPI + numpy backend if analyses outgrow stdlib performance.
-- Optional: Rerun/Foxglove export of bundles for 3D viewing (existing writers in the reference).
+**Superseded by [decision 0003](../decisions/0003-technology-stack.md):** the target is the best-in-class stack, not
+just an upgrade when needed. That stack is:
+- uv, ruff, pyright and pytest;
+- FastAPI, Pydantic and numpy;
+- Parquet, safetensors, DuckDB and Polars;
+- Vite, React 19 and TypeScript, with three.js, deck.gl, ECharts and TanStack;
+- optionally, Rerun, FiftyOne and MLflow.
+
+The migration runs in steps T0-T4, each gated by the same contract tests. The record also sets the tool-selection
+policy, a "why not X?" register and a quarterly review. The stdlib v1 below stays the reference implementation
+until each step passes.
