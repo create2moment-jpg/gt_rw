@@ -8,7 +8,10 @@ Read [PROJECT_RULES.md](PROJECT_RULES.md) before doing anything.
 
 | Path | Purpose |
 |---|---|
-| `roadmap/` | **Project status: what is implemented and what is to do** (start here) |
+| `features/` | **Feature catalogue: what the tool does for you and how to use each feature** (start here) |
+| `roadmap/` | **Project status: what is implemented and what is to do** |
+| `AGENTS.md`, `.github/` | Guide for AI assistants (Copilot, Claude) |
+| `docs/ground_truth/`, `docs/design_study/`, `docs/sensors/` | Model documentation, design-choice study, sensor and classical-methods study |
 | `config/` | Workspace config, including the reference project path |
 | `docs/architecture/` | Platform design, operating modes |
 | `docs/research/` | Repository analysis and research reports |

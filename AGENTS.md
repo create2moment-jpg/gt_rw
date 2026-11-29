@@ -18,6 +18,7 @@ This workspace studies and debugs a multimodal sparse 3D detection and tracking 
 | "Is this a known bug?" | `docs/ground_truth/11_findings.md` (F-xx, with status) |
 | "What should we try next?" | `docs/research/ROADMAP.md` (P0-P4), `docs/design_study/SUMMARY.md`, `docs/sensors/IDEAS.md` |
 | "How do lidar/radar/camera behave, classical methods?" | `docs/sensors/` |
+| "What can the tool do / how do I use feature X?" | `features/README.md` (catalogue, one page per feature) |
 | "How does the debugging tool work?" | `docs/architecture/DEBUGGER_DESIGN.md`, `SENSOR_EXPLORER_DESIGN.md`, `schemas/README.md`, `backend/README.md`, `frontend/README.md`, `adapters/capture/README.md` |
 | Decisions taken | `docs/decisions/` |
 | Status | `roadmap/README.md`, `roadmap/BACKLOG.md` |

@@ -1,0 +1,55 @@
+# Feature catalogue
+
+What the GT Research Workspace can do for you, and where to read how. One page per feature.
+
+**Status source of truth:** `roadmap/README.md`. The marks below are a snapshot (2026-11-29); if they disagree with the roadmap, the roadmap wins.
+
+**Legend:** ✅ available · 🟡 available with limits (see page) · 🔵 being built · ⬜ planned
+
+## Debugging workbench (browser UI + backend)
+
+| Feature | Answers the question | Status | Page |
+|---|---|---|---|
+| Workbench basics | How do I start it, pick runs and frames, and navigate fast? | ✅ | [workbench_basics.md](workbench_basics.md) |
+| Run overview | How good is this run overall, per class, and is the confidence calibrated? | ✅ | [run_overview.md](run_overview.md) |
+| Detection explorer | What did the model detect in this frame, and which detections are TP, FP or FN? | ✅ | [detection_explorer.md](detection_explorer.md) |
+| FP / FN investigation | Why is this a false positive or a miss? What evidence supports each explanation? | ✅ | [fp_fn_investigation.md](fp_fn_investigation.md) |
+| Query explorer | Where are the queries, which slots produce detections, and do learned reference points cover the scene? | ✅ | [query_explorer.md](query_explorer.md) |
+| Slot-group comparison | How do learned, memory (tracked) and radar queries behave differently? | ✅ (generalising: 🔵) | [query_explorer.md](query_explorer.md#slot-group-comparison) |
+| Sampling microscope | Where exactly did a query look, in which sensor, at each decoder layer, and how much did each sensor contribute? | ✅ | [sampling_microscope.md](sampling_microscope.md) |
+| Self-attention explorer | Which other queries did this query attend to, and do duplicates suppress each other? | ✅ | [self_attention.md](self_attention.md) |
+| Tracking analysis | When are tracks born, killed or evicted from memory, and where do ID switches happen? | ✅ | [tracking_analysis.md](tracking_analysis.md) |
+| Run comparison | What improved or regressed between two checkpoints or configs on the same frame? | ✅ | [run_comparison.md](run_comparison.md) |
+| Investigation sessions | How do I save, reopen and share an investigation? | 🟡 | [sessions_and_export.md](sessions_and_export.md) |
+| Config-agnostic runs | Can I use the tool for any Loomy sparse-detection config (GT, 1v5r, release), not just GT? | 🔵 | [config_agnostic_runs.md](config_agnostic_runs.md) |
+| Sensor data explorer | What did the sensors actually see (raw data, encoder features), and was a missed object even observable? | ⬜ | [sensor_data_explorer.md](sensor_data_explorer.md) |
+| Feature-map explorer, denoising explorer, training diagnostics, dataset-level error discovery | (see backlog) | ⬜ | `roadmap/BACKLOG.md` items 7-10 |
+
+## Data capture (runs next to the model)
+
+| Feature | Answers the question | Status | Page |
+|---|---|---|---|
+| Model capture | How do I record a real model run (predictions + internals) for the workbench? | 🟡 needs a GPU validation run | [model_capture.md](model_capture.md) |
+| Capture equivalence check | Does capturing change the model's outputs? | 🟡 | [model_capture.md](model_capture.md#equivalence-check) |
+| GT-only capture | Can I look at real scenes, GT boxes and calibration without a checkpoint or GPU? | ⬜ | [gt_only_capture.md](gt_only_capture.md) |
+| Synthetic runs | Can I try the tool without any model or data? | ✅ | [synthetic_runs.md](synthetic_runs.md) |
+
+## Safety and delivery
+
+| Feature | Answers the question | Status | Page |
+|---|---|---|---|
+| Reference integrity guard | Can I be sure the original GT project was not modified? | ✅ | [reference_integrity_guard.md](reference_integrity_guard.md) |
+| Patch-based integration | How does workspace work get into the GT project, reviewably and reversibly? | ✅ guide · 🟡 first change set | [integration_package.md](integration_package.md) |
+
+## Knowledge
+
+| Feature | Answers the question | Status | Page |
+|---|---|---|---|
+| Model documentation | What does each part of the model do, with which tensors? | ✅ | [knowledge_base.md](knowledge_base.md#model-documentation) |
+| Design study | Why is it built this way, what are the options, and what should change for GT and for 1v5r? | 🔵 | [knowledge_base.md](knowledge_base.md#design-study) |
+| Sensor and classical-methods study | What do lidar/radar/camera artefacts look like, and which classical ideas help? | 🔵 | [knowledge_base.md](knowledge_base.md#sensors) |
+| Findings register | What known issues exist, and how sure are we? | 🟡 9 confirmed, rest reported | [knowledge_base.md](knowledge_base.md#findings) |
+| Assistant guide | How do I get grounded improvement suggestions from Copilot or Claude? | ✅ | [assistant_guide.md](assistant_guide.md) |
+
+## Page template
+Each page has: **What it answers**, **How to use**, **What it needs** (capture level, model capabilities), **Limits**, **Related** (decisions, findings, design docs). Add a screenshot under `features/img/` when the feature is verified on real data.

@@ -4,6 +4,7 @@ What is implemented, what is in progress and what is still to do. This is the si
 
 - **Guiding philosophy:** the workbench is built like an independent vendor's product and delivered to the GT project as reviewable patches. See [BACKLOG.md](BACKLOG.md#guiding-philosophy-build-it-like-an-independent-vendor-integrate-it-as-a-patch) and [../integration_package/README.md](../integration_package/README.md).
 - **Detailed backlog** with acceptance criteria: [BACKLOG.md](BACKLOG.md)
+- **Feature catalogue** (what each feature does and how to use it): [../features/README.md](../features/README.md). Status lives here; feature pages link back.
 - **Model-improvement research** (P0-P4 proposals for the GT model itself): [../docs/research/ROADMAP.md](../docs/research/ROADMAP.md)
 
 Last updated: 2026-11-29 (frontend verified in the browser).
