@@ -23,7 +23,11 @@ What the GT Research Workspace can do for you, and where to read how. One page p
 | Investigation sessions | How do I save, reopen and share an investigation? | 🟡 | [sessions_and_export.md](sessions_and_export.md) |
 | Config-agnostic runs | Can I use the tool for any Loomy sparse-detection config (GT, 1v5r, release), not just GT? | ✅ (synthetic; real capture pending) | [config_agnostic_runs.md](config_agnostic_runs.md) |
 | Sensor data explorer | What did the sensors actually see (raw data, encoder features), and was a missed object even observable? | ⬜ | [sensor_data_explorer.md](sensor_data_explorer.md) |
-| Feature-map explorer, denoising explorer, training diagnostics, dataset-level error discovery | (see backlog) | ⬜ | `roadmap/BACKLOG.md` items 7-10 |
+| Sensor player | What exactly is in this Loomy frame: every radar/lidar point property, 3D labels, point/box inspection with interpretation hints? Works without GT or model | ✅ (synthetic; real export pending B1) | [sensor_player.md](sensor_player.md) |
+| Query & cohorts (evidence platform) | How does the model perform on *exactly this population* (e.g. left of ego, < 40 m, in TV FoV), with CIs, model comparison and FP forensics? | ✅ (synthetic) | [query_and_cohorts.md](query_and_cohorts.md) |
+| Training & loss | Are the losses balanced? Effective UW weights, shares, equilibrium, schedule, clipping from training logs | ✅ (synthetic logs) | [training_and_loss.md](training_and_loss.md) |
+| Insights: studies + local AI assistant | Which deterministic studies flag problems in this run, and what does the local assistant (127.0.0.1:8081) say, with a prompt library? | 🔵 | [insights_and_ai.md](insights_and_ai.md) |
+| Feature-map explorer, denoising explorer | (see backlog) | ⬜ | `roadmap/BACKLOG.md` items 7-8 |
 
 ## Data capture (runs next to the model)
 

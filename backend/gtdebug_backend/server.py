@@ -144,7 +144,7 @@ def make_handler(app: App):
             if origin and ORIGIN_RE.match(origin):
                 self.send_header("Access-Control-Allow-Origin", origin)
                 self.send_header("Vary", "Origin")
-                self.send_header("Access-Control-Allow-Methods", "GET, HEAD, PUT, DELETE, OPTIONS")
+                self.send_header("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, DELETE, OPTIONS")
                 self.send_header("Access-Control-Allow-Headers", "Content-Type, Range")
                 self.send_header("Access-Control-Expose-Headers",
                                  "Content-Range, Content-Length, Accept-Ranges, X-Compute-Ms")

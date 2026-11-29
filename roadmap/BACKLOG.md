@@ -112,7 +112,7 @@ How to integrate: [../integration_package/README.md](../integration_package/READ
 ### 14. Frontend upgrade to Vite + React + TypeScript ⛔ (B3)
 - **Acceptance:** the same features, with type-checked sources and a component test suite. It needs approval to install Node.js.
 
-### W12. Sensor player (owner request 2026-11-29) 🔵
+### W12. Sensor player (owner request 2026-11-29) ✅ (synthetic, `bb4c73f`)
 - **Scope:** a player for Loomy data: radar/lidar points with every property, 3D labels, point and box inspection, colour/filter by any field, field statistics, and interpretation hints (radar RCS / Doppler / velocity, lidar intensity / reflectivity). Data enters via `run_capture --no-model` sensor export (schema 1.2). Design: `docs/architecture/EVIDENCE_PLATFORM_DESIGN.md` §1.
 - **Acceptance:**
   - Synthetic sensor bundle in the player: BEV + 3D view and camera overlay.
@@ -120,7 +120,7 @@ How to integrate: [../integration_package/README.md](../integration_package/READ
   - Tests pass.
   - The export path is written (validated on the model machine later).
 
-### W13. Evidence platform: query-first evaluation (owner brief) 🔵
+### W13. Evidence platform: query-first evaluation (owner brief) ✅ (synthetic, `50d15ba`)
 - **Scope:** materialise scene/frame/object/track state, predictions, versioned matches and evaluation records into SQLite. Read-only SQL queries, cohort metrics, model comparison on identical populations, FP forensics. Brief: `docs/research/briefs/sensor_state_evaluation_platform_prompt.md`. Design §3.
 - **Acceptance:**
   - Materialise synthetic runs.
@@ -137,14 +137,14 @@ How to integrate: [../integration_package/README.md](../integration_package/READ
   - Chat works against a mock local endpoint in tests.
   - No non-localhost endpoint without an explicit config change.
 
-### W15. Loss-balancing study and tool 🔵
+### W15. Loss-balancing study and tool ✅ (`949cffa`)
 - **Scope:** a code-grounded study of UW and loss balancing, plus a Training & Loss tab analysing training logs (effective weights, equilibrium, shares, schedule, clipping). Design §5.
 - **Acceptance:**
   - Study doc written.
   - Tab works on a synthetic training log.
   - Parser for Lightning CSV logs tested.
 
-### W16. Evaluation and metrics study ⬜→🔵
+### W16. Evaluation and metrics study ✅ (`eac6712`)
 - **Scope:** all evaluations and metrics used for GT (evil, torch metrics, tracking), their definitions, pitfalls and inconsistencies, and recommendations for a GT-quality evaluation. Builds on DD-07.
 - **Acceptance:** `docs/research/evaluation_study.md` with ranked recommendations.
 

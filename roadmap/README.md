@@ -52,6 +52,12 @@ The goal is a competitive edge: understand the sparse-detection head deeply, ana
 | W9 | **GT deep dives**: data pipeline, one frame worked example, code walkthrough, math appendix, compute/memory budget, temporal dynamics, evaluation pipeline, failure-mode catalogue | `docs/ground_truth/deep_dives/DD-01..08` | ✅ Done |
 | W10 | **Online 1v5r documentation**, mirroring the GT set (starting point `sparse_detection_temporal_1v5r/model.py`) | `docs/online_1v5r/01-12` | ✅ Done |
 | W11 | **Scenario study**: SAE levels and 39 capabilities, operating conditions (2 Hz training vs 15 Hz inference), 14 scenarios, expectation matrix, improvement plan | `scenario_study/` | ✅ Done |
+| W12 | **Sensor player** (Loomy points with all properties, 3D labels, inspection, 83 interpretation hints, no-model/no-GT mode) | `ext/player`, Player tab | ✅ Done on synthetic (`bb4c73f`); real export ⛔ B1 |
+| W13 | **Evidence platform** (owner brief): versioned SQLite state, read-only SQL, cohorts, Wilson CIs, model comparison, FP forensics | `evidence/`, Query & Cohorts tab | ✅ Done on synthetic (`50d15ba`) |
+| W14 | **Studies (no AI) + local AI assistant** (127.0.0.1:8081/v1, prompt library) | `studies/`, Insights tab | 🔵 In progress |
+| W15 | **Loss-balancing study + Training & Loss tool** | `docs/research/loss_balancing_study.md`, Training tab | ✅ Done (`949cffa`) |
+| W16 | **Evaluation and metrics study** | `docs/research/evaluation_study.md` | ✅ Done (`eac6712`) |
+| W17 | **Rerun export** (optional; own GUI stays primary) | backlog | ⬜ To do |
 | W1-W7 synthesis | Ranked opportunities across all studies (OPP-01..34), week-1 checks, sequences, conflicts | `docs/design_study/SUMMARY.md` | ✅ Done |
 
 **Runtime checks that can reorder every ranking** (model machine; no checkpoint needed for most):
