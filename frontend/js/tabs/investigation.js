@@ -174,6 +174,7 @@ function detEvidence(ctx, b, detId, bag) {
     ['track', d.track_id >= 0 ? String(d.track_id) : 'none'],
     [a.status === 'TP' ? 'matched GT' : 'nearest GT', gt ? h('button', { class: 'link', onclick: () => onPick({ type: 'gt', id: gt.id }) }, `gt ${gt.id} (${className(b.model.classes, gt.cls)}${gt.cls !== d.cls ? ', other class' : ''})`) : 'none'],
     ['distance / BEV IoU', gt ? `${fmt(a.dist)} m · IoU ${fmt(a.iou_bev ?? iouBev(d, gt))}` : '—'],
+    ['backtrace', h('button', { class: 'link', onclick: () => ctx.navigate('explain', { selectedDet: detId }) }, 'Explain this detection →')],
     ['duplicates (<1 m, same class)', dups.length ? h('span', null, ...dups.map((x) => h('button', { class: 'link', onclick: () => onPick({ type: 'det', id: x.other }) }, `det ${x.other} (${fmt(x.dist)} m) `))) : 'none'],
   ]), { kind: 'observation' }));
 

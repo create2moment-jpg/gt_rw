@@ -14,6 +14,7 @@ const SUITES = ['./test_core.js', './test_geometry.js', './test_data.js', './tes
 SUITES.push('./test_training.js');
 SUITES.push('./test_cohorts.js');
 SUITES.push('./test_player.js');
+SUITES.push('./test_explain.js');
 
 (async () => {
   const out = /** @type {HTMLElement} */ (document.getElementById('results'));

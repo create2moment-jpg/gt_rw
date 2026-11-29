@@ -73,3 +73,52 @@
   .inv-body, .q-body, .trk-body, .att-top, .det-main, .cmp-lists, .sess-grid { grid-template-columns: 1fr; }
   .lvt-cols { grid-template-columns: 1fr; }
 }
+
+/* ---- FP Backtrace (explain) and Sparse Internals (ext tabs, appended) ---- */
+.xp-head { display: grid; gap: 8px; margin-bottom: 8px; }
+.xp-target { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.xp-title { font-size: var(--fs-lg); font-weight: 600; }
+.xp-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(360px, 1fr); gap: 8px; align-items: start; }
+.xp-side { display: grid; gap: 8px; }
+.xp-timeline { display: grid; gap: 6px; position: relative; }
+.xp-link { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 6px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--radius); background: var(--bg-1); padding: 6px 8px; }
+.xp-link.xp-hypothesis { border-left: 3px dashed var(--hyp); background: color-mix(in srgb, var(--hyp) 5%, var(--bg-1)); }
+.xp-link.xp-missing { border-left: 3px dotted var(--text-faint); opacity: .78; }
+.xp-num { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--bg-3); font: 600 var(--fs-sm) var(--font-mono); }
+.xp-link-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 2px; }
+.xp-link-title { font-weight: 600; }
+.xp-summary { font-size: var(--fs-md); margin-bottom: 4px; }
+.xp-needs { font-style: italic; }
+.xp-chip { font: var(--fs-xs) var(--font-mono); padding: 0 5px; border-radius: 3px; border: 1px solid currentColor; }
+.xp-chip.xp-measured { color: var(--accent); }
+.xp-chip.xp-hypothesis { color: var(--hyp); border-style: dashed; }
+.xp-chip.xp-missing { color: var(--text-faint); border-style: dotted; }
+.xp-legend { display: inline-flex; gap: 6px; }
+.xp-verdict { padding: 6px 8px; border-radius: var(--radius-sm); margin-bottom: 6px; }
+.xp-verdict.xp-measured { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.xp-verdict.xp-hypothesis { background: color-mix(in srgb, var(--hyp) 14%, transparent); border: 1px dashed var(--hyp); }
+.xp-factors { display: grid; gap: 3px; }
+.xp-factor { display: grid; grid-template-columns: 28px 170px minmax(60px, 1fr) 40px auto; gap: 6px; align-items: center; }
+.xp-factor-sum { grid-column: 2 / -1; margin-top: 0; }
+.xp-factor-bar { height: 8px; background: var(--bg-3); border-radius: 2px; overflow: hidden; }
+.xp-factor-bar > span { display: block; height: 100%; background: var(--accent); }
+.xp-factor.xp-hypothesis .xp-factor-bar > span { background: repeating-linear-gradient(45deg, var(--hyp), var(--hyp) 3px, transparent 3px, transparent 6px); }
+.xp-factor-rank, .xp-factor-w { font: var(--fs-sm) var(--font-mono); color: var(--text-dim); }
+.xp-list { margin: 2px 0 4px 16px; padding: 0; font-size: var(--fs-sm); }
+.xp-hypothesis-text { color: var(--hyp); }
+.xp-boost { color: var(--warn); }
+.xp-funnel { display: grid; gap: 3px; margin: 4px 0; }
+.xp-funnel-row { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 6px; align-items: center; font-size: var(--fs-sm); }
+.xp-funnel-row.on .xp-funnel-label { color: var(--select); }
+.xp-funnel-bar { display: block; background: color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 2px; padding: 0 4px; min-width: 28px; margin: 0 auto 0 0; }
+.xp-cut { margin: 4px 0; }
+.xp-cut-axis { position: relative; height: 14px; background: var(--bg-3); border-radius: 3px; }
+.xp-cut-thr { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--warn); }
+.xp-cut-det { position: absolute; top: 2px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--fp); }
+.xi-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); gap: 8px; align-items: start; }
+.xi-heat-wrap { overflow: auto; max-height: 460px; }
+.xi-heat { border-collapse: collapse; font: var(--fs-xs) var(--font-mono); }
+.xi-heat th, .xi-heat td { border: 1px solid var(--border); padding: 1px 3px; text-align: right; white-space: nowrap; }
+.xi-heat thead th { position: sticky; top: 0; background: var(--bg-2); }
+.xi-heat td.xi-assigned { outline: 2px solid var(--select); outline-offset: -2px; font-weight: 700; }
+@media (max-width: 1100px) { .xp-grid { grid-template-columns: 1fr; } }

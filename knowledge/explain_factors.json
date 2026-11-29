@@ -1,0 +1,90 @@
+{
+  "version": "1.0.0",
+  "description": "Curated map from FP-backtrace factor codes to findings (docs/ground_truth/11_findings.md), title keywords for the automatic findings search, and suggested next checks. Used by backend/gtdebug_backend/explain/findings.py. Findings are linked as context, not as proof that the finding caused this FP.",
+  "factors": {
+    "radar_driven": {
+      "label": "Radar-driven",
+      "findings": ["F-63", "F-56", "F-60", "F-97"],
+      "keywords": ["radar dropout", "radar z", "radar fields"],
+      "next_checks": ["Open the box in the Sensor Player: radar points, Doppler consistency, ghost / multipath hints", "Check the lidar count vs expectation in the box (a real object should have lidar returns)", "Compare with a run where radar is dropped (drop:radar ablation, radar dropout)"]
+    },
+    "camera_driven": {
+      "label": "Camera-driven",
+      "findings": ["F-10", "F-115", "F-11", "F-94"],
+      "keywords": ["out-of-view camera", "camera validity", "camera weight init"],
+      "next_checks": ["Look at the camera crops at the projected sample points", "Check lidar points in the box (camera-only hallucinations have none)", "Check camera validity and the F-10 out-of-view leak in the Sampling Microscope"]
+    },
+    "lidar_driven": {
+      "label": "Lidar-driven",
+      "findings": ["F-12", "F-58"],
+      "keywords": ["lidar"],
+      "next_checks": ["Inspect the lidar points in the box (structure, intensity, ground)", "Compare the lidar stride-4 vs stride-32 norms in the Sampling Microscope"]
+    },
+    "memory_carryover": {
+      "label": "Memory carry-over",
+      "findings": ["F-32", "F-66", "F-29", "F-111", "F-46"],
+      "keywords": ["memory", "prioritise", "track"],
+      "next_checks": ["Follow the lineage back in the Tracking tab: when did the GT leave, was the slot kept only by the boost?", "Count kept-by-boost FPs over the run (Sparse Internals)", "Check the memory cost bias (memory_query_cost_bias) and the miss tolerance"]
+    },
+    "duplicate": {
+      "label": "Duplicate",
+      "findings": ["F-21", "F-01", "F-29"],
+      "keywords": ["matching", "focal", "duplicate"],
+      "next_checks": ["Self-attention tab: how much does the duplicate attend to the winner?", "Hungarian panel: margin to the winner per cost term (a small margin means both look like the object)", "Check the duplicate rate over the run (Insights)"]
+    },
+    "localization": {
+      "label": "Localisation",
+      "findings": ["F-13", "F-12", "F-21"],
+      "keywords": ["refinement", "sampling point"],
+      "next_checks": ["Sampling Microscope: does the query sample on the object at every layer?", "Hungarian panel: which box term decided the margin", "Compare the per-layer distance to the GT (decoder evolution)"]
+    },
+    "late_selfattn": {
+      "label": "Late rise via self-attention",
+      "findings": ["F-13", "F-76", "F-116"],
+      "keywords": ["self-attention"],
+      "next_checks": ["Self-attention tab at the last layer: which partners pushed the score up?", "Compare cross-attention vs self-attention update deltas per layer"]
+    },
+    "late_crossattn": {
+      "label": "Late rise via cross-attention",
+      "findings": ["F-13", "F-12"],
+      "keywords": ["sampling"],
+      "next_checks": ["Sampling Microscope: which map changed at the last layer?"]
+    },
+    "late_layer_rise": {
+      "label": "Late-layer rise",
+      "findings": ["F-13"],
+      "keywords": ["refinement"],
+      "next_checks": ["Capture explain_contrib to see whether self- or cross-attention drove the rise"]
+    },
+    "topk_edge": {
+      "label": "Near the output cut",
+      "findings": ["F-01", "F-61", "F-108"],
+      "keywords": ["top-256", "threshold", "decode"],
+      "next_checks": ["Sparse Internals funnel: how many detections sit this close to the cut?", "Check the precision of the lowest score bin (Overview calibration)"]
+    },
+    "class_confusion": {
+      "label": "Class confusion",
+      "findings": ["F-121", "F-21"],
+      "keywords": ["class"],
+      "next_checks": ["Check the class margin (top-2 logits) per layer"]
+    },
+    "ignore_region": {
+      "label": "Ignore region",
+      "findings": ["F-85", "F-24", "F-98"],
+      "keywords": ["ignore"],
+      "next_checks": ["Check whether the metric should ignore this FP (ignore-box tolerance)"]
+    },
+    "background": {
+      "label": "Background",
+      "findings": ["F-98", "F-121"],
+      "keywords": ["background"],
+      "next_checks": ["Inspect the sensor data in the box (Sensor Player)"]
+    },
+    "fov_border": {
+      "label": "FOV border",
+      "findings": ["F-10", "F-115", "F-73"],
+      "keywords": ["fov"],
+      "next_checks": ["Check camera validity per layer in the Sampling Microscope"]
+    }
+  }
+}
