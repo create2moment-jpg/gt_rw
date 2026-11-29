@@ -24,6 +24,7 @@ EXTRACTOR_VERSION = "1.0.0"         # scene/frame/object/track state + predictio
 MATCHER_VERSION = "1.0.0"           # match strategies
 EVALUATOR_VERSION = "1.0.0"         # evaluation_record (errors, ID switches)
 ENRICHMENT_VERSION = "1.0.0"        # fp_forensics (categories, context)
+SIGNATURE_STAGE_VERSION = "1.0.0"   # fp_signature rows (sig:<model>:<config> stage; plus explain SIGNATURE_VERSION)
 MANIFEST_SCHEMA = "gtdebug.evidence.manifest"
 COHORT_SCHEMA = "gtdebug.evidence.cohort"
 

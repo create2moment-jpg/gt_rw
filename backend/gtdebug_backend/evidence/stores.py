@@ -167,9 +167,10 @@ class SQLiteEvidenceStore:
         self._insert("model", [row])
 
     def delete_model_outputs(self, model_id: str) -> None:
-        for t in ("fp_forensics", "evaluation_record", "match", "prediction", "model_frame"):
+        for t in ("fp_signature", "fp_forensics", "evaluation_record", "match", "prediction", "model_frame"):
             self.conn.execute(f'DELETE FROM "{t}" WHERE model_id = ?', (model_id,))
         self.conn.execute("DELETE FROM stage_cache WHERE stage LIKE ?", (f"eval:{model_id}:%",))
+        self.conn.execute("DELETE FROM stage_cache WHERE stage LIKE ?", (f"sig:{model_id}:%",))
 
     def replace_predictions(self, model_id: str, rows: list[dict], frames: list[dict]) -> int:
         self.delete_model_outputs(model_id)
@@ -207,6 +208,23 @@ class SQLiteEvidenceStore:
                               (model_id, match_config_id))
         return {"match": self._insert("match", matches), "evaluation_record": self._insert("evaluation_record", records),
                 "fp_forensics": self._insert("fp_forensics", forensics)}
+
+    # ---- FP signatures (sig:<model>:<match_config> stage; derived from that evaluation stage)
+    def delete_signatures(self, model_id: str, match_config_id: str) -> None:
+        self.conn.execute('DELETE FROM "fp_signature" WHERE model_id = ? AND match_config_id = ?', (model_id, match_config_id))
+        self.drop_stage(f"sig:{model_id}:{match_config_id}")
+
+    def replace_signatures(self, model_id: str, match_config_id: str, rows: list[dict]) -> dict[str, int]:
+        self.conn.execute('DELETE FROM "fp_signature" WHERE model_id = ? AND match_config_id = ?', (model_id, match_config_id))
+        return {"fp_signature": self._insert("fp_signature", rows)}
+
+    def fp_records(self, model_id: str, match_config_id: str) -> list[dict]:
+        cur = self.conn.execute(
+            "SELECT eval_key, pred_key, det_id, seq_id, frame_index, score FROM evaluation_record "
+            "WHERE model_id = ? AND match_config_id = ? AND status = 'FP' ORDER BY seq_id, frame_index, det_id",
+            (model_id, match_config_id))
+        names = [d[0] for d in cur.description]
+        return [dict(zip(names, r)) for r in cur]
 
     # ---- provenance
     def write_provenance(self, manifest: dict) -> None:

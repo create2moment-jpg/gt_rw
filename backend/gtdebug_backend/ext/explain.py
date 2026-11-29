@@ -13,6 +13,12 @@ Routes (GET, under /api/x/explain/; analysis params dist_thr, score_thr, dup_dis
   runs/{run}/frames/{seq}/{i}/funnel            N -> top-k -> output -> score threshold, memory keep / boost
   runs/{run}/frames/{seq}/{i}/dn                DN queries, predictions, error vs noise per class
   runs/{run}/frames/{seq}/{i}/contrib           [slot] per-slot layer x map shares + ablations; frame mean without slot
+  runs/{run}/signatures                         trace signature of every FP (batch light traces, cached by content key)
+  runs/{run}/fp-clusters                        [thr, w=factors:..,top:..,sensor:..,values:..] FP clusters by signature:
+                                                counts, share, cohort context, representative examples, planted purity
+  runs/{run}/frames/{seq}/{i}/signature         [det=<id> | slot=<n>] signature of one detection
+  runs/{run}/frames/{seq}/{i}/similar           [det | slot, n=20, thr, w] FPs of the run ranked by signature distance
+  runs/{run}/frames/{seq}/{i}/diff              run_b=<run> [det | slot | gt, b_det, radius] trace diff A vs B, link by link
 Missing capabilities never fail a route: links / sections say kind "missing" and which capture flag provides them.
 """
 from __future__ import annotations
@@ -25,6 +31,9 @@ from ..explain.dn import frame_dn
 from ..explain.funnel import frame_funnel
 from ..explain.internals import InternalsCache
 from ..explain.matching import frame_matching
+from ..explain.diff import trace_diff
+from ..explain.signature import SIGNATURE_VERSION, signature_cache, signature_from_trace
+from ..explain.similarity import DEFAULT_THRESHOLD, cluster, find_similar, parse_weights, sig_key, summarize_clusters
 from ..explain.trace import build_trace
 
 NAME = "explain"
@@ -68,6 +77,56 @@ def _cache(app) -> InternalsCache:
     return st["internals"]
 
 
+def _sigs(app, run, p) -> dict:
+    st = app.ext_state.setdefault(NAME, {})
+    if "signatures" not in st:
+        st["signatures"] = signature_cache()
+    val, cache = st["signatures"].get(run, p, app.workspace_root)
+    return {**val, "cache": cache}
+
+
+def _thr(q) -> float:
+    v = q.get("thr")
+    if v in (None, ""):
+        return DEFAULT_THRESHOLD
+    try:
+        f = float(v)
+    except ValueError:
+        raise BadRequest(f"thr must be a number, got {v!r}")
+    if not 0 < f <= 1:
+        raise BadRequest("thr must be in (0, 1]")
+    return f
+
+
+def _clusters(app, run, p, w, thr) -> dict:
+    S = _sigs(app, run, p)
+    st = app.ext_state.setdefault(NAME, {}).setdefault("clusters", {})
+    key = (S["cache"]["key"], thr, tuple(sorted(w.items())))
+    if key not in st:
+        cl = cluster(S["signatures"], w, thr, p.dist_thr, p.loc_max)
+        st[key] = (cl, summarize_clusters(S["signatures"], cl, w, thr))
+        while len(st) > 16:
+            st.pop(next(iter(st)))
+    return st[key]
+
+
+def _target_signature(app, run, p, seq, index, det, slot) -> tuple[dict, dict]:
+    S = _sigs(app, run, p)
+    if det is not None:
+        hit = next((s for s in S["signatures"] if sig_key(s) == f"{seq}/{index}/{det}"), None)
+        if hit:
+            return hit, S
+    tr = build_trace(run, seq, index, p, det_id=det, slot=None if det is not None else slot,
+                     workspace_root=app.workspace_root, light=True, sensors=True)
+    d = tr.get("detection")
+    if d is not None:
+        k = f"{seq}/{index}/{d['id']}"
+        hit = next((s for s in S["signatures"] if sig_key(s) == k), None)
+        if hit:
+            return hit, S
+    return signature_from_trace(tr, {"classes": run.classes}), S
+
+
 def _capabilities(run, p) -> dict:
     declared = {k: bool(run.caps.get(k)) for k in CAP_TENSORS}
     captured = {k: False for k in CAP_TENSORS}
@@ -100,6 +159,15 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
             return _capabilities(run, p)
         if rest == ["internals"]:
             return _cache(app).get(run, p, app.workspace_root)
+        if rest == ["signatures"]:
+            return _sigs(app, run, p)
+        if rest == ["fp-clusters"]:
+            w, thr = parse_weights(q.get("w")), _thr(q)
+            S = _sigs(app, run, p)
+            _, summ = _clusters(app, run, p, w, thr)
+            return {"run": run.key, "signature_version": SIGNATURE_VERSION, "explain_captured": S["explain_captured"],
+                    "label": S["label"], "kind_counts": S["kind_counts"], "params": S["params"], "cache": S["cache"],
+                    "truncated": S["truncated"], **summ}
         if rest == ["planted"]:
             pc = (run.manifest.get("synthetic") or {}).get("planted_causes") or []
             return {"run": run.key, "planted": pc, "cause_factors": (run.manifest.get("synthetic") or {}).get("planted_cause_factors")}
@@ -110,6 +178,38 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
                 det, slot = _int(q.get("det"), "det"), _int(q.get("slot"), "slot")
                 return build_trace(run, seq, index, p, det_id=det, slot=None if det is not None else slot,
                                    workspace_root=app.workspace_root)
+            if what in ("signature", "similar"):
+                det, slot = _int(q.get("det"), "det"), _int(q.get("slot"), "slot")
+                sig, S = _target_signature(app, run, p, seq, index, det, slot)
+                if what == "signature":
+                    return {"signature": sig, "explain_captured": S["explain_captured"], "label": S["label"]}
+                w, thr = parse_weights(q.get("w")), _thr(q)
+                n = _int(q.get("n"), "n")
+                n = 20 if n is None else n
+                if not 1 <= n <= 500:
+                    raise BadRequest("n must be in [1, 500]")
+                res = find_similar(S["signatures"], sig, n, w, thr)
+                cl, summ = _clusters(app, run, p, w, thr)
+                k = sig_key(sig)
+                mine = next((c for c in summ["clusters"] if k in c["members"]), None)
+                res["cluster"] = ({kk: mine[kk] for kk in ("id", "rank", "label", "n", "share", "top_factor")} if mine else None)
+                return {"run": run.key, "seq_id": seq, "index": index, "signature_version": SIGNATURE_VERSION,
+                        "explain_captured": S["explain_captured"], "label": S["label"], "n_fp": S["n"], **res}
+            if what == "diff":
+                rb = q.get("run_b")
+                if not rb:
+                    raise BadRequest("run_b is required")
+                run_b = app.store.get(rb)
+                radius = q.get("radius")
+                try:
+                    radius = float(radius) if radius not in (None, "") else None
+                except ValueError:
+                    raise BadRequest(f"radius must be a number, got {radius!r}")
+                if radius is not None and not 0 < radius <= 50:
+                    raise BadRequest("radius must be in (0, 50] m")
+                return trace_diff(run, run_b, seq, index, p, det=_int(q.get("det"), "det"), slot=_int(q.get("slot"), "slot"),
+                                  gt=_int(q.get("gt"), "gt"), b_det=_int(q.get("b_det"), "b_det"), radius=radius,
+                                  workspace_root=app.workspace_root)
             xf = XF(run, seq, index, p)
             if what == "matching":
                 return {"seq_id": seq, "index": index, **frame_matching(xf, _ints(q.get("slots"), "slots"), _ints(q.get("gts"), "gts"))}

@@ -73,4 +73,12 @@ export class ExplainApi {
   dn(run, seq, index, q, o) { return this.get(this.framePath(run, seq, index, 'dn') + qs(q), o); }
   /** @param {string} run @param {string} seq @param {number} index @param {Record<string, any>} q @param {{signal?: AbortSignal}} [o] */
   contrib(run, seq, index, q, o) { return this.get(this.framePath(run, seq, index, 'contrib') + qs(q), o); }
+  /** FP trace signatures of the run (W20). @param {string} run @param {Record<string, any>} th @param {{signal?: AbortSignal}} [o] */
+  signatures(run, th, o) { return this.get(`runs/${enc(run)}/signatures${qs(th)}`, o); }
+  /** FP clusters by signature (W20). @param {string} run @param {Record<string, any>} q @param {{signal?: AbortSignal}} [o] */
+  clusters(run, q, o) { return this.get(`runs/${enc(run)}/fp-clusters${qs(q)}`, o); }
+  /** FPs similar to one detection (W20). @param {string} run @param {string} seq @param {number} index @param {Record<string, any>} q @param {{signal?: AbortSignal}} [o] */
+  similar(run, seq, index, q, o) { return this.get(this.framePath(run, seq, index, 'similar') + qs(q), o); }
+  /** Trace diff run A vs run_b (W21). @param {string} run @param {string} seq @param {number} index @param {Record<string, any>} q @param {{signal?: AbortSignal}} [o] */
+  diff(run, seq, index, q, o) { return this.get(this.framePath(run, seq, index, 'diff') + qs(q), o); }
 }

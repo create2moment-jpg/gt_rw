@@ -81,8 +81,11 @@ def _sensor_evidence(xf: XF, box: dict, workspace_root: str) -> dict | None:
 
 
 def build_trace(run: Run, seq: str, index: int, p: Params, det_id: int | None = None, slot: int | None = None,
-                workspace_root: str | None = None, light: bool = False) -> dict:
+                workspace_root: str | None = None, light: bool = False, sensors: bool | None = None) -> dict:
+    """light: short lineage, no sensor evidence, no findings (run aggregates); sensors overrides the sensor-evidence
+    choice (signatures use light traces with sensor evidence)."""
     xf = XF(run, seq, index, p)
+    with_sensors = (not light) if sensors is None else bool(sensors)
     det = None
     if det_id is not None:
         det = xf.det_by_id.get(det_id)
@@ -350,7 +353,7 @@ def build_trace(run: Run, seq: str, index: int, p: Params, det_id: int | None = 
         links.append(link("memory", "Memory consequence", "missing", "this model has no temporal memory", {}, [], ["temporal"]))
 
     # 10 sensor evidence
-    sev = None if light else _sensor_evidence(xf, box, workspace_root or "")
+    sev = _sensor_evidence(xf, box, workspace_root or "") if with_sensors else None
     if sev and "error" not in sev:
         ev["sensors"] = sev
         bits = [f"{sid}: {v['points']} pts" + (f" (expect ≤ {v['expected_upper_bound']})" if v.get("expected_upper_bound") is not None else "")
@@ -362,7 +365,7 @@ def build_trace(run: Run, seq: str, index: int, p: Params, det_id: int | None = 
         links.append(link("sensors", "Sensor evidence", "missing", f"sensor data could not be read: {sev['error']}", {}, [], ["sensors"]))
     else:
         links.append(link("sensors", "Sensor evidence", "missing",
-                          "skipped (run aggregation)" if light else "no sensor points in this run", {}, [], ["sensors"]))
+                          "skipped (run aggregation)" if not with_sensors else "no sensor points in this run", {}, [], ["sensors"]))
 
     # 11 verdict
     factors = compute_factors(ev, p)

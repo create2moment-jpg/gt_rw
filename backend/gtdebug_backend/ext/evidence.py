@@ -16,7 +16,8 @@ Routes (under /api/x/evidence; JSON):
                                                    fp_where?, fp_radius_m?, exclude_ignore_region_fps?}
   POST   /datasets/{dv}/forensics                  {model_id, match_config_id?, fp_where?, baseline_model_id?, top_n?}
   GET    /examples                                 example queries
-  POST   /materialize                              {runs: [run ids], dataset_version, match_configs?: [spec|{..}], dry_run?, force?}
+  POST   /materialize                              {runs: [run ids], dataset_version, match_configs?: [spec|{..}], dry_run?, force?,
+                                                   signatures?}  (signatures: also fp_signature, FP trace signatures + clusters)
 """
 from __future__ import annotations
 
@@ -95,7 +96,8 @@ def _handle(app, method, parts, query, body):
             cfgs.append(MatchConfig.parse(c) if isinstance(c, str) else MatchConfig.from_dict(c))
         req = MaterializeRequest(runs=runs, dataset_version=check_dataset_version(b.get("dataset_version") or ""),
                                  evidence_dir=ed, runs_dir=app.store.runs_dir, match_configs=cfgs or [MatchConfig()],
-                                 dry_run=bool(b.get("dry_run")), force=bool(b.get("force")))
+                                 dry_run=bool(b.get("dry_run")), force=bool(b.get("force")),
+                                 signatures=bool(b.get("signatures")), workspace_root=app.workspace_root)
         return materialize(req)
     if parts == ["datasets"]:
         _only(method, "GET")

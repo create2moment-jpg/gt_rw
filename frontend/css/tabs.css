@@ -122,3 +122,29 @@
 .xi-heat thead th { position: sticky; top: 0; background: var(--bg-2); }
 .xi-heat td.xi-assigned { outline: 2px solid var(--select); outline-offset: -2px; font-weight: 700; }
 @media (max-width: 1100px) { .xp-grid { grid-template-columns: 1fr; } }
+/* W20 similar FPs / FP clusters, W21 trace diff (FP Backtrace, Sparse Internals) */
+.xp-sim { display: inline-flex; align-items: center; gap: 4px; font: var(--fs-sm) var(--font-mono); }
+.xp-sim-bar { display: inline-block; width: 46px; height: 7px; background: var(--bg-3); border-radius: 2px; overflow: hidden; }
+.xp-sim-bar > span { display: block; height: 100%; background: var(--accent); }
+.xp-sim-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+.xp-diff { display: grid; gap: 4px; }
+.xp-diff-row { display: grid; grid-template-columns: 130px 80px 36px minmax(0, 1fr); gap: 6px; align-items: center; font-size: var(--fs-sm); }
+.xp-diff-title { font-weight: 600; }
+.xp-diff-sum { color: var(--text-dim); }
+@media (max-width: 700px) { .xp-diff-row { grid-template-columns: 1fr 60px; } .xp-diff-sum { grid-column: 1 / -1; } }
+/* W19 What-if (live what-if replay, tabs/ext/whatif.js) */
+.wi-grid { display: grid; grid-template-columns: minmax(360px, 440px) minmax(0, 1fr); gap: 8px; align-items: start; }
+.wi-left, .wi-right { display: grid; gap: 8px; min-width: 0; }
+.wi-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.wi-row input[type=range] { width: 120px; }
+.wi-bev { height: 420px; position: relative; }
+.wi-bev .bev { height: 100%; }
+.wi-pending { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 6px; }
+.wi-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border: 1px solid var(--border); border-radius: 10px; font-size: var(--fs-sm); background: var(--bg-3); }
+.wi-x { border: none; background: none; color: var(--text-dim); cursor: pointer; padding: 0 2px; font-size: var(--fs-sm); }
+.wi-x:hover { color: var(--fp); }
+.wi-legend { display: flex; gap: 10px; font-size: var(--fs-sm); margin-top: 4px; }
+.wi-summary { font-size: var(--fs-sm); margin-bottom: 4px; }
+.wi-kind { font: var(--fs-xs) var(--font-mono); padding: 0 4px; border-radius: 3px; background: var(--bg-3); white-space: nowrap; }
+.wi-appeared { color: var(--tp); } .wi-vanished { color: var(--fp); } .wi-matching_changed { color: var(--warn); }
+@media (max-width: 1100px) { .wi-grid { grid-template-columns: 1fr; } }

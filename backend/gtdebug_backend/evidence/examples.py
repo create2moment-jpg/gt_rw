@@ -106,6 +106,23 @@ EXAMPLES: list[dict] = [
             "WHERE ignore = 0 GROUP BY manual, class"},
     {"id": "provenance", "category": "meta", "title": "Provenance: versions, sources, stage cache keys",
      "sql": "SELECT key, value_json FROM provenance"},
+    {"id": "fp_clusters", "category": "fp", "title": "FP clusters by trace signature (needs --signatures)",
+     "sql": "SELECT s.model_id, s.cluster_rank, s.cluster_id, s.cluster_label, COUNT(*) AS n_fp,\n"
+            "  ROUND(AVG(s.kind = 'measured'), 2) AS measured_share, ROUND(AVG(f.distance_m), 1) AS mean_distance_m,\n"
+            "  ROUND(AVG(abs(f.ego_yaw_rate_deg_s) > 3), 2) AS turning_share\n"
+            "FROM fp_signature s JOIN fp_forensics f ON f.eval_key = s.eval_key\n"
+            f"WHERE s.match_config_id = {C}\nGROUP BY s.model_id, s.cluster_id ORDER BY s.model_id, s.cluster_rank"},
+    {"id": "fp_signature_factors", "category": "fp", "title": "Top backtrace factor per FP with the dominant sensor (needs --signatures)",
+     "sql": "SELECT model_id, top_factor, dominant_sensor, slot_group, COUNT(*) AS n_fp,\n"
+            "  ROUND(AVG(logit_margin_to_thr), 3) AS mean_logit_margin, ROUND(AVG(kept_by_boost), 2) AS kept_by_boost_share\n"
+            f"FROM fp_signature WHERE match_config_id = {C}\nGROUP BY model_id, top_factor, dominant_sensor, slot_group\n"
+            "ORDER BY n_fp DESC"},
+    {"id": "fp_signature_radar_far", "category": "fp", "title": "Radar-driven FPs beyond 60 m with their frame ego motion (needs --signatures)",
+     "sql": "SELECT s.model_id, s.seq_id, s.frame_index, s.det_id, p.score, p.distance_m, s.radar_ablation_drop,\n"
+            "  s.radar_points_in_box, fs.ego_speed_m_s, fs.ego_yaw_rate_deg_s\nFROM fp_signature s\n"
+            "JOIN prediction p ON p.pred_key = s.pred_key\n"
+            "JOIN frame_state fs ON fs.seq_id = s.seq_id AND fs.frame_index = s.frame_index\n"
+            "WHERE s.top_factor = 'radar_driven' AND p.distance_m > 60 ORDER BY p.score DESC"},
     {"id": "matches_cost", "category": "meta", "title": "Match statuses and costs per configuration",
      "sql": "SELECT match_config_id, model_id, status, COUNT(*) AS n, ROUND(AVG(dist_m), 3) AS mean_dist_m\nFROM match\n"
             "GROUP BY match_config_id, model_id, status"},

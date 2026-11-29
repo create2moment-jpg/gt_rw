@@ -7,6 +7,9 @@ Stages and their content/version cache keys (stage_cache table):
 - ``pred:<model>``: model + predictions + frame coverage. Key = dataset key + bundle content hash + extractor version.
 - ``eval:<model>:<match_config>``: match + evaluation_record + fp_forensics. Key = pred key + match config +
   matcher/evaluator/enrichment versions and params.
+- ``sig:<model>:<match_config>`` (only with ``signatures``/--signatures): fp_signature = the FP backtrace signature
+  and FP cluster of every FP record. Key = eval key + explain SIGNATURE_VERSION + SIGNATURE_STAGE_VERSION + cluster
+  parameters. Recomputing an evaluation stage deletes its signatures (they reference its eval keys).
 A stage whose key is unchanged is not recomputed (no re-matching, no re-extraction). Bundles added later must
 show exactly the dataset's scene for every frame they cover (scene hash check), so all models are evaluated
 against one GT.
@@ -21,7 +24,10 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable
 
-from . import MANIFEST_SCHEMA, versions
+from . import MANIFEST_SCHEMA, SIGNATURE_STAGE_VERSION, versions
+from ..explain.signature import SIGNATURE_VERSION, batch_signatures
+from ..explain.similarity import DEFAULT_THRESHOLD, DEFAULT_WEIGHTS, cluster, summarize_clusters
+from ..hypotheses import Params
 from .dataset import BundleDatasetAdapter, RunBundle
 from .domain import (ConflictError, EnrichmentParams, EvidenceError, ExtractionParams, MatchConfig, NotFoundError,
                      check_dataset_version, fingerprint, sha256_text)
@@ -32,6 +38,7 @@ from .matching import FrameMatchingEngine
 from .schema import DatasetSchema
 from .stores import DB_NAME, SQLiteEvidenceStore, utcnow
 
+WS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 _locks: dict[str, threading.Lock] = {}
 _locks_guard = threading.Lock()
 
@@ -53,6 +60,9 @@ class MaterializeRequest:
     hash_mode: str = "full"
     extraction: ExtractionParams = field(default_factory=ExtractionParams)
     enrichment: EnrichmentParams = field(default_factory=EnrichmentParams)
+    signatures: bool = False                 # also materialise fp_signature (sig:<model>:<config> stages)
+    signature_threshold: float = DEFAULT_THRESHOLD
+    workspace_root: str | None = None        # knowledge base for sensor hints (default: this workspace)
 
 
 def dataset_dir(evidence_dir: str, dv: str) -> str:
@@ -172,11 +182,19 @@ class Materializer:
             pfp = fingerprint("pred", ds_fp, ch["sha256"], versions()["extractor"], self.extractor.params())
             pred_fps[b.model_id] = pfp
             plan.append((f"pred:{b.model_id}", pfp, "prediction", b, None))
+        eval_fps = {}
         for b in bundles:
             for c in cfgs:
                 enr = FpEnricher(c, req.enrichment, req.extraction.density_radius_m)
                 efp = fingerprint("eval", pred_fps[b.model_id], c.to_dict(), versions(), enr.params())
+                eval_fps[(b.model_id, c.id)] = efp
                 plan.append((f"eval:{b.model_id}:{c.id}", efp, "evaluation", b, c))
+        if req.signatures:
+            for b in bundles:
+                for c in cfgs:
+                    sfp = fingerprint("sig", eval_fps[(b.model_id, c.id)], SIGNATURE_VERSION, SIGNATURE_STAGE_VERSION,
+                                      self._sig_params())
+                    plan.append((f"sig:{b.model_id}:{c.id}", sfp, "signature", b, c))
 
         report = {"dataset_version": dv, "dry_run": req.dry_run, "db": dbp, "manifest_path": mpath, "stages": [],
                   "gt_source": gt_src.model_id if gt_src else existing["gt_source"]}
@@ -221,6 +239,8 @@ class Materializer:
                                            "num_frames": len(mframes), "num_predictions": n,
                                            "is_gt_source": int(b.model_id == report["gt_source"])})
                         details = {"prediction": n, "model_frame": len(mframes)}
+                    elif kind == "signature":
+                        details = self._signatures(store, b, c)
                     else:
                         if obj_cache is None:
                             obj_cache, frame_cache = store.objects_by_frame(), store.frames()
@@ -251,6 +271,7 @@ class Materializer:
     def _evaluate(self, store: SQLiteEvidenceStore, b: RunBundle, cfg: MatchConfig, objs, frames) -> dict:
         model = b.model_id
         store.write_match_config(cfg)
+        store.delete_signatures(model, cfg.id)   # they reference this stage's eval keys
         for t in ("fp_forensics", "evaluation_record", "match"):
             store.conn.execute(f'DELETE FROM "{t}" WHERE model_id = ? AND match_config_id = ?', (model, cfg.id))
         key = store.next_key("evaluation_record", "eval_key")
@@ -279,6 +300,76 @@ class Materializer:
                                    "hyp": b.hypothesis_inputs(seq, index), "mss": bf.get("memory_selected_slots")})
             forensics.extend(enricher.enrich_sequence(seq_frames))
         return store.replace_evaluation(model, cfg.id, matches, records, forensics)
+
+    # ---- signature stage
+    @staticmethod
+    def _sig_manifest(conn) -> dict:
+        """manifest.signatures (only when a sig: stage exists, so stores without signatures keep their manifest)."""
+        st = {}
+        for stage, details in conn.execute("SELECT stage, details_json FROM stage_cache WHERE stage LIKE 'sig:%' ORDER BY stage"):
+            try:
+                st[stage] = json.loads(details or "{}")
+            except ValueError:
+                st[stage] = {}
+        if not st:
+            return {}
+        return {"signatures": {"signature_version": SIGNATURE_VERSION, "stage_version": SIGNATURE_STAGE_VERSION,
+                               "distance_weights": DEFAULT_WEIGHTS, "stages": st,
+                               "definition": "features/fp_population.md; explain/signature.py, explain/similarity.py"}}
+
+    def _sig_params(self) -> dict:
+        return {"threshold": float(self.req.signature_threshold), "weights": DEFAULT_WEIGHTS}
+
+    def _signatures(self, store: SQLiteEvidenceStore, b: RunBundle, cfg: MatchConfig) -> dict:
+        recs = store.fp_records(b.model_id, cfg.id)
+        p = Params(dist_thr=cfg.dist_thr_m, score_thr=cfg.score_thr)
+        res = batch_signatures(b.run, p, self.req.workspace_root or WS,
+                               targets=[(x["seq_id"], x["frame_index"], x["det_id"]) for x in recs], max_n=10 ** 9)
+        sigs = res["signatures"]
+        thr = float(self.req.signature_threshold)
+        cl = cluster(sigs, DEFAULT_WEIGHTS, thr, p.dist_thr, p.loc_max)
+        summ = summarize_clusters(sigs, cl, DEFAULT_WEIGHTS, thr)
+        cof = {}
+        for c in summ["clusters"]:
+            for k in c["members"]:
+                cof[k] = c
+        rec_of = {(x["seq_id"], x["frame_index"], x["det_id"]): x for x in recs}
+        rows = []
+        for sg in sigs:
+            x = rec_of[(sg["seq_id"], sg["index"], sg["det_id"])]
+            f = sg["factors"]
+            sh = sg["sensor_share"] or {}
+            ad = sg["ablation_drop"] or {}
+            c = cof.get(f"{sg['seq_id']}/{sg['index']}/{sg['det_id']}")
+            rows.append({
+                "eval_key": x["eval_key"], "match_config_id": cfg.id, "model_id": b.model_id, "seq_id": sg["seq_id"],
+                "frame_index": sg["index"], "pred_key": x["pred_key"], "det_id": sg["det_id"], "query_slot": sg["slot"],
+                "signature_version": SIGNATURE_VERSION, "kind": sg["kind"], "explain_captured": sg["explain_captured"],
+                "trace_status": sg["status"], "top_factor": sg["top_factor"],
+                "top_weight": f[0]["weight"] if f else None, "top_basis": f[0]["basis"] if f else None,
+                "factor_2": f[1]["code"] if len(f) > 1 else None, "factor_2_weight": f[1]["weight"] if len(f) > 1 else None,
+                "factor_3": f[2]["code"] if len(f) > 2 else None, "factor_3_weight": f[2]["weight"] if len(f) > 2 else None,
+                "factors_json": f, "dominant_sensor": sg["dominant_sensor"], "dominant_share": sg["dominant_share"],
+                "sensor_share_source": sg["sensor_share_source"], "camera_share": sh.get("camera"),
+                "lidar_share": sh.get("lidar"), "radar_share": sh.get("radar"),
+                "camera_ablation_drop": ad.get("camera"), "lidar_ablation_drop": ad.get("lidar"),
+                "radar_ablation_drop": ad.get("radar"), "match_margin": sg["match_margin"],
+                "match_decided_by": sg["match_decided_by"], "match_self_won": sg["match_self_won"],
+                "never_assigned": sg["never_assigned"], "logit_margin_to_thr": sg["logit_margin_to_thr"],
+                "rank": sg["rank"], "rank_margin_to_k": sg["rank_margin_to_k"], "class_margin": sg["class_margin"],
+                "slot_group": sg["slot_group"], "is_memory": sg["is_memory"], "kept_by_boost": sg["kept_by_boost"],
+                "ancestor_kept_by_boost": sg["ancestor_kept_by_boost"], "lineage_gt_lost": sg["lineage_gt_lost"],
+                "cross_layer": sg["cross_layer"], "sattn_share": sg["sattn_share"],
+                "nearest_same_gt_dist_m": sg["nearest_same_gt_dist_m"], "lidar_points_in_box": sg["lidar_points"],
+                "radar_points_in_box": sg["radar_points"], "points_in_box_json": sg["points_in_box"],
+                "track_lifetime_frames": sg["track_lifetime_frames"],
+                "cluster_id": c["id"] if c else None, "cluster_label": c["label"] if c else None,
+                "cluster_rank": c["rank"] if c else None, "cluster_size": c["n"] if c else None,
+                "planted_cause": sg["planted_cause"],
+                "signature_json": {k: v for k, v in sg.items() if k != "run"}})
+        n = store.replace_signatures(b.model_id, cfg.id, rows)
+        return {**n, "fp_records": len(recs), "errors": len(res["errors"]), "clusters": summ["n_clusters"],
+                "explain_captured": int(res["explain_captured"]), "threshold": thr}
 
     # ---- existing database
     @staticmethod
@@ -337,6 +428,7 @@ class Materializer:
             "extraction_params": self.extractor.params(), "enrichment_params": {k: v for k, v in enr.params().items()},
             "sources": sources, "match_configs": cfgs, "stages": stages,
             "tables": {k: v for k, v in store.table_counts().items() if k != "provenance"},
+            **self._sig_manifest(conn),
             "storage": {"engine": "sqlite", "file": DB_NAME, "sqlite_version": sqlite3.sqlite_version},
         }
         if old and {k: v for k, v in m.items() if k != "updated"} == {k: v for k, v in old.items() if k != "updated"}:

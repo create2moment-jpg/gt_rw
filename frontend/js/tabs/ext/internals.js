@@ -6,12 +6,13 @@
  * DN noisy vs predicted centres in BEV with error per noise level and class, score histogram per slot group.
  * Run view (cached server aggregate): funnel per frame, score / logit histograms per slot group, contribution shares
  * per map/layer/class/distance, OOB rates, assignment switches, cost-term histograms, DN error vs noise per class,
- * kept-by-boost rate and FP share, top factor per FP and (synthetic) planted-cause recovery.
+ * kept-by-boost rate and FP share, top factor per FP and (synthetic) planted-cause recovery, and the FP clusters by
+ * trace signature (W20: counts, share, cohort context, examples, open as cohort).
  * Backend: /api/x/explain/ (ext/explain.py). Missing capabilities render as explained empty states.
  */
 import { h, clear, fmt, fmtPct, isAbortError } from '../../core/util.js';
 import { palette, withAlpha, classColor } from '../../core/colors.js';
-import { card, empty, errorBox, loading, segmented, kv, simpleTable, badge } from '../../components/ui.js';
+import { card, empty, errorBox, loading, segmented, kv, simpleTable, badge, toast } from '../../components/ui.js';
 import { createChart } from '../../components/charts.js';
 import { BevCanvas } from '../../components/BevCanvas.js';
 import { frameBevItems } from '../../components/scene.js';
@@ -19,6 +20,8 @@ import { watchFrame, stateOverlay, applyPick } from '../_shared.js';
 import { ExplainApi } from './explain_api.js';
 import { funnelView, groupColor } from './explain_views.js';
 import { assignmentCells, dnRows, dnSegments, factorDistribution, flattenGrid, normaliseHists, plantedRows } from './internals_logic.js';
+import { clusterRows, cohortFromFps, cohortIdFor, datasetForRun } from './explain_population.js';
+import { EvidenceApi } from './cohorts_api.js';
 
 /** @typedef {import('../registry.js').AppContext} AppContext */
 /** @typedef {import('../../api/data.js').FrameBundle} FrameBundle */
@@ -160,6 +163,55 @@ export function mount(root, ctx) {
     }
   };
 
+  // ------------------------------------------------------------------ FP clusters (W20)
+  /** @param {string} run @param {any} row */
+  const clusterCohort = async (run, row) => {
+    const eapi = new EvidenceApi(ctx.client);
+    try {
+      const dv = datasetForRun(await eapi.datasets(), run);
+      if (!dv) { toast(`Run ${run} is not in any evidence dataset: materialise it in Query & Cohorts first`, 'error'); return; }
+      const title = `FP cluster ${row.rank}: ${row.label}`;
+      const body = cohortFromFps(row.members, run, title);
+      const c = await eapi.saveCohort(dv, cohortIdFor('fp_cluster', `${run}_${row.id}`), body);
+      Object.assign(ctx.tabState('cohorts'), { dv, view: 'metrics', where: body.where, fpWhere: body.fp_where, fpMode: 'predicate', cohortTitle: title, models: [run, ''] });
+      toast(`Saved cohort ${c.id} (${body.n} FPs${body.truncated ? ', truncated' : ''}) in ${dv}`);
+      ctx.navigate('cohorts');
+    } catch (e) {
+      toast(String(/** @type {any} */ (e).message || e), 'error');
+    }
+  };
+
+  /** @param {FrameBundle} b */
+  const clusterCard = (b) => {
+    const host = h('div', null, loading('Clustering the FPs by trace signature…'));
+    const c = card('FP clusters by trace signature', host, { kind: 'correlation', subtitle: 'W20' });
+    c.style.gridColumn = '1 / -1';
+    api.clusters(b.run, th()).then((res) => {
+      if (bundle !== b) return;
+      clear(host);
+      const rows = clusterRows(res);
+      const P = res.planted;
+      host.append(...[
+        h('div', { class: `xp-verdict ${res.explain_captured ? 'xp-measured' : 'xp-hypothesis'}` },
+          `${res.n_fp} FPs in ${res.n_clusters} clusters (merge threshold ${res.threshold}); ${res.kind_counts.measured} measured, ${res.kind_counts.hypothesis} hypothesis-only top factors.`,
+          P ? ` Planted causes: min purity ${Math.round(100 * P.min_purity)}%, mean completeness ${Math.round(100 * P.mean_completeness)}%.` : ''),
+        res.explain_captured ? null : h('div', { class: 'hint xp-hypothesis-text' }, res.label),
+        rows.length ? h('div', { class: 'xi-heat-wrap' }, simpleTable(['#', 'cluster', 'FPs', 'share', 'measured', 'context', 'examples', ...(P ? ['planted'] : []), ''], rows.map((r) => [
+          String(r.rank), h('span', { title: r.id }, r.label), String(r.n),
+          h('span', { class: 'xp-sim' }, h('span', { class: 'xp-sim-bar' }, h('span', { style: `width:${r.pct}%` })), `${r.pct}%`),
+          `${Math.round(100 * (r.measured || 0))}%`, h('span', { class: 'hint' }, r.context),
+          h('span', { style: 'display:inline-flex;flex-wrap:wrap;gap:2px 8px' }, ...r.examples.map((/** @type {any} */ e) => h('button', { class: 'link', title: `${e.why}: open in FP Backtrace`, onclick: () => ctx.navigate('explain', e.patch) }, e.why.split(' ')[0]))),
+          ...(P ? [r.planted ? `${r.planted}${r.purity !== null ? ` (purity ${Math.round(100 * r.purity)}%)` : ''}` : '—'] : []),
+          h('button', { class: 'btn btn-sm', title: 'Save the cluster\'s FPs as a cohort (Query & Cohorts)', onclick: () => clusterCohort(b.run, r) }, 'cohort')]), { cls: 'compact' })) : empty('No FPs'),
+        h('div', { class: 'hint' }, `Signatures: ${res.signature_version}, ${res.cache && res.cache.hit ? 'cached' : 'computed'}. Clusters = (top factor, dominant sensor, slot group, near-GT bucket) groups merged by average signature distance; examples: highest score, longest-lived, median score, typical. features/fp_population.md.`)].filter(Boolean));
+    }).catch((err) => {
+      if (isAbortError(err)) return;
+      clear(host);
+      host.append(errorBox(err));
+    });
+    return c;
+  };
+
   // ------------------------------------------------------------------ run view
   /** @param {FrameBundle} b @param {any} R */
   const renderRun = (b, R) => {
@@ -188,6 +240,7 @@ export function mount(root, ctx) {
         series: [{ name: 'measured', values: rows.map((r) => r.measured), color: pal.accent }, { name: 'hypothesis', values: rows.map((r) => r.n - r.measured), color: withAlpha(pal.warn, 0.7) }] }, { height: 18 * rows.length + 20 });
       bag.push(() => c.destroy());
     } else content.append(missingCard(FF, 'Top factor per FP'));
+    if (R.has_gt) content.append(clusterCard(b));
     const P = plantedRows(R.planted);
     if (P.length) {
       content.append(card('Planted causes recovered by the backtrace (synthetic)', [

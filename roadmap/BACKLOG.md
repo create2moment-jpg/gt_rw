@@ -184,7 +184,7 @@ How to integrate: [../integration_package/README.md](../integration_package/READ
 Everything up to W18 is post-hoc: a bundle is captured, then inspected. These items close the loop between
 looking and testing a hypothesis. Ranked by expected difference in day-to-day debugging.
 
-### W19. Live what-if replay (interventions) 🔵
+### W19. Live what-if replay (interventions) ✅ synthetic; real model server needs GPU validation L0-L6
 - **Why:** the FP backtrace says "lidar drove it" or "it lost matching on the box term"; the next question is always
   "what if…". Today that needs a new capture run.
 - **Scope:** a localhost replay server on the model machine holding the model and the cached head inputs of the
@@ -197,13 +197,13 @@ looking and testing a hypothesis. Ranked by expected difference in day-to-day de
   vanish / move, score deltas, matching changes); the model server never writes outside its output root, binds to
   127.0.0.1 only, and asserts weights unchanged.
 
-### W20. FP population search by trace signature 🔵
+### W20. FP population search by trace signature ✅ synthetic
 - **Why:** one explained FP becomes actionable when you know it is one of 300 of the same kind.
 - **Scope:** materialise each FP's trace factors (and key measured values) into the evidence store; "find similar"
   from a trace; FP clusters by signature with counts, examples and cohort context (distance, class, ego motion).
 - **Acceptance:** from a trace, one click lists similar FPs across the run/dataset; cluster table per run.
 
-### W21. Trace diff between two runs (regression explanation) 🔵
+### W21. Trace diff between two runs (regression explanation) ✅ synthetic
 - **Why:** "why does checkpoint B produce this FP and A not?"
 - **Scope:** align the same object/slot region across runs A/B and diff the evidence chain link by link
   (contributions, matching margins, funnel, memory).

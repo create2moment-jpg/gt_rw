@@ -8,10 +8,15 @@
  * Target: the store's selected detection of this frame, else the selected query slot, else the highest-score FP.
  * Measured evidence (captured tensors, ablations, metric matching) and hypotheses (rules) are styled differently;
  * missing links say which capture flag would provide them. Backend: /api/x/explain/ (ext/explain.py).
+ *
+ * W20 "Similar FPs" card: FPs of the run ranked by trace-signature distance, the target's FP cluster, "open as cohort"
+ * (saved cohort in Query & Cohorts). W21 "Diff vs run B" mode: the same object aligned in the global run B and the
+ * evidence chain diffed link by link ("what changed", ranked by magnitude). Compare's improved / regressed rows hand
+ * over to this mode (tab state: mode 'diff', bDet + bFor).
  */
 import { h, clear, fmt, fmtVec, isAbortError } from '../../core/util.js';
 import { palette, statusColor } from '../../core/colors.js';
-import { card, empty, errorBox, loading, badge, kv, simpleTable } from '../../components/ui.js';
+import { card, empty, errorBox, loading, badge, kv, simpleTable, segmented, toast } from '../../components/ui.js';
 import { samplingCard } from '../../components/evidence.js';
 import { className } from '../../core/frameIndex.js';
 import { watchFrame, stateOverlay, applyPick, slotBadge } from '../_shared.js';
@@ -21,6 +26,8 @@ import {
   needsText, pickDetection, stepFp, waterfallSteps,
 } from './explain_logic.js';
 import { cutStrip, factorList, funnelView, groupColor, lineageChain, marginTable, signedBarsView, sparkView, waterfallView } from './explain_views.js';
+import { cohortFromFps, cohortIdFor, datasetForRun, diffQuery, diffRows, similarRows } from './explain_population.js';
+import { EvidenceApi } from './cohorts_api.js';
 
 /** @typedef {import('../registry.js').AppContext} AppContext */
 /** @typedef {import('../../api/data.js').FrameBundle} FrameBundle */
@@ -30,6 +37,7 @@ const LINK_NUM = { outcome: 1, output: 2, origin: 3, layers: 4, looked: 5, saw: 
 /** @param {HTMLElement} root @param {AppContext} ctx */
 export function mount(root, ctx) {
   const ts = ctx.tabState('explain');
+  ts.mode = ts.mode || 'trace';
   const api = new ExplainApi(ctx.client.base || '');
   /** @type {FrameBundle | null} */
   let bundle = null;
@@ -84,7 +92,12 @@ export function mount(root, ctx) {
     const detIn = /** @type {HTMLInputElement} */ (h('input', { type: 'number', class: 'num', min: '0', step: '1', style: 'width:70px', placeholder: 'det', value: cur ?? '', 'aria-label': 'Detection id' }));
     detIn.addEventListener('change', () => { const v = Number(detIn.value); if (Number.isInteger(v) && b.fi.detById.has(v)) applyPick(ctx, b, { type: 'det', id: v }); });
     const go = (/** @type {number} */ dlt) => { const id = stepFp(fps, cur, dlt); if (id !== null) applyPick(ctx, b, { type: 'det', id }); };
+    const rb = s.runB && s.runB !== b.run ? s.runB : null;
     toolbar.append(
+      segmented([{ value: 'trace', label: 'trace' }, { value: 'diff', label: rb ? `diff vs ${rb}` : 'diff vs run B' }], ts.mode, (v) => {
+        if (v === 'diff' && !rb) { toast('Pick a run B in the header (global run B) to diff against', 'error'); renderToolbar(); return; }
+        ts.mode = v; renderToolbar(); load();
+      }, 'Explain mode'),
       h('span', { class: 'fb-label' }, 'explain'), sel, detIn,
       h('button', { class: 'btn btn-sm', title: 'Previous FP (higher score)', onclick: () => go(-1) }, '◀ FP'),
       h('button', { class: 'btn btn-sm', title: 'Next FP (lower score)', onclick: () => go(1) }, 'FP ▶'),
@@ -109,6 +122,24 @@ export function mount(root, ctx) {
     if (ctl) ctl.abort();
     ctl = new AbortController();
     const signal = ctl.signal;
+    const st = ctx.store.getState();
+    const runB = st.runB && st.runB !== b.run ? st.runB : null;
+    if (ts.mode === 'diff' && runB) {
+      timeline.append(loading(`Aligning the object in ${runB} and diffing the evidence chains…`));
+      const hand = ts.bFor && ts.bFor.run === b.run && ts.bFor.runB === runB && ts.bFor.seq === b.seq && ts.bFor.frame === b.index && ts.bFor.det === t.det ? ts.bDet : null;
+      api.diff(b.run, b.seq, b.index, diffQuery(t, runB, hand, th()), { signal }).then((d) => {
+        if (signal.aborted || bundle !== b) return;
+        trace = null;
+        renderToolbar();
+        renderDiff(d);
+      }).catch((err) => {
+        if (isAbortError(err)) return;
+        clear(timeline);
+        timeline.append(errorBox(err, () => load()));
+      });
+      return;
+    }
+    if (ts.mode === 'diff') ts.mode = 'trace';
     timeline.append(loading('Tracing back…'));
     api.trace(b.run, b.seq, b.index, { ...(t.det !== null ? { det: t.det } : { slot: t.slot }), ...th() }, { signal }).then((tr) => {
       if (signal.aborted || bundle !== b) return;
@@ -154,6 +185,8 @@ export function mount(root, ctx) {
         h('ul', { class: 'xp-list' }, ...tr.findings.map((/** @type {any} */ f) => h('li', { title: f.ref }, h('span', { class: 'mono' }, f.id), ` ${f.title || ''} `, h('span', { class: 'dim' }, `(${f.source}${f.status ? ', ' + f.status : ''})`))))) : null,
       h('div', { class: 'hint' }, 'Weights compare factors within this trace. Measured = ablation / contribution / matching / captured tensors; hypothesis = a rule on observations.'),
     ], { kind: top && top.kind === 'measured' ? 'observation' : 'hypothesis', subtitle: `${(tr.factors || []).length} factor(s)` }));
+
+    if (det) head.append(similarCard(b, tr));
 
     // ---- timeline
     for (const l of links) {
@@ -303,13 +336,104 @@ export function mount(root, ctx) {
   /** @param {any} tr @param {string} id */
   const by = (tr, id) => { const l = (tr.links || []).find((/** @type {any} */ x) => x.id === id); return l ? l.data : null; };
 
+  /**
+   * Save a set of FPs as a cohort in the first evidence dataset that contains the run, then open Query & Cohorts.
+   * @param {string} run @param {{seq_id: string, index: number, det_id: number}[]} items @param {string} title @param {string} idKey
+   */
+  const openCohort = async (run, items, title, idKey) => {
+    const eapi = new EvidenceApi(ctx.client);
+    try {
+      const dv = datasetForRun(await eapi.datasets(), run);
+      if (!dv) { toast(`Run ${run} is not in any evidence dataset: materialise it in Query & Cohorts (Materialise) first`, 'error'); return; }
+      const body = cohortFromFps(items, run, title);
+      const c = await eapi.saveCohort(dv, cohortIdFor('fp', idKey), body);
+      Object.assign(ctx.tabState('cohorts'), { dv, view: 'metrics', where: body.where, fpWhere: body.fp_where, fpMode: 'predicate', cohortTitle: title, models: [run, ''] });
+      toast(`Saved cohort ${c.id} (${body.n} FPs${body.truncated ? ', truncated' : ''}) in ${dv}`);
+      ctx.navigate('cohorts');
+    } catch (e) {
+      toast(String(/** @type {any} */ (e).message || e), 'error');
+    }
+  };
+
+  /** "Similar FPs" card (W20): loads asynchronously. @param {FrameBundle} b @param {any} tr */
+  const similarCard = (b, tr) => {
+    const host = h('div', null, loading('Ranking the run\'s FPs by trace signature (first call traces every FP)…'));
+    const c = card('Similar FPs (trace signature)', host, { kind: 'correlation', subtitle: 'W20' });
+    const det = tr.detection;
+    api.similar(b.run, b.seq, b.index, { det: det.id, n: 60, ...th() }).then((res) => {
+      if (bundle !== b || !trace || trace.detection !== det) return;
+      clear(host);
+      const rows = similarRows(res).slice(0, 12);
+      const within = (res.similar || []).filter((/** @type {any} */ x) => x.distance <= res.threshold);
+      const cohortItems = [{ seq_id: b.seq, index: b.index, det_id: det.id }, ...(within.length ? within : (res.similar || []).slice(0, 12))];
+      const cl = res.cluster;
+      host.append(...[
+        h('div', { class: `xp-verdict ${res.explain_captured ? 'xp-measured' : 'xp-hypothesis'}` },
+          h('b', null, `${res.n_within} similar FP(s)`), ` within distance ${res.threshold} of ${res.n_total} other FPs in ${b.run}`,
+          cl ? h('span', null, ` · cluster `, h('b', null, cl.label), ` (${cl.n} FPs, ${Math.round(100 * (cl.share || 0))}% of all)`) : null),
+        res.explain_captured ? null : h('div', { class: 'hint xp-hypothesis-text' }, `${res.label}.`),
+        rows.length ? simpleTable(['FP', 'distance', 'top factor', 'shared factors', 'sensor', 'slots', ...(rows.some((r) => r.planted) ? ['planted'] : [])], rows.map((r) => [
+          h('button', { class: 'link', title: 'Explain this FP', onclick: () => ctx.store.set(r.patch) }, r.label + (r.sameFrame ? ' (this frame)' : '')),
+          h('span', { class: 'xp-sim' }, h('span', { class: 'xp-sim-bar' }, h('span', { style: `width:${r.pct}%` })), r.distance.toFixed(3)),
+          h('span', { class: r.kind === 'measured' ? '' : 'xp-hypothesis-text' }, r.top), r.shared.join(', ') || '—', r.sensor, r.group,
+          ...(rows.some((x) => x.planted) ? [r.planted || '—'] : [])]), { cls: 'compact' }) : empty('No other FPs in this run'),
+        h('div', { class: 'xp-sim-actions' },
+          h('button', { class: 'btn btn-sm btn-primary', title: 'Save this FP and its similar FPs as a cohort (Query & Cohorts)', onclick: () => openCohort(b.run, cohortItems, `FPs similar to ${b.seq}/${b.index} det ${det.id}`, `similar_${b.seq}_${b.index}_${det.id}`) },
+            `Open as cohort (${cohortItems.length})`),
+          h('button', { class: 'btn btn-sm', title: 'FP clusters of the run (Sparse Internals, run aggregates)', onclick: () => { ctx.tabState('internals').view = 'run'; ctx.navigate('internals'); } }, 'FP clusters →')),
+        h('div', { class: 'hint' }, `Distance = weighted factor-vector cosine, top-factor match, sensor shares and key measured values (weights ${Object.entries(res.weights || {}).map(([k, v]) => `${k} ${v}`).join(', ')}); features/fp_population.md.`)].filter(Boolean));
+    }).catch((err) => {
+      if (isAbortError(err)) return;
+      clear(host);
+      host.append(errorBox(err));
+    });
+    return c;
+  };
+
+  /** Diff view (W21). @param {any} d */
+  const renderDiff = (d) => {
+    bag.forEach((f) => f()); bag = [];
+    clear(head); clear(timeline); clear(side);
+    if (!bundle) return;
+    const b = bundle;
+    const al = d.alignment || {};
+    const sideTxt = (/** @type {any} */ x, /** @type {string} */ run) => x ? `${run}: ${x.det_id !== null ? `det ${x.det_id}` : 'not decoded'} · slot ${x.slot} · ${x.status} · score ${fmt(x.score, 3)} · top factor ${x.top_factor || '—'}` : `${run}: no counterpart`;
+    head.append(h('div', { class: 'xp-target' }, h('span', { class: 'xp-title' }, 'Trace diff'), badge(al.method || 'none', al.aligned ? 'tp' : 'fp'),
+      h('span', { class: 'hint' }, `frame ${b.seq}/${b.index} · aligned ${al.aligned ? `by ${al.method}${al.dist_m !== null && al.dist_m !== undefined ? ` (${fmt(al.dist_m, 2)} m)` : ''}` : 'failed'} · radius ${al.radius_m} m · GT paired by ${al.gt_paired_by}`)));
+    head.append(card('What changed A → B', [
+      h('div', { class: 'xp-verdict xp-measured' }, d.headline || ''),
+      kv([['A', sideTxt(d.a, d.run_a)], ['B', sideTxt(d.b, d.run_b)]]),
+    ], { kind: 'observation', subtitle: d.version }));
+    const R = diffRows(d);
+    if (R.ranked.length) {
+      timeline.append(card('Evidence chain links ranked by change magnitude', h('div', { class: 'xp-diff' }, ...R.ranked.map((x) => h('div', { class: 'xp-diff-row' },
+        h('span', { class: 'xp-diff-title' }, x.title), h('span', { class: 'xp-factor-bar' }, h('span', { style: `width:${Math.max(2, x.pct)}%` })),
+        h('span', { class: 'xp-factor-w' }, fmt(x.magnitude, 2)), h('span', { class: 'xp-diff-sum' }, x.summary)))),
+      { kind: 'observation', subtitle: `${R.ranked.length} link(s) changed${R.unchanged.length ? `; unchanged: ${R.unchanged.join(', ')}` : ''}` }));
+      timeline.append(card('Top changes', simpleTable(['link', 'what', 'A', 'B', 'Δ', 'magnitude'], R.changes.map((c) => [c.link, c.label, c.a, c.b, c.delta, fmt(c.magnitude, 2)]), { cls: 'compact' }),
+        { kind: 'observation', subtitle: 'magnitude = |Δ| / scale or a fixed weight for flips (reading order, not a statistic)' }));
+    } else if (al.aligned) {
+      timeline.append(empty('No difference', 'The evidence chains of A and B agree on every link.'));
+    } else {
+      timeline.append(empty('No counterpart in run B', d.headline || ''));
+    }
+    for (const x of [['A', d.a, d.run_a], ['B', d.b, d.run_b]]) {
+      const sd = /** @type {any} */ (x[1]);
+      if (!sd) continue;
+      side.append(card(`${x[0]}: ${x[2]}`, [factorList(factorRows(sd.factors || []), 5),
+        h('ul', { class: 'xp-list' }, ...(sd.links || []).filter((/** @type {any} */ l) => l.id !== 'verdict').map((/** @type {any} */ l) => h('li', { class: l.kind === 'hypothesis' ? 'xp-hypothesis-text' : '' }, h('b', null, `${LINK_NUM[/** @type {keyof typeof LINK_NUM} */ (l.id)] || ''} `), l.summary)))],
+      { kind: 'observation', subtitle: sd.planted ? `planted: ${sd.planted.cause}` : sd.status }));
+    }
+    side.append(h('div', { class: 'hint' }, 'Switch back to "trace" for the full evidence chain of A. Run B is the global run B (header).'));
+  };
+
   const watcher = watchFrame(ctx, (b) => {
     bundle = b;
     trace = null;
     renderToolbar();
     load();
   }, { tensors: true, onState: (st, err) => overlay.set(st, err) });
-  const unsub = ctx.store.subscribe(() => load(), (s) => [s.selectedDet, s.selectedQuery]);
+  const unsub = ctx.store.subscribe(() => { renderToolbar(); load(); }, (s) => [s.selectedDet, s.selectedQuery, s.runB]);
   return {
     unmount() {
       watcher.dispose();

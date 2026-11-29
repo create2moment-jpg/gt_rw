@@ -329,10 +329,60 @@ FP_FORENSICS = Table(
         C("frame_interval_s", "REAL", "s"),
     ), ("eval_key",), (("match_config_id", "model_id", "category"),), layer="evaluation")
 
+FP_SIGNATURE = Table(
+    "fp_signature", "one row per FP evaluation record per (model, match config), when materialised with --signatures",
+    "FP trace signatures (features/fp_population.md): ranked backtrace factors and key measured values per FP, plus "
+    "the FP cluster it belongs to. Computed by the FP backtrace (light traces with sensor evidence) with the match "
+    "config's distance/score thresholds. Join: eval_key -> evaluation_record / fp_forensics, pred_key -> prediction, "
+    "(seq_id, frame_index) -> frame_state.",
+    (
+        C("eval_key", "INTEGER", "", "evaluation_record key of the FP"),
+        C("match_config_id", "TEXT"), C("model_id", "TEXT"), C("seq_id", "TEXT"), C("frame_index", "INTEGER"),
+        C("pred_key", "INTEGER"), C("det_id", "INTEGER"), C("query_slot", "INTEGER"),
+        C("signature_version", "TEXT", "", "trace signature version (explain/signature.py SIGNATURE_VERSION)"),
+        C("kind", "TEXT", "", "measured | hypothesis (kind of the top factor)"),
+        C("explain_captured", "INTEGER", "0/1", "the frame has schema-1.3 explain tensors (else hypothesis-only signature)"),
+        C("trace_status", "TEXT", "", "status the backtrace's own matching gives the detection (FP expected)"),
+        C("top_factor", "TEXT", "", "rank-1 factor code (radar_driven, duplicate, memory_carryover, ...)"),
+        C("top_weight", "REAL", "", "its weight (comparable within one trace only)"),
+        C("top_basis", "TEXT", "", "ablation | contribution | matching | tensor | rule"),
+        C("factor_2", "TEXT"), C("factor_2_weight", "REAL"), C("factor_3", "TEXT"), C("factor_3_weight", "REAL"),
+        C("factors_json", "TEXT", "", "up to 8 ranked factors [{code, weight, weight_norm, kind, basis}]"),
+        C("dominant_sensor", "TEXT", "", "camera | lidar | radar with the largest share"),
+        C("dominant_share", "REAL", "fraction", "its share"),
+        C("sensor_share_source", "TEXT", "", "ablation (measured) | contribution (measured) | norm_excess (hypothesis)"),
+        C("camera_share", "REAL", "fraction"), C("lidar_share", "REAL", "fraction"), C("radar_share", "REAL", "fraction"),
+        C("camera_ablation_drop", "REAL", "", "score drop when camera maps are removed for this slot (x.ablate_score)"),
+        C("lidar_ablation_drop", "REAL", ""), C("radar_ablation_drop", "REAL", ""),
+        C("match_margin", "REAL", "", "Hungarian cost of this slot minus the winner's for the nearest GT (NULL beyond 8 m)"),
+        C("match_decided_by", "TEXT", "", "box | label | bias: the term group that decided the margin"),
+        C("match_self_won", "INTEGER", "0/1"), C("never_assigned", "INTEGER", "0/1", "never assigned a GT at any layer (trained as background)"),
+        C("logit_margin_to_thr", "REAL", "logit", "final logit minus logit(score threshold)"),
+        C("rank", "INTEGER", "", "rank of the final score among all slots (0 = best)"),
+        C("rank_margin_to_k", "INTEGER", "", "places inside the top-k cut"),
+        C("class_margin", "REAL", "logit", "top-2 logit difference"),
+        C("slot_group", "TEXT", "", "radar | learned | memory | ... (manifest slot groups)"),
+        C("is_memory", "INTEGER", "0/1"),
+        C("kept_by_boost", "INTEGER", "0/1", "kept in memory for the next frame only by the active-track boost"),
+        C("ancestor_kept_by_boost", "INTEGER", "0/1", "memory slots: an ancestor in the last 3 frames was kept only by the boost"),
+        C("lineage_gt_lost", "INTEGER", "0/1", "memory slots: the lineage matched a GT earlier and lost it"),
+        C("cross_layer", "INTEGER", "", "first layer of the final run above the score threshold"),
+        C("sattn_share", "REAL", "fraction", "self-attention share of the update at the crossing layer"),
+        C("nearest_same_gt_dist_m", "REAL", "m", "nearest non-ignored same-class GT"),
+        C("lidar_points_in_box", "INTEGER", "count"), C("radar_points_in_box", "INTEGER", "count"),
+        C("points_in_box_json", "TEXT", "", "points per sensor in the box {sensor_id: count}"),
+        C("track_lifetime_frames", "INTEGER", "count", "frames the predicted track is present (score >= threshold)"),
+        C("cluster_id", "TEXT", "", "FP cluster (explain/similarity.py; per model and match config)"),
+        C("cluster_label", "TEXT"), C("cluster_rank", "INTEGER", "", "1 = largest cluster"),
+        C("cluster_size", "INTEGER", "count"),
+        C("planted_cause", "TEXT", "", "synthetic runs: planted FP cause"),
+        C("signature_json", "TEXT", "", "the full signature"),
+    ), ("eval_key",), (("match_config_id", "model_id", "cluster_id"), ("pred_key",)), layer="evaluation")
+
 STAGE_CACHE = Table(
     "stage_cache", "one row per materialised stage", "Content/version cache keys of the materialised stages (brief §12).",
     (
-        C("stage", "TEXT", "", "dataset | pred:<model> | eval:<model>:<match_config>"),
+        C("stage", "TEXT", "", "dataset | pred:<model> | eval:<model>:<match_config> | sig:<model>:<match_config>"),
         C("kind", "TEXT"), C("fingerprint", "TEXT", "", "sha256 of the stage inputs and versions"),
         C("computed_at", "TEXT"), C("rows", "INTEGER", "count"), C("details_json", "TEXT"),
     ), ("stage",), layer="meta")
@@ -342,7 +392,10 @@ PROVENANCE = Table(
     (C("key", "TEXT"), C("value_json", "TEXT")), ("key",), layer="meta")
 
 STATIC_TABLES = (SCENE_STATE, FRAME_STATE, OBJECT_STATE_BASE, TRACK_STATE, MODEL, MODEL_FRAME, PREDICTION_BASE,
-                 MATCH_CONFIG, MATCH, EVALUATION_RECORD, FP_FORENSICS, STAGE_CACHE, PROVENANCE)
+                 MATCH_CONFIG, MATCH, EVALUATION_RECORD, FP_FORENSICS, FP_SIGNATURE, STAGE_CACHE, PROVENANCE)
+# Tables added after evidence schema 1.0.0 (additive): an older store without them stays valid until it is
+# materialised again (CREATE TABLE IF NOT EXISTS adds them; dataset fingerprints are unchanged).
+OPTIONAL_TABLES = ("fp_signature",)
 
 # Object-state columns that exist on the prediction side under the same name/meaning (pred_as_object view).
 PRED_AS_OBJECT_SHARED = ("seq_id", "frame_index", "timestamp_s", "class", "class_id", "x_m", "y_m", "z_m", "length_m",

@@ -5,6 +5,7 @@
 
 Commands:
   materialize  --runs R [R ...] --dataset-version ID [--match SPEC ...] [--dry-run] [--force] [--hash-mode full|stat]
+               [--signatures [--signature-threshold T]]   (+ fp_signature: FP trace signatures and clusters)
   list         list materialised dataset versions
   schema       [--dataset-version ID] [--markdown]      table/column/unit catalogue
   query        --dataset-version ID --sql SQL [--limit N] [--format table|json|csv]
@@ -29,7 +30,8 @@ from .analysis import EvidenceAnalysis
 from .cohorts import CohortRepository
 from .domain import ConflictError, EnrichmentParams, EvidenceError, ExtractionParams, MatchConfig
 from .materialize import MaterializeRequest, dataset_dir, db_path, list_datasets, materialize, read_manifest
-from .schema import DatasetSchema
+from .schema import OPTIONAL_TABLES, DatasetSchema
+from ..explain.similarity import DEFAULT_THRESHOLD
 from .stores import ReadOnlySQLQueryEngine
 
 WS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -76,6 +78,10 @@ def build_parser() -> argparse.ArgumentParser:
     m.add_argument("--pred-evidence-min-score", type=float, default=ExtractionParams.pred_evidence_min_score)
     m.add_argument("--ghost-min-frames", type=int, default=EnrichmentParams.ghost_min_frames)
     m.add_argument("--persistent-min-frames", type=int, default=EnrichmentParams.persistent_min_frames)
+    m.add_argument("--signatures", action="store_true",
+                   help="also materialise fp_signature: FP backtrace signature + FP cluster per FP record (sig: stages)")
+    m.add_argument("--signature-threshold", type=float, default=DEFAULT_THRESHOLD,
+                   help="cluster merge threshold on the signature distance (features/fp_population.md)")
 
     sub.add_parser("list", help="list dataset versions")
     s = sub.add_parser("schema", help="table/column catalogue")
@@ -119,7 +125,8 @@ def validate(evidence_dir: str, dv: str) -> dict:
     have = {t["name"]: t for t in q.tables()}
     for t in schema.tables():
         if t.name not in have:
-            problems.append(f"missing {t.kind} {t.name}")
+            if t.name not in OPTIONAL_TABLES:
+                problems.append(f"missing {t.kind} {t.name}")
             continue
         cols = [c["name"] for c in have[t.name]["columns"]]
         if cols != [c.name for c in t.columns]:
@@ -143,6 +150,11 @@ def validate(evidence_dir: str, dv: str) -> dict:
         "fp_forensics categories are known": one(
             "SELECT COUNT(*) FROM fp_forensics WHERE category NOT IN ('instantaneous','persistent','ghost_track','duplicate')"),
     }
+    if "fp_signature" in have:
+        checks["every fp_signature row references an FP record of its model and config"] = one(
+            "SELECT COUNT(*) FROM fp_signature s LEFT JOIN evaluation_record e ON e.eval_key = s.eval_key "
+            "AND e.model_id = s.model_id AND e.match_config_id = s.match_config_id AND e.status = 'FP' "
+            "WHERE e.eval_key IS NULL")
     for k, n in checks.items():
         if n:
             problems.append(f"{k}: {n} violation(s)")
@@ -170,7 +182,8 @@ def main(argv=None) -> int:
                 extraction=ExtractionParams(density_radius_m=args.density_radius_m,
                                             pred_evidence_min_score=args.pred_evidence_min_score),
                 enrichment=EnrichmentParams(ghost_min_frames=args.ghost_min_frames,
-                                            persistent_min_frames=args.persistent_min_frames))
+                                            persistent_min_frames=args.persistent_min_frames),
+                signatures=args.signatures, signature_threshold=args.signature_threshold)
             rep = materialize(req, None if args.json else (lambda s: print("  " + s, file=sys.stderr)))
             lines = [f"dataset version {rep['dataset_version']}{' (dry run)' if rep['dry_run'] else ''}: {rep['db']}"]
             for s in rep["stages"]:

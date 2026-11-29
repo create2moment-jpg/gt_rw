@@ -1,0 +1,23 @@
+# Live what-if replay (W19): features/what_if_replay.md, adapters/live/README.md.
+#
+# [live]   read by the workbench backend (ext "live"): sessions with engine "model" are proxied to
+#          <model_server_url>/v1/... . Nothing leaves the machine: the URL must be http(s) on localhost /
+#          127.0.0.1 / [::1] (forward the model machine's port with `ssh -L 8790:127.0.0.1:8790 gpu-host`).
+#          Any other host is refused unless allow_remote = true is set here deliberately by the owner.
+#          Requests use a proxy-less opener that refuses redirects; no credentials in the URL.
+# [server] defaults of the model-side server (adapters/live/gtdebug_live/run_live_server.py); CLI flags win.
+#          It binds 127.0.0.1 only unless allow_remote_bind = true, and writes only below output_root
+#          (relative to the workspace root; never inside the reference project).
+# Changes to [live] are picked up on the next request (the file is re-read when its mtime changes).
+
+[live]
+model_server_url = "http://127.0.0.1:8790"
+timeout_s = 60                 # intervene / session-open timeout (opening a range session runs the encoders)
+health_timeout_s = 2
+allow_remote = false           # keep false: refuse non-localhost model servers
+
+[server]
+host = "127.0.0.1"
+port = 8790
+output_root = "artifacts/live" # session exports (POST .../export/save), relative to the workspace root
+allow_remote_bind = false      # keep false: bind loopback only

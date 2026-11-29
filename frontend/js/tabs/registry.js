@@ -56,6 +56,7 @@ export const TABS = [
   { id: 'training', label: 'Training & Loss', short: 'TL', key: '', title: 'Loss balancing study: sub-losses, uncertainty weights, effective weights, schedule', load: () => import('./ext/training.js') },
   { id: 'explain', label: 'FP Backtrace', short: 'FB', key: '', title: 'Explain one detection: evidence chain from outcome back to queries, sensors, matching and memory; ranked contributing factors', load: () => import('./ext/explain.js') },
   { id: 'internals', label: 'Sparse Internals', short: 'SI', key: '', title: 'Sparse-head internals: Hungarian assignment, top-k funnel, memory keep, DN replay; run aggregates', load: () => import('./ext/internals.js') },
+  { id: 'whatif', label: 'What-if', short: 'WI', key: '', title: 'Live what-if replay: drop sensors, clear memory, move/inject queries, thresholds, stride, pose/calibration, attention blocks; result + diff vs baseline', load: () => import('./ext/whatif.js') },
 ];
 
 export const TAB_IDS = TABS.map((t) => t.id);

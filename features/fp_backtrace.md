@@ -24,7 +24,11 @@ which are measured and which are hypotheses.
      where the score crossed the threshold and which update drove it.
    - 8 Matching: this slot vs the slot that won the nearest GT, cost terms side by side with the margin per term.
    - 10 Sensor evidence: points per sensor in the box, expected lidar count, Doppler consistency, player hints.
-4. Side views: **contribution waterfall** (per layer and map, signed, running total; gradient × input in logit units
+4. **Similar FPs** card (under the verdict, W20): FPs of the run ranked by trace-signature distance, the FP cluster of
+   this one, "Open as cohort" (saved cohort in Query & Cohorts) — `features/fp_population.md`.
+5. **diff vs run B** (toolbar, W21; also the "diff" link on Compare's improved / regressed rows): the same object aligned
+   in the global run B, the evidence chains diffed link by link and ranked by magnitude — `features/trace_diff.md`.
+6. Side views: **contribution waterfall** (per layer and map, signed, running total; gradient × input in logit units
    when attributions exist, else contribution share × update size, else sensor norms as a hypothesis), **ablation bars**
    (Δscore per ablation), **BEV mini-map + camera thumbnails** with the sample points per layer, the box, nearby GTs and
    the Hungarian winner.
@@ -72,5 +76,6 @@ test asserts ≥ 90 % (`tests/backend/test_explain.py`). The run passes the capt
 - Findings are linked by a curated map (`knowledge/explain_factors.json`) and title keywords: context, not proof.
 
 ## Related
+- `features/fp_population.md` (signatures, similar FPs, clusters), `features/trace_diff.md` (run A vs B)
 - `features/sparse_internals.md`, `features/fp_fn_investigation.md`, `features/sampling_microscope.md`
 - `docs/architecture/EXPLAIN_DESIGN.md`

@@ -114,7 +114,7 @@ export function mount(root, ctx) {
   /** @type {DataTable<any>} */
   const table = new DataTable(tableHost, {
     columns: [
-      { key: 'change', label: 'change', width: 96, render: (r) => h('span', { class: `chg chg-${r.change}` }, r.change) },
+      { key: 'change', label: 'change', width: 96, render: (r) => h('span', null, h('span', { class: `chg chg-${r.change}` }, r.change), (r.change === 'improved' || r.change === 'regressed') && state ? h('button', { class: 'link', title: 'Explain diff: why A and B differ on this object (FP Backtrace, diff vs run B)', onclick: (/** @type {Event} */ e) => { e.stopPropagation(); const s = ctx.store.getState(); Object.assign(ctx.tabState('explain'), { mode: 'diff', bDet: r.b, bFor: { run: s.run, runB: s.runB, seq: s.seq, frame: s.frame, det: r.a } }); ctx.navigate('explain', { selectedDet: r.a, selectedQuery: null, selectedTrack: null, selectedGt: null }); } }, ' diff') : null) },
       { key: 'a', label: 'A det', width: 56, align: 'right' },
       { key: 'b', label: 'B det', width: 56, align: 'right' },
       { key: 'clsName', label: 'class', width: 84 },

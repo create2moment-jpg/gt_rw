@@ -18,15 +18,18 @@ Not "the model scores 0.92" but **which objects, scenes, sensor conditions and t
 py -3.13 -I -B backend\gtdebug_backend\evidence\__main__.py materialize --runs synthetic_baseline synthetic_improved --dataset-version synthetic_v1 --match dist=2,score=0.3 --match dist=4,score=0.3,class_aware=0
 py -3.13 -I -B backend\gtdebug_backend\evidence\__main__.py materialize --runs synthetic_baseline synthetic_improved --dataset-version synthetic_v1 --dry-run
 ```
+Add `--signatures` to also materialise `fp_signature` (FP backtrace signature + FP cluster per FP record, stage
+`sig:<model>:<match_config>`; `features/fp_population.md`); on an existing dataset version only that stage is computed.
 `--runs` takes run ids under `artifacts/runs` (`--runs-dir`) or bundle directories. Running it again with the same inputs prints `cached` for every stage and leaves the files byte-identical; adding a `--match` computes only the new evaluation stages. A run whose GT/scene differs from the dataset version is refused (exit 3); use a new `--dataset-version` or `--force`.
 
 **Tab views** (`#/cohorts`):
 
 | View | What you do |
 |---|---|
-| SQL | Write read-only SQL (Ctrl+Enter), browse the schema (click a column to insert it, units shown), pick one of the 28 example queries. Rows with `seq_id` + `frame_index` get an **open** link to the FP / FN Investigation tab (`#/investigation?run=..&seq=..&frame=..&det=..`). "Use as cohort" takes the WHERE of an `object_state` query. CSV export. |
+| SQL | Write read-only SQL (Ctrl+Enter), browse the schema (click a column to insert it, units shown), pick one of the 31 example queries. Rows with `seq_id` + `frame_index` get an **open** link to the FP / FN Investigation tab (`#/investigation?run=..&seq=..&frame=..&det=..`). "Use as cohort" takes the WHERE of an `object_state` query. CSV export. |
 | Cohort metrics | Predicate over `object_state` (or a saved cohort), model A (baseline) and B, match config, FP restriction mode. Shows the comparison table with deltas, per-class recall, FP categories and the McNemar test. Save the cohort. |
 | FP forensics | Model, optional baseline (regressions), optional predicate over `fp_forensics`. Categories, hypotheses, top concentrations, per-feature bins, representative cases (highest confidence, longest lived, high sensor evidence, high ego motion, ghost track, boundary, success, model regression) and regressed GT boxes, each with deep links. |
+| (from FP Backtrace / Sparse Internals) | "Open as cohort" on similar FPs or an FP cluster saves a cohort (`where` = their frames, `fp_where` = exactly those predictions, FP mode `predicate`) and opens Cohort metrics. |
 | Saved cohorts | Logical datasets (predicate + dataset version, never copies) with population size and hash; evaluate, list objects, delete. |
 
 **CLI** for CI / Azure ML: `query`, `cohort-eval`, `forensics`, `validate`, `schema --markdown`, `list` (all with `--json`).

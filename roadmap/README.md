@@ -58,6 +58,8 @@ The goal is a competitive edge: understand the sparse-detection head deeply, ana
 | W15 | **Loss-balancing study + Training & Loss tool** | `docs/research/loss_balancing_study.md`, Training tab | ✅ Done (`949cffa`) |
 | W16 | **Evaluation and metrics study** | `docs/research/evaluation_study.md` | ✅ Done (`eac6712`) |
 | W18 | **Explainable sparse detection — TOP PRIORITY (owner, 2026-11-29)**: internals capture (logits, top-k funnel, memory selection, Hungarian cost terms, DN replay, exact per-sensor contributions, ablations/attribution) and FP backtrace + Sparse internals tabs | `docs/architecture/EXPLAIN_DESIGN.md`, capture `explain` level, Explain + Internals tabs | ✅ Done on synthetic (capture `b62602c`, tabs `b0eb587`; trace recovers 99/99 planted FP causes). ⛔ GPU checklist `adapters/capture/EXPLAIN_VALIDATION.md` E0-E7 (B1) |
+| W19-W21 | **Real-time debugging**: live what-if replay (synthetic engine + localhost model server), FP population search by trace signature, trace diff between runs | What-if tab, Similar FPs / FP clusters, diff mode | ✅ Done on synthetic; model server ⛔ GPU validation L0-L6 |
+| W22-W23 | Flight recorder (triggered capture), feature patches at sampled locations | backlog | ⬜ To do |
 | W17 | **Rerun export** (optional; own GUI stays primary) | backlog | ⬜ To do |
 | W1-W7 synthesis | Ranked opportunities across all studies (OPP-01..34), week-1 checks, sequences, conflicts | `docs/design_study/SUMMARY.md` | ✅ Done |
 

@@ -46,6 +46,7 @@ artifacts/evidence/<dataset_version>/
 | `matcher` | 1.0.0 | a match strategy changes |
 | `evaluator` | 1.0.0 | evaluation_record values change |
 | `enrichment` | 1.0.0 | fp_forensics values change |
+| `signature_stage` | 1.0.0 | fp_signature rows change (with the explain `SIGNATURE_VERSION`, `fp-signature-1.0.0`) |
 
 Every stage has a content/version cache key in `stage_cache` (sha256 over canonical JSON of its inputs):
 
@@ -54,6 +55,12 @@ Every stage has a content/version cache key in `stage_cache` (sha256 over canoni
 | `dataset` | scene_state, frame_state, object_state, track_state | per-frame scene hashes (GT, ego pose, camera calibration, sensor tensor bytes, class list), extractor + schema versions, extraction params |
 | `pred:<model>` | model, model_frame, prediction | dataset key, bundle content sha256 (manifest, frames/, tensors/), extractor version |
 | `eval:<model>:<match_config_id>` | match, evaluation_record, fp_forensics | pred key, match config, matcher/evaluator/enrichment versions and params |
+| `sig:<model>:<match_config_id>` (only with `--signatures`) | fp_signature | eval key, explain `SIGNATURE_VERSION`, signature stage version, cluster threshold + distance weights |
+
+`fp_signature` is an additive table (evidence_schema stays 1.0.0, dataset fingerprints are unchanged): stores materialised
+before it existed validate without it and get it (empty) on the next materialisation. Recomputing an `eval:` stage
+deletes its signatures and the `sig:` cache key. With signatures the manifest also carries `signatures {signature_version,
+stage_version, distance_weights, stages {stage: details}}` (absent otherwise, so older manifests stay byte-identical).
 
 A dataset version is immutable: materialising it again with a different `dataset` key is refused (CLI exit 3, HTTP 409)
 unless `--force`. Further models may be added when every frame they cover has the dataset's scene hash.
@@ -468,6 +475,70 @@ Primary key: `eval_key`.
 | `ego_yaw_rate_deg_s` | REAL | deg/s | ego yaw rate of the frame (signed, left positive) |
 | `frame_interval_s` | REAL | s |  |
 
+### `fp_signature` (table, one row per FP evaluation record per (model, match config), when materialised with --signatures)
+
+FP trace signatures (features/fp_population.md): ranked backtrace factors and key measured values per FP, plus the FP cluster it belongs to. Computed by the FP backtrace (light traces with sensor evidence) with the match config's distance/score thresholds. Join: eval_key -> evaluation_record / fp_forensics, pred_key -> prediction, (seq_id, frame_index) -> frame_state.
+
+Primary key: `eval_key`.
+
+| Column | Type | Unit | Meaning |
+|---|---|---|---|
+| `eval_key` | INTEGER |  | evaluation_record key of the FP |
+| `match_config_id` | TEXT |  |  |
+| `model_id` | TEXT |  |  |
+| `seq_id` | TEXT |  |  |
+| `frame_index` | INTEGER |  |  |
+| `pred_key` | INTEGER |  |  |
+| `det_id` | INTEGER |  |  |
+| `query_slot` | INTEGER |  |  |
+| `signature_version` | TEXT |  | trace signature version (explain/signature.py SIGNATURE_VERSION) |
+| `kind` | TEXT |  | measured \| hypothesis (kind of the top factor) |
+| `explain_captured` | INTEGER | 0/1 | the frame has schema-1.3 explain tensors (else hypothesis-only signature) |
+| `trace_status` | TEXT |  | status the backtrace's own matching gives the detection (FP expected) |
+| `top_factor` | TEXT |  | rank-1 factor code (radar_driven, duplicate, memory_carryover, ...) |
+| `top_weight` | REAL |  | its weight (comparable within one trace only) |
+| `top_basis` | TEXT |  | ablation \| contribution \| matching \| tensor \| rule |
+| `factor_2` | TEXT |  |  |
+| `factor_2_weight` | REAL |  |  |
+| `factor_3` | TEXT |  |  |
+| `factor_3_weight` | REAL |  |  |
+| `factors_json` | TEXT |  | up to 8 ranked factors [{code, weight, weight_norm, kind, basis}] |
+| `dominant_sensor` | TEXT |  | camera \| lidar \| radar with the largest share |
+| `dominant_share` | REAL | fraction | its share |
+| `sensor_share_source` | TEXT |  | ablation (measured) \| contribution (measured) \| norm_excess (hypothesis) |
+| `camera_share` | REAL | fraction |  |
+| `lidar_share` | REAL | fraction |  |
+| `radar_share` | REAL | fraction |  |
+| `camera_ablation_drop` | REAL |  | score drop when camera maps are removed for this slot (x.ablate_score) |
+| `lidar_ablation_drop` | REAL |  |  |
+| `radar_ablation_drop` | REAL |  |  |
+| `match_margin` | REAL |  | Hungarian cost of this slot minus the winner's for the nearest GT (NULL beyond 8 m) |
+| `match_decided_by` | TEXT |  | box \| label \| bias: the term group that decided the margin |
+| `match_self_won` | INTEGER | 0/1 |  |
+| `never_assigned` | INTEGER | 0/1 | never assigned a GT at any layer (trained as background) |
+| `logit_margin_to_thr` | REAL | logit | final logit minus logit(score threshold) |
+| `rank` | INTEGER |  | rank of the final score among all slots (0 = best) |
+| `rank_margin_to_k` | INTEGER |  | places inside the top-k cut |
+| `class_margin` | REAL | logit | top-2 logit difference |
+| `slot_group` | TEXT |  | radar \| learned \| memory \| ... (manifest slot groups) |
+| `is_memory` | INTEGER | 0/1 |  |
+| `kept_by_boost` | INTEGER | 0/1 | kept in memory for the next frame only by the active-track boost |
+| `ancestor_kept_by_boost` | INTEGER | 0/1 | memory slots: an ancestor in the last 3 frames was kept only by the boost |
+| `lineage_gt_lost` | INTEGER | 0/1 | memory slots: the lineage matched a GT earlier and lost it |
+| `cross_layer` | INTEGER |  | first layer of the final run above the score threshold |
+| `sattn_share` | REAL | fraction | self-attention share of the update at the crossing layer |
+| `nearest_same_gt_dist_m` | REAL | m | nearest non-ignored same-class GT |
+| `lidar_points_in_box` | INTEGER | count |  |
+| `radar_points_in_box` | INTEGER | count |  |
+| `points_in_box_json` | TEXT |  | points per sensor in the box {sensor_id: count} |
+| `track_lifetime_frames` | INTEGER | count | frames the predicted track is present (score >= threshold) |
+| `cluster_id` | TEXT |  | FP cluster (explain/similarity.py; per model and match config) |
+| `cluster_label` | TEXT |  |  |
+| `cluster_rank` | INTEGER |  | 1 = largest cluster |
+| `cluster_size` | INTEGER | count |  |
+| `planted_cause` | TEXT |  | synthetic runs: planted FP cause |
+| `signature_json` | TEXT |  | the full signature |
+
 ### `stage_cache` (table, one row per materialised stage)
 
 Content/version cache keys of the materialised stages (brief §12).
@@ -476,7 +547,7 @@ Primary key: `stage`.
 
 | Column | Type | Unit | Meaning |
 |---|---|---|---|
-| `stage` | TEXT |  | dataset \| pred:<model> \| eval:<model>:<match_config> |
+| `stage` | TEXT |  | dataset \| pred:<model> \| eval:<model>:<match_config> \| sig:<model>:<match_config> |
 | `kind` | TEXT |  |  |
 | `fingerprint` | TEXT |  | sha256 of the stage inputs and versions |
 | `computed_at` | TEXT |  |  |

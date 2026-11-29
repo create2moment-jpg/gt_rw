@@ -15,6 +15,8 @@ SUITES.push('./test_training.js');
 SUITES.push('./test_cohorts.js');
 SUITES.push('./test_player.js');
 SUITES.push('./test_explain.js');
+SUITES.push('./test_whatif.js');
+SUITES.push('./test_explain_population.js');
 
 (async () => {
   const out = /** @type {HTMLElement} */ (document.getElementById('results'));
