@@ -5,7 +5,11 @@
     py -3.13 -I -B tools\\synth\\make_synthetic_run.py --out artifacts/runs/synthetic_sensors --seed 11 --sequences 2 --frames 15 --sensors
     py -3.13 -I -B tools\\synth\\make_synthetic_run.py --out artifacts/runs/synthetic_sensors_nogt --seed 12 --sequences 1 --frames 15 --sensors --no-gt --lidar-dtype f16
     py -3.13 -I -B tools\\synth\\make_synthetic_run.py --out artifacts/runs/synthetic_explain --seed 21 --variant b --profile explain --sequences 2 --frames 20 --sensors --explain
+    py -3.13 -I -B tools\\synth\\make_synthetic_run.py --out artifacts/runs/synthetic_explain ... --explain --patches   (adds p.*)
+    py -3.13 -I -B tools\\synth\\make_synthetic_run.py --out artifacts/runs/synthetic_recorder --seed 31 --variant c --profile online --sequences 2 --frames 400 --sensors --no-gt --recorder --recorder-pre 10 --recorder-post 10 --patches --patch-max-slots 6
 
+--recorder (schema 1.4) simulates a long run with the flight recorder (recorder_synth.py: triggers, events.jsonl, windows,
+background frames, frames.jsonl / progress.json); --patches (schema 1.4) appends feature patches (patches_synth.py);
 --explain adds schema-1.3 explain tensors and FPs with known causes (explain_synth.py, manifest.synthetic.planted_causes);
 --sensors adds schema-1.2 sensor points (simulated 5-radar cloud + spinning lidar, see the "sensor points" section);
 --no-gt writes empty gt lists (an offline run without labels).
@@ -25,6 +29,7 @@ top-256 with num_misses <= 4, F-32) which leads to an ID switch on re-birth.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import math
 import os
@@ -43,6 +48,8 @@ from gtdebug_backend.writer import encode_png_rgb, write_json, write_tensor_bund
 
 sys.path.insert(0, HERE)
 import explain_synth  # noqa: E402
+import patches_synth  # noqa: E402
+import recorder_synth  # noqa: E402
 
 SCHEMA_VERSION = "1.1.0"
 GEN_VERSION = "tools/synth/make_synthetic_run.py 1.1.0"
@@ -115,6 +122,18 @@ PROFILES["explain"] = dict(PROFILES["gt"], nr=32, radar_map=True,
                                               "text": "Synthetic explain profile: lidar + 5 cameras + a radar BEV map, "
                                                       "32 radar queries; FPs with known causes are planted."}])
 
+# 1v5r-like online profile (--profile online, used with --recorder): 1 front camera + 5 radars, no lidar, 15 Hz,
+# radar queries first, memory selection with the active-track boost. Slot counts are illustrative, not the real model's.
+PROFILES["online"] = {"nl": 256, "nr": 48, "nm": 64, "layers": 4, "points": 1, "embed": 256, "grid": (32, 8), "ndet": 100,
+                      "xattn": False, "camera_heads": False, "subclasses": False, "temporal": True, "attn": False,
+                      "config_name": "synthetic_online_1v5r_camera_radar", "task_id": "sparse_detection",
+                      "notes": [{"id": "SYNTH-O", "level": "info",
+                                 "text": "Synthetic 1v5r-like online profile: 1 front camera + 5 radars (radar BEV map, "
+                                         "48 radar queries), no lidar, 15 Hz, active-track boost in memory selection."}],
+                      "match_max": 16.0, "cameras": ["fc1"], "lidar": False, "radar_map": True, "dt": 1.0 / 15.0,
+                      "boost": True}
+RECORDER_SCHEMA_VERSION = "1.4.0"
+
 VARIANTS = {
     "a": {"bg_fp_mean": 2.5, "dup_p": 0.07, "fov_p": 0.5, "ign_p": 0.5, "carry_p": 0.65, "conf_obj_p": 0.12,
           "conf_frame_p": 0.45, "loc_p": 0.04, "evictions": 2, "fn_scale": 1.0, "late_bg_p": 0.35,
@@ -122,6 +141,9 @@ VARIANTS = {
     "b": {"bg_fp_mean": 0.8, "dup_p": 0.02, "fov_p": 0.15, "ign_p": 0.25, "carry_p": 0.3, "conf_obj_p": 0.06,
           "conf_frame_p": 0.3, "loc_p": 0.02, "evictions": 1, "fn_scale": 0.7, "late_bg_p": 0.25,
           "late_tp_p": 0.1, "name": "improved"},
+    "c": {"bg_fp_mean": 0.12, "dup_p": 0.02, "fov_p": 0.05, "ign_p": 0.1, "carry_p": 0.3, "conf_obj_p": 0.05,
+          "conf_frame_p": 0.3, "loc_p": 0.02, "evictions": 1, "fn_scale": 0.8, "late_bg_p": 0.2,
+          "late_tp_p": 0.1, "name": "online"},
 }
 
 
@@ -143,9 +165,20 @@ def in_range(x, y):
 
 # ============================================================== cameras
 
-def build_cameras():
+def prof_cameras(prof=None):
+    """Camera specs of a profile (all five unless the profile names a subset, e.g. the 1v5r-like 'online')."""
+    ids = (prof or {}).get("cameras")
+    return list(CAMERAS) if ids is None else [c for c in CAMERAS if c["id"] in ids]
+
+
+def prof_lidar_maps(prof=None):
+    """Lidar BEV maps of a profile (none for camera + radar profiles)."""
+    return list(LIDAR_MAPS) if (prof or {}).get("lidar", True) else []
+
+
+def build_cameras(prof=None):
     cams = []
-    for c in CAMERAS:
+    for c in prof_cameras(prof):
         cams.append({"id": c["id"], "image_size": [IMG_W, IMG_H],
                      "intrinsics": {"fu": c["f"], "fv": c["f"], "u0": IMG_W / 2.0, "v0": IMG_H / 2.0},
                      "R": [[round(v, 9) for v in row] for row in camera_rotation(c["yaw"], c["pitch"])],
@@ -166,20 +199,31 @@ class Obj:
         self.base = base
 
 
-def make_scene(seed: int, seq_idx: int, n_frames: int):
+def make_scene(seed: int, seq_idx: int, n_frames: int, dt: float = DT, route: bool = False, maneuvers=None):
+    """Ego trajectory, GT objects and the ignore box. ``route`` (long recorder runs) spreads extra objects along the
+    driven route so the scene does not empty; ``maneuvers`` [(start, end, yaw_rate rad/s)] add ego yaw-rate episodes.
+    Defaults reproduce the original scenes exactly."""
     rng = random.Random(f"scene:{seed}:{seq_idx}")
     # ego trajectory (world_from_ego)
     speed = rng.uniform(8.0, 12.0)
     yaw_rate = rng.uniform(-0.02, 0.02)
     ex, ey, eyaw = 0.0, 0.0, 0.0
     poses = []
-    for _ in range(n_frames):
+    for t_ in range(n_frames):
         poses.append((ex, ey, eyaw, speed))
-        eyaw += yaw_rate * DT
-        ex += speed * math.cos(eyaw) * DT
-        ey += speed * math.sin(eyaw) * DT
+        yr = yaw_rate
+        for a_, b_, w_ in (maneuvers or ()):
+            if a_ <= t_ < b_:
+                yr = w_
+        eyaw += yr * dt
+        ex += speed * math.cos(eyaw) * dt
+        ey += speed * math.sin(eyaw) * dt
     objs = []
     n_obj = 28
+    x_hi = 170.0
+    if route:
+        x_hi = 170.0 + speed * dt * n_frames
+        n_obj = int(28 * x_hi / 230.0)
     for k in range(n_obj):
         cls = rng.choices([0, 1, 2, 3], weights=[0.5, 0.15, 0.2, 0.15])[0]
         if cls in (0, 1):
@@ -192,13 +236,13 @@ def make_scene(seed: int, seq_idx: int, n_frames: int):
                 y = lane + rng.uniform(-0.3, 0.3)
                 vx = rng.uniform(6, 14) if lane <= 0 else -rng.uniform(8, 14)
                 yaw = 0.0 if vx >= 0 else math.pi
-            x = rng.uniform(-60, 170)
+            x = rng.uniform(-60, x_hi)
             if abs(y) < 2 and abs(x) < 15:
                 x += 30
             vy = 0.0
         elif cls == 2:
             y = rng.choice([-1, 1]) * rng.uniform(13, 16)
-            x = rng.uniform(-30, 120)
+            x = rng.uniform(-30, 120 + (x_hi - 170.0))
             if rng.random() < 0.25:
                 vx, vy = 0.0, -math.copysign(rng.uniform(0.8, 1.4), y)
             else:
@@ -206,7 +250,7 @@ def make_scene(seed: int, seq_idx: int, n_frames: int):
             yaw = math.atan2(vy, vx)
         else:
             y = rng.choice([-9.0, 9.0]) + rng.uniform(-0.4, 0.4)
-            x = rng.uniform(-40, 140)
+            x = rng.uniform(-40, 140 + (x_hi - 170.0))
             vx = rng.uniform(3, 6) if y < 0 else -rng.uniform(3, 6)
             vy = 0.0
             yaw = 0.0 if vx >= 0 else math.pi
@@ -230,8 +274,8 @@ def make_scene(seed: int, seq_idx: int, n_frames: int):
             elif cls == 2:
                 pvx += rng.gauss(0, 0.02)
                 pvy += rng.gauss(0, 0.02)
-            px += pvx * DT
-            py += pvy * DT
+            px += pvx * dt
+            py += pvy * dt
         objs.append(o)
     ign = {"x": rng.uniform(40, 80), "y": rng.choice([-1, 1]) * rng.uniform(19, 23),
            "size": (14.0, 8.0, 3.0), "yaw": 0.0}
@@ -305,6 +349,11 @@ def object_rects(cam, gts_ego):
 
 
 def render_png(base_rows, rects):
+    return encode_png_rgb(IMG_W, IMG_H, render_rows(base_rows, rects))
+
+
+def render_rows(base_rows, rects):
+    """RGB rows (bytearray per image row) of one synthetic camera image."""
     rows = [bytearray(r) for r in base_rows]
     for u0, v0, u1, v1, cls, rng_ in rects:
         shade = clamp(1.0 - rng_ / 220.0, 0.45, 1.0)
@@ -319,7 +368,7 @@ def render_png(base_rows, rects):
         for v in range(v0, v1):
             rows[v][u0 * 3:u0 * 3 + 3] = edge
             rows[v][(u1 - 1) * 3:u1 * 3] = edge
-    return encode_png_rgb(IMG_W, IMG_H, rows)
+    return rows
 
 
 def camera_fm(rects, stride, rng, hv):
@@ -424,8 +473,14 @@ def _layer_map(L):
 
 
 def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, refs, out_dir, images, prof=None,
-                      sensors=False, no_gt=False, lidar_dtype="f32", explain=None):
+                      sensors=False, no_gt=False, lidar_dtype="f32", explain=None, recorder=None, patches=None):
+    """Simulate and write one sequence. ``recorder`` (recorder_synth.RecorderSim) evaluates triggers and decides which
+    frames are written at full / background level; ``patches`` (patches_synth.PatchSim) appends the schema-1.4 p.*
+    tensors. Both use their own RNG streams; with neither the output is unchanged."""
     prof = prof or PROFILES["gt"]
+    dt = prof.get("dt", DT)
+    cspecs = prof_cameras(prof)
+    lmaps = prof_lidar_maps(prof)
     world = make_world(seed, seq_idx) if sensors else None
     V = VARIANTS[variant]
     rng = random.Random(f"model:{seed}:{variant}:{seq_idx}")
@@ -459,7 +514,7 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
         evict_at[o.id] = rng.randint(o.birth + 5, o.death - 5)
     base_rows = []
     for ci, c in enumerate(cams):
-        base_rows.append(background_rows(projs[ci], CAMERAS[ci]))
+        base_rows.append(background_rows(projs[ci], cspecs[ci]))
     ign = scene["ignore"]
 
     prev_rec = None       # slot -> record of previous frame (selected slots only)
@@ -569,8 +624,8 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
                 kind[n] = "empty"
                 bg_pred(n)
                 continue
-            px = P["center"][0] + P["vel"][0] * DT
-            py = P["center"][1] + P["vel"][1] * DT
+            px = P["center"][0] + P["vel"][0] * dt
+            py = P["center"][1] + P["vel"][1] * dt
             wx = rel[0][0] + math.cos(rel[0][2]) * px - math.sin(rel[0][2]) * py
             wy = rel[0][1] + math.sin(rel[0][2]) * px + math.cos(rel[0][2]) * py
             ex, ey = world_to_ego(pose, wx, wy)
@@ -764,10 +819,12 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
         if sensors:
             nxt = scene["poses"][t + 1] if t + 1 < n_frames else None
             prv = scene["poses"][t - 1] if t > 0 else None
-            yaw_rate = ((nxt[2] - pose[2]) if nxt else (pose[2] - prv[2]) if prv else 0.0) / DT
-            sens = sensor_frame(seed, seq_idx, t, pose, all_gt, world, yaw_rate, lidar_dtype)
+            yaw_rate = ((nxt[2] - pose[2]) if nxt else (pose[2] - prv[2]) if prv else 0.0) / dt
+            sens = sensor_frame(seed, seq_idx, t, pose, all_gt, world, yaw_rate, lidar_dtype, lidar=bool(lmaps))
         if explain is not None:   # --explain: FPs with known causes (explain_synth.py), own RNG stream
             explain.plant({**locals(), "CLS_SIZE": CLS_SIZE, "BEV": BEV})
+        if recorder is not None:   # --recorder: scheduled anomalies (flicker, bursts, camera-only), own RNG stream
+            recorder.perturb({**locals(), "CLS_SIZE": CLS_SIZE, "BEV": BEV})
 
         # ---------------- residual clip + track update
         for n in range(N):
@@ -788,7 +845,12 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
 
         # ---------------- top-K detections (K = NDET) and top-NM memory selection (GT: both top-256)
         order = sorted(range(N), key=lambda n: (-score[n], n))
-        sel = order[:NM] if explain is None else explain.select_memory(order, score, tid, NM, N)
+        if explain is not None:
+            sel = explain.select_memory(order, score, tid, NM, N)
+        elif recorder is not None and prof.get("boost"):
+            sel = recorder.select_memory(order, score, tid, NM, N)
+        else:
+            sel = order[:NM]
         dets = []
         slot_det = {}
         for rank, n in enumerate(order[:NDET]):
@@ -899,8 +961,9 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
                             norms.append(max(0.0, 3.5 + 7.0 * near * vis * weak + prng.gauss(0, 0.4)))
                         else:
                             norms.append(CALIB[ci] + prng.gauss(0, 0.01))
-                    norms.append(max(0.0, 2.0 + 10.0 * near * math.exp(-rr / 90.0) * weak + prng.gauss(0, 0.3)))
-                    norms.append(max(0.0, 1.5 + 5.0 * near * weak + prng.gauss(0, 0.3)))
+                    if lmaps:
+                        norms.append(max(0.0, 2.0 + 10.0 * near * math.exp(-rr / 90.0) * weak + prng.gauss(0, 0.3)))
+                        norms.append(max(0.0, 1.5 + 5.0 * near * weak + prng.gauss(0, 0.3)))
                     if prof.get("radar_map"):   # radar BEV map (explain profile only; extras stream)
                         norms.append(max(0.0, 1.2 + 4.0 * near * weak + xrng.gauss(0, 0.3)))
                     L_norm.extend(norms)
@@ -909,7 +972,7 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
                         L_xw.extend((math.exp(0.35 * v_) if (ci >= C or vflags[ci]) else 0.05)
                                     for ci, v_ in enumerate(norms))
         if prof["xattn"]:   # head-averaged weights normalised over (point, feature map) per (layer, slot)
-            M_ = C + len(LIDAR_MAPS) + (1 if prof.get("radar_map") else 0)
+            M_ = C + len(lmaps) + (1 if prof.get("radar_map") else 0)
             blk = NP * M_
             for o in range(0, len(L_xw), blk):
                 tot = sum(L_xw[o:o + blk]) or 1.0
@@ -960,6 +1023,8 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
         cam_json = []
         fm_tensors = []
         aux = []
+        images_out = []      # (relative path, PNG bytes)
+        img_rows = [None] * C   # RGB rows per camera (feature patches crop from them)
         for ci, c in enumerate(cams):
             rects = object_rects(c, all_gt)
             if prof["camera_heads"]:
@@ -973,17 +1038,16 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
                                 "box2d": [r3(clamp(u0 + j[0], 0, IMG_W)), r3(clamp(v0 + j[1], 0, IMG_H)),
                                           r3(clamp(u1 + j[2], 0, IMG_W)), r3(clamp(v1 + j[3], 0, IMG_H))]})
             img_rel = None
+            if images or patches is not None:
+                img_rows[ci] = render_rows(base_rows[ci][0], rects)
             if images:
                 img_rel = f"images/{seq_id}/{fid}/{c['id']}.png"
-                path = os.path.join(out_dir, *img_rel.split("/"))
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                with open(path, "wb") as f:
-                    f.write(render_png(base_rows[ci][0], rects))
+                images_out.append((img_rel, encode_png_rgb(IMG_W, IMG_H, img_rows[ci])))
             cam_json.append({"id": c["id"], "image": img_rel, "image_size": c["image_size"],
                              "intrinsics": c["intrinsics"], "R": c["R"], "t": c["t"]})
-            h, w, vals = camera_fm(rects, CAMERAS[ci]["stride"], nrng, base_rows[ci][1])
-            fm_tensors.append((f"fm.{c['id']}_s{CAMERAS[ci]['stride']}", "u8", [h, w], vals))
-        for fm_id, _stride, cell in LIDAR_MAPS:
+            h, w, vals = camera_fm(rects, cspecs[ci]["stride"], nrng, base_rows[ci][1])
+            fm_tensors.append((f"fm.{c['id']}_s{cspecs[ci]['stride']}", "u8", [h, w], vals))
+        for fm_id, _stride, cell in lmaps:
             h, w, vals = lidar_fm(cell, all_gt, nrng)
             fm_tensors.append((f"fm.{fm_id}", "u8", [h, w], vals))
         gt_json = [{"id": g["id"], "track_id": g["track_id"], "cls": g["cls"], "center": [r3(v) for v in g["center"]],
@@ -995,12 +1059,12 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
         sensor_tensors = []
         if sensors:
             sensor_tensors, ego_motion, sensor_counts = sens
-        M = C + len(LIDAR_MAPS) + (1 if prof.get("radar_map") else 0)
+        M = C + len(lmaps) + (1 if prof.get("radar_map") else 0)
         explain_tensors, dn_meta = [], None
         if explain is not None:
             explain_tensors, dn_meta = explain.frame_tensors({**locals(), "BEV": BEV, "K": K, "CLASSES": CLASSES})
         tens_rel = f"tensors/{seq_id}/{fid}.bin"
-        frame = {"seq_id": seq_id, "index": t, "timestamp_ns": seq_idx * 10**11 + t * 10**8,
+        frame = {"seq_id": seq_id, "index": t, "timestamp_ns": seq_idx * 10**11 + t * round(dt * 1e9),
                  "ego_pose": [[round(v, 6) for v in row] for row in T], "cameras": cam_json,
                  "gt": gt_json, "detections": dets, "memory_selected_slots": sel if TEMPORAL else None,
                  "tensors": tens_rel, "dn": dn_meta, "synthetic_injections": injections}
@@ -1011,7 +1075,6 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
         if sensors:
             frame["ego_motion"] = ego_motion
             frame["sensor_stats"] = {"points": sensor_counts}
-        write_json(os.path.join(out_dir, "frames", seq_id, fid + ".json"), frame)
         pt = [] if NP == 1 else [NP]   # rank rules: the point axis only exists for P > 1
         tensors = [("q.slot_type", "u8", [N], [2] * NR + [0] * NL + [1] * NM)]
         if TEMPORAL:
@@ -1030,13 +1093,27 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
         ]
         if prof["xattn"]:
             tensors.append(("q.layer.xattn_w", "f32", [L, N, *pt, M], L_xw))
-        tensors += [
-            ("q.layer.attn_topk_idx", "i32", [L, N, K], L_aidx),
-            ("q.layer.attn_topk_w", "f32", [L, N, K], L_aw),
-        ] + fm_tensors + sensor_tensors + explain_tensors
-        write_tensor_bundle(os.path.join(out_dir, "tensors", seq_id, fid + ".bin"),
-                            os.path.join(out_dir, "tensors", seq_id, fid + ".idx.json"), tensors)
-        frames_meta.append({"index": t, "timestamp_ns": frame["timestamp_ns"]})
+        if prof["attn"]:   # (the online profile does not capture self-attention)
+            tensors += [
+                ("q.layer.attn_topk_idx", "i32", [L, N, K], L_aidx),
+                ("q.layer.attn_topk_w", "f32", [L, N, K], L_aw),
+            ]
+        tensors += fm_tensors + sensor_tensors + explain_tensors
+        if recorder is not None:  # triggers on this frame (may adjust planted sensor norms in place)
+            recorder.observe({**locals(), "BEV": BEV, "dt": dt})
+        patch_fn = None
+        if patches is not None:   # schema 1.4 p.* tensors, appended last (existing tensors keep their bytes/offsets)
+            pV = {**locals(), "BEV": BEV, "IMG_W": IMG_W, "IMG_H": IMG_H}
+            if recorder is None:
+                tensors += patches.frame_tensors(pV)
+            else:                 # computed only if the frame is written at full level
+                pV["planted_slots"] = recorder.planted_slots()
+                patch_fn = functools.partial(patches.frame_tensors, pV)
+        if recorder is not None:  # the ring buffer decides full / background / drop
+            recorder.push(t, frame, tensors, images_out, out_dir, patch_fn)
+        else:
+            write_frame_files(out_dir, seq_id, fid, frame, tensors, images_out)
+            frames_meta.append({"index": t, "timestamp_ns": frame["timestamp_ns"]})
 
         # ---------------- memory records for next frame
         rec = {}
@@ -1045,7 +1122,21 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
                       "misses": mis[n], "cls": cls[n], "size": size[n], "yaw": yaw[n], "score": score[n],
                       "carry_step": carry_step[n]}
         prev_rec, prev_sel, prev_pose = rec, sel, pose
+    if recorder is not None:
+        return recorder.finish(out_dir)
     return frames_meta
+
+
+def write_frame_files(out_dir, seq_id, fid, frame, tensors, images_out):
+    """Images, frame JSON and tensor bundle of one frame (the file contents do not depend on the order)."""
+    for rel, png in images_out:
+        path = os.path.join(out_dir, *rel.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(png)
+    write_json(os.path.join(out_dir, "frames", seq_id, fid + ".json"), frame)
+    write_tensor_bundle(os.path.join(out_dir, "tensors", seq_id, fid + ".bin"),
+                        os.path.join(out_dir, "tensors", seq_id, fid + ".idx.json"), tensors)
 
 
 # ============================================================== sensor points (schema 1.2, --sensors)
@@ -1106,18 +1197,19 @@ POINT_TAGS = {"0": "static clutter", "1": "object (GT)", "2": "guard rail", "3":
               "13": "ego self-return", "14": "lane marking"}
 
 
-def sensor_specs():
-    return [
+def sensor_specs(prof=None):
+    lid = [
         {"id": "lidar", "kind": "lidar", "frame": "vehicle", "fields": [dict(f) for f in LIDAR_FIELDS],
          "tensor": "s0.lidar.points", "mount": list(LIDAR_MOUNT),
          "resolution": {"azimuth_deg": LIDAR_AZ_STEP_DEG, "elevation_deg": 0.45},
-         "notes": "synthetic spinning lidar, 30 rings"},
+         "notes": "synthetic spinning lidar, 30 rings"}] if prof_lidar_maps(prof) else []
+    return lid + [
         {"id": "radar", "kind": "radar", "frame": "vehicle", "fields": [dict(f) for f in RADAR_FIELDS],
          "tensor": "s0.radar.points",
          "devices": [{"role": r["role"], "id": r["id"], "mount": list(r["mount"]), "yaw_deg": r["yaw"],
                       "fov_deg": r["fov"], "max_range_m": r["range"]} for r in RADARS],
          "notes": f"5 radars accumulated over {RADAR_SCANS} scans (all sensors in one cloud, as loaded)"},
-    ] + [{"id": c["id"], "kind": "camera", "frame": "vehicle", "camera_id": c["id"], "fields": []} for c in CAMERAS]
+    ] + [{"id": c["id"], "kind": "camera", "frame": "vehicle", "camera_id": c["id"], "fields": []} for c in prof_cameras(prof)]
 
 
 def make_world(seed, seq_idx):
@@ -1481,21 +1573,25 @@ def radar_points(rng, pose, gts, world, ego_v, yaw_rate):
     return out
 
 
-def sensor_frame(seed, seq_idx, t, pose, gts, world, yaw_rate, lidar_dtype="f32"):
-    """Tensors (s0.lidar.points, s0.radar.points, synthetic tags) and the frame's ego_motion for one frame."""
+def sensor_frame(seed, seq_idx, t, pose, gts, world, yaw_rate, lidar_dtype="f32", lidar=True):
+    """Tensors (s0.lidar.points, s0.radar.points, synthetic tags) and the frame's ego_motion for one frame
+    (radar only when ``lidar`` is False, e.g. the 1v5r-like online profile)."""
     rng = random.Random(f"sensors:{seed}:{seq_idx}:{t}")
     phys = [g for g in gts if not g["ignore"]]
     statics = world_obbs_ego(world, pose)
-    lp = lidar_points(rng, pose, phys, statics)
+    lp = lidar_points(rng, pose, phys, statics) if lidar else []
     rp = radar_points(rng, pose, phys, world, pose[3], yaw_rate)
-    tensors = [
-        ("s0.lidar.points", lidar_dtype, [len(lp), 5], [v for p in lp for v in p[:5]]),
-        ("synthetic.s0.lidar.points.tag", "u8", [len(lp)], [p[5] for p in lp]),
+    tensors = []
+    if lidar:
+        tensors += [("s0.lidar.points", lidar_dtype, [len(lp), 5], [v for p in lp for v in p[:5]]),
+                    ("synthetic.s0.lidar.points.tag", "u8", [len(lp)], [p[5] for p in lp])]
+    tensors += [
         ("s0.radar.points", "f32", [len(rp), 10], [v for p in rp for v in p[:10]]),
         ("synthetic.s0.radar.points.tag", "u8", [len(rp)], [p[10] for p in rp]),
     ]
     ego = {"velocity": [r3(pose[3]), 0.0], "yaw_rate": r4(yaw_rate), "source": "synthetic"}
-    return tensors, ego, {"lidar": len(lp), "radar": len(rp)}
+    counts = {"lidar": len(lp), "radar": len(rp)} if lidar else {"radar": len(rp)}
+    return tensors, ego, counts
 
 
 def slot_groups(prof):
@@ -1508,14 +1604,14 @@ def slot_groups(prof):
 
 
 def build_manifest(run_id, seed, variant, seqs, created, cams, profile="gt", sensors=False, no_gt=False,
-                   explain=None):
+                   explain=None, recorder=None, patches=None):
     prof = PROFILES[profile]
     fms = []
-    for ci, c in enumerate(CAMERAS):
+    for ci, c in enumerate(prof_cameras(prof)):
         s = c["stride"]
         fms.append({"id": f"{c['id']}_s{s}", "sensor": c["id"], "kind": "camera", "stride": s,
                     "fm_shape": [-(-IMG_H // s), -(-IMG_W // s)]})
-    for fm_id, stride, cell in LIDAR_MAPS:
+    for fm_id, stride, cell in prof_lidar_maps(prof):
         h = int((BEV["x"][1] - BEV["x"][0]) / cell)
         w = int((BEV["y"][1] - BEV["y"][0]) / cell)
         fms.append({"id": fm_id, "sensor": "lidar", "kind": "bev", "stride": stride, "fm_shape": [h, w],
@@ -1549,7 +1645,7 @@ def build_manifest(run_id, seed, variant, seqs, created, cams, profile="gt", sen
     }
     if sensors:  # schema 1.2: sensor points (s0.<sensor>.points) described in model.sensors
         m["schema_version"] = SENSOR_SCHEMA_VERSION
-        m["model"]["sensors"] = sensor_specs()
+        m["model"]["sensors"] = sensor_specs(prof)
         m["synthetic"]["sensors"] = True
         m["synthetic"]["point_tags"] = dict(POINT_TAGS)
         m["source"]["notes"] += "; sensor points simulated (radar 5R + lidar)"
@@ -1568,12 +1664,27 @@ def build_manifest(run_id, seed, variant, seqs, created, cams, profile="gt", sen
         m["synthetic"]["explain"] = True
         m["synthetic"]["planted_causes"] = explain["planted"]
         m["synthetic"]["planted_cause_factors"] = dict(explain_synth.CAUSE_FACTOR)
+    if patches:   # schema 1.4: feature patches at sampled locations (RECORDER_PATCHES_DESIGN.md section 2)
+        m["schema_version"] = RECORDER_SCHEMA_VERSION
+        m["model"]["capabilities"]["feature_patches"] = True
+        m["model"]["patches"] = patches_synth.manifest_block(patches["max_slots"], lidar=bool(sensors and prof_lidar_maps(prof)),
+                                                             radar=bool(sensors))
+        m["source"]["notes"] += "; feature patches simulated (camera crops, feature-norm, lidar BEV, radar windows)"
+        m["synthetic"]["patches"] = True
+    if recorder is not None:   # schema 1.4: flight recorder (RECORDER_PATCHES_DESIGN.md section 1)
+        m["schema_version"] = RECORDER_SCHEMA_VERSION
+        m["source"]["recorder"] = recorder.manifest_block()
+        m["source"]["notes"] += (f"; flight recorder: {len(recorder.events)} events, {len(recorder.windows)} windows, "
+                                 f"background {recorder.background}")
+        m["synthetic"]["recorder"] = {"planted": list(recorder.planted)}
     return m
 
 
 def generate(out_dir, seed=7, variant="a", n_seq=2, n_frames=40, images=True, run_id=None,
              created="2026-01-01T00:00:00Z", quiet=False, profile="gt", sensors=False, no_gt=False, lidar_dtype="f32",
-             explain=False):
+             explain=False, recorder=False, recorder_opts=None, patches=False, patch_max_slots=None):
+    """Write a synthetic run. ``recorder`` (schema 1.4): long-run flight recorder with events.jsonl and windows,
+    ``recorder_opts`` {pre, post, background}; ``patches`` (schema 1.4): p.* feature patches for selected slots."""
     if variant not in VARIANTS:
         raise ValueError(f"unknown variant {variant!r}")
     if profile not in PROFILES:
@@ -1589,22 +1700,40 @@ def generate(out_dir, seed=7, variant="a", n_seq=2, n_frames=40, images=True, ru
         shutil.rmtree(out_dir)
     os.makedirs(out_dir, exist_ok=True)
     run_id = run_id or os.path.basename(out_dir)
-    cams = build_cameras()
+    cams = build_cameras(prof)
     for c in cams:
         c["_proj"] = make_projector(c)
     refs = learned_refs(seed, prof["grid"])
     assert len(refs) == prof["nl"], (len(refs), prof["nl"])
     seqs = []
     ex_info = {"planted": [], "ablate_names": []} if explain else None
-    map_kinds = [(f"{c['id']}_s{c['stride']}", "camera") for c in CAMERAS] + [(fm_id, "lidar") for fm_id, _, _ in LIDAR_MAPS]
+    map_kinds = ([(f"{c['id']}_s{c['stride']}", "camera") for c in prof_cameras(prof)]
+                 + [(fm_id, "lidar") for fm_id, _, _ in prof_lidar_maps(prof)])
     if prof.get("radar_map"):
         map_kinds.append((RADAR_MAP[0], "radar"))
+    rec_run = None
+    if recorder:
+        ro = dict(recorder_opts or {})
+        rec_run = recorder_synth.RecorderRun(out_dir, ro.get("pre", 15), ro.get("post", 15), ro.get("background", "standard"))
+    pmax = patch_max_slots or patches_synth.MAX_SLOTS
+    psim = patches_synth.PatchSim(map_kinds, prof_lidar_maps(prof), prof_cameras(prof), pmax) if patches else None
     for s in range(n_seq):
         seq_id = f"seq_{s + 1:04d}"
-        scene = make_scene(seed, s, n_frames)
+        if recorder:   # long run: objects along the route, one lane-change-like yaw episode per sequence
+            mrng = random.Random(f"maneuvers:{seed}:{s}")
+            dtp = prof.get("dt", DT)
+            a_ = int(n_frames * mrng.uniform(0.45, 0.75))
+            w_ = mrng.choice([-1, 1]) * mrng.uniform(0.3, 0.4)
+            n_ = max(2, round(0.5 / dtp))
+            man = [(a_, a_ + n_, w_), (a_ + n_, a_ + 2 * n_, -w_)]
+            scene = make_scene(seed, s, n_frames, dt=dtp, route=True, maneuvers=man)
+        else:
+            scene = make_scene(seed, s, n_frames)
         ex = explain_synth.ExplainSim(seed, s, seq_id, prof, map_kinds, no_gt=no_gt) if explain else None
+        rs = recorder_synth.RecorderSim(rec_run, seed, s, seq_id, n_frames, write_frame_files, no_gt=no_gt) if recorder else None
         fm = simulate_sequence(seed, variant, s, seq_id, n_frames, scene, cams, refs, out_dir, images, prof,
-                               sensors=sensors, no_gt=no_gt, lidar_dtype=lidar_dtype, explain=ex)
+                               sensors=sensors, no_gt=no_gt, lidar_dtype=lidar_dtype, explain=ex, recorder=rs,
+                               patches=psim)
         if ex is not None:
             ex_info["planted"] += ex.planted
             ex_info["ablate_names"] = ex.ablate_names()
@@ -1613,8 +1742,10 @@ def generate(out_dir, seed=7, variant="a", n_seq=2, n_frames=40, images=True, ru
             print(f"  {run_id}: {seq_id} {n_frames} frames", flush=True)
     for c in cams:
         del c["_proj"]
-    write_json(mpath, build_manifest(run_id, seed, variant, seqs, created, cams, profile, sensors, no_gt, ex_info),
-               indent=1)
+    if rec_run is not None:
+        rec_run.close()
+    write_json(mpath, build_manifest(run_id, seed, variant, seqs, created, cams, profile, sensors, no_gt, ex_info,
+                                     recorder=rec_run, patches={"max_slots": pmax} if patches else None), indent=1)
     return out_dir
 
 
@@ -1623,10 +1754,11 @@ def main(argv=None):
     ap.add_argument("--out", required=True, help="run directory, e.g. artifacts/runs/synthetic_baseline")
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--variant", choices=sorted(VARIANTS), default="a")
-    ap.add_argument("--profile", choices=["gt", "release", "nontemporal", "explain"], default="gt",
+    ap.add_argument("--profile", choices=["gt", "release", "nontemporal", "explain", "online"], default="gt",
                     help="model profile: gt (896+256 slots, P=1), release (32 radar + 256 learned + 64 memory, "
                          "P=4 with xattn_w, camera heads), nontemporal (300 learned, no memory/tracking, 3 layers), "
-                         "explain (gt + 32 radar queries + radar BEV map, for --explain)")
+                         "explain (gt + 32 radar queries + radar BEV map, for --explain), "
+                         "online (1v5r-like: 1 camera + 5 radars, no lidar, 15 Hz; for --recorder)")
     ap.add_argument("--sequences", type=int, default=2)
     ap.add_argument("--frames", type=int, default=40)
     ap.add_argument("--no-images", action="store_true")
@@ -1640,11 +1772,27 @@ def main(argv=None):
                     help="schema 1.3: emit all explain tensors (logits, top-k funnel, memory keep, Hungarian costs, "
                          "contributions, ablations, DN replay) and plant FPs with known causes "
                          "(manifest.synthetic.planted_causes); see tools/synth/explain_synth.py")
+    ap.add_argument("--recorder", action="store_true",
+                    help="schema 1.4 flight recorder: simulate a long run, evaluate the triggers on every frame, write "
+                         "events.jsonl and the frames around events at full level (see tools/synth/recorder_synth.py)")
+    ap.add_argument("--recorder-pre", type=int, default=15, help="frames kept before an event (ring buffer)")
+    ap.add_argument("--recorder-post", type=int, default=15, help="frames written after an event")
+    ap.add_argument("--recorder-background", choices=["standard", "none"], default="standard",
+                    help="frames outside windows: standard-level tensors only, or dropped")
+    ap.add_argument("--patches", action="store_true",
+                    help="schema 1.4 feature patches p.* (camera crops, feature-norm patches, lidar BEV, radar windows) "
+                         "for planted slots + detections above 0.3; appended after all other tensors")
+    ap.add_argument("--patch-max-slots", type=int, default=patches_synth.MAX_SLOTS)
     a = ap.parse_args(argv)
     if a.frames < 12:
         ap.error("--frames must be >= 12 (error modes need room)")
+    if a.recorder and a.frames < 60:
+        ap.error("--recorder needs --frames >= 60")
     out = generate(a.out, a.seed, a.variant, a.sequences, a.frames, not a.no_images, a.run_id, a.created,
-                   profile=a.profile, sensors=a.sensors, no_gt=a.no_gt, lidar_dtype=a.lidar_dtype, explain=a.explain)
+                   profile=a.profile, sensors=a.sensors, no_gt=a.no_gt, lidar_dtype=a.lidar_dtype, explain=a.explain,
+                   recorder=a.recorder, recorder_opts={"pre": a.recorder_pre, "post": a.recorder_post,
+                                                       "background": a.recorder_background},
+                   patches=a.patches, patch_max_slots=a.patch_max_slots)
     print(f"wrote {out}")
     return 0
 

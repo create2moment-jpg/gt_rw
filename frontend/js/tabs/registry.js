@@ -57,6 +57,7 @@ export const TABS = [
   { id: 'explain', label: 'FP Backtrace', short: 'FB', key: '', title: 'Explain one detection: evidence chain from outcome back to queries, sensors, matching and memory; ranked contributing factors', load: () => import('./ext/explain.js') },
   { id: 'internals', label: 'Sparse Internals', short: 'SI', key: '', title: 'Sparse-head internals: Hungarian assignment, top-k funnel, memory keep, DN replay; run aggregates', load: () => import('./ext/internals.js') },
   { id: 'whatif', label: 'What-if', short: 'WI', key: '', title: 'Live what-if replay: drop sensors, clear memory, move/inject queries, thresholds, stride, pose/calibration, attention blocks; result + diff vs baseline', load: () => import('./ext/whatif.js') },
+  { id: 'recorder', label: 'Flight Recorder', short: 'FR', key: '', title: 'Flight recorder: trigger events across a long or GT-less run, windows, per-trigger stats; follow a run that is still being written', load: () => import('./ext/recorder.js') },
 ];
 
 export const TAB_IDS = TABS.map((t) => t.id);

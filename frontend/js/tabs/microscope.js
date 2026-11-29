@@ -12,6 +12,7 @@ import { noteFor, perPoint, reducePoints, samplingPoints } from '../core/profile
 import { createChart } from '../components/charts.js';
 import { samplingCard, sensorContributionCard, decoderEvolutionCard } from '../components/evidence.js';
 import { watchFrame, stateOverlay, applyPick, slotBadge } from './_shared.js';
+import { patchPanelCard, patchesRelevant } from './ext/patches.js';
 
 /** @typedef {import('./registry.js').AppContext} AppContext */
 /** @typedef {import('../api/data.js').FrameBundle} FrameBundle */
@@ -99,6 +100,7 @@ export function mount(root, ctx) {
       layer, bag, store: ctx.store, client: ctx.client, focus, onPick, allCameras: ts.allCams, bevHeight: 380,
       title: `Slot ${slot}${det ? ` → det ${det.id}` : ''} · ${layer === null ? 'all layers' : 'layer L' + layer}`,
     })));
+    if (patchesRelevant(b)) content.append(patchPanelCard(ctx, b, slot, s.layer)); // W23 feature patches
 
     // validity heat (layers x cameras)
     const cams = b.frame.cameras || [];

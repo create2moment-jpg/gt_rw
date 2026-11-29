@@ -59,7 +59,7 @@ The goal is a competitive edge: understand the sparse-detection head deeply, ana
 | W16 | **Evaluation and metrics study** | `docs/research/evaluation_study.md` | ✅ Done (`7cd9f33`) |
 | W18 | **Explainable sparse detection — TOP PRIORITY (owner, 2026-11-29)**: internals capture (logits, top-k funnel, memory selection, Hungarian cost terms, DN replay, exact per-sensor contributions, ablations/attribution) and FP backtrace + Sparse internals tabs | `docs/architecture/EXPLAIN_DESIGN.md`, capture `explain` level, Explain + Internals tabs | ✅ Done on synthetic (capture `fc08cd2`, tabs `50e8189`; trace recovers 99/99 planted FP causes). ⛔ GPU checklist `adapters/capture/EXPLAIN_VALIDATION.md` E0-E7 (B1) |
 | W19-W21 | **Real-time debugging**: live what-if replay (synthetic engine + localhost model server), FP population search by trace signature, trace diff between runs | What-if tab, Similar FPs / FP clusters, diff mode | ✅ Done on synthetic; model server ⛔ GPU validation L0-L6 |
-| W22-W23 | Flight recorder (triggered capture), feature patches at sampled locations | backlog | ⬜ To do |
+| W22-W23 | **Flight recorder** (8 triggers, windows, live following) and **feature patches** at sampled locations; ego motion read from the Loomy odometry; What-if ego presets | Recorder tab, patch strip, schema 1.4 | ✅ Done on synthetic; ⛔ GPU steps R0-R6, P0-P5 |
 | W17 | **Rerun export** (optional; own GUI stays primary) | backlog | ⬜ To do |
 | W1-W7 synthesis | Ranked opportunities across all studies (OPP-01..34), week-1 checks, sequences, conflicts | `docs/design_study/SUMMARY.md` | ✅ Done |
 

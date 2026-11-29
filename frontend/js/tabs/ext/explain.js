@@ -28,6 +28,7 @@ import {
 import { cutStrip, factorList, funnelView, groupColor, lineageChain, marginTable, signedBarsView, sparkView, waterfallView } from './explain_views.js';
 import { cohortFromFps, cohortIdFor, datasetForRun, diffQuery, diffRows, similarRows } from './explain_population.js';
 import { EvidenceApi } from './cohorts_api.js';
+import { patchStripCard, patchesRelevant } from './patches.js';
 
 /** @typedef {import('../registry.js').AppContext} AppContext */
 /** @typedef {import('../../api/data.js').FrameBundle} FrameBundle */
@@ -246,6 +247,8 @@ export function mount(root, ctx) {
     } else {
       side.append(card('Where it looked', empty('No sample points', 'Needs capture level "detailed".'), { kind: 'observation' }));
     }
+    // W23 "What it saw": feature patches at the sample points (layer x sensor), when the run has them
+    if (patchesRelevant(b)) side.append(patchStripCard(ctx, b, tr.slot));
   };
 
   /**

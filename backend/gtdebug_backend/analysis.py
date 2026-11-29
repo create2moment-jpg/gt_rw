@@ -89,6 +89,12 @@ def _r(x):
     return None if x is None else round(float(x), 4)
 
 
+def _run_labelled(run: Run) -> bool:
+    from .explain.common import run_has_gt  # lazy: explain imports this module
+
+    return run_has_gt(run)
+
+
 def analyze_frame(run: Run, seq: str, index: int, p: Params) -> dict:
     return run.analysis_cache.get(("analysis", seq, index) + p.key(), lambda: _analyze(run, seq, index, p))
 
@@ -158,6 +164,8 @@ def _analyze(run: Run, seq: str, index: int, p: Params) -> dict:
         "gt": gt_out,
         "duplicates": find_duplicates(dets, p.score_thr, p.dup_dist),
         "has_tensors": ctx.layer_scores is not None,
+        # False on runs without labels (e.g. online 1v5r recordings): det statuses are then not TP/FP evidence
+        "labelled": _run_labelled(run),
         "unavailable_hypotheses": unavailable_hypotheses(run),
         "note": "hypotheses are suggested explanations, not causal findings",
     }

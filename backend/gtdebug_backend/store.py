@@ -97,6 +97,7 @@ _NUM = (int, float)
 DTYPES = {"u8": ("B", 1), "i32": ("i", 4), "f16": ("e", 2), "f32": ("f", 4)}
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$")
 SEQ_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$")
+_FRAME_FILE_RE = re.compile(r"^(\d{6,9})\.json$")
 
 
 def _is_num(x) -> bool:
@@ -404,6 +405,53 @@ class Run:
         self.analysis_cache = LRU(1024)   # used by analysis.py
         self.derived_cache = LRU(64)      # summary / tracks
         self.mtime = os.path.getmtime(mpath)
+        self._refresh_lock = threading.Lock()
+
+    def refresh_frames(self) -> list[tuple[str, int]]:
+        """Pick up frame files written after the last manifest flush (a run that is still being written; the capture
+        flushes the manifest every few frames). New frames are added to the index and to the in-memory manifest's
+        sequences, so every route can read them. Returns the added (seq_id, index) pairs; cheap when nothing changed."""
+        root = os.path.join(self.path, "frames")
+        if not os.path.isdir(root):
+            return []
+        with self._refresh_lock:
+            found: list[tuple[str, int, int]] = []
+            for seq in sorted(os.listdir(root)):
+                d = os.path.join(root, seq)
+                if not SEQ_ID_RE.match(seq) or not os.path.isdir(d):
+                    continue
+                have = self._pos.get(seq, {})
+                for fn in os.listdir(d):
+                    mt = _FRAME_FILE_RE.match(fn)
+                    if not mt or int(mt.group(1)) in have:
+                        continue
+                    try:   # frames are written atomically (tmp + replace); skip anything unreadable
+                        ts = _read_json(os.path.join(d, fn)).get("timestamp_ns")
+                    except (OSError, ValueError, AttributeError):
+                        continue
+                    found.append((seq, int(mt.group(1)), ts if _is_int(ts) else 0))
+            if not found:
+                return []
+            seq_frames = {k: list(v) for k, v in self.seq_frames.items()}
+            m = dict(self.manifest)
+            seqs = [dict(s, frames=list(s.get("frames") or [])) for s in m["sequences"]]
+            by_id = {s["id"]: s for s in seqs}
+            for seq, ix, ts in sorted(found):
+                seq_frames.setdefault(seq, []).append(ix)
+                if seq not in by_id:
+                    by_id[seq] = {"id": seq, "name": None, "frames": []}
+                    seqs.append(by_id[seq])
+                by_id[seq]["frames"].append({"index": ix, "timestamp_ns": ts})
+            for s in seqs:
+                s["frames"].sort(key=lambda f: f["index"])
+            seq_frames = {k: sorted(v) for k, v in seq_frames.items()}
+            m["sequences"] = seqs
+            # _pos before seq_frames: check_frame() reads seq_frames first
+            self._pos = {sid: {ix: i for i, ix in enumerate(fr)} for sid, fr in seq_frames.items()}
+            self.seq_frames = seq_frames
+            self.manifest = m
+            self.derived_cache.clear()
+            return [(s, i) for s, i, _ in sorted(found)]
 
     # ---- index helpers
     def check_frame(self, seq: str, index: int) -> None:

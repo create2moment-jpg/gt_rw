@@ -40,9 +40,14 @@ export function mountInspector(container, ctx) {
       clear(body);
       const pal = palette();
       body.append(h('div', { class: 'insp-frame mono' }, `${b.run} · ${b.seq} · f${b.index}`),
-        h('div', { class: 'insp-counts' },
-          h('span', { class: 'c-tp' }, `TP ${b.fi.counts.tp}`), h('span', { class: 'c-fp' }, `FP ${b.fi.counts.fp}`),
-          h('span', { class: 'c-fn' }, `FN ${b.fi.counts.fn}`), h('span', { class: 'dim' }, `below ${b.fi.counts.below}`)));
+        b.fi.frame.analysis?.labelled === false
+          // no GT in this run: TP/FP/FN would be meaningless (every detection would count as FP)
+          ? h('div', { class: 'insp-counts' },
+            h('span', { class: 'dim' }, 'no GT'), h('span', {}, `${b.fi.counts.tp + b.fi.counts.fp} detections`),
+            h('span', { class: 'dim' }, `below ${b.fi.counts.below}`))
+          : h('div', { class: 'insp-counts' },
+            h('span', { class: 'c-tp' }, `TP ${b.fi.counts.tp}`), h('span', { class: 'c-fp' }, `FP ${b.fi.counts.fp}`),
+            h('span', { class: 'c-fn' }, `FN ${b.fi.counts.fn}`), h('span', { class: 'dim' }, `below ${b.fi.counts.below}`)));
       const any = s.selectedDet !== null || s.selectedGt !== null || s.selectedQuery !== null || s.selectedTrack !== null;
       if (!any) {
         body.append(empty('No selection', 'Click a box, point or row. Selections are linked across all tabs.'));
