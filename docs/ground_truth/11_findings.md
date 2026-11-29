@@ -92,6 +92,23 @@ The planned sensor explorer (S0/S1 statistics) would show it directly.
 
 **Counter-evidence to check:** a well-performing lidar-only GT run would imply something fills `delta_t` that this trace missed.
 
+**Owner context (2026-11-29):** `delta_t` is not intended as a feature for DYO GT yet, which is why it is NaN; radar does use it.
+
+**Follow-up check:** intent and code path differ.
+- **GT voxeliser:** GT selects `LidarVoxelizerType.PointPillarsVoxelizer` (`GT/model.py:410`). `UnetLidarEncoderParams.voxelizer_params` builds `PointPillarsVoxelizerParams(volume, feature_map_size_xy)` with defaults (`MM/components/lidar/definitions.py:116-120`).
+- **Default:** `num_of_input_features_for_voxelizer = 5  # x,y,z,intensity,delta_t`, and 10 internal features including `delta_t` (`xtorch/src/xtorch/nn/encoders/voxelizers/definitions.py:183-184`).
+- **Pixor, not PointPillars:** the comment "delta t is there but not used in voxelizer" belongs to the **Pixor** params (`:159`, default 4).
+- **PointPillars forward:** it asserts 2 feature channels, concatenates `delta_t` (`pointpillars_voxelizer.py:342-355`) and invalidates any point with a NaN in any channel (`:131,359`).
+
+So "not used" does not hold for this path: the NaN `delta_t` reaches the validity check. **Status unchanged (runtime confirmation pending), but the static case is stronger.**
+
+**Fix options if confirmed (proposal, needs approval):**
+1. **Loader:** fill missing `delta_t` with `0.0`, as the tfrecord path already does (`lidar.py:197`).
+2. **Voxeliser:** compute the validity mask on xyz (+ intensity) only.
+3. **Config:** set `num_of_input_features_for_voxelizer=4` and drop the `delta_t` column before the voxeliser.
+
+Option 1 is the smallest and matches existing behaviour.
+
 Prior owner work (`docs/research/discovery/05_prior_owner_work.md`): large vehicles predicted ~1.1 m too long on hand-picked tracks (possibly a release model, no root cause); owner's newer GT work is a 1V5R radar variant on an unmerged branch; the GT combined metric is detection-only.
 
 Notes from `04`/`07` (not findings): the 256 decoded boxes are exactly the 256 tokens selected into memory (same top-k), so "born but not kept" only arises in the 300-box saver path; tracks scoring in [0.25, 0.35) coast without accumulating misses; track death happens at `num_misses > 4` (5th low-score frame).
