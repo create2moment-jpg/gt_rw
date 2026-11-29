@@ -99,7 +99,7 @@ Open issues ranked by expected impact. Ranking is a judgement on the mechanism; 
 | F-55 | EVAL | No persisted artifact carries per-detection TP/FP or the query slot (`12` §4) | Reported | Motivates the workbench |
 | F-56 | BUG | Radar-dropout guard `radar_dropout.all()` (`SD/head.py:446`) can never be true for batch ≥ 2, because `ModalityDropout` always keeps the minimum-draw sample (`SD/head.py:930`). The radar head runs on zeroed radar features for dropped samples, and its proposals enter the query pool; the code comment (`:443-445`) says this pollutes training. Affects configs with radar head + radar queries (1v5r), not default GT | **Confirmed** (found independently by three design studies: queries CF-1, fusion C-1, training C1; hand-verified again 2026-11-29). The loss side of the same case is F-62 | Polluted radar queries in 1v5r training |
 | F-57 | BUG | At batch size 1, modality dropout never drops: the only sample is the minimum and is excluded (`SD/head.py:930`) (also fusion C-2) | **Confirmed** | No dropout regularisation at B=1 (e.g. small-GPU or debug runs) |
-| F-58 | BUG (**critical if confirmed**) | **Loomy lidar `delta_t` is all NaN, which can invalidate every lidar point.** See the details below the table | **Statically traced end-to-end; runtime confirmation pending (top priority)** | Lidar contributes nothing to GT if it holds |
+| F-58 | BUG (**critical if confirmed**) | **Loomy lidar `delta_t` is all NaN, which can invalidate every lidar point.** See the details below the table | **Hypothesis: likely benign for integer intensity (unsafe NaN->int cast, typically 0); delta_t value unverified; see details** | Lidar contributes nothing to GT if it holds |
 | F-59 | BUG | Radar loader keeps only the first 100k points; a test PCD has 115,188 (`docs/sensors/radar.md`) | Reported | Silent radar truncation |
 | F-60 | CFG | Most radar fields present in the data are never loaded (SNR, quality flags, raw radial velocity, ambiguity); `RADAR_FEATURES_TO_LOAD` = radial_velocity_over_ground, rcs, delta_t, device_role, device_model (`xtorch_common/.../alliance/definitions.py:62-67`) | Reported | Unused radar information (1v5r) |
 | F-61 | CFG | 1v5r decodes top-256 (`TC/:454`) but memory keeps 192 tokens (`R1/:359`, `S1/:387`). The decoded set is not the memory set, so IDs born on decoded ranks 193-256 are output once and never propagated. In GT k = M = 256, so this does not occur (queries CF-2, training C9). See details | **Confirmed** | 1v5r: one-frame ID flicker and lost tracks in dense scenes; breaks the "decoded = memory" invariant used in `04`/`07` |
@@ -176,6 +176,14 @@ So "not used" does not hold for this path: the NaN `delta_t` reaches the validit
 3. **Config:** set `num_of_input_features_for_voxelizer=4` and drop the `delta_t` column before the voxeliser.
 
 Option 1 is the smallest and matches existing behaviour.
+
+**Counter-evidence (2026-11-29, DD-01 candidate DD01-C1):** the Loomy branch builds the column with `np.full_like(intensity, np.nan, dtype=intensity.dtype)` (`lidar.py:235`), and intensity is an **unsigned integer in all 30 test PCDs**. NaN cannot be stored in an integer array: numpy casts it unsafely, with a "invalid value encountered in cast" warning, to a platform-dependent integer, typically 0. The features are then copied into a float32 array (`lidar.py:249-250`). So for real points `delta_t` is most likely a finite value, not NaN, and only padding rows (NaN in xyz anyway) are invalid.
+- **Revised assessment:** F-58 **probably does not fire** for integer-intensity PCDs.
+- **Remaining risks:**
+  - **Not 0:** the value is undefined behaviour. If it is not 0 (e.g. 2³¹), the normalised `delta_t` feature is garbage.
+  - **Float intensity:** any dataset whose PCD intensity is float still gets real NaN.
+  - **Wrong intent:** relying on an unsafe cast is fragile either way.
+- **Status:** changed to **Hypothesis (likely benign for uint intensity; value unverified)**. The check script now reports the `delta_t` value distribution and returns `ANOMALOUS` (exit 5) for finite but implausible values.
 
 **Runtime check script (2026-11-29):** `python -B -m gtdebug_capture.check_lidar_nan --data_root <dataset copy> --frames 5` on the model machine (see `adapters/capture/README.md`, "Runtime check for F-58"). It needs no checkpoint and no GPU, prints `CONFIRMED` / `NOT_REPRODUCED` / `PARTIAL` / `LIKELY` / `INCONCLUSIVE`, and writes `artifacts/checks/f58_*/report.json`. Update this entry with its result.
 

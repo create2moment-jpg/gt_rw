@@ -1,5 +1,7 @@
 # SC-13: Large and articulated vehicles (trucks, trailers, buses)
 
+> Alias: `DRE/` = `MM/components/radar/deep_radar_encoder.py`
+
 **Levels:** L2 (ACC behind trucks, lateral clearance when overtaking), L3 (lane-change gap needs the full truck + trailer length; R157 lane change), L4/L5 (articulated buses, car carriers, trams/trains at level crossings, turning trucks at intersections) · **Capabilities:** CAP-10 (large/articulated), CAP-13 (size/extent, stable along the track), CAP-14 (heading), CAP-16 (yaw rate), CAP-02 (bus vs truck vs trailer), CAP-37 (GT temporal consistency) · **Setups:** GT, 1v5r
 
 Aliases as in `SC-10_near_field_and_cut_ins.md` (`MM/`, `SD/`, `TC/`, `GT/`, `S1/` = `V5/model.py`, `R1/`, `RFT/`, `PPV/`, `RPV/`, `DCA`, `XC/`, `XT/`, `BBL`, `TIM`, `EVC`, `EBS`), plus `LPD`, `DLU` as in SC-11 and `B3D` = `XT/nn/heads/object_detection/box3d.py`. Static reading only; effects are hypotheses. F-58 caveat as in SC-10.
@@ -26,7 +28,7 @@ Related: SC-04 (spray and mirror ghosts behind/next to trucks), SC-10 (overtakin
 
 ## 2. Physics and sensors
 
-- **Lidar:** a truck at 20-60 m shows its rear face and one side; the far side and often the front are unobserved, so length is only observable after the object has been seen from the side (classical L-shape fitting problem, `../../docs/sensors/lidar.md` §5). Spray behind the wheels on wet roads extends the point cloud backwards by metres (`lidar.md` §3.3; SC-04). Open structures (car carriers, flatbeds, log trucks) give few points on the load.
+- **Lidar:** a truck at 20-60 m shows its rear face and one side; the far side and often the front are unobserved, so length is only observable after the object has been seen from the side (classical L-shape fitting problem, `../../docs/sensors/lidar.md` §4.3). Spray behind the wheels on wet roads extends the point cloud backwards by metres (`lidar.md` §3.3; SC-04). Open structures (car carriers, flatbeds, log trucks) give few points on the load.
 - **Radar:** large flat surfaces are specular: very strong returns at normal incidence, weak at oblique angles; mirror ghosts across the truck side and double-bounce ghosts at short following distance; sidelobe ghosts near trucks (`radar.md` §3.1, §3.4). Points scatter over the whole contour, so extent from radar alone is poor (`radar.md` §3.9).
 - **Camera:** at short range a truck fills and exceeds the image (FC1 ±55.8°, 1v5r's only camera); at 2 m lateral distance in the TV cameras the top of the truck is at high elevation where F-11 applies (`../../docs/ground_truth/05_feature_extraction_and_sampling.md` §7.2). Articulation is visible in the image (two bodies) but not modelled by a single box.
 

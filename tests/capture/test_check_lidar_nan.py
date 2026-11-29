@@ -58,6 +58,20 @@ class VerdictTests(unittest.TestCase):
     def test_likely_without_voxelizer(self):
         self.assertEqual(verdict(aggregate([fr(100, 0, 100)]))[0], "LIKELY")
 
+    def test_finite_zero_delta_t_not_reproduced(self):
+        f = fr(100, 0, 0, vox=(95, 30, 95, 30))
+        f.update(dt_finite=100, dt_zero=100, dt_min=0.0, dt_max=0.0)
+        code, why = verdict(aggregate([f]))
+        self.assertEqual(code, "NOT_REPRODUCED")
+        self.assertIn("100/100", why)
+
+    def test_finite_garbage_delta_t_anomalous(self):
+        f = fr(100, 0, 0, vox=(95, 30, 95, 30))
+        f.update(dt_finite=100, dt_zero=0, dt_min=2147483648.0, dt_max=2147483648.0)
+        code, why = verdict(aggregate([f]))
+        self.assertEqual(code, "ANOMALOUS")
+        self.assertEqual(EXIT[code], 5)
+
     def test_inconclusive(self):
         self.assertEqual(verdict(aggregate([fr(0)]))[0], "INCONCLUSIVE")
         one_channel = aggregate([{"real_points": 5, "nan_per_channel": [0], "invalid_any_nan": 0}])

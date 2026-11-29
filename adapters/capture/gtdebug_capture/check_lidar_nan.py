@@ -34,7 +34,11 @@ from typing import Any
 from . import safety
 
 DEFAULT_CONFIG = "sparse_detection_temporal_ground_truth_loomy"
-EXIT = {"NOT_REPRODUCED": 0, "CONFIRMED": 2, "LIKELY": 3, "PARTIAL": 3, "INCONCLUSIVE": 4}
+EXIT = {"NOT_REPRODUCED": 0, "CONFIRMED": 2, "LIKELY": 3, "PARTIAL": 3, "INCONCLUSIVE": 4, "ANOMALOUS": 5}
+# |delta_t| above this (seconds) is implausible for a single lidar sweep (PointPillars normalises over +-0.1 s,
+# F-93). The Loomy branch builds delta_t with np.full_like(intensity, nan, dtype=intensity.dtype): if intensity is
+# an integer dtype, NaN is cast unsafely to an integer (platform dependent, often 0), so "finite but wrong" is possible.
+DELTA_T_PLAUSIBLE_ABS_S = 1.0
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -49,6 +53,12 @@ def aggregate(frames: list[dict]) -> dict:
     valid_points_filled, occupied_pillars_filled.
     """
     tot: dict[str, Any] = {"frames": len(frames), "real_points": 0, "invalid_any_nan": 0, "nan_per_channel": []}
+    # delta_t value statistics over finite values of real points (optional per frame)
+    dts = [f for f in frames if f.get("dt_finite", 0)]
+    tot["dt_finite"] = sum(int(f.get("dt_finite", 0)) for f in frames)
+    tot["dt_zero"] = sum(int(f.get("dt_zero", 0)) for f in frames)
+    tot["dt_min"] = min((f["dt_min"] for f in dts), default=None)
+    tot["dt_max"] = max((f["dt_max"] for f in dts), default=None)
     vox_keys = ("valid_points_as_is", "occupied_pillars_as_is", "valid_points_filled", "occupied_pillars_filled")
     have_vox = bool(frames) and all(k in f for f in frames for k in vox_keys)
     for k in vox_keys:
@@ -82,7 +92,16 @@ def verdict(tot: dict, delta_t_channel: int = 1) -> tuple[str, str]:
         return "INCONCLUSIVE", f"lidar features have {len(fr)} channel(s); no delta_t channel at index {delta_t_channel}"
     dnan = fr[delta_t_channel] or 0.0
     if dnan == 0.0:
-        return "NOT_REPRODUCED", "delta_t is finite for all real points: F-58 does not apply to this data path"
+        lo, hi = tot.get("dt_min"), tot.get("dt_max")
+        if lo is not None and hi is not None and max(abs(lo), abs(hi)) > DELTA_T_PLAUSIBLE_ABS_S:
+            return "ANOMALOUS", (f"delta_t is finite but implausible (min {lo:g}, max {hi:g} s): likely the unsafe NaN->"
+                                 "integer cast in the Loomy lidar loader (np.full_like with the intensity dtype). "
+                                 "Points stay valid but the delta_t feature is garbage")
+        zero = tot.get("dt_zero", 0)
+        fin = tot.get("dt_finite", 0)
+        extra = f" ({zero}/{fin} values are exactly 0)" if fin else ""
+        return "NOT_REPRODUCED", ("delta_t is finite and plausible for all real points" + extra +
+                                  ": F-58 does not fire on this data path")
     if tot.get("voxelizer_stage"):
         as_is, filled = tot["valid_points_as_is"], tot["valid_points_filled"]
         if as_is == 0 and filled > 0:
@@ -169,6 +188,13 @@ def frame_stats(points: Any, features: Any, vox: Any | None, delta_t_channel: in
         "nan_per_channel": [int(torch.isnan(feats_real[:, c]).sum().item()) for c in range(features.shape[-1])],
         "invalid_any_nan": int(torch.isnan(feats_real).any(dim=-1).sum().item()) if feats_real.numel() else 0,
     }
+    if delta_t_channel < features.shape[-1] and feats_real.numel():
+        dt = feats_real[:, delta_t_channel]
+        dt = dt[torch.isfinite(dt)]
+        st["dt_finite"] = int(dt.numel())
+        st["dt_zero"] = int((dt == 0).sum().item())
+        if dt.numel():
+            st["dt_min"], st["dt_max"] = float(dt.min().item()), float(dt.max().item())
     if vox is not None:
         cat = torch.cat([points, features], dim=-1)
         st["valid_points_as_is"], st["occupied_pillars_as_is"] = _voxel_counts(vox, cat)

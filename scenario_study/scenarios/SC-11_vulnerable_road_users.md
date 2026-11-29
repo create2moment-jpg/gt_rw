@@ -41,7 +41,7 @@ Classical background: `../../docs/sensors/lidar.md` §0.2, §4 (ground), `radar.
 
 FC1 numbers from 2304 px over ±55.8° (`../../docs/design_study/encoders/README.md` DC-E-02); vertical extent (1.7 m) is ~3x larger in cells, which helps classification.
 
-**Lidar.** VLS-128 at 0.2° azimuth (inference, `lidar.md` §0.2): a 0.6 m wide pedestrian gets ~5.7 columns at 30 m and ~1.7 at 100 m; with the dense beam band near the horizon the order of magnitude is ~100 points at 30 m and ~10 at 100 m (inference). Ground and feet share pillars (one z layer), so a child (1.0 m) is mostly "ground plus 1 m" in a single pillar (`lidar.md` §4).
+**Lidar.** VLS-128 at 0.2° azimuth (inference, `lidar.md` §0.2): a 0.6 m wide pedestrian gets ~5.7 columns at 30 m and ~1.7 at 100 m; with the dense beam band near the horizon the order of magnitude is ~100 points at 30 m and ~10 at 100 m (inference). Ground and feet share pillars (one z layer), so a child (1.0 m) is mostly "ground plus 1 m" in a single pillar (`lidar.md` §3.7).
 
 **Radar.** Pedestrian RCS about -10 to 0 dBsm vs a car 0-30 dBsm (`radar.md` §3.1). SNR ∝ σ/R⁴, so 10 dB less RCS cuts detection range by 10^(-10/40) ≈ 0.56x (derivation): if a front radar sees cars to ~160 m (typical MRR, not from code), pedestrians are seen to ~90 m at best. CA-CFAR masks weak targets next to strong ones (a pedestrian beside a parked car, `radar.md` §3.3). Angle resolution ~1-10° gives lateral error ≥ 0.35 m at 20 m for 1°. Micro-Doppler of limbs spreads radial velocity; the model gets only post-CFAR points with `v_r_og`, RCS, `delta_t` and **no SNR** (F-60).
 
@@ -108,7 +108,7 @@ FC1 numbers from 2304 px over ±55.8° (`../../docs/design_study/encoders/README
 | Multi-point sampling with learned per-sensor weights (fix F-16 first); visibility mask (F-10) | yes | test QNN cost | medium | less dilution of small-object evidence | F-10, F-12, DC-F-05/06 |
 | Finer camera level: GT FC1 stride 4, TV stride 8; 1v5r FC1 stride 16 | yes | yes (stride 16 already computed by the neck, DC-E-02) | small-medium | VRU recall at 40-100 m | DC-E-02 |
 | Iterative reference refinement | yes | yes | medium | sub-cell centre accuracy | F-13 |
-| Multi-z pillars or sparse voxel lidar backbone; height-above-ground feature | yes | n/a | medium-high | children/low VRUs separated from ground | DC-E-06, `lidar.md` §4 |
+| Multi-z pillars or sparse voxel lidar backbone; height-above-ground feature | yes | n/a | medium-high | children/low VRUs separated from ground | DC-E-06, `lidar.md` §3.7 |
 | Multi-sweep lidar and offline smoothing along tracks | yes | no | medium | denser VRU points, stable centres | DC-E-09, CAP-39 |
 | GT: train subclasses (bicycle/motorbike/wheelchair) so GT can teach 1v5r | yes | consumer | small (config) + label check | fine-grained classes for 1v5r distillation | O4 in DC-R §5.2 |
 | Radar: add SNR and per-pillar RCS max/sum features | 5v5r1l | yes | small (loader + QNN buffers) | weak-target reliability | F-60, DC-E-11 |

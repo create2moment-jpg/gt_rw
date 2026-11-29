@@ -25,7 +25,7 @@ Standards: UNECE R157 ALKS (2021; 01 series 2022 with 130 km/h and lane change),
 
 Background in `../../docs/sensors/lidar.md` §0.2, §6 (calibration), `radar.md` §1, `camera.md` §1.5 (calibration).
 
-**Lidar.** VLS-128 class sensor (inference from the 460,800-point cap, `lidar.md` §0.2): 0.2° azimuth steps are 0.52 m at 150 m and 0.70 m at 200 m; the finest vertical spacing (~0.11°) is 0.29-0.38 m. A car rear face (1.8 m x 1.5 m) gets on the order of 10-20 points at 150 m and < 10 at 200 m (derivation, best case near the horizon band; dark cars and wet roads lower). Range spec for low-reflectivity targets is typically well below the 200+ m quoted for high reflectivity (datasheet class knowledge, not from code). Extrinsic errors grow with range: 0.2° yaw error = 0.7 m lateral at 200 m (`lidar.md` §6).
+**Lidar.** VLS-128 class sensor (inference from the 460,800-point cap, `lidar.md` §0.2): 0.2° azimuth steps are 0.52 m at 150 m and 0.70 m at 200 m; the finest vertical spacing (~0.11°) is 0.29-0.38 m. A car rear face (1.8 m x 1.5 m) gets on the order of 10-20 points at 150 m and < 10 at 200 m (derivation, best case near the horizon band; dark cars and wet roads lower). Range spec for low-reflectivity targets is typically well below the 200+ m quoted for high reflectivity (datasheet class knowledge, not from code). Extrinsic errors grow with range: 0.2° yaw error = 0.7 m lateral at 200 m (`lidar.md` §3.11).
 
 **Camera.** FC1 1280 x 2304 px over ±55.8°, ~1183 px/rad (DC-E-02). Width of a 1.8 m car: 14 px at 150 m, 10.6 px at 200 m, 8.5 px at 250 m (derivation). Monocular depth from a 1.5 m tall object at 200 m: one pixel of height error is ~1.5% range error (derivation, pinhole approximation).
 
