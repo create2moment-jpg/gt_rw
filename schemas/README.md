@@ -1,0 +1,146 @@
+# gtdebug artifact schema v1 and workbench API
+
+This is the contract between capture (`adapters/capture`), analysis (`backend/`) and UI (`frontend/`). A change that breaks it bumps `schema_version` (semver: a major bump means old readers must refuse; a minor bump only adds optional fields).
+
+## Conventions
+
+- **Ego frame** of the current frame: x forward, y left, z up, metres. Yaw: rotation about +z from +x, radians in (−π, π].
+- **Box:** `center [x,y,z]`, `size [l,w,h]` (full extents, metres), `yaw`.
+- **Camera model** (as in the model, `SD/deformable_cross_attention.py:203-292`):
+  - Extrinsics: `R` is a 3×3 row-major camera-to-vehicle rotation (columns = camera axes in the vehicle frame); `t` is the camera position in the vehicle frame.
+  - Camera frame: z forward, x right, y down. A vehicle point `p` maps to `pc = Rᵀ (p − t)`.
+  - `cylindrical`: `u = u0 + fu·atan2(x, z)`, `v = v0 + fv·y / sqrt(x² + z²)`, in pixels of `image_size`. Valid iff `z > 0.5` and `0 ≤ u < W`, `0 ≤ v < H`.
+- **Query slots per frame:** `[0, num_learned)` are learned queries (896), `[num_learned, num_learned + num_memory)` are memory/tracked queries (256). DN queries are never mixed into these arrays; they go in the optional `dn` block.
+- **Layers:** index 0..L−1 (L = 4). Arrays named `q.layer.*` have the leading dim L.
+- **Track id** −1 means inactive.
+
+## Layout
+
+```
+<run_dir>/
+  manifest.json
+  frames/<seq_id>/<frame_index:06d>.json
+  tensors/<seq_id>/<frame_index:06d>.bin
+  tensors/<seq_id>/<frame_index:06d>.idx.json
+  images/<seq_id>/<frame_index:06d>/<camera_id>.png      (optional)
+```
+
+## manifest.json
+
+```json
+{
+  "schema": "gtdebug.artifact",
+  "schema_version": "1.0.0",
+  "run_id": "string, unique",
+  "created": "ISO-8601",
+  "source": {
+    "kind": "capture | synthetic",
+    "config_name": "sparse_detection_temporal_ground_truth_loomy",
+    "checkpoint": "path or id or null",
+    "checkpoint_sha256": "hex or null",
+    "reference_baseline_manifest_sha256": "hex or null",
+    "capture_level": "minimal | standard | detailed | full",
+    "capture_code_version": "string",
+    "notes": "string"
+  },
+  "model": {
+    "num_learned_queries": 896,
+    "num_memory_tokens": 256,
+    "num_layers": 4,
+    "embed_dim": 512,
+    "classes": ["car", "..."],
+    "bev_range": {"x": [-96, 192], "y": [-48, 48], "z": [-5, 5]},
+    "cameras": [{"id": "tv_front", "model": "cylindrical", "image_size": [W, H]}],
+    "feature_maps": [{"id": "tv_front_s16", "sensor": "tv_front", "kind": "camera"}, {"id": "lidar_s4", "sensor": "lidar", "kind": "bev", "stride": 4}]
+  },
+  "sequences": [
+    {"id": "seq_0001", "name": "optional", "frames": [{"index": 0, "timestamp_ns": 0}]}
+  ]
+}
+```
+`model.feature_maps` defines the order of the `M` axis in `q.layer.sensor_norm`. `model.cameras` defines the order of the `C` axis in camera arrays.
+
+## Frame JSON
+
+```json
+{
+  "seq_id": "seq_0001",
+  "index": 0,
+  "timestamp_ns": 0,
+  "ego_pose": [[4x4 row-major world_from_ego]],
+  "cameras": [{"id": "tv_front", "image": "images/seq_0001/000000/tv_front.png or null",
+               "image_size": [W, H], "intrinsics": {"fu": 0, "fv": 0, "u0": 0, "v0": 0},
+               "R": [[3x3]], "t": [x, y, z]}],
+  "gt": [{"id": 0, "track_id": 17, "cls": 0, "center": [x,y,z], "size": [l,w,h], "yaw": 0.0,
+          "velocity": [vx, vy], "ignore": false, "manual": true}],
+  "detections": [{"id": 0, "query": 903, "cls": 0, "score": 0.91, "center": [x,y,z], "size": [l,w,h],
+                  "yaw": 0.0, "velocity": [vx, vy], "track_id": 17}],
+  "memory_selected_slots": [/* 256 ints: slots of THIS frame kept into memory; memory slot j of the next frame = this frame's slot memory_selected_slots[j] */],
+  "tensors": "tensors/seq_0001/000000.bin",
+  "dn": null
+}
+```
+`detections` are the model's decoded top-K (K = 256 in the GT config, F-01) **without** a score threshold. Thresholding is a UI/analysis parameter.
+
+## Tensor index (`*.idx.json`) and blob (`*.bin`)
+
+```json
+{"byte_order": "little",
+ "tensors": {"q.slot_type": {"dtype": "u8", "shape": [1152], "offset": 0, "nbytes": 1152}}}
+```
+dtypes: `u8, i32, f16, f32`. Offsets are 8-byte aligned.
+
+| Name | dtype | Shape | Level | Meaning |
+|---|---|---|---|---|
+| `q.slot_type` | u8 | [N] | standard | 0 learned, 1 memory |
+| `q.track_id` | i32 | [N] | standard | track id after this frame's update (−1 inactive) |
+| `q.num_misses` | i32 | [N] | standard | misses after update |
+| `q.ref_point` | f32 | [N,3] | standard | metric reference point (ego) used by all layers |
+| `q.layer.score` | f32 | [L,N] | standard | max-over-class sigmoid |
+| `q.layer.cls` | u8 | [L,N] | standard | argmax class |
+| `q.layer.center` | f32 | [L,N,3] | standard | predicted centre |
+| `q.layer.size` | f32 | [L,N,3] | standard | predicted size (exp of log-size) |
+| `q.layer.yaw` | f32 | [L,N] | standard | predicted yaw |
+| `q.layer.sample_point` | f32 | [L,N,3] | detailed | 3D sampling point (ego, metric) |
+| `q.layer.cam_uv` | f32 | [L,N,C,2] | detailed | projected pixel coordinates |
+| `q.layer.cam_valid` | u8 | [L,N,C] | detailed | projection validity |
+| `q.layer.sensor_norm` | f32 | [L,N,M] | detailed | L2 norm of each feature map's sampled 512-d vector (what enters the fixed sum) |
+| `q.layer.attn_topk_idx` | i32 | [L,N,K] | detailed | top-K attended slots (head-averaged self-attention) |
+| `q.layer.attn_topk_w` | f32 | [L,N,K] | detailed | their weights |
+| `q.layer.embedding` | f16 | [L,N,E] | full | output embedding per layer |
+| `fm.<feature_map_id>` | u8 | [H,W] | full | channel-L2-norm map, min-max scaled to 0..255 |
+
+Readers must tolerate missing tensors (capture level dependent) and unknown extra tensors.
+
+## Workbench HTTP API (backend v1)
+
+Base `http://127.0.0.1:8765`. JSON unless noted. Query params in brackets.
+
+| Method & path | Returns |
+|---|---|
+| `GET /api/health` | `{"ok": true, "version": ...}` |
+| `GET /api/runs` | `[{run_id, created, source_kind, num_sequences, num_frames}]` |
+| `GET /api/runs/{run}/manifest` | manifest.json |
+| `GET /api/runs/{run}/summary [dist_thr=2.0, score_thr=0.3]` | `{per_class: [{cls, tp, fp, fn, precision, recall}], totals, calibration: [{bin_lo, bin_hi, count, precision}], fp_hypotheses: {code: count}, worst_frames: [{seq_id, index, fp, fn}]}` |
+| `GET /api/runs/{run}/frames/{seq}/{index} [dist_thr, score_thr]` | frame JSON plus `analysis`: `{det: [{id, status: TP/FP/BELOW, gt_id, dist, iou_bev, hypotheses: [{code, label, evidence}]}], gt: [{id, status: TP/FN/IGNORED, det_id, nearest_det_dist}], duplicates: [[det_a, det_b, dist]]}` |
+| `GET /api/runs/{run}/frames/{seq}/{index}/tensors` | the idx JSON |
+| `GET /api/runs/{run}/frames/{seq}/{index}/blob` | raw `.bin` (`application/octet-stream`, supports `Range`) |
+| `GET /api/runs/{run}/queries/{seq}/{index}/{slot}` | `{slot, slot_type, track_id, ref_point, layers: [{score, cls, center, size, yaw, sample_point, cam_uv, cam_valid, sensor_norm, attn_topk: [[slot, w]]}], detection_id or null, lineage: {back: [{seq_id, index, slot}], forward: [{seq_id, index, slot}]}}` |
+| `GET /api/runs/{run}/tracks/{seq}` | `[{track_id, frames: [index], slots, scores, birth, end, end_reason: explicit/evicted/sequence_end, gt_track_id, id_switch_frames}]` |
+| `GET /api/compare/{runA}/{runB}/frames/{seq}/{index} [dist_thr, score_thr]` | `{pairs: [{a, b, change: improved/regressed/same_tp/same_fp/moved}], only_a: [...], only_b: [...], gt_changes: [{gt_id, a_status, b_status}]}` |
+| `GET /api/sessions` / `GET /api/sessions/{id}` / `PUT /api/sessions/{id}` / `DELETE /api/sessions/{id}` | investigation JSON stored in `sessions/` |
+| `GET /artifacts/{run}/...` | static files from the run dir (images) |
+| `GET /` and `/static/...` | frontend |
+
+### FP hypothesis codes (labelled as hypotheses in the UI)
+
+| Code | Rule (default thresholds) |
+|---|---|
+| `duplicate` | another detection above score_thr within 1.0 m, same class, that is TP |
+| `localization` | nearest same-class GT within (dist_thr, 4.0] m |
+| `class_confusion` | nearest GT of another class within dist_thr |
+| `background` | no GT of any class within 4.0 m |
+| `temporal_carryover` | detection from a memory slot whose track had no matching GT in the previous frame |
+| `fov_border` | sample point valid in at most one camera at the last layer (needs detailed capture) |
+| `late_layer_rise` | score at layer 0 < score_thr and last-layer score ≥ score_thr |
+| `ignore_region` | centre inside an ignore GT box |
