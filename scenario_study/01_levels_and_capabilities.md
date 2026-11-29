@@ -299,7 +299,7 @@ Setup facts used throughout:
 | ID | GT | Reason (GT) | 1v5r | Reason (1v5r) | Refs |
 |---|---|---|---|---|---|
 | CAP-28 | n/a | Offline | **P** (unknown) | No latency budget or FPS target in the code; QNN profiling exists but results were not inspected | DC-R-09; `R1/:627-637` |
-| CAP-29 | **P** | Memory propagation uses Δt with constant velocity; training on one frame per step, sequences of 10 | **P** (risk) | Trained at ~2 Hz (subsampling 3), run at ~15 Hz (owner statement, to be verified): miss counter, coasting and velocity priors are rate-dependent | `RT/:983-1005`; `02_operating_conditions.md` |
+| CAP-29 | **P** | Memory propagation uses Δt with constant velocity; training on one frame per step, sequences of 10 | **P** (risk) | Trained at ~2 Hz, run at ~15 Hz (owner statement, to be verified): miss counter, coasting and velocity priors are rate-dependent. The ~2 Hz spacing is a **dataset** property (FC1 stream thinned at ingest by `target_frame_interval`); `subsampling_factor=3` keeps every 3rd 10-frame **sequence** and is not a frame stride (correction per `02_operating_conditions.md` §1) | `RT/:983-1005`; `02_operating_conditions.md` §1 |
 | CAP-30 | **P** (by model) | Lidar per-point timestamp dropped by the loader (no deskew, no target-motion compensation) | **P** | Radar keeps 6 scans per sensor with `delta_t` as a feature, latency cut per generation; camera/radar sync not verified here | `XC/datasets/alliance/loader/lidar.py:229-250`; `../docs/sensors/README.md`; F-92 |
 
 ### 4.6 Safety
