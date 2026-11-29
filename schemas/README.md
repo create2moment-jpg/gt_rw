@@ -228,6 +228,52 @@ K may differ per frame (and be 0, shape `[0, F]`). f16 halves the size (resoluti
 | `fields`, `hints` | field catalogue; `knowledge/sensor_hints.json` |
 | `.../summary` | per-sensor counts, ego motion, ground model, static boundary |
 
+## Schema 1.3: explain
+
+All additions are **optional** (minor bump). Producer: `run_capture --level explain` or individual `--explain-*` flags (`adapters/capture/gtdebug_capture/explain/`); writers set `schema_version: "1.3.0"`, `source.capture_level` is `explain` (or the 1.x level when only individual flags are given). The full contract with code references is `docs/architecture/EXPLAIN_DESIGN.md` §2; validation: `adapters/capture/EXPLAIN_VALIDATION.md`. 1.0–1.2 readers ignore everything below.
+
+### `manifest.model` additions
+- `capabilities.explain_logits | explain_topk | explain_matching | explain_dn | explain_contrib | explain_attrib` (bool, default false): true only when the tensors were produced.
+- `score_threshold`: the task's metric threshold (`eval_objectness_threshold`) used by `post.score_thr_keep`.
+- `explain`: `{"flags": {...}, "matching": {"cost_terms": [{"name", "kind": "label|box|bias", "weight"|"value", "split_of"?}], "sparse_r", "dense_budget"}, "attrib": {"ablate_names": [...], "ablations": [{"name", "maps", "global", ...}]}, "tracker": {"high", "low", "miss_tolerance"}, "prioritise_tracks", "decision_codes": {"none": 0, "birth": 1, "continue": 2, "miss": 3, "kill": 4}}`.
+
+### Frame additions
+- `capture_checks.explain`: per-frame self-checks (equivalence with the reference functions, reconstruction errors, guards); `attrib_status`: `fp | tp | unlabelled` per `x.slots` entry.
+
+### Tensors
+N slots (head order, `slot_groups`), L layers, K classes, M feature maps (`feature_maps` order), G loss-GT rows, T cost terms, D DN queries, S selected slots, A ablations.
+
+| Name | dtype | Shape | Flag | Meaning |
+|---|---|---|---|---|
+| `q.layer.logits` | f16 | [L,N,K] | logits | raw class logits |
+| `q.layer.quality` | f16 | [L,N,Qd] | logits | quality-head logits (if the head has one) |
+| `post.rank` | i32 | [N] | topk | rank of the final max (parent) logit, 0 = best |
+| `post.topk_keep` / `post.out_index` | u8 / i32 | [N] | topk | in the decoder's top-k / output index or −1 |
+| `post.score_thr_keep` | u8 | [N] | topk | final score ≥ `score_threshold` |
+| `mem.boosted_score` / `mem.keep` / `mem.kept_by_boost` | f32 / u8 / u8 | [N] | topk | memory-selection score, kept for the next frame, kept only because of the active-track boost |
+| `trk.decision` | u8 | [N] | topk | `decision_codes` |
+| `m.assign` | i32 | [L,N] | matching | Hungarian GT row per layer or −1 |
+| `m.cost` | f16 | [L,T+1,N,G] or [L,T+1,N,R] | matching | weighted terms (order of `cost_terms`) + total incl. bias; sparse form with `m.cost_sparse_idx` i32 [N,R] (−1 = none) |
+| `m.bias` | f32 | [N] | matching | memory-query cost bias |
+| `m.gt_rows` | i32 | [G] | matching | loss GT row → frame `gt[].id` (−1 unmapped) |
+| `q.layer.contrib` | f32 | [L,N,M] | contrib | signed share of map m in the cross-attn update (Σ = 1 − `contrib_bias`) |
+| `q.layer.contrib_bias` | f32 | [L,N] | contrib | bias share |
+| `q.layer.contrib_norm` | f32 | [L,N,M] | contrib | ‖W·R(f_m)‖ |
+| `q.layer.xattn_delta` / `q.layer.sattn_delta` | f32 | [L,N] | contrib | ‖update‖ / ‖query before‖ for cross- / self-attention |
+| `q.layer.sample_oob` | u8 | [L,N,M] | contrib | sampling points of the map outside it (0..P) |
+| `q.layer.sample_feat_stats` | f16 | [L,N,M,3] | contrib | mean, std, max-abs of the sampled vector |
+| `dn.gt_row` / `dn.group` / `dn.is_negative` / `dn.noisy_label` | i32 / i32 / u8 / i32 | [D] | dn | DN query bookkeeping (label: raw id, −1 negative) |
+| `dn.noisy_center` | f32 | [D,3] | dn | noisy reference point (metric) |
+| `dn.layer.center` / `.size` / `.yaw` / `.score` / `.cls` | f32 / f32 / f32 / f32 / i32 | [L,D,3] / [L,D,3] / [L,D] / [L,D] / [L,D] | dn | DN predictions |
+| `x.slots` | i32 | [S] | attrib | selected slots |
+| `x.base_score` / `x.base_center` | f32 | [S] / [S,3] | attrib | un-ablated replay |
+| `x.ablate_score` / `x.ablate_center` | f32 | [S,A] / [S,A,3] | attrib | under each ablation (`ablate_names` order; NaN = not applicable) |
+| `x.grad_contrib` | f32 | [S,L,M] | attrib | gradient×input of the final max logit per layer and map contribution |
+| `x.grad_query_init` | f32 | [S,2] | attrib | gradient×input of initial content / positional embedding |
+| `x.rollout_idx` / `x.rollout_w` | i32 / f32 | [S,16] | attrib | top-16 self-attention rollout (−1 / 0 padding) |
+
+Readers must treat every tensor as optional and check the capability flag.
+
 ## Workbench HTTP API (backend v1)
 
 Base `http://127.0.0.1:8765`. JSON unless noted. Query params in brackets.

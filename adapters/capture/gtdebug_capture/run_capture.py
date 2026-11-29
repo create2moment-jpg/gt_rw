@@ -53,6 +53,7 @@ from typing import Any
 
 from . import CAPTURE_CODE_VERSION, safety
 from .bundle_writer import BundleWriter
+from .explain import EXPLAIN_LEVEL, SCHEMA_VERSION_EXPLAIN, effective_level, flags_from_args
 from .hooks import LEVELS, level_rank
 
 DEFAULT_CONFIG = "sparse_detection_temporal_ground_truth_loomy"
@@ -118,7 +119,23 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="comma-separated sequence names to keep, or an integer = first N sequences")
     p.add_argument("--max_frames", type=int, default=None, help="max frames per sequence (from its start)")
     p.add_argument("--max_total_frames", type=int, default=None)
-    p.add_argument("--level", choices=LEVELS, default="standard")
+    p.add_argument("--level", choices=(*LEVELS, EXPLAIN_LEVEL), default="standard",
+                   help="explain = detailed + every --explain-* flag (schema 1.3)")
+    g = p.add_argument_group("explain (schema 1.3, docs/architecture/EXPLAIN_DESIGN.md §2)")
+    g.add_argument("--explain-logits", dest="explain_logits", action="store_true",
+                   help="raw logits/quality per layer + top-k funnel, memory selection, track decisions")
+    g.add_argument("--explain-matching", dest="explain_matching", action="store_true",
+                   help="Hungarian assignment and per-term costs with the model's own loss matcher (needs GT)")
+    g.add_argument("--explain-contrib", dest="explain_contrib", action="store_true",
+                   help="exact per-feature-map contributions, sampling OOB and feature stats")
+    g.add_argument("--explain-dn", dest="explain_dn", action="store_true",
+                   help="separate no-grad DN replay of the fusion head (needs GT and DN enabled in the config)")
+    g.add_argument("--explain-attrib", dest="explain_attrib", action="store_true",
+                   help="head-only replays: ablations, gradient x input, attention rollout for selected slots")
+    g.add_argument("--explain-top", dest="explain_top", type=int, default=64,
+                   help="attribution: max FP slots per frame (TPs: max(1, K // 4))")
+    g.add_argument("--explain-chunk", dest="explain_chunk", type=int, default=8,
+                   help="attribution: ablation rows per batched head replay (1 = sequential)")
     p.add_argument("--out", default=None, help="run dir (default <workspace>/artifacts/runs/<run_id>)")
     p.add_argument("--run_id", default=None)
     p.add_argument("--device", default="cuda")
@@ -147,7 +164,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def attention_mode(args: argparse.Namespace) -> str:
     if args.attention == "auto":
-        return "hooks" if level_rank(args.level) >= level_rank("detailed") else "off"
+        if getattr(args, "explain_attrib", False):  # attention rollout needs the self-attention weights
+            return "hooks"
+        return "hooks" if level_rank(effective_level(args.level)) >= level_rank("detailed") else "off"
     return args.attention
 
 
@@ -462,6 +481,8 @@ def main(argv: list[str] | None = None) -> int:
         return export_main(args)
     if not args.checkpoint and not args.random_weights:
         raise SystemExit("--checkpoint is required (or --random_weights for plumbing tests)")
+    xflags = flags_from_args(args)  # schema 1.3 explain flags (all off unless requested)
+    hook_level = effective_level(args.level)
 
     # --- isolation (before any torch / reference import) ---------------------------------------------------------
     layout = safety.resolve_layout()  # workspace or integrated (gt_workbench/gtdebug.toml)
@@ -529,13 +550,23 @@ def main(argv: list[str] | None = None) -> int:
         out_dir = bundle_dir(run_dir, tid, multi)
         safety.assert_output_allowed(out_dir, reference=reference, workspace_root=ws)
         safety.assert_not_inside_any(out_dir, pythonpath_roots)
-        hooks = CaptureHooks(model, level=args.level, attn_topk=args.attn_topk, head=head, head_path=path)
+        hooks = CaptureHooks(model, level=hook_level, attn_topk=args.attn_topk, head=head, head_path=path)
         points = hooks.register()
         if hooks.head.module_state != ModuleState.EVALUATION:
             raise SystemExit(f"head {tid} is in {hooks.head.module_state}, expected EVALUATION (per-layer outputs)")
+        explain = None
+        if xflags.any():
+            from .explain.attrib import param_sha256
+            from .explain.runtime import ExplainCapture
+
+            explain = ExplainCapture(hooks, xflags, task=sd_tasks[tid], task_config=task_config(config, tid),
+                                     device=device)
+            explain.register()
+            points = hooks.hook_points
         writer = BundleWriter(
             out_dir, run_id=f"{run_id}__{tid}" if multi else run_id,
             forbidden_roots=[reference, *pythonpath_roots], overwrite=False,
+            schema_version=SCHEMA_VERSION_EXPLAIN if explain is not None else None,
             source={
                 "kind": "capture",
                 "config_name": args.config_name,
@@ -555,7 +586,12 @@ def main(argv: list[str] | None = None) -> int:
             writer.add_note(n)
         with open(run_dir / "_env" / f"hook_points__{tid}.json", "w", encoding="utf-8") as fh:
             json.dump([p.__dict__ for p in points], fh, indent=1)
-        caps[tid] = {"hooks": hooks, "writer": writer, "task": sd_tasks[tid], "counters": {}, "temporal": True}
+        caps[tid] = {"hooks": hooks, "writer": writer, "task": sd_tasks[tid], "counters": {}, "temporal": True,
+                     "explain": explain}
+        if explain is not None:
+            writer.add_note(f"explain flags: {json.dumps(xflags.as_dict())}")
+            if xflags.dn or xflags.attrib:
+                caps[tid]["param_sha256_start"] = param_sha256(hooks.head)
 
     taken: set[str] = set()
     seq_ids: dict[str, str] = {}
@@ -563,8 +599,11 @@ def main(argv: list[str] | None = None) -> int:
     last_seq = None
     t0 = time.time()
     n_frames = 0
+    # attribution needs autograd for gradient x input on the head replays: no_grad gives the same numerics as
+    # inference_mode but keeps the cached head inputs usable by autograd (EXPLAIN_VALIDATION.md, E0)
+    grad_ctx = torch.no_grad() if xflags.attrib else torch.inference_mode()
     try:
-        with torch.inference_mode(), autocast:
+        with grad_ctx, autocast:
             for batch_idx, (seq_name, src_idx, batch) in enumerate(iterate_batches(config, args)):
                 if seq_name not in seq_ids:
                     seq_ids[seq_name] = sanitize_seq_id(seq_name, taken)
@@ -576,6 +615,8 @@ def main(argv: list[str] | None = None) -> int:
                 batch = transfer(module, batch, device)
                 for c in caps.values():
                     c["hooks"].reset_frame()
+                    if c["explain"] is not None:
+                        c["explain"].reset_frame()
                 preds = module.predict_step(batch, batch_idx)  # one forward; every task's hooks fire
                 gt, ts = extract_gt(batch)
                 pose = None
@@ -593,7 +634,11 @@ def main(argv: list[str] | None = None) -> int:
                     if n_frames == 0:
                         c["temporal"] = int(raw.get("num_memory", 0)) > 0
                         writer.update_model(**model_fields(config, args, tid, c["task"], hooks, raw, profile_notes))
-                    frame, tensors = frame_record(raw, gt, pose, args.level, src_idx, temporal=c["temporal"])
+                    frame, tensors = frame_record(raw, gt, pose, hook_level, src_idx, temporal=c["temporal"])
+                    if c["explain"] is not None:  # schema 1.3 (after the decoder call: hooks have all fired)
+                        x_tensors, x_checks = c["explain"].finish_frame(raw, frame)
+                        tensors.update(x_tensors)
+                        frame["capture_checks"]["explain"] = x_checks
                     idx = c["counters"].get(sid, 0)
                     c["counters"][sid] = idx + 1
                     writer.write_frame(sid, idx, timestamp_ns=ts, frame=frame, tensors=tensors)
@@ -605,6 +650,17 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         for c in caps.values():
             c["hooks"].remove()
+            ex = c["explain"]
+            if ex is not None:
+                c["writer"].update_model(**ex.manifest_fields(c["writer"].model.get("capabilities", {})))
+                if "param_sha256_start" in c:
+                    from .explain.attrib import param_sha256
+
+                    end = param_sha256(c["hooks"].head)
+                    same = end == c["param_sha256_start"]
+                    c["writer"].add_note(f"explain parameter guard: sha256 start == end: {same} ({end[:16]})")
+                    if not same:
+                        print("ERROR: head parameters changed during the explain capture", file=sys.stderr)
             c["writer"].add_note(f"frames captured: {n_frames} in {time.time() - t0:.1f}s")
             c["writer"].finalize()
     for tid, c in caps.items():

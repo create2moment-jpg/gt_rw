@@ -249,9 +249,11 @@ class BundleWriter:
         model: Mapping[str, Any] | None = None,
         forbidden_roots: Iterable[Path | str] = (),
         overwrite: bool = False,
+        schema_version: str | None = None,
     ) -> None:
         from .safety import is_inside  # local import keeps this module usable standalone
 
+        self.schema_version = schema_version or SCHEMA_VERSION  # e.g. "1.3.0" for explain captures
         self.run_dir = Path(run_dir)
         for root in forbidden_roots:
             if is_inside(self.run_dir, root):
@@ -368,7 +370,7 @@ class BundleWriter:
             seqs.append({"id": seq["id"], "name": seq["name"], "frames": frames})
         return {
             "schema": SCHEMA,
-            "schema_version": SCHEMA_VERSION,
+            "schema_version": self.schema_version,
             "run_id": self.run_id,
             "created": self.created,
             "source": self.source,

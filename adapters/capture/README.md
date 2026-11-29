@@ -97,7 +97,9 @@ unverified until V1-V3 pass there.
 | `profiles.toml` | notes per config-name pattern (GT findings) | - |
 | `gtdebug_capture/hooks.py` | `CaptureHooks`: read-only forward hooks | yes (lazy) |
 | `gtdebug_capture/run_capture.py` | CLI: build model like evaluate.py, temporal loop, write bundle | yes (lazy) |
-| `gtdebug_capture/equivalence.py` | V1 (hooks on/off), V2 (shapes), V3 (projection vs grid_sample input) | yes (lazy) |
+| `gtdebug_capture/equivalence.py` | V1 (hooks on/off), V2 (shapes), V3 (projection vs grid_sample input); with `--level explain` also the explain replays and the loss-forward assignment check | yes (lazy) |
+| `gtdebug_capture/explain/` | schema 1.3 explain capture (EXPLAIN_DESIGN §2): `scoring`, `matching`, `contrib`, `dn`, `attrib` (pure bookkeeping + lazy torch glue), `runtime` (hooks, per-frame finishing), `report` (bundle checks, stdlib) | glue only (lazy) |
+| `EXPLAIN_VALIDATION.md` | GPU-machine checklist for the explain capture (E0-E7) | - |
 
 ## Setup on the GPU machine
 

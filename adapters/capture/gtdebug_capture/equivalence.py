@@ -1,4 +1,4 @@
-"""Validation of the capture adapter on the GPU machine (V1, V2, V3 of docs/architecture/DEBUGGER_DESIGN.md §10).
+"""Validation of the capture adapter on the GPU machine (V1, V2, V3 of docs/architecture/DEBUGGER_DESIGN.md Â§10).
 
 V1  Hooks are side-effect free: the same N frames are run twice through the same model, from the same initial
     temporal state, once without hooks and once with all hooks of the chosen level; every model output (all layers
@@ -166,12 +166,15 @@ def flatten_outputs(head_out: Any, decoded: Any, memory_state: Any, prefix: str)
     return out
 
 
-def run_pass(ctx: dict, batches: list, hooks: Any | None) -> tuple[dict, list[dict]]:
+def run_pass(ctx: dict, batches: list, hooks: Any | None, explain: Any | None = None) -> tuple[dict, list[dict]]:
+    """One pass over ``batches``. With ``explain`` (schema 1.3) every frame is also finished by the explain capture
+    (DN / attribution replays included) *before* the model outputs and the carried memory are recorded, so V1 also
+    proves that the explain replays leave outputs and temporal state unchanged."""
     import torch
 
     from xtorch_common.datasets.alliance.new_sequence_check import NewSequenceCheck
 
-    from .run_capture import transfer
+    from .run_capture import frame_record, transfer
 
     module, backend, task_id = ctx["module"], ctx["backend"], ctx["task_id"]
     # identical start: fresh new-sequence detector and reset temporal state of all batch slots
@@ -179,18 +182,27 @@ def run_pass(ctx: dict, batches: list, hooks: Any | None) -> tuple[dict, list[di
     module._reset_temporal_state(torch.ones(1, dtype=torch.bool, device=ctx["device"]))
     outputs: dict[str, Any] = {}
     raws: list[dict] = []
-    with torch.inference_mode(), ctx["autocast_factory"]():
+    grad_ctx = torch.no_grad() if ctx.get("no_grad") else torch.inference_mode()
+    with grad_ctx, ctx["autocast_factory"]():
         for i, batch in enumerate(batches):
             b = transfer(module, _clone_tree(batch), ctx["device"])
             if hooks is not None:
                 hooks.reset_frame()
+            if explain is not None:
+                explain.reset_frame()
             preds = module.predict_step(b, i)
             head_out = preds[backend.name][task_id]
             decoded = ctx["head"].decoder(head_out.fusion_head_output)
+            if hooks is not None:
+                raw = hooks.pop_frame()
+                raws.append(raw)
+                if explain is not None:
+                    frame, _ = frame_record(raw, [], [[1.0 if r == c else 0.0 for c in range(4)] for r in range(4)],
+                                            ctx["level"], -1, temporal=int(raw.get("num_memory", 0)) > 0)
+                    _, x_checks = explain.finish_frame(raw, frame)
+                    raw["_explain_checks"] = x_checks
             mem = backend._previous_temporal_state[task_id]
             outputs.update(flatten_outputs(head_out, decoded, mem, f"f{i:03d}."))
-            if hooks is not None:
-                raws.append(hooks.pop_frame())
     return outputs, raws
 
 
@@ -267,18 +279,31 @@ def main(argv: list[str] | None = None) -> int:
     task_id = select_tasks(list(heads), args.task)[0]  # V1-V3 run on one task (the first selected)
     check_geometry(config, args, notes, [task_id])
     batches = [batch for _, _, batch in iterate_batches(config, args)]
-    hooks = CaptureHooks(backend.model, level=args.level, attn_topk=args.attn_topk, head=heads[task_id][1],
+    from .explain import effective_level, flags_from_args
+
+    xflags = flags_from_args(args)
+    level = effective_level(args.level)
+    hooks = CaptureHooks(backend.model, level=level, attn_topk=args.attn_topk, head=heads[task_id][1],
                          head_path=heads[task_id][0])
     hooks._resolve()
     ctx = {
         "module": module, "backend": backend, "task_id": task_id, "device": device, "head": hooks.head,
         "autocast_factory": lambda: autocast_context(config, args.device, args.no_autocast)[0],
+        "level": level, "no_grad": xflags.attrib,
     }
 
     out_a, _ = run_pass(ctx, batches, None)
     hooks.register()
+    explain = None
+    if xflags.any():  # V1 with the explain hooks *and* the per-frame explain replays
+        from .explain.runtime import ExplainCapture
+        from .run_capture import task_config
+
+        explain = ExplainCapture(hooks, xflags, task=sd_tasks[task_id], task_config=task_config(config, task_id),
+                                 device=device, verify_loss=True)
+        explain.register()
     try:
-        out_b, raws = run_pass(ctx, batches, hooks)
+        out_b, raws = run_pass(ctx, batches, hooks, explain)
     finally:
         hooks.remove()
     out_c, _ = run_pass(ctx, batches, None)  # hooks removed again: also proves remove() restores behaviour
@@ -301,7 +326,7 @@ def main(argv: list[str] | None = None) -> int:
 
     for raw in raws:
         frame, tensors = frame_record(raw, [], [[1.0 if i == j else 0.0 for j in range(4)] for i in range(4)],
-                                      args.level, -1, temporal=int(raw.get("num_memory", 0)) > 0)
+                                      level, -1, temporal=int(raw.get("num_memory", 0)) > 0)
         checks.append(frame["capture_checks"])
         idx = {"tensors": {}}
         for name, spec in tensors.items():
@@ -312,7 +337,7 @@ def main(argv: list[str] | None = None) -> int:
                               len(hooks.meta.feature_maps), args.attn_topk, int(hooks.fusion_head._embed_dim),
                               hooks.num_points, hooks.cross_attn_weights)
         v2.append(check_shapes(idx, exp))
-        if (level_rank(args.level) >= level_rank("detailed") and raw.get("grid_cam_norm") and raw.get("sample_point")
+        if (level_rank(level) >= level_rank("detailed") and raw.get("grid_cam_norm") and raw.get("sample_point")
                 and hooks.num_points == 1):  # V3 compares one grid row per query (P = 1)
             v3.append(grid_projection_diff([tolist(x) for x in raw["sample_point"]], raw["cameras"],
                                            [tolist(x) for x in raw["grid_cam_norm"]]))
@@ -324,8 +349,16 @@ def main(argv: list[str] | None = None) -> int:
         "note": "float32 (model) vs float64 (geometry.py); differences ~1e-6 expected, clamp boundaries exact",
     }
     report["capture_checks"] = checks
+    if explain is not None:  # schema 1.3 per-frame checks, evaluated like explain.report on a bundle
+        from .explain.report import evaluate_checks
+
+        x_checks = [raw.get("_explain_checks") or {} for raw in raws]
+        report["explain"] = evaluate_checks(x_checks, autocast=not args.no_autocast)
+        report["explain"]["per_frame"] = x_checks
     ok = report["V1_hooks_off_vs_on"]["ok"] and report["V1_off_vs_off_after_remove"]["ok"] and report["V2_shapes"]["ok"]
     if report["V3_projection"]["ok"] is False:
+        ok = False
+    if explain is not None and not report["explain"]["ok"]:
         ok = False
     report["ok"] = ok
     path = run_dir / "equivalence_report.json"

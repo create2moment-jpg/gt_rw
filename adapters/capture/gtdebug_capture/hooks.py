@@ -148,6 +148,7 @@ class CaptureHooks:
         self.num_layers = 0
         self.cross_attn_weights = False
         self.num_points = 1
+        self._suspended = False
 
     # ------------------------------------------------------------------------------------------------------------
     # registration
@@ -169,14 +170,54 @@ class CaptureHooks:
     ) -> None:
         if level_rank(level) > self.rank:
             return
+        self._register(module, path, hook, source, level, with_kwargs=with_kwargs, pre=pre)
+
+    def _register(self, module: Any, path: str, hook: Any, source: str, level: str, *, with_kwargs: bool,
+                  pre: bool) -> None:
+        guarded = self._guard(hook)
         if pre:  # read-only forward PRE-hook: returns None, so the input is not replaced
-            handle = module.register_forward_pre_hook(hook)
+            handle = module.register_forward_pre_hook(guarded, with_kwargs=with_kwargs)
         elif with_kwargs:
-            handle = module.register_forward_hook(hook, with_kwargs=True)
+            handle = module.register_forward_hook(guarded, with_kwargs=True)
         else:
-            handle = module.register_forward_hook(hook)
+            handle = module.register_forward_hook(guarded)
         self._handles.append(handle)
         self.hook_points.append(HookPoint(f"{self.head_path}.{path}", type(module).__name__, source, level, with_kwargs))
+
+    def add_explain_hook(self, module: Any, path: str, hook: Any, source: str, *, with_kwargs: bool = False,
+                         pre: bool = False) -> None:
+        """Register a read-only explain hook (schema 1.3) independent of the capture level; suspension-aware."""
+        self._register(module, path, hook, source, "explain", with_kwargs=with_kwargs, pre=pre)
+
+    def _guard(self, hook: Any):
+        """Wrap a hook so that it is a no-op while :meth:`suspended` is active (explain replays / recomputation)."""
+
+        def guarded(*a: Any) -> None:
+            if self._suspended:
+                return None
+            hook(*a)
+            return None  # capture hooks never replace inputs or outputs
+
+        return guarded
+
+    @property
+    def is_suspended(self) -> bool:
+        return self._suspended
+
+    def suspended(self):
+        """Context manager: all hooks of this object are no-ops inside (used when explain code re-runs reference
+        submodules or the fusion head, so the capture buffers are not overwritten)."""
+        import contextlib
+
+        @contextlib.contextmanager
+        def _ctx():
+            prev, self._suspended = self._suspended, True
+            try:
+                yield self
+            finally:
+                self._suspended = prev
+
+        return _ctx()
 
     def register(self) -> list[HookPoint]:
         from xtorch.nn.blocks.reduce_conv import ReduceConv1x1
