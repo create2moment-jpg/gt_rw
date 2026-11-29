@@ -20,18 +20,28 @@ one or more interventions, and you get the new head output plus a diff against t
    detection is the target slot (toolbar badge `slot N · kind`).
 2. **Pre-roll** (toolbar) opens a session over `[frame − k, frame]`. Temporal effects need it: memory size / boost,
    stride, global sensor drops on earlier frames.
-3. Build interventions:
+3. **Recorded ego motion** (card at the top, automatic): the ego motion of the focus frame taken from the data,
+   never typed in — the ego's own motion prev→curr (forward / left / yaw), the relative transform curr←prev the model
+   receives (Δx, Δy, Δyaw), Δt (and Hz), speed and yaw rate, each with its source. Below it the **ego strip** (speed and
+   yaw rate over the sequence, line = this frame), the frames with the fastest rotation and Δt gaps as links.
+4. Build interventions:
    - presets: **Drop each sensor for this detection** (one replay per sensor group, shown as a table, not stored);
      **Clear memory**; **Inject query here** and **Move this slot** (then click the BEV);
+   - **Ego motion** presets, all relative to the recorded motion and all off by default: **No ego compensation**,
+     **Ego motion ×0.5 / ×2**, **Drop yaw**, **Δt = 1/15 s**, **Δt = 1/2 s**; with a pre-roll, a scope selector
+     (focus frame / all replayed frames); **advanced delta** (disclosure) adds extra motion (dx, dy, Δyaw) on top;
    - sliders and fields: sensor or map scale (this slot / all slots), score threshold, top-k, memory size and boost,
-     stride, ego pose, calibration, block self-attention with a partner slot.
-4. **Run**. The result shows:
-   - the BEV: baseline dashed, intervened solid, `+` appeared, `×` vanished, arrows for moved boxes;
+     stride, calibration, block self-attention with a partner slot.
+5. **Run**. The result shows:
+   - the BEV: baseline dashed, intervened solid, `+` appeared, `×` vanished, arrows for moved boxes, dotted arrows for
+     memory reference points moved by an ego / Δt intervention;
+   - for ego / Δt interventions: the intervened rel_odometry next to the recorded one, and the **memory reference
+     points moved** table (slot, baseline score, propagated reference point before → after, shift);
    - the diff vs baseline: TP/FP/FN counts, appeared / vanished / moved / score Δ / matching changes, GT status
      changes, memory-keep changes;
    - the per-layer score chart of the selected slot;
    - records (which slot an injection replaced, what evidence it found, duplicate suppression) and notes.
-5. **History:** click an entry to show it again, **Undo last**, tick two entries to compare them.
+6. **History:** click an entry to show it again, **Undo last**, tick two entries to compare them.
    **Export JSON** downloads the whole session.
 
 ## Interventions (`op`)
@@ -46,9 +56,47 @@ one or more interventions, and you get the new head output plus a diff against t
 | `score_threshold` / `top_k` | `value` | post-processing | yes | yes |
 | `memory` | `size` (≤ the model's), `boost` | all frames | yes (keep, then the next frames' memory) | keep recomputed post-hoc; the model's own memory manager is static |
 | `stride` | `value` (1-30) | all frames, needs a range | yes (memory decay and lag) | yes, if the memory-chain check holds (sequential head replay with composed ego poses) |
-| `ego_perturb` | `translation` [m], `yaw_deg` | focus | yes (memory slots relocated) | yes (`rel_odometry` of the focus frame) |
+| `ego_motion` | `mode` (below), `k` (scale), `translation` / `yaw_deg` (delta), `scope?` | focus (or `all`) | yes (memory reference points moved, location model) | yes (only `rel_odometry` of the head input) |
+| `dt_override` | `dt_s` or `hz`, `scope?` | focus (or `all`) | yes | yes (`relative_ego_pose_timestamps_s`) |
+| `ego_perturb` | alias of `ego_motion` mode `delta` | focus | yes | yes |
 | `calib_perturb` | `target`, `translation`, `rotation_deg` | all frames | yes (misalignment falloff) | **no**: the encoders would have to re-run (clear 422 error) |
 | `block_attention` | `pairs` [[a, b]], `symmetric` | focus | yes (needs self-attention top-K in the bundle) | yes (attention mask) |
+
+### Ego motion
+
+The model propagates its memory with the relative odometry `rel = curr_T_prev = inv(T_curr)·T_prev` and
+`dt = t_curr − t_prev` (`RelativeEgoMotionData`): `points_curr = rel·p_last`, `v_curr = rel[:2,:2]·v_last`,
+`predicted = points_curr + v_curr·dt` (`fusion_head.py` `TemporalPrediction`; zero points are fresh memory and stay
+zero). The recorded motion is read from the data:
+
+- synthetic engine: `inv(T_curr)·T_prev` from the frames' `ego_pose` (a captured bundle's poses are chained from the
+  model's rel_odometry, so this is what the model received); if the poses are identity, `frame.ego_motion`
+  (velocity, yaw rate) integrated over Δt as a constant turn; otherwise the run has **no ego motion** (reported in the
+  session notes; the relative modes then change nothing and only `delta` / `dt_override` act). Speed / yaw rate come
+  from `frame.ego_motion` when present, else from the pose pair. Δt from the timestamps.
+- model server: the `rel_odometry` of each frame's cached head input (recorded during the caching pass).
+
+Interventions, with `rel` = rotation `Rot` and translation `t`, θ its yaw (`adapters/live/gtdebug_live/ego.py`):
+
+| mode | rel' |
+|---|---|
+| `as_recorded` (default) | rel (no-op: bit-identical to the baseline) |
+| `no_compensation` | identity: the memory is not ego-compensated |
+| `scale` (`k` 0-4) | rotation `Rz((k−1)θ)·Rot`, translation `k·t` (k = 1 exactly the recording, 0 = no compensation; roll / pitch kept) |
+| `zero_yaw` | rotation `Rz(−θ)·Rot`, translation `t` |
+| `zero_translation` | rotation `Rot`, translation 0 |
+| `delta` (dx, dy, dz ≤ 5 m, Δyaw ≤ 15°) | `P(dx, dy, dz, Δyaw)·rel` (the former `ego_perturb`) |
+| `dt_override` (`dt_s` 0.005-5 or `hz` 0.2-200) | dt' = dt_s: the Δt of target-motion prediction (e.g. 1/15 s at 15 Hz inference vs the recorded ~0.467 s of 2 Hz training data) without changing the stride |
+
+At most one `ego_motion` and one `dt_override` per request. `scope: "all"` (needs a range session) applies them on
+every replayed frame. Results carry `ego: {frame, recorded, applied}` (readouts) and `memory_shift: {n, max_m,
+mean_m, slots: [{slot, ref_base, ref_new, shift_m, score_base}]}`. In the synthetic engine a moved memory slot keeps
+its own object's evidence × falloff(shift), its box is pulled back towards its object by the same falloff, and another
+object at the new place can take it over (association switch): small shifts change scores smoothly, a shift beyond
+~2 m (no compensation in a fast-yaw frame, Δt = 1/2 s on moving targets) loses carried tracks (FN) and can create
+FPs. The model server replaces only `rel_odometry` (`relative_ego_poses`, `relative_ego_pose_timestamps_s`,
+`relative_ego_poses_curr_to_prev`); the encoders never re-run and the weight guard runs after every replay. Both
+engines refuse ego interventions on non-temporal models (422, "no temporal memory").
 
 An intervention the model cannot do returns HTTP 422 `unsupported_intervention` with `details.op` and
 `details.reason`, for example "the model has no temporal memory" or "this model has no radar feature map". The tab

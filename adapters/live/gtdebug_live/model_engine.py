@@ -22,8 +22,12 @@ How it works (reuses the capture adapter, nothing is forked):
        (positional encoding, ``:921-924``); injection replaces the lowest-score learned slot;
      - block self-attention between slot pairs: boolean ``attn_mask`` pre-hook on ``_hybrid_attn`` (layout as
        ``attrib._Interventions._sattn_pre``);
-     - ego-pose perturbation: ``rel_odometry.relative_ego_poses`` of the focus frame left-multiplied by the
-       perturbation (memory propagation, ``_temporal_alignment``, ``fusion_head.py:1249-1303``);
+     - ego motion / Δt (``ego_motion`` modes, ``dt_override``; ``ego.py``): only the head input ``rel_odometry``
+       (``relative_ego_poses`` = curr_T_last, ``relative_ego_pose_timestamps_s``; ``relative_ego_poses_curr_to_prev``
+       kept as its inverse) of the focus frame (or every replayed frame, scope ``all``) is replaced by the documented
+       formula ``ego.apply``; it feeds ``_temporal_alignment`` / ``TemporalPrediction`` (``fusion_head.py:1243-1332,
+       1528-1585``). The encoders never re-run; a no-op mode leaves the input object untouched. The recorded
+       rel_odometry of every frame is kept from the caching pass (session ``ego``: focus readout + strip);
      - stride k: sequential head replay over the range with the output memory of frame t fed into t+k and the
        relative ego poses / timestamps of the skipped frames composed (needs the memory-chain check, VALIDATION.md L4).
 4. Guard: ``WeightGuard`` (param fingerprint) after every replay; no optimizer exists; never ``.backward()``.
@@ -33,10 +37,13 @@ Not possible head-only (clear error): calibration perturbation (sensor features 
 from __future__ import annotations
 
 import math
-from typing import Any, Sequence
+from collections.abc import Sequence
+from typing import Any
 
+from . import ego as EGO
 from . import protocol as P
 
+REL_SOURCE = "rel_odometry of the head input (as the model received it)"
 MODEL_UNSUPPORTED = {
     "calib_perturb": "a calibration change alters the encoder features (camera/lidar/radar backbones run before the "
                      "head); the live server replays the fusion head only from cached FusionHeadInput. Re-capture "
@@ -62,6 +69,45 @@ def perturbation_matrix(translation: Sequence[float], yaw_deg: float) -> list[li
     return [[c, -s, 0.0, t[0]], [s, c, 0.0, t[1]], [0.0, 0.0, 1.0, t[2]], [0.0, 0.0, 0.0, 1.0]]
 
 
+def effective_rel(recorded: tuple[list, float] | None, plan_ego: dict | None) -> tuple[tuple[list, float] | None, bool]:
+    """(rel_odometry the head gets as (pose, dt), changed?) for a frame whose recorded rel_odometry is ``recorded``
+    and whose plan carries ``plan_ego = {"ego": ego_motion | None, "dt": dt_override | None}`` (``ego.apply``)."""
+    if plan_ego is None or recorded is None:
+        return recorded, False
+    pose, dt = EGO.apply(recorded[0], recorded[1], plan_ego.get("ego"), plan_ego.get("dt"))
+    changed = not (EGO.same(pose, EGO.as4(recorded[0])) and dt == recorded[1])
+    return (pose, dt), changed
+
+
+def ego_readouts(recorded: tuple[list, float] | None, applied: tuple[list, float] | None, frame: int) -> dict | None:
+    if recorded is None:
+        return None
+    out = {"frame": frame, "recorded": EGO.readout(recorded[0], recorded[1], source=REL_SOURCE), "applied": None}
+    if applied is not None:
+        out["applied"] = EGO.readout(applied[0], applied[1], source="intervened rel_odometry")
+    return out
+
+
+def session_ego(cache_ego: dict, seq: str, focus: int, half: int = 200) -> dict | None:
+    """Session readout from the rel_odometry recorded during the caching pass ({(seq, k): (pose, dt)})."""
+    ks = sorted(k for s, k in cache_ego if s == seq)
+    if not ks:
+        return None
+    win = [k for k in ks if abs(k - focus) <= half]
+    rows = []
+    for k in win:
+        pose, dt = cache_ego[(seq, k)]
+        ro = EGO.readout(pose, dt, source=REL_SOURCE, first=(k == 0))
+        rows.append(EGO.strip_row(k, ro))
+    f = cache_ego.get((seq, focus))
+    focus_ro = EGO.readout(f[0], f[1], source=REL_SOURCE, first=(focus == 0)) if f else None
+    if focus_ro is not None:
+        focus_ro["index"], focus_ro["prev"] = focus, (focus - 1 if focus > 0 else None)
+    return {"focus": focus_ro, "strip": rows, "has_motion": any(not r["identity"] for r in rows if not r["first"]),
+            "window": [win[0], win[-1]] if win else None, "sequence_frames": None,
+            "engine_source": "model server caching pass (rel_odometry per frame)"}
+
+
 def compose_rel_poses(rels: Sequence[Sequence[Sequence[float]]]) -> list[list[float]]:
     """Relative pose last -> current over several steps: ``rels`` in time order (each maps frame t-1 -> t), result
     maps the first frame's predecessor -> the last frame: ``R_n · ... · R_1``."""
@@ -71,6 +117,15 @@ def compose_rel_poses(rels: Sequence[Sequence[Sequence[float]]]) -> list[list[fl
     for r in rels:
         out = matmul4(r, out)
     return out
+
+
+def stride_rel(cache_ego: dict, seq: str, prev: int, frame: int) -> tuple[list, float] | None:
+    """(pose, dt) from replayed frame ``prev`` to ``frame`` over the skipped frames: R_frame · ... · R_prev+1 and the
+    summed Δt (recorded rel_odometry of the caching pass)."""
+    steps = [cache_ego[(seq, g)] for g in range(prev + 1, frame + 1) if (seq, g) in cache_ego]
+    if not steps:
+        return None
+    return compose_rel_poses([s[0] for s in steps]), float(sum(s[1] for s in steps))
 
 
 def replay_frames(frames: Sequence[int], focus: int, stride: int, need_sequence: bool) -> list[int]:
@@ -88,8 +143,8 @@ def replay_frames(frames: Sequence[int], focus: int, stride: int, need_sequence:
 
 def needs_sequence(norm: Sequence[dict]) -> bool:
     """True when interventions on earlier frames change the focus frame's memory input."""
-    return any(n["scope"] == "all" and n["op"] in ("scale_input", "calib_perturb") for n in norm) or \
-        any(n["op"] == "stride" and n["value"] > 1 for n in norm)
+    return any(n["scope"] == "all" and n["op"] in ("scale_input", "calib_perturb", "ego_motion", "dt_override")
+               for n in norm) or any(n["op"] == "stride" and n["value"] > 1 for n in norm)
 
 
 def plan_replay(norm: Sequence[dict], info: dict, *, is_focus: bool, base_scores: Sequence[float],
@@ -136,8 +191,10 @@ def plan_replay(norm: Sequence[dict], info: dict, *, is_focus: bool, base_scores
                 plan["blocked"].append((a, b))
                 if n["symmetric"]:
                     plan["blocked"].append((b, a))
-        elif op == "ego_perturb":
-            plan["ego"] = perturbation_matrix(n["translation"], n["yaw_deg"])
+        elif op in ("ego_motion", "dt_override"):
+            e = plan["ego"] or {"ego": None, "dt": None}
+            e["ego" if op == "ego_motion" else "dt"] = n
+            plan["ego"] = e
     return plan
 
 
@@ -168,7 +225,7 @@ class LiveHooks:
         self.n = num_slots
         self.handles: list[Any] = []
 
-    def __enter__(self) -> "LiveHooks":
+    def __enter__(self) -> LiveHooks:
         fh, p = self.fh, self.plan
         dec = fh._transformer_decoder
         num_layers = len(dec._layers) - dec._drop_last_decoder_layers
@@ -226,7 +283,6 @@ class LiveHooks:
 
     def _xattn_hook(self, module: Any, args: tuple, kwargs: dict, output: Any):
         import torch
-
         from gtdebug_capture.explain.contrib import contribution_vectors, per_map_reductions, sample_maps
 
         query = args[0] if args else kwargs["query"]
@@ -281,10 +337,11 @@ def _single_attrib_row(plan: dict) -> dict | None:
 class FrameCache:
     """Cached head inputs per (seq, frame) of the model server's data (filled by running the full model)."""
 
-    def __init__(self, engine: "ModelEngine") -> None:
+    def __init__(self, engine: ModelEngine) -> None:
         self.e = engine
         self.frames: dict[tuple[str, int], dict] = {}
         self.chain_ok: dict[str, bool] = {}
+        self.ego: dict[tuple[str, int], tuple[list, float]] = {}  # recorded rel_odometry (pose, dt) of every frame
 
     def ensure(self, seq: str, frames: Sequence[int]) -> None:
         missing = [f for f in frames if (seq, f) not in self.frames]
@@ -293,8 +350,9 @@ class FrameCache:
 
 
 class _Ctx:
-    def __init__(self, spec: dict, info: dict, unsupported: dict, notes: list):
+    def __init__(self, spec: dict, info: dict, unsupported: dict, notes: list, ego: dict | None = None):
         self.spec, self.info, self.unsupported, self.notes = spec, info, unsupported, notes
+        self.ego = ego
 
 
 class ModelEngine:
@@ -339,13 +397,13 @@ class ModelEngine:
         if missing:
             raise SessionError(f"frames {missing[:5]} of {spec['seq']!r} not available on the model server", 404,
                                "not_found")
-        return _Ctx(spec, self.info, self.unsupported(spec["seq"]), list(MODEL_NOTES))
+        return _Ctx(spec, self.info, self.unsupported(spec["seq"]), list(MODEL_NOTES),
+                    session_ego(self.cache.ego, spec["seq"], spec["focus"]))
 
     # ---- caching pass (full model) --------------------------------------------------------------------------
     def fill(self, seq: str, wanted: set[int], last: int) -> None:
         """Run the model from the sequence start to ``last``; keep head inputs of ``wanted`` frames."""
         import torch
-
         from gtdebug_capture.explain.dn import tree_clone
         from gtdebug_capture.run_capture import extract_gt, transfer
 
@@ -373,6 +431,8 @@ class ModelEngine:
                     self.hooks.pop_frame()
                     if prev_out is not None and buf.get("mem") is not None:
                         chain.append(_same_state(prev_out, buf["mem"]))
+                    if getattr(buf.get("inp"), "rel_odometry", None) is not None:
+                        self.cache.ego[(seq, k)] = (_rel_list(buf["inp"]), _rel_dt(buf["inp"]))
                     prev_out = tree_clone(buf["mem_out"]) if buf.get("mem_out") is not None else None
                     if k in wanted:
                         gt, ts = extract_gt(batch)
@@ -388,18 +448,23 @@ class ModelEngine:
     # ---- replay --------------------------------------------------------------------------------------------
     def _replay(self, cached: dict, plan: dict, memory: Any = None, rel_override: Any = None) -> tuple[dict, Any]:
         import torch
-
         from gtdebug_capture.explain.attrib import _Interventions
         from gtdebug_capture.explain.dn import tree_clone
 
         inp = _to(cached["inp"], self.device)
         if hasattr(inp, "_replace"):
             inp = inp._replace(gt=None)  # no DN branch in a live replay
+        # rel_override: (pose, dt) composed over a stride step; plan["ego"]: ego_motion / dt_override (ego.apply)
         rel = rel_override
         if plan["ego"] is not None:
-            rel = _perturb_rel(rel if rel is not None else inp.rel_odometry, plan["ego"])
-        if rel is not None:
-            inp = inp._replace(rel_odometry=rel)
+            if getattr(inp, "rel_odometry", None) is None:
+                raise P.UnsupportedIntervention("ego_motion", "this frame's head input has no rel_odometry")
+            base = rel if rel is not None else (_rel_list(inp), _rel_dt(inp))
+            new, changed = effective_rel(base, plan["ego"])
+            if changed:
+                rel = new
+        if rel is not None:  # only the relative odometry of the head input changes, never the encoders' features
+            inp = inp._replace(rel_odometry=_rel_from(inp, rel[0], rel[1]))
         mem = tree_clone(memory if memory is not None else _to(cached["mem"], self.device))
         self.hooks.reset_frame()
         row = _single_attrib_row(plan)
@@ -433,16 +498,21 @@ class ModelEngine:
         seqrows = []
         res = None
         plan = None
+        rec_focus = app_focus = None
+        mem_in = None
         for k, f in enumerate(frames):
             cached = self.cache.frames[(seq, f)]
             rel = None
             if k > 0 and stride > 1:
-                rels = [_rel_list(self.cache.frames[(seq, g)]["inp"]) for g in range(frames[k - 1] + 1, f + 1)
-                        if (seq, g) in self.cache.frames]
-                rel = _rel_from(cached["inp"], compose_rel_poses(rels), sum(_rel_dt(self.cache.frames[(seq, g)]["inp"])
-                                for g in range(frames[k - 1] + 1, f + 1) if (seq, g) in self.cache.frames))
+                rel = stride_rel(self.cache.ego, seq, frames[k - 1], f)
+            recorded = rel if rel is not None else self.cache.ego.get((seq, f))
             plan = plan_replay(norm, self.info, is_focus=(f == frame), base_scores=base,
                                num_query=int(self.fh._num_query), learned_start=self._learned_start())
+            if f == frame:
+                rec_focus = recorded
+                if plan["ego"] is not None:
+                    app_focus, _ch = effective_rel(recorded, plan["ego"])
+                mem_in = memory if k > 0 else cached.get("mem")
             res, memory = self._replay(cached, plan, memory if k > 0 else None, rel)
             if f != frame:
                 seqrows.append({"index": f, "replayed": True})
@@ -451,6 +521,15 @@ class ModelEngine:
         st["guard"] = res["guard"]
         st["sequence"] = seqrows
         st["notes"] = [f"head-only replay of {len(frames)} frame(s) in {1000 * (time.perf_counter() - t0):.0f} ms"]
+        st["ego"] = ego_readouts(rec_focus, app_focus, frame)
+        if app_focus is not None and rec_focus is not None:
+            pts = _memory_points(mem_in, int(self.info["memory_size"]))
+            if pts is not None:
+                st["memory_shift"] = dict(EGO.memory_shift(pts[0], pts[1], rec_focus[0], rec_focus[1], app_focus[0],
+                                                           app_focus[1], slot0=int(self.info["memory_start"])),
+                                          frame=frame, order="largest shift first (memory state of the last frame)")
+            st["notes"].append("ego motion / Δt: only rel_odometry of the head input was replaced "
+                               f"({P.describe(plan['ego']['ego']) if plan['ego'] and plan['ego']['ego'] else 'Δt only'})")
         return st
 
     def _learned_start(self) -> int:
@@ -496,31 +575,37 @@ def _rel_dt(inp: Any) -> float:
 
 
 def _rel_from(inp: Any, pose: list, dt: float) -> Any:
+    """The head input's rel_odometry with ``relative_ego_poses`` = pose (B = 1), the timestamps = dt and, when the
+    container has it, ``relative_ego_poses_curr_to_prev`` = inv(pose) (``RelativeEgoMotionData.create``)."""
     import dataclasses
 
     import torch
 
     ro = inp.rel_odometry
-    p = torch.tensor(pose, dtype=ro.relative_ego_poses.dtype, device=ro.relative_ego_poses.device)[None]
-    t = torch.full_like(ro.relative_ego_pose_timestamps_s, dt)
+    ref = ro.relative_ego_poses
+    p = torch.tensor(EGO.as4(pose), dtype=ref.dtype, device=ref.device).reshape(1, 4, 4).expand_as(ref).clone()
+    t = torch.full_like(ro.relative_ego_pose_timestamps_s, float(dt))
     kw = {"relative_ego_poses": p, "relative_ego_pose_timestamps_s": t}
+    inv = getattr(ro, "relative_ego_poses_curr_to_prev", None)
+    if inv is not None:
+        kw["relative_ego_poses_curr_to_prev"] = torch.tensor(EGO.inv_rigid(EGO.as4(pose)), dtype=inv.dtype,
+                                                             device=inv.device).reshape(1, 4, 4).expand_as(inv).clone()
     return ro._replace(**kw) if hasattr(ro, "_replace") else dataclasses.replace(ro, **kw)
 
 
-def _perturb_rel(ro: Any, m: list) -> Any:
-    import dataclasses
-
-    import torch
-
-    T = torch.tensor(m, dtype=ro.relative_ego_poses.dtype, device=ro.relative_ego_poses.device)
-    p = T @ ro.relative_ego_poses
-    return ro._replace(relative_ego_poses=p) if hasattr(ro, "_replace") else dataclasses.replace(ro, relative_ego_poses=p)
+def _memory_points(mem: Any, n: int) -> tuple[list, list | None] | None:
+    """Last-frame reference points / velocities of the first ``n`` memory tokens (memory_state, B = 1)."""
+    rp = getattr(mem, "reference_points", None) if mem is not None else None
+    if rp is None:
+        return None
+    pts = rp[0, :n].double().cpu().tolist()
+    v = getattr(mem, "velocities", None)
+    return pts, (v[0, :n].double().cpu().tolist() if v is not None else None)
 
 
 def build_engine(args: Any) -> tuple[ModelEngine, dict]:
     """Load the model like ``run_capture.main`` and return (engine, layout info). GPU machine only."""
     import torch
-
     from gtdebug_capture import run_capture as rc
     from gtdebug_capture import safety
     from gtdebug_capture.hooks import CaptureHooks, find_sparse_heads
@@ -559,7 +644,7 @@ def build_engine(args: Any) -> tuple[ModelEngine, dict]:
                       batches=batches)
     # model info from one warm-up frame (same fields as the capture manifest)
     first_seq = None
-    for name, idx, batch in rc.iterate_batches(config, args):
+    for name, _idx, batch in rc.iterate_batches(config, args):
         first_seq = name
         with torch.no_grad(), autocast:
             hooks.reset_frame()

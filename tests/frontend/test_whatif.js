@@ -116,7 +116,9 @@ export async function register(base) {
       expect(p.arrows[0].slot).toBe(3);
       expect(p.markers).toEqual([{ kind: 'inject_query', x: 40, y: 0, slot: 4 }]);
       expect(W.bevPlan(result, { showBaseline: false }).boxes.length).toBe(3);
-      expect(W.bevPlan(null)).toEqual({ boxes: [], arrows: [], markers: [] });
+      expect(W.bevPlan(null)).toEqual({ boxes: [], arrows: [], markers: [], refShifts: [] });
+      const ms = { memory_shift: { n: 2, slots: [{ slot: 8, ref_base: [1, 2, 0], ref_new: [3, 2, 0], shift_m: 2 }, { slot: 9, ref_base: [0, 0, 0], ref_new: [0, 0.01, 0], shift_m: 0.01 }] } };
+      expect(W.bevPlan(ms).refShifts).toEqual([{ from: [1, 2, 0], to: [3, 2, 0], slot: 8, shift: 2 }]);
     });
     it('per-layer series and history compare selection', () => {
       const s = W.layerSeries({ base: [{ score: 0.1 }, { score: 0.5 }], new: [{ score: 0.1 }, { score: 0.05 }] });
@@ -136,6 +138,70 @@ export async function register(base) {
       expect(W.exportName({ run: 'a b', seq: 's/1', focus: 3, id: 'sX' })).toBe('whatif_a_b_s_1_3_sX.json');
       expect(W.isTemporal({ model })).toBe(true);
       expect(W.isTemporal({ model: { temporal: false, memory_size: 0 } })).toBe(false);
+    });
+  });
+
+  describe('whatif.ego', () => {
+    it('builds ego_motion / dt_override (relative to the recording, no poses typed in)', () => {
+      expect(W.egoMotion('no_compensation')).toEqual({ op: 'ego_motion', mode: 'no_compensation' });
+      expect(W.egoMotion('scale', { k: 9 })).toEqual({ op: 'ego_motion', mode: 'scale', k: 4 });
+      expect(W.egoMotion('zero_yaw', { scope: 'all' })).toEqual({ op: 'ego_motion', mode: 'zero_yaw', scope: 'all' });
+      expect(W.egoMotion('delta', { translation: [0.1234, 0, 0], yaw_deg: 1.5 })).toEqual({ op: 'ego_motion', mode: 'delta', translation: [0.123, 0, 0], yaw_deg: 1.5 });
+      expect(W.egoPerturb([1, 0, 0], 2)).toEqual({ op: 'ego_motion', mode: 'delta', translation: [1, 0, 0], yaw_deg: 2 });
+      expect(W.dtOverride({ hz: 15 })).toEqual({ op: 'dt_override', hz: 15 });
+      expect(W.dtOverride({ dt_s: 0.5, scope: 'all' })).toEqual({ op: 'dt_override', dt_s: 0.5, scope: 'all' });
+      expect(W.describe(W.egoMotion('scale', { k: 0.5 }))).toBe('ego motion ×0.5');
+      expect(W.describe(W.dtOverride({ hz: 15 }))).toBe('Δt = 1/15 s (15 Hz)');
+      expect(W.describe(W.dtOverride({ hz: 2, scope: 'all' }))).toBe('Δt = 1/2 s (2.0 Hz) (all frames)');
+      expect(W.describe({ op: 'ego_perturb', translation: [1, 0, 0], yaw_deg: 2 })).toBe('ego motion +(1, 0) m, yaw 2°');
+    });
+    it('presets: none is the default; one ego change and one Δt at a time; as_recorded clears', () => {
+      expect(W.EGO_PRESETS.map((p) => p.label)).toEqual(['No ego compensation', 'Ego motion ×0.5', 'Ego motion ×2', 'Drop yaw', 'Δt = 1/15 s', 'Δt = 1/2 s']);
+      expect(W.EGO_PRESETS[4].make()).toEqual({ op: 'dt_override', hz: 15 });
+      expect(W.EGO_PRESETS[0].make('all')).toEqual({ op: 'ego_motion', mode: 'no_compensation', scope: 'all' });
+      let p = W.addPending([], W.EGO_PRESETS[0].make());
+      p = W.addPending(p, W.EGO_PRESETS[1].make());
+      p = W.addPending(p, W.EGO_PRESETS[4].make());
+      p = W.addPending(p, { op: 'ego_perturb', translation: [1, 0, 0], yaw_deg: 0 });
+      expect(p.map((x) => x.op)).toEqual(['dt_override', 'ego_perturb']);
+      p = W.addPending(p, W.egoMotion('as_recorded'));
+      expect(p.map((x) => x.op)).toEqual(['dt_override']);
+      expect(W.portablePending([W.egoMotion('zero_yaw'), W.dtOverride({ hz: 2 })]).length).toBe(2);
+    });
+    it('availability: temporal model, recorded motion', () => {
+      const s = { model, unsupported: {}, ego: { has_motion: true } };
+      expect(W.egoAvailability(s)).toEqual({ ok: true, reason: null, relativeOk: true, relativeReason: null });
+      const none = W.egoAvailability({ ...s, ego: { has_motion: false } });
+      expect(none.ok).toBe(true);
+      expect(none.relativeOk).toBe(false);
+      expect(none.relativeReason).toContain('no recorded ego motion');
+      const nt = W.egoAvailability({ model: { temporal: false, memory_size: 0 }, unsupported: {} });
+      expect(nt.ok).toBe(false);
+      expect(nt.reason).toContain('temporal memory');
+      expect(W.egoAvailability({ ...s, unsupported: { ego_motion: 'nope' } }).reason).toBe('nope');
+      expect(W.egoAvailability(null).ok).toBe(false);
+    });
+    it('readout rows and the ego strip', () => {
+      const ro = { ego_dx: 1.1, ego_dy: 0.001, ego_dyaw_deg: 0.07, dx: -1.1, dy: 0, dyaw_deg: -0.07, dt_s: 0.1, hz: 10, speed_mps: 11.06, yaw_rate_dps: 0.69, source: 'ego_pose: inv(T_curr)·T_prev', rates_source: 'frame.ego_motion (synthetic)', identity: false, first: false };
+      const rows = W.egoReadoutRows(ro);
+      expect(rows.map((r) => r[0])).toEqual(['ego moved (prev → curr)', 'curr←prev (model input)', 'Δt', 'speed / yaw rate', 'source']);
+      expect(rows[0][1]).toBe('+1.10 m fwd, +0.00 m left, yaw +0.07°');
+      expect(rows[2][1]).toBe('0.100 s (10.0 Hz)');
+      expect(rows[3][1]).toContain('11.06 m/s (40 km/h)');
+      expect(W.egoReadoutRows({ first: true, source: 'x' })[0][1]).toContain('first frame');
+      expect(W.egoReadoutRows(null)).toEqual([]);
+      const strip = [{ index: 0, first: true, dt_s: null, speed_mps: 10, yaw_rate_dps: 0 },
+        { index: 1, dt_s: 0.1, speed_mps: 10, yaw_rate_dps: 1 }, { index: 2, dt_s: 0.1, speed_mps: 11, yaw_rate_dps: -12 },
+        { index: 3, dt_s: 0.4, speed_mps: 12, yaw_rate_dps: 3 }];
+      const st = W.egoStrip(strip, 2, 2);
+      expect(st.labels).toEqual(['1', '2', '3']);
+      expect(st.speed).toEqual([10, 11, 12]);
+      expect(st.focusIdx).toBe(1);
+      expect(st.fastest).toEqual([{ index: 2, yaw_rate_dps: -12 }, { index: 3, yaw_rate_dps: 3 }]);
+      expect(st.gaps).toEqual([3]);
+      expect(W.egoStrip(null).n).toBe(0);
+      expect(W.memoryShiftRows({ slots: [{ slot: 8, ref_base: [1, 2, 0], ref_new: [3, 2, 0], shift_m: 2, score_base: 0.4 }] })).toEqual([{ slot: 8, from: [1, 2, 0], to: [3, 2, 0], shift: 2, score: 0.4 }]);
+      expect(W.memoryShiftRows(null)).toEqual([]);
     });
   });
 
@@ -173,8 +239,12 @@ export async function register(base) {
       const r = await api.intervene(s.id, { interventions: [{ op: 'drop_input', target: 'radar' }], watch: [31] });
       expect(r.api_version).toBe(W.API_VERSION);
       expect(r.slots['31'].new[3].score).toBeLessThan(0.05);
+      expect(s.ego.focus.first).toBe(true);  // frame 0: no previous frame
+      const e = await api.intervene(s.id, { interventions: [{ op: 'ego_motion', mode: 'as_recorded' }] });
+      expect(e.diff.n.vanished + e.diff.n.appeared + e.diff.n.score_changed).toBe(0);
+      expect(e.ego.recorded.first).toBe(true);
       const ex = await api.exportSession(s.id);
-      expect(ex.history.length).toBe(1);
+      expect(ex.history.length).toBe(2);
       await api.close(s.id);
     });
   });

@@ -21,7 +21,10 @@ Stdlib only.
 from __future__ import annotations
 
 import math
-from typing import Any, Iterable, Sequence
+from collections.abc import Iterable, Sequence
+from typing import Any
+
+from . import ego as EGO
 
 API_VERSION = "gtdebug.live/1"
 GROUPS = ("camera", "lidar", "radar")
@@ -42,12 +45,22 @@ OPS: dict[str, tuple[str, str]] = {
     "top_k": ("number of detections kept by the top-k (max_num_detections)", "post"),
     "memory": ("memory size (<= the model's) and the active-track boost on/off for memory selection", "all"),
     "stride": ("replay the sequence at another frame stride (temporal runs): 2 = every 2nd frame", "all"),
-    "ego_perturb": ("perturb the ego pose used to propagate memory into the focus frame (translation m, yaw deg)", "focus"),
+    "ego_motion": ("change the recorded relative ego motion (curr<-prev) used to propagate the memory: mode "
+                   "as_recorded | no_compensation | scale (k) | zero_yaw | zero_translation | delta (dx, dy, dz m, "
+                   "dyaw deg on top)", "focus"),
+    "ego_perturb": ("alias of ego_motion mode 'delta' (translation m, yaw deg on top of the recorded motion)", "focus"),
+    "dt_override": ("the time step the head sees for target-motion prediction (predicted = points + v·dt): "
+                    "dt_s seconds or hz", "focus"),
     "calib_perturb": ("perturb a sensor's extrinsic calibration (translation m, rotation deg roll/pitch/yaw)", "all"),
     "block_attention": ("block self-attention between slot pairs", "focus"),
 }
 LIMITS = {"scale": (0.0, 4.0), "translation_m": 5.0, "calib_translation_m": 1.0, "yaw_deg": 15.0, "rotation_deg": 5.0,
-          "stride": (1, 30), "max_interventions": 32, "max_pairs": 64, "max_slots": 512}
+          "stride": (1, 30), "max_interventions": 32, "max_pairs": 64, "max_slots": 512, "ego_scale": (0.0, 4.0),
+          "dt_s": (0.005, 5.0), "hz": (0.2, 200.0)}
+SINGLE_OPS = ("score_threshold", "top_k", "memory", "stride", "ego_motion", "dt_override")
+NO_TEMPORAL = "the model has no temporal memory (memory_size = 0 or temporal_memory off)"
+NO_TEMPORAL_EGO = ("the model has no temporal memory: ego motion (rel_odometry) only enters the fusion head through the "
+                   "memory propagation, so there is nothing to intervene on")
 
 
 class InterventionError(ValueError):
@@ -185,11 +198,12 @@ def normalize(interventions: Any, info: dict, unsupported: dict[str, str] | None
         op = iv["op"]
         if op not in OPS:
             raise InterventionError(f"interventions[{k}]: unknown op {op!r}; ops: {sorted(OPS)}")
-        canon = "scale_input" if op == "drop_input" else op
-        if canon in unsupported:
-            raise UnsupportedIntervention(op, unsupported[canon])
+        canon = {"drop_input": "scale_input", "ego_perturb": "ego_motion"}.get(op, op)
+        for name in (op, canon):
+            if name in unsupported:
+                raise UnsupportedIntervention(op, unsupported[name])
         n = _normalize_one(canon, iv, info, f"interventions[{k}] ({op})", has_range)
-        if canon in ("score_threshold", "top_k", "memory", "stride"):
+        if canon in SINGLE_OPS:
             if canon in seen_post:
                 raise InterventionError(f"interventions[{k}]: {canon} given twice")
             seen_post.add(canon)
@@ -211,9 +225,35 @@ def _normalize_one(op: str, iv: dict, info: dict, what: str, has_range: bool) ->
         n["target"], n["maps"] = resolve_target(info, iv.get("target"), iv["op"])
         n["scale"] = scale
         n["slots"] = _slots(iv.get("slots"), info, f"{what}.slots")
-    elif op in ("clear_memory", "reset_memory_slot", "memory", "stride", "ego_perturb"):
+    elif op in ("ego_motion", "dt_override"):
         if not temporal:
-            raise UnsupportedIntervention(op, "the model has no temporal memory (memory_size = 0 or temporal_memory off)")
+            raise UnsupportedIntervention(iv["op"], NO_TEMPORAL_EGO)
+        if op == "dt_override":
+            if iv.get("dt_s") is not None and iv.get("hz") is not None:
+                raise InterventionError(f"{what}: give dt_s or hz, not both")
+            if iv.get("hz") is not None:
+                hz = _num(iv["hz"], f"{what}.hz", *LIMITS["hz"])
+                n["hz"] = hz
+                n["dt_s"] = 1.0 / hz
+            elif iv.get("dt_s") is not None:
+                n["dt_s"] = _num(iv["dt_s"], f"{what}.dt_s", *LIMITS["dt_s"])
+            else:
+                raise InterventionError(f"{what}: give dt_s (seconds) or hz")
+        else:
+            mode = "delta" if iv["op"] == "ego_perturb" else iv.get("mode", "as_recorded")
+            if mode not in EGO.MODES:
+                raise InterventionError(f"{what}: unknown mode {mode!r}; modes: {list(EGO.MODES)}")
+            n["mode"] = mode
+            if iv["op"] == "ego_perturb":
+                n["alias"] = "ego_perturb"
+            if mode == "scale":
+                n["k"] = _num(iv.get("k", iv.get("scale", 1.0)), f"{what}.k", *LIMITS["ego_scale"])
+            elif mode == "delta":
+                n["translation"] = _vec(iv.get("translation", [0, 0, 0]), f"{what}.translation", 3, LIMITS["translation_m"])
+                n["yaw_deg"] = _num(iv.get("yaw_deg", 0.0), f"{what}.yaw_deg", -LIMITS["yaw_deg"], LIMITS["yaw_deg"])
+    elif op in ("clear_memory", "reset_memory_slot", "memory", "stride"):
+        if not temporal:
+            raise UnsupportedIntervention(op, NO_TEMPORAL)
         if op == "reset_memory_slot":
             slots = _slots(iv.get("slots"), info, f"{what}.slots")
             if not slots:
@@ -240,9 +280,6 @@ def _normalize_one(op: str, iv: dict, info: dict, what: str, has_range: bool) ->
             n["value"] = _int(iv.get("value", iv.get("stride")), f"{what}.value", *LIMITS["stride"])
             if n["value"] > 1 and not has_range:
                 raise InterventionError(f"{what}: stride > 1 needs a session over a frame range (frames: [a, b])")
-        elif op == "ego_perturb":
-            n["translation"] = _vec(iv.get("translation", [0, 0, 0]), f"{what}.translation", 3, LIMITS["translation_m"])
-            n["yaw_deg"] = _num(iv.get("yaw_deg", 0.0), f"{what}.yaw_deg", -LIMITS["yaw_deg"], LIMITS["yaw_deg"])
     elif op in ("move_ref", "inject_query"):
         if op == "move_ref":
             n["slot"] = _int(iv.get("slot"), f"{what}.slot", 0, info["num_slots"] - 1)
@@ -284,8 +321,11 @@ def _normalize_one(op: str, iv: dict, info: dict, what: str, has_range: bool) ->
     scope = OPS[op][1]
     if op == "scale_input" and n["slots"] is not None:
         scope = "focus"
-    if iv.get("frames") in ("focus", "all") and OPS[op][1] != "post":
-        scope = iv["frames"]
+    want = iv.get("scope", iv.get("frames"))
+    if want is not None and OPS[op][1] != "post":
+        if want not in ("focus", "all"):
+            raise InterventionError(f"{what}.scope must be 'focus' or 'all', got {want!r}")
+        scope = want
     n["scope"] = scope
     if isinstance(iv.get("label"), str):
         n["label"] = iv["label"][:80]
@@ -332,8 +372,11 @@ def describe(n: dict) -> str:
         return f"{op} = {n['value']}"
     if op == "memory":
         return "memory " + ", ".join(f"{k}={n[k]}" for k in ("size", "boost") if k in n)
-    if op == "ego_perturb":
-        return f"ego pose +({n['translation'][0]:.2f}, {n['translation'][1]:.2f}) m, yaw {n['yaw_deg']:+.2f}°"
+    where = " (all frames)" if n.get("scope") == "all" else ""
+    if op == "ego_motion":
+        return EGO.describe_mode(n) + where
+    if op == "dt_override":
+        return f"Δt = {n['dt_s']:.4g} s ({1.0 / n['dt_s']:.3g} Hz){where}"
     if op == "calib_perturb":
         return f"calibration {n['target']} +{n['translation']} m, {n['rotation_deg']}°"
     if op == "block_attention":
@@ -409,11 +452,11 @@ def summarize(state: dict, info: dict, params: dict) -> dict:
                      "yaw": _r(state["yaws"][s]), "kind": slot_kind(info, s), "det_id": det_ids.get(s)})
     gts = state.get("gt") or []
     ds, dg, gs, gd = match(dets, gts, params["dist_thr"])
-    for d, st, gi in zip(dets, ds, dg):
+    for d, st, gi in zip(dets, ds, dg, strict=False):
         d["status"] = st
         d["gt_id"] = gts[gi]["id"] if gi >= 0 else None
     gt_rows = [{"id": g["id"], "cls": int(g["cls"]), "status": st, "slot": dets[di]["slot"] if di >= 0 else None}
-               for g, st, di in zip(gts, gs, gd)]
+               for g, st, di in zip(gts, gs, gd, strict=False)]
     counts = {"tp": ds.count("TP"), "fp": ds.count("FP"), "fn": gs.count("FN"), "detections": len(dets)}
     by_group: dict[str, int] = {}
     for d in dets:

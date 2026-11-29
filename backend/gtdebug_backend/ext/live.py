@@ -14,15 +14,15 @@ from __future__ import annotations
 import json
 import threading
 
-from . import ExtResponse
-from ..store import StoreError
-from ..live import SessionError, SessionStore, dispatch, protocol as P
-from ..live import proxy
+from ..live import SessionError, SessionStore, dispatch, proxy
+from ..live import protocol as P
 from ..live.synthetic import SyntheticEngine
+from ..store import StoreError
+from . import ExtResponse
 
 NAME = "live"
 DESCRIPTION = "Live what-if replay: interventions (drop sensors, clear memory, move/inject queries, thresholds, " \
-              "stride, pose/calibration, attention blocks) with result + diff; synthetic engine or model server proxy"
+              "stride, ego motion / Δt relative to the recording, calibration, attention blocks) with result + diff; synthetic engine or model server proxy"
 _lock = threading.Lock()
 
 
@@ -54,7 +54,7 @@ def _body(body: bytes | None) -> dict:
     try:
         d = json.loads(body.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as e:
-        raise LiveError(400, "bad_request", f"body is not JSON: {e}")
+        raise LiveError(400, "bad_request", f"body is not JSON: {e}") from e
     if not isinstance(d, dict):
         raise LiveError(400, "bad_request", "body must be a JSON object")
     return d
@@ -114,6 +114,6 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
             return ExtResponse(200, json.dumps(res, indent=1, default=str).encode("utf-8"), "application/json; charset=utf-8")
         return res
     except (SessionError, P.InterventionError) as e:
-        raise LiveError(getattr(e, "status", 400), getattr(e, "code", "bad_request"), getattr(e, "message", str(e)))
+        raise LiveError(getattr(e, "status", 400), getattr(e, "code", "bad_request"), getattr(e, "message", str(e))) from e
     except P.UnsupportedIntervention as e:
-        raise LiveError(e.status, e.code, str(e), {"op": e.op, "reason": e.reason})
+        raise LiveError(e.status, e.code, str(e), {"op": e.op, "reason": e.reason}) from e

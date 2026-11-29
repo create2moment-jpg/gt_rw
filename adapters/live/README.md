@@ -9,6 +9,7 @@ User guide: `features/what_if_replay.md`. GPU validation: `VALIDATION.md`.
 | Module | Role | Torch |
 |---|---|---|
 | `gtdebug_live/protocol.py` | API version, intervention validation, post-processing (top-k, threshold, memory keep), matching vs GT, diff | no |
+| `gtdebug_live/ego.py` | recorded relative ego motion (readout, strip) and the ego interventions (`ego_motion` modes, `dt_override`), memory propagation math | no |
 | `gtdebug_live/sessions.py` | sessions, baseline cache, history, undo, compare, sweep, export | no |
 | `gtdebug_live/routes.py` | route table shared with the backend | no |
 | `gtdebug_live/server.py` | stdlib `http.server`, `/v1/...`, loopback-only Host guard | no |
@@ -90,7 +91,8 @@ normalisation:
 - `all`: every replayed frame of a range session;
 - `post`: post-processing only, no replay.
 
-An optional `"frames": "focus" | "all"` overrides the scope.
+An optional `"scope"` (or the older `"frames"`): `"focus" | "all"` overrides the scope. `ego_motion` and
+`dt_override` may each appear once per request; both need a temporal model (422 otherwise).
 
 | op | Fields |
 |---|---|
@@ -104,7 +106,9 @@ An optional `"frames": "focus" | "all"` overrides the scope.
 | `top_k` | `value` (1..N) |
 | `memory` | `size?` (≤ the model's memory size, static shapes), `boost?` (bool) |
 | `stride` | `value` (1-30); > 1 needs a range session |
-| `ego_perturb` | `translation` [m, ≤ 5], `yaw_deg` (≤ 15) |
+| `ego_motion` | `mode`: `as_recorded` (default, no-op) \| `no_compensation` \| `scale` (`k` 0-4) \| `zero_yaw` \| `zero_translation` \| `delta` (`translation` [m, ≤ 5], `yaw_deg` ≤ 15); relative to the recorded rel_odometry, formulas in `gtdebug_live/ego.py` |
+| `dt_override` | `dt_s` (0.005-5) or `hz` (0.2-200): the Δt the head uses for target-motion prediction |
+| `ego_perturb` | alias of `ego_motion` mode `delta` (`translation`, `yaw_deg`) |
 | `calib_perturb` | `target`, `translation` [m, ≤ 1], `rotation_deg` [roll, pitch, yaw] (≤ 5) |
 | `block_attention` | `pairs` [[a, b], ...], `symmetric` (default true) |
 
@@ -124,8 +128,16 @@ returns 422 with the reason.
  diff: {appeared, vanished, moved, score_changed, matching_changed: [entry], gt_changes, memory: {added, removed},
         counts: {tp|fp|fn|detections: {base, new, delta}}, n: {...}},
  slots: {"<slot>": {slot, kind, base: [{layer, score, center}], new: [...], kept_base, kept_new}},
- sequence: [replayed earlier frames], notes, guard: {weights_unchanged, checks} | null, timing_ms}
+ sequence: [replayed earlier frames], notes, guard: {weights_unchanged, checks} | null, timing_ms,
+ ego: {frame, recorded: readout, applied: readout | null} | null,
+ memory_shift: {frame, n, max_m, mean_m, slots: [{slot, ref_base, ref_new, shift_m, score_base}], order} | null}
 ```
+
+A session also carries `ego: {focus: readout, strip: [{index, dt_s, speed_mps, yaw_rate_dps, dyaw_deg,
+displacement_m, identity, first}], has_motion, window, engine_source}`. A readout (`ego.readout`) is
+`{rel (curr<-prev 4x4), dt_s, hz, dx, dy, dz, dyaw_deg (curr<-prev), ego_dx, ego_dy, ego_dyaw_deg (the ego's motion
+prev->curr), displacement_m, speed_mps, yaw_rate_dps, identity, first, source, rates_source}`. The model server's
+recorded ego motion is the rel_odometry of the cached head inputs (`source`: "rel_odometry of the head input").
 
 Detections are the top-k slots whose score is at least the threshold. Matching is greedy same-class centre
 distance (< `dist_thr`, default 2 m), the same rule as the backend metrics. A diff entry is keyed by slot:

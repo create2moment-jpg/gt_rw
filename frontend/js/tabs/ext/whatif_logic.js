@@ -59,8 +59,107 @@ export function memoryOp(o) {
 }
 /** @param {number} value */
 export const stride = (value) => ({ op: 'stride', value: Math.max(1, Math.round(value)) });
-/** @param {number[]} translation @param {number} yawDeg */
-export const egoPerturb = (translation, yawDeg) => ({ op: 'ego_perturb', translation, yaw_deg: yawDeg });
+/**
+ * Ego motion relative to the recording (protocol op ego_motion; adapters/live/gtdebug_live/ego.py). Modes:
+ * as_recorded (no-op), no_compensation, scale (k), zero_yaw, zero_translation, delta (translation m, yaw_deg on top).
+ * @param {string} mode @param {{k?: number, translation?: number[], yaw_deg?: number, scope?: 'focus' | 'all'}} [o]
+ */
+export function egoMotion(mode, o = {}) {
+  /** @type {any} */ const iv = { op: 'ego_motion', mode };
+  if (mode === 'scale') iv.k = clamp(Number(o.k ?? 1), 0, 4);
+  if (mode === 'delta') { iv.translation = (o.translation || [0, 0, 0]).map((v) => round(Number(v) || 0, 3)); iv.yaw_deg = round(Number(o.yaw_deg) || 0, 3); }
+  if (o.scope === 'all') iv.scope = 'all';
+  return iv;
+}
+/** Extra ego motion on top of the recording (the old ego_perturb). @param {number[]} translation @param {number} yawDeg */
+export const egoPerturb = (translation, yawDeg) => egoMotion('delta', { translation, yaw_deg: yawDeg });
+/**
+ * Δt the head uses for target-motion prediction (protocol op dt_override).
+ * @param {{dt_s?: number, hz?: number, scope?: 'focus' | 'all'}} o
+ */
+export function dtOverride(o) {
+  /** @type {any} */ const iv = { op: 'dt_override' };
+  if (o.hz !== undefined && o.hz !== null) iv.hz = o.hz; else iv.dt_s = o.dt_s;
+  if (o.scope === 'all') iv.scope = 'all';
+  return iv;
+}
+
+/**
+ * Ego presets of the builder (all relative to the recorded motion; none is the default).
+ * `relative`: needs recorded ego motion (no-op on a run without it).
+ * @type {Array<{id: string, label: string, title: string, relative: boolean, make: (scope?: 'focus' | 'all') => any}>}
+ */
+export const EGO_PRESETS = [
+  { id: 'nocomp', label: 'No ego compensation', relative: true, title: 'curr←prev = identity: the memory is propagated without ego-motion compensation', make: (scope) => egoMotion('no_compensation', { scope }) },
+  { id: 'half', label: 'Ego motion ×0.5', relative: true, title: 'half the recorded translation and yaw', make: (scope) => egoMotion('scale', { k: 0.5, scope }) },
+  { id: 'double', label: 'Ego motion ×2', relative: true, title: 'twice the recorded translation and yaw', make: (scope) => egoMotion('scale', { k: 2, scope }) },
+  { id: 'noyaw', label: 'Drop yaw', relative: true, title: 'keep the recorded translation, drop the rotation', make: (scope) => egoMotion('zero_yaw', { scope }) },
+  { id: 'dt15', label: 'Δt = 1/15 s', relative: false, title: 'the head predicts target motion with Δt = 1/15 s (15 Hz inference) instead of the recorded Δt', make: (scope) => dtOverride({ hz: 15, scope }) },
+  { id: 'dt2', label: 'Δt = 1/2 s', relative: false, title: 'the head predicts target motion with Δt = 0.5 s (2 Hz, training rate) instead of the recorded Δt', make: (scope) => dtOverride({ hz: 2, scope }) },
+];
+
+/**
+ * Whether the ego presets can be used in a session: {ok, reason, relativeOk, relativeReason}.
+ * @param {any} session
+ */
+export function egoAvailability(session) {
+  if (!session) return { ok: false, reason: 'no session', relativeOk: false, relativeReason: 'no session' };
+  const u = unsupportedOps(session);
+  const why = u.ego_motion || (!isTemporal(session) ? 'the model has no temporal memory: ego motion only enters through the memory propagation' : null);
+  if (why) return { ok: false, reason: why, relativeOk: false, relativeReason: why };
+  const e = session.ego;
+  const none = e && e.has_motion === false;
+  return { ok: true, reason: null, relativeOk: !none, relativeReason: none ? 'this run has no recorded ego motion (identity ego poses): use the advanced delta' : null };
+}
+
+/**
+ * Readout rows of one recorded (or applied) ego motion: [label, value, title?].
+ * @param {any} ro ego.readout() dict @returns {Array<[string, string, string?]>}
+ */
+export function egoReadoutRows(ro) {
+  if (!ro) return [];
+  const f = (/** @type {number | null | undefined} */ v, /** @type {number} */ d) => (v === null || v === undefined ? '—' : Number(v).toFixed(d));
+  const sgn = (/** @type {number | null | undefined} */ v, /** @type {number} */ d) => (v === null || v === undefined ? '—' : `${v > 0 ? '+' : ''}${Number(v).toFixed(d)}`);
+  if (ro.first) return [['ego motion', 'first frame of the sequence: no previous frame (memory starts empty)', ro.source]];
+  /** @type {Array<[string, string, string?]>} */ const rows = [
+    ['ego moved (prev → curr)', `${sgn(ro.ego_dx, 2)} m fwd, ${sgn(ro.ego_dy, 2)} m left, yaw ${sgn(ro.ego_dyaw_deg, 2)}°`, 'the ego\'s own motion in the previous frame\'s axes'],
+    ['curr←prev (model input)', `Δx ${sgn(ro.dx, 3)}, Δy ${sgn(ro.dy, 3)} m, Δyaw ${sgn(ro.dyaw_deg, 3)}°`, 'translation and yaw of curr_T_prev = inv(T_curr)·T_prev, which maps the memory into the current frame'],
+    ['Δt', ro.dt_s === null || ro.dt_s === undefined ? '—' : `${f(ro.dt_s, 3)} s (${f(ro.hz, 1)} Hz)`],
+    ['speed / yaw rate', `${f(ro.speed_mps, 2)} m/s (${ro.speed_mps === null || ro.speed_mps === undefined ? '—' : (ro.speed_mps * 3.6).toFixed(0)} km/h) · ${sgn(ro.yaw_rate_dps, 2)} °/s`, `rates: ${ro.rates_source || ''}`],
+    ['source', ro.identity ? `${ro.source} (identity: no ego motion)` : ro.source],
+  ];
+  return rows;
+}
+
+/**
+ * Per-sequence ego strip: series for a line chart + the frames with the fastest rotation (to pick interesting ones).
+ * @param {any[] | null | undefined} strip rows {index, dt_s, speed_mps, yaw_rate_dps, first, identity}
+ * @param {number} [focus] @param {number} [top]
+ */
+export function egoStrip(strip, focus, top = 5) {
+  const rows = (strip || []).filter((r) => !r.first);
+  const labels = rows.map((r) => String(r.index));
+  const speed = rows.map((r) => (r.speed_mps ?? null));
+  const yawRate = rows.map((r) => (r.yaw_rate_dps ?? null));
+  const dt = rows.map((r) => (r.dt_s ?? null));
+  const fastest = rows.filter((r) => r.yaw_rate_dps !== null && r.yaw_rate_dps !== undefined)
+    .sort((a, b) => Math.abs(b.yaw_rate_dps) - Math.abs(a.yaw_rate_dps) || a.index - b.index).slice(0, top)
+    .map((r) => ({ index: r.index, yaw_rate_dps: r.yaw_rate_dps }));
+  const dts = dt.filter((v) => v !== null).map(Number);
+  const med = dts.length ? dts.slice().sort((a, b) => a - b)[Math.floor(dts.length / 2)] : null;
+  const gaps = med ? rows.filter((r) => r.dt_s && r.dt_s > 1.5 * med).map((r) => r.index) : [];
+  const fi = focus === undefined ? -1 : rows.findIndex((r) => r.index === focus);
+  return { labels, speed, yawRate, dt, focusIdx: fi, fastest, gaps, medianDt: med, n: rows.length };
+}
+
+/**
+ * Memory-slot reference point shifts of a result (largest effect first, capped).
+ * @param {any} ms result.memory_shift @param {number} [limit]
+ */
+export function memoryShiftRows(ms, limit = 12) {
+  if (!ms || !ms.slots) return [];
+  return ms.slots.slice(0, limit).map((/** @type {any} */ r) => ({ slot: r.slot, from: r.ref_base, to: r.ref_new, shift: r.shift_m, score: r.score_base ?? null }));
+}
 /** @param {string} target @param {number[]} translation @param {number[]} rotationDeg */
 export const calibPerturb = (target, translation, rotationDeg) => ({ op: 'calib_perturb', target, translation, rotation_deg: rotationDeg });
 /** @param {Array<[number, number]>} pairs @param {boolean} [symmetric] */
@@ -82,14 +181,19 @@ export function sweepVariants(model, slot, o = {}) {
 }
 
 /** Single-instance ops: adding one replaces the previous one of the same op. */
-const SINGLE = new Set(['score_threshold', 'top_k', 'memory', 'stride', 'clear_memory', 'ego_perturb']);
+const SINGLE = new Set(['score_threshold', 'top_k', 'memory', 'stride', 'clear_memory', 'ego_motion', 'dt_override']);
+/** @param {string} op */
+const canonOp = (op) => (op === 'ego_perturb' ? 'ego_motion' : op);
 
 /**
- * Add an intervention to the pending list (single-instance ops replace, moves of the same slot replace).
+ * Add an intervention to the pending list (single-instance ops replace, moves of the same slot replace; an
+ * ``ego_motion`` mode "as_recorded" just removes a pending ego change).
  * @param {any[]} list @param {any} iv @returns {any[]}
  */
 export function addPending(list, iv) {
-  const keep = list.filter((x) => !(SINGLE.has(iv.op) && x.op === iv.op) && !(iv.op === 'move_ref' && x.op === 'move_ref' && x.slot === iv.slot));
+  const op = canonOp(iv.op);
+  const keep = list.filter((x) => !(SINGLE.has(op) && canonOp(x.op) === op) && !(iv.op === 'move_ref' && x.op === 'move_ref' && x.slot === iv.slot));
+  if (op === 'ego_motion' && iv.mode === 'as_recorded') return keep;
   return [...keep, iv];
 }
 
@@ -117,7 +221,22 @@ export function describe(iv) {
     case 'top_k': return `top-k ${iv.value}`;
     case 'memory': return `memory${iv.size !== undefined ? ' size ' + iv.size : ''}${iv.boost !== undefined ? ' boost ' + (iv.boost ? 'on' : 'off') : ''}`;
     case 'stride': return `stride ${iv.value}`;
-    case 'ego_perturb': return `ego +(${iv.translation.join(', ')}) m, yaw ${iv.yaw_deg}°`;
+    case 'ego_perturb': return `ego motion +(${(iv.translation || [0, 0]).slice(0, 2).join(', ')}) m, yaw ${iv.yaw_deg || 0}°`;
+    case 'ego_motion': {
+      const all = iv.scope === 'all' ? ' (all frames)' : '';
+      switch (iv.mode) {
+        case 'no_compensation': return `no ego compensation${all}`;
+        case 'scale': return `ego motion ×${iv.k}${all}`;
+        case 'zero_yaw': return `ego motion without yaw${all}`;
+        case 'zero_translation': return `ego motion without translation${all}`;
+        case 'delta': return `ego motion +(${(iv.translation || [0, 0]).slice(0, 2).join(', ')}) m, yaw ${iv.yaw_deg || 0}°${all}`;
+        default: return `ego motion as recorded${all}`;
+      }
+    }
+    case 'dt_override': {
+      const dt = iv.hz ? 1 / iv.hz : iv.dt_s;
+      return `Δt = ${iv.hz ? `1/${iv.hz}` : String(iv.dt_s)} s (${(1 / dt).toFixed(dt < 0.1 ? 0 : 1)} Hz)${iv.scope === 'all' ? ' (all frames)' : ''}`;
+    }
     case 'calib_perturb': return `calib ${iv.target} +(${iv.translation.join(', ')}) m, (${iv.rotation_deg.join(', ')})°`;
     case 'block_attention': return `block attention ${iv.pairs.map((/** @type {number[]} */ p) => p.join(iv.symmetric ? '↔' : '→')).join('; ')}`;
     default: return String(iv.op);
@@ -174,13 +293,18 @@ export function diffSummary(diff) {
 /**
  * BEV plan of a result: baseline boxes (dashed), intervened boxes (status colours), GT, shift arrows, markers for
  * moved / injected queries. Pure data; the tab maps roles to colours.
- * @param {any} result @param {{selectedSlot?: number | null, showBaseline?: boolean, gt?: any[]}} [o]
+ * @param {any} result @param {{selectedSlot?: number | null, showBaseline?: boolean, gt?: any[], maxRefShifts?: number}} [o]
  */
 export function bevPlan(result, o = {}) {
   /** @type {any[]} */ const boxes = [];
   /** @type {any[]} */ const arrows = [];
   /** @type {any[]} */ const markers = [];
-  if (!result) return { boxes, arrows, markers };
+  /** @type {any[]} */ const refShifts = [];
+  if (!result) return { boxes, arrows, markers, refShifts };
+  // memory slots whose propagated reference point an ego / Δt intervention moved (the ones that matter: listed first)
+  for (const r of ((result.memory_shift && result.memory_shift.slots) || []).slice(0, o.maxRefShifts ?? 24)) {
+    if (r.shift_m > 0.05 && r.ref_base && r.ref_new) refShifts.push({ from: r.ref_base, to: r.ref_new, slot: r.slot, shift: r.shift_m });
+  }
   const base = new Map((result.baseline?.detections || []).map((/** @type {any} */ d) => [d.slot, d]));
   const now = new Map((result.detections || []).map((/** @type {any} */ d) => [d.slot, d]));
   for (const g of o.gt || []) boxes.push({ role: 'gt', center: g.center, size: g.size, yaw: g.yaw, id: g.id, ignore: !!g.ignore });
@@ -195,7 +319,7 @@ export function bevPlan(result, o = {}) {
   for (const r of result.records || []) {
     if ((r.op === 'move_ref' || r.op === 'inject_query') && r.xyz) markers.push({ kind: r.op, x: r.xyz[0], y: r.xyz[1], slot: r.slot });
   }
-  return { boxes, arrows, markers };
+  return { boxes, arrows, markers, refShifts };
 }
 
 /**

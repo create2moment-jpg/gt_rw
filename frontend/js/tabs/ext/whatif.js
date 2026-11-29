@@ -3,7 +3,8 @@
  * What-if tab (W19, live what-if replay): open a session on the current run/frame (follows the global selection;
  * arrives from the FP backtrace through the store's selected detection), build interventions (presets: drop each
  * sensor for this detection, clear memory, inject a query by clicking the BEV, move the selected slot; sliders for
- * threshold / top-k / memory / stride; pose and calibration perturbation; attention blocks), run them and inspect
+ * threshold / top-k / memory / stride; ego motion relative to the recorded one (shown automatically with a
+ * per-sequence ego strip) and Δt presets; calibration perturbation; attention blocks), run them and inspect
  * the result: BEV with baseline (dashed) vs intervened boxes, diff table, per-layer score chart of the selected slot,
  * history (undo, compare two entries) and JSON export. Backend: /api/x/live/ (ext/live.py), engine "synthetic" on
  * any run or "model" through the localhost model server (adapters/live).
@@ -42,6 +43,7 @@ export function mount(root, ctx) {
   /** @type {any} */ let sessErr = null;
   /** @type {AbortController | null} */ let ctl = null;
   /** @type {Array<() => void>} */ let bag = [];
+  /** @type {Array<() => void>} */ let egoBag = [];
   /** @type {BevCanvas | null} */ let bev = null;
   let bevFitted = false;
 
@@ -70,7 +72,7 @@ export function mount(root, ctx) {
   const reasonFor = (/** @type {string} */ op) => {
     const u = unsupported();
     if (u[op]) return u[op];
-    if (['clear_memory', 'reset_memory_slot', 'memory', 'stride', 'ego_perturb'].includes(op) && session && !W.isTemporal(session)) return 'the model has no temporal memory';
+    if (['clear_memory', 'reset_memory_slot', 'memory', 'stride', 'ego_motion', 'ego_perturb', 'dt_override'].includes(op) && session && !W.isTemporal(session)) return 'the model has no temporal memory';
     if (op === 'block_attention' && session && !session.model.self_attention) return 'no self-attention weights for this run';
     return null;
   };
@@ -186,6 +188,7 @@ export function mount(root, ctx) {
         items.push({ kind: 'box', center: bx.center, size: bx.size, yaw: bx.yaw, stroke: col, fill: withAlpha(col, bx.role === 'appeared' ? 0.25 : 0.08), width: bx.role === 'appeared' ? 2.4 : 1.6, heading: true, selected: bx.selected, label: bx.role === 'appeared' ? '+' : undefined, pick, priority: 2 });
       }
     }
+    for (const a of plan.refShifts) items.push({ kind: 'line', points: [a.from, a.to], stroke: withAlpha(pal.textDim, 0.7), width: 1, dash: [2, 2], arrow: true });
     for (const a of plan.arrows) items.push({ kind: 'line', points: [a.from, a.to], stroke: pal.select, width: 1.4, arrow: true });
     for (const m of plan.markers) items.push({ kind: 'point', x: m.x, y: m.y, r: 6, shape: m.kind === 'inject_query' ? 'diamond' : 'cross', fill: pal.select, stroke: pal.select, label: m.kind === 'inject_query' ? `inj s${m.slot}` : `s${m.slot}` });
     bev.range = bundle.model.bevRange;
@@ -194,7 +197,7 @@ export function mount(root, ctx) {
       requestAnimationFrame(() => { if (bev && bev.width > 50 && bev.height > 50 && !bevFitted) { bev.fit(); bevFitted = true; } });
     }
     bev.setHud(clickMode ? `click the BEV to ${clickMode === 'inject' ? 'inject a query' : 'move the selected slot'} (Esc cancels)` :
-      'dashed = baseline · solid = intervened · + appeared · × vanished · arrows = moved');
+      'dashed = baseline · solid = intervened · + appeared · × vanished · arrows = moved' + (plan.refShifts.length ? ' · dotted = memory ref shift' : ''));
   };
 
   // ------------------------------------------------------------------ rendering
@@ -233,6 +236,69 @@ export function mount(root, ctx) {
     return h('button', { class: 'btn btn-sm', disabled: !!why || !session, title: why ? `Not supported: ${why}` : (title || label), onclick: fn }, label);
   };
 
+  /**
+   * Ego-motion interventions: presets relative to the recorded motion (nothing is the default) and an "advanced
+   * delta" disclosure for extra motion on top. Poses are never typed in.
+   * @param {(iv: any) => void} add @param {boolean} range
+   * @param {HTMLInputElement} ex @param {HTMLInputElement} ey @param {HTMLInputElement} eyaw
+   */
+  const egoControls = (add, range, ex, ey, eyaw) => {
+    const av = W.egoAvailability(session);
+    const scope = () => (range && ts.egoScope === 'all' ? 'all' : 'focus');
+    const scopeSel = range ? /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Ego intervention scope', title: 'apply to the focus frame only or to every replayed frame of the range', onchange: (/** @type {Event} */ e) => { ts.egoScope = /** @type {HTMLSelectElement} */ (e.target).value; } },
+      h('option', { value: 'focus' }, 'focus frame'), h('option', { value: 'all' }, 'all replayed frames'))) : null;
+    if (scopeSel) scopeSel.value = ts.egoScope === 'all' ? 'all' : 'focus';
+    const btns = W.EGO_PRESETS.map((p) => {
+      const why = !av.ok ? av.reason : (p.relative && !av.relativeOk ? av.relativeReason : null);
+      return h('button', { class: 'btn btn-sm', disabled: !!why || !session, title: why ? `Not available: ${why}` : p.title, onclick: () => add(p.make(scope())) }, p.label);
+    });
+    const adv = /** @type {HTMLDetailsElement} */ (h('details', { class: 'wi-adv' }, h('summary', { class: 'hint' }, 'advanced delta (extra motion on top of the recording)'),
+      h('div', { class: 'wi-row' }, h('span', { class: 'hint' }, 'dx m'), ex, h('span', { class: 'hint' }, 'dy m'), ey, h('span', { class: 'hint' }, 'Δyaw °'), eyaw,
+        h('button', { class: 'btn btn-sm', disabled: !av.ok, title: av.ok ? 'rel\' = P(dx, dy, Δyaw) · rel: extra ego motion on top of the recorded one' : `Not available: ${av.reason}`, onclick: () => {
+          const t = [Number(ex.value) || 0, Number(ey.value) || 0, 0], yaw = Number(eyaw.value) || 0;
+          if (!t[0] && !t[1] && !yaw) return toast('the delta is zero (as recorded): nothing to add', 'info');
+          add(W.egoMotion('delta', { translation: t, yaw_deg: yaw, scope: scope() }));
+        } }, 'Add'))));
+    adv.open = !!ts.egoAdvOpen;
+    adv.addEventListener('toggle', () => { ts.egoAdvOpen = adv.open; });
+    return h('div', { class: 'wi-ego' }, h('div', { class: 'wi-row' }, ...btns),
+      h('div', { class: 'wi-row' }, scopeSel, h('span', { class: 'hint' }, av.ok ? 'default: as recorded (no change); taken from the data' : `Not available: ${av.reason}`)), adv);
+  };
+
+  /** Recorded ego motion of the focus frame (automatic, from the data) and the per-sequence strip. */
+  const renderEgo = () => {
+    egoBag.forEach((fn) => fn()); egoBag = [];
+    if (!session || !bundle) return;
+    const e = session.ego;
+    const rEgo = result && result.ego && result.frame && result.frame.index === bundle.index ? result.ego : null;
+    const rec = (rEgo && rEgo.recorded) || (e && e.focus);
+    if (!rec && !e) {
+      if (W.isTemporal(session)) left.append(card('Recorded ego motion', h('div', { class: 'hint' }, 'this engine reports no ego motion for the session')));
+      return;
+    }
+    const pal = palette();
+    const rowsKv = (/** @type {Array<[string, string, string?]>} */ rows) => kv(/** @type {any} */ (rows.map(([k, v, t]) => [k, t ? h('span', { title: t }, v) : v])));
+    /** @type {any[]} */ const parts = [rowsKv(W.egoReadoutRows(rec))];
+    if (rEgo && rEgo.applied) {
+      parts.push(h('div', { class: 'section-title' }, 'Intervened (this result)'), rowsKv(W.egoReadoutRows(rEgo.applied).filter((r) => r[0] !== 'source' && r[0] !== 'speed / yaw rate')
+        .map((r) => (r[0] === 'Δt' ? ['Δt the head sees', r[1], 'target-motion prediction: predicted = points + v·Δt'] : r))));
+    }
+    if (!W.isTemporal(session)) parts.push(h('div', { class: 'hint' }, 'not a temporal model: the ego motion does not enter the head'));
+    else if (e && e.has_motion === false) parts.push(h('div', { class: 'hint' }, 'this run has no recorded ego motion (identity ego poses): only the advanced delta changes anything'));
+    const st = W.egoStrip(e ? e.strip : [], bundle.index);
+    if (st.n > 1) {
+      const host = h('div');
+      parts.push(host);
+      const ch = createChart(host, 'line', { xLabels: st.labels, series: [{ name: 'speed m/s', values: st.speed, color: pal.accent }], right: [{ name: 'yaw rate °/s', values: st.yawRate, color: pal.fp }],
+        highlightX: st.focusIdx >= 0 ? st.focusIdx : undefined, fmt: (v) => v.toFixed(1), fmtRight: (v) => v.toFixed(1) }, { height: 110, title: 'ego strip (speed, yaw rate; line = this frame)' });
+      egoBag.push(() => ch.destroy());
+      const jump = (/** @type {number} */ f) => h('button', { class: 'link', title: `go to frame ${f}`, onclick: () => ctx.store.set({ frame: f }) }, `#${f}`);
+      parts.push(h('div', { class: 'hint' }, 'fastest rotation: ', ...st.fastest.flatMap((x) => [jump(x.index), ` ${x.yaw_rate_dps > 0 ? '+' : ''}${fmt(x.yaw_rate_dps, 1)}°/s  `])),
+        st.medianDt ? h('div', { class: 'hint' }, `median Δt ${fmt(st.medianDt, 3)} s` + (st.gaps.length ? '; Δt gaps at ' : ''), ...st.gaps.slice(0, 8).flatMap((f) => [jump(f), ' '])) : null);
+    }
+    left.append(card('Recorded ego motion', parts.filter(Boolean), { subtitle: `frame ${bundle.index} · ${session.engine === 'model' ? 'rel_odometry the head received' : 'from the bundle'}` }));
+  };
+
   const renderBuilder = () => {
     if (!session) return;
     const slot = selectedSlot();
@@ -257,7 +323,7 @@ export function mount(root, ctx) {
     const strideV = h('span', { class: 'mono' }, '1');
     strideIn.addEventListener('input', () => { strideV.textContent = strideIn.value; });
     const num = (/** @type {string} */ lbl, /** @type {number} */ v, /** @type {number} */ step) => /** @type {HTMLInputElement} */ (h('input', { type: 'number', class: 'num', value: String(v), step: String(step), style: 'width:58px', 'aria-label': lbl, title: lbl }));
-    const ex = num('ego dx m', 0.5, 0.1), ey = num('ego dy m', 0, 0.1), eyaw = num('ego yaw deg', 0, 0.1);
+    const ex = num('extra ego dx m', 0, 0.1), ey = num('extra ego dy m', 0, 0.1), eyaw = num('extra ego yaw deg', 0, 0.1);
     const cSel = /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Calibration target' }, ...targets.map((t) => h('option', { value: t.value }, t.label))));
     const cyaw = num('calib yaw deg', 0.5, 0.1), cdx = num('calib dx m', 0, 0.05);
     const partner = num('partner slot', 0, 1);
@@ -281,7 +347,7 @@ export function mount(root, ctx) {
         if (Number(strideIn.value) > 1 && !range) return toast('stride needs a frame range: set pre-roll > 0', 'info');
         add(W.stride(Number(strideIn.value)));
       }, 'replay the sequence every k-th frame (needs pre-roll)'), range ? null : h('span', { class: 'hint' }, 'needs pre-roll'))],
-      ['Ego pose', h('div', { class: 'wi-row' }, ex, ey, eyaw, opBtn('Add', 'ego_perturb', () => add(W.egoPerturb([Number(ex.value) || 0, Number(ey.value) || 0, 0], Number(eyaw.value) || 0)), 'dx, dy (m), yaw (deg) of the ego motion into this frame'))],
+      ['Ego motion', egoControls(add, range, ex, ey, eyaw)],
       ['Calibration', h('div', { class: 'wi-row' }, cSel, cdx, cyaw, opBtn('Add', 'calib_perturb', () => add(W.calibPerturb(cSel.value, [Number(cdx.value) || 0, 0, 0], [0, 0, Number(cyaw.value) || 0])), 'dx (m), yaw (deg) of a sensor extrinsic'))],
       ['Self-attention', h('div', { class: 'wi-row' }, h('span', { class: 'hint' }, slot !== null ? `block ${slot} ↔` : 'select a slot'), partner,
         opBtn('Add', 'block_attention', () => { const p = Math.round(Number(partner.value)); if (slot === null || !Number.isInteger(p) || p === slot || partner.value === '') return toast('give a partner slot', 'info'); add(W.blockAttention([[slot, p]])); }))],
@@ -354,6 +420,20 @@ export function mount(root, ctx) {
       h('span', null, st(r.statusBase), ' → ', st(r.statusNew)), `${r.gtBase ?? '—'} → ${r.gtNew ?? '—'}`]), { cls: 'compact num-right' });
   };
 
+  /** Memory slots whose propagated reference point the ego / Δt intervention moved. @param {any} r */
+  const memShiftBlock = (r) => {
+    const ms = r.memory_shift;
+    if (!ms) return null;
+    if (!ms.n) return h('div', { class: 'hint' }, 'memory reference points: unchanged by this intervention');
+    const rows = W.memoryShiftRows(ms, 12);
+    const p = (/** @type {number[]} */ v) => (v ? `(${fmt(v[0], 1)}, ${fmt(v[1], 1)})` : '—');
+    return h('div', null, h('div', { class: 'section-title' }, `Memory reference points moved: ${ms.n} slot(s), max ${fmt(ms.max_m, 2)} m, mean ${fmt(ms.mean_m, 2)} m`),
+      simpleTable(['slot', 'score base', 'ref base', 'ref new', 'shift m'], rows.map((x) => [
+        h('button', { class: 'link', onclick: () => ctx.store.set({ selectedQuery: x.slot, selectedDet: bundle ? (bundle.fi.detBySlot.get(x.slot) || { id: null }).id : null, selectedTrack: null, selectedGt: null }) }, `s${x.slot}`),
+        x.score === null ? '—' : fmt(x.score, 3), p(x.from), p(x.to), fmt(x.shift, 2)]), { cls: 'compact num-right' }),
+      h('div', { class: 'hint' }, `propagated ref = rel·p_last + v·Δt (TemporalPrediction); ${ms.order || ''}`));
+  };
+
   const renderResult = () => {
     if (!session) {
       right.append(sessErr ? card('What-if session', errorBox(sessErr, () => ensureSession(true))) : loading('Opening what-if session…'));
@@ -374,6 +454,7 @@ export function mount(root, ctx) {
           ['memory keep changes', r.diff.memory ? `+${r.diff.memory.n_added} / −${r.diff.memory.n_removed}` : '—']] : []),
         ['GT status changes', r.diff.gt_changes.length ? r.diff.gt_changes.slice(0, 8).map((/** @type {any} */ g) => `gt ${g.id}: ${g.status_base}${g.slot_base !== null ? ' s' + g.slot_base : ''} → ${g.status_new}${g.slot_new !== null ? ' s' + g.slot_new : ''}`).join(', ') : 'none']]),
       diffTable(r.diff),
+      memShiftBlock(r),
       (r.records || []).length ? h('div', null, h('div', { class: 'section-title' }, 'Records'), h('ul', { class: 'xp-list' }, ...r.records.slice(0, 12).map((/** @type {any} */ x) => h('li', null, `${x.op} slot ${x.slot}` + (x.replaced_score !== undefined ? ` (replaced score ${fmt(x.replaced_score, 4)})` : '') + (x.evidence ? ` · evidence: ${x.evidence}${x.evidence_slot !== null && x.evidence_slot !== undefined ? ' s' + x.evidence_slot : ''}` : '') + (x.suppressed_by !== null && x.suppressed_by !== undefined ? ` · suppressed by s${x.suppressed_by}` : '') + (x.share !== undefined ? ` · partner share ${fmt(x.share, 2)}` : ''))))) : null,
       (r.sequence || []).length ? h('div', { class: 'hint' }, 'replayed before focus: ', r.sequence.map((/** @type {any} */ s) => `#${s.index}${s.counts_new ? ` FP ${s.counts_base.fp}→${s.counts_new.fp}` : ''}`).join(' · ')) : null,
       (r.notes || []).length ? h('ul', { class: 'xp-list hint' }, ...r.notes.map((/** @type {string} */ n) => h('li', null, n))) : null,
@@ -398,12 +479,13 @@ export function mount(root, ctx) {
     }
   };
 
-  const renderBuilderOnly = () => { clear(left); renderBuilder(); renderHistory(); };
+  const renderBuilderOnly = () => { clear(left); renderEgo(); renderBuilder(); renderHistory(); };
   const renderAll = () => {
     bag.forEach((fn) => fn()); bag = [];
     renderToolbar();
     clear(left); clear(right);
     if (!bundle) return;
+    renderEgo();
     renderBuilder();
     renderHistory();
     renderResult();
@@ -425,6 +507,7 @@ export function mount(root, ctx) {
       window.removeEventListener('keydown', onKey);
       if (ctl) ctl.abort();
       bag.forEach((fn) => fn());
+      egoBag.forEach((fn) => fn());
       if (bev) bev.destroy();
       if (session) api.close(session.id).catch(() => {});
     },

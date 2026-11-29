@@ -6,7 +6,8 @@ An *engine* provides::
     name: str                                   "synthetic" | "model"
     describe() -> dict                          engine info (supported ops in general, notes)
     open(spec) -> ctx                           spec = {run, seq, frames: [indices], focus}; ctx has .info (protocol
-                                                model info), .unsupported ({op: reason}), .notes ([str])
+                                                model info), .unsupported ({op: reason}), .notes ([str]) and
+                                                optionally .ego (recorded ego motion: {focus, strip, ...}, ego.py)
     evaluate(ctx, frame, norm, params) -> state one frame (norm = [] -> baseline); see protocol module docstring
     close(ctx)                                  optional
 """
@@ -86,6 +87,7 @@ class Session:
     def public(self) -> dict:
         return {"id": self.id, "api_version": P.API_VERSION, "engine": self.engine.name, **self.spec,
                 "model": self.ctx.info, "unsupported": dict(self.ctx.unsupported), "notes": list(self.ctx.notes),
+                "ego": getattr(self.ctx, "ego", None),
                 "history": [_hist_row(h) for h in self.history], "created": self.created}
 
 
@@ -98,7 +100,7 @@ def _hist_row(h: dict) -> dict:
 class SessionStore:
     def __init__(self, engines: dict[str, Any]):
         self.engines = engines
-        self.sessions: "OrderedDict[str, Session]" = OrderedDict()
+        self.sessions: OrderedDict[str, Session] = OrderedDict()
         self.lock = threading.Lock()
 
     # ------------------------------------------------------------------ lifecycle
@@ -200,6 +202,7 @@ class SessionStore:
                "baseline": {"detections": base_sum["detections"], "counts": base_sum["counts"],
                             "funnel": base_sum["funnel"], "memory": _mem_public(base_sum["memory"])},
                "diff": d, "slots": slots, "sequence": state.get("sequence") or [],
+               "ego": state.get("ego") or base["state"].get("ego"), "memory_shift": state.get("memory_shift"),
                "notes": list(state.get("notes") or []), "guard": state.get("guard"),
                "timing_ms": round((time.perf_counter() - t0) * 1000, 1)}
         return res

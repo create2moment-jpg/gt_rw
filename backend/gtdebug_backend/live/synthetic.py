@@ -26,6 +26,14 @@ component and the track boost are lost, otherwise the memory component scales wi
 Stride k > 1: memory components decay by 1 / (1 + 0.35 (k − 1)) and memory boxes lag by v·Δt·(k − 1)·0.25
 (imperfect motion compensation over a longer gap), sensor evidence falls off with that lag.
 
+Ego motion (``gtdebug_live/ego.py``): the recorded relative motion curr<-prev of a frame is ``inv(T_curr)·T_prev``
+from the frames' ``ego_pose`` (what a captured model received: the bundle's poses are chained from its rel_odometry),
+else integrated from ``frame.ego_motion`` (velocity, yaw rate) over Δt, else identity (the run has no ego motion).
+``ego_motion`` / ``dt_override`` replace (rel, Δt); every memory slot's propagated reference point moves by
+``ref' - ref`` of ``ref = rel·p_last + v·Δt`` (``ego.propagated_shift``) and the slot then goes through the location
+model above (evidence at the new place, snap, memory evidence × falloff of the shift). As recorded / scale 1 change
+nothing (bit-identical to the baseline).
+
 All numbers are synthetic and labelled so in the response notes; real measurements come from the model server.
 """
 from __future__ import annotations
@@ -33,11 +41,12 @@ from __future__ import annotations
 import math
 import threading
 from collections import OrderedDict
-from typing import Any
 
-from . import protocol as P
+from gtdebug_live import ego as EGO
+
 from .. import store as S
 from ..explain.common import map_groups
+from . import protocol as P
 
 SCORE_FLOOR = 0.004          # explain_synth.SCORE_FLOOR
 MEMORY_BOOST = 1.0           # explain_synth.MEMORY_BOOST
@@ -50,6 +59,8 @@ STRIDE_LAG = 0.25
 NOMINAL = {"camera": 0.34, "lidar": 0.38, "radar": 0.12, "other": 0.05}
 MAX_PREROLL = 8             # replayed frames before the focus frame (memory effects of older frames are ignored)
 INIT_INJECT = 0.4            # a fresh learned query's own (init) evidence, logit units
+EGO_STRIP_HALF = 200         # ego strip: frames around the focus frame
+MAX_SHIFT_ROWS = 64
 
 
 def logit(p: float) -> float:
@@ -79,7 +90,7 @@ def run_info(run: S.Run) -> dict:
     caps = run.resolved_profile()["capabilities"]
     return P.model_info(
         num_slots=run.num_slots, num_layers=run.num_layers, classes=run.classes,
-        feature_maps=[{"id": fid, "group": g} for fid, g in zip(run.feature_map_ids, groups)],
+        feature_maps=[{"id": fid, "group": g} for fid, g in zip(run.feature_map_ids, groups, strict=False)],
         slot_groups=run.profile["slot_groups"], memory_start=run.memory_start, memory_size=run.num_memory,
         temporal=run.temporal, self_attention=bool(caps.get("self_attention")),
         score_threshold=float(run.model.get("score_threshold") or 0.3),
@@ -169,7 +180,7 @@ class FrameModel:
             if n in abl:
                 row = abl[n]
 
-                def rm(name):
+                def rm(name, row=row, z=z):
                     if name not in names:
                         return None
                     v = row[names.index(name)]
@@ -250,7 +261,7 @@ class FrameModel:
         L, K = self.L, self.attn_idx.shape[-1]
         ids = list(self.attn_idx.block(L - 1, a))
         ws = list(self.attn_w.block(L - 1, a))
-        tot = sum(w for i, w in zip(ids, ws) if i != a and i >= 0 and w > 0)
+        tot = sum(w for i, w in zip(ids, ws, strict=False) if i != a and i >= 0 and w > 0)
         if b not in ids or tot <= 0:
             return None
         return max(0.0, ws[ids.index(b)]) / tot if K else None
@@ -278,14 +289,17 @@ class FrameModel:
         cnt: dict[str, int] = {}
         for g in self.groups:
             cnt[g] = cnt.get(g, 0) + 1
-        w = [v / cnt[g] for v, g in zip(w, self.groups)]
+        w = [v / cnt[g] for v, g in zip(w, self.groups, strict=False)]
         tw = sum(w) or 1.0
         return [v / tw for v in w]
 
-    def field(self, loc, cls: int | None = None, exclude: set | None = None) -> dict:
+    def field(self, loc, cls: int | None = None, exclude: set | None = None, exclude_near=None) -> dict:
         best, bf, bE = None, 0.0, E_BG
         for s in self.sources():
             if exclude and s.get("slot") in exclude:
+                continue
+            if exclude_near is not None and math.hypot(s["center"][0] - exclude_near[0][0],
+                                                       s["center"][1] - exclude_near[0][1]) < exclude_near[1]:
                 continue
             if cls is not None and s["cls"] != cls:
                 continue
@@ -312,7 +326,8 @@ class SyntheticEngine:
 
     def __init__(self, store: S.Store):
         self.store = store
-        self._models: "OrderedDict[tuple, FrameModel]" = OrderedDict()
+        self._models: OrderedDict[tuple, FrameModel] = OrderedDict()
+        self._ego: OrderedDict[tuple, dict] = OrderedDict()
         self._lock = threading.Lock()
 
     def describe(self) -> dict:
@@ -336,7 +351,74 @@ class SyntheticEngine:
             ctx.notes.append("range session: memory effects propagate frame to frame (memory slot j continues "
                              "memory_selected_slots[j] of the previous replayed frame)")
         self.model(ctx, spec["focus"])  # validates the frame
+        ctx.ego = self.ego_session(ctx)
+        if run.temporal and not ctx.ego["has_motion"]:
+            ctx.notes.append("this run has no recorded ego motion (identity ego poses, no frame.ego_motion): the ego "
+                             "modes relative to the recording change nothing; 'delta' and dt_override still apply")
         return ctx
+
+    # ---- ego motion
+    def ego_frame(self, ctx: _Ctx, index: int, prev: int | None = None) -> dict:
+        """Recorded relative ego motion curr<-prev of one frame (prev = the previous frame of the sequence unless a
+        stride replay gives another one): {rel, dt, first, readout}."""
+        run, seq = ctx.run, ctx.spec["seq"]
+        prev_default = run.prev_index(seq, index)
+        if prev is None:
+            prev = prev_default
+        key = ("ego", run.key, run.mtime, seq, index, prev)
+        with self._lock:
+            hit = self._ego.get(key)
+        if hit is not None:
+            return hit
+        fr = run.frame(seq, index)
+        em = fr.get("ego_motion") if isinstance(fr.get("ego_motion"), dict) else None
+        rates = None
+        rates_src = None
+        if em is not None:
+            v = em.get("velocity")
+            if isinstance(v, (list, tuple)) and len(v) >= 2 and all(isinstance(x, (int, float)) for x in v[:2]):
+                rates = {"vx": float(v[0]), "vy": float(v[1]), "yaw_rate": float(em.get("yaw_rate") or 0.0)}
+                rates_src = f"frame.ego_motion ({em.get('source') or 'recorded'})"
+        if prev is None:
+            rel, dt, src, first = EGO.eye(), None, "first frame of the sequence: no previous frame (memory starts empty)", True
+        else:
+            first = False
+            fp = run.frame(seq, prev)
+            ts, tp = fr.get("timestamp_ns"), fp.get("timestamp_ns")
+            dt = (int(ts) - int(tp)) / 1e9 if isinstance(ts, int) and isinstance(tp, int) and ts > tp else None
+            if dt is None and ctx.info.get("frame_dt_s"):
+                dt = float(ctx.info["frame_dt_s"]) * max(1, run._pos[seq][index] - run._pos[seq][prev])
+            T, Tp = fr.get("ego_pose"), fp.get("ego_pose")
+            rel = EGO.relative(T, Tp) if EGO.valid_pose(T) and EGO.valid_pose(Tp) else None
+            if rel is not None and not EGO.is_identity(rel):
+                src = "ego_pose: inv(T_curr)·T_prev"
+            elif rates is not None and dt and (abs(rates["vx"]) + abs(rates["vy"]) + abs(rates["yaw_rate"])) > 0:
+                rel = EGO.from_rates(rates["vx"], rates["vy"], rates["yaw_rate"], dt)
+                src = "frame.ego_motion integrated over Δt (ego_pose identity)"
+            else:
+                rel = EGO.eye()
+                src = "no ego motion recorded (identity ego_pose, no frame.ego_motion)"
+        if prev != prev_default:
+            rates, rates_src = None, None  # instantaneous rates do not describe a stride step
+        ro = EGO.readout(rel, dt, source=src, rates=rates, rates_source=rates_src, first=first)
+        ro["index"], ro["prev"] = index, prev
+        out = {"rel": rel, "dt": dt, "first": first, "readout": ro}
+        with self._lock:
+            self._ego[key] = out
+            while len(self._ego) > 4096:
+                self._ego.popitem(last=False)
+        return out
+
+    def ego_session(self, ctx: _Ctx) -> dict:
+        """Recorded ego motion of the focus frame and the per-sequence strip (speed, yaw rate, Δt)."""
+        frames = ctx.run.seq_frames[ctx.spec["seq"]]
+        p = frames.index(ctx.spec["focus"])
+        win = frames[max(0, p - EGO_STRIP_HALF):p + EGO_STRIP_HALF + 1]
+        rows = [EGO.strip_row(i, self.ego_frame(ctx, i)["readout"]) for i in win]
+        focus = self.ego_frame(ctx, ctx.spec["focus"])["readout"]
+        has = any(not r["identity"] for r in rows if not r["first"])
+        return {"focus": focus, "strip": rows, "has_motion": has, "window": [win[0], win[-1]] if win else None,
+                "sequence_frames": len(frames), "engine_source": "bundle frames (ego_pose, ego_motion, timestamps)"}
 
     def model(self, ctx: _Ctx, index: int) -> FrameModel:
         key = (ctx.run.key, ctx.run.mtime, ctx.spec["seq"], index)
@@ -357,7 +439,8 @@ class SyntheticEngine:
         from gtdebug_live.model_engine import replay_frames
 
         stride = int(params.get("stride", 1))
-        need_seq = any(n["scope"] == "all" and n["op"] in ("scale_input", "calib_perturb", "memory") for n in norm)
+        need_seq = any(n["scope"] == "all" and n["op"] in ("scale_input", "calib_perturb", "memory", "ego_motion",
+                                                           "dt_override") for n in norm)
         frames = replay_frames(ctx.spec["frames"], frame, stride, need_seq or stride > 1)
         if not norm:
             frames = [frame]
@@ -368,7 +451,8 @@ class SyntheticEngine:
         state = None
         for k, f in enumerate(frames):
             fm = self.model(ctx, f)
-            state = self._frame(ctx, fm, norm, params, is_focus=(f == frame), carry=carry, stride=stride)
+            prev = frames[k - 1] if k > 0 and stride > 1 else None
+            state = self._frame(ctx, fm, norm, params, is_focus=(f == frame), carry=carry, stride=stride, prev=prev)
             if f != frame:
                 bs = P.summarize(self._base_state(fm), ctx.info, P.post_params([], ctx.info, dist_thr=params["dist_thr"]))
                 ns = P.summarize(state, ctx.info, params)
@@ -376,6 +460,9 @@ class SyntheticEngine:
                                  "memory_lost": state["_lost"]})
             carry = self._carry(ctx, fm, state, params) if k + 1 < len(frames) else None
         state["sequence"] = seq_rows
+        if "ego" not in state:
+            prev = frames[-2] if len(frames) > 1 and stride > 1 else None
+            state["ego"] = {"frame": frame, "recorded": self.ego_frame(ctx, frame, prev)["readout"], "applied": None}
         if len(frames) > 1:
             dt = self._dt(ctx, frames)
             state["notes"].append(f"replayed frames {frames} (stride {stride}"
@@ -415,7 +502,7 @@ class SyntheticEngine:
         return ratio
 
     def _frame(self, ctx: _Ctx, fm: FrameModel, norm: list, params: dict, *, is_focus: bool, carry: dict | None,
-               stride: int) -> dict:
+               stride: int, prev: int | None = None) -> dict:
         info = ctx.info
         N, L = fm.N, fm.L
         if not norm:
@@ -464,6 +551,7 @@ class SyntheticEngine:
             notes.append(f"stride {stride}: memory decay ×{decay:.2f}, memory boxes lag v·Δt·{(stride - 1) * STRIDE_LAG:.2f}")
 
         moved: dict[int, dict] = {}
+        ego_spec = dt_spec = None
         for nv in norm:
             if nv["scope"] == "focus" and not is_focus:
                 continue
@@ -505,15 +593,10 @@ class SyntheticEngine:
                     dz_o[n] -= (1.0 - f) * part
                     share = part / c["E"] if c["E"] > 0 else 0.0
                     add_shift(n, [0.5 * share * (t[0] - cy * yaw), 0.5 * share * (t[1] + cx * yaw), 0.0])
-            elif op == "ego_perturb":
-                c_, s_ = math.cos(math.radians(nv["yaw_deg"])), math.sin(math.radians(nv["yaw_deg"]))
-                t = nv["translation"]
-                for n in range(ms, ms + nm):
-                    if fm.comps[n]["E"] <= 0 or n in moved:
-                        continue
-                    x, y, zc = fm.centers[n]
-                    loc = [c_ * x - s_ * y + t[0], s_ * x + c_ * y + t[1], zc + t[2]]
-                    moved[n] = {"loc": loc, "keep_own": True, "cls": None, "why": "ego_perturb"}
+            elif op == "ego_motion":
+                ego_spec = nv
+            elif op == "dt_override":
+                dt_spec = nv
             elif op == "move_ref":
                 moved[nv["slot"]] = {"loc": list(nv["xyz"]), "keep_own": True, "cls": None, "why": "move_ref"}
             elif op == "inject_query":
@@ -535,6 +618,41 @@ class SyntheticEngine:
                         dz_s[x] -= fm.comps[x]["sattn"] * fr_
                         records.append({"op": "block_attention", "slot": x, "partner": y, "share": round(fr_, 4),
                                         "removed_logit": round(fm.comps[x]["sattn"] * fr_, 4)})
+
+        # ego motion / Δt: memory slots' propagated reference points move (explicit move_ref wins)
+        ego_out = None
+        mem_shift = None
+        if ego_spec is not None or dt_spec is not None:
+            rec = self.ego_frame(ctx, fm.index, prev)
+            ego_out = {"frame": fm.index, "recorded": rec["readout"], "applied": None}
+            if rec["first"]:
+                notes.append(f"frame {fm.index} is the first of its sequence: the memory starts empty, so the ego "
+                             "motion / Δt intervention has nothing to propagate")
+            else:
+                rel2, dt2 = EGO.apply(rec["rel"], rec["dt"], ego_spec, dt_spec)
+                ap = EGO.readout(rel2, dt2, source="intervened")
+                ap["index"], ap["prev"] = fm.index, rec["readout"]["prev"]
+                ego_out["applied"] = ap
+                if ego_spec is not None and ego_spec["mode"] not in ("delta", "as_recorded") and EGO.is_identity(rec["rel"]):
+                    notes.append(f"frame {fm.index} has no recorded ego motion (identity): '{ego_spec['mode']}' changes "
+                                 "nothing; use 'delta' to add motion")
+                rows = []
+                for n in range(ms, ms + nm):
+                    s = EGO.propagated_shift(fm.ref[n], fm.vel.get(n, [0.0, 0.0]), rec["rel"], rec["dt"], rel2, dt2)
+                    d = math.hypot(s[0], s[1])
+                    if d <= 1e-7 and abs(s[2]) <= 1e-7:
+                        continue
+                    rows.append({"slot": n, "ref_base": [round(v, 3) for v in fm.ref[n]],
+                                 "ref_new": [round(fm.ref[n][i] + s[i], 3) for i in range(3)], "shift_m": round(d, 4),
+                                 "score_base": round(fm.scores[n], 4)})
+                    if fm.comps[n]["E"] > 0 and n not in moved:
+                        moved[n] = {"loc": [fm.ref[n][i] + s[i] for i in range(3)], "shift": s, "keep_own": True,
+                                    "cls": None, "why": "ego_motion"}
+                rows.sort(key=lambda r: (-r["score_base"], r["slot"]))
+                sh = [r["shift_m"] for r in rows]
+                mem_shift = {"frame": fm.index, "n": len(rows), "max_m": round(max(sh), 4) if sh else 0.0,
+                             "mean_m": round(sum(sh) / len(sh), 4) if sh else 0.0, "slots": rows[:MAX_SHIFT_ROWS],
+                             "order": "baseline score (memory slots that matter first)"}
 
         # ---- compose
         scores = list(fm.scores)
@@ -558,6 +676,9 @@ class SyntheticEngine:
         for n, m in moved.items():
             c = fm.comps[n]
             own_c = fm.centers[n]
+            if m["why"] == "ego_motion":
+                mv_out[n] = self._ego_slot(fm, n, m, dz_o[n] + dz_s[n])
+                continue
             d = math.hypot(m["loc"][0] - own_c[0], m["loc"][1] - own_c[1])
             fo = falloff(d)
             fld = fm.field(m["loc"], m["cls"], exclude={n})
@@ -584,9 +705,11 @@ class SyntheticEngine:
                          "size": size, "yaw": yaw_, "cls": cl, "src": src, "f": fld["f"], "move_m": d, "m": m}
         thr = info["score_threshold"]
         for n, o in mv_out.items():
-            E = o["sensor"] + o["memory"] + o["sattn"] + o["init"]
+            E = o["sensor"] + o["memory"] + o["sattn"] + o["init"] + o.get("dz", 0.0)
             sup = None
             for s in range(N):
+                if o["m"]["why"] == "ego_motion" and o["src"] is None:
+                    break  # still on its own object: the baseline coexistence with neighbours is kept
                 if s == n or s in mv_out or scores[s] < thr or cls[s] != o["cls"]:
                     continue
                 if math.hypot(centers[s][0] - o["center"][0], centers[s][1] - o["center"][1]) < DUP_DIST and \
@@ -615,23 +738,70 @@ class SyntheticEngine:
             if o["m"]["why"] == "inject_query":
                 rec["replaced_score"] = round(o["m"]["replaced_score"], 5)
                 rec["note"] = "replaced the lowest-score learned slot"
-            if o["m"]["why"] != "ego_perturb":
+            if o["m"]["why"] != "ego_motion":
                 records.append(rec)
-        n_ego = sum(1 for o in mv_out.values() if o["m"]["why"] == "ego_perturb")
-        if n_ego:
-            notes.append(f"ego perturbation moved {n_ego} memory slot(s) (propagated positions)")
+        ego_mv = [o for o in mv_out.values() if o["m"]["why"] == "ego_motion"]
+        if ego_mv:
+            lost = sum(1 for o in ego_mv if o["src"] is None and o["f"] < 0.5)
+            switched = sum(1 for o in ego_mv if o["src"] is not None)
+            notes.append(f"ego motion / Δt moved the propagated reference points of {len(ego_mv)} memory slot(s) with "
+                         f"evidence: {lost} lost their object (shift > {SIGMA * math.sqrt(2 * math.log(2)):.1f} m), "
+                         f"{switched} landed on another object")
         if mv_out or shift:
             layer_centers = [[list(c) for c in lay] for lay in fm.layer_centers]
             for n in set(shift) - set(mv_out):
                 for li in range(L):
                     layer_centers[li][n] = [fm.layer_centers[li][n][i] + shift[n][i] * (li + 1) / L for i in range(3)]
             for n, o in mv_out.items():
+                if o["m"]["why"] == "ego_motion":  # the whole decoder trajectory starts from the shifted reference
+                    dc = [o["center"][i] - fm.centers[n][i] for i in range(3)]
+                    for li in range(L):
+                        layer_centers[li][n] = [fm.layer_centers[li][n][i] + dc[i] for i in range(3)]
+                    continue
                 for li in range(L):
                     a = (li + 1) / L
                     layer_centers[li][n] = [o["m"]["loc"][i] + (o["center"][i] - o["m"]["loc"][i]) * a for i in range(3)]
         else:
             layer_centers = fm.layer_centers
-        return {"scores": scores, "layer_scores": layer_scores, "centers": centers, "layer_centers": layer_centers,
-                "sizes": sizes, "yaws": yaws, "cls": cls, "active": active, "gt": fm.gt,
-                "det_ids": {k: v for k, v in fm.det_ids.items() if k not in mv_out},
-                "records": records, "notes": notes, "_lost": lost}
+        out = {"scores": scores, "layer_scores": layer_scores, "centers": centers, "layer_centers": layer_centers,
+               "sizes": sizes, "yaws": yaws, "cls": cls, "active": active, "gt": fm.gt,
+               "det_ids": {k: v for k, v in fm.det_ids.items()
+                           if k not in mv_out or (mv_out[k]["m"]["why"] == "ego_motion" and mv_out[k]["src"] is None)},
+               "records": records, "notes": notes, "_lost": lost}
+        if ego_out is not None:
+            out["ego"] = ego_out
+            out["memory_shift"] = mem_shift
+        return out
+
+    def _ego_slot(self, fm: FrameModel, n: int, m: dict, dz: float) -> dict:
+        """A memory slot whose propagated reference point moved by ``m['shift']`` (ego motion / Δt intervention).
+
+        Continuous in the shift (no jump for tiny shifts): its own object's evidence (sensor, memory, self-attention)
+        falls off with the shift, the box is regressed back towards its object by the same falloff
+        (``centre + shift·(1 - f)``); if another object (a different slot's source or GT prior, not the slot's own
+        object) gives more evidence at the new place, the query takes that object instead (association switch)."""
+        c = fm.comps[n]
+        s = m["shift"]
+        d = math.hypot(s[0], s[1])
+        fo = falloff(d)
+        own = fm.centers[n]
+        loc = [own[i] + s[i] for i in range(3)]
+        fld = fm.field(loc, fm.cls[n], exclude={n}, exclude_near=(own, DUP_DIST))
+        carry = sum(c["maps"]) * fo
+        other = fld["E"] * (1.0 - fo)  # another object only pulls the query as it leaves its own (continuity)
+        src = fld["src"] if fld["src"] is not None and other > carry else None
+        if src is not None:
+            sensor, maps = other, [v * (1.0 - fo) for v in fld["maps"]]
+            if fld["f"] >= SNAP_F:
+                sc = src["center"]
+                cen = [sc[i] + (loc[i] - sc[i]) * (1.0 - fld["f"]) for i in range(2)] + [sc[2]]
+                size, yaw_, cl = list(src["size"]), src["yaw"], int(src["cls"])
+            else:
+                cen, size, yaw_, cl = loc, list(fm.sizes[n]), fm.yaws[n], fm.cls[n]
+        else:
+            sensor, maps = carry, [v * fo for v in c["maps"]]
+            cen = [own[i] + s[i] * (1.0 - fo) for i in range(3)]
+            size, yaw_, cl = list(fm.sizes[n]), fm.yaws[n], fm.cls[n]
+        return {"sensor": sensor, "maps": maps, "memory": c["memory"] * fo, "sattn": c["sattn"] * fo, "init": c["init"],
+                "dz": dz, "center": cen, "size": size, "yaw": yaw_, "cls": cl, "src": src,
+                "f": fo if src is None else fld["f"], "move_m": d, "m": m}
