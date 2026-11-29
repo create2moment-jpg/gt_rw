@@ -76,6 +76,20 @@ class IntegrityTests(unittest.TestCase):
         self.assertEqual(self.verify("--quick").returncode, 1)
         self.assertEqual(self.verify().returncode, 0)  # content identical -> full hash passes
 
+    def test_ignore_glob_reports_but_does_not_block(self):
+        import json
+        (self.ref / "pkg" / "deep" / "b.bin").write_bytes(b"\x01" * 1000)  # same size, new content
+        r = self.verify("--ignore-glob", "pkg/deep/*")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("under ignore_globs", r.stdout)
+        rep = sorted((self.out / "integrity" / "reports").glob("verify_*.json"))[-1]
+        data = json.loads(rep.read_text())
+        self.assertEqual(data["status"], "UNCHANGED")
+        self.assertIn("pkg/deep/b.bin", sum(data["ignored"].values(), []))
+        # a change outside the glob still blocks
+        (self.ref / "pkg" / "a.py").write_text("print('changed')\n")
+        self.assertEqual(self.verify("--ignore-glob", "pkg/deep/*").returncode, 1)
+
     def test_refuses_output_inside_reference(self):
         r = run("manifest", ref=self.ref, out=self.ref)
         self.assertNotEqual(r.returncode, 0)

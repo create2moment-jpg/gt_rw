@@ -21,6 +21,17 @@ gt_model_config_function = 'get_run_config_loomy_temporal_gt'
 [integrity]
 baseline_dir = 'integrity/manifests'
 reports_dir = 'integrity/reports'
+# Paths (fnmatch globs, relative to the reference root, '/' separators; '*' also matches '/')
+# whose changes do NOT block but are still listed as "ignored" in every verify report.
+# Owner-approved 2026-11-29: model_forensic_pipeline_v2 is a separate git repository (a separate,
+# actively edited project), so the whole folder is ignored. See
+# integrity/incidents/2026-11-29_nested_git_index.md. Keep this list minimal.
+# Owner-approved 2026-11-29: the reference's own top-level .git/ metadata (no commits) is also
+# ignored, because GitLens/GitKraken and git maintenance write there. Nested repos elsewhere are not.
+ignore_globs = [
+  'tmp/scripts_collection/_tooling/_azure_tooling/model_forensic_pipeline_v2/*',
+  '.git/*',
+]
 
 [execution]
 # Operating modes (see docs/architecture/OPERATING_MODES.md):

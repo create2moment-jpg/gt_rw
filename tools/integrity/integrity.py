@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import fnmatch
 import gzip
 import hashlib
 import json
@@ -185,6 +186,21 @@ def cmd_verify(args) -> int:
             modified.append(r)
         elif ck == "f" and bm != cm:
             touched.append(r)  # mtime changed, content identical (or not hashed)
+    # Owner-approved ignore globs (config [integrity].ignore_globs): reported, never blocking.
+    globs = list(load_config().get("integrity", {}).get("ignore_globs", []))
+    if args.ignore_glob:
+        globs += args.ignore_glob
+    ignored: dict[str, list[str]] = {}
+    def keep(label: str, items: list[str]) -> list[str]:
+        out = []
+        for r in items:
+            if any(fnmatch.fnmatchcase(r, g) for g in globs):
+                ignored.setdefault(label, []).append(r)
+            else:
+                out.append(r)
+        return out
+    added, removed = keep("added", added), keep("removed", removed)
+    modified, touched = keep("modified", modified), keep("mtime_only", touched)
     ok = not (added or removed or modified or (args.quick and touched))
     report = {
         "baseline": base_path.name,
@@ -192,6 +208,8 @@ def cmd_verify(args) -> int:
         "quick": args.quick,
         "status": "UNCHANGED" if ok else "CHANGED",
         "added": added, "removed": removed, "modified": modified, "mtime_only": touched,
+        "ignored_globs": globs,
+        "ignored": ignored,
     }
     rep_dir.mkdir(parents=True, exist_ok=True)
     out = rep_dir / f"verify_{dt.datetime.now().strftime('%Y%m%dT%H%M%S')}.json"
@@ -201,6 +219,9 @@ def cmd_verify(args) -> int:
     for label, items in (("ADDED", added), ("REMOVED", removed), ("MODIFIED", modified)):
         for r in items[:20]:
             print(f"  {label}: {r}")
+    n_ign = sum(len(v) for v in ignored.values())
+    if n_ign:
+        print(f"  note: {n_ign} change(s) under ignore_globs (not blocking; listed in the report)")
     return 0 if ok else 1
 
 
@@ -215,6 +236,8 @@ def main() -> int:
     v.add_argument("--quick", action="store_true", help="size + mtime only, no hashing")
     v.add_argument("--baseline", help="baseline .tsv.gz (default: latest)")
     v.add_argument("--allow-missing", action="store_true", help="exit 0 if no baseline exists yet")
+    v.add_argument("--ignore-glob", action="append", default=[],
+                   help="extra non-blocking glob (tests); permanent ones belong in config ignore_globs")
     a = ap.parse_args()
     return cmd_manifest(a) if a.cmd == "manifest" else cmd_verify(a)
 
