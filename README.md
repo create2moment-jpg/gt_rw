@@ -11,7 +11,10 @@ Read [PROJECT_RULES.md](PROJECT_RULES.md) before doing anything.
 | `features/` | **Feature catalogue: what the tool does for you and how to use each feature** (start here) |
 | `roadmap/` | **Project status: what is implemented and what is to do** |
 | `AGENTS.md`, `.github/` | Guide for AI assistants (Copilot, Claude) |
-| `docs/ground_truth/`, `docs/design_study/`, `docs/sensors/` | Model documentation, design-choice study, sensor and classical-methods study |
+| `docs/ground_truth/` (+ `deep_dives/`), `docs/online_1v5r/` | Model documentation for the GT model and the online 1v5r model |
+| `docs/design_study/` (+ `SUMMARY.md`), `docs/sensors/` | Design-choice study with ranked opportunities; sensor and classical-methods study |
+| `scenario_study/` | Driving scenarios and SAE levels: how GT and 1v5r cope, expectation matrix, improvement plan |
+| `docs/KNOWLEDGE_INDEX.md` | Index by code file, concept and ID |
 | `config/` | Workspace config, including the reference project path |
 | `docs/architecture/` | Platform design, operating modes |
 | `docs/research/` | Repository analysis and research reports |

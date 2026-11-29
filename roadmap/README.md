@@ -41,14 +41,25 @@ The goal is a competitive edge: understand the sparse-detection head deeply, ana
 
 | WS | Workstream | Output | Status |
 |---|---|---|---|
-| W1 | **Design-choice study of the detection and tracking head** (`MM/tasks/sparse_detection`, shared by GT and 1v5r): per decision, what is implemented, the options, the likely motivation, a verdict and improvements | `docs/design_study/` | 🔵 In progress |
-| W2 | **1v5r camera-radar online model study**: same head, lighter online config; its design choices and deltas versus GT | `docs/design_study/1v5r/` | 🔵 In progress |
+| W1 | **Design-choice study of the detection and tracking head** (`MM/tasks/sparse_detection`, shared by GT and 1v5r): per decision, what is implemented, the options, the likely motivation, a verdict and improvements | `docs/design_study/` | ✅ Done (DC-Q, DC-F, DC-T) |
+| W2 | **1v5r camera-radar online model study**: same head, lighter online config; its design choices and deltas versus GT | `docs/design_study/1v5r/` | ✅ Done (DC-R) |
 | W3 | **Copilot-ready knowledge base**: docs indexed by file, class and decision, plus assistant instructions, so anyone can ask Copilot/Claude for grounded improvements | `AGENTS.md`, `.github/copilot-instructions.md`, `docs/KNOWLEDGE_INDEX.md` | ⬜ To do |
-| W4 | **Classical sensor processing, fusion and tracking**: lidar and radar properties and artefacts, classical fusion and tracking (KF/IMM, JPDA/MHT/PMBM, CFAR, ghosts, multipath, …) mapped to ideas, preprocessing layers and debugger checks for this model | `docs/sensors/` | 🔵 In progress |
+| W4 | **Classical sensor processing, fusion and tracking**: lidar and radar properties and artefacts, classical fusion and tracking (KF/IMM, JPDA/MHT/PMBM, CFAR, ghosts, multipath, …) mapped to ideas, preprocessing layers and debugger checks for this model | `docs/sensors/` | ✅ Done (32 ideas) |
 | W5 | **Sensor data explorer in the workbench**: read data at the needed place (raw inputs, encoder outputs, head inputs, sampled features) and plot statistics | capture points + workbench tab | ⬜ To do (design first) |
 | W6 | **Config-agnostic workbench**: any Loomy sparse-detection config and task (decision 0002) | schema 1.1, backend, frontend, capture | ✅ Done on synthetic gt/release/non-temporal runs (all 30 tab×run combinations clean in the browser; 97 backend, 77 capture, 85 frontend tests). Capture side unverified on a real model (B1) |
-| W7 | **Encoder study**: existing camera (YOLOv4-tiny), lidar (PointPillars/UNet, DLE) and radar (DeepRadarNet) encoders vs the most appropriate encoders for best-possible GT (offline) and for 1v5r (online); builds on the owner's ConvNeXt camera-encoder study | `docs/design_study/encoders/` | 🔵 In progress |
+| W7 | **Encoder study**: existing camera (YOLOv4-tiny), lidar (PointPillars/UNet, DLE) and radar (DeepRadarNet) encoders vs the most appropriate encoders for best-possible GT (offline) and for 1v5r (online); builds on the owner's ConvNeXt camera-encoder study | `docs/design_study/encoders/` | ✅ Done (DC-E) |
 | W8 | **Data clean-up** (label quality, ghost/duplicate labels, auto vs manual label noise, sensor-data defects) | backlog | ⬜ To do (backlog) |
+| W9 | **GT deep dives**: data pipeline, one frame worked example, code walkthrough, math appendix, compute/memory budget, temporal dynamics, evaluation pipeline, failure-mode catalogue | `docs/ground_truth/deep_dives/DD-01..08` | ✅ Done |
+| W10 | **Online 1v5r documentation**, mirroring the GT set (starting point `sparse_detection_temporal_1v5r/model.py`) | `docs/online_1v5r/01-12` | ✅ Done |
+| W11 | **Scenario study**: SAE levels and 39 capabilities, operating conditions (2 Hz training vs 15 Hz inference), 14 scenarios, expectation matrix, improvement plan | `scenario_study/` | ✅ Done |
+| W1-W7 synthesis | Ranked opportunities across all studies (OPP-01..34), week-1 checks, sequences, conflicts | `docs/design_study/SUMMARY.md` | ✅ Done |
+
+**Runtime checks that can reorder every ranking** (model machine; no checkpoint needed for most):
+1. **Frame-spacing histogram** (`relative_ego_pose_timestamps_s` over about 200 training batches): GT is likely about 2.14 Hz and 1v5r about 2 Hz; rule out the legacy 0.25 Hz data.
+2. **F-58 lidar `delta_t`**: `gtdebug_capture.check_lidar_nan`. It is now likely benign because NaN is cast into the integer intensity type, but the value must be checked.
+3. **F-94 camera init**: is `AZUREML_DATAREFERENCE_ingest_init` set in GT jobs?
+4. **250-box label cap**: how often frames exceed it.
+5. **1v5r at the deployment rate**: FP/h at 15 Hz.
 
 **North star:** the best ground truth possible. Every workstream ranks its proposals by expected impact on GT quality, with 1v5r transfer as a secondary column.
 

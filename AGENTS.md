@@ -16,7 +16,11 @@ This workspace studies and debugs a multimodal sparse 3D detection and tracking 
 | "What does module X do / what shape is tensor Y?" | `docs/ground_truth/` (01 overview … 12 eval infra), `09_code_navigation.md` maps concepts to files |
 | "Why is it designed like this, what are the options, what should we change?" | `docs/design_study/` (decision records DC-Q/F/T/E/R-xx, separate GT and 1v5r verdicts) |
 | "Is this a known bug?" | `docs/ground_truth/11_findings.md` (F-xx, with status) |
-| "What should we try next?" | `docs/research/ROADMAP.md` (P0-P4), `docs/design_study/SUMMARY.md`, `docs/sensors/IDEAS.md` |
+| "What should we try next?" | `docs/design_study/SUMMARY.md` (OPP-01..34, start here), `scenario_study/04_improvement_plan.md`, `docs/research/ROADMAP.md` (P0-P4), `docs/sensors/IDEAS.md` |
+| "Exactly how does X behave / what number is Y?" | `docs/ground_truth/deep_dives/DD-01..08` (data pipeline, worked frame, code walkthrough, maths, compute, temporal dynamics, evaluation, failure modes) |
+| "How does the online 1v5r model do X?" | `docs/online_1v5r/01-12` (mirrors `docs/ground_truth/`) |
+| "How do we cope with scenario X / at level Ln?" | `scenario_study/` (capabilities, operating conditions, SC-01..14, expectation matrix, improvement plan) |
+| "Where is file/concept/ID X discussed?" | `docs/KNOWLEDGE_INDEX.md` |
 | "How do lidar/radar/camera behave, classical methods?" | `docs/sensors/` |
 | "What can the tool do / how do I use feature X?" | `features/README.md` (catalogue, one page per feature) |
 | "How does the debugging tool work?" | `docs/architecture/DEBUGGER_DESIGN.md`, `SENSOR_EXPLORER_DESIGN.md`, `schemas/README.md`, `backend/README.md`, `frontend/README.md`, `adapters/capture/README.md` |
