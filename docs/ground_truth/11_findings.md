@@ -68,6 +68,8 @@ Nothing here has been changed in the reference. Fixes are proposals (see `docs/d
 | F-53 | DEBUG | Loomy Browser loads checkpoints tolerating name/shape mismatches without failing (`12`) | Reported | Wrong checkpoint looks like a weak model |
 | F-54 | EVAL | Detection metric, tracking metric and evil use different matching distances (`12` §3.3) | Reported | TP/FP labels depend on the tool |
 | F-55 | EVAL | No persisted artifact carries per-detection TP/FP or the query slot (`12` §4) | Reported | Motivates the workbench |
+| F-56 | BUG | Radar-dropout guard `radar_dropout.all()` (`SD/head.py:446`) can never be true for batch ≥ 2, because `ModalityDropout` always keeps the minimum-draw sample (`SD/head.py:930`). The radar head runs on zeroed radar features for dropped samples, and its proposals enter the query pool; the code comment (`:443-445`) says this pollutes training. Affects configs with radar head + radar queries (1v5r), not default GT | **Confirmed** (found independently by two design-study agents; hand-verified) | Polluted radar queries in 1v5r training |
+| F-57 | BUG | At batch size 1, modality dropout never drops: the only sample is the minimum and is excluded (`SD/head.py:930`) | **Confirmed** | No dropout regularisation at B=1 (e.g. small-GPU or debug runs) |
 
 Prior owner work (`docs/research/discovery/05_prior_owner_work.md`): large vehicles predicted ~1.1 m too long on hand-picked tracks (possibly a release model, no root cause); owner's newer GT work is a 1V5R radar variant on an unmerged branch; the GT combined metric is detection-only.
 
