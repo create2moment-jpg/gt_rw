@@ -49,7 +49,9 @@ git apply --check --verbose <WS>\integration_package\patches\<name>.patch
 git apply --verbose <WS>\integration_package\patches\<name>.patch
 ```
 
-`git apply` without `--index` changes only the working files, not `.git\index`. If you would rather not run
+Run it from the project **root**. In a subfolder, git resolves the patch paths from the repository root and
+skips the files with "Skipped patch". `git apply` without `--index` changes only the working files, not
+`.git\index`. If you would rather not run
 git in the reference at all, apply the patch to a copy first and test there. Then copy the files listed in
 the manifest across.
 

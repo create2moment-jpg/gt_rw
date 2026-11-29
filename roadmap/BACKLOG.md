@@ -96,16 +96,18 @@ How to integrate: [../integration_package/README.md](../integration_package/READ
 ### 13. Model-change proposals (ROADMAP P0) ⬜
 - **Scope:** one decision record per fix in `docs/decisions/` with the diff in `integration_package/patches/`. Each awaits approval (PROJECT_RULES §4).
 
-### 14a. First integration change set: capture adapter ⬜
+### 14a. First integration change set: capture adapter 🟡 (built 2026-11-29; owner review and GPU validation remain)
 - **Scope:** package `adapters/capture/gtdebug_capture` as a change set, following the guiding philosophy
-  above. It should add files only and touch no existing reference file.
-- **Needs from the owner:** the target folder inside the reference (for example a new folder beside
-  `xtorch_extensions/`), recorded in `integration_package/changesets/capture_adapter/changeset.toml`.
+  above. It adds files only and touches no existing reference file.
+- **Target folder:** `gt_workbench/` (owner decision, 2026-11-29).
 - **Acceptance:**
-  - `make_patch.py build capture_adapter` produces a patch and a manifest.
-  - `make_patch.py check capture_adapter` passes against the current reference.
-  - The patch applies cleanly to a scratch copy of the reference.
-  - The validation steps in the integration guide are written for this change set.
+  - ✅ `make_patch.py build capture_adapter` produces a patch and a manifest (10 added, 0 modified).
+  - ✅ `make_patch.py check capture_adapter` passes against the current reference.
+  - ✅ The patch applies cleanly to a scratch copy and reverses to zero files.
+  - ✅ The validation steps are written (`changesets/capture_adapter/INTEGRATION.md`).
+  - ✅ Integrated mode: inside the project, the adapter reads `gt_workbench/gtdebug.toml`, protects the project
+    and writes only below an output root outside it (4 new tests).
+  - ⬜ The owner reviews and applies it. ⛔ Validation steps 2-3 on the GPU machine (B1).
 
 ### 14. Frontend upgrade to Vite + React + TypeScript ⛔ (B3)
 - **Acceptance:** the same features, with type-checked sources and a component test suite. It needs approval to install Node.js.

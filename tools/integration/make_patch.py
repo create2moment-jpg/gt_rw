@@ -170,10 +170,14 @@ def file_diff(target: str, before: str | None, after: str) -> str:
 def compute_changes(entries: list[Entry], reference: Path) -> list[FileChange]:
     changes: list[FileChange] = []
     for e in entries:
-        after = read_text(e.source)
+        # New files are delivered with LF endings. An edit keeps the existing file's style so the
+        # patch's context lines match it exactly.
+        after = read_text(e.source).replace("\r\n", "\n")
         ref_file = reference / e.target
         if ref_file.is_file():
             before = read_text(ref_file)
+            if "\r\n" in before:
+                after = after.replace("\n", "\r\n")
             if before == after:
                 continue
             kind, before_sha = "modify", text_sha256(ref_file)

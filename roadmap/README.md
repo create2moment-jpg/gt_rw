@@ -112,7 +112,7 @@ Last updated: 2026-11-29 (frontend verified in the browser).
 |---|---|
 | Integration guide (apply, validate, rollback) and change-set template | ✅ Done: `integration_package/README.md`, `integration_package/docs/` |
 | Patch builder: change set to patch + manifest, pre-apply check | ✅ Done: `tools/integration/make_patch.py`, tests in `tests/integration/` |
-| First change set: capture adapter (backlog 14a) | ⬜ To do (needs the owner to choose the target folder) |
+| First change set: capture adapter into `gt_workbench/` (backlog 14a) | 🟡 Partial: patch built, checked and rehearsed (applies and reverts cleanly), integrated mode tested; awaiting owner review, GPU validation blocked (B1) |
 | Approved patches | ⬜ To do (nothing approved yet) |
 
 ## Blockers and decisions needed

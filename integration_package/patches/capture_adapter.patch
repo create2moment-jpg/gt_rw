@@ -1,0 +1,2556 @@
+diff --git a/gt_workbench/gtdebug_capture/__init__.py b/gt_workbench/gtdebug_capture/__init__.py
+new file mode 100644
+--- /dev/null
++++ b/gt_workbench/gtdebug_capture/__init__.py
+@@ -0,0 +1,8 @@
++"""gtdebug capture adapter: writes schema-v1 debug bundles next to the reference GT model.
++
++Pure-stdlib modules (importable anywhere): ``safety``, ``bundle_writer``, ``geometry``, ``convert``.
++GPU-machine modules (import torch lazily, inside functions): ``hooks``, ``run_capture``, ``equivalence``.
++"""
++
++CAPTURE_CODE_VERSION = "gtdebug_capture 0.1.0"
++SCHEMA_VERSION = "1.0.0"
+diff --git a/gt_workbench/gtdebug_capture/bundle_writer.py b/gt_workbench/gtdebug_capture/bundle_writer.py
+new file mode 100644
+--- /dev/null
++++ b/gt_workbench/gtdebug_capture/bundle_writer.py
+@@ -0,0 +1,383 @@
++"""Pure-stdlib writer for gtdebug artifact bundles, schema v1 (see schemas/README.md).
++
++Layout written::
++
++    <run_dir>/manifest.json
++    <run_dir>/frames/<seq_id>/<index:06d>.json
++    <run_dir>/tensors/<seq_id>/<index:06d>.bin
++    <run_dir>/tensors/<seq_id>/<index:06d>.idx.json
++    <run_dir>/images/<seq_id>/<index:06d>/<camera_id>.png      (optional, PNG pass-through)
++
++Tensor values may be nested Python lists/tuples/scalars, or array-like objects exposing ``__array_interface__``
++(numpy arrays; numpy is never imported here). Each frame is written to disk immediately; the writer only keeps
++the per-sequence frame index in memory (bounded memory).
++"""
++
++from __future__ import annotations
++
++import array
++import datetime as _dt
++import json
++import math
++import os
++import re
++import shutil
++import struct
++import sys
++from pathlib import Path
++from typing import Any, Iterable, Mapping
++
++SCHEMA = "gtdebug.artifact"
++SCHEMA_VERSION = "1.0.0"
++ALIGNMENT = 8
++
++# dtype -> (numpy typestr little-endian, itemsize)
++DTYPES: dict[str, tuple[str, int]] = {
++    "u8": ("|u1", 1),
++    "i32": ("<i4", 4),
++    "f16": ("<f2", 2),
++    "f32": ("<f4", 4),
++}
++_TYPESTR_ALIASES = {"|u1": "u8", "<u1": "u8", "<i4": "i32", "<f2": "f16", "<f4": "f32"}
++_SAFE_ID = re.compile(r"^[A-Za-z0-9_.\-]+$")
++_PNG_SIG = b"\x89PNG\r\n\x1a\n"
++_F16_MAX = 65504.0
++
++
++class BundleError(ValueError):
++    """Invalid input for the bundle writer."""
++
++
++def _check_id(value: str, what: str) -> str:
++    if not isinstance(value, str) or not _SAFE_ID.match(value) or value in (".", ".."):
++        raise BundleError(f"invalid {what} {value!r}: use [A-Za-z0-9_.-]")
++    return value
++
++
++def align_up(n: int, alignment: int = ALIGNMENT) -> int:
++    return (n + alignment - 1) // alignment * alignment
++
++
++# ---------------------------------------------------------------------------------------------------------------
++# Encoding
++# ---------------------------------------------------------------------------------------------------------------
++
++
++def _flatten(value: Any) -> tuple[list[Any], list[int]]:
++    """Flatten nested lists/tuples into (flat values, shape). Raises on ragged input."""
++    if not isinstance(value, (list, tuple)):
++        return [value], []
++    if len(value) == 0:
++        return [], [0]
++    flats: list[Any] = []
++    sub_shape: list[int] | None = None
++    for item in value:
++        f, s = _flatten(item)
++        if sub_shape is None:
++            sub_shape = s
++        elif s != sub_shape:
++            raise BundleError("ragged nested list")
++        flats.extend(f)
++    return flats, [len(value), *(sub_shape or [])]
++
++
++def _f16_safe(x: float) -> float:
++    x = float(x)
++    if math.isnan(x) or math.isinf(x):
++        return x
++    if x > _F16_MAX:
++        return math.inf
++    if x < -_F16_MAX:
++        return -math.inf
++    return x
++
++
++def _encode_flat(values: list[Any], dtype: str) -> bytes:
++    n = len(values)
++    if dtype == "f16":
++        return struct.pack(f"<{n}e", *(_f16_safe(v) for v in values))
++    if dtype == "f32":
++        arr = array.array("f", (float(v) for v in values))
++    elif dtype == "i32":
++        code = "i" if array.array("i").itemsize == 4 else "l"
++        ints = [int(v) for v in values]
++        for v in ints:
++            if not -(2**31) <= v < 2**31:
++                raise BundleError(f"value {v} out of i32 range")
++        arr = array.array(code, ints)
++    elif dtype == "u8":
++        ints = [int(v) for v in values]
++        for v in ints:
++            if not 0 <= v <= 255:
++                raise BundleError(f"value {v} out of u8 range")
++        return bytes(ints)
++    else:
++        raise BundleError(f"unsupported dtype {dtype!r}")
++    if sys.byteorder == "big":
++        arr.byteswap()
++    return arr.tobytes()
++
++
++def encode_tensor(value: Any, dtype: str, shape: Iterable[int] | None = None) -> tuple[bytes, list[int]]:
++    """Encode ``value`` as little-endian ``dtype`` bytes; returns (bytes, shape)."""
++    if dtype not in DTYPES:
++        raise BundleError(f"unsupported dtype {dtype!r}; allowed: {sorted(DTYPES)}")
++    typestr, itemsize = DTYPES[dtype]
++    iface = getattr(value, "__array_interface__", None)
++    if iface is not None:
++        arr_shape = [int(s) for s in value.shape]
++        src = iface.get("typestr")
++        if src in _TYPESTR_ALIASES and _TYPESTR_ALIASES[src] == dtype:
++            data = value.tobytes(order="C")
++        elif hasattr(value, "astype"):
++            # numpy casts out-of-range floats to +-inf for f16, matching the list path (_f16_safe)
++            data = value.astype(typestr).tobytes(order="C")
++        else:  # pragma: no cover - exotic array-likes
++            raise BundleError(f"cannot convert array of typestr {src!r} to {dtype}")
++    else:
++        flat, arr_shape = _flatten(value)
++        data = _encode_flat(flat, dtype)
++    if shape is not None:
++        want = [int(s) for s in shape]
++        if math.prod(want) != math.prod(arr_shape):
++            raise BundleError(f"shape {want} incompatible with data of shape {arr_shape}")
++        arr_shape = want
++    if len(data) != math.prod(arr_shape) * itemsize:
++        raise BundleError("encoded size mismatch")
++    return data, arr_shape
++
++
++def _json_safe(obj: Any) -> Any:
++    """Recursively replace non-finite floats by None (strict JSON) and convert tuples to lists."""
++    if isinstance(obj, float):
++        return obj if math.isfinite(obj) else None
++    if isinstance(obj, Mapping):
++        return {str(k): _json_safe(v) for k, v in obj.items()}
++    if isinstance(obj, (list, tuple)):
++        return [_json_safe(v) for v in obj]
++    if hasattr(obj, "item") and callable(obj.item) and not isinstance(obj, (str, bytes)):
++        try:
++            return _json_safe(obj.item())  # numpy scalar
++        except (TypeError, ValueError):
++            pass
++    return obj
++
++
++def _atomic_write_bytes(path: Path, data: bytes) -> None:
++    path.parent.mkdir(parents=True, exist_ok=True)
++    tmp = path.with_name(path.name + ".part")
++    with open(tmp, "wb") as fh:
++        fh.write(data)
++    os.replace(tmp, path)
++
++
++def _atomic_write_json(path: Path, obj: Any) -> None:
++    text = json.dumps(_json_safe(obj), indent=None, separators=(",", ":"), allow_nan=False)
++    _atomic_write_bytes(path, text.encode("utf-8"))
++
++
++def write_tensor_blob(bin_path: Path, idx_path: Path, tensors: Mapping[str, tuple]) -> dict:
++    """Write one ``.bin`` + ``.idx.json`` pair.
++
++    ``tensors`` maps name -> (dtype, value) or (dtype, value, shape). Returns the index dict.
++    """
++    index: dict[str, Any] = {"byte_order": "little", "tensors": {}}
++    chunks: list[bytes] = []
++    offset = 0
++    for name, spec in tensors.items():
++        if not isinstance(name, str) or not name:
++            raise BundleError(f"invalid tensor name {name!r}")
++        if len(spec) == 2:
++            dtype, value = spec
++            shape = None
++        elif len(spec) == 3:
++            dtype, value, shape = spec
++        else:
++            raise BundleError(f"tensor spec for {name} must be (dtype, value[, shape])")
++        data, arr_shape = encode_tensor(value, dtype, shape)
++        pad = align_up(offset) - offset
++        if pad:
++            chunks.append(b"\x00" * pad)
++            offset += pad
++        index["tensors"][name] = {"dtype": dtype, "shape": arr_shape, "offset": offset, "nbytes": len(data)}
++        chunks.append(data)
++        offset += len(data)
++    tail = align_up(offset) - offset
++    if tail:
++        chunks.append(b"\x00" * tail)
++    _atomic_write_bytes(bin_path, b"".join(chunks))
++    _atomic_write_json(idx_path, index)
++    return index
++
++
++# ---------------------------------------------------------------------------------------------------------------
++# Bundle writer
++# ---------------------------------------------------------------------------------------------------------------
++
++
++class BundleWriter:
++    """Writes a schema-v1 bundle frame by frame.
++
++    Args:
++        run_dir: target directory (must not exist or be empty unless ``overwrite``).
++        run_id: unique run id (defaults to the run dir name).
++        source: ``manifest.source`` block (missing keys are filled with None).
++        model: ``manifest.model`` block (may be completed later via :meth:`update_model`).
++        forbidden_roots: directories the writer must never write into (e.g. the reference project).
++    """
++
++    REQUIRED_SOURCE_KEYS = (
++        "kind",
++        "config_name",
++        "checkpoint",
++        "checkpoint_sha256",
++        "reference_baseline_manifest_sha256",
++        "capture_level",
++        "capture_code_version",
++        "notes",
++    )
++
++    def __init__(
++        self,
++        run_dir: Path | str,
++        *,
++        run_id: str | None = None,
++        source: Mapping[str, Any] | None = None,
++        model: Mapping[str, Any] | None = None,
++        forbidden_roots: Iterable[Path | str] = (),
++        overwrite: bool = False,
++    ) -> None:
++        from .safety import is_inside  # local import keeps this module usable standalone
++
++        self.run_dir = Path(run_dir)
++        for root in forbidden_roots:
++            if is_inside(self.run_dir, root):
++                raise BundleError(f"refusing to write bundle inside forbidden root {root}")
++        if self.run_dir.exists() and any(self.run_dir.iterdir()) and not overwrite:
++            if (self.run_dir / "manifest.json").exists() or (self.run_dir / "frames").exists():
++                raise BundleError(f"run dir {self.run_dir} already contains a bundle (use overwrite=True)")
++        self.run_dir.mkdir(parents=True, exist_ok=True)
++        self.run_id = _check_id(run_id or self.run_dir.name, "run_id")
++        src = {k: None for k in self.REQUIRED_SOURCE_KEYS}
++        src.update(dict(source or {}))
++        src["kind"] = src["kind"] or "capture"
++        src["notes"] = src["notes"] or ""
++        self.source = src
++        self.model: dict[str, Any] = dict(model or {})
++        self.created = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
++        self._sequences: dict[str, dict[str, Any]] = {}
++        self._finalized = False
++
++    # -- paths ---------------------------------------------------------------------------------------------------
++    @staticmethod
++    def frame_relpath(seq_id: str, index: int) -> str:
++        return f"frames/{seq_id}/{index:06d}.json"
++
++    @staticmethod
++    def tensor_relpath(seq_id: str, index: int) -> str:
++        return f"tensors/{seq_id}/{index:06d}.bin"
++
++    @staticmethod
++    def image_relpath(seq_id: str, index: int, camera_id: str) -> str:
++        return f"images/{seq_id}/{index:06d}/{camera_id}.png"
++
++    # -- api -----------------------------------------------------------------------------------------------------
++    def update_model(self, **fields: Any) -> None:
++        self.model.update(fields)
++
++    def add_note(self, note: str) -> None:
++        self.source["notes"] = (self.source["notes"] + "\n" + note).strip()
++
++    def begin_sequence(self, seq_id: str, name: str | None = None) -> None:
++        _check_id(seq_id, "seq_id")
++        self._sequences.setdefault(seq_id, {"id": seq_id, "name": name, "frames": []})
++
++    def write_image(self, seq_id: str, index: int, camera_id: str, png: bytes | Path | str) -> str:
++        """PNG pass-through. ``png`` is PNG bytes or a path to an existing .png file. Returns the relative path."""
++        _check_id(seq_id, "seq_id")
++        _check_id(camera_id, "camera_id")
++        rel = self.image_relpath(seq_id, index, camera_id)
++        dst = self.run_dir / rel
++        if isinstance(png, (bytes, bytearray)):
++            if not bytes(png[:8]) == _PNG_SIG:
++                raise BundleError("image bytes are not a PNG")
++            _atomic_write_bytes(dst, bytes(png))
++        else:
++            src = Path(png)
++            with open(src, "rb") as fh:
++                if fh.read(8) != _PNG_SIG:
++                    raise BundleError(f"{src} is not a PNG")
++            dst.parent.mkdir(parents=True, exist_ok=True)
++            shutil.copyfile(src, dst)
++        return rel
++
++    def write_frame(
++        self,
++        seq_id: str,
++        index: int,
++        *,
++        timestamp_ns: int,
++        frame: Mapping[str, Any],
++        tensors: Mapping[str, tuple] | None = None,
++    ) -> dict:
++        """Write frame JSON (+ tensor blob). ``frame`` holds the schema fields; ids/paths are filled in here."""
++        if self._finalized:
++            raise BundleError("writer already finalized")
++        _check_id(seq_id, "seq_id")
++        index = int(index)
++        if index < 0:
++            raise BundleError("frame index must be >= 0")
++        self.begin_sequence(seq_id)
++        seq = self._sequences[seq_id]
++        if any(f["index"] == index for f in seq["frames"]):
++            raise BundleError(f"frame {seq_id}/{index} written twice")
++
++        record = {
++            "seq_id": seq_id,
++            "index": index,
++            "timestamp_ns": int(timestamp_ns),
++            "ego_pose": [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]],
++            "cameras": [],
++            "gt": [],
++            "detections": [],
++            "memory_selected_slots": [],
++            "tensors": None,
++            "dn": None,
++        }
++        for key, value in frame.items():
++            if key in ("seq_id", "index", "timestamp_ns", "tensors"):
++                continue
++            record[key] = value
++        if tensors:
++            bin_rel = self.tensor_relpath(seq_id, index)
++            write_tensor_blob(
++                self.run_dir / bin_rel, self.run_dir / bin_rel.replace(".bin", ".idx.json"), tensors
++            )
++            record["tensors"] = bin_rel
++        _atomic_write_json(self.run_dir / self.frame_relpath(seq_id, index), record)
++        seq["frames"].append({"index": index, "timestamp_ns": int(timestamp_ns)})
++        return record
++
++    def manifest(self) -> dict:
++        seqs = []
++        for seq in self._sequences.values():
++            frames = sorted(seq["frames"], key=lambda f: f["index"])
++            seqs.append({"id": seq["id"], "name": seq["name"], "frames": frames})
++        return {
++            "schema": SCHEMA,
++            "schema_version": SCHEMA_VERSION,
++            "run_id": self.run_id,
++            "created": self.created,
++            "source": self.source,
++            "model": self.model,
++            "sequences": seqs,
++        }
++
++    def flush_manifest(self) -> None:
++        """Write the manifest as it is now (safe to call periodically so a crashed run stays readable)."""
++        _atomic_write_json(self.run_dir / "manifest.json", self.manifest())
++
++    def finalize(self) -> Path:
++        self.flush_manifest()
++        self._finalized = True
++        return self.run_dir / "manifest.json"
+diff --git a/gt_workbench/gtdebug_capture/convert.py b/gt_workbench/gtdebug_capture/convert.py
+new file mode 100644
+--- /dev/null
++++ b/gt_workbench/gtdebug_capture/convert.py
+@@ -0,0 +1,243 @@
++"""Convert captured raw values (numpy arrays or python lists) into schema-v1 frame records and tensors.
++
++Stdlib only; works on numpy arrays through ``.tolist()`` / ``__array_interface__`` without importing numpy.
++"""
++
++from __future__ import annotations
++
++import math
++from typing import Any, Sequence
++
++from . import geometry
++from .hooks import level_rank
++
++IDENTITY4 = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
++
++
++def tolist(v: Any) -> Any:
++    return v.tolist() if hasattr(v, "tolist") else v
++
++
++# --------------------------------------------------------------------------------------------------------------
++# Ego pose
++# --------------------------------------------------------------------------------------------------------------
++
++
++def matmul4(a: Sequence[Sequence[float]], b: Sequence[Sequence[float]]) -> list[list[float]]:
++    return [[sum(a[i][k] * b[k][j] for k in range(4)) for j in range(4)] for i in range(4)]
++
++
++def invert_rigid4(m: Sequence[Sequence[float]]) -> list[list[float]]:
++    """Inverse of a rigid 4x4 transform [R t; 0 1] -> [R^T, -R^T t; 0 1]."""
++    r = [[m[j][i] for j in range(3)] for i in range(3)]
++    t = [m[0][3], m[1][3], m[2][3]]
++    ti = [-(r[i][0] * t[0] + r[i][1] * t[1] + r[i][2] * t[2]) for i in range(3)]
++    return [r[0] + [ti[0]], r[1] + [ti[1]], r[2] + [ti[2]], [0.0, 0.0, 0.0, 1.0]]
++
++
++class EgoPoseTracker:
++    """world_from_ego per frame from the model's relative odometry.
++
++    The model receives ``relative_ego_poses`` = curr_T_last (fusion_head.py:1271-1273, 1555-1582). With world :=
++    ego frame of the first frame of the sequence: world_from_curr = world_from_last @ inv(curr_T_last).
++    """
++
++    def __init__(self) -> None:
++        self.pose = [row[:] for row in IDENTITY4]
++        self.started = False
++
++    def reset(self) -> None:
++        self.__init__()
++
++    def update(self, curr_T_last: Sequence[Sequence[float]] | None) -> list[list[float]]:
++        if not self.started or curr_T_last is None:
++            self.started = True
++            return [row[:] for row in self.pose]
++        self.pose = matmul4(self.pose, invert_rigid4(curr_T_last))
++        return [row[:] for row in self.pose]
++
++
++# --------------------------------------------------------------------------------------------------------------
++# GT and detections
++# --------------------------------------------------------------------------------------------------------------
++
++
++def gt_records(
++    *,
++    class_ids: Sequence[int],
++    centers: Sequence[Sequence[float]],
++    dims_lwh: Sequence[Sequence[float]],
++    rotations: Sequence[Sequence[Sequence[float]]],
++    mask: Sequence[bool],
++    track_ids: Sequence[int] | None = None,
++    velocities: Sequence[Sequence[float]] | None = None,
++    source_labels: Sequence[str] | None = None,
++) -> list[dict]:
++    """GT boxes of one frame from BevBox3dGTTuple fields (xtorch/data/definitions/bev.py:305-335).
++
++    Valid boxes: ``mask``. Ignore boxes: masked-out boxes that still carry a non-zero size (MM/utils/bbox.py:356-357).
++    Padding (mask False, size 0) is dropped. ``manual`` is derived from the source label string (contains "manual");
++    None when no source label is available (semantics of source_labels not verified, see README).
++    """
++    out: list[dict] = []
++    for i, valid in enumerate(mask):
++        dims = [float(v) for v in dims_lwh[i]]
++        ignore = not bool(valid)
++        if ignore and not any(d != 0.0 for d in dims):
++            continue
++        src = source_labels[i] if source_labels is not None and i < len(source_labels) else None
++        out.append({
++            "id": len(out),
++            "track_id": int(track_ids[i]) if track_ids is not None else -1,
++            "cls": int(class_ids[i]),
++            "center": [float(v) for v in centers[i]],
++            "size": dims,
++            "yaw": geometry.yaw_from_rotation_matrix(rotations[i]),
++            "velocity": [float(v) for v in velocities[i]] if velocities is not None else [0.0, 0.0],
++            "ignore": ignore,
++            "manual": None if src is None else ("manual" in str(src).lower()),
++        })
++    return out
++
++
++def detection_records(det: dict) -> list[dict]:
++    """Decoded top-K detections (no score threshold) from the InferenceBoxDecoder hook."""
++    query = tolist(det["query"])
++    score = tolist(det["score"])
++    cls = tolist(det["cls"])
++    center = tolist(det["center"])
++    size = tolist(det["size"])
++    quat = tolist(det["quaternion"])
++    vel = tolist(det.get("velocity")) if det.get("velocity") is not None else None
++    tid = tolist(det.get("track_id")) if det.get("track_id") is not None else None
++    out = []
++    for k in range(len(query)):
++        out.append({
++            "id": k,
++            "query": int(query[k]),
++            "cls": int(cls[k]),
++            "score": float(score[k]),
++            "center": [float(v) for v in center[k]],
++            "size": [float(v) for v in size[k]],
++            "yaw": geometry.yaw_from_quaternion_xyzw(quat[k]),
++            "velocity": [float(v) for v in vel[k]] if vel is not None else [0.0, 0.0],
++            "track_id": int(tid[k]) if tid is not None else -1,
++        })
++    return out
++
++
++# --------------------------------------------------------------------------------------------------------------
++# Projections
++# --------------------------------------------------------------------------------------------------------------
++
++
++def project_sample_points(
++    sample_points: Sequence[Sequence[Sequence[float]]], cameras: Sequence[dict]
++) -> tuple[list, list, list]:
++    """Per layer/query/camera pixel coords, bundle validity and the model's normalized grid.
++
++    Returns (cam_uv [L][N][C][2], cam_valid [L][N][C] (0/1), grid [L][N][C][2]).
++    """
++    uv_all, valid_all, grid_all = [], [], []
++    for layer in sample_points:
++        uv_l, val_l, grid_l = [], [], []
++        for p in layer:
++            uv_q, val_q, grid_q = [], [], []
++            for cam in cameras:
++                r = geometry.project_vehicle_point(p, cam)
++                uv_q.append([r["u"], r["v"]])
++                val_q.append(1 if r["valid"] else 0)
++                grid_q.append(list(r["grid"]))
++            uv_l.append(uv_q)
++            val_l.append(val_q)
++            grid_l.append(grid_q)
++        uv_all.append(uv_l)
++        valid_all.append(val_l)
++        grid_all.append(grid_l)
++    return uv_all, valid_all, grid_all
++
++
++# --------------------------------------------------------------------------------------------------------------
++# Tensors
++# --------------------------------------------------------------------------------------------------------------
++
++
++def _stack(layers: Any) -> Any:
++    """List of per-layer arrays -> nested list (numpy-free); a single array passes through."""
++    if isinstance(layers, list) and layers:
++        return _stack_arrays(layers)
++    return layers
++
++
++def build_tensors(raw: dict, level: str, *, cam_uv: Any = None, cam_valid: Any = None) -> dict[str, tuple]:
++    """Schema-v1 tensor dict (name -> (dtype, value)) for one frame. Missing inputs are skipped."""
++    r = level_rank(level)
++    t: dict[str, tuple] = {}
++    n = raw.get("num_slots")
++    if r >= level_rank("standard") and n is not None:
++        num_memory = int(raw.get("num_memory", 0))
++        num_learned = n - num_memory
++        t["q.slot_type"] = ("u8", [0] * num_learned + [1] * num_memory)
++        if raw.get("track_id") is not None:
++            t["q.track_id"] = ("i32", raw["track_id"])
++        if raw.get("num_misses") is not None:
++            t["q.num_misses"] = ("i32", raw["num_misses"])
++        if raw.get("ref_point") is not None:
++            t["q.ref_point"] = ("f32", raw["ref_point"])
++        for key, name, dtype in (
++            ("layer_score", "q.layer.score", "f32"),
++            ("layer_cls", "q.layer.cls", "u8"),
++            ("layer_center", "q.layer.center", "f32"),
++            ("layer_size", "q.layer.size", "f32"),
++            ("layer_yaw", "q.layer.yaw", "f32"),
++        ):
++            if raw.get(key) is not None:
++                t[name] = (dtype, raw[key])
++    if r >= level_rank("detailed"):
++        if raw.get("sample_point"):
++            t["q.layer.sample_point"] = ("f32", _stack(raw["sample_point"]))
++        if cam_uv is not None:
++            t["q.layer.cam_uv"] = ("f32", cam_uv)
++        if cam_valid is not None:
++            t["q.layer.cam_valid"] = ("u8", cam_valid)
++        if raw.get("sensor_norm"):
++            t["q.layer.sensor_norm"] = ("f32", _stack(raw["sensor_norm"]))
++        if raw.get("attn_topk_idx"):
++            t["q.layer.attn_topk_idx"] = ("i32", _stack(raw["attn_topk_idx"]))
++            t["q.layer.attn_topk_w"] = ("f32", _stack(raw["attn_topk_w"]))
++    if r >= level_rank("full"):
++        emb = raw.get("embedding")
++        if emb:
++            t["q.layer.embedding"] = ("f16", _stack(emb))
++        for fm_id, arr in (raw.get("fm") or {}).items():
++            t[f"fm.{fm_id}"] = ("u8", arr)
++        if raw.get("grid_cam_norm"):
++            # extra (non-schema, tolerated by readers): model's normalized grid_sample input per camera
++            t["x.layer.grid_cam_norm"] = ("f32", _stack(raw["grid_cam_norm"]))
++    return t
++
++
++def _stack_arrays(layers: list) -> Any:
++    """Stack per-layer numpy arrays without importing numpy at module level (falls back to nested lists)."""
++    first = layers[0]
++    if hasattr(first, "__array_interface__"):
++        import numpy as np  # available on the GPU machine whenever arrays are numpy
++
++        return np.stack(layers)
++    return [tolist(x) for x in layers]
++
++
++def classes_from_mapping(name_to_id: dict[str, int]) -> list[str]:
++    """``model.classes`` list indexed by raw label id (gaps named ``id_<k>``)."""
++    if not name_to_id:
++        return []
++    size = max(name_to_id.values()) + 1
++    classes = [f"id_{k}" for k in range(size)]
++    for name, idx in name_to_id.items():
++        if 0 <= idx < size:
++            classes[idx] = name
++    return classes
++
++
++def finite_or_none(x: float) -> float | None:
++    return x if math.isfinite(x) else None
+diff --git a/gt_workbench/gtdebug_capture/equivalence.py b/gt_workbench/gtdebug_capture/equivalence.py
+new file mode 100644
+--- /dev/null
++++ b/gt_workbench/gtdebug_capture/equivalence.py
+@@ -0,0 +1,358 @@
++"""Validation of the capture adapter on the GPU machine (V1, V2, V3 of docs/architecture/DEBUGGER_DESIGN.md §10).
++
++V1  Hooks are side-effect free: the same N frames are run twice through the same model, from the same initial
++    temporal state, once without hooks and once with all hooks of the chosen level; every model output (all layers
++    of FusionHeadOutput, track ids, decoded top-K boxes, the carried MemoryState) must be bit-identical (default) or
++    within --atol. Optionally (--dump) the outputs are saved so that two *processes* can be compared
++    (--compare A B), e.g. tracer env on vs off: the tracer is decided at import time, so tracer on/off cannot be
++    toggled inside one process.
++V2  Shapes of the captured tensors match the expected layout (N slots, L layers, C cameras, M feature maps, K top-k).
++V3  The cylindrical projection recomputed by ``geometry`` from the captured 3D sample points equals the normalized
++    grid the model passes to ``grid_sample``; the latter is captured with a forward hook on
++    ``PositionProjector`` (deformable_cross_attention.py:307-361), whose outputs are passed unchanged to
++    ``grid_sample`` in ``_sample_features`` (:687-701). ``_sample_features`` is a staticmethod and cannot be hooked,
++    so the hook point is the producer of the grid, not the ``grid_sample`` call itself.
++
++Usage (workspace root, model env active)::
++
++    python -B -m gtdebug_capture.equivalence --checkpoint X.ckpt --frames 8 --level detailed
++    python -B -m gtdebug_capture.equivalence --compare runA/_env/v1_outputs.pt runB/_env/v1_outputs.pt
++"""
++
++from __future__ import annotations
++
++import argparse
++import json
++import math
++import os
++import sys
++from pathlib import Path
++from typing import Any
++
++from . import geometry, safety
++from .hooks import level_rank
++
++
++# ----------------------------------------------------------------------------------------------------------------
++# pure helpers (stdlib; unit-testable)
++# ----------------------------------------------------------------------------------------------------------------
++
++
++def expected_shapes(n: int, layers: int, cams: int, maps: int, topk: int, embed: int) -> dict[str, list[int]]:
++    """Schema-v1 tensor shapes (schemas/README.md table)."""
++    return {
++        "q.slot_type": [n],
++        "q.track_id": [n],
++        "q.num_misses": [n],
++        "q.ref_point": [n, 3],
++        "q.layer.score": [layers, n],
++        "q.layer.cls": [layers, n],
++        "q.layer.center": [layers, n, 3],
++        "q.layer.size": [layers, n, 3],
++        "q.layer.yaw": [layers, n],
++        "q.layer.sample_point": [layers, n, 3],
++        "q.layer.cam_uv": [layers, n, cams, 2],
++        "q.layer.cam_valid": [layers, n, cams],
++        "q.layer.sensor_norm": [layers, n, maps],
++        "q.layer.attn_topk_idx": [layers, n, topk],
++        "q.layer.attn_topk_w": [layers, n, topk],
++        "q.layer.embedding": [layers, n, embed],
++    }
++
++
++def check_shapes(index: dict, expected: dict[str, list[int]]) -> dict:
++    """Compare an idx.json ``tensors`` block against expected shapes. Missing tensors are reported, not failures."""
++    res = {"ok": True, "mismatch": {}, "missing": [], "checked": 0}
++    tensors = index.get("tensors", index)
++    for name, shape in expected.items():
++        if name not in tensors:
++            res["missing"].append(name)
++            continue
++        res["checked"] += 1
++        got = list(tensors[name]["shape"])
++        if got != list(shape):
++            res["ok"] = False
++            res["mismatch"][name] = {"expected": shape, "got": got}
++    return res
++
++
++def grid_projection_diff(sample_points: list, cameras: list[dict], model_grid: list) -> dict:
++    """V3: recompute the normalized grid per layer/query/camera and compare with the model's grid.
++
++    sample_points [L][N][3], model_grid [L][N][C][2]. Returns max abs diff and count above 1e-4.
++    """
++    worst, above, total = 0.0, 0, 0
++    worst_at = None
++    for l_idx, layer in enumerate(sample_points):
++        for q, p in enumerate(layer):
++            for c, cam in enumerate(cameras):
++                un, vn = geometry.project_vehicle_point(p, cam)["grid"]
++                mu, mv = model_grid[l_idx][q][c]
++                d = max(abs(un - mu), abs(vn - mv))
++                total += 1
++                if d > 1e-4:
++                    above += 1
++                if d > worst:
++                    worst, worst_at = d, (l_idx, q, c)
++    return {"max_abs_diff": worst, "count_above_1e-4": above, "total": total, "worst_at": worst_at}
++
++
++def compare_flat(a: dict[str, Any], b: dict[str, Any], atol: float, diff_fn) -> dict:
++    """Compare two dicts of named arrays with ``diff_fn(x, y) -> (equal: bool, max_abs: float, shape_ok: bool)``."""
++    rep = {"ok": True, "atol": atol, "n_compared": 0, "failures": {}, "only_a": [], "only_b": []}
++    rep["only_a"] = sorted(set(a) - set(b))
++    rep["only_b"] = sorted(set(b) - set(a))
++    if rep["only_a"] or rep["only_b"]:
++        rep["ok"] = False
++    for k in sorted(set(a) & set(b)):
++        equal, max_abs, shape_ok = diff_fn(a[k], b[k])
++        rep["n_compared"] += 1
++        if not shape_ok or (not equal and not (max_abs <= atol)):
++            rep["ok"] = False
++            rep["failures"][k] = {"max_abs": max_abs, "shape_ok": shape_ok}
++    return rep
++
++
++# ----------------------------------------------------------------------------------------------------------------
++# GPU parts
++# ----------------------------------------------------------------------------------------------------------------
++
++
++def _tensor_diff(x: Any, y: Any) -> tuple[bool, float, bool]:
++    import torch
++
++    if x.shape != y.shape:
++        return False, math.inf, False
++    if torch.equal(x, y):
++        return True, 0.0, True
++    xf, yf = x.double(), y.double()
++    both_nan = torch.isnan(xf) & torch.isnan(yf)
++    d = (xf - yf).abs().masked_fill(both_nan, 0.0)
++    return False, float(d.max()) if d.numel() else 0.0, True
++
++
++def flatten_outputs(head_out: Any, decoded: Any, memory_state: Any, prefix: str) -> dict[str, Any]:
++    """All model outputs of one frame as name -> CPU tensor."""
++    out: dict[str, Any] = {}
++    fho = head_out.fusion_head_output
++    for field in fho._fields:
++        v = getattr(fho, field)
++        if v is None:
++            continue
++        if isinstance(v, tuple):
++            for i, t in enumerate(v):
++                out[f"{prefix}fho.{field}.{i}"] = t.detach().cpu().clone()
++        else:
++            out[f"{prefix}fho.{field}"] = v.detach().cpu().clone()
++    box3d = getattr(decoded, "box3d", decoded)
++    for field in box3d._fields:
++        v = getattr(box3d, field)
++        if hasattr(v, "detach"):
++            out[f"{prefix}dec.{field}"] = v.detach().cpu().clone()
++    for field in ("velocity_xy", "acceleration_xy", "yaw_rate", "track_id"):
++        if hasattr(decoded, field):
++            out[f"{prefix}dec.{field}"] = getattr(decoded, field).detach().cpu().clone()
++    if memory_state is not None:
++        for field in ("token_embedding", "reference_points", "velocities", "track_indices", "num_misses",
++                      "max_track_id"):
++            out[f"{prefix}mem.{field}"] = getattr(memory_state, field).detach().cpu().clone()
++    return out
++
++
++def run_pass(ctx: dict, batches: list, hooks: Any | None) -> tuple[dict, list[dict]]:
++    import torch
++
++    from xtorch_common.datasets.alliance.new_sequence_check import NewSequenceCheck
++
++    from .run_capture import transfer
++
++    module, backend, task_id = ctx["module"], ctx["backend"], ctx["task_id"]
++    # identical start: fresh new-sequence detector and reset temporal state of all batch slots
++    module._new_sequence_check = NewSequenceCheck()
++    module._reset_temporal_state(torch.ones(1, dtype=torch.bool, device=ctx["device"]))
++    outputs: dict[str, Any] = {}
++    raws: list[dict] = []
++    with torch.inference_mode(), ctx["autocast_factory"]():
++        for i, batch in enumerate(batches):
++            b = transfer(module, _clone_tree(batch), ctx["device"])
++            if hooks is not None:
++                hooks.reset_frame()
++            preds = module.predict_step(b, i)
++            head_out = preds[backend.name][task_id]
++            decoded = ctx["head"].decoder(head_out.fusion_head_output)
++            mem = backend._previous_temporal_state[task_id]
++            outputs.update(flatten_outputs(head_out, decoded, mem, f"f{i:03d}."))
++            if hooks is not None:
++                raws.append(hooks.pop_frame())
++    return outputs, raws
++
++
++def _clone_tree(batch: Any) -> Any:
++    import torch
++    import tree
++
++    return tree.map_structure(lambda x: x.clone() if isinstance(x, torch.Tensor) else x, batch)
++
++
++def main(argv: list[str] | None = None) -> int:
++    from .run_capture import (
++        attention_mode,
++        autocast_context,
++        build_config,
++        build_inference_module,
++        default_run_id,
++        iterate_batches,
++        load_weights,
++        parse_args,
++        setup_determinism,
++        tracer_env_for,
++    )
++
++    pre = argparse.ArgumentParser(add_help=False)
++    pre.add_argument("--frames", type=int, default=8)
++    pre.add_argument("--atol", type=float, default=0.0, help="0 = bit-identical required (1e-6 for relaxed)")
++    pre.add_argument("--dump", action="store_true", help="save outputs of the hooked pass for cross-process --compare")
++    pre.add_argument("--compare", nargs=2, metavar=("A", "B"))
++    known, rest = pre.parse_known_args(argv)
++
++    if known.compare:
++        import torch
++
++        a, b = (torch.load(p, map_location="cpu") for p in known.compare)
++        rep = compare_flat(a, b, known.atol, _tensor_diff)
++        print(json.dumps(rep, indent=1))
++        return 0 if rep["ok"] else 1
++
++    args = parse_args(rest)
++    args.max_total_frames = known.frames
++    layout = safety.resolve_layout()  # workspace or integrated (gt_workbench/gtdebug.toml)
++    ws, reference = layout.output_root, layout.reference
++    run_dir = Path(args.out) if args.out else ws / "artifacts" / "runs" / ("equiv_" + default_run_id(args.level))
++    pythonpath_roots = [p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p]
++    safety.assert_not_inside_any(run_dir, pythonpath_roots)
++    extra_env = tracer_env_for(args, run_dir)
++    if args.deterministic:
++        extra_env["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
++    safety.apply_isolation(run_dir, reference=reference, workspace_root=ws, extra_env=extra_env)
++    (run_dir / "_env" / "cwd").mkdir(parents=True, exist_ok=True)
++    os.chdir(run_dir / "_env" / "cwd")
++
++    import torch
++
++    from .bundle_writer import encode_tensor
++    from .convert import tolist
++    from .hooks import CaptureHooks
++
++    config, notes = build_config(args, run_dir, reference)
++    setup_determinism(config, args.deterministic)
++    module, sd_task, backend = build_inference_module(config)
++    if args.checkpoint:
++        notes.append(json.dumps(load_weights(module, args.checkpoint, args.allow_partial_checkpoint)))
++    device = torch.device(args.device)
++    module.to(device)
++    module.eval()
++
++    batches = [batch for _, _, batch in iterate_batches(config, args)]
++    hooks = CaptureHooks(backend.model, level=args.level, attn_topk=args.attn_topk)
++    hooks._resolve()
++    ctx = {
++        "module": module, "backend": backend, "task_id": sd_task.identifier(), "device": device, "head": hooks.head,
++        "autocast_factory": lambda: autocast_context(config, args.device, args.no_autocast)[0],
++    }
++
++    out_a, _ = run_pass(ctx, batches, None)
++    hooks.register()
++    try:
++        out_b, raws = run_pass(ctx, batches, hooks)
++    finally:
++        hooks.remove()
++    out_c, _ = run_pass(ctx, batches, None)  # hooks removed again: also proves remove() restores behaviour
++
++    report: dict[str, Any] = {
++        "frames": len(batches),
++        "level": args.level,
++        "attention": attention_mode(args),
++        "notes": notes,
++        "hook_points": [p.__dict__ for p in hooks.hook_points],
++        "V1_hooks_off_vs_on": compare_flat(out_a, out_b, known.atol, _tensor_diff),
++        "V1_off_vs_off_after_remove": compare_flat(out_a, out_c, known.atol, _tensor_diff),
++    }
++    if known.dump:
++        torch.save(out_b, run_dir / "_env" / "v1_outputs.pt")
++
++    # V2 / V3 on the captured raw values
++    v2, v3, checks = [], [], []
++    from .run_capture import frame_record
++
++    for raw in raws:
++        frame, tensors = frame_record(raw, [], [[1.0 if i == j else 0.0 for j in range(4)] for i in range(4)],
++                                      args.level, -1)
++        checks.append(frame["capture_checks"])
++        idx = {"tensors": {}}
++        for name, spec in tensors.items():
++            _, shape = encode_tensor(spec[1], spec[0], spec[2] if len(spec) > 2 else None)
++            idx["tensors"][name] = {"shape": shape}
++        n = int(raw["num_slots"])
++        exp = expected_shapes(n, hooks.num_layers, len(raw.get("cameras") or []),
++                              len(hooks.meta.feature_maps), args.attn_topk, int(hooks.fusion_head._embed_dim))
++        v2.append(check_shapes(idx, exp))
++        if level_rank(args.level) >= level_rank("detailed") and raw.get("grid_cam_norm") and raw.get("sample_point"):
++            v3.append(grid_projection_diff([tolist(x) for x in raw["sample_point"]], raw["cameras"],
++                                           [tolist(x) for x in raw["grid_cam_norm"]]))
++    report["V2_shapes"] = {"ok": all(r["ok"] for r in v2), "per_frame": v2}
++    report["V3_projection"] = {
++        "ok": all(r["max_abs_diff"] <= 1e-4 for r in v3) if v3 else None,
++        "tolerance_normalized": 1e-4,
++        "per_frame": v3,
++        "note": "float32 (model) vs float64 (geometry.py); differences ~1e-6 expected, clamp boundaries exact",
++    }
++    report["capture_checks"] = checks
++    ok = report["V1_hooks_off_vs_on"]["ok"] and report["V1_off_vs_off_after_remove"]["ok"] and report["V2_shapes"]["ok"]
++    if report["V3_projection"]["ok"] is False:
++        ok = False
++    report["ok"] = ok
++    path = run_dir / "equivalence_report.json"
++    with open(path, "w", encoding="utf-8") as fh:
++        json.dump(report, fh, indent=1, default=str)
++    print(f"equivalence report: {path}  ok={ok}")
++    return 0 if ok else 1
++
++
++def attention_topk_from_trace(trace_file: Path | str, num_layers: int, topk: int = 8):
++    """Convert a TRACE() HDF5 file (``<INTROSPECTION_OUTPUT_DIR>/process_<pid>_trace.h5``) into per-frame
++    head-averaged top-k self-attention ``(idx [L,N,K], w [L,N,K])``.
++
++    Group names are ``<counter:09d>_layer<i>_self_attn_weights`` (transformer.py:181-185, tracer :458). Frames are
++    delimited by the untagged ``frame_meta_data`` call (head.py:721), present when the tags include ``no_tags``.
++    Used to cross-check the hook-based capture (identical tensor, transformer.py:163-185).
++    """
++    import h5py
++    import numpy as np
++
++    frames = []
++    current: dict[int, Any] = {}
++    with h5py.File(trace_file, "r") as f:
++        for name in sorted(f.keys()):
++            label = name.split("_", 1)[1]
++            if label == "frame_meta_data":
++                if current:
++                    frames.append(current)
++                current = {}
++                continue
++            if label.startswith("layer") and label.endswith("_self_attn_weights"):
++                li = int(label[len("layer"):].split("_", 1)[0])
++                w = np.asarray(f[name]["value"])[0]  # [B, Lq, Lk] -> batch 0
++                idx = np.argsort(-w, axis=-1)[..., :topk]
++                current[li] = (idx.astype("int32"), np.take_along_axis(w, idx, axis=-1).astype("float32"))
++    if current:
++        frames.append(current)
++    out = []
++    for fr in frames:
++        if len(fr) != num_layers:
++            continue
++        out.append((np.stack([fr[i][0] for i in range(num_layers)]), np.stack([fr[i][1] for i in range(num_layers)])))
++    return out
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/gt_workbench/gtdebug_capture/geometry.py b/gt_workbench/gtdebug_capture/geometry.py
+new file mode 100644
+--- /dev/null
++++ b/gt_workbench/gtdebug_capture/geometry.py
+@@ -0,0 +1,163 @@
++"""Pure-Python geometry mirroring the GT model (stdlib only).
++
++Mirrored reference code (paths relative to xtorch_usecases/src/xtorch_usecases/multimodal/, SD = tasks/sparse_detection):
++
++- ``vehicle_to_camera``      <- SD/deformable_cross_attention.py:222-230 (VehicleToCameraCoordinates.forward)
++                                Extrinsics are camera->vehicle [R|t] (row-major r_xx r_xy r_xz t_x / ...,
++                                SD/deformable_cross_attention.py:24-50); the model applies the inverse:
++                                pc = R^T (p - t).
++- ``cylindrical_project``    <- SD/deformable_cross_attention.py:268-284 (CameraToImageCoordinates.forward):
++                                valid = z > 0.5; z clamped to >= 0.5;  u = u0 + fu*atan(x/z);
++                                v = v0 + fv*y/sqrt(x^2+z^2).  (atan(x/z) == atan2(x, z) for z > 0.)
++- ``normalize_for_grid_sample`` <- SD/deformable_cross_attention.py:286-290 (normalisation, clamp to +-1.1 and
++                                u := 1.1 for invalid points; grid_sample uses align_corners=False, :689-695).
++- ``yaw_from_model_orientation`` <- SD/fusion_head.py:468 (Quaternion.from_rotation_vector_2d(orientation.flip(-1)))
++                                + xtorch/src/xtorch/geometry/transformation/quaternion.py:93-102 and :288 (to_yaw).
++- ``yaw_from_rotation_matrix`` <- MM/utils/bbox.py:351-352 (GT yaw = atan2(R[1,0], R[0,0])).
++- ``size_from_log``          <- SD/fusion_head.py:467 (dimension = exp(log(l, w, h))); GT encodes log(l,w,h) in
++                                xtorch/src/xtorch/nn/heads/object_detection/box3d.py:101-128.
++
++Validity rule of the bundle (schemas/README.md): z > 0.5 and 0 <= u < W and 0 <= v < H. The model itself only
++masks z <= 0.5 (u := 1.1); out-of-image points with z > 0.5 are zero-padded by grid_sample.
++"""
++
++from __future__ import annotations
++
++import math
++from typing import Sequence
++
++MIN_VALID_Z = 0.5  # SD/deformable_cross_attention.py:273
++GRID_CLAMP = 1.1  # SD/deformable_cross_attention.py:289-290
++
++Vec3 = Sequence[float]
++Mat3 = Sequence[Sequence[float]]
++
++
++def vehicle_to_camera(p: Vec3, R: Mat3, t: Vec3) -> tuple[float, float, float]:
++    """Vehicle point -> camera frame (z forward, x right, y down), pc = R^T (p - t)."""
++    x, y, z = p[0] - t[0], p[1] - t[1], p[2] - t[2]
++    # x_cam = r_xx*x + r_yx*y + r_zx*z  (column 0 of R), etc.
++    x_cam = R[0][0] * x + R[1][0] * y + R[2][0] * z
++    y_cam = R[0][1] * x + R[1][1] * y + R[2][1] * z
++    z_cam = R[0][2] * x + R[1][2] * y + R[2][2] * z
++    return x_cam, y_cam, z_cam
++
++
++def cylindrical_project(
++    pc: Vec3, fu: float, fv: float, u0: float, v0: float, x_cam_clamp: float | None = None
++) -> tuple[float, float, bool]:
++    """Camera point -> pixel (u, v) exactly as the model computes it, plus the model's z-validity flag.
++
++    ``x_cam_clamp`` mirrors the optional clamp of CameraToImageCoordinates (unused in the GT config: the module is
++    built with the default None at SD/deformable_cross_attention.py:304).
++    """
++    x, y, z = float(pc[0]), float(pc[1]), float(pc[2])
++    valid = z > MIN_VALID_Z
++    z = max(z, MIN_VALID_Z)
++    if x_cam_clamp is not None:
++        valid = valid and abs(x) <= x_cam_clamp
++        x = min(max(x, -x_cam_clamp), x_cam_clamp)
++    u = u0 + fu * math.atan(x / z)
++    v = v0 + fv * (y / math.sqrt(x * x + z * z))
++    return u, v, valid
++
++
++def is_valid_projection(u: float, v: float, z_cam: float, width: float, height: float) -> bool:
++    """Bundle validity rule: in front of the camera (z > 0.5) and inside the image."""
++    return z_cam > MIN_VALID_Z and 0.0 <= u < width and 0.0 <= v < height
++
++
++def normalize_for_grid_sample(u: float, v: float, model_valid: bool, width: float, height: float) -> tuple[float, float]:
++    """Pixel -> normalized grid coordinates exactly as fed to grid_sample (including clamps and invalid marker)."""
++    un = u / (0.5 * width) - 1.0
++    vn = v / (0.5 * height) - 1.0
++    un = min(max(un, -GRID_CLAMP), GRID_CLAMP) if model_valid else GRID_CLAMP
++    vn = min(max(vn, -GRID_CLAMP), GRID_CLAMP)
++    return un, vn
++
++
++def pixel_from_normalized(n: float, size: float) -> float:
++    """Inverse of the normalisation (align_corners=False convention: -1 = left edge, +1 = right edge)."""
++    return (n + 1.0) * 0.5 * size
++
++
++def project_vehicle_point(p: Vec3, camera: dict) -> dict:
++    """Project one vehicle-frame point with a frame-JSON camera dict.
++
++    ``camera`` = {"R": 3x3, "t": [3], "intrinsics": {"fu","fv","u0","v0"}, "image_size": [W, H]}.
++    Returns {"u","v","z_cam","valid","model_valid","grid": (un, vn)}.
++    """
++    R, t = camera["R"], camera["t"]
++    k = camera["intrinsics"]
++    width, height = camera["image_size"]
++    pc = vehicle_to_camera(p, R, t)
++    u, v, model_valid = cylindrical_project(pc, k["fu"], k["fv"], k["u0"], k["v0"])
++    return {
++        "u": u,
++        "v": v,
++        "z_cam": pc[2],
++        "model_valid": model_valid,
++        "valid": is_valid_projection(u, v, pc[2], width, height),
++        "grid": normalize_for_grid_sample(u, v, model_valid, width, height),
++    }
++
++
++# ----------------------------------------------------------------------------------------------------------------
++# Box conversions
++# ----------------------------------------------------------------------------------------------------------------
++
++
++def wrap_yaw(yaw: float) -> float:
++    """Wrap to (-pi, pi]."""
++    y = math.fmod(yaw + math.pi, 2.0 * math.pi)
++    if y <= 0.0:
++        y += 2.0 * math.pi
++    return y - math.pi
++
++
++def yaw_from_sin_cos(s: float, c: float) -> float:
++    """Plain atan2 of the (sin, cos) regression output (equal to the model's decode for any non-zero vector)."""
++    return math.atan2(s, c)
++
++
++def quaternion_xyzw_from_model_orientation(s: float, c_raw: float) -> tuple[float, float, float, float]:
++    """Mirror of Quaternion.from_rotation_vector_2d((cos, sin)) (quaternion.py:93-102).
++
++    The model passes ``orientation.flip(-1)`` = (cos, sin); the cosine is normalised, the sign of the *raw* sine is
++    used. F.normalize uses eps=1e-12, so a zero vector gives c = 0.
++    """
++    norm = math.hypot(c_raw, s)
++    c = c_raw / max(norm, 1e-12)
++    cos_half = math.sqrt(max((1.0 + c) * 0.5, 0.0))
++    sin_half = math.sqrt(max((1.0 - c) * 0.5, 0.0))
++    if s < 0:
++        sin_half = -sin_half
++    return 0.0, 0.0, sin_half, cos_half
++
++
++def yaw_from_quaternion_xyzw(q: Sequence[float]) -> float:
++    """Mirror of xtorch Quaternion.to_yaw (quaternion.py:288): atan2(2(wz - xy), 1 - 2(y^2 + z^2))."""
++    x, y, z, w = (float(v) for v in q)
++    return math.atan2(2.0 * (w * z - x * y), 1.0 - 2.0 * (y * y + z * z))
++
++
++def yaw_from_model_orientation(s: float, c: float) -> float:
++    """Yaw the decoder reports for a raw (sin, cos) output (SD/fusion_head.py:468, :498)."""
++    return yaw_from_quaternion_xyzw(quaternion_xyzw_from_model_orientation(s, c))
++
++
++def yaw_from_rotation_matrix(R: Mat3) -> float:
++    """GT yaw from a 3x3 rotation matrix (MM/utils/bbox.py:351-352)."""
++    return math.atan2(R[1][0], R[0][0])
++
++
++def size_from_log(log_lwh: Sequence[float]) -> list[float]:
++    """Predicted size (l, w, h) from the regression output log(l, w, h)."""
++    return [math.exp(float(v)) for v in log_lwh]
++
++
++def sigmoid(x: float) -> float:
++    if x >= 0:
++        return 1.0 / (1.0 + math.exp(-x))
++    e = math.exp(x)
++    return e / (1.0 + e)
+diff --git a/gt_workbench/gtdebug_capture/hooks.py b/gt_workbench/gtdebug_capture/hooks.py
+new file mode 100644
+--- /dev/null
++++ b/gt_workbench/gtdebug_capture/hooks.py
+@@ -0,0 +1,494 @@
++"""Read-only forward hooks on the reference GT model (GPU machine only; torch imported lazily).
++
++Every hook returns ``None`` (never replaces a module output), detaches what it reads and moves the small
++per-frame results to CPU. No graph is retained (the capture loop runs under ``torch.inference_mode()``).
++No monkeypatching: only ``nn.Module.register_forward_hook`` (``with_kwargs=True`` where the reference passes
++keyword arguments).
++
++Hook points (paths relative to the single ``SparseDetectionHead`` found in the model; file:line in
++xtorch_usecases/src/xtorch_usecases/multimodal/tasks/sparse_detection/ unless stated):
++
++=====================================================  ==================================  ==========  ==========
++attribute path                                         class                               source      level
++=====================================================  ==================================  ==========  ==========
++``_data_hook``                                         MultiModalDataHook                  head.py:704-745        minimal (+fm maps: full)
++``_fusion_head``                                       FusionHead                          fusion_head.py:879-1166 minimal/standard
++``_fusion_head._memory_manager``                       MemoryManager                       memory_manager.py:416-496 minimal
++``_fusion_head._position_rescaler``                    PositionRescaler                    fusion_head.py:97-100,991 standard
++``_fusion_head._transformer_decoder``                  TransformerDecoder                  transformer.py:271-320 full
++``..._transformer_decoder._layers[i]._hybrid_attn``    MultiheadAttentionWithSkipConnection transformer.py:163-179 detailed (tracer active)
++``..._layers[i]._cross_attn``                          MultiModalAndLevelDeformableAttention deformable_cross_attention.py:553-614 minimal (layer 0: camera calib)
++``..._layers[i]._cross_attn._position_predictor``      PositionPredictor                   deformable_cross_attention.py:185-200 detailed
++``..._layers[i]._cross_attn._position_projector``      PositionProjector                   deformable_cross_attention.py:307-361 detailed (V3)
++``..._layers[i]._cross_attn._reducer`` (pre-hook)      ReduceConv1x1                       deformable_cross_attention.py:606-610 detailed
++``_decoder``                                           InferenceBoxDecoder                 fusion_head.py:571-592 minimal
++=====================================================  ==================================  ==========  ==========
++"""
++
++from __future__ import annotations
++
++import math
++import re
++from dataclasses import dataclass, field
++from typing import Any
++
++LEVELS = ("minimal", "standard", "detailed", "full")
++
++
++def level_rank(level: str) -> int:
++    if level not in LEVELS:
++        raise ValueError(f"unknown capture level {level!r}; choose from {LEVELS}")
++    return LEVELS.index(level)
++
++
++@dataclass
++class HookPoint:
++    path: str
++    cls: str
++    source: str
++    level: str
++    with_kwargs: bool = False
++
++
++@dataclass
++class FrameMeta:
++    """Static-per-run information discovered by the hooks (cameras, feature maps)."""
++
++    cameras: list[dict] = field(default_factory=list)  # [{"id","model","image_size":[W,H],"sensor"}]
++    feature_maps: list[dict] = field(default_factory=list)  # [{"id","sensor","kind","stride"}]
++
++
++def _stride_number(stride: Any) -> int | None:
++    m = re.findall(r"\d+", str(getattr(stride, "name", stride)))
++    return int(m[-1]) if m else None
++
++
++def _first(t: Any) -> float:
++    """Scalar of batch element 0 for tensors of shape [B, ...] with a single element per sample."""
++    return float(t.reshape(t.shape[0], -1)[0, 0])
++
++
++class CaptureHooks:
++    """Registers read-only forward hooks and collects per-frame captures.
++
++    Usage::
++
++        hooks = CaptureHooks(model, level="detailed")
++        hooks.register()
++        for batch in data:
++            hooks.reset_frame()
++            out = run_model(batch)
++            raw = hooks.pop_frame()      # dict of CPU numpy arrays / python values
++        hooks.remove()
++    """
++
++    def __init__(
++        self,
++        model: Any,
++        level: str = "standard",
++        *,
++        attn_topk: int = 8,
++        fm_max_hw: tuple[int, int] = (192, 384),
++        batch_index: int = 0,
++    ) -> None:
++        self.model = model
++        self.level = level
++        self.rank = level_rank(level)
++        self.attn_topk = attn_topk
++        self.fm_max_hw = fm_max_hw
++        self.b = batch_index
++        self._handles: list[Any] = []
++        self.hook_points: list[HookPoint] = []
++        self.meta = FrameMeta()
++        self._buf: dict[str, Any] = {}
++        self.head = None
++        self.num_layers = 0
++
++    # ------------------------------------------------------------------------------------------------------------
++    # registration
++    # ------------------------------------------------------------------------------------------------------------
++    def _resolve(self):
++        from xtorch_usecases.multimodal.tasks.sparse_detection.head import SparseDetectionHead
++
++        heads = [(n, m) for n, m in self.model.named_modules() if isinstance(m, SparseDetectionHead)]
++        if len(heads) != 1:
++            raise RuntimeError(f"expected exactly one SparseDetectionHead, found {[n for n, _ in heads]}")
++        self.head_path, self.head = heads[0]
++        return self.head
++
++    def _add(
++        self, module: Any, path: str, hook: Any, source: str, level: str, *, with_kwargs: bool = False,
++        pre: bool = False,
++    ) -> None:
++        if level_rank(level) > self.rank:
++            return
++        if pre:  # read-only forward PRE-hook: returns None, so the input is not replaced
++            handle = module.register_forward_pre_hook(hook)
++        elif with_kwargs:
++            handle = module.register_forward_hook(hook, with_kwargs=True)
++        else:
++            handle = module.register_forward_hook(hook)
++        self._handles.append(handle)
++        self.hook_points.append(HookPoint(f"{self.head_path}.{path}", type(module).__name__, source, level, with_kwargs))
++
++    def register(self) -> list[HookPoint]:
++        from xtorch.nn.blocks.reduce_conv import ReduceConv1x1
++        from xtorch_usecases.multimodal.tasks.sparse_detection.deformable_cross_attention import (
++            MultiModalAndLevelDeformableAttention,
++            PositionPredictor,
++            PositionProjector,
++        )
++        from xtorch_usecases.multimodal.tasks.sparse_detection.fusion_head import (
++            FusionHead,
++            InferenceBoxDecoder,
++            PositionRescaler,
++        )
++        from xtorch_usecases.multimodal.tasks.sparse_detection.head import MultiModalDataHook
++        from xtorch_usecases.multimodal.tasks.sparse_detection.memory_manager import MemoryManager
++        from xtorch_usecases.multimodal.tasks.sparse_detection.transformer import TransformerDecoder
++
++        if self._handles:
++            raise RuntimeError("hooks already registered")
++        head = self._resolve()
++        fh = head._fusion_head
++        assert isinstance(fh, FusionHead), type(fh)
++        self.fusion_head = fh
++
++        data_hook = head._data_hook
++        if isinstance(data_hook, MultiModalDataHook):
++            self._add(data_hook, "_data_hook", self._on_data_hook, "head.py:704-745", "minimal")
++        self._add(fh, "_fusion_head", self._on_fusion_head, "fusion_head.py:879-1166", "minimal")
++        if fh.memory_manager is not None:
++            mm = fh._memory_manager
++            assert isinstance(mm, MemoryManager)
++            self._add(mm, "_fusion_head._memory_manager", self._on_memory_manager, "memory_manager.py:416-496",
++                      "minimal", with_kwargs=True)
++        assert isinstance(fh._position_rescaler, PositionRescaler)
++        self._add(fh._position_rescaler, "_fusion_head._position_rescaler", self._on_rescaler,
++                  "fusion_head.py:97-100,991", "standard")
++        dec = fh._transformer_decoder
++        assert isinstance(dec, TransformerDecoder)
++        self._add(dec, "_fusion_head._transformer_decoder", self._on_decoder_stack, "transformer.py:271-320", "full")
++
++        num_layers = len(dec._layers) - dec._drop_last_decoder_layers
++        self.num_layers = num_layers
++        for i in range(num_layers):
++            layer = dec._layers[i]
++            base = f"_fusion_head._transformer_decoder._layers.{i}"
++            self._add(layer._hybrid_attn, f"{base}._hybrid_attn", self._make_attn_hook(i), "transformer.py:163-179",
++                      "detailed")
++            ca = layer._cross_attn
++            assert isinstance(ca, MultiModalAndLevelDeformableAttention)
++            if i == 0:
++                self._add(ca, f"{base}._cross_attn", self._on_cross_attn_l0, "deformable_cross_attention.py:553-614",
++                          "minimal", with_kwargs=True)
++            assert isinstance(ca._position_predictor, PositionPredictor)
++            self._add(ca._position_predictor, f"{base}._cross_attn._position_predictor", self._make_pos_hook(i),
++                      "deformable_cross_attention.py:185-200", "detailed")
++            assert isinstance(ca._position_projector, PositionProjector)
++            self._add(ca._position_projector, f"{base}._cross_attn._position_projector", self._make_grid_hook(i),
++                      "deformable_cross_attention.py:307-361", "detailed")
++            if not ca._compute_weights:
++                assert isinstance(ca._reducer, ReduceConv1x1)
++                self._add(ca._reducer, f"{base}._cross_attn._reducer", self._make_reducer_hook(i, ca._num_pts),
++                          "deformable_cross_attention.py:606-610", "detailed", pre=True)
++        decoder = head._decoder
++        assert isinstance(decoder, InferenceBoxDecoder)
++        self._add(decoder, "_decoder", self._on_box_decoder, "fusion_head.py:571-592", "minimal", with_kwargs=True)
++        return self.hook_points
++
++    def remove(self) -> None:
++        for h in self._handles:
++            h.remove()
++        self._handles.clear()
++
++    def __enter__(self) -> "CaptureHooks":
++        self.register()
++        return self
++
++    def __exit__(self, *exc: Any) -> None:
++        self.remove()
++
++    # ------------------------------------------------------------------------------------------------------------
++    # per-frame buffer
++    # ------------------------------------------------------------------------------------------------------------
++    def reset_frame(self) -> None:
++        self._buf = {}
++
++    def pop_frame(self) -> dict[str, Any]:
++        """Return everything captured since :meth:`reset_frame` as CPU numpy / python values, and clear."""
++        buf, self._buf = self._buf, {}
++        n = buf.get("num_slots")
++        out: dict[str, Any] = {}
++        for key, value in buf.items():
++            if isinstance(value, dict) and value and all(isinstance(k, int) for k in value):
++                layers = [value[k] for k in sorted(value)]
++                out[key] = [self._np(v, n) for v in layers]
++            else:
++                out[key] = self._np(value, None)
++        return out
++
++    @staticmethod
++    def _np(v: Any, n: int | None) -> Any:
++        try:
++            import torch
++        except ImportError:  # pragma: no cover
++            return v
++        if isinstance(v, torch.Tensor):
++            if n is not None and v.dim() >= 1 and v.shape[0] > n:
++                v = v[-n:]  # drop prepended DN queries (layout [DN | Q | TR], fusion_head.py:975-976)
++            return v.numpy()
++        if isinstance(v, dict):
++            return {k: CaptureHooks._np(x, None) for k, x in v.items()}
++        return v
++
++    def _cpu(self, t: Any, dtype: Any = None) -> Any:
++        t = t.detach()
++        if dtype is not None:
++            t = t.to(dtype)
++        return t.to("cpu")
++
++    # ------------------------------------------------------------------------------------------------------------
++    # hooks (all return None)
++    # ------------------------------------------------------------------------------------------------------------
++    def _on_data_hook(self, module: Any, args: tuple, output: Any) -> None:
++        import torch
++
++        from xtorch_usecases.multimodal.tasks.sparse_detection.definitions import CameraOrder
++
++        b = self.b
++        backbone_outputs = args[0] if args else {}
++        cam_keys = [k for k in CameraOrder.camera_ordered_ids
++                    if k in backbone_outputs and k in module._camera_data_keys]
++        rel = output.rel_odometry
++        if rel is not None:
++            self._buf["rel_ego_pose"] = self._cpu(rel.relative_ego_poses[b], torch.float64)
++            self._buf["rel_dt_s"] = float(rel.relative_ego_pose_timestamps_s.reshape(-1)[b])
++
++        fms: list[dict] = []
++        tensors: list[Any] = []
++        cams = output.camera_backbone_outputs or ()
++        strides = list(self.head._params.camera_strides)
++        for key, stride, cbo in zip(cam_keys, strides, cams):
++            sensor = str(getattr(key, "value", key))
++            for idx, feat in enumerate(cbo.image_features[stride]):
++                cam_id = f"{sensor}_{idx}"
++                s = _stride_number(stride)
++                fms.append({"id": f"{cam_id}_s{s}", "sensor": cam_id, "kind": "camera", "stride": s})
++                tensors.append(feat)
++        if output.radar_backbone_output is not None:
++            fms.append({"id": "radar", "sensor": "radar", "kind": "bev", "stride": None})
++            tensors.append(output.radar_backbone_output)
++        lbo = output.lidar_backbone_output
++        if lbo is not None:
++            for name in lbo._fields:  # same order as head.py:515 (non-None fields)
++                fmap = getattr(lbo, name)
++                if fmap is None:
++                    continue
++                s = _stride_number(name)
++                fms.append({"id": f"lidar_s{s}", "sensor": "lidar", "kind": "bev", "stride": s})
++                tensors.append(fmap)
++        self.meta.feature_maps = fms
++        if self.rank >= level_rank("full"):
++            self._buf["fm"] = {fm["id"]: self._norm_map_u8(t[b]) for fm, t in zip(fms, tensors)}
++
++    def _norm_map_u8(self, feat: Any) -> Any:
++        """Channel-L2-norm map [H, W], average-pooled to fit fm_max_hw, min-max scaled to uint8 (on CPU)."""
++        import torch
++        import torch.nn.functional as F
++
++        if feat.dim() == 4:  # [N_cam, C, H, W] stacks are not expected here; take first
++            feat = feat[0]
++        norm = feat.detach().float().norm(dim=0)  # [H, W]
++        h, w = norm.shape[-2:]
++        k = max(1, math.ceil(max(h / self.fm_max_hw[0], w / self.fm_max_hw[1])))
++        if k > 1:
++            norm = F.avg_pool2d(norm[None, None], kernel_size=k, stride=k, ceil_mode=True)[0, 0]
++        lo, hi = norm.min(), norm.max()
++        scaled = (norm - lo) / (hi - lo).clamp(min=1e-12) * 255.0
++        return scaled.round().clamp(0, 255).to(torch.uint8).cpu()
++
++    def _on_fusion_head(self, module: Any, args: tuple, output: Any) -> None:
++        import torch
++
++        from xtorch_usecases.multimodal.common.data.dyo_label_utils import DyoLabelClasses
++
++        b = self.b
++        fho = output[0]
++        track = fho.track_indices[b]
++        n = int(track.shape[-1])
++        self._buf["num_slots"] = n
++        self._buf["num_memory"] = int(module._num_memory_tokens)
++        self._buf["track_id"] = self._cpu(track, torch.int32)
++        self._buf["batch_size"] = int(fho.track_indices.shape[0])
++        if self.rank < level_rank("standard"):
++            return
++        logits = torch.stack([t[b] for t in fho.box_logits]).detach().float()  # [L, N, K]
++        num_parent = int(module._num_parent_classes)
++        max_logit, cls = logits[..., :num_parent].max(dim=-1)
++        if module._predict_subclasses:  # mirror fusion_head.py:148-158
++            for parent_idx, child_indices in DyoLabelClasses.get_parent_to_subclass_indices_offset_removed():
++                c0, c1 = min(child_indices), max(child_indices) + 1
++                best = logits[..., c0:c1].argmax(dim=-1) + c0
++                cls = torch.where(cls == parent_idx, best, cls)
++        else:
++            max_logit, cls = logits.max(dim=-1)
++        cls = DyoLabelClasses.revert_label_class_offset_removal(cls)  # raw label ids, as the decoder (:258-259)
++        ori = torch.stack([t[b] for t in fho.box_orientation]).detach().float()  # (sin, cos)
++        self._buf["layer_score"] = self._cpu(max_logit.sigmoid())
++        self._buf["layer_cls"] = self._cpu(cls, torch.int64)
++        self._buf["layer_center"] = self._cpu(torch.stack([t[b] for t in fho.box_position]).float())
++        self._buf["layer_size"] = self._cpu(torch.stack([t[b] for t in fho.box_dimension]).float().exp())
++        self._buf["layer_yaw"] = self._cpu(torch.atan2(ori[..., 0], ori[..., 1]))
++
++    def _on_memory_manager(self, module: Any, args: tuple, kwargs: dict, output: Any) -> None:
++        import torch
++
++        from xtorch_usecases.multimodal.tasks.sparse_detection.memory_manager import (
++            reorder_topk_indices_keep_slots,
++            topk_gather,
++        )
++
++        b = self.b
++        scores = kwargs["scores"]
++        sel = kwargs.get("selection_indices")
++        k = int(module._num_tokens)
++        # Recompute the selection exactly as memory_manager.py:462-469 (not exposed by the reference).
++        if sel is None and scores.shape[1] > k:
++            sel = torch.topk(scores, k=k, dim=1).indices
++            if module._reorder_topk:
++                sel = reorder_topk_indices_keep_slots(sel, scores.shape[-1] - k)
++        if sel is None:  # num_preds <= num_tokens: identity
++            sel = torch.arange(scores.shape[1], device=scores.device)[None].expand(scores.shape[0], -1)
++        gathered = topk_gather(kwargs["reference_points"], sel, 3)
++        verified = bool(torch.equal(gathered[b], output.reference_points[b, :k]))
++        self._buf["memory_selected_slots"] = self._cpu(sel[b], torch.int32)
++        self._buf["memory_selection_verified"] = verified
++        self._buf["num_misses"] = self._cpu(kwargs["num_misses"][b], torch.int32)
++        self._buf["max_track_id"] = int(kwargs["max_track_id"][b])
++
++    def _on_rescaler(self, module: Any, args: tuple, output: Any) -> None:
++        self._buf["ref_point"] = self._cpu(output[self.b].float())
++
++    def _on_decoder_stack(self, module: Any, args: tuple, output: Any) -> None:
++        import torch
++
++        self._buf["embedding"] = {i: self._cpu(q[self.b], torch.float16) for i, q in enumerate(output[0])}
++
++    def _make_attn_hook(self, layer: int):
++        def hook(module: Any, args: tuple, output: Any) -> None:
++            attn = output[1] if isinstance(output, tuple) and len(output) > 1 else None
++            if attn is None:  # need_weights=is_tracer_active() was False (transformer.py:174)
++                return
++            w = attn[self.b].detach().float()  # [Lq, Lk], head-averaged (sliced_multihead_attention.py:470-473)
++            kk = min(self.attn_topk, w.shape[-1])
++            vals, idx = w.topk(kk, dim=-1)
++            self._buf.setdefault("attn_topk_w", {})[layer] = self._cpu(vals)
++            self._buf.setdefault("attn_topk_idx", {})[layer] = self._cpu(idx)
++            self._buf.setdefault("attn_num_keys", {})[layer] = int(w.shape[-1])
++
++        return hook
++
++    def _on_cross_attn_l0(self, module: Any, args: tuple, kwargs: dict, output: Any) -> None:
++        inputs = kwargs.get("inputs", args[3] if len(args) > 3 else None)
++        cams: list[dict] = []
++        if inputs is not None and inputs.camera_inputs:
++            ids = [fm["sensor"] for fm in self.meta.feature_maps if fm["kind"] == "camera"]
++            for i, ci in enumerate(inputs.camera_inputs):
++                e, k = ci.extrinsics, ci.intrinsics
++                R = [[_first(e.r_xx), _first(e.r_xy), _first(e.r_xz)],
++                     [_first(e.r_yx), _first(e.r_yy), _first(e.r_yz)],
++                     [_first(e.r_zx), _first(e.r_zy), _first(e.r_zz)]]
++                t = [_first(e.t_x), _first(e.t_y), _first(e.t_z)]
++                size = ci.camera_model.image_size
++                if hasattr(size, "width"):
++                    wh = [int(size.width), int(size.height)]
++                else:  # pragma: no cover - tensor/tuple (H, W)
++                    wh = [int(size[-1]), int(size[-2])]
++                cams.append({
++                    "id": ids[i] if i < len(ids) else f"camera_{i}",
++                    "model": "cylindrical" if type(ci.camera_model).__name__ == "CylindricalCameraModel"
++                    else type(ci.camera_model).__name__,
++                    "image_size": wh,
++                    "intrinsics": {"fu": _first(k.fu), "fv": _first(k.fv), "u0": _first(k.u0), "v0": _first(k.v0)},
++                    "R": R,
++                    "t": t,
++                })
++        self._buf["cameras"] = cams
++        self.meta.cameras = [{"id": c["id"], "model": c["model"], "image_size": c["image_size"]} for c in cams]
++        if inputs is not None and inputs.lidar_input is not None:
++            self._buf["lidar_detection_range"] = list(inputs.lidar_input.detection_range.as_tuple())
++
++    def _make_pos_hook(self, layer: int):
++        def hook(module: Any, args: tuple, output: Any) -> None:
++            p = int(module._num_pts)
++            pts = output[self.b, 0].detach().float().reshape(-1, p, 3)[:, 0]  # [L_q, 3], P=1 in GT
++            self._buf.setdefault("sample_point", {})[layer] = self._cpu(pts)
++
++        return hook
++
++    def _make_grid_hook(self, layer: int):
++        def hook(module: Any, args: tuple, output: Any) -> None:
++            import torch
++
++            # The data hook (runs first in head.forward) has already listed the camera feature maps of this frame;
++            # PositionProjector returns cameras first, then radar, then lidar (deformable_cross_attention.py:333-359).
++            n_cam = sum(1 for fm in self.meta.feature_maps if fm["kind"] == "camera")
++            grids = [g[self.b, 0].detach().float() for g in output[:n_cam]]  # each [L_q*P, 2]
++            if grids:
++                self._buf.setdefault("grid_cam_norm", {})[layer] = self._cpu(torch.stack(grids, dim=1))
++
++        return hook
++
++    def _make_reducer_hook(self, layer: int, num_pts: int):
++        def hook(module: Any, args: tuple) -> None:  # forward pre-hook on the reducer input
++            x = args[0]
++            if not hasattr(x, "shape") or x.dim() != 4:
++                return
++            c = int(module._num_channels)
++            m_total = int(module._num_tensors)
++            lq = x.shape[-1]
++            # [B, P*M*C, 1, L] with channel index p*M*C + m*C + c (deformable_cross_attention.py:601-608,
++            # reduce_conv.py in_ch = tensor_idx*C + out_ch)
++            norms = x[self.b, :, 0, :].detach().float().reshape(m_total, c, lq).norm(dim=1)  # [P*M, L]
++            norms = norms.reshape(num_pts, m_total // num_pts, lq)[0].transpose(0, 1)  # [L, M]
++            self._buf.setdefault("sensor_norm", {})[layer] = self._cpu(norms)
++
++        return hook
++
++    def _on_box_decoder(self, module: Any, args: tuple, kwargs: dict, output: Any) -> None:
++        import torch
++
++        from xtorch_usecases.multimodal.tasks.sparse_detection.fusion_head import (
++            _compute_scores_indices_labels_keep_slot,
++        )
++
++        layer_index = kwargs.get("layer_index", -1)
++        fho = args[0] if args else kwargs["x"]
++        if layer_index not in (-1, len(fho.box_logits) - 1):
++            return
++        b = self.b
++        # The decoder does not return the slot indices; recompute them with the same function (fusion_head.py:215).
++        _, ids, _ = _compute_scores_indices_labels_keep_slot(
++            fho.box_logits[layer_index],
++            module._max_num_detections,
++            reorder_topk=module._reorder_topk,
++            num_memory_tokens=module._num_memory_tokens,
++            predict_subclasses=module._predict_subclasses,
++        )
++        box3d = getattr(output, "box3d", output)
++        centers = box3d.center
++        gathered = torch.gather(fho.box_position[layer_index], 1, ids.unsqueeze(-1).expand(-1, -1, 3))
++        det = {
++            "query": self._cpu(ids[b], torch.int64),
++            "query_verified": bool(torch.equal(gathered[b], centers[b])),
++            "score": self._cpu(box3d.objectness[b, :, 0].float()),
++            "cls": self._cpu(box3d.labels[b, :, 0], torch.int64),
++            "center": self._cpu(centers[b].float()),
++            "size": self._cpu(box3d.dimension[b].float()),
++            "quaternion": self._cpu(box3d.quaternion[b].float()),
++        }
++        if hasattr(output, "velocity_xy"):
++            det["velocity"] = self._cpu(output.velocity_xy[b].float())
++            det["track_id"] = self._cpu(output.track_id[b, :, 0], torch.int64)
++        self._buf["detections"] = det
+diff --git a/gt_workbench/gtdebug_capture/run_capture.py b/gt_workbench/gtdebug_capture/run_capture.py
+new file mode 100644
+--- /dev/null
++++ b/gt_workbench/gtdebug_capture/run_capture.py
+@@ -0,0 +1,564 @@
++"""Capture schema-v1 debug bundles from the reference GT model (GPU machine).
++
++Run from the workspace root (never from inside the reference)::
++
++    python -B -m gtdebug_capture.run_capture --checkpoint /path/model.ckpt --level detailed --max_frames 20
++
++Isolation is applied before torch or any reference module is imported (see ``safety.apply_isolation``).
++
++How the model is built (mirrors the reference evaluation path, ``multimodal/evaluate.py:40-114``):
++
++1. config: ``load_raw_config(MULTIMODAL_CONFIGS, PipelineStep.EVALUATE_TORCH, io_settings, config_name)``
++   (``xtorch_common/config/config_manager.py:242-270``), then the *same* override order as
++   ``load_config_with_overrides`` (``:273-327``: environment -> run mode -> dotlist), ``OmegaConf.to_object`` and
++   ``finalize()``. We do not call ``load_config_with_overrides`` itself because it parses ``sys.argv`` and writes
++   ``outputs/composed_config.yaml`` relative to the cwd; we save the composed config into the run dir instead.
++   Default environment: **none** (no environment override). The LOCAL override
++   (``configs/model/sparse_detection_temporal_ground_truth/overrides/environment.py:100-137``) shrinks the BEV
++   layout without updating the head detection range (finding F-33) and is refused unless --allow-local-geometry.
++   Default run mode: ``long`` (the GT registry has no LONG override, ``overrides/registry.py:25-32``), i.e. the
++   geometry of real runs. Local data is selected with the same dotlist the owner's evaluate_locally.py uses
++   (``loomy_data_config.use_local_dataset=True`` + local_dataset_basepath/name/version).
++2. module: ``MultiModalUseCaseInferenceModule(config, *trainable_tasks_and_dependencies(), dont_build_metrics=True)``
++   (``modules/training.py:602-731``); torch backend = ``MultiModalTorchTemporalBackend`` with state carry-over.
++3. weights: ``xtorch.training.checkpoint.load`` + ``filter_out_loss_fn`` + ``apply_state_dict(...,
++   IGNORE_MISSING_OR_UNEXPECTED_NAMES)`` (as evaluate.py:89-114 via LightningRunner and
++   loomy_browser/inference_backends.py:57-64).
++4. loop: what Lightning ``Trainer.predict`` does per batch: ``eval()`` mode, ``torch.inference_mode()``, autocast per
++   ``config.trainer.precision`` (bf16-mixed in release_temporal/model.py:1579), batch transfer hooks of the
++   module, then ``predict_step`` (temporal reset on new sequence, ``xtorch/inference/temporal_inference_module.py:
++   60-73``).
++
++Why per-layer outputs are available: ``LightningModule.eval()`` -> ``StatefulModule.train(False)`` sets
++``_inference=False`` (``xtorch/nn/module.py:51-55``), so the module state is EVALUATION, not INFERENCE.
++``SparseDetectionHead.forward`` then returns the full ``SparseDetectionHeadOutput`` with all L layers
++(``head.py:635-666``) instead of decoded boxes. The decoded top-K detections are produced by calling the head's own
++``InferenceBoxDecoder`` on that output -- the identical call the INFERENCE path makes (``head.py:636``) and the
++metrics make (``metrics/access_functions.py:228``).
++"""
++
++from __future__ import annotations
++
++import argparse
++import contextlib
++import datetime as dt
++import hashlib
++import json
++import os
++import re
++import sys
++import time
++from pathlib import Path
++from typing import Any
++
++from . import CAPTURE_CODE_VERSION, safety
++from .bundle_writer import BundleWriter
++from .hooks import LEVELS, level_rank
++
++DEFAULT_CONFIG = "sparse_detection_temporal_ground_truth_loomy"
++ATTENTION_ONLY_TAG = "+gtdebug_no_trace_calls"  # activates the tracer without matching any TRACE() tag
++
++
++# ----------------------------------------------------------------------------------------------------------------
++# small stdlib helpers (unit-tested)
++# ----------------------------------------------------------------------------------------------------------------
++
++
++def sha256_file(path: Path | str, chunk: int = 1 << 20) -> str:
++    h = hashlib.sha256()
++    with open(path, "rb") as fh:
++        while True:
++            block = fh.read(chunk)
++            if not block:
++                break
++            h.update(block)
++    return h.hexdigest()
++
++
++def latest_baseline_manifest_sha256(workspace_root: Path) -> str | None:
++    cfg = safety.load_reference_config(workspace_root)
++    d = workspace_root / cfg.get("integrity", {}).get("baseline_dir", "integrity/manifests")
++    metas = sorted(d.glob("*.meta.json"))
++    if not metas:
++        return None
++    with open(metas[-1], encoding="utf-8") as fh:
++        return json.load(fh).get("manifest_sha256")
++
++
++def sanitize_seq_id(name: str, taken: set[str]) -> str:
++    base = re.sub(r"[^A-Za-z0-9_.\-]", "_", str(name))[:80].strip("._") or "seq"
++    cand, k = base, 1
++    while cand in taken:
++        k += 1
++        cand = f"{base}_{k}"
++    taken.add(cand)
++    return cand
++
++
++def default_run_id(level: str) -> str:
++    return dt.datetime.now().strftime("%Y%m%dT%H%M%S") + f"_capture_{level}"
++
++
++def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
++    p = argparse.ArgumentParser(prog="gtdebug_capture.run_capture", description=__doc__.split("\n")[0])
++    p.add_argument("--config_name", default=DEFAULT_CONFIG)
++    p.add_argument("--checkpoint", help="torch .ckpt to load (required unless --random_weights)")
++    p.add_argument("--random_weights", action="store_true", help="skip checkpoint loading (plumbing tests only)")
++    p.add_argument("--split", default="TINY_VAL", help="xtorch Usage member for the predict split (TINY_VAL = tiny_test)")
++    p.add_argument("--data_root", help="local Loomy dataset base path (default: the config's local_dataset_base_path)")
++    p.add_argument("--dataset_name", default=None, help="local dataset name (default from config)")
++    p.add_argument("--allow_data_read_from_reference", action="store_true",
++                   help="allow reading the local dataset in place inside the reference checkout")
++    p.add_argument("--sequences", default=None,
++                   help="comma-separated sequence names to keep, or an integer = first N sequences")
++    p.add_argument("--max_frames", type=int, default=None, help="max frames per sequence (from its start)")
++    p.add_argument("--max_total_frames", type=int, default=None)
++    p.add_argument("--level", choices=LEVELS, default="standard")
++    p.add_argument("--out", default=None, help="run dir (default <workspace>/artifacts/runs/<run_id>)")
++    p.add_argument("--run_id", default=None)
++    p.add_argument("--device", default="cuda")
++    p.add_argument("--environment", default="none", help="none | AZURE | KUBERNETES | LOCAL (LOCAL needs flag)")
++    p.add_argument("--allow-local-geometry", dest="allow_local_geometry", action="store_true",
++                   help="permit LOCAL overrides / bev_layout != detection_range (sampling artefacts, F-33)")
++    p.add_argument("--run_mode", default="long", help="short | medium | long")
++    p.add_argument("--overrides", nargs="*", default=[], help="extra key=value config overrides (applied last)")
++    p.add_argument("--num_workers", type=int, default=0)
++    p.add_argument("--attention", choices=["auto", "off", "hooks", "trace"], default="auto",
++                   help="self-attention capture: hooks = tracer activated with a no-op tag, weights read by hooks; "
++                        "trace = also write TRACE() HDF5 for tags attention,tracking (large)")
++    p.add_argument("--attn_topk", type=int, default=8)
++    p.add_argument("--deterministic", action="store_true", help="cudnn deterministic, no benchmark")
++    p.add_argument("--no_autocast", action="store_true", help="ignore config.trainer.precision (debug only)")
++    p.add_argument("--allow-partial-checkpoint", "--allow_partial_checkpoint", dest="allow_partial_checkpoint",
++                   action="store_true", help="load despite missing/unexpected/mismatched keys (reported in notes)")
++    return p.parse_args(argv)
++
++
++def attention_mode(args: argparse.Namespace) -> str:
++    if args.attention == "auto":
++        return "hooks" if level_rank(args.level) >= level_rank("detailed") else "off"
++    return args.attention
++
++
++def tracer_env_for(args: argparse.Namespace, run_dir: Path) -> dict[str, str]:
++    mode = attention_mode(args)
++    if mode == "off":
++        return {}
++    # "+no_tags" keeps the untagged frame delimiter TRACE(frame_meta_data) (head.py:721) in the file
++    tags = ATTENTION_ONLY_TAG if mode == "hooks" else "+no_tags,tracking,attention"
++    return safety.tracer_environment(run_dir, tags)
++
++
++# ----------------------------------------------------------------------------------------------------------------
++# GPU-machine parts (torch / reference imports happen only below, after isolation)
++# ----------------------------------------------------------------------------------------------------------------
++
++
++def build_config(args: argparse.Namespace, run_dir: Path, reference: Path) -> tuple[Any, list[str]]:
++    """Compose the run config like load_config_with_overrides, without argv parsing or cwd writes."""
++    from omegaconf import OmegaConf
++
++    from xcontract.training.run_mode import RunMode
++    from xtorch_common.config.config_manager import IOSettings, load_raw_config
++    from xtorch_common.environment import RuntimeEnvironment
++    from xtorch_common.pipeline import PipelineStep
++    from xtorch_usecases.multimodal.configs.config_collection import MULTIMODAL_CONFIGS
++
++    notes: list[str] = []
++    io = IOSettings(input_folder=run_dir / "_env" / "input", output_folder=run_dir / "_env" / "outputs",
++                    gather_folders=[])
++    config, registry = load_raw_config(MULTIMODAL_CONFIGS, PipelineStep.EVALUATE_TORCH, io, args.config_name)
++    config.config_name = args.config_name
++
++    env_name = str(args.environment).upper()
++    if env_name != "NONE":
++        env = RuntimeEnvironment(env_name)
++        if env == RuntimeEnvironment.LOCAL and not args.allow_local_geometry:
++            raise SystemExit("refusing --environment LOCAL: LocalRunOverrides shrink bev_layout but not the head "
++                             "detection range (F-33). Use --allow-local-geometry to override.")
++        ov = registry.get(env)
++        if ov is not None:
++            config = ov.override(config)
++        notes.append(f"environment override: {env_name} ({'applied' if ov is not None else 'none registered'})")
++    else:
++        notes.append("environment override: none")
++    run_mode = RunMode(str(args.run_mode).lower())
++    ov = registry.get(run_mode)
++    if ov is not None:
++        config = ov.override(config)
++    notes.append(f"run_mode: {run_mode.value} ({'override applied' if ov is not None else 'no override registered'})")
++
++    dotlist = ["loomy_data_config.use_local_dataset=True"]
++    if args.data_root:
++        dotlist.append(f"loomy_data_config.local_dataset_basepath={args.data_root}")
++    if args.dataset_name:
++        dotlist.append(f"loomy_data_config.local_dataset_name={args.dataset_name}")
++    dotlist += list(args.overrides)
++    config = OmegaConf.merge(config, OmegaConf.from_dotlist(dotlist))
++    notes.append("dotlist overrides: " + " ".join(dotlist))
++    config = OmegaConf.to_object(config)
++    config.finalize()
++
++    # eval-path adjustments (same as loomy_browser/utilities.py:485-487 and inference_backends.py:49-51)
++    from xcontract.data.definitions.usage import Usage
++
++    ldc = config.loomy_data_config
++    ldc.batch_size_val = 1
++    ldc.num_workers_val = args.num_workers
++    ldc.dataset_split = Usage[args.split]
++    config.eval_config.eval_onnx_model_file = None
++    config.eval_config.qnn_backend = None
++    config.eval_config.eval_torch_model = True
++
++    data_path = Path(str(ldc.get_effective_dataset_basepath()))
++    notes.append(f"dataset: {data_path} name={ldc.get_effective_dataset_name()} split={args.split}")
++    if safety.is_inside(data_path, reference) and not args.allow_data_read_from_reference:
++        raise SystemExit(f"local dataset {data_path} is inside the reference; copy it into the workspace and pass "
++                         "--data_root, or pass --allow_data_read_from_reference (read-only, verify integrity after)")
++
++    check_geometry(config, args, notes)
++    with open(run_dir / "_env" / "composed_config.yaml", "w", encoding="utf-8") as fh:
++        fh.write(OmegaConf.to_yaml(OmegaConf.structured(config), resolve=True))
++    return config, notes
++
++
++def check_geometry(config: Any, args: argparse.Namespace, notes: list[str]) -> None:
++    """Guard (F-33): task bev_layout must match the fusion head detection range used for lidar sampling."""
++    sd = config.task_configs.sparse_detection
++    bev = sd.bev_layout
++    det = tuple(float(v) for v in sd.head_config.fusion_head_params.detection_range.as_tuple())
++    bev_xy = (float(bev.x_min), float(bev.y_min), float(bev.x_max), float(bev.y_max))
++    det_xy = (det[0], det[1], det[3], det[4])
++    if any(abs(a - b) > 1e-6 for a, b in zip(bev_xy, det_xy)):
++        msg = (f"bev_layout xy {bev_xy} != fusion detection_range xy {det_xy} (finding F-33: lidar sampling "
++               "normalizes with detection_range, head.py:520-523, deformable_cross_attention.py:346-359)")
++        if not args.allow_local_geometry:
++            raise SystemExit("refusing to capture: " + msg + ". Pass --allow-local-geometry to override.")
++        print("WARNING: " + msg, file=sys.stderr)
++        notes.append("WARNING geometry mismatch accepted: " + msg)
++    else:
++        notes.append(f"geometry check ok: bev_layout xy == detection_range xy {det_xy}")
++
++
++def load_weights(inference_module: Any, checkpoint: str, allow_partial: bool) -> dict:
++    from xtorch.training.checkpoint import StateDictApplicationOptions, apply_state_dict, load
++    from xtorch_usecases.multimodal.common.checkpoint_loading import filter_out_loss_fn
++
++    """Strict by default: any missing / unexpected key or shape/dtype mismatch aborts unless allow_partial.
++
++    (The Loomy Browser loader additionally ignores shape mismatches, inference_backends.py:59-64; evaluate.py
++    ignores missing/unexpected names. Silent partial loads would make captures meaningless, so we refuse.)
++    """
++    ckpt = load(checkpoint, map_location="cpu")
++    ckpt["state_dict"] = filter_out_loss_fn(ckpt["state_dict"])
++    target = inference_module.state_dict()
++    src = ckpt["state_dict"]
++    missing = sorted(set(target) - set(src))
++    unexpected = sorted(set(src) - set(target))
++    mismatched = sorted(
++        k for k in set(target) & set(src)
++        if hasattr(src[k], "shape") and (tuple(src[k].shape) != tuple(target[k].shape) or src[k].dtype != target[k].dtype)
++    )
++    report = {"model_keys": len(target), "checkpoint_keys": len(src),
++              "missing": len(missing), "unexpected": len(unexpected), "shape_or_dtype_mismatch": len(mismatched),
++              "missing_examples": missing[:20], "unexpected_examples": unexpected[:20],
++              "mismatch_examples": mismatched[:20]}
++    if (missing or unexpected or mismatched) and not allow_partial:
++        raise SystemExit("checkpoint does not match the model exactly (use --allow-partial-checkpoint to load "
++                         f"anyway): {json.dumps(report, indent=1)}")
++    options = StateDictApplicationOptions.IGNORE_MISSING_OR_UNEXPECTED_NAMES if allow_partial else None
++    if mismatched and allow_partial:
++        options = options | StateDictApplicationOptions.IGNORE_SHAPE_AND_DTYPE_MISMATCHES
++    apply_state_dict(target=inference_module, checkpoint=ckpt, options=options)
++    return report
++
++
++def build_inference_module(config: Any) -> tuple[Any, Any, Any]:
++    from xtorch_usecases.multimodal.modules.training import MultiModalUseCaseInferenceModule
++    from xtorch_usecases.multimodal.tasks.sparse_detection.task import SparseDetectionTask
++
++    tasks, deps = config.multi_task_collection().trainable_tasks_and_dependencies()
++    module = MultiModalUseCaseInferenceModule(config, tasks, task_dependencies=deps, dont_build_metrics=True)
++    sd_tasks = [t for t in tasks if isinstance(t, SparseDetectionTask)]
++    if len(sd_tasks) != 1:
++        raise SystemExit(f"expected one SparseDetectionTask, got {len(sd_tasks)}")
++    return module, sd_tasks[0], module.backends[0]
++
++
++def autocast_context(config: Any, device: str, disabled: bool) -> Any:
++    import torch
++
++    precision = str(getattr(config.trainer, "precision", "32"))
++    if disabled or not device.startswith("cuda"):
++        return contextlib.nullcontext(), precision
++    if "bf16" in precision:
++        return torch.autocast("cuda", dtype=torch.bfloat16), precision
++    if precision.startswith("16"):
++        return torch.autocast("cuda", dtype=torch.float16), precision
++    return contextlib.nullcontext(), precision
++
++
++def setup_determinism(config: Any, deterministic: bool) -> None:
++    import torch
++
++    mm = getattr(config.trainer, "float32_matmul_precision", None)
++    if mm is not None:
++        torch.set_float32_matmul_precision(mm)  # as xtorch/training/runner.py:141-146
++    if deterministic:
++        torch.backends.cudnn.benchmark = False
++        torch.backends.cudnn.deterministic = True
++        torch.use_deterministic_algorithms(True, warn_only=True)
++    else:
++        torch.backends.cudnn.benchmark = bool(getattr(config.trainer, "benchmark", False))
++
++
++def iterate_batches(config: Any, args: argparse.Namespace):
++    """Yield (seq_name, source_frame_idx, batch) in loader order, applying sequence/frame filters."""
++    from xcontract.data.definitions.inputs import InputDataId
++    from xcontract.data.definitions.usage import ValueKey
++    from xtorch_usecases.multimodal.modules.data import get_data_module
++
++    dm = get_data_module(config)
++    dm.setup("predict")
++    keep_names: set[str] | None = None
++    keep_count: int | None = None
++    if args.sequences:
++        if args.sequences.isdigit():
++            keep_count = int(args.sequences)
++        else:
++            keep_names = {s.strip() for s in args.sequences.split(",") if s.strip()}
++    seen: list[str] = []
++    per_seq: dict[str, int] = {}
++    total = 0
++    try:
++        for batch in dm.predict_dataloader():
++            meta = batch[InputDataId.FRAME_META][ValueKey.DATA]
++            seq_name = str(meta.sequence_name[0])
++            frame_idx = int(meta.frame_idx[0])
++            if seq_name not in seen:
++                seen.append(seq_name)
++            if keep_names is not None and seq_name not in keep_names:
++                continue
++            if keep_count is not None and seen.index(seq_name) >= keep_count:
++                if len(seen) > keep_count and all(per_seq.get(s, 0) >= (args.max_frames or 1 << 62)
++                                                  for s in seen[:keep_count]):
++                    break
++                continue
++            # frames must stay contiguous from the sequence start (temporal state); stop a sequence after N frames
++            if args.max_frames is not None and per_seq.get(seq_name, 0) >= args.max_frames:
++                continue
++            per_seq[seq_name] = per_seq.get(seq_name, 0) + 1
++            total += 1
++            yield seq_name, frame_idx, batch
++            if args.max_total_frames is not None and total >= args.max_total_frames:
++                break
++    finally:
++        with contextlib.suppress(Exception):
++            dm.teardown("predict")
++
++
++def transfer(module: Any, batch: Any, device: Any) -> Any:
++    """Lightning's batch transfer sequence (on_before_batch_transfer -> transfer_batch_to_device -> on_after)."""
++    batch = module.on_before_batch_transfer(batch, 0)
++    batch = module.transfer_batch_to_device(batch, device, 0)
++    return module.on_after_batch_transfer(batch, 0)
++
++
++def extract_gt(batch: Any) -> tuple[list[dict], int]:
++    from xcontract.data.definitions.usage import ValueKey
++    from xtorch_common.datasets.alliance.factory import BOX_3D_RELEASE_TASK_ID
++
++    from .convert import gt_records, tolist
++
++    if BOX_3D_RELEASE_TASK_ID not in batch:
++        return [], 0
++    g = batch[BOX_3D_RELEASE_TASK_ID][ValueKey.DATA]
++    b = 0
++    src = g.source_labels[b] if isinstance(g.source_labels, (list, tuple)) and g.source_labels else None
++    if src is not None and not isinstance(src, (list, tuple)):
++        src = None
++    recs = gt_records(
++        class_ids=tolist(g.box_class_ids[b].cpu()),
++        centers=tolist(g.box_center[b].float().cpu()),
++        dims_lwh=tolist(g.box_dimension[b].float().cpu()),
++        rotations=tolist(g.box_rotations[b].float().cpu()),
++        mask=tolist(g.box_mask[b].bool().cpu()),
++        track_ids=tolist(g.per_sequence_track_id[b].cpu()),
++        velocities=tolist(g.box_velocity_xy[b].float().cpu()),
++        source_labels=src,
++    )
++    ts = g.timestamp_ns
++    ts_val = int(ts.reshape(-1)[b]) if hasattr(ts, "reshape") and ts.numel() else 0
++    return recs, ts_val
++
++
++def frame_record(raw: dict, gt: list[dict], ego_pose: list, level: str, source_frame_idx: int) -> tuple[dict, dict]:
++    from .convert import build_tensors, detection_records, project_sample_points, tolist
++
++    cams = raw.get("cameras") or []
++    frame = {
++        "ego_pose": ego_pose,
++        "cameras": [dict(c, image=None) for c in cams],
++        "gt": gt,
++        "detections": detection_records(raw["detections"]) if raw.get("detections") else [],
++        "memory_selected_slots": tolist(raw.get("memory_selected_slots")) or [],
++        "dn": None,
++        "source_frame_idx": source_frame_idx,
++        "capture_checks": {
++            "memory_selection_verified": raw.get("memory_selection_verified"),
++            "detection_query_verified": (raw.get("detections") or {}).get("query_verified"),
++        },
++    }
++    cam_uv = cam_valid = None
++    if level_rank(level) >= level_rank("detailed") and raw.get("sample_point") and cams:
++        pts = [tolist(x) for x in raw["sample_point"]]
++        cam_uv, cam_valid, grid = project_sample_points(pts, cams)
++        if raw.get("grid_cam_norm"):  # V3 inline: recomputed grid vs grid_sample input captured from the model
++            worst = 0.0
++            for l_idx, g_model in enumerate(raw["grid_cam_norm"]):
++                gm = tolist(g_model)
++                for q, row in enumerate(grid[l_idx]):
++                    for c, (un, vn) in enumerate(row):
++                        worst = max(worst, abs(un - gm[q][c][0]), abs(vn - gm[q][c][1]))
++            frame["capture_checks"]["v3_grid_max_abs_diff"] = worst
++    tensors = build_tensors(raw, level, cam_uv=cam_uv, cam_valid=cam_valid)
++    return frame, tensors
++
++
++def main(argv: list[str] | None = None) -> int:
++    args = parse_args(argv)
++    if not args.checkpoint and not args.random_weights:
++        raise SystemExit("--checkpoint is required (or --random_weights for plumbing tests)")
++
++    # --- isolation (before any torch / reference import) ---------------------------------------------------------
++    layout = safety.resolve_layout()  # workspace or integrated (gt_workbench/gtdebug.toml)
++    ws, reference = layout.output_root, layout.reference
++    run_id = args.run_id or default_run_id(args.level)
++    run_dir = Path(args.out) if args.out else ws / "artifacts" / "runs" / run_id
++    safety.assert_output_allowed(run_dir, reference=reference, workspace_root=ws)
++    pythonpath_roots = [p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p]
++    safety.assert_not_inside_any(run_dir, pythonpath_roots)
++    extra_env = tracer_env_for(args, run_dir)
++    if args.deterministic:
++        extra_env["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
++    env = safety.apply_isolation(run_dir, reference=reference, workspace_root=ws, extra_env=extra_env)
++    cwd = run_dir / "_env" / "cwd"
++    cwd.mkdir(parents=True, exist_ok=True)
++    os.chdir(cwd)  # anything the stack writes relative to cwd (e.g. "outputs/") lands in the run dir
++
++    import torch
++
++    from .convert import EgoPoseTracker, classes_from_mapping
++    from .hooks import CaptureHooks
++
++    safety.assert_bytecode_disabled()
++    config, notes = build_config(args, run_dir, reference)
++    notes.append(f"attention capture: {attention_mode(args)}; tracer env: {sorted(extra_env)}")
++    setup_determinism(config, args.deterministic)
++    module, sd_task, backend = build_inference_module(config)
++    ckpt_sha = None
++    if args.checkpoint:
++        notes.append("checkpoint load report: " + json.dumps(load_weights(module, args.checkpoint,
++                                                                            args.allow_partial_checkpoint)))
++        ckpt_sha = sha256_file(args.checkpoint)
++    device = torch.device(args.device)
++    module.to(device)
++    module.eval()
++    model = backend.model
++    autocast, precision = autocast_context(config, args.device, args.no_autocast)
++    notes.append(f"precision: {precision} (autocast {'off' if args.no_autocast else 'as trainer'}); "
++                 f"deterministic={args.deterministic}; device={args.device}")
++
++    hooks = CaptureHooks(model, level=args.level, attn_topk=args.attn_topk)
++    points = hooks.register()
++    from xtorch.nn.module import ModuleState
++
++    if hooks.head.module_state != ModuleState.EVALUATION:
++        raise SystemExit(f"head is in {hooks.head.module_state}, expected EVALUATION (per-layer outputs)")
++
++    writer = BundleWriter(
++        run_dir, run_id=run_id, forbidden_roots=[reference, *pythonpath_roots], overwrite=False,
++        source={
++            "kind": "capture",
++            "config_name": args.config_name,
++            "checkpoint": args.checkpoint,
++            "checkpoint_sha256": ckpt_sha,
++            "reference_baseline_manifest_sha256": (latest_baseline_manifest_sha256(layout.config_root)
++                                                    if layout.config_root else None),
++            "capture_level": args.level,
++            "capture_code_version": CAPTURE_CODE_VERSION,
++            "notes": "",
++        },
++    )
++    for n in notes:
++        writer.add_note(n)
++    with open(run_dir / "_env" / "hook_points.json", "w", encoding="utf-8") as fh:
++        json.dump([p.__dict__ for p in points], fh, indent=1)
++
++    task_id = sd_task.identifier()
++    taken: set[str] = set()
++    seq_ids: dict[str, str] = {}
++    counters: dict[str, int] = {}
++    ego = EgoPoseTracker()
++    last_seq = None
++    t0 = time.time()
++    n_frames = 0
++    fh_mod = hooks.fusion_head
++    try:
++        with torch.inference_mode(), autocast:
++            for batch_idx, (seq_name, src_idx, batch) in enumerate(iterate_batches(config, args)):
++                if seq_name not in seq_ids:
++                    seq_ids[seq_name] = sanitize_seq_id(seq_name, taken)
++                    writer.begin_sequence(seq_ids[seq_name], name=seq_name)
++                if seq_name != last_seq:
++                    ego.reset()
++                    last_seq = seq_name
++                batch = transfer(module, batch, device)
++                hooks.reset_frame()
++                preds = module.predict_step(batch, batch_idx)
++                head_out = preds[backend.name][task_id]
++                hooks.head.decoder(head_out.fusion_head_output)  # same call as head.py:636 -> decoder hook fires
++                raw = hooks.pop_frame()
++                if raw.get("batch_size", 1) != 1:
++                    raise SystemExit("batch_size_val must be 1")
++                gt, ts = extract_gt(batch)
++                rel = raw.get("rel_ego_pose")
++                pose = ego.update(rel.tolist() if rel is not None else None)
++                frame, tensors = frame_record(raw, gt, pose, args.level, src_idx)
++                sid = seq_ids[seq_name]
++                idx = counters.get(sid, 0)
++                counters[sid] = idx + 1
++                writer.write_frame(sid, idx, timestamp_ns=ts, frame=frame, tensors=tensors)
++                n_frames += 1
++                if n_frames == 1:
++                    writer.update_model(
++                        num_learned_queries=int(raw["num_slots"]) - int(raw["num_memory"]),
++                        num_memory_tokens=int(raw["num_memory"]),
++                        num_layers=hooks.num_layers,
++                        embed_dim=int(fh_mod._embed_dim),
++                        classes=classes_from_mapping(sd_task._build_class_names_to_ids()),
++                        bev_range=_bev_range(config),
++                        cameras=hooks.meta.cameras,
++                        feature_maps=hooks.meta.feature_maps,
++                    )
++                if n_frames % 10 == 0:
++                    writer.flush_manifest()
++                del raw, frame, tensors, preds, head_out, batch
++    finally:
++        hooks.remove()
++        writer.add_note(f"frames captured: {n_frames} in {time.time() - t0:.1f}s")
++        writer.finalize()
++    print(f"bundle written: {run_dir} ({n_frames} frames)")
++    print(f"env redirected: {sorted(env)}")
++    print("NEXT: run `py -I -B tools/integrity/integrity.py verify` against the reference checkout.")
++    return 0
++
++
++def _bev_range(config: Any) -> dict:
++    det = config.task_configs.sparse_detection.head_config.fusion_head_params.detection_range.as_tuple()
++    return {"x": [float(det[0]), float(det[3])], "y": [float(det[1]), float(det[4])],
++            "z": [float(det[2]), float(det[5])]}
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/gt_workbench/gtdebug_capture/safety.py b/gt_workbench/gtdebug_capture/safety.py
+new file mode 100644
+--- /dev/null
++++ b/gt_workbench/gtdebug_capture/safety.py
+@@ -0,0 +1,236 @@
++"""Isolation guards for running the capture next to the read-only reference project (stdlib only).
++
++Rules enforced here (PROJECT_RULES.md sections 1-3):
++- the reference path is read from ``config/reference_project.toml``, never hard-coded;
++- no output, cache or temp directory may resolve inside the reference;
++- bytecode writing is disabled before any reference module is imported;
++- every cache/temp/output location the stack might touch is redirected into the run directory.
++"""
++
++from __future__ import annotations
++
++import os
++import sys
++import tempfile
++import tomllib
++from dataclasses import dataclass
++from pathlib import Path
++
++CONFIG_RELPATH = Path("config") / "reference_project.toml"
++
++
++class SafetyError(RuntimeError):
++    """Raised when an operation would violate reference isolation."""
++
++
++def find_workspace_root(start: Path | None = None) -> Path:
++    """Walk up from ``start`` (default: this file) to the directory holding config/reference_project.toml."""
++    here = (start or Path(__file__)).resolve()
++    for cand in [here, *here.parents]:
++        if (cand / CONFIG_RELPATH).is_file():
++            return cand
++    raise SafetyError(f"cannot locate workspace root ({CONFIG_RELPATH}) above {here}")
++
++
++def load_reference_config(workspace_root: Path) -> dict:
++    with open(workspace_root / CONFIG_RELPATH, "rb") as fh:
++        return tomllib.load(fh)
++
++
++REFERENCE_ENV_VAR = "GTDEBUG_REFERENCE_PATH"
++
++
++def reference_path(workspace_root: Path) -> Path:
++    """Reference path from config/reference_project.toml.
++
++    On the GPU machine the reference checkout usually lives at another (Linux) path. If the configured path does
++    not exist on this machine, ``$GTDEBUG_REFERENCE_PATH`` must name the local read-only checkout; it is then used
++    for all isolation checks. If neither exists the run is refused.
++    """
++    cfg = load_reference_config(workspace_root)
++    try:
++        configured = Path(cfg["reference"]["path"])
++    except KeyError as exc:  # pragma: no cover - config error
++        raise SafetyError("config/reference_project.toml has no [reference] path") from exc
++    if configured.exists():
++        return configured
++    override = os.environ.get(REFERENCE_ENV_VAR)
++    if override and Path(override).exists():
++        return Path(override)
++    raise SafetyError(
++        f"configured reference path {configured} does not exist here; set ${REFERENCE_ENV_VAR} to the local "
++        "read-only reference checkout"
++    )
++
++
++INTEGRATED_CONFIG = "gtdebug.toml"
++OUTPUT_ROOT_ENV_VAR = "GTDEBUG_OUTPUT_ROOT"
++
++
++@dataclass(frozen=True)
++class Layout:
++    """Where the adapter runs from and what it protects.
++
++    ``workspace`` mode: the package sits in the GT_Research_Workspace (config/reference_project.toml above it).
++    ``integrated`` mode: the package was delivered into the GT project by the integration patch and sits in
++    ``<project>/gt_workbench/`` next to ``gtdebug.toml``. The project is then the protected tree, and every output
++    goes below ``output_root``, which must lie outside the project.
++    """
++
++    mode: str
++    output_root: Path         # runs go to <output_root>/artifacts/runs/<run_id>; all outputs must be inside it
++    reference: Path           # never written to
++    config_root: Path | None  # workspace root (integrity baselines); None in integrated mode
++
++
++def resolve_layout(start: Path | None = None) -> Layout:
++    """Find the nearest workspace config or integrated config above ``start`` (default: this file)."""
++    here = (start or Path(__file__)).resolve()
++    for cand in [here, *here.parents]:
++        if (cand / CONFIG_RELPATH).is_file():
++            return Layout("workspace", cand, reference_path(cand), cand)
++        if (cand / INTEGRATED_CONFIG).is_file():
++            return integrated_layout(cand / INTEGRATED_CONFIG)
++    raise SafetyError(f"no {CONFIG_RELPATH} or {INTEGRATED_CONFIG} above {here}")
++
++
++def integrated_layout(config_file: Path) -> Layout:
++    with open(config_file, "rb") as fh:
++        cfg = tomllib.load(fh)
++    project = (config_file.parent / cfg.get("project", {}).get("root", "..")).resolve()
++    out = os.environ.get(OUTPUT_ROOT_ENV_VAR) or cfg.get("output", {}).get("root")
++    if not out:
++        raise SafetyError(f"set [output] root in {config_file} or ${OUTPUT_ROOT_ENV_VAR}")
++    out_path = Path(os.path.expanduser(out))
++    if not out_path.is_absolute():
++        raise SafetyError(f"output root must be an absolute path (or start with ~): {out}")
++    out_path = out_path.resolve()
++    if is_inside(out_path, project) or is_inside(project, out_path):
++        raise SafetyError(f"output root {out_path} must lie outside the project {project}")
++    return Layout("integrated", out_path, project, None)
++
++
++def assert_not_inside_any(path: Path | str, roots: list[Path | str], what: str = "output") -> None:
++    for root in roots:
++        if root and is_inside(path, root):
++            raise SafetyError(f"{what} {path} lies inside {root} (reference source dir on sys.path)")
++
++
++def _norm(p: Path | str) -> str:
++    # resolve() follows symlinks/junctions; normcase makes the check case-insensitive on Windows.
++    return os.path.normcase(os.path.abspath(os.path.realpath(str(p))))
++
++
++def is_inside(path: Path | str, root: Path | str) -> bool:
++    """True if ``path`` equals ``root`` or lies below it (after resolving links)."""
++    p, r = _norm(path), _norm(root)
++    if p == r:
++        return True
++    r_sep = r if r.endswith(os.sep) else r + os.sep
++    return p.startswith(r_sep)
++
++
++def assert_output_allowed(
++    out_dir: Path | str,
++    *,
++    reference: Path | str,
++    workspace_root: Path | str | None = None,
++    require_inside_workspace: bool = True,
++) -> Path:
++    """Refuse output inside the reference; by default also require it to be inside the workspace."""
++    out = Path(out_dir)
++    if is_inside(out, reference):
++        raise SafetyError(f"refusing to write inside the read-only reference project: {out}")
++    if is_inside(reference, out):
++        raise SafetyError(f"output dir {out} contains the reference project; refusing")
++    if require_inside_workspace:
++        if workspace_root is None:
++            raise SafetyError("workspace_root is required when require_inside_workspace=True")
++        if not is_inside(out, workspace_root):
++            raise SafetyError(f"output dir {out} is outside the workspace {workspace_root}")
++    return out
++
++
++def assert_cwd_outside_reference(reference: Path | str) -> None:
++    if is_inside(Path.cwd(), reference):
++        raise SafetyError(f"current working directory {Path.cwd()} is inside the reference project")
++
++
++# Environment variables pointing caches / temp / tool output somewhere. Values are subdirs of <run>/_env.
++_REDIRECTED_DIRS = {
++    "TMPDIR": "tmp",
++    "TMP": "tmp",
++    "TEMP": "tmp",
++    "TORCH_HOME": "torch_home",
++    "HF_HOME": "hf_home",
++    "XDG_CACHE_HOME": "xdg_cache",
++    "MPLCONFIGDIR": "mplconfig",
++    "TRITON_CACHE_DIR": "triton_cache",
++    "TORCHINDUCTOR_CACHE_DIR": "inductor_cache",
++    "CUDA_CACHE_PATH": "cuda_cache",
++    "NUMBA_CACHE_DIR": "numba_cache",
++    "PYTHONPYCACHEPREFIX": "pycache",
++    "WANDB_DIR": "wandb",
++    "MLFLOW_TRACKING_DIR": "mlflow",
++    "HYDRA_RUN_DIR": "hydra",
++    "LIGHTNING_LOGS_DIR": "lightning_logs",
++}
++_FIXED_ENV = {
++    "PYTHONDONTWRITEBYTECODE": "1",
++    "WANDB_MODE": "disabled",
++    "HYDRA_FULL_ERROR": "1",
++}
++
++
++def isolated_environment(run_dir: Path | str) -> dict[str, str]:
++    """Compute (not apply) the environment redirection for a run directory."""
++    env_root = Path(run_dir) / "_env"
++    env = {k: str(env_root / sub) for k, sub in _REDIRECTED_DIRS.items()}
++    env.update(_FIXED_ENV)
++    return env
++
++
++def tracer_environment(run_dir: Path | str, tags: str) -> dict[str, str]:
++    """Env vars enabling the reference TRACE() tracer with output inside the run dir.
++
++    ``tags`` follows introspection_tracer.py:83-106 ("+a,b", "-a", "all"). Using a tag that no TRACE() call
++    uses (e.g. "+gtdebug_none") activates the tracer (so ``need_weights=is_tracer_active()`` in
++    transformer.py:174 returns head-averaged self-attention to our hooks) without writing any HDF5 data.
++    """
++    return {
++        "INTROSPECTION_OUTPUT_DIR": str(Path(run_dir) / "introspection"),
++        "INTROSPECTION_TAGS": tags,
++        "INTROSPECTION_TIMEOUT": "1.0",
++    }
++
++
++def apply_isolation(
++    run_dir: Path | str,
++    *,
++    reference: Path | str,
++    workspace_root: Path | str,
++    extra_env: dict[str, str] | None = None,
++) -> dict[str, str]:
++    """Apply all isolation measures to the current process. Call BEFORE importing torch or reference code."""
++    run_dir = assert_output_allowed(run_dir, reference=reference, workspace_root=workspace_root)
++    assert_cwd_outside_reference(reference)
++    sys.dont_write_bytecode = True
++    env = isolated_environment(run_dir)
++    if extra_env:
++        env.update(extra_env)
++    for key, value in env.items():
++        if key in _FIXED_ENV or key in ("INTROSPECTION_TAGS", "INTROSPECTION_TIMEOUT"):
++            continue
++        assert_output_allowed(value, reference=reference, workspace_root=workspace_root)
++        Path(value).mkdir(parents=True, exist_ok=True)
++    os.environ.update(env)
++    tempfile.tempdir = env["TMPDIR"]
++    return env
++
++
++def assert_bytecode_disabled() -> None:
++    """Sanity check after imports: bytecode writing is still off."""
++    if not sys.dont_write_bytecode:
++        raise SafetyError("sys.dont_write_bytecode was re-enabled after import")
++    if os.environ.get("PYTHONDONTWRITEBYTECODE") != "1":
++        raise SafetyError("PYTHONDONTWRITEBYTECODE is not set")
+diff --git a/gt_workbench/gtdebug.toml b/gt_workbench/gtdebug.toml
+new file mode 100644
+--- /dev/null
++++ b/gt_workbench/gtdebug.toml
+@@ -0,0 +1,11 @@
++# gtdebug capture adapter: settings for running it from inside the GT project.
++# The adapter finds this file by walking up from its own package folder.
++
++[project]
++# The GT project root, relative to this file. The adapter never writes below it.
++root = ".."
++
++[output]
++# Where bundles, caches and temp files go: <root>/artifacts/runs/<run_id>/.
++# Must be absolute (or start with ~) and lie OUTSIDE the project. Override with $GTDEBUG_OUTPUT_ROOT.
++root = "~/gtdebug_workspace"
+diff --git a/gt_workbench/README.md b/gt_workbench/README.md
+new file mode 100644
+--- /dev/null
++++ b/gt_workbench/README.md
+@@ -0,0 +1,46 @@
++# gt_workbench: debug capture for the GT model
++
++`gtdebug_capture` runs the GT model as `multimodal/evaluate.py` does and adds read-only forward hooks. It writes
++schema-v1 debug bundles that the GT Research Workbench (backend + frontend, kept outside this project) opens.
++
++It is self-contained:
++- it changes no existing file of this project;
++- it uses no monkeypatching, only forward hooks that return `None` and are removed afterwards;
++- it never writes inside this project. Every output, cache and temp folder goes below the output root set in
++  `gtdebug.toml` (default `~/gtdebug_workspace`).
++
++Delete this folder and the project is back to its original state.
++
++## Setup (GPU machine, model environment)
++
++```bash
++REF=/path/to/this/project
++export PYTHONPATH=$REF/xtorch_usecases/src:$REF/xtorch/src:$REF/xtorch_common/src:$REF/xtorch_extensions/src:$REF/xcontract/src:$REF/xusecases/src:$REF/loomy/src:$REF/loomy_usecases/src:$REF/evil/src:$REF/gt_workbench
++export PYTHONDONTWRITEBYTECODE=1
++export GTDEBUG_OUTPUT_ROOT=~/gtdebug_workspace     # optional; overrides gtdebug.toml
++mkdir -p $GTDEBUG_OUTPUT_ROOT && cd $GTDEBUG_OUTPUT_ROOT   # run from outside the project
++```
++
++## Use
++
++```bash
++# bundle: standard level, first 20 frames of every tiny_test sequence
++python -B -m gtdebug_capture.run_capture --checkpoint /ckpts/gt.ckpt \
++    --data_root ~/gtdebug_workspace/data/dyo_ground_truth_loomy --split TINY_VAL --level standard --max_frames 20
++
++# check that the hooks change nothing (V1), shapes (V2), projections (V3)
++python -B -m gtdebug_capture.equivalence --checkpoint /ckpts/gt.ckpt --data_root ... --level detailed \
++    --frames 8 --deterministic --dump
++```
++
++Bundles land in `~/gtdebug_workspace/artifacts/runs/<run_id>/`. Copy them to the workstation and open them in the
++workbench. Main options: `--config_name` (default `sparse_detection_temporal_ground_truth_loomy`), `--level`
++(minimal | standard | detailed | full), `--sequences`, `--max_frames`, `--out`, `--device`, `--attention`.
++
++Copy the test data out of the project first (the Loomy loader may write index files next to the data):
++`cp -r $REF/xtorch_usecases/tests/xtorch_usecases_tests/test_data/multimodal/dyo_ground_truth_loomy ~/gtdebug_workspace/data/`.
++
++## Source
++
++Maintained in the GT Research Workspace (`adapters/capture/`) and delivered here as the `capture_adapter`
++integration patch. Make changes there and deliver a new patch; do not edit this copy.

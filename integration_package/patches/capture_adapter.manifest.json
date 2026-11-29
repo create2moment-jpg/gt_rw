@@ -1,0 +1,77 @@
+{
+  "changeset": "capture_adapter",
+  "title": "gtdebug capture adapter in gt_workbench/",
+  "version": "0.1.0",
+  "status": "ready",
+  "decision_record": null,
+  "built_at": "2026-11-29T09:49:50+00:00",
+  "patch_file": "capture_adapter.patch",
+  "patch_sha256": "14b29caf85369b5a768f4d884418bb22b872e6d09db83289fd318ef9461b2344",
+  "summary": {
+    "added": 10,
+    "modified": 0
+  },
+  "hashes": "sha256 of the file with CRLF normalised to LF",
+  "files": [
+    {
+      "target": "gt_workbench/gtdebug_capture/__init__.py",
+      "kind": "add",
+      "before_sha256": null,
+      "after_sha256": "a05363c3f06858de937a1426112759a4e568e9d503be4b0d6c9d1b22acc109ed"
+    },
+    {
+      "target": "gt_workbench/gtdebug_capture/bundle_writer.py",
+      "kind": "add",
+      "before_sha256": null,
+      "after_sha256": "01cc3e961f68a0d96c666b36a48b2ff656fb6982c80ee2ababa853f2c10957c8"
+    },
+    {
+      "target": "gt_workbench/gtdebug_capture/convert.py",
+      "kind": "add",
+      "before_sha256": null,
+      "after_sha256": "2cdd80d71269df06aa6ac29c76d5dee3ec17287dfb07e896c426dac539d8fcd9"
+    },
+    {
+      "target": "gt_workbench/gtdebug_capture/equivalence.py",
+      "kind": "add",
+      "before_sha256": null,
+      "after_sha256": "d70635e9011fb27d396ee2aca23376c152fb0c716d168885b229e966a66095a2"
+    },
+    {
+      "target": "gt_workbench/gtdebug_capture/geometry.py",
+      "kind": "add",
+      "before_sha256": null,
+      "after_sha256": "24955f13c2abcaa7abbf224fd8ade1189869f95e70ac7b88b63c6e8ce6885e15"
+    },
+    {
+      "target": "gt_workbench/gtdebug_capture/hooks.py",
+      "kind": "add",
+      "before_sha256": null,
+      "after_sha256": "be2dd9f6b4ddb57ff4976cbe45107630488b6ea2237a0b08c1a22ff30150dd29"
+    },
+    {
+      "target": "gt_workbench/gtdebug_capture/run_capture.py",
+      "kind": "add",
+      "before_sha256": null,
+      "after_sha256": "70bca2933d9734c8c85fd09a5cfe14032a1822d7bd65f372678950052b9dca53"
+    },
+    {
+      "target": "gt_workbench/gtdebug_capture/safety.py",
+      "kind": "add",
+      "before_sha256": null,
+      "after_sha256": "fdc1c6e76ae0eca6ce53594685c7fd7402d9567190545921282dcf5859852285"
+    },
+    {
+      "target": "gt_workbench/gtdebug.toml",
+      "kind": "add",
+      "before_sha256": null,
+      "after_sha256": "dcae6b595d5967733d35cf93ff55a837359f982d4fd5e4674285f8e933970b11"
+    },
+    {
+      "target": "gt_workbench/README.md",
+      "kind": "add",
+      "before_sha256": null,
+      "after_sha256": "078a50de4029e13d7a4fc83d9ebd81d16fd5e703a68b1dae12cba40b8fbb1b28"
+    }
+  ]
+}

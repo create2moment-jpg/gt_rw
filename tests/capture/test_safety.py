@@ -105,6 +105,58 @@ class PathGuardTests(unittest.TestCase):
             os.chdir(old)
 
 
+class IntegratedLayoutTests(unittest.TestCase):
+    """The package as delivered into <project>/gt_workbench/ by the integration patch."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.project = root / "project"
+        self.pkg = self.project / "gt_workbench" / "gtdebug_capture"
+        self.pkg.mkdir(parents=True)
+        (self.pkg / "safety.py").write_text("", encoding="utf-8")
+        self.out = root / "gtdebug_runs"
+        self.old_env = os.environ.pop(safety.OUTPUT_ROOT_ENV_VAR, None)
+
+    def tearDown(self):
+        os.environ.pop(safety.OUTPUT_ROOT_ENV_VAR, None)
+        if self.old_env is not None:
+            os.environ[safety.OUTPUT_ROOT_ENV_VAR] = self.old_env
+        self.tmp.cleanup()
+
+    def config(self, out: str) -> None:
+        (self.project / "gt_workbench" / "gtdebug.toml").write_text(
+            f"[project]\nroot = '..'\n[output]\nroot = '{out}'\n", encoding="utf-8")
+
+    def test_integrated_layout_protects_the_project(self):
+        self.config(self.out.as_posix())
+        layout = safety.resolve_layout(self.pkg / "safety.py")
+        self.assertEqual(layout.mode, "integrated")
+        self.assertEqual(layout.reference, self.project.resolve())
+        self.assertEqual(layout.output_root, self.out.resolve())
+        self.assertIsNone(layout.config_root)
+        run = layout.output_root / "artifacts" / "runs" / "x"
+        safety.assert_output_allowed(run, reference=layout.reference, workspace_root=layout.output_root)
+        with self.assertRaises(SafetyError):
+            safety.assert_output_allowed(self.project / "runs", reference=layout.reference,
+                                         workspace_root=layout.output_root)
+
+    def test_output_root_inside_project_or_relative_is_refused(self):
+        for bad in ((self.project / "runs").as_posix(), "relative/runs", ""):
+            self.config(bad)
+            with self.assertRaises(SafetyError):
+                safety.resolve_layout(self.pkg / "safety.py")
+
+    def test_env_var_overrides_output_root(self):
+        self.config((self.project / "inside").as_posix())
+        os.environ[safety.OUTPUT_ROOT_ENV_VAR] = str(self.out)
+        self.assertEqual(safety.resolve_layout(self.pkg / "safety.py").output_root, self.out.resolve())
+
+    def test_workspace_mode_is_found_first_in_the_workspace(self):
+        layout = safety.resolve_layout()
+        self.assertEqual((layout.mode, layout.output_root, layout.config_root), ("workspace", WS, WS))
+
+
 class RealConfigTests(unittest.TestCase):
     """Uses the real config/reference_project.toml; performs no writes."""
 

@@ -1,0 +1,11 @@
+# gtdebug capture adapter: settings for running it from inside the GT project.
+# The adapter finds this file by walking up from its own package folder.
+
+[project]
+# The GT project root, relative to this file. The adapter never writes below it.
+root = ".."
+
+[output]
+# Where bundles, caches and temp files go: <root>/artifacts/runs/<run_id>/.
+# Must be absolute (or start with ~) and lie OUTSIDE the project. Override with $GTDEBUG_OUTPUT_ROOT.
+root = "~/gtdebug_workspace"

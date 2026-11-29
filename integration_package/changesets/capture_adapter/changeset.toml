@@ -1,0 +1,21 @@
+# Capture adapter, delivered into a new top-level folder of the GT project: <project>/gt_workbench/
+# Build:  py -I -B tools\integration\make_patch.py build capture_adapter
+
+title = "gtdebug capture adapter in gt_workbench/"
+version = "0.1.0"
+# draft -> ready (reviewed in the workspace) -> approved (owner) -> applied
+status = "ready"
+
+# Additive only: every target is a new file, so no decision record is needed.
+
+[[files]]
+source = "adapters/capture/gtdebug_capture"
+target = "gt_workbench/gtdebug_capture"
+
+[[files]]
+source = "integration_package/changesets/capture_adapter/deliver/gtdebug.toml"
+target = "gt_workbench/gtdebug.toml"
+
+[[files]]
+source = "integration_package/changesets/capture_adapter/deliver/README.md"
+target = "gt_workbench/README.md"

@@ -25,8 +25,11 @@ the workspace first. Write the change set last, once the feature is done.
    py -I -B tools\integration\make_patch.py check <name>
    ```
 
-5. Optionally rehearse on a scratch copy of only the affected folders, never on the reference itself:
-   copy them to `artifacts\scratch\`, then run `git apply --check` there.
+5. Rehearse on a scratch copy, never on the reference itself. Use a folder **outside any git repository**
+   (for example `%TEMP%\gt_ref_copy`). Inside a repository, `git apply` resolves paths from that repository's
+   root and silently skips the files ("Skipped patch"). For an additive change set an empty folder is
+   enough. For edits, copy only the affected files, keeping their relative paths. Then run `git apply --check`,
+   `git apply` and `git apply -R` there.
 6. Commit the change set, the patch and the manifest together. Update `integration_package/README.md`
    (status table) and `roadmap/README.md`.
 

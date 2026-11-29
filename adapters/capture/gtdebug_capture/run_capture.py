@@ -431,8 +431,8 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("--checkpoint is required (or --random_weights for plumbing tests)")
 
     # --- isolation (before any torch / reference import) ---------------------------------------------------------
-    ws = safety.find_workspace_root()
-    reference = safety.reference_path(ws)
+    layout = safety.resolve_layout()  # workspace or integrated (gt_workbench/gtdebug.toml)
+    ws, reference = layout.output_root, layout.reference
     run_id = args.run_id or default_run_id(args.level)
     run_dir = Path(args.out) if args.out else ws / "artifacts" / "runs" / run_id
     safety.assert_output_allowed(run_dir, reference=reference, workspace_root=ws)
@@ -483,7 +483,8 @@ def main(argv: list[str] | None = None) -> int:
             "config_name": args.config_name,
             "checkpoint": args.checkpoint,
             "checkpoint_sha256": ckpt_sha,
-            "reference_baseline_manifest_sha256": latest_baseline_manifest_sha256(ws),
+            "reference_baseline_manifest_sha256": (latest_baseline_manifest_sha256(layout.config_root)
+                                                    if layout.config_root else None),
             "capture_level": args.level,
             "capture_code_version": CAPTURE_CODE_VERSION,
             "notes": "",

@@ -63,4 +63,4 @@ Then follow [docs/INTEGRATION_GUIDE.md](docs/INTEGRATION_GUIDE.md).
 
 | Change set | Kind | Status |
 |---|---|---|
-| `capture_adapter` | additive (new folder) | ⬜ To do: waiting for the owner to choose the target folder (backlog 14a) |
+| [`capture_adapter`](changesets/capture_adapter/INTEGRATION.md) | additive: 10 new files in `gt_workbench/` | 🟡 Ready for your review. Patch built, checked and rehearsed; GPU validation pending (B1) |

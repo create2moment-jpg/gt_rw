@@ -13,6 +13,7 @@ import os
 import sys
 import tempfile
 import tomllib
+from dataclasses import dataclass
 from pathlib import Path
 
 CONFIG_RELPATH = Path("config") / "reference_project.toml"
@@ -60,6 +61,53 @@ def reference_path(workspace_root: Path) -> Path:
         f"configured reference path {configured} does not exist here; set ${REFERENCE_ENV_VAR} to the local "
         "read-only reference checkout"
     )
+
+
+INTEGRATED_CONFIG = "gtdebug.toml"
+OUTPUT_ROOT_ENV_VAR = "GTDEBUG_OUTPUT_ROOT"
+
+
+@dataclass(frozen=True)
+class Layout:
+    """Where the adapter runs from and what it protects.
+
+    ``workspace`` mode: the package sits in the GT_Research_Workspace (config/reference_project.toml above it).
+    ``integrated`` mode: the package was delivered into the GT project by the integration patch and sits in
+    ``<project>/gt_workbench/`` next to ``gtdebug.toml``. The project is then the protected tree, and every output
+    goes below ``output_root``, which must lie outside the project.
+    """
+
+    mode: str
+    output_root: Path         # runs go to <output_root>/artifacts/runs/<run_id>; all outputs must be inside it
+    reference: Path           # never written to
+    config_root: Path | None  # workspace root (integrity baselines); None in integrated mode
+
+
+def resolve_layout(start: Path | None = None) -> Layout:
+    """Find the nearest workspace config or integrated config above ``start`` (default: this file)."""
+    here = (start or Path(__file__)).resolve()
+    for cand in [here, *here.parents]:
+        if (cand / CONFIG_RELPATH).is_file():
+            return Layout("workspace", cand, reference_path(cand), cand)
+        if (cand / INTEGRATED_CONFIG).is_file():
+            return integrated_layout(cand / INTEGRATED_CONFIG)
+    raise SafetyError(f"no {CONFIG_RELPATH} or {INTEGRATED_CONFIG} above {here}")
+
+
+def integrated_layout(config_file: Path) -> Layout:
+    with open(config_file, "rb") as fh:
+        cfg = tomllib.load(fh)
+    project = (config_file.parent / cfg.get("project", {}).get("root", "..")).resolve()
+    out = os.environ.get(OUTPUT_ROOT_ENV_VAR) or cfg.get("output", {}).get("root")
+    if not out:
+        raise SafetyError(f"set [output] root in {config_file} or ${OUTPUT_ROOT_ENV_VAR}")
+    out_path = Path(os.path.expanduser(out))
+    if not out_path.is_absolute():
+        raise SafetyError(f"output root must be an absolute path (or start with ~): {out}")
+    out_path = out_path.resolve()
+    if is_inside(out_path, project) or is_inside(project, out_path):
+        raise SafetyError(f"output root {out_path} must lie outside the project {project}")
+    return Layout("integrated", out_path, project, None)
 
 
 def assert_not_inside_any(path: Path | str, roots: list[Path | str], what: str = "output") -> None:

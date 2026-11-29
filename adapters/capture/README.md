@@ -4,6 +4,13 @@ Runs **next to** the reference GT model on a Linux GPU machine and writes schema
 (`schemas/README.md`) into `artifacts/runs/<run_id>/`. The bundles are then copied to the workstation and
 opened with `backend/` + `frontend/`.
 
+**Two ways to run it** (`safety.resolve_layout()` picks the mode automatically):
+- *Workspace mode*: from this workspace, as described below.
+- *Integrated mode*: inside the GT project at `gt_workbench/gtdebug_capture/`, delivered by the
+  `capture_adapter` integration patch (`integration_package/changesets/capture_adapter/`). Settings come from
+  `gt_workbench/gtdebug.toml`. The project is protected from writes, and outputs go below an output root outside
+  it. After changing this package, rebuild that patch.
+
 The pure-stdlib parts (`safety`, `bundle_writer`, `geometry`, `convert`, and the helpers in
 `run_capture` / `equivalence`) are unit-tested on any machine:
 

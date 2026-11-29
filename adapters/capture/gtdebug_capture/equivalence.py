@@ -225,8 +225,8 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parse_args(rest)
     args.max_total_frames = known.frames
-    ws = safety.find_workspace_root()
-    reference = safety.reference_path(ws)
+    layout = safety.resolve_layout()  # workspace or integrated (gt_workbench/gtdebug.toml)
+    ws, reference = layout.output_root, layout.reference
     run_dir = Path(args.out) if args.out else ws / "artifacts" / "runs" / ("equiv_" + default_run_id(args.level))
     pythonpath_roots = [p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p]
     safety.assert_not_inside_any(run_dir, pythonpath_roots)
