@@ -70,6 +70,27 @@ Nothing here has been changed in the reference. Fixes are proposals (see `docs/d
 | F-55 | EVAL | No persisted artifact carries per-detection TP/FP or the query slot (`12` §4) | Reported | Motivates the workbench |
 | F-56 | BUG | Radar-dropout guard `radar_dropout.all()` (`SD/head.py:446`) can never be true for batch ≥ 2, because `ModalityDropout` always keeps the minimum-draw sample (`SD/head.py:930`). The radar head runs on zeroed radar features for dropped samples, and its proposals enter the query pool; the code comment (`:443-445`) says this pollutes training. Affects configs with radar head + radar queries (1v5r), not default GT | **Confirmed** (found independently by two design-study agents; hand-verified) | Polluted radar queries in 1v5r training |
 | F-57 | BUG | At batch size 1, modality dropout never drops: the only sample is the minimum and is excluded (`SD/head.py:930`) | **Confirmed** | No dropout regularisation at B=1 (e.g. small-GPU or debug runs) |
+| F-58 | BUG (**critical if confirmed**) | **Loomy lidar `delta_t` is all NaN, which can invalidate every lidar point.** See the details below the table | **Statically traced end-to-end; runtime confirmation pending (top priority)** | Lidar contributes nothing to GT if it holds |
+| F-59 | BUG | Radar loader keeps only the first 100k points; a test PCD has 115,188 (`docs/sensors/radar.md`) | Reported | Silent radar truncation |
+| F-60 | CFG | Most radar fields present in the data are never loaded (SNR, quality flags, raw radial velocity, ambiguity); `RADAR_FEATURES_TO_LOAD` = radial_velocity_over_ground, rcs, delta_t, device_role, device_model (`xtorch_common/.../alliance/definitions.py:62-67`) | Reported | Unused radar information (1v5r) |
+
+**F-58 details.** The chain:
+
+1. **Loader:** the Loomy branch of `AllianceLidarPointCloudLoader._load` builds the features as `[intensity, NaN]`, i.e. `delta_t = NaN` for every point (`xtorch_common/src/xtorch_common/datasets/alliance/loader/lidar.py:234-235`). The tfrecord branch deliberately uses `0.0` "for the cases where delta_t is missing" (`:197`).
+2. **Loomy config:** REF_LIDAR uses this loader with `load_from_loomy=True` (`xtorch_common/src/xtorch_common/datasets/loomy/config/input.py:475-482`).
+3. **Encoder:** `LidarBevEncoder` concatenates xyz with both features (`MM/components/multimodal_encoder.py:518-522`). `LidarEncoder` passes them to `xtorch` `PointPillarsVoxelizer` (`MM/components/lidar/lidar_encoder.py:20,134-143`).
+4. **Voxeliser:** it concatenates `[x, y, z, intensity, delta_t]` (`xtorch/src/xtorch/nn/encoders/voxelizers/pointpillars_voxelizer.py:355`). It marks a point invalid if any channel is NaN (`:131`), so the point is not counted in any pillar, and it zeroes the features of invalid points (`:359-372`).
+5. **No sanitising:** no `nan_to_num`/`fillna` in the dataset, augmenter, module or lidar code paths (grep).
+
+**Consequence if confirmed:** every Loomy lidar point is invalid, so the lidar BEV input is empty in training and evaluation of the default GT config.
+
+**Confirm in about a minute on the model machine:**
+- `torch.isnan(batch[REF_LIDAR].point_features[..., 1]).float().mean()`, or
+- the number of valid points or occupied pillars at the voxeliser.
+
+The planned sensor explorer (S0/S1 statistics) would show it directly.
+
+**Counter-evidence to check:** a well-performing lidar-only GT run would imply something fills `delta_t` that this trace missed.
 
 Prior owner work (`docs/research/discovery/05_prior_owner_work.md`): large vehicles predicted ~1.1 m too long on hand-picked tracks (possibly a release model, no root cause); owner's newer GT work is a 1V5R radar variant on an unmerged branch; the GT combined metric is detection-only.
 
