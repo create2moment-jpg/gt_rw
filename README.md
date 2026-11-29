@@ -1,0 +1,35 @@
+# GT Research Workspace
+
+The development workspace for researching and debugging the Ground Truth (GT) model.
+The original GT codebase is a **read-only reference** at the path in `config/reference_project.toml`.
+Read [PROJECT_RULES.md](PROJECT_RULES.md) before doing anything.
+
+## Layout
+
+| Path | Purpose |
+|---|---|
+| `config/` | Workspace config, including the reference project path |
+| `docs/architecture/` | Platform design, operating modes |
+| `docs/research/` | Repository analysis and research reports |
+| `docs/decisions/` | Decision records and proposals to change the reference (need approval) |
+| `tools/integrity/` | Baseline manifest and verification scripts (stdlib only) |
+| `integrity/manifests/` | Baseline manifests of the reference project |
+| `integrity/reports/` | Verification reports |
+| `backend/` | Debugging backend |
+| `frontend/` | Debugging frontend |
+| `adapters/` | Isolated adapters that load or execute reference code (modes 2 and 3) |
+| `experiments/` | Modified model variants, compared against the reference baseline |
+| `schemas/` | Versioned debugging data-exchange schemas |
+| `tests/` | Workspace tests |
+| `integration_package/` | Approved patches, integration and rollback docs |
+| `artifacts/`, `logs/` | Generated outputs (git-ignored) |
+
+## Integrity check
+
+```powershell
+py -I -B tools\integrity\integrity.py manifest         # create a baseline (done once)
+py -I -B tools\integrity\integrity.py verify           # compare the reference with the latest baseline
+py -I -B tools\integrity\integrity.py verify --quick   # size + mtime only, no hashing
+```
+
+Run these from the workspace root. They only read the reference and refuse to write inside it.

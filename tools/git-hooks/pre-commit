@@ -1,0 +1,13 @@
+#!/bin/sh
+# Blocks commits in the workspace if the read-only reference project has changed
+# since the baseline (quick check: structure, size, mtime). See PROJECT_RULES.md section 6.
+cd "$(git rev-parse --show-toplevel)" || exit 1
+if command -v py >/dev/null 2>&1; then PY="py"; else PY="python"; fi
+$PY -I -B tools/integrity/integrity.py verify --quick --allow-missing
+status=$?
+if [ $status -ne 0 ]; then
+  echo ""
+  echo "COMMIT BLOCKED: the reference project differs from the baseline."
+  echo "Investigate integrity/reports/ before continuing (PROJECT_RULES.md section 6)."
+fi
+exit $status

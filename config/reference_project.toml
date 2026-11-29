@@ -1,0 +1,30 @@
+# Reference (original) Ground Truth project.
+# This path is READ-ONLY. No tool in this workspace may write inside it.
+# See PROJECT_RULES.md.
+
+[reference]
+path = 'C:\Users\aneesh\work\projects\collection\project'
+read_only = true
+
+# The reference contains a .git directory with no commits (HEAD -> refs/heads/master, no refs).
+# Never run git commands with the reference as the working tree: even `git status`
+# can rewrite .git/index. Reading .git files directly is allowed.
+has_git_metadata = true
+
+# Primary GT model configuration (owner-confirmed starting point), relative to `path`.
+gt_model_config = 'xtorch_usecases/src/xtorch_usecases/multimodal/configs/model/sparse_detection_temporal_ground_truth/model.py'
+gt_model_config_function = 'get_run_config_loomy_temporal_gt'
+
+# Note: the reference already ships __pycache__ (*.cpython-312.pyc) files. They are part of
+# the baseline; any NEW or changed .pyc means something imported reference code in-place.
+
+[integrity]
+baseline_dir = 'integrity/manifests'
+reports_dir = 'integrity/reports'
+
+[execution]
+# Operating modes (see docs/architecture/OPERATING_MODES.md):
+#   1 = offline analysis only (current)
+#   2 = external subprocess execution, outputs redirected into this workspace
+#   3 = enhanced instrumentation via external adapters/hooks (approval may be needed)
+allowed_mode = 1
