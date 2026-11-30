@@ -20,7 +20,8 @@ import sys
 from pathlib import Path
 
 WS = Path(__file__).resolve().parents[2]
-SUITES = ["tests/test_integrity.py", "tests/backend", "tests/capture", "tests/integration", "tests/live"]
+SUITES = ["tests/test_integrity.py", "tests/backend", "tests/capture", "tests/integration", "tests/live",
+          "tests/loomy_direct"]
 ENV = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
 
 
