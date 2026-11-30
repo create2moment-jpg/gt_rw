@@ -1,0 +1,164 @@
+# Scale profiles for the synthetic run generator (tools/synth/make_synthetic_run.py --scale <name> [--set key=value]).
+#
+#   .venv\Scripts\python.exe -I -B tools\synth\make_synthetic_run.py --out artifacts\runs\synth_real --scale real
+#   .venv\Scripts\python.exe -I -B tools\synth\make_synthetic_run.py --out artifacts\runs\synth_real_long --scale real --set frames=500 --set sequences=4
+#   .venv\Scripts\python.exe -I -B tools\synth\make_synthetic_run.py --out artifacts\runs\synth_dense --scale real --set lidar.points=400000
+#
+# Every profile starts from [base] and the tables of the profiles named in `inherits` (in order), then its own keys;
+# --set overrides come last (dotted keys, TOML values: --set cameras.images=false, --set radar.generations='["gen7"]').
+# Unknown keys are rejected. The numbers below are nominal sensor / scene parameters chosen to give production-like
+# sizes and distributions; they are not measurements (features/synthetic_runs.md, tools/synth/compare_to_real.py).
+
+[base]
+description = ""
+legacy = false            # true: the original stdlib generator (today's sizes; byte-identical to running without --scale)
+backend = "numpy"         # numpy (scale pipeline) | stdlib (only with legacy = true)
+model = "gt"              # gt | release | nontemporal | explain | online | online_1v5r | none (sensors + GT only)
+variant = "a"             # a baseline | b improved | c online (error-injection rates of the simulated model)
+sequences = 2
+frames = 20
+dt = 0.467                # s between frames (real GT frames: FC1 target stream at 30 Hz / 14)
+no_gt = false             # frames with empty gt (sensors still see the objects)
+sensors = true            # lidar / radar points (schema 1.2)
+classes = ["PassengerCar", "LargeVehicle", "Pedestrian", "RidableVehicle"]   # names of internal classes 0..3
+workers = 0               # processes; 0 = auto (os.cpu_count() - 1, capped by free RAM / memory_per_worker_mb), 1 = in-process
+memory_per_worker_mb = 0  # 0 = estimate from the profile (frame size); used to cap the automatic worker count
+parallel = "auto"         # auto | frames (model in the main process, frames in workers) | sequences (one sequence per worker)
+lidar_dtype = "f32"       # f32 | f16 (legacy profiles)
+format = "bundle"         # bundle (gtdebug run) | loomy (synthetic Loomy-layout dataset, see scale_synth.write_loomy)
+
+[base.scene]
+kinds = ["urban", "suburban", "highway"]   # cycled per sequence
+lanes = { urban = 2, suburban = 1, highway = 3 }   # lanes per direction
+vehicles_per_km_lane = { urban = 7.0, suburban = 5.0, highway = 6.0 }
+parked_per_km_side = { urban = 10.0, suburban = 6.0, highway = 0.0 }
+pedestrians_per_km = { urban = 12.0, suburban = 6.0, highway = 0.0 }
+cyclists_per_km = { urban = 3.0, suburban = 2.0, highway = 0.0 }
+truck_fraction = 0.16     # share of moving vehicles that are LargeVehicle
+van_fraction = 0.1        # share of PassengerCar that are vans (bigger boxes)
+ignore_fraction = 0.06    # objects labelled as ignore regions (moving IgnoreArea boxes)
+manual_fraction = 0.5
+speed = [7.0, 12.5]       # ego cruise speed range, m/s
+max_lat_acc = 2.5         # m/s^2, sets the cornering speed (and so the yaw rate) in curves
+turns = true              # curves and intersection turns (fast yaw)
+sharp_turn_p = 0.35       # probability that a segment is a 90-degree intersection turn (radius 12-25 m)
+building_density = { urban = 0.7, suburban = 0.45, highway = 0.0 }
+tree_density = { urban = 0.5, suburban = 0.8, highway = 0.35 }
+
+[base.cameras]
+set = "gt5"               # gt5 (4 TV deformed cylinder + FC1 cylinder) | fc1 (1v5r) | legacy (480x270 synthetic)
+images = true
+scale = 1.0               # resolution factor (native: TV 1536x1536, FC1 2304x1280)
+png_level = 1             # zlib level of the PNGs (the real data is JPEG q80; no JPEG encoder in the stdlib)
+png_filter = "up"         # up | none
+noise = 0                 # +-amplitude of per-pixel noise (0 = flat shading; noise makes PNGs much larger)
+
+[base.lidar]
+enabled = true
+points = 370000           # target returns per frame (sets the azimuth step); 0 = use azimuth_step_deg
+azimuth_step_deg = 0.1
+return_rate = 0.62        # expected share of rays with a return (sets the columns for `points`)
+rings = "vls128"          # vls128 | legacy30 | uniform:<n>:<min_deg>:<max_deg>
+mount = [1.3, 0.0, 1.9]
+max_range = 220.0
+max_points = 460800       # loader cap (first N points)
+r0_base = 95.0            # detection range scale: p = exp(-(r / (r0_base + r0_per_refl * refl))^2)
+r0_per_refl = 1.5
+range_noise = 0.02
+dropout = 0.01
+no_return = "drop"        # drop | origin (no-return rays as zero-intensity points at the sensor)
+delta_t = "nan"           # nan (as the GT loader delivers it, F-58) | scan (rolling-scan time)
+time_offset_ms = 12.5     # point_time_offset of the motion-compensated scan
+fields = ["x", "y", "z", "intensity", "delta_t", "point_time_offset"]
+tags = true               # synthetic.s0.lidar.points.tag
+
+[base.radar]
+enabled = true
+generations = ["gen5", "gen7"]   # cycled per sequence (gen5: 13 fields, 6 radars; gen7: 15 fields, 9 radars)
+devices = "full"          # full | 5r (front + 4 corners, the 1v5r set)
+points = { gen5 = 29000, gen7 = 118000 }   # accumulated points per frame before the loader cap
+max_points = 100000       # loader cap (first N points)
+scans = { gen5 = 9, gen7 = 6 }
+period = { gen5 = 0.066, gen7 = 0.1 }
+tags = true
+
+[profiles.tiny]
+description = "fast development: the original stdlib generator at today's sizes (480x270 images, 30-ring lidar ~20k points, ~1k radar points)"
+legacy = true
+backend = "stdlib"
+dt = 0.1
+sequences = 2
+frames = 40
+classes = ["car", "truck", "pedestrian", "cyclist"]
+
+[profiles.dev]
+description = "medium: half-resolution cameras, 64-ring lidar ~90k points, radar gen5/gen7 at a quarter of the real counts"
+sequences = 2
+frames = 30
+[profiles.dev.cameras]
+scale = 0.5
+[profiles.dev.lidar]
+points = 90000
+rings = "uniform:64:-25:15"
+[profiles.dev.radar]
+points = { gen5 = 7500, gen7 = 30000 }
+max_points = 25000
+
+[profiles.real]
+description = "real scale: one GT sequence = 60 frames at 0.467 s (~2.14 Hz); 5 native-resolution cameras, 128-ring lidar ~370k points, radar gen5 ~29k / gen7 100k points, GT model dims"
+sequences = 1
+frames = 60
+
+[profiles.stress]
+description = "stress: 10 real GT sequences (60 frames each, 10x the frames) with 2x lidar points; for the target machine"
+inherits = ["real"]
+sequences = 10
+[profiles.stress.lidar]
+points = 740000
+max_points = 921600
+
+[profiles.tiny_1v5r]
+description = "1v5r fast: the original generator's online profile (FC1 480x270 + 5 radars, 15 Hz, no GT)"
+legacy = true
+backend = "stdlib"
+model = "online"
+variant = "c"
+dt = 0.0667
+no_gt = true
+sequences = 1
+frames = 60
+classes = ["car", "truck", "pedestrian", "cyclist"]
+
+[profiles.dev_1v5r]
+description = "1v5r medium: FC1 at half resolution + 5 gen7 radars, 15 Hz, no GT, documented 1v5r slots"
+model = "online_1v5r"
+variant = "c"
+dt = 0.0667
+no_gt = true
+sequences = 1
+frames = 150
+[profiles.dev_1v5r.cameras]
+set = "fc1"
+scale = 0.5
+[profiles.dev_1v5r.lidar]
+enabled = false
+[profiles.dev_1v5r.radar]
+generations = ["gen7"]
+devices = "5r"
+points = { gen5 = 7500, gen7 = 15000 }
+
+[profiles.real_1v5r]
+description = "1v5r real scale: one online sequence = 450 frames at 15 Hz; FC1 2304x1280 + 5 gen7 radars (~65k points), no GT, 32 radar | 256 learned | 192 memory slots"
+model = "online_1v5r"
+variant = "c"
+dt = 0.0667
+no_gt = true
+sequences = 1
+frames = 450
+[profiles.real_1v5r.cameras]
+set = "fc1"
+[profiles.real_1v5r.lidar]
+enabled = false
+[profiles.real_1v5r.radar]
+generations = ["gen7"]
+devices = "5r"
