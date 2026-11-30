@@ -1,0 +1,44 @@
+# GT Workbench training probe (W27). Read by GtWorkbenchProbe(config_file=...); keyword overrides from
+# trainer.callbacks.GtWorkbenchProbe.<key>=<value> win over this file. All keys: gtdebug_capture/probe/config.py.
+
+[training_probe]
+enabled = false                 # the flag: nothing is probed unless this is true
+# training_run_id = "gt_run_42" # default: <logger name>_v<version>_<start time>
+# output_root = "/data/gt_workbench_cache/bundles"   # default: W24 cache resolver, else <gtdebug.toml output>/artifacts/runs
+# training_log = "gt_run_42"    # name of this run's Lightning log folder in the workbench (artifacts/training/<name>)
+
+# when
+every_n_steps = 2000            # after the optimizer step; 0 = off
+on_checkpoint = true            # deferred to the next batch start: exactly the checkpointed weights
+at_train_start = false
+at_train_end = true
+
+# what: a small Loomy split of hard cases (preferred; cached on CPU after the first probe) ...
+config_name = "sparse_detection_temporal_ground_truth_loomy"
+split = "TINY_VAL"
+sequences = "5"                 # names (comma-separated) or a count
+frames_per_sequence = 8
+warmup_frames = 8               # frames before the probe frames that only warm up the temporal memory
+# data_root = "/data/probe_set/dyo_ground_truth_loomy"
+# overrides = ["loomy_data_config.local_dataset_version=3"]
+# ... or a fixed list (then split/sequences select the data module only):
+# [[training_probe.frames]]
+# sequence = "r0_Q807_20251007_121234"
+# frame = 40
+
+level = "standard"              # minimal | standard | detailed
+explain_frames = 5              # the first k probe frames also get explain tensors
+explain_flags = ["logits", "topk", "contrib"]   # + "matching", "dn" (larger); attrib is not allowed in training
+
+# bounds
+max_probes = 50                 # bundles kept per training run (uniform thinning; first / last / checkpoints kept)
+max_seconds = 600.0             # warn above this (other ranks wait in their next all-reduce meanwhile)
+disable_after_failures = 3
+cache_batches = true
+max_cached_mb = 4096.0
+restore_buffers = true
+verify_params = true
+
+# what the loss saw (one training batch, no extra forward); 0 = off
+batch_snapshot_every_n_steps = 0
+batch_snapshot_max_elems = 2

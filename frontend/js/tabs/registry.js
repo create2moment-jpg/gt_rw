@@ -59,6 +59,7 @@ export const TABS = [
   { id: 'whatif', label: 'What-if', short: 'WI', key: '', title: 'Live what-if replay: drop sensors, clear memory, move/inject queries, thresholds, stride, pose/calibration, attention blocks; result + diff vs baseline', load: () => import('./ext/whatif.js') },
   { id: 'recorder', label: 'Flight Recorder', short: 'FR', key: '', title: 'Flight recorder: trigger events across a long or GT-less run, windows, per-trigger stats; follow a run that is still being written', load: () => import('./ext/recorder.js') },
   { id: 'resources', label: 'Resources', short: 'RS', key: '', title: 'Data cache and resource management: disk / RAM / browser usage per layer and run, prefetch, limits, clear with dry run, pins', load: () => import('./ext/resources.js') },
+  { id: 'trainprobe', label: 'Training timeline', short: 'TT', key: '', title: 'Training probe: probe bundles over training steps with the loss curves, metric-over-steps, per-object evolution, when learned / when an FP appeared, step A vs B trace diff', load: () => import('./ext/trainprobe.js') },
 ];
 
 export const TAB_IDS = TABS.map((t) => t.id);

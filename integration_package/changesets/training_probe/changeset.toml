@@ -1,0 +1,28 @@
+# Training probe (W27): a Lightning callback that probes the model during training, delivered into gt_workbench/.
+# Build:  py -I -B tools\integration\make_patch.py build training_probe
+# Requires the capture_adapter change set (gt_workbench/gtdebug_capture/ + gtdebug.toml) applied first.
+
+title = "GT Workbench training probe (GtWorkbenchProbe callback + launcher) in gt_workbench/"
+version = "0.1.0"
+# draft -> ready (reviewed in the workspace) -> approved (owner) -> applied
+status = "ready"
+
+# Additive only: every target is a new file below gt_workbench/, so no decision record is needed.
+# The training config is reached through its own config-driven callback table (trainer.callbacks, see
+# INTEGRATION.md); no existing reference file is edited.
+
+[[files]]
+source = "adapters/capture/gtdebug_capture/probe"
+target = "gt_workbench/gtdebug_capture/probe"
+
+[[files]]
+source = "integration_package/changesets/training_probe/deliver/gt_workbench_train_probe.py"
+target = "gt_workbench/gt_workbench_train_probe.py"
+
+[[files]]
+source = "integration_package/changesets/training_probe/deliver/training_probe.toml"
+target = "gt_workbench/training_probe.toml"
+
+[[files]]
+source = "integration_package/changesets/training_probe/deliver/TRAINING_PROBE.md"
+target = "gt_workbench/TRAINING_PROBE.md"
