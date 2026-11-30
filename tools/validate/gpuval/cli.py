@@ -52,6 +52,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     m.add_argument("--allow-data-read-from-reference", dest="allow_data_read_from_reference", action="store_true")
     m.add_argument("--config-1v5r", dest="config_1v5r", default=None, help="a 1v5r config (E4, R3, S6, S1 rate)")
     m.add_argument("--checkpoint-1v5r", dest="checkpoint_1v5r", default=None)
+    lid = m.add_mutually_exclusive_group()
+    lid.add_argument("--has-lidar", dest="has_lidar", action="store_true", default=None,
+                     help="the main config has the reference lidar (default: guessed from the config name)")
+    lid.add_argument("--no-lidar", dest="has_lidar", action="store_false",
+                     help="the main config is camera + radar only (lidar checks SKIP)")
     m.add_argument("--python", default=None, help="model environment interpreter for the children (default: this one)")
     m.add_argument("--overrides", nargs="*", action="extend", default=[],
                    help="extra key=value config overrides (all captures); added to the defaults file's overrides")

@@ -50,3 +50,19 @@ def test_real_cli_reads_repo_file_and_opt_out():
     assert a.config_name == "sparse_detection_temporal_ground_truth_loomy"
     assert any(f.endswith("validation.toml") for f in a.defaults_files)
     assert cli.parse_args(["--dry-run", "--no-defaults-file"]).defaults_files == []
+
+
+def test_lidar_guess_and_override():
+    from gpuval.stages import data as D  # pyrefly: ignore[missing-import]
+
+    class R:
+        def __init__(self, **kw):
+            self.s = argparse.Namespace(**kw)
+
+    assert D.config_has_lidar(R(config_name="sparse_detection_temporal_ground_truth_loomy", has_lidar=None))
+    assert not D.config_has_lidar(R(config_name="sparse_detection_temporal_1v5r_loomy_trifocal", has_lidar=None))
+    assert not D.config_has_lidar(R(config_name="sparse_detection_temporal_ground_truth_loomy_camera_only",
+                                    has_lidar=None))
+    assert D.config_has_lidar(R(config_name="sparse_detection_temporal_1v5r_loomy", has_lidar=True))
+    a = cli.parse_args(["--dry-run", "--no-lidar"])
+    assert a.has_lidar is False and cli.parse_args(["--dry-run"]).has_lidar is None
