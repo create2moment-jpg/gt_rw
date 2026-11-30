@@ -130,7 +130,9 @@ class LoomyProbeSource:
         planner = WindowPlanner(self.cfg)
         self.windows = planner.windows  # live: the runner looks a window up when its first frame arrives
         try:
-            for batch in dm.predict_dataloader():
+            from ..run_capture import prepare_batches  # REL_ODOM etc.: datamodule batch hook, once per batch
+
+            for batch in prepare_batches(dm, dm.predict_dataloader()):
                 meta = batch[InputDataId.FRAME_META][ValueKey.DATA]
                 seq, frame = str(meta.sequence_name[0]), int(meta.frame_idx[0])
                 w = planner.window_for(seq)

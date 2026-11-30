@@ -430,7 +430,7 @@ def iterate_batches(config: Any, args: argparse.Namespace):
     cap = getattr(args, "max_wall_s", None)
     t_start = time.monotonic()
     try:
-        for batch in dm.predict_dataloader():
+        for batch in prepare_batches(dm, dm.predict_dataloader()):
             if wall_cap_reached(t_start, cap):
                 args.wall_capped_s = round(time.monotonic() - t_start, 1)
                 print(f"--max-wall-s {cap:g}: stopping after {total} frames ({args.wall_capped_s} s)", flush=True)
@@ -502,11 +502,50 @@ def wall_cap_note(args: Any) -> str | None:
             "frames captured until then (the run is complete up to that frame)")
 
 
-def transfer(module: Any, batch: Any, device: Any) -> Any:
-    """Lightning's batch transfer sequence (on_before_batch_transfer -> transfer_batch_to_device -> on_after)."""
-    batch = module.on_before_batch_transfer(batch, 0)
-    batch = module.transfer_batch_to_device(batch, device, 0)
-    return module.on_after_batch_transfer(batch, 0)
+# The datamodule of the batches being iterated (set by iterate_batches / prepare_batches). Lightning calls a batch
+# transfer hook on the DATAMODULE when the datamodule overrides it, else on the LightningModule (trainer connector
+# precedence). The Loomy datamodule overrides on_before_batch_transfer to run the stateful RelativeOdometryProcessor
+# (xtorch_common/datasets/loomy/data_module.py:84-86, 498-505), which adds InputDataId.REL_ODOM; without it the
+# temporal heads fail with KeyError REL_ODOM (sparse_detection/head.py:737).
+_ACTIVE_DM: Any = None
+
+
+def hook_owner(datamodule: Any, module: Any, name: str) -> Any:
+    """The object whose ``name`` hook Lightning would call: the datamodule if it overrides it, else the module."""
+    if datamodule is not None and is_overridden_hook(datamodule, name):
+        return datamodule
+    return module
+
+
+def is_overridden_hook(obj: Any, name: str) -> bool:
+    """True if ``type(obj).name`` is defined below the Lightning base classes (i.e. overridden by user code)."""
+    for klass in type(obj).__mro__:
+        if name in klass.__dict__:
+            mod = klass.__module__ or ""
+            return not (mod.startswith("lightning") or mod.startswith("pytorch_lightning"))
+    return False
+
+
+def prepare_batches(datamodule: Any, batches: Any) -> Any:
+    """Apply the datamodule's on_before_batch_transfer exactly once per batch, in loader order (it is stateful:
+    relative odometry vs the previous frame). Batches stay on the CPU; ``transfer`` does the rest."""
+    global _ACTIVE_DM
+    _ACTIVE_DM = datamodule
+    apply = is_overridden_hook(datamodule, "on_before_batch_transfer")
+    for batch in batches:
+        yield datamodule.on_before_batch_transfer(batch, 0) if apply else batch
+
+
+def transfer(module: Any, batch: Any, device: Any, datamodule: Any = None) -> Any:
+    """Lightning's batch transfer sequence (on_before_batch_transfer -> transfer_batch_to_device -> on_after), with
+    Lightning's datamodule-over-module hook precedence. A datamodule on_before_batch_transfer has already been applied
+    once per batch by prepare_batches (it is stateful), so it is not repeated here (equivalence passes call transfer
+    twice per frame)."""
+    dm = datamodule if datamodule is not None else _ACTIVE_DM
+    if hook_owner(dm, module, "on_before_batch_transfer") is module:
+        batch = module.on_before_batch_transfer(batch, 0)
+    batch = hook_owner(dm, module, "transfer_batch_to_device").transfer_batch_to_device(batch, device, 0)
+    return hook_owner(dm, module, "on_after_batch_transfer").on_after_batch_transfer(batch, 0)
 
 
 def extract_gt(batch: Any) -> tuple[list[dict], int]:
