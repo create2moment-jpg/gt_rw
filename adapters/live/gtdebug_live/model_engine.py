@@ -36,8 +36,10 @@ Not possible head-only (clear error): calibration perturbation (sensor features 
 """
 from __future__ import annotations
 
+import contextlib
 import math
-from collections.abc import Sequence
+import os
+from collections.abc import MutableMapping, Sequence
 from typing import Any
 
 from . import ego as EGO
@@ -339,7 +341,8 @@ class FrameCache:
 
     def __init__(self, engine: ModelEngine) -> None:
         self.e = engine
-        self.frames: dict[tuple[str, int], dict] = {}
+        # plain dict (cache_device cpu / cuda), or the W29 TieredHeadCache (GPU -> pinned host -> disk, "auto")
+        self.frames: MutableMapping[tuple[str, int], dict] = engine.tier if engine.tier is not None else {}
         self.chain_ok: dict[str, bool] = {}
         self.ego: dict[tuple[str, int], tuple[list, float]] = {}  # recorded rel_odometry (pose, dt) of every frame
 
@@ -362,8 +365,16 @@ class ModelEngine:
 
     def __init__(self, *, run_id: str, module: Any, head: Any, hooks: Any, args: Any, config: Any,
                  info: dict | None = None, guard: Any = None, autocast: Any = None, device: Any = None,
-                 cache_device: str = "cpu", batches=None) -> None:
+                 cache_device: str = "cpu", batches=None, tier: Any = None, hw: dict | None = None,
+                 sync: Any = None) -> None:
         self.run_id = run_id
+        self.tier = tier                 # TieredHeadCache (cache_device "auto") or None
+        self.hw = dict(hw or {})         # hardware plan (hwprofile.plan) for describe() / batch / timeouts
+        self.sync = sync                 # torch.cuda.synchronize of the device (None on CPU)
+        self.replay_batch_plan = int(self.hw.get("replay_batch", 1) or 1)
+        self.replay_batch_cap: int | None = None
+        self.gpu_stats: dict[str, Any] = {"oom_retries": 0, "oom_failures": 0, "stuck": 0}
+        self.unhealthy: str | None = None
         self.module, self.head, self.hooks, self.args, self.config = module, head, hooks, args, config
         self.fh = head._fusion_head
         self.info = info
@@ -377,7 +388,62 @@ class ModelEngine:
 
     def describe(self) -> dict:
         return {"engine": self.name, "run": self.run_id, "unsupported": MODEL_UNSUPPORTED, "notes": MODEL_NOTES,
-                "guard": "parameter fingerprint after every replay (gtdebug_capture.explain.attrib)"}
+                "guard": "parameter fingerprint after every replay (gtdebug_capture.explain.attrib)",
+                "hardware": self.guard_status()}
+
+    # ---- GPU guard (W29 / memory + hang guard) ---------------------------------------------------------------
+    @property
+    def replay_batch(self) -> int:
+        """Effective replay batch: the hardware plan, lowered by a guard cap (never raised above the plan)."""
+        b = self.replay_batch_plan
+        return max(1, min(b, self.replay_batch_cap) if self.replay_batch_cap else b)
+
+    def guard_status(self) -> dict:
+        return {"plan": {k: v for k, v in self.hw.items() if k != "reasons"}, "reasons": self.hw.get("reasons", {}),
+                "replay_batch": self.replay_batch, "replay_batch_cap": self.replay_batch_cap,
+                "cache_device": self.cache_device, "cache": self.tier.status() if self.tier is not None else
+                {"entries": len(self.cache.frames)}, "gpu": dict(self.gpu_stats), "unhealthy": self.unhealthy}
+
+    def guard_control(self, body: dict) -> dict:
+        """POST /v1/guard: {replay_batch_cap: int | null, release_vram: bool} (from the workbench guard)."""
+        out: dict[str, Any] = {}
+        if "replay_batch_cap" in body:
+            v = body["replay_batch_cap"]
+            self.replay_batch_cap = None if v is None else max(1, int(v))
+            out["replay_batch"] = self.replay_batch
+        if body.get("release_vram"):
+            out["released_mb"] = round(self._release_vram() / 2**20, 1)
+        return {**out, "status": self.guard_status()}
+
+    def _release_vram(self) -> int:
+        n = self.tier.release_gpu() if self.tier is not None else 0
+        with contextlib.suppress(Exception):
+            import torch
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        return n
+
+    def _guarded(self, run: Any) -> Any:
+        """Run one replay under the GPU guards: CUDA OOM -> release cached VRAM, retry (batch halving down to 1)
+        -> clean 503; a replay whose GPU work does not finish within cuda_sync_timeout_s marks the engine unhealthy."""
+        from .sessions import SessionError
+        from .vram_tier import ReplayOOM, ReplayStuck, oom_retry, sync_with_timeout
+
+        if self.unhealthy:
+            raise SessionError(f"model engine unhealthy: {self.unhealthy}; restart the model server", 503,
+                               "engine_unhealthy")
+        try:
+            out = oom_retry(lambda _b: run(), self.replay_batch, on_oom=self._release_vram, stats=self.gpu_stats)
+            if self.sync is not None:
+                sync_with_timeout(self.sync, float(self.hw.get("cuda_sync_timeout_s", 30)))
+            return out
+        except ReplayOOM as e:
+            self.gpu_stats["oom_failures"] += 1
+            raise SessionError(str(e), 503, "gpu_out_of_memory") from e
+        except ReplayStuck as e:
+            self.gpu_stats["stuck"] += 1
+            self.unhealthy = str(e)
+            raise SessionError(f"{e}; the engine is marked unhealthy", 503, "engine_unhealthy") from e
 
     def unsupported(self, seq: str) -> dict:
         u = dict(MODEL_UNSUPPORTED)
@@ -465,17 +531,20 @@ class ModelEngine:
                 rel = new
         if rel is not None:  # only the relative odometry of the head input changes, never the encoders' features
             inp = inp._replace(rel_odometry=_rel_from(inp, rel[0], rel[1]))
-        mem = tree_clone(memory if memory is not None else _to(cached["mem"], self.device))
-        self.hooks.reset_frame()
         row = _single_attrib_row(plan)
         n = int(self.info["num_slots"])
-        with torch.no_grad(), self.autocast:
-            if row is not None:  # exactly the attribution replay of the capture (reused, not re-implemented)
-                with _Interventions(self.fh, [row], num_slots=n):
-                    out = self.fh(inp, mem)
-            else:
+
+        def run() -> Any:
+            mem = tree_clone(memory if memory is not None else _to(cached["mem"], self.device))
+            self.hooks.reset_frame()
+            with torch.no_grad(), self.autocast:
+                if row is not None:  # exactly the attribution replay of the capture (reused, not re-implemented)
+                    with _Interventions(self.fh, [row], num_slots=n):
+                        return self.fh(inp, mem)
                 with LiveHooks(self.fh, plan, num_slots=n):
-                    out = self.fh(inp, mem)
+                    return self.fh(inp, mem)
+
+        out = self._guarded(run)
         raw = self.hooks.pop_frame()
         guard = self.guard.check("replay")
         return {"raw": raw, "guard": guard}, out[2]
@@ -502,6 +571,8 @@ class ModelEngine:
         mem_in = None
         for k, f in enumerate(frames):
             cached = self.cache.frames[(seq, f)]
+            if self.tier is not None and k + 1 < len(frames):   # overlap the next frame's host -> GPU copy
+                self.tier.prefetch((seq, frames[k + 1]), protect=(seq, f))
             rel = None
             if k > 0 and stride > 1:
                 rel = stride_rel(self.cache.ego, seq, frames[k - 1], f)
@@ -603,6 +674,29 @@ def _memory_points(mem: Any, n: int) -> tuple[list, list | None] | None:
     return pts, (v[0, :n].double().cpu().tolist() if v is not None else None)
 
 
+def _hardware_setup(args: Any, device: Any, run_dir: Any) -> tuple[dict, Any, Any]:
+    """(hardware plan, TieredHeadCache or None, cuda synchronize or None) for build_engine."""
+    import torch
+
+    from .hwprofile import plan
+    hw: dict[str, Any]
+    try:
+        hw = plan()
+    except Exception as e:   # detection must never stop the model server
+        hw = {"error": f"{type(e).__name__}: {e}", "replay_batch": 1, "vram_budget_bytes": 0, "host_budget_bytes": 0,
+              "min_free_vram_bytes": 1536 * 2**20, "cuda_sync_timeout_s": 30.0}
+    cuda = device.type == "cuda" and torch.cuda.is_available()
+    sync = (lambda: torch.cuda.synchronize(device)) if cuda else None
+    tier = None
+    if getattr(args, "cache_device", "cpu") == "auto":
+        from .vram_tier import TieredHeadCache, TorchOps
+        disk = os.path.join(str(run_dir), "head_cache") if run_dir else None
+        tier = TieredHeadCache(TorchOps(device), vram_budget_bytes=int(hw.get("vram_budget_bytes", 0)) if cuda else 0,
+                               host_budget_bytes=max(int(hw.get("host_budget_bytes", 0)), 2 * 2**30),
+                               min_free_vram_bytes=int(hw.get("min_free_vram_bytes", 0)), disk_dir=disk, pinned=cuda)
+    return hw, tier, sync
+
+
 def build_engine(args: Any) -> tuple[ModelEngine, dict]:
     """Load the model like ``run_capture.main`` and return (engine, layout info). GPU machine only."""
     import torch
@@ -628,7 +722,18 @@ def build_engine(args: Any) -> tuple[ModelEngine, dict]:
     path, head = heads[tid]
     hooks = CaptureHooks(backend.model, level="standard", head=head, head_path=path)
     hooks.register()
-    autocast, _precision = rc.autocast_context(config, args.device, args.no_autocast)
+    autocast, precision = rc.autocast_context(config, args.device, args.no_autocast)
+    hw, tier, sync = _hardware_setup(args, device, run_dir)
+    want = getattr(args, "precision_mode", "auto")
+    if not args.no_autocast and str(args.device).startswith("cuda") and want != "config":
+        from .hwprofile import autocast_for, clamp_precision
+        if want == "auto":   # the config's precision, lowered to what the GPU supports (bf16 -> fp16 -> fp32)
+            eff, why = clamp_precision(str(precision), hw.get("compute_cap"))
+        else:
+            eff, why = want, f"--live-precision {want}"
+        autocast = autocast_for(eff, args.device)
+        hw.setdefault("reasons", {})["autocast"] = why
+        hw["autocast"] = eff
     guard = WeightGuard(head)
     seq_ids: dict[str, str] = {}
     taken: set[str] = set()
@@ -641,7 +746,7 @@ def build_engine(args: Any) -> tuple[ModelEngine, dict]:
 
     eng = ModelEngine(run_id=args.run_id or args.config_name, module=module, head=head, hooks=hooks, args=args,
                       config=config, guard=guard, autocast=autocast, device=device, cache_device=args.cache_device,
-                      batches=batches)
+                      batches=batches, tier=tier, hw=hw, sync=sync)
     # model info from one warm-up frame (same fields as the capture manifest)
     first_seq = None
     for name, _idx, batch in rc.iterate_batches(config, args):

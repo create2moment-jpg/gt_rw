@@ -20,11 +20,68 @@ import heapq
 import itertools
 import threading
 import time
+import weakref
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
 Item = Callable[[Callable[[], bool]], Any]
+
+# Memory / hang guard (gtdebug_backend.guard) caps, applied to every Prefetcher: ``ahead_cap`` limits the read-ahead
+# depth (min(configured, cap); None = configured), ``paused`` stops new read-ahead. set_pressure() restores exactly
+# the configured depth when called with None / False.
+_PRESSURE: dict[str, Any] = {"ahead_cap": None, "paused": False}
+_INSTANCES: weakref.WeakSet = weakref.WeakSet()
+
+
+def set_pressure(ahead_cap: int | None = None, paused: bool = False) -> None:
+    _PRESSURE["ahead_cap"] = None if ahead_cap is None else max(0, int(ahead_cap))
+    _PRESSURE["paused"] = bool(paused)
+    if paused:
+        for p in list(_INSTANCES):
+            p.cancel(None)
+
+
+def clear_all() -> None:
+    for p in list(_INSTANCES):
+        p.clear()
+
+
+JOB_DEADLINE_S = 60.0
+
+
+def _guard_job(label: str) -> Any:
+    """Deadline + hang attribution of one read-ahead task (memory / hang guard); a no-op when unavailable."""
+    try:
+        from ..guard import background_job
+        return background_job("prefetch", JOB_DEADLINE_S, label)
+    except Exception:
+        return contextlib.nullcontext()
+
+
+def _guard_token() -> Any:
+    try:
+        from ..guard import current
+        return current()
+    except Exception:
+        return None
+
+
+def hardware_defaults() -> dict:
+    """Prefetcher keyword arguments from the hardware policy (W29) for a caller without explicit limits.
+
+    Read-only: ``Prefetcher(**hardware_defaults())``. The Settings registry's hardware layer feeds the same values
+    into config limits (resources.prefetch.*), which win whenever they are set.
+    """
+    out = {"frames_ahead": 3, "frames_behind": 1, "workers": 2}
+    try:
+        from .. import hardware as H
+        out["frames_ahead"] = int(H.effective("resources.prefetch.frames_ahead", default=3))
+        out["frames_behind"] = int(H.effective("resources.prefetch.frames_behind", default=1))
+        out["workers"] = int(H.effective("resources.prefetch.workers", default=2))
+    except Exception:
+        pass
+    return out
 
 
 def window(frame: int, n_frames: int, ahead: int, behind: int) -> list[int]:
@@ -70,6 +127,7 @@ class Prefetcher:
         self._surplus = 0
         self._want_workers = 1
         self.set_workers(workers)
+        _INSTANCES.add(self)
 
     # ------------------------------------------------------------------ config
     def set_workers(self, n: int) -> None:
@@ -113,7 +171,10 @@ class Prefetcher:
     # ------------------------------------------------------------------ planning
     def focus(self, context: str, frame: int, n_frames: int, items_of: Callable[[int], list[Any]]) -> dict:
         """Queue read-ahead around ``frame``; cancels the context's previous window (except overlapping frames)."""
-        frames = window(frame, n_frames, self.ahead, self.behind) if self.enabled else []
+        cap = _PRESSURE["ahead_cap"]
+        ahead = self.ahead if cap is None else min(self.ahead, cap)
+        behind = self.behind if cap is None else min(self.behind, cap)
+        frames = window(frame, n_frames, ahead, behind) if self.enabled and not _PRESSURE["paused"] else []
         with self._cv:
             self.counters["focus"] += 1
             gen = self._gen.get(context, 0) + 1
@@ -140,7 +201,8 @@ class Prefetcher:
             self._focus[context] = {"frame": frame, "n_frames": n_frames, "window": frames, "gen": gen,
                                     "t": time.time()}
             self._cv.notify_all()
-        return {"context": context, "frame": frame, "window": frames, "generation": gen}
+        return {"context": context, "frame": frame, "window": frames, "generation": gen,
+                **({"guard": dict(_PRESSURE)} if _PRESSURE["paused"] or cap is not None else {})}
 
     def _push(self, task: _Task) -> None:
         heapq.heappush(self._heap, task)
@@ -198,27 +260,17 @@ class Prefetcher:
                 self._running[ident] = (t.context, t.frame, t.gen)
 
             def cancelled(t: _Task = t) -> bool:
+                if _PRESSURE["paused"]:
+                    return True
+                tok = _guard_token()
+                if tok is not None and (tok.cancelled is not None or tok.expired()):
+                    return True
                 with self._cv:
                     return self._is_stale(t)
 
             try:
-                for it in t.items_of(t.frame):
-                    if cancelled():
-                        with self._cv:
-                            self.counters["cancelled"] += 1
-                        break
-                    with self._cv:  # yield to foreground requests between items
-                        while self._fg > 0 and not self._closed:
-                            self.counters["yielded_to_foreground"] += 1
-                            self._cv.wait(timeout=0.05)
-                    fetched = it(cancelled)
-                    with self._cv:
-                        self.counters["items"] += 1
-                        if fetched:
-                            self.counters["items_fetched"] += 1
-                else:
-                    with self._cv:
-                        self.counters["done"] += 1
+                with _guard_job(f"prefetch {t.context}#{t.frame}"):
+                    self._run_task(t, cancelled)
             except Exception as e:  # a failing item never kills the worker
                 with self._cv:
                     self.counters["errors"] += 1
@@ -227,6 +279,25 @@ class Prefetcher:
                 with self._cv:
                     self._running.pop(ident, None)
                     self._cv.notify_all()
+
+    def _run_task(self, t: _Task, cancelled: Callable[[], bool]) -> None:
+        for it in t.items_of(t.frame):
+            if cancelled():
+                with self._cv:
+                    self.counters["cancelled"] += 1
+                break
+            with self._cv:  # yield to foreground requests between items
+                while self._fg > 0 and not self._closed and not cancelled():
+                    self.counters["yielded_to_foreground"] += 1
+                    self._cv.wait(timeout=0.05)
+            fetched = it(cancelled)
+            with self._cv:
+                self.counters["items"] += 1
+                if fetched:
+                    self.counters["items_fetched"] += 1
+        else:
+            with self._cv:
+                self.counters["done"] += 1
 
     def wait_idle(self, timeout: float = 10.0) -> bool:
         deadline = time.monotonic() + timeout
@@ -251,4 +322,4 @@ class Prefetcher:
                     "queue": [{"context": t.context, "frame": t.frame} for t in sorted(self._heap)[:20]],
                     "running": [{"context": c, "frame": f} for (c, f, _g) in self._running.values()],
                     "foreground_active": self._fg, "contexts": dict(self._focus), "last_error": self.last_error,
-                    **self.counters}
+                    "guard": dict(_PRESSURE), **self.counters}

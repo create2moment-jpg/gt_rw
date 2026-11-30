@@ -122,6 +122,43 @@ speed (the cost is parsing); its value is for a slow or remote source and for ne
 Tests marked "Linux-verified only on the target": `test_resources.ConfigTests.test_posix_case_sensitive` (skipped on
 Windows); the fcntl branch of `FileLock` and `fsync_dir` run only on POSIX.
 
+## Memory guard (owner requirement 2026-11-30: "must not crash or hang")
+
+`backend/gtdebug_backend/guard` (config `config/hardware.toml [guard]`, details in features/hardware_profiles.md).
+The registry budget stays the **soft** limit; on top of it a watchdog thread (every 1.5 s, started by the server main;
+`GTWB_GUARD=0` disables it) samples process RSS, system available RAM (cgroup-aware), VRAM and cache-disk free space:
+
+| Level | When | What happens (mode `auto`, the default) |
+|---|---|---|
+| ok | RSS below baseline + RAM budget | nothing; earlier adjustments are restored step by step |
+| soft | RSS above baseline + budget, or available < 2 x 768 MB | evict LRU caches (effective budget 75 -> 50 -> 25 %), lower read-ahead / warm-up depth |
+| high | RSS above the high-water mark (85 % of the hard ceiling), or available < 768 MB | also pause background studies / materialisation, cap served lidar points (150k -> 50k, header `X-GTWB-Decimated`), lower the model-server replay batch, halve heavy-request slots |
+| shed | RSS above the hard ceiling = min(cgroup limit, total RAM) - max(2 GB, 10 %), or available < 384 MB | clear all RAM caches and the read-ahead queue, cancel running heavy jobs, reject new heavy requests with 503 `memory_pressure` + Retry-After (the OS OOM killer never gets the process) |
+
+- **Controller** (`guard.mode` = advise | auto | auto_aggressive): one knob step per 3 s, restore only at level ok
+  with RAM < 70 % of high-water for 10 s, minimum dwell 10 s per knob, LIFO restore exactly to the configured values
+  (caps are `min(configured, cap)`, never above). Pin a knob (`POST /api/guard/pin`) to keep it untouched. Every
+  change is an event `{kind: adjustment, what, from, to, why, when, revert_condition}` in `/api/guard/advisories`.
+  `advise` changes nothing automatically; `auto_aggressive` applies high-level knobs at soft and clears caches at
+  high. Destructive remedies (clear, cancel) run automatically only at `shed` (or high in auto_aggressive).
+- **Admission control**: heavy request classes (frame_points, aggregate, studies, evidence, explain, trainprobe,
+  export) have slots and a peak-memory estimate (`[guard.classes]`, or the route's own, e.g. `?max=` points x fields x
+  4 B); a request waits at most 10 s for a slot / headroom, else 503 `busy` / `memory_pressure` with the estimate.
+- **Deadlines** per class (interactive 30 s ... evidence 900 s): `guard.checkpoint()` between frames / chunks raises
+  504 `deadline_exceeded` with what was done; client disconnects cancel too. A job past deadline + 15 s is a hang:
+  all thread stacks go to `logs/guard_hangs.log` and into `/api/guard` (Diagnostics), the job is cancelled (an
+  asynchronous exception in a hung pure-Python request thread), and a background feature (prefetch / warm) that hangs
+  3 times is stopped until `POST /api/guard/actions/reset`.
+- **Advisor**: RSS / available / VRAM / disk-free slopes with time-to-level, request queue growth, interactive p95 vs
+  baseline, jobs past 50 / 80 % of their deadline, saturated slots, the guard thread running late (GIL starvation);
+  advisories `{id, severity, title, detail, predicted_at, actions: [{id, label, effect, endpoint, payload}]}` resolve
+  themselves 6 s after the condition clears.
+- **Streaming**: sequence-wide aggregates process frame by frame; a 450-frame sequence summary stays within a fixed
+  traced-memory bound with the RAM budget injected small (tests/backend/test_hardware_guard.py).
+- Status fields for the Resources / Diagnostics tabs: registry `status()["guard"]` (level, mode, counts: evictions,
+  sheds, cancelled jobs, hangs, OOM retries; rejections memory / busy / shed; queue depth; thresholds) and
+  `status()["gpu"]`.
+
 ## Tests
 `tests/backend/test_resources.py` (config, DiskCache incl. interruption + resume in a killed subprocess, two-process
 access, cross-process lock, LRU / quota / pin / gc / min_free with a fake disk probe, integrity, sources, prefetch),

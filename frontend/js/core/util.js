@@ -48,14 +48,16 @@ export function debounce(fn, ms) {
  * Coalesce calls into one per animation frame. `.now()` runs `fn` immediately and drops a pending call (used
  * when a new frame must be on screen before the next animation frame, e.g. play mode or a hidden, throttled tab).
  * @param {() => void} fn
+ * @param {(cb: () => void) => unknown} [schedule] frame scheduler (default requestAnimationFrame; tests inject one,
+ *   because a hidden tab never runs animation frames)
  * @returns {{(): void, now: () => void}}
  */
-export function rafCoalesce(fn) {
+export function rafCoalesce(fn, schedule) {
   let pending = false;
   let gen = 0;
-  const raf = typeof requestAnimationFrame === 'function'
+  const raf = schedule ?? (typeof requestAnimationFrame === 'function'
     ? requestAnimationFrame
-    : (/** @type {() => void} */ cb) => setTimeout(cb, 16);
+    : (/** @type {() => void} */ cb) => setTimeout(cb, 16));
   const req = () => {
     if (pending) return;
     pending = true;

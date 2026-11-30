@@ -224,17 +224,24 @@ export async function register(base) {
       }
     });
     it('rafCoalesce.now runs at once and drops the pending frame', async () => {
+      // deterministic frame scheduler: a hidden tab never runs requestAnimationFrame
+      /** @type {Array<() => void>} */
+      const frames = [];
+      const tick = () => { for (const cb of frames.splice(0)) cb(); };
       let n = 0;
-      const f = U.rafCoalesce(() => { n++; });
+      const f = U.rafCoalesce(() => { n++; }, (cb) => frames.push(cb));
       f();
-      f.now();
+      f();                      // coalesced into the same pending frame
+      f.now();                  // runs at once and drops the pending frame
       expect(n).toBe(1);
-      await new Promise((r) => setTimeout(r, 60));
-      expect(n).toBe(1);
+      tick();
+      expect(n).toBe(1);        // the dropped frame did not run
       f();
-      // requestAnimationFrame is throttled in a hidden tab: wait for the frame rather than a fixed time
-      for (let k = 0; k < 100 && n < 2; k++) await new Promise((r) => setTimeout(r, 30));
+      tick();
       expect(n).toBe(2);
+      f(); f(); f();
+      tick();
+      expect(n).toBe(3);        // three calls, one frame
     });
   });
 

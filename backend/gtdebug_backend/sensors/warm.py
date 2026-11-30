@@ -20,14 +20,53 @@ from typing import Any
 
 IDLE_WAIT_S = 3.0
 _lock = threading.Condition()
-_pending: deque = deque(maxlen=4)
+_pending: deque = deque(maxlen=12)
 _busy = 0                     # foreground player requests in flight
 _thread: threading.Thread | None = None
 stats: dict[str, Any] = {"scheduled": 0, "warmed": 0, "skipped_cached": 0, "dropped": 0, "errors": 0, "last_error": None}
 
 
+_PRESSURE: dict[str, Any] = {"depth_cap": None, "paused": False}   # set by the memory / hang guard
+_depth_memo: dict[str, Any] = {"t": -1e9, "v": 1}
+JOB_DEADLINE_S = 30.0
+
+
 def enabled() -> bool:
-    return os.environ.get("GTWB_PLAYER_WARM", "1") not in ("0", "false", "no")
+    return os.environ.get("GTWB_PLAYER_WARM", "1") not in ("0", "false", "no") and not _PRESSURE["paused"]
+
+
+def set_pressure(depth_cap: int | None = None, paused: bool = False) -> None:
+    """Guard hook: cap the warm-up depth (None = configured) or pause it; restoring passes None / False."""
+    _PRESSURE["depth_cap"] = None if depth_cap is None else max(0, int(depth_cap))
+    _PRESSURE["paused"] = bool(paused)
+    if paused:
+        with _lock:
+            stats["dropped"] += len(_pending)
+            _pending.clear()
+
+
+def configured_depth() -> int:
+    """+-N frames: env GTWB_PLAYER_WARM_DEPTH, else the hardware policy (``player.warm.depth``), else 1."""
+    env = os.environ.get("GTWB_PLAYER_WARM_DEPTH")
+    if env and env.isdigit():
+        return int(env)
+    now = time.monotonic()
+    if now - _depth_memo["t"] > 60:
+        v = 1
+        try:
+            from .. import hardware as H
+            if H.enabled():
+                v = int(H.effective("player.warm.depth", default=1))
+        except Exception:
+            v = 1
+        _depth_memo.update(t=now, v=max(0, min(8, v)))
+    return int(_depth_memo["v"])
+
+
+def depth() -> int:
+    d = configured_depth()
+    cap = _PRESSURE["depth_cap"]
+    return d if cap is None else min(d, cap)
 
 
 @contextlib.contextmanager
@@ -62,9 +101,18 @@ def schedule_neighbours(run, seq: str, index: int, sid: str, fields: list[str]) 
     if not enabled():
         return
     jobs = []
-    nxt = run.next_index(seq, index)
-    prv = run.prev_index(seq, index)
-    for j in (nxt, prv):
+    d = depth()
+    if d <= 0:
+        return
+    # i+1 first, then i-1, then i+2 ... i+d (forward d frames, backward 1: stepping is mostly forward)
+    nxt: int | None = index
+    order: list = []
+    for k in range(d):
+        nxt = run.next_index(seq, nxt) if nxt is not None else None
+        order.append(nxt)
+        if k == 0:
+            order.append(run.prev_index(seq, index))
+    for j in order:
         if j is not None:
             jobs.append((run, seq, j, sid, list(fields)))
     if not jobs:
@@ -95,7 +143,13 @@ def _worker() -> None:
                 continue
             job = _pending.popleft()
         try:
-            if warm_frame(*job):
+            from ..guard import background_job, feature_allowed
+            if not feature_allowed("warm"):
+                stats["dropped"] += 1
+                continue
+            with background_job("warm", JOB_DEADLINE_S, f"warm {job[1]}#{job[2]}"):
+                warmed = warm_frame(*job)
+            if warmed:
                 stats["warmed"] += 1
             else:
                 stats["skipped_cached"] += 1
@@ -106,4 +160,5 @@ def _worker() -> None:
 
 def status() -> dict:
     with _lock:
-        return {**stats, "pending": len(_pending), "foreground_in_flight": _busy, "enabled": enabled()}
+        return {**stats, "pending": len(_pending), "foreground_in_flight": _busy, "enabled": enabled(),
+                "depth": depth(), "guard": dict(_PRESSURE)}

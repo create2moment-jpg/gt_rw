@@ -2,8 +2,9 @@
 # guide: features/resource_management.md. Read by backend/gtdebug_backend/resources/config.py (disk, prefetch,
 # sources, runs) and resources/registry.py ([ram]).
 #
-# Precedence: built-in defaults < this file < env GTWB_CACHE_ROOT (root only) < <cache_root>/settings.json
-# (limits changed in the Resources tab; per user, never in the repository).
+# Precedence (W25 settings registry): built-in defaults < hardware (auto) < this file < user settings (Settings tab;
+# limits in <cache_root>/settings.json, per user, never in the repository) < env GTWB_<KEY> (GTWB_CACHE_ROOT for the root).
+# Commented keys follow the hardware recommendation.
 
 [cache]
 # One fixed folder for everything fetched or derived. Empty = per-user default:
@@ -29,17 +30,20 @@ derived = 8.0    # derived artefacts
 thumbs = 2.0     # thumbnails
 
 [ram]
-max_mb = 4096       # all backend RAM caches together (ResourceRegistry, resources/registry.py)
-min_free_mb = 512   # shed RAM caches when the machine has less free memory
+# auto from the hardware policy (backend/gtdebug_backend/hardware: a share of the machine's RAM); set here to override
+# for every user of this checkout, or per user in the Settings tab (user file / GTWB_RESOURCES_RAM_MAX_MB).
+# max_mb = 4096       # all backend RAM caches together (ResourceRegistry, resources/registry.py)
+# min_free_mb = 512   # shed RAM caches when the machine has less free memory
 
 [browser]
 max_mb = 512        # L3 client frame buffer budget (reported by the browser)
 
 [prefetch]
 enabled = true
-frames_ahead = 3
-frames_behind = 1
-workers = 2
+# auto from the hardware policy (CPU count, disk class); set here to override:
+# frames_ahead = 3
+# frames_behind = 1
+# workers = 2
 queue_max = 64
 
 [runs]

@@ -11,12 +11,15 @@ import { cameraUV, projectBoxEdges, projectCylindrical, Z_MIN } from '../../core
 import { nearestScreenPoint } from '../../tabs/ext/player_logic.js';
 import { PointSplatter } from './pointSplat.js';
 import { GLPoints } from './glPoints.js';
+import { GLRectify, rectifyCPU } from './glRectify.js';
+import { virtualPinhole } from '../../core/rectify.js';
+import { trackedFetchBlob, netEvents } from '../../api/client.js';
 
 /**
  * Camera images, decoded once off the main thread (createImageBitmap) at the display resolution and kept in a small
  * LRU. A plain <img> of a 2304x1280 JPEG is re-decoded synchronously inside drawImage whenever the browser has dropped
  * its decoded copy (5 cameras: ~0.5 s on a revisited frame); a held ImageBitmap never is.
- * @typedef {{url: string, value: ImageBitmap | HTMLImageElement | null, promise: Promise<boolean>, bytes: number}} CamImage
+ * @typedef {{url: string, value: ImageBitmap | HTMLImageElement | null, promise: Promise<boolean>, bytes: number, t0?: number}} CamImage
  */
 /** @type {Map<string, CamImage>} */
 const images = new Map();
@@ -46,11 +49,12 @@ export function preloadImage(url) {
     return e;
   }
   /** @type {CamImage} */
-  const ent = { url, value: null, promise: Promise.resolve(false), bytes: 0 };
+  const ent = { url, value: null, promise: Promise.resolve(false), bytes: 0, t0: 0 };
   if (typeof createImageBitmap === 'function') {
-    ent.promise = fetch(url).then((r) => (r.ok ? r.blob() : Promise.reject(new Error(String(r.status)))))
-      .then((blob) => createImageBitmap(blob, { resizeWidth: IMAGE_DECODE_WIDTH, resizeQuality: 'medium' }))
+    ent.promise = trackedFetchBlob(url)
+      .then((blob) => { ent.t0 = performance.now(); return createImageBitmap(blob, { resizeWidth: IMAGE_DECODE_WIDTH, resizeQuality: 'medium' }); })
       .then((bm) => {
+        netEvents.emit('stage', { name: 'client_decode', dur: performance.now() - (ent.t0 || performance.now()) });
         ent.value = bm;
         ent.bytes = bm.width * bm.height * 4;
         imageBytes += ent.bytes;
@@ -108,7 +112,7 @@ export function projectPoints(cam, xs, ys, zs, mask) {
   const valid = new Uint8Array(n);
   const R = cam.R, t = cam.t;
   const { fu, fv, u0, v0 } = cam.intrinsics;
-  const cut = cam.intrinsics.cut_angle || 0;
+  const cut = cam.intrinsics.cut_angle || cam.intrinsics.model === 'pinhole' ? 1 : 0;   // non-cylinder: geometry.cameraUV
   const [W, H] = cam.image_size;
   let count = 0;
   for (let i = 0; i < n; i++) {
@@ -147,8 +151,13 @@ export class SensorCamera {
     const ctx = this.canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas 2D not available');
     this.ctx = ctx;
-    /** @type {any} */
+    /** @type {any} camera used for projection: the native one, or its virtual pinhole (rectified view) */
     this.cam = null;
+    /** @type {any} */
+    this.native = null;
+    /** @type {{mode: 'native' | 'rectified', fovDeg: number, width: number, points: boolean, boxes: boolean}} */
+    this.view = { mode: 'native', fovDeg: 100, width: 960, points: true, boxes: true };
+    this.subtitle = '';
     /** @type {CamImage | null} */
     this.img = null;
     /** @type {CamLayer[]} */
@@ -172,8 +181,10 @@ export class SensorCamera {
 
   /** @param {any} cam @param {string | null} url @param {string} [subtitle] */
   setCamera(cam, url, subtitle) {
-    this.cam = cam;
-    this.title.textContent = `${cam.id}${subtitle ? ' · ' + subtitle : ''}`;
+    const same = this.native === cam;
+    this.native = cam;
+    this.subtitle = subtitle || '';
+    if (!same || !this.cam) this._project();
     this.img = null;
     if (url) {
       const img = preloadImage(url);
@@ -184,6 +195,26 @@ export class SensorCamera {
     }
     this._resize();
     this.requestDraw();
+  }
+
+  /**
+   * Native image or the rectified virtual pinhole (camera.view setting). @param {Partial<SensorCamera['view']>} v
+   */
+  setView(v) {
+    const next = { ...this.view, ...v };
+    if (JSON.stringify(next) === JSON.stringify(this.view)) return;
+    this.view = next;
+    if (this.native) { this._project(); this._resize(); this.requestDraw(); }
+  }
+
+  _project() {
+    const cam = this.native;
+    if (!cam) return;
+    const rect = this.view.mode === 'rectified' && cam.intrinsics && cam.intrinsics.model !== 'pinhole';
+    this.cam = rect ? virtualPinhole(cam, { fovDeg: this.view.fovDeg, width: this.view.width }) : cam;
+    for (const L of this.layers) delete L.proj;
+    this.title.textContent = `${cam.id}${rect ? ` · rectified ${Math.round(this.cam.hfovDeg)}°` : ''}${this.subtitle ? ' · ' + this.subtitle : ''}`;
+    this.root.classList.toggle('cam-rectified', rect);
   }
 
   /** CPU projection of a layer (cached on the layer). @param {CamLayer} L */
@@ -267,20 +298,24 @@ export class SensorCamera {
     const im = this.img && this.img.value;
     if (im && ('naturalWidth' in im ? im.complete && im.naturalWidth : im.width)) {
       ctx.globalAlpha = 0.85;
-      ctx.drawImage(im, 0, 0, this.width, this.height);
+      if (this.cam !== this.native) {
+        const rg = GLRectify.get();
+        if (!(rg && rg.render(ctx, this.width * dpr, this.height * dpr, im, this.cam))) rectifyCPU(ctx, this.width * dpr, this.height * dpr, im, this.cam);
+      } else ctx.drawImage(im, 0, 0, this.width, this.height);
       ctx.globalAlpha = 1;
     } else {
       ctx.fillStyle = pal.textDim;
       ctx.font = '10px monospace';
       ctx.fillText('no image captured', 6, 14);
     }
-    const gl = GLPoints.get();
-    const glOk = !!gl && gl.render(ctx, this.width * dpr, this.height * dpr,
-      this.layers.map((L) => ({ xs: L.xs, ys: L.ys, zs: L.zs, colors: L.colors, visible: L.mask, size: Math.max(1, Math.round(L.size * dpr)) })),
-      { mode: 'camera', cam: this.cam, k: s * dpr, far: 1000 });
+    const layers = this.view.points ? this.layers : [];
+    const gl = layers.length ? GLPoints.get() : null;
+    const glOk = !layers.length || (!!gl && gl.render(ctx, this.width * dpr, this.height * dpr,
+      layers.map((L) => ({ xs: L.xs, ys: L.ys, zs: L.zs, colors: L.colors, visible: L.mask, size: Math.max(1, Math.round(L.size * dpr)) })),
+      { mode: 'camera', cam: this.cam, k: s * dpr, far: 1000 }));
     if (!glOk) {
       this.splat.begin(this.width * dpr, this.height * dpr);
-      for (const L of this.layers) {
+      for (const L of layers) {
         const P = this.proj(L);
         const n = P.u.length;
         const sx = new Float32Array(n), sy = new Float32Array(n);
@@ -292,8 +327,8 @@ export class SensorCamera {
     this.boxPicks = [];
     ctx.save();
     ctx.scale(s, s);
-    for (const b of this.boxes) {
-      const runs = projectBoxEdges(b, this.cam, 5);
+    for (const b of this.view.boxes ? this.boxes : []) {
+      const runs = projectBoxEdges(b, this.cam, this.cam === this.native ? 5 : 4);
       if (!runs.length) continue;
       ctx.lineWidth = (b.selected ? 2.5 : b.width ?? 1.2) / s;
       ctx.strokeStyle = b.selected ? pal.select : b.color;

@@ -299,20 +299,32 @@ class ResourceManager:
         disk = self.require_disk()
         with self.lock:
             new = C.apply_limits(self.cfg, clean)
-            d = new["disk"]
-            if float(d["min_free_gb"]) >= float(disk_usage(self.root).total) / GB:
+            if float(new["disk"]["min_free_gb"]) >= float(disk_usage(self.root).total) / GB:
                 raise ValueError("disk.min_free_gb is larger than the drive")
             path = C.save_settings(self.root, clean)
-            self.cfg = new
+            ram = self._apply(new, disk)
+        return {"limits": C.limits_view(self.cfg), "saved_to": path, "ram": ram,
+                "gc_preview": disk.gc(dry_run=True)}
+
+    def apply_limits(self, clean: dict) -> dict:
+        """Apply already-validated limits live without persisting them (W25 settings registry: the registry wrote
+        <cache_root>/settings.json, or a reset fell back to the repo / default values)."""
+        with self.lock:
+            new = C.apply_limits(self.cfg, clean)
+            ram = self._apply(new, self.disk)
+        return {"limits": C.limits_view(self.cfg), "ram": ram}
+
+    def _apply(self, new: dict, disk: DiskCache | None) -> Any:
+        self.cfg = new
+        d = new["disk"]
+        if disk is not None:
             disk.max_bytes = int(float(d["max_gb"]) * GB)
             disk.min_free_bytes = int(float(d["min_free_gb"]) * GB)
             disk.quotas = {ns: int(float(d["quota_gb"].get(ns, d["max_gb"])) * GB) for ns in C.NAMESPACES}
-            p = new["prefetch"]
-            self.prefetcher.configure(frames_ahead=int(p["frames_ahead"]), frames_behind=int(p["frames_behind"]),
-                                      workers=int(p["workers"]), queue_max=int(p["queue_max"]))
-            ram = self.ram.set_budget(float(new["ram"]["max_mb"]), float(new["ram"].get("min_free_mb", 512)))
-        return {"limits": C.limits_view(self.cfg), "saved_to": path, "ram": ram,
-                "gc_preview": disk.gc(dry_run=True)}
+        p = new["prefetch"]
+        self.prefetcher.configure(frames_ahead=int(p["frames_ahead"]), frames_behind=int(p["frames_behind"]),
+                                  workers=int(p["workers"]), queue_max=int(p["queue_max"]))
+        return self.ram.set_budget(float(new["ram"]["max_mb"]), float(new["ram"].get("min_free_mb", 512)))
 
     # ------------------------------------------------------------------ clear / gc / pins
     def clear(self, scope: str, *, dry_run: bool = True, include_pinned: bool = False,
@@ -480,8 +492,13 @@ def manager(app: Any) -> ResourceManager:
         with _mlock:
             m = st.get("manager")
             if m is None:
+                injected = st.get("config") is not None
                 m = ResourceManager(st.get("config"))
                 st["manager"] = m
+                if not injected:   # W25: limits from the hardware (auto) / env layers of the settings registry
+                    with contextlib.suppress(Exception):
+                        from ..settings.api import apply_resources, registry_for
+                        apply_resources(app, registry_for(app))
                 if (m.cfg.get("runs") or {}).get("attach_cache_bundles", True) or (m.cfg.get("runs") or {}).get("search_paths"):
                     st["attach"] = attach_runs(app, m)
     return m

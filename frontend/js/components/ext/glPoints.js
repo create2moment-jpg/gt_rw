@@ -7,13 +7,17 @@
  * shader, so the CPU never touches the points per draw:
  *   bev     x forward up, y left left: sx = W/2 - (y - cy) * scale, sy = H/2 - (x - cx) * scale (BevCanvas)
  *   orbit   perspective from the orbit camera (player_logic.orbitProjector), depth-tested
- *   camera  cylindrical / deformed-cylinder model of core/geometry.js cameraUV, depth = rho, image bounds culled
+ *   camera  cylindrical / deformed-cylinder model of core/geometry.js cameraUV, depth = rho, image bounds culled;
+ *           a virtual pinhole (intrinsics.model 'pinhole', core/rectify.js) for the rectified camera view
  * Columns are uploaded once per array object (x, y, z Float32Array; packed RGBA Uint32Array; 0/1 Uint8Array mask;
  * optional Uint8Array sizes) and kept in a byte-bounded GPU buffer LRU.
  *
  * `GLPoints.get()` returns null when WebGL2 is unavailable, the context is lost, or it is disabled with
  * `?gl=0` / localStorage `gtwb.gl = '0'`; callers then use the Canvas 2D splatter (pointSplat.js).
  */
+
+import { bus } from '../../core/events.js';
+import { netEvents } from '../../api/client.js';
 
 const VS = `#version 300 es
 precision highp float;
@@ -23,7 +27,7 @@ uniform vec2 u_vp;
 uniform vec3 u_bev;            // cx, cy, scale (device px per m)
 uniform vec3 u_eye; uniform vec3 u_f; uniform vec3 u_r; uniform vec3 u_u; uniform float u_focal;
 uniform mat3 u_R; uniform vec3 u_t; uniform vec4 u_intr; uniform float u_cut; uniform vec2 u_img; uniform float u_k;
-uniform float u_far; uniform float u_sizeScale;
+uniform float u_far; uniform float u_sizeScale; uniform int u_pinOn; uniform vec4 u_pin;
 out vec4 v_color;
 const vec4 HIDE = vec4(2.0, 2.0, 2.0, 1.0);
 vec2 camUV(vec3 c) {
@@ -64,7 +68,7 @@ void main() {
     if (isnan(a_z)) { gl_Position = HIDE; return; }
     vec3 c = u_R * (vec3(a_x, a_y, a_z) - u_t);
     if (!(c.z > 0.5)) { gl_Position = HIDE; return; }
-    vec2 uv = camUV(c);
+    vec2 uv = u_pinOn == 1 ? vec2(u_pin.z + u_pin.x * c.x / c.z, u_pin.w + u_pin.y * c.y / c.z) : camUV(c);
     if (!(uv.x >= 0.0 && uv.x < u_img.x && uv.y >= 0.0 && uv.y < u_img.y)) { gl_Position = HIDE; return; }
     px = uv * u_k;
     depth = clamp(sqrt(c.x * c.x + c.z * c.z) / u_far, 0.0, 1.0);
@@ -97,7 +101,10 @@ const GPU_BUDGET = 384 * 2 ** 20;
 /** @type {GLPoints | null | undefined} */
 let shared;
 
+let forcedOff = false;
+
 function disabledByUser() {
+  if (forcedOff) return true;
   try {
     if (new URLSearchParams(location.search).get('gl') === '0') return true;
     return localStorage.getItem('gtwb.gl') === '0';
@@ -118,6 +125,9 @@ export class GLPoints {
     return shared && !shared.lost ? shared : null;
   }
 
+  /** Switch to the Canvas 2D fallback for this page (advisory tray action). */
+  static disable() { forcedOff = true; if (shared) shared.dispose(); shared = null; }
+
   /** For tests: forget the shared instance. */
   static reset() { if (shared) shared.dispose(); shared = undefined; }
 
@@ -131,12 +141,13 @@ export class GLPoints {
     if (!gl) throw new Error('WebGL2 not available');
     this.gl = gl;
     this.lost = false;
-    this.canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; this.buffers.clear(); this.gpuBytes = 0; });
-    this.canvas.addEventListener('webglcontextrestored', () => { this._init(); this.lost = false; });
+    this.canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; this.buffers.clear(); this.gpuBytes = 0; bus.emit('webgl-lost', {}); });
+    this.canvas.addEventListener('webglcontextrestored', () => { this._init(); this.lost = false; bus.emit('webgl-restored', {}); });
     /** @type {Map<ArrayBufferView, {buf: WebGLBuffer, bytes: number, used: number}>} */
     this.buffers = new Map();
     this.gpuBytes = 0;
     this.draws = 0;
+    this.uploadMs = 0;   // buffer upload time since the last render() (per-stage timing: 'upload')
     this._init();
   }
 
@@ -161,7 +172,7 @@ export class GLPoints {
     /** @type {Record<string, WebGLUniformLocation | null>} */
     this.uni = {};
     for (const u of ['u_mode', 'u_vp', 'u_bev', 'u_eye', 'u_f', 'u_r', 'u_u', 'u_focal', 'u_R', 'u_t', 'u_intr', 'u_cut',
-      'u_img', 'u_k', 'u_far', 'u_sizeScale']) this.uni[u] = gl.getUniformLocation(p, u);
+      'u_img', 'u_k', 'u_far', 'u_sizeScale', 'u_pinOn', 'u_pin']) this.uni[u] = gl.getUniformLocation(p, u);
     this.vao = gl.createVertexArray();
     this.buffers = new Map();
     this.gpuBytes = 0;
@@ -178,9 +189,11 @@ export class GLPoints {
     const gl = this.gl;
     let e = this.buffers.get(arr);
     if (!e) {
+      const t0 = performance.now();
       const buf = /** @type {WebGLBuffer} */ (gl.createBuffer());
       gl.bindBuffer(gl.ARRAY_BUFFER, buf);
       gl.bufferData(gl.ARRAY_BUFFER, arr, gl.STATIC_DRAW);
+      this.uploadMs += performance.now() - t0;
       e = { buf, bytes: arr.byteLength, used: 0 };
       this.buffers.set(arr, e);
       this.gpuBytes += e.bytes;
@@ -259,6 +272,9 @@ export class GLPoints {
       const I = cam.intrinsics;
       gl.uniform4f(U.u_intr, I.fu, I.fv, I.u0, I.v0);
       gl.uniform1f(U.u_cut, I.cut_angle || 0);
+      const pin = I.model === 'pinhole';
+      gl.uniform1i(U.u_pinOn, pin ? 1 : 0);
+      gl.uniform4f(U.u_pin, pin ? I.fx : 0, pin ? I.fy : 0, pin ? I.cx : 0, pin ? I.cy : 0);
       gl.uniform2f(U.u_img, cam.image_size[0], cam.image_size[1]);
       gl.uniform1f(U.u_k, view.k);
     }
@@ -287,6 +303,8 @@ export class GLPoints {
       gl.drawArrays(gl.POINTS, 0, n);
     }
     gl.disable(gl.SCISSOR_TEST);
+    if (this.uploadMs > 0.5) netEvents.emit('stage', { name: 'upload', dur: this.uploadMs });
+    this.uploadMs = 0;
     target.save();
     target.setTransform(1, 0, 0, 1, 0, 0);
     target.drawImage(this.canvas, 0, CH - H, W, H, 0, 0, W, H);

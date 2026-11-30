@@ -6,6 +6,7 @@ was allowed. Session exports are written only through the :class:`~gtdebug_live.
 """
 from __future__ import annotations
 
+import concurrent.futures as cf
 import json
 import math
 import re
@@ -63,8 +64,14 @@ def error_doc(e: BaseException) -> tuple[int, dict]:
 
 class LiveServer:
     def __init__(self, store: SessionStore, *, output_root: OutputRoot | None = None, allow_remote: bool = False,
-                 frames_of=None, verbose: bool = False) -> None:
+                 frames_of=None, verbose: bool = False, request_timeout_s: float | None = 120.0,
+                 workers: int = 8) -> None:
         self.store = store
+        # hang guard: every request runs on a bounded pool and the HTTP thread waits at most request_timeout_s
+        # (None = inline, no timeout); a timed-out session is marked unhealthy so later requests fail fast
+        self.request_timeout_s = request_timeout_s
+        self._pool = cf.ThreadPoolExecutor(max_workers=max(1, workers), thread_name_prefix="gtwb-live")
+        self.timeouts = 0
         self.output_root = output_root
         self.allow_remote = allow_remote
         self.frames_of = frames_of
@@ -97,12 +104,46 @@ class LiveServer:
             if segs[1:] == ["health"]:
                 return 200, dumps({"ok": True, "api_version": P.API_VERSION, "version": LIVE_CODE_VERSION,
                                    "engines": sorted(self.store.engines)})
-            res = dispatch(self.store, method, segs[1:], q, body, frames_of=self.frames_of,
-                           save_export=self.save_export)
+            if segs[1:] == ["guard"]:
+                return 200, dumps(self.guard(method, body))
+            res = self._run(lambda: dispatch(self.store, method, segs[1:], q, body, frames_of=self.frames_of,
+                                             save_export=self.save_export), segs[1:])
             return 200, dumps(res)
         except Exception as e:  # noqa: BLE001 - every error becomes a JSON envelope
             st, doc = error_doc(e)
             return st, dumps(doc)
+
+    def _run(self, fn: Any, parts: list[str]) -> Any:
+        if self.request_timeout_s is None:
+            return fn()
+        fut = self._pool.submit(fn)
+        try:
+            return fut.result(timeout=self.request_timeout_s)
+        except cf.TimeoutError:
+            self.timeouts += 1
+            reason = f"a request exceeded {self.request_timeout_s:g} s"
+            if len(parts) >= 2 and parts[0] == "sessions":
+                self.store.mark_unhealthy(parts[1], reason)
+            raise SessionError(f"{reason}; the work continues in the background and the session is marked "
+                               "unhealthy (delete it and open a new one)", 504, "deadline_exceeded") from None
+
+    def guard(self, method: str, body: bytes | None) -> dict:
+        """GET/POST /v1/guard: GPU guard status; POST {replay_batch_cap, release_vram} from the workbench guard."""
+        b: dict = {}
+        if method == "POST" and body:
+            try:
+                b = json.loads(body.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as e:
+                raise SessionError(f"body is not JSON: {e}") from None
+            if not isinstance(b, dict):
+                raise SessionError("body must be a JSON object")
+        out: dict[str, Any] = {"timeouts": self.timeouts, "request_timeout_s": self.request_timeout_s, "engines": {}}
+        for name, eng in self.store.engines.items():
+            if method == "POST" and hasattr(eng, "guard_control"):
+                out["engines"][name] = eng.guard_control(b)
+            elif hasattr(eng, "guard_status"):
+                out["engines"][name] = eng.guard_status()
+        return out
 
     def make_handler(self):
         srv = self
@@ -179,6 +220,7 @@ class LiveServer:
         return t, httpd.server_address[1]
 
     def shutdown(self) -> None:
+        self._pool.shutdown(wait=False, cancel_futures=True)
         if self.httpd is not None:
             self.httpd.shutdown()
             self.httpd.server_close()

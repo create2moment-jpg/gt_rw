@@ -1,6 +1,7 @@
 """Server start-up: port selection and the remote-access hint.
 
-Port precedence: ``--port`` > env ``GTWB_PORT`` > ``config/server.toml`` ``[server] port`` > 8765.
+Port precedence: ``--port`` > env ``GTWB_PORT`` > the W25 user settings file ``server.port`` (Settings tab) >
+``config/server.toml`` ``[server] port`` > 8765.
 If the chosen port is busy, the next free port up to ``port + port_tries - 1`` is used (``--no-port-auto`` turns
 that off and fails instead; ``--port 0`` lets the OS pick any free port). The port actually bound is printed with
 the matching ``ssh -L`` command and written to ``<runtime dir>/server-<pid>.json`` so scripts can find it.
@@ -25,20 +26,35 @@ from typing import Any
 DEFAULT_PORT = 8765
 DEFAULT_TRIES = 20
 ADDR_IN_USE = {errno.EADDRINUSE, 10048, 10013}  # POSIX; WSAEADDRINUSE; WSAEACCES (port reserved / excluded)
+# Settings registry (W25): server.port is shown with the port actually bound; a change applies on restart.
+SETTINGS: list[dict] = [
+    {"key": "server.port", "type": "int", "default": DEFAULT_PORT, "min": 0, "max": 65535, "apply": "restart",
+     "label": "Port", "description": "Port of the backend (0 = any free port). --port wins; if busy the next free "
+     "port is used (--no-port-auto fails instead).", "repo": ("server.toml", "server.port"), "env": ("GTWB_PORT",),
+     "owner": "backend/gtdebug_backend/startup.py"},
+    {"key": "server.workers", "type": "int", "default": 4, "min": 1, "max": 256, "unit": "threads", "apply": "restart",
+     "label": "Worker threads", "description": "Background worker threads for heavy request work (point clouds, "
+     "statistics, read-ahead); the hardware layer scales it with the CPU count.",
+     "owner": "backend/gtdebug_backend/startup.py"},
+]
 
 
 def configured_port(cli_port: int | None, workspace_root: str,
                     env: Mapping[str, str] | None = None) -> tuple[int, str]:
-    """The requested port and where it came from (cli | env | config | default)."""
+    """The requested port and where it came from (cli | env | user | config | default)."""
     environ: Mapping[str, str] = os.environ if env is None else env
     if cli_port is not None:
         return cli_port, "cli"
-    raw = environ.get("GTWB_PORT", "").strip()
+    raw = environ.get("GTWB_PORT", "").strip() or environ.get("GTWB_SERVER_PORT", "").strip()
     if raw:
         try:
             return int(raw), "env"
         except ValueError:
             raise SystemExit(f"GTWB_PORT={raw!r} is not a port number") from None
+    from .settings import userfile as U
+    user = U.value("server.port", env)
+    if isinstance(user, int) and not isinstance(user, bool) and 0 <= user <= 65535:
+        return user, "user"
     path = os.path.join(workspace_root, "config", "server.toml")
     if os.path.isfile(path):
         with open(path, "rb") as fh:

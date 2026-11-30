@@ -1,0 +1,177 @@
+# Hardware profiles and automatic CPU / GPU balancing (W29). Guide: features/hardware_profiles.md.
+# Read by backend/gtdebug_backend/hardware/policy.py (also loaded by the model server, adapters/live/gtdebug_live/
+# hwprofile.py) and by the memory / hang guard (backend/gtdebug_backend/guard).
+#
+# How it is applied: the detected profile (nvidia-smi, cores, cgroup limits, RAM, disk) selects ONE tier (first
+# match in `order`); the rules below turn the tier's knobs plus the measured resources into recommendations
+# {setting key: {value, reason}} (`python -m gtdebug_backend.hardware`, GET /api/hardware). The Settings registry
+# (W25) uses them as the "hardware" layer: default < hardware < config/*.toml < user < env < run. A value pinned in
+# config/cache.toml therefore wins over the hardware value; "use auto" in the Settings tab (or removing the pin)
+# lets the hardware value apply. Nothing here is sized for the dev mini PC: it falls into `light` and scales down.
+
+[apply]
+enabled = true          # false: no recommendations are applied anywhere (GET /api/hardware still reports them)
+# force a tier for testing ("" = detect); env GTWB_HARDWARE_TIER wins
+force_tier = ""
+
+[detect]
+ttl_s = 10              # profile cache (nvidia-smi is called at most this often)
+nvidia_smi_timeout_s = 5
+
+[estimates]
+# Placeholders until W28 measures them on the model machine (GPU validation script):
+head_input_mb_per_frame = 96     # cached FusionHeadInput + memory state of one frame (fp32)
+replay_mb_per_row = 768          # activation memory of one batched ablation / what-if replay row (bf16/fp16; x2 fp32)
+frame_points_mb = 48             # one real frame at full density (~400k lidar + radar points x fields x 4 B, + images)
+
+# ---------------------------------------------------------------- tiers (first match in `order` wins)
+[tiers]
+order = ["workstation_gpu", "laptop_gpu", "light", "cpu_only"]
+
+[tiers.workstation_gpu]          # RTX A6000 48 GB + 128 GB RAM: model server + workbench host
+min_vram_gb = 40
+min_ram_gb = 64
+ram_fraction = 0.5               # RAM budget for backend caches: fraction of total (cgroup-aware) ...
+ram_headroom_gb = 8              # ... but never more than available minus this headroom
+ram_cap_mb = 65536
+cpu_reserve = 4                  # cores left to the OS / model server data loading
+max_workers = 24
+max_process_workers = 12
+prefetch_ahead = 8
+prefetch_behind = 3
+prefetch_workers = 4
+warm_depth = 2                   # sensor-player read-ahead +-N frames
+studies_workers = 8
+synth_scale = "real"
+vram_fraction = 0.8              # of the free VRAM, for cached head inputs + replay
+pinned_host_fraction = 0.15      # pinned host RAM tier for evicted head inputs (fraction of total RAM)
+pinned_host_cap_mb = 24576
+max_replay_batch = 32
+model_streams = 2
+
+[tiers.laptop_gpu]               # any 8-40 GB GPU (named after the 12 GB laptop): head-only replay + browser WebGL
+min_vram_gb = 8
+ram_fraction = 0.35
+ram_headroom_gb = 4
+ram_cap_mb = 16384
+cpu_reserve = 2
+max_workers = 8
+max_process_workers = 4
+prefetch_ahead = 4
+prefetch_behind = 2
+prefetch_workers = 2
+warm_depth = 2
+studies_workers = 4
+synth_scale = "dev"
+vram_fraction = 0.7              # the display / browser share the GPU
+pinned_host_fraction = 0.08
+pinned_host_cap_mb = 4096
+max_replay_batch = 8
+model_streams = 1
+
+[tiers.light]                    # small RAM or few cores (the dev mini PC): scale everything down
+max_ram_gb = 16
+max_cpus = 4                     # either condition selects this tier
+ram_fraction = 0.2
+ram_headroom_gb = 1
+ram_cap_mb = 3072
+cpu_reserve = 1
+max_workers = 2
+max_process_workers = 1
+prefetch_ahead = 2
+prefetch_behind = 1
+prefetch_workers = 1
+warm_depth = 1
+studies_workers = 1
+synth_scale = "tiny"
+vram_fraction = 0.5
+pinned_host_fraction = 0.0
+pinned_host_cap_mb = 0
+max_replay_batch = 2
+model_streams = 1
+
+[tiers.cpu_only]                 # enough RAM / cores but no usable GPU
+ram_fraction = 0.35
+ram_headroom_gb = 2
+ram_cap_mb = 16384
+cpu_reserve = 2
+max_workers = 8
+max_process_workers = 4
+prefetch_ahead = 3
+prefetch_behind = 1
+prefetch_workers = 2
+warm_depth = 1
+studies_workers = 4
+synth_scale = "dev"
+vram_fraction = 0.0
+pinned_host_fraction = 0.0
+pinned_host_cap_mb = 0
+max_replay_batch = 1
+model_streams = 0
+
+[rules]
+min_ram_budget_mb = 256
+min_free_ram_fraction = 0.05     # ram.min_free_mb = max(512, 5 % of total), at most 4096
+gpu_min_vram_gb = 4              # a GPU below this is reported but not used for replay
+slow_disk_prefetch_workers = 1   # hdd / network cache root: one read-ahead thread (parallel reads thrash)
+small_budget_mb = 1024           # RAM budget below this caps prefetch_ahead at 2
+
+[disk]                           # by the speed class of the cache root (nvme | ssd | hdd | network | unknown)
+# Local SSD / NVMe (the target machine): reads are cheap, so read bundle blobs through mmap instead of copying them
+# into RAM caches, keep the RAM read-ahead shallow and read with more threads in parallel; do not copy local sources
+# into the cache's raw namespace (read-through straight from the SSD). Rotational / unknown: deeper read-ahead.
+ssd_prefetch_ahead = 2
+ssd_prefetch_behind = 1
+ssd_read_workers = 4             # parallel read workers on SSD (capped by effective cores)
+nvme_read_workers = 8
+ssd_prefer_mmap = true
+ssd_cache_local_sources = false  # resources.sources.cache_local_sources on SSD / NVMe (true elsewhere)
+
+[synth.scales]                   # tools/synth default sizes per scale (sequences x frames), see synth_defaults()
+tiny = { sequences = 1, frames = 10 }
+dev = { sequences = 2, frames = 40 }
+real = { sequences = 4, frames = 450 }
+
+# ---------------------------------------------------------------- memory + hang guard (backend/gtdebug_backend/guard)
+[guard]
+enabled = true                   # env GTWB_GUARD=0 disables the watchdog threads (tests)
+interval_s = 1.5                 # watchdog sampling period
+os_reserve_gb = 2.0              # hard ceiling = min(cgroup limit, total RAM) - reserve (OS, browser) ...
+os_reserve_fraction = 0.10       # ... reserve = max(os_reserve_gb, fraction x total)
+high_water_fraction = 0.85       # of the hard ceiling: evict aggressively, pause prefetch / warm / studies
+soft_slack_fraction = 1.0        # process RSS above (ram budget x this + baseline) = soft: evict LRU caches
+min_available_mb = 768           # system available below this counts as "high" regardless of RSS
+retry_after_s = 5                # Retry-After of a 503 memory_pressure
+admission_queue_timeout_s = 10   # a heavy request waits at most this for memory / a slot, then 503
+
+[guard.classes]                  # per request class: deadline (s), concurrent slots, default peak estimate (MB)
+interactive = { deadline_s = 30, slots = 16, est_mb = 64 }
+frame_points = { deadline_s = 60, slots = 4, est_mb = 256 }
+aggregate = { deadline_s = 300, slots = 2, est_mb = 1024 }
+studies = { deadline_s = 600, slots = 1, est_mb = 1024 }
+evidence = { deadline_s = 900, slots = 1, est_mb = 1024 }
+explain = { deadline_s = 120, slots = 2, est_mb = 512 }
+trainprobe = { deadline_s = 300, slots = 2, est_mb = 512 }
+export = { deadline_s = 900, slots = 1, est_mb = 512 }
+
+[guard.advisor]                  # trend predictions + advisories (same watchdog thread)
+window_s = 30                    # samples used for slopes
+predict_horizon_s = 60           # warn when a level is predicted within this many seconds
+deadline_warn_fractions = [0.5, 0.8]
+latency_baseline_n = 200         # interactive latencies kept for the baseline p95
+latency_warn_ratio = 2.0         # current p95 / baseline p95 above this = warn
+saturation_warn_s = 10           # all slots of a class busy for this long = warn
+health_tick_warn_s = 3.0         # the watchdog thread itself late by this much = event loop starving
+disk_free_warn_gb = 5
+clear_after_s = 6                # an advisory resolves only after its condition is false this long (hysteresis)
+
+[guard.hang]
+grace_s = 15                     # a request / job past deadline + grace is a hang: stacks dumped, job cancelled
+async_cancel = true              # raise DeadlineExceeded inside the hung thread (pure-Python loops; not C waits)
+disable_after = 3                # hangs of one background feature before it is stopped until reset
+log = "logs/guard_hangs.log"     # thread stacks of every hang (relative to the workspace)
+
+[live]                           # model server (adapters/live)
+request_timeout_s = 120
+cuda_sync_timeout_s = 30         # a replay whose torch.cuda.synchronize() does not return in time = stuck
+min_free_vram_mb = 1536          # VRAM kept free for activations when promoting cached head inputs to the GPU

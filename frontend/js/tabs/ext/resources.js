@@ -198,6 +198,18 @@ export function mount(root, ctx) {
     barsHost.append(...bars.map(bar));
     if (!(st.l2 && st.l2.available)) barsHost.append(h('div', { class: 'hint' }, `L2: ${(st.l2 && st.l2.reason) || 'RAM registry not available'}`));
     if (!resolveFrameBuffer(ctx)) barsHost.append(h('div', { class: 'hint' }, 'L3: this page exposes no frame buffer (frameBuffer.stats()); nothing reported.'));
+    // GPU memory and the guard (registry status, W25 / guard): one line each
+    const gpu = st.l2 && st.l2.gpu;
+    if (gpu) {
+      barsHost.append(h('div', { class: 'hint rs-gpu' }, gpu.available && (gpu.gpus || []).length
+        ? `GPU: ${gpu.gpus.map((/** @type {any} */ g) => `${g.name || 'GPU ' + g.index} ${fmtBytes((g.memory_used_mb ?? g.used_mb ?? 0) * 2 ** 20)} / ${fmtBytes((g.memory_total_mb ?? g.total_mb ?? 0) * 2 ** 20)}`).join(' · ')}`
+        : `GPU: ${gpu.reason || 'none detected'}`));
+    }
+    const guard = st.l2 && st.l2.guard;
+    if (guard) {
+      const sum = guard.summary || {};
+      barsHost.append(h('div', { class: 'hint rs-guard' }, `Guard: level ${guard.level} (mode ${guard.mode})${sum.advisories ? ` · ${sum.advisories} advisories (header ⚠ tray)` : ''}${guard.queue_depth ? ` · queue ${guard.queue_depth}` : ''}`));
+    }
     if (st.l2 && st.l2.available && (st.l2.caches || []).length) {
       const top = st.l2.caches.slice(0, 8);
       barsHost.append(h('details', { class: 'rs-details' }, h('summary', null, `RAM caches (${st.l2.caches.length})`),

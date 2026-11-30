@@ -13,7 +13,7 @@ import zlib
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import snappy, thrift
+from . import arrow_engine, snappy, thrift
 from .paths import read_bytes
 
 MAGIC = b"PAR1"
@@ -379,7 +379,24 @@ def open_file(path: str) -> tuple[ParquetFile, bytes]:
 
 
 def read_table(path: str, columns: list[str] | None = None) -> list[dict[str, Any]]:
-    """All rows of a parquet file as dicts (top-level columns, nested values assembled)."""
+    """All rows of a parquet file as dicts (top-level columns, nested values assembled).
+
+    Uses pyarrow when installed (every codec and encoding; decision 0003 U1) and this stdlib reader otherwise or
+    with ``$GTDEBUG_PARQUET_ENGINE=stdlib``. Both return the same values (see ``arrow_engine``).
+    """
+    if arrow_engine.engine() == "arrow":
+        buf = read_bytes(path)
+        if len(buf) < 12 or buf[:4] != MAGIC or buf[-4:] != MAGIC:
+            raise ParquetError(f"{path}: not a parquet file")
+        try:
+            return arrow_engine.read_parquet_bytes(buf, columns or None)
+        except arrow_engine.ArrowReadError as exc:
+            raise ParquetError(f"{path}: {exc}") from exc
+    return read_table_stdlib(path, columns)
+
+
+def read_table_stdlib(path: str, columns: list[str] | None = None) -> list[dict[str, Any]]:
+    """The hand-written reader (fallback and reference for the equivalence tests)."""
     pf, buf = open_file(path)
     want = set(columns) if columns else None
     tops = [c for c in pf.schema.children if want is None or c.name in want]

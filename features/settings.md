@@ -1,0 +1,65 @@
+# Settings
+
+## What it answers
+Where do I change a parameter of the workbench, which layer set the value I see, and how do I reset, share or
+export it? Every tunable parameter is declared once (next to the code that uses it) and edited in one **Settings**
+tab (W25, `docs/architecture/SETTINGS_DIAGNOSTICS_TRAINING_PROBE_DESIGN.md`).
+
+## How to use
+1. Open the **Settings** tab (left navigation). Search by key, label or value; `modified` and `auto` are search words.
+2. Change a value: it is validated (type, range, choices) and saved at once. The row shows:
+   - the **source layer**: `default`, `auto: <reason>` (hardware recommendation), `config/<file>.toml`, `user file`,
+     `env GTWB_<KEY>`, `this run`;
+   - the **apply mode**: `live` (immediately), `reload` (reload the page / reopen the run), `restart` (restart the
+     backend; the running value is shown until then and Diagnostics lists it as "pending restart");
+   - **↩ reset** (back to the next layer below) and **use auto** (follow the hardware recommendation even where
+     `config/*.toml` sets a value).
+3. **Scope**: `user` edits the user file; `run <id>` edits per-run overrides of the current run (only keys with
+   scope `run`: evaluation thresholds, classes, ignore handling).
+4. **Export** downloads the user layer as JSON (no data content); **Import** merges a JSON export;
+   **Reset all** / **reset group**; **Re-detect hardware** re-reads the hardware recommendations.
+
+Precedence (later wins): `default < hardware (auto) < config/*.toml (repo) < user file < env GTWB_<KEY> < per-run`.
+
+User file: `$XDG_CONFIG_HOME/gt_workbench/settings.toml` (Linux, else `~/.config/...`), `%APPDATA%\gt_workbench\settings.toml`
+(Windows), or `GTWB_SETTINGS_FILE`. Plain TOML; editing by hand is fine, unknown keys are kept. The per-cache limits
+(`resources.disk.*`, `resources.ram.*`, `resources.browser.max_mb`, `resources.prefetch.*` counts) stay in
+`<cache_root>/settings.json` next to the cache they govern (same store as the Resources tab; one store, two views).
+
+API: `GET /api/settings[?run=]`, `PUT /api/settings {values, run?}`, `POST /api/settings/reset {keys|group|all, run?}`,
+`POST /api/settings/auto {keys}`, `GET /api/settings/export`, `POST /api/settings/import`, `POST /api/settings/schema`
+(frontend declarations), `POST /api/settings/hardware/refresh`.
+
+## Catalogue (where each key is applied)
+| Group | Keys | Applied in |
+|---|---|---|
+| Appearance | `appearance.theme` (dark / light / auto), `.density`, `.emoji`, `.progress_bar` | main.js, css/tokens + components.css, core/labels.js, components/ProgressBar.js |
+| Plot and performance | `player.lidar.max_points`, `player.radar.max_points`, `player.decimation` (uniform / range-stratified / keep-in-boxes), `player.point_size`, `player.color_field.lidar/radar`, `player.filter.max_range_m / min_height_m / max_height_m / min_intensity / roi`, `player.sensors.disabled`, `player.bev_range_m`, `player.prefetch.frames_ahead/behind`, `player.play_speed` | tabs/ext/player.js, core/decimate.js, core/frameBuffer.js, main.js |
+| Camera | `camera.view` (native / rectified), `camera.virtual_fov_deg`, `camera.virtual_width_px`, `camera.overlay.points/boxes` | core/rectify.js, components/ext/SensorCamera.js, glRectify.js, glPoints.js |
+| Evaluation | `eval.score_thr`, `eval.match_dist` (URL `score=`, `dist=` override), `eval.dup_dist`, `eval.loc_max`, `eval.bg_dist`, `eval.fov_max_valid`, `eval.classes`, `eval.ignore_handling` | backend analysis.params_from_query (request defaults, per run), core/filters.js defaults |
+| Local AI | `ai.base_url` (loopback only unless `ai.allow_remote`), `ai.model`, `ai.timeout_s`, `ai.health_timeout_s`, `ai.max_context_chars`, `ai.temperature`, `ai.max_tokens`, `ai.retrieval.*` | ext/insights.py (config/ai.toml is the repo layer) |
+| Resources | `resources.cache_root` (restart), `resources.disk.*`, `resources.ram.*`, `resources.browser.max_mb`, `resources.prefetch.*` | resources/config.py, resources/api.py (live), core/frameBuffer.js |
+| GPU | `gpu.vram_budget_mb`, `gpu.replay_batch`, `gpu.precision`, `gpu.torch_compile` | targets of the hardware layer; consumers: live replay / probes |
+| Guard | `guard.mode` (advise / auto / auto_aggressive), `guard.pinned` | backend guard; the browser's own auto-adjustments (components/AdvisoryTray.js) |
+| Server | `server.port` (restart; `--port` and `GTWB_PORT` win), `server.workers` | startup.py |
+| Advanced | `advanced.debug_logging`, `advanced.diagnostics_window`, `advanced.perf_overlay`, `advanced.request_timeout_s`, `advanced.health_poll_s` | server.py, diagnostics/timing.py, main.js, api/client.js, core/health.js |
+
+Rectified camera: each virtual pixel is a ray of a pinhole camera with the same pose; its colour is the native
+image at the cylinder / deformed-cylinder projection of that ray (WebGL2 fragment shader, CPU map without WebGL2).
+Projected points and boxes use the same virtual intrinsics, so straight lines (poles, lane edges, lidar rings on
+walls) are straight.
+
+## What it needs
+The backend for persistence (mock mode keeps frontend keys in localStorage).
+
+## Limits
+- `server.workers` and the GPU keys are declared for the hardware layer; their consumers live outside this tab's
+  code (guard / live replay).
+- The rectified view adds ~90 ms per frame switch with five cameras (texture upload; native ~100 ms, rectified
+  ~200 ms warm on real_dyo_gt_tiny_test); it is off by default. The vertical extent follows the native image
+  (up to ±80°), so wide-angle TV cameras give tall virtual images.
+- Keys in `config/cache.toml` mask the hardware layer until "use auto" is chosen per key.
+
+## Related
+`features/diagnostics.md`, `features/resource_management.md`, `features/remote_access.md`,
+`backend/gtdebug_backend/settings/`, `frontend/js/core/settings.js`, `frontend/js/core/settingsSchema.js`.

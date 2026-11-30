@@ -31,6 +31,11 @@ import {
   colorScale, packColorsFast, pointSizes, filterMask, whereParam, countMask, defaultColorField, legendTicks,
   categoryLabel, categoryRGB, nearestScreenPoint, STATS_PRESETS, presetQuery, fmtField, isCategorical,
 } from './player_logic.js';
+import { settings } from '../../core/settings.js';
+import { decimate, applyFilters as applySettingsFilters } from '../../core/decimate.js';
+import { adjuster } from '../../components/AdvisoryTray.js';
+import { netEvents } from '../../api/client.js';
+import { labelText } from '../../core/labels.js';
 
 /** @typedef {import('../registry.js').AppContext} AppContext */
 /** @typedef {import('./player_logic.js').Cloud} Cloud */
@@ -54,7 +59,7 @@ export function mount(root, ctx) {
   ts.colorBy = ts.colorBy ?? {};          // sensor id -> field
   ts.colorRange = ts.colorRange ?? {};    // sensor id -> {lo, hi} manual range
   ts.sizeBy = ts.sizeBy ?? 'none';
-  ts.pointSize = ts.pointSize ?? 2;
+  ts.pointSize = ts.pointSize ?? Number(settings.get('player.point_size', 2));
   ts.view = ts.view ?? 'both';            // both | bev | 3d
   ts.filters = ts.filters ?? [];          // [{field, min, max}]
   ts.cams = ts.cams ?? true;
@@ -90,6 +95,7 @@ export function mount(root, ctx) {
   const tab = h('div', { class: 'tab player' }, h('div', { class: 'tab-head' }, toolbar), h('div', { class: 'tab-toolbar' }, filterHost), body);
   root.append(tab);
   const overlay = stateOverlay(body, () => watcher.reload());
+  const decBadge = h('span', { class: 'badge badge-warn dec-badge', hidden: true }, 'decimated');
 
   // ------------------------------------------------------------------ views
   const splat = new PointSplatter();
@@ -119,7 +125,7 @@ export function mount(root, ctx) {
     timing = { key: `${b.run}/${b.seq}/${b.index}`, start: performance.now(), clouds: 0, drawn: 0, rendered: 0 };
     const frameChanged = !bundle || bundle.run !== b.run || bundle.seq !== b.seq || bundle.index !== b.index;
     bundle = b;
-    if (frameChanged) selPoint = null;
+    if (frameChanged) { selPoint = null; serverDecimated = ''; }
     if (ctx.client.mode === 'mock') {
       showNotice(empty('The sensor player needs the real backend', 'Mock mode (?mock=1) has no /api/x/player routes. Start backend/run_backend.py and open a schema-1.2 run (e.g. synthetic_sensors).'));
       return;
@@ -128,7 +134,8 @@ export function mount(root, ctx) {
       if (metaRun !== b.run) {
         meta = await apiGet(ctx, `/runs/${enc(b.run)}/sensors`, undefined, { signal });
         metaRun = b.run;
-        for (const s of pointSensors()) if (ts.enabled[s.id] === undefined) ts.enabled[s.id] = true;
+        const off = settings.get('player.sensors.disabled', []) || [];
+        for (const s of pointSensors()) if (ts.enabled[s.id] === undefined) ts.enabled[s.id] = !off.includes(s.id);
       }
       const ps = pointSensors();
       if (!ps.length) {
@@ -151,7 +158,7 @@ export function mount(root, ctx) {
       if (!fittedOnce) {
         fittedOnce = true;
         // fit after layout (the BEV may have been sized while hidden); keep a view the user set in this tab before
-        requestAnimationFrame(() => { if (ts.bevView && ts.bevView.scale > 1) bev.setView(ts.bevView); else bev.fit({ x: [-40, 110], y: [-35, 35] }); });
+        requestAnimationFrame(() => { if (ts.bevView && ts.bevView.scale > 1) bev.setView(ts.bevView); else bev.fit(bevExtent()); });
       }
       if (pendingSelect && pendingSelect.frame === b.index) {
         selectPoint(pendingSelect.sensor, pendingSelect.i);
@@ -269,14 +276,21 @@ export function mount(root, ctx) {
     const cl = clouds.get(sid);
     if (!cl) return null;
     let L = layers.get(sid);
-    const field = ts.colorBy[sid] && cl.cols[ts.colorBy[sid]] ? ts.colorBy[sid] : defaultColorField(cl.header.kind, cl.header.columns.filter((n) => n in cl.cols));
+    const pref = String(settings.get(`player.color_field.${cl.header.kind}`, '') || '');
+    const field = ts.colorBy[sid] && cl.cols[ts.colorBy[sid]] ? ts.colorBy[sid]
+      : pref && cl.cols[pref] ? pref : defaultColorField(cl.header.kind, cl.header.columns.filter((n) => n in cl.cols));
     if (!L || L.field !== field) {
-      const mask = filterMask(cl, ts.filters);
+      const full = applySettingsFilters(filterMask(cl, ts.filters), cl.cols, settingsFilters());
+      const kind = cl.header.kind === 'radar' ? 'radar' : 'lidar';
+      const max = adjuster.value(`player.${kind}.max_points`, Number(settings.get(`player.${kind}.max_points`, kind === 'radar' ? 50000 : 400000)));
+      const dec = decimate(full, cl.cols.x, cl.cols.y, cl.cols.z || null, max, String(settings.get('player.decimation', 'range-stratified')), decimationBoxes());
+      const mask = dec.mask;
+      decInfo.set(sid, dec);
       const rng = ts.colorRange[sid] || {};
       const scale = colorScale(field, cl.cols[field], { lo: rng.lo, hi: rng.hi, mask });
       const colors = packColorsFast(cl.cols[field], scale);
       const sizes = ts.sizeBy !== 'none' && cl.cols[ts.sizeBy] ? pointSizes(cl.cols[ts.sizeBy], ts.pointSize, 3) : null;
-      L = { mask, colors, sizes, scale, field };
+      L = { mask, colors, sizes, scale, field, full };
       layers.set(sid, L);
     }
     return L;
@@ -285,6 +299,48 @@ export function mount(root, ctx) {
   function invalidateLayers() {
     layers = new Map();
   }
+
+  /** @type {Map<string, {visible: number, kept: number, decimated: boolean}>} */
+  const decInfo = new Map();
+  /** backend X-Decimated answers for the current frame's point requests */
+  let serverDecimated = '';
+  disposers.push(netEvents.on('done', (/** @type {any} */ e) => {
+    if (e.decimated && bundle && String(e.path).includes(`/frames/${enc(bundle.seq)}/${bundle.index}/points`)) serverDecimated = String(e.decimated);
+  }));
+
+  function settingsFilters() {
+    return { maxRange: settings.get('player.filter.max_range_m', null), minZ: settings.get('player.filter.min_height_m', null),
+      maxZ: settings.get('player.filter.max_height_m', null), minIntensity: settings.get('player.filter.min_intensity', null),
+      roi: settings.get('player.filter.roi', []) };
+  }
+
+  function decimationBoxes() {
+    if (!bundle || settings.get('player.decimation') !== 'keep-in-boxes') return [];
+    return [...(bundle.frame.gt || []), ...(bundle.frame.detections || []).filter((/** @type {any} */ d) => d.score >= ctx.store.getState().filters.scoreThr)];
+  }
+
+  function bevExtent() {
+    const r = Number(settings.get('player.bev_range_m', 110));
+    return { x: [-0.36 * r, r], y: [-0.32 * r, 0.32 * r] };
+  }
+
+  function camView() {
+    return { mode: /** @type {'native' | 'rectified'} */ (String(settings.get('camera.view', 'native'))), fovDeg: Number(settings.get('camera.virtual_fov_deg', 100)),
+      width: Number(settings.get('camera.virtual_width_px', 960)), points: settings.get('camera.overlay.points', true) !== false,
+      boxes: settings.get('camera.overlay.boxes', true) !== false };
+  }
+
+  frameBuffer.setWindow(Number(settings.get('player.prefetch.frames_ahead', 1)), Number(settings.get('player.prefetch.frames_behind', 1)));
+  const onSettings = () => {
+    frameBuffer.setWindow(Number(settings.get('player.prefetch.frames_ahead', 1)), Number(settings.get('player.prefetch.frames_behind', 1)));
+    invalidateLayers();
+    if (!bundle) return;
+    renderAll();
+    bev.requestDraw();
+  };
+  disposers.push(settings.on('player.', (k) => { if (k === 'player.point_size') ts.pointSize = Number(settings.get('player.point_size', 2)); onSettings(); }));
+  disposers.push(settings.on('camera.', onSettings));
+  disposers.push(ctx.bus.on('adjustments-changed', onSettings));
 
   /** @param {string} sid */
   function sensorSize(sid) {
@@ -316,8 +372,13 @@ export function mount(root, ctx) {
     bev.setItems(frameBevItems(bundle, s, { ...vis, dupLinks: false }));
     const counts = activeSensors().map((sid) => {
       const L = layerOf(sid);
-      return `${sid} ${L ? countMask(L.mask) : 0}/${clouds.get(sid)?.header.total ?? 0}`;
+      const d = decInfo.get(sid);
+      return `${sid} ${L ? countMask(L.mask) : 0}/${clouds.get(sid)?.header.total ?? 0}${d && d.decimated ? ` (drawn of ${d.visible} visible)` : ''}`;
     }).join(' · ');
+    const anyDec = [...decInfo.values()].some((d) => d.decimated) || !!serverDecimated;
+    decBadge.hidden = !anyDec;
+    decBadge.title = [serverDecimated ? `backend sent decimated points (${serverDecimated})` : '',
+      ...[...decInfo.entries()].filter(([, d]) => d.decimated).map(([sid, d]) => `${sid}: ${d.kept} of ${d.visible} visible points drawn (${settings.get('player.decimation')}, max ${settings.get(`player.${clouds.get(sid)?.header.kind === 'radar' ? 'radar' : 'lidar'}.max_points`)})`)].filter(Boolean).join('\n');
     bev.setHud(`${s.seq} · frame ${s.frame} · ${counts || 'no points'} · GT ${(bundle.frame.gt || []).length}${(bundle.frame.gt || []).length ? '' : ' (no GT)'}`);
     // 3D
     const pal = palette();
@@ -440,6 +501,7 @@ export function mount(root, ctx) {
     const boxes = frameCameraBoxes(bundle, s, vis);
     cams.forEach((cv, k) => {
       const cam = frameCams[k];
+      cv.setView(camView());
       cv.setCamera(cam, ctx.client.artifactUrl(bundle.run, cam.image));
       const lay = activeSensors().map((sid) => {
         const cl = /** @type {Cloud} */ (clouds.get(sid));
@@ -461,7 +523,7 @@ export function mount(root, ctx) {
 
   function renderToolbar() {
     clear(toolbar);
-    toolbar.append(h('span', { class: 'player-title' }, 'Sensor Player'));
+    toolbar.append(h('span', { class: 'player-title' }, labelText('player', 'Sensor Player')), decBadge);
     if (!meta) return;
     const pal = palette();
     for (const s of pointSensors()) {
@@ -490,9 +552,11 @@ export function mount(root, ctx) {
       h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'px'),
         selectEl(['1', '2', '3', '4'].map((v) => ({ value: v, label: v })), String(ts.pointSize), (v) => { ts.pointSize = Number(v); invalidateLayers(); renderAll(); bev.requestDraw(); })),
       segmented([{ value: 'both', label: 'BEV + 3D' }, { value: 'bev', label: 'BEV' }, { value: '3d', label: '3D' }], ts.view, (v) => { ts.view = v; renderAll(); }, 'Views'),
-      h('label', { class: 'field', title: 'Project points into the camera images' }, h('input', { type: 'checkbox', checked: ts.cams, onchange: (/** @type {Event} */ e) => { ts.cams = /** @type {HTMLInputElement} */ (e.target).checked; refreshViews(); } }), h('span', null, 'cameras')),
+      h('label', { class: 'field', title: 'Project points into the camera images' }, h('input', { type: 'checkbox', checked: ts.cams, onchange: (/** @type {Event} */ e) => { ts.cams = /** @type {HTMLInputElement} */ (e.target).checked; refreshViews(); } }), h('span', null, labelText('cameras', 'cameras'))),
+      segmented([{ value: 'native', label: 'native' }, { value: 'rectified', label: 'rectified' }], String(settings.get('camera.view', 'native')),
+        (v) => { settings.put({ 'camera.view': v }).catch((err) => ctx.bus.emit('toast', { kind: 'error', message: `camera.view: ${err.message}` })); }, 'Camera view: native cylinder image or rectified virtual pinhole'),
       h('span', { class: 'spacer' }),
-      h('button', { class: 'btn btn-ghost', title: 'Fit BEV', onclick: () => bev.fit() }, 'Fit'),
+      h('button', { class: 'btn btn-ghost', title: 'Fit BEV (range: setting player.bev_range_m)', onclick: () => bev.fit(bevExtent()) }, labelText('fit', 'Fit')),
       h('button', { class: 'btn btn-ghost', title: 'Reset the 3D camera', onclick: () => orbit.reset() }, 'Reset 3D'),
     );
   }

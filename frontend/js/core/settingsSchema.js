@@ -1,0 +1,59 @@
+// @ts-check
+/**
+ * Frontend-only settings (W25). Declared here once, registered with the backend (POST /api/settings/schema) and
+ * merged into the one schema the Settings tab shows; values live in the same user settings file. Same declaration
+ * fields as the Python registry (backend/gtdebug_backend/settings/registry.py): key, type, default, label,
+ * description, group, unit, min, max, choices, items, lengths, nullable, scope (user | run), apply (live | reload |
+ * restart), owner. Where each key is applied is the `owner`.
+ */
+
+const PLAYER = 'frontend/js/tabs/ext/player.js';
+const SCAM = 'frontend/js/components/ext/SensorCamera.js';
+const MAIN = 'frontend/js/main.js';
+
+/** @type {Array<Record<string, any>>} */
+export const FRONTEND_SETTINGS = [
+  // ---- appearance
+  { key: 'appearance.theme', type: 'enum', default: 'dark', choices: ['dark', 'light', 'auto'], group: 'appearance', label: 'Theme', description: 'auto follows the operating system (prefers-color-scheme). Key t toggles dark / light.', owner: MAIN },
+  { key: 'appearance.density', type: 'enum', default: 'normal', choices: ['compact', 'normal', 'comfortable'], group: 'appearance', label: 'Density', description: 'Font size and row height of the whole UI.', owner: 'frontend/css/tokens.css' },
+  { key: 'appearance.emoji', type: 'enum', default: 'off', choices: ['off', 'on'], group: 'appearance', label: 'Emoji labels', description: 'Prefix tab names, toolbar buttons and key actions with an emoji (core/labels.js). Screen readers skip them.', owner: 'frontend/js/core/labels.js' },
+  { key: 'appearance.progress_bar', type: 'bool', default: true, group: 'appearance', label: 'Loading progress bar', description: 'Slim bar with bytes, MB/s, ETA and the source tier (RAM / disk / computed) for loads over ~150 ms.', owner: 'frontend/js/components/ProgressBar.js' },
+  // ---- plot and performance
+  { key: 'player.lidar.max_points', type: 'int', default: 400000, min: 1000, max: 5000000, unit: 'points', group: 'plot', label: 'Max lidar points drawn', description: 'Per frame and sensor; more are decimated with the strategy below (the cloud itself stays complete for statistics and picking).', owner: PLAYER },
+  { key: 'player.radar.max_points', type: 'int', default: 50000, min: 100, max: 1000000, unit: 'points', group: 'plot', label: 'Max radar points drawn', owner: PLAYER },
+  { key: 'player.decimation', type: 'enum', default: 'range-stratified', choices: ['uniform', 'range-stratified', 'keep-in-boxes'], group: 'plot', label: 'Decimation', description: 'uniform: every k-th point; range-stratified: equal share per range band (far points survive); keep-in-boxes: every point inside a GT / detection box, the rest uniform.', owner: 'frontend/js/core/decimate.js' },
+  { key: 'player.point_size', type: 'int', default: 2, min: 1, max: 6, unit: 'px', group: 'plot', label: 'Point size', owner: PLAYER },
+  { key: 'player.color_field.lidar', type: 'str', default: '', group: 'plot', label: 'Default lidar colour field', description: 'Empty = automatic (height / intensity).', owner: PLAYER },
+  { key: 'player.color_field.radar', type: 'str', default: '', group: 'plot', label: 'Default radar colour field', description: 'Empty = automatic (Doppler).', owner: PLAYER },
+  { key: 'player.filter.max_range_m', type: 'float', default: null, nullable: true, min: 1, max: 2000, unit: 'm', group: 'plot', label: 'Max range', description: 'Hide points farther than this from the ego origin (empty = off).', owner: PLAYER },
+  { key: 'player.filter.min_height_m', type: 'float', default: null, nullable: true, min: -50, max: 50, unit: 'm', group: 'plot', label: 'Min height (z)', owner: PLAYER },
+  { key: 'player.filter.max_height_m', type: 'float', default: null, nullable: true, min: -50, max: 50, unit: 'm', group: 'plot', label: 'Max height (z)', owner: PLAYER },
+  { key: 'player.filter.min_intensity', type: 'float', default: null, nullable: true, min: -1e9, max: 1e9, group: 'plot', label: 'Min intensity', description: 'Lidar points with intensity below are hidden (sensors without intensity unaffected).', owner: PLAYER },
+  { key: 'player.filter.roi', type: 'list', items: 'float', lengths: [0, 4], default: [], group: 'plot', label: 'ROI box', description: 'x_min, x_max, y_min, y_max in metres (ego frame); empty = off.', owner: PLAYER },
+  { key: 'player.sensors.disabled', type: 'list', items: 'str', default: [], group: 'plot', label: 'Sensors off by default', description: 'Sensor ids hidden when a run opens (e.g. lidar).', owner: PLAYER },
+  { key: 'player.bev_range_m', type: 'float', default: 110, min: 10, max: 1000, unit: 'm', group: 'plot', label: 'BEV range', description: 'Forward extent of the BEV fit (Fit button, first frame).', owner: PLAYER },
+  { key: 'player.prefetch.frames_ahead', type: 'int', default: 1, min: 0, max: 10, unit: 'frames', group: 'plot', label: 'Browser read-ahead (ahead)', description: 'Clouds and images fetched ahead of the current frame (core/frameBuffer.js).', owner: 'frontend/js/core/frameBuffer.js' },
+  { key: 'player.prefetch.frames_behind', type: 'int', default: 1, min: 0, max: 10, unit: 'frames', group: 'plot', label: 'Browser read-ahead (behind)', owner: 'frontend/js/core/frameBuffer.js' },
+  { key: 'player.play_speed', type: 'enum', default: '1', choices: ['0.5', '1', '2', '4', '0'], group: 'plot', label: 'Play speed', description: 'x recorded frame interval; 0 = as fast as every frame renders.', owner: MAIN },
+  // ---- camera
+  { key: 'camera.view', type: 'enum', default: 'native', choices: ['native', 'rectified'], group: 'camera', label: 'Camera view', description: 'rectified: reproject the cylinder / deformed-cylinder image to a virtual pinhole from the calibration (straight lines look straight); points and boxes use the same virtual camera.', owner: SCAM },
+  { key: 'camera.virtual_fov_deg', type: 'float', default: 100, min: 20, max: 160, unit: 'deg', group: 'camera', label: 'Virtual horizontal FOV', description: 'Clamped to the native field of view.', owner: 'frontend/js/core/rectify.js' },
+  { key: 'camera.virtual_width_px', type: 'int', default: 960, min: 160, max: 3840, unit: 'px', group: 'camera', label: 'Virtual image width', owner: 'frontend/js/core/rectify.js' },
+  { key: 'camera.overlay.points', type: 'bool', default: true, group: 'camera', label: 'Project points', owner: SCAM },
+  { key: 'camera.overlay.boxes', type: 'bool', default: true, group: 'camera', label: 'Project boxes', owner: SCAM },
+  // ---- evaluation (frontend part; thresholds are backend settings)
+  { key: 'eval.classes', type: 'list', items: 'int', default: [], scope: 'run', group: 'eval', label: 'Classes shown', description: 'Class indices shown by default (empty = all). URL cls= overrides.', owner: 'frontend/js/core/filters.js' },
+  { key: 'eval.ignore_handling', type: 'enum', default: 'show', choices: ['show', 'hide'], scope: 'run', group: 'eval', label: 'Ignored GT', description: 'show: ignored GT boxes are drawn (status IGNORED); hide: filtered out by default. URL st= overrides.', owner: 'frontend/js/core/filters.js' },
+  // ---- advanced
+  { key: 'advanced.perf_overlay', type: 'bool', default: false, group: 'advanced', label: 'Performance overlay', description: 'Small corner HUD: frame switch ms, long tasks, JS heap, requests in flight.', owner: 'frontend/js/core/monitor.js' },
+  { key: 'advanced.request_timeout_s', type: 'float', default: 30, min: 2, max: 600, unit: 's', group: 'advanced', label: 'Request timeout (data)', description: 'Client timeout of frame / point requests; light routes use a quarter, long jobs ten times this.', owner: 'frontend/js/api/client.js' },
+  { key: 'advanced.health_poll_s', type: 'float', default: 2, min: 1, max: 60, unit: 's', group: 'advanced', label: 'Health poll interval', description: 'GET /api/health for the advisory tray (backs off when the backend does not answer).', owner: 'frontend/js/core/health.js' },
+];
+
+/** Defaults by key (also used before the backend answered and in mock mode). */
+export function frontendDefaults() {
+  /** @type {Record<string, any>} */
+  const out = {};
+  for (const s of FRONTEND_SETTINGS) out[s.key] = s.default;
+  return out;
+}

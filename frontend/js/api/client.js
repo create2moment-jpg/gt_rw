@@ -10,6 +10,138 @@
  *    backend (also through an SSH tunnel on any local port) never falls back to mock or to another origin.
  */
 import { LRU } from '../core/util.js';
+import { parseServerTiming, requestStages } from '../core/stages.js';
+
+const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+
+/** Tiny emitter of request lifecycle events (progress bar, page watchdog, diagnostics): start, progress, done, retry. */
+class NetEvents {
+  constructor() { /** @type {Map<string, Set<Function>>} */ this.map = new Map(); }
+  /** @param {string} ev @param {Function} fn */
+  on(ev, fn) {
+    if (!this.map.has(ev)) this.map.set(ev, new Set());
+    /** @type {Set<Function>} */ (this.map.get(ev)).add(fn);
+    return () => { this.map.get(ev)?.delete(fn); };
+  }
+  /** @param {string} ev @param {any} payload */
+  emit(ev, payload) {
+    for (const fn of Array.from(this.map.get(ev) || [])) {
+      try { fn(payload); } catch (e) { console.error('net listener', e); }
+    }
+  }
+}
+export const netEvents = new NetEvents();
+let reqSeq = 0;
+export const MAX_503_RETRIES = 2;
+
+/**
+ * Route class for timeouts: light (health, settings, status), job (studies, materialise, exports, self-test, deep
+ * diagnostics), data (everything else: frames, points, blobs).
+ * @param {string} path @param {string} [method]
+ */
+export function routeClass(path, method = 'GET') {
+  const p = path.split('?')[0];
+  if (/^\/api\/(health|settings|guard|hardware)(\/|$)|^\/api\/diagnostics\/(status|client)$|^\/api\/x\/resources\/status$/.test(p)) return 'light';
+  if (/\/(run|materialize|export|selftest|cohort-eval|forensics|replay)(\/|$)/.test(p) || /^\/api\/diagnostics$/.test(p)) return 'job';
+  return method === 'GET' ? 'data' : 'data';
+}
+
+/** Delay before a 503 retry: Retry-After seconds (capped at 10 s) or 1 s, 2 s. @param {number | null | undefined} retryAfter @param {number} attempt */
+export function retryDelayMs(retryAfter, attempt) {
+  if (retryAfter !== null && retryAfter !== undefined && Number.isFinite(retryAfter)) return Math.min(10000, Math.max(250, retryAfter * 1000));
+  return 1000 * 2 ** attempt;
+}
+
+/** At most `max` 503 retries per `windowMs` across the whole page (no retry storms). */
+export class RetryBudget {
+  /** @param {number} max @param {number} windowMs @param {() => number} [clock] */
+  constructor(max, windowMs, clock) {
+    this.max = max; this.windowMs = windowMs; this.clock = clock || (() => Date.now());
+    /** @type {number[]} */ this.stamps = [];
+  }
+  take() {
+    const t = this.clock();
+    this.stamps = this.stamps.filter((x) => t - x < this.windowMs);
+    if (this.stamps.length >= this.max) return false;
+    this.stamps.push(t);
+    return true;
+  }
+}
+
+/** @param {number} ms @param {AbortSignal} [signal] */
+function sleepAbortable(ms, signal) {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener('abort', () => { clearTimeout(t); reject(new DOMException('Aborted', 'AbortError')); }, { once: true });
+  });
+}
+
+/**
+ * Read a response body with byte progress (ReadableStream); falls back to arrayBuffer() / text().
+ * @param {any} res @param {(loaded: number) => void} onProgress @returns {Promise<ArrayBuffer>}
+ */
+export async function readBody(res, onProgress) {
+  if (!res.body || typeof res.body.getReader !== 'function') {
+    const b = typeof res.arrayBuffer === 'function' ? await res.arrayBuffer()
+      : typeof res.text === 'function' ? new TextEncoder().encode(await res.text()).buffer
+        : new TextEncoder().encode(JSON.stringify(await res.json())).buffer;
+    onProgress(b.byteLength);
+    return b;
+  }
+  const reader = res.body.getReader();
+  /** @type {Uint8Array[]} */
+  const parts = [];
+  let loaded = 0;
+  let lastEmit = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value);
+    loaded += value.byteLength;
+    if (loaded - lastEmit > 65536) { lastEmit = loaded; onProgress(loaded); }
+  }
+  onProgress(loaded);
+  if (parts.length === 1 && parts[0].byteOffset === 0 && parts[0].buffer.byteLength === loaded) return parts[0].buffer;
+  const out = new Uint8Array(loaded);
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.byteLength; }
+  return out.buffer;
+}
+
+/**
+ * fetch() of a static file (camera images) that reports to the progress bar like the API requests.
+ * @param {string} url @param {{signal?: AbortSignal, timeoutMs?: number}} [o] @returns {Promise<Blob>}
+ */
+export async function trackedFetchBlob(url, o = {}) {
+  const id = ++reqSeq;
+  const t0 = now();
+  netEvents.emit('start', { id, path: url, cls: 'data', method: 'GET', t: t0 });
+  /** @type {any} */
+  const done = { id, path: url, cls: 'data', method: 'GET', ok: false, status: 0, bytes: 0, tier: null, disk: null, timeout: false };
+  const ctl = new AbortController();
+  const timer = setTimeout(() => { done.timeout = true; ctl.abort(); }, o.timeoutMs ?? 30000);
+  o.signal?.addEventListener('abort', () => ctl.abort(), { once: true });
+  try {
+    const res = await fetch(url, { signal: ctl.signal });
+    done.status = res.status;
+    done.tier = res.headers.get('X-Source-Tier');
+    done.disk = res.headers.get('X-Disk-Class');
+    const tHead = now();
+    done.serverTiming = parseServerTiming(res.headers.get('Server-Timing'));
+    if (!res.ok) throw new ApiError(`${res.status} ${res.statusText}`, res.status, url);
+    const total = Number(res.headers.get('Content-Length')) || 0;
+    const buf = await readBody(res, (loaded) => netEvents.emit('progress', { id, loaded, total }));
+    done.bytes = buf.byteLength;
+    done.ok = true;
+    done.stages = requestStages(done.serverTiming, tHead - t0, now() - tHead);
+    return new Blob([buf], { type: res.headers.get('Content-Type') || 'application/octet-stream' });
+  } finally {
+    clearTimeout(timer);
+    done.ms = now() - t0;
+    netEvents.emit('done', done);
+  }
+}
+
 
 export class ApiError extends Error {
   /** @param {string} message @param {number} status @param {string} url */
@@ -67,6 +199,10 @@ export class ApiClient {
     this.health = null;
     /** true when the backend that served this page did not answer /api/health (api mode kept, no mock) */
     this.unreachable = false;
+    /** base client timeout in seconds (setting advanced.request_timeout_s; light routes 1/4, jobs x10) */
+    this.requestTimeoutS = 30;
+    /** page-wide budget of 503 retries */
+    this.retryBudget = new RetryBudget(6, 10000);
   }
 
   /**
@@ -244,43 +380,138 @@ export class ApiClient {
     }
     if (!this.fetchImpl) throw new ApiError('fetch is not available', 0, path);
     const url = this.url(path, params);
+    const cls = routeClass(path, method);
+    const timeoutMs = this.timeoutMs(cls);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this._sendOnce(method, url, path, body, as, signal, cls, timeoutMs);
+      } catch (err) {
+        const e = /** @type {any} */ (err);
+        // 503 (backend guard: memory pressure) on a GET: retry after Retry-After, at most twice, never in a storm
+        if (e instanceof ApiError && e.status === 503 && method === 'GET' && attempt < MAX_503_RETRIES && this.retryBudget.take()) {
+          const wait = retryDelayMs(/** @type {any} */ (e).retryAfter, attempt);
+          netEvents.emit('retry', { path, status: 503, wait, attempt: attempt + 1, code: e.code });
+          await sleepAbortable(wait, signal);
+          continue;
+        }
+        throw err;
+      }
+    }
+  }
+
+  /** Client timeout (ms) of a route class: light / data / job. @param {string} cls */
+  timeoutMs(cls) {
+    const base = Math.max(0.05, Number(this.requestTimeoutS) || 30) * 1000;
+    return cls === 'light' ? Math.max(Math.min(4000, base), base / 4) : cls === 'job' ? base * 10 : base;
+  }
+
+  /**
+   * One request: timeout + caller cancellation, byte progress (ReadableStream + Content-Length), source tier.
+   * @param {string} method @param {string} url @param {string} path @param {any} body @param {'json' | 'binary'} as
+   * @param {AbortSignal | undefined} signal @param {string} cls @param {number} timeoutMs
+   */
+  async _sendOnce(method, url, path, body, as, signal, cls, timeoutMs) {
+    const ctl = new AbortController();
+    let timedOut = false;
+    const onAbort = () => ctl.abort();
+    if (signal) {
+      if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, timeoutMs);
+    const id = ++reqSeq;
+    const t0 = now();
+    netEvents.emit('start', { id, path, cls, method, t: t0 });
     /** @type {RequestInit} */
-    const init = { method, signal };
+    const init = { method, signal: ctl.signal };
     if (body !== undefined) {
       init.body = JSON.stringify(body);
       init.headers = { 'Content-Type': 'application/json' };
     }
-    let res;
+    /** @type {any} */
+    const done = { id, path, cls, method, ok: false, status: 0, bytes: 0, tier: null, disk: null, computeMs: null, decimated: null, guard: null, timeout: false };
     try {
-      res = await this.fetchImpl(url, init);
-    } catch (err) {
-      const e = /** @type {any} */ (err);
-      if (e && e.name === 'AbortError') throw e;
-      throw new ApiError(`network error: ${e && e.message ? e.message : e}`, 0, url);
-    }
-    if (!res.ok) {
-      let msg = `${res.status} ${res.statusText}`;
-      /** @type {string | null} */
-      let code = null;
+      let res;
       try {
-        const t = await res.text();
-        let parsed = null;
-        try { parsed = JSON.parse(t); } catch { parsed = null; }
-        if (parsed && parsed.error && typeof parsed.error === 'object') {
-          // backend error envelope: {"error": {status, code, message, details}}
-          code = parsed.error.code || null;
-          msg = `${res.status} ${code || ''}: ${parsed.error.message || ''}`.trim();
-        } else if (t) msg += `: ${t.slice(0, 300)}`;
-      } catch {
-        /* ignore */
+        res = await /** @type {typeof fetch} */ (this.fetchImpl)(url, init);
+      } catch (err) {
+        const e = /** @type {any} */ (err);
+        if (timedOut) {
+          done.timeout = true;
+          const te = new ApiError(`timeout after ${Math.round(timeoutMs / 100) / 10} s (${cls} request): the backend is slow or busy`, 0, url);
+          te.code = 'client_timeout';
+          throw te;
+        }
+        if (e && e.name === 'AbortError') throw e;
+        throw new ApiError(`network error: ${e && e.message ? e.message : e}`, 0, url);
       }
-      const err = new ApiError(msg, res.status, url);
-      err.code = code;
+      done.status = res.status;
+      const r = /** @type {any} */ (res);
+      const hdr = (/** @type {string} */ n) => (r.headers && typeof r.headers.get === 'function' ? r.headers.get(n) : null);
+      done.tier = hdr('X-Source-Tier');
+      done.disk = hdr('X-Disk-Class');
+      done.computeMs = hdr('X-Compute-Ms') !== null ? Number(hdr('X-Compute-Ms')) : null;
+      done.decimated = hdr('X-Decimated');
+      done.guard = hdr('X-Guard-Level');
+      const tHead = now();
+      done.serverTiming = parseServerTiming(hdr('Server-Timing'));
+      if (!res.ok) {
+        let msg = `${res.status} ${res.statusText || ''}`.trim();
+        /** @type {string | null} */
+        let code = null;
+        /** @type {any} */
+        let details = null;
+        try {
+          const t = await res.text();
+          let parsed = null;
+          try { parsed = JSON.parse(t); } catch { parsed = null; }
+          if (parsed && parsed.error && typeof parsed.error === 'object') {
+            // backend error envelope: {"error": {status, code, message, details}}
+            code = parsed.error.code || null;
+            details = parsed.error.details || null;
+            msg = `${res.status} ${code || ''}: ${parsed.error.message || ''}`.trim();
+          } else if (t) msg += `: ${t.slice(0, 300)}`;
+        } catch {
+          /* ignore */
+        }
+        if (res.status === 504 && !code) code = 'deadline_exceeded';
+        if (res.status === 503 && !code) code = 'unavailable';
+        const err = new ApiError(msg, res.status, url);
+        err.code = code;
+        /** @type {any} */ (err).details = details;
+        const ra = hdr('Retry-After');
+        /** @type {any} */ (err).retryAfter = ra !== null && ra !== '' && Number.isFinite(Number(ra)) ? Number(ra) : null;
+        throw err;
+      }
+      const total = Number(hdr('Content-Length')) || 0;
+      const buf = await readBody(res, (loaded) => netEvents.emit('progress', { id, loaded, total }));
+      done.bytes = buf.byteLength;
+      done.ok = true;
+      done.stages = requestStages(done.serverTiming, tHead - t0, now() - tHead);
+      if (as === 'binary') return buf;
+      if (res.status === 204 || !buf.byteLength) return null;
+      return JSON.parse(new TextDecoder().decode(buf));
+    } catch (err) {
+      if (timedOut && /** @type {any} */ (err).name === 'AbortError') {
+        done.timeout = true;
+        const te = new ApiError(`timeout after ${Math.round(timeoutMs / 100) / 10} s (${cls} request) while reading the answer`, 0, url);
+        te.code = 'client_timeout';
+        done.error = te.code;
+        throw te;
+      }
+      done.error = /** @type {any} */ (err).code || /** @type {any} */ (err).name || 'error';
       throw err;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      done.ms = now() - t0;
+      netEvents.emit('done', done);
     }
-    if (as === 'binary') return res.arrayBuffer();
-    if (res.status === 204) return null;
-    return res.json();
+  }
+
+  /** POST (not cached). @param {string} path @param {any} body @param {{signal?: AbortSignal}} [o] */
+  post(path, body, o = {}) {
+    return this._send('POST', path, undefined, body, 'json', o.signal);
   }
 
   /** @param {string} path @param {any} body */

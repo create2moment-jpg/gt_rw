@@ -31,6 +31,14 @@ import { slotKind } from './profile.js';
 export const DET_STATUSES = ['TP', 'FP', 'BELOW'];
 export const GT_STATUSES = ['TP', 'FN', 'IGNORED'];
 
+/** @type {Partial<Filters>} defaults from the settings (W25 eval.*); the URL still overrides (router.js) */
+let overrides = {};
+
+/** Settings-driven defaults (main.js): eval.score_thr, eval.match_dist, eval.classes, eval.ignore_handling. @param {Partial<Filters>} patch */
+export function setFilterDefaults(patch) {
+  overrides = { ...patch };
+}
+
 /** @returns {Filters} */
 export function defaultFilters() {
   return {
@@ -38,6 +46,7 @@ export function defaultFilters() {
     distThr: 2.0,
     classes: null,
     statuses: ['TP', 'FP', 'FN', 'IGNORED'],
+    ...overrides,
     minScore: 0.3,
     search: '',
     slotType: 'all',

@@ -22,14 +22,45 @@ def _float_param(q: dict, name: str, default: float, lo: float, hi: float) -> fl
     return f
 
 
-def params_from_query(q: dict) -> Params:
+# Settings registry (W25): defaults of the analysis parameters when a request does not send them (the frontend sends
+# score_thr / dist_thr from the store; the URL overrides the setting). scope=run: may be set per run.
+_EVAL = {  # query param -> (setting key, label, default, lo, hi, unit, description)
+    "score_thr": ("eval.score_thr", "Score threshold", 0.3, 0.0, 1.0, "",
+                  "Detections below are BELOW (not TP / FP). URL: score=."),
+    "dist_thr": ("eval.match_dist", "Match distance", 2.0, 0.01, 100.0, "m",
+                 "Centre-distance matching threshold. URL: dist=."),
+    "dup_dist": ("eval.dup_dist", "Duplicate distance", 1.0, 0.0, 100.0, "m", "FP hypothesis duplicate: another TP "
+                 "within this distance."),
+    "loc_max": ("eval.loc_max", "Localization max", 4.0, 0.0, 100.0, "m", "FP hypothesis localization: nearest "
+                "same-class GT within (match distance, this]."),
+    "bg_dist": ("eval.bg_dist", "Background distance", 4.0, 0.0, 1000.0, "m", "FP hypothesis background: no GT "
+                "within this distance."),
+    "fov_max_valid": ("eval.fov_max_valid", "FOV border cameras", 1, 0, 64, "cameras", "FP hypothesis fov_border: "
+                      "valid in at most this many cameras."),
+}
+SETTINGS: list[dict] = [
+    {"key": key, "type": "int" if isinstance(d, int) else "float", "default": d, "min": lo, "max": hi, "unit": unit,
+     "label": lab, "description": desc, "scope": "run", "owner": "backend/gtdebug_backend/analysis.py"}
+    for key, lab, d, lo, hi, unit, desc in _EVAL.values()
+]
+
+
+def params_from_query(q: dict, run: str | None = None) -> Params:
+    """Analysis parameters of a request; missing ones come from the settings (per-run override when ``run``)."""
+    from .settings.registry import get as setting
+
+    def dflt(name: str):
+        key, _lab, d, lo, hi, *_ = _EVAL[name]
+        v = setting(key, d, run)
+        return v if isinstance(v, (int, float)) and lo <= v <= hi else d
+
     return Params(
-        dist_thr=_float_param(q, "dist_thr", 2.0, 0.01, 100.0),
-        score_thr=_float_param(q, "score_thr", 0.3, 0.0, 1.0),
-        dup_dist=_float_param(q, "dup_dist", 1.0, 0.0, 100.0),
-        loc_max=_float_param(q, "loc_max", 4.0, 0.0, 100.0),
-        bg_dist=_float_param(q, "bg_dist", 4.0, 0.0, 1000.0),
-        fov_max_valid=int(_float_param(q, "fov_max_valid", 1, 0, 64)),
+        dist_thr=_float_param(q, "dist_thr", dflt("dist_thr"), 0.01, 100.0),
+        score_thr=_float_param(q, "score_thr", dflt("score_thr"), 0.0, 1.0),
+        dup_dist=_float_param(q, "dup_dist", dflt("dup_dist"), 0.0, 100.0),
+        loc_max=_float_param(q, "loc_max", dflt("loc_max"), 0.0, 100.0),
+        bg_dist=_float_param(q, "bg_dist", dflt("bg_dist"), 0.0, 1000.0),
+        fov_max_valid=int(_float_param(q, "fov_max_valid", dflt("fov_max_valid"), 0, 64)),
     )
 
 

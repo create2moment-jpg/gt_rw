@@ -23,8 +23,13 @@ def live_args(argv: list[str] | None) -> tuple[argparse.Namespace, list[str]]:
     p.add_argument("--port", type=int, default=None)
     p.add_argument("--allow-remote-bind", dest="allow_remote_bind", action="store_true")
     p.add_argument("--output-root", dest="output_root", default=None)
-    p.add_argument("--cache-device", dest="cache_device", choices=["cpu", "cuda"], default="cpu",
-                   help="where cached FusionHeadInputs live between replays (cpu saves GPU memory)")
+    p.add_argument("--cache-device", dest="cache_device", choices=["auto", "cpu", "cuda"], default="auto",
+                   help="where cached FusionHeadInputs live between replays: auto = GPU within the hardware VRAM "
+                        "budget, LRU to pinned host RAM, then disk (W29); cpu saves GPU memory; cuda = all on GPU")
+    p.add_argument("--live-precision", dest="precision_mode", choices=["auto", "config", "bf16", "fp16", "fp32"],
+                   default="auto", help="autocast: auto = the config's precision lowered to what the GPU supports")
+    p.add_argument("--request-timeout", dest="request_timeout", type=float, default=None,
+                   help="per-request timeout in s (default config/hardware.toml [live] request_timeout_s)")
     p.add_argument("--live-config", dest="live_config", default=None, help="default config/live.toml")
     p.add_argument("--verbose", action="store_true")
     return p.parse_known_args(argv)
@@ -60,6 +65,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(rest)
     args.output_root_path = root.root
     args.cache_device = la.cache_device
+    args.precision_mode = la.precision_mode
     if not args.checkpoint and not args.random_weights:
         raise SystemExit("--checkpoint is required (or --random_weights for plumbing tests)")
 
@@ -68,7 +74,9 @@ def main(argv: list[str] | None = None) -> int:
     from .sessions import SessionStore
 
     engine, meta = build_engine(args)
-    srv = LiveServer(SessionStore({"model": engine}), output_root=root, allow_remote=allow_remote, verbose=la.verbose)
+    timeout = la.request_timeout or float(engine.hw.get("request_timeout_s", 120))
+    srv = LiveServer(SessionStore({"model": engine}), output_root=root, allow_remote=allow_remote, verbose=la.verbose,
+                     request_timeout_s=timeout)
     httpd = srv.bind(host, port)
     print(f"gtdebug live server ({meta['task_id']}) on http://{host}:{httpd.server_address[1]}/v1/  "
           f"output root {root.root}", flush=True)

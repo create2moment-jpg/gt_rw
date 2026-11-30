@@ -20,6 +20,14 @@ import { TABS, TAB_IDS, DEFAULT_TAB, tabDef } from './tabs/registry.js';
 import { mountInspector } from './components/Inspector.js';
 import { Timeline } from './components/Timeline.js';
 import { loading, errorBox, badge } from './components/ui.js';
+import { settings } from './core/settings.js';
+import { setFilterDefaults, defaultFilters } from './core/filters.js';
+import { setEmoji, labelNode } from './core/labels.js';
+import { monitor, installMonitor, p50p95 } from './core/monitor.js';
+import { frameBuffer } from './core/frameBuffer.js';
+import { netEvents } from './api/client.js';
+import { ProgressBar } from './components/ProgressBar.js';
+import { mountHealth } from './components/AdvisoryTray.js';
 
 /** @typedef {import('./tabs/registry.js').AppContext} AppContext */
 /** @typedef {import('./core/store.js').AppState} AppState */
@@ -34,6 +42,28 @@ function loadTheme() {
     /* ignore */
   }
   return 'dark';
+}
+
+/** 'auto' follows prefers-color-scheme. @param {string} pref @returns {'dark' | 'light'} */
+function resolveTheme(pref) {
+  if (pref === 'light' || pref === 'dark') return pref;
+  try { return matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'; } catch { return 'dark'; }
+}
+
+/** W25 appearance.*: density on <html>, emoji labels. */
+function applyAppearance() {
+  document.documentElement.dataset.density = String(settings.get('appearance.density', 'normal'));
+  setEmoji(settings.get('appearance.emoji', 'off') === 'on');
+  document.documentElement.dataset.emoji = String(settings.get('appearance.emoji', 'off'));
+}
+
+/** W25 eval.*: defaults of the analysis filters (the URL still overrides them). */
+function evalDefaults() {
+  const cls = settings.get('eval.classes', []) || [];
+  /** @type {any} */
+  const d = { scoreThr: Number(settings.get('eval.score_thr', 0.3)), distThr: Number(settings.get('eval.match_dist', 2.0)), classes: cls.length ? cls.slice() : null };
+  if (settings.get('eval.ignore_handling', 'show') === 'hide') d.statuses = ['TP', 'FP', 'FN'];
+  return d;
 }
 
 /** @param {'dark' | 'light'} t */
@@ -80,6 +110,19 @@ async function boot() {
     createMock: async () => new (await import('./api/mock.js')).MockBackend({ profile: mockProfile }),
   });
   bus.emit('mode', client.mode);
+  // ---------------- W25 settings (before the router: settings give the defaults, the URL overrides them)
+  installMonitor({ netEvents, bus });
+  await settings.init(client);
+  client.requestTimeoutS = Number(settings.get('advanced.request_timeout_s', 30));
+  applyAppearance();
+  frameBuffer.setBudget(Number(settings.get('resources.browser.max_mb', 512)));
+  setFilterDefaults(evalDefaults());
+  {
+    const pref = String(settings.get('appearance.theme', '') || '');
+    // a theme toggled before W25 (localStorage) is kept until the setting is changed
+    const theme = settings.rows().some((/** @type {any} */ r) => r.key === 'appearance.theme' && r.source !== 'default') ? resolveTheme(pref) : loadTheme();
+    store.set({ theme, filters: { ...store.getState().filters, ...defaultFilters() } });
+  }
   const banner = $('banner');
   if (client.mode === 'mock') {
     banner.hidden = false;
@@ -101,9 +144,9 @@ async function boot() {
   const playBtn = h('button', { class: 'btn btn-icon', title: 'Play / pause (Space)', 'aria-label': 'Play' }, '▶');
   const speedSel = /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Play speed', title: 'Play speed: recorded frame interval x speed; max = as fast as every frame renders' }));
   for (const o of SPEEDS) speedSel.append(h('option', { value: o.value }, o.label));
-  try { speedSel.value = localStorage.getItem('gtwb.playSpeed') || '1'; } catch { speedSel.value = '1'; }
+  speedSel.value = String(settings.get('player.play_speed', '1'));
   if (!speedSel.value) speedSel.value = '1';
-  speedSel.addEventListener('change', () => { try { localStorage.setItem('gtwb.playSpeed', speedSel.value); } catch { /* private mode */ } });
+  speedSel.addEventListener('change', () => { settings.put({ 'player.play_speed': speedSel.value }).catch(() => {}); });
   const playInfo = h('span', { class: 'frame-info mono play-info', title: 'achieved play rate; "behind" = frames that took longer than their recorded slot (shown late, never skipped)' });
   const layerSeg = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Decoder layer ([ ])' });
   const scoreInput = /** @type {HTMLInputElement} */ (h('input', { type: 'number', class: 'num', min: '0', max: '1', step: '0.05', style: 'width:58px', 'aria-label': 'Score threshold', title: 'score_thr: analysis threshold sent to the backend' }));
@@ -112,10 +155,12 @@ async function boot() {
   const modeBadge = client.mode === 'mock' ? badge('MOCK', 'warn', 'Synthetic data generated in the browser') : badge('API', 'tp', `Backend ${client.base || location.origin} ${client.health && client.health.version ? 'v' + client.health.version : ''}`);
   const themeBtn = h('button', { class: 'btn btn-icon', title: 'Toggle theme (t)', 'aria-label': 'Toggle theme' }, '◐');
   const helpBtn = h('button', { class: 'btn btn-icon', title: 'Keyboard shortcuts (?)', 'aria-label': 'Keyboard shortcuts' }, '?');
+  const healthSlot = h('span', { class: 'health-slot' });
   const btn = (/** @type {string} */ label, /** @type {string} */ title, /** @type {() => void} */ fn) => h('button', { class: 'btn btn-icon', title, 'aria-label': title, onclick: fn }, label);
 
   topbar.append(
     h('div', { class: 'brand', title: 'GT Observability Workbench' }, h('span', { class: 'brand-mark' }, 'GT'), h('span', { class: 'brand-name' }, 'Observability Workbench')),
+    healthSlot,
     h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'run'), runSel),
     cfgChip,
     h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'B'), runBSel),
@@ -134,6 +179,8 @@ async function boot() {
     h('span', { class: 'spacer' }),
     modeBadge, themeBtn, helpBtn,
   );
+  const progressBar = new ProgressBar(topbar, { bus, enabled: () => settings.get('appearance.progress_bar', true) !== false });
+  void progressBar;
 
   /** @type {any[]} */
   let runs = [];
@@ -178,7 +225,12 @@ async function boot() {
     const v = Number(distInput.value);
     if (Number.isFinite(v) && v > 0) store.setFilters({ distThr: v });
   });
-  themeBtn.addEventListener('click', () => store.set({ theme: store.getState().theme === 'dark' ? 'light' : 'dark' }));
+  const toggleTheme = () => {
+    const t = store.getState().theme === 'dark' ? 'light' : 'dark';
+    store.set({ theme: t });
+    settings.put({ 'appearance.theme': t }).catch(() => {});
+  };
+  themeBtn.addEventListener('click', toggleTheme);
   const help = /** @type {HTMLDialogElement} */ ($('help'));
   helpBtn.addEventListener('click', () => help.showModal());
 
@@ -321,7 +373,7 @@ async function boot() {
   const nav = $('nav');
   for (const t of TABS) {
     nav.append(h('button', { class: 'nav-btn', dataset: { tab: t.id }, title: `${t.title} (${t.key})`, onclick: () => store.set({ tab: t.id }) },
-      h('span', { class: 'nav-key' }, t.key), h('span', { class: 'nav-label' }, t.label)));
+      h('span', { class: 'nav-key' }, t.key), h('span', { class: 'nav-label' }, labelNode(t.id, t.label))));
   }
   const updateNav = () => {
     const s = store.getState();
@@ -338,7 +390,11 @@ async function boot() {
       b.classList.toggle('gated', !gate.available);
       el.title = gate.available ? `${def.title} (${def.key})` : `${gate.reason} (${def.key})`;
       const lab = el.querySelector('.nav-label');
-      if (lab) lab.textContent = tabLabel(p, id, def.label);
+      const txt = tabLabel(p, id, def.label);
+      if (lab && lab.dataset.txt !== `${txt}|${document.documentElement.dataset.emoji || ''}`) {
+        lab.replaceChildren(labelNode(id, txt));
+        lab.dataset.txt = `${txt}|${document.documentElement.dataset.emoji || ''}`;
+      }
     }
     document.title = `${tabLabel(p, s.tab, tabDef(s.tab).label)} · Workbench`;
   };
@@ -540,6 +596,71 @@ async function boot() {
     drawMarkers();
   }, (s) => [s.theme]);
 
+  // ---------------- W25 live settings, W26 health, progress, monitor ----------------
+  store.subscribe(() => { settings.setRun(store.getState().run); }, (s) => [s.run]);
+  settings.setRun(store.getState().run);
+  settings.on('appearance.', (k) => {
+    applyAppearance();
+    if (k === 'appearance.theme') store.set({ theme: resolveTheme(String(settings.get('appearance.theme', 'dark'))) });
+    if (k === 'appearance.emoji') updateNav();
+  });
+  try {
+    matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
+      if (settings.get('appearance.theme') === 'auto') store.set({ theme: resolveTheme('auto') });
+    });
+  } catch { /* old browsers */ }
+  settings.on('eval.', () => {
+    const prevD = defaultFilters();
+    setFilterDefaults(evalDefaults());
+    const nd = defaultFilters();
+    const f = store.getState().filters;
+    /** @type {any} */
+    const patch = {};
+    // follow the new default only where the current value still is the old default (not set by the URL / the user)
+    if (f.scoreThr === prevD.scoreThr) patch.scoreThr = nd.scoreThr;
+    if (f.distThr === prevD.distThr) patch.distThr = nd.distThr;
+    if (JSON.stringify(f.classes) === JSON.stringify(prevD.classes)) patch.classes = nd.classes;
+    if (f.statuses.join() === prevD.statuses.join()) patch.statuses = nd.statuses;
+    store.setFilters(patch);
+  });
+  settings.on('resources.browser.max_mb', (_k, v) => { try { frameBuffer.setBudget(Number(v)); } catch { /* invalid */ } });
+  settings.on('advanced.request_timeout_s', (_k, v) => { client.requestTimeoutS = Number(v); });
+  settings.on('player.play_speed', (_k, v) => { speedSel.value = String(v); });
+  const health = mountHealth(healthSlot, banner, ctx, { reloadView: () => showTab(store.getState().tab) });
+  /** @type {any} */ (window).gtwbHealth = health;
+  // frame-switch timing (frame change -> 'frame-rendered' of that frame)
+  store.subscribe((s) => { if (s.run && s.seq) monitor.frameRequested(`${s.run}/${s.seq}/${s.frame}`); }, (s) => [s.run, s.seq, s.frame]);
+  // 503 / 504 from the backend guard: say why, without a toast storm
+  let lastGuardToast = 0;
+  netEvents.on('done', (/** @type {any} */ e) => {
+    if ((e.status === 503 || e.status === 504 || e.timeout) && Date.now() - lastGuardToast > 10000 && e.cls !== 'light') {
+      lastGuardToast = Date.now();
+      bus.emit('toast', { kind: 'warn', message: e.timeout ? `A request timed out (${e.path.split('?')[0]}); the last good view stays on screen.`
+        : e.status === 503 ? `Backend under memory pressure (503${e.guard ? `, guard ${e.guard}` : ''}): retrying shortly; the last good view stays on screen.`
+          : `Backend deadline exceeded (504) for ${e.path.split('?')[0]}: try a smaller request or see Diagnostics.` });
+    }
+  });
+  // CSS animations (spinner, progress stripe) pause while the page is hidden
+  const onVis = () => document.documentElement.classList.toggle('page-hidden', document.hidden);
+  document.addEventListener('visibilitychange', onVis);
+  onVis();
+  // periodic browser report for the Diagnostics checks (small JSON; skipped while hidden)
+  setInterval(() => {
+    if (client.mode === 'api' && !document.hidden) client._send('POST', '/api/diagnostics/client', undefined, monitor.report(), 'json').catch(() => {});
+  }, 60000);
+  // performance overlay (advanced.perf_overlay)
+  const perf = h('div', { class: 'perf-overlay mono', hidden: true, 'aria-hidden': 'true' });
+  document.body.append(perf);
+  setInterval(() => {
+    const on = settings.get('advanced.perf_overlay', false) === true;
+    perf.hidden = !on;
+    if (!on || document.hidden) return;
+    const fs = p50p95(monitor.frameSwitch);
+    const heap = /** @type {any} */ (performance).memory;
+    perf.textContent = `frame p50 ${fs.p50 === null ? '—' : Math.round(fs.p50)} ms p95 ${fs.p95 === null ? '—' : Math.round(fs.p95)} ms · long tasks ${monitor.longtasksRecent()}/min · `
+      + `req ${monitor.inflight} in flight, ${monitor.timeouts} timeouts${heap ? ` · heap ${(heap.usedJSHeapSize / 2 ** 20).toFixed(0)} MB` : ''} · fb ${(frameBuffer.stats().used_bytes / 2 ** 20).toFixed(0)} MB`;
+  }, 1000);
+
   // ---------------- toasts ----------------
   const toasts = $('toasts');
   bus.on('toast', (/** @type {any} */ t) => {
@@ -576,7 +697,7 @@ async function boot() {
       const m = await import('./tabs/sessions.js');
       m.addBookmark(ctx);
     },
-    toggleTheme: () => store.set({ theme: store.getState().theme === 'dark' ? 'light' : 'dark' }),
+    toggleTheme,
     help: () => (help.open ? help.close() : help.showModal()),
   });
 }

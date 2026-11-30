@@ -3,7 +3,8 @@
 Replays ``_delta_log/<version>.json`` commits in order (``add`` / ``remove`` actions; ``metaData`` for the
 partition columns). Checkpoint parquet files are not needed while every JSON commit is present (they are here);
 if the log starts at a checkpoint (JSON 0 missing) :class:`DeltaError` is raised. Deletion vectors / column mapping
-(reader protocol >= 2) are refused.
+(reader protocol >= 2) are refused by the replay with :class:`DeltaUnsupported`; :func:`read_rows` then reads the
+table with deltalake when it is installed (decision 0003 U1), and re-raises otherwise.
 """
 from __future__ import annotations
 
@@ -14,12 +15,16 @@ import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import parquet
+from . import arrow_engine, parquet
 from .paths import is_dir, listdir, read_bytes
 
 
 class DeltaError(ValueError):
     pass
+
+
+class DeltaUnsupported(DeltaError):
+    """The table is valid but uses a feature the stdlib log replay does not implement."""
 
 
 @dataclass
@@ -37,7 +42,7 @@ def load_log(root: str) -> DeltaTable:
         raise DeltaError(f"{root}: no _delta_log (not a Delta table)")
     commits = sorted(int(n[:-5]) for n in listdir(log) if n.endswith(".json") and n[:-5].isdigit())
     if not commits or commits[0] != 0:
-        raise DeltaError(f"{root}: log does not start at version 0 (checkpoint-only logs are not supported)")
+        raise DeltaUnsupported(f"{root}: log does not start at version 0 (checkpoint-only logs are not supported)")
     for a, b in itertools.pairwise(commits):
         if b != a + 1:
             raise DeltaError(f"{root}: missing commit between {a} and {b}")
@@ -50,7 +55,7 @@ def load_log(root: str) -> DeltaTable:
                 continue
             act = json.loads(line)
             if "protocol" in act and int(act["protocol"].get("minReaderVersion", 1)) > 1:
-                raise DeltaError(f"{root}: reader protocol {act['protocol']['minReaderVersion']} not supported")
+                raise DeltaUnsupported(f"{root}: reader protocol {act['protocol']['minReaderVersion']} not supported")
             if "metaData" in act:
                 md = act["metaData"]
                 table.partition_columns = list(md.get("partitionColumns") or [])
@@ -58,7 +63,7 @@ def load_log(root: str) -> DeltaTable:
             elif "add" in act:
                 a = act["add"]
                 if a.get("deletionVector"):
-                    raise DeltaError(f"{root}: deletion vectors not supported")
+                    raise DeltaUnsupported(f"{root}: deletion vectors not supported")
                 active[a["path"]] = a
             elif "remove" in act:
                 active.pop(act["remove"]["path"], None)
@@ -84,7 +89,12 @@ def _partition_value(raw: str | None, col: str, schema: dict | None) -> Any:
 
 def read_rows(root: str, columns: list[str] | None = None) -> list[dict[str, Any]]:
     """Rows of the table's active files; partition columns are filled from the add actions."""
-    t = load_log(root)
+    try:
+        t = load_log(root)
+    except DeltaUnsupported:
+        if not arrow_engine.delta_library_available():
+            raise
+        return arrow_engine.read_delta_table(root, columns or None)
     rows: list[dict[str, Any]] = []
     for a in t.files:
         path = os.path.join(root, *urllib.parse.unquote(a["path"]).split("/"))

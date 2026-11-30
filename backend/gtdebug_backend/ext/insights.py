@@ -19,6 +19,8 @@ Routes (/api/x/insights/...):
   POST chat                            {question | messages, context? (string, used verbatim), ...same as context}
                                        -> {answer, context_used, messages_sent, model, base_url, usage, ms}
 
+Configuration: settings ai.* of the W25 registry (``SETTINGS``): defaults < config/ai.toml < user settings file < env
+GTWB_AI_<KEY>; edited in the Settings tab.
 Privacy: the AI base_url must be a loopback host unless config/ai.toml sets allow_remote = true; requests go
 through a proxy-less opener that refuses redirects, so nothing is sent to another host.
 """
@@ -50,6 +52,60 @@ DEFAULT_AI = {"base_url": "http://127.0.0.1:8081/v1", "model": "local-model", "t
               "allow_remote": False}
 DEFAULT_RETRIEVAL = {"roots": ["docs", "features", "scenario_study", "AGENTS.md"], "max_excerpts": 6,
                      "excerpt_chars": 1400}
+
+
+def _check_base_url(value, get) -> str | None:
+    ok, why = validate_base_url(value, bool(get("ai.allow_remote")))
+    return None if ok else why
+
+
+# Settings registry (W25): config/ai.toml is the repo layer; the user file and env GTWB_AI_* override it.
+_AI_DOC = {
+    "base_url": ("str", "Base URL", "", "OpenAI-compatible endpoint (/chat/completions, /models). Loopback only "
+                 "unless allow_remote.", None, None),
+    "model": ("str", "Model", "", "Sent as \"model\"; many local servers ignore it.", None, None),
+    "timeout_s": ("float", "Chat timeout", "s", "Timeout of one chat request.", 1.0, 3600.0),
+    "health_timeout_s": ("float", "Health timeout", "s", "GET <base_url>/models timeout (status badge, diagnostics).",
+                         0.2, 60.0),
+    "max_context_chars": ("int", "Context budget", "chars", "Budget for the assembled context (run, findings, "
+                          "selection, docs).", 1000, 1_000_000),
+    "temperature": ("float", "Temperature", "", "Sampling temperature.", 0.0, 2.0),
+    "max_tokens": ("int", "Max tokens", "tokens", "Answer length limit.", 16, 32768),
+    "allow_remote": ("bool", "Allow a remote endpoint", "", "Permit a non-loopback base_url (data leaves the "
+                     "machine). Keep off.", None, None),
+}
+SETTINGS: list[dict] = [
+    {"key": f"ai.{k}", "type": t, "default": DEFAULT_AI[k], "label": lab, "unit": unit, "description": desc,
+     "min": lo, "max": hi, "repo": ("ai.toml", f"ai.{k}"), "owner": "backend/gtdebug_backend/ext/insights.py",
+     **({"validate": _check_base_url, "depends": ("ai.allow_remote",)} if k == "base_url" else {})}
+    for k, (t, lab, unit, desc, lo, hi) in _AI_DOC.items()
+] + [
+    {"key": "ai.retrieval.max_excerpts", "type": "int", "default": DEFAULT_RETRIEVAL["max_excerpts"], "min": 0,
+     "max": 50, "label": "Doc excerpts", "description": "Doc excerpts retrieved into the context.",
+     "repo": ("ai.toml", "retrieval.max_excerpts"), "owner": "backend/gtdebug_backend/ext/insights.py"},
+    {"key": "ai.retrieval.excerpt_chars", "type": "int", "default": DEFAULT_RETRIEVAL["excerpt_chars"], "min": 100,
+     "max": 20000, "unit": "chars", "label": "Excerpt length", "description": "Characters per doc excerpt.",
+     "repo": ("ai.toml", "retrieval.excerpt_chars"), "owner": "backend/gtdebug_backend/ext/insights.py"},
+]
+
+
+def _settings_overlay() -> tuple[dict, dict]:
+    """(ai, retrieval) values set in the W25 user file or env (layers above config/ai.toml)."""
+    try:
+        from ..settings import registry as R
+        res = R.registry().resolve()
+    except Exception:  # the assistant keeps working from ai.toml alone
+        return {}, {}
+    ai, ret = {}, {}
+    for key, row in res.items():
+        if not key.startswith("ai.") or row["source"] not in ("user", "env"):
+            continue
+        name = key[3:]
+        if name.startswith("retrieval."):
+            ret[name[len("retrieval."):]] = row["value"]
+        else:
+            ai[name] = row["value"]
+    return ai, ret
 SYSTEM_PROMPT = """You are the analysis assistant of the GT Observability Workbench for a multimodal sparse 3D \
 detection and tracking model (offline DYO ground-truth model "GT" and the online 1 camera + 5 radar model "1v5r").
 Rules:
@@ -121,6 +177,10 @@ def load_config(app) -> dict:
     if raw:
         ai.update(raw.get("ai") or {})
         ret.update(raw.get("retrieval") or {})
+    if "config_path" not in st:   # an injected file (tests) is used alone; otherwise the W25 user file / env win
+        sai, sret = _settings_overlay()
+        ai.update(sai)
+        ret.update(sret)
     if isinstance(st.get("ai_config"), dict):
         ai.update(st["ai_config"])
     ok, why = validate_base_url(ai.get("base_url"), bool(ai.get("allow_remote") is True))

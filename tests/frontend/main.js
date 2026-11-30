@@ -20,8 +20,10 @@ SUITES.push('./test_whatif.js');
 SUITES.push('./test_explain_population.js');
 SUITES.push('./test_recorder.js');
 SUITES.push('./test_patches.js');
-SUITES.push('./test_resources.js');
 SUITES.push('./test_trainprobe.js');
+SUITES.push('./test_resources.js');
+SUITES.push('./test_settings.js');
+SUITES.push('./test_diagnostics.js');
 
 (async () => {
   const out = /** @type {HTMLElement} */ (document.getElementById('results'));

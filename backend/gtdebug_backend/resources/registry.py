@@ -271,16 +271,34 @@ class ResourceRegistry:
         self._last_system: dict | None = None
         self.events = {"budget_evictions": 0, "budget_freed_bytes": 0, "pressure_sheds": 0, "pressure_freed_bytes": 0,
                        "clears": 0, "clear_freed_bytes": 0}
+        # memory guard (gtdebug_backend.guard): < 1.0 shrinks the effective budget under pressure; 1.0 = configured
+        self.pressure_scale = 1.0
+        # extra status sections: name -> callable() -> dict (GPU memory, guard level); add_status_provider()
+        self._providers: dict = {}
+
+    def add_status_provider(self, name: str, fn) -> None:
+        """Public API: ``status()[name] = fn()`` (errors reported in place, never raised)."""
+        self._providers[name] = fn
+
+    def effective_budget(self) -> int:
+        return int(self.budget_bytes * max(0.05, min(1.0, float(self.pressure_scale))))
 
     # ---- configuration
     def configure(self, workspace_root: str | None = None) -> dict:
-        cfg = _read_ram_config(workspace_root or _default_workspace())
-        max_mb = cfg.get("max_mb", DEFAULT_MAX_MB)
-        min_free = cfg.get("min_free_mb", DEFAULT_MIN_FREE_MB)
+        ws = workspace_root or _default_workspace()
+        cfg = _read_ram_config(ws)
+        hw = _hardware_ram_defaults(ws) if ("max_mb" not in cfg or "min_free_mb" not in cfg) else {}
+        max_mb = cfg.get("max_mb", hw.get("max_mb", DEFAULT_MAX_MB))
+        min_free = cfg.get("min_free_mb", hw.get("min_free_mb", DEFAULT_MIN_FREE_MB))
+        if "max_mb" not in cfg and "max_mb" in hw:
+            cfg["path"] = cfg.get("path") or "hardware (auto)"
+            cfg["hardware_reason"] = hw.get("reason")
         self.budget_bytes = int(max_mb * 2**20)
         self.min_free_bytes = int(min_free * 2**20)
         self.config = {"max_mb": max_mb, "min_free_mb": min_free,
                        "source": cfg.get("env") or cfg.get("path") or "default", "error": cfg.get("error")}
+        if cfg.get("hardware_reason"):
+            self.config["hardware_reason"] = cfg["hardware_reason"]
         self.enforce()
         return dict(self.config)
 
@@ -335,8 +353,9 @@ class ResourceRegistry:
             caches = self.caches()
             costs = {id(c): int(c.cost_bytes()) for c in caches}
             total = sum(costs.values())
-            if total > self.budget_bytes:
-                f = self._evict_lru(caches, costs, total - self.budget_bytes, protect)
+            budget = self.effective_budget()
+            if total > budget:
+                f = self._evict_lru(caches, costs, total - budget, protect)
                 self.events["budget_evictions"] += 1
                 self.events["budget_freed_bytes"] += f
                 freed += f
@@ -408,14 +427,61 @@ class ResourceRegistry:
     def status(self) -> dict:
         rows = sorted((c.stats() for c in self.caches()), key=lambda s: (-(s.get("bytes") or 0), s.get("name", "")))
         used = sum(int(s.get("bytes") or 0) for s in rows)
-        return {"budget_bytes": self.budget_bytes, "min_free_bytes": self.min_free_bytes, "used_bytes": used,
-                "config": dict(self.config), "caches": rows, "system": system_memory(),
-                "process": {"rss_bytes": process_rss_bytes(), "pid": os.getpid()}, "events": dict(self.events),
-                "probe_platform": sys.platform}
+        out = {"budget_bytes": self.budget_bytes, "min_free_bytes": self.min_free_bytes, "used_bytes": used,
+               "config": dict(self.config), "caches": rows, "system": system_memory(),
+               "process": {"rss_bytes": process_rss_bytes(), "pid": os.getpid()}, "events": dict(self.events),
+               "probe_platform": sys.platform, "effective_budget_bytes": self.effective_budget(),
+               "pressure_scale": self.pressure_scale}
+        for name, fn in list(self._providers.items()):
+            try:
+                out[name] = fn()
+            except Exception as e:   # a provider never breaks the status
+                out[name] = {"available": False, "reason": f"{type(e).__name__}: {e}"}
+        return out
+
+
+def _hardware_ram_defaults(workspace_root: str) -> dict:
+    """RAM budget from the hardware policy (W29) when config/cache.toml / env set none. Only when the workspace has a
+    config/hardware.toml (a bare test workspace keeps the built-in default) and the layer is enabled."""
+    if not os.path.isfile(os.path.join(workspace_root, "config", "hardware.toml")):
+        return {}
+    try:
+        from .. import hardware as H
+        if not H.enabled():
+            return {}
+        recs = H.recommendations()
+    except Exception:
+        return {}
+    out: dict = {}
+    if "resources.ram.max_mb" in recs:
+        out["max_mb"] = float(recs["resources.ram.max_mb"]["value"])
+        out["reason"] = recs["resources.ram.max_mb"]["reason"]
+    if "resources.ram.min_free_mb" in recs:
+        out["min_free_mb"] = float(recs["resources.ram.min_free_mb"]["value"])
+    return out
+
+
+def _gpu_status() -> dict:
+    from .. import hardware as H
+    return H.gpu_status()
+
+
+def _guard_status() -> dict:
+    """Memory guard fields for the Resources / Diagnostics tabs (level, evictions, rejections, OOM retries)."""
+    from .. import guard as G
+    g = G.get()
+    adm = g.admission.status()
+    return {"level": g.level, "mode": g.controller.mode, "counts": dict(g.counts),
+            "rejections": {"memory": adm["rejected_memory"], "busy": adm["rejected_busy"],
+                           "shed": adm["rejected_shed"]}, "queue_depth": adm["queue_depth"],
+            "thresholds_mb": {k: round(v / 2**20) for k, v in g.thresholds.items() if isinstance(v, int)},
+            "watchdog": g.running(), "summary": g.summary()}
 
 
 registry = ResourceRegistry()
 registry.configure(None)
+registry.add_status_provider("gpu", _gpu_status)
+registry.add_status_provider("guard", _guard_status)
 
 
 def get_registry() -> ResourceRegistry:

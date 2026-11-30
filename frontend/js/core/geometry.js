@@ -205,6 +205,11 @@ export function vehicleToCamera(p, R, t) {
  * @returns {[number, number]}
  */
 export function cameraUV(x, y, z, intr) {
+  const pin = /** @type {any} */ (intr);
+  if (pin.model === 'pinhole') {      // virtual pinhole of the rectified camera view (core/rectify.js)
+    const zz = z > 1e-9 ? z : 1e-9;
+    return [pin.cx + pin.fx * x / zz, pin.cy + pin.fy * y / zz];
+  }
   const { fu, fv, u0, v0 } = intr;
   const cut = intr.cut_angle || 0;
   const rho = Math.sqrt(x * x + z * z);

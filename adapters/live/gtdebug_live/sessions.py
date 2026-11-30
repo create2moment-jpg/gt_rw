@@ -13,15 +13,18 @@ An *engine* provides::
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 import secrets
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Iterator
 from typing import Any
 
 from . import protocol as P
 
+LOCK_TIMEOUT_S = 120.0     # hang guard: a request never waits forever for a session another request holds
 MAX_SESSIONS = 16
 MAX_HISTORY = 100
 MAX_RANGE = 64
@@ -72,6 +75,22 @@ def parse_spec(body: dict, available_frames: list[int] | None = None) -> dict:
     return {"run": run, "seq": seq, "frames": frames, "range": [a, b], "focus": focus}
 
 
+@contextlib.contextmanager
+def _hold(s: Session, timeout: float | None = None) -> Iterator[None]:
+    """The session lock with a timeout; an unhealthy session (a request on it timed out / the GPU got stuck) is
+    refused instead of queueing behind a hung replay."""
+    if s.unhealthy:
+        raise SessionError(f"session {s.id} is unhealthy ({s.unhealthy}); delete it and open a new session", 503,
+                           "session_unhealthy")
+    if not s.lock.acquire(timeout=LOCK_TIMEOUT_S if timeout is None else timeout):
+        raise SessionError(f"session {s.id} is busy with another request for more than "
+                           f"{LOCK_TIMEOUT_S if timeout is None else timeout:g} s", 503, "session_busy")
+    try:
+        yield
+    finally:
+        s.lock.release()
+
+
 class Session:
     def __init__(self, sid: str, engine: Any, ctx: Any, spec: dict):
         self.id = sid
@@ -83,12 +102,14 @@ class Session:
         self.counter = 0
         self.baselines: dict[int, dict] = {}
         self.lock = threading.Lock()
+        self.unhealthy: str | None = None
 
     def public(self) -> dict:
         return {"id": self.id, "api_version": P.API_VERSION, "engine": self.engine.name, **self.spec,
                 "model": self.ctx.info, "unsupported": dict(self.ctx.unsupported), "notes": list(self.ctx.notes),
                 "ego": getattr(self.ctx, "ego", None),
-                "history": [_hist_row(h) for h in self.history], "created": self.created}
+                "history": [_hist_row(h) for h in self.history], "created": self.created,
+                **({"unhealthy": self.unhealthy} if self.unhealthy else {})}
 
 
 def _hist_row(h: dict) -> dict:
@@ -134,6 +155,12 @@ class SessionStore:
     def list(self) -> list[dict]:
         with self.lock:
             return [{"id": s.id, "engine": s.engine.name, **s.spec, "history": len(s.history)} for s in self.sessions.values()]
+
+    def mark_unhealthy(self, sid: str, reason: str) -> None:
+        with self.lock:
+            s = self.sessions.get(sid)
+        if s is not None:
+            s.unhealthy = reason
 
     def delete(self, sid: str) -> dict:
         s = self.get(sid)
@@ -209,14 +236,14 @@ class SessionStore:
 
     def baseline(self, sid: str, body: dict) -> dict:
         s = self.get(sid)
-        with s.lock:
+        with _hold(s):
             return self.evaluate(s, dict(body, interventions=[]))
 
     def intervene(self, sid: str, body: dict) -> dict:
         s = self.get(sid)
         if not isinstance(body, dict):
             raise SessionError("body must be a JSON object")
-        with s.lock:
+        with _hold(s):
             res = self.evaluate(s, body)
             s.counter += 1
             hid = f"h{s.counter}"
@@ -237,7 +264,7 @@ class SessionStore:
         slot = body.get("slot")
         slot = None if slot is None else _need_int(slot, "slot")
         rows = []
-        with s.lock:
+        with _hold(s):
             for v in variants:
                 if not isinstance(v, dict):
                     raise SessionError("each variant must be an object")
@@ -269,7 +296,7 @@ class SessionStore:
 
     def undo(self, sid: str) -> dict:
         s = self.get(sid)
-        with s.lock:
+        with _hold(s):
             if not s.history:
                 raise SessionError("history is empty", 409, "conflict")
             gone = s.history.pop()
@@ -287,7 +314,7 @@ class SessionStore:
 
     def export(self, sid: str) -> dict:
         s = self.get(sid)
-        with s.lock:
+        with _hold(s):
             return {"api_version": P.API_VERSION, "kind": "gtdebug.live.session", "exported": time.time(),
                     "session": {k: v for k, v in s.public().items() if k != "history"},
                     "history": [copy.deepcopy({k: v for k, v in h.items()}) for h in s.history]}

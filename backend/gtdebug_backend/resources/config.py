@@ -3,8 +3,11 @@
 Resolution order (later wins):
   1. built-in safe defaults (``DEFAULTS``)
   2. ``config/cache.toml`` of the workspace (or the file given to :func:`load_config`)
-  3. env ``GTWB_CACHE_ROOT`` (cache root only) and ``GTWB_CACHE_CONFIG`` (path of the toml)
-  4. the user settings file ``<cache_root>/settings.json`` (limits changed in the Resources tab; never in the repo)
+  3. the W25 user settings file (``resources.cache_root``, ``resources.prefetch.enabled``, ...; settings/userfile.py)
+  4. env ``GTWB_CACHE_ROOT`` (cache root only) and ``GTWB_CACHE_CONFIG`` (path of the toml)
+  5. the per-cache limits file ``<cache_root>/settings.json`` (limits changed in the Resources or Settings tab;
+     never in the repo). These limits are settings of the W25 registry (``SETTINGS``, store = cache_root).
+  6. env ``GTWB_RESOURCES_<SECTION>_<KEY>`` for a limit (W25 env layer)
 
 Default cache root (Linux first):
   Linux / other POSIX  ``$XDG_CACHE_HOME/gt_workbench`` or ``~/.cache/gt_workbench``
@@ -57,6 +60,47 @@ LIMIT_KEYS = {
     ("prefetch", "frames_ahead"): (0, 64), ("prefetch", "frames_behind"): (0, 64),
     ("prefetch", "workers"): (1, 16), ("prefetch", "queue_max"): (1, 4096),
 }
+
+
+_LIMIT_DOC = {
+    "disk.max_gb": ("Disk cache max", "GB", "All L1 namespaces together."),
+    "disk.min_free_gb": ("Min free disk", "GB", "Never fill the drive below this (evict first, else serve uncached)."),
+    "ram.max_mb": ("RAM budget", "MB", "All backend RAM caches together (ResourceRegistry)."),
+    "ram.min_free_mb": ("Min free RAM", "MB", "Shed RAM caches when the machine has less free memory."),
+    "browser.max_mb": ("Browser frame buffer", "MB", "L3 client frame buffer budget (core/frameBuffer.js)."),
+    "prefetch.frames_ahead": ("Server read-ahead frames ahead", "frames", "Backend prefetch of upcoming frames."),
+    "prefetch.frames_behind": ("Server read-ahead frames behind", "frames", "Backend prefetch of previous frames."),
+    "prefetch.workers": ("Prefetch workers", "threads", "Background read-ahead threads."),
+    "prefetch.queue_max": ("Prefetch queue", "items", "Maximum queued read-ahead items."),
+}
+# Settings registry (W25, backend/gtdebug_backend/settings): the limits keep their file next to the cache they govern
+# (<cache_root>/settings.json, store = cache_root), so the Resources tab and the Settings tab edit one store.
+SETTINGS: list[dict] = [
+    {"key": "resources.cache_root", "type": "str", "default": "", "label": "Cache root", "apply": "restart",
+     "description": "One fixed folder for everything fetched or derived. Empty = per-user default "
+                    "(Linux ~/.cache/gt_workbench). Refused inside the reference project or this repository.",
+     "repo": ("cache.toml", "cache.root"), "env": ("GTWB_CACHE_ROOT",), "owner": "backend/gtdebug_backend/resources/config.py"},
+    *[{"key": f"resources.{lk}", "type": "int" if isinstance(lo, int) and isinstance(hi, int) else "float",
+       "default": DEFAULTS[lk.split(".")[0]][lk.split(".")[1]], "min": lo, "max": hi,
+       "label": _LIMIT_DOC[lk][0], "unit": _LIMIT_DOC[lk][1], "description": _LIMIT_DOC[lk][2],
+       "repo": ("cache.toml", lk), "store": "cache_root", "limit": lk,
+       "env": ("GTWB_RAM_MAX_MB",) if lk == "ram.max_mb" else (), "owner": "backend/gtdebug_backend/resources/api.py"}
+      for (lk, (lo, hi)) in ((f"{a}.{b}", r) for (a, b), r in LIMIT_KEYS.items())],
+    *[{"key": f"resources.disk.quota_gb.{ns}", "type": "float", "default": DEFAULTS["disk"]["quota_gb"][ns], "min": 0.0,
+       "max": 100_000.0, "unit": "GB", "label": f"Quota {ns}", "description": f"Disk quota of the {ns} namespace.",
+       "repo": ("cache.toml", f"disk.quota_gb.{ns}"), "store": "cache_root", "limit": f"disk.quota_gb.{ns}",
+       "owner": "backend/gtdebug_backend/resources/disk.py"} for ns in NAMESPACES],
+    {"key": "resources.prefetch.enabled", "type": "bool", "default": True, "label": "Server prefetch",
+     "description": "Read ahead neighbouring frames on the backend (OS page cache, Loomy datums L0 -> L1).",
+     "repo": ("cache.toml", "prefetch.enabled"), "apply": "restart", "owner": "backend/gtdebug_backend/resources/prefetch.py"},
+    {"key": "resources.disk.auto_evict_captures", "type": "bool", "default": False, "label": "Auto-evict captures",
+     "description": "Capture bundles are not regenerable: gc deletes them only when this is on.",
+     "repo": ("cache.toml", "disk.auto_evict_captures"), "apply": "restart",
+     "owner": "backend/gtdebug_backend/resources/disk.py"},
+]
+# user-file keys (not limits) that load_config merges: settings key -> (section, key)
+USER_KEYS = {"resources.prefetch.enabled": ("prefetch", "enabled"),
+             "resources.disk.auto_evict_captures": ("disk", "auto_evict_captures")}
 
 
 class ConfigError(ValueError):
@@ -183,6 +227,7 @@ def load_config(path: str | os.PathLike | None = None, env: dict[str, str] | Non
                 overrides: dict | None = None, ws: Path = WS) -> dict:
     """The effective configuration: dict with the DEFAULTS structure plus ``cache.root`` (absolute),
     ``cache.problems`` (refusal reasons, empty = usable) and ``cache.config_file``."""
+    env_given = env
     env = dict(os.environ) if env is None else env
     cfg = copy.deepcopy(DEFAULTS)
     cfile = Path(path) if path else Path(env.get("GTWB_CACHE_CONFIG") or DEFAULT_CONFIG_FILE)
@@ -194,7 +239,14 @@ def load_config(path: str | os.PathLike | None = None, env: dict[str, str] | Non
             raise ConfigError(f"{cfile}: {e}") from e
     if overrides:
         cfg = _merge(cfg, overrides)
-    root = env.get("GTWB_CACHE_ROOT") or cfg["cache"].get("root") or default_cache_root(env)
+    # W25 user settings file (only for the real environment or an env naming the file explicitly)
+    from ..settings import userfile as U
+    uvals = U.read(U.user_file_path(env))[0]["values"] if U.should_read(None if env_given is None else env) else {}
+    for skey, (sec, key) in USER_KEYS.items():
+        if isinstance(uvals.get(skey), bool):
+            cfg[sec][key] = uvals[skey]
+    root = env.get("GTWB_CACHE_ROOT") or uvals.get("resources.cache_root") or cfg["cache"].get("root") \
+        or default_cache_root(env)
     root = os.path.abspath(os.path.expanduser(os.path.expandvars(str(root))))
     cfg["cache"]["root"] = root
     cfg["cache"]["config_file"] = str(cfile) if cfile.is_file() else None
@@ -203,7 +255,31 @@ def load_config(path: str | os.PathLike | None = None, env: dict[str, str] | Non
         user = read_settings(root)
         if user.get("limits"):
             cfg = _merge(cfg, _limits_tree(user["limits"]))
+    # W25 env layer above the user limits: GTWB_RESOURCES_<SECTION>_<KEY> (e.g. GTWB_RESOURCES_DISK_MAX_GB)
+    env_limits, cfg["cache"]["env_problems"] = env_limit_overrides(env)
+    if env_limits:
+        cfg = _merge(cfg, _limits_tree(env_limits))
     return cfg
+
+
+def env_limit_overrides(env: dict[str, str]) -> tuple[dict, list[str]]:
+    flat: dict[str, Any] = {}
+    for sec, key in LIMIT_KEYS:
+        name = "GTWB_RESOURCES_" + f"{sec}_{key}".upper()
+        if env.get(name):
+            flat[f"{sec}.{key}"] = env[name]
+    for ns in NAMESPACES:
+        name = f"GTWB_RESOURCES_DISK_QUOTA_GB_{ns.upper()}"
+        if env.get(name):
+            flat[f"disk.quota_gb.{ns}"] = env[name]
+    parsed: dict[str, Any] = {}
+    for k, v in flat.items():
+        try:
+            parsed[k] = float(v)
+        except ValueError:
+            parsed[k] = v
+    clean, probs = validate_limits(parsed)
+    return clean, probs
 
 
 def _limits_tree(flat: dict) -> dict:
@@ -267,6 +343,21 @@ def save_settings(root: str, limits: dict) -> str:
     path = os.path.join(root, SETTINGS_FILE)
     cur = read_settings(root)
     cur["limits"] = {**(cur.get("limits") or {}), **limits}
+    cur["schema"] = "gtwb.cache.settings/1"
+    atomic_write_bytes(path, json.dumps(cur, indent=2, sort_keys=True).encode("utf-8"))
+    return path
+
+
+def remove_settings(root: str, keys: list[str]) -> str:
+    """Drop user limits from <root>/settings.json (Settings tab reset); the repo / default values apply again."""
+    from .disk import atomic_write_bytes
+
+    path = os.path.join(root, SETTINGS_FILE)
+    cur = read_settings(root)
+    lim = dict(cur.get("limits") or {})
+    for k in keys:
+        lim.pop(k, None)
+    cur["limits"] = lim
     cur["schema"] = "gtwb.cache.settings/1"
     atomic_write_bytes(path, json.dumps(cur, indent=2, sort_keys=True).encode("utf-8"))
     return path

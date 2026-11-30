@@ -34,6 +34,8 @@ What the GT Research Workspace can do for you, and where to read how. One page p
 | Query & cohorts (evidence platform) | How does the model perform on *exactly this population* (e.g. left of ego, < 40 m, in TV FoV), with CIs, model comparison and FP forensics? | ✅ (synthetic) | [query_and_cohorts.md](query_and_cohorts.md) |
 | Training & loss | Are the losses balanced? Effective UW weights, shares, equilibrium, schedule, clipping from training logs | ✅ (synthetic logs) | [training_and_loss.md](training_and_loss.md) |
 | Insights: studies + local AI assistant | Which deterministic studies flag problems in this run, and what does the local assistant (127.0.0.1:8081) say, with a prompt library? | ✅ (synthetic; mock AI) | [insights_and_ai.md](insights_and_ai.md) |
+| Settings | Where do I change a parameter (points drawn, decimation, rectified camera, thresholds, AI endpoint, RAM / disk budgets, port), which layer set it (default, auto hardware, config, user file, env, run), and how do I reset or export it? | ✅ | [settings.md](settings.md) |
+| Diagnostics | Is everything healthy (backend, extensions, runs, real-data sanity, resources, latency, integrations, guard, this browser)? Self-test, advisories, export for a bug report | ✅ | [diagnostics.md](diagnostics.md) |
 | Feature-map explorer, denoising explorer | (see backlog) | ⬜ | `roadmap/BACKLOG.md` items 7-8 |
 
 ## Data capture (runs next to the model)

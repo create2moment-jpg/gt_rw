@@ -34,6 +34,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from . import SCHEMA_VERSION, __version__
 from .analysis import frame_with_analysis, params_from_query
 from .compare import check_same_frames, compare_frame
+from .diagnostics import tier
 from .lineage import query_record
 from .sensors.warm import foreground
 from .sessions import MAX_BYTES, SessionStore
@@ -112,6 +113,17 @@ class App:
         # RAM budget for all registered caches: config/cache.toml [ram] max_mb, env GTWB_RAM_MAX_MB (W24)
         from .resources.registry import registry
         self.ram = registry.configure(self.workspace_root)
+        # W26 diagnostics: request timing ring buffer; W25 settings: advanced.* (window, request logging)
+        from .diagnostics.timing import DEFAULT_WINDOW, RequestTimings
+        from .settings.registry import get as setting
+        self.started_at = time.time()
+        self.port: int | None = None
+        self.timings = RequestTimings(int(setting("advanced.diagnostics_window", DEFAULT_WINDOW)))
+        self.verbose = verbose or bool(setting("advanced.debug_logging", False))
+        # the RAM budget from the settings registry (hardware (auto) < config < user < env), not only config/cache.toml
+        ram_mb, free_mb = setting("resources.ram.max_mb", None), setting("resources.ram.min_free_mb", None)
+        if isinstance(ram_mb, (int, float)) and ram_mb > 0:
+            self.ram = registry.set_budget(float(ram_mb), float(free_mb) if isinstance(free_mb, (int, float)) else None)
 
 
 def _segments(path: str) -> list[str]:
@@ -144,6 +156,10 @@ def make_handler(app: App):
             if app.verbose:
                 super().log_message(fmt, *args)
 
+        def send_response(self, code, message=None):
+            self._status = code   # for the request timing ring buffer (W26)
+            super().send_response(code, message)
+
         # ---------------------------------------------------------- plumbing
         def _cors(self):
             origin = self.headers.get("Origin")
@@ -153,14 +169,14 @@ def make_handler(app: App):
                 self.send_header("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, DELETE, OPTIONS")
                 self.send_header("Access-Control-Allow-Headers", "Content-Type, Range")
                 self.send_header("Access-Control-Expose-Headers",
-                                 "Content-Range, Content-Length, Accept-Ranges, X-Compute-Ms, ETag")
+                                 "Content-Range, Content-Length, Accept-Ranges, X-Compute-Ms, ETag, X-Source-Tier, X-Disk-Class")
 
         def _send_bytes(self, status: int, body: bytes, ctype: str, extra: dict | None = None, head=False):
             self.send_response(status)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
-            for k, v in (extra or {}).items():
+            for k, v in {**(extra or {}), **(getattr(self, "_guard_headers", None) or {})}.items():
                 self.send_header(k, v)
             self._cors()
             self.end_headers()
@@ -168,7 +184,10 @@ def make_handler(app: App):
                 self.wfile.write(body)
 
         def _json(self, obj, status=200, t0=None):
-            extra = {"X-Compute-Ms": f"{(time.perf_counter() - t0) * 1000:.1f}"} if t0 else None
+            extra = None
+            if t0:
+                ms = (time.perf_counter() - t0) * 1000
+                extra = {"X-Compute-Ms": f"{ms:.1f}", "X-Source-Tier": tier.json_tier(ms)}
             self._send_bytes(status, dumps(obj), "application/json; charset=utf-8", extra,
                              head=self.command == "HEAD")
 
@@ -176,6 +195,7 @@ def make_handler(app: App):
             extra = None
             if isinstance(e, RangeNotSatisfiable):
                 extra = {"Content-Range": f"bytes */{(e.details or {}).get('size', 0)}"}
+            extra = {**(extra or {}), **(getattr(e, "headers", None) or {})} or None   # guard: Retry-After
             body = dumps({"error": {"status": e.status, "code": e.code, "message": e.message,
                                     "details": e.details}})
             self._send_bytes(e.status, body, "application/json; charset=utf-8", extra,
@@ -212,6 +232,8 @@ def make_handler(app: App):
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Cache-Control", cache)
             self.send_header("ETag", etag)
+            self.send_header("X-Source-Tier", "disk")
+            self.send_header("X-Disk-Class", tier.disk_class(path))
             if rng:
                 self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
             self._cors()
@@ -232,18 +254,26 @@ def make_handler(app: App):
             t0 = time.perf_counter()
             if method in ("PUT", "POST", "DELETE"):
                 self.close_connection = True  # never reuse a connection whose body may be unread
+            self._status = 0
             try:
                 u = urlsplit(self.path)
                 segs = _segments(u.path)
                 q = {k: v[-1] for k, v in parse_qs(u.query, keep_blank_values=True).items()}
-                with foreground():   # server-side read-ahead (sensors/warm.py) waits while requests are served
-                    self._route(method, segs, q, t0)
+                from .guard.http import serve  # memory / hang guard: health fast path, deadlines, admission
+
+                def route() -> None:
+                    with foreground():   # server-side read-ahead (sensors/warm.py) waits while requests are served
+                        self._route(method, segs, q, t0)
+                serve(self, app, method, segs, q, t0, route)
             except StoreError as e:
                 self._error(e)
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 pass
             except Exception as e:  # pragma: no cover - last-resort JSON error
                 self._error(StoreError(f"{type(e).__name__}: {e}"))
+            finally:
+                if method != "OPTIONS":
+                    app.timings.record(method, self.path, self._status, (time.perf_counter() - t0) * 1000)
 
         def do_GET(self):
             self._dispatch("GET")
@@ -327,6 +357,12 @@ def make_handler(app: App):
                 return self._sessions(method, a, t0)
             if a[0] == "x":
                 return self._extension(method, a[1:], q, t0)
+            if a[0] in ("settings", "diagnostics"):   # W25 / W26
+                from .diagnostics import api as diagnostics_api
+                from .settings import api as settings_api
+                mod = settings_api if a[0] == "settings" else diagnostics_api
+                body = self._read_body() if method in ("POST", "PUT") else None
+                return self._json(mod.handle(app, method, a[1:], q, body), t0=t0)
             if not read:
                 raise BadRequest(f"{method} not allowed on /api/{'/'.join(a)}")
             if a == ["health"]:
@@ -343,12 +379,12 @@ def make_handler(app: App):
                 if rest == ["profile"]:
                     return self._json(run.resolved_profile(), t0=t0)
                 if rest == ["summary"]:
-                    return self._json(run_summary(run, params_from_query(q)), t0=t0)
+                    return self._json(run_summary(run, params_from_query(q, run=run.key)), t0=t0)
                 if rest[0] == "frames" and len(rest) in (3, 4):
                     seq, index = rest[1], _int(rest[2], "frame index")
                     run.check_frame(seq, index)
                     if len(rest) == 3:
-                        return self._json(frame_with_analysis(run, seq, index, params_from_query(q)), t0=t0)
+                        return self._json(frame_with_analysis(run, seq, index, params_from_query(q, run=run.key)), t0=t0)
                     if rest[3] == "tensors":
                         return self._json(run.idx(seq, index), t0=t0)
                     if rest[3] == "blob":
@@ -360,7 +396,7 @@ def make_handler(app: App):
                 if rest[0] == "tracks" and len(rest) == 2:
                     if rest[1] not in run.seq_frames:
                         raise NotFound(f"run {run.key!r}: unknown sequence {rest[1]!r}")
-                    return self._json(tracks_payload(run, rest[1], params_from_query(q)), t0=t0)
+                    return self._json(tracks_payload(run, rest[1], params_from_query(q, run=run.key)), t0=t0)
             if a[0] == "compare" and len(a) == 6 and a[3] == "frames":
                 ra, rb = app.store.get(a[1]), app.store.get(a[2])
                 seq, index = a[4], _int(a[5], "frame index")
@@ -438,6 +474,9 @@ def main(argv=None) -> int:
         print(f"port {want} ({source}) is in use; skipped {skipped[0]}..{skipped[-1]} and using {port}", flush=True)
     print(f"gtdebug backend {__version__} on http://{args.host}:{port}  runs={app.store.runs_dir}", flush=True)
     print(access_hint(args.host, port), flush=True)
+    app.port = port
+    from .guard import start as start_guard
+    start_guard(app)   # memory / hang watchdog thread (config/hardware.toml [guard]; GTWB_GUARD=0 disables)
     port_file = write_port_file(args.host, port)
     try:
         srv.serve_forever()

@@ -216,7 +216,7 @@ New questions: add a row, give the verdict, and update §3 if the verdict change
 ### 7.4 Order (collision risk = overlap with work in flight today)
 | Step | What | Packages | Collision risk |
 |---|---|---|---|
-| **U1** | pyarrow + deltalake path in `loomy_direct` (`parquet.py`, `delta.py`), stdlib fallback, equivalence test on the real test data | pyarrow, deltalake | **None**: those files have no pending changes (`dataset.py` is touched only after its pending work lands) |
+| **U1** ✅ 2026-11-30 | pyarrow + deltalake path in `loomy_direct` (`parquet.py`, `delta.py`), stdlib fallback, equivalence test on the real test data | pyarrow 26.0.1, deltalake 1.7.0 | **None**: done without touching any file with pending work (see U1 result below) |
 | U2 | psutil + fsspec/adlfs (or DuckDB azure/delta) inside W24 `resources/` | psutil, fsspec, adlfs | High now (W24 uncommitted). Hand to W24's owner, or start once it is committed |
 | U3 | DuckDB over Parquet for the evidence platform | duckdb | Low (`evidence/` has no pending changes) |
 | U4 | FastAPI app in parallel with the stdlib server | fastapi, pydantic, uvicorn | Medium (`server.py` pending). Start after commit; it is additive (new module, second port) |
@@ -225,3 +225,28 @@ New questions: add a row, give the verdict, and update §3 if the verdict change
 
 **Recommendation:** start U1 now. It has the most value (production data coverage and correctness), no
 collision, and the reference itself uses the same libraries.
+
+### 7.5 U1 result (2026-11-30)
+- **Engine:** `gtdebug_loomy_direct/arrow_engine.py`. `parquet.read_table` decodes through pyarrow the bytes it gets from
+  `paths.read_bytes`, so the pluggable IO layer and the W24 disk cache still see every read.
+  - **Values match the stdlib contract:** temporal values stay physical integers, INT96 is nanoseconds, MAP becomes a
+    dict, and strings are separated from binary.
+  - **Errors:** pyarrow failures are raised as `ParquetError`, as before.
+- **Delta:** the stdlib log replay is kept (IO layer, `_file` per row). For deletion vectors, reader protocol > 1
+  and checkpoint-only logs it now raises `DeltaUnsupported`, and `read_rows` reads the table with deltalake (DataFusion
+  engine). That path logs a warning that it bypasses the IO layer, and gives `_file` = `None`.
+- **Switch:** `$GTDEBUG_PARQUET_ENGINE` = `auto` (default) | `arrow` | `stdlib`. Without pyarrow, the stdlib reader is
+  used automatically.
+- **Evidence:** 9 new tests in `tests/loomy_direct/test_arrow_engine.py`:
+  - every codec, both page versions, nested STRUCT/LIST/MAP, timestamps and INT96;
+  - ZSTD/LZ4/BROTLI, which the stdlib reader rejects;
+  - deltalake-written tables with partitions and overwrites;
+  - a checkpoint-only log handed to deltalake;
+  - **all 13 real Loomy Delta tables, the same rows with both engines**.
+  - The suite also passes with `GTDEBUG_PARQUET_ENGINE=stdlib` and with the stdlib runner without pyarrow (module
+    skipped). The reference integrity check is UNCHANGED after reading the real data with the new libraries.
+- **Speed:** the same on today's 339-row metadata tables (about 0.2 s). The gain is coverage and correctness for
+  production lakes.
+- **Not touched:** `dataset.py`, `paths.py`, `export.py`, `cache_io.py` and `features/real_test_data.md` had another
+  session's staged work. `features/real_test_data.md` still describes the stdlib reader only; update it when that work
+  lands.
