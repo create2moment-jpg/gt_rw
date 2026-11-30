@@ -58,6 +58,9 @@ run_validation() {
     *" --out "*|*" --out="*|*" --list "*) ;;
     *) set -- "$@" --out "$RUN_DIR/report" ;;     # the report lands in the run folder
   esac
+  # commands/ are self-contained: only commands/env.local.sh applies, never config/validation*.toml (whose
+  # overrides would otherwise be ADDED, e.g. turning a "local" command into a remote one)
+  set -- "$@" --no-defaults-file
   echo "+ sh tools/validate/run_validation.sh $*" | tee -a "$LOG"
   logged sh "$WS/tools/validate/run_validation.sh" "$@"
 }

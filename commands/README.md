@@ -22,6 +22,11 @@ Every command creates `$COMMAND_RUNS_ROOT/<YYYYmmdd_HHMMSS>_<script>/`. The defa
 - The capture prints timestamped phases: config built (with **which data path Loomy reads**, LOCAL or REMOTE),
   data setup (opening a remote index can take minutes), the first batch, then one line per frame with frames/s.
 
+## Settings: one file per tool
+- `commands/` scripts read only `commands/env.local.sh` and pass `--no-defaults-file` to the validator.
+- `config/validation.local.toml` applies only when you call `tools/validate/run_validation.sh` or `validate_gpu.py`
+  directly.
+
 ## Where the data comes from: the config decides
 
 Loomy reads the paths of the config you name (`--config-name` / `SENSOR_CONFIG`), from that config's
