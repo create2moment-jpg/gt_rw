@@ -2,6 +2,7 @@
 # GPU: re-run single stages after a fix (1v5r trifocal, remote data), e.g.  sh commands/40_stage_rerun.sh S3
 # or  sh commands/40_stage_rerun.sh S3,S5 --quick
 . "$(dirname "$0")/_common.sh"
+use_model_python
 need TRIFOCAL_CHECKPOINT_PATH
 if [ $# -lt 1 ]; then
   echo "usage: sh commands/40_stage_rerun.sh S3[,S5] [more validator options]" >&2

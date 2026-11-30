@@ -1,32 +1,56 @@
-# commands/: ready-to-run validation commands
+# commands/: ready-to-run commands
 
-Small POSIX `sh` scripts that call `tools/validate/run_validation.sh` with the right options.
-- **Machine-specific values** (checkpoints, model-environment python, split) live in `commands/env.local.sh`, which is
-  git-ignored. Copy `commands/env.example.sh` and edit it once.
-- **Extra arguments** are passed through (`"$@"`), e.g. `--quick`.
-- **Run them with `sh`** (or directly), never with `python`.
+POSIX `sh` scripts with the right options. Machine-specific values go in `commands/env.local.sh`, which is
+git-ignored: copy `commands/env.example.sh` and edit it once. Extra arguments are passed through. Run the scripts
+with `sh` (or directly), never with `python`.
 
-| Script | Needs GPU? | What it does |
+## Where the data comes from: the config decides
+
+Loomy reads the paths of the config you name (`--config-name` / `SENSOR_CONFIG`), from that config's
+`definitions.py`. No path is hard-coded in the workspace.
+
+| Setting | Loomy reads |
+|---|---|
+| `use_local_dataset=True` (the capture's default) | the config's `local_dataset_basepath` (`LOCAL_DATA_ROOT` replaces it) |
+| `use_local_dataset=False` (the remote commands) | the config's `dataset_basepath` (Azure; needs Azure access on that machine) |
+
+## Without a checkpoint: look at sensor data
+
+| Script | Needs | What it does |
 |---|---|---|
-| `00_dry_run.sh` | no | Environment check, plus what every stage would run (~2 min); works on any machine |
-| `01_dry_run_trifocal.sh` | no | The same for the 1v5r trifocal config with remote data (lidar checks SKIP) |
-| `90_list_stages.sh` | no | Stages, checks and time estimates |
-| `10_prepare_local_testdata.sh` | no | Copies the reference's 20-frame test data into `artifacts/data/` |
-| `20_quick_trifocal_remote.sh` | yes | S0-S2 in minutes: the checkpoint loads, remote frames stream, capture works |
-| `21_full_trifocal_remote.sh` | yes | Full validation: 1v5r trifocal, remote data, report zip |
-| `30_quick_gt_local_testdata.sh` | yes | S0-S2 with the GT model on the local test data |
-| `31_full_gt_remote.sh` | yes | Full validation: GT model, remote data, report zip |
-| `40_stage_rerun.sh S3` | yes | Re-run single stages after a fix (trifocal, remote) |
+| `50_sensors_local_stdlib.sh` | nothing (works on any machine) | Exports the reference's local Loomy test data (5 cameras, lidar, radar, labels, ego motion) with the stdlib reader |
+| `51_sensors_local_config.sh` | model env | Sensor-only export through the config's own pipeline, local data (`use_local_dataset=True`) |
+| `52_sensors_remote_config.sh` | model env | The same with remote data (`use_local_dataset=False`) |
+| `53_data_checks_remote.sh` | model env | Validator S0 + S1 (environment, Loomy data, frame spacing, ego motion, label cap) on remote data |
+| `60_workbench.sh` | nothing | Starts the workbench. Open the Sensor Player tab and pick the exported run. Prints the SSH command for laptop viewing |
 
-Typical order on the A6000:
+## With a checkpoint: validate the model
+
+| Script | Data | What it does |
+|---|---|---|
+| `22_quick_trifocal_local.sh` | local (config's local path) | S0-S2 in minutes: the checkpoint loads, frames iterate, capture works |
+| `20_quick_trifocal_remote.sh` | remote | The same on remote data |
+| `21_full_trifocal_remote.sh` | remote | Full validation, 1v5r trifocal, plus the report zip |
+| `30_quick_gt_local_testdata.sh` | local test data | S0-S2 with the GT model (run `10_prepare_local_testdata.sh` first) |
+| `31_full_gt_remote.sh` | remote | Full validation, GT model, plus the report zip |
+| `40_stage_rerun.sh S3` | remote | Re-run single stages after a fix |
+
+## Anywhere, no GPU
+
+These commands help with setup:
+- `00_dry_run.sh` and `01_dry_run_trifocal.sh` check the environment and print the plan.
+- `90_list_stages.sh` lists the stages.
+- `10_prepare_local_testdata.sh` copies the 20-frame test data into `artifacts/data/`.
+
+## Typical sequence on the A6000
+
 ```sh
-cp commands/env.example.sh commands/env.local.sh   # then edit it
-sh commands/00_dry_run.sh
-sh commands/20_quick_trifocal_remote.sh
-sh commands/21_full_trifocal_remote.sh
+cp commands/env.example.sh commands/env.local.sh      # set GTVAL_PYTHON and TRIFOCAL_CHECKPOINT_PATH
+sh commands/52_sensors_remote_config.sh               # no checkpoint: real sensor data
+sh commands/60_workbench.sh                           # look at it in the Sensor Player
+sh commands/22_quick_trifocal_local.sh                # with checkpoint, local data
+sh commands/20_quick_trifocal_remote.sh               # with checkpoint, remote data
+sh commands/21_full_trifocal_remote.sh                # full validation, report zip
 ```
 
-**Remote data** means `loomy_data_config.use_local_dataset=False`: Loomy reads the config's Azure base path, so it
-needs Azure access on that machine.
-
-**The report zip location** is printed at the end of each full run.
+The GPU and capture commands stop with a clear message if the Python they use cannot import torch.

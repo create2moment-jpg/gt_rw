@@ -1,6 +1,7 @@
 #!/usr/bin/env sh
 # GPU, ~2 h on an A6000: full validation of the GT model on remote data, plus the report zip.
 . "$(dirname "$0")/_common.sh"
+use_model_python
 need GT_CHECKPOINT_PATH
 run_validation \
   --config-name sparse_detection_temporal_ground_truth_loomy \

@@ -1,6 +1,7 @@
 #!/usr/bin/env sh
 # GPU, minutes: GT model on the local 20-frame test data (S0-S2). Run 10_prepare_local_testdata.sh first.
 . "$(dirname "$0")/_common.sh"
+use_model_python
 need GT_CHECKPOINT_PATH
 run_validation --quick --stages S0,S1,S2 \
   --config-name sparse_detection_temporal_ground_truth_loomy \
