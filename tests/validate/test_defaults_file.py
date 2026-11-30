@@ -89,3 +89,11 @@ def test_split_sha_reaches_every_data_command():
     argv = common.data_argv(type("R", (), {"s": a})())
     assert argv[argv.index("--split_sha") + 1] == "abcdef1,0123456"
     assert "--split_sha" not in common.data_argv(type("R", (), {"s": cli.parse_args(["--dry-run"])})())
+
+
+def test_num_workers_reach_the_captures():
+    from gpuval.stages import common  # pyrefly: ignore[missing-import]
+    a = cli.parse_args(["--dry-run", "--num-workers", "8"])
+    argv = common.data_argv(type("R", (), {"s": a})())
+    assert argv[argv.index("--num_workers") + 1] == "8"
+    assert "--num_workers" not in common.data_argv(type("R", (), {"s": cli.parse_args(["--dry-run"])})())

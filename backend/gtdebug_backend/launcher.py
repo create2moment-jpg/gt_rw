@@ -96,6 +96,10 @@ _P_SHA = Param("SPLIT_SHA", "Split SHA(s)", "sha", "",
                help="optional: only recordings of these Loomy split SHAs (split_hash, as in the Loomy browser); "
                     "comma-separated, full SHA or a unique prefix of >= 7 characters; empty = the whole split")
 LEVELS = ("explain", "detailed", "standard", "minimal", "full")
+_P_SWORK = Param("SENSOR_WORKERS", "Data workers", "int", "0", advanced=True,
+                 help="DataLoader workers (W33): frames are kept in sequence order; try 8 on the A6000 for remote data")
+_P_VWORK = Param("VAL_WORKERS", "Data workers", "int", "0", advanced=True,
+                 help="DataLoader workers of every capture (W33); 0 and 8 must give identical bundles (S2 equivalence)")
 _MODEL = ("model_env",)
 _GPU = ("gpu", "model_env", "checkpoint")
 
@@ -103,10 +107,10 @@ CATALOG: tuple[Command, ...] = (
     Command("sensors_remote", "52_sensors_remote_config.sh", "Sensor data, remote", "Sensor data (no checkpoint)",
             "Export real sensor data (cameras, lidar, radar, labels, ego motion) through the config's data pipeline "
             "from the remote dataset (use_local_dataset=False). An identical earlier export is reused.",
-            (_P_CONFIG, _P_RSPLIT, _P_SEQ, _P_FRAMES, _P_SHA, _P_FORCE, _P_PY, _P_HB), _MODEL, "minutes", "player"),
+            (_P_CONFIG, _P_RSPLIT, _P_SEQ, _P_FRAMES, _P_SHA, _P_FORCE, _P_SWORK, _P_PY, _P_HB), _MODEL, "minutes", "player"),
     Command("sensors_local", "51_sensors_local_config.sh", "Sensor data, local", "Sensor data (no checkpoint)",
             "The same from the config's local dataset (use_local_dataset=True) or another local root.",
-            (_P_CONFIG, _P_LSPLIT, _P_LROOT, _P_SEQ, _P_FRAMES, _P_SHA, _P_FORCE, _P_PY, _P_HB), _MODEL, "minutes",
+            (_P_CONFIG, _P_LSPLIT, _P_LROOT, _P_SEQ, _P_FRAMES, _P_SHA, _P_FORCE, _P_SWORK, _P_PY, _P_HB), _MODEL, "minutes",
             "player"),
     Command("sensors_stdlib", "50_sensors_local_stdlib.sh", "Sensor data, test data (no torch)",
             "Sensor data (no checkpoint)",
@@ -140,31 +144,37 @@ CATALOG: tuple[Command, ...] = (
              Param("EVAL_LEVEL", "Capture level", "choice", "explain", choices=LEVELS,
                    help="explain: everything the FP Backtrace and Sparse Internals need; detailed / standard: "
                         "smaller and faster"),
+             Param("EVAL_WORKERS", "Data workers", "int", "0",
+                   help="DataLoader workers (W33): frames are kept in sequence order; try 8 on the A6000 for remote "
+                        "data (the timing lines in the log show whether the GPU waits for data)"),
+             Param("EVAL_PARALLEL", "Parallel captures", "int", "1",
+                   help="captures at once on the GPU (W33), each on its own share of the recordings; the sequences "
+                        "are split over them; one bundle each (<run id>_p0, _p1, ...); ~1-2 GB VRAM each"),
              Param("LOCAL_DATA_ROOT", "Local data root", "dir", "", advanced=True,
                    help="with Data = local: replaces the config's local_dataset_basepath"),
              _P_PY, _P_HB), _GPU, "minutes", "detections"),
     Command("quick_trifocal_remote", "20_quick_trifocal_remote.sh", "Quick validation, trifocal, remote",
             "Model validation (checkpoint)", "S0-S2: the checkpoint loads, remote frames iterate, capture works.",
-            (_P_TRI, _P_RSPLIT, _P_VSEQ, _P_VFRAMES, _P_SHA, _P_PY, _P_HB), _GPU, "minutes"),
+            (_P_TRI, _P_RSPLIT, _P_VSEQ, _P_VFRAMES, _P_SHA, _P_VWORK, _P_PY, _P_HB), _GPU, "minutes"),
     Command("quick_trifocal_local", "22_quick_trifocal_local.sh", "Quick validation, trifocal, local",
             "Model validation (checkpoint)", "S0-S2 on the config's local data.",
             (_P_TRI, _P_LSPLIT, Param("LOCAL_DATA_ROOT_TRIFOCAL", "Local data root", "dir", "",
                                       help="optional: replaces the config's local path"), _P_VSEQ, _P_VFRAMES,
-             _P_SHA, _P_PY, _P_HB),
+             _P_SHA, _P_VWORK, _P_PY, _P_HB),
             _GPU, "minutes"),
     Command("full_trifocal_remote", "21_full_trifocal_remote.sh", "Full validation, trifocal, remote",
             "Model validation (checkpoint)", "All stages on remote data plus the report zip.",
-            (_P_TRI, _P_RSPLIT, _P_VSEQ, _P_VFRAMES, _P_SHA, _P_PY, _P_HB), _GPU, "1-2 h on an A6000"),
+            (_P_TRI, _P_RSPLIT, _P_VSEQ, _P_VFRAMES, _P_SHA, _P_VWORK, _P_PY, _P_HB), _GPU, "1-2 h on an A6000"),
     Command("stage_rerun", "40_stage_rerun.sh", "Re-run stages, trifocal, remote", "Model validation (checkpoint)",
             "Re-run single validation stages after a fix.",
             (Param("ARG:1", "Stages", "stages", "S3", required=True, help="e.g. S3 or S3,S5"), _P_TRI, _P_RSPLIT,
-             _P_VSEQ, _P_VFRAMES, _P_SHA, _P_PY, _P_HB), _GPU, "minutes"),
+             _P_VSEQ, _P_VFRAMES, _P_SHA, _P_VWORK, _P_PY, _P_HB), _GPU, "minutes"),
     Command("quick_gt_testdata", "30_quick_gt_local_testdata.sh", "Quick validation, GT, local test data",
             "Model validation (checkpoint)", "S0-S2 with the GT model on the 20-frame test data (prepare it first).",
-            (_P_GT, _P_TESTDATA, _P_VSEQ, _P_VFRAMES, _P_SHA, _P_PY, _P_HB), _GPU, "minutes"),
+            (_P_GT, _P_TESTDATA, _P_VSEQ, _P_VFRAMES, _P_SHA, _P_VWORK, _P_PY, _P_HB), _GPU, "minutes"),
     Command("full_gt_remote", "31_full_gt_remote.sh", "Full validation, GT, remote", "Model validation (checkpoint)",
             "All stages with the GT model on remote data plus the report zip.",
-            (_P_GT, _P_RSPLIT, _P_VSEQ, _P_VFRAMES, _P_SHA, _P_PY, _P_HB), _GPU, "~2 h on an A6000"),
+            (_P_GT, _P_RSPLIT, _P_VSEQ, _P_VFRAMES, _P_SHA, _P_VWORK, _P_PY, _P_HB), _GPU, "~2 h on an A6000"),
     Command("dry_run", "00_dry_run.sh", "Dry run", "Setup and checks",
             "Checks the environment and prints what every stage would run (no GPU).", (_P_HB,), (), "~2 min"),
     Command("dry_run_trifocal", "01_dry_run_trifocal.sh", "Dry run, trifocal, remote", "Setup and checks",

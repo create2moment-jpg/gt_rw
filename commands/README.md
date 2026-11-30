@@ -87,6 +87,14 @@ does. Options, in `env.local.sh`, on the command line or in the Run Control form
 | `EVAL_SEQUENCES`, `EVAL_FRAMES` | 1, 20 | sequences (number or names) and frames per sequence |
 | `EVAL_LEVEL` | `explain` | `explain` records everything the FP Backtrace needs; `detailed` / `standard` are smaller |
 | `SPLIT_SHA` | (whole split) | only these Loomy split SHAs, see below |
+| `EVAL_WORKERS` | 0 | DataLoader workers; frames are put back in sequence order for the temporal model (needs `EVAL_FRAMES`) |
+| `EVAL_PARALLEL` | 1 | captures at once on the GPU, each on its own share of the recordings; sequences split over them; bundles `<run id>_p0`, `_p1`, ... |
+
+Speed (W33): every capture logs where a frame's time goes (`timing (last 10 frames, per frame): data wait ... · to
+GPU ... · forward ... · capture + write ...`) and a summary at the end, also in the bundle (`_env/timing.json`). When
+"data wait" dominates (remote data, the usual case), raise `EVAL_WORKERS` (e.g. 8) and/or `EVAL_PARALLEL` (e.g. 4).
+The same works for the sensor exports (`SENSOR_WORKERS`) and the validations (`VAL_WORKERS`, which also checks
+that 0 and N workers give identical bundles in S2).
 
 ```sh
 EVAL_SEQUENCES=3 EVAL_FRAMES=40 SPLIT_SHA=a1b2c3d sh commands/25_eval_capture.sh

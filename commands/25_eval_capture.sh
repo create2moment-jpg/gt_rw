@@ -9,6 +9,9 @@
 #   EVAL_SEQUENCES    a number (the first N) or comma-separated names (default 1); EVAL_FRAMES frames each (default 20)
 #   EVAL_LEVEL        explain (default: everything the FP Backtrace needs) | detailed | standard | minimal | full
 #   SPLIT_SHA         only recordings of these Loomy split SHAs (comma-separated; full or >= 7-char prefix)
+#   EVAL_WORKERS      DataLoader workers (default 0; frames are kept in sequence order, needs EVAL_FRAMES)
+#   EVAL_PARALLEL     captures at once on the GPU, each on its own share of the recordings (default 1); the
+#                     sequences are split over them; one bundle each: <run id>_p0, _p1, ...
 . "$(dirname "$0")/_common.sh"
 use_model_python
 CONFIG="${EVAL_CONFIG:-sparse_detection_temporal_1v5r_loomy_trifocal}"
@@ -29,5 +32,8 @@ case "${EVAL_DATA:-remote}" in
   *) echo "$(basename "$0"): EVAL_DATA must be remote or local" >&2; exit 2 ;;
 esac
 if [ -n "${SPLIT_SHA:-}" ]; then set -- "$@" --split_sha "$SPLIT_SHA"; fi
+if [ "${EVAL_WORKERS:-0}" != "0" ]; then set -- "$@" --num_workers "$EVAL_WORKERS"; fi
+CAPTURE_PARALLEL="${EVAL_PARALLEL:-1}"
 capture "$@"
+if [ "$CAPTURE_PARALLEL" -gt 1 ] 2>/dev/null; then RUN_ID="${RUN_ID}_p0"; fi
 echo "open it: sh commands/60_workbench.sh   then the Detections tab, run $RUN_ID"

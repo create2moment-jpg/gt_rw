@@ -1,4 +1,5 @@
-"""Evaluate only chosen Loomy splits: ``--split_sha <sha>[,<sha>...]`` (like the Loomy browser's split selection).
+"""Evaluate only chosen Loomy splits: ``--split_sha <sha>[,<sha>...]`` (like the Loomy browser's split selection),
+and/or one shard of the recordings: ``--shard i/N`` (W33: N parallel captures, each reads only its own recordings).
 
 In a Loomy dataset index every recording has a ``split_hash`` (the "split SHA" of exports and CLIFF). The model's
 data pipeline already lets each task iterator name a *recording filter* (``TaskIteratorConfig.recording_filter_*``,
@@ -24,6 +25,7 @@ from typing import Any
 
 ENV_SHAS = "GTDEBUG_SPLIT_SHAS"
 ENV_CHAIN = "GTDEBUG_SPLIT_FILTER_CHAIN"
+ENV_SHARD = "GTDEBUG_SHARD"
 FUNC_PREFIX = "keep_split_shas_"
 MODULE = __name__
 SHA_RE = re.compile(r"^[0-9A-Za-z_-]{7,128}$")
@@ -41,6 +43,36 @@ def parse_shas(value: str | list[str] | None) -> list[str]:
         if s not in out:
             out.append(s)
     return out
+
+
+def parse_shard(value: str | None) -> tuple[int, int] | None:
+    """``"i/N"`` (0 <= i < N) -> (i, N); None / "" -> None; raises ValueError on bad input."""
+    if not value:
+        return None
+    a, sep, b = str(value).partition("/")
+    if not sep or not a.strip().isdigit() or not b.strip().isdigit():
+        raise ValueError(f"--shard: expected i/N, got {value!r}")
+    i, n = int(a), int(b)
+    if n < 1 or not 0 <= i < n:
+        raise ValueError(f"--shard: need 0 <= i < N, got {value!r}")
+    return (i, n) if n > 1 else None
+
+
+def shard_of(name: Any, n: int) -> int:
+    """Stable shard of a recording (CRC32 of its name): the same recording always lands in the same shard."""
+    import zlib
+
+    return zlib.crc32(str(name or "").encode("utf-8")) % n
+
+
+def keep_shard(recordings: Any, shard: tuple[int, int]) -> Any:
+    if len(recordings) == 0:
+        return recordings
+    col = "name" if "name" in recordings.columns else ("recording_id" if "recording_id" in recordings.columns else None)
+    if col is None:
+        raise RuntimeError("--shard: the Loomy recordings table has no name / recording_id column")
+    i, n = shard
+    return recordings[recordings[col].map(lambda v: shard_of(v, n) == i).astype(bool)]
 
 
 def matches(split_hash: Any, shas: list[str]) -> bool:
@@ -72,12 +104,18 @@ def _make_filter(key: str):
     def keep_split_shas(recordings_subset: Any, *, task_name: Any = None, usage: Any = None) -> Any:
         chain = json.loads(os.environ.get(ENV_CHAIN) or "{}")
         shas = parse_shas(os.environ.get(ENV_SHAS) or "")
+        shard = parse_shard(os.environ.get(ENV_SHARD) or "")
         before = len(recordings_subset)
         out = _call_original(chain.get(key), recordings_subset, {"task_name": task_name, "usage": usage})
         mid = len(out)
-        out = keep(out, shas) if shas else out
-        print(f"[capture split-filter] iterator {key}: {before} recordings -> {mid} after the config's own filter -> "
-              f"{len(out)} in split SHA(s) {','.join(shas)}", flush=True)
+        steps = [f"{before} recordings", f"{mid} after the config's own filter"]
+        if shas:
+            out = keep(out, shas)
+            steps.append(f"{len(out)} in split SHA(s) {','.join(shas)}")
+        if shard:
+            out = keep_shard(out, shard)
+            steps.append(f"{len(out)} in shard {shard[0]}/{shard[1]}")
+        print(f"[capture split-filter] iterator {key}: " + " -> ".join(steps), flush=True)
         return out
     keep_split_shas.__name__ = FUNC_PREFIX + key
     return keep_split_shas
@@ -90,8 +128,8 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(name)
 
 
-def install(config: Any, shas: list[str]) -> str:
-    """Point every task iterator of ``config.loomy_data_config`` at the split filter; returns a note for the bundle."""
+def install(config: Any, shas: list[str], shard: tuple[int, int] | None = None) -> str:
+    """Point every task iterator of ``config.loomy_data_config`` at the split / shard filter; returns a note."""
     ldc = getattr(config, "loomy_data_config", None)
     iters = getattr(ldc, "iterator_configs", None) if ldc is not None else None
     if not iters:
@@ -117,6 +155,9 @@ def install(config: Any, shas: list[str]) -> str:
             for k, v in new.items():
                 setattr(cfg, k, v)
     os.environ[ENV_SHAS] = ",".join(shas)
+    os.environ[ENV_SHARD] = f"{shard[0]}/{shard[1]}" if shard else ""
     os.environ[ENV_CHAIN] = json.dumps(chain)
     kept = ", ".join(f"{n}: {c[1] or 'no filter'}" for n, c in zip(iters, chain.values(), strict=True))
-    return f"split SHA filter {','.join(shas)} on {len(chain)} iterator(s) (own filters kept: {kept})"
+    what = " and ".join(x for x in (f"split SHA {','.join(shas)}" if shas else "",
+                                     f"shard {shard[0]}/{shard[1]}" if shard else "") if x)
+    return f"recording filter ({what}) on {len(chain)} iterator(s) (own filters kept: {kept})"

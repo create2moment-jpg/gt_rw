@@ -99,3 +99,57 @@ def test_run_capture_option():
     assert rc.split_shas(rc.parse_args(["--checkpoint", "x.ckpt"])) == []
     with pytest.raises(SystemExit):
         rc.split_shas(rc.parse_args(["--checkpoint", "x.ckpt", "--split_sha", "nope"]))
+
+
+def test_shard_parse_and_stable_split():
+    assert SF.parse_shard("1/4") == (1, 4) and SF.parse_shard("0/1") is None and SF.parse_shard(None) is None
+    for bad in ("4/4", "x/2", "1", "-1/3"):
+        with pytest.raises(ValueError):
+            SF.parse_shard(bad)
+    names = [f"rec_{i}" for i in range(200)]
+    shards = [SF.shard_of(n, 4) for n in names]
+    assert shards == [SF.shard_of(n, 4) for n in names]          # stable
+    assert all(shards.count(k) > 20 for k in range(4))           # every shard gets a share
+    t = _Table([{"split_hash": "abcdef1", "name": n} for n in names])
+    parts = [SF.keep_shard(t, (k, 4)) for k in range(4)]
+    assert sorted(r["name"] for p in parts for r in p.rows) == sorted(names)   # each recording exactly once
+
+
+def test_run_capture_shard_option():
+    assert rc.shard_arg(rc.parse_args(["--checkpoint", "x.ckpt", "--shard", "2/3"])) == (2, 3)
+    with pytest.raises(SystemExit):
+        rc.shard_arg(rc.parse_args(["--checkpoint", "x.ckpt", "--shard", "3/3"]))
+
+
+def test_parallel_child_argvs():
+    from gtdebug_capture import run_parallel as RP
+
+    cap = ["--config_name", "c", "--checkpoint", "k", "--sequences", "8", "--max_frames", "20", "--run_id", "eval_x"]
+    argvs = RP.child_argvs(cap, 3)
+    assert [RP.option(a, "--shard") for a in argvs] == ["0/3", "1/3", "2/3"]
+    assert [RP.option(a, "--run_id") for a in argvs] == ["eval_x_p0", "eval_x_p1", "eval_x_p2"]
+    assert all(RP.option(a, "--sequences") == "3" for a in argvs)                       # ceil(8 / 3)
+    assert all(a.count("--run_id") == 1 and RP.option(a, "--max_frames") == "20" for a in argvs)
+    named = RP.child_argvs(["--sequences", "s1,s2", "--run_id", "r"], 2)
+    assert RP.option(named[0], "--sequences") == "s1,s2"
+    with pytest.raises(SystemExit):
+        RP.child_argvs(["--shard", "0/2"], 2)
+
+
+def test_run_parallel_end_to_end_with_a_stand_in(tmp_path, monkeypatch):
+    """Prefixed output of every process, worst exit code, each child got its shard (stand-in for run_capture)."""
+    import os
+    import subprocess
+
+    (tmp_path / "fake_capture.py").write_text(
+        "import sys\nargs = sys.argv[1:]\nshard = args[args.index('--shard') + 1]\n"
+        "print('frame 1 of shard', shard, flush=True)\nsys.exit(3 if shard.startswith('1/') else 0)\n",
+        encoding="utf-8")
+    env = dict(os.environ, GTDEBUG_PARALLEL_CHILD="fake_capture",
+               PYTHONPATH=os.pathsep.join([str(tmp_path), os.path.join(os.path.dirname(__file__), "..", "..",
+                                                                       "adapters", "capture")]))
+    r = subprocess.run([sys.executable, "-B", "-m", "gtdebug_capture.run_parallel", "--parallel", "2", "--",
+                        "--run_id", "r", "--sequences", "4"], capture_output=True, text=True, env=env, timeout=60)
+    assert r.returncode == 3, r.stdout + r.stderr
+    assert "[p0] frame 1 of shard 0/2" in r.stdout and "[p1] frame 1 of shard 1/2" in r.stdout
+    assert "p1 exit 3: bundle artifacts/runs/r_p1" in r.stdout

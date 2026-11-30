@@ -15,6 +15,7 @@ environment and has **not been run** (this workstation has no torch); usage in f
 """
 from __future__ import annotations
 
+import contextlib
 import math
 from collections.abc import Iterable, Sequence
 from typing import Any
@@ -258,8 +259,14 @@ def export_main(args: Any) -> int:
     classes: list[str] = []
     max_cls = -1
     n = 0
+    from .run_capture import progress
+    from .timing import FrameTimer
+
+    timer = FrameTimer()   # no model: data wait vs export (stage "capture"); no GPU stages
+    every_t = max(1, int(getattr(args, "progress_every", 1) or 1)) * 5
     try:
         for seq_name, src_idx, batch in iterate_batches(config, args):
+            timer.start_frame()
             if seq_name not in seq_ids:
                 seq_ids[seq_name] = sanitize_seq_id(seq_name, taken)
                 writer.begin_sequence(seq_ids[seq_name], name=seq_name)
@@ -290,6 +297,10 @@ def export_main(args: Any) -> int:
             if n % 10 == 0:
                 writer.update_model(**model_block(cover_classes(classes, max_cls)))
                 writer.flush_manifest()
+            timer.end_frame()
+            if n in (1, 3) or n % every_t == 0:
+                progress(timer.line())
+            timer.t = timer.clock()
     finally:
         try:
             from .run_capture import task_config  # noqa: F401
@@ -304,6 +315,11 @@ def export_main(args: Any) -> int:
         writer.update_model(**model_block(cover_classes(classes, max_cls)))
         cam_exp.finish_notes()
         writer.add_note(f"frames exported: {n}")
+        if timer.frames:
+            writer.add_note(timer.summary_text())
+            progress(timer.summary_text())
+            with contextlib.suppress(OSError):
+                timer.write(run_dir / "_env" / "timing.json")
         from .run_capture import wall_cap_note
         cap_note = wall_cap_note(args)
         if cap_note:

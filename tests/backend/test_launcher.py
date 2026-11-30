@@ -72,7 +72,7 @@ class CatalogAndChecks(unittest.TestCase):
             with open(os.path.join(WS, "commands", c.script), encoding="utf-8") as f:
                 src = f.read()
             for p in c.params:
-                if not p.name.startswith("ARG:") and p.name not in ("GTVAL_PYTHON", "HEARTBEAT_S", "FORCE_EXPORT"):
+                if not p.name.startswith("ARG:") and p.name not in ("GTVAL_PYTHON", "HEARTBEAT_S", "FORCE_EXPORT", "VAL_WORKERS"):
                     self.assertIn(p.name, src, f"{c.script} does not use {p.name}")
                 # the form's default is the script's own default (${NAME:-default}) where it has one
                 m = re.search(r"\$\{" + re.escape(p.name) + r":-([^}]*)\}", src)

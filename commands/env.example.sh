@@ -27,6 +27,9 @@ export LOCAL_SPLIT="TINY_VAL"       # split for the local commands (tiny_test)
 # export EVAL_SEQUENCES="1"
 # export EVAL_FRAMES="20"
 # export EVAL_LEVEL="explain"         # explain (FP Backtrace) | detailed | standard | minimal | full
+# export EVAL_WORKERS="8"             # DataLoader workers (default 0); sequence order is kept; needs EVAL_FRAMES
+# export EVAL_PARALLEL="4"            # captures at once, each on its own share of the recordings (default 1)
+# export SENSOR_WORKERS="8"           # the same for the sensor exports 51 / 52
 
 # --- sensor-only commands (no checkpoint)
 export SENSOR_CONFIG="sparse_detection_temporal_1v5r_loomy_trifocal"   # or sparse_detection_temporal_ground_truth_loomy
@@ -37,6 +40,7 @@ export SENSOR_FRAMES="20"           # frames per sequence to export (from the se
 # --- model validation (20/21/22/30/31/40): sequences and frames of each data capture
 # export VAL_SEQUENCES="1"          # a number (the first N) or comma-separated names; time grows with sequences x frames
 # export VAL_FRAMES="20"            # frames per capture (--quick lowers it per stage)
+# export VAL_WORKERS="8"            # DataLoader workers of every capture (default 0; W33)
 
 # --- export reuse: identical exports (config, split, data source, sequences, frames, capture version) are reused
 # instead of downloading again; set FORCE_EXPORT=1 for one fresh export

@@ -57,6 +57,8 @@ def data_argv(r: Runner, *, config: str | None = None, checkpoint: str | bool | 
         argv += ["--allow_data_read_from_reference"]
     if opt(r, "split_sha"):
         argv += ["--split_sha", str(opt(r, "split_sha"))]
+    if int(opt(r, "num_workers") or 0) > 0:
+        argv += ["--num_workers", str(int(opt(r, "num_workers")))]
     if opt(r, "overrides"):
         argv += ["--overrides", *opt(r, "overrides")]
     return argv

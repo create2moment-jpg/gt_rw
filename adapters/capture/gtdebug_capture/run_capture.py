@@ -119,6 +119,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="comma-separated sequence names to keep, or an integer = first N sequences")
     p.add_argument("--max_frames", type=int, default=None, help="max frames per sequence (from its start)")
     p.add_argument("--max_total_frames", type=int, default=None)
+    p.add_argument("--shard", default=None,
+                   help="i/N: only recordings of shard i of N (stable CRC32 of the recording name); N parallel captures "
+                        "with shards 0..N-1 cover the data once without reading the same recording twice "
+                        "(gtdebug_capture.run_parallel)")
     p.add_argument("--split_sha", "--split-sha", dest="split_sha", action="append", default=None,
                    help="evaluate only recordings of these Loomy split SHAs (split_hash; full or a unique prefix of >= 7 chars); comma-separated or repeated. The config's own recording filters stay in force")
     p.add_argument("--progress-every", "--progress_every", dest="progress_every", type=int, default=1,
@@ -279,10 +283,11 @@ def build_config(args: argparse.Namespace, run_dir: Path, reference: Path) -> tu
     config.finalize()
     progress(f"config {args.config_name} built; {describe_data_source(config)}")
     shas = split_shas(args)
-    if shas:
+    shard = shard_arg(args)
+    if shas or shard:
         from . import split_filter
 
-        note = split_filter.install(config, shas)
+        note = split_filter.install(config, shas, shard)
         notes.append(note)
         progress(f"data filter: {note}")
 
@@ -441,8 +446,21 @@ def iterate_batches(config: Any, args: argparse.Namespace):
     n_seq = keep_count if keep_count is not None else (len(keep_names) if keep_names is not None else None)
     planned = plan_total(n_seq, args.max_frames, getattr(args, "max_total_frames", None))
     progress(plan_text(n_seq, args.max_frames, planned))
+    loader: Any = dm.predict_dataloader()
+    if int(getattr(args, "num_workers", 0) or 0) > 0:
+        # W33: workers may interleave sequences; the datamodule hook (stateful odometry) and the temporal model need
+        # them one at a time and in order -> re-order before prepare_batches (ordering.py)
+        from .ordering import ordered_by_sequence
+
+        def _meta(b: Any) -> Any:
+            return b[InputDataId.FRAME_META][ValueKey.DATA]
+
+        progress(f"data workers: {args.num_workers}; frames are put back in sequence order before the model")
+        loader = ordered_by_sequence(loader, seq_of=lambda b: str(_meta(b).sequence_name[0]),
+                                     idx_of=lambda b: int(_meta(b).frame_idx[0]), max_frames=args.max_frames,
+                                     on_note=progress)
     try:
-        for batch in prepare_batches(dm, dm.predict_dataloader()):
+        for batch in prepare_batches(dm, loader):
             if wall_cap_reached(t_start, cap):
                 args.wall_capped_s = round(time.monotonic() - t_start, 1)
                 print(f"--max-wall-s {cap:g}: stopping after {total} frames ({args.wall_capped_s} s)", flush=True)
@@ -493,6 +511,15 @@ def split_shas(args: argparse.Namespace) -> list[str]:
         return parse_shas(getattr(args, "split_sha", None))
     except ValueError as e:
         raise SystemExit(f"--split_sha: {e}") from e
+
+
+def shard_arg(args: argparse.Namespace) -> tuple[int, int] | None:
+    from .split_filter import parse_shard
+
+    try:
+        return parse_shard(getattr(args, "shard", None))
+    except ValueError as e:
+        raise SystemExit(str(e)) from e
 
 
 def plan_total(n_seq: int | None, max_frames: int | None, max_total: int | None) -> int | None:
@@ -797,6 +824,7 @@ def main(argv: list[str] | None = None) -> int:
                 "capture_level": args.level,
                 "split": args.split,
                 "split_shas": split_shas(args) or None,
+                "shard": getattr(args, "shard", None),
                 "capture_code_version": CAPTURE_CODE_VERSION,
                 "notes": "",
             },
@@ -843,9 +871,15 @@ def main(argv: list[str] | None = None) -> int:
     # attribution needs autograd for gradient x input on the head replays: no_grad gives the same numerics as
     # inference_mode but keeps the cached head inputs usable by autograd (EXPLAIN_VALIDATION.md, E0)
     grad_ctx = torch.no_grad() if xflags.attrib else torch.inference_mode()
+    from .timing import FrameTimer
+
+    cuda = str(device).startswith("cuda") and torch.cuda.is_available()
+    timer = FrameTimer(sync=torch.cuda.synchronize if cuda else None)
+    every_t = max(1, int(getattr(args, "progress_every", 1) or 1)) * 5
     try:
         with grad_ctx, autocast:
             for batch_idx, (seq_name, src_idx, batch) in enumerate(iterate_batches(config, args)):
+                timer.start_frame()
                 if seq_name not in seq_ids:
                     seq_ids[seq_name] = sanitize_seq_id(seq_name, taken)
                     for c in caps.values():
@@ -856,6 +890,7 @@ def main(argv: list[str] | None = None) -> int:
                     for c in caps.values():
                         c["prev_sel"] = None
                 batch = transfer(module, batch, device)
+                timer.mark("h2d")
                 for c in caps.values():
                     c["hooks"].reset_frame()
                     if c["explain"] is not None:
@@ -863,6 +898,7 @@ def main(argv: list[str] | None = None) -> int:
                     if c["tap"] is not None:
                         c["tap"].reset_frame()
                 preds = module.predict_step(batch, batch_idx)  # one forward; every task's hooks fire
+                timer.mark("forward")
                 gt, ts = extract_gt(batch)
                 max_gt_cls = max(max_gt_cls, normalise_gt_classes(gt))
                 ego_fields: dict | None = None
@@ -944,6 +980,10 @@ def main(argv: list[str] | None = None) -> int:
                     del raw, frame, tensors, head_out
                 n_frames += 1
                 del preds, batch
+                timer.end_frame()
+                if n_frames in (1, 3) or n_frames % every_t == 0:
+                    progress(timer.line())
+                timer.t = timer.clock()   # the progress print is not data wait
     finally:
         failed = sys.exc_info()[0] is not None
         for c in caps.values():
@@ -967,11 +1007,17 @@ def main(argv: list[str] | None = None) -> int:
             c["writer"].update_model(camera_export=c["cameras"].manifest())
             c["cameras"].finish_notes()
             c["writer"].add_note(f"frames captured: {n_frames} in {time.time() - t0:.1f}s")
+            if timer.frames:
+                c["writer"].add_note(timer.summary_text())
+                with contextlib.suppress(OSError):
+                    timer.write(Path(c["writer"].run_dir) / "_env" / "timing.json")
             cap_note = wall_cap_note(args)
             if cap_note:
                 c["writer"].add_note(cap_note)
             c["writer"].model["classes"] = cover_classes(c["writer"].model.get("classes") or [], max_gt_cls)
             c["writer"].finalize("failed" if failed else "finished")
+    if timer.frames:
+        progress(timer.summary_text())
     for tid, c in caps.items():
         print(f"bundle written: {c['writer'].run_dir} (task {tid}, {n_frames} frames)")
     print(f"env redirected: {sorted(env)}")

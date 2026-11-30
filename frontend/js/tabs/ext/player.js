@@ -68,6 +68,7 @@ export function mount(root, ctx) {
   ts.cams = ts.cams ?? true;
   ts.camSize = ts.camSize ?? 'M';         // S | M | L: minimum width of a camera in the grid
   ts.camFocus = ts.camFocus ?? null;      // camera id shown alone at full width, or null
+  ts.camHero = ts.camHero ?? true;        // the primary camera (fc1) as large as 2 x 2 grid cells
   ts.mainH = ts.mainH ?? 0;               // BEV / 3D area height (px) after a drag of its bottom edge; 0 = default
   ts.stats = ts.stats ?? { sensor: null, histField: null, x: 'azimuth_deg', y: 'radial_velocity', group: 'box_class', scope: 'frame', curve: true, bins: 40 };
   /** @type {{sensor: string, i: number} | null} */
@@ -95,11 +96,12 @@ export function mount(root, ctx) {
   const main = h('div', { class: 'player-main' }, bevHost, orbitHost, sideHost);
   const camHost = h('div', { class: 'player-cams' });
   const camBar = h('div', { class: 'player-cambar' });
+  const camRest = h('div', { class: 'player-cams player-cams-rest', hidden: true });   // cameras beyond the 2 x 2 block
   const statsHost = h('div', { class: 'player-stats' });
   const boxesHost = h('div', { class: 'player-boxes' });
   const healthHost = h('div', { class: 'player-health' });
   const notice = h('div', { class: 'player-notice' });
-  const body = h('div', { class: 'player-body' }, notice, main, legendHost, healthHost, camBar, camHost, statsHost, boxesHost);
+  const body = h('div', { class: 'player-body' }, notice, main, legendHost, healthHost, camBar, camHost, camRest, statsHost, boxesHost);
   // BEV and 3D: fullscreen buttons; the area's height follows a drag of its bottom edge (kept for this tab)
   for (const [host, what] of /** @type {[HTMLElement, string][]} */ ([[bevHost, 'BEV'], [orbitHost, '3D view']])) {
     const b = h('button', { class: 'view-fs-btn', type: 'button', title: `${what}: maximise to the window (Esc restores; F11 for the whole screen)`, 'aria-label': `${what} maximise`,
@@ -388,6 +390,9 @@ export function mount(root, ctx) {
       h('span', { class: 'fb-label' }, 'cameras'),
       segmented([{ value: 'S', label: 'S' }, { value: 'M', label: 'M' }, { value: 'L', label: 'L' }], ts.camSize, (v) => { ts.camSize = v; applyCamLayout(); }, 'Camera size in the grid'),
       ts.camFocus ? h('button', { class: 'btn btn-sm', title: 'Show every camera again', onclick: () => { ts.camFocus = null; applyCamLayout(); renderCamBar(); } }, `◀ all cameras (showing ${ts.camFocus})`) : null,
+      primaryCamId() ? h('label', { class: 'field cam-toggle', title: `${primaryCamId()} as large as four other cameras (2 x 2 cells; primary camera: setting player.camera.primary)` },
+        h('input', { type: 'checkbox', checked: ts.camHero, onchange: (/** @type {Event} */ e) => { ts.camHero = /** @type {HTMLInputElement} */ (e.target).checked; applyCamLayout(); } }),
+        h('span', null, `${primaryCamId()} large`)) : null,
       h('span', { class: 'cam-sep' }),
       h('span', { class: 'fb-label' }, 'on the images'),
       kinds.has('lidar') ? toggle('camera.overlay.lidar', 'lidar', 'Project the lidar points into the camera images') : null,
@@ -397,12 +402,67 @@ export function mount(root, ctx) {
     ].filter((x) => x !== null));
   }
 
+  /** Id of the primary camera (setting player.camera.primary, default fc1): exact id, else the first id starting with it. */
+  function primaryCamId() {
+    const frameCams = (bundle && bundle.frame.cameras) || [];
+    const want = String(settings.get('player.camera.primary', 'fc1') || '').trim();
+    if (!want) return null;
+    const ids = frameCams.map((/** @type {any} */ c) => String(c.id));
+    return ids.includes(want) ? want : (ids.find((id) => id.startsWith(want)) ?? null);
+  }
+
   function applyCamLayout() {
     camHost.dataset.size = ts.camSize;
     camHost.classList.toggle('focused', !!ts.camFocus);
     const frameCams = (bundle && bundle.frame.cameras) || [];
-    cams.forEach((cv, k) => { cv.root.hidden = !!ts.camFocus && (frameCams[k] && frameCams[k].id) !== ts.camFocus; });
+    const hero = ts.camHero && !ts.camFocus ? primaryCamId() : null;
+    const heroK = hero ? frameCams.findIndex((/** @type {any} */ c) => c.id === hero) : -1;
+    // primary camera left, up to four others as a 2 x 2 block right, column widths from the image aspects so the
+    // primary's height equals the block's: it then gets about twice the area of the four together. Only when the
+    // dock is wide enough; further cameras go to a normal grid below.
+    const big = heroK >= 0 && frameCams.length > 1 && camHost.clientWidth >= 700;
+    cams.forEach((cv, k) => {
+      const id = frameCams[k] && frameCams[k].id;
+      cv.root.hidden = !!ts.camFocus && id !== ts.camFocus;
+      cv.root.classList.toggle('cam-hero', big && k === heroK);
+      cv.root.style.gridColumn = '';
+      cv.root.style.gridRow = '';
+    });
+    camHost.classList.toggle('hero-layout', big);
+    camHost.style.gridTemplateColumns = '';
+    const others = cams.map((_, k) => k).filter((k) => k !== heroK);
+    if (!big) {
+      for (const k of others) if (cams[k].root.parentNode !== camHost) camHost.append(cams[k].root);
+      camRest.hidden = true;
+      return;
+    }
+    const side = others.slice(0, 4);
+    const rest = others.slice(4);
+    const aspect = (/** @type {number} */ k) => {
+      const sz = frameCams[k] && frameCams[k].image_size;
+      return sz && sz[0] > 0 && sz[1] > 0 ? sz[0] / sz[1] : 1.6;
+    };
+    const sideCols = side.length >= 2 ? 2 : 1;
+    const sideRows = Math.ceil(side.length / sideCols);
+    const arSide = side.reduce((a, k) => a + aspect(k), 0) / Math.max(1, side.length);
+    const ratio = Math.max(1, (sideRows * aspect(heroK)) / (arSide * sideCols) * sideCols);   // hero width / side column width
+    camHost.style.gridTemplateColumns = `${ratio.toFixed(3)}fr ${'1fr '.repeat(sideCols).trim()}`;
+    const heroRoot = cams[heroK].root;
+    heroRoot.style.gridColumn = '1';
+    heroRoot.style.gridRow = `1 / span ${sideRows}`;
+    side.forEach((k, i) => {
+      const r = cams[k].root;
+      if (r.parentNode !== camHost) camHost.append(r);
+      r.style.gridColumn = String(2 + (i % sideCols));
+      r.style.gridRow = String(1 + Math.floor(i / sideCols));
+    });
+    for (const k of rest) if (cams[k].root.parentNode !== camRest) camRest.append(cams[k].root);
+    camRest.hidden = rest.length === 0;
+    camRest.dataset.size = ts.camSize;
   }
+  const camRo = new ResizeObserver(rafCoalesce(() => applyCamLayout()));
+  camRo.observe(camHost);
+  disposers.push(() => camRo.disconnect());
 
   frameBuffer.setWindow(Number(settings.get('player.prefetch.frames_ahead', 1)), Number(settings.get('player.prefetch.frames_behind', 1)));
   const onSettings = () => {
@@ -564,7 +624,9 @@ export function mount(root, ctx) {
       cams.forEach((c) => c.destroy());
       cams = [];
       clear(camHost);
+      clear(camRest);
       camHost.hidden = true;
+      camRest.hidden = true;
       return;
     }
     camHost.hidden = false;
@@ -1058,6 +1120,8 @@ function injectStyles() {
 .player-cams[data-size="L"] { grid-template-columns: repeat(auto-fill, minmax(560px, 1fr)); }
 .player-cams.focused { grid-template-columns: minmax(0, 1fr); }
 .player-cams .cam[hidden] { display: none; }
+.player-cams.hero-layout { align-items: start; }
+.player-cams-rest { margin-top: 6px; }
 .player-cambar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: var(--fs-sm); }
 .player-cambar[hidden] { display: none; }
 .player-cambar .cam-sep { width: 1px; height: 16px; background: var(--border); }

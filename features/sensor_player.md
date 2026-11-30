@@ -29,6 +29,10 @@ Hints are **hypotheses** (labelled so everywhere), never classifications.
    - **Bigger views:** drag the bottom edge of the BEV / 3D area to make it taller (kept while the tab is open). The
      ⛶ button on BEV, 3D and each camera maximises that view to the whole browser window; Esc or ✕ restores it. With
      the browser's own full screen (F11) the view then fills the screen. Arrow keys still step frames while maximised.
+   - **Primary camera large:** by default fc1 sits on the left and the other cameras as a 2 x 2 block on the right;
+     the column widths follow the image shapes, so fc1 is as tall as the block (about twice the area of four TV
+     cameras). Switch "fc1 large" in the camera bar; another primary camera: setting `player.camera.primary`. Further
+     cameras (e.g. trifocal views) go to a normal grid below; a narrow dock shows the usual grid.
    - **Camera bar** (below the views): camera size S / M / L, what is drawn on the images (**lidar**, **radar**,
      **boxes**; saved as settings `camera.overlay.lidar / .radar / .boxes`), and back to all cameras after a focus.
    - **Each camera:** zoom with Ctrl + wheel (or click the image, then wheel), `+` / `-`; drag to pan; double-click

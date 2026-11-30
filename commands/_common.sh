@@ -71,6 +71,8 @@ run_validation() {
   # commands/ are self-contained: only commands/env.local.sh applies, never config/validation*.toml (whose
   # overrides would otherwise be ADDED, e.g. turning a "local" command into a remote one)
   set -- "$@" --no-defaults-file
+  # W33: DataLoader workers for every capture of the validation (default 0); 0 vs 8 must give identical bundles
+  if [ -n "${VAL_WORKERS:-}" ] && [ "$VAL_WORKERS" != "0" ]; then set -- "$@" --num-workers "$VAL_WORKERS"; fi
   echo "+ sh tools/validate/run_validation.sh $*" | tee -a "$LOG"
   logged sh "$WS/tools/validate/run_validation.sh" "$@"
 }
@@ -253,6 +255,14 @@ capture() {
     export BUNDLE_DIR
     echo "$BUNDLE_DIR" > "$RUN_DIR/bundle_path.txt"
     ln -sfn "$BUNDLE_DIR" "$RUN_DIR/bundle" 2>/dev/null || true
+  fi
+  # CAPTURE_PARALLEL=N (> 1): N captures at once, each on its own shard of the recordings (run_parallel, W33)
+  if [ "${CAPTURE_PARALLEL:-1}" -gt 1 ] 2>/dev/null; then
+    if [ -n "$_rid" ]; then BUNDLE_DIR="$WS/artifacts/runs/${_rid}_p0"; export BUNDLE_DIR; fi
+    echo "+ python -B -m gtdebug_capture.run_parallel --parallel $CAPTURE_PARALLEL -- $* --live-progress" | tee -a "$LOG"
+    PYTHONPATH="$_pp" GTDEBUG_REFERENCE_PATH="$_ref" PYTHONDONTWRITEBYTECODE=1 \
+      logged "$GTVAL_PYTHON" -B -m gtdebug_capture.run_parallel --parallel "$CAPTURE_PARALLEL" -- "$@" --live-progress
+    return
   fi
   echo "+ python -B -m gtdebug_capture.run_capture $* --live-progress" | tee -a "$LOG"
   PYTHONPATH="$_pp" GTDEBUG_REFERENCE_PATH="$_ref" PYTHONDONTWRITEBYTECODE=1 \

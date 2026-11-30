@@ -38,6 +38,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="run S0 and the non-torch stages only, print what the others would run and why they skip")
     g.add_argument("--list", action="store_true", help="list the stages with their checks and estimates, then exit")
     g.add_argument("--frames", type=int, default=20, help="frames per capture (default 20; S1 reads >= 200)")
+    g.add_argument("--num-workers", dest="num_workers", type=int, default=0,
+                   help="DataLoader workers of every capture (W33; frames are kept in sequence order); default 0")
     g.add_argument("--sequences", default="1",
                    help="sequences per data capture (S2 standard/detailed, S3 explain, S5 r0/r1): a number (the first "
                         "N) or comma-separated names; default 1. Fixed-size checks (recorder, Ctrl-C, patches) keep 1. "

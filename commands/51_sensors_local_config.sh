@@ -12,6 +12,7 @@ if [ -n "${LOCAL_DATA_ROOT:-}" ]; then set -- "$@" --data_root "$LOCAL_DATA_ROOT
 # only when set in env.local.sh: a number (the first N sequences) or comma-separated names; unset = all sequences
 if [ -n "${SENSOR_SEQUENCES:-}" ]; then set -- "$@" --sequences "$SENSOR_SEQUENCES"; fi
 if [ -n "${SPLIT_SHA:-}" ]; then set -- "$@" --split_sha "$SPLIT_SHA"; fi   # only these Loomy split SHAs
+if [ "${SENSOR_WORKERS:-0}" != "0" ]; then set -- "$@" --num_workers "$SENSOR_WORKERS"; fi   # W33 data workers
 # reuse an identical earlier export (FORCE_EXPORT=1 to export again)
 KEY="sensors|local|$CONFIG|split=${LOCAL_SPLIT:-TINY_VAL}|root=${LOCAL_DATA_ROOT:-config}"
 KEY="$KEY|seq=${SENSOR_SEQUENCES:-all}|frames=${SENSOR_FRAMES:-20}"

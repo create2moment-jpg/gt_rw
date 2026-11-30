@@ -286,7 +286,11 @@ frame-load stage aggregation.
 - **Process pool** for pure-Python batch work (studies, evidence materialisation, sequence-wide aggregates) sized by the hardware policy (`server.process_workers`); threads stay for I/O and numpy (GIL released). Measure speed-up per stage on real-scale synthetic data; free-threaded Python 3.13t evaluated later (experimental).
 - **Batched ablation replay** in the live sweep (one forward for all variants of a detection).
 
-### W33. Evaluation throughput on the A6000 ⬜ (owner report 2026-11-30: 1v5r eval uses ~1 GB VRAM, GPU mostly idle)
+### W33. Evaluation throughput on the A6000 🟡 steps 1-3 built (2026-11-30); A6000 measurement and the 0-vs-8-workers equivalence pending (owner report 2026-11-30: 1v5r eval uses ~1 GB VRAM, GPU mostly idle)
+Built: per-frame timing (`timing.py`, log + `_env/timing.json`), `--num_workers` with sequence-order restore
+(`ordering.py`), `--shard i/N` + `run_parallel` (N captures, one shard each), options in commands / Run Control /
+validator (`EVAL_WORKERS`, `EVAL_PARALLEL`, `SENSOR_WORKERS`, `VAL_WORKERS`). Defaults stay 0 workers / 1 process
+until measured. Open: step 4 (local NVMe mirror), batch N.
 Measured on the A6000 (quick validation, 1v5r trifocal, remote TEST split, one split SHA): S1 reads **0.38 frames/s**
 (~2.6 s per frame) and S2 captures take **~11 s per frame**, while the model holds ~1 GB of the 48 GB. Cause: the
 capture runs like Lightning predict with `batch_size_val = 1` and `--num_workers 0`, so each frame is read from Azure,

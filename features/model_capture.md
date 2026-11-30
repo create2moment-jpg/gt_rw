@@ -22,6 +22,17 @@ How do I record a real model run (predictions plus internals: per-layer predicti
 | `detailed` | Plus sampling points, camera projections, sensor norms, attention top-K | ~0.9 MB |
 | `full` | Plus embeddings and feature-map norms | ~6 MB |
 
+### Speed: timing, workers, parallel captures (W33)
+- Every capture logs per-frame timing (data wait, to GPU, forward, capture + write) every few frames, a summary with
+  a hint at the end, and writes `_env/timing.json` into the bundle (`gtdebug_capture/timing.py`).
+- `--num_workers N`: DataLoader workers. Frames are put back in sequence order before the datamodule hook and the
+  model (`ordering.py`): one sequence at a time, frames of later sequences wait in RAM (bounded), and frames of one
+  sequence arriving out of order stop the capture with a message instead of producing wrong temporal results. Use
+  with `--max_frames`.
+- `--shard i/N` keeps only recordings of shard i (stable CRC32 of the recording name).
+  `python -B -m gtdebug_capture.run_parallel --parallel N -- <options>` starts N captures with shards 0..N-1 (one
+  bundle each, `<run id>_p<i>`, a total `--sequences K` split over them, output prefixed `[p<i>]`, Ctrl-C reaches all).
+
 ### Only some Loomy splits
 `--split_sha a1b2c3d[,0f1e2d3]` keeps only recordings whose `split_hash` matches (full SHA or a unique prefix of at
 least 7 characters). The filter wraps each task iterator's own recording filter (`gtdebug_capture/split_filter.py`),
