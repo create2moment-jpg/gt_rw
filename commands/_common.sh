@@ -120,8 +120,8 @@ _heartbeat() {
     if [ -n "${BUNDLE_DIR:-}" ] && [ -f "$BUNDLE_DIR/frames.jsonl" ]; then
       _fr=", frames written: $(wc -l < "$BUNDLE_DIR/frames.jsonl" | tr -d ' ')"
     fi
-    printf '%s [heartbeat] still running: %ss elapsed%s\n' "$(date +%H:%M:%S)" "$(( $(date +%s) - _t0 ))" "$_fr" \
-      | tee -a "$LOG"
+    printf '%s [heartbeat] still running: %ss elapsed%s  (group %s)\n' "$(date +%H:%M:%S)" \
+      "$(( $(date +%s) - _t0 ))" "$_fr" "${_pg:-?}" | tee -a "$LOG"
   done
 }
 
@@ -144,7 +144,12 @@ logged() {
   printf '%s\n' "$*" >> "$RUN_DIR/command.txt"
   rm -f "$RUN_DIR/.done" "$RUN_DIR/.rc"
   # "<script pid> <process group>": lets commands/95_processes.sh show and stop the run by its folder
-  echo "$$ $(COLUMNS=8192 LINES=1000 ps -o pgid= -p $$ 2>/dev/null | tr -d ' ')" > "$RUN_DIR/pid" || true
+  _pg="$(COLUMNS=8192 LINES=1000 ps -o pgid= -p $$ 2>/dev/null | tr -d ' ')"
+  echo "$$ $_pg" > "$RUN_DIR/pid" || true
+  if [ -n "$_pg" ]; then
+    printf '%s process group %s   (to stop it from another terminal: sh commands/95_processes.sh stop %s)\n' \
+      "$(date +%H:%M:%S)" "$_pg" "$_pg" | tee -a "$LOG"
+  fi
   _start="$(date +%s)"
   _hb=""
   if [ "${HEARTBEAT_S:-30}" != "0" ]; then
