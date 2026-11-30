@@ -235,3 +235,18 @@ looking and testing a hypothesis. Ranked by expected difference in day-to-day de
 ### W23. Feature patches at sampled locations ⬜ (extends item 7)
 - **Scope:** store the camera crop / lidar BEV patch / radar cell around each sampled point of selected slots, so
   "what did the query actually see" is visible, not only its norm.
+
+## Configuration, diagnostics and training (owner requests 2026-11-30)
+Design: `docs/architecture/SETTINGS_DIAGNOSTICS_TRAINING_PROBE_DESIGN.md`.
+
+### W24. Data cache and resource management 🔵
+Fixed cache folder, RAM/disk budgets, prefetch, Resources tab; captures write into the cache during eval (Loomy does the remote loading). Design: `docs/architecture/DATA_CACHE_RESOURCES_DESIGN.md`.
+
+### W25. Settings: every tool parameter in one place ⬜
+Settings registry + Settings tab: theme, plot/performance (max points, decimation, filters), camera rectified-to-pinhole view from calibration, evaluation thresholds, local AI, resource budgets.
+
+### W26. Diagnostics panel ⬜
+Live health checks (backend, extensions, runs, real-data sanity, resources, performance, frontend errors, AI endpoint, integrity, running captures), one-click self-test, diagnostics export, header status dot.
+
+### W27. Training probe: see the learning process 🔵
+Probe set evaluated at checkpoints / every N steps via the capture adapter (rank 0, eval mode, no grad), optional training-batch snapshots of Hungarian/DN; Training timeline view across steps.
