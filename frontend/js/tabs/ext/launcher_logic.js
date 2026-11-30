@@ -1,0 +1,113 @@
+// @ts-check
+/**
+ * Run Control tab pure logic (W34): command grouping, form values and checks, run status presentation,
+ * progress text, bounded log buffer, log line classes. No DOM, no fetch (tests/frontend/test_launcher.js).
+ */
+
+/** @typedef {{name: string, label: string, kind: string, required: boolean, help: string, choices: string[], advanced: boolean, default: string, default_source: string}} LParam */
+/** @typedef {{id: string, script: string, title: string, group: string, description: string, needs: string[], duration: string, opens: string, params: LParam[]}} LCommand */
+
+/** @param {LCommand[]} cmds @returns {{group: string, commands: LCommand[]}[]} catalog order kept */
+export function groupCommands(cmds) {
+  /** @type {Map<string, LCommand[]>} */ const m = new Map();
+  for (const c of cmds || []) {
+    if (!m.has(c.group)) m.set(c.group, []);
+    /** @type {LCommand[]} */ (m.get(c.group)).push(c);
+  }
+  return [...m.entries()].map(([group, commands]) => ({ group, commands }));
+}
+
+/**
+ * Form values: what the user typed for this command before (kept per command), else the default
+ * (env.local.sh or the script's own). @param {LCommand} cmd @param {Record<string, string> | undefined} saved
+ * @returns {Record<string, string>}
+ */
+export function initialValues(cmd, saved) {
+  /** @type {Record<string, string>} */ const out = {};
+  for (const p of cmd.params) out[p.name] = saved && typeof saved[p.name] === 'string' ? saved[p.name] : (p.default ?? '');
+  return out;
+}
+
+/** Quick checks before asking the backend (which checks everything again). @param {LCommand} cmd @param {Record<string, string>} v */
+export function formProblems(cmd, v) {
+  /** @type {string[]} */ const out = [];
+  for (const p of cmd.params) {
+    const x = String(v[p.name] ?? '').trim();
+    if (p.required && !x) out.push(`${p.label} is required`);
+    else if (x && p.kind === 'int' && !/^\d{1,6}$/.test(x)) out.push(`${p.label}: a whole number`);
+    else if (x && p.kind === 'stages' && !/^S\d{1,2}(,\s*S\d{1,2})*$/i.test(x)) out.push(`${p.label}: e.g. S3 or S3,S5`);
+    else if (/[\n\r\0]/.test(x)) out.push(`${p.label}: one line only`);
+  }
+  return out;
+}
+
+/** Only the values that differ from the defaults (for "reset" and the changed marker). @param {LCommand} cmd @param {Record<string, string>} v */
+export function changedParams(cmd, v) {
+  return cmd.params.filter((p) => String(v[p.name] ?? '') !== String(p.default ?? '')).map((p) => p.name);
+}
+
+/** @param {string[]} needs */
+export function needsText(needs) {
+  const t = { gpu: 'GPU', model_env: 'model environment (torch)', checkpoint: 'checkpoint' };
+  return (needs || []).map((n) => /** @type {any} */ (t)[n] || n);
+}
+
+const STATUS = {
+  starting: { label: 'starting', kind: 'learned', live: true, emoji: '⏳' },
+  running: { label: 'running', kind: 'learned', live: true, emoji: '🏃' },
+  stopping: { label: 'stopping', kind: 'warn', live: true, emoji: '🛑' },
+  ok: { label: 'finished', kind: 'tp', live: false, emoji: '✅' },
+  failed: { label: 'failed', kind: 'fp', live: false, emoji: '❌' },
+  interrupted: { label: 'interrupted', kind: 'warn', live: false, emoji: '⏹️' },
+  stopped: { label: 'stopped', kind: 'warn', live: false, emoji: '⏹️' },
+  lost: { label: 'ended (no exit code)', kind: 'fp', live: false, emoji: '❔' },
+  unknown: { label: 'unknown', kind: 'neutral', live: false, emoji: '❔' },
+};
+
+/** @param {string} status @returns {{label: string, kind: string, live: boolean, emoji: string}} */
+export function statusInfo(status) {
+  return /** @type {any} */ (STATUS)[status] || { label: status || '?', kind: 'neutral', live: false, emoji: '❔' };
+}
+
+/** @param {number | null | undefined} s seconds */
+export function fmtDuration(s) {
+  if (s === null || s === undefined || !Number.isFinite(s) || s < 0) return '—';
+  s = Math.round(s);
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;
+  return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`;
+}
+
+/** Elapsed for a running run, total for a finished one (until its last log write). @param {any} row @param {number} now epoch s */
+export function runElapsed(row, now) {
+  if (!row || !row.started) return null;
+  const live = statusInfo(row.status).live;
+  const end = live ? now : (row.updated || now);
+  return Math.max(0, end - row.started);
+}
+
+/** One-line progress: frames written, last heartbeat or last log line. @param {any} row */
+export function progressText(row) {
+  if (!row) return '';
+  const parts = [];
+  if (row.frames_written !== null && row.frames_written !== undefined) parts.push(`${row.frames_written} frames written`);
+  const last = String(row.last_line || '').replace(/^\d\d:\d\d:\d\d\s+/, '');
+  if (last && !/\[heartbeat\]/.test(last)) parts.push(last);
+  else if (row.heartbeat) parts.push(String(row.heartbeat).replace(/^\d\d:\d\d:\d\d\s+\[heartbeat\]\s*/, '♥ '));
+  const s = parts.join(' · ');
+  return s.length > 160 ? `${s.slice(0, 157)}…` : s;
+}
+
+/** CSS class for a log line. @param {string} line */
+export function logLineKind(line) {
+  if (/\[heartbeat\]/.test(line)) return 'hb';
+  if (/\b(Traceback|Error|ERROR|FAIL(ED)?|BLOCKED|exception|Killed)\b/.test(line)) return 'err';
+  if (/\b(WARN(ING)?|warning|interrupted|terminated|stopped)\b/.test(line)) return 'warn';
+  if (/\b(PASS|OK|finished: exit 0|done)\b/.test(line)) return 'ok';
+  return '';
+}
+
+/** Is any GPU command running (start of another GPU command is refused by the backend without force)? @param {any[]} rows */
+export function busyGpu(rows) {
+  return (rows || []).find((r) => r.gpu && statusInfo(r.status).live) || null;
+}

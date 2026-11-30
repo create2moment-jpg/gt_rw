@@ -36,6 +36,7 @@ What the GT Research Workspace can do for you, and where to read how. One page p
 | Training & loss | Are the losses balanced? Effective UW weights, shares, equilibrium, schedule, clipping from training logs | ✅ (synthetic logs) | [training_and_loss.md](training_and_loss.md) |
 | Insights: studies + local AI assistant | Which deterministic studies flag problems in this run, and what does the local assistant (127.0.0.1:8081) say, with a prompt library? | ✅ (synthetic; mock AI) | [insights_and_ai.md](insights_and_ai.md) |
 | Settings | Where do I change a parameter (points drawn, decimation, rectified camera, thresholds, AI endpoint, RAM / disk budgets, port), which layer set it (default, auto hardware, config, user file, env, run), and how do I reset or export it? | ✅ | [settings.md](settings.md) |
+| Run Control | Can I start a sensor export, data check or validation from the workbench, follow its progress and log, stop it, and open the result, without a terminal? | ✅ | [run_control.md](run_control.md) |
 | Diagnostics | Is everything healthy (backend, extensions, runs, real-data sanity, resources, latency, integrations, guard, this browser)? Self-test, advisories, export for a bug report | ✅ | [diagnostics.md](diagnostics.md) |
 | Feature-map explorer, denoising explorer | (see backlog) | ⬜ | `roadmap/BACKLOG.md` items 7-8 |
 

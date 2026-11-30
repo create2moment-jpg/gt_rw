@@ -4,6 +4,21 @@ POSIX `sh` scripts with the right options. Machine-specific values go in `comman
 git-ignored: copy `commands/env.example.sh` and edit it once. Extra arguments are passed through. Run the scripts
 with `sh` (or directly), never with `python`.
 
+## From the workbench instead of the terminal
+
+Every command here can also be started from the workbench's **Run Control** tab. There you can:
+- pick the command and set its options in a form (defaults come from `env.local.sh`);
+- press Start, then follow the progress and the live log;
+- stop the run;
+- open the exported run in the Sensor Player.
+
+Runs started in a terminal show up there too. Starting needs Linux and the workbench on 127.0.0.1, which is the
+default (use an SSH tunnel from the laptop). Details are in `features/run_control.md`.
+
+```sh
+sh commands/60_workbench.sh        # then open the Run Control tab
+```
+
 ## Run folders and logs
 
 Every command creates `$COMMAND_RUNS_ROOT/<YYYYmmdd_HHMMSS>_<script>/`. The default root is

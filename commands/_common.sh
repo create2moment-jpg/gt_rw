@@ -10,10 +10,20 @@
 set -eu
 WS="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$WS"
+# Values chosen in the workbench's Run Control tab (names in GTWB_LAUNCH_VARS) win over env.local.sh.
+for _n in ${GTWB_LAUNCH_VARS:-}; do
+  case "$_n" in *[!A-Z0-9_]*|'') continue ;; esac
+  eval "_gtwb_saved_$_n=\${$_n-}"
+done
 if [ -f "$WS/commands/env.local.sh" ]; then
   # shellcheck disable=SC1091
   . "$WS/commands/env.local.sh"
 fi
+for _n in ${GTWB_LAUNCH_VARS:-}; do
+  case "$_n" in *[!A-Z0-9_]*|'') continue ;; esac
+  eval "$_n=\${_gtwb_saved_$_n-}"
+  export "$_n"
+done
 
 need() {
   eval "_v=\${$1:-}"
@@ -125,10 +135,17 @@ _heartbeat() {
   done
 }
 
+# stop the heartbeat and its sleep (which ignores Ctrl-C and would otherwise linger up to HEARTBEAT_S seconds)
+_stop_heartbeat() {
+  [ -n "${_hb:-}" ] || return 0
+  if command -v pkill >/dev/null 2>&1; then pkill -P "$_hb" 2>/dev/null || true; fi
+  kill "$_hb" 2>/dev/null || true
+}
+
 _logged_abort() {
   trap - INT TERM
   touch "$RUN_DIR/.done"
-  if [ -n "${_hb:-}" ]; then kill "$_hb" 2>/dev/null || true; fi
+  _stop_heartbeat
   rm -f "$RUN_DIR/.rc"
   echo "$1" > "$RUN_DIR/exit_code"
   _msg="$(printf '%s %s: exit %s after %ss; run folder %s' "$(date +%H:%M:%S)" "$2" "$1" \
@@ -164,7 +181,7 @@ logged() {
     | while IFS= read -r _l || [ -n "$_l" ]; do printf '%s %s\n' "$(date +%H:%M:%S)" "$_l"; done | tee -a "$LOG"
   trap - INT TERM
   touch "$RUN_DIR/.done"
-  if [ -n "$_hb" ]; then kill "$_hb" 2>/dev/null || true; fi
+  _stop_heartbeat
   _rc="$(cat "$RUN_DIR/.rc" 2>/dev/null || echo 1)"
   rm -f "$RUN_DIR/.rc"
   echo "$_rc" > "$RUN_DIR/exit_code"

@@ -50,6 +50,7 @@ export const TABS = [
   { id: 'compare', label: 'Compare', short: 'CP', key: '9', title: 'Run A vs run B on the same frame', load: () => import('./compare.js') },
   { id: 'sessions', label: 'Sessions', short: 'SS', key: '0', title: 'Save / load / export investigations', load: () => import('./sessions.js') },
   // Extension tabs (one module per feature in js/tabs/ext/, built independently; backend routes under /api/x/<name>/)
+  { id: 'launcher', label: 'Run Control', short: 'RC', key: '', title: 'Start the commands (sensor export, validation, checks) with their options, follow progress and logs, stop runs, see every workspace process - no terminal needed', load: () => import('./ext/launcher.js') },
   { id: 'player', label: 'Sensor Player', short: 'SP', key: '', title: 'Loomy sensor data player: radar/lidar points, properties, 3D labels, interpretation hints', load: () => import('./ext/player.js') },
   { id: 'cohorts', label: 'Query & Cohorts', short: 'QC', key: '', title: 'SQL over object/frame/track state and evaluation records; cohort metrics; FP forensics', load: () => import('./ext/cohorts.js') },
   { id: 'insights', label: 'Insights & AI', short: 'AI', key: '', title: 'Automated studies with findings and hints; local AI assistant with a prompt library', load: () => import('./ext/insights.js') },

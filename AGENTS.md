@@ -77,6 +77,7 @@ Every recommendation must state its effect on **both**: "good for GT, not export
 | Run store and caches | `store.py`, `resources/{registry,persist,disk,config,api}.py` |
 | Hardware profile, guard (memory, hangs, advisor) | `hardware/**`, `guard/**` |
 | Settings, diagnostics, stage timing | `settings/**`, `diagnostics/**`, `stages.py` |
+| Run Control: start / follow / stop the `commands/` scripts from the UI | `launcher.py`, `ext/launcher.py` (`features/run_control.md`) |
 | Sensor player, explain / FP backtrace, evidence, studies, What-if, recorder, patches, training probe | `sensors/`, `explain/`, `evidence/`, `studies/`, `live/` + `adapters/live/`, `recorder/`, `patches/`, `trainprobe/` |
 | Capture on the model machine | `adapters/capture/gtdebug_capture/**` (runs in the model environment; torch imported lazily) |
 | Real Loomy test-data reader | `adapters/loomy_direct/**` |

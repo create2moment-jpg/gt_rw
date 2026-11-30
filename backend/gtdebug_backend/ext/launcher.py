@@ -1,0 +1,127 @@
+"""/api/x/launcher/... : Run Control - start the commands/ scripts, follow their logs, stop them (W34, launcher.py).
+
+Routes
+  GET  catalog                     commands that can be started, their parameters with defaults (env.local.sh),
+                                   can_launch + reason, exported runs (for the run parameter)
+  POST preview                     {"command", "params"} -> the same run as a terminal command (checks parameters)
+  POST start                       {"command", "params", "force": false} -> {"job", "group", "terminal"}
+  GET  runs?limit=50               run folders (newest first; terminal and workbench runs) with status, group,
+                                   progress, exported run, report files; plus jobs without a run folder yet
+  GET  log?run=<name>&offset=-1    log.txt from offset (-1 = the last 256 KB) -> {"text", "offset", "size"}
+  GET  job?id=<job>                console output of a job started here (before its run folder exists)
+  GET  file?run=<name>&path=<rel>  a text report file of the run (report/...)
+  POST stop                        {"run"} -> Ctrl-C to the run's process group, SIGTERM after the grace time,
+                                   then SIGKILL (in the background); never the workbench's own group
+  GET  processes                   output of commands/95_processes.sh (every process of this workspace)
+  POST processes/stop_stale        95_processes.sh stop stale
+
+Safety (request_guard): every route needs a Host of the bound loopback address; POST needs JSON and, when the
+browser sends an Origin, a loopback origin. Starting and stopping need a loopback-bound server (127.0.0.1 / ::1,
+the SSH-forward set-up) unless GTWB_ALLOW_LAUNCH=1 is set where the backend runs.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+
+from .. import launcher as L
+from ..store import BadRequest, Forbidden, NotFound
+from . import ExtResponse
+
+NAME = "launcher"
+DESCRIPTION = "Run Control: start the commands/ scripts (sensor export, validation), follow logs, stop runs"
+
+_LOOPBACK_ORIGIN = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$")
+_LOOPBACK_HOST = re.compile(r"^(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$")
+
+
+def _bound_loopback(app) -> bool:
+    return str(getattr(app, "bind_host", "127.0.0.1")) in L.LOOPBACK_HOSTS
+
+
+def launch_allowed(app) -> tuple[bool, str]:
+    ok, why = L.posix_ok()
+    if not ok:
+        return False, why
+    if not _bound_loopback(app) and os.environ.get("GTWB_ALLOW_LAUNCH") != "1":
+        return False, (f"the workbench listens on {getattr(app, 'bind_host', '?')} (not loopback): starting commands "
+                       "is off. Bind 127.0.0.1 and use an SSH tunnel, or set GTWB_ALLOW_LAUNCH=1 where the backend runs")
+    return True, ""
+
+
+def request_guard(app, method: str, headers) -> None:
+    """Called by the server before handle(): blocks cross-site requests and DNS rebinding."""
+    host = (headers.get("Host") or "").strip().lower()
+    if _bound_loopback(app) and host and not _LOOPBACK_HOST.match(host):
+        raise Forbidden(f"Run Control answers only on the loopback address (Host {host!r})")
+    if method in ("GET", "HEAD", "OPTIONS"):
+        return
+    ctype = (headers.get("Content-Type") or "").split(";")[0].strip().lower()
+    if ctype != "application/json":
+        raise Forbidden("Run Control needs Content-Type: application/json")
+    origin = (headers.get("Origin") or "").strip()
+    if origin and not _LOOPBACK_ORIGIN.match(origin):
+        allowed = os.environ.get("GTWB_ALLOW_LAUNCH") == "1" and host and origin.split("://", 1)[-1].lower() == host
+        if not allowed:
+            raise Forbidden(f"cross-origin request refused (Origin {origin!r})")
+
+
+def _body(body: bytes | None) -> dict:
+    if not body:
+        return {}
+    try:
+        d = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as e:
+        raise BadRequest(f"invalid JSON body: {e}") from e
+    if not isinstance(d, dict):
+        raise BadRequest("body must be a JSON object")
+    return d
+
+
+def _int(q: dict, k: str, default: int) -> int:
+    v = q.get(k)
+    if v is None or v == "":
+        return default
+    try:
+        return int(v)
+    except ValueError as e:
+        raise BadRequest(f"{k} must be an integer") from e
+
+
+def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
+    lc = L.get(app)
+    route = "/".join(parts)
+    read = method in ("GET", "HEAD")
+    if route in ("", "catalog") and read:
+        out = lc.catalog()
+        ok, why = launch_allowed(app)
+        out["can_launch"], out["reason"] = ok, why
+        return out
+    if route == "runs" and read:
+        return lc.runs(limit=_int(query, "limit", 50))
+    if route == "log" and read:
+        return lc.log(str(query.get("run") or ""), offset=_int(query, "offset", -1),
+                      max_bytes=_int(query, "max", L.MAX_LOG_CHUNK))
+    if route == "job" and read:
+        return lc.job_output(str(query.get("id") or ""))
+    if route == "file" and read:
+        data, ctype = lc.file(str(query.get("run") or ""), str(query.get("path") or ""))
+        return ExtResponse(200, data, ctype)
+    if route == "processes" and read:
+        return lc.processes("list")
+    if method != "POST":
+        raise NotFound(f"no route {method} /api/x/launcher/{route}")
+    b = _body(body)
+    if route == "preview":
+        return lc.preview(str(b.get("command") or ""), b.get("params") or {})
+    ok, why = launch_allowed(app)
+    if not ok:
+        raise Forbidden(why)
+    if route == "start":
+        return lc.start(str(b.get("command") or ""), b.get("params") or {}, force=b.get("force") is True)
+    if route == "stop":
+        return lc.stop(str(b.get("run") or ""))
+    if route == "processes/stop_stale":
+        return lc.processes("stop_stale")
+    raise NotFound(f"no route POST /api/x/launcher/{route}")

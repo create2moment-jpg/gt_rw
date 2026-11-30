@@ -1,0 +1,646 @@
+"""Run Control: start the commands/ scripts from the workbench, follow their logs, stop them (W34).
+
+Only the scripts in CATALOG can be started, with parameters checked against their kind (no free command line,
+no shell: the script gets its parameters as environment variables and checked positional arguments). The scripts
+are the same ones the terminal uses, so a run started here also writes <command runs>/<date_time>_<script>/
+(log.txt, command.txt, env.txt, pid, exit_code) and appears in the terminal tools (95_processes.sh) and vice
+versa: the runs list shows every run folder, whoever started it.
+
+Values chosen here win over commands/env.local.sh (GTWB_LAUNCH_VARS, see commands/_common.sh); the form shows
+env.local.sh's values as defaults. Started runs live in their own process group / session, so they keep running
+when the workbench is restarted; stop sends Ctrl-C to the group, then SIGTERM, then SIGKILL.
+
+Safety: launching needs a POSIX system and a server bound to loopback (127.0.0.1 / ::1, the SSH-forward set-up),
+unless GTWB_ALLOW_LAUNCH=1; mutating requests must be same-origin JSON (request_guard in ext/launcher.py). The
+workbench's own process group is never stopped. Python stdlib only.
+"""
+from __future__ import annotations
+
+import contextlib
+import os
+import re
+import signal
+import subprocess
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field
+
+from .store import BadRequest, Forbidden, NotFound
+
+LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")
+RUN_NAME_RE = re.compile(r"^(\d{8})_(\d{6})_([A-Za-z0-9_.-]{1,80})$")
+VAR_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
+_EXPORT_RE = re.compile(r"""^\s*export\s+([A-Z][A-Z0-9_]*)=(?:"([^"]*)"|'([^']*)'|([^\s#]*))""")
+MAX_LOG_CHUNK = 256 * 1024
+# POSIX-only APIs, looked up so the module imports (and type-checks) on Windows too, where launching is off
+_killpg = getattr(os, "killpg", None)
+_getpgid = getattr(os, "getpgid", None)
+_SIGKILL = getattr(signal, "SIGKILL", signal.SIGTERM)
+
+
+@dataclass(frozen=True)
+class Param:
+    name: str            # environment variable (or ARG:<n> for a positional argument)
+    label: str
+    kind: str            # config | split | int | sequences | file | dir | path | bool | stages | run | python
+    default: str = ""
+    required: bool = False
+    help: str = ""
+    choices: tuple[str, ...] = ()
+    advanced: bool = False
+
+
+@dataclass(frozen=True)
+class Command:
+    id: str
+    script: str
+    title: str
+    group: str
+    description: str
+    params: tuple[Param, ...] = ()
+    needs: tuple[str, ...] = ()        # gpu | model_env | checkpoint
+    duration: str = ""
+    opens: str = ""                    # "player" when the result is an exported run for the Sensor Player
+
+
+CONFIGS = ("sparse_detection_temporal_1v5r_loomy_trifocal", "sparse_detection_temporal_ground_truth_loomy")
+SPLITS = ("TEST", "VAL", "TRAIN", "TINY_VAL", "TINY_TEST")
+
+_P_CONFIG = Param("SENSOR_CONFIG", "Config", "config", CONFIGS[0], choices=CONFIGS,
+                  help="model config; decides where Loomy reads from (its definitions.py)")
+_P_RSPLIT = Param("REMOTE_SPLIT", "Split", "split", "TEST", choices=SPLITS)
+_P_LSPLIT = Param("LOCAL_SPLIT", "Split", "split", "TINY_VAL", choices=SPLITS)
+_P_SEQ = Param("SENSOR_SEQUENCES", "Sequences", "sequences", "",
+               help="a number (the first N sequences) or comma-separated names; empty = all sequences of the split")
+_P_FRAMES = Param("SENSOR_FRAMES", "Frames per sequence", "int", "20")
+_P_FORCE = Param("FORCE_EXPORT", "Export again (ignore an identical earlier export)", "bool", "")
+_P_LROOT = Param("LOCAL_DATA_ROOT", "Local data root", "dir", "",
+                 help="optional: replaces the config's local_dataset_basepath")
+_TESTDATA = "artifacts/data/dyo_ground_truth_loomy"
+_P_TESTDATA = Param("LOCAL_DATA_ROOT", "Test data folder", "dir", _TESTDATA,
+                    help="the copy made by 'Prepare local test data'")
+_P_TRI = Param("TRIFOCAL_CHECKPOINT_PATH", "Trifocal checkpoint", "file", "", required=True)
+_P_GT = Param("GT_CHECKPOINT_PATH", "GT checkpoint", "file", "", required=True)
+_P_PY = Param("GTVAL_PYTHON", "Model Python", "python", "", advanced=True,
+              help="python of the model environment (torch + reference requirements); empty = the active one")
+_P_HB = Param("HEARTBEAT_S", "Heartbeat seconds (0 = off)", "int", "30", advanced=True)
+
+_MODEL = ("model_env",)
+_GPU = ("gpu", "model_env", "checkpoint")
+
+CATALOG: tuple[Command, ...] = (
+    Command("sensors_remote", "52_sensors_remote_config.sh", "Sensor data, remote", "Sensor data (no checkpoint)",
+            "Export real sensor data (cameras, lidar, radar, labels, ego motion) through the config's data pipeline "
+            "from the remote dataset (use_local_dataset=False). An identical earlier export is reused.",
+            (_P_CONFIG, _P_RSPLIT, _P_SEQ, _P_FRAMES, _P_FORCE, _P_PY, _P_HB), _MODEL, "minutes", "player"),
+    Command("sensors_local", "51_sensors_local_config.sh", "Sensor data, local", "Sensor data (no checkpoint)",
+            "The same from the config's local dataset (use_local_dataset=True) or another local root.",
+            (_P_CONFIG, _P_LSPLIT, _P_LROOT, _P_SEQ, _P_FRAMES, _P_FORCE, _P_PY, _P_HB), _MODEL, "minutes", "player"),
+    Command("sensors_stdlib", "50_sensors_local_stdlib.sh", "Sensor data, test data (no torch)",
+            "Sensor data (no checkpoint)",
+            "Export the reference's local Loomy test data with the stdlib reader; works on any machine.",
+            (Param("STDLIB_SPLIT", "Split", "split", "tiny_test", choices=("tiny_test", "test", "val", "train"),
+                   help="folder name in the local test data (lower case)"), _P_LROOT, _P_HB), (), "seconds",
+            "player"),
+    Command("data_checks", "53_data_checks_remote.sh", "Data checks, remote", "Sensor data (no checkpoint)",
+            "Validator stages S0 + S1: environment, Loomy data, frame spacing, ego motion, label cap.",
+            (_P_CONFIG, _P_RSPLIT, _P_PY, _P_HB), _MODEL, "minutes"),
+    Command("fix_classes", "55_fix_bundle_classes.sh", "Repair GT classes of a run", "Sensor data (no checkpoint)",
+            "Repairs GT class ids in an already exported run (the '422 schema_error gt[i].cls' message).",
+            (Param("ARG:1", "Run", "run", "", required=True, help="exported run (folder in artifacts/runs)"), _P_HB),
+            (), "seconds", "player"),
+    Command("quick_trifocal_remote", "20_quick_trifocal_remote.sh", "Quick validation, trifocal, remote",
+            "Model validation (checkpoint)", "S0-S2: the checkpoint loads, remote frames iterate, capture works.",
+            (_P_TRI, _P_RSPLIT, _P_PY, _P_HB), _GPU, "minutes"),
+    Command("quick_trifocal_local", "22_quick_trifocal_local.sh", "Quick validation, trifocal, local",
+            "Model validation (checkpoint)", "S0-S2 on the config's local data.",
+            (_P_TRI, _P_LSPLIT, Param("LOCAL_DATA_ROOT_TRIFOCAL", "Local data root", "dir", "",
+                                      help="optional: replaces the config's local path"), _P_PY, _P_HB),
+            _GPU, "minutes"),
+    Command("full_trifocal_remote", "21_full_trifocal_remote.sh", "Full validation, trifocal, remote",
+            "Model validation (checkpoint)", "All stages on remote data plus the report zip.",
+            (_P_TRI, _P_RSPLIT, _P_PY, _P_HB), _GPU, "1-2 h on an A6000"),
+    Command("stage_rerun", "40_stage_rerun.sh", "Re-run stages, trifocal, remote", "Model validation (checkpoint)",
+            "Re-run single validation stages after a fix.",
+            (Param("ARG:1", "Stages", "stages", "S3", required=True, help="e.g. S3 or S3,S5"), _P_TRI, _P_RSPLIT,
+             _P_PY, _P_HB), _GPU, "minutes"),
+    Command("quick_gt_testdata", "30_quick_gt_local_testdata.sh", "Quick validation, GT, local test data",
+            "Model validation (checkpoint)", "S0-S2 with the GT model on the 20-frame test data (prepare it first).",
+            (_P_GT, _P_TESTDATA, _P_PY, _P_HB), _GPU, "minutes"),
+    Command("full_gt_remote", "31_full_gt_remote.sh", "Full validation, GT, remote", "Model validation (checkpoint)",
+            "All stages with the GT model on remote data plus the report zip.",
+            (_P_GT, _P_RSPLIT, _P_PY, _P_HB), _GPU, "~2 h on an A6000"),
+    Command("dry_run", "00_dry_run.sh", "Dry run", "Setup and checks",
+            "Checks the environment and prints what every stage would run (no GPU).", (_P_HB,), (), "~2 min"),
+    Command("dry_run_trifocal", "01_dry_run_trifocal.sh", "Dry run, trifocal, remote", "Setup and checks",
+            "Dry run with the 1v5r trifocal config and remote data.", (_P_RSPLIT, _P_HB), (), "~2 min"),
+    Command("prepare_testdata", "10_prepare_local_testdata.sh", "Prepare local test data", "Setup and checks",
+            "Copies the reference's 20-frame Loomy test data into the workspace (the source is only read).",
+            (Param("LOCAL_DATA_ROOT", "Copy to", "path", _TESTDATA, help="destination folder (created)"), _P_HB),
+            (), "seconds"),
+    Command("list_stages", "90_list_stages.sh", "List validation stages", "Setup and checks",
+            "The validation stages, their checks and time estimates.", (_P_HB,), (), "seconds"),
+)
+_BY_ID = {c.id: c for c in CATALOG}
+
+
+# ------------------------------------------------------------------ environment / paths
+def posix_ok() -> tuple[bool, str]:
+    if os.name != "posix" or _killpg is None:
+        return False, "starting commands needs Linux (POSIX process groups); this backend runs on " + os.name
+    return True, ""
+
+
+def read_env_local(path: str) -> dict[str, str]:
+    """`export NAME=value` lines of commands/env.local.sh, parsed (never executed)."""
+    out: dict[str, str] = {}
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                m = _EXPORT_RE.match(line)
+                if m:
+                    out[m.group(1)] = next((g for g in m.groups()[1:] if g is not None), "")
+    except OSError:
+        pass
+    return out
+
+
+def _expand(v: str, ws: str) -> str:
+    v = os.path.expandvars(os.path.expanduser(v)) if v else v
+    return v if not v or os.path.isabs(v) else os.path.join(ws, v)
+
+
+def _alive_group(pgid: int) -> bool:
+    if _killpg is None:
+        return False
+    try:
+        _killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:   # exists, someone else's
+        return True
+    except OSError:
+        return False
+
+
+def _alive_pid(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+
+
+def _tail(path: str, n_bytes: int = 4096) -> str:
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - n_bytes))
+            return f.read().decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+@dataclass
+class Job:
+    id: str
+    command: str
+    script: str
+    params: dict
+    pid: int
+    started: float
+    out_path: str
+    proc: subprocess.Popen | None = field(default=None, repr=False)
+    run_dir: str = ""
+    stopping: bool = False
+
+
+class Launcher:
+    def __init__(self, workspace_root: str, own_pgid: int | None = None):
+        self.ws = workspace_root
+        self.commands_dir = os.path.join(workspace_root, "commands")
+        self.own_pgid = own_pgid if own_pgid is not None else (_getpgid(0) if _getpgid is not None else -1)
+        self.jobs: dict[str, Job] = {}
+        self.stopping: set[str] = set()
+        self._lock = threading.Lock()
+        self.grace_s = float(os.environ.get("STOP_GRACE_S") or self.env_local().get("STOP_GRACE_S") or 20)
+
+    # ------------------------------------------------------------ paths
+    def env_local(self) -> dict[str, str]:
+        return read_env_local(os.path.join(self.commands_dir, "env.local.sh"))
+
+    def runs_root(self) -> str:
+        v = os.environ.get("COMMAND_RUNS_ROOT") or self.env_local().get("COMMAND_RUNS_ROOT") or ""
+        return _expand(v, self.ws) if v else os.path.join(self.ws, "artifacts", "command_runs")
+
+    def export_runs_dir(self) -> str:
+        return os.path.join(self.ws, "artifacts", "runs")
+
+    # ------------------------------------------------------------ catalog
+    def catalog(self) -> dict:
+        env = self.env_local()
+        ok, why = posix_ok()
+        cmds = []
+        for c in CATALOG:
+            if not os.path.isfile(os.path.join(self.commands_dir, c.script)):
+                continue
+            ps = []
+            for p in c.params:
+                from_env = env.get(p.name)
+                ps.append({"name": p.name, "label": p.label, "kind": p.kind, "required": p.required, "help": p.help,
+                           "choices": list(p.choices), "advanced": p.advanced,
+                           "default": from_env if from_env is not None else p.default,
+                           "default_source": "env.local.sh" if from_env is not None else "script"})
+            cmds.append({"id": c.id, "script": c.script, "title": c.title, "group": c.group,
+                         "description": c.description, "needs": list(c.needs), "duration": c.duration,
+                         "opens": c.opens, "params": ps})
+        runs = []
+        with contextlib.suppress(OSError):
+            runs = sorted(n for n in os.listdir(self.export_runs_dir())
+                          if os.path.isfile(os.path.join(self.export_runs_dir(), n, "manifest.json")))
+        return {"commands": cmds, "can_launch": ok, "reason": why, "env_local": os.path.isfile(
+            os.path.join(self.commands_dir, "env.local.sh")), "runs_root": self.runs_root(), "export_runs": runs,
+            "grace_s": self.grace_s}
+
+    # ------------------------------------------------------------ validation
+    def check_value(self, p: Param, raw) -> str:
+        v = "" if raw is None else str(raw).strip()
+        if any(ch in v for ch in "\0\n\r"):
+            raise BadRequest(f"{p.label}: control characters are not allowed")
+        if not v:
+            if p.required:
+                raise BadRequest(f"{p.label} is required")
+            return ""
+        k = p.kind
+        if k == "config":
+            if not re.fullmatch(r"[A-Za-z0-9_.-]{1,120}", v):
+                raise BadRequest(f"{p.label}: letters, digits, _ . - only")
+        elif k == "split":
+            if not re.fullmatch(r"[A-Za-z0-9_]{1,40}", v):
+                raise BadRequest(f"{p.label}: letters, digits and _ only")
+        elif k == "int":
+            if not re.fullmatch(r"\d{1,6}", v):
+                raise BadRequest(f"{p.label}: a whole number")
+        elif k == "sequences":
+            if not re.fullmatch(r"[A-Za-z0-9_.,:-]{1,2000}", v):
+                raise BadRequest(f"{p.label}: a number or comma-separated sequence names")
+        elif k == "bool":
+            v = "1" if v.lower() in ("1", "true", "yes", "on") else ""
+        elif k == "stages":
+            v = v.upper().replace(" ", "")
+            if not re.fullmatch(r"S\d{1,2}(,S\d{1,2}){0,15}", v):
+                raise BadRequest(f"{p.label}: e.g. S3 or S3,S5")
+        elif k == "run":
+            if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", v) or v.startswith((".", "_")) or not os.path.isdir(
+                    os.path.join(self.export_runs_dir(), v)):
+                raise BadRequest(f"{p.label}: no exported run {v!r} in artifacts/runs")
+        elif k in ("file", "dir", "python", "path"):
+            if len(v) > 4096:
+                raise BadRequest(f"{p.label}: path too long")
+            full = _expand(v, self.ws)
+            if k == "dir" and not os.path.isdir(full):
+                raise BadRequest(f"{p.label}: folder not found: {full}")
+            if k == "file" and not os.path.isfile(full):
+                raise BadRequest(f"{p.label}: file not found: {full}")
+            if k == "python" and not (os.path.isfile(full) and os.access(full, os.X_OK)):
+                raise BadRequest(f"{p.label}: not an executable file: {full}")
+            v = full
+        else:  # pragma: no cover - catalog error
+            raise BadRequest(f"unknown parameter kind {k!r}")
+        return v
+
+    def build(self, command_id: str, values: dict) -> tuple[Command, list[str], dict[str, str]]:
+        c = _BY_ID.get(command_id)
+        if c is None or not os.path.isfile(os.path.join(self.commands_dir, c.script)):
+            raise NotFound(f"unknown command {command_id!r}")
+        if not isinstance(values, dict):
+            raise BadRequest("params must be an object")
+        unknown = set(values) - {p.name for p in c.params}
+        if unknown:
+            raise BadRequest(f"unknown parameter(s) for {c.id}: {', '.join(sorted(unknown))}")
+        env_local = self.env_local()
+        args: dict[int, str] = {}
+        env: dict[str, str] = {}
+        for p in c.params:
+            raw = values.get(p.name, env_local.get(p.name, p.default))
+            v = self.check_value(p, raw)
+            if p.name.startswith("ARG:"):
+                args[int(p.name[4:])] = v
+            else:
+                assert VAR_RE.match(p.name)
+                env[p.name] = v
+        argv = [args[i] for i in sorted(args)]
+        return c, argv, env
+
+    def preview(self, command_id: str, values: dict) -> dict:
+        c, argv, env = self.build(command_id, values)
+        return {"command": c.id, "terminal": shell_line(c.script, argv, env)}
+
+    # ------------------------------------------------------------ start
+    def running_runs(self) -> list[dict]:
+        return [r for r in self.runs(limit=200)["runs"] if r["status"] in ("running", "stopping")]
+
+    def start(self, command_id: str, values: dict, force: bool = False) -> dict:
+        ok, why = posix_ok()
+        if not ok:
+            raise Forbidden(why)
+        c, argv, env = self.build(command_id, values)
+        if "gpu" in c.needs and not force:
+            busy = [r for r in self.running_runs() if r.get("gpu")]
+            if busy:
+                raise BadRequest(f"a GPU command is already running ({busy[0]['name']}); stop it first or start "
+                                 f"with force")
+        out_dir = os.path.join(self.runs_root(), "_launcher")
+        os.makedirs(out_dir, exist_ok=True)
+        jid = time.strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:6]
+        out_path = os.path.join(out_dir, jid + ".out")
+        full_env = dict(os.environ)
+        full_env.update(env)
+        full_env["GTWB_LAUNCH_VARS"] = " ".join(sorted(env))
+        full_env["GTWB_LAUNCHED_BY"] = "workbench"
+        full_env["PYTHONUNBUFFERED"] = "1"
+
+        def _child_setup():   # Ctrl-C (SIGINT) must reach the run even if the backend was started with it ignored
+            signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+        with open(out_path, "wb") as out:
+            proc = subprocess.Popen(["sh", os.path.join(self.commands_dir, c.script), *argv], cwd=self.ws,
+                                    env=full_env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                                    start_new_session=True, preexec_fn=_child_setup, close_fds=True)
+        job = Job(jid, c.id, c.script, {**env, **{f"ARG:{i + 1}": a for i, a in enumerate(argv)}}, proc.pid,
+                  time.time(), out_path, proc)
+        with self._lock:
+            self.jobs[jid] = job
+        threading.Thread(target=self._reap, args=(job,), daemon=True, name=f"launcher-{jid}").start()
+        return {"job": jid, "pid": proc.pid, "group": proc.pid, "terminal": shell_line(c.script, argv, env)}
+
+    def _reap(self, job: Job) -> None:
+        if job.proc is not None:
+            job.proc.wait()
+
+    def _job_run_dir(self, job: Job) -> str:
+        if job.run_dir:
+            return job.run_dir
+        m = re.search(r"^run folder: (\S+)", _read_head(job.out_path, 65536), re.M)
+        if m and os.path.isdir(m.group(1)):
+            job.run_dir = m.group(1)
+        return job.run_dir
+
+    # ------------------------------------------------------------ runs
+    def _run_row(self, d: str, name: str) -> dict:
+        m = RUN_NAME_RE.match(name)
+        script = m.group(3) if m else name
+        started = None
+        if m:
+            try:
+                started = time.mktime(time.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S"))
+            except ValueError:
+                started = None
+        row: dict = {"name": name, "script": script, "started": started, "path": d}
+        cmd = next((c for c in CATALOG if c.script.rsplit(".", 1)[0] == script), None)
+        row["command"] = cmd.id if cmd else None
+        row["title"] = cmd.title if cmd else script
+        row["gpu"] = bool(cmd and "gpu" in cmd.needs)
+        pid = pgid = None
+        try:
+            with open(os.path.join(d, "pid"), encoding="utf-8") as f:
+                parts = f.read().split()
+            pid, pgid = int(parts[0]), int(parts[1])
+        except (OSError, ValueError, IndexError):
+            pass
+        row["pid"], row["group"] = pid, pgid
+        rc = None
+        try:
+            with open(os.path.join(d, "exit_code"), encoding="utf-8") as f:
+                rc = int(f.read().strip() or "1")
+        except (OSError, ValueError):
+            pass
+        row["exit_code"] = rc
+        log = os.path.join(d, "log.txt")
+        try:
+            st = os.stat(log)
+            row["log_bytes"], row["updated"] = st.st_size, st.st_mtime
+        except OSError:
+            row["log_bytes"], row["updated"] = 0, None
+        group_alive = bool(pgid and _alive_group(pgid))
+        alive = bool(group_alive and pid and _alive_pid(pid))
+        if name in self.stopping and group_alive:
+            status = "stopping"
+        elif rc is not None:
+            status = {0: "ok", 130: "interrupted", 143: "stopped"}.get(rc, "failed")
+        elif alive:
+            status = "running"
+        elif pgid:
+            status = "lost"        # no exit code and nothing running: killed hard or machine restarted
+        else:
+            status = "unknown"     # a run folder from before pid files existed
+        row["status"] = status
+        row["is_workbench"] = bool(pgid and pgid == self.own_pgid and alive)
+        tail = _tail(log, 8192)
+        lines = [ln for ln in tail.splitlines() if ln.strip()]
+        row["last_line"] = lines[-1][-300:] if lines else ""
+        hb = [ln for ln in lines if "[heartbeat]" in ln]
+        row["heartbeat"] = hb[-1] if hb else ""
+        fm = re.findall(r"frames written: (\d+)", tail)
+        row["frames_written"] = int(fm[-1]) if fm else None
+        om = re.findall(r"Sensor Player tab, run (\S+)", tail)
+        row["export_run"] = om[-1] if om else None
+        if row["export_run"] is None:
+            lm = re.findall(r"--run_id (\S+)|--run-id (\S+)", _read_head(os.path.join(d, "command.txt")))
+            for a, b in lm:
+                cand = a or b
+                if cand and os.path.isfile(os.path.join(self.export_runs_dir(), cand, "manifest.json")):
+                    row["export_run"] = cand
+        rep = os.path.join(d, "report")
+        files = []
+        if os.path.isdir(rep):
+            for root, _dirs, fns in os.walk(rep):
+                for fn in fns:
+                    if fn.lower().endswith((".md", ".txt", ".json", ".html", ".log", ".csv")):
+                        files.append(os.path.relpath(os.path.join(root, fn), d).replace(os.sep, "/"))
+                if len(files) > 50:
+                    break
+        row["report_files"] = sorted(files)[:50]
+        return row
+
+    def runs(self, limit: int = 50) -> dict:
+        root = self.runs_root()
+        rows = []
+        try:
+            names = sorted((n for n in os.listdir(root) if RUN_NAME_RE.match(n)), reverse=True)
+        except OSError:
+            names = []
+        for n in names[:max(1, min(limit, 500))]:
+            d = os.path.join(root, n)
+            if os.path.isdir(d) and not os.path.islink(d):
+                rows.append(self._run_row(d, n))
+        # jobs started here that never reached a run folder (e.g. a missing setting), still listed with their output
+        claimed = {r["path"] for r in rows}
+        jobs = []
+        with self._lock:
+            js = list(self.jobs.values())
+        for j in js:
+            rd = self._job_run_dir(j)
+            if rd and rd in claimed:
+                for r in rows:
+                    if r["path"] == rd:
+                        r["job"] = j.id
+                continue
+            rc = j.proc.poll() if j.proc is not None else None
+            jobs.append({"job": j.id, "command": j.command, "script": j.script, "started": j.started,
+                         "status": "starting" if rc is None else ("ok" if rc == 0 else "failed"), "exit_code": rc,
+                         "output": _tail(j.out_path, 4000)})
+        return {"runs": rows, "jobs": jobs, "root": root, "now": time.time()}
+
+    def resolve_run(self, name: str) -> str:
+        if not isinstance(name, str) or not RUN_NAME_RE.match(name):
+            raise NotFound(f"unknown run {name!r}")
+        d = os.path.join(self.runs_root(), name)
+        if not os.path.isdir(d):
+            raise NotFound(f"unknown run {name!r}")
+        return d
+
+    def log(self, name: str, offset: int = -1, max_bytes: int = MAX_LOG_CHUNK) -> dict:
+        d = self.resolve_run(name)
+        path = os.path.join(d, "log.txt")
+        max_bytes = max(1024, min(int(max_bytes), MAX_LOG_CHUNK))
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            return {"run": name, "text": "", "offset": 0, "size": 0, "truncated": False}
+        start = size - max_bytes if offset < 0 else min(offset, size)
+        start = max(0, start)
+        with open(path, "rb") as f:
+            f.seek(start)
+            data = f.read(max_bytes)
+        end = start + len(data)
+        if end < size and b"\n" in data:   # whole lines only, the rest comes with the next call
+            cut = data.rfind(b"\n") + 1
+            data, end = data[:cut], start + cut
+        return {"run": name, "text": data.decode("utf-8", errors="replace"), "offset": end, "size": size,
+                "truncated": start > 0 and offset < 0}
+
+    def job_output(self, jid: str) -> dict:
+        with self._lock:
+            j = self.jobs.get(jid)
+        if j is None:
+            raise NotFound(f"unknown job {jid!r}")
+        return {"job": jid, "text": _tail(j.out_path, MAX_LOG_CHUNK),
+                "exit_code": j.proc.poll() if j.proc is not None else None}
+
+    def file(self, name: str, rel: str) -> tuple[bytes, str]:
+        d = self.resolve_run(name)
+        if not isinstance(rel, str) or not re.fullmatch(r"[A-Za-z0-9_./-]{1,300}", rel) or ".." in rel.split("/"):
+            raise BadRequest("bad file path")
+        full = os.path.realpath(os.path.join(d, rel))
+        if not full.startswith(os.path.realpath(d) + os.sep) or not os.path.isfile(full):
+            raise NotFound(f"no file {rel!r} in run {name}")
+        ext = rel.rsplit(".", 1)[-1].lower()
+        ctype = {"json": "application/json", "html": "text/html; charset=utf-8", "csv": "text/csv; charset=utf-8"}.get(
+            ext, "text/plain; charset=utf-8")
+        if ext not in ("md", "txt", "json", "html", "log", "csv"):
+            raise BadRequest("only text report files can be shown")
+        if os.path.getsize(full) > 20 * 1024 * 1024:
+            raise BadRequest("file too large to show (> 20 MB)")
+        with open(full, "rb") as f:
+            return f.read(), ctype
+
+    # ------------------------------------------------------------ stop
+    def stop(self, name: str) -> dict:
+        ok, why = posix_ok()
+        if not ok:
+            raise Forbidden(why)
+        d = self.resolve_run(name)
+        row = self._run_row(d, name)
+        pgid = row.get("group")
+        if not pgid:
+            raise BadRequest("this run has no process group recorded (started before pid files existed); "
+                             "use the Processes panel (95_processes.sh) to stop it")
+        if pgid == self.own_pgid or pgid <= 1:
+            raise Forbidden("this is the workbench's own process group - it is not stopped from here")
+        if row["status"] not in ("running", "stopping"):
+            return {"run": name, "status": row["status"], "message": "not running"}
+        with self._lock:
+            if name in self.stopping:
+                return {"run": name, "status": "stopping"}
+            self.stopping.add(name)
+        threading.Thread(target=self._stop_group, args=(name, d, pgid), daemon=True,
+                         name=f"launcher-stop-{pgid}").start()
+        return {"run": name, "status": "stopping", "group": pgid, "grace_s": self.grace_s}
+
+    def _stop_group(self, name: str, d: str, pgid: int) -> None:
+        try:
+            for sig, wait in ((signal.SIGINT, self.grace_s), (signal.SIGTERM, 3.0), (_SIGKILL, 1.0)):
+                if not _alive_group(pgid):
+                    break
+                if _killpg is None:
+                    return
+                try:
+                    _killpg(pgid, sig)
+                except ProcessLookupError:
+                    break
+                except PermissionError:
+                    return
+                t_end = time.time() + wait
+                while time.time() < t_end and _alive_group(pgid):
+                    time.sleep(0.2)
+            try:
+                open(os.path.join(d, ".done"), "a").close()
+                ec = os.path.join(d, "exit_code")
+                if not os.path.exists(ec):
+                    with open(ec, "w") as f:
+                        f.write("143\n")
+                with open(os.path.join(d, "log.txt"), "a", encoding="utf-8") as f:
+                    f.write(time.strftime("%H:%M:%S") + " stopped from the workbench (Run Control)\n")
+            except OSError:
+                pass
+        finally:
+            with self._lock:
+                self.stopping.discard(name)
+
+    # ------------------------------------------------------------ processes (95_processes.sh)
+    def processes(self, action: str = "list") -> dict:
+        ok, why = posix_ok()
+        if not ok:
+            return {"text": why, "exit_code": None}
+        args = {"list": [], "stop_stale": ["stop", "stale"]}.get(action)
+        if args is None:
+            raise BadRequest(f"unknown action {action!r}")
+        script = os.path.join(self.commands_dir, "95_processes.sh")
+        if not os.path.isfile(script):
+            raise NotFound("commands/95_processes.sh is missing")
+        env = dict(os.environ, STOP_GRACE_S=str(int(self.grace_s)))
+        try:
+            r = subprocess.run(["sh", script, *args], cwd=self.ws, env=env, capture_output=True, text=True,
+                               timeout=self.grace_s * 4 + 30 if args else 30, stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            return {"text": "95_processes.sh timed out", "exit_code": None}
+        return {"text": (r.stdout + r.stderr).strip(), "exit_code": r.returncode}
+
+
+def _read_head(path: str, n: int = 8192) -> str:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read(n)
+    except OSError:
+        return ""
+
+
+def shell_line(script: str, argv: list[str], env: dict[str, str]) -> str:
+    """The same run as a terminal command (for copy / reproduction)."""
+    def q(s: str) -> str:
+        return s if re.fullmatch(r"[A-Za-z0-9_./:,=@+-]+", s) else "'" + s.replace("'", "'\\''") + "'"
+    parts = [f"{k}={q(v) if v else chr(39) * 2}" for k, v in sorted(env.items())]
+    return " ".join(parts + ["sh", f"commands/{script}"] + [q(a) for a in argv])
+
+
+def get(app) -> Launcher:
+    st = app.ext_state.setdefault("launcher", {})
+    if "launcher" not in st:
+        st["launcher"] = Launcher(app.workspace_root)
+    return st["launcher"]

@@ -119,6 +119,7 @@ class App:
         from .settings.registry import get as setting
         self.started_at = time.time()
         self.port: int | None = None
+        self.bind_host: str = "127.0.0.1"   # set by make_server; Run Control checks it
         self.timings = RequestTimings(int(setting("advanced.diagnostics_window", DEFAULT_WINDOW)))
         self.verbose = verbose or bool(setting("advanced.debug_logging", False))
         # the RAM budget from the settings registry (hardware (auto) < config < user < env), not only config/cache.toml
@@ -345,6 +346,9 @@ def make_handler(app: App):
             mod = ext.get(parts[0])
             if mod is None:
                 raise NotFound(f"no extension {parts[0]!r} (available: {ext.available()})")
+            guard = getattr(mod, "request_guard", None)   # optional per-extension header checks (e.g. launcher)
+            if guard is not None:
+                guard(app, method, self.headers)
             body = self._read_body() if method in ("POST", "PUT") else None
             res = mod.handle(app, method, parts[1:], q, body)
             if isinstance(res, ext.ExtResponse):
@@ -463,6 +467,7 @@ class _Server(ThreadingHTTPServer):
 
 
 def make_server(app: App, host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServer:
+    app.bind_host = host   # Run Control (ext/launcher.py) starts processes only on a loopback-bound server
     srv = _Server((host, port), make_handler(app))
     srv.daemon_threads = True
     return srv

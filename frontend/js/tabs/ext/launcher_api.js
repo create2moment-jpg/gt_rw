@@ -1,0 +1,60 @@
+// @ts-check
+/**
+ * Client for /api/x/launcher/... (W34 Run Control). Nothing is cached: runs and logs change every second.
+ * Errors become ApiError with the backend envelope message and code.
+ */
+import { ApiError } from '../../api/client.js';
+
+export class LauncherApi {
+  /** @param {string} base backend origin ('' = same origin) @param {typeof fetch} [fetchImpl] */
+  constructor(base, fetchImpl) {
+    this.base = (base || '').replace(/\/+$/, '');
+    this.fetch = fetchImpl || ((/** @type {any} */ u, /** @type {any} */ o) => fetch(u, o));
+  }
+
+  /** @param {string} path @param {Record<string, any>} [q] */
+  url(path, q) {
+    const qs = q ? Object.entries(q).filter(([, v]) => v !== undefined && v !== null)
+      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`).join('&') : '';
+    return `${this.base}/api/x/launcher/${path}${qs ? `?${qs}` : ''}`;
+  }
+
+  /** @param {string} method @param {string} path @param {any} [body] @param {{signal?: AbortSignal, q?: Record<string, any>, text?: boolean}} [o] */
+  async call(method, path, body, o = {}) {
+    const url = this.url(path, o.q);
+    /** @type {any} */ const init = { method, signal: o.signal, cache: 'no-store' };
+    if (body !== undefined) {
+      init.body = JSON.stringify(body);
+      init.headers = { 'Content-Type': 'application/json' };
+    }
+    const res = await this.fetch(url, init);
+    const text = await res.text();
+    /** @type {any} */ let data = null;
+    if (!o.text || !res.ok) { try { data = text ? JSON.parse(text) : null; } catch { data = null; } }
+    if (!res.ok) {
+      const env = data && data.error ? data.error : null;
+      const err = new ApiError(env ? env.message : `${res.status} ${res.statusText}`, res.status, url);
+      err.code = env ? env.code : null;
+      throw err;
+    }
+    return o.text ? text : data;
+  }
+
+  catalog() { return this.call('GET', 'catalog'); }
+  /** @param {{signal?: AbortSignal}} [o] */
+  runs(o) { return this.call('GET', 'runs', undefined, { ...o, q: { limit: 60 } }); }
+  /** @param {string} run @param {number} offset @param {{signal?: AbortSignal}} [o] */
+  log(run, offset, o) { return this.call('GET', 'log', undefined, { ...o, q: { run, offset } }); }
+  /** @param {string} id */
+  job(id) { return this.call('GET', 'job', undefined, { q: { id } }); }
+  /** @param {string} run @param {string} path */
+  file(run, path) { return this.call('GET', 'file', undefined, { q: { run, path }, text: true }); }
+  /** @param {string} command @param {Record<string, string>} params */
+  preview(command, params) { return this.call('POST', 'preview', { command, params }); }
+  /** @param {string} command @param {Record<string, string>} params @param {boolean} [force] */
+  start(command, params, force = false) { return this.call('POST', 'start', { command, params, force }); }
+  /** @param {string} run */
+  stop(run) { return this.call('POST', 'stop', { run }); }
+  processes() { return this.call('GET', 'processes'); }
+  stopStale() { return this.call('POST', 'processes/stop_stale', {}); }
+}

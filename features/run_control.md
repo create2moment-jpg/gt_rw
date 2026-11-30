@@ -1,0 +1,47 @@
+# Run Control (W34) ✅ backend + tab · Linux (POSIX) to start runs
+
+Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py`, routes `ext/launcher.py`
+(`/api/x/launcher/`). Frontend `frontend/js/tabs/ext/launcher{,_api,_logic}.js`.
+
+## What it answers
+- Can I start a sensor export, a data check or a model validation from the workbench, without a terminal?
+  (Yes: pick a command, adjust its options, press Start.)
+- What is running right now, how far along is it, and what does its log say? (Runs list + live log.)
+- How do I stop a run, or the leftovers of an earlier one? (Stop button; Processes panel with "Stop stale leftovers".)
+- Where is the result? ("Open in Sensor Player" for exported runs; the report files of a validation run.)
+
+## How it works
+- **The same scripts as the terminal.** Every command is one of `commands/*.sh`. A run started here writes the
+  usual run folder `artifacts/command_runs/<date_time>_<script>/` (`log.txt`, `command.txt`, `env.txt`, `pid`,
+  `exit_code`, `report/`), and runs started in a terminal appear in the list too.
+- **Options are a form, not a command line.** Each command has a fixed set of options (config, split, sequences,
+  frames, checkpoint, local data root, …), each checked by kind (number, split name, existing file, stage list, …).
+  They reach the script as environment variables; values chosen in the form win over `commands/env.local.sh`
+  (`GTWB_LAUNCH_VARS` in `commands/_common.sh`), and `env.local.sh` provides the defaults shown in the form.
+  "Terminal command" shows the same run as a command to copy.
+- **Runs survive a workbench restart.** Each run gets its own process group and session; the list is rebuilt from the
+  run folders. Stop sends Ctrl-C to the group (a validation still writes its report), SIGTERM after `STOP_GRACE_S`
+  (default 20 s), then SIGKILL, and records `exit_code` 143 if the script did not.
+- **One GPU run at a time** by default: starting a second GPU command asks first (two runs share the GPU memory).
+- **Progress**: status, elapsed time, frames written and the last heartbeat or log line per run; the log follows new
+  lines and colours errors, warnings and heartbeats.
+
+## Safety
+- Starting and stopping need a **loopback-bound** workbench (`127.0.0.1`, the default; use an SSH tunnel from the
+  laptop, `features/remote_access.md`). On a server bound to another address they are off unless
+  `GTWB_ALLOW_LAUNCH=1` is set where the backend runs.
+- Every request must use the loopback Host (blocks DNS rebinding); starting or stopping needs a JSON request from the
+  workbench's own origin (blocks cross-site requests).
+- Only the commands in the catalog can be started; there is no free command line and no shell between the form and
+  the script. The workbench's own process group is never stopped.
+- On Windows the tab lists runs and logs, but starting is off (POSIX process groups are needed).
+
+## Tests
+`tests/backend/test_launcher.py`:
+- catalog
+- defaults equal the scripts' `${VAR:-default}`
+- parameter checks
+- request guard
+- on Linux: a real start through `_common.sh`, the log, a stop of the group, and protection of the own group
+
+`tests/frontend/test_launcher.js`: the pure logic and the API client.

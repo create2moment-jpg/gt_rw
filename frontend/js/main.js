@@ -669,6 +669,18 @@ async function boot() {
     setTimeout(() => el.remove(), t.kind === 'error' ? 7000 : 3500);
   });
 
+  // Run Control (tabs/ext/launcher.js): a finished export appears in the run selector without a reload;
+  // {run, tab} also selects it and switches tab.
+  bus.on('runs-refresh', async (/** @type {any} */ e) => {
+    try {
+      const r = await client.runs({ cache: false });
+      if (Array.isArray(r)) runs = r;
+    } catch { return; }
+    updateTopbar();
+    if (e && e.run && runs.some((x) => x.run_id === e.run && !x.error)) store.set({ run: e.run, ...(e.tab ? { tab: e.tab } : {}) });
+    else if (e && e.run) bus.emit('toast', { kind: 'warn', message: `run ${e.run} is not in the workbench's runs folder` });
+  });
+
   // ---------------- keyboard ----------------
   installShortcuts({
     step,

@@ -1,0 +1,94 @@
+// @ts-check
+/** Run Control tab pure logic (js/tabs/ext/launcher_logic.js) and the API client contract (W34). */
+import { describe, it, expect } from './runner.js';
+
+/** @param {string} base */
+export async function register(base) {
+  const L = await import(base + 'js/tabs/ext/launcher_logic.js');
+  const { LauncherApi } = await import(base + 'js/tabs/ext/launcher_api.js');
+  const P = (/** @type {any} */ o) => ({ label: o.name, kind: 'text', required: false, help: '', choices: [], advanced: false, default: '', default_source: 'script', ...o });
+  const cmd = {
+    id: 'sensors_remote', script: '52_sensors_remote_config.sh', title: 'Sensor data, remote', group: 'Sensor data', description: '',
+    needs: ['model_env'], duration: 'minutes', opens: 'player',
+    params: [P({ name: 'SENSOR_FRAMES', kind: 'int', default: '20' }), P({ name: 'SENSOR_SEQUENCES', kind: 'sequences', default: '1', default_source: 'env.local.sh' }),
+      P({ name: 'TRIFOCAL_CHECKPOINT_PATH', kind: 'file', required: true }), P({ name: 'ARG:1', kind: 'stages', default: 'S3' })],
+  };
+
+  describe('launcher.form', () => {
+    it('groups commands in catalog order', () => {
+      const g = L.groupCommands([{ ...cmd, id: 'a', group: 'X' }, { ...cmd, id: 'b', group: 'Y' }, { ...cmd, id: 'c', group: 'X' }]);
+      expect(g.map((/** @type {any} */ x) => x.group).join()).toBe('X,Y');
+      expect(g[0].commands.map((/** @type {any} */ x) => x.id).join()).toBe('a,c');
+    });
+    it('initial values: typed before, else default', () => {
+      const v = L.initialValues(cmd, { SENSOR_FRAMES: '5' });
+      expect(v.SENSOR_FRAMES).toBe('5');
+      expect(v.SENSOR_SEQUENCES).toBe('1');
+      expect(v.TRIFOCAL_CHECKPOINT_PATH).toBe('');
+      expect(L.changedParams(cmd, v).join()).toBe('SENSOR_FRAMES');
+    });
+    it('quick checks', () => {
+      const ok = { SENSOR_FRAMES: '20', SENSOR_SEQUENCES: '', TRIFOCAL_CHECKPOINT_PATH: '/x.ckpt', 'ARG:1': 's3, S5' };
+      expect(L.formProblems(cmd, ok).length).toBe(0);
+      const bad = L.formProblems(cmd, { SENSOR_FRAMES: '2x', SENSOR_SEQUENCES: 'a\nb', TRIFOCAL_CHECKPOINT_PATH: '', 'ARG:1': 'S3;S4' });
+      expect(bad.length).toBe(4);
+      expect(L.needsText(['gpu', 'checkpoint']).join()).toBe('GPU,checkpoint');
+    });
+  });
+
+  describe('launcher.runs', () => {
+    it('status presentation', () => {
+      expect(L.statusInfo('running').live).toBe(true);
+      expect(L.statusInfo('ok').kind).toBe('tp');
+      expect(L.statusInfo('interrupted').live).toBe(false);
+      expect(L.statusInfo('weird').label).toBe('weird');
+    });
+    it('durations and elapsed', () => {
+      expect(L.fmtDuration(5)).toBe('5s');
+      expect(L.fmtDuration(125)).toBe('2m 05s');
+      expect(L.fmtDuration(3 * 3600 + 7 * 60)).toBe('3h 07m');
+      expect(L.fmtDuration(null)).toBe('—');
+      expect(L.runElapsed({ status: 'running', started: 100 }, 160)).toBe(60);
+      expect(L.runElapsed({ status: 'ok', started: 100, updated: 130 }, 999)).toBe(30);
+      expect(L.runElapsed({ status: 'ok' }, 999)).toBe(null);
+    });
+    it('progress text and GPU busy', () => {
+      expect(L.progressText({ frames_written: 12, last_line: '10:00:00 [heartbeat] still running: 30s elapsed', heartbeat: '10:00:00 [heartbeat] still running: 30s elapsed (group 9)' }))
+        .toBe('12 frames written · ♥ still running: 30s elapsed (group 9)');
+      expect(L.progressText({ last_line: '10:00:01 S2 capture: frame 3/20' })).toBe('S2 capture: frame 3/20');
+      expect(L.busyGpu([{ gpu: false, status: 'running' }, { gpu: true, status: 'ok' }])).toBe(null);
+      expect(L.busyGpu([{ gpu: true, status: 'running', name: 'r' }]).name).toBe('r');
+    });
+    it('log line classes', () => {
+      expect(L.logLineKind('10:00 [heartbeat] still running')).toBe('hb');
+      expect(L.logLineKind('Traceback (most recent call last):')).toBe('err');
+      expect(L.logLineKind('BLOCKED: 13 pilot-blocking failure(s)')).toBe('err');
+      expect(L.logLineKind('WARN F-94 not set')).toBe('warn');
+      expect(L.logLineKind('S7 PASS')).toBe('ok');
+      expect(L.logLineKind('plain line')).toBe('');
+    });
+  });
+
+  describe('launcher.api', () => {
+    it('builds urls, sends JSON, maps error envelopes', async () => {
+      /** @type {any[]} */ const calls = [];
+      const fake = async (/** @type {string} */ url, /** @type {any} */ init) => {
+        calls.push({ url, init });
+        if (url.includes('/start')) return new Response(JSON.stringify({ error: { message: 'a GPU command is already running (x)', code: 'bad_request' } }), { status: 400 });
+        return new Response(JSON.stringify({ ok: 1 }), { status: 200 });
+      };
+      const api = new LauncherApi('http://127.0.0.1:8765/', /** @type {any} */ (fake));
+      await api.log('20261130_101010_52_sensors_remote_config', -1);
+      expect(calls[0].url).toBe('http://127.0.0.1:8765/api/x/launcher/log?run=20261130_101010_52_sensors_remote_config&offset=-1');
+      await api.stop('r1');
+      expect(calls[1].init.method).toBe('POST');
+      expect(calls[1].init.headers['Content-Type']).toBe('application/json');
+      expect(JSON.parse(calls[1].init.body).run).toBe('r1');
+      let err = null;
+      try { await api.start('full_trifocal_remote', {}); } catch (e) { err = e; }
+      expect(/** @type {any} */ (err).status).toBe(400);
+      expect(/already running/.test(/** @type {any} */ (err).message)).toBe(true);
+      expect(api.url('file', { run: 'a b', path: 'report/x.md' })).toBe('http://127.0.0.1:8765/api/x/launcher/file?run=a%20b&path=report%2Fx.md');
+    });
+  });
+}

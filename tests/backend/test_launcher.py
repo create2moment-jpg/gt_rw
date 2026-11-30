@@ -1,0 +1,260 @@
+"""W34 Run Control (/api/x/launcher/): catalog with env.local.sh defaults, parameter checks, terminal preview,
+request guard (Host / Origin / JSON / loopback bind), and - on POSIX - a real start through commands/_common.sh
+(run folder, pid, log, Run Control values winning over env.local.sh) and a stop of the process group."""
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import re
+import shutil
+import threading
+import time
+import unittest
+from typing import Any
+
+from gtdebug_backend import launcher as L
+from gtdebug_backend.ext import launcher as XL
+from gtdebug_backend.server import App, make_server
+from gtdebug_backend.store import BadRequest, Forbidden, NotFound
+from helpers import WS, tmpdir
+
+POSIX = os.name == "posix" and shutil.which("sh") is not None
+
+
+def fake_workspace(env_local: str = "", script_body: str | None = None) -> str:
+    """A workspace with the real commands/_common.sh and a fake 00_dry_run.sh / 90_list_stages.sh."""
+    root = tmpdir()
+    cdir = os.path.join(root, "commands")
+    os.makedirs(cdir)
+    shutil.copy(os.path.join(WS, "commands", "_common.sh"), cdir)
+    shutil.copy(os.path.join(WS, "commands", "95_processes.sh"), cdir)
+    body = script_body or ('. "$(dirname "$0")/_common.sh"\n'
+                           "logged sh -c 'echo HEARTBEAT_S=$HEARTBEAT_S; echo LOCAL=${LOCAL_DATA_ROOT:-none}; sleep 60'\n")
+    for name in ("00_dry_run.sh", "90_list_stages.sh"):
+        with open(os.path.join(cdir, name), "w", newline="\n") as f:
+            f.write("#!/usr/bin/env sh\n" + body)
+    with open(os.path.join(cdir, "10_prepare_local_testdata.sh"), "w", newline="\n") as f:
+        f.write('. "$(dirname "$0")/_common.sh"\nlogged sh -c \'echo LOCAL=${LOCAL_DATA_ROOT:-none}\'\n')
+    if env_local:
+        with open(os.path.join(cdir, "env.local.sh"), "w", newline="\n") as f:
+            f.write(env_local)
+    os.makedirs(os.path.join(root, "artifacts", "runs", "run_a"))
+    with open(os.path.join(root, "artifacts", "runs", "run_a", "manifest.json"), "w") as f:
+        f.write("{}")
+    return root
+
+
+class CatalogAndChecks(unittest.TestCase):
+    def test_env_local_parsed_not_executed(self):
+        root = fake_workspace('export HEARTBEAT_S="7"\n# export REMOTE_SPLIT="VAL"\nexport X=$(touch /tmp/pwn)\n'
+                              "export LOCAL_SPLIT='TINY_TEST'  # comment\n")
+        env = L.read_env_local(os.path.join(root, "commands", "env.local.sh"))
+        self.assertEqual(env["HEARTBEAT_S"], "7")
+        self.assertEqual(env["LOCAL_SPLIT"], "TINY_TEST")
+        self.assertNotIn("REMOTE_SPLIT", env)
+        self.assertEqual(env["X"], "$(touch")   # parsed as text, never run
+
+    def test_catalog_only_existing_scripts_with_defaults(self):
+        root = fake_workspace('export HEARTBEAT_S="7"\n')
+        cat = L.Launcher(root, own_pgid=-1).catalog()
+        ids = {c["id"] for c in cat["commands"]}
+        self.assertEqual(ids, {"dry_run", "list_stages", "prepare_testdata"})
+        hb = next(p for c in cat["commands"] if c["id"] == "dry_run" for p in c["params"] if p["name"] == "HEARTBEAT_S")
+        self.assertEqual((hb["default"], hb["default_source"]), ("7", "env.local.sh"))
+        self.assertEqual(cat["export_runs"], ["run_a"])
+
+    def test_real_catalog_matches_scripts(self):
+        lc = L.Launcher(WS, own_pgid=-1)
+        ids = {c["id"] for c in lc.catalog()["commands"]}
+        self.assertEqual(ids, {c.id for c in L.CATALOG})   # every catalog script exists in commands/
+        for c in L.CATALOG:
+            with open(os.path.join(WS, "commands", c.script), encoding="utf-8") as f:
+                src = f.read()
+            for p in c.params:
+                if not p.name.startswith("ARG:") and p.name not in ("GTVAL_PYTHON", "HEARTBEAT_S", "FORCE_EXPORT"):
+                    self.assertIn(p.name, src, f"{c.script} does not use {p.name}")
+                # the form's default is the script's own default (${NAME:-default}) where it has one
+                m = re.search(r"\$\{" + re.escape(p.name) + r":-([^}]*)\}", src)
+                if m:
+                    self.assertEqual(p.default, m.group(1), f"{c.script}: default of {p.name}")
+
+    def test_value_checks(self):
+        lc = L.Launcher(fake_workspace(), own_pgid=-1)
+        P = L.Param
+        self.assertEqual(lc.check_value(P("A", "a", "int"), " 20 "), "20")
+        self.assertEqual(lc.check_value(P("A", "a", "bool"), "true"), "1")
+        self.assertEqual(lc.check_value(P("A", "a", "bool"), "no"), "")
+        self.assertEqual(lc.check_value(P("A", "a", "stages"), "s3, s5"), "S3,S5")
+        self.assertEqual(lc.check_value(P("A", "a", "run"), "run_a"), "run_a")
+        bad = [(P("A", "a", "int"), "1; rm -rf /"), (P("A", "a", "split"), "TEST$(x)"),
+               (P("A", "a", "config"), "a b"), (P("A", "a", "sequences"), "1\nexport X=1"),
+               (P("A", "a", "stages"), "S3;S4"), (P("A", "a", "run"), "../etc"), (P("A", "a", "run"), "missing"),
+               (P("A", "a", "file"), "/no/such/file.ckpt"), (P("A", "a", "dir"), "/no/such/dir"),
+               (P("A", "a", "int", required=True), "")]
+        for p, v in bad:
+            with self.assertRaises(BadRequest, msg=f"{p.kind}={v!r}"):
+                lc.check_value(p, v)
+
+    def test_build_and_preview(self):
+        root = fake_workspace('export HEARTBEAT_S="7"\n')
+        lc = L.Launcher(root, own_pgid=-1)
+        _, _, env = lc.build("dry_run", {})
+        self.assertEqual(env, {"HEARTBEAT_S": "7"})   # env.local.sh value when the form sends nothing
+        _, _, env = lc.build("dry_run", {"HEARTBEAT_S": "2"})
+        self.assertEqual(env["HEARTBEAT_S"], "2")
+        with self.assertRaises(BadRequest):
+            lc.build("dry_run", {"EVIL": "1"})
+        with self.assertRaises(NotFound):
+            lc.build("sensors_remote", {})          # script not present in this workspace
+        self.assertEqual(lc.preview("dry_run", {"HEARTBEAT_S": "2"})["terminal"], "HEARTBEAT_S=2 sh commands/00_dry_run.sh")
+        self.assertEqual(L.shell_line("x.sh", ["a b"], {"P": "/x y", "E": ""}), "E='' P='/x y' sh commands/x.sh 'a b'")
+
+
+class _H(dict):
+    def get(self, k, d=None):  # case-insensitive like http.client headers
+        for kk, v in self.items():
+            if kk.lower() == k.lower():
+                return v
+        return d
+
+
+class Guard(unittest.TestCase):
+    def test_guard(self):
+        app = type("A", (), {"bind_host": "127.0.0.1"})()
+        XL.request_guard(app, "GET", _H({"Host": "127.0.0.1:8765"}))
+        XL.request_guard(app, "POST", _H({"Host": "localhost:8765", "Content-Type": "application/json",
+                                          "Origin": "http://localhost:8765"}))
+        XL.request_guard(app, "POST", _H({"Host": "127.0.0.1:8765", "Content-Type": "application/json"}))  # curl
+        for m, h in [("GET", {"Host": "evil.example:8765"}),                                  # DNS rebinding
+                     ("POST", {"Host": "127.0.0.1:8765", "Content-Type": "text/plain"}),       # simple CSRF form
+                     ("POST", {"Host": "127.0.0.1:8765", "Content-Type": "application/json",
+                               "Origin": "https://evil.example"})]:
+            with self.assertRaises(Forbidden, msg=str(h)):
+                XL.request_guard(app, m, _H(h))
+
+    def test_not_loopback_bound(self):
+        app = type("A", (), {"bind_host": "0.0.0.0"})()
+        old = os.environ.pop("GTWB_ALLOW_LAUNCH", None)
+        try:
+            ok, why = XL.launch_allowed(app)
+            self.assertFalse(ok)
+            self.assertTrue("loopback" in why or "POSIX" in why)
+        finally:
+            if old is not None:
+                os.environ["GTWB_ALLOW_LAUNCH"] = old
+
+
+class Server:
+    def __init__(self, root: str):
+        self.app = App(os.path.join(root, "artifacts", "runs"), os.path.join(tmpdir(), "sessions"),
+                       os.path.join(WS, "frontend"))
+        self.app.ext_state["launcher"] = {"launcher": L.Launcher(root)}
+        self.srv = make_server(self.app, "127.0.0.1", 0)
+        self.port = self.srv.server_address[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def req(self, method, path, body=None, headers=None) -> tuple[int, Any]:
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        data = json.dumps(body).encode() if body is not None else None
+        h = {"Content-Type": "application/json", "Content-Length": str(len(data or b""))}
+        h.update(headers or {})
+        c.request(method, path, body=data, headers=h)
+        r = c.getresponse()
+        raw = r.read()
+        c.close()
+        try:
+            return r.status, json.loads(raw or b"null")
+        except ValueError:
+            return r.status, raw.decode("utf-8", "replace")
+
+    def close(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
+class Http(unittest.TestCase):
+    def test_catalog_and_refusals_over_http(self):
+        s = Server(fake_workspace())
+        try:
+            st, cat = s.req("GET", "/api/x/launcher/catalog")
+            self.assertEqual(st, 200)
+            self.assertEqual(cat["can_launch"], POSIX)
+            st, _ = s.req("POST", "/api/x/launcher/start", {"command": "dry_run"},
+                          headers={"Origin": "https://evil.example"})
+            self.assertEqual(st, 403)
+            st, _ = s.req("POST", "/api/x/launcher/preview", {"command": "dry_run", "params": {"HEARTBEAT_S": "x"}})
+            self.assertEqual(st, 400)
+            st, _ = s.req("GET", "/api/x/launcher/log?run=../../etc")
+            self.assertEqual(st, 404)
+        finally:
+            s.close()
+
+    @unittest.skipUnless(POSIX, "starting commands needs POSIX process groups")
+    def test_start_log_stop(self):
+        root = fake_workspace('export HEARTBEAT_S="30"\nexport LOCAL_DATA_ROOT="/tmp"\n')
+        lc = L.Launcher(root)
+        lc.grace_s = 2
+        s = Server(root)
+        s.app.ext_state["launcher"]["launcher"] = lc
+        try:
+            st, out = s.req("POST", "/api/x/launcher/start", {"command": "dry_run", "params": {"HEARTBEAT_S": "1"}})
+            self.assertEqual(st, 200, out)
+            run = None
+            for _ in range(100):
+                st, rs = s.req("GET", "/api/x/launcher/runs")
+                if rs["runs"] and rs["runs"][0]["status"] == "running" and rs["runs"][0]["heartbeat"]:
+                    run = rs["runs"][0]
+                    break
+                time.sleep(0.1)
+            self.assertIsNotNone(run, rs)
+            assert run is not None
+            self.assertEqual(run["group"], out["group"])
+            self.assertEqual(run.get("job"), out["job"])
+            st, lg = s.req("GET", f"/api/x/launcher/log?run={run['name']}&offset=0")
+            self.assertIn("HEARTBEAT_S=1", lg["text"])            # the form's value won over env.local.sh (30)
+            self.assertIn("[heartbeat]", lg["text"])
+            self.assertIn(f"(group {out['group']})", lg["text"])
+            st, more = s.req("GET", f"/api/x/launcher/log?run={run['name']}&offset={lg['offset']}")
+            self.assertGreaterEqual(more["offset"], lg["offset"])
+            st, sp = s.req("POST", "/api/x/launcher/stop", {"run": run["name"]})
+            self.assertEqual(sp["status"], "stopping")
+            for _ in range(100):
+                st, rs = s.req("GET", "/api/x/launcher/runs")
+                r = next(x for x in rs["runs"] if x["name"] == run["name"])
+                if r["status"] not in ("running", "stopping"):
+                    break
+                time.sleep(0.1)
+            self.assertIn(r["status"], ("interrupted", "stopped"), r)
+            self.assertFalse(L._alive_group(out["group"]))
+            # env.local.sh still applies to what the form did not send
+            st, out2 = s.req("POST", "/api/x/launcher/start", {"command": "prepare_testdata", "params": {}})
+            self.assertEqual(st, 200, out2)
+            for _ in range(100):
+                st, rs = s.req("GET", "/api/x/launcher/runs")
+                r2 = rs["runs"][0]
+                if r2["script"] == "10_prepare_local_testdata" and r2["status"] == "ok":
+                    break
+                time.sleep(0.1)
+            st, lg2 = s.req("GET", f"/api/x/launcher/log?run={r2['name']}")
+            self.assertIn("LOCAL=/tmp", lg2["text"])
+        finally:
+            s.close()
+
+    @unittest.skipUnless(POSIX, "needs POSIX process groups")
+    def test_never_stops_own_group(self):
+        root = fake_workspace()
+        lc = L.Launcher(root)
+        d = os.path.join(lc.runs_root(), "20260101_000000_00_dry_run")
+        os.makedirs(d)
+        getpgid = L._getpgid
+        assert getpgid is not None
+        with open(os.path.join(d, "pid"), "w") as f:
+            f.write(f"{os.getpid()} {getpgid(0)}\n")   # POSIX-only os.getpgid, looked up by the module
+        with self.assertRaises(Forbidden):
+            lc.stop("20260101_000000_00_dry_run")
+        self.assertTrue(lc.runs()["runs"][0]["is_workbench"])
+
+
+if __name__ == "__main__":
+    unittest.main()

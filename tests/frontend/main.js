@@ -25,6 +25,7 @@ SUITES.push('./test_resources.js');
 SUITES.push('./test_settings.js');
 SUITES.push('./test_diagnostics.js');
 SUITES.push('./test_player_health.js');
+SUITES.push('./test_launcher.js');
 
 (async () => {
   const out = /** @type {HTMLElement} */ (document.getElementById('results'));
