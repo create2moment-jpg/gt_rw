@@ -285,3 +285,39 @@ frame-load stage aggregation.
 - **Server-Timing on every response** (backend + model server), fixed stage vocabulary: ram_hit, nvme_read, ssd_read, hdd_read, net_read, mmap, decode, compute, derive, db_query, queue_wait, gpu_h2d, gpu_compute, gpu_d2h, encode. Frontend shows per-frame stacked stage bars with the bottleneck highlighted and a Performance section in Diagnostics.
 - **Process pool** for pure-Python batch work (studies, evidence materialisation, sequence-wide aggregates) sized by the hardware policy (`server.process_workers`); threads stay for I/O and numpy (GIL released). Measure speed-up per stage on real-scale synthetic data; free-threaded Python 3.13t evaluated later (experimental).
 - **Batched ablation replay** in the live sweep (one forward for all variants of a detection).
+
+### W32. Stack upgrades from the scale benchmark ⬜ (owner request 2026-11-30: "see if the tools and frameworks we use are modern/advanced enough … upgrade the setup for a hassle-free experience")
+Evidence: `docs/research/scale_benchmark.md` (tooling `tools/bench/`, raw numbers `tools/bench/results/`). The first
+thing that breaks at production scale is pure-Python per-point / per-frame loops: all studies on one 60-frame GT
+sequence take 96 s. The HTTP server, file formats, SQLite and disk come later. Next: explain FP signatures / clusters
+return 504 at the 120 s deadline for 600 GT frames; SQLite evidence queries pass 300 ms at ~1-2k frames; the cold
+GT frame switch is p95 1.5 s (numpy derive). Ranked list (measured gain / cost × risk):
+1. **Vectorised point kernels** (numpy now, numba later) for `studies.s_sensors._fp_box_counts`,
+   `studies.context._sensor_frame_partial`, the evidence sensor counts and the per-frame `TensorArray` loops
+   (`ld.late_layer_rise`, `sc.best_threshold`, `du.dist_sweep`, `sa.dup_mutual_attention`), stdlib fallback kept.
+   Measured 15-18x (box counts) and 60-90x (field stats) with identical results. Studies ~96 s → ~10-15 s per GT
+   sequence on the dev box. **Adopt now.**
+2. **Evidence store on DuckDB + Parquet** (`stores.py` swap as planned in features/query_and_cohorts.md). SQLite is
+   linear at ~0.4-1 ms per frame (19,200 frames: query p95 8.3 s, max 18.4 s, cohort-eval 6.6 s). The columnar
+   prototype (pyarrow) is 3-400x faster on the same queries and 10x smaller. Needs the `duckdb` wheel. **Adopt now.**
+3. **Sequence-wide results as persisted background jobs** (summary, tracks, explain signatures / clusters, studies):
+   chunked per sequence, progress, resumable, W30 tier. This removes the 504s; after a restart: studies 96 → 9 s,
+   signatures 14 → 0.06 s. **Adopt now.**
+4. **CPU work out of the server process + fix the guard's per-run cost.** A CPU job in a server thread makes
+   interactive requests 0.8 → 126 ms (GIL); in a worker process they stay at 0.8 ms. On the light tier, run heavy
+   jobs in one worker process. Set `TCP_NODELAY` (`disable_nagle_algorithm = True`) on the handler: on Linux (WSL)
+   every small response on a reused keep-alive connection waits ~44 ms (Nagle + delayed ACK). On Windows, cold
+   `/api/runs` is ~22 ms per run with the guard watchdog on and ~2 ms off (Linux: 0.65 ms; cause to isolate).
+   **Adopt now.** Free-threaded CPython 3.13t / 3.14t: **later.**
+5. **Compressed binary for point blobs / derived columns** (Arrow IPC + lz4 or shuffle + lz4; optional f16 / int16
+   on the wire). Lidar 9.5 → 5.4 MB at 5 ms per read: halves disk (~0.8 → ~0.45 TB per 60k GT frames) and remote
+   traffic. **Later.**
+6. On the target, drop the `config/cache.toml` RAM pins (use the hardware "auto" budget) so a whole sequence stays
+   RAM-warm (GT warm switch here: 330 ms p50 because the light budget evicts). **Adopt now (config).**
+7. GPU point kernels (CuPy / torch) for the player derive (cold GT switch: 300-375 ms per derive route). **Later.**
+8. Not now: ASGI / FastAPI / HTTP/2 (the stdlib threaded server does 2.1k small req/s and ~1.2 GB/s of points, ahead
+   of an asyncio server; use a reverse proxy for remote HTTP/2 + compression), orjson (encode ≤ 12 ms per request),
+   Pillow / simplejpeg (synth realism only), Web Workers (later, when the browser probe shows long tasks).
+To confirm on the A6000 host: pool speed-up with 8+ workers and its memory (~700 MB per signature worker), mmap
+tier reads on ext4 NVMe, RAM-warm switching with the 64 GB budget, signatures for 10 × 450-frame 1v5r sequences
+against the 120 s deadline, guard overhead with many runs on Linux, and the browser probe on a discrete GPU.

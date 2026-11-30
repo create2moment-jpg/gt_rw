@@ -1,0 +1,352 @@
+{
+ "scenario": "b2",
+ "runs": [
+  {
+   "run": "bench_gt_10x60",
+   "frames": 600,
+   "sequences": 10,
+   "configs": {
+    "cold_w3": {
+     "summary": {
+      "wall_ms": 11160.4,
+      "stages_ms": {
+       "compute": 11158.0,
+       "encode": 0.1,
+       "queue_wait": 0.0
+      },
+      "n_requests": 1,
+      "mb": 0.0,
+      "status": {
+       "200": 1
+      },
+      "errors": [],
+      "rss_peak_mb": 166.8
+     },
+     "tracks": {
+      "wall_ms": 6454.6,
+      "stages_ms": {
+       "compute": 641.4,
+       "encode": 1.9,
+       "queue_wait": 0.0
+      },
+      "n_requests": 10,
+      "mb": 0.68,
+      "status": {
+       "200": 10
+      },
+      "errors": [],
+      "rss_peak_mb": 168.2,
+      "per_seq_ms": {
+       "n": 10,
+       "p50": 639.6,
+       "p95": 727.8,
+       "max": 727.8,
+       "mean": 645.5
+      }
+     },
+     "studies": {
+      "wall_ms": 226498.4,
+      "stages_ms": {
+       "derive": 224490.6,
+       "compute": 1901.6,
+       "encode": 59.6,
+       "queue_wait": 0.0
+      },
+      "n_requests": 1,
+      "mb": 2.22,
+      "status": {
+       "200": 1
+      },
+      "errors": [],
+      "rss_peak_mb": 2457.8,
+      "slowest_studies": [
+       {
+        "id": "ld.late_layer_rise",
+        "ms": 33008.1,
+        "status": "ok"
+       },
+       {
+        "id": "sa.dup_mutual_attention",
+        "ms": 31197.3,
+        "status": "ok"
+       },
+       {
+        "id": "sc.best_threshold",
+        "ms": 30857.5,
+        "status": "ok"
+       },
+       {
+        "id": "sd.point_counts",
+        "ms": 30304.7,
+        "status": "ok"
+       },
+       {
+        "id": "de.dist_threshold_sensitivity",
+        "ms": 20594.1,
+        "status": "ok"
+       },
+       {
+        "id": "du.dist_sweep",
+        "ms": 16320.9,
+        "status": "ok"
+       }
+      ],
+      "n_studies": 670,
+      "status_counts": {
+       "skipped": 58,
+       "ok": 612
+      },
+      "persisted": 0
+     },
+     "explain_internals": {
+      "wall_ms": 20487.2,
+      "stages_ms": {
+       "derive": 20371.0,
+       "compute": 113.0,
+       "encode": 0.1,
+       "queue_wait": 0.0
+      },
+      "n_requests": 1,
+      "mb": 0.0,
+      "status": {
+       "200": 1
+      },
+      "errors": [],
+      "rss_peak_mb": 2486.1
+     },
+     "explain_signatures": {
+      "wall_ms": 120046.4,
+      "stages_ms": {
+       "derive": 105905.8,
+       "ssd_read": 14060.1,
+       "compute": 72.2,
+       "queue_wait": 0.0,
+       "ram_hit": 0.0
+      },
+      "n_requests": 1,
+      "mb": 0.0,
+      "status": {
+       "504": 1
+      },
+      "errors": [
+       "explain_signatures: /api/x/explain/runs/bench_gt_10x60/signatures: HTTP 504: b'{\"error\":{\"status\":504,\"code\":\"deadline_exceeded\",\"message\":\"explain GET /api/x/explain/runs/bench_gt_10x60/signatures: deadline 120 s exceeded\",\"details\":{\"class\":\"explain\",\"elapsed_s\":120.04,\"deadli'"
+      ],
+      "rss_peak_mb": 3055.4,
+      "n": null,
+      "truncated": null,
+      "compute_s": null
+     },
+     "explain_clusters": {
+      "wall_ms": 120286.1,
+      "stages_ms": {
+       "derive": 106337.6,
+       "ssd_read": 13813.1,
+       "compute": 132.3,
+       "queue_wait": 0.0,
+       "ram_hit": 0.0
+      },
+      "n_requests": 1,
+      "mb": 0.0,
+      "status": {
+       "504": 1
+      },
+      "errors": [
+       "explain_clusters: /api/x/explain/runs/bench_gt_10x60/fp-clusters: HTTP 504: b'{\"error\":{\"status\":504,\"code\":\"deadline_exceeded\",\"message\":\"explain GET /api/x/explain/runs/bench_gt_10x60/fp-clusters: deadline 120 s exceeded\",\"details\":{\"class\":\"explain\",\"elapsed_s\":120.28,\"deadl'"
+      ],
+      "rss_peak_mb": 2884.3
+     },
+     "_guard": {
+      "level": "ok",
+      "mode": "auto"
+     },
+     "_rss": {
+      "max_mb": 3055.4,
+      "last_mb": 2808.1,
+      "max_procs": 7
+     }
+    },
+    "cold_w1": {
+     "summary": {
+      "wall_ms": 11222.2,
+      "stages_ms": {
+       "compute": 11219.5,
+       "encode": 0.1,
+       "queue_wait": 0.0
+      },
+      "n_requests": 1,
+      "mb": 0.0,
+      "status": {
+       "200": 1
+      },
+      "errors": [],
+      "rss_peak_mb": 166.7
+     },
+     "tracks": {
+      "wall_ms": 9371.0,
+      "stages_ms": {
+       "compute": 928.5,
+       "encode": 2.1,
+       "queue_wait": 0.0
+      },
+      "n_requests": 10,
+      "mb": 0.68,
+      "status": {
+       "200": 10
+      },
+      "errors": [],
+      "rss_peak_mb": 168.4,
+      "per_seq_ms": {
+       "n": 10,
+       "p50": 759.2,
+       "p95": 1671.0,
+       "max": 1671.0,
+       "mean": 937.1
+      }
+     },
+     "studies": {
+      "wall_ms": 355612.5,
+      "stages_ms": {
+       "derive": 353049.9,
+       "compute": 2437.0,
+       "encode": 65.3,
+       "queue_wait": 0.0
+      },
+      "n_requests": 1,
+      "mb": 2.22,
+      "status": {
+       "200": 1
+      },
+      "errors": [],
+      "rss_peak_mb": 1702.0,
+      "slowest_studies": [
+       {
+        "id": "sd.point_counts",
+        "ms": 91498.7,
+        "status": "ok"
+       },
+       {
+        "id": "sc.best_threshold",
+        "ms": 50456.5,
+        "status": "ok"
+       },
+       {
+        "id": "ld.late_layer_rise",
+        "ms": 38411.6,
+        "status": "ok"
+       },
+       {
+        "id": "sd.fp_sensor_support",
+        "ms": 33848.2,
+        "status": "ok"
+       },
+       {
+        "id": "sa.dup_mutual_attention",
+        "ms": 29913.9,
+        "status": "ok"
+       },
+       {
+        "id": "de.dist_threshold_sensitivity",
+        "ms": 23575.9,
+        "status": "ok"
+       }
+      ],
+      "n_studies": 670,
+      "status_counts": {
+       "skipped": 58,
+       "ok": 612
+      },
+      "persisted": 0
+     },
+     "explain_internals": {
+      "wall_ms": 21137.9,
+      "stages_ms": {
+       "derive": 20995.6,
+       "compute": 137.8,
+       "encode": 0.3,
+       "queue_wait": 0.0
+      },
+      "n_requests": 1,
+      "mb": 0.0,
+      "status": {
+       "200": 1
+      },
+      "errors": [],
+      "rss_peak_mb": 1695.3
+     },
+     "explain_signatures": {
+      "wall_ms": 120334.4,
+      "stages_ms": {
+       "derive": 109586.3,
+       "ssd_read": 10643.2,
+       "compute": 95.1,
+       "queue_wait": 0.0,
+       "ram_hit": 0.0
+      },
+      "n_requests": 1,
+      "mb": 0.0,
+      "status": {
+       "504": 1
+      },
+      "errors": [
+       "explain_signatures: /api/x/explain/runs/bench_gt_10x60/signatures: HTTP 504: b'{\"error\":{\"status\":504,\"code\":\"deadline_exceeded\",\"message\":\"explain GET /api/x/explain/runs/bench_gt_10x60/signatures: deadline 120 s exceeded\",\"details\":{\"class\":\"explain\",\"elapsed_s\":120.32,\"deadli'"
+      ],
+      "rss_peak_mb": 2033.0,
+      "n": null,
+      "truncated": null,
+      "compute_s": null
+     },
+     "explain_clusters": {
+      "wall_ms": 120263.3,
+      "stages_ms": {
+       "derive": 106470.7,
+       "ssd_read": 13702.1,
+       "compute": 87.0,
+       "queue_wait": 0.0,
+       "ram_hit": 0.0
+      },
+      "n_requests": 1,
+      "mb": 0.0,
+      "status": {
+       "504": 1
+      },
+      "errors": [
+       "explain_clusters: /api/x/explain/runs/bench_gt_10x60/fp-clusters: HTTP 504: b'{\"error\":{\"status\":504,\"code\":\"deadline_exceeded\",\"message\":\"explain GET /api/x/explain/runs/bench_gt_10x60/fp-clusters: deadline 120 s exceeded\",\"details\":{\"class\":\"explain\",\"elapsed_s\":120.26,\"deadl'"
+      ],
+      "rss_peak_mb": 2039.9
+     },
+     "_guard": {
+      "level": "ok",
+      "mode": "auto"
+     },
+     "_rss": {
+      "max_mb": 2039.9,
+      "last_mb": 2008.4,
+      "max_procs": 2
+     }
+    }
+   }
+  }
+ ],
+ "machine": {
+  "platform": "Windows-11-10.0.26300-SP0",
+  "python": "3.13.0",
+  "cpus": 4,
+  "machine": "AMD64",
+  "cpu": "Intel64 Family 6 Model 190 Stepping 0, GenuineIntel",
+  "ram_gb": 15.8
+ },
+ "tag": "win",
+ "ws": "C:\\Users\\aneesh\\work\\projects\\collection\\GT_Research_Workspace",
+ "wall_s": 1149.0,
+ "argv": [
+  "b2",
+  "--runs",
+  "artifacts/bench_runs::bench_gt_10x60",
+  "--workers",
+  "3",
+  "1",
+  "--out",
+  "tools/bench/results/b2_win_gt_10x60.json"
+ ],
+ "when": "2026-11-30 11:58:38"
+}

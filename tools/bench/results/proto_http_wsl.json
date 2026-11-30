@@ -1,0 +1,76 @@
+{
+ "python": "3.13.18",
+ "platform": "linux",
+ "cpus": 4,
+ "threaded": {
+  "small_c6": {
+   "requests": 556,
+   "rps": 139.0,
+   "p50_ms": 44.0,
+   "p95_ms": 44.88
+  },
+  "small_c32": {
+   "requests": 2815,
+   "rps": 703.8,
+   "p50_ms": 44.97,
+   "p95_ms": 51.14
+  },
+  "big_c6": {
+   "requests": 241,
+   "rps": 60.2,
+   "p50_ms": 98.3,
+   "p95_ms": 152.0
+  }
+ },
+ "asyncio": {
+  "small_c6": {
+   "requests": 6350,
+   "rps": 1587.5,
+   "p50_ms": 3.21,
+   "p95_ms": 7.15
+  },
+  "small_c32": {
+   "requests": 6041,
+   "rps": 1510.2,
+   "p50_ms": 19.48,
+   "p95_ms": 32.94
+  },
+  "big_c6": {
+   "requests": 219,
+   "rps": 54.8,
+   "p50_ms": 105.13,
+   "p95_ms": 178.74
+  }
+ },
+ "gil": {
+  "idle": {
+   "n": 64,
+   "p50_ms": 43.78,
+   "p95_ms": 43.99,
+   "max_ms": 44.56
+  },
+  "cpu_job_in_server_thread": {
+   "n": 56,
+   "p50_ms": 38.05,
+   "p95_ms": 75.5,
+   "max_ms": 85.31
+  },
+  "cpu_job_in_other_process": {
+   "n": 64,
+   "p50_ms": 43.82,
+   "p95_ms": 43.99,
+   "max_ms": 44.03
+  }
+ },
+ "wire": {
+  "points": 400000,
+  "raw_bytes": 6400000,
+  "zlib1_bytes": 5573330,
+  "zlib1_ms": 451.9,
+  "shuffle_zlib1_bytes": 5138144,
+  "shuffle_zlib1_ms": 350.2,
+  "shuffle_unzlib_ms": 49.4,
+  "i16_cm_xyz_bytes": 2800000,
+  "note": "synthetic xyz; real lidar (structured rings) compresses better than uniform noise"
+ }
+}

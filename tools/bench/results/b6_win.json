@@ -1,0 +1,155 @@
+{
+ "scenario": "b6",
+ "runs": [
+  {
+   "run": "synth_real",
+   "frames": 20,
+   "pyarrow": "26.0.1",
+   "numpy": "2.5.5",
+   "frame_json": {
+    "bytes_median": 44034,
+    "read_ms": 0.33,
+    "loads_ms": 1.48,
+    "dumps_ms": 3.31,
+    "sequence_load_ms": 43.7
+   },
+   "run_tables": {
+    "detections": {
+     "rows": 5120,
+     "arrow_lz4_bytes": 230642,
+     "parquet_zstd_bytes": 367257,
+     "arrow_read_ms": 187.65,
+     "parquet_read_ms": 285.03,
+     "parquet_one_frame_ms": 6.51
+    },
+    "gt": {
+     "rows": 215,
+     "arrow_lz4_bytes": 9434,
+     "parquet_zstd_bytes": 89476,
+     "arrow_read_ms": 16.57,
+     "parquet_read_ms": 24.58,
+     "parquet_one_frame_ms": 7.02
+    },
+    "json_bytes_total": 881536
+   },
+   "blob": {
+    "bin_bytes_median": 12420082,
+    "points_read_ms": 9.07,
+    "points_mmap_ms": 10.43,
+    "points_shape": [
+     393781,
+     6
+    ],
+    "points_json_dumps_ms": 1163.9,
+    "points_json_bytes": 26592914,
+    "points_json_loads_ms": 785.0,
+    "alternatives": {
+     "raw_f32_bytes": 9450744,
+     "arrow_none": {
+      "bytes": 9451898,
+      "read_ms": 3.67
+     },
+     "arrow_lz4": {
+      "bytes": 5377754,
+      "read_ms": 5.31
+     },
+     "arrow_zstd": {
+      "bytes": 4540474,
+      "read_ms": 8.47
+     },
+     "parquet_snappy": {
+      "bytes": 6721270,
+      "read_ms": 9.88,
+      "write_ms": 336.8
+     },
+     "parquet_zstd": {
+      "bytes": 6018378,
+      "read_ms": 10.46,
+      "write_ms": 267.9
+     },
+     "f16_bytes": 4725372
+    }
+   }
+  },
+  {
+   "run": "bench_1v5r_450",
+   "frames": 20,
+   "pyarrow": "26.0.1",
+   "numpy": "2.5.5",
+   "frame_json": {
+    "bytes_median": 40472,
+    "read_ms": 0.29,
+    "loads_ms": 1.17,
+    "dumps_ms": 1.55,
+    "sequence_load_ms": 32.7
+   },
+   "run_tables": {
+    "detections": {
+     "rows": 5120,
+     "arrow_lz4_bytes": 230074,
+     "parquet_zstd_bytes": 365490,
+     "arrow_read_ms": 10.33,
+     "parquet_read_ms": 20.42,
+     "parquet_one_frame_ms": 5.3
+    },
+    "json_bytes_total": 809541
+   },
+   "blob": {
+    "bin_bytes_median": 4125060,
+    "points_read_ms": 166.45,
+    "points_mmap_ms": 3.01,
+    "points_shape": [
+     65647,
+     15
+    ],
+    "points_json_dumps_ms": 269.0,
+    "points_json_bytes": 5438768,
+    "points_json_loads_ms": 204.0,
+    "alternatives": {
+     "raw_f32_bytes": 3938820,
+     "arrow_none": {
+      "bytes": 3941242,
+      "read_ms": 1.89
+     },
+     "arrow_lz4": {
+      "bytes": 1934130,
+      "read_ms": 2.33
+     },
+     "arrow_zstd": {
+      "bytes": 1637114,
+      "read_ms": 3.4
+     },
+     "parquet_snappy": {
+      "bytes": 2257897,
+      "read_ms": 6.23,
+      "write_ms": 102.4
+     },
+     "parquet_zstd": {
+      "bytes": 2121762,
+      "read_ms": 6.74,
+      "write_ms": 106.3
+     },
+     "f16_bytes": 1969410
+    }
+   }
+  }
+ ],
+ "machine": {
+  "platform": "Windows-11-10.0.26300-SP0",
+  "python": "3.13.0",
+  "cpus": 4,
+  "machine": "AMD64",
+  "cpu": "Intel64 Family 6 Model 190 Stepping 0, GenuineIntel",
+  "ram_gb": 15.8
+ },
+ "tag": "win",
+ "ws": "C:\\Users\\aneesh\\work\\projects\\collection\\GT_Research_Workspace",
+ "wall_s": 8.5,
+ "argv": [
+  "b6",
+  "--runs",
+  "::synth_real::20",
+  "artifacts/bench_runs::bench_1v5r_450::20"
+ ],
+ "when": "2026-11-30 11:23:41"
+}

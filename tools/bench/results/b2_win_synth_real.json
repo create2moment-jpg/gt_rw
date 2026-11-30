@@ -1,0 +1,457 @@
+{
+ "scenario": "b2",
+ "runs": [
+  {
+   "run": "synth_real",
+   "frames": 60,
+   "sequences": 1,
+   "configs": {
+    "cold_w1": {
+     "summary": {
+      "wall_ms": 904.5,
+      "stages_ms": {
+       "compute": 902.1,
+       "encode": 0.1,
+       "queue_wait": 0.0
+      },
+      "n_requests": 1,
+      "mb": 0.0,
+      "status": {
+       "200": 1
+      },
+      "errors": [],
+      "rss_peak_mb": 62.2
+     },
+     "tracks": {
+      "wall_ms": 1737.4,
+      "stages_ms": {
+       "compute": 1709.1,
+       "encode": 2.6,
+       "queue_wait": 0.0
+      },
+      "n_requests": 1,
+      "mb": 0.07,
+      "status": {
+       "200": 1
+      },
+      "errors": [],
+      "rss_peak_mb": 65.2,
+      "per_seq_ms": {
+       "n": 1,
+       "p50": 1737.4,
+       "p95": 1737.4,
+       "max": 1737.4,
+       "mean": 1737.4
+      }
+     },
+     "studies": {
+      "wall_ms": 95840.8,
+      "stages_ms": {
+       "derive": 94208.5,
+       "compute": 1567.1,
+       "encode": 33.4,
+       "queue_wait": 0.0
+      },
+      "n_requests": 1,
+      "mb": 1.46,
+      "status": {
+       "200": 1
+      },
+      "errors": [],
+      "rss_peak_mb": 450.3,
+      "slowest_studies": [
+       {
+        "id": "sd.point_counts",
+        "ms": 60525.1,
+        "status": "ok"
+       },
+       {
+        "id": "sd.fp_sensor_support",
+        "ms": 29466.2,
+        "status": "ok"
+       },
+       {
+        "id": "ld.late_layer_rise",
+        "ms": 1863.9,
+        "status": "ok"
+       },
+       {
+        "id": "sa.dup_mutual_attention",
+        "ms": 656.5,
+        "status": "ok"
+       },
+       {
+        "id": "qs.ref_points_outside_bev",
+        "ms": 269.1,
+        "status": "ok"
+       },
+       {
+        "id": "sa.locality",
+        "ms": 218.3,
+        "status": "ok"
+       }
+      ],
+      "n_studies": 670,
+      "status_counts": {
+       "skipped": 58,
+       "ok": 612
+      },
+      "persisted": 0
+     },
+     "explain_internals": {
+      "wall_ms": 2929.0,
+      "stages_ms": {
+       "derive": 2859.2,
+       "compute": 66.0,
+       "encode": 0.2,
+       "queue_wait": 0.0
+      },
+      "n_requests": 1,
+      "mb": 0.0,
+      "status": {
+       "200": 1
+      },
+      "errors": [],
+      "rss_peak_mb": 450.7
+     },
+     "explain_signatures": {
+      "wall_ms": 14241.7,
+      "stages_ms": {
+       "derive": 13691.2,
+       "ssd_read": 512.2,
+       "compute": 21.4,
+       "encode": 6.4,
+       "queue_wait": 0.0,
+       "ram_hit": 0.0
+      },
+      "n_requests": 1,
+      "mb": 0.41,
+      "status": {
+       "200": 1
+      },
+      "errors": [],
+      "rss_peak_mb": 747.4,
+      "n": 305,
+      "truncated": false,
+      "compute_s": 14.2
+     },
+     "explain_clusters": {
+      "wall_ms": 1312.7,
+      "stages_ms": {
+       "compute": 1311.2,
+       "encode": 0.5,
+       "queue_wait": 0.0,
+       "ram_hit": 0.0
+      },
+      "n_requests": 1,
+      "mb": 0.03,
+      "status": {
+       "200": 1
+      },
+      "errors": [],
+      "rss_peak_mb": 743.2
+     },
+     "_guard": {
+      "level": "ok",
+      "mode": "auto"
+     },
+     "_rss": {
+      "max_mb": 747.4,
+      "last_mb": 717.1,
+      "max_procs": 2
+     }
+    },
+    "cold_w3": {
+     "summary": {
+      "wall_ms": 896.0,
+      "stages_ms": {
+       "compute": 893.8,
+       "encode": 0.1,
+       "queue_wait": 0.0
+      },
+      "n_requests": 1,
+      "mb": 0.0,
+      "status": {
+       "200": 1
+      },
+      "errors": [],
+      "rss_peak_mb": 62.7
+     },
+     "tracks": {
+      "wall_ms": 151.0,
+      "stages_ms": {
+       "compute": 127.2,
+       "encode": 1.9,
+       "queue_wait": 0.0
+      },
+      "n_requests": 1,
+      "mb": 0.07,
+      "status": {
+       "200": 1
+      },
+      "errors": [],
+      "rss_peak_mb": 62.7,
+      "per_seq_ms": {
+       "n": 1,
+       "p50": 151.0,
+       "p95": 151.0,
+       "max": 151.0,
+       "mean": 151.0
+      }
+     },
+     "studies": {
+      "wall_ms": 45347.5,
+      "stages_ms": {
+       "derive": 43732.2,
+       "compute": 1541.3,
+       "encode": 31.7,
+       "queue_wait": 0.0
+      },
+      "n_requests": 1,
+      "mb": 1.46,
+      "status": {
+       "200": 1
+      },
+      "errors": [],
+      "rss_peak_mb": 1085.9,
+      "slowest_studies": [
+       {
+        "id": "sd.point_counts",
+        "ms": 28275.5,
+        "status": "ok"
+       },
+       {
+        "id": "sd.fp_sensor_support",
+        "ms": 12044.3,
+        "status": "ok"
+       },
+       {
+        "id": "ld.late_layer_rise",
+        "ms": 1400.4,
+        "status": "ok"
+       },
+       {
+        "id": "sa.dup_mutual_attention",
+        "ms": 485.5,
+        "status": "ok"
+       },
+       {
+        "id": "qs.ref_points_outside_bev",
+        "ms": 221.6,
+        "status": "ok"
+       },
+       {
+        "id": "sa.locality",
+        "ms": 148.7,
+        "status": "ok"
+       }
+      ],
+      "n_studies": 670,
+      "status_counts": {
+       "skipped": 58,
+       "ok": 612
+      },
+      "persisted": 0
+     },
+     "explain_internals": {
+      "wall_ms": 2756.0,
+      "stages_ms": {
+       "derive": 2688.9,
+       "compute": 64.4,
+       "encode": 0.1,
+       "queue_wait": 0.0
+      },
+      "n_requests": 1,
+      "mb": 0.0,
+      "status": {
+       "200": 1
+      },
+      "errors": [],
+      "rss_peak_mb": 1096.6
+     },
+     "explain_signatures": {
+      "wall_ms": 8397.8,
+      "stages_ms": {
+       "derive": 7511.5,
+       "ssd_read": 829.0,
+       "compute": 20.5,
+       "encode": 7.3,
+       "queue_wait": 0.0,
+       "ram_hit": 0.0
+      },
+      "n_requests": 1,
+      "mb": 0.41,
+      "status": {
+       "200": 1
+      },
+      "errors": [],
+      "rss_peak_mb": 2240.9,
+      "n": 305,
+      "truncated": false,
+      "compute_s": 8.34
+     },
+     "explain_clusters": {
+      "wall_ms": 1754.7,
+      "stages_ms": {
+       "compute": 1752.9,
+       "encode": 0.7,
+       "queue_wait": 0.0,
+       "ram_hit": 0.0
+      },
+      "n_requests": 1,
+      "mb": 0.03,
+      "status": {
+       "200": 1
+      },
+      "errors": [],
+      "rss_peak_mb": 2200.9
+     },
+     "_guard": {
+      "level": "ok",
+      "mode": "auto"
+     },
+     "_rss": {
+      "max_mb": 2240.9,
+      "last_mb": 2199.9,
+      "max_procs": 5
+     }
+    },
+    "restart_tier": {
+     "studies": {
+      "wall_ms": 9409.1,
+      "stages_ms": {
+       "derive": 4778.6,
+       "compute": 2283.9,
+       "ssd_read": 2252.6,
+       "encode": 32.2,
+       "decode": 12.9,
+       "queue_wait": 0.0
+      },
+      "n_requests": 1,
+      "mb": 1.46,
+      "status": {
+       "200": 1
+      },
+      "errors": [],
+      "rss_peak_mb": 175.5,
+      "slowest_studies": [
+       {
+        "id": "sd.point_counts",
+        "ms": 65204.3,
+        "status": "ok"
+       },
+       {
+        "id": "sd.fp_sensor_support",
+        "ms": 30374.1,
+        "status": "ok"
+       },
+       {
+        "id": "sm.oov_leak",
+        "ms": 1667.8,
+        "status": "ok"
+       },
+       {
+        "id": "ld.late_layer_rise",
+        "ms": 1660.7,
+        "status": "ok"
+       },
+       {
+        "id": "sa.dup_mutual_attention",
+        "ms": 1533.4,
+        "status": "ok"
+       },
+       {
+        "id": "qs.persistent_fp_slots",
+        "ms": 1443.2,
+        "status": "ok"
+       }
+      ],
+      "n_studies": 670,
+      "status_counts": {
+       "skipped": 58,
+       "ok": 612
+      },
+      "persisted": 146
+     },
+     "explain_internals": {
+      "wall_ms": 97.1,
+      "stages_ms": {
+       "compute": 81.7,
+       "ssd_read": 11.7,
+       "decode": 0.2,
+       "encode": 0.1,
+       "queue_wait": 0.0
+      },
+      "n_requests": 1,
+      "mb": 0.0,
+      "status": {
+       "200": 1
+      },
+      "errors": [],
+      "rss_peak_mb": 178.1
+     },
+     "explain_signatures": {
+      "wall_ms": 62.8,
+      "stages_ms": {
+       "compute": 20.9,
+       "ssd_read": 15.0,
+       "encode": 8.0,
+       "decode": 7.6,
+       "queue_wait": 0.0
+      },
+      "n_requests": 1,
+      "mb": 0.41,
+      "status": {
+       "200": 1
+      },
+      "errors": [],
+      "rss_peak_mb": 178.1,
+      "n": 305,
+      "truncated": false,
+      "compute_s": 13.72
+     },
+     "_rss": {
+      "max_mb": 178.1,
+      "last_mb": 178.1,
+      "max_procs": 2
+     },
+     "_tier_bytes": 5875649
+    }
+   },
+   "trainprobe_step_summary": {
+    "wall_ms": 484.6,
+    "stages_ms": {},
+    "keys": [
+     "frames",
+     "run",
+     "summary",
+     "version"
+    ],
+    "child_wall_s": 1.56,
+    "child_rss_peak_mb": 50.6
+   }
+  }
+ ],
+ "machine": {
+  "platform": "Windows-11-10.0.26300-SP0",
+  "python": "3.13.0",
+  "cpus": 4,
+  "machine": "AMD64",
+  "cpu": "Intel64 Family 6 Model 190 Stepping 0, GenuineIntel",
+  "ram_gb": 15.8
+ },
+ "tag": "win",
+ "ws": "C:\\Users\\aneesh\\work\\projects\\collection\\GT_Research_Workspace",
+ "wall_s": 323.5,
+ "argv": [
+  "b2",
+  "--runs",
+  "::synth_real",
+  "--workers",
+  "1",
+  "3",
+  "--tier",
+  "--trainprobe"
+ ],
+ "when": "2026-11-30 11:36:16"
+}

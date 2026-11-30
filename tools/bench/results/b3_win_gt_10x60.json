@@ -1,0 +1,1161 @@
+{
+ "scenario": "b3",
+ "evidence_dir": "C:\\Users\\aneesh\\work\\projects\\collection\\GT_Research_Workspace\\artifacts\\bench_scratch\\bench_evidence",
+ "datasets": [
+  {
+   "run": "bench_gt_10x60",
+   "workers": 3,
+   "dataset_version": "bench_bench_gt_10x60_w3",
+   "materialize_s": 623.18,
+   "rss_peak_mb": 3059.5,
+   "returncode": 0,
+   "db_bytes": 77766656,
+   "dir_bytes": 77770884,
+   "tables": {
+    "scene_state": 10,
+    "frame_state": 600,
+    "object_state": 6211,
+    "track_state": 205,
+    "model": 1,
+    "model_frame": 600,
+    "prediction": 153600,
+    "match_config": 1,
+    "match": 154616,
+    "evaluation_record": 8534,
+    "fp_forensics": 2882,
+    "fp_signature": 0,
+    "stage_cache": 3
+   },
+   "stages": [
+    {
+     "stage": "dataset",
+     "status": "computed",
+     "rows": {
+      "scene_state": 10,
+      "frame_state": 600,
+      "object_state": 6211,
+      "track_state": 205
+     },
+     "elapsed_s": 216.872
+    },
+    {
+     "stage": "pred:bench_gt_10x60",
+     "status": "computed",
+     "rows": {
+      "prediction": 153600,
+      "model_frame": 600
+     },
+     "elapsed_s": 316.856
+    },
+    {
+     "stage": "eval:bench_gt_10x60:greedy_center_bev-d2-s0.3-ca",
+     "status": "computed",
+     "rows": {
+      "match": 154616,
+      "evaluation_record": 8534,
+      "fp_forensics": 2882
+     },
+     "elapsed_s": 17.865
+    }
+   ],
+   "error": null,
+   "queries": {
+    "steps": [
+     {
+      "factor": 1,
+      "replicate_s": 0.0,
+      "db_bytes": 77766656,
+      "rows": {
+       "frame_state": 600,
+       "object_state": 6211,
+       "prediction": 153600,
+       "evaluation_record": 8534,
+       "fp_forensics": 2882
+      },
+      "query_ms": {
+       "n": 31,
+       "p50": 10.9,
+       "p95": 64.1,
+       "max": 509.9,
+       "mean": 30.7
+      },
+      "cohort_eval_ms": {
+       "n": 6,
+       "p50": 212.9,
+       "p95": 239.9,
+       "max": 239.9,
+       "mean": 188.3
+      },
+      "queries": {
+       "left_30m_tv": {
+        "ms": 16.3,
+        "rows": 731
+       },
+       "cars_far_lidar": {
+        "ms": 2.5,
+        "rows": 0
+       },
+       "brief_example": {
+        "ms": 5.0,
+        "rows": 0
+       },
+       "fp_high_yaw": {
+        "ms": 10.7,
+        "rows": 330
+       },
+       "recall_by_class_distance": {
+        "ms": 34.4,
+        "rows": 80
+       },
+       "fp_categories": {
+        "ms": 9.3,
+        "rows": 4
+       },
+       "ghost_tracks": {
+        "ms": 4.1,
+        "rows": 1
+       },
+       "persistent_fps": {
+        "ms": 7.6,
+        "rows": 319
+       },
+       "duplicates": {
+        "ms": 7.9,
+        "rows": 311
+       },
+       "high_conf_fps": {
+        "ms": 8.7,
+        "rows": 50
+       },
+       "background_far": {
+        "ms": 18.1,
+        "rows": 1479
+       },
+       "fn_occluded": {
+        "ms": 18.1,
+        "rows": 129
+       },
+       "fn_out_of_view": {
+        "ms": 16.3,
+        "rows": 0
+       },
+       "loc_err_by_distance": {
+        "ms": 25.5,
+        "rows": 10
+       },
+       "post_occlusion_recall": {
+        "ms": 28.9,
+        "rows": 1
+       },
+       "young_tracks": {
+        "ms": 28.5,
+        "rows": 2
+       },
+       "id_switches": {
+        "ms": 10.9,
+        "rows": 40
+       },
+       "long_tracks_gaps": {
+        "ms": 3.2,
+        "rows": 10
+       },
+       "dense_frames": {
+        "ms": 64.1,
+        "rows": 20
+       },
+       "frame_timing": {
+        "ms": 3.8,
+        "rows": 10
+       },
+       "scenes": {
+        "ms": 3.0,
+        "rows": 10
+       },
+       "model_compare_recall": {
+        "ms": 25.3,
+        "rows": 1
+       },
+       "regressions": {
+        "ms": 15.1,
+        "rows": 0
+       },
+       "slot_kind_fp_rate": {
+        "ms": 28.6,
+        "rows": 2
+       },
+       "sensor_disagreement": {
+        "ms": 21.3,
+        "rows": 1753
+       },
+       "manual_vs_auto": {
+        "ms": 19.5,
+        "rows": 8
+       },
+       "provenance": {
+        "ms": 1.7,
+        "rows": 17
+       },
+       "fp_clusters": {
+        "ms": 1.6,
+        "rows": 0
+       },
+       "fp_signature_factors": {
+        "ms": 1.7,
+        "rows": 0
+       },
+       "fp_signature_radar_far": {
+        "ms": 1.5,
+        "rows": 0
+       },
+       "matches_cost": {
+        "ms": 509.9,
+        "rows": 5
+       }
+      },
+      "cohort_eval": {
+       "left_30m_tv": {
+        "ms": 239.9,
+        "population": 731
+       },
+       "cars_far_lidar": {
+        "ms": 212.9,
+        "population": 0
+       },
+       "brief_example": {
+        "ms": 199.1,
+        "population": 0
+       },
+       "fn_occluded": {
+        "ms": 160.5,
+        "population": 1071
+       },
+       "fn_out_of_view": {
+        "ms": 221.3,
+        "population": 0
+       },
+       "post_occlusion_recall": {
+        "ms": 96.2,
+        "population": 0
+       }
+      }
+     },
+     {
+      "factor": 2,
+      "replicate_s": 3.9,
+      "db_bytes": 156909568,
+      "rows": {
+       "frame_state": 1200,
+       "object_state": 12422,
+       "prediction": 307200,
+       "evaluation_record": 17068,
+       "fp_forensics": 5764
+      },
+      "query_ms": {
+       "n": 31,
+       "p50": 17.7,
+       "p95": 114.4,
+       "max": 1029.6,
+       "mean": 54.9
+      },
+      "cohort_eval_ms": {
+       "n": 6,
+       "p50": 353.5,
+       "p95": 641.7,
+       "max": 641.7,
+       "mean": 364.2
+      },
+      "queries": {
+       "left_30m_tv": {
+        "ms": 30.9,
+        "rows": 1462
+       },
+       "cars_far_lidar": {
+        "ms": 2.7,
+        "rows": 0
+       },
+       "brief_example": {
+        "ms": 2.0,
+        "rows": 0
+       },
+       "fp_high_yaw": {
+        "ms": 17.7,
+        "rows": 660
+       },
+       "recall_by_class_distance": {
+        "ms": 56.4,
+        "rows": 80
+       },
+       "fp_categories": {
+        "ms": 16.5,
+        "rows": 4
+       },
+       "ghost_tracks": {
+        "ms": 3.9,
+        "rows": 2
+       },
+       "persistent_fps": {
+        "ms": 12.5,
+        "rows": 638
+       },
+       "duplicates": {
+        "ms": 12.5,
+        "rows": 622
+       },
+       "high_conf_fps": {
+        "ms": 10.1,
+        "rows": 50
+       },
+       "background_far": {
+        "ms": 29.1,
+        "rows": 2958
+       },
+       "fn_occluded": {
+        "ms": 19.9,
+        "rows": 258
+       },
+       "fn_out_of_view": {
+        "ms": 18.6,
+        "rows": 0
+       },
+       "loc_err_by_distance": {
+        "ms": 28.9,
+        "rows": 10
+       },
+       "post_occlusion_recall": {
+        "ms": 35.3,
+        "rows": 1
+       },
+       "young_tracks": {
+        "ms": 39.7,
+        "rows": 2
+       },
+       "id_switches": {
+        "ms": 13.8,
+        "rows": 80
+       },
+       "long_tracks_gaps": {
+        "ms": 2.9,
+        "rows": 20
+       },
+       "dense_frames": {
+        "ms": 114.4,
+        "rows": 20
+       },
+       "frame_timing": {
+        "ms": 4.6,
+        "rows": 20
+       },
+       "scenes": {
+        "ms": 2.8,
+        "rows": 20
+       },
+       "model_compare_recall": {
+        "ms": 39.0,
+        "rows": 1
+       },
+       "regressions": {
+        "ms": 31.0,
+        "rows": 0
+       },
+       "slot_kind_fp_rate": {
+        "ms": 59.7,
+        "rows": 2
+       },
+       "sensor_disagreement": {
+        "ms": 31.9,
+        "rows": 3506
+       },
+       "manual_vs_auto": {
+        "ms": 28.6,
+        "rows": 8
+       },
+       "provenance": {
+        "ms": 2.5,
+        "rows": 17
+       },
+       "fp_clusters": {
+        "ms": 1.8,
+        "rows": 0
+       },
+       "fp_signature_factors": {
+        "ms": 1.7,
+        "rows": 0
+       },
+       "fp_signature_radar_far": {
+        "ms": 2.0,
+        "rows": 0
+       },
+       "matches_cost": {
+        "ms": 1029.6,
+        "rows": 5
+       }
+      },
+      "cohort_eval": {
+       "left_30m_tv": {
+        "ms": 641.7,
+        "population": 1462
+       },
+       "cars_far_lidar": {
+        "ms": 411.6,
+        "population": 0
+       },
+       "brief_example": {
+        "ms": 347.9,
+        "population": 0
+       },
+       "fn_occluded": {
+        "ms": 277.6,
+        "population": 2142
+       },
+       "fn_out_of_view": {
+        "ms": 353.5,
+        "population": 0
+       },
+       "post_occlusion_recall": {
+        "ms": 153.1,
+        "population": 0
+       }
+      }
+     },
+     {
+      "factor": 4,
+      "replicate_s": 8.56,
+      "db_bytes": 317300736,
+      "rows": {
+       "frame_state": 2400,
+       "object_state": 24844,
+       "prediction": 614400,
+       "evaluation_record": 34136,
+       "fp_forensics": 11528
+      },
+      "query_ms": {
+       "n": 31,
+       "p50": 29.3,
+       "p95": 1082.5,
+       "max": 2154.9,
+       "mean": 140.0
+      },
+      "cohort_eval_ms": {
+       "n": 6,
+       "p50": 649.3,
+       "p95": 999.7,
+       "max": 999.7,
+       "mean": 629.9
+      },
+      "queries": {
+       "left_30m_tv": {
+        "ms": 72.1,
+        "rows": 2924
+       },
+       "cars_far_lidar": {
+        "ms": 2.6,
+        "rows": 0
+       },
+       "brief_example": {
+        "ms": 2.7,
+        "rows": 0
+       },
+       "fp_high_yaw": {
+        "ms": 29.3,
+        "rows": 1320
+       },
+       "recall_by_class_distance": {
+        "ms": 109.5,
+        "rows": 80
+       },
+       "fp_categories": {
+        "ms": 28.2,
+        "rows": 4
+       },
+       "ghost_tracks": {
+        "ms": 8.3,
+        "rows": 4
+       },
+       "persistent_fps": {
+        "ms": 20.2,
+        "rows": 1276
+       },
+       "duplicates": {
+        "ms": 21.2,
+        "rows": 1244
+       },
+       "high_conf_fps": {
+        "ms": 18.0,
+        "rows": 50
+       },
+       "background_far": {
+        "ms": 57.3,
+        "rows": 5916
+       },
+       "fn_occluded": {
+        "ms": 34.5,
+        "rows": 516
+       },
+       "fn_out_of_view": {
+        "ms": 37.8,
+        "rows": 0
+       },
+       "loc_err_by_distance": {
+        "ms": 58.4,
+        "rows": 10
+       },
+       "post_occlusion_recall": {
+        "ms": 74.6,
+        "rows": 1
+       },
+       "young_tracks": {
+        "ms": 78.1,
+        "rows": 2
+       },
+       "id_switches": {
+        "ms": 21.9,
+        "rows": 160
+       },
+       "long_tracks_gaps": {
+        "ms": 3.8,
+        "rows": 40
+       },
+       "dense_frames": {
+        "ms": 1082.5,
+        "rows": 20
+       },
+       "frame_timing": {
+        "ms": 6.4,
+        "rows": 40
+       },
+       "scenes": {
+        "ms": 3.8,
+        "rows": 40
+       },
+       "model_compare_recall": {
+        "ms": 86.9,
+        "rows": 1
+       },
+       "regressions": {
+        "ms": 69.8,
+        "rows": 0
+       },
+       "slot_kind_fp_rate": {
+        "ms": 118.1,
+        "rows": 2
+       },
+       "sensor_disagreement": {
+        "ms": 69.6,
+        "rows": 7012
+       },
+       "manual_vs_auto": {
+        "ms": 60.0,
+        "rows": 8
+       },
+       "provenance": {
+        "ms": 3.2,
+        "rows": 17
+       },
+       "fp_clusters": {
+        "ms": 2.3,
+        "rows": 0
+       },
+       "fp_signature_factors": {
+        "ms": 2.0,
+        "rows": 0
+       },
+       "fp_signature_radar_far": {
+        "ms": 3.0,
+        "rows": 0
+       },
+       "matches_cost": {
+        "ms": 2154.9,
+        "rows": 5
+       }
+      },
+      "cohort_eval": {
+       "left_30m_tv": {
+        "ms": 999.7,
+        "population": 2924
+       },
+       "cars_far_lidar": {
+        "ms": 644.5,
+        "population": 0
+       },
+       "brief_example": {
+        "ms": 649.3,
+        "population": 0
+       },
+       "fn_occluded": {
+        "ms": 469.6,
+        "population": 4284
+       },
+       "fn_out_of_view": {
+        "ms": 700.7,
+        "population": 0
+       },
+       "post_occlusion_recall": {
+        "ms": 315.5,
+        "population": 0
+       }
+      }
+     },
+     {
+      "factor": 8,
+      "replicate_s": 16.77,
+      "db_bytes": 642404352,
+      "rows": {
+       "frame_state": 4800,
+       "object_state": 49688,
+       "prediction": 1228800,
+       "evaluation_record": 68272,
+       "fp_forensics": 23056
+      },
+      "query_ms": {
+       "n": 31,
+       "p50": 53.0,
+       "p95": 2237.5,
+       "max": 4171.6,
+       "mean": 272.7
+      },
+      "cohort_eval_ms": {
+       "n": 6,
+       "p50": 1333.8,
+       "p95": 2021.2,
+       "max": 2021.2,
+       "mean": 1246.5
+      },
+      "queries": {
+       "left_30m_tv": {
+        "ms": 180.8,
+        "rows": 5848
+       },
+       "cars_far_lidar": {
+        "ms": 4.1,
+        "rows": 0
+       },
+       "brief_example": {
+        "ms": 2.8,
+        "rows": 0
+       },
+       "fp_high_yaw": {
+        "ms": 53.0,
+        "rows": 2640
+       },
+       "recall_by_class_distance": {
+        "ms": 198.0,
+        "rows": 80
+       },
+       "fp_categories": {
+        "ms": 41.1,
+        "rows": 4
+       },
+       "ghost_tracks": {
+        "ms": 8.4,
+        "rows": 8
+       },
+       "persistent_fps": {
+        "ms": 32.3,
+        "rows": 2552
+       },
+       "duplicates": {
+        "ms": 31.0,
+        "rows": 2488
+       },
+       "high_conf_fps": {
+        "ms": 16.8,
+        "rows": 50
+       },
+       "background_far": {
+        "ms": 90.3,
+        "rows": 11832
+       },
+       "fn_occluded": {
+        "ms": 61.5,
+        "rows": 1032
+       },
+       "fn_out_of_view": {
+        "ms": 54.9,
+        "rows": 0
+       },
+       "loc_err_by_distance": {
+        "ms": 138.0,
+        "rows": 10
+       },
+       "post_occlusion_recall": {
+        "ms": 157.4,
+        "rows": 1
+       },
+       "young_tracks": {
+        "ms": 198.9,
+        "rows": 2
+       },
+       "id_switches": {
+        "ms": 43.7,
+        "rows": 320
+       },
+       "long_tracks_gaps": {
+        "ms": 3.8,
+        "rows": 80
+       },
+       "dense_frames": {
+        "ms": 2237.5,
+        "rows": 20
+       },
+       "frame_timing": {
+        "ms": 7.4,
+        "rows": 80
+       },
+       "scenes": {
+        "ms": 3.1,
+        "rows": 80
+       },
+       "model_compare_recall": {
+        "ms": 164.1,
+        "rows": 1
+       },
+       "regressions": {
+        "ms": 104.9,
+        "rows": 0
+       },
+       "slot_kind_fp_rate": {
+        "ms": 228.1,
+        "rows": 2
+       },
+       "sensor_disagreement": {
+        "ms": 108.3,
+        "rows": 14024
+       },
+       "manual_vs_auto": {
+        "ms": 105.1,
+        "rows": 8
+       },
+       "provenance": {
+        "ms": 1.8,
+        "rows": 17
+       },
+       "fp_clusters": {
+        "ms": 1.6,
+        "rows": 0
+       },
+       "fp_signature_factors": {
+        "ms": 1.5,
+        "rows": 0
+       },
+       "fp_signature_radar_far": {
+        "ms": 2.2,
+        "rows": 0
+       },
+       "matches_cost": {
+        "ms": 4171.6,
+        "rows": 5
+       }
+      },
+      "cohort_eval": {
+       "left_30m_tv": {
+        "ms": 2021.2,
+        "population": 5848
+       },
+       "cars_far_lidar": {
+        "ms": 1338.6,
+        "population": 0
+       },
+       "brief_example": {
+        "ms": 1300.0,
+        "population": 0
+       },
+       "fn_occluded": {
+        "ms": 913.1,
+        "population": 8568
+       },
+       "fn_out_of_view": {
+        "ms": 1333.8,
+        "population": 0
+       },
+       "post_occlusion_recall": {
+        "ms": 572.2,
+        "population": 0
+       }
+      }
+     },
+     {
+      "factor": 16,
+      "replicate_s": 33.18,
+      "db_bytes": 1300758528,
+      "rows": {
+       "frame_state": 9600,
+       "object_state": 99376,
+       "prediction": 2457600,
+       "evaluation_record": 136544,
+       "fp_forensics": 46112
+      },
+      "query_ms": {
+       "n": 31,
+       "p50": 129.8,
+       "p95": 3884.5,
+       "max": 8930.3,
+       "mean": 558.2
+      },
+      "cohort_eval_ms": {
+       "n": 6,
+       "p50": 2570.0,
+       "p95": 4105.3,
+       "max": 4105.3,
+       "mean": 2493.6
+      },
+      "queries": {
+       "left_30m_tv": {
+        "ms": 413.7,
+        "rows": 11696
+       },
+       "cars_far_lidar": {
+        "ms": 3.9,
+        "rows": 0
+       },
+       "brief_example": {
+        "ms": 3.6,
+        "rows": 0
+       },
+       "fp_high_yaw": {
+        "ms": 104.7,
+        "rows": 5280
+       },
+       "recall_by_class_distance": {
+        "ms": 521.9,
+        "rows": 80
+       },
+       "fp_categories": {
+        "ms": 148.0,
+        "rows": 4
+       },
+       "ghost_tracks": {
+        "ms": 16.3,
+        "rows": 16
+       },
+       "persistent_fps": {
+        "ms": 87.7,
+        "rows": 5104
+       },
+       "duplicates": {
+        "ms": 91.6,
+        "rows": 4976
+       },
+       "high_conf_fps": {
+        "ms": 52.3,
+        "rows": 50
+       },
+       "background_far": {
+        "ms": 287.7,
+        "rows": 23664
+       },
+       "fn_occluded": {
+        "ms": 178.1,
+        "rows": 2064
+       },
+       "fn_out_of_view": {
+        "ms": 129.8,
+        "rows": 0
+       },
+       "loc_err_by_distance": {
+        "ms": 306.0,
+        "rows": 10
+       },
+       "post_occlusion_recall": {
+        "ms": 295.5,
+        "rows": 1
+       },
+       "young_tracks": {
+        "ms": 322.1,
+        "rows": 2
+       },
+       "id_switches": {
+        "ms": 78.3,
+        "rows": 640
+       },
+       "long_tracks_gaps": {
+        "ms": 5.7,
+        "rows": 160
+       },
+       "dense_frames": {
+        "ms": 3884.5,
+        "rows": 20
+       },
+       "frame_timing": {
+        "ms": 16.2,
+        "rows": 160
+       },
+       "scenes": {
+        "ms": 4.1,
+        "rows": 160
+       },
+       "model_compare_recall": {
+        "ms": 298.4,
+        "rows": 1
+       },
+       "regressions": {
+        "ms": 246.1,
+        "rows": 0
+       },
+       "slot_kind_fp_rate": {
+        "ms": 440.6,
+        "rows": 2
+       },
+       "sensor_disagreement": {
+        "ms": 219.3,
+        "rows": 28048
+       },
+       "manual_vs_auto": {
+        "ms": 209.2,
+        "rows": 8
+       },
+       "provenance": {
+        "ms": 2.0,
+        "rows": 17
+       },
+       "fp_clusters": {
+        "ms": 2.8,
+        "rows": 0
+       },
+       "fp_signature_factors": {
+        "ms": 2.5,
+        "rows": 0
+       },
+       "fp_signature_radar_far": {
+        "ms": 2.4,
+        "rows": 0
+       },
+       "matches_cost": {
+        "ms": 8930.3,
+        "rows": 5
+       }
+      },
+      "cohort_eval": {
+       "left_30m_tv": {
+        "ms": 4105.3,
+        "population": 11696
+       },
+       "cars_far_lidar": {
+        "ms": 2518.9,
+        "population": 0
+       },
+       "brief_example": {
+        "ms": 2570.0,
+        "population": 0
+       },
+       "fn_occluded": {
+        "ms": 1804.1,
+        "population": 17136
+       },
+       "fn_out_of_view": {
+        "ms": 2797.4,
+        "population": 0
+       },
+       "post_occlusion_recall": {
+        "ms": 1165.9,
+        "population": 0
+       }
+      }
+     },
+     {
+      "factor": 32,
+      "replicate_s": 70.6,
+      "db_bytes": 2632601600,
+      "rows": {
+       "frame_state": 19200,
+       "object_state": 198752,
+       "prediction": 4915200,
+       "evaluation_record": 273088,
+       "fp_forensics": 92224
+      },
+      "query_ms": {
+       "n": 31,
+       "p50": 219.6,
+       "p95": 8256.2,
+       "max": 18389.4,
+       "mean": 1147.9
+      },
+      "cohort_eval_ms": {
+       "n": 6,
+       "p50": 4157.4,
+       "p95": 6635.5,
+       "max": 6635.5,
+       "mean": 4412.2
+      },
+      "queries": {
+       "left_30m_tv": {
+        "ms": 754.5,
+        "rows": 23392
+       },
+       "cars_far_lidar": {
+        "ms": 4.6,
+        "rows": 0
+       },
+       "brief_example": {
+        "ms": 2.0,
+        "rows": 0
+       },
+       "fp_high_yaw": {
+        "ms": 189.6,
+        "rows": 10560
+       },
+       "recall_by_class_distance": {
+        "ms": 903.7,
+        "rows": 80
+       },
+       "fp_categories": {
+        "ms": 219.6,
+        "rows": 4
+       },
+       "ghost_tracks": {
+        "ms": 29.7,
+        "rows": 32
+       },
+       "persistent_fps": {
+        "ms": 138.8,
+        "rows": 10208
+       },
+       "duplicates": {
+        "ms": 138.6,
+        "rows": 9952
+       },
+       "high_conf_fps": {
+        "ms": 70.2,
+        "rows": 50
+       },
+       "background_far": {
+        "ms": 486.2,
+        "rows": 47328
+       },
+       "fn_occluded": {
+        "ms": 318.5,
+        "rows": 4128
+       },
+       "fn_out_of_view": {
+        "ms": 268.9,
+        "rows": 0
+       },
+       "loc_err_by_distance": {
+        "ms": 650.0,
+        "rows": 10
+       },
+       "post_occlusion_recall": {
+        "ms": 725.7,
+        "rows": 1
+       },
+       "young_tracks": {
+        "ms": 786.9,
+        "rows": 2
+       },
+       "id_switches": {
+        "ms": 182.0,
+        "rows": 1280
+       },
+       "long_tracks_gaps": {
+        "ms": 10.4,
+        "rows": 320
+       },
+       "dense_frames": {
+        "ms": 8256.2,
+        "rows": 20
+       },
+       "frame_timing": {
+        "ms": 28.3,
+        "rows": 320
+       },
+       "scenes": {
+        "ms": 8.7,
+        "rows": 320
+       },
+       "model_compare_recall": {
+        "ms": 670.1,
+        "rows": 1
+       },
+       "regressions": {
+        "ms": 487.3,
+        "rows": 0
+       },
+       "slot_kind_fp_rate": {
+        "ms": 965.8,
+        "rows": 2
+       },
+       "sensor_disagreement": {
+        "ms": 448.0,
+        "rows": 50000
+       },
+       "manual_vs_auto": {
+        "ms": 443.4,
+        "rows": 8
+       },
+       "provenance": {
+        "ms": 2.2,
+        "rows": 17
+       },
+       "fp_clusters": {
+        "ms": 2.3,
+        "rows": 0
+       },
+       "fp_signature_factors": {
+        "ms": 2.7,
+        "rows": 0
+       },
+       "fp_signature_radar_far": {
+        "ms": 1.6,
+        "rows": 0
+       },
+       "matches_cost": {
+        "ms": 18389.4,
+        "rows": 5
+       }
+      },
+      "cohort_eval": {
+       "left_30m_tv": {
+        "ms": 6635.5,
+        "population": 23392
+       },
+       "cars_far_lidar": {
+        "ms": 4003.8,
+        "population": 0
+       },
+       "brief_example": {
+        "ms": 4157.4,
+        "population": 0
+       },
+       "fn_occluded": {
+        "ms": 3796.8,
+        "population": 34272
+       },
+       "fn_out_of_view": {
+        "ms": 4909.2,
+        "population": 0
+       },
+       "post_occlusion_recall": {
+        "ms": 2970.7,
+        "population": 0
+       }
+      }
+     }
+    ],
+    "child_wall_s": 260.06,
+    "child_rss_peak_mb": 144.7
+   }
+  }
+ ],
+ "machine": {
+  "platform": "Windows-11-10.0.26300-SP0",
+  "python": "3.13.0",
+  "cpus": 4,
+  "machine": "AMD64",
+  "cpu": "Intel64 Family 6 Model 190 Stepping 0, GenuineIntel",
+  "ram_gb": 15.8
+ },
+ "tag": "win",
+ "ws": "C:\\Users\\aneesh\\work\\projects\\collection\\GT_Research_Workspace",
+ "wall_s": 884.5,
+ "argv": [
+  "b3",
+  "--runs",
+  "artifacts/bench_runs::bench_gt_10x60",
+  "--workers",
+  "3",
+  "--scaleup",
+  "5",
+  "--out",
+  "tools/bench/results/b3_win_gt_10x60.json"
+ ],
+ "when": "2026-11-30 12:17:40"
+}

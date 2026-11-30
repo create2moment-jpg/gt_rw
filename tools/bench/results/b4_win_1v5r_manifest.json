@@ -1,0 +1,81 @@
+{
+ "scenario": "b4",
+ "manifest_from": "C:\\Users\\aneesh\\work\\projects\\collection\\GT_Research_Workspace\\artifacts\\bench_runs\\bench_1v5r_450\\manifest.json",
+ "manifest_bytes": 38206,
+ "counts": [
+  {
+   "runs": 100,
+   "generate_s": 0.19,
+   "startup_s": 3.57,
+   "api_runs_cold_ms": 2677.0,
+   "api_runs_warm_ms": {
+    "n": 3,
+    "p50": 12.1,
+    "p95": 13.4,
+    "max": 13.4,
+    "mean": 12.3
+   },
+   "rows": 100,
+   "resources_status_ms": 166.7,
+   "stages": {
+    "compute": 670.3,
+    "encode": 0.5
+   },
+   "rss_mb": 60.5,
+   "errors": [],
+   "guard": {
+    "level": "ok",
+    "mode": "auto"
+   }
+  },
+  {
+   "runs": 1000,
+   "generate_s": 2.61,
+   "startup_s": 3.79,
+   "api_runs_cold_ms": 23512.3,
+   "api_runs_warm_ms": {
+    "n": 3,
+    "p50": 124.7,
+    "p95": 157.8,
+    "max": 157.8,
+    "mean": 135.2
+   },
+   "rows": 1000,
+   "resources_status_ms": 256.7,
+   "stages": {
+    "compute": 5958.9,
+    "encode": 9.7
+   },
+   "rss_mb": 221.7,
+   "errors": [],
+   "guard": {
+    "level": "ok",
+    "mode": "auto"
+   }
+  }
+ ],
+ "machine": {
+  "platform": "Windows-11-10.0.26300-SP0",
+  "python": "3.13.0",
+  "cpus": 4,
+  "machine": "AMD64",
+  "cpu": "Intel64 Family 6 Model 190 Stepping 0, GenuineIntel",
+  "ram_gb": 15.8
+ },
+ "tag": "win",
+ "ws": "C:\\Users\\aneesh\\work\\projects\\collection\\GT_Research_Workspace",
+ "wall_s": 39.7,
+ "argv": [
+  "b4",
+  "--port",
+  "8809",
+  "--runs",
+  "artifacts/bench_runs::bench_1v5r_450",
+  "--counts",
+  "100",
+  "1000",
+  "--out",
+  "tools/bench/results/b4_win_1v5r_manifest.json"
+ ],
+ "when": "2026-11-30 11:51:54"
+}

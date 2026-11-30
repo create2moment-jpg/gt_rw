@@ -1,0 +1,920 @@
+{
+ "scenario": "b1",
+ "runs": [
+  {
+   "run": "synth_real",
+   "runs_dir": "/home/aneesh/gt_rw/artifacts/bench_runs",
+   "passes": {
+    "cold": {
+     "wall_s": 21.76,
+     "switch_ms": {
+      "n": 60,
+      "p50": 287.9,
+      "p95": 526.4,
+      "max": 2980.9,
+      "mean": 362.7
+     },
+     "routes": {
+      "boxes": {
+       "n": 60,
+       "p50": 265.2,
+       "p95": 472.1,
+       "max": 1124.6,
+       "mean": 296.6,
+       "stages_mean_ms": {
+        "derive": 252.9,
+        "compute": 27.6,
+        "encode": 0.3,
+        "ram_hit": 0.0
+       }
+      },
+      "frame": {
+       "n": 60,
+       "p50": 4.1,
+       "p95": 13.2,
+       "max": 36.0,
+       "mean": 5.6,
+       "stages_mean_ms": {
+        "encode": 1.9,
+        "compute": 1.2
+       }
+      },
+      "hist": {
+       "n": 60,
+       "p50": 264.2,
+       "p95": 486.6,
+       "max": 2940.2,
+       "mean": 328.7,
+       "stages_mean_ms": {
+        "derive": 235.7,
+        "compute": 69.4,
+        "encode": 0.1,
+        "ram_hit": 0.0
+       }
+      },
+      "image": {
+       "n": 300,
+       "p50": 48.0,
+       "p95": 87.1,
+       "max": 185.4,
+       "mean": 53.8,
+       "stages_mean_ms": {
+        "compute": 8.7
+       }
+      },
+      "points.lidar": {
+       "n": 60,
+       "p50": 41.9,
+       "p95": 115.5,
+       "max": 278.5,
+       "mean": 55.8,
+       "stages_mean_ms": {
+        "compute": 29.5,
+        "queue_wait": 0.0,
+        "ram_hit": 0.0
+       }
+      },
+      "points.radar": {
+       "n": 60,
+       "p50": 33.3,
+       "p95": 80.0,
+       "max": 992.3,
+       "mean": 53.0,
+       "stages_mean_ms": {
+        "compute": 39.5,
+        "hdd_read": 1.0,
+        "queue_wait": 0.0,
+        "ram_hit": 0.0
+       }
+      },
+      "prefetch.frame": {
+       "n": 59,
+       "p50": 13.6,
+       "p95": 40.9,
+       "max": 49.6,
+       "mean": 17.8,
+       "stages_mean_ms": {
+        "compute": 8.8,
+        "encode": 3.0
+       }
+      },
+      "prefetch.points": {
+       "n": 59,
+       "p50": 40.2,
+       "p95": 85.8,
+       "max": 175.4,
+       "mean": 46.1,
+       "stages_mean_ms": {
+        "compute": 20.6,
+        "hdd_read": 0.4,
+        "queue_wait": 0.0,
+        "ram_hit": 0.0
+       }
+      },
+      "scatter": {
+       "n": 60,
+       "p50": 259.2,
+       "p95": 513.8,
+       "max": 1440.6,
+       "mean": 308.5,
+       "stages_mean_ms": {
+        "derive": 263.7,
+        "compute": 30.3,
+        "encode": 9.8,
+        "ram_hit": 0.0
+       }
+      }
+     },
+     "mb": 881.8,
+     "errors": [],
+     "error_count": 0,
+     "status": {
+      "200": 778
+     },
+     "rss_peak_mb": 879.2,
+     "guard": {
+      "level": "ok",
+      "mode": "auto"
+     }
+    },
+    "warm": {
+     "wall_s": 16.26,
+     "switch_ms": {
+      "n": 60,
+      "p50": 265.1,
+      "p95": 392.6,
+      "max": 490.7,
+      "mean": 271.0
+     },
+     "routes": {
+      "boxes": {
+       "n": 60,
+       "p50": 220.5,
+       "p95": 366.3,
+       "max": 437.5,
+       "mean": 227.0,
+       "stages_mean_ms": {
+        "derive": 193.8,
+        "compute": 21.2,
+        "hdd_read": 0.3,
+        "encode": 0.2,
+        "decode": 0.0,
+        "ram_hit": 0.0
+       }
+      },
+      "frame": {
+       "n": 60,
+       "p50": 7.8,
+       "p95": 30.8,
+       "max": 75.8,
+       "mean": 11.5,
+       "stages_mean_ms": {
+        "compute": 7.0,
+        "encode": 1.9
+       }
+      },
+      "hist": {
+       "n": 60,
+       "p50": 238.1,
+       "p95": 378.7,
+       "max": 421.2,
+       "mean": 239.5,
+       "stages_mean_ms": {
+        "derive": 200.4,
+        "compute": 19.0,
+        "hdd_read": 0.5,
+        "encode": 0.1,
+        "decode": 0.0,
+        "ram_hit": 0.0
+       }
+      },
+      "image": {
+       "n": 300,
+       "p50": 47.7,
+       "p95": 79.8,
+       "max": 119.4,
+       "mean": 52.9,
+       "stages_mean_ms": {
+        "compute": 8.2
+       }
+      },
+      "points.lidar": {
+       "n": 60,
+       "p50": 38.6,
+       "p95": 72.7,
+       "max": 106.2,
+       "mean": 41.4,
+       "stages_mean_ms": {
+        "compute": 21.8,
+        "hdd_read": 0.1,
+        "queue_wait": 0.0,
+        "ram_hit": 0.0
+       }
+      },
+      "points.radar": {
+       "n": 60,
+       "p50": 33.1,
+       "p95": 64.6,
+       "max": 106.0,
+       "mean": 36.0,
+       "stages_mean_ms": {
+        "compute": 24.9,
+        "queue_wait": 0.0,
+        "ram_hit": 0.0
+       }
+      },
+      "prefetch.frame": {
+       "n": 59,
+       "p50": 12.1,
+       "p95": 26.6,
+       "max": 59.0,
+       "mean": 14.5,
+       "stages_mean_ms": {
+        "compute": 8.2,
+        "encode": 2.8
+       }
+      },
+      "prefetch.points": {
+       "n": 59,
+       "p50": 31.0,
+       "p95": 57.9,
+       "max": 96.8,
+       "mean": 34.1,
+       "stages_mean_ms": {
+        "compute": 16.4,
+        "hdd_read": 0.1,
+        "queue_wait": 0.0,
+        "ram_hit": 0.0
+       }
+      },
+      "scatter": {
+       "n": 60,
+       "p50": 233.8,
+       "p95": 378.4,
+       "max": 469.5,
+       "mean": 236.8,
+       "stages_mean_ms": {
+        "derive": 197.8,
+        "compute": 23.8,
+        "encode": 9.5,
+        "decode": 0.6,
+        "hdd_read": 0.2,
+        "ram_hit": 0.0
+       }
+      }
+     },
+     "mb": 881.8,
+     "errors": [],
+     "error_count": 0,
+     "status": {
+      "200": 778
+     },
+     "rss_peak_mb": 912.6,
+     "guard": {
+      "level": "ok",
+      "mode": "auto"
+     }
+    },
+    "restart_tier": {
+     "wall_s": 16.39,
+     "switch_ms": {
+      "n": 60,
+      "p50": 233.1,
+      "p95": 428.8,
+      "max": 2252.7,
+      "mean": 273.1
+     },
+     "routes": {
+      "boxes": {
+       "n": 60,
+       "p50": 195.7,
+       "p95": 382.2,
+       "max": 2025.2,
+       "mean": 223.8,
+       "stages_mean_ms": {
+        "derive": 166.7,
+        "compute": 38.4,
+        "hdd_read": 1.7,
+        "decode": 0.7,
+        "encode": 0.2,
+        "ram_hit": 0.0
+       }
+      },
+      "frame": {
+       "n": 60,
+       "p50": 4.2,
+       "p95": 14.9,
+       "max": 90.5,
+       "mean": 7.2,
+       "stages_mean_ms": {
+        "compute": 3.1,
+        "encode": 1.8
+       }
+      },
+      "hist": {
+       "n": 60,
+       "p50": 197.2,
+       "p95": 383.1,
+       "max": 709.0,
+       "mean": 205.3,
+       "stages_mean_ms": {
+        "derive": 151.5,
+        "compute": 25.5,
+        "hdd_read": 0.9,
+        "encode": 0.1,
+        "decode": 0.0,
+        "ram_hit": 0.0
+       }
+      },
+      "image": {
+       "n": 300,
+       "p50": 51.4,
+       "p95": 83.6,
+       "max": 171.0,
+       "mean": 56.8,
+       "stages_mean_ms": {
+        "compute": 10.8
+       }
+      },
+      "points.lidar": {
+       "n": 60,
+       "p50": 36.9,
+       "p95": 86.3,
+       "max": 480.7,
+       "mean": 47.5,
+       "stages_mean_ms": {
+        "compute": 26.7,
+        "queue_wait": 0.0,
+        "ram_hit": 0.0
+       }
+      },
+      "points.radar": {
+       "n": 60,
+       "p50": 33.3,
+       "p95": 56.7,
+       "max": 443.3,
+       "mean": 41.0,
+       "stages_mean_ms": {
+        "compute": 28.3,
+        "queue_wait": 0.0,
+        "ram_hit": 0.0
+       }
+      },
+      "prefetch.frame": {
+       "n": 59,
+       "p50": 19.6,
+       "p95": 80.5,
+       "max": 266.1,
+       "mean": 29.8,
+       "stages_mean_ms": {
+        "compute": 22.3,
+        "encode": 3.0
+       }
+      },
+      "prefetch.points": {
+       "n": 59,
+       "p50": 32.2,
+       "p95": 68.7,
+       "max": 362.8,
+       "mean": 42.1,
+       "stages_mean_ms": {
+        "compute": 23.2,
+        "queue_wait": 0.0,
+        "ram_hit": 0.0
+       }
+      },
+      "scatter": {
+       "n": 60,
+       "p50": 194.9,
+       "p95": 383.8,
+       "max": 2157.2,
+       "mean": 224.9,
+       "stages_mean_ms": {
+        "derive": 175.7,
+        "compute": 31.7,
+        "encode": 9.8,
+        "decode": 2.0,
+        "hdd_read": 0.7,
+        "ram_hit": 0.0
+       }
+      }
+     },
+     "mb": 881.8,
+     "errors": [],
+     "error_count": 0,
+     "status": {
+      "200": 778
+     },
+     "rss_peak_mb": 903.9,
+     "guard": {
+      "level": "ok",
+      "mode": "auto"
+     }
+    }
+   },
+   "startup_s": 0.89,
+   "seq": "seq_0001",
+   "frames": 60,
+   "run_frames": 60,
+   "run_bytes": 794003966,
+   "rss": {
+    "max_mb": 912.6,
+    "last_mb": 877.9,
+    "max_procs": 1
+   },
+   "cache_bytes_after_cold": 25146764,
+   "rss_restart": {
+    "max_mb": 903.9,
+    "last_mb": 752.5,
+    "max_procs": 1
+   }
+  },
+  {
+   "run": "bench_1v5r_450",
+   "runs_dir": "/home/aneesh/gt_rw/artifacts/bench_runs",
+   "passes": {
+    "cold": {
+     "wall_s": 18.33,
+     "switch_ms": {
+      "n": 120,
+      "p50": 139.0,
+      "p95": 195.5,
+      "max": 1375.1,
+      "mean": 152.8
+     },
+     "routes": {
+      "boxes": {
+       "n": 120,
+       "p50": 31.2,
+       "p95": 73.1,
+       "max": 410.4,
+       "mean": 40.2,
+       "stages_mean_ms": {
+        "compute": 23.3,
+        "derive": 3.5,
+        "encode": 0.0,
+        "ram_hit": 0.0
+       }
+      },
+      "frame": {
+       "n": 120,
+       "p50": 3.9,
+       "p95": 10.7,
+       "max": 33.3,
+       "mean": 5.7,
+       "stages_mean_ms": {
+        "compute": 2.6,
+        "encode": 1.7
+       }
+      },
+      "hist": {
+       "n": 120,
+       "p50": 130.3,
+       "p95": 179.8,
+       "max": 409.2,
+       "mean": 130.2,
+       "stages_mean_ms": {
+        "derive": 89.2,
+        "compute": 18.5,
+        "encode": 0.1,
+        "ram_hit": 0.0
+       }
+      },
+      "image": {
+       "n": 120,
+       "p50": 73.2,
+       "p95": 100.4,
+       "max": 157.3,
+       "mean": 75.2,
+       "stages_mean_ms": {
+        "compute": 29.6
+       }
+      },
+      "points.lidar": {
+       "n": 120,
+       "p50": 4.0,
+       "p95": 19.6,
+       "max": 113.6,
+       "mean": 6.5,
+       "stages_mean_ms": {
+        "compute": 2.9,
+        "queue_wait": 0.0,
+        "ram_hit": 0.0
+       }
+      },
+      "points.radar": {
+       "n": 120,
+       "p50": 36.5,
+       "p95": 68.1,
+       "max": 1292.5,
+       "mean": 50.4,
+       "stages_mean_ms": {
+        "compute": 42.4,
+        "hdd_read": 0.1,
+        "queue_wait": 0.0,
+        "ram_hit": 0.0
+       }
+      },
+      "prefetch.frame": {
+       "n": 119,
+       "p50": 18.7,
+       "p95": 40.9,
+       "max": 116.5,
+       "mean": 22.4,
+       "stages_mean_ms": {
+        "compute": 15.9,
+        "encode": 1.9
+       }
+      },
+      "prefetch.points": {
+       "n": 119,
+       "p50": 90.1,
+       "p95": 110.7,
+       "max": 135.2,
+       "mean": 91.8,
+       "stages_mean_ms": {
+        "compute": 34.7,
+        "hdd_read": 12.5,
+        "queue_wait": 0.0
+       }
+      },
+      "scatter": {
+       "n": 120,
+       "p50": 110.6,
+       "p95": 172.5,
+       "max": 1338.0,
+       "mean": 129.0,
+       "stages_mean_ms": {
+        "derive": 96.2,
+        "compute": 20.4,
+        "encode": 8.6,
+        "ram_hit": 0.0
+       }
+      }
+     },
+     "mb": 500.8,
+     "errors": [
+      "points.lidar: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/0/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/0 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'",
+      "prefetch.points: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/1/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/1 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'",
+      "points.lidar: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/1/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/1 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'",
+      "prefetch.points: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/2/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/2 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'",
+      "points.lidar: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/2/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/2 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'",
+      "prefetch.points: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/3/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/3 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'",
+      "points.lidar: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/3/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/3 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'",
+      "prefetch.points: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/4/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/4 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'",
+      "points.lidar: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/4/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/4 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'",
+      "prefetch.points: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/5/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/5 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'"
+     ],
+     "error_count": 239,
+     "status": {
+      "200": 839,
+      "404": 239
+     },
+     "rss_peak_mb": 799.3,
+     "guard": {
+      "level": "ok",
+      "mode": "auto"
+     }
+    },
+    "warm": {
+     "wall_s": 14.56,
+     "switch_ms": {
+      "n": 120,
+      "p50": 116.6,
+      "p95": 158.5,
+      "max": 220.1,
+      "mean": 121.3
+     },
+     "routes": {
+      "boxes": {
+       "n": 120,
+       "p50": 35.2,
+       "p95": 74.6,
+       "max": 83.8,
+       "mean": 43.0,
+       "stages_mean_ms": {
+        "compute": 21.9,
+        "hdd_read": 2.7,
+        "derive": 1.1,
+        "decode": 0.0,
+        "encode": 0.0,
+        "ram_hit": 0.0
+       }
+      },
+      "frame": {
+       "n": 120,
+       "p50": 3.0,
+       "p95": 4.6,
+       "max": 17.3,
+       "mean": 3.3,
+       "stages_mean_ms": {
+        "encode": 1.6,
+        "compute": 0.4
+       }
+      },
+      "hist": {
+       "n": 120,
+       "p50": 105.0,
+       "p95": 152.1,
+       "max": 215.3,
+       "mean": 105.9,
+       "stages_mean_ms": {
+        "derive": 63.5,
+        "compute": 18.9,
+        "hdd_read": 0.4,
+        "encode": 0.1,
+        "decode": 0.0,
+        "ram_hit": 0.0
+       }
+      },
+      "image": {
+       "n": 120,
+       "p50": 70.6,
+       "p95": 85.6,
+       "max": 117.4,
+       "mean": 71.9,
+       "stages_mean_ms": {
+        "compute": 26.6
+       }
+      },
+      "points.lidar": {
+       "n": 120,
+       "p50": 4.4,
+       "p95": 8.0,
+       "max": 49.7,
+       "mean": 4.9,
+       "stages_mean_ms": {
+        "compute": 2.0,
+        "queue_wait": 0.0,
+        "ram_hit": 0.0
+       }
+      },
+      "points.radar": {
+       "n": 120,
+       "p50": 28.9,
+       "p95": 45.9,
+       "max": 63.8,
+       "mean": 31.0,
+       "stages_mean_ms": {
+        "compute": 24.1,
+        "queue_wait": 0.0,
+        "ram_hit": 0.0
+       }
+      },
+      "prefetch.frame": {
+       "n": 119,
+       "p50": 15.4,
+       "p95": 33.4,
+       "max": 58.8,
+       "mean": 17.8,
+       "stages_mean_ms": {
+        "compute": 13.4,
+        "encode": 1.6
+       }
+      },
+      "prefetch.points": {
+       "n": 119,
+       "p50": 81.4,
+       "p95": 100.8,
+       "max": 124.0,
+       "mean": 82.9,
+       "stages_mean_ms": {
+        "compute": 31.3,
+        "hdd_read": 7.7,
+        "queue_wait": 0.0
+       }
+      },
+      "scatter": {
+       "n": 120,
+       "p50": 95.4,
+       "p95": 114.9,
+       "max": 175.1,
+       "mean": 90.1,
+       "stages_mean_ms": {
+        "derive": 58.6,
+        "compute": 18.6,
+        "encode": 8.0,
+        "hdd_read": 0.9,
+        "decode": 0.9,
+        "ram_hit": 0.0
+       }
+      }
+     },
+     "mb": 500.8,
+     "errors": [
+      "points.lidar: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/0/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/0 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'",
+      "prefetch.points: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/1/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/1 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'",
+      "points.lidar: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/1/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/1 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'",
+      "prefetch.points: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/2/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/2 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'",
+      "points.lidar: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/2/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/2 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'",
+      "prefetch.points: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/3/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/3 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'",
+      "points.lidar: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/3/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/3 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'",
+      "prefetch.points: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/4/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/4 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'",
+      "points.lidar: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/4/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/4 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'",
+      "prefetch.points: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/5/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/5 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'"
+     ],
+     "error_count": 239,
+     "status": {
+      "200": 839,
+      "404": 239
+     },
+     "rss_peak_mb": 780.2,
+     "guard": {
+      "level": "ok",
+      "mode": "auto"
+     }
+    },
+    "restart_tier": {
+     "wall_s": 17.43,
+     "switch_ms": {
+      "n": 120,
+      "p50": 123.9,
+      "p95": 241.6,
+      "max": 1084.8,
+      "mean": 145.3
+     },
+     "routes": {
+      "boxes": {
+       "n": 120,
+       "p50": 41.1,
+       "p95": 84.9,
+       "max": 222.2,
+       "mean": 48.3,
+       "stages_mean_ms": {
+        "compute": 27.2,
+        "hdd_read": 3.5,
+        "derive": 0.1,
+        "decode": 0.0,
+        "encode": 0.0,
+        "ram_hit": 0.0
+       }
+      },
+      "frame": {
+       "n": 120,
+       "p50": 3.3,
+       "p95": 18.5,
+       "max": 53.5,
+       "mean": 6.4,
+       "stages_mean_ms": {
+        "compute": 1.8,
+        "encode": 1.8
+       }
+      },
+      "hist": {
+       "n": 120,
+       "p50": 105.7,
+       "p95": 231.1,
+       "max": 556.3,
+       "mean": 111.4,
+       "stages_mean_ms": {
+        "derive": 64.0,
+        "compute": 21.8,
+        "hdd_read": 2.3,
+        "encode": 0.1,
+        "decode": 0.0,
+        "ram_hit": 0.0
+       }
+      },
+      "image": {
+       "n": 120,
+       "p50": 73.7,
+       "p95": 117.2,
+       "max": 201.7,
+       "mean": 78.1,
+       "stages_mean_ms": {
+        "compute": 32.9
+       }
+      },
+      "points.lidar": {
+       "n": 120,
+       "p50": 4.6,
+       "p95": 21.8,
+       "max": 171.7,
+       "mean": 8.5,
+       "stages_mean_ms": {
+        "compute": 3.5,
+        "queue_wait": 0.0,
+        "ram_hit": 0.0
+       }
+      },
+      "points.radar": {
+       "n": 120,
+       "p50": 43.6,
+       "p95": 86.1,
+       "max": 1042.6,
+       "mean": 57.4,
+       "stages_mean_ms": {
+        "compute": 47.1,
+        "hdd_read": 0.0,
+        "queue_wait": 0.0,
+        "ram_hit": 0.0
+       }
+      },
+      "prefetch.frame": {
+       "n": 119,
+       "p50": 21.3,
+       "p95": 67.9,
+       "max": 96.1,
+       "mean": 26.6,
+       "stages_mean_ms": {
+        "compute": 19.9,
+        "encode": 2.3
+       }
+      },
+      "prefetch.points": {
+       "n": 119,
+       "p50": 91.2,
+       "p95": 134.2,
+       "max": 167.6,
+       "mean": 94.5,
+       "stages_mean_ms": {
+        "compute": 40.0,
+        "hdd_read": 10.3,
+        "queue_wait": 0.0
+       }
+      },
+      "scatter": {
+       "n": 120,
+       "p50": 88.5,
+       "p95": 222.6,
+       "max": 1012.7,
+       "mean": 110.4,
+       "stages_mean_ms": {
+        "derive": 64.4,
+        "compute": 24.4,
+        "encode": 10.8,
+        "decode": 2.8,
+        "hdd_read": 2.7,
+        "ram_hit": 0.0
+       }
+      }
+     },
+     "mb": 500.8,
+     "errors": [
+      "points.lidar: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/0/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/0 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'",
+      "prefetch.points: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/1/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/1 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'",
+      "points.lidar: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/1/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/1 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'",
+      "prefetch.points: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/2/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/2 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'",
+      "points.lidar: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/2/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/2 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'",
+      "prefetch.points: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/3/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/3 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'",
+      "points.lidar: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/3/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/3 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'",
+      "prefetch.points: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/4/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/4 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'",
+      "points.lidar: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/4/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/4 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'",
+      "prefetch.points: /api/x/player/runs/bench_1v5r_450/frames/seq_0001/5/points?format=bin&sensor=lidar&fields=x,y,z,intensity: HTTP 404: b'{\"error\":{\"status\":404,\"code\":\"not_found\",\"message\":\"frame seq_0001/5 has no points for sensor \\'lidar\\' (have [\\'radar\\'])\",\"details\":null}}'"
+     ],
+     "error_count": 239,
+     "status": {
+      "200": 839,
+      "404": 239
+     },
+     "rss_peak_mb": 576.8,
+     "guard": {
+      "level": "ok",
+      "mode": "auto"
+     }
+    }
+   },
+   "startup_s": 0.81,
+   "seq": "seq_0001",
+   "frames": 120,
+   "run_frames": 450,
+   "run_bytes": 1900504383,
+   "rss": {
+    "max_mb": 799.3,
+    "last_mb": 775.5,
+    "max_procs": 1
+   },
+   "cache_bytes_after_cold": 150147492,
+   "rss_restart": {
+    "max_mb": 576.8,
+    "last_mb": 564.4,
+    "max_procs": 1
+   }
+  }
+ ],
+ "machine": {
+  "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "python": "3.13.18",
+  "cpus": 4,
+  "machine": "x86_64",
+  "cpu": "Intel(R) N95",
+  "ram_gb": 7.6,
+  "wsl": true
+ },
+ "tag": "wsl",
+ "ws": "/home/aneesh/gt_rw",
+ "wall_s": 141.6,
+ "argv": [
+  "b1",
+  "--ws",
+  "/home/aneesh/gt_rw",
+  "--port",
+  "8808",
+  "--runs",
+  "/home/aneesh/gt_rw/artifacts/bench_runs::synth_real",
+  "/home/aneesh/gt_rw/artifacts/bench_runs::bench_1v5r_450::120",
+  "--out",
+  "/mnt/c/Users/aneesh/work/projects/collection/GT_Research_Workspace/tools/bench/results/b1_wsl.json"
+ ],
+ "when": "2026-11-30 12:40:06"
+}

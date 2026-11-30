@@ -1,0 +1,135 @@
+{
+ "scenario": "b4",
+ "manifest_from": "C:\\Users\\aneesh\\work\\projects\\collection\\GT_Research_Workspace\\artifacts\\runs\\synth_real\\manifest.json",
+ "manifest_bytes": 18780,
+ "counts": [
+  {
+   "runs": 10,
+   "generate_s": 0.02,
+   "startup_s": 3.26,
+   "api_runs_cold_ms": 221.9,
+   "api_runs_warm_ms": {
+    "n": 3,
+    "p50": 2.3,
+    "p95": 2.3,
+    "max": 2.3,
+    "mean": 2.3
+   },
+   "rows": 10,
+   "resources_status_ms": 197.1,
+   "stages": {
+    "compute": 54.1,
+    "encode": 0.1
+   },
+   "rss_mb": 43.3,
+   "errors": [],
+   "guard": {
+    "level": "ok",
+    "mode": "auto"
+   }
+  },
+  {
+   "runs": 100,
+   "generate_s": 0.26,
+   "startup_s": 2.72,
+   "api_runs_cold_ms": 2158.6,
+   "api_runs_warm_ms": {
+    "n": 3,
+    "p50": 13.0,
+    "p95": 13.1,
+    "max": 13.1,
+    "mean": 12.5
+   },
+   "rows": 100,
+   "resources_status_ms": 207.4,
+   "stages": {
+    "compute": 544.7,
+    "encode": 0.4
+   },
+   "rss_mb": 46.0,
+   "errors": [],
+   "guard": {
+    "level": "ok",
+    "mode": "auto"
+   }
+  },
+  {
+   "runs": 1000,
+   "generate_s": 3.13,
+   "startup_s": 3.6,
+   "api_runs_cold_ms": 21900.6,
+   "api_runs_warm_ms": {
+    "n": 3,
+    "p50": 130.5,
+    "p95": 134.3,
+    "max": 134.3,
+    "mean": 128.3
+   },
+   "rows": 1000,
+   "resources_status_ms": 290.9,
+   "stages": {
+    "compute": 5554.6,
+    "encode": 7.7
+   },
+   "rss_mb": 118.4,
+   "errors": [],
+   "guard": {
+    "level": "ok",
+    "mode": "auto"
+   }
+  },
+  {
+   "runs": 3000,
+   "generate_s": 9.31,
+   "startup_s": 3.64,
+   "api_runs_cold_ms": 45389.3,
+   "api_runs_warm_ms": {
+    "n": 3,
+    "p50": 596.4,
+    "p95": 12524.3,
+    "max": 12524.3,
+    "mean": 4520.3
+   },
+   "rows": 3000,
+   "resources_status_ms": 511.2,
+   "stages": {
+    "compute": 14695.9,
+    "encode": 16.0
+   },
+   "rss_mb": 277.3,
+   "errors": [
+    "runs: /api/runs: HTTP 504: b'{\"error\":{\"status\":504,\"code\":\"deadline_exceeded\",\"message\":\"deadline exceeded (cancelled by the hang watchdog)\",\"details\":null}}'"
+   ],
+   "guard": {
+    "level": "ok",
+    "mode": "auto"
+   }
+  }
+ ],
+ "machine": {
+  "platform": "Windows-11-10.0.26300-SP0",
+  "python": "3.13.0",
+  "cpus": 4,
+  "machine": "AMD64",
+  "cpu": "Intel64 Family 6 Model 190 Stepping 0, GenuineIntel",
+  "ram_gb": 15.8
+ },
+ "tag": "win",
+ "ws": "C:\\Users\\aneesh\\work\\projects\\collection\\GT_Research_Workspace",
+ "wall_s": 117.8,
+ "argv": [
+  "b4",
+  "--port",
+  "8809",
+  "--runs",
+  "::synth_real",
+  "--counts",
+  "10",
+  "100",
+  "1000",
+  "3000",
+  "--out",
+  "tools/bench/results/b4_win.json"
+ ],
+ "when": "2026-11-30 11:51:13"
+}

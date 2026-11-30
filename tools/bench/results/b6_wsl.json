@@ -1,0 +1,78 @@
+{
+ "scenario": "b6",
+ "runs": [
+  {
+   "run": "synth_real",
+   "frames": 20,
+   "pyarrow": null,
+   "numpy": "2.5.5",
+   "frame_json": {
+    "bytes_median": 44034,
+    "read_ms": 0.05,
+    "loads_ms": 1.09,
+    "dumps_ms": 1.34,
+    "sequence_load_ms": 25.9
+   },
+   "blob": {
+    "bin_bytes_median": 12420082,
+    "points_read_ms": 5.11,
+    "points_mmap_ms": 1.99,
+    "points_shape": [
+     393781,
+     6
+    ],
+    "points_json_dumps_ms": 941.3,
+    "points_json_bytes": 26592914,
+    "points_json_loads_ms": 729.2
+   }
+  },
+  {
+   "run": "bench_1v5r_450",
+   "frames": 20,
+   "pyarrow": null,
+   "numpy": "2.5.5",
+   "frame_json": {
+    "bytes_median": 40472,
+    "read_ms": 0.09,
+    "loads_ms": 0.9,
+    "dumps_ms": 1.26,
+    "sequence_load_ms": 20.9
+   },
+   "blob": {
+    "bin_bytes_median": 4125060,
+    "points_read_ms": 2.29,
+    "points_mmap_ms": 1.55,
+    "points_shape": [
+     65647,
+     15
+    ],
+    "points_json_dumps_ms": 318.8,
+    "points_json_bytes": 5438768,
+    "points_json_loads_ms": 134.0
+   }
+  }
+ ],
+ "machine": {
+  "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "python": "3.13.18",
+  "cpus": 4,
+  "machine": "x86_64",
+  "cpu": "Intel(R) N95",
+  "ram_gb": 7.6,
+  "wsl": true
+ },
+ "tag": "wsl",
+ "ws": "/home/aneesh/gt_rw",
+ "wall_s": 3.0,
+ "argv": [
+  "b6",
+  "--ws",
+  "/home/aneesh/gt_rw",
+  "--runs",
+  "/home/aneesh/gt_rw/artifacts/bench_runs::synth_real::20",
+  "/home/aneesh/gt_rw/artifacts/bench_runs::bench_1v5r_450::20",
+  "--out",
+  "/mnt/c/Users/aneesh/work/projects/collection/GT_Research_Workspace/tools/bench/results/b6_wsl.json"
+ ],
+ "when": "2026-11-30 12:36:51"
+}

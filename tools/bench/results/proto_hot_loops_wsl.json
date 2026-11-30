@@ -1,0 +1,47 @@
+{
+ "run": "synth_real",
+ "frames": [
+  {
+   "seq": "seq_0001",
+   "index": 0,
+   "points": 403484,
+   "boxes": 14,
+   "decode_tensorarray_ms": 17.0,
+   "decode_numpy_ms": 177.198,
+   "box_counts_python_ms": 1867.0,
+   "box_counts_numpy_ms": 68.02,
+   "box_counts_identical": true,
+   "speedup_box_counts": 27.4,
+   "field_stats_python_ms": 1274.6,
+   "field_stats_numpy_ms": 13.71
+  },
+  {
+   "seq": "seq_0001",
+   "index": 1,
+   "points": 394882,
+   "boxes": 17,
+   "decode_tensorarray_ms": 10.8,
+   "decode_numpy_ms": 2.49,
+   "box_counts_python_ms": 2081.3,
+   "box_counts_numpy_ms": 92.25,
+   "box_counts_identical": true,
+   "speedup_box_counts": 22.6,
+   "field_stats_python_ms": 1002.1,
+   "field_stats_numpy_ms": 14.51
+  },
+  {
+   "seq": "seq_0001",
+   "index": 2,
+   "points": 391021,
+   "boxes": 11,
+   "decode_tensorarray_ms": 4.0,
+   "decode_numpy_ms": 2.371,
+   "box_counts_python_ms": 1158.9,
+   "box_counts_numpy_ms": 65.73,
+   "box_counts_identical": true,
+   "speedup_box_counts": 17.6,
+   "field_stats_python_ms": 1203.6,
+   "field_stats_numpy_ms": 13.48
+  }
+ ]
+}

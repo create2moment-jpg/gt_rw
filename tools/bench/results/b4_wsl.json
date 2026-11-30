@@ -1,0 +1,110 @@
+{
+ "scenario": "b4",
+ "manifest_from": "/home/aneesh/gt_rw/artifacts/bench_runs/synth_real/manifest.json",
+ "manifest_bytes": 18780,
+ "counts": [
+  {
+   "runs": 10,
+   "generate_s": 0.0,
+   "startup_s": 0.62,
+   "api_runs_cold_ms": 8.5,
+   "api_runs_warm_ms": {
+    "n": 3,
+    "p50": 44.0,
+    "p95": 44.8,
+    "max": 44.8,
+    "mean": 44.3
+   },
+   "rows": 10,
+   "resources_status_ms": 828.2,
+   "stages": {
+    "compute": 2.0,
+    "encode": 0.1
+   },
+   "rss_mb": 35.4,
+   "errors": [],
+   "guard": {
+    "level": "ok",
+    "mode": "auto"
+   }
+  },
+  {
+   "runs": 100,
+   "generate_s": 0.04,
+   "startup_s": 0.61,
+   "api_runs_cold_ms": 43.8,
+   "api_runs_warm_ms": {
+    "n": 3,
+    "p50": 47.6,
+    "p95": 47.6,
+    "max": 47.6,
+    "mean": 46.8
+   },
+   "rows": 100,
+   "resources_status_ms": 600.1,
+   "stages": {
+    "compute": 12.8,
+    "encode": 0.2
+   },
+   "rss_mb": 42.6,
+   "errors": [],
+   "guard": {
+    "level": "ok",
+    "mode": "auto"
+   }
+  },
+  {
+   "runs": 1000,
+   "generate_s": 0.24,
+   "startup_s": 0.61,
+   "api_runs_cold_ms": 650.9,
+   "api_runs_warm_ms": {
+    "n": 3,
+    "p50": 54.7,
+    "p95": 57.7,
+    "max": 57.7,
+    "mean": 53.0
+   },
+   "rows": 1000,
+   "resources_status_ms": 960.1,
+   "stages": {
+    "compute": 190.2,
+    "encode": 4.3
+   },
+   "rss_mb": 110.8,
+   "errors": [],
+   "guard": {
+    "level": "ok",
+    "mode": "auto"
+   }
+  }
+ ],
+ "machine": {
+  "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "python": "3.13.18",
+  "cpus": 4,
+  "machine": "x86_64",
+  "cpu": "Intel(R) N95",
+  "ram_gb": 7.6,
+  "wsl": true
+ },
+ "tag": "wsl",
+ "ws": "/home/aneesh/gt_rw",
+ "wall_s": 5.8,
+ "argv": [
+  "b4",
+  "--ws",
+  "/home/aneesh/gt_rw",
+  "--port",
+  "8808",
+  "--runs",
+  "/home/aneesh/gt_rw/artifacts/bench_runs::synth_real",
+  "--counts",
+  "10",
+  "100",
+  "1000",
+  "--out",
+  "/mnt/c/Users/aneesh/work/projects/collection/GT_Research_Workspace/tools/bench/results/b4_wsl.json"
+ ],
+ "when": "2026-11-30 12:44:53"
+}
