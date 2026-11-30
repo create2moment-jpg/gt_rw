@@ -165,11 +165,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--max_lidar_points", type=int, default=120000,
                    help="--no-model: stride-subsample lidar to at most this many points per frame (0 = all)")
     p.add_argument("--lidar_dtype", choices=["f32", "f16"], default="f16", help="--no-model: lidar point dtype")
+    from . import cameras as _cameras
     from . import patches as _patches
     from . import recorder as _recorder
 
     _recorder.add_cli(p)
     _patches.add_cli(p)
+    _cameras.add_cli(p)
     return p.parse_args(argv)
 
 
@@ -584,6 +586,12 @@ def main(argv: list[str] | None = None) -> int:
     hook_level = effective_level(args.level)
     rcfg, pcfg = schema14_options(args)  # schema 1.4 recorder / patches (off unless requested)
     with_points = needs_points(rcfg, pcfg)
+    from . import cameras as cam_mod
+
+    try:  # camera images + calibration (cameras.py): default on at --level standard and above
+        cam_opts = cam_mod.options_from_args(args, default_on=level_rank(hook_level) >= level_rank("standard"))
+    except cam_mod.CameraExportError as e:
+        raise SystemExit(f"invalid camera image options: {e}") from e
 
     # --- isolation (before any torch / reference import) ---------------------------------------------------------
     layout = safety.resolve_layout()  # workspace or integrated (gt_workbench/gtdebug.toml)
@@ -645,6 +653,9 @@ def main(argv: list[str] | None = None) -> int:
 
     from xtorch.nn.module import ModuleState
 
+    from .patches.torch_glue import detect_image_type
+
+    image_hint = detect_image_type(model)  # the model's camera input type (Yuv420Adapter); used for float tensors
     caps: dict[str, dict] = {}
     for tid in selected:
         path, head = heads[tid]
@@ -699,13 +710,16 @@ def main(argv: list[str] | None = None) -> int:
             writer.add_note(n)
         with open(run_dir / "_env" / f"hook_points__{tid}.json", "w", encoding="utf-8") as fh:
             json.dump([p.__dict__ for p in points], fh, indent=1)
+        cam_exp = cam_mod.CameraExporter(cam_opts, writer.add_note, hint=image_hint)
+        sink = cam_mod.image_sink(writer, cam_exp)  # writes the frame's camera images, then the frame
         caps[tid] = {"hooks": hooks, "writer": writer, "task": sd_tasks[tid], "counters": {}, "temporal": True,
-                     "explain": explain, "tap": tap, "recorder": None, "prev_sel": None}
+                     "explain": explain, "tap": tap, "recorder": None, "prev_sel": None, "cameras": cam_exp,
+                     "sink": sink}
         if rcfg.enabled:
             from .recorder.core import FlightRecorder
             from .recorder.triggers import build_triggers
 
-            caps[tid]["recorder"] = FlightRecorder(rcfg, build_triggers(rcfg.triggers), sink=writer.write_frame,
+            caps[tid]["recorder"] = FlightRecorder(rcfg, build_triggers(rcfg.triggers), sink=sink,
                                                    event_sink=writer.write_event)
             writer.add_note(f"flight recorder: {json.dumps(rcfg.manifest_params())}, triggers "
                             f"{[t.id for t in caps[tid]['recorder'].triggers]}")
@@ -758,7 +772,7 @@ def main(argv: list[str] | None = None) -> int:
                 max_gt_cls = max(max_gt_cls, normalise_gt_classes(gt))
                 ego_fields: dict | None = None
                 ego_checks: dict = {}
-                pindex, kinds = None, {}
+                pindex, kinds, clouds = None, {}, {}
                 if with_points:
                     from .points import PointIndex
                     from .sensor_export import batch_clouds
@@ -769,6 +783,8 @@ def main(argv: list[str] | None = None) -> int:
                     pindex = {k: PointIndex(v[1]) for k, v in clouds.items()}
                     kinds = {k: sensor_specs[k]["kind"] for k in clouds if sensor_specs.get(k)}
                 sid = seq_ids[seq_name]
+                cam_views = None  # decoded + encoded once per frame, shared by the tasks
+                radar_pts = {k: v[1] for k, v in clouds.items() if kinds.get(k) == "radar"} or None
                 for tid, c in caps.items():
                     hooks, writer = c["hooks"], c["writer"]
                     head_out = preds[backend.name][tid]
@@ -806,6 +822,16 @@ def main(argv: list[str] | None = None) -> int:
                     if c["tap"] is not None:  # schema 1.4 feature patches
                         tensors.update(patch_tensors(pcfg, c["tap"], raw, frame, tensors, writer.model, pindex,
                                                      kinds, sensor_specs))
+                    if cam_opts.enabled:  # after explain / patches: they index the model cameras (C axis)
+                        if cam_views is None:
+                            cam_views = c["cameras"].extract(batch)
+                        else:
+                            c["cameras"].adopt(cam_views)
+                        cams, pending, cam_checks = c["cameras"].frame(cam_views, gt, radar_pts,
+                                                                       model_cameras=frame.get("cameras") or [])
+                        frame["cameras"] = cams
+                        frame[cam_mod.PENDING_KEY] = pending
+                        frame["capture_checks"]["cameras"] = cam_checks
                     idx = c["counters"].get(sid, 0)
                     c["counters"][sid] = idx + 1
                     if c["recorder"] is not None:  # schema 1.4 flight recorder decides what is written
@@ -817,7 +843,7 @@ def main(argv: list[str] | None = None) -> int:
                         c["prev_sel"] = frame.get("memory_selected_slots")
                         c["recorder"].push(ctx, frame, tensors, timestamp_ns=ts)
                     else:
-                        writer.write_frame(sid, idx, timestamp_ns=ts, frame=frame, tensors=tensors)
+                        c["sink"](sid, idx, timestamp_ns=ts, frame=frame, tensors=tensors)
                     if (n_frames + 1) % 10 == 0:
                         writer.flush_manifest()
                     del raw, frame, tensors, head_out
@@ -843,6 +869,8 @@ def main(argv: list[str] | None = None) -> int:
                     c["writer"].add_note(f"explain parameter guard: sha256 start == end: {same} ({end[:16]})")
                     if not same:
                         print("ERROR: head parameters changed during the explain capture", file=sys.stderr)
+            c["writer"].update_model(camera_export=c["cameras"].manifest())
+            c["cameras"].finish_notes()
             c["writer"].add_note(f"frames captured: {n_frames} in {time.time() - t0:.1f}s")
             cap_note = wall_cap_note(args)
             if cap_note:

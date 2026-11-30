@@ -22,7 +22,7 @@ This is the contract between capture (`adapters/capture`), analysis (`backend/`)
   frames/<seq_id>/<frame_index:06d>.json
   tensors/<seq_id>/<frame_index:06d>.bin
   tensors/<seq_id>/<frame_index:06d>.idx.json
-  images/<seq_id>/<frame_index:06d>/<camera_id>.png      (optional)
+  images/<seq_id>/<frame_index:06d>/<camera_id>.png      (optional; .jpeg also accepted, see "Camera images")
 ```
 
 ## manifest.json
@@ -81,6 +81,13 @@ This is the contract between capture (`adapters/capture`), analysis (`backend/`)
 }
 ```
 `detections` are the model's decoded top-K (K = 256 in the GT config, F-01) **without** a score threshold. Thresholding is a UI/analysis parameter.
+
+### Camera images (optional; capture `gtdebug_capture/cameras.py`, `adapters/loomy_direct`)
+- `cameras[].image`: run-relative path of an 8-bit RGB `.jpeg` or `.png`, or null. The frontend scales the image to `image_size`; the capture writes the calibration for the stored image (downscaled images get scaled intrinsics: `fu·s`, `u0' = (u0 + 0.5)·s − 0.5`).
+- `cameras[].model`: `cylindrical` or `deformed_cylinder` (`intrinsics.cut_angle` in radians, > 0). Frame cameras carry the full calibration every frame (constant per recording in practice).
+- Extra optional fields (ignored by readers): `input_id`, `view` (index within the input), `native_size` (loader image size), `image_scale` [sx, sy], `extrinsics_source`, `image_view` (model captures: the batch view whose image a model camera shows), `image_timestamp_ns`.
+- Model captures list the model's cameras first (the `C` axis, `model.cameras`), then batch views that are not the same camera; `--no-model` exports list all views in `model.cameras` and as `kind: camera` sensors.
+- `capture_checks.cameras` (frame) and `manifest.model.camera_export` (options, encoder, views, bytes per frame, `projection_check`): GT boxes in each camera's field projected with the written calibration; `flag` `suspect` when < 50 % land in the image.
 
 ## Tensor index (`*.idx.json`) and blob (`*.bin`)
 
@@ -227,6 +234,7 @@ K may differ per frame (and be 0, shape `[0, F]`). f16 halves the size (resoluti
 | `.../stats/hist`, `.../stats/scatter` | histogram / 2D binned scatter of any raw or derived field, `group`, `where`, `scope=frame\|seq`, `curve=static` |
 | `fields`, `hints` | field catalogue; `knowledge/sensor_hints.json` |
 | `.../summary` | per-sensor counts, ego motion, ground model, static boundary |
+| `runs/{run}/health [seq, frame]`, `runs/{run}/health/sequence [seq, max_frames]` | sensor health of a frame (rows per sensor / radar device / camera / ego / GT, items ok/warn/fail) and the per-frame strip of a sequence (features/sensor_health.md) |
 
 ## Schema 1.3: explain
 

@@ -99,10 +99,11 @@ unverified until V1-V3 pass there.
 | `gtdebug_capture/run_capture.py` | CLI: build model like evaluate.py, temporal loop, write bundle | yes (lazy) |
 | `gtdebug_capture/equivalence.py` | V1 (hooks on/off), V2 (shapes), V3 (projection vs grid_sample input); with `--level explain` also the explain replays and the loss-forward assignment check | yes (lazy) |
 | `gtdebug_capture/explain/` | schema 1.3 explain capture (EXPLAIN_DESIGN §2): `scoring`, `matching`, `contrib`, `dn`, `attrib` (pure bookkeeping + lazy torch glue), `runtime` (hooks, per-frame finishing), `report` (bundle checks, stdlib) | glue only (lazy) |
-| `EXPLAIN_VALIDATION.md` | GPU-machine checklist for the explain capture (E0-E7) and the recorder / patches (R, P) | - |
+| `EXPLAIN_VALIDATION.md` | GPU-machine checklist for the explain capture (E0-E7), the recorder / patches (R, P) and camera images (C) | - |
 | `gtdebug_capture/recorder/` | schema 1.4 flight recorder: `__init__` (config, CLI, TOML), `triggers` (all triggers, config-agnostic), `core` (ring buffer, windows, in-order emission) | no |
 | `gtdebug_capture/patches/` | schema 1.4 feature patches: `__init__` (config, CLI, specs, slot selection, size bound), `extract` (crops, fm / BEV / radar patches), `torch_glue` (image + native feature-map taps, YUV->RGB) | glue only (lazy) |
 | `gtdebug_capture/egomotion.py` | ego pose / motion / relative pose from the batch `EgoMotionData`, consistency with the model's rel_odometry | no |
+| `gtdebug_capture/cameras.py` | camera images + calibration from the batch `MultiViewFrameData` (ids, loader-adjusted intrinsics, downscale, YUV/RGB -> RGB8, JPEG/PNG, projection check); `--no-model` and model captures | glue only (lazy) |
 | `gtdebug_capture/points.py` | point grid index, points-in-box counts (triggers, patches) | no |
 | `gtdebug_capture/schema14.py` | schema 1.4 bundle checks (recorder, patches, ego, live files); part of `explain.report` | no |
 
@@ -352,7 +353,7 @@ N = 1152 slots, L = 4, C = 5 cameras, M = 7 feature maps, K = 8, E = 512.
     memory (F-32) is a second, implicit death mechanism visible through `memory_selected_slots`.
 15. `--sequences N` only stops early once all N sequences are complete; otherwise the loader is read to the end.
 16. Batch size must be 1 (enforced).
-17. PNG camera images are not exported by `run_capture` yet (the writer supports pass-through).
+17. Camera images + calibration (`cameras.py`, `--images`) are tested with fakes only; first GPU run: `EXPLAIN_VALIDATION.md` C.
 18. **Config-agnostic parts are unverified on a GPU as well.** Multi-task discovery, the radar count, P > 1 hooks,
     `_attention_predictor` weights and the camera focal-head decoding are written against the code only.
 19. **Release configs as built today** use `cross_attn_compute_weights=False` and P = 1

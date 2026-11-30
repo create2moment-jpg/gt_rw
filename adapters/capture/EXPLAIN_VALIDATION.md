@@ -214,3 +214,49 @@ radar rows (`p.bev.radar_n` > 0 near radar-visible objects) have the fields of `
 
 P5. **Size and time.** Bundle bytes per frame ≤ `max_bytes_per_frame` + the level's size; note seconds/frame (crops
 use `grid_sample` per sample and camera; S·L·C calls per frame).
+
+## C: cameras (images + calibration, `gtdebug_capture/cameras.py`) — GPU machine
+
+Tested on the workstation with fakes only (tests/capture/test_cameras.py: list path, stdlib PNG, fake JPEG). The torch
+path (`to_rgb8_torch`, `torchvision.io.encode_jpeg`), the real `MultiViewFrameData` and the real calibration are
+unverified until these steps pass.
+
+C0. **Export.** `sh commands/52_sensors_remote_config.sh` (trifocal 1v5r, `--no-model`; the capture version is bumped
+to 0.5.0 so the earlier export is not reused, else `FORCE_EXPORT=1`). Expect in `manifest.model.camera_export`:
+`format` `jpeg` with `encoder` `torchvision.io.encode_jpeg` (else PIL / `stdlib png`), `views` = `fc1`,
+`fc1_trifocal_cnn_far`, `fc1_trifocal_cnn_mid`, `fc1_trifocal_cnn_wide` with `layout` `CHW`, `color.color` `rgb`
+(uint8 RGB loaders) and `native_size` fc1 2304×1280, far 1152×640, mid 1408×512, wide 1152×640 (W×H;
+loomy/config/input.py:100-183). `bytes_per_frame_mean` ≈ 0.8–1.5 MB. No note `not exported` / `dummy calibration`
+except for genuinely missing views. Report the notes if a view is missing.
+
+C1. **Colours and orientation.** Open the run in the Sensor Player: every view shows a natural-colour, upright,
+not mirrored image (a mirrored image = HWC/CHW or W/H swapped; green/magenta cast = a YUV tensor treated as RGB, then
+report `views[].color` and the tensor dtype / max).
+
+C2. **Projection by eye.** In the Sensor Player, GT boxes and radar points must sit on the objects in every view:
+- `fc1`: boxes on the cars across the whole width; the horizon line of the points matches the image.
+- `fc1_trifocal_cnn_wide`: same as `fc1` at half resolution.
+- `fc1_trifocal_cnn_mid` / `_far`: zoomed crops; a far car must be boxed in `far` at the same object as in `wide`
+  (crop offsets are in the loader-adjusted intrinsics; an offset of the whole overlay = the crop principal point).
+- A constant ~0.5 px offset is expected at most (loader pixel-centre convention, `scale_crop_intrinsics`).
+Take one screenshot per view of a frame with several GT cars.
+
+C3. **Projection check numbers.** Notes `camera projection check <id>: N% of M GT boxes ...`: expect ≥ 80 % for
+`fc1` / `wide` / `mid`; `far` may be lower only through few boxes (`few`). A `WARNING ... calibration looks wrong`
+note (< 50 %) means the extrinsics convention or intrinsics do not match the image: report
+`frames/<seq>/000000.json` `cameras[]` (R, t, intrinsics, image_size, native_size) and the tensor shapes.
+
+C4. **Other inputs** (only if used): GT config `--no-model` (`sparse_detection_temporal_ground_truth_loomy`):
+`tv_front|tv_left|tv_right|tv_rear` deformed cylinder (`intrinsics.cut_angle` > 0 rad, 1536×1536) + `fc1`; boxes on the
+cars also near the top / bottom of the TV images (deformed part). A YUV444 config: `views[].color` `yuv444`,
+`rgb_conversion` `reference Yuv2Rgb(10->8)`. A `*_QC` (NV12) input: the note about the NV12 intrinsics scaling
+(multiview_loader.py:332) — check C2 carefully, the loader may scale the intrinsics by 2/3.
+
+C5. **Model capture.** `--level standard --max_frames 5` on the trifocal 1v5r checkpoint: frame cameras start with
+the model cameras (unchanged ids / calibration; `image_view` set) followed by the batch views whose calibration
+differs; `manifest.model.camera_export.model_camera_links` says which model camera took which image and whether the
+calibrations agree (`camera_fc1_0` vs `fc1_trifocal_cnn_wide` or `fc1`). With `--recorder`, background frames have
+`image: null` and no files under `images/<seq>/<index>/`. With `--level minimal` no images unless `--images`.
+
+C6. **Size and time.** `du -sh images/` / frames ≈ `bytes_per_frame_mean`; note seconds/frame with and without
+`--no-images` (decode + downscale + JPEG runs on the capture device; PNG is much slower and larger).

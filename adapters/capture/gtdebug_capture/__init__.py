@@ -7,7 +7,8 @@ Schema-1.3 explain capture: ``explain`` (pure bookkeeping, stdlib-tested; torch 
 Schema-1.4 (off by default): ``recorder`` (flight recorder: triggers, ring buffer, windows), ``patches`` (feature
 patches at the sampling points; ``patches.torch_glue`` lazy torch), ``egomotion`` (ego motion from the batch
 EgoMotionData), ``points`` and ``schema14`` (bundle checks), all stdlib except the glue.
+Camera images + calibration from the batch (``cameras``; stdlib list path, torch / torchvision lazily).
 """
 
-CAPTURE_CODE_VERSION = "gtdebug_capture 0.4.0"
+CAPTURE_CODE_VERSION = "gtdebug_capture 0.5.0"  # 0.5: camera images + calibration (cameras)
 SCHEMA_VERSION = "1.1.0"

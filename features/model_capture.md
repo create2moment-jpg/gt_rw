@@ -52,6 +52,26 @@ the input images (converted from the loader's YUV / RGB format), the feature-map
 BEV occupancy and the radar points around the sampling point. Caps: `--patch-max-slots` (16), `--patch-cam-px` (96),
 `--patch-R` (48), `--patch-r` (9), `--patch-bev-m` (8 m), `--patch-radar-k` (32); about 1.9 MB/frame for 4 cameras.
 
+## Camera images and calibration
+Every camera input of the batch (`MultiViewFrameData`: images, loader-adjusted intrinsics, extrinsics, camera model)
+is written as its own camera view: `images/<seq>/<index>/<camera>.jpeg` (or `.png`) and a frame camera with
+`model`, `intrinsics` (+ `cut_angle` for the deformed-cylinder TV cameras), `R`, `t`, `image_size`, `input_id`,
+`view`, `native_size`, `image_scale`. Ids: `tv_front|tv_left|tv_right|tv_rear` (CAMERA_TV, 4 views), `fc1`
+(CAMERA_FC1), `fc1_trifocal_cnn_far|_mid|_wide` (the trifocal crops, each with its own calibration). The Sensor Player
+draws them with GT boxes and points; nothing changes in the backend or frontend.
+- Flags (model capture and `--no-model`): `--images` / `--no-images` (default on for `--no-model`, on for model
+  captures at `--level standard` and above), `--image-max-px N` (long side, default 1920, `0` = native; the
+  intrinsics are scaled with the loader's convention so projections match the stored image), `--image-format
+  auto|jpeg|png` (auto = `torchvision.io.encode_jpeg`, else PIL, else stdlib PNG), `--image-jpeg-quality` (90).
+- Model captures keep `model.cameras` (the C axis of the camera tensors) unchanged; a model camera gets the image of
+  the batch view with the same input id and index (`image_view`), and the batch view is listed separately when its
+  calibration differs from the model's (e.g. the GT head maps the deformed TV cylinder to a plain cylinder).
+- Projection check per frame (`capture_checks.cameras`) and per run (`manifest.model.camera_export.projection_check`,
+  notes): fraction of GT boxes in a camera's field that land in the image; < 50 % flags the camera as `suspect`.
+- Size (JPEG q90, estimate): trifocal 1v5r (fc1 1920×1067 + far/wide 1152×640 + mid 1408×512) ≈ 0.8–1.5 MB/frame;
+  GT config (4 TV 1536² + fc1) ≈ 2.5–4 MB/frame; PNG ≈ 5–8× more. The exact mean / max go to
+  `manifest.model.camera_export.bytes_per_frame_mean|max`.
+
 ## Ego motion
 Ego pose, velocity and yaw rate come from the batch's `EgoMotionData` (Loomy odometry) for model captures and
 `--no-model` exports (`frame.ego_motion`, `frame.rel_ego`); model captures check it against the model's relative
@@ -74,7 +94,8 @@ Expect bit-identical outputs. It also checks shapes (V2) and projections (V3).
 - **Not yet run on a real model** (no torch/GPU on the workstation); expect a debugging pass on the first run.
 - Batch size 1; eval mode only (DN is shown through the explain replay, not a training step).
 - The explain capture is also not yet run on a real model (`EXPLAIN_VALIDATION.md` lists the first-run checks).
-- Camera images are not exported as PNGs; only patch crops (schema 1.4) are stored.
+- Camera images + calibration (`gtdebug_capture/cameras.py`) are tested with fakes only; GPU-machine checks in
+  `EXPLAIN_VALIDATION.md` section C.
 - Recorder and patches are not yet run on a real model (`EXPLAIN_VALIDATION.md` sections R and P).
 - See the "Known limitations" list in `adapters/capture/README.md`.
 

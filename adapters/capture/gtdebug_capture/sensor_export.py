@@ -4,6 +4,8 @@ What is written per frame (schemas/README.md, "Schema 1.2: sensor data"):
   - ``s0.<sensor>.points`` [K, F]: every point field **as loaded**, padding rows (NaN xyz) removed, field names in
     ``manifest.model.sensors[].fields`` (x, y, z, then the loader's feature names in order)
   - GT boxes (``extract_gt``, the same code as model captures), empty when the split has no labels
+  - camera images + calibration of every camera input of the batch (``cameras.py``; ``--no-images`` turns it off),
+    ``manifest.model.cameras`` / camera ``sensors`` entries / ``camera_export`` as adapters/loomy_direct writes them
   - no detections, no query tensors; ``manifest.model`` is a minimal placeholder (1 slot, 1 layer) so readers that
     expect a model block still load the bundle, and ``manifest.source.kind = "sensor_export"``
 
@@ -107,8 +109,9 @@ def placeholder_model(classes: Sequence[str], bev_range: dict | None, config_nam
 
 
 def write_sensor_frame(writer: Any, seq_id: str, index: int, timestamp_ns: int, gt: list, ego_pose: Any,
-                       clouds: dict[str, tuple], extra: dict | None = None) -> dict:
-    """One frame: GT + ``s0.<sensor>.points`` tensors.
+                       clouds: dict[str, tuple], extra: dict | None = None, sink: Any = None) -> dict:
+    """One frame: GT + ``s0.<sensor>.points`` tensors (+ camera views via ``extra``: ``cameras`` and the pending
+    images of ``cameras.PENDING_KEY``, written by ``sink`` = ``cameras.image_sink(writer, exporter)``).
 
     ``clouds`` = {sensor_id: (dtype f32|f16, rows[, width])}; width (number of fields) keeps an empty cloud [0, F].
     """
@@ -130,7 +133,8 @@ def write_sensor_frame(writer: Any, seq_id: str, index: int, timestamp_ns: int, 
     if ego_pose is not None:
         frame["ego_pose"] = ego_pose
     frame.update(extra or {})
-    return writer.write_frame(seq_id, index, timestamp_ns=timestamp_ns, frame=frame, tensors=tensors or None)
+    write = sink if sink is not None else writer.write_frame
+    return write(seq_id, index, timestamp_ns=timestamp_ns, frame=frame, tensors=tensors or None)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -227,7 +231,20 @@ def export_main(args: Any) -> int:
         writer.add_note(n)
     writer.add_note("run_capture --no-model: sensor points as loaded by the config's Loomy data module; no model, "
                     "no detections; ego_pose / ego_motion / rel_ego from the batch EgoMotionData (schema 1.4); "
-                    "camera calibration not exported")
+                    "camera images + calibration from the batch MultiViewFrameData (cameras.py) unless --no-images")
+    from . import cameras as cam_mod
+
+    cam_exp = cam_mod.CameraExporter(cam_mod.options_from_args(args, default_on=True), writer.add_note)
+    sink = cam_mod.image_sink(writer, cam_exp)
+
+    def model_block(classes_now: list[str]) -> dict:
+        views = list(cam_exp.views.values())
+        m = placeholder_model(classes_now, None, args.config_name,
+                              [v for v in specs.values() if v] + cam_mod.sensor_specs(views))
+        m["cameras"] = cam_mod.manifest_cameras(views)
+        m["camera_export"] = cam_exp.manifest()
+        return m
+
     from .egomotion import FrameEgo
 
     ego = FrameEgo(fallback=None, preferred_keys=[getattr(InputDataId, "ODOM", None)])
@@ -261,13 +278,17 @@ def export_main(args: Any) -> int:
                 ts = int(ego_fields["ego_motion"]["timestamp_ns"])
             idx = counters.get(sid_seq, 0)
             counters[sid_seq] = idx + 1
-            write_sensor_frame(writer, sid_seq, idx, ts, gt, ego_fields.get("ego_pose"), clouds,
-                               {"source_frame_idx": src_idx,
-                                **{k: v for k, v in ego_fields.items() if k != "ego_pose"}})
+            views = cam_exp.extract(batch)
+            radar_pts = {k: v[1] for k, v in clouds.items() if (specs.get(k) or {}).get("kind") == "radar"}
+            cams, pending, cam_checks = cam_exp.frame(views, gt, radar_pts)
+            extra = {"source_frame_idx": src_idx, **{k: v for k, v in ego_fields.items() if k != "ego_pose"}}
+            if cams:
+                extra.update({"cameras": cams, cam_mod.PENDING_KEY: pending,
+                              "capture_checks": {"cameras": cam_checks}})
+            write_sensor_frame(writer, sid_seq, idx, ts, gt, ego_fields.get("ego_pose"), clouds, extra, sink=sink)
             n += 1
             if n % 10 == 0:
-                writer.update_model(**placeholder_model(cover_classes(classes, max_cls), None, args.config_name,
-                                                         [v for v in specs.values() if v]))
+                writer.update_model(**model_block(cover_classes(classes, max_cls)))
                 writer.flush_manifest()
     finally:
         try:
@@ -280,8 +301,8 @@ def export_main(args: Any) -> int:
                     break
         except Exception as e:
             writer.add_note(f"classes not resolved: {type(e).__name__}: {e}")
-        writer.update_model(**placeholder_model(cover_classes(classes, max_cls), None, args.config_name,
-                                                         [v for v in specs.values() if v]))
+        writer.update_model(**model_block(cover_classes(classes, max_cls)))
+        cam_exp.finish_notes()
         writer.add_note(f"frames exported: {n}")
         from .run_capture import wall_cap_note
         cap_note = wall_cap_note(args)

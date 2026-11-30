@@ -7,6 +7,7 @@ Layout written::
     <run_dir>/tensors/<seq_id>/<index:06d>.bin
     <run_dir>/tensors/<seq_id>/<index:06d>.idx.json
     <run_dir>/images/<seq_id>/<index:06d>/<camera_id>.png      (optional, PNG pass-through)
+    <run_dir>/images/<seq_id>/<index:06d>/<camera_id>.jpeg     (optional, capture camera images; cameras.py)
     <run_dir>/progress.json, <run_dir>/frames.jsonl              (optional, ``live=True``; schema 1.4)
     <run_dir>/events.jsonl                                       (optional, flight recorder; schema 1.4)
 
@@ -53,6 +54,7 @@ DTYPES: dict[str, tuple[str, int]] = {
 _TYPESTR_ALIASES = {"|u1": "u8", "<u1": "u8", "<i4": "i32", "<f2": "f16", "<f4": "f32"}
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_.\-]+$")
 _PNG_SIG = b"\x89PNG\r\n\x1a\n"
+_JPEG_SIG = b"\xff\xd8\xff"
 _F16_MAX = 65504.0
 
 
@@ -348,6 +350,20 @@ class BundleWriter:
                     raise BundleError(f"{src} is not a PNG")
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dst)
+        return rel
+
+    def write_image_bytes(self, seq_id: str, index: int, camera_id: str, data: bytes, ext: str) -> str:
+        """Encoded camera image (``ext`` jpeg | png, signature checked) -> ``images/<seq>/<index:06d>/<camera>.<ext>``
+        (atomic). Returns the relative path."""
+        _check_id(seq_id, "seq_id")
+        _check_id(camera_id, "camera_id")
+        sig = {"png": _PNG_SIG, "jpeg": _JPEG_SIG}.get(ext)
+        if sig is None:
+            raise BundleError(f"unsupported image extension {ext!r} (jpeg | png)")
+        if bytes(data[:len(sig)]) != sig:
+            raise BundleError(f"image bytes are not a {ext.upper()}")
+        rel = f"images/{seq_id}/{int(index):06d}/{camera_id}.{ext}"
+        _atomic_write_bytes(self.run_dir / rel, bytes(data))
         return rel
 
     def write_frame(
