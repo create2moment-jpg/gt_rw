@@ -129,6 +129,13 @@ How to integrate: [../integration_package/README.md](../integration_package/READ
   - Lint and type checks run in the pre-commit hook.
 - **Blocked on:** B3, the owner's approval of the package list in §5. T0 is the cheapest and safest first step.
 - **Quarterly:** re-check the landscape and the "why not X?" register (next 2027-02-28).
+- **Re-validated 2026-11-30** (decision 0003 §7). All verdicts still hold, and two gaps are new:
+  - `loomy_direct` decodes Parquet and Delta by hand, while Loomy itself uses pyarrow/deltalake/DuckDB. The hand
+    decoder rejects ZSTD, LZ4 and deletion vectors.
+  - The W24 remote sources and memory probing should use fsspec/adlfs (or the DuckDB azure/delta extensions) and
+    psutil.
+- **Order:** U1-U6, with no edits to files that have another session's uncommitted work. Next: **U1** (pyarrow +
+  deltalake behind `loomy_direct`, stdlib fallback, equivalence test), which collides with nothing in flight.
 
 ### W12. Sensor player (owner request 2026-11-29) ✅ (synthetic, `bb4c73f`)
 - **Scope:** a player for Loomy data: radar/lidar points with every property, 3D labels, point and box inspection, colour/filter by any field, field statistics, and interpretation hints (radar RCS / Doppler / velocity, lidar intensity / reflectivity). Data enters via `run_capture --no-model` sensor export (schema 1.2). Design: `docs/architecture/EVIDENCE_PLATFORM_DESIGN.md` §1.

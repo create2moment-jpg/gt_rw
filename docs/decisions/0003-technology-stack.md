@@ -4,7 +4,7 @@
   more powerful and stable"). The upgrades need blocker **B3** (approval to download packages) to be lifted.
 - **Changes to the reference:** none.
 - **Landscape checked:** 2026-11-29. Versions come from the PyPI, npm and GitHub registries on that date.
-  **Next review:** 2027-02-28 (quarterly).
+  **Re-validated:** 2026-11-30 against the changed code base (§7). **Next review:** 2027-02-28 (quarterly).
 
 ## 1. Honest current state
 
@@ -165,3 +165,63 @@ the schema round-trips are the acceptance gate.
 | ty, Oxlint, granian, Lance | Watch | Strong but either beta or not needed yet; re-checked each quarter |
 
 New questions: add a row, give the verdict, and update §3 if the verdict changes a choice.
+
+## 7. Re-validation 2026-11-30 (owner: "the codebase has changed a lot; is this evaluation still valid, and can we upgrade without affecting ongoing tasks?")
+
+### 7.1 What changed since §1
+- **Volume:** 11 commits since this record, plus about 1,700 uncommitted lines in 46 files from another session.
+  Hand-written non-test code grew from ~35k to **~54k lines**: backend 21.8k, frontend 19.8k, adapters 12.5k.
+- **Real data:** `adapters/loomy_direct` reads the reference's real Loomy test data. It does so with **hand-written
+  stdlib decoders** for Parquet (Thrift compact, dictionary/RLE, v1/v2 pages), Snappy, LZF, PCD and the Delta log.
+- **numpy** 2.5.5 became a runtime dependency (owner-approved; lidar frames went from about 3 s in pure Python).
+  It has a stdlib fallback and an equivalence test. This is the first part of T1, and it sets the pattern for
+  every later step.
+- **In flight (uncommitted):**
+  - W24 data cache and resources: content-addressed disk cache, LRU accountant, prefetcher, source adapters
+    (remote ADLS planned), system memory through ctypes.
+  - W27 training probe.
+  - Player speed-ups, including a hand-written WebGL point renderer (`glPoints.js`), a frame buffer and playback.
+  - numpy kernels.
+- **Remote use over SSH tunnels** (`tools/remote/serve.sh`).
+
+### 7.2 Verdicts: still valid?
+| Area | Verdict | Why |
+|---|---|---|
+| Python tooling (T0) | ✅ Valid, done | uv, ruff, Pyrefly, pytest and hypothesis are in place; the new code is checked by the ratchets |
+| FastAPI + Pydantic (T1) | ✅ Valid, stronger | Remote use and background prefetch favour an async server with streaming responses. Pydantic is already in the reference's Loomy stack |
+| numpy (T1) | ✅ Adopted | See above |
+| **Parquet / Delta reading** | ⚠ **New gap: highest priority** | Loomy itself depends on **pyarrow, deltalake and DuckDB** (`loomy/requirements.txt`). The hand-written reader rejects ZSTD, LZ4, BROTLI and Delta deletion vectors, which are common in production lakes. Remote production data may therefore fail to load, so this is a correctness and coverage risk, not only style. Adopt **pyarrow 26 + deltalake 1.7** (Apache-2.0) behind the same `loomy_direct` functions, keep the stdlib reader as fallback, and prove equivalence on the test data |
+| DuckDB (T2) | ✅ Valid, stronger | Loomy uses DuckDB with its `azure`, `delta` and `httpfs` extensions. That covers W24's remote ADLS + Delta source with the same tool the reference uses. Version: the team pins DuckDB 1.4.3 (extension alignment). Use 1.4.x wherever queries must also run in the team environment; 2.0.x LTS only for workspace-local caches |
+| **Remote sources and caching (W24)** | ⚠ **New area, not in §3** | **Adopt:** **fsspec 2026.9 + adlfs** (or **obstore** 0.12, Rust object_store, Watch) for remote reads, and **psutil 7.2** for system memory instead of ctypes. **Keep hand-written:** the content-addressed store and RAM accountant. They are small and domain-specific (Loomy digests), and the mature alternative `diskcache` has had no release since 2023-08 |
+| Compression codecs | ⚠ New | Covered by pyarrow. If any codec is still decoded outside Parquet: **cramjam 2.14** (MIT; snappy, lz4, zstd, brotli) instead of hand-written Snappy/LZF |
+| Point clouds (PCD) | ✅ Hand-written is acceptable | The PCD format is small. **pypcd4 1.5** is the maintained reader if more variants appear |
+| safetensors / Zarr bundle format (T2) | ✅ Valid, costlier | Producers grew (capture levels, recorder, patches, probe, Loomy export, schema 1.4). Do it as schema 2.0 with a 1.x reader, last |
+| React/Vite/TS + three.js/deck.gl (T3) | ✅ Valid, stronger | `glPoints.js` and `OrbitView.js` re-implement what three.js `Points` / deck.gl `PointCloudLayer` provide. Acceptable as interim speed-ups |
+| Rerun, FiftyOne, MLflow (T4) | ✅ Valid | W27 training probe: keep its own capture format, and keep the MLflow reader as the link to Azure ML run history |
+
+### 7.3 Can we upgrade without affecting ongoing work? Yes, with these rules
+1. **Never edit a file with another session's uncommitted changes.** Each step starts with `git status` on its
+   files and waits for that work to be committed.
+2. **Additive behind existing interfaces, with fallback** (the numpy pattern): the new library is a fast or
+   complete path inside the same function. The stdlib path stays, and an equivalence test compares the two.
+   Callers do not change.
+3. **Parallel, not in place, for frameworks** (strangler):
+   - FastAPI runs the same `App` on a second port, and the API contract tests run against both servers.
+   - React lives in a new `web/` folder and calls the same API. The old `frontend/` stays the default until each
+     tab reaches parity.
+   - Once T3 starts, new tabs go to `web/` only, so the target stops moving.
+4. **Gates unchanged:** the full `tools/dev/check.py` stays green, and the lint/type ratchets apply to new code.
+5. **The bundle schema changes last**, in an agreed window, because every producer touches it.
+
+### 7.4 Order (collision risk = overlap with work in flight today)
+| Step | What | Packages | Collision risk |
+|---|---|---|---|
+| **U1** | pyarrow + deltalake path in `loomy_direct` (`parquet.py`, `delta.py`), stdlib fallback, equivalence test on the real test data | pyarrow, deltalake | **None**: those files have no pending changes (`dataset.py` is touched only after its pending work lands) |
+| U2 | psutil + fsspec/adlfs (or DuckDB azure/delta) inside W24 `resources/` | psutil, fsspec, adlfs | High now (W24 uncommitted). Hand to W24's owner, or start once it is committed |
+| U3 | DuckDB over Parquet for the evidence platform | duckdb | Low (`evidence/` has no pending changes) |
+| U4 | FastAPI app in parallel with the stdlib server | fastapi, pydantic, uvicorn | Medium (`server.py` pending). Start after commit; it is additive (new module, second port) |
+| U5 | `web/` React app, tab by tab | Node.js LTS + npm packages in §3 | Low for the new folder, but a freeze rule is needed (rule 3) |
+| U6 | Bundle schema 2.0 (Parquet tables, safetensors tensors) | safetensors, zarr | High: every producer; agreed window |
+
+**Recommendation:** start U1 now. It has the most value (production data coverage and correctness), no
+collision, and the reference itself uses the same libraries.
