@@ -134,8 +134,12 @@ How to integrate: [../integration_package/README.md](../integration_package/READ
     decoder rejects ZSTD, LZ4 and deletion vectors.
   - The W24 remote sources and memory probing should use fsspec/adlfs (or the DuckDB azure/delta extensions) and
     psutil.
-- **Order:** U1-U6, with no edits to files that have another session's uncommitted work. Next: **U1** (pyarrow +
-  deltalake behind `loomy_direct`, stdlib fallback, equivalence test), which collides with nothing in flight.
+- **Order:** U1-U6, with no edits to files that have another session's uncommitted work.
+  - **U1 ✅ (2026-11-30):** pyarrow 26.0.1 and deltalake 1.7.0 now sit behind `loomy_direct` (`arrow_engine.py`), with
+    the stdlib fallback kept. They read ZSTD/LZ4/BROTLI and all encodings; deletion vectors, newer protocols and
+    checkpoint-only logs go through deltalake. The equivalence tests pass, including all 13 real Loomy tables row for
+    row.
+  - **Next:** U3 (DuckDB for the evidence platform, no collision). U2 and U4 wait for the W24 work to be committed.
 
 ### W12. Sensor player (owner request 2026-11-29) ✅ (synthetic, `bb4c73f`)
 - **Scope:** a player for Loomy data: radar/lidar points with every property, 3D labels, point and box inspection, colour/filter by any field, field statistics, and interpretation hints (radar RCS / Doppler / velocity, lidar intensity / reflectivity). Data enters via `run_capture --no-model` sensor export (schema 1.2). Design: `docs/architecture/EVIDENCE_PLATFORM_DESIGN.md` §1.
@@ -257,3 +261,11 @@ Live health checks (backend, extensions, runs, real-data sanity, resources, perf
 
 ### W27. Training probe: see the learning process 🔵
 Probe set evaluated at checkpoints / every N steps via the capture adapter (rank 0, eval mode, no grad), optional training-batch snapshots of Hungarian/DN; Training timeline view across steps.
+
+## GPU use (owner questions 2026-11-30)
+
+### W28. Saved head inputs ("eval and save feature maps") ⬜
+Capture encoder outputs and the other head inputs (queries, memory state, odometry) for selected frame ranges into the cache (fp16), so head recompute (What-if, ablations, attribution, DN) is instant and repeatable after restarts, feature maps can be viewed, and head variants can be compared on identical encoder features. Checkpoint download and dataset selection reuse the Loomy browser's code on the model machine (no duplication). Size per frame to be measured by the GPU validation script.
+
+### W29. GPU-aware head replay and hardware profiles ⬜
+VRAM as a managed tier in the ResourceRegistry (GPU → pinned host RAM → disk cache, clear-VRAM action); batched ablation replay (all variants of a detection in one forward); bf16/fp16 autocast and optional torch.compile / CUDA graphs with fp32 equivalence checks; auto-detected hardware profile (VRAM → resident frames, replay batch size, precision). Targets: A6000 48 GB (model server + workbench host) and a 12 GB laptop GPU (head-only replay, browser WebGL).
