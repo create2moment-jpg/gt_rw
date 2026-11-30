@@ -53,8 +53,13 @@ use_model_python() {
 }
 
 run_validation() {
-  echo "+ sh tools/validate/run_validation.sh $*"
-  sh "$WS/tools/validate/run_validation.sh" "$@"
+  start_run
+  case " $* " in
+    *" --out "*|*" --out="*|*" --list "*) ;;
+    *) set -- "$@" --out "$RUN_DIR/report" ;;     # the report lands in the run folder
+  esac
+  echo "+ sh tools/validate/run_validation.sh $*" | tee -a "$LOG"
+  logged sh "$WS/tools/validate/run_validation.sh" "$@"
 }
 
 # reference checkout of this machine: $GTDEBUG_REFERENCE_PATH, else config/reference_project.local.toml
@@ -67,6 +72,72 @@ reference_path() {
     grep -E '^[[:space:]]*path[[:space:]]*=' "$WS/config/reference_project.local.toml" | head -1 \
       | sed -e 's/^[^=]*=[[:space:]]*//' -e "s/^[\"']//" -e "s/[\"'][[:space:]]*\$//"
   fi
+}
+
+# ---------------------------------------------------------------- run folders and logging
+# Every command gets  $COMMAND_RUNS_ROOT/<YYYYmmdd_HHMMSS>_<script>/  with
+#   log.txt (all output, timestamped)  command.txt  env.txt  exit_code   and  $COMMAND_RUNS_ROOT/latest -> it.
+# COMMAND_RUNS_ROOT: env.local.sh or environment; default <workspace>/artifacts/command_runs (git-ignored).
+# A heartbeat line (elapsed time, frames written) is added every HEARTBEAT_S seconds (default 30; 0 = off).
+start_run() {
+  [ -n "${RUN_DIR:-}" ] && return 0
+  COMMAND_RUNS_ROOT="${COMMAND_RUNS_ROOT:-$WS/artifacts/command_runs}"
+  RUN_NAME="$(date +%Y%m%d_%H%M%S)_$(basename "$0" .sh)"
+  RUN_DIR="$COMMAND_RUNS_ROOT/$RUN_NAME"
+  mkdir -p "$RUN_DIR"
+  LOG="$RUN_DIR/log.txt"
+  {
+    echo "date:        $(date '+%Y-%m-%d %H:%M:%S %z')"
+    echo "host:        $(hostname 2>/dev/null || echo ?)"
+    echo "script:      $0"
+    echo "workspace:   $WS ($(git -C "$WS" rev-parse --short HEAD 2>/dev/null || echo no-git))"
+    echo "python:      ${GTVAL_PYTHON:-?}"
+    echo "reference:   $(reference_path)"
+    for _k in SENSOR_CONFIG REMOTE_SPLIT LOCAL_SPLIT LOCAL_DATA_ROOT TRIFOCAL_CHECKPOINT_PATH GT_CHECKPOINT_PATH; do
+      eval "_v=\${$_k:-}"
+      [ -n "$_v" ] && echo "$_k=$_v"
+    done
+  } > "$RUN_DIR/env.txt"
+  ln -sfn "$RUN_DIR" "$COMMAND_RUNS_ROOT/latest" 2>/dev/null || true
+  export RUN_DIR LOG PYTHONUNBUFFERED=1
+  echo "run folder: $RUN_DIR   (log: $LOG)"
+}
+
+_heartbeat() {
+  _t0="$1"
+  while [ ! -f "$RUN_DIR/.done" ]; do
+    sleep "${HEARTBEAT_S:-30}"
+    [ -f "$RUN_DIR/.done" ] && break
+    _fr=""
+    if [ -n "${BUNDLE_DIR:-}" ] && [ -f "$BUNDLE_DIR/frames.jsonl" ]; then
+      _fr=", frames written: $(wc -l < "$BUNDLE_DIR/frames.jsonl" | tr -d ' ')"
+    fi
+    printf '%s [heartbeat] still running: %ss elapsed%s\n' "$(date +%H:%M:%S)" "$(( $(date +%s) - _t0 ))" "$_fr" \
+      | tee -a "$LOG"
+  done
+}
+
+# logged CMD ARGS...: run with output to the console and log.txt (each line timestamped), heartbeat, exit code
+logged() {
+  start_run
+  printf '%s\n' "$*" >> "$RUN_DIR/command.txt"
+  rm -f "$RUN_DIR/.done" "$RUN_DIR/.rc"
+  _start="$(date +%s)"
+  _hb=""
+  if [ "${HEARTBEAT_S:-30}" != "0" ]; then
+    _heartbeat "$_start" &
+    _hb=$!
+  fi
+  { "$@" 2>&1; echo $? > "$RUN_DIR/.rc"; } \
+    | while IFS= read -r _l || [ -n "$_l" ]; do printf '%s %s\n' "$(date +%H:%M:%S)" "$_l"; done | tee -a "$LOG"
+  touch "$RUN_DIR/.done"
+  if [ -n "$_hb" ]; then kill "$_hb" 2>/dev/null || true; fi
+  _rc="$(cat "$RUN_DIR/.rc" 2>/dev/null || echo 1)"
+  rm -f "$RUN_DIR/.rc"
+  echo "$_rc" > "$RUN_DIR/exit_code"
+  printf '%s finished: exit %s after %ss; run folder %s\n' "$(date +%H:%M:%S)" "$_rc" \
+    "$(( $(date +%s) - _start ))" "$RUN_DIR" | tee -a "$LOG"
+  return "$_rc"
 }
 
 # same PYTHONPATH the validator gives its children: the reference */src packages + the workspace adapters
@@ -82,7 +153,21 @@ capture() {
     if [ -d "$_ref/$_s" ]; then _pp="${_pp:+$_pp:}$_ref/$_s"; fi
   done
   _pp="$_pp:$WS/adapters/capture:$WS/adapters/live"
-  echo "+ python -B -m gtdebug_capture.run_capture $*"
+  start_run
+  # the bundle stays in artifacts/runs/<run id> (the workbench lists it there); the run folder links to it
+  _rid=""
+  _prev=""
+  for _a in "$@"; do
+    if [ "$_prev" = "--run_id" ] || [ "$_prev" = "--run-id" ]; then _rid="$_a"; fi
+    _prev="$_a"
+  done
+  if [ -n "$_rid" ]; then
+    BUNDLE_DIR="$WS/artifacts/runs/$_rid"
+    export BUNDLE_DIR
+    echo "$BUNDLE_DIR" > "$RUN_DIR/bundle_path.txt"
+    ln -sfn "$BUNDLE_DIR" "$RUN_DIR/bundle" 2>/dev/null || true
+  fi
+  echo "+ python -B -m gtdebug_capture.run_capture $* --live-progress" | tee -a "$LOG"
   PYTHONPATH="$_pp" GTDEBUG_REFERENCE_PATH="$_ref" PYTHONDONTWRITEBYTECODE=1 \
-    "$GTVAL_PYTHON" -B -m gtdebug_capture.run_capture "$@"
+    logged "$GTVAL_PYTHON" -B -m gtdebug_capture.run_capture "$@" --live-progress
 }

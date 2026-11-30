@@ -19,5 +19,10 @@ export LOCAL_SPLIT="TINY_VAL"       # split for the local commands (tiny_test)
 export SENSOR_CONFIG="sparse_detection_temporal_1v5r_loomy_trifocal"   # or sparse_detection_temporal_ground_truth_loomy
 export SENSOR_FRAMES="20"           # frames per sequence to export
 
+# --- run folders: every command writes <root>/<date_time>_<script>/ with log.txt, command.txt, env.txt,
+#     exit_code (and the validation report / a link to the exported bundle); <root>/latest points to the newest
+# export COMMAND_RUNS_ROOT="/data/gt_workbench/command_runs"   # default <workspace>/artifacts/command_runs
+# export HEARTBEAT_S="30"           # progress heartbeat in seconds (0 = off)
+
 # --- workbench
 # export WORKBENCH_PORT="8765"      # default; a busy port moves to the next free one

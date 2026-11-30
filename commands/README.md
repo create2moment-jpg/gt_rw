@@ -4,6 +4,24 @@ POSIX `sh` scripts with the right options. Machine-specific values go in `comman
 git-ignored: copy `commands/env.example.sh` and edit it once. Extra arguments are passed through. Run the scripts
 with `sh` (or directly), never with `python`.
 
+## Run folders and logs
+
+Every command creates `$COMMAND_RUNS_ROOT/<YYYYmmdd_HHMMSS>_<script>/`. The default root is
+`artifacts/command_runs/`; set `COMMAND_RUNS_ROOT` in `env.local.sh` to use your own folder. Each run folder holds:
+
+| File | Content |
+|---|---|
+| `log.txt` | all output, each line timestamped |
+| `command.txt`, `env.txt` | the exact command; date, host, git commit, python, reference, config/split/checkpoint values |
+| `exit_code` | set when the command ends |
+| `report/` | the validation report (validator commands) |
+| `bundle` | link to the exported run in `artifacts/runs/` (capture/export commands), plus `bundle_path.txt` |
+
+- `$COMMAND_RUNS_ROOT/latest` points to the newest run: `tail -f artifacts/command_runs/latest/log.txt`.
+- A heartbeat line is added every 30 s while a command runs (`HEARTBEAT_S`): elapsed time and frames written so far.
+- The capture prints timestamped phases: config built (with **which data path Loomy reads**, LOCAL or REMOTE),
+  data setup (opening a remote index can take minutes), the first batch, then one line per frame with frames/s.
+
 ## Where the data comes from: the config decides
 
 Loomy reads the paths of the config you name (`--config-name` / `SENSOR_CONFIG`), from that config's

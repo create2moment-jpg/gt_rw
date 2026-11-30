@@ -5,5 +5,6 @@
 use_workspace_python
 set -- --host 127.0.0.1 "$@"
 if [ -n "${WORKBENCH_PORT:-}" ]; then set -- "$@" --port "$WORKBENCH_PORT"; fi
+HEARTBEAT_S=0   # a server runs until stopped; no heartbeat
 echo "+ python -I -B backend/run_backend.py $*"
-exec "$GTVAL_PYTHON" -I -B backend/run_backend.py "$@"
+logged "$GTVAL_PYTHON" -I -B backend/run_backend.py "$@"

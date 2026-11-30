@@ -119,6 +119,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="comma-separated sequence names to keep, or an integer = first N sequences")
     p.add_argument("--max_frames", type=int, default=None, help="max frames per sequence (from its start)")
     p.add_argument("--max_total_frames", type=int, default=None)
+    p.add_argument("--progress-every", "--progress_every", dest="progress_every", type=int, default=1,
+                   help="print a timestamped progress line every N frames (0 = phases only)")
     p.add_argument("--max-wall-s", "--max_wall_s", dest="max_wall_s", type=float, default=None,
                    help="wall-clock cap in seconds: stop cleanly before the next frame once exceeded; the bundle "
                         "is finalized with the frames so far and a note (W31 guard)")
@@ -271,6 +273,7 @@ def build_config(args: argparse.Namespace, run_dir: Path, reference: Path) -> tu
     notes.append("dotlist overrides: " + " ".join(dotlist))
     config = OmegaConf.to_object(config)
     config.finalize()
+    progress(f"config {args.config_name} built; {describe_data_source(config)}")
 
     # eval-path adjustments (same as loomy_browser/utilities.py:485-487 and inference_backends.py:49-51)
     from xcontract.data.definitions.usage import Usage
@@ -405,8 +408,13 @@ def iterate_batches(config: Any, args: argparse.Namespace):
     from xcontract.data.definitions.usage import ValueKey
     from xtorch_usecases.multimodal.modules.data import get_data_module
 
+    progress("creating the data module")
     dm = get_data_module(config)
+    progress(f"Loomy data setup (split {args.split}): opening the dataset index (remote data can take minutes "
+             "before the first frame)")
+    t_setup = time.monotonic()
     dm.setup("predict")
+    progress(f"data setup done in {time.monotonic() - t_setup:.1f} s; waiting for the first batch")
     keep_names: set[str] | None = None
     keep_count: int | None = None
     if args.sequences:
@@ -442,12 +450,38 @@ def iterate_batches(config: Any, args: argparse.Namespace):
                 continue
             per_seq[seq_name] = per_seq.get(seq_name, 0) + 1
             total += 1
+            every = int(getattr(args, "progress_every", 1) or 0)
+            if total == 1 or (every > 0 and total % every == 0):
+                el = time.monotonic() - t_start
+                progress(f"frame {total}: {seq_name}/{frame_idx} (sequence {len(seen)}, {el:.0f} s since setup, "
+                         f"{total / el if el > 0 else 0:.2f} frames/s)")
             yield seq_name, frame_idx, batch
             if args.max_total_frames is not None and total >= args.max_total_frames:
                 break
     finally:
         with contextlib.suppress(Exception):
             dm.teardown("predict")
+
+
+_T0 = time.monotonic()
+
+
+def progress(msg: str) -> None:
+    """Timestamped, flushed progress line (seen live in the console and in commands/ run logs)."""
+    print(f"[capture {time.strftime('%H:%M:%S')} +{time.monotonic() - _T0:7.1f}s] {msg}", flush=True)
+
+
+def describe_data_source(config: Any) -> str:
+    """Which dataset Loomy will read, straight from the built config (no path is decided here)."""
+    lc = getattr(config, "loomy_data_config", None)
+    if lc is None:
+        return "data: no loomy_data_config"
+    local = bool(getattr(lc, "use_local_dataset", False))
+    if local:
+        return (f"data: LOCAL {getattr(lc, 'local_dataset_basepath', '?')} "
+                f"(dataset {getattr(lc, 'local_dataset_name', '?')})")
+    return (f"data: REMOTE {getattr(lc, 'dataset_basepath', '?')} (dataset {getattr(lc, 'dataset_name', '?')}, "
+            f"versions {getattr(lc, 'dataset_version', '?')})")
 
 
 def wall_cap_reached(t_start: float, cap_s: float | None, now: float | None = None) -> bool:

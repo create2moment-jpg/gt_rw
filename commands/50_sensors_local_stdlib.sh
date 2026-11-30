@@ -9,6 +9,9 @@ SPLIT="${STDLIB_SPLIT:-tiny_test}"
 RUN_ID="${STDLIB_RUN_ID:-real_dyo_gt_$SPLIT}"
 set -- --split "$SPLIT" --run-id "$RUN_ID" --overwrite "$@"
 if [ -n "${LOCAL_DATA_ROOT:-}" ] && [ -d "$LOCAL_DATA_ROOT" ]; then set -- --data-root "$LOCAL_DATA_ROOT" "$@"; fi
-echo "+ python -B adapters/loomy_direct/run_export.py $*"
-PYTHONDONTWRITEBYTECODE=1 "$GTVAL_PYTHON" -I -B adapters/loomy_direct/run_export.py "$@"
+start_run
+BUNDLE_DIR="$WS/artifacts/runs/$RUN_ID"; export BUNDLE_DIR
+echo "$BUNDLE_DIR" > "$RUN_DIR/bundle_path.txt"; ln -sfn "$BUNDLE_DIR" "$RUN_DIR/bundle" 2>/dev/null || true
+echo "+ python -B adapters/loomy_direct/run_export.py $*" | tee -a "$LOG"
+PYTHONDONTWRITEBYTECODE=1 logged "$GTVAL_PYTHON" -I -B adapters/loomy_direct/run_export.py "$@"
 echo "open it: sh commands/60_workbench.sh   then the Sensor Player tab, run $RUN_ID"

@@ -218,6 +218,7 @@ def export_main(args: Any) -> int:
     safety.assert_bytecode_disabled()
     config, notes = build_config(args, run_dir, reference)
     writer = sensor_writer(run_dir, run_id=run_id, forbidden_roots=[reference, *pythonpath_roots], overwrite=False,
+                          live=bool(getattr(args, "live_progress", False)),
                           source={"kind": "sensor_export", "config_name": args.config_name, "task_id": "sensor_export",
                                   "profile": None, "unsupported_tasks": [], "checkpoint": None,
                                   "checkpoint_sha256": None, "capture_level": "sensors",
