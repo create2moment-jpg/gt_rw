@@ -236,7 +236,10 @@ def export_main(args: Any) -> int:
     taken: set[str] = set()
     seq_ids: dict[str, str] = {}
     counters: dict[str, int] = {}
+    from .convert import cover_classes, normalise_gt_classes
+
     classes: list[str] = []
+    max_cls = -1
     n = 0
     try:
         for seq_name, src_idx, batch in iterate_batches(config, args):
@@ -249,6 +252,7 @@ def export_main(args: Any) -> int:
                 last_seq = seq_name
             clouds = batch_clouds(batch, config, specs, writer.add_note, args.max_lidar_points, args.lidar_dtype)
             gt, ts = extract_gt(batch)
+            max_cls = max(max_cls, normalise_gt_classes(gt))  # ignore class -1 -> ignore box; subclass ids covered
             ego_fields, _ = ego.frame_fields(batch, ts)  # schema 1.4: ego pose / motion from EgoMotionData
             if ego.key is None and not ego.missing_noted:
                 writer.add_note("ego motion: no EgoMotionData in the batch; ego_pose stays identity")
@@ -262,7 +266,8 @@ def export_main(args: Any) -> int:
                                 **{k: v for k, v in ego_fields.items() if k != "ego_pose"}})
             n += 1
             if n % 10 == 0:
-                writer.update_model(**placeholder_model(classes, None, args.config_name, [v for v in specs.values() if v]))
+                writer.update_model(**placeholder_model(cover_classes(classes, max_cls), None, args.config_name,
+                                                         [v for v in specs.values() if v]))
                 writer.flush_manifest()
     finally:
         try:
@@ -275,7 +280,8 @@ def export_main(args: Any) -> int:
                     break
         except Exception as e:
             writer.add_note(f"classes not resolved: {type(e).__name__}: {e}")
-        writer.update_model(**placeholder_model(classes, None, args.config_name, [v for v in specs.values() if v]))
+        writer.update_model(**placeholder_model(cover_classes(classes, max_cls), None, args.config_name,
+                                                         [v for v in specs.values() if v]))
         writer.add_note(f"frames exported: {n}")
         from .run_capture import wall_cap_note
         cap_note = wall_cap_note(args)

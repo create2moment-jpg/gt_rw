@@ -603,7 +603,7 @@ def main(argv: list[str] | None = None) -> int:
 
     import torch
 
-    from .convert import EgoPoseTracker
+    from .convert import EgoPoseTracker, cover_classes, normalise_gt_classes
     from .hooks import CaptureHooks
 
     safety.assert_bytecode_disabled()
@@ -730,6 +730,7 @@ def main(argv: list[str] | None = None) -> int:
     last_seq = None
     t0 = time.time()
     n_frames = 0
+    max_gt_cls = -1  # largest GT class id seen; model.classes is extended to cover it (subclass ids)
     # attribution needs autograd for gradient x input on the head replays: no_grad gives the same numerics as
     # inference_mode but keeps the cached head inputs usable by autograd (EXPLAIN_VALIDATION.md, E0)
     grad_ctx = torch.no_grad() if xflags.attrib else torch.inference_mode()
@@ -754,6 +755,7 @@ def main(argv: list[str] | None = None) -> int:
                         c["tap"].reset_frame()
                 preds = module.predict_step(batch, batch_idx)  # one forward; every task's hooks fire
                 gt, ts = extract_gt(batch)
+                max_gt_cls = max(max_gt_cls, normalise_gt_classes(gt))
                 ego_fields: dict | None = None
                 ego_checks: dict = {}
                 pindex, kinds = None, {}
@@ -845,6 +847,7 @@ def main(argv: list[str] | None = None) -> int:
             cap_note = wall_cap_note(args)
             if cap_note:
                 c["writer"].add_note(cap_note)
+            c["writer"].model["classes"] = cover_classes(c["writer"].model.get("classes") or [], max_gt_cls)
             c["writer"].finalize("failed" if failed else "finished")
     for tid, c in caps.items():
         print(f"bundle written: {c['writer'].run_dir} (task {tid}, {n_frames} frames)")

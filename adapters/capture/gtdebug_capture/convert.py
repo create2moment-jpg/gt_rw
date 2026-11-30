@@ -275,6 +275,33 @@ def _stack_arrays(layers: list) -> Any:
     return [tolist(x) for x in layers]
 
 
+def normalise_gt_classes(gt: list[dict]) -> int:
+    """Make GT class ids valid for the bundle schema (``cls`` in ``[0, len(model.classes))``).
+
+    Loomy labels ignore regions with a negative class id (-1). Such boxes become ``cls 0`` + ``ignore: true`` with
+    the original id kept in ``cls_raw`` (the same convention as adapters/loomy_direct). Returns the largest
+    non-negative class id seen (-1 if none) so the caller can make ``model.classes`` cover it (subclass ids such as
+    Van can exceed the parent-class list)."""
+    max_id = -1
+    for g in gt:
+        c = int(g.get("cls", 0))
+        if c < 0:
+            g["cls_raw"] = c
+            g["cls"] = 0
+            g["ignore"] = True
+        else:
+            max_id = max(max_id, c)
+    return max_id
+
+
+def cover_classes(classes: Sequence[str], max_id: int) -> list[str]:
+    """``classes`` extended with ``id_<k>`` names so that every id up to ``max_id`` has an entry."""
+    out = list(classes)
+    for k in range(len(out), max_id + 1):
+        out.append(f"id_{k}")
+    return out
+
+
 def classes_from_mapping(name_to_id: dict[str, int]) -> list[str]:
     """``model.classes`` list indexed by raw label id (gaps named ``id_<k>``)."""
     if not name_to_id:

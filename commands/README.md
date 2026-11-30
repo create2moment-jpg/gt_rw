@@ -45,6 +45,7 @@ Loomy reads the paths of the config you name (`--config-name` / `SENSOR_CONFIG`)
 | `51_sensors_local_config.sh` | model env | Sensor-only export through the config's own pipeline, local data (`use_local_dataset=True`) |
 | `52_sensors_remote_config.sh` | model env | The same with remote data (`use_local_dataset=False`) |
 | `53_data_checks_remote.sh` | model env | Validator S0 + S1 (environment, Loomy data, frame spacing, ego motion, label cap) on remote data |
+| `55_fix_bundle_classes.sh <run id>` | nothing | Repairs GT class ids in an already exported run (the "422 schema_error gt[i].cls" message) |
 | `60_workbench.sh` | nothing | Starts the workbench. Open the Sensor Player tab and pick the exported run. Prints the SSH command for laptop viewing |
 
 ## With a checkpoint: validate the model
