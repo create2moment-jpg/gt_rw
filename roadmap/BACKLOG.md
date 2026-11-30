@@ -269,3 +269,6 @@ Capture encoder outputs and the other head inputs (queries, memory state, odomet
 
 ### W29. GPU-aware head replay and hardware profiles ⬜
 VRAM as a managed tier in the ResourceRegistry (GPU → pinned host RAM → disk cache, clear-VRAM action); batched ablation replay (all variants of a detection in one forward); bf16/fp16 autocast and optional torch.compile / CUDA graphs with fp32 equivalence checks; auto-detected hardware profile (VRAM → resident frames, replay batch size, precision). Targets: A6000 48 GB (model server + workbench host) and a 12 GB laptop GPU (head-only replay, browser WebGL).
+
+### W30. Persistent results tier (RAM ↔ SSD/SATA) ⬜ (owner request 2026-11-30; starts after the guard work lands)
+Expensive computed results (derived point fields, frame contexts, player stats, studies, explain internals/signatures/clusters, trainprobe aggregates) are written to the cache's `derived` namespace on disk (content key = input hash + parameters + code version) and loaded into RAM on demand (mmap on SSD, read-ahead on SATA/HDD). They survive app restarts and stay until the user wipes them in the Resources widget (per run / all, dry-run first); disk quotas + LRU keep it bounded. Today the `derived` namespace exists but is unused: these results live in RAM only.
