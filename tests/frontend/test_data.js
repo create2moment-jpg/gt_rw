@@ -141,6 +141,45 @@ export async function register(base) {
     });
   });
 
+  describe('api client start-up (remote / SSH tunnel safety)', () => {
+    const ok = async () => ({ ok: true, json: async () => ({ ok: true, version: 't' }) });
+    const down = async () => { throw new Error('ECONNREFUSED'); };
+    const noSleep = async () => {};
+    const createMock = async () => new MockBackend();
+    it('served page: retries the same origin and never falls back to mock or 127.0.0.1:8765', async () => {
+      /** @type {string[]} */
+      const urls = [];
+      const c = new ApiClient({ fetchImpl: async (u) => { urls.push(String(u)); return down(); } });
+      const mode = await c.init({ createMock, served: true, retries: 3, sleep: noSleep });
+      expect(mode).toBe('api');
+      expect(c.unreachable).toBe(true);
+      expect(c.mock).toBe(null);
+      expect(urls.length).toBe(3);
+      expect(urls.every((u) => u === '/api/health')).toBe(true);
+    });
+    it('served page: a slow first answer still connects on retry', async () => {
+      let n = 0;
+      const c = new ApiClient({ fetchImpl: async () => (++n < 3 ? down() : ok()) });
+      expect(await c.init({ createMock, served: true, retries: 5, sleep: noSleep })).toBe('api');
+      expect(c.unreachable).toBe(false);
+      expect(c.health.version).toBe('t');
+    });
+    it('explicit ?api= base is pinned too', async () => {
+      /** @type {string[]} */
+      const urls = [];
+      const c = new ApiClient({ base: 'http://gpu-box:9000', fetchImpl: async (u) => { urls.push(String(u)); return down(); } });
+      expect(await c.init({ createMock, served: false, retries: 2, sleep: noSleep })).toBe('api');
+      expect(urls.every((u) => u.startsWith('http://gpu-box:9000/'))).toBe(true);
+    });
+    it('page not served over http: tries 127.0.0.1:8765 once, then mock', async () => {
+      /** @type {string[]} */
+      const urls = [];
+      const c = new ApiClient({ fetchImpl: async (u) => { urls.push(String(u)); return down(); } });
+      expect(await c.init({ createMock, served: false, sleep: noSleep })).toBe('mock');
+      expect(urls).toEqual(['/api/health', 'http://127.0.0.1:8765/api/health']);
+    });
+  });
+
   describe('mock backend (contract shape)', () => {
     const m = new MockBackend();
     m.latencyMs = 0;

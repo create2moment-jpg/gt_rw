@@ -1,0 +1,32 @@
+# Remote access: run on a LAN / GPU machine, view on your laptop
+
+## What it answers
+How do I run the workbench next to the data and the GPU (Linux, Ubuntu) and use it from my laptop's browser,
+like the Loomy browser?
+
+## How to use
+On the remote machine (inside `tmux` so it survives logout):
+```sh
+tools/remote/serve.sh 8765
+```
+On the laptop (Linux, macOS or Windows 10+ with the built-in OpenSSH client):
+```sh
+ssh -N -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes -L 8765:127.0.0.1:8765 user@gpu-box
+```
+Open `http://localhost:8765/`. Any free local port works (`-L 9000:127.0.0.1:8765` → `http://localhost:9000/`).
+
+## Design
+- **One tunnel is enough.** The page, the API, images, point clouds and live-follow all use the same origin. The
+  What-if model server (`adapters/live`, 127.0.0.1:8790 on the same machine) is reached through the backend's proxy,
+  so it needs no second tunnel.
+- **Nothing is exposed on the LAN.** Both servers bind 127.0.0.1 only; `--host 0.0.0.0` is possible but not
+  recommended (there is no authentication). SSH provides authentication and encryption.
+- **No silent fallback.** A page served by the backend never switches to synthetic MOCK data or to another local
+  backend when the first `/api/health` answer is slow over the tunnel; it retries with backoff and then reports the
+  backend as unreachable (tested in `tests/frontend/test_data.js`).
+- **Latency.** Frames are prefetched (±N) and point clouds are sent as compact binary, so a LAN/VPN round trip is
+  paid once per frame, not per request. Measure with the frame-switch probes in `tests/loomy_direct/`.
+
+## Limits
+- If the tunnel drops, requests fail until `ssh` is restarted; reload the page after reconnecting.
+- Several users on one machine: start one workbench per user on different ports.

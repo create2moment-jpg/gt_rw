@@ -5,8 +5,9 @@
  *  - Request cancellation: pass an AbortSignal, or use `channel(name)` which aborts the previous
  *    request on the same channel (e.g. the frame being scrubbed). A shared in-flight request is
  *    only aborted when every waiter has gone.
- *  - Mock mode (`?mock=1`, or automatic when /api/health is unreachable): requests are answered
- *    by js/api/mock.js through the same cache/cancellation path.
+ *  - Mock mode (`?mock=1`, file:// pages, or a page not served over http whose backend is unreachable):
+ *    requests are answered by js/api/mock.js through the same cache/cancellation path. A page served by the
+ *    backend (also through an SSH tunnel on any local port) never falls back to mock or to another origin.
  */
 import { LRU } from '../core/util.js';
 
@@ -64,12 +65,19 @@ export class ApiClient {
     this.fetchImpl = opts.fetchImpl ?? (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
     /** @type {any} */
     this.health = null;
+    /** true when the backend that served this page did not answer /api/health (api mode kept, no mock) */
+    this.unreachable = false;
   }
 
   /**
-   * Decide api vs mock. `forceMock` -> mock. Otherwise probe /api/health on the configured base,
-   * then on http://127.0.0.1:8765 (when the page is not served by the backend), else fall back to mock.
-   * @param {{forceMock?: boolean, createMock: () => Promise<import('./mock.js').MockBackend>, timeoutMs?: number}} opts
+   * Decide api vs mock. `forceMock` -> mock. Otherwise probe /api/health on the configured base (same origin by
+   * default). A page served over http(s) or with an explicit `?api=` never falls back to mock or to another origin:
+   * over an SSH tunnel / LAN the first answer can be slow, and silently showing synthetic data (or a different local
+   * backend on 127.0.0.1:8765) instead of the real one would be wrong. It retries with backoff and then stays in api
+   * mode with `unreachable = true`, so failures surface as request errors. Only pages not served over http (tests)
+   * try http://127.0.0.1:8765 and then the mock.
+   * @param {{forceMock?: boolean, createMock: () => Promise<import('./mock.js').MockBackend>, timeoutMs?: number,
+   *   retries?: number, served?: boolean, sleep?: (ms: number) => Promise<void>}} opts
    */
   async init(opts) {
     if (opts.forceMock) {
@@ -77,12 +85,17 @@ export class ApiClient {
       this.mode = 'mock';
       return this.mode;
     }
+    const served = opts.served ?? (typeof location !== 'undefined' && /^https?:$/.test(location.protocol));
+    const pinned = served || Boolean(this.base);
     const candidates = [this.base];
-    if (typeof location !== 'undefined' && location.port !== '8765' && !this.base) candidates.push('http://127.0.0.1:8765');
-    for (const base of candidates) {
+    if (!pinned) candidates.push('http://127.0.0.1:8765');
+    const attempts = pinned ? Math.max(1, opts.retries ?? 6) : 1;
+    const sleep = opts.sleep ?? ((/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms)));
+    for (const base of candidates) for (let attempt = 0; attempt < attempts; attempt++) {
+      if (attempt > 0) await sleep(Math.min(500 * 2 ** (attempt - 1), 4000));
       try {
         const ctl = new AbortController();
-        const timer = setTimeout(() => ctl.abort(), opts.timeoutMs ?? 1500);
+        const timer = setTimeout(() => ctl.abort(), opts.timeoutMs ?? (pinned ? 5000 : 1500));
         if (!this.fetchImpl) throw new Error('fetch unavailable');
         const res = await this.fetchImpl(`${base}/api/health`, { signal: ctl.signal });
         clearTimeout(timer);
@@ -98,6 +111,13 @@ export class ApiClient {
       } catch {
         /* try next */
       }
+    }
+    if (pinned) {
+      // never substitute synthetic data for the real backend (see above)
+      this.mode = 'api';
+      this.health = null;
+      this.unreachable = true;
+      return this.mode;
     }
     this.mock = await opts.createMock();
     this.mode = 'mock';
