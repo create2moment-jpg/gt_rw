@@ -26,6 +26,16 @@ Hints are **hypotheses** (labelled so everywhere), never classifications.
    - **Toolbar:** sensor toggles, colour-by per sensor (any raw or derived field; legend with editable range, "auto" = 2nd-98th percentile), size-by, point size, BEV + 3D / BEV / 3D, camera overlay.
    - **Filters:** value ranges on any field (`+ filter`, presets such as "moving radar"); they also apply to the statistics.
    - **Views:** BEV (wheel zoom after a click), 3D orbit (drag orbit, shift-drag pan, double-click reset), cameras with projected points and boxes. Frame scrubbing uses the normal timeline / arrow keys.
+   - **Bigger views:** drag the bottom edge of the BEV / 3D area to make it taller (kept while the tab is open). The
+     ⛶ button on BEV, 3D and each camera maximises that view to the whole browser window; Esc or ✕ restores it. With
+     the browser's own full screen (F11) the view then fills the screen. Arrow keys still step frames while maximised.
+   - **Camera bar** (below the views): camera size S / M / L, what is drawn on the images (**lidar**, **radar**,
+     **boxes**; saved as settings `camera.overlay.lidar / .radar / .boxes`), and back to all cameras after a focus.
+   - **Each camera:** zoom with Ctrl + wheel (or click the image, then wheel), `+` / `-`; drag to pan; double-click
+     or `0` resets. The image is drawn again at the zoomed resolution, so boxes and points stay sharp, and the zoom
+     stays while you step frames. ⤢ shows that camera alone at full width (for example fc1), ⛶ maximises it.
+   - **Sequences:** the sequence select numbers them (#1, #2, ...); ‹ › next to it step to the previous / next
+     sequence, 🎲 jumps to a random other one (another scene each click).
    - **Click a point** (any view) → inspector: raw fields, derived quantities, context (lidar support, static boundary, blooming neighbours, ...), GT box, hints with physics, how to distinguish, evidence values and the cited doc section. Synthetic runs also show the simulated "truth" of the point.
    - **Click a box** (view or table) → point statistics per sensor, Doppler consistency (e = v_r_og − v_box·u), expected vs observed lidar points, box hints.
    - **Statistics:** histogram of any field and scatter of any two (presets: Doppler vs azimuth with the static-world curve per radar, v_r_og vs azimuth, RCS vs range by class, SNR vs range, ego residual vs sensor azimuth, radar z vs range, lidar intensity / height vs range); group by class, radar id or synthetic tag; scope frame or sequence. Click a scatter point to inspect it (jumps to its frame).

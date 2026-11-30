@@ -5,6 +5,7 @@
  * splatted; the CPU projection is computed lazily for picking, the selection ring and the in-view count.
  * Click picks the nearest projected point or box.
  */
+import { toggleMaximize, releaseMaximize, isMaximized } from '../../core/maximize.js';
 import { h, rafCoalesce } from '../../core/util.js';
 import { palette } from '../../core/colors.js';
 import { cameraUV, projectBoxEdges, projectCylindrical, Z_MIN } from '../../core/geometry.js';
@@ -138,17 +139,38 @@ export function projectPoints(cam, xs, ys, zs, mask) {
   return { u, v, valid, depth, count };
 }
 
+/** Largest zoomed canvas width in device pixels (memory: 8192 x 4608 x 4 B ~ 150 MB worst case). */
+const MAX_CANVAS_PX = 8192;
+
 export class SensorCamera {
   /**
+   * Zoom: mouse wheel with Ctrl, or once the image was clicked (focused); drag pans when zoomed; double-click or 0
+   * resets; + / - keys. The image, points and boxes are drawn again at the zoomed resolution (sharp, not a scaled
+   * bitmap), up to MAX_CANVAS_PX device pixels wide. Title buttons: focus (onFocus, e.g. this camera alone at full
+   * width) and fullscreen (browser fullscreen of this camera; Esc leaves).
    * @param {HTMLElement} parent
-   * @param {{onPick?: (pick: any) => void}} [opts]
+   * @param {{onPick?: (pick: any) => void, onFocus?: (cam: SensorCamera) => void}} [opts]
    */
   constructor(parent, opts = {}) {
     this.opts = opts;
     this.canvas = /** @type {HTMLCanvasElement} */ (h('canvas', { class: 'cam-canvas' }));
-    this.title = h('div', { class: 'cam-title' });
-    this.root = h('div', { class: 'cam' }, this.title, this.canvas);
+    this.title = h('span', { class: 'cam-title-text' });
+    this.zoomLabel = h('span', { class: 'cam-zoom', hidden: true, title: 'zoom (double-click or 0 resets)' });
+    const tbtn = (/** @type {string} */ label, /** @type {string} */ title, /** @type {() => void} */ fn) =>
+      h('button', { class: 'cam-btn', type: 'button', title, 'aria-label': title, onclick: (/** @type {Event} */ e) => { e.stopPropagation(); fn(); } }, label);
+    this.focusBtn = opts.onFocus ? tbtn('⤢', 'Focus: this camera alone, full width (again to go back)', () => opts.onFocus?.(this)) : null;
+    this.head = h('div', { class: 'cam-title' }, this.title, h('span', { class: 'cam-tools' }, this.zoomLabel,
+      tbtn('−', 'Zoom out (-)', () => this.zoomBy(1 / 1.5)), tbtn('+', 'Zoom in (+); or Ctrl + wheel on the image', () => this.zoomBy(1.5)),
+      this.focusBtn, this.maxBtn = tbtn('⛶', 'Maximise to the window (Esc restores; F11 for the whole screen)', () => this.toggleFullscreen())));
+    this.viewport = h('div', { class: 'cam-viewport', tabindex: '0', 'aria-label': 'camera image: click to focus, wheel to zoom, drag to pan' }, this.canvas);
+    this.root = h('div', { class: 'cam' }, this.head, this.viewport);
     parent.appendChild(this.root);
+    /** zoom factor (1 = fit width) and pan offset in CSS px of the zoomed canvas */
+    this.zoom = 1;
+    this.pan = { x: 0, y: 0 };
+    this.baseW = 0;
+    this.baseH = 0;
+    this._wireZoom();
     const ctx = this.canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas 2D not available');
     this.ctx = ctx;
@@ -178,7 +200,7 @@ export class SensorCamera {
     this.lastDraw = { image: false, gl: false, boxes: 0, points: false };
     this.requestDraw = rafCoalesce(() => this.draw());
     this.ro = new ResizeObserver(() => this._resize());
-    this.ro.observe(this.root);
+    this.ro.observe(this.viewport);
     this.canvas.addEventListener('click', (e) => this._click(e));
   }
 
@@ -217,6 +239,12 @@ export class SensorCamera {
     this.cam = rect ? virtualPinhole(cam, { fovDeg: this.view.fovDeg, width: this.view.width }) : cam;
     for (const L of this.layers) delete L.proj;
     this.title.textContent = `${cam.id}${rect ? ` · rectified ${Math.round(this.cam.hfovDeg)}°` : ''}${this.subtitle ? ' · ' + this.subtitle : ''}`;
+    const key = `${cam.id}|${rect ? 'rect' : 'native'}`;
+    if (key !== this.zoomKey) {                 // another camera or view: start unzoomed; the next frame keeps the zoom
+      this.zoomKey = key;
+      this.zoom = 1;
+      this.pan = { x: 0, y: 0 };
+    }
     this.root.classList.toggle('cam-rectified', rect);
   }
 
@@ -252,26 +280,116 @@ export class SensorCamera {
 
   destroy() {
     this.ro.disconnect();
+    releaseMaximize(this.root);
     this.root.remove();
   }
 
-  _resize() {
+  /** Maximise this camera to the browser window (core/maximize.js); the image then fits the window. */
+  toggleFullscreen() {
+    toggleMaximize(this.root, (on) => {
+      this.maxBtn.textContent = on ? '✕' : '⛶';
+      this._resize(true);
+      if (on) this.viewport.focus();
+    });
+  }
+
+  /** @param {number} f factor @param {number} [cx] anchor x in viewport px (default centre) @param {number} [cy] */
+  zoomBy(f, cx, cy) { this.setZoom(this.zoom * f, cx, cy); }
+
+  /** @param {number} k @param {number} [cx] @param {number} [cy] */
+  setZoom(k, cx, cy) {
+    if (!this.baseW) return;
+    const dpr = window.devicePixelRatio || 1;
+    const maxK = Math.max(1, Math.min(8, MAX_CANVAS_PX / (this.baseW * dpr)));
+    const nk = Math.min(maxK, Math.max(1, k));
+    if (nk === this.zoom) return;
+    const ax = cx ?? this.baseW / 2, ay = cy ?? this.baseH / 2;
+    const ux = (ax + this.pan.x) / this.zoom, uy = (ay + this.pan.y) / this.zoom;   // anchor in fit-width px
+    this.zoom = nk;
+    this.pan = { x: ux * nk - ax, y: uy * nk - ay };
+    this._resize(true);
+  }
+
+  resetZoom() { this.zoom = 1; this.pan = { x: 0, y: 0 }; this._resize(true); }
+
+  _clampPan() {
+    this.pan.x = Math.max(0, Math.min(this.pan.x, this.width - this.baseW));
+    this.pan.y = Math.max(0, Math.min(this.pan.y, this.height - this.baseH));
+    this.canvas.style.transform = `translate(${-this.pan.x}px, ${-this.pan.y}px)`;
+  }
+
+  _wireZoom() {
+    const vp = this.viewport;
+    vp.addEventListener('wheel', (e) => {
+      if (!(e.ctrlKey || document.activeElement === vp || isMaximized(this.root))) return;   // else: page scroll
+      e.preventDefault();
+      const r = vp.getBoundingClientRect();
+      this.zoomBy(e.deltaY < 0 ? 1.25 : 1 / 1.25, e.clientX - r.left, e.clientY - r.top);
+    }, { passive: false });
+    vp.addEventListener('dblclick', () => this.resetZoom());
+    vp.addEventListener('keydown', (e) => {
+      if (e.key === '+' || e.key === '=') { e.preventDefault(); this.zoomBy(1.5); }
+      else if (e.key === '-') { e.preventDefault(); this.zoomBy(1 / 1.5); }
+      else if (e.key === '0') { e.preventDefault(); this.resetZoom(); }
+    });
+    /** @type {{x: number, y: number, px: number, py: number, moved: boolean} | null} */
+    let drag = null;
+    this._dragged = false;
+    vp.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || this.zoom <= 1) return;
+      drag = { x: e.clientX, y: e.clientY, px: this.pan.x, py: this.pan.y, moved: false };
+      vp.setPointerCapture(e.pointerId);
+    });
+    vp.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+      drag.moved = true;
+      vp.classList.add('panning');
+      this.pan = { x: drag.px - dx, y: drag.py - dy };
+      this._clampPan();
+    });
+    const end = () => {
+      if (drag && drag.moved) this._dragged = true;    // the click that ends a pan does not pick
+      drag = null;
+      vp.classList.remove('panning');
+    };
+    vp.addEventListener('pointerup', end);
+    vp.addEventListener('pointercancel', end);
+  }
+
+  /** @param {boolean} [force] */
+  _resize(force) {
     if (!this.cam) return;
     const [W, H] = this.cam.image_size;
-    const w = Math.max(50, this.root.clientWidth || 300);
-    const hh = Math.round((w * H) / W);
+    const full = isMaximized(this.root);
+    let w = full ? Math.max(100, window.innerWidth - 16) : Math.max(50, this.viewport.clientWidth || this.root.clientWidth || 300);
+    let hh = Math.round((w * H) / W);
+    if (full) {                                  // fit the screen: limit by height too
+      const availH = Math.max(100, window.innerHeight - (this.head.offsetHeight || 20) - 8);
+      if (hh > availH) { hh = availH; w = Math.round((hh * W) / H); }
+    }
     const dpr = window.devicePixelRatio || 1;
-    if (w === this.width && hh === this.height && dpr === this.dpr) return;
-    this.width = w; this.height = hh; this.scale = w / W; this.dpr = dpr;
-    this.canvas.width = Math.round(w * dpr);
-    this.canvas.height = Math.round(hh * dpr);
-    this.canvas.style.width = w + 'px';
-    this.canvas.style.height = hh + 'px';
+    const rw = Math.round(w * this.zoom), rh = Math.round(hh * this.zoom);
+    if (!force && w === this.baseW && rw === this.width && rh === this.height && dpr === this.dpr) return;
+    this.baseW = w; this.baseH = hh;
+    this.viewport.style.height = hh + 'px';
+    this.viewport.style.width = full ? w + 'px' : '';
+    this.width = rw; this.height = rh; this.scale = rw / W; this.dpr = dpr;
+    this.canvas.width = Math.round(rw * dpr);
+    this.canvas.height = Math.round(rh * dpr);
+    this.canvas.style.width = rw + 'px';
+    this.canvas.style.height = rh + 'px';
+    this._clampPan();
+    this.zoomLabel.hidden = this.zoom <= 1;
+    this.zoomLabel.textContent = `${this.zoom.toFixed(1)}×`;
+    this.root.classList.toggle('cam-zoomed', this.zoom > 1);
     this.requestDraw();
   }
 
   /** @param {MouseEvent} e */
   _click(e) {
+    if (this._dragged) { this._dragged = false; return; }
     if (!this.opts.onPick) return;
     const r = this.canvas.getBoundingClientRect();
     const x = e.clientX - r.left, y = e.clientY - r.top;

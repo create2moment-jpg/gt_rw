@@ -165,6 +165,10 @@ async function boot() {
     cfgChip,
     h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'B'), runBSel),
     h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'seq'), seqSel),
+    h('span', { class: 'seq-nav' },
+      btn('‹', 'Previous sequence', () => stepSeq(-1)),
+      btn('›', 'Next sequence', () => stepSeq(1)),
+      btn('🎲', 'Random sequence (another scene each click)', () => stepSeq(0))),
     h('div', { class: 'transport' },
       btn('⏮', 'First frame (Home)', () => stepTo('first')),
       btn('◀', 'Previous frame (←)', () => step(-1)),
@@ -179,7 +183,7 @@ async function boot() {
     h('span', { class: 'spacer' }),
     modeBadge, themeBtn, helpBtn,
   );
-  const progressBar = new ProgressBar(topbar, { bus, store, enabled: () => settings.get('appearance.progress_bar', true) !== false });
+  const progressBar = new ProgressBar(topbar, { bus, store, before: modeBadge, enabled: () => settings.get('appearance.progress_bar', true) !== false });
   void progressBar;
 
   /** @type {any[]} */
@@ -205,6 +209,19 @@ async function boot() {
   runSel.addEventListener('change', () => store.set({ run: runSel.value || null }));
   runBSel.addEventListener('change', () => store.set({ runB: runBSel.value || null }));
   seqSel.addEventListener('change', () => store.set({ seq: seqSel.value || null }));
+  /** Sequence by position: -1 / +1 = previous / next (wraps), 0 = a random other one. @param {number} d */
+  function stepSeq(d) {
+    const ids = manifest ? (manifest.sequences || []).map((/** @type {any} */ x) => String(x.id)) : [];
+    if (!ids.length) return;
+    const cur = Math.max(0, ids.indexOf(String(store.getState().seq)));
+    let k = (cur + d + ids.length) % ids.length;
+    if (d === 0) {
+      if (ids.length === 1) { bus.emit('toast', { message: 'this run has a single sequence' }); return; }
+      k = Math.floor(Math.random() * (ids.length - 1));
+      if (k >= cur) k += 1;                       // never the one on screen
+    }
+    store.set({ seq: ids[k] });
+  }
   const sliderSet = debounce((/** @type {number} */ pos) => {
     const fl = frames();
     if (fl[pos] !== undefined) store.set({ frame: fl[pos] });
@@ -257,8 +274,13 @@ async function boot() {
     });
     fillSelect(runSel, runOpts.length ? runOpts : [{ value: '', label: 'no runs' }], s.run);
     fillSelect(runBSel, [{ value: '', label: '—' }, ...runOpts.filter((o) => o.value !== s.run)], s.runB);
-    const seqs = manifest ? (manifest.sequences || []).map((/** @type {any} */ x) => ({ value: x.id, label: x.name ? `${x.id} · ${x.name}` : x.id })) : [];
+    const seqs = manifest ? (manifest.sequences || []).map((/** @type {any} */ x, /** @type {number} */ i) => ({ value: x.id, label: `#${i + 1} ${x.name ? `${x.id} · ${x.name}` : x.id}` })) : [];
     fillSelect(seqSel, seqs.length ? seqs : [{ value: '', label: '—' }], s.seq);
+    // the compact top bar cuts long names: the full one on hover
+    for (const [sel, what] of /** @type {[HTMLSelectElement, string][]} */ ([[runSel, 'Run (A)'], [runBSel, 'Run B'], [seqSel, 'Sequence']])) {
+      const o = sel.selectedOptions && sel.selectedOptions[0];
+      sel.title = o && o.textContent ? `${what}: ${o.textContent}` : what;
+    }
     const fl = frames();
     slider.max = String(Math.max(0, fl.length - 1));
     const pos = fl.indexOf(s.frame);

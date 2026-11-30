@@ -42,6 +42,8 @@ export const FRONTEND_SETTINGS = [
   { key: 'camera.virtual_width_px', type: 'int', default: 960, min: 160, max: 3840, unit: 'px', group: 'camera', label: 'Virtual image width', owner: 'frontend/js/core/rectify.js' },
   { key: 'camera.overlay.points', type: 'bool', default: true, group: 'camera', label: 'Project points', owner: SCAM },
   { key: 'camera.overlay.boxes', type: 'bool', default: true, group: 'camera', label: 'Project boxes', owner: SCAM },
+  { key: 'camera.overlay.lidar', type: 'bool', default: true, group: 'camera', label: 'Project lidar points', description: 'Lidar points on the camera images (with Project points on); also in the Sensor Player camera bar.', owner: SCAM },
+  { key: 'camera.overlay.radar', type: 'bool', default: true, group: 'camera', label: 'Project radar points', description: 'Radar points on the camera images (with Project points on); also in the Sensor Player camera bar.', owner: SCAM },
   // ---- evaluation (frontend part; thresholds are backend settings)
   { key: 'eval.classes', type: 'list', items: 'int', default: [], scope: 'run', group: 'eval', label: 'Classes shown', description: 'Class indices shown by default (empty = all). URL cls= overrides.', owner: 'frontend/js/core/filters.js' },
   { key: 'eval.ignore_handling', type: 'enum', default: 'show', choices: ['show', 'hide'], scope: 'run', group: 'eval', label: 'Ignored GT', description: 'show: ignored GT boxes are drawn (status IGNORED); hide: filtered out by default. URL st= overrides.', owner: 'frontend/js/core/filters.js' },

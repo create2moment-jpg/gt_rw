@@ -22,9 +22,13 @@ How to start the workbench, choose runs, sequences and frames, and move around q
 2. Open `http://127.0.0.1:8765/`.
 3. Top bar:
    - **Run** (A) and **B**, the comparison run used by Overview deltas and Compare
-   - **Sequence**
+   - **Sequence**, numbered; ‹ › previous / next sequence, 🎲 a random other one
    - **Frame** (slider, play, step)
    - **Layer** L0…L3, the decoder layer shown in layer-aware views
+   - On the right, a small chip summarises the last frame: time, size, a stacked bar of where the time went
+     (storage, CPU, GPU, network, render) and the bottleneck; hover lists each request. While a frame loads it shows
+     MB/s and the ETA, and a thin line under the bar fills when the size is known. A narrow window puts the bar on two
+     rows instead of hiding controls.
 4. **Left sidebar:** the tabs are grouped by what you do. Each section header collapses its group, and the
    choice is remembered in this browser; the section holding the open tab always stays open.
    - **Run:** Run Control

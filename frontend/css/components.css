@@ -179,7 +179,26 @@ div.dt-th { cursor: default; }
 }
 .mini-bev { position: relative; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .cam { position: relative; min-width: 0; }
-.cam-title { font: var(--fs-xs) var(--font-mono); color: var(--text-dim); padding: 2px 4px; }
+.cam-title { font: var(--fs-xs) var(--font-mono); color: var(--text-dim); padding: 2px 4px; display: flex; align-items: center; gap: 6px; min-height: 22px; }
+.cam-title-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cam-tools { display: inline-flex; align-items: center; gap: 2px; opacity: .55; transition: opacity .12s; }
+.cam:hover .cam-tools, .cam:focus-within .cam-tools, .cam-zoomed .cam-tools { opacity: 1; }
+.cam-btn { border: 1px solid transparent; background: transparent; color: var(--text-dim); border-radius: 5px; min-width: 20px; height: 18px;
+  padding: 0 4px; font: 12px/1 var(--font-ui); cursor: pointer; }
+.cam-btn:hover { background: var(--bg-3); color: var(--text); }
+.cam-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
+.cam-zoom { font: var(--fs-xs) var(--font-mono); color: var(--accent); padding: 0 4px; }
+.cam-viewport { position: relative; overflow: hidden; border-radius: var(--radius-sm); outline: none; }
+.cam-viewport:focus-visible { box-shadow: 0 0 0 2px var(--focus); }
+.cam-zoomed .cam-viewport { cursor: grab; }
+.cam-viewport.panning { cursor: grabbing; }
+.cam-viewport .cam-canvas { transform-origin: 0 0; }
+/* core/maximize.js: one view fills the browser window */
+.is-maximized { position: fixed !important; inset: 0; z-index: 80; margin: 0 !important; border-radius: 0 !important;
+  background: var(--bg); padding: 6px; height: auto !important; max-height: none !important; }
+.cam.is-maximized { background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.cam.is-maximized .cam-title { align-self: stretch; color: #ccc; }
+.cam.is-maximized .cam-tools { opacity: 1; }
 .cam-title.clickable { cursor: pointer; }
 .cam-title.clickable:hover { color: var(--text); }
 .cam-canvas { display: block; border-radius: var(--radius-sm); }
@@ -243,8 +262,15 @@ div.dt-th { cursor: default; }
   background: linear-gradient(90deg, var(--accent), var(--aux), var(--tp)); transition: transform .25s ease-out; border-radius: 2px; }
 .pbar.indeterminate .pbar-fill, .longop-bar.indeterminate .pbar-fill { animation: pbar-slide 1.1s ease-in-out infinite; }
 @keyframes pbar-slide { 0% { transform: translateX(-40%) scaleX(.35); } 100% { transform: translateX(110%) scaleX(.35); } }
-.pbar-info { position: absolute; right: 8px; top: 5px; display: flex; gap: 6px; align-items: center; font-size: var(--fs-xs);
-  background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 1px 6px; color: var(--text-dim); box-shadow: var(--shadow); }
+/* frame load chip in the top bar (components/ProgressBar.js): still summary of the last frame, live text while loading */
+.pbar-info { display: inline-flex; flex: none; gap: 6px; align-items: center; height: 22px; padding: 0 8px; max-width: 300px;
+  font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; background: var(--bg-2); border: 1px solid var(--border);
+  border-radius: 11px; color: var(--text-dim); cursor: default; }
+.pbar-info[hidden] { display: none; }
+.pbar-info:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.pbar-info.loading { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); color: var(--text); }
+.pbar-info .pbar-stack { width: 44px; }
+.pbar-info .pbar-tags { display: inline-flex; gap: 4px; }
 .pbar-tag { border-radius: 8px; padding: 0 5px; font-size: var(--fs-xs); color: var(--accent-ink); }
 .tier-ram { background: var(--tp); } .tier-nvme { background: var(--accent); } .tier-ssd { background: var(--aux); }
 .tier-hdd { background: var(--fn); } .tier-disk { background: var(--below); } .tier-compute { background: var(--memory); }

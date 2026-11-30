@@ -36,6 +36,7 @@ import { decimate, applyFilters as applySettingsFilters } from '../../core/decim
 import { adjuster } from '../../components/AdvisoryTray.js';
 import { netEvents } from '../../api/client.js';
 import { labelText } from '../../core/labels.js';
+import { toggleMaximize, releaseMaximize } from '../../core/maximize.js';
 import { stageHistory } from '../../core/stages.js';
 import { HealthWidget, HEALTH_CSS } from './player_health.js';
 
@@ -65,6 +66,9 @@ export function mount(root, ctx) {
   ts.view = ts.view ?? 'both';            // both | bev | 3d
   ts.filters = ts.filters ?? [];          // [{field, min, max}]
   ts.cams = ts.cams ?? true;
+  ts.camSize = ts.camSize ?? 'M';         // S | M | L: minimum width of a camera in the grid
+  ts.camFocus = ts.camFocus ?? null;      // camera id shown alone at full width, or null
+  ts.mainH = ts.mainH ?? 0;               // BEV / 3D area height (px) after a drag of its bottom edge; 0 = default
   ts.stats = ts.stats ?? { sensor: null, histField: null, x: 'azimuth_deg', y: 'radial_velocity', group: 'box_class', scope: 'frame', curve: true, bins: 40 };
   /** @type {{sensor: string, i: number} | null} */
   let selPoint = null;
@@ -90,11 +94,25 @@ export function mount(root, ctx) {
   const sideHost = h('div', { class: 'player-side' });
   const main = h('div', { class: 'player-main' }, bevHost, orbitHost, sideHost);
   const camHost = h('div', { class: 'player-cams' });
+  const camBar = h('div', { class: 'player-cambar' });
   const statsHost = h('div', { class: 'player-stats' });
   const boxesHost = h('div', { class: 'player-boxes' });
   const healthHost = h('div', { class: 'player-health' });
   const notice = h('div', { class: 'player-notice' });
-  const body = h('div', { class: 'player-body' }, notice, main, legendHost, healthHost, camHost, statsHost, boxesHost);
+  const body = h('div', { class: 'player-body' }, notice, main, legendHost, healthHost, camBar, camHost, statsHost, boxesHost);
+  // BEV and 3D: fullscreen buttons; the area's height follows a drag of its bottom edge (kept for this tab)
+  for (const [host, what] of /** @type {[HTMLElement, string][]} */ ([[bevHost, 'BEV'], [orbitHost, '3D view']])) {
+    const b = h('button', { class: 'view-fs-btn', type: 'button', title: `${what}: maximise to the window (Esc restores; F11 for the whole screen)`, 'aria-label': `${what} maximise`,
+      onclick: () => toggleMaximize(host, (on) => { b.textContent = on ? '✕' : '⛶'; }) }, '⛶');
+    host.append(b);
+  }
+  if (ts.mainH) main.style.height = `${ts.mainH}px`;
+  const mainRo = new ResizeObserver(() => {
+    const hgt = Math.round(main.getBoundingClientRect().height);
+    if (main.style.height && hgt > 0) ts.mainH = hgt;     // only after the user dragged (style.height set by the browser)
+  });
+  mainRo.observe(main);
+  disposers.push(() => mainRo.disconnect(), () => { releaseMaximize(bevHost); releaseMaximize(orbitHost); });
   const tab = h('div', { class: 'tab player' }, h('div', { class: 'tab-head' }, toolbar), h('div', { class: 'tab-toolbar' }, filterHost), body);
   root.append(tab);
   const overlay = stateOverlay(body, () => watcher.reload());
@@ -349,6 +367,43 @@ export function mount(root, ctx) {
       boxes: settings.get('camera.overlay.boxes', true) !== false };
   }
 
+  /** Lidar / radar points on the camera images (settings camera.overlay.lidar / .radar, toggled in the camera bar). @param {string} sid */
+  function onImage(sid) {
+    const kind = clouds.get(sid)?.header.kind === 'radar' ? 'radar' : 'lidar';
+    return settings.get(`camera.overlay.${kind}`, true) !== false;
+  }
+
+  /** Camera bar: size, focus, what is drawn on the images (overlays persist as settings). */
+  function renderCamBar() {
+    clear(camBar);
+    const frameCams = (bundle && bundle.frame.cameras) || [];
+    camBar.hidden = !ts.cams || !frameCams.length;
+    if (camBar.hidden) return;
+    const put = (/** @type {string} */ key, /** @type {boolean} */ v) => settings.put({ [key]: v }).catch((err) => ctx.bus.emit('toast', { kind: 'error', message: `${key}: ${err.message}` }));
+    const toggle = (/** @type {string} */ key, /** @type {string} */ label, /** @type {string} */ title) => h('label', { class: 'field cam-toggle', title },
+      h('input', { type: 'checkbox', checked: settings.get(key, true) !== false, onchange: (/** @type {Event} */ e) => put(key, /** @type {HTMLInputElement} */ (e.target).checked) }),
+      h('span', null, label));
+    const kinds = new Set(Array.from(clouds.values()).map((c) => (c.header.kind === 'radar' ? 'radar' : 'lidar')));
+    camBar.append(...[
+      h('span', { class: 'fb-label' }, 'cameras'),
+      segmented([{ value: 'S', label: 'S' }, { value: 'M', label: 'M' }, { value: 'L', label: 'L' }], ts.camSize, (v) => { ts.camSize = v; applyCamLayout(); }, 'Camera size in the grid'),
+      ts.camFocus ? h('button', { class: 'btn btn-sm', title: 'Show every camera again', onclick: () => { ts.camFocus = null; applyCamLayout(); renderCamBar(); } }, `◀ all cameras (showing ${ts.camFocus})`) : null,
+      h('span', { class: 'cam-sep' }),
+      h('span', { class: 'fb-label' }, 'on the images'),
+      kinds.has('lidar') ? toggle('camera.overlay.lidar', 'lidar', 'Project the lidar points into the camera images') : null,
+      kinds.has('radar') ? toggle('camera.overlay.radar', 'radar', 'Project the radar points into the camera images') : null,
+      toggle('camera.overlay.boxes', 'boxes', 'Project the 3D boxes (GT / detections) into the camera images'),
+      h('span', { class: 'dim cam-hint' }, 'zoom: Ctrl+wheel or click then wheel · drag to pan · double-click resets'),
+    ].filter((x) => x !== null));
+  }
+
+  function applyCamLayout() {
+    camHost.dataset.size = ts.camSize;
+    camHost.classList.toggle('focused', !!ts.camFocus);
+    const frameCams = (bundle && bundle.frame.cameras) || [];
+    cams.forEach((cv, k) => { cv.root.hidden = !!ts.camFocus && (frameCams[k] && frameCams[k].id) !== ts.camFocus; });
+  }
+
   frameBuffer.setWindow(Number(settings.get('player.prefetch.frames_ahead', 1)), Number(settings.get('player.prefetch.frames_behind', 1)));
   const onSettings = () => {
     frameBuffer.setWindow(Number(settings.get('player.prefetch.frames_ahead', 1)), Number(settings.get('player.prefetch.frames_behind', 1)));
@@ -504,6 +559,7 @@ export function mount(root, ctx) {
   /** @param {{dets: any[], gts: any[]}} vis */
   function renderCams(vis) {
     const frameCams = (bundle && bundle.frame.cameras) || [];
+    renderCamBar();
     if (!ts.cams || !frameCams.length) {
       cams.forEach((c) => c.destroy());
       cams = [];
@@ -516,7 +572,14 @@ export function mount(root, ctx) {
       cams.forEach((c) => c.destroy());
       cams = [];
       clear(camHost);
-      for (let k = 0; k < frameCams.length; k++) cams.push(new SensorCamera(camHost, { onPick: (p) => onViewPick(p) }));
+      for (let k = 0; k < frameCams.length; k++) {
+        cams.push(new SensorCamera(camHost, { onPick: (p) => onViewPick(p), onFocus: (cv) => {
+          const id = cv.native && cv.native.id;
+          ts.camFocus = ts.camFocus === id ? null : id;
+          applyCamLayout();
+          renderCamBar();
+        } }));
+      }
     }
     const s = ctx.store.getState();
     const boxes = frameCameraBoxes(bundle, s, vis);
@@ -524,13 +587,15 @@ export function mount(root, ctx) {
       const cam = frameCams[k];
       cv.setView(camView());
       cv.setCamera(cam, ctx.client.artifactUrl(bundle.run, cam.image));
-      const lay = activeSensors().map((sid) => {
+      const lay = activeSensors().filter((sid) => onImage(sid)).map((sid) => {
         const cl = /** @type {Cloud} */ (clouds.get(sid));
         const L = /** @type {any} */ (layerOf(sid));
         return { sensor: sid, xs: cl.cols.x, ys: cl.cols.y, zs: cl.cols.z, mask: L.mask, colors: L.colors, size: Math.max(1, sensorSize(sid) - 1) };
       });
       cv.setContent(lay, boxes, selPoint);
     });
+    if (ts.camFocus && !frameCams.some((/** @type {any} */ c) => c.id === ts.camFocus)) ts.camFocus = null;
+    applyCamLayout();
   }
 
   /** Snapshot of what is drawn vs available (Display health, player_health_logic.displayAccounting). */
@@ -614,7 +679,7 @@ export function mount(root, ctx) {
       h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'px'),
         selectEl(['1', '2', '3', '4'].map((v) => ({ value: v, label: v })), String(ts.pointSize), (v) => { ts.pointSize = Number(v); invalidateLayers(); renderAll(); bev.requestDraw(); })),
       segmented([{ value: 'both', label: 'BEV + 3D' }, { value: 'bev', label: 'BEV' }, { value: '3d', label: '3D' }], ts.view, (v) => { ts.view = v; renderAll(); }, 'Views'),
-      h('label', { class: 'field', title: 'Project points into the camera images' }, h('input', { type: 'checkbox', checked: ts.cams, onchange: (/** @type {Event} */ e) => { ts.cams = /** @type {HTMLInputElement} */ (e.target).checked; refreshViews(); } }), h('span', null, labelText('cameras', 'cameras'))),
+      h('label', { class: 'field', title: 'Show the camera images (what is drawn on them: the camera bar below the views)' }, h('input', { type: 'checkbox', checked: ts.cams, onchange: (/** @type {Event} */ e) => { ts.cams = /** @type {HTMLInputElement} */ (e.target).checked; refreshViews(); } }), h('span', null, labelText('cameras', 'cameras'))),
       segmented([{ value: 'native', label: 'native' }, { value: 'rectified', label: 'rectified' }], String(settings.get('camera.view', 'native')),
         (v) => { settings.put({ 'camera.view': v }).catch((err) => ctx.bus.emit('toast', { kind: 'error', message: `camera.view: ${err.message}` })); }, 'Camera view: native cylinder image or rectified virtual pinhole'),
       h('span', { class: 'spacer' }),
@@ -989,6 +1054,20 @@ function injectStyles() {
 .player-legend-title { font-family: var(--font-mono); color: var(--text-dim); }
 .player-ramp { display: inline-block; width: 160px; height: 10px; border-radius: 2px; border: 1px solid var(--border); }
 .player-cams { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 6px; }
+.player-cams[data-size="S"] { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.player-cams[data-size="L"] { grid-template-columns: repeat(auto-fill, minmax(560px, 1fr)); }
+.player-cams.focused { grid-template-columns: minmax(0, 1fr); }
+.player-cams .cam[hidden] { display: none; }
+.player-cambar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: var(--fs-sm); }
+.player-cambar[hidden] { display: none; }
+.player-cambar .cam-sep { width: 1px; height: 16px; background: var(--border); }
+.player-cambar .cam-hint { font-size: var(--fs-xs); margin-left: auto; }
+.cam-toggle { gap: 3px; cursor: pointer; }
+.player-main { resize: vertical; overflow: hidden; min-height: 260px; }
+.view-fs-btn { position: absolute; top: 6px; right: 6px; z-index: 3; border: 1px solid var(--border); background: color-mix(in srgb, var(--bg-1) 80%, transparent);
+  color: var(--text-dim); border-radius: 6px; width: 24px; height: 22px; cursor: pointer; font-size: 13px; line-height: 1; opacity: .6; }
+.view-fs-btn:hover, .view-fs-btn:focus-visible { opacity: 1; color: var(--text); }
+
 .player-cams[hidden] { display: none; }
 .player-stats-head, .player-stats-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 4px; }
 .player-stats-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }

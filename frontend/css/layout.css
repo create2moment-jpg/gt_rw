@@ -3,7 +3,7 @@
   height: 100vh;
   display: grid;
   grid-template-columns: var(--nav-w) minmax(0, 1fr) var(--inspector-w);
-  grid-template-rows: var(--topbar-h) auto minmax(0, 1fr) var(--bottombar-h);
+  grid-template-rows: minmax(var(--topbar-h), auto) auto minmax(0, 1fr) var(--bottombar-h);
   grid-template-areas:
     "top top top"
     "banner banner banner"
@@ -12,15 +12,18 @@
 }
 .topbar {
   grid-area: top;
-  display: flex; align-items: center; gap: 10px;
-  padding: 0 10px;
+  display: flex; align-items: center; gap: 6px 10px;
+  flex-wrap: wrap;                    /* a narrow window gets a second row instead of a scrollbar */
+  padding: 4px 10px;
+  min-height: var(--topbar-h);
   background: var(--bg-1);
   border-bottom: 1px solid var(--border);
   min-width: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
   white-space: nowrap;
 }
+/* compact top bar: long run / sequence names are cut (full name on hover); the frame slider takes what is left */
+.topbar .field .select { max-width: 180px; min-width: 0; text-overflow: ellipsis; }
+.frame-info.play-info:empty { display: none; }
 .banner {
   grid-area: banner;
   background: color-mix(in srgb, var(--warn) 18%, var(--bg-1));
@@ -66,7 +69,7 @@
 }
 .brand-name { font-weight: 600; font-size: var(--fs-md); color: var(--text-dim); }
 .transport { display: flex; align-items: center; gap: 2px; }
-.frame-slider { width: clamp(120px, 18vw, 320px); margin: 0 6px; }
+.frame-slider { width: clamp(90px, 12vw, 280px); margin: 0 6px; }
 .frame-info { color: var(--text-dim); min-width: 56px; }
 
 /* Sidebar sections (main.js, registry SECTIONS): quiet small-caps header, items as rounded rows with an icon tile */
@@ -145,6 +148,7 @@
   background: color-mix(in srgb, var(--bg) 70%, transparent);
 }
 
+@media (max-width: 1700px) { .brand-name { display: none; } }
 @media (max-width: 1280px) {
   :root { --inspector-w: 270px; --nav-w: 52px; }
   .nav-label, .nav-key, .nav-sec-label, .nav-sec-chev, .nav-sec-emoji, [data-emoji="on"] .nav-sec-emoji { display: none; }
@@ -157,3 +161,7 @@
   .nav-sec-bottom { border-top: 0; padding-top: 0; }
   .nav-btn { justify-content: center; padding: 5px 0; }
 }
+
+/* sequence by position / random (main.js stepSeq) */
+.seq-nav { display: inline-flex; gap: 0; margin-left: -6px; }
+.seq-nav .btn-icon { min-width: 22px; padding: 0 3px; }

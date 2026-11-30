@@ -1,6 +1,12 @@
 // @ts-check
 /**
- * Slim loading bar under the top bar (core/progress.js aggregates; core/stages.js names the stages): theme gradient,
+ * Frame load status. While a frame loads: a thin determinate line under the top bar (only when the size is known; no
+ * endless animation) and a chip in the top bar with bytes, MB/s, ETA and the source tier tags. When the frame's own
+ * requests are done the line goes away and the chip keeps a still summary of the last frame: a mini stacked bar per
+ * stage family, the time and the bottleneck; hover lists every request with its stages. Background requests (Run
+ * Control polling, health) never keep it in a loading state.
+ *
+ * Former design notes: slim loading bar under the top bar (core/progress.js aggregates; core/stages.js names the stages): theme gradient,
  * CSS transitions (no animation with prefers-reduced-motion), bytes / MB/s / ETA and the source tier tags while
  * loading; when the load is done, a compact stacked bar per stage family (storage, CPU, GPU, network, render) with
  * short tags ("NVMe 12 ms · derive 38 ms · net 9 ms · render 14 ms") and the dominant stage marked "bottleneck";
@@ -20,7 +26,7 @@ import { emojiOn } from '../core/labels.js';
 const SUMMARY_MS = 2500;
 
 export class ProgressBar {
-  /** @param {HTMLElement} parent @param {{enabled?: () => boolean, bus?: any, store?: any}} [o] */
+  /** @param {HTMLElement} parent @param {{enabled?: () => boolean, bus?: any, store?: any, before?: Element | null}} [o] */
   constructor(parent, o = {}) {
     this.enabled = o.enabled || (() => true);
     this.tracker = new LoadTracker();
@@ -28,9 +34,11 @@ export class ProgressBar {
     this.text = h('span', { class: 'pbar-text mono' });
     this.tags = h('span', { class: 'pbar-tags' });
     this.stack = h('span', { class: 'pbar-stack', 'aria-hidden': 'true' });
-    this.info = h('div', { class: 'pbar-info' }, this.stack, this.text, this.tags);
-    this.root = h('div', { class: 'pbar', 'aria-hidden': 'true', hidden: true }, this.fill, this.info);
+    this.info = h('div', { class: 'pbar-info', tabindex: '0', role: 'status', hidden: true }, this.stack, this.text, this.tags);
+    this.root = h('div', { class: 'pbar', 'aria-hidden': 'true', hidden: true }, this.fill);
     parent.appendChild(this.root);
+    if (o.before && o.before.parentNode === parent) parent.insertBefore(this.info, o.before); else parent.appendChild(this.info);
+    this.loading = false;
     this.raf = 0;
     this.shown = false;
     this.hideTimer = /** @type {any} */ (null);
@@ -62,7 +70,7 @@ export class ProgressBar {
         t.addStage('render', Math.max(0, t.now() - t.lastDoneAt));
         this.pending = { run: String(e.run || '?'), key: k };
         this.flushHistory(false);
-        if (this.shown) this.renderSummary();
+        if (!this.loading && this.enabled()) { this.shown = true; this.renderSummary(); }   // every rendered frame, fast ones too
       }));
     }
   }
@@ -83,24 +91,34 @@ export class ProgressBar {
   }
 
   render() {
+    if (!this.enabled()) {
+      this.root.hidden = true;
+      this.info.hidden = true;
+      return;
+    }
     const s = this.tracker.state();
-    if (!this.enabled() || (!s.visible && !this.shown)) return;
-    if (s.visible) {
+    if (s.visible) {                          // a frame is loading (long enough to show)
       clearTimeout(this.hideTimer);
-      this.shown = true;
-      this.root.hidden = false;
-      this.root.classList.toggle('indeterminate', s.frac === null);
-      this.fill.style.transform = `scaleX(${s.frac === null ? 0.35 : Math.max(0.03, s.frac)})`;
+      this.loading = true;
+      this.shown = false;
+      this.info.hidden = false;
+      this.info.classList.add('loading');
+      const known = s.frac !== null;
+      this.root.hidden = !known;              // no size yet: the chip says "loading", no moving line
+      if (known) this.fill.style.transform = `scaleX(${Math.max(0.03, s.frac)})`;
       this.text.textContent = progressText(s);
       this.stack.replaceChildren();
       this.tags.replaceChildren(...s.tiers.slice(0, 3).map((t) => h('span', { class: `pbar-tag tier-${t.cls}`, title: `${t.label}: ${fmtBytes(t.bytes)} this load${t.typical ? ` (typical ${t.typical})` : ''}` }, t.short)));
       return;
     }
-    if (!s.active && this.shown) {          // finished: fill, show the stage summary, then fade out
+    if (this.loading) {                       // the frame's load is over (background requests may still run)
+      this.loading = false;
+      this.shown = true;
+      this.info.classList.remove('loading');
       this.fill.style.transform = 'scaleX(1)';
       this.renderSummary();
       clearTimeout(this.hideTimer);
-      this.hideTimer = setTimeout(() => { this.root.hidden = true; this.shown = false; this.fill.style.transform = 'scaleX(0)'; }, SUMMARY_MS);
+      this.hideTimer = setTimeout(() => { this.root.hidden = true; this.fill.style.transform = 'scaleX(0)'; }, Math.min(SUMMARY_MS, 500));
     }
   }
 
@@ -114,7 +132,8 @@ export class ProgressBar {
     this.stack.replaceChildren(...Object.entries(fam).filter(([, d]) => d > 0).map(([f, d]) =>
       h('span', { class: `pbar-seg fam-${f}`, style: `flex-grow:${d}`, title: `${FAMILIES[/** @type {keyof typeof FAMILIES} */ (f)]?.label || f} ${Math.round(d)} ms` })));
     const bn = bottleneck(st);
-    this.text.textContent = `${last ? `${fmtBytes(last.loaded)} in ${(last.elapsedMs / 1000).toFixed(2)} s` : ''}${total ? ' · ' + stageText(st, { emoji, max: 4 }) : ''}`;
+    this.text.textContent = last ? `${(last.elapsedMs / 1000).toFixed(2)} s · ${fmtBytes(last.loaded)}` : '';
+    this.info.hidden = !last && !total;
     const ahead = t.aheadStages;
     const aheadTotal = Object.values(ahead).reduce((a, b) => a + b, 0);
     this.tags.replaceChildren(...[
@@ -124,7 +143,8 @@ export class ProgressBar {
         `read-ahead: ${stageText(ahead, { max: 2 })}`) : null,
     ].filter(Boolean));
     const line = (/** @type {any} */ r) => `${r.path}  ${Math.round(r.ms)} ms  ${fmtBytes(r.bytes)}${r.tier ? ' ' + r.tier : ''}\n   ${(r.stages || []).filter((/** @type {any} */ x) => x.dur >= 0.5).map((/** @type {any} */ x) => `${x.name} ${Math.round(x.dur)}${x.desc ? ` (${x.desc})` : ''}`).join(', ')}`;
-    this.info.title = [`frame ${t.frameKey || ''}`, ...t.detail.map(line),
+    this.info.title = [`last frame ${t.frameKey || ''}${last ? `: ${fmtBytes(last.loaded)} in ${(last.elapsedMs / 1000).toFixed(2)} s` : ''}`,
+      total ? `stages: ${stageText(st, { emoji: false, max: 8 })}` : '', ...t.detail.map(line),
       ...(t.aheadDetail.length ? ['read-ahead (other frames):', ...t.aheadDetail.map(line)] : [])].join('\n');
   }
 

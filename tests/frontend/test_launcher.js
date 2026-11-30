@@ -94,6 +94,24 @@ export async function register(base) {
     });
   });
 
+  describe('core.maximize', () => {
+    it('one element at a time; Esc and the same toggle restore; release on unmount', async () => {
+      const M = await import(base + 'js/core/maximize.js');
+      const a = document.createElement('div'), b = document.createElement('div');
+      /** @type {boolean[]} */ const seen = [];
+      expect(M.toggleMaximize(a, (on) => seen.push(on))).toBe(true);
+      expect(a.classList.contains('is-maximized') && M.isMaximized(a)).toBe(true);
+      M.toggleMaximize(b);                                    // another one: a is restored first
+      expect(a.classList.contains('is-maximized')).toBe(false);
+      expect(seen.join()).toBe('true,false');
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      expect(M.isMaximized(b) || b.classList.contains('is-maximized')).toBe(false);
+      M.toggleMaximize(a);
+      M.releaseMaximize(a);
+      expect(M.isMaximized(a) || document.documentElement.classList.contains('has-maximized')).toBe(false);
+    });
+  });
+
   describe('launcher.api', () => {
     it('builds urls, sends JSON, maps error envelopes', async () => {
       /** @type {any[]} */ const calls = [];
