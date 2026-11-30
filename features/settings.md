@@ -33,7 +33,7 @@ API: `GET /api/settings[?run=]`, `PUT /api/settings {values, run?}`, `POST /api/
 ## Catalogue (where each key is applied)
 | Group | Keys | Applied in |
 |---|---|---|
-| Appearance | `appearance.theme` (dark / light / auto), `.density`, `.emoji`, `.progress_bar` | main.js, css/tokens + components.css, core/labels.js, components/ProgressBar.js |
+| Appearance | `appearance.theme` (dark / light / auto), `.density`, `.emoji`, `.nav_icons` (sidebar: emoji / letters), `.progress_bar` | main.js, css/tokens + components.css, core/labels.js, components/ProgressBar.js |
 | Plot and performance | `player.lidar.max_points`, `player.radar.max_points`, `player.decimation` (uniform / range-stratified / keep-in-boxes), `player.point_size`, `player.color_field.lidar/radar`, `player.filter.max_range_m / min_height_m / max_height_m / min_intensity / roi`, `player.sensors.disabled`, `player.bev_range_m`, `player.prefetch.frames_ahead/behind`, `player.play_speed` | tabs/ext/player.js, core/decimate.js, core/frameBuffer.js, main.js |
 | Camera | `camera.view` (native / rectified), `camera.virtual_fov_deg`, `camera.virtual_width_px`, `camera.overlay.points/boxes` | core/rectify.js, components/ext/SensorCamera.js, glRectify.js, glPoints.js |
 | Evaluation | `eval.score_thr`, `eval.match_dist` (URL `score=`, `dist=` override), `eval.dup_dist`, `eval.loc_max`, `eval.bg_dist`, `eval.fov_max_valid`, `eval.classes`, `eval.ignore_handling` | backend analysis.params_from_query (request defaults, per run), core/filters.js defaults |

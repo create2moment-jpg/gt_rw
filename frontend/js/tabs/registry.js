@@ -33,39 +33,61 @@
  * @property {string} short   2-3 letter label for the collapsed nav
  * @property {string} key     keyboard shortcut
  * @property {string} title   tooltip
+ * @property {string} section id of the sidebar section (SECTIONS)
  * @property {() => Promise<TabModule>} load
  */
 
+/**
+ * Sidebar sections, top to bottom (the last one sits at the bottom of the sidebar). Grouped by what you do:
+ * run things, look at results, debug one detection, look inside the model, data, training, the workbench itself.
+ * @typedef {{id: string, label: string, emoji: string, bottom?: boolean}} SectionDef
+ * @type {SectionDef[]}
+ */
+export const SECTIONS = [
+  { id: 'run', label: 'Run', emoji: '🚀' },
+  { id: 'results', label: 'Results', emoji: '📊' },
+  { id: 'debug', label: 'Debug & explain', emoji: '🔎' },
+  { id: 'model', label: 'Model internals', emoji: '🧠' },
+  { id: 'data', label: 'Data', emoji: '🛰️' },
+  { id: 'training', label: 'Training', emoji: '📈' },
+  { id: 'workbench', label: 'Workbench', emoji: '🧰', bottom: true },
+];
+
 /** @type {TabDef[]} */
 export const TABS = [
-  { id: 'overview', label: 'Overview', short: 'OV', key: '1', title: 'Run metadata, per-class TP/FP/FN, calibration, worst frames', load: () => import('./overview.js') },
-  { id: 'detections', label: 'Detections', short: 'DT', key: '2', title: 'BEV + camera views with TP/FP/FN colouring and filters', load: () => import('./detections.js') },
-  { id: 'investigation', label: 'FP / FN Investigation', short: 'FX', key: '3', title: 'Ranked errors with evidence cards', load: () => import('./investigation.js') },
-  { id: 'queries', label: 'Queries', short: 'QY', key: '4', title: 'All query slots by slot group, coverage of learned reference points', load: () => import('./queries.js') },
+  { id: 'overview', section: 'results', label: 'Overview', short: 'OV', key: '1', title: 'Run metadata, per-class TP/FP/FN, calibration, worst frames', load: () => import('./overview.js') },
+  { id: 'detections', section: 'results', label: 'Detections', short: 'DT', key: '2', title: 'BEV + camera views with TP/FP/FN colouring and filters', load: () => import('./detections.js') },
+  { id: 'investigation', section: 'debug', label: 'FP / FN Investigation', short: 'FX', key: '3', title: 'Ranked errors with evidence cards', load: () => import('./investigation.js') },
+  { id: 'queries', section: 'model', label: 'Queries', short: 'QY', key: '4', title: 'All query slots by slot group, coverage of learned reference points', load: () => import('./queries.js') },
   // The id stays 'learned-vs-tracked' for URL compatibility; the nav label comes from the run's slot groups (profile.tabLabel).
-  { id: 'learned-vs-tracked', label: 'Slot groups', short: 'SG', key: '5', title: 'Two slot groups side by side (e.g. learned vs memory)', load: () => import('./learnedVsTracked.js') },
-  { id: 'microscope', label: 'Sampling Microscope', short: 'SM', key: '6', title: 'One query x layer: sample points in BEV and cameras, sensor contributions', load: () => import('./microscope.js') },
-  { id: 'attention', label: 'Self-attention', short: 'SA', key: '7', title: 'Top-K self-attention partners per layer (head-averaged)', load: () => import('./attention.js') },
-  { id: 'tracking', label: 'Tracking', short: 'TR', key: '8', title: 'Tracks x frames: births, deaths, evictions, ID switches', load: () => import('./tracking.js') },
-  { id: 'compare', label: 'Compare', short: 'CP', key: '9', title: 'Run A vs run B on the same frame', load: () => import('./compare.js') },
-  { id: 'sessions', label: 'Sessions', short: 'SS', key: '0', title: 'Save / load / export investigations', load: () => import('./sessions.js') },
+  { id: 'learned-vs-tracked', section: 'model', label: 'Slot groups', short: 'SG', key: '5', title: 'Two slot groups side by side (e.g. learned vs memory)', load: () => import('./learnedVsTracked.js') },
+  { id: 'microscope', section: 'model', label: 'Sampling Microscope', short: 'SM', key: '6', title: 'One query x layer: sample points in BEV and cameras, sensor contributions', load: () => import('./microscope.js') },
+  { id: 'attention', section: 'model', label: 'Self-attention', short: 'SA', key: '7', title: 'Top-K self-attention partners per layer (head-averaged)', load: () => import('./attention.js') },
+  { id: 'tracking', section: 'results', label: 'Tracking', short: 'TR', key: '8', title: 'Tracks x frames: births, deaths, evictions, ID switches', load: () => import('./tracking.js') },
+  { id: 'compare', section: 'results', label: 'Compare', short: 'CP', key: '9', title: 'Run A vs run B on the same frame', load: () => import('./compare.js') },
+  { id: 'sessions', section: 'workbench', label: 'Sessions', short: 'SS', key: '0', title: 'Save / load / export investigations', load: () => import('./sessions.js') },
   // Extension tabs (one module per feature in js/tabs/ext/, built independently; backend routes under /api/x/<name>/)
-  { id: 'launcher', label: 'Run Control', short: 'RC', key: '', title: 'Start the commands (sensor export, validation, checks) with their options, follow progress and logs, stop runs, see every workspace process - no terminal needed', load: () => import('./ext/launcher.js') },
-  { id: 'player', label: 'Sensor Player', short: 'SP', key: '', title: 'Loomy sensor data player: radar/lidar points, properties, 3D labels, interpretation hints', load: () => import('./ext/player.js') },
-  { id: 'cohorts', label: 'Query & Cohorts', short: 'QC', key: '', title: 'SQL over object/frame/track state and evaluation records; cohort metrics; FP forensics', load: () => import('./ext/cohorts.js') },
-  { id: 'insights', label: 'Insights & AI', short: 'AI', key: '', title: 'Automated studies with findings and hints; local AI assistant with a prompt library', load: () => import('./ext/insights.js') },
-  { id: 'training', label: 'Training & Loss', short: 'TL', key: '', title: 'Loss balancing study: sub-losses, uncertainty weights, effective weights, schedule', load: () => import('./ext/training.js') },
-  { id: 'explain', label: 'FP Backtrace', short: 'FB', key: '', title: 'Explain one detection: evidence chain from outcome back to queries, sensors, matching and memory; ranked contributing factors', load: () => import('./ext/explain.js') },
-  { id: 'internals', label: 'Sparse Internals', short: 'SI', key: '', title: 'Sparse-head internals: Hungarian assignment, top-k funnel, memory keep, DN replay; run aggregates', load: () => import('./ext/internals.js') },
-  { id: 'whatif', label: 'What-if', short: 'WI', key: '', title: 'Live what-if replay: drop sensors, clear memory, move/inject queries, thresholds, stride, pose/calibration, attention blocks; result + diff vs baseline', load: () => import('./ext/whatif.js') },
-  { id: 'recorder', label: 'Flight Recorder', short: 'FR', key: '', title: 'Flight recorder: trigger events across a long or GT-less run, windows, per-trigger stats; follow a run that is still being written', load: () => import('./ext/recorder.js') },
-  { id: 'trainprobe', label: 'Training timeline', short: 'TT', key: '', title: 'Training probe: probe bundles over training steps with the loss curves, metric-over-steps, per-object evolution, when learned / when an FP appeared, step A vs B trace diff', load: () => import('./ext/trainprobe.js') },
-  { id: 'resources', label: 'Resources', short: 'RS', key: '', title: 'Data cache and resource management: disk / RAM / browser usage per layer and run, prefetch, limits, clear with dry run, pins', load: () => import('./ext/resources.js') },
-  { id: 'settings', label: 'Settings', short: 'ST', key: '', title: 'Every tunable parameter in one place: search, groups, source layer (default / auto hardware / config / user / env / run), reset, use auto, export / import', load: () => import('./settings.js') },
-  { id: 'diagnostics', label: 'Diagnostics', short: 'DG', key: '', title: 'Live health: backend, extensions, runs, real-data sanity, resources, latency, integrations, guard, this browser; self-test and export', load: () => import('./diagnostics.js') },
+  { id: 'launcher', section: 'run', label: 'Run Control', short: 'RC', key: '', title: 'Start the commands (sensor export, validation, checks) with their options, follow progress and logs, stop runs, see every workspace process - no terminal needed', load: () => import('./ext/launcher.js') },
+  { id: 'player', section: 'data', label: 'Sensor Player', short: 'SP', key: '', title: 'Loomy sensor data player: radar/lidar points, properties, 3D labels, interpretation hints', load: () => import('./ext/player.js') },
+  { id: 'cohorts', section: 'data', label: 'Query & Cohorts', short: 'QC', key: '', title: 'SQL over object/frame/track state and evaluation records; cohort metrics; FP forensics', load: () => import('./ext/cohorts.js') },
+  { id: 'insights', section: 'debug', label: 'Insights & AI', short: 'AI', key: '', title: 'Automated studies with findings and hints; local AI assistant with a prompt library', load: () => import('./ext/insights.js') },
+  { id: 'training', section: 'training', label: 'Training & Loss', short: 'TL', key: '', title: 'Loss balancing study: sub-losses, uncertainty weights, effective weights, schedule', load: () => import('./ext/training.js') },
+  { id: 'explain', section: 'debug', label: 'FP Backtrace', short: 'FB', key: '', title: 'Explain one detection: evidence chain from outcome back to queries, sensors, matching and memory; ranked contributing factors', load: () => import('./ext/explain.js') },
+  { id: 'internals', section: 'debug', label: 'Sparse Internals', short: 'SI', key: '', title: 'Sparse-head internals: Hungarian assignment, top-k funnel, memory keep, DN replay; run aggregates', load: () => import('./ext/internals.js') },
+  { id: 'whatif', section: 'debug', label: 'What-if', short: 'WI', key: '', title: 'Live what-if replay: drop sensors, clear memory, move/inject queries, thresholds, stride, pose/calibration, attention blocks; result + diff vs baseline', load: () => import('./ext/whatif.js') },
+  { id: 'recorder', section: 'results', label: 'Flight Recorder', short: 'FR', key: '', title: 'Flight recorder: trigger events across a long or GT-less run, windows, per-trigger stats; follow a run that is still being written', load: () => import('./ext/recorder.js') },
+  { id: 'trainprobe', section: 'training', label: 'Training timeline', short: 'TT', key: '', title: 'Training probe: probe bundles over training steps with the loss curves, metric-over-steps, per-object evolution, when learned / when an FP appeared, step A vs B trace diff', load: () => import('./ext/trainprobe.js') },
+  { id: 'resources', section: 'workbench', label: 'Resources', short: 'RS', key: '', title: 'Data cache and resource management: disk / RAM / browser usage per layer and run, prefetch, limits, clear with dry run, pins', load: () => import('./ext/resources.js') },
+  { id: 'settings', section: 'workbench', label: 'Settings', short: 'ST', key: '', title: 'Every tunable parameter in one place: search, groups, source layer (default / auto hardware / config / user / env / run), reset, use auto, export / import', load: () => import('./settings.js') },
+  { id: 'diagnostics', section: 'workbench', label: 'Diagnostics', short: 'DG', key: '', title: 'Live health: backend, extensions, runs, real-data sanity, resources, latency, integrations, guard, this browser; self-test and export', load: () => import('./diagnostics.js') },
 ];
 
 export const TAB_IDS = TABS.map((t) => t.id);
+
+/** Tabs of each section in sidebar order (sections without tabs are left out). @returns {{section: SectionDef, tabs: TabDef[]}[]} */
+export function navSections() {
+  return SECTIONS.map((section) => ({ section, tabs: TABS.filter((t) => t.section === section.id) })).filter((g) => g.tabs.length);
+}
 export const DEFAULT_TAB = 'overview';
 
 /** @param {string} id */

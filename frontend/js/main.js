@@ -16,13 +16,13 @@ import { invalidatePalette, palette } from './core/colors.js';
 import { installShortcuts } from './core/keyboard.js';
 import { createClientFromLocation } from './api/client.js';
 import { DataService } from './api/data.js';
-import { TABS, TAB_IDS, DEFAULT_TAB, tabDef } from './tabs/registry.js';
+import { TABS, TAB_IDS, DEFAULT_TAB, tabDef, navSections } from './tabs/registry.js';
 import { mountInspector } from './components/Inspector.js';
 import { Timeline } from './components/Timeline.js';
 import { loading, errorBox, badge } from './components/ui.js';
 import { settings } from './core/settings.js';
 import { setFilterDefaults, defaultFilters } from './core/filters.js';
-import { setEmoji, labelNode } from './core/labels.js';
+import { setEmoji, EMOJI } from './core/labels.js';
 import { monitor, installMonitor, p50p95 } from './core/monitor.js';
 import { frameBuffer } from './core/frameBuffer.js';
 import { netEvents } from './api/client.js';
@@ -370,10 +370,32 @@ async function boot() {
   updateTopbar();
 
   // ---------------- navigation + tabs ----------------
+  // Sidebar: sections (registry SECTIONS) with a small header each, collapsible (remembered in this browser; the
+  // section of the open tab always stays open); each tab = icon (emoji or 2-letter tile, appearance.nav_icons),
+  // label, shortcut key on the right. The narrow sidebar (<= 1280 px) shows only the icons with thin dividers.
   const nav = $('nav');
-  for (const t of TABS) {
-    nav.append(h('button', { class: 'nav-btn', dataset: { tab: t.id }, title: `${t.title} (${t.key})`, onclick: () => store.set({ tab: t.id }) },
-      h('span', { class: 'nav-key' }, t.key), h('span', { class: 'nav-label' }, labelNode(t.id, t.label))));
+  const NAV_CLOSED_KEY = 'gtwb.nav.closed';
+  /** @type {Set<string>} */ let navClosed = new Set();
+  try { navClosed = new Set(JSON.parse(localStorage.getItem(NAV_CLOSED_KEY) || '[]')); } catch { /* private window etc. */ }
+  const saveNavClosed = () => { try { localStorage.setItem(NAV_CLOSED_KEY, JSON.stringify([...navClosed])); } catch { /* optional */ } };
+  const keyHint = (/** @type {string} */ k) => (k ? ` (${k})` : '');
+  for (const { section, tabs } of navSections()) {
+    const box = h('div', { class: `nav-sec${section.bottom ? ' nav-sec-bottom' : ''}`, dataset: { sec: section.id } });
+    const head = h('button', {
+      class: 'nav-sec-head', 'aria-expanded': 'true', title: `${section.label}: show / hide`,
+      onclick: () => {
+        if (navClosed.has(section.id)) navClosed.delete(section.id); else navClosed.add(section.id);
+        saveNavClosed();
+        updateNav();
+      },
+    }, h('span', { class: 'nav-sec-emoji', 'aria-hidden': 'true' }, section.emoji), h('span', { class: 'nav-sec-label' }, section.label),
+    h('span', { class: 'nav-sec-chev', 'aria-hidden': 'true' }, '›'));
+    const items = h('div', { class: 'nav-sec-items', role: 'group', 'aria-label': section.label },
+      tabs.map((t) => h('button', { class: 'nav-btn', dataset: { tab: t.id }, title: `${t.title}${keyHint(t.key)}`, onclick: () => store.set({ tab: t.id }) },
+        h('span', { class: 'nav-ico', 'aria-hidden': 'true' }), h('span', { class: 'nav-label' }, t.label),
+        t.key ? h('kbd', { class: 'nav-key' }, t.key) : null)));
+    box.append(head, items);
+    nav.append(box);
   }
   const updateNav = () => {
     const s = store.getState();
@@ -388,13 +410,24 @@ async function boot() {
       // Capability gating: unavailable tabs stay reachable (URL compatibility) but are dimmed and explain why.
       const gate = tabGate(p, id);
       b.classList.toggle('gated', !gate.available);
-      el.title = gate.available ? `${def.title} (${def.key})` : `${gate.reason} (${def.key})`;
-      const lab = el.querySelector('.nav-label');
+      el.title = gate.available ? `${def.title}${keyHint(def.key)}` : `${gate.reason}${keyHint(def.key)}`;
+      const lab = /** @type {HTMLElement | null} */ (el.querySelector('.nav-label'));
       const txt = tabLabel(p, id, def.label);
-      if (lab && lab.dataset.txt !== `${txt}|${document.documentElement.dataset.emoji || ''}`) {
-        lab.replaceChildren(labelNode(id, txt));
-        lab.dataset.txt = `${txt}|${document.documentElement.dataset.emoji || ''}`;
+      if (lab && lab.textContent !== txt) lab.textContent = txt;
+      const ico = /** @type {HTMLElement | null} */ (el.querySelector('.nav-ico'));
+      const useEmoji = settings.get('appearance.nav_icons', 'emoji') !== 'letters' && Boolean(EMOJI[id]);
+      const icoTxt = useEmoji ? EMOJI[id] : def.short;
+      if (ico && ico.textContent !== icoTxt) {
+        ico.textContent = icoTxt;
+        ico.classList.toggle('is-emoji', useEmoji);
       }
+    }
+    for (const box of Array.from(nav.querySelectorAll('.nav-sec'))) {
+      const el = /** @type {HTMLElement} */ (box);
+      const holdsOpenTab = Boolean(el.querySelector(`.nav-btn[data-tab="${CSS.escape(s.tab)}"]`));
+      const closed = navClosed.has(el.dataset.sec || '') && !holdsOpenTab;
+      el.classList.toggle('closed', closed);
+      el.querySelector('.nav-sec-head')?.setAttribute('aria-expanded', closed ? 'false' : 'true');
     }
     document.title = `${tabLabel(p, s.tab, tabDef(s.tab).label)} · Workbench`;
   };
@@ -602,7 +635,7 @@ async function boot() {
   settings.on('appearance.', (k) => {
     applyAppearance();
     if (k === 'appearance.theme') store.set({ theme: resolveTheme(String(settings.get('appearance.theme', 'dark'))) });
-    if (k === 'appearance.emoji') updateNav();
+    if (k === 'appearance.emoji' || k === 'appearance.nav_icons') updateNav();
   });
   try {
     matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {

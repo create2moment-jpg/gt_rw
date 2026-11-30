@@ -25,8 +25,20 @@ How to start the workbench, choose runs, sequences and frames, and move around q
    - **Sequence**
    - **Frame** (slider, play, step)
    - **Layer** L0…L3, the decoder layer shown in layer-aware views
-4. **Linked selection:** click any detection, GT box, query or track. The right-hand **Inspector** and every tab follow that selection.
-5. **The URL holds the full state** (`#/<tab>?run=…&frame=…&det=…`), so a link reproduces exactly what you see.
+4. **Left sidebar:** the tabs are grouped by what you do. Each section header collapses its group, and the
+   choice is remembered in this browser; the section holding the open tab always stays open.
+   - **Run:** Run Control
+   - **Results:** Overview, Detections, Compare, Tracking, Flight Recorder
+   - **Debug & explain:** FP / FN Investigation, FP Backtrace, Sparse Internals, What-if, Insights & AI
+   - **Model internals:** Queries, Slot groups, Sampling Microscope, Self-attention
+   - **Data:** Sensor Player, Query & Cohorts
+   - **Training:** Training & Loss, Training timeline
+   - **Workbench**, at the bottom: Sessions, Resources, Settings, Diagnostics
+
+   Number keys 1-0 still open their tabs; the key is shown on the right of the tab. The icons are emoji, or two-letter
+   tiles with `appearance.nav_icons = letters`. Below 1280 px width only the icons show.
+5. **Linked selection:** click any detection, GT box, query or track. The right-hand **Inspector** and every tab follow that selection.
+6. **The URL holds the full state** (`#/<tab>?run=…&frame=…&det=…`), so a link reproduces exactly what you see.
 
 | Key | Action |
 |---|---|
