@@ -45,23 +45,33 @@ export function debounce(fn, ms) {
 }
 
 /**
- * Coalesce calls into one per animation frame.
+ * Coalesce calls into one per animation frame. `.now()` runs `fn` immediately and drops a pending call (used
+ * when a new frame must be on screen before the next animation frame, e.g. play mode or a hidden, throttled tab).
  * @param {() => void} fn
- * @returns {() => void}
+ * @returns {{(): void, now: () => void}}
  */
 export function rafCoalesce(fn) {
   let pending = false;
+  let gen = 0;
   const raf = typeof requestAnimationFrame === 'function'
     ? requestAnimationFrame
     : (/** @type {() => void} */ cb) => setTimeout(cb, 16);
-  return () => {
+  const req = () => {
     if (pending) return;
     pending = true;
+    const g = ++gen;
     raf(() => {
+      if (g !== gen) return;
       pending = false;
       fn();
     });
   };
+  req.now = () => {
+    gen++;
+    pending = false;
+    fn();
+  };
+  return req;
 }
 
 /**

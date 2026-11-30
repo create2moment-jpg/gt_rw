@@ -26,6 +26,7 @@ import math
 import mimetypes
 import os
 import re
+import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -34,6 +35,7 @@ from . import SCHEMA_VERSION, __version__
 from .analysis import frame_with_analysis, params_from_query
 from .compare import check_same_frames, compare_frame
 from .lineage import query_record
+from .sensors.warm import foreground
 from .sessions import MAX_BYTES, SessionStore
 from .store import BadRequest, Forbidden, NotFound, SchemaError, Store, StoreError, safe_join
 from .summary import run_summary
@@ -46,6 +48,7 @@ CONTENT_TYPES = {".js": "text/javascript; charset=utf-8", ".mjs": "text/javascri
                  ".jpeg": "image/jpeg", ".svg": "image/svg+xml", ".bin": "application/octet-stream",
                  ".md": "text/markdown; charset=utf-8", ".txt": "text/plain; charset=utf-8",
                  ".ico": "image/x-icon", ".wasm": "application/wasm", ".map": "application/json"}
+ARTIFACT_CACHE_CONTROL = "private, max-age=600"
 PLACEHOLDER = (b"<!doctype html><meta charset=utf-8><title>GT Workbench</title>"
                b"<p>frontend/index.html not found. The API is at <a href='/api/health'>/api/health</a>.</p>")
 
@@ -106,6 +109,9 @@ class App:
         # Workspace root (parent of frontend/): extension modules keep their data under it (e.g. artifacts/evidence).
         self.workspace_root = os.path.dirname(self.frontend_dir)
         self.ext_state: dict = {}  # per-extension caches, keyed by extension name
+        # RAM budget for all registered caches: config/cache.toml [ram] max_mb, env GTWB_RAM_MAX_MB (W24)
+        from .resources.registry import registry
+        self.ram = registry.configure(self.workspace_root)
 
 
 def _segments(path: str) -> list[str]:
@@ -147,7 +153,7 @@ def make_handler(app: App):
                 self.send_header("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, DELETE, OPTIONS")
                 self.send_header("Access-Control-Allow-Headers", "Content-Type, Range")
                 self.send_header("Access-Control-Expose-Headers",
-                                 "Content-Range, Content-Length, Accept-Ranges, X-Compute-Ms")
+                                 "Content-Range, Content-Length, Accept-Ranges, X-Compute-Ms, ETag")
 
         def _send_bytes(self, status: int, body: bytes, ctype: str, extra: dict | None = None, head=False):
             self.send_response(status)
@@ -175,10 +181,25 @@ def make_handler(app: App):
             self._send_bytes(e.status, body, "application/json; charset=utf-8", extra,
                              head=self.command == "HEAD")
 
-        def _file(self, path: str, ctype: str | None = None):
+        def _file(self, path: str, ctype: str | None = None, cache: str = "no-cache"):
+            """Static file with Range, a weak ETag (size + mtime) and 304 on If-None-Match. ``cache`` is the
+            Cache-Control value: run artifacts (camera JPEGs) may be reused for a few minutes without revalidation."""
+            try:
+                st = os.stat(path)
+            except OSError:
+                raise NotFound("file not found") from None
             if not os.path.isfile(path):
                 raise NotFound("file not found")
-            size = os.path.getsize(path)
+            size = st.st_size
+            etag = f'W/"{size:x}-{st.st_mtime_ns:x}"'
+            inm = self.headers.get("If-None-Match")
+            if inm and not self.headers.get("Range") and etag in [t.strip() for t in inm.split(",")]:
+                self.send_response(304)
+                self.send_header("ETag", etag)
+                self.send_header("Cache-Control", cache)
+                self._cors()
+                self.end_headers()
+                return
             rng = parse_range(self.headers.get("Range"), size)
             if ctype is None:
                 ext = os.path.splitext(path)[1].lower()
@@ -189,7 +210,8 @@ def make_handler(app: App):
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(length))
             self.send_header("Accept-Ranges", "bytes")
-            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Cache-Control", cache)
+            self.send_header("ETag", etag)
             if rng:
                 self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
             self._cors()
@@ -214,7 +236,8 @@ def make_handler(app: App):
                 u = urlsplit(self.path)
                 segs = _segments(u.path)
                 q = {k: v[-1] for k, v in parse_qs(u.query, keep_blank_values=True).items()}
-                self._route(method, segs, q, t0)
+                with foreground():   # server-side read-ahead (sensors/warm.py) waits while requests are served
+                    self._route(method, segs, q, t0)
             except StoreError as e:
                 self._error(e)
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
@@ -295,7 +318,8 @@ def make_handler(app: App):
                 if not read or len(s) < 3:
                     raise NotFound("not found")
                 run = app.store.get(s[1])
-                return self._file(safe_join(run.path, "/".join(s[2:])))
+                # bundle files are written once (atomically) per frame; the ETag still catches a rewritten run
+                return self._file(safe_join(run.path, "/".join(s[2:])), cache=ARTIFACT_CACHE_CONTROL)
             if s[0] != "api" or len(s) < 2:
                 raise NotFound(f"no route for /{'/'.join(s)}")
             a = s[1:]
@@ -368,6 +392,13 @@ class _Server(ThreadingHTTPServer):
     # (several 1-10 s point / stats requests, 5 images, prefetch) overlapped with rapid switching
     # (tests/loomy_direct/perf_frame_switch.py, features/real_test_data.md)
     request_queue_size = 128
+    # Windows: SO_REUSEADDR would let a second server bind a busy port silently; use SO_EXCLUSIVEADDRUSE there
+    allow_reuse_address = sys.platform != "win32"
+
+    def server_bind(self) -> None:
+        from .startup import set_exclusive_bind
+        set_exclusive_bind(self.socket)
+        super().server_bind()
 
 
 def make_server(app: App, host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServer:
@@ -388,20 +419,31 @@ def main(argv=None) -> int:
     d = default_paths()
     ap = argparse.ArgumentParser(prog="gtdebug_backend", description="GT Observability Workbench backend")
     ap.add_argument("--host", default="127.0.0.1")
-    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--port", type=int, default=None,
+                    help="port (default: env GTWB_PORT, config/server.toml [server] port, else 8765); 0 = any free port")
+    ap.add_argument("--no-port-auto", dest="port_auto", action="store_false",
+                    help="fail if the port is busy instead of trying the next free ones")
+    ap.add_argument("--port-tries", type=int, default=20, help="how many consecutive ports to try when busy")
     ap.add_argument("--runs-dir", default=d["runs_dir"])
     ap.add_argument("--sessions-dir", default=d["sessions_dir"])
     ap.add_argument("--frontend-dir", default=d["frontend_dir"])
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args(argv)
+    from .startup import access_hint, bind_first_free, configured_port, remove_port_file, write_port_file
     app = App(args.runs_dir, args.sessions_dir, args.frontend_dir, args.verbose)
-    srv = make_server(app, args.host, args.port)
-    print(f"gtdebug backend {__version__} on http://{args.host}:{srv.server_address[1]}  runs={app.store.runs_dir}",
-          flush=True)
+    want, source = configured_port(args.port, app.workspace_root)
+    srv, port, skipped = bind_first_free(lambda p: make_server(app, args.host, p), want,
+                                         auto=args.port_auto, tries=args.port_tries)
+    if skipped:
+        print(f"port {want} ({source}) is in use; skipped {skipped[0]}..{skipped[-1]} and using {port}", flush=True)
+    print(f"gtdebug backend {__version__} on http://{args.host}:{port}  runs={app.store.runs_dir}", flush=True)
+    print(access_hint(args.host, port), flush=True)
+    port_file = write_port_file(args.host, port)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         srv.server_close()
+        remove_port_file(port_file)
     return 0

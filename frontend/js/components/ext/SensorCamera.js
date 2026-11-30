@@ -1,16 +1,100 @@
 // @ts-check
 /**
  * Camera image with projected sensor points (cylindrical model of schemas/README.md) and projected 3D boxes.
- * Points are splatted (fast for tens of thousands); click picks the nearest projected point or box.
+ * Points are projected and drawn on the GPU (glPoints.js, WebGL2) when available, else projected on the CPU and
+ * splatted; the CPU projection is computed lazily for picking, the selection ring and the in-view count.
+ * Click picks the nearest projected point or box.
  */
 import { h, rafCoalesce } from '../../core/util.js';
 import { palette } from '../../core/colors.js';
 import { cameraUV, projectBoxEdges, projectCylindrical, Z_MIN } from '../../core/geometry.js';
 import { nearestScreenPoint } from '../../tabs/ext/player_logic.js';
 import { PointSplatter } from './pointSplat.js';
+import { GLPoints } from './glPoints.js';
 
-/** @type {Map<string, HTMLImageElement>} */
+/**
+ * Camera images, decoded once off the main thread (createImageBitmap) at the display resolution and kept in a small
+ * LRU. A plain <img> of a 2304x1280 JPEG is re-decoded synchronously inside drawImage whenever the browser has dropped
+ * its decoded copy (5 cameras: ~0.5 s on a revisited frame); a held ImageBitmap never is.
+ * @typedef {{url: string, value: ImageBitmap | HTMLImageElement | null, promise: Promise<boolean>, bytes: number}} CamImage
+ */
+/** @type {Map<string, CamImage>} */
 const images = new Map();
+export const IMAGE_DECODE_WIDTH = 640;      // px; the camera tiles are 280-600 css px wide
+const IMAGE_BUDGET = 192 * 2 ** 20;         // decoded bytes kept (native memory; real data: ~25 frames x 5 cameras)
+let imageBytes = 0;
+
+function evictImages() {
+  for (const [k, e] of images) {
+    if (imageBytes <= IMAGE_BUDGET || images.size <= 10) break;
+    images.delete(k);
+    imageBytes -= e.bytes;
+    if (e.value && 'close' in e.value) /** @type {ImageBitmap} */ (e.value).close();
+  }
+}
+
+/**
+ * The cached, decoded image of a URL (starts loading it): used for the frame on screen and to preload the
+ * neighbouring frames' cameras. Never rejects; `value` stays null when the image cannot be loaded.
+ * @param {string} url @returns {CamImage}
+ */
+export function preloadImage(url) {
+  let e = images.get(url);
+  if (e) {
+    images.delete(url);     // LRU: most recent last
+    images.set(url, e);
+    return e;
+  }
+  /** @type {CamImage} */
+  const ent = { url, value: null, promise: Promise.resolve(false), bytes: 0 };
+  if (typeof createImageBitmap === 'function') {
+    ent.promise = fetch(url).then((r) => (r.ok ? r.blob() : Promise.reject(new Error(String(r.status)))))
+      .then((blob) => createImageBitmap(blob, { resizeWidth: IMAGE_DECODE_WIDTH, resizeQuality: 'medium' }))
+      .then((bm) => {
+        ent.value = bm;
+        ent.bytes = bm.width * bm.height * 4;
+        imageBytes += ent.bytes;
+        evictImages();
+        return true;
+      }, () => false);
+  } else {
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = url;
+    ent.value = img;
+    ent.bytes = 1;
+    ent.promise = new Promise((res) => {
+      img.addEventListener('load', () => res(true), { once: true });
+      img.addEventListener('error', () => res(false), { once: true });
+    });
+  }
+  images.set(url, ent);
+  return ent;
+}
+
+/**
+ * Resolves when the image is decoded (true) or failed / timed out (false); never rejects.
+ * @param {CamImage} e @param {number} [ms]
+ * @returns {Promise<boolean>}
+ */
+export function imageReady(e, ms = 5000) {
+  return Promise.race([e.promise, new Promise((res) => setTimeout(() => res(false), ms))]).then((v) => !!v);
+}
+
+/** Decoded-image cache usage (Resources tab). */
+export function imageCacheStats() {
+  return { items: images.size, bytes: imageBytes, budget_bytes: IMAGE_BUDGET };
+}
+
+/**
+ * @typedef {Object} CamLayer
+ * @property {string} sensor
+ * @property {Float32Array} xs @property {Float32Array} ys @property {Float32Array} zs
+ * @property {Uint8Array} mask
+ * @property {Uint32Array} colors
+ * @property {number} size
+ * @property {ReturnType<typeof projectPoints>} [proj] CPU projection (computed on demand)
+ */
 
 /**
  * Project points into a camera.
@@ -65,9 +149,9 @@ export class SensorCamera {
     this.ctx = ctx;
     /** @type {any} */
     this.cam = null;
-    /** @type {HTMLImageElement | null} */
+    /** @type {CamImage | null} */
     this.img = null;
-    /** @type {Array<{sensor: string, proj: ReturnType<typeof projectPoints>, colors: Uint32Array, size: number}>} */
+    /** @type {CamLayer[]} */
     this.layers = [];
     /** @type {import('../CameraView.js').CamBox[]} */
     this.boxes = [];
@@ -92,22 +176,29 @@ export class SensorCamera {
     this.title.textContent = `${cam.id}${subtitle ? ' · ' + subtitle : ''}`;
     this.img = null;
     if (url) {
-      let img = images.get(url);
-      if (!img) {
-        img = new Image();
-        img.src = url;
-        images.set(url, img);
-        if (images.size > 60) images.delete(/** @type {string} */ (images.keys().next().value));
-      }
+      const img = preloadImage(url);
       this.img = img;
-      if (!img.complete) img.addEventListener('load', () => this.requestDraw(), { once: true });
+      if (!img.value || ('complete' in img.value && !img.value.complete)) {
+        img.promise.then(() => { if (this.img === img) this.requestDraw(); });
+      }
     }
     this._resize();
     this.requestDraw();
   }
 
+  /** CPU projection of a layer (cached on the layer). @param {CamLayer} L */
+  proj(L) {
+    if (!L.proj) L.proj = projectPoints(this.cam, L.xs, L.ys, L.zs, L.mask);
+    return L.proj;
+  }
+
+  /** Resolves when this camera's image is ready (loaded or failed). */
+  ready() {
+    return this.img ? imageReady(this.img) : Promise.resolve(true);
+  }
+
   /**
-   * @param {Array<{sensor: string, proj: ReturnType<typeof projectPoints>, colors: Uint32Array, size: number}>} layers
+   * @param {CamLayer[]} layers
    * @param {import('../CameraView.js').CamBox[]} boxes
    * @param {{sensor: string, i: number} | null} selected
    */
@@ -146,9 +237,10 @@ export class SensorCamera {
     let best = null;
     let bd = 7;
     for (const L of this.layers) {
-      const sx = new Float32Array(L.proj.u.length), sy = new Float32Array(L.proj.u.length);
-      for (let i = 0; i < sx.length; i++) { sx[i] = L.proj.u[i] * this.scale; sy[i] = L.proj.v[i] * this.scale; }
-      const i = nearestScreenPoint(sx, sy, L.proj.valid, x, y, 7);
+      const P = this.proj(L);
+      const sx = new Float32Array(P.u.length), sy = new Float32Array(P.u.length);
+      for (let i = 0; i < sx.length; i++) { sx[i] = P.u[i] * this.scale; sy[i] = P.v[i] * this.scale; }
+      const i = nearestScreenPoint(sx, sy, P.valid, x, y, 7);
       if (i >= 0) {
         const d = Math.hypot(sx[i] - x, sy[i] - y);
         if (d < bd) { bd = d; best = { type: 'point', sensor: L.sensor, i }; }
@@ -172,23 +264,31 @@ export class SensorCamera {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = pal.bg;
     ctx.fillRect(0, 0, this.width, this.height);
-    if (this.img && this.img.complete && this.img.naturalWidth) {
+    const im = this.img && this.img.value;
+    if (im && ('naturalWidth' in im ? im.complete && im.naturalWidth : im.width)) {
       ctx.globalAlpha = 0.85;
-      ctx.drawImage(this.img, 0, 0, this.width, this.height);
+      ctx.drawImage(im, 0, 0, this.width, this.height);
       ctx.globalAlpha = 1;
     } else {
       ctx.fillStyle = pal.textDim;
       ctx.font = '10px monospace';
       ctx.fillText('no image captured', 6, 14);
     }
-    this.splat.begin(this.width * dpr, this.height * dpr);
-    for (const L of this.layers) {
-      const n = L.proj.u.length;
-      const sx = new Float32Array(n), sy = new Float32Array(n);
-      for (let i = 0; i < n; i++) { sx[i] = L.proj.u[i] * s * dpr; sy[i] = L.proj.v[i] * s * dpr; }
-      this.splat.draw(sx, sy, L.colors, null, Math.max(1, Math.round(L.size * dpr)), L.proj.valid, L.proj.depth);
+    const gl = GLPoints.get();
+    const glOk = !!gl && gl.render(ctx, this.width * dpr, this.height * dpr,
+      this.layers.map((L) => ({ xs: L.xs, ys: L.ys, zs: L.zs, colors: L.colors, visible: L.mask, size: Math.max(1, Math.round(L.size * dpr)) })),
+      { mode: 'camera', cam: this.cam, k: s * dpr, far: 1000 });
+    if (!glOk) {
+      this.splat.begin(this.width * dpr, this.height * dpr);
+      for (const L of this.layers) {
+        const P = this.proj(L);
+        const n = P.u.length;
+        const sx = new Float32Array(n), sy = new Float32Array(n);
+        for (let i = 0; i < n; i++) { sx[i] = P.u[i] * s * dpr; sy[i] = P.v[i] * s * dpr; }
+        this.splat.draw(sx, sy, L.colors, null, Math.max(1, Math.round(L.size * dpr)), P.valid, P.depth);
+      }
+      this.splat.end(ctx);
     }
-    this.splat.end(ctx);
     this.boxPicks = [];
     ctx.save();
     ctx.scale(s, s);
@@ -212,18 +312,21 @@ export class SensorCamera {
     if (this.selected) {
       const L = this.layers.find((x) => x.sensor === this.selected?.sensor);
       const i = this.selected.i;
-      if (L && L.proj.valid[i]) {
+      const P = L && i < L.xs.length ? projectPoints(this.cam, L.xs.subarray(i, i + 1), L.ys.subarray(i, i + 1), L.zs.subarray(i, i + 1), L.mask.subarray(i, i + 1)) : null;
+      if (P && P.valid[0]) {
         ctx.strokeStyle = pal.select;
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.arc(L.proj.u[i] * s, L.proj.v[i] * s, 6, 0, Math.PI * 2);
+        ctx.arc(P.u[0] * s, P.v[0] * s, 6, 0, Math.PI * 2);
         ctx.stroke();
       }
     }
+    // in-view count: free with the CPU fallback; with the GPU path only once a pick projected the layers
+    const known = this.layers.every((L) => L.proj);
     let n = 0;
-    for (const L of this.layers) n += L.proj.count;
+    for (const L of this.layers) n += L.proj ? L.proj.count : L.xs.length;
     ctx.fillStyle = pal.textDim;
     ctx.font = '10px monospace';
-    ctx.fillText(`${n} points projected`, 6, this.height - 6);
+    ctx.fillText(known ? `${n} points projected` : `${n} points (GPU projected)`, 6, this.height - 6);
   }
 }

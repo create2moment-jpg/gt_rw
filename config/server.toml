@@ -1,0 +1,3 @@
+# Workbench server defaults (overridden by env GTWB_PORT and by --port).
+[server]
+port = 8765

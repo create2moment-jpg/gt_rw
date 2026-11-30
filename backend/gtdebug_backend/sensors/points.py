@@ -4,7 +4,8 @@ from __future__ import annotations
 import math
 import re
 
-from ..store import LRU, CostLRU, NotFound, Run, SchemaError
+from ..store import NotFound, Run, SchemaError
+from . import vec
 from .fields import KNOWN_FIELDS, canonical
 
 SENSOR_KINDS = ("lidar", "radar", "camera")
@@ -128,44 +129,81 @@ class PointCloud:
         return {n: self.value(n, i) for n in self.names}
 
 
-CLOUD_POINT_BUDGET = 4_000_000  # ~10 real lidar frames (2 x 4 B x K x F each: tensor + columns)
+def cloud_nbytes(pc: PointCloud | None) -> int:
+    if pc is None:
+        return 0
+    n = 0
+    seen: set[int] = set()
+    for col in list(pc.cols.values()) + list(pc.extra.values()):
+        base = getattr(col, "base", None)
+        if vec.is_array(col) and base is not None and vec.is_array(base):
+            if id(base) not in seen:          # numpy column views share one [K, F] block
+                seen.add(id(base))
+                n += int(base.nbytes)
+        else:
+            n += int(getattr(col, "nbytes", 0) or (len(col) * getattr(col, "itemsize", 8)))
+    return n
 
 
-def _cloud_cache(run: Run) -> LRU:
-    c = getattr(run, "_player_clouds", None)
-    if c is None:
-        c = CostLRU(48, CLOUD_POINT_BUDGET, lambda pc: pc.k if pc is not None else 0)
-        run._player_clouds = c  # per Run object: a reloaded run (new mtime) gets a fresh cache
-    return c
+def _decode_np(run: Run, seq: str, index: int, tensor: str):
+    """[K, F] numpy view of a point tensor (little-endian, zero copy for f32 / i32 / u8; f16 widened to f32)."""
+    got = run.tensor_bytes(seq, index, tensor)
+    if got is None:
+        return None, None
+    t, raw = got
+    np = vec.np
+    dt = vec.LE_DTYPES.get(t["dtype"])
+    if dt is None:
+        raise SchemaError(tensor, [f"unsupported dtype {t['dtype']!r}"])
+    arr = np.frombuffer(raw, dtype=dt)
+    if t["dtype"] == "f16":
+        arr = arr.astype("<f4")
+    return arr.reshape([int(x) for x in t["shape"]]), t["dtype"]
 
 
 def load_cloud(run: Run, seq: str, index: int, sensor_id: str) -> PointCloud | None:
-    """The sensor's points in this frame, or None when the frame has no such tensor."""
+    """The sensor's points in this frame, or None when the frame has no such tensor.
+
+    Not cached here: the frame context (sensors/derived.py, a registered byte-bounded cache) holds the clouds.
+    numpy path: columns are strided views of one read-only [K, F] block; stdlib path: ``array`` slices.
+    """
     spec = get_spec(run, sensor_id)
     if spec["kind"] == "camera":
         raise NotFound(f"sensor {sensor_id!r} is a camera (no points)")
-
-    def build():
-        t = run.tensor(seq, index, spec["tensor"])
-        if t is None:
+    names = [x["name"] for x in spec["fields"]]
+    if vec.enabled():
+        arr, dtype = _decode_np(run, seq, index, spec["tensor"])
+        if arr is None:
             return None
-        if len(t.shape) != 2:
-            raise SchemaError(spec["tensor"], [f"expected rank 2 [K, F], got shape {t.shape}"])
-        k, f = int(t.shape[0]), int(t.shape[1])
-        names = [x["name"] for x in spec["fields"]]
-        if not names:
-            names = ["x", "y", "z"][:f] + [f"f{j}" for j in range(3, f)]
+        if arr.ndim != 2:
+            raise SchemaError(spec["tensor"], [f"expected rank 2 [K, F], got shape {list(arr.shape)}"])
+        k, f = int(arr.shape[0]), int(arr.shape[1])
+        names = names or ["x", "y", "z"][:f] + [f"f{j}" for j in range(3, f)]
         if len(names) != f:
             raise SchemaError(spec["tensor"], [f"{f} columns but manifest lists {len(names)} fields {names}"])
-        data = t.data
-        cols = {n: data[j::f] for j, n in enumerate(names)}
+        cols = {n: arr[:, j] for j, n in enumerate(names)}
         extra = {}
-        tag = run.tensor(seq, index, f"synthetic.{spec['tensor']}.tag")
-        if tag is not None and len(tag.data) == k:
-            extra["synthetic_tag"] = tag.data
-        return PointCloud(spec, names, cols, k, t.dtype, extra)
-
-    return _cloud_cache(run).get((seq, index, sensor_id), build)
+        tag, _ = _decode_np(run, seq, index, f"synthetic.{spec['tensor']}.tag")
+        if tag is not None and tag.size == k:
+            extra["synthetic_tag"] = tag.reshape(-1)
+        return PointCloud(spec, names, cols, k, str(dtype), extra)
+    t = run.tensor(seq, index, spec["tensor"])
+    if t is None:
+        return None
+    if len(t.shape) != 2:
+        raise SchemaError(spec["tensor"], [f"expected rank 2 [K, F], got shape {t.shape}"])
+    k, f = int(t.shape[0]), int(t.shape[1])
+    if not names:
+        names = ["x", "y", "z"][:f] + [f"f{j}" for j in range(3, f)]
+    if len(names) != f:
+        raise SchemaError(spec["tensor"], [f"{f} columns but manifest lists {len(names)} fields {names}"])
+    data = t.data
+    cols = {n: data[j::f] for j, n in enumerate(names)}
+    extra = {}
+    tag = run.tensor(seq, index, f"synthetic.{spec['tensor']}.tag")
+    if tag is not None and len(tag.data) == k:
+        extra["synthetic_tag"] = tag.data
+    return PointCloud(spec, names, cols, k, t.dtype, extra)
 
 
 def frame_clouds(run: Run, seq: str, index: int) -> dict[str, PointCloud]:

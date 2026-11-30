@@ -32,7 +32,12 @@ def _root(app) -> str:
 
 
 def _state(app) -> dict:
-    return app.ext_state.setdefault(NAME, {"logs": {}, "analyses": {}})
+    st = app.ext_state.setdefault(NAME, {"logs": {}, "analyses": {}})
+    if "_reg" not in st:
+        from ..resources.registry import MappingCache
+        st["_reg"] = {"logs": MappingCache("training.logs", st["logs"], max_items=32),
+                      "analyses": MappingCache("training.analyses", st["analyses"], max_items=33)}
+    return st
 
 
 def _sig(path: str) -> tuple:
@@ -65,7 +70,9 @@ def _get_log(app, name: str) -> P.TrainingLog:
         return hit[1]
     log = P.load_log(path, name)
     st["logs"][name] = (sig, log)
-    st["analyses"] = {k: v for k, v in st["analyses"].items() if k[0] != name}
+    for k in [k for k in st["analyses"] if k[0] == name]:
+        del st["analyses"][k]
+    st["_reg"]["logs"].added(name)
     return log
 
 
@@ -127,6 +134,7 @@ def analysis(app, name: str, query: dict) -> dict:
         if len(st["analyses"]) > 32:
             st["analyses"].clear()
         st["analyses"][key] = A.analyze(log, profile=profile, max_points=mp, smooth_k=sm)
+        st["_reg"]["analyses"].added(key)
     return st["analyses"][key]
 
 

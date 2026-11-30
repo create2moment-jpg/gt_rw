@@ -7,11 +7,14 @@ import os
 import re
 import threading
 
+from ..resources.registry import MappingCache
+
 FINDINGS_REL = "docs/ground_truth/11_findings.md"
 KB_REL = "knowledge/explain_factors.json"
 _ROW = re.compile(r"^\|\s*(F-\d+)\s*\|\s*([^|]*)\|\s*([^|]*)\|\s*([^|]*)\|")
 _lock = threading.Lock()
 _cache: dict = {}
+_reg = MappingCache("explain.findings", _cache, max_items=2, lock=_lock)
 
 
 def _mtime(p):
@@ -26,8 +29,8 @@ def load(workspace_root: str) -> dict:
     fp, kp = os.path.join(workspace_root, FINDINGS_REL), os.path.join(workspace_root, KB_REL)
     key = (workspace_root, _mtime(fp), _mtime(kp))
     with _lock:
-        if _cache.get("key") == key:
-            return _cache["val"]
+        if key in _cache:
+            return _cache[key]
     problems = []
     findings = {}
     try:
@@ -52,7 +55,9 @@ def load(workspace_root: str) -> dict:
                 problems.append(f"{KB_REL}: factor {code} links unknown {fid}")
     val = {"findings": findings, "kb": kb, "problems": problems}
     with _lock:
-        _cache.update({"key": key, "val": val})
+        _cache.clear()
+        _cache[key] = val
+    _reg.added(key)
     return val
 
 

@@ -9,6 +9,7 @@ import { createStore } from './core/store.js';
 import { startRouter } from './core/router.js';
 import { bus } from './core/events.js';
 import { frameList, stepFrame, modelInfo } from './core/frameIndex.js';
+import { SPEEDS, PlayMeter, RENDER_TIMEOUT_MS, playInterval, waitRendered } from './core/playback.js';
 import { carrySelection, linkFromDetection, linkFromQuery } from './core/selection.js';
 import { tabGate, tabLabel, configLabel, sameConfig } from './core/profile.js';
 import { invalidatePalette, palette } from './core/colors.js';
@@ -98,6 +99,12 @@ async function boot() {
   const frameInput = /** @type {HTMLInputElement} */ (h('input', { type: 'number', class: 'num', min: '0', step: '1', style: 'width:64px', 'aria-label': 'Frame index' }));
   const frameInfo = h('span', { class: 'frame-info mono' });
   const playBtn = h('button', { class: 'btn btn-icon', title: 'Play / pause (Space)', 'aria-label': 'Play' }, '▶');
+  const speedSel = /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Play speed', title: 'Play speed: recorded frame interval x speed; max = as fast as every frame renders' }));
+  for (const o of SPEEDS) speedSel.append(h('option', { value: o.value }, o.label));
+  try { speedSel.value = localStorage.getItem('gtwb.playSpeed') || '1'; } catch { speedSel.value = '1'; }
+  if (!speedSel.value) speedSel.value = '1';
+  speedSel.addEventListener('change', () => { try { localStorage.setItem('gtwb.playSpeed', speedSel.value); } catch { /* private mode */ } });
+  const playInfo = h('span', { class: 'frame-info mono play-info', title: 'achieved play rate; "behind" = frames that took longer than their recorded slot (shown late, never skipped)' });
   const layerSeg = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Decoder layer ([ ])' });
   const scoreInput = /** @type {HTMLInputElement} */ (h('input', { type: 'number', class: 'num', min: '0', max: '1', step: '0.05', style: 'width:58px', 'aria-label': 'Score threshold', title: 'score_thr: analysis threshold sent to the backend' }));
   const distInput = /** @type {HTMLInputElement} */ (h('input', { type: 'number', class: 'num', min: '0.1', max: '10', step: '0.5', style: 'width:52px', 'aria-label': 'Distance threshold', title: 'dist_thr: centre-distance matching threshold (m)' }));
@@ -117,9 +124,10 @@ async function boot() {
       btn('⏮', 'First frame (Home)', () => stepTo('first')),
       btn('◀', 'Previous frame (←)', () => step(-1)),
       playBtn,
+      speedSel,
       btn('▶▏', 'Next frame (→)', () => step(1)),
       btn('⏭', 'Last frame (End)', () => stepTo('last')),
-      slider, frameInput, frameInfo),
+      slider, frameInput, frameInfo, playInfo),
     h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'layer'), layerSeg),
     h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'score≥'), scoreInput),
     h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'dist<'), distInput),
@@ -461,10 +469,27 @@ async function boot() {
   completeSelection();
 
   // ---------------- playback ----------------
+  // core/playback.js: preload the next frame, wait for its recorded slot, show it, wait until the active tab has
+  // rendered it ('frame-rendered'); never skips a frame, reports the achieved rate and late frames.
   let playing = false;
+  /** @type {Set<string>} */
+  const renderReporters = new Set();
+  /** @type {any} */
+  let lastRendered = null;
+  bus.on('frame-rendered', (/** @type {any} */ e) => { renderReporters.add(e.tab); lastRendered = e; });
+  const meter = new PlayMeter();
+  const showPlayInfo = () => {
+    const hz = meter.hz();
+    playInfo.textContent = store.getState().playing || meter.shown
+      ? `${hz ? hz.toFixed(2) + ' Hz' : '…'}${meter.behind ? ` · ${meter.behind} behind` : ''}` : '';
+    playInfo.classList.toggle('warn', meter.behind > 0);
+  };
   const playLoop = async () => {
     if (playing) return;
     playing = true;
+    meter.reset();
+    let slotStart = performance.now();
+    let retries = 0;
     while (store.getState().playing) {
       const s = store.getState();
       const fl = frames();
@@ -473,18 +498,35 @@ async function boot() {
         store.set({ playing: false });
         break;
       }
+      const run = s.run, seq = s.seq;
+      const interval = playInterval(manifest, seq, s.frame, next, Number(speedSel.value));
       try {
-        await data.frame(s.run, s.seq, next); // wait until the next frame is loaded
-      } catch {
+        const pre = { run, seq, index: next, promises: /** @type {Promise<any>[]} */ ([]) };
+        bus.emit('play-preload', pre);
+        await Promise.all([data.frame(run, seq, next), Promise.allSettled(pre.promises)]); // next frame loaded
+        retries = 0;
+      } catch (err) {
+        // a shared in-flight frame request cancelled by a tab's frame switch: load it again
+        if (isAbortError(err) && ++retries <= 3) continue;
         store.set({ playing: false });
+        bus.emit('toast', { kind: 'warn', message: `play stopped: frame ${next} could not be loaded (${err && /** @type {any} */ (err).message || err})` });
         break;
       }
-      if (!store.getState().playing) break;
+      const wait = slotStart + interval - performance.now();
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      const cur = store.getState();
+      if (!cur.playing || cur.run !== run || cur.seq !== seq) break;
+      const late = interval > 0 && wait < -Math.max(30, interval * 0.1);   // 'max' has no slot to miss
+      slotStart = performance.now();
       store.set({ frame: next });
       data.prefetchAround(false);
-      await new Promise((r) => setTimeout(r, 120));
+      if (renderReporters.has(cur.tab)) await waitRendered(bus, { run, seq, index: next }, RENDER_TIMEOUT_MS, lastRendered);
+      meter.step(performance.now(), late);
+      showPlayInfo();
+      if (interval === 0) await new Promise((r) => setTimeout(r, 0));
     }
     playing = false;
+    showPlayInfo();
   };
   store.subscribe(() => { if (store.getState().playing) playLoop(); }, (s) => [s.playing]);
   store.subscribe(() => data.prefetchAround(false), (s) => [s.run, s.seq, s.frame]);

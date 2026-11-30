@@ -10,6 +10,7 @@ import traceback
 from collections import OrderedDict
 
 from ..hypotheses import Params
+from ..resources.registry import MappingCache
 from ..store import Run
 from .context import RunContext
 from .core import CATEGORIES, REGISTRY, SEVERITY_RANK, Skip, rank_findings
@@ -57,6 +58,8 @@ class ResultCache:
         self.contexts: OrderedDict = OrderedDict()
         self.max_keys, self.max_contexts = max_keys, max_contexts
         self.lock = threading.Lock()
+        self.reg_results = MappingCache("studies.results", self.results, max_items=max_keys, lock=self.lock)
+        self.reg_contexts = MappingCache("studies.contexts", self.contexts, max_items=max_contexts, lock=self.lock)
 
     def get_results(self, key):
         with self.lock:
@@ -72,6 +75,7 @@ class ResultCache:
             self.results.move_to_end(key)
             while len(self.results) > self.max_keys:
                 self.results.popitem(last=False)
+        self.reg_results.added(key)
 
     def context(self, key, factory):
         with self.lock:
@@ -84,6 +88,7 @@ class ResultCache:
             self.contexts[key] = c
             while len(self.contexts) > self.max_contexts:
                 self.contexts.popitem(last=False)
+        self.reg_contexts.added(key)
         return c
 
 

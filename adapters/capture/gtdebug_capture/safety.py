@@ -33,8 +33,15 @@ def find_workspace_root(start: Path | None = None) -> Path:
 
 
 def load_reference_config(workspace_root: Path) -> dict:
+    """config/reference_project.toml; config/reference_project.local.toml (git-ignored, per machine) overrides
+    [reference] keys, e.g. the Linux path of the reference checkout."""
     with open(workspace_root / CONFIG_RELPATH, "rb") as fh:
-        return tomllib.load(fh)
+        cfg = tomllib.load(fh)
+    local = (workspace_root / CONFIG_RELPATH).with_name("reference_project.local.toml")
+    if local.is_file():
+        with open(local, "rb") as fh:
+            cfg.setdefault("reference", {}).update(tomllib.load(fh).get("reference") or {})
+    return cfg
 
 
 REFERENCE_ENV_VAR = "GTDEBUG_REFERENCE_PATH"
@@ -48,15 +55,15 @@ def reference_path(workspace_root: Path) -> Path:
     for all isolation checks. If neither exists the run is refused.
     """
     cfg = load_reference_config(workspace_root)
-    try:
-        configured = Path(cfg["reference"]["path"])
-    except KeyError as exc:  # pragma: no cover - config error
-        raise SafetyError("config/reference_project.toml has no [reference] path") from exc
-    if configured.exists():
+    raw = str((cfg.get("reference") or {}).get("path") or "")
+    configured = Path(raw) if raw else None  # empty = not configured (never Path(""), which is the cwd)
+    if configured is not None and configured.exists():
         return configured
     override = os.environ.get(REFERENCE_ENV_VAR)
     if override and Path(override).exists():
         return Path(override)
+    if configured is None:
+        raise SafetyError("the reference path is not configured: set [reference] path in config/reference_project.local.toml (git-ignored; see the .example) or $GTDEBUG_REFERENCE_PATH")
     raise SafetyError(
         f"configured reference path {configured} does not exist here; set ${REFERENCE_ENV_VAR} to the local "
         "read-only reference checkout"

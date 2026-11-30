@@ -3,7 +3,9 @@
 # See PROJECT_RULES.md.
 
 [reference]
-path = 'C:\Users\aneesh\work\projects\collection\project'
+# Per machine, never committed: set it in config/reference_project.local.toml (git-ignored; copy the .example)
+# or with $GTDEBUG_REFERENCE_PATH. Empty means "not configured": tools refuse instead of guessing.
+path = ''
 read_only = true
 
 # The reference contains a .git directory with no commits (HEAD -> refs/heads/master, no refs).

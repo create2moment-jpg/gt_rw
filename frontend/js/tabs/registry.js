@@ -58,6 +58,7 @@ export const TABS = [
   { id: 'internals', label: 'Sparse Internals', short: 'SI', key: '', title: 'Sparse-head internals: Hungarian assignment, top-k funnel, memory keep, DN replay; run aggregates', load: () => import('./ext/internals.js') },
   { id: 'whatif', label: 'What-if', short: 'WI', key: '', title: 'Live what-if replay: drop sensors, clear memory, move/inject queries, thresholds, stride, pose/calibration, attention blocks; result + diff vs baseline', load: () => import('./ext/whatif.js') },
   { id: 'recorder', label: 'Flight Recorder', short: 'FR', key: '', title: 'Flight recorder: trigger events across a long or GT-less run, windows, per-trigger stats; follow a run that is still being written', load: () => import('./ext/recorder.js') },
+  { id: 'resources', label: 'Resources', short: 'RS', key: '', title: 'Data cache and resource management: disk / RAM / browser usage per layer and run, prefetch, limits, clear with dry run, pins', load: () => import('./ext/resources.js') },
 ];
 
 export const TAB_IDS = TABS.map((t) => t.id);

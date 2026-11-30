@@ -14,11 +14,13 @@ const SUITES = ['./test_core.js', './test_geometry.js', './test_data.js', './tes
 SUITES.push('./test_training.js');
 SUITES.push('./test_cohorts.js');
 SUITES.push('./test_player.js');
+SUITES.push('./test_framebuffer.js');
 SUITES.push('./test_explain.js');
 SUITES.push('./test_whatif.js');
 SUITES.push('./test_explain_population.js');
 SUITES.push('./test_recorder.js');
 SUITES.push('./test_patches.js');
+SUITES.push('./test_resources.js');
 
 (async () => {
   const out = /** @type {HTMLElement} */ (document.getElementById('results'));

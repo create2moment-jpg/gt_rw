@@ -163,9 +163,15 @@ class RealConfigTests(unittest.TestCase):
     def test_workspace_and_reference_from_config(self):
         ws = safety.find_workspace_root()
         self.assertEqual(ws, WS)
-        ref = safety.reference_path(ws)
+        try:
+            ref = safety.reference_path(ws)
+        except SafetyError as exc:
+            self.skipTest(f"reference not configured on this machine: {exc}")
         cfg = safety.load_reference_config(ws)
-        self.assertEqual(ref, Path(cfg["reference"]["path"]))
+        configured = str((cfg.get("reference") or {}).get("path") or "")
+        # the configured path wins where it exists; otherwise $GTDEBUG_REFERENCE_PATH (e.g. WSL / Linux)
+        expected = Path(configured) if configured and Path(configured).exists() else Path(os.environ["GTDEBUG_REFERENCE_PATH"])
+        self.assertEqual(ref, expected)
         with self.assertRaises(SafetyError):
             safety.assert_output_allowed(ref / "artifacts" / "runs" / "x", reference=ref, workspace_root=ws)
         safety.assert_output_allowed(ws / "artifacts" / "runs" / "x", reference=ref, workspace_root=ws)
@@ -212,12 +218,14 @@ class RunCaptureHelperTests(unittest.TestCase):
                              "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
 
     def test_no_torch_imported(self):
-        import gtdebug_capture.convert  # noqa: F401
-        import gtdebug_capture.equivalence  # noqa: F401
-        import gtdebug_capture.hooks  # noqa: F401
-
-        self.assertNotIn("torch", sys.modules)
-        self.assertNotIn("numpy", sys.modules)
+        # fresh interpreter: other tests in this process may legitimately have imported numpy already
+        import subprocess
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); "
+                "import gtdebug_capture.convert, gtdebug_capture.equivalence, gtdebug_capture.hooks; "
+                "print(sorted(m for m in ('torch', 'numpy') if m in sys.modules))")
+        out = subprocess.run([sys.executable, "-I", "-B", "-c", code, str(WS / "adapters" / "capture")],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        self.assertEqual(out, "[]")
 
 
 if __name__ == "__main__":

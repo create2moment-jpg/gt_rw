@@ -13,6 +13,7 @@ import time
 from collections import OrderedDict
 
 from ..hypotheses import Params
+from ..resources.registry import MappingCache
 from ..store import Run
 from ..studies.runner import run_signature
 from .common import XF, map_groups, r, run_has_gt
@@ -333,6 +334,7 @@ class InternalsCache:
         self.max = max_keys
         self.lock = threading.Lock()
         self.busy: dict = {}
+        self.reg = MappingCache("explain.internals", self.d, max_items=max_keys, lock=self.lock)
 
     def get(self, run: Run, p: Params, workspace_root: str | None):
         key = content_key(run, p)
@@ -356,6 +358,7 @@ class InternalsCache:
                 self.d[key] = val
                 while len(self.d) > self.max:
                     self.d.popitem(last=False)
+            self.reg.added(key)
         finally:
             with self.lock:
                 e = self.busy.pop(key, None)

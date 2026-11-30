@@ -15,11 +15,16 @@ from __future__ import annotations
 
 import array
 import math
-from typing import Iterable
+import threading
+from typing import TYPE_CHECKING, Iterable
 
 from ..geometry import point_in_box_bev
-from ..store import CostLRU, Run
-from .points import PointCloud, frame_clouds, sensor_specs
+from ..store import SHARED_RUN_CACHES, CostLRU, Run
+from . import vec
+from .points import PointCloud, cloud_nbytes, frame_clouds, sensor_specs
+
+if TYPE_CHECKING:
+    from .npkernels import NpPointGrid
 
 NAN = float("nan")
 STATIC_VR_OG = 0.5          # m/s, |v_r_og| below this is "static" (radar.md 3.7 uses 0.5 m/s for static objects)
@@ -164,6 +169,20 @@ def radar_doppler_fit(cloud: PointCloud, mounts: dict[int, dict]) -> dict | None
     xs, ys, roles = cloud.col("x"), cloud.col("y"), cloud.col("device_role")
     if og is None or raw is None or xs is None or ys is None:
         return None
+    if vec.enabled():
+        from . import npkernels as K
+        got = K.radar_doppler_fit(cloud, mounts, ORIGIN)
+        if got is None:
+            return None
+        n, sxx, sxy, syy, bx, by, uxa, uya, ea = got
+        det = sxx * syy - sxy * sxy
+        if n < 10 or abs(det) < 1e-6:
+            return None
+        vx = (syy * bx - sxy * by) / det
+        vy = (sxx * by - sxy * bx) / det
+        rms = math.sqrt(float(((ea - (vx * uxa + vy * uya)) ** 2).sum()) / n)
+        return {"vx": vx, "vy": vy, "yaw_rate": 0.0, "source": "radar Doppler fit (v_r_og - v_r)", "n": n,
+                "rms_mps": rms}
     sxx = sxy = syy = bx = by = 0.0
     n = 0
     samples = []
@@ -173,7 +192,7 @@ def radar_doppler_fit(cloud: PointCloud, mounts: dict[int, dict]) -> dict | None
             continue
         m = mounts.get(int(roles[i])) if roles is not None and math.isfinite(float(roles[i])) else None
         ux, uy, r = los(float(xs[i]), float(ys[i]), m or ORIGIN)
-        if r < 1.0:
+        if not r >= 1.0:   # also skips NaN positions
             continue
         e = a - b
         sxx += ux * ux
@@ -225,14 +244,25 @@ class GroundModel:
         self.source = source
 
     @classmethod
-    def from_lidar(cls, cloud: PointCloud | None) -> "GroundModel":
+    def from_lidar(cls, cloud: PointCloud | None) -> GroundModel:
         if cloud is None or cloud.col("z") is None:
             return cls()
         xs, ys, zs = cloud.col("x"), cloud.col("y"), cloud.col("z")
+        if vec.enabled():
+            from . import npkernels as K
+            cells = K.ground_cells(xs, ys, zs, cloud.k, GROUND_CELL)
+            if not cells:
+                return cls()
+            lows = sorted(cells.values())
+            return cls(cells, lows[len(lows) // 2],
+                       f"lidar ({cloud.spec['id']}) lowest-20% per {GROUND_CELL:g} m cell")
+        assert xs is not None and ys is not None
         buckets: dict = {}
         for i in range(cloud.k):
             z = float(zs[i])
             if not math.isfinite(z) or z > 1.5 or z < -4.0:
+                continue
+            if not (math.isfinite(float(xs[i])) and math.isfinite(float(ys[i]))):
                 continue
             key = (math.floor(float(xs[i]) / GROUND_CELL), math.floor(float(ys[i]) / GROUND_CELL))
             buckets.setdefault(key, []).append(z)
@@ -260,6 +290,11 @@ class GroundModel:
         acc = [self.cells[(kx + a, ky + b)] for a in (-1, 0, 1) for b in (-1, 0, 1) if (kx + a, ky + b) in self.cells]
         return sum(acc) / len(acc) if acc else self.default
 
+    def heights(self, xs, ys):
+        """Vectorised height() (numpy arrays in, float64 array out); numpy path only."""
+        from . import npkernels as K
+        return K.ground_heights(self.cells, self.default, GROUND_CELL, xs, ys)
+
 
 # ---------------------------------------------------------------- grids and boxes
 
@@ -286,12 +321,16 @@ class PointGrid:
         return self.in_rect(x - r, x + r, y - r, y + r)
 
 
-def box_points(cloud: PointCloud, box: dict, grid: PointGrid | None = None, compensate: bool = True) -> list[int]:
+def box_points(cloud: PointCloud, box: dict, grid: PointGrid | NpPointGrid | None = None,
+               compensate: bool = True) -> list[int]:
     """Indices of points inside the (slightly enlarged) box.
 
     Radar: BEV only (radar z is unreliable, radar.md 3.8), margin 0.5 m, and with ``compensate`` each point is first
     moved by -v_box * delta_t (undoing the object motion since its scan, radar.md 3.10). Lidar: BEV + z, margin 0.2 m.
     """
+    if vec.enabled() and vec.is_array(cloud.col("x")):
+        from . import npkernels as K
+        return K.box_points(cloud, box, grid, compensate, RADAR_GATE_MARGIN, LIDAR_GATE_MARGIN)
     xs, ys, zs = cloud.col("x"), cloud.col("y"), cloud.col("z")
     if xs is None or ys is None:
         return []
@@ -328,34 +367,108 @@ def box_points(cloud: PointCloud, box: dict, grid: PointGrid | None = None, comp
 # ---------------------------------------------------------------- frame context
 
 
+RADAR_DERIVED = ("sensor_azimuth_deg", "abs_vr_og", "is_static", "static_doppler_expected_mps", "ego_doppler_mps",
+                 "ego_comp_residual_mps", "box_doppler_residual_mps")
+COMMON_DERIVED = ("range_m", "azimuth_deg", "elevation_deg", "sensor_range_m", "height_above_ground_m", "gt_id",
+                  "box_class")
+# numpy path: derived columns are computed per group, only when one of the group's fields is asked for
+_GROUP_OF = {"range_m": "geo", "azimuth_deg": "geo", "elevation_deg": "geo", "sensor_range_m": "geo",
+             "sensor_azimuth_deg": "geo", "static_doppler_expected_mps": "geo", "height_above_ground_m": "ground",
+             "gt_id": "box", "box_class": "box", "abs_vr_og": "doppler", "is_static": "doppler",
+             "ego_doppler_mps": "doppler", "ego_comp_residual_mps": "doppler", "box_doppler_residual_mps": "doppler"}
+
+
+def derived_names(kind: str) -> list[str]:
+    """Derived column names of a sensor kind, in the order the points route lists them."""
+    return list(COMMON_DERIVED) + (list(RADAR_DERIVED) if kind == "radar" else [])
+
+
 class FrameContext:
-    """Everything derived for one frame, computed lazily and cached on the Run."""
+    """Everything derived for one frame, computed lazily and cached (process-wide registered cache, see
+    frame_context). Thread-safe: one lock per frame serialises the lazy computations, so concurrent requests of one
+    frame switch (points, boxes, histogram, scatter) compute each quantity once."""
 
     def __init__(self, run: Run, seq: str, index: int):
         self.run, self.seq, self.index = run, seq, index
         self.frame = run.frame(seq, index)
         self.clouds = frame_clouds(run, seq, index)
         self.specs = {s["id"]: s for s in sensor_specs(run)}
-        self.ego = ego_motion(run, seq, index, self.clouds)
-        lidar = next((c for c in self.clouds.values() if c.kind == "lidar"), None)
-        self.ground = GroundModel.from_lidar(lidar)
         self.gts = [g for g in self.frame.get("gt", []) if not g.get("ignore")]
         self.dets = list(self.frame.get("detections", []))
+        self._lock = threading.RLock()
+        self._ego: dict | None = None
+        self._ego_done = False
+        self._ground: GroundModel | None = None
         self._grids: dict = {}
         self._members: dict = {}
         self._derived: dict = {}
         self._boundary: dict | None = None
+        self._geo: dict = {}
+        self.cache_key: tuple | None = None
+
+    # ---- lazily computed frame-level quantities
+    @property
+    def ego(self) -> dict | None:
+        if not self._ego_done:
+            with self._lock:
+                if not self._ego_done:
+                    self._ego = ego_motion(self.run, self.seq, self.index, self.clouds)
+                    self._ego_done = True
+        return self._ego
+
+    @property
+    def ground(self) -> GroundModel:
+        g = self._ground
+        if g is None:
+            with self._lock:
+                g = self._ground
+                if g is None:
+                    lidar = next((c for c in self.clouds.values() if c.kind == "lidar"), None)
+                    g = self._ground = GroundModel.from_lidar(lidar)
+        return g
 
     @property
     def has_gt(self) -> bool:
         return bool(self.frame.get("gt"))
 
-    def grid(self, sid: str) -> PointGrid:
+    def _np(self, sid: str) -> bool:
+        return vec.enabled() and vec.is_array(self.clouds[sid].col("x"))
+
+    def _grew(self) -> None:
+        if self.cache_key is not None:
+            FRAME_CTX_CACHE.recost(self.cache_key)
+
+    def nbytes(self) -> int:
+        n = sum(cloud_nbytes(c) for c in self.clouds.values())
+        for g in self._grids.values():
+            n += int(getattr(g, "nbytes", 0)) or 64 * sum(len(v) for v in g.d.values())
+        for d in list(self._derived.values()):
+            if isinstance(d, dict):
+                n += sum(int(getattr(v, "nbytes", 0) or len(v) * 4) for v in d.values())
+            else:
+                n += int(getattr(d, "nbytes", 0) or len(d) * 8)
+        for m in list(self._members.values()):
+            n += 8 * sum(len(v) for v in m.values()) + 64 * len(m)
+        for g in list(self._geo.values()):
+            n += sum(int(getattr(v, "nbytes", 0)) for v in g.values())
+        if self._ground is not None:
+            n += 96 * len(self._ground.cells)
+        return n + 4096
+
+    def grid(self, sid: str):
         g = self._grids.get(sid)
         if g is None:
-            c = self.clouds[sid]
-            g = PointGrid(c.col("x"), c.col("y"), c.k)
-            self._grids[sid] = g
+            with self._lock:
+                g = self._grids.get(sid)
+                if g is None:
+                    c = self.clouds[sid]
+                    if self._np(sid):
+                        from . import npkernels as K
+                        g = K.NpPointGrid(c.col("x"), c.col("y"), c.k)
+                    else:
+                        g = PointGrid(c.col("x"), c.col("y"), c.k)
+                    self._grids[sid] = g
+            self._grew()
         return g
 
     def mounts(self, sid: str) -> dict[int, dict]:
@@ -378,34 +491,115 @@ class FrameContext:
         """box id -> point indices (GT without ignore boxes, or detections)."""
         key = (sid, kind)
         if key not in self._members:
-            boxes = self.gts if kind == "gt" else self.dets
             grid = self.grid(sid)
-            self._members[key] = {b["id"]: box_points(self.clouds[sid], b, grid) for b in boxes}
+            with self._lock:
+                if key not in self._members:
+                    boxes = self.gts if kind == "gt" else self.dets
+                    self._members[key] = {b["id"]: box_points(self.clouds[sid], b, grid) for b in boxes}
+            self._grew()
         return self._members[key]
 
-    def point_box(self, sid: str) -> list[int]:
-        """Per point: GT id of the containing box (-1 none; the nearest box centre wins on overlap)."""
+    def point_box(self, sid: str):
+        """Per point: GT id of the containing box (-1 none; the nearest box centre wins on overlap).
+        A list (stdlib) or an int64 numpy array (numpy path)."""
         key = ("pb", sid)
         if key not in self._derived:
+            mem = self.members(sid, "gt")
+            with self._lock:
+                if key not in self._derived:
+                    c = self.clouds[sid]
+                    if self._np(sid):
+                        from . import npkernels as K
+                        self._derived[key] = K.point_box(c, self.gts, mem)
+                    else:
+                        self._derived[key] = self._point_box_stdlib(sid, mem)
+            self._grew()
+        return self._derived[key]
+
+    def _point_box_stdlib(self, sid: str, mem: dict) -> list[int]:
+        c = self.clouds[sid]
+        owner = [-1] * c.k
+        best = [math.inf] * c.k
+        gts = {g["id"]: g for g in self.gts}
+        xs, ys = c.col("x"), c.col("y")
+        assert xs is not None and ys is not None
+        for gid, idxs in mem.items():
+            g = gts[gid]
+            for i in idxs:
+                d = math.hypot(float(xs[i]) - g["center"][0], float(ys[i]) - g["center"][1])
+                if d < best[i]:
+                    best[i], owner[i] = d, gid
+        return owner
+
+    # ---- derived columns
+    def derived_names(self, sid: str) -> list[str]:
+        return derived_names(self.clouds[sid].kind)
+
+    def derived(self, sid: str, name: str):
+        """One derived column (float32: numpy array or array.array), None when not a derived field of this sensor."""
+        if name not in self.derived_names(sid):
+            return None
+        if not self._np(sid):
+            return self.derived_columns(sid)[name]
+        key = ("np", sid, _GROUP_OF[name])
+        if key not in self._derived:
+            self._compute_group(sid, _GROUP_OF[name])
+        return self._derived[key][name]
+
+    def _geometry(self, sid: str) -> dict:
+        g = self._geo.get(sid)
+        if g is None:
+            from . import npkernels as K
             c = self.clouds[sid]
-            owner = [-1] * c.k
-            best = [math.inf] * c.k
-            gts = {g["id"]: g for g in self.gts}
-            xs, ys = c.col("x"), c.col("y")
-            for gid, idxs in self.members(sid, "gt").items():
-                g = gts[gid]
-                for i in idxs:
-                    d = math.hypot(float(xs[i]) - g["center"][0], float(ys[i]) - g["center"][1])
-                    if d < best[i]:
-                        best[i], owner[i] = d, gid
-            self._derived[key] = owner
+            g = K.geometry(c, self.mounts(sid) if c.kind == "radar" else {}, lidar_mount(c.spec), ORIGIN,
+                           self.ego if c.kind == "radar" else None)
+            self._geo[sid] = g      # float64 temporaries, dropped once every group of this sensor exists
+        return g
+
+    def _compute_group(self, sid: str, group: str) -> None:
+        from . import npkernels as K
+        c = self.clouds[sid]
+        radar = c.kind == "radar"
+        owner = self.point_box(sid) if group in ("box", "doppler") else None
+        ground = self.ground if group == "ground" else None
+        if radar:
+            _ = self.ego
+        with self._lock:
+            key = ("np", sid, group)
+            if key in self._derived:
+                return
+            g = self._geometry(sid)
+            if group == "geo":
+                cols = K.geometry_columns(g, radar)
+            elif group == "ground":
+                assert ground is not None
+                cols = K.height_column(g, ground.heights(g["x"], g["y"]))
+            elif group == "box":
+                cols = K.box_columns(g, owner, self.gts)
+            else:
+                cols = K.doppler_columns(g, c, owner, self.gts)
+            self._derived[key] = cols
+            groups = {"geo", "ground", "box"} | ({"doppler"} if radar else set())
+            if all(("np", sid, gr) in self._derived for gr in groups):
+                self._geo.pop(sid, None)
+        self._grew()
+
+    def derived_columns(self, sid: str) -> dict:
+        """All derived columns of a sensor, {name: float32 column} in derived_names order."""
+        if self._np(sid):
+            return {n: self.derived(sid, n) for n in self.derived_names(sid)}
+        key = ("cols", sid)
+        if key not in self._derived:
+            self.point_box(sid)
+            _ = self.ground, self.ego
+            with self._lock:
+                if key not in self._derived:
+                    self._derived[key] = self._derived_stdlib(sid)
+            self._grew()
         return self._derived[key]
 
     # ---- derived columns for a whole cloud
-    def derived_columns(self, sid: str) -> dict[str, array.array[float]]:
-        key = ("cols", sid)
-        if key in self._derived:
-            return self._derived[key]
+    def _derived_stdlib(self, sid: str) -> dict:
         c = self.clouds[sid]
         xs, ys, zs = c.col("x"), c.col("y"), c.col("z")
         k = c.k
@@ -418,7 +612,7 @@ class FrameContext:
                 out[n] = [NAN] * k
         og = c.col("radial_velocity_over_ground") if radar else None
         raw = c.col("radial_velocity") if radar else None
-        owner = self.point_box(sid)
+        owner = self._derived[("pb", sid)]
         gts = {g["id"]: g for g in self.gts}
         ground = self.ground
         mount_cache: dict = {}
@@ -469,9 +663,7 @@ class FrameContext:
                     out["box_doppler_residual_mps"][i] = a - (gv[0] * ux + gv[1] * uy)
         # float32 arrays, as the points route sends them: 4 B instead of ~32 B per value (a real 380k-point lidar
         # frame: ~11 MB instead of ~75 MB per cached frame context)
-        packed = {n: array.array("f", v) for n, v in out.items()}
-        self._derived[key] = packed
-        return packed
+        return {n: array.array("f", v) for n, v in out.items()}
 
     def column(self, sid: str, name: str):
         """Raw (alias-aware), derived or synthetic column; None when unknown."""
@@ -481,8 +673,27 @@ class FrameContext:
             return col
         if name == "synthetic_tag":
             return c.extra.get("synthetic_tag")
-        d = self.derived_columns(sid)
-        return d.get(name)
+        return self.derived(sid, name)
+
+    @staticmethod
+    def _static_bins_stdlib(c: PointCloud, owner) -> dict:
+        og, xs, ys = c.col("radial_velocity_over_ground"), c.col("x"), c.col("y")
+        assert og is not None and xs is not None and ys is not None
+        bins: dict = {"left": {}, "right": {}}
+        for i in range(c.k):
+            a, x, y = float(og[i]), float(xs[i]), float(ys[i])
+            if not (math.isfinite(a) and abs(a) < STATIC_VR_OG and abs(x) < 100 and 5.0 < abs(y) < 45.0):
+                continue
+            if owner[i] >= 0:
+                continue
+            side = "left" if y > 0 else "right"
+            b = math.floor(abs(y))
+            e = bins[side].setdefault(b, {"n": 0, "cells": set(), "x0": x, "x1": x, "sy": 0.0})
+            e["n"] += 1
+            e["cells"].add(math.floor(x / 5.0))
+            e["x0"], e["x1"] = min(e["x0"], x), max(e["x1"], x)
+            e["sy"] += abs(y)
+        return bins
 
     # ---- static boundary (guard rail / wall line) from static radar points
     def static_boundary(self) -> dict:
@@ -492,27 +703,18 @@ class FrameContext:
         for sid, c in self.clouds.items():
             if c.kind != "radar":
                 continue
-            og, xs, ys = c.col("radial_velocity_over_ground"), c.col("x"), c.col("y")
+            og = c.col("radial_velocity_over_ground")
             if og is None:
                 continue
             # 1 m lateral bins of static points; a boundary is a LINE: many points spread along x (>= 6 distinct 5 m
             # cells over >= 40 m), so compact static clusters (parked cars) do not qualify. The innermost line wins.
             # Points inside GT boxes (parked cars) are skipped when GT exists; without GT a parked row can form a line.
-            bins: dict = {"left": {}, "right": {}}
             owner = self.point_box(sid)
-            for i in range(c.k):
-                a, x, y = float(og[i]), float(xs[i]), float(ys[i])
-                if not (math.isfinite(a) and abs(a) < STATIC_VR_OG and abs(x) < 100 and 5.0 < abs(y) < 45.0):
-                    continue
-                if owner[i] >= 0:
-                    continue
-                side = "left" if y > 0 else "right"
-                b = math.floor(abs(y))
-                e = bins[side].setdefault(b, {"n": 0, "cells": set(), "x0": x, "x1": x, "sy": 0.0})
-                e["n"] += 1
-                e["cells"].add(math.floor(x / 5.0))
-                e["x0"], e["x1"] = min(e["x0"], x), max(e["x1"], x)
-                e["sy"] += abs(y)
+            if vec.enabled() and vec.is_array(og):
+                from . import npkernels as K
+                bins = K.static_bins(c, owner, STATIC_VR_OG)
+            else:
+                bins = self._static_bins_stdlib(c, owner)
             for side, h in bins.items():
                 for b in sorted(h):
                     e = dict(h[b])
@@ -529,16 +731,24 @@ class FrameContext:
         return res
 
 
-CTX_POINT_BUDGET = 4_000_000  # ~10 real frames (lidar 380k + radar 30-100k points), ~60 B per point cached
+# Process-wide, registered with the RAM ResourceRegistry ("player.frame_contexts"). A real frame (lidar 380k + radar
+# 100k points) costs ~40 MB once grids and derived columns exist (numpy path); the bound is bytes, measured as the
+# context grows (FrameContext.nbytes, recost after each lazy computation).
+CTX_MAX_BYTES = 512 * 2**20
+FRAME_CTX_CACHE = CostLRU(32, CTX_MAX_BYTES, lambda fc: fc.nbytes(), min_entries=2, name="player.frame_contexts")
+FRAME_CTX_CACHE.shared_by_run = True
+SHARED_RUN_CACHES.append(FRAME_CTX_CACHE)
 
 
 def frame_context(run: Run, seq: str, index: int) -> FrameContext:
-    c = getattr(run, "_player_ctx", None)
-    if c is None:
-        # ~300 B per point once grids / derived columns exist: 24 frames, at most ~1.5M points (real lidar: ~4 frames)
-        c = CostLRU(24, CTX_POINT_BUDGET, lambda fc: sum(cl.k for cl in fc.clouds.values()))
-        run._player_ctx = c
-    return c.get((seq, index), lambda: FrameContext(run, seq, index))
+    key = (*run.cache_key, seq, index, vec.enabled())
+
+    def build() -> FrameContext:
+        fc = FrameContext(run, seq, index)
+        fc.cache_key = key
+        return fc
+
+    return FRAME_CTX_CACHE.get(key, build)
 
 
 # ---------------------------------------------------------------- one-point context (inspector, hints)
@@ -558,7 +768,7 @@ def point_context(fc: FrameContext, sid: str, i: int) -> dict:
             ctx[a] = ctx[n]
     d = fc.derived_columns(sid)
     for n, col in d.items():
-        v = col[i]
+        v = float(col[i])
         ctx[n] = v if math.isfinite(v) else None
     tag = c.extra.get("synthetic_tag")
     if tag is not None:
@@ -610,11 +820,14 @@ def point_context(fc: FrameContext, sid: str, i: int) -> dict:
     else:
         rng = d["sensor_range_m"]
         az = d["azimuth_deg"]
-        r0, a0 = rng[i], az[i]
+        r0, a0 = float(rng[i]), float(az[i])
         inten = c.col("intensity")
         n_same = 0
         imax = None
-        for j in range(c.k):
+        if vec.is_array(rng):
+            from . import npkernels as K
+            n_same, imax = K.same_range(rng, az, inten, i, r0, a0)
+        for j in range(c.k) if not vec.is_array(rng) else ():
             if j == i:
                 continue
             da = abs(az[j] - a0)
@@ -642,9 +855,12 @@ def _multipath_candidate(fc: FrameContext, sid: str, i: int) -> bool | None:
     rcs, roles = c.col("rcs"), c.col("device_role")
     if rcs is None:
         return None
-    r0, a0, s0 = rng[i], az[i], float(rcs[i])
+    r0, a0, s0 = float(rng[i]), float(az[i]), float(rcs[i])
     if not (math.isfinite(r0) and r0 > 6.0):
         return False
+    if vec.is_array(rng):
+        from . import npkernels as K
+        return K.multipath(rng, az, rcs, roles, i, r0, a0, s0)
     role = float(roles[i]) if roles is not None else None
     for j in range(c.k):
         if j == i or (role is not None and float(roles[j]) != role):

@@ -26,12 +26,23 @@ import math
 import struct
 import sys
 
-from ..store import BadRequest, NotFound
 from ..sensors import fields as F
 from ..sensors import hints as H
-from ..sensors.derived import frame_context, point_context, radar_mounts, static_curve, ORIGIN
+from ..sensors import vec
+from ..sensors.derived import ORIGIN, frame_context, point_context, radar_mounts, static_curve
 from ..sensors.points import sensor_problems, sensor_specs
-from ..sensors.stats import binned2d, box_context, box_stats, group_labels, histogram, mask_where, parse_where
+from ..sensors.stats import (
+    binned2d,
+    box_context,
+    box_stats,
+    group_codes,
+    group_labels,
+    histogram,
+    mask_where,
+    parse_where,
+)
+from ..sensors.warm import foreground, schedule_neighbours
+from ..store import BadRequest, NotFound
 from . import ExtResponse
 
 NAME = "player"
@@ -83,6 +94,11 @@ def _clean(v):
 
 
 def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
+    with foreground():          # (the HTTP server marks every request already; direct callers too)
+        return _handle(app, method, parts, query, body)
+
+
+def _handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
     if method not in ("GET", "HEAD"):
         raise BadRequest(f"{method} not allowed on /api/x/player")
     if not parts:
@@ -189,23 +205,32 @@ def _cloud(fc, q: dict):
     return sid, fc.clouds[sid]
 
 
-def _column_list(fc, sid: str, c, q: dict) -> list[tuple[str, str, object]]:
-    """[(name, kind raw|derived|synthetic, column)]."""
-    want = [w for w in (_q(q, "fields") or "").split(",") if w]
-    cols = [(n, "raw", c.cols[n]) for n in c.names]
+def _available(fc, sid: str, c, with_derived: bool) -> list[tuple[str, str]]:
+    """[(name, kind raw|synthetic|derived)] the points route can send for this sensor."""
+    out = [(n, "raw") for n in c.names]
     if "synthetic_tag" in c.extra:
-        cols.append(("synthetic_tag", "synthetic", c.extra["synthetic_tag"]))
-    if _q(q, "derived", "1") not in ("0", "false", "no"):
-        for n, col in fc.derived_columns(sid).items():
-            cols.append((n, "derived", col))
-    if want:
-        cols = [x for x in cols if x[0] in want or F.canonical(x[0]) in want]
-    return cols
+        out.append(("synthetic_tag", "synthetic"))
+    if with_derived:
+        out += [(n, "derived") for n in fc.derived_names(sid)]
+    return out
+
+
+def _column_list(fc, sid: str, c, q: dict) -> tuple[list[tuple[str, str, object]], list[tuple[str, str]]]:
+    """([(name, kind, column)] to send, [(name, kind)] available). ``fields=a,b`` selects (raw or derived, aliases
+    allowed); derived columns are computed only when sent (lazily per field group on the numpy path)."""
+    want = [w for w in (_q(q, "fields") or "").split(",") if w]
+    avail = _available(fc, sid, c, _q(q, "derived", "1") not in ("0", "false", "no"))
+    chosen = [x for x in avail if x[0] in want or F.canonical(x[0]) in want] if want else avail
+    cols = []
+    for name, kind in chosen:
+        col = c.cols[name] if kind == "raw" else c.extra[name] if kind == "synthetic" else fc.derived(sid, name)
+        cols.append((name, kind, col))
+    return cols, avail
 
 
 def _points(fc, q: dict):
     sid, c = _cloud(fc, q)
-    cols = _column_list(fc, sid, c, q)
+    cols, avail = _column_list(fc, sid, c, q)
     mx = _qi(q, "max", 0, 0)
     stride = max(1, math.ceil(c.k / mx)) if mx and c.k > mx else 1
     rows = range(0, c.k, stride)
@@ -214,7 +239,10 @@ def _points(fc, q: dict):
               "columns": [name for name, _, _ in cols], "column_kinds": [k for _, k, _ in cols],
               "units": [F.field_info(name, c.spec.get("fields")).get("unit", "") for name, _, _ in cols],
               "source_dtype": c.dtype, "layout": "column-major float32 [C][count]; NaN = missing",
+              "available": [name for name, _ in avail], "available_kinds": [k for _, k in avail],
               "ego_motion": fc.ego}
+    if _q(q, "warm", "1") not in ("0", "false", "no"):
+        schedule_neighbours(fc.run, fc.seq, fc.index, sid, [name for name, _, _ in cols])
     fmt = _q(q, "format", "bin")
     if fmt == "json":
         if n > JSON_MAX_ROWS:
@@ -223,6 +251,14 @@ def _points(fc, q: dict):
         return header
     if fmt != "bin":
         raise BadRequest("format must be bin or json")
+    hj = json.dumps(_sanitize(header), separators=(",", ":"), allow_nan=False).encode("utf-8")
+    hj += b" " * ((-len(hj)) % 4)
+    if vec.enabled() and all(vec.is_array(col) for _, _, col in cols):
+        np = vec.np
+        block = np.empty((len(cols), n), dtype="<f4")
+        for j, (_, _, col) in enumerate(cols):
+            block[j] = vec.np.asarray(col)[::stride][:n]
+        return ExtResponse(200, MAGIC + struct.pack("<I", len(hj)) + hj + block.tobytes(), "application/octet-stream")
     buf = array.array("f")
     for _, _, col in cols:
         if stride == 1 and isinstance(col, array.array) and col.typecode == "f":
@@ -231,8 +267,6 @@ def _points(fc, q: dict):
             buf.extend(float(col[i]) for i in rows)
     if sys.byteorder != "little":
         buf.byteswap()
-    hj = json.dumps(_sanitize(header), separators=(",", ":"), allow_nan=False).encode("utf-8")
-    hj += b" " * ((-len(hj)) % 4)
     return ExtResponse(200, MAGIC + struct.pack("<I", len(hj)) + hj + buf.tobytes(), "application/octet-stream")
 
 
@@ -338,6 +372,52 @@ def _scope_contexts(fc, q: dict) -> list:
     return [frame_context(fc.run, fc.seq, i) for i in idxs[::step]]
 
 
+def _gather_np(fcs: list, sid: str, names: list[str], group: str | None, where):
+    """numpy path of _gather: ([float64 arrays], (codes, labels) | None, (frame indices, point indices))."""
+    np = vec.np
+    cols: list[list] = [[] for _ in names]
+    codes_l: list = []
+    labels: list[str] = []
+    fr_l: list = []
+    ix_l: list = []
+    grouped = bool(group and group != "none")
+    for f in fcs:
+        if sid not in f.clouds:
+            continue
+        cs = [f.column(sid, n) for n in names]
+        for n, col in zip(names, cs, strict=True):
+            if col is None:
+                raise BadRequest(f"unknown field {n!r} for sensor {sid!r} (raw: {f.clouds[sid].names}, "
+                                 f"derived: {sorted(F.DERIVED_FIELDS)})")
+        k = f.clouds[sid].k
+        keep = mask_where(f, sid, where) if where else np.ones(k, dtype=bool)
+        sel = np.flatnonzero(keep)
+        for j, col in enumerate(cs):
+            cols[j].append(np.asarray(col, dtype=np.float64)[sel])
+        if grouped:
+            gc = group_codes(f, sid, group)
+            assert gc is not None
+            local, labs = gc
+            remap = []
+            for x in labs:
+                if x not in labels:
+                    labels.append(x)
+                remap.append(labels.index(x))
+            codes_l.append(np.asarray(remap, dtype=np.int64)[local[sel]] if remap else np.zeros(sel.size, np.int64))
+        fr_l.append(np.full(sel.size, f.index, dtype=np.int64))
+        ix_l.append(sel)
+
+    def cat(parts: list, dt):
+        return np.concatenate(parts) if parts else np.zeros(0, dtype=dt)
+
+    groups = (cat(codes_l, np.int64), labels) if grouped else None
+    return [cat(c, np.float64) for c in cols], groups, (cat(fr_l, np.int64), cat(ix_l, np.int64))
+
+
+def _use_np(fcs: list, sid: str) -> bool:
+    return vec.enabled() and all(vec.is_array(f.clouds[sid].col("x")) for f in fcs if sid in f.clouds)
+
+
 def _gather(fcs: list, sid: str, names: list[str], group: str | None, where) -> tuple[list[list[float]], list, list]:
     cols: list[list[float]] = [[] for _ in names]
     groups: list = [] if group and group != "none" else None
@@ -370,7 +450,8 @@ def _hist(fc, q: dict) -> dict:
         raise BadRequest("sensor and field are required")
     fcs = _scope_contexts(fc, q)
     group = _q(q, "group")
-    (vals,), groups, _ = _gather(fcs, sid, [field], group, parse_where(_q(q, "where")))
+    gather = _gather_np if _use_np(fcs, sid) else _gather
+    (vals,), groups, _ = gather(fcs, sid, [field], group, parse_where(_q(q, "where")))
     h = histogram(vals, _qi(q, "bins", 40, 1, 400), _qf(q, "min"), _qf(q, "max"), groups)
     info = F.field_info(field, (fc.specs.get(sid) or {}).get("fields"))
     return {"sensor": sid, "field": field, "unit": info.get("unit"), "description": info.get("description"),
@@ -383,13 +464,18 @@ def _scatter(fc, q: dict) -> dict:
         raise BadRequest("sensor, x and y are required")
     fcs = _scope_contexts(fc, q)
     group = _q(q, "group")
-    (xs, ys), groups, refs = _gather(fcs, sid, [xf, yf], group, parse_where(_q(q, "where")))
+    use_np = _use_np(fcs, sid)
+    gather = _gather_np if use_np else _gather
+    (xs, ys), groups, refs = gather(fcs, sid, [xf, yf], group, parse_where(_q(q, "where")))
     bins = _qi(q, "bins", 80, 1, 400)
     out = binned2d(xs, ys, _qi(q, "bx", bins, 1, 400), _qi(q, "by", bins, 1, 400),
                    (_qf(q, "xmin"), _qf(q, "xmax")), (_qf(q, "ymin"), _qf(q, "ymax")), groups,
                    _qi(q, "max_points", 3000, 0, 20000))
     for p in out["points"]:
-        fr, i = refs[p[3]]
+        if use_np:
+            fr, i = int(refs[0][p[3]]), int(refs[1][p[3]])
+        else:
+            fr, i = refs[p[3]]
         p[3] = i
         p.append(fr)
     spec = fc.specs.get(sid) or {}

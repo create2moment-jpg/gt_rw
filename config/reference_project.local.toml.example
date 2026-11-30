@@ -1,0 +1,5 @@
+# Copy to config/reference_project.local.toml (git-ignored) on each machine whose reference checkout lives elsewhere.
+# WSL on the dev box:   path = '/mnt/c/Users/<you>/work/projects/collection/project'
+# Ubuntu target:        path = '/home/<you>/work/project'
+[reference]
+path = '/mnt/c/Users/<you>/work/projects/collection/project'

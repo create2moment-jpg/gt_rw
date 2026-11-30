@@ -30,3 +30,6 @@ Thumbs.db
 *.pt
 *.pth
 *.onnx
+
+# per-machine overrides (e.g. the Linux path of the reference checkout)
+config/*.local.toml

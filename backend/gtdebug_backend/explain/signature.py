@@ -22,6 +22,7 @@ from collections import OrderedDict
 
 from ..analysis import analyze_frame
 from ..hypotheses import Params
+from ..resources.registry import MappingCache
 from ..store import Run
 from ..studies.runner import run_signature
 from .common import CAP_TENSORS, r, run_has_gt
@@ -230,12 +231,13 @@ def batch_signatures(run: Run, p: Params, workspace_root: str | None = None,
 class ContentCache:
     """content key -> value, LRU, one computation per key at a time (like explain.internals.InternalsCache)."""
 
-    def __init__(self, compute, keyfn, max_keys: int = 8):
+    def __init__(self, compute, keyfn, max_keys: int = 8, name: str = "explain.signatures"):
         self.compute, self.keyfn = compute, keyfn
         self.d: OrderedDict = OrderedDict()
         self.max = max_keys
         self.lock = threading.Lock()
         self.busy: dict = {}
+        self.reg = MappingCache(name, self.d, max_items=max_keys, lock=self.lock)
 
     def get(self, run: Run, p: Params, workspace_root: str | None):
         key = self.keyfn(run, p)
@@ -259,6 +261,7 @@ class ContentCache:
                 self.d[key] = val
                 while len(self.d) > self.max:
                     self.d.popitem(last=False)
+            self.reg.added(key)
         finally:
             with self.lock:
                 e = self.busy.pop(key, None)

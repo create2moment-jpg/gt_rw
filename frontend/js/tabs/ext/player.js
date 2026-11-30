@@ -6,8 +6,15 @@
  * interpretation hints (knowledge/sensor_hints.json; always hypotheses). Statistics: histogram of any field and 2D
  * scatter of any two fields (Doppler vs azimuth with the static-world curve, RCS vs range by class, ...).
  * Works without GT (boxes table falls back to detections). Frame scrubbing uses the global frame store.
+ *
+ * Real data (380k lidar points): clouds come through the client frame buffer (core/frameBuffer.js) with only the
+ * columns in use (x, y, z, colour / size / filter fields; other columns on demand), the frames around the current
+ * one (and their camera images) are read ahead, and points are drawn on the GPU (components/ext/glPoints.js) with
+ * a Canvas 2D fallback. A frame is drawn synchronously when its data is complete (stale loads are dropped) and
+ * announced on the bus as 'frame-rendered' once its camera images are ready (play mode waits for it).
  */
-import { h, clear, LRU, isAbortError } from '../../core/util.js';
+import { h, clear, isAbortError } from '../../core/util.js';
+import { frameBuffer } from '../../core/frameBuffer.js';
 import { palette } from '../../core/colors.js';
 import { frameList } from '../../core/frameIndex.js';
 import { BevCanvas } from '../../components/BevCanvas.js';
@@ -16,11 +23,12 @@ import { card, kv, selectEl, segmented, empty, errorBox, badge, loading } from '
 import { frameBevItems, frameCameraBoxes, pickTooltip, visibleObjects } from '../../components/scene.js';
 import { watchFrame, stateOverlay, applyPick } from '../_shared.js';
 import { OrbitView } from '../../components/ext/OrbitView.js';
-import { SensorCamera, projectPoints } from '../../components/ext/SensorCamera.js';
+import { SensorCamera, preloadImage, imageReady } from '../../components/ext/SensorCamera.js';
+import { GLPoints } from '../../components/ext/glPoints.js';
 import { ScatterPlot } from '../../components/ext/ScatterPlot.js';
 import { PointSplatter } from '../../components/ext/pointSplat.js';
 import {
-  parseCloud, colorScale, packColors, pointSizes, filterMask, whereParam, countMask, defaultColorField, legendTicks,
+  colorScale, packColorsFast, pointSizes, filterMask, whereParam, countMask, defaultColorField, legendTicks,
   categoryLabel, categoryRGB, nearestScreenPoint, STATS_PRESETS, presetQuery, fmtField, isCategorical,
 } from './player_logic.js';
 
@@ -61,8 +69,6 @@ export function mount(root, ctx) {
   let metaRun = null;
   /** @type {Map<string, Cloud>} */
   let clouds = new Map();
-  /** @type {LRU<string, Promise<Cloud | null>>} */
-  const cloudCache = new LRU(10);
   /** @type {{sensor: string, i: number, frame: number} | null} */
   let pendingSelect = null;
   let fittedOnce = false;
@@ -106,10 +112,11 @@ export function mount(root, ctx) {
   let cams = [];
 
   // ------------------------------------------------------------------ loading
-  const watcher = watchFrame(ctx, (b, signal) => { onFrame(b, signal); }, { tensors: false, onState: (st, err) => overlay.set(st, err) });
+  const watcher = watchFrame(ctx, (b, signal) => { onFrame(b, signal); }, { tensors: false, reportsRender: true, onState: (st, err) => overlay.set(st, err) });
 
   /** @param {any} b @param {AbortSignal} signal */
   async function onFrame(b, signal) {
+    timing = { key: `${b.run}/${b.seq}/${b.index}`, start: performance.now(), clouds: 0, drawn: 0, rendered: 0 };
     const frameChanged = !bundle || bundle.run !== b.run || bundle.seq !== b.seq || bundle.index !== b.index;
     bundle = b;
     if (frameChanged) selPoint = null;
@@ -133,11 +140,14 @@ export function mount(root, ctx) {
       showNotice(null);
       const loaded = await Promise.all(ps.map((s) => loadCloud(b.run, b.seq, b.index, s.id, signal)));
       if (signal.aborted || bundle !== b) return;
+      timing.clouds = performance.now();
       clouds = new Map();
       ps.forEach((s, k) => { if (loaded[k]) clouds.set(s.id, /** @type {Cloud} */ (loaded[k])); });
       if (!ts.stats.sensor || !clouds.has(ts.stats.sensor)) ts.stats.sensor = clouds.has('radar') ? 'radar' : (clouds.keys().next().value ?? null);
       layers = new Map();
       renderAll();
+      drawNow(b);
+      timing.drawn = performance.now();
       if (!fittedOnce) {
         fittedOnce = true;
         // fit after layout (the BEV may have been sized while hidden); keep a view the user set in this tab before
@@ -162,34 +172,95 @@ export function mount(root, ctx) {
     return ((meta && meta.sensors) || []).filter((/** @type {any} */ s) => s.kind !== 'camera');
   }
 
-  /** @param {string} run @param {string} seq @param {number} index @param {string} sensor @param {AbortSignal} [signal] */
-  function loadCloud(run, seq, index, sensor, signal) {
-    const key = `${run}/${seq}/${index}/${sensor}`;
-    let p = cloudCache.get(key);
-    if (!p) {
-      p = apiGet(ctx, `/runs/${enc(run)}/frames/${enc(seq)}/${index}/points`, { sensor, format: 'bin' }, { binary: true })
-        .then((buf) => parseCloud(buf), (err) => {
-          cloudCache.delete(key);
-          if (err && err.status === 404) return null;   // this frame has no points for the sensor
-          throw err;
-        });
-      cloudCache.set(key, p);
-    }
-    if (!signal) return p;
-    return new Promise((res, rej) => {
-      const onAbort = () => rej(new DOMException('Aborted', 'AbortError'));
-      signal.addEventListener('abort', onAbort, { once: true });
-      /** @type {Promise<Cloud | null>} */ (p).then((v) => { signal.removeEventListener('abort', onAbort); res(v); }, (e) => { signal.removeEventListener('abort', onAbort); rej(e); });
-    });
+  /** @type {import('../../core/frameBuffer.js').Fetcher} */
+  const fetchCloud = (run, seq, index, sensor, fields) => apiGet(ctx, `/runs/${enc(run)}/frames/${enc(seq)}/${index}/points`,
+    { sensor, format: 'bin', fields: fields ? fields.join(',') : undefined }, { binary: true });
+
+  /** Columns this tab needs for a sensor (null = everything, for sensors without a field list). @param {string} sid */
+  function fieldsFor(sid) {
+    const spec = pointSensors().find((/** @type {any} */ s) => s.id === sid);
+    const kind = (spec && spec.kind) || 'lidar';
+    const raw = ((spec && spec.fields) || []).map((/** @type {any} */ f) => (typeof f === 'string' ? f : f && f.name)).filter(Boolean);
+    if (!raw.length) return null;
+    const derived = ((meta && meta.derived) || []).filter((/** @type {any} */ d) => (d.kinds || []).includes(kind)).map((/** @type {any} */ d) => d.name);
+    const known = new Set([...raw, ...derived, 'synthetic_tag']);
+    /** @type {Set<string>} */
+    const want = new Set(['x', 'y', 'z']);
+    if (kind === 'radar') raw.forEach((/** @type {string} */ n) => want.add(n));   // radar clouds are small: all raw fields
+    if (meta && meta.synthetic_point_tags) want.add('synthetic_tag');
+    const color = ts.colorBy[sid] && known.has(ts.colorBy[sid]) ? ts.colorBy[sid] : defaultColorField(kind, [...raw, ...derived]);
+    for (const f of [color, ts.sizeBy, ...ts.filters.map((/** @type {any} */ x) => x.field)]) if (f && known.has(f)) want.add(f);
+    return Array.from(want);
   }
 
-  /** @param {any} b */
+  /** @param {string} run @param {string} seq @param {number} index @param {string} sensor @param {AbortSignal} [signal] */
+  function loadCloud(run, seq, index, sensor, signal) {
+    return frameBuffer.get(fetchCloud, run, seq, index, sensor, fieldsFor(sensor), { signal });
+  }
+
+  /** Read-ahead of the frames around b (clouds through the frame buffer, frame JSON and camera images). @param {any} b */
   function prefetch(b) {
     const frames = frameList(b.manifest, b.seq);
+    frameBuffer.prefetch(fetchCloud, b.run, b.seq, frames, b.index,
+      pointSensors().filter((/** @type {any} */ s) => ts.enabled[s.id] !== false).map((/** @type {any} */ s) => ({ sensor: s.id, fields: fieldsFor(s.id) || ['x', 'y', 'z'] })));
     const pos = frames.indexOf(b.index);
-    const next = frames[pos + 1];
-    if (next === undefined) return;
-    for (const s of pointSensors()) loadCloud(b.run, b.seq, next, s.id).catch(() => {});
+    for (const d of [1, -1]) {
+      const f = frames[pos + d];
+      if (f === undefined || !ts.cams) continue;
+      ctx.data.frame(b.run, b.seq, f).then((fr) => {
+        for (const cam of (fr && fr.cameras) || []) if (cam.image) preloadImage(ctx.client.artifactUrl(b.run, cam.image));
+      }).catch(() => {});
+    }
+  }
+
+  /** Play mode asks for the next frame before showing it (main.js, core/playback.js). @param {any} e */
+  function onPlayPreload(e) {
+    if (!bundle || e.run !== bundle.run || e.seq !== bundle.seq || !meta) return;
+    for (const s of pointSensors()) if (ts.enabled[s.id] !== false) e.promises.push(loadCloud(e.run, e.seq, e.index, s.id).catch(() => null));
+    if (ts.cams) {
+      e.promises.push(ctx.data.frame(e.run, e.seq, e.index).then((fr) => Promise.all(((fr && fr.cameras) || [])
+        .filter((/** @type {any} */ c) => c.image).map((/** @type {any} */ c) => imageReady(preloadImage(ctx.client.artifactUrl(e.run, c.image)))))).catch(() => null));
+    }
+  }
+  disposers.push(ctx.bus.on('play-preload', onPlayPreload));
+
+  /** Draw every view now (not on the next animation frame) and announce the frame once its images are ready. @param {any} b */
+  function drawNow(b) {
+    bev.requestDraw.now();
+    if (ts.view !== 'bev') orbit.requestDraw.now();
+    for (const c of cams) c.requestDraw.now();
+    renderedKey = `${b.run}/${b.seq}/${b.index}`;
+    const key = renderedKey;
+    Promise.all(cams.map((c) => c.ready())).then(() => {
+      if (key !== renderedKey || bundle !== b) return;            // a newer frame is on screen
+      for (const c of cams) c.requestDraw.now();
+      tab.dataset.renderedFrame = String(b.index);
+      tab.dataset.renderedKey = key;
+      tab.dataset.renderedAt = String(Math.round(performance.now()));   // page clock: probes measure from here
+      if (timing.key === key) {
+        timing.rendered = performance.now();
+        // phases of the last frame (ms from the frame bundle): data, draw, images ready (perf probes read this)
+        tab.dataset.renderTiming = [timing.start - frameSetAt, timing.clouds - timing.start, timing.drawn - timing.clouds, timing.rendered - timing.drawn].map(Math.round).join(',');
+      }
+      ctx.bus.emit('frame-rendered', { tab: 'player', run: b.run, seq: b.seq, index: b.index });
+    });
+  }
+  let renderedKey = '';
+  let timing = { key: '', start: 0, clouds: 0, drawn: 0, rendered: 0 };
+  let frameSetAt = performance.now();
+  disposers.push(ctx.store.subscribe(() => { frameSetAt = performance.now(); }, (s) => [s.run, s.seq, s.frame]));
+
+  /** Columns were added to the wanted set (colour / size / filter change): load them, then redraw. */
+  function ensureColumns() {
+    if (!bundle) return;
+    const b = bundle;
+    Promise.all(Array.from(clouds.keys()).map((sid) => loadCloud(b.run, b.seq, b.index, sid))).then(() => {
+      if (bundle !== b) return;
+      invalidateLayers();
+      renderAll();
+      drawNow(b);
+      prefetch(b);
+    }).catch((err) => { if (!isAbortError(err)) showNotice(errorBox(err, () => watcher.reload())); });
   }
 
   // ------------------------------------------------------------------ layers (mask, colours, sizes)
@@ -198,12 +269,12 @@ export function mount(root, ctx) {
     const cl = clouds.get(sid);
     if (!cl) return null;
     let L = layers.get(sid);
-    const field = ts.colorBy[sid] && cl.cols[ts.colorBy[sid]] ? ts.colorBy[sid] : defaultColorField(cl.header.kind, cl.header.columns);
+    const field = ts.colorBy[sid] && cl.cols[ts.colorBy[sid]] ? ts.colorBy[sid] : defaultColorField(cl.header.kind, cl.header.columns.filter((n) => n in cl.cols));
     if (!L || L.field !== field) {
       const mask = filterMask(cl, ts.filters);
       const rng = ts.colorRange[sid] || {};
       const scale = colorScale(field, cl.cols[field], { lo: rng.lo, hi: rng.hi, mask });
-      const colors = packColors(cl.cols[field], scale.rgb);
+      const colors = packColorsFast(cl.cols[field], scale);
       const sizes = ts.sizeBy !== 'none' && cl.cols[ts.sizeBy] ? pointSizes(cl.cols[ts.sizeBy], ts.pointSize, 3) : null;
       L = { mask, colors, sizes, scale, field };
       layers.set(sid, L);
@@ -267,11 +338,10 @@ export function mount(root, ctx) {
     renderCams(vis);
   }
 
-  /** @param {CanvasRenderingContext2D} c @param {BevCanvas} bv */
-  function drawBevPoints(c, bv) {
-    const W = bv.width, H = bv.height, dpr = bv.dpr, v = bv.view;
-    splat.begin(W * dpr, H * dpr);
-    bevScreen = new Map();
+  /** Screen positions (device px) of the active layers for the current BEV view (picking; CPU fallback draw). */
+  function bevScreenNow() {
+    if (bevScreen.size) return bevScreen;
+    const W = bev.width, H = bev.height, dpr = bev.dpr, v = bev.view;
     for (const sid of activeSensors()) {
       const cl = /** @type {Cloud} */ (clouds.get(sid));
       const L = layerOf(sid);
@@ -283,17 +353,41 @@ export function mount(root, ctx) {
         sx[i] = (W / 2 - (ys[i] - v.cy) * v.scale) * dpr;
         sy[i] = (H / 2 - (xs[i] - v.cx) * v.scale) * dpr;
       }
-      splat.draw(sx, sy, L.colors, L.sizes, Math.max(1, Math.round(sensorSize(sid) * dpr)), L.mask, null);
       bevScreen.set(sid, { sx, sy, vis: L.mask });
     }
-    splat.end(c);
+    return bevScreen;
+  }
+
+  /** @param {CanvasRenderingContext2D} c @param {BevCanvas} bv */
+  function drawBevPoints(c, bv) {
+    const W = bv.width, H = bv.height, dpr = bv.dpr, v = bv.view;
+    bevScreen = new Map();
+    const gl = GLPoints.get();
+    const glLayers = [];
+    for (const sid of activeSensors()) {
+      const cl = /** @type {Cloud} */ (clouds.get(sid));
+      const L = layerOf(sid);
+      if (!L) continue;
+      glLayers.push({ xs: cl.cols.x, ys: cl.cols.y, zs: cl.cols.z, colors: L.colors, visible: L.mask, sizes: L.sizes, dpr,
+        size: Math.max(1, Math.round(sensorSize(sid) * dpr)) });
+    }
+    const glOk = !!gl && gl.render(c, W * dpr, H * dpr, glLayers, { mode: 'bev', cx: v.cx, cy: v.cy, scale: v.scale * dpr });
+    if (!glOk) {
+      splat.begin(W * dpr, H * dpr);
+      for (const [sid, sc] of bevScreenNow()) {
+        const L = /** @type {any} */ (layerOf(sid));
+        splat.draw(sc.sx, sc.sy, L.colors, L.sizes, Math.max(1, Math.round(sensorSize(sid) * dpr)), L.mask, null);
+      }
+      splat.end(c);
+    }
     if (selPoint) {
-      const s = bevScreen.get(selPoint.sensor);
-      if (s) {
+      const cl = clouds.get(selPoint.sensor);
+      if (cl && selPoint.i < cl.n) {
+        const x = (W / 2 - (cl.cols.y[selPoint.i] - v.cy) * v.scale), y = (H / 2 - (cl.cols.x[selPoint.i] - v.cx) * v.scale);
         c.strokeStyle = palette().select;
         c.lineWidth = 2;
         c.beginPath();
-        c.arc(s.sx[selPoint.i] / dpr, s.sy[selPoint.i] / dpr, 7, 0, Math.PI * 2);
+        c.arc(x, y, 7, 0, Math.PI * 2);
         c.stroke();
       }
     }
@@ -306,7 +400,7 @@ export function mount(root, ctx) {
     /** @type {{sensor: string, i: number} | null} */
     let best = null;
     let bd = 6 * bev.dpr;
-    for (const [sid, s] of bevScreen) {
+    for (const [sid, s] of bevScreenNow()) {
       const i = nearestScreenPoint(s.sx, s.sy, s.vis, x, y, bd);
       if (i >= 0) {
         const d = Math.hypot(s.sx[i] - x, s.sy[i] - y);
@@ -350,17 +444,18 @@ export function mount(root, ctx) {
       const lay = activeSensors().map((sid) => {
         const cl = /** @type {Cloud} */ (clouds.get(sid));
         const L = /** @type {any} */ (layerOf(sid));
-        return { sensor: sid, proj: projectPoints(cam, cl.cols.x, cl.cols.y, cl.cols.z, L.mask), colors: L.colors, size: Math.max(1, sensorSize(sid) - 1) };
+        return { sensor: sid, xs: cl.cols.x, ys: cl.cols.y, zs: cl.cols.z, mask: L.mask, colors: L.colors, size: Math.max(1, sensorSize(sid) - 1) };
       });
       cv.setContent(lay, boxes, selPoint);
     });
   }
 
   // ------------------------------------------------------------------ toolbar, filters, legend
+  /** Every column any loaded sensor offers (loaded or not). */
   function allColumns() {
     /** @type {Set<string>} */
     const set = new Set();
-    for (const c of clouds.values()) c.header.columns.forEach((n) => set.add(n));
+    for (const c of clouds.values()) (c.header.available || c.header.columns).forEach((n) => set.add(n));
     return Array.from(set);
   }
 
@@ -383,14 +478,15 @@ export function mount(root, ctx) {
       const cl = /** @type {Cloud} */ (clouds.get(sid));
       const cur = layerOf(sid)?.field || '';
       toolbar.append(h('label', { class: 'field', title: `Colour ${sid} points by any raw or derived field` }, h('span', { class: 'fb-label' }, `${sid} colour`),
-        selectEl(cl.header.columns.filter((n) => n !== 'x' && n !== 'y').map((n) => ({ value: n, label: n })), cur, (v) => {
-          ts.colorBy[sid] = v; delete ts.colorRange[sid]; invalidateLayers(); renderAll(); bev.requestDraw();
+        selectEl((cl.header.available || cl.header.columns).filter((n) => n !== 'x' && n !== 'y').map((n) => ({ value: n, label: n })), cur, (v) => {
+          ts.colorBy[sid] = v; delete ts.colorRange[sid]; invalidateLayers();
+          if (v in cl.cols) { renderAll(); bev.requestDraw(); } else ensureColumns();
         })));
     }
     const cols = allColumns();
     toolbar.append(
       h('label', { class: 'field', title: 'Point size by field (larger = higher value)' }, h('span', { class: 'fb-label' }, 'size by'),
-        selectEl([{ value: 'none', label: 'none' }, ...cols.filter((n) => !isCategorical(n)).map((n) => ({ value: n, label: n }))], ts.sizeBy, (v) => { ts.sizeBy = v; invalidateLayers(); renderAll(); bev.requestDraw(); })),
+        selectEl([{ value: 'none', label: 'none' }, ...cols.filter((n) => !isCategorical(n)).map((n) => ({ value: n, label: n }))], ts.sizeBy, (v) => { ts.sizeBy = v; invalidateLayers(); ensureColumns(); })),
       h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'px'),
         selectEl(['1', '2', '3', '4'].map((v) => ({ value: v, label: v })), String(ts.pointSize), (v) => { ts.pointSize = Number(v); invalidateLayers(); renderAll(); bev.requestDraw(); })),
       segmented([{ value: 'both', label: 'BEV + 3D' }, { value: 'bev', label: 'BEV' }, { value: '3d', label: '3D' }], ts.view, (v) => { ts.view = v; renderAll(); }, 'Views'),
@@ -433,9 +529,13 @@ export function mount(root, ctx) {
   function applyFilters() {
     invalidateLayers();
     renderFilters();
-    refreshViews();
-    renderLegends();
-    bev.requestDraw();
+    const missing = ts.filters.some((/** @type {any} */ f) => Array.from(clouds.values()).some((c) => (c.header.available || []).includes(f.field) && !(f.field in c.cols)));
+    if (missing) ensureColumns();
+    else {
+      refreshViews();
+      renderLegends();
+      bev.requestDraw();
+    }
     loadStats();
   }
 

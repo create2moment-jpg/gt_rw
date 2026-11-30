@@ -24,17 +24,17 @@ Missing capabilities never fail a route: links / sections say kind "missing" and
 from __future__ import annotations
 
 from ..analysis import params_from_query
-from ..store import BadRequest, NotFound
 from ..explain.common import CAP_TENSORS, XF, needs, run_has_gt
 from ..explain.contrib import ablation, frame_contrib, slot_contrib
+from ..explain.diff import trace_diff
 from ..explain.dn import frame_dn
 from ..explain.funnel import frame_funnel
 from ..explain.internals import InternalsCache
 from ..explain.matching import frame_matching
-from ..explain.diff import trace_diff
 from ..explain.signature import SIGNATURE_VERSION, signature_cache, signature_from_trace
 from ..explain.similarity import DEFAULT_THRESHOLD, cluster, find_similar, parse_weights, sig_key, summarize_clusters
 from ..explain.trace import build_trace
+from ..store import BadRequest, NotFound
 
 NAME = "explain"
 DESCRIPTION = "FP backtrace (evidence chain + ranked factors) and sparse-head internals (matching, funnel, DN, contributions)"
@@ -100,13 +100,16 @@ def _thr(q) -> float:
 
 def _clusters(app, run, p, w, thr) -> dict:
     S = _sigs(app, run, p)
-    st = app.ext_state.setdefault(NAME, {}).setdefault("clusters", {})
+    root = app.ext_state.setdefault(NAME, {})
+    st = root.setdefault("clusters", {})
+    if "_reg_clusters" not in root:
+        from ..resources.registry import MappingCache
+        root["_reg_clusters"] = MappingCache("explain.clusters", st, max_items=16)
     key = (S["cache"]["key"], thr, tuple(sorted(w.items())))
     if key not in st:
         cl = cluster(S["signatures"], w, thr, p.dist_thr, p.loc_max)
         st[key] = (cl, summarize_clusters(S["signatures"], cl, w, thr))
-        while len(st) > 16:
-            st.pop(next(iter(st)))
+        root["_reg_clusters"].added(key)
     return st[key]
 
 

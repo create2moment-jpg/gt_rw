@@ -81,9 +81,14 @@ class AIRefused(StoreError):
 def _state(app) -> dict:
     st = app.ext_state.setdefault(NAME, {})
     if "cache" not in st:
+        from ..resources.registry import MappingCache, ValueCache
         from ..studies import ResultCache
         st["cache"] = ResultCache()
         st["last"] = {}
+        # registered with the RAM ResourceRegistry (W24): last study documents, the doc index, the prompt library
+        st["_reg"] = [MappingCache("insights.last_documents", st["last"], max_items=16, lock=_lock),
+                      ValueCache("insights.doc_index", lambda: st.get("_docs"), lambda: st.pop("_docs", None)),
+                      ValueCache("insights.prompts", lambda: st.get("_prompts"), lambda: st.pop("_prompts", None))]
     return st
 
 
@@ -217,7 +222,7 @@ def ai_health(app) -> dict:
 # ----------------------------------------------------------------------------- prompt library
 
 def load_prompts(app) -> dict:
-    st = app.ext_state.setdefault(NAME, {})
+    st = _state(app)
     d = os.path.join(app.workspace_root, "knowledge", "prompts")
     files = sorted(f for f in os.listdir(d) if f.endswith(".json")) if os.path.isdir(d) else []
     sig = tuple((f, os.path.getmtime(os.path.join(d, f))) for f in files)
@@ -291,7 +296,7 @@ def _md_files(root: str, rels) -> list[str]:
 
 
 def doc_index(app, cfg: dict) -> dict:
-    st = app.ext_state.setdefault(NAME, {})
+    st = _state(app)
     root = app.workspace_root
     files = _md_files(root, cfg["retrieval"].get("roots") or DEFAULT_RETRIEVAL["roots"])
     sig = (len(files), round(max((os.path.getmtime(f) for f in files), default=0), 3))
@@ -632,6 +637,7 @@ def _run_studies(app, body: dict) -> dict:
         else:
             doc_all = doc
         st["last"][key] = doc_all
+    st["_reg"][0].added(key)
     return doc
 
 

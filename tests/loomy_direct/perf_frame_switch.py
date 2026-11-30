@@ -9,6 +9,10 @@ player points per sensor, boxes, radar hist + scatter, the 5 camera images, next
 per-route latency; scenarios: forward through every frame, backward, random jumps, and a "held key" burst
 (requests for N consecutive frames fired concurrently, as rapid switching does). Backend RSS (Windows: tasklist,
 by the PID listening on the port) is sampled after every switch. Prints a JSON report.
+
+--mode player (default) issues the requests of the current Sensor Player (lidar: x, y, z, intensity only; radar: raw
+fields; read-ahead of the next frame with the same columns); --mode legacy the old ones (every raw + derived column
+of both sensors, as before the frame-buffer rework), for before / after comparisons.
 """
 from __future__ import annotations
 
@@ -68,12 +72,20 @@ class Client:
         return body
 
 
+LIDAR_VIEW = "&fields=x,y,z,intensity"
+RADAR_VIEW = ("&fields=x,y,z,radial_velocity_over_ground,rcs,delta_t,device_role,device_model,radial_velocity,"
+              "signal_to_noise_ratio,azimuth_angle_quality,elevation_angle_quality,radial_distance_and_velocity_quality,"
+              "radial_velocity_range_min,radial_velocity_range_max")
+MODE = {"name": "player"}
+
+
 def frame_requests(run: str, seq: str, i: int, nxt: int | None, frame_json: dict | None) -> list[tuple[str, str]]:
     r, s = quote(run), quote(seq)
     px = f"/api/x/player/runs/{r}/frames/{s}/{i}"
+    lv, rv = (LIDAR_VIEW, RADAR_VIEW) if MODE["name"] == "player" else ("", "")
     reqs = [("frame", f"/api/runs/{r}/frames/{s}/{i}?dist_thr=2&score_thr=0.3"),
-            ("points.lidar", f"{px}/points?format=bin&sensor=lidar"),
-            ("points.radar", f"{px}/points?format=bin&sensor=radar"),
+            ("points.lidar", f"{px}/points?format=bin&sensor=lidar{lv}"),
+            ("points.radar", f"{px}/points?format=bin&sensor=radar{rv}"),
             ("boxes", f"{px}/boxes?kind=gt&min_score=0.3"),
             ("hist", f"{px}/stats/hist?bins=40&field=radial_velocity_over_ground&group=box_class&scope=frame&sensor=radar"),
             ("scatter", f"{px}/stats/scatter?bins=70&curve=static&group=box_class&max_points=4000&scope=frame"
@@ -82,7 +94,7 @@ def frame_requests(run: str, seq: str, i: int, nxt: int | None, frame_json: dict
         if cam.get("image"):
             reqs.append(("image", f"/artifacts/{r}/{cam['image']}"))
     if nxt is not None:
-        reqs += [("prefetch.points", f"/api/x/player/runs/{r}/frames/{s}/{nxt}/points?format=bin&sensor=lidar"),
+        reqs += [("prefetch.points", f"/api/x/player/runs/{r}/frames/{s}/{nxt}/points?format=bin&sensor=lidar{lv}"),
                  ("prefetch.frame", f"/api/runs/{r}/frames/{s}/{nxt}?dist_thr=2&score_thr=0.3")]
     return reqs
 
@@ -99,7 +111,9 @@ def main() -> int:
     ap.add_argument("--rounds", type=int, default=1)
     ap.add_argument("--burst", type=int, default=8, help="frames requested concurrently in the held-key scenario")
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--mode", choices=("player", "legacy"), default="player")
     a = ap.parse_args()
+    MODE["name"] = a.mode
     if a.port == 8765:
         raise SystemExit("refusing to probe the shared 8765 backend; start your own on another port")
     base = f"http://127.0.0.1:{a.port}"
@@ -142,7 +156,7 @@ def main() -> int:
             switch_ms.setdefault("burst_total", []).append((time.perf_counter() - t0) * 1000)
             rss.append(rss_mb(pid))
     report = {
-        "run": a.run, "backend_pid": pid, "requests": sum(len(v) for v in c.times.values()), "errors": c.errors[:20],
+        "run": a.run, "mode": a.mode, "backend_pid": pid, "requests": sum(len(v) for v in c.times.values()), "errors": c.errors[:20],
         "error_count": len(c.errors), "mb_transferred": round(c.bytes / 2**20, 1),
         "route_ms": {k: {"n": len(v), "p50": pct(v, 0.5), "p95": pct(v, 0.95), "max": round(max(v), 1)}
                      for k, v in sorted(c.times.items())},

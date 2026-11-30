@@ -30,8 +30,20 @@ CHUNK = 4 * 1024 * 1024
 
 
 def load_config() -> dict:
+    """config/reference_project.toml, with per-machine overrides: config/reference_project.local.toml (git-ignored)
+    replaces [reference] path; if that path does not exist here, $GTDEBUG_REFERENCE_PATH names the local checkout
+    (same rule as adapters/capture safety.py)."""
     with open(CONFIG, "rb") as f:
-        return tomllib.load(f)
+        cfg = tomllib.load(f)
+    local = CONFIG.with_name("reference_project.local.toml")
+    if local.is_file():
+        with open(local, "rb") as f:
+            cfg.setdefault("reference", {}).update(tomllib.load(f).get("reference") or {})
+    configured = (cfg.get("reference") or {}).get("path") or ""
+    override = os.environ.get("GTDEBUG_REFERENCE_PATH")
+    if override and (not configured or not Path(configured).exists()) and Path(override).exists():
+        cfg["reference"]["path"] = override
+    return cfg
 
 
 def long_path(p: str) -> str:
@@ -100,6 +112,8 @@ def scan(ref: str, do_hash: bool, workers: int = 8) -> dict[str, tuple]:
 def resolve_paths(args) -> tuple[Path, Path, Path]:
     """Return (reference, baseline_dir, reports_dir), honoring CLI overrides (used by tests)."""
     cfg = load_config()
+    if not (args.reference or cfg["reference"].get("path")):
+        raise SystemExit("the reference path is not configured: set [reference] path in config/reference_project.local.toml (git-ignored; see the .example) or $GTDEBUG_REFERENCE_PATH")
     ref = Path(args.reference or cfg["reference"]["path"])
     root = Path(args.out_root) if args.out_root else WORKSPACE
     base_dir = root / cfg["integrity"]["baseline_dir"]
@@ -167,7 +181,7 @@ def cmd_verify(args) -> int:
         root = long_path(str(ref))
         def job(r):
             try:
-                return r, sha256(root + "\\" + r.replace("/", "\\"))
+                return r, sha256(os.path.join(root, *r.split("/")))  # platform separator (was "\\"-only)
             except OSError as ex:
                 return r, f"ERROR:{ex}"
         with ThreadPoolExecutor(8) as ex:

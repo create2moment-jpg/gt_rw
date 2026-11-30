@@ -42,7 +42,9 @@ carryover, fn, eviction, explicit_death`, plus `late_layer_rise` flags). Variant
 ## 2. Run the server
 
 ```powershell
-py -3.13 -I -B backend\run_backend.py --port 8765
+.venv/bin/python -I -B backend/run_backend.py --port 8765          # Linux (uv sync; numpy)
+.venv\Scripts\python.exe -I -B backend\run_backend.py --port 8765   # Windows
+py -3.13 -I -B backend\run_backend.py --port 8765                  # stdlib only: sensor player fallback (slower)
 ```
 
 `-I` ignores the cwd and PYTHONPATH, so `-m gtdebug_backend` only works without `-I` from inside `backend/`

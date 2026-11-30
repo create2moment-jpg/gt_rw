@@ -19,6 +19,7 @@ import math
 import os
 import threading
 
+from ..resources.registry import MappingCache
 from .fields import canonical
 
 OPS = ("<", "<=", ">", ">=", "==", "!=", "between", "outside", "abs<", "abs>", "in", "true", "false", "exists",
@@ -28,6 +29,7 @@ SENSORS = ("radar", "lidar", "any")
 LABEL = "hint (hypothesis, not a classification)"
 _lock = threading.Lock()
 _cache: dict = {}
+_reg = MappingCache("sensors.hints", _cache, max_items=8, lock=_lock)
 
 
 def kb_path(workspace_root: str) -> str:
@@ -87,6 +89,7 @@ def load(workspace_root: str) -> dict:
     with _lock:
         hit = _cache.get(path)
         if hit and hit["mtime"] == mtime:
+            _reg.hits += 1
             return hit
     try:
         with open(path, "r", encoding="utf-8") as f:
@@ -97,6 +100,7 @@ def load(workspace_root: str) -> dict:
     res = {"kb": kb, "problems": problems, "path": path, "mtime": mtime}
     with _lock:
         _cache[path] = res
+    _reg.added(path)
     return res
 
 

@@ -1,6 +1,7 @@
 // @ts-check
 /**
- * Simple 3D orbit view of point clouds and 3D boxes (Canvas 2D + perspective projection, depth-tested splats).
+ * Simple 3D orbit view of point clouds and 3D boxes: points on the GPU (glPoints.js) when WebGL2 is available, else
+ * Canvas 2D perspective projection with depth-tested splats; screen positions for picking are computed on click.
  * Drag: orbit · Shift/right drag: pan · wheel (after a click, or with Ctrl): zoom · double-click: reset.
  */
 import { h, rafCoalesce } from '../../core/util.js';
@@ -8,6 +9,7 @@ import { palette, withAlpha } from '../../core/colors.js';
 import { boxCorners3d, BOX_EDGES } from '../../core/geometry.js';
 import { orbitProjector, nearestScreenPoint } from '../../tabs/ext/player_logic.js';
 import { PointSplatter } from './pointSplat.js';
+import { GLPoints, orbitGLView } from './glPoints.js';
 
 /**
  * @typedef {Object} OrbitLayer
@@ -47,7 +49,7 @@ export class OrbitView {
     this.boxes = [];
     /** @type {{sensor: string, i: number} | null} */
     this.selected = null;
-    /** @type {Map<string, {sx: Float32Array, sy: Float32Array, vis: Uint8Array}>} */
+    /** @type {Map<string, {sx: Float32Array, sy: Float32Array, vis: Uint8Array, dep: Float32Array}>} */
     this.screen = new Map();
     /** @type {Array<{x: number, y: number, pick: any}>} */
     this.boxPicks = [];
@@ -67,6 +69,7 @@ export class OrbitView {
     this.layers = s.layers;
     this.boxes = s.boxes;
     this.selected = s.selected || null;
+    this.screen = new Map();
     this.requestDraw();
   }
 
@@ -150,8 +153,29 @@ export class OrbitView {
   }
 
   /** @param {number} x @param {number} y CSS px */
+  /** Screen positions (device px) of every layer for the current camera, computed on demand (picking). */
+  _screen() {
+    if (this.screen.size || !this.layers.length) return this.screen;
+    const P = orbitProjector(this.cam, this.width, this.height);
+    const dpr = this.dpr;
+    for (const L of this.layers) {
+      const n = L.xs.length;
+      const sx = new Float32Array(n), sy = new Float32Array(n), dep = new Float32Array(n);
+      const vis = new Uint8Array(n);
+      for (let i = 0; i < n; i++) {
+        if (!L.visible[i]) continue;
+        const p = P.project(L.xs[i], L.ys[i], L.zs[i]);
+        if (!p) continue;
+        sx[i] = p[0] * dpr; sy[i] = p[1] * dpr; dep[i] = p[2]; vis[i] = 1;
+      }
+      this.screen.set(L.sensor, { sx, sy, vis, dep });
+    }
+    return this.screen;
+  }
+
   _click(x, y) {
     if (!this.opts.onPick) return;
+    this._screen();
     const d = this.dpr;
     let best = null;
     let bd = 7;
@@ -196,22 +220,19 @@ export class OrbitView {
     const e0 = P.project(0, 0, 0);
     if (e0) { ctx.beginPath(); ctx.arc(e0[0], e0[1], 4, 0, Math.PI * 2); ctx.fill(); }
     // points
-    this.splat.begin(W * dpr, H * dpr);
     this.screen = new Map();
-    for (const L of this.layers) {
-      const n = L.xs.length;
-      const sx = new Float32Array(n), sy = new Float32Array(n), dep = new Float32Array(n);
-      const vis = new Uint8Array(n);
-      for (let i = 0; i < n; i++) {
-        if (!L.visible[i]) continue;
-        const p = P.project(L.xs[i], L.ys[i], L.zs[i]);
-        if (!p) continue;
-        sx[i] = p[0] * dpr; sy[i] = p[1] * dpr; dep[i] = p[2]; vis[i] = 1;
+    const gl = GLPoints.get();
+    const glOk = !!gl && gl.render(ctx, W * dpr, H * dpr, this.layers.map((L) => ({
+      xs: L.xs, ys: L.ys, zs: L.zs, colors: L.colors, visible: L.visible, sizes: L.sizes, dpr,
+      size: Math.max(1, Math.round(L.size * dpr)) })), orbitGLView(this.cam, H, dpr));
+    if (!glOk) {
+      this.splat.begin(W * dpr, H * dpr);
+      for (const [sensor, sc] of this._screen()) {
+        const L = /** @type {OrbitLayer} */ (this.layers.find((x) => x.sensor === sensor));
+        this.splat.draw(sc.sx, sc.sy, L.colors, L.sizes, Math.max(1, Math.round(L.size * dpr)), sc.vis, sc.dep);
       }
-      this.splat.draw(sx, sy, L.colors, L.sizes, Math.max(1, Math.round(L.size * dpr)), vis, dep);
-      this.screen.set(L.sensor, { sx, sy, vis });
+      this.splat.end(ctx);
     }
-    this.splat.end(ctx);
     // boxes
     this.boxPicks = [];
     for (const b of this.boxes) {
@@ -228,12 +249,14 @@ export class OrbitView {
     }
     // selected point
     if (this.selected) {
-      const s = this.screen.get(this.selected.sensor);
-      if (s && s.vis[this.selected.i]) {
+      const L = this.layers.find((x) => x.sensor === this.selected?.sensor);
+      const i = this.selected.i;
+      const p = L && L.visible[i] ? P.project(L.xs[i], L.ys[i], L.zs[i]) : null;
+      if (p) {
         ctx.strokeStyle = pal.select;
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.arc(s.sx[this.selected.i] / dpr, s.sy[this.selected.i] / dpr, 7, 0, Math.PI * 2);
+        ctx.arc(p[0], p[1], 7, 0, Math.PI * 2);
         ctx.stroke();
       }
     }

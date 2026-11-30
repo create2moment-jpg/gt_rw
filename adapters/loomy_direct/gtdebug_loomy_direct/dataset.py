@@ -1,6 +1,6 @@
 """Loomy DYO ground-truth test data, read directly (no Loomy runtime): recordings, streams, samples and GT frames.
 
-Every interpretation below cites the reference (read-only; R = C:/Users/aneesh/work/projects/collection/project).
+Every interpretation below cites the reference (read-only; R = the reference checkout configured in config/reference_project.toml).
 The full list with discussion is features/real_test_data.md.
 
 Joins
@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import delta, pcd
-from .paths import is_dir, listdir, read_bytes, resolve_link
+from .paths import is_dir, lexists, listdir, read_bytes, resolve_link
 
 TABLE_RE = re.compile(r"^(recording|sample|stream)_([A-Za-z0-9]+)_([0-9a-f]{64})$")
 EXT = {"JpegImageData": "jpeg", "PngImageData": "png", "PointCloudData": "pcd", "JsonData": "json"}
@@ -136,7 +136,7 @@ class SplitLayout:
         if os.path.normcase(os.path.abspath(split_root)) != os.path.normcase(os.path.abspath(raw)):
             notes.append(f"split '{split}' is a link to '{os.path.basename(split_root)}' (same files)")
         ds_raw = os.path.join(split_root, "dataset", f"dyo_ground_truth_{split}_v1")
-        if not os.path.lexists(ds_raw):
+        if not lexists(ds_raw):
             raise DatasetError(f"no dataset folder {ds_raw}")
         ds = str(resolve_link(ds_raw))
         if os.path.basename(ds) != os.path.basename(ds_raw):

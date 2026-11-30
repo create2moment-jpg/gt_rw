@@ -53,7 +53,9 @@ class OutputRoot:
         self.reference = reference
 
     def path(self, rel: str) -> Path:
-        if not isinstance(rel, str) or not rel or os.path.isabs(rel) or rel.startswith(("/", "\\")) or ":" in rel:
+        # "\\" and ":" are refused on every platform: on POSIX "..\x" is a legal file name and "C:/x" a relative
+        # path, so allowing them would make the same export name mean different things on Windows and Linux
+        if not isinstance(rel, str) or not rel or os.path.isabs(rel) or rel.startswith("/") or "\\" in rel or ":" in rel:
             raise SafetyError(f"output path must be relative to the output root, got {rel!r}")
         p = Path(os.path.realpath(str(self.root / rel)))
         if not is_inside(p, self.root):

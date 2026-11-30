@@ -1,0 +1,57 @@
+# Data cache and resource management (W24). Contract: docs/architecture/DATA_CACHE_RESOURCES_DESIGN.md,
+# guide: features/resource_management.md. Read by backend/gtdebug_backend/resources/config.py (disk, prefetch,
+# sources, runs) and resources/registry.py ([ram]).
+#
+# Precedence: built-in defaults < this file < env GTWB_CACHE_ROOT (root only) < <cache_root>/settings.json
+# (limits changed in the Resources tab; per user, never in the repository).
+
+[cache]
+# One fixed folder for everything fetched or derived. Empty = per-user default:
+#   Linux    $XDG_CACHE_HOME/gt_workbench  (else ~/.cache/gt_workbench)
+#   macOS    ~/Library/Caches/gt_workbench
+#   Windows  %LOCALAPPDATA%\gt_workbench\cache
+# Refused at start-up: inside (or containing) the reference project or this workspace's git repository,
+# a filesystem root, the home directory itself.
+root = ""
+# extra folders the cache root must never be inside of (absolute paths)
+forbidden_roots = []
+
+[disk]
+max_gb = 50.0          # all L1 namespaces together
+min_free_gb = 20.0     # never fill the drive below this (eviction first, else the file is served uncached)
+running_stale_after_h = 6.0   # a bundle whose progress.json says "running" is protected; reported stale after this
+auto_evict_captures = false   # capture bundles are not regenerable: gc never deletes them unless this is true
+
+[disk.quota_gb]
+raw = 35.0       # source files (Loomy data_lake objects, Delta logs, parquet parts), content-addressed
+bundles = 25.0   # workbench bundles: dataset exports (regenerable) and eval captures written here
+derived = 8.0    # derived artefacts
+thumbs = 2.0     # thumbnails
+
+[ram]
+max_mb = 4096       # all backend RAM caches together (ResourceRegistry, resources/registry.py)
+min_free_mb = 512   # shed RAM caches when the machine has less free memory
+
+[browser]
+max_mb = 512        # L3 client frame buffer budget (reported by the browser)
+
+[prefetch]
+enabled = true
+frames_ahead = 3
+frames_behind = 1
+workers = 2
+queue_max = 64
+
+[runs]
+# list runs from <cache_root>/bundles in addition to artifacts/runs (artifacts/runs wins on name clashes)
+attach_cache_bundles = true
+search_paths = []
+
+# L0 sources read through the cache (local folders or mounted shares). The production remote Loomy base path
+# (Azure Blob over HTTPS) is read by Loomy during eval; the capture writes bundles into the cache. Direct Azure
+# access is intentionally not implemented (kind = "azure_blob" is a documented stub).
+[sources.loomy_test]
+kind = "local"   # local | mounted | azure_blob (stub) | loomy_runtime (stub)
+# {reference} = the reference checkout of this machine (config/reference_project.local.toml or $GTDEBUG_REFERENCE_PATH)
+base_path = "{reference}/xtorch_usecases/tests/xtorch_usecases_tests/test_data/multimodal/dyo_ground_truth_loomy"
+listing_ttl_s = 86400   # directory listings / stats re-checked after this (-1 = never, 0 = always)

@@ -11,12 +11,14 @@ import re
 import struct
 import sys
 import threading
+import time
 from array import array
 from collections import OrderedDict
 from typing import Any, Callable
 
 from . import SCHEMA_NAME, SUPPORTED_SCHEMA_MAJOR
 from .profile import CODE_SLOT_KINDS, SlotMap, model_profile, profile_problems
+from .resources.registry import ManagedCache, approx_sizeof, registry
 
 # ---------------------------------------------------------------- errors
 
@@ -62,70 +64,167 @@ class SchemaError(StoreError):
 # ---------------------------------------------------------------- LRU
 
 
-class LRU:
-    """Small thread-safe LRU cache with a get-or-compute helper."""
+class LRU(ManagedCache):
+    """Thread-safe LRU cache with a get-or-compute helper, registered with the RAM ResourceRegistry.
 
-    def __init__(self, maxsize: int = 128):
+    Bounded by entry count, and by bytes when ``max_bytes`` is given (``cost(value)`` = bytes of an entry, default
+    ``approx_sizeof``; measured once at insert). ``get`` is single-flight: concurrent requests for a key that is being
+    computed wait for that computation instead of repeating it (on real data several requests of one frame switch
+    arrive together; computing a 380k-point frame context 6 times in parallel under the GIL took seconds).
+    """
+
+    kind = "lru"
+    shared_by_run = False     # True for process-wide caches keyed by (run key, path, mtime, ...)
+
+    def __init__(self, maxsize: int = 128, name: str | None = None, cost: Callable[[Any], float] | None = None,
+                 max_bytes: float | None = None, min_entries: int = 0, run: str | None = None,
+                 register: bool = True):
+        super().__init__(name or f"lru@{id(self):x}", run=run, max_bytes=int(max_bytes) if max_bytes else None,
+                         register=register)
         self.maxsize = maxsize
+        self.cost = cost or approx_sizeof
+        self.min_entries = min_entries
         self._d: OrderedDict = OrderedDict()
+        self._costs: dict = {}
+        self._total = 0.0
         self._lock = threading.Lock()
+        self._inflight: dict = {}
 
     def get(self, key, factory: Callable[[], Any]):
+        while True:
+            with self._lock:
+                if key in self._d:
+                    self._d.move_to_end(key)
+                    self.hits += 1
+                    self.last_used = time.monotonic()
+                    return self._d[key]
+                ev = self._inflight.get(key)
+                if ev is None:
+                    ev = self._inflight[key] = threading.Event()
+                    owner = True
+                    self.misses += 1
+                else:
+                    owner = False
+            if not owner:
+                ev.wait(600)
+                continue          # hit now, or the owner failed: compute ourselves
+            try:
+                value = factory()
+                self.put(key, value)
+                return value
+            finally:
+                with self._lock:
+                    self._inflight.pop(key, None)
+                ev.set()
+
+    def peek(self, key, default=None):
+        with self._lock:
+            return self._d.get(key, default)
+
+    def __contains__(self, key) -> bool:
+        with self._lock:
+            return key in self._d
+
+    def put(self, key, value) -> None:
+        c = float(self.cost(value) or 0.0)
         with self._lock:
             if key in self._d:
-                self._d.move_to_end(key)
-                return self._d[key]
-        value = factory()  # computed outside the lock; a racing duplicate is harmless
-        with self._lock:
+                self._total -= self._costs.get(key, 0.0)
             self._d[key] = value
+            self._costs[key] = c
+            self._total += c
             self._d.move_to_end(key)
-            while len(self._d) > self.maxsize:
-                self._d.popitem(last=False)
-        return value
+            self.last_used = time.monotonic()
+            self._shrink_locked()
+        registry.notify(self)
 
-    def clear(self):
+    def _over(self) -> bool:
+        return len(self._d) > self.maxsize or (self.max_bytes is not None and self._total > self.max_bytes)
+
+    def _pop_oldest_locked(self) -> float:
+        k, _ = self._d.popitem(last=False)
+        c = self._costs.pop(k, 0.0)
+        self._total -= c
+        self.evictions += 1
+        self.evicted_bytes += int(c)
+        return c
+
+    def _shrink_locked(self) -> None:
+        while len(self._d) > self.min_entries and self._over():
+            self._pop_oldest_locked()
+
+    def drop_where(self, pred: Callable[[Any], bool]) -> int:
+        """Remove entries whose key matches; returns freed bytes."""
+        freed = 0.0
         with self._lock:
+            for k in [k for k in self._d if pred(k)]:
+                del self._d[k]
+                c = self._costs.pop(k, 0.0)
+                self._total -= c
+                freed += c
+        return int(freed)
+
+    def run_bytes(self, run_key: str) -> int:
+        with self._lock:
+            return int(sum(c for k, c in self._costs.items() if isinstance(k, tuple) and k and k[0] == run_key))
+
+    def drop_run(self, run_key: str) -> int:
+        """Shared caches (keys start with Run.cache_key): drop one run's entries; returns freed bytes."""
+        return self.drop_where(lambda k: isinstance(k, tuple) and len(k) > 0 and k[0] == run_key)
+
+    def recost(self, key=None) -> None:
+        """Re-measure entries whose size changed after insert (e.g. lazily grown frame contexts)."""
+        with self._lock:
+            keys = [key] if key is not None else list(self._d)
+            for k in keys:
+                if k in self._d:
+                    c = float(self.cost(self._d[k]) or 0.0)
+                    self._total += c - self._costs.get(k, 0.0)
+                    self._costs[k] = c
+            self._shrink_locked()
+        registry.notify(self)
+
+    # ---- registry protocol
+    def cost_bytes(self) -> int:
+        return int(self._total)
+
+    def item_count(self) -> int:
+        return len(self._d)
+
+    def max_items(self) -> int | None:
+        return self.maxsize
+
+    def evict(self, nbytes: int) -> int:
+        freed = 0.0
+        with self._lock:
+            while self._d and freed < nbytes:
+                freed += self._pop_oldest_locked()
+        return int(freed)
+
+    def clear(self) -> int:
+        with self._lock:
+            b = int(self._total)
             self._d.clear()
+            self._costs.clear()
+            self._total = 0.0
+        return b
 
     def __len__(self):
         return len(self._d)
 
 
 class CostLRU(LRU):
-    """LRU bounded by entry count **and** a total cost (e.g. points held), keeping at least ``min_entries``.
+    """LRU bounded by entry count **and** a total cost (bytes), keeping at least ``min_entries``.
 
     Real Loomy frames carry ~380k lidar points; a count-only bound of 24-48 frames then holds several GB
     (perf probe tests/loomy_direct/perf_frame_switch.py: backend RSS 3.4 GB after 60 switches).
     """
 
-    def __init__(self, maxsize: int, max_cost: float, cost: Callable[[Any], float], min_entries: int = 2):
-        super().__init__(maxsize)
+    def __init__(self, maxsize: int, max_cost: float, cost: Callable[[Any], float], min_entries: int = 2,
+                 name: str | None = None, run: str | None = None, register: bool = True):
+        super().__init__(maxsize, name=name, cost=cost, max_bytes=max_cost, min_entries=min_entries, run=run,
+                         register=register)
         self.max_cost = max_cost
-        self.cost = cost
-        self.min_entries = min_entries
-        self._costs: dict = {}
-
-    def get(self, key, factory: Callable[[], Any]):
-        with self._lock:
-            if key in self._d:
-                self._d.move_to_end(key)
-                return self._d[key]
-        value = factory()
-        c = float(self.cost(value) or 0.0)
-        with self._lock:
-            self._d[key] = value
-            self._costs[key] = c
-            self._d.move_to_end(key)
-            total = sum(self._costs.values())
-            while len(self._d) > self.min_entries and (len(self._d) > self.maxsize or total > self.max_cost):
-                k, _ = self._d.popitem(last=False)
-                total -= self._costs.pop(k, 0.0)
-        return value
-
-    def clear(self):
-        with self._lock:
-            self._d.clear()
-            self._costs.clear()
 
 
 # ---------------------------------------------------------------- validation
@@ -409,6 +508,14 @@ def _tensor_nbytes(t) -> int:
     return n * {"u8": 1, "f16": 2}.get(t.dtype, 4)
 
 
+# Process-wide caches keyed by (run path, manifest mtime, ...): one byte bound across all open runs. Real lidar point
+# tensors are ~9 MB each; point clouds of the sensor player do not go through here (sensors/points.py decodes them
+# with numpy and caches them in its own registered cache).
+TENSOR_CACHE = CostLRU(384, 256 * 2**20, lambda t: _tensor_nbytes(t), min_entries=4, name="store.tensors")
+TENSOR_CACHE.shared_by_run = True
+SHARED_RUN_CACHES: list[LRU] = [TENSOR_CACHE]
+
+
 def _read_json(path: str):
     with open(path, "r", encoding="utf-8") as f:
         return json.load(f)
@@ -444,14 +551,17 @@ class Run:
         for s in m["sequences"]:
             self.seq_frames[s["id"]] = sorted(int(f["index"]) for f in s["frames"])
         self._pos = {sid: {ix: i for i, ix in enumerate(fr)} for sid, fr in self.seq_frames.items()}
-        self._frames = LRU(512)
-        self._idx = LRU(512)
-        # count- and byte-bounded: real lidar point tensors are ~9 MB each (192 of them would be ~1.7 GB)
-        self._tensors = CostLRU(192, 512 * 2**20, lambda t: _tensor_nbytes(t), min_entries=4)
-        self._sel_inv = LRU(1024)
-        self.analysis_cache = LRU(1024)   # used by analysis.py
-        self.derived_cache = LRU(64)      # summary / tracks
         self.mtime = os.path.getmtime(mpath)
+        # per-run caches (registered with the RAM ResourceRegistry as run:<key>/...); decoded tensors live in the
+        # process-wide TENSOR_CACHE so that several open runs share one byte bound
+        rk = run_key
+        self._frames = LRU(512, name=f"run:{rk}/frames", max_bytes=96 * 2**20, run=rk,
+                           cost=lambda fr: approx_sizeof(fr, depth=5, sample=24))
+        self._idx = LRU(512, name=f"run:{rk}/tensor_index", max_bytes=32 * 2**20, run=rk)
+        self._sel_inv = LRU(1024, name=f"run:{rk}/selected_inverse", max_bytes=16 * 2**20, run=rk)
+        self.analysis_cache = LRU(1024, name=f"run:{rk}/analysis", max_bytes=128 * 2**20, run=rk)   # analysis.py
+        self.derived_cache = LRU(64, name=f"run:{rk}/derived", max_bytes=64 * 2**20, run=rk)       # summary / tracks
+        self.cache_key = (run_key, self.path, self.mtime)   # prefix of this run's keys in the shared caches
         self._refresh_lock = threading.Lock()
 
     def refresh_frames(self) -> list[tuple[str, int]]:
@@ -636,7 +746,33 @@ class Run:
             if len(raw) != t["nbytes"]:
                 raise SchemaError(name, [f"short read: {len(raw)} of {t['nbytes']} bytes"])
             return TensorArray(name, t["dtype"], t["shape"], raw)
-        return self._tensors.get((seq, index, name), load)
+        return TENSOR_CACHE.get((*self.cache_key, seq, index, name), load)
+
+    def tensor_bytes(self, seq: str, index: int, name: str) -> tuple[dict, bytes] | None:
+        """(index entry {dtype, shape, offset, nbytes}, raw little-endian bytes) of one tensor, uncached.
+
+        For callers that decode with numpy (sensors/points.py) and cache the decoded form themselves.
+        """
+        try:
+            ix = self.idx(seq, index)
+        except NotFound:
+            return None
+        t = ix["tensors"].get(name)
+        if t is None:
+            return None
+        b, _ = self.tensor_paths(seq, index)
+        with open(b, "rb") as f:
+            f.seek(t["offset"])
+            raw = f.read(t["nbytes"])
+        if len(raw) != t["nbytes"]:
+            raise SchemaError(name, [f"short read: {len(raw)} of {t['nbytes']} bytes"])
+        return t, raw
+
+    def release(self) -> None:
+        """Drop this Run's entries from the process-wide caches (called when a reloaded bundle replaces it)."""
+        key = self.cache_key
+        for c in SHARED_RUN_CACHES:
+            c.drop_where(lambda k: isinstance(k, tuple) and k[:3] == key)
 
     def point_tensor(self, seq: str, index: int, name: str) -> tuple[TensorArray | None, int | None]:
         """(tensor, P) for a per-point tensor, deciding the layout by rank (schemas/README.md, rank rules).
@@ -716,5 +852,8 @@ class Store:
                 return r
         r = Run(path, run_key)
         with self._lock:
+            prev = self._runs.get(run_key)
             self._runs[run_key] = r
+        if prev is not None and prev is not r:
+            prev.release()
         return r

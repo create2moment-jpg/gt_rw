@@ -329,6 +329,10 @@ class SyntheticEngine:
         self._models: OrderedDict[tuple, FrameModel] = OrderedDict()
         self._ego: OrderedDict[tuple, dict] = OrderedDict()
         self._lock = threading.Lock()
+        from ..resources.registry import MappingCache
+        self._reg = {"models": MappingCache("live.synthetic.models", self._models, max_items=48, lock=self._lock),
+                     "ego": MappingCache("live.synthetic.ego", self._ego, max_items=4096, lock=self._lock,
+                                         sizer=lambda v: 2048)}
 
     def describe(self) -> dict:
         return {"engine": self.name, "model": "additive logit model per slot (explain_synth.py), reconstructed "
@@ -407,6 +411,7 @@ class SyntheticEngine:
             self._ego[key] = out
             while len(self._ego) > 4096:
                 self._ego.popitem(last=False)
+        self._reg["ego"].added(key)
         return out
 
     def ego_session(self, ctx: _Ctx) -> dict:
@@ -432,6 +437,7 @@ class SyntheticEngine:
             self._models[key] = m
             while len(self._models) > 48:
                 self._models.popitem(last=False)
+        self._reg["models"].added(key)
         return m
 
     # ---- evaluation

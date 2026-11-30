@@ -209,7 +209,9 @@ class VelocityUnknownTests(unittest.TestCase):
 
     def test_derived_columns_are_float32(self):
         cols = frame_context(self.R, "seq_0001", 0).derived_columns("lidar")
-        self.assertTrue(all(isinstance(c, array.array) and c.typecode == "f" for c in cols.values()))
+        # stdlib path: array('f'); numpy path: float32 ndarray (sensors/vec.py)
+        self.assertTrue(all((isinstance(c, array.array) and c.typecode == "f") or str(getattr(c, "dtype", "")) == "float32"
+                            for c in cols.values()))
 
 
 if __name__ == "__main__":

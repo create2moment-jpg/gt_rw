@@ -19,7 +19,8 @@ import { groupOfSlot, groupRangeText, slotTypeOptions } from '../core/profile.js
  * @param {AppContext} ctx
  * @param {(b: FrameBundle, signal: AbortSignal) => void} onLoad
  * @param {{tensors?: boolean, keys?: (s: AppState) => any[], run?: (s: AppState) => string | null,
- *          onState?: (state: 'loading' | 'ready' | 'error' | 'empty', err?: any) => void, debounceMs?: number}} [opts]
+ *          onState?: (state: 'loading' | 'ready' | 'error' | 'empty', err?: any) => void, debounceMs?: number,
+ *          reportsRender?: boolean}} [opts]  reportsRender: the tab emits 'frame-rendered' itself (else after onLoad)
  */
 export function watchFrame(ctx, onLoad, opts = {}) {
   /** @type {AbortController | null} */
@@ -42,6 +43,9 @@ export function watchFrame(ctx, onLoad, opts = {}) {
       }
       opts.onState && opts.onState('ready');
       onLoad(b, signal);
+      // play mode (core/playback.js) steps once the shown tab has the frame; tabs that draw asynchronously
+      // (Sensor Player: point clouds, camera images) pass reportsRender and emit 'frame-rendered' themselves
+      if (!opts.reportsRender) ctx.bus.emit('frame-rendered', { tab: ctx.store.getState().tab, run: b.run, seq: b.seq, index: b.index });
     } catch (err) {
       if (isAbortError(err) || disposed) return;
       console.error(err);

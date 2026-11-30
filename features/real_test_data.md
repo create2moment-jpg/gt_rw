@@ -28,7 +28,8 @@ py -3.13 -I -B adapters\loomy_direct\run_checks.py artifacts\runs\real_dyo_gt_ti
 # tests (unit fixtures + integration over the reference, skipped when it is absent)
 py -3.13 -I -B tests\loomy_direct\run_tests.py
 # frame-switch probe (needs your own backend, never 8765)
-py -3.13 -I -B tests\loomy_direct\perf_frame_switch.py --port 8801 --run real_dyo_gt_tiny_test
+.venv/bin/python -I -B tests/loomy_direct/perf_frame_switch.py --port 8801 --run real_dyo_gt_tiny_test  # Linux
+.venv\Scripts\python.exe -I -B tests\loomy_direct\perf_frame_switch.py --port 8801 --run real_dyo_gt_tiny_test [--mode legacy]
 ```
 Browser side: paste `tests/loomy_direct/browser_frame_switch.js` into the workbench page console and run
 `await frameSwitchProbe({run: 'real_dyo_gt_tiny_test', seq: 'r0_Q807_20251007_121234'})`.
@@ -124,8 +125,8 @@ Fixed (each with a test in `tests/backend/test_real_data_fixes.py` / `tests/fron
 4. Listen backlog 5 → 128 (refused connection, WinError 10061, under switching load).
 5. `sd.point_counts` flagged every real lidar frame "at the 80000 cap" (`>=`); now exact-cap only.
 
-Frame-switch numbers (tiny_test, seq r0; `perf_frame_switch.py` = backend incl. 5 JPEGs + prefetch, Python client;
-`browser_frame_switch.js` = time until the tab's HUD shows the frame):
+Frame-switch numbers BEFORE the frame-buffer rework (tiny_test, seq r0; `perf_frame_switch.py` = backend incl. 5 JPEGs +
+prefetch, Python client; `browser_frame_switch.js` = time until the tab's HUD shows the frame):
 - backend switch p50 / p95: forward 3.5 / 5.5 s (cold), backward 1.1 / 4.1 s, random 1.2 / 5.2 s; lidar points route
   p50 117 ms cached, p95 4.5 s cold; 3.0 GB transferred in 63 switches (20 MB lidar per frame incl. derived columns).
 - browser, Sensor Player: forward p50 2.0 s / p95 2.2 s, backward 0.7 / 1.9 s, random 0.24 / 2.9 s; held key
@@ -134,9 +135,28 @@ Frame-switch numbers (tiny_test, seq r0; `perf_frame_switch.py` = backend incl. 
   the frame JSON, not after the point clouds. Detections: ~33 ms per switch, all frames shown in play.
 - JS heap ≤ 300 MB, no console errors, 12 aborted requests (superseded frames, expected).
 
-Open (not fixed): cold derived columns for 380k lidar points ≈ 3 s in Python (numpy would make this ~50× faster; the
-alternative is lazy derived columns — only the colour-by / filter field); play mode vs heavy frames; the GT-only
-Overview shows recall 0 %; study speed bins (`breakdown`) still bin unknown speed as 0; "null" text in the Flight
+AFTER (2026-11-30, Windows dev box, backend on .venv python with numpy; re-measure on Ubuntu, the target):
+- What changed: numpy decoding (`np.frombuffer`, zero copy) and vectorised derived columns / grids / ground / box
+  membership / statistics (`sensors/npkernels.py`, stdlib fallback in the same modules, equivalence-tested); derived
+  columns computed lazily per field group; the points route sends only the requested columns (`fields=`, the player
+  asks for x, y, z + colour / size / filter fields; header `available` lists the rest); single-flight caches (one
+  computation per frame under concurrent requests); process-wide byte-bounded frame-context cache registered with the
+  RAM ResourceRegistry; server read-ahead of frame +-1 (`sensors/warm.py`, waits while requests are served); camera
+  JPEGs with ETag / `max-age`. Browser: client frame buffer with +-1 read-ahead (`core/frameBuffer.js`), WebGL2 point
+  renderer for BEV / 3D / cameras (`components/ext/glPoints.js`, Canvas 2D fallback), camera images decoded once off
+  the main thread (ImageBitmap LRU), synchronous draw on arrival, play mode at the recorded rate that renders every
+  frame (`core/playback.js`).
+- browser, Sensor Player (time to a complete render incl. 5 camera images; `data-rendered-at`): first visit p50 112 /
+  p95 213 ms, revisit p50 92 / p95 101 ms, backward 80 / 96 ms, random 86 / 97 ms; held key: every frame shown in order,
+  final frame correct; play at the recorded rate 2.06 Hz with all 10 frames, `max` 9.2 Hz all frames; JS heap <= 244 MB,
+  no console errors, frame buffer 18 of 18 read-aheads used.
+- backend probe (`--mode player`, Python client, fresh backend): forward p50 391 / p95 451 ms, backward 132 / 174 ms,
+  random 120 / 147 ms; lidar points 5.9 MB per frame (was 18.8); `--mode legacy` (old requests) forward p95 597 ms
+  (was 4.0 s). RSS max 615 MB after browsing all three real runs (legacy requests).
+- Note: the browser pane used for these numbers was hidden; its timers are throttled at times, so the probe reads the
+  page-clock render stamp instead of its own polling time.
+
+Open (not fixed): the GT-only Overview shows recall 0 %; study speed bins (`breakdown`) still bin unknown speed as 0; "null" text in the Flight
 Recorder run header and the Detections "follow" toggle on this run.
 
 ## Exporting a bundle to the reference Rerun writer (backlog W17, not implemented)

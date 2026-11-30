@@ -50,7 +50,11 @@ Every recommendation must state its effect on **both**: "good for GT, not export
 5. **Respect the export constraints for 1v5r:** static shapes, no data-dependent control flow, QNN-friendly ops; see the DC-R records.
 
 ## 5. Working on the workspace code
-- **Python:** stdlib only for workbench code (`py -3.13 -I -B …`, run from the workspace root). Tests:
+- **Python:** workbench code runs on the stdlib; numpy (in `.venv`, `uv sync`) is optional acceleration with a stdlib
+  fallback that must give the same results (sensor player: `backend/gtdebug_backend/sensors/vec.py`; test both paths).
+  Start the backend with `.venv/bin/python -I -B backend/run_backend.py` (Linux, the target) or
+  `.venv\Scripts\python.exe -I -B backend\run_backend.py` (Windows); `py -3.13 -I -B …` exercises the fallback. Every
+  in-memory cache registers with `resources/registry.py` (bounded, one RAM budget). Tests:
   - `tests/test_integrity.py`
   - `tests/backend/run_tests.py`
   - `tests/capture/run_tests.py`

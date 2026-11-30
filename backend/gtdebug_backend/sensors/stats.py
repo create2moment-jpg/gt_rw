@@ -4,8 +4,19 @@ from __future__ import annotations
 import math
 
 from ..store import BadRequest
-from .derived import (DOPPLER_CONSISTENT, NAN, ORIGIN, STATIC_VR_OG, FrameContext, box_points, finite,
-                      lidar_mount, los, radar_mounts)
+from . import vec
+from .derived import (
+    DOPPLER_CONSISTENT,
+    NAN,
+    ORIGIN,
+    STATIC_VR_OG,
+    FrameContext,
+    box_points,
+    finite,
+    lidar_mount,
+    los,
+    radar_mounts,
+)
 
 MAX_BINS = 400
 
@@ -32,8 +43,13 @@ def parse_where(s: str | None) -> list[tuple[str, float, float]]:
     return out
 
 
-def mask_where(fc: FrameContext, sid: str, where: list[tuple[str, float, float]]) -> list[bool]:
+def mask_where(fc: FrameContext, sid: str, where: list[tuple[str, float, float]]):
+    """Per point: inside every ``where`` range (list of bool; a bool numpy array on the numpy path)."""
     c = fc.clouds[sid]
+    if vec.enabled() and vec.is_array(c.col("x")):
+        from . import npkernels as K
+        bounds = [(col, lo, hi) for name, lo, hi in where if (col := fc.column(sid, name)) is not None]
+        return K.mask_where(bounds, c.k)
     keep = [True] * c.k
     for name, lo, hi in where:
         col = fc.column(sid, name)
@@ -44,6 +60,34 @@ def mask_where(fc: FrameContext, sid: str, where: list[tuple[str, float, float]]
                 v = float(col[i])
                 keep[i] = math.isfinite(v) and lo <= v <= hi
     return keep
+
+
+def group_codes(fc: FrameContext, sid: str, group: str | None):
+    """numpy path of group_labels: (int codes per point, label list) or None."""
+    if not group or group == "none":
+        return None
+    from . import npkernels as K
+    np = vec.np
+    c = fc.clouds[sid]
+    if group == "box_class":
+        owner = np.asarray(fc.point_box(sid))
+        cls = fc.run.classes
+        labels = ["outside GT" if fc.has_gt else "no GT"]
+        codes = np.zeros(c.k, dtype=np.int64)
+        for g in fc.gts:
+            if 0 <= g["cls"] < len(cls):
+                name = cls[g["cls"]]
+                if name not in labels:
+                    labels.append(name)
+                codes[owner == g["id"]] = labels.index(name)
+        return codes, labels
+    if group == "sensor":
+        return np.zeros(c.k, dtype=np.int64), [sid]
+    col = fc.column(sid, group)
+    if col is None:
+        raise BadRequest(f"group: unknown field {group!r} for sensor {sid!r}")
+    names = (fc.run.manifest.get("synthetic") or {}).get("point_tags") if group == "synthetic_tag" else None
+    return K.label_codes(col, names)
 
 
 def group_labels(fc: FrameContext, sid: str, group: str | None) -> list[str] | None:
@@ -87,8 +131,11 @@ def _range_of(vals: list[float]) -> tuple[float, float]:
     return lo, hi
 
 
-def histogram(vals: list[float], bins: int, lo: float | None = None, hi: float | None = None,
-              groups: list[str] | None = None) -> dict:
+def histogram(vals, bins: int, lo: float | None = None, hi: float | None = None, groups=None) -> dict:
+    """``vals`` list of floats and ``groups`` list of labels; or (numpy path) a float array and (codes, labels)."""
+    if vec.is_array(vals):
+        from . import npkernels as K
+        return K.histogram(vals, bins, lo, hi, groups, MAX_BINS)
     bins = max(1, min(MAX_BINS, int(bins)))
     if lo is None or hi is None:
         a, b = _range_of(vals)
@@ -125,8 +172,11 @@ def histogram(vals: list[float], bins: int, lo: float | None = None, hi: float |
     return out
 
 
-def binned2d(xs: list[float], ys: list[float], bx: int, by: int, xr=None, yr=None, groups: list[str] | None = None,
-             max_points: int = 3000) -> dict:
+def binned2d(xs, ys, bx: int, by: int, xr=None, yr=None, groups=None, max_points: int = 3000) -> dict:
+    """As histogram: lists, or numpy arrays with groups = (codes, labels)."""
+    if vec.is_array(xs):
+        from . import npkernels as K
+        return K.binned2d(xs, ys, bx, by, xr, yr, groups, max_points, MAX_BINS)
     bx = max(1, min(MAX_BINS, int(bx)))
     by = max(1, min(MAX_BINS, int(by)))
     x0, x1 = xr if xr and None not in xr else _range_of(xs)

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import array
+import contextlib
 import math
 import os
 import shutil
@@ -21,13 +22,34 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import LOOMY_DIRECT_VERSION, dataset
-from .paths import long_path, read_bytes
+from . import LOOMY_DIRECT_VERSION, cache_io, dataset
+from .paths import long_path, read_bytes, use_io
 
 HERE = Path(__file__).resolve().parent
 WS = HERE.parents[2]
-DEFAULT_DATA_ROOT = (r"C:\Users\aneesh\work\projects\collection\project\xtorch_usecases\tests\xtorch_usecases_tests"
-                     r"\test_data\multimodal\dyo_ground_truth_loomy")
+TEST_DATA_RELPATH = ("xtorch_usecases", "tests", "xtorch_usecases_tests", "test_data", "multimodal",
+                     "dyo_ground_truth_loomy")
+
+
+def _reference_root() -> str:
+    """Reference checkout per machine: config/reference_project.toml, overridden by the git-ignored
+    config/reference_project.local.toml; $GTDEBUG_REFERENCE_PATH when the configured path does not exist here."""
+    import os
+    import tomllib
+    path = ""
+    for name in ("reference_project.toml", "reference_project.local.toml"):
+        try:
+            with open(WS / "config" / name, "rb") as fh:
+                path = (tomllib.load(fh).get("reference") or {}).get("path") or path
+        except (OSError, tomllib.TOMLDecodeError):
+            continue
+    override = os.environ.get("GTDEBUG_REFERENCE_PATH", "")
+    if override and (not path or not os.path.exists(path)) and os.path.exists(override):
+        path = override
+    return path
+
+
+DEFAULT_DATA_ROOT = str(Path(_reference_root(), *TEST_DATA_RELPATH)) if _reference_root() else ""
 CONFIG_NAME = "sparse_detection_temporal_ground_truth_loomy (5v5r1l stream selection)"
 
 LIDAR_FIELD_INFO = {
@@ -120,14 +142,67 @@ def export(args: argparse.Namespace) -> Path:
     egomotion, safety, sensor_export = _import_capture()
     layout = safety.resolve_layout(WS)
     out_name = args.run_id or f"real_dyo_gt_{args.split}{'_nogt' if args.no_gt else ''}"
-    run_dir = Path(args.out) if args.out else WS / "artifacts" / "runs" / out_name
-    safety.assert_output_allowed(run_dir, reference=layout.reference, workspace_root=WS)
-    if not safety.is_inside(run_dir, WS / "artifacts" / "runs"):
-        raise SystemExit(f"output must be below artifacts/runs (git-ignored): {run_dir}")
+    cache_cfg = None
+    if args.cache or args.to_cache:
+        config, _disk, _src = cache_io.import_resources()
+        env = dict(os.environ)
+        if args.cache_root:
+            env["GTWB_CACHE_ROOT"] = args.cache_root
+        cache_cfg = config.load_config(env=env)
+        if cache_cfg["cache"]["problems"]:
+            raise SystemExit("cache root refused: " + "; ".join(cache_cfg["cache"]["problems"]))
+    if args.to_cache:
+        assert cache_cfg is not None
+        bundles = Path(cache_cfg["cache"]["root"]) / "bundles"
+        run_dir = Path(args.out) if args.out else bundles / out_name
+        safety.assert_output_allowed(run_dir, reference=layout.reference, require_inside_workspace=False)
+        if not safety.is_inside(run_dir, bundles) or safety.is_inside(run_dir, WS):
+            raise SystemExit(f"--to-cache output must be below {bundles} (outside the workspace): {run_dir}")
+    else:
+        run_dir = Path(args.out) if args.out else WS / "artifacts" / "runs" / out_name
+        safety.assert_output_allowed(run_dir, reference=layout.reference, workspace_root=WS)
+        if not safety.is_inside(run_dir, WS / "artifacts" / "runs"):
+            raise SystemExit(f"output must be below artifacts/runs (git-ignored): {run_dir}")
     if run_dir.exists() and args.overwrite:
         shutil.rmtree(run_dir)
     safety.assert_cwd_outside_reference(layout.reference)
+    cio = cache_io.open_cached(args.data_root, cache_root=args.cache_root, offline=args.offline) if args.cache else None
+    with use_io(cio) if cio is not None else contextlib.nullcontext():
+        out = _export(args, run_dir, out_name, layout, egomotion, sensor_export, cio)
+    if cio is not None:
+        st = cio.stats()
+        print(f"cache: {st.get('hits', 0)} hits, {st.get('misses', 0)} misses, "
+              f"{st.get('fetched_bytes', 0) / 1e6:.1f} MB from the source; source ops {st.get('source_ops')}")
+    if args.to_cache:
+        _config, disk, _src = cache_io.import_resources()
+        assert cache_cfg is not None
+        d = cache_cfg["disk"]
+        dc = disk.DiskCache(cache_cfg["cache"]["root"], max_bytes=int(d["max_gb"] * 1024 ** 3),
+                            min_free_bytes=int(d["min_free_gb"] * 1024 ** 3))
+        refs = [f"dataset:{cio.source.name}"] if cio is not None else []
+        e = dc.register_bundle(out_name, refs)
+        print(f"registered in the cache bundles namespace: {e.size / 1e6 if e else 0:.1f} MB")
+    return out
 
+
+def _datums(cat: Any, fr: Any, data_root: str) -> list[dict]:
+    """Source-relative paths of the frame's data_lake files (prefetch L0 -> L1 by the workbench)."""
+    out = []
+    picks = [(f"image:{cid}", fr.images[cid]["image"]) for cid, _ in dataset.CAMERAS]
+    picks += [("lidar", fr.lidar["point_cloud"]), ("radar", fr.radar["point_cloud"]), ("label", fr.label["annotation"])]
+    for kind, datum in picks:
+        p = cat.datum_path(datum)
+        try:
+            rel = os.path.relpath(p, data_root).replace(os.sep, "/")
+        except ValueError:  # other drive (Windows)
+            continue
+        if not rel.startswith(".."):
+            out.append({"kind": kind, "rel": rel, "digest": datum["digest"]})
+    return out
+
+
+def _export(args: argparse.Namespace, run_dir: Path, out_name: str, layout: Any, egomotion: Any, sensor_export: Any,
+            cio: Any) -> Path:
     lay = dataset.SplitLayout.resolve(args.data_root, args.split)
     cat = dataset.Catalog(lay)
     accepted = dataset.label_types_for_split(args.split) if not args.all_recordings else ("manual", "auto")
@@ -138,7 +213,8 @@ def export(args: argparse.Namespace) -> Path:
                 "unsupported_tasks": [], "checkpoint": None, "checkpoint_sha256": None, "capture_level": "sensors",
                 "capture_code_version": f"gtdebug_loomy_direct {LOOMY_DIRECT_VERSION}", "notes": "",
                 "data_root": "reference test data (dyo_ground_truth_loomy, read-only)", "split": args.split,
-                "bypasses_loomy_runtime": True})
+                "bypasses_loomy_runtime": True,
+                "cache": ({"source": cio.source.name, "read_through": True} if cio is not None else None)})
     writer.add_note("loomy_direct: the Loomy test data read with a stdlib Delta/parquet/PCD reader, bypassing the "
                     "Loomy runtime (decision 0001 prefers Loomy; read-only test-data path, not the production path). "
                     "Interpretations: features/real_test_data.md.")
@@ -273,7 +349,8 @@ def export(args: argparse.Namespace) -> Path:
                                "stream_dt_ms": {k: round(v / 1e6, 3) for k, v in fr.dt_ns.items()},
                                "lidar_sample": fr.lidar["point_cloud"]["digest"][:16],
                                "radar_sample": fr.radar["point_cloud"]["digest"][:16],
-                               "label_sample": fr.label["annotation"]["digest"][:16], **label_info}}
+                               "label_sample": fr.label["annotation"]["digest"][:16],
+                               "datums": _datums(cat, fr, args.data_root), **label_info}}
             writer.write_frame(seq_id, fr.index, timestamp_ns=ts, frame=frame, tensors=tensors)
             stats["frames"] += 1
             print(f"  {seq_id}/{fr.index:06d}: lidar {lk}, radar {rk}, gt {len(gt)}  ({time.time() - t0:.1f}s)",
@@ -321,6 +398,12 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--max-frames", type=int, default=0)
     ap.add_argument("--max-lidar-points", type=int, default=0, help="stride-subsample lidar (0 = all)")
     ap.add_argument("--overwrite", action="store_true")
+    ap.add_argument("--cache", action="store_true",
+                    help="read the dataset through the workbench disk cache (config/cache.toml; W24)")
+    ap.add_argument("--to-cache", action="store_true",
+                    help="write the bundle to <cache_root>/bundles/<run> instead of artifacts/runs")
+    ap.add_argument("--cache-root", default=None, help="override the cache root (default: config / GTWB_CACHE_ROOT)")
+    ap.add_argument("--offline", action="store_true", help="with --cache: never touch the source (cache only)")
     return ap
 
 

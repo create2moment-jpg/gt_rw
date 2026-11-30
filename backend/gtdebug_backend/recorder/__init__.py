@@ -21,6 +21,8 @@ import math
 import os
 import threading
 
+from ..resources.registry import MappingCache
+
 KNOWN_TRIGGERS = ["unsupported_birth", "score_spike", "sensor_disagreement", "kept_by_boost_fp", "ego_yaw_spike",
                   "track_flicker", "fp_burst", "custom"]
 TRIGGER_INFO = {
@@ -36,6 +38,7 @@ TRIGGER_INFO = {
 DEFAULT_PRE_POST = 15
 _lock = threading.Lock()
 _cache: dict = {}
+_reg = MappingCache("recorder.jsonl", _cache, max_items=64, lock=_lock)
 
 
 def _jsonl(path: str) -> dict:
@@ -73,8 +76,7 @@ def _jsonl(path: str) -> dict:
            "mtime": st.st_mtime}
     with _lock:
         _cache[path] = (key, val)
-        while len(_cache) > 64:
-            _cache.pop(next(iter(_cache)))
+    _reg.added(path)
     return val
 
 
@@ -135,8 +137,7 @@ def load_events(run) -> dict:
            "mtime": j["mtime"], "present": j["present"]}
     with _lock:
         _cache[key] = val
-        while len(_cache) > 64:
-            _cache.pop(next(iter(_cache)))
+    _reg.added(key)
     return val
 
 

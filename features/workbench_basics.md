@@ -5,9 +5,20 @@ How to start the workbench, choose runs, sequences and frames, and move around q
 
 ## How to use
 1. From the workspace root, start the backend:
-   ```powershell
-   py -3.13 -I -B backend\run_backend.py --port 8765
+   ```bash
+   # Linux (target platform): the workspace environment (uv sync -> .venv, includes numpy)
+   .venv/bin/python -I -B backend/run_backend.py --port 8765
    ```
+
+   ```powershell
+   # Windows (dev box)
+   .venv\Scripts\python.exe -I -B backend\run_backend.py --port 8765
+   ```
+
+   Without the workspace environment the backend still runs on the plain standard library
+   (`python3 -I -B backend/run_backend.py`, Windows `py -3.13 -I -B backend\run_backend.py`): the sensor player then
+   uses its stdlib fallback (same results, real 380k-point lidar frames are several times slower to switch).
+   RAM budget for all backend caches: `config/cache.toml` `[ram] max_mb` (default 4096) or env `GTWB_RAM_MAX_MB`.
 2. Open `http://127.0.0.1:8765/`.
 3. Top bar:
    - **Run** (A) and **B**, the comparison run used by Overview deltas and Compare

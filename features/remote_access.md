@@ -7,13 +7,23 @@ like the Loomy browser?
 ## How to use
 On the remote machine (inside `tmux` so it survives logout):
 ```sh
-tools/remote/serve.sh 8765
+tools/remote/serve.sh            # or: tools/remote/serve.sh 8800
 ```
+It prints the port it actually bound and the matching tunnel command, e.g.
+`ssh -N -L 8766:127.0.0.1:8766 you@gpu-box`.
 On the laptop (Linux, macOS or Windows 10+ with the built-in OpenSSH client):
 ```sh
 ssh -N -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes -L 8765:127.0.0.1:8765 user@gpu-box
 ```
 Open `http://localhost:8765/`. Any free local port works (`-L 9000:127.0.0.1:8765` → `http://localhost:9000/`).
+
+## Ports
+- **Configurable:** `--port` > env `GTWB_PORT` > `config/server.toml` `[server] port` > 8765.
+- **Busy port:** the next free port is used automatically (up to `--port-tries`, default 20) and printed;
+  `--no-port-auto` fails instead; `--port 0` lets the OS pick any free port.
+- **Find the port later:** `$XDG_RUNTIME_DIR/gt_workbench/server-<pid>.json` (Windows: `%LOCALAPPDATA%\gt_workbench`).
+- **Laptop side:** if your local port is taken too, forward any free one: `-L 9000:127.0.0.1:<remote port>`.
+- **Windows dev box:** the server binds with SO_EXCLUSIVEADDRUSE, so it can never share a busy port by accident.
 
 ## Design
 - **One tunnel is enough.** The page, the API, images, point clouds and live-follow all use the same origin. The

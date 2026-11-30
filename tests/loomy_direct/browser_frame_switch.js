@@ -6,6 +6,9 @@
 // p50 / p95 / max, JS heap (Chrome performance.memory), failed / aborted fetches, console errors and
 // out-of-order renders (a frame shown after a later-requested frame was already shown, or a final frame that
 // differs from the last request). Nothing is written anywhere; the result is returned (and logged).
+// Tabs that announce complete renders (the Sensor Player sets data-rendered-frame on .tab.player once points AND
+// camera images are drawn) are measured to that point, not only to the HUD text. Scenarios: forward (cold: first
+// visit), forward again (warm), backward, random, held key, play at the recorded rate (speed 1) and at 'max'.
 /* eslint-disable no-undef */
 async function frameSwitchProbe(opts = {}) {
   const run = opts.run || 'real_dyo_gt_tiny_test';
@@ -37,7 +40,14 @@ async function frameSwitchProbe(opts = {}) {
   const heap = () => (performance.memory ? Math.round(performance.memory.usedJSHeapSize / 2 ** 20) : null);
   const heapSamples = [heap()];
 
+  const renderedFrame = () => {
+    const t = document.querySelector('.tab.player');
+    if (!t || t.offsetParent === null || t.dataset.renderedFrame === undefined) return undefined;
+    return Number(t.dataset.renderedFrame);
+  };
   const hudFrame = () => {
+    const r = renderedFrame();
+    if (r !== undefined) return r;
     const huds = [...document.querySelectorAll('.bev-hud')].filter((e) => e.offsetParent !== null);
     for (const h of huds) {
       const m = /frame (\d+)/.exec(h.textContent || '');
@@ -48,14 +58,20 @@ async function frameSwitchProbe(opts = {}) {
   // every HUD text change, in order, for the out-of-order check
   let shown = [];
   const mo = new MutationObserver(() => { const f = hudFrame(); if (f !== null && shown[shown.length - 1] !== f) shown.push(f); });
-  mo.observe(document.body, { subtree: true, childList: true, characterData: true });
+  mo.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-rendered-frame'] });
 
   // returns the time until the tab's HUD first shows `target` (the player sets it after the point clouds are
   // loaded and drawn), then waits until the network is quiet (prefetch done) so switches do not overlap
   async function settle(target, t0 = performance.now()) {
     let hudAt = null;
     while (performance.now() - t0 < timeoutMs) {
-      if (hudAt === null && hudFrame() === target) hudAt = performance.now();
+      if (hudAt === null && hudFrame() === target) {
+        // the player stamps the page-clock time of a complete render (data-rendered-at): exact even when this
+        // polling loop's timers are throttled (a hidden / occluded browser pane delays setTimeout by up to ~1 s)
+        const t = document.querySelector('.tab.player');
+        const at = t && renderedFrame() === target ? Number(t.dataset.renderedAt) : NaN;
+        hudAt = Number.isFinite(at) && at >= t0 ? at : performance.now();
+      }
       if (hudAt !== null && hudFrame() === target && performance.now() - net.last >= quietMs) return hudAt - t0;
       await sleep(5);
     }
@@ -75,10 +91,12 @@ async function frameSwitchProbe(opts = {}) {
   try {
     const nFrames = opts.frames || 10;
     for (const tab of tabs) {
-      const r = { forward: [], backward: [], random: [], held: {}, play: {} };
+      const r = { forward: [], forward_warm: [], backward: [], random: [], held: {}, play: {}, play_max: {} };
       await go(tab, 0);
       r.first_load_ms = await settle(0);
       for (let i = 1; i < nFrames; i++) { const t0 = performance.now(); key('ArrowRight'); r.forward.push(await settle(i, t0)); heapSamples.push(heap()); }
+      await go(tab, 0); await settle(0);
+      for (let i = 1; i < nFrames; i++) { const t0 = performance.now(); key('ArrowRight'); r.forward_warm.push(await settle(i, t0)); heapSamples.push(heap()); }
       for (let i = nFrames - 2; i >= 0; i--) { const t0 = performance.now(); key('ArrowLeft'); r.backward.push(await settle(i, t0)); heapSamples.push(heap()); }
       let rnd = 12345;
       for (let k = 0; k < nFrames; k++) {
@@ -94,20 +112,40 @@ async function frameSwitchProbe(opts = {}) {
       const outOfOrder = order.filter((f, k) => k > 0 && f < order[k - 1]).length;
       r.held = { settle_ms: dHeld === null ? null : Math.round(dHeld), frames_shown: order,
                  out_of_order: outOfOrder, final_frame: hudFrame(), expected_final: nFrames - 1 };
-      // play mode for 8 s from frame 0
-      await go(tab, 0); await settle(0); shown = [];
-      const playBtn = document.querySelector('button[aria-label="Play"]');
-      if (playBtn) {
-        playBtn.click(); await sleep(opts.playMs || 8000);
+      // play mode from frame 0: at the recorded rate (speed 1) and as fast as frames render ('max')
+      const speedSel = document.querySelector('select[aria-label="Play speed"]');
+      for (const [name, speed] of [['play', '1'], ['play_max', '0']]) {
+        await go(tab, 0); await settle(0);
+        // the router applies the hash asynchronously: wait until the store (frame input) is at 0 before playing
+        for (let k = 0; k < 100 && (document.querySelector('input[aria-label="Frame index"]') || {}).value !== '0'; k++) await sleep(20);
+        shown = [];
+        if (speedSel) { speedSel.value = speed; speedSel.dispatchEvent(new Event('change')); }
+        const playBtn = document.querySelector('button[aria-label="Play"]');
+        if (!playBtn) continue;
+        const tPlay = performance.now();
+        playBtn.click();
+        while (performance.now() - tPlay < (opts.playMs || 8000)) {
+          await sleep(50);
+          if (!document.querySelector('button[aria-label="Pause"]')) break;   // reached the last frame
+        }
+        const playedMs = performance.now() - tPlay;
         const pause = document.querySelector('button[aria-label="Pause"]'); if (pause) pause.click();
         await sleep(300);
         const fin = hudFrame();
         const urlFrame = Number(new URLSearchParams(location.hash.split('?')[1] || '').get('frame'));
         await settle(urlFrame);
-        r.play = { frames_shown: shown.slice(), url_frame_at_pause: urlFrame, hud_frame_at_pause: fin, hud_after_settle: hudFrame(),
-                   stale_after_settle: hudFrame() !== urlFrame };
+        const seen = shown.slice();
+        const skipped = seen.filter((f, k) => k > 0 && f - seen[k - 1] > 1).length;
+        const info = document.querySelector('.play-info');
+        r[name] = { frames_shown: seen, skipped_steps: skipped, played_ms: Math.round(playedMs),
+                    shown_hz: seen.length > 1 ? +((seen.length - 1) / (playedMs / 1000)).toFixed(2) : null,
+                    indicator: info ? info.textContent : null, toasts: [...document.querySelectorAll('.toast')].map((e) => e.textContent),
+                    url_frame_at_pause: urlFrame, hud_frame_at_pause: fin, hud_after_settle: hudFrame(),
+                    stale_after_settle: hudFrame() !== urlFrame };
       }
-      r.forward = stats(r.forward); r.backward = stats(r.backward); r.random = stats(r.random);
+      if (speedSel) { speedSel.value = '1'; speedSel.dispatchEvent(new Event('change')); }
+      if (opts.raw) r.raw = { forward: r.forward.map(Math.round), forward_warm: r.forward_warm.map(Math.round), backward: r.backward.map(Math.round), random: r.random.map(Math.round) };
+      r.forward = stats(r.forward); r.forward_warm = stats(r.forward_warm); r.backward = stats(r.backward); r.random = stats(r.random);
       result.tabs[tab] = r;
     }
   } finally {
@@ -118,6 +156,7 @@ async function frameSwitchProbe(opts = {}) {
   result.console_error_count = errors.length;
   const hs = heapSamples.filter((x) => x !== null);
   result.js_heap_mb = hs.length ? { start: hs[0], max: Math.max(...hs), end: hs[hs.length - 1] } : null;
+  result.frame_buffer = window.gtwbFrameBuffer ? window.gtwbFrameBuffer.stats() : null;
   console.log('frameSwitchProbe', JSON.stringify(result));
   return result;
 }

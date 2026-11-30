@@ -44,6 +44,10 @@ uv run python tools/dev/check.py         # lint report + every test suite
 
 The pre-commit hook blocks commits that add ruff findings or new Pyrefly type errors to a staged file (ratchet), once `.venv` exists.
 
+Start the workbench backend with the environment's interpreter (numpy accelerates the sensor player; without it the
+stdlib fallback gives the same results, slower): Linux `.venv/bin/python -I -B backend/run_backend.py --port 8765`,
+Windows `.venv\Scripts\python.exe -I -B backend\run_backend.py --port 8765`. Details: `features/workbench_basics.md`.
+
 ## Integrity check
 
 ```powershell

@@ -27,6 +27,7 @@ import difflib
 import fnmatch
 import hashlib
 import json
+import os
 import sys
 import tomllib
 from dataclasses import dataclass
@@ -60,9 +61,21 @@ class FileChange:
 # ---------------------------------------------------------------- paths and safety
 
 def load_reference_root(config_path: Path = CONFIG) -> Path:
+    """[reference] path; config/reference_project.local.toml (git-ignored, per machine) overrides it, and
+    $GTDEBUG_REFERENCE_PATH is used when the configured path does not exist here."""
     with open(config_path, "rb") as f:
         cfg = tomllib.load(f)
-    return Path(cfg["reference"]["path"]).resolve()
+    local = config_path.with_name("reference_project.local.toml")
+    if local.is_file():
+        with open(local, "rb") as f:
+            cfg.setdefault("reference", {}).update(tomllib.load(f).get("reference") or {})
+    raw = str((cfg.get("reference") or {}).get("path") or "")
+    override = os.environ.get("GTDEBUG_REFERENCE_PATH")
+    if override and (not raw or not Path(raw).exists()) and Path(override).exists():
+        raw = override
+    if not raw:
+        raise SystemExit("the reference path is not configured: set [reference] path in config/reference_project.local.toml (git-ignored; see the .example) or $GTDEBUG_REFERENCE_PATH")
+    return Path(raw).resolve()
 
 
 def is_inside(child: Path, parent: Path) -> bool:
