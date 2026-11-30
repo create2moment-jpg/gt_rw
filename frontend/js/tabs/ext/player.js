@@ -69,6 +69,7 @@ export function mount(root, ctx) {
   ts.camSize = ts.camSize ?? 'M';         // S | M | L: minimum width of a camera in the grid
   ts.camFocus = ts.camFocus ?? null;      // camera id shown alone at full width, or null
   ts.camHero = ts.camHero ?? true;        // the primary camera (fc1) as large as 2 x 2 grid cells
+  ts.camWidths = ts.camWidths ?? null;    // camera id -> width (px) after a drag of its corner grip; null = automatic
   ts.mainH = ts.mainH ?? 0;               // BEV / 3D area height (px) after a drag of its bottom edge; 0 = default
   ts.stats = ts.stats ?? { sensor: null, histField: null, x: 'azimuth_deg', y: 'radial_velocity', group: 'box_class', scope: 'frame', curve: true, bins: 40 };
   /** @type {{sensor: string, i: number} | null} */
@@ -388,7 +389,8 @@ export function mount(root, ctx) {
     const kinds = new Set(Array.from(clouds.values()).map((c) => (c.header.kind === 'radar' ? 'radar' : 'lidar')));
     camBar.append(...[
       h('span', { class: 'fb-label' }, 'cameras'),
-      segmented([{ value: 'S', label: 'S' }, { value: 'M', label: 'M' }, { value: 'L', label: 'L' }], ts.camSize, (v) => { ts.camSize = v; applyCamLayout(); }, 'Camera size in the grid'),
+      segmented([{ value: 'S', label: 'S' }, { value: 'M', label: 'M' }, { value: 'L', label: 'L' }], ts.camSize, (v) => { ts.camSize = v; ts.camWidths = null; applyCamLayout(); renderCamBar(); }, 'Camera size in the grid (drag a camera\'s corner for any size)'),
+      ts.camWidths ? h('button', { class: 'btn btn-sm', title: 'Back to the automatic layout (fc1 large, others in the grid)', onclick: () => { ts.camWidths = null; applyCamLayout(); renderCamBar(); } }, 'Reset sizes') : null,
       ts.camFocus ? h('button', { class: 'btn btn-sm', title: 'Show every camera again', onclick: () => { ts.camFocus = null; applyCamLayout(); renderCamBar(); } }, `◀ all cameras (showing ${ts.camFocus})`) : null,
       primaryCamId() ? h('label', { class: 'field cam-toggle', title: `${primaryCamId()} as large as four other cameras (2 x 2 cells; primary camera: setting player.camera.primary)` },
         h('input', { type: 'checkbox', checked: ts.camHero, onchange: (/** @type {Event} */ e) => { ts.camHero = /** @type {HTMLInputElement} */ (e.target).checked; applyCamLayout(); } }),
@@ -398,7 +400,7 @@ export function mount(root, ctx) {
       kinds.has('lidar') ? toggle('camera.overlay.lidar', 'lidar', 'Project the lidar points into the camera images') : null,
       kinds.has('radar') ? toggle('camera.overlay.radar', 'radar', 'Project the radar points into the camera images') : null,
       toggle('camera.overlay.boxes', 'boxes', 'Project the 3D boxes (GT / detections) into the camera images'),
-      h('span', { class: 'dim cam-hint' }, 'zoom: Ctrl+wheel or click then wheel · drag to pan · double-click resets'),
+      h('span', { class: 'dim cam-hint' }, 'zoom: Ctrl+wheel or click then wheel · drag to pan · double-click resets · drag a camera corner to resize it'),
     ].filter((x) => x !== null));
   }
 
@@ -415,6 +417,28 @@ export function mount(root, ctx) {
     camHost.dataset.size = ts.camSize;
     camHost.classList.toggle('focused', !!ts.camFocus);
     const frameCams = (bundle && bundle.frame.cameras) || [];
+    // custom sizes (a camera's corner grip was dragged): wrapping row, each camera at its own width
+    const free = !!ts.camWidths && !ts.camFocus;
+    camHost.classList.toggle('free-layout', free);
+    if (free) {
+      const prim = primaryCamId();
+      camHost.classList.remove('hero-layout');
+      camHost.style.gridTemplateColumns = '';
+      cams.forEach((cv, k) => {
+        const id = frameCams[k] && frameCams[k].id;
+        if (cv.root.parentNode !== camHost) camHost.append(cv.root);
+        cv.root.classList.remove('cam-hero');
+        cv.root.style.gridColumn = '';
+        cv.root.style.gridRow = '';
+        const w = (ts.camWidths || {})[id];
+        cv.root.style.width = `${w || 320}px`;
+        cv.root.style.order = id === prim ? '-1' : '';   // the primary camera stays first
+        cv.root.hidden = false;
+      });
+      camRest.hidden = true;
+      return;
+    }
+    cams.forEach((cv) => { cv.root.style.width = ''; cv.root.style.order = ''; });
     const hero = ts.camHero && !ts.camFocus ? primaryCamId() : null;
     const heroK = hero ? frameCams.findIndex((/** @type {any} */ c) => c.id === hero) : -1;
     // primary camera left, up to four others as a 2 x 2 block right, column widths from the image aspects so the
@@ -640,6 +664,23 @@ export function mount(root, ctx) {
           ts.camFocus = ts.camFocus === id ? null : id;
           applyCamLayout();
           renderCamBar();
+        },
+        // custom sizes: the first drag keeps every camera's current width (nothing jumps), then the dragged one changes
+        onResizeStart: () => {
+          if (ts.camWidths) return;
+          /** @type {Record<string, number>} */ const w = {};
+          const fc = (bundle && bundle.frame.cameras) || [];
+          cams.forEach((c, k) => { if (fc[k] && !c.root.hidden) w[fc[k].id] = Math.round(c.root.getBoundingClientRect().width); });
+          ts.camWidths = w;
+          applyCamLayout();
+          renderCamBar();
+        },
+        onResizeEnd: (cv, width) => {
+          const id = cv.native && cv.native.id;
+          if (!id) return;
+          ts.camWidths = ts.camWidths || {};
+          if (width > 0) ts.camWidths[id] = width; else delete ts.camWidths[id];   // double-click on the grip: default
+          applyCamLayout();
         } }));
       }
     }
@@ -1121,6 +1162,8 @@ function injectStyles() {
 .player-cams.focused { grid-template-columns: minmax(0, 1fr); }
 .player-cams .cam[hidden] { display: none; }
 .player-cams.hero-layout { align-items: start; }
+.player-cams.free-layout { display: flex; flex-wrap: wrap; align-items: flex-start; }
+.player-cams.free-layout .cam { flex: none; max-width: 100%; }
 .player-cams-rest { margin-top: 6px; }
 .player-cambar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: var(--fs-sm); }
 .player-cambar[hidden] { display: none; }

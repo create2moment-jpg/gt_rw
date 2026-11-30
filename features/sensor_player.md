@@ -33,6 +33,9 @@ Hints are **hypotheses** (labelled so everywhere), never classifications.
      the column widths follow the image shapes, so fc1 is as tall as the block (about twice the area of four TV
      cameras). Switch "fc1 large" in the camera bar; another primary camera: setting `player.camera.primary`. Further
      cameras (e.g. trifocal views) go to a normal grid below; a narrow dock shows the usual grid.
+   - **Any camera any size** (like Rerun): drag a camera's bottom-right corner to make it wider or narrower; the other
+     cameras keep their size and wrap around it (the first drag keeps every camera's current size). Double-click the
+     corner for that camera's default size; **Reset sizes** in the camera bar returns to the automatic layout.
    - **Camera bar** (below the views): camera size S / M / L, what is drawn on the images (**lidar**, **radar**,
      **boxes**; saved as settings `camera.overlay.lidar / .radar / .boxes`), and back to all cameras after a focus.
    - **Each camera:** zoom with Ctrl + wheel (or click the image, then wheel), `+` / `-`; drag to pan; double-click

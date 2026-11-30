@@ -149,7 +149,7 @@ export class SensorCamera {
    * bitmap), up to MAX_CANVAS_PX device pixels wide. Title buttons: focus (onFocus, e.g. this camera alone at full
    * width) and fullscreen (browser fullscreen of this camera; Esc leaves).
    * @param {HTMLElement} parent
-   * @param {{onPick?: (pick: any) => void, onFocus?: (cam: SensorCamera) => void}} [opts]
+   * @param {{onPick?: (pick: any) => void, onFocus?: (cam: SensorCamera) => void, onResizeStart?: (cam: SensorCamera) => void, onResizeEnd?: (cam: SensorCamera, width: number) => void}} [opts]
    */
   constructor(parent, opts = {}) {
     this.opts = opts;
@@ -163,7 +163,9 @@ export class SensorCamera {
       tbtn('−', 'Zoom out (-)', () => this.zoomBy(1 / 1.5)), tbtn('+', 'Zoom in (+); or Ctrl + wheel on the image', () => this.zoomBy(1.5)),
       this.focusBtn, this.maxBtn = tbtn('⛶', 'Maximise to the window (Esc restores; F11 for the whole screen)', () => this.toggleFullscreen())));
     this.viewport = h('div', { class: 'cam-viewport', tabindex: '0', 'aria-label': 'camera image: click to focus, wheel to zoom, drag to pan' }, this.canvas);
-    this.root = h('div', { class: 'cam' }, this.head, this.viewport);
+    // resize grip (bottom-right corner): drag to make this camera wider / narrower (opts.onResizeStart / End)
+    this.grip = opts.onResizeEnd ? h('div', { class: 'cam-grip', title: 'Drag to resize this camera (Reset sizes in the camera bar)', 'aria-hidden': 'true' }) : null;
+    this.root = h('div', { class: 'cam' }, this.head, this.viewport, this.grip);
     parent.appendChild(this.root);
     /** zoom factor (1 = fit width) and pan offset in CSS px of the zoomed canvas */
     this.zoom = 1;
@@ -171,6 +173,7 @@ export class SensorCamera {
     this.baseW = 0;
     this.baseH = 0;
     this._wireZoom();
+    if (this.grip) this._wireGrip(this.grip);
     const ctx = this.canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas 2D not available');
     this.ctx = ctx;
@@ -311,6 +314,36 @@ export class SensorCamera {
   }
 
   resetZoom() { this.zoom = 1; this.pan = { x: 0, y: 0 }; this._resize(true); }
+
+  /** Drag the corner grip: the camera's width follows the pointer (160 px .. its container's width). @param {HTMLElement} grip */
+  _wireGrip(grip) {
+    /** @type {{x: number, w: number, max: number} | null} */
+    let d = null;
+    grip.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.opts.onResizeStart?.(this);
+      const parent = /** @type {HTMLElement | null} */ (this.root.parentElement);
+      d = { x: e.clientX, w: this.root.getBoundingClientRect().width, max: parent ? parent.clientWidth : 4000 };
+      grip.setPointerCapture(e.pointerId);
+      this.root.classList.add('cam-resizing');
+    });
+    grip.addEventListener('pointermove', (e) => {
+      if (!d) return;
+      const w = Math.round(Math.max(160, Math.min(d.max, d.w + (e.clientX - d.x))));
+      this.root.style.width = `${w}px`;
+    });
+    const end = () => {
+      if (!d) return;
+      d = null;
+      this.root.classList.remove('cam-resizing');
+      this.opts.onResizeEnd?.(this, Math.round(this.root.getBoundingClientRect().width));
+    };
+    grip.addEventListener('pointerup', end);
+    grip.addEventListener('pointercancel', end);
+    grip.addEventListener('dblclick', (e) => { e.stopPropagation(); this.opts.onResizeEnd?.(this, 0); });   // 0 = default size
+  }
 
   _clampPan() {
     this.pan.x = Math.max(0, Math.min(this.pan.x, this.width - this.baseW));

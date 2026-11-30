@@ -189,6 +189,11 @@ div.dt-th { cursor: default; }
 .cam-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
 .cam-zoom { font: var(--fs-xs) var(--font-mono); color: var(--accent); padding: 0 4px; }
 .cam-viewport { position: relative; overflow: hidden; border-radius: var(--radius-sm); outline: none; }
+.cam-grip { position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize; z-index: 2; opacity: .45;
+  background: linear-gradient(135deg, transparent 50%, var(--text-dim) 50%, var(--text-dim) 58%, transparent 58%, transparent 70%, var(--text-dim) 70%, var(--text-dim) 78%, transparent 78%); }
+.cam:hover .cam-grip, .cam-resizing .cam-grip { opacity: 1; }
+.cam-resizing { outline: 1px dashed var(--accent); }
+.cam.is-maximized .cam-grip { display: none; }
 .cam-viewport:focus-visible { box-shadow: 0 0 0 2px var(--focus); }
 .cam-zoomed .cam-viewport { cursor: grab; }
 .cam-viewport.panning { cursor: grabbing; }
