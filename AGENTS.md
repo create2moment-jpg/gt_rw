@@ -5,7 +5,7 @@ This workspace studies and debugs a multimodal sparse 3D detection and tracking 
 ## 1. Two codebases, different rules
 | | Path | Rule |
 |---|---|---|
-| **Reference** (the model code) | `C:\Users\aneesh\work\projects\collection\project` (see `config/reference_project.toml`) | **Read-only.** Never edit, format, run, test or `git` anything there. Proposed changes go into `integration_package/changesets/` as patches (`integration_package/README.md`). |
+| **Reference** (the model code) | per machine: `config/reference_project.local.toml` (git-ignored) or `$GTDEBUG_REFERENCE_PATH` | **Read-only.** Never edit, format, run, test or `git` anything there. Proposed changes go into `integration_package/changesets/` as patches (`integration_package/README.md`). |
 | **Workspace** (this repo) | `GT_Research_Workspace/` | All new code, docs, tests and experiments. |
 
 `project/tmp/` is the owner's personal collection, **not** part of the model codebase; never treat it as a source of truth about the model.
@@ -50,20 +50,69 @@ Every recommendation must state its effect on **both**: "good for GT, not export
 5. **Respect the export constraints for 1v5r:** static shapes, no data-dependent control flow, QNN-friendly ops; see the DC-R records.
 
 ## 5. Working on the workspace code
-- **Python:** workbench code runs on the stdlib; numpy (in `.venv`, `uv sync`) is optional acceleration with a stdlib
-  fallback that must give the same results (sensor player: `backend/gtdebug_backend/sensors/vec.py`; test both paths).
-  Start the backend with `.venv/bin/python -I -B backend/run_backend.py` (Linux, the target) or
-  `.venv\Scripts\python.exe -I -B backend\run_backend.py` (Windows); `py -3.13 -I -B …` exercises the fallback. Every
-  in-memory cache registers with `resources/registry.py` (bounded, one RAM budget). Tests:
-  - `tests/test_integrity.py`
-  - `tests/backend/run_tests.py`
-  - `tests/capture/run_tests.py`
-  - frontend tests at `/tests/frontend/` with the backend running
-- **Frontend:** build-free ES modules with `// @ts-check` JSDoc; no npm or CDN.
-- **Data:** only via Loomy and the config's data module (decision 0001). The tool is config-agnostic (decision 0002): never hard-code GT sizes; use the run's manifest profile.
-- **Git:** local history only. The pre-commit hook verifies the reference is unchanged; never bypass it.
 
-## 6. Ready-made prompts
+### Non-negotiable rules (enforced in code and tests; never weaken them)
+- **Reference is read-only.** Never write, format, run, test or `git` inside it; no `pip install -e` of it. The
+  integrity guard (`tools/integrity/integrity.py`) and the pre-commit hook check it; never bypass the hook.
+- **Linux (Ubuntu) is the target**, Windows only a dev box. Write Linux-first code: XDG paths, fcntl locks, `/proc` and
+  cgroup probes, `os.path.join` / `pathlib` (never backslash joins). **No machine-specific paths in committed files**:
+  the reference path lives in `config/reference_project.local.toml` or `$GTDEBUG_REFERENCE_PATH`; an empty path means
+  "not configured" and tools must refuse, never fall back to the current directory.
+- **Real data never enters git.** Bundles live under `artifacts/` and the cache root (both git-ignored); tests read real
+  data from the reference path and skip if it is absent.
+- **Never crash or hang.** Every in-memory cache registers with `resources/registry.py` (one RAM budget); heavy work
+  goes through guard admission and deadlines (`guard/**`); long loops call `guard.pace()`; waits are bounded
+  (`guard/singleflight.py`); CPU-heavy batch work runs in the process pool (`parallel.py`), never in server threads.
+- **Settings, not constants.** Tunables are declared in the settings registry (`settings/catalog.py`); performance
+  defaults come from the hardware profile (`hardware/**`, `config/hardware.toml`). Don't pin values in `config/*.toml`
+  that the hardware layer should decide.
+- **Observability.** Wrap new expensive steps in `stages.stage(...)` (Server-Timing). Results that are expensive to
+  recompute go through the persistent tier (`resources/persist.py`: content-keyed, wipeable).
+- **No installs without the owner's OK.** Dependencies go through `uv add` (pyproject + `uv.lock`).
+
+### Map of the workbench (`backend/gtdebug_backend/` unless noted)
+| Area | Where |
+|---|---|
+| HTTP server, routes, start-up and ports | `server.py`, `startup.py`, `ext/*` (extensions) |
+| Run store and caches | `store.py`, `resources/{registry,persist,disk,config,api}.py` |
+| Hardware profile, guard (memory, hangs, advisor) | `hardware/**`, `guard/**` |
+| Settings, diagnostics, stage timing | `settings/**`, `diagnostics/**`, `stages.py` |
+| Sensor player, explain / FP backtrace, evidence, studies, What-if, recorder, patches, training probe | `sensors/`, `explain/`, `evidence/`, `studies/`, `live/` + `adapters/live/`, `recorder/`, `patches/`, `trainprobe/` |
+| Capture on the model machine | `adapters/capture/gtdebug_capture/**` (runs in the model environment; torch imported lazily) |
+| Real Loomy test-data reader | `adapters/loomy_direct/**` |
+| Synthetic data (tiny … real … stress) | `tools/synth/**`, `config/synth_profiles.toml` |
+| GPU validation, benchmark | `tools/validate/**` (`docs/runbooks/GPU_VALIDATION.md`), `tools/bench/**` (`docs/research/scale_benchmark.md`) |
+| Frontend | `frontend/js/**`: build-free ES modules with `// @ts-check` JSDoc; no npm or CDN |
+
+### Run and test
+- **Backend:** `.venv/bin/python -I -B backend/run_backend.py` (Linux, the target) or
+  `.venv\Scripts\python.exe -I -B backend\run_backend.py` (Windows). A busy port moves to the next free one. Remote use:
+  `tools/remote/serve.sh` plus an SSH tunnel (`features/remote_access.md`).
+- **Tests:** each suite's runner uses pytest when available:
+  - `tests/backend/run_tests.py`, `tests/capture/run_tests.py`, `tests/live/run_tests.py`
+  - `tests/loomy_direct/run_tests.py`, `tests/integration/run_tests.py`, `tests/synth/run_tests.py`
+  - `tests/validate/run_tests.py`, `tests/test_integrity.py`
+  - frontend at `http://127.0.0.1:<port>/tests/frontend/index.html?base=/static/`
+  - everything at once: `uv run python tools/dev/check.py`
+- **Synthetic fixture runs are cached** (`tests/backend/fixture_cache.py`). Tests must treat them as read-only; use
+  `private_copy` to modify one.
+- **Commit gate (pre-commit hook):** reference integrity, no new ruff findings, no new pyrefly errors in staged files.
+  Fix findings; don't add blanket `noqa` or ignores.
+- **Data:** only via Loomy and the config's data module in production (decision 0001). The tool is config-agnostic
+  (decision 0002): never hard-code GT sizes; use the run's manifest profile.
+
+## 6. Fix round after the GPU validation (on the model machine)
+1. Open the report's `report.md` (verdict, blockers, MANUAL items) and `probes/*.json` for the failing check.
+2. Find the check in `tools/validate/gpuval/stages/*.py` and the code it exercises. Decide whether the **check** or the
+   **workbench / adapter** is wrong: the checks were written from reading the reference and had never run before.
+   Ground the decision in the reference code (`path:line`).
+3. Fix it in the workspace only. Add or adjust a unit test (fakes are fine) so the case stays covered off-GPU.
+4. Re-run just that stage: `python tools/validate/validate_gpu.py --stages S3 …` (same arguments as the full run).
+   Then run the full suites, then commit (the gate must pass).
+5. Record any changed tolerance or interpretation, with its reason, in the matching validation doc:
+   `adapters/capture/EXPLAIN_VALIDATION.md`, `adapters/live/VALIDATION.md` or `features/training_timeline.md`.
+
+## 7. Ready-made prompts
 - "Using `docs/design_study/fusion_decoder/README.md` (DC-F-xx on sampling) and `SD/deformable_cross_attention.py`, propose a multi-point weighted sampling variant that stays QNN-exportable for 1v5r and estimate its cost."
 - "From `docs/ground_truth/11_findings.md`, list the confirmed findings that affect GT recall and write the change set for the two cheapest fixes."
 - "Given an FP detection id from a workbench session export, explain which evidence supports each hypothesis and what capture would disambiguate them."
