@@ -17,7 +17,8 @@ export LOCAL_SPLIT="TINY_VAL"       # split for the local commands (tiny_test)
 
 # --- sensor-only commands (no checkpoint)
 export SENSOR_CONFIG="sparse_detection_temporal_1v5r_loomy_trifocal"   # or sparse_detection_temporal_ground_truth_loomy
-export SENSOR_SEQUENCES="1"         # how many sequences: a number (the first N) or comma-separated sequence names
+export SENSOR_SEQUENCES="1"         # sequences to export: a number (the first N) or comma-separated names;
+                                    # remove / comment out to export all sequences of the split
 export SENSOR_FRAMES="20"           # frames per sequence to export (from the sequence start)
 
 # --- run folders: every command writes <root>/<date_time>_<script>/ with log.txt, command.txt, env.txt,
