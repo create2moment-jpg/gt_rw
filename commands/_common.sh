@@ -106,11 +106,16 @@ start_run() {
   echo "run folder: $RUN_DIR   (log: $LOG)"
 }
 
+# The heartbeat is a background job; a non-interactive sh starts those with Ctrl-C (SIGINT) ignored, so it is
+# stopped explicitly by logged() (normal end and the INT/TERM trap) and, as a safety net, stops by itself as
+# soon as its parent script is gone.
 _heartbeat() {
   _t0="$1"
-  while [ ! -f "$RUN_DIR/.done" ]; do
+  _parent="$2"
+  while [ ! -f "$RUN_DIR/.done" ] && kill -0 "$_parent" 2>/dev/null; do
     sleep "${HEARTBEAT_S:-30}"
     [ -f "$RUN_DIR/.done" ] && break
+    kill -0 "$_parent" 2>/dev/null || break
     _fr=""
     if [ -n "${BUNDLE_DIR:-}" ] && [ -f "$BUNDLE_DIR/frames.jsonl" ]; then
       _fr=", frames written: $(wc -l < "$BUNDLE_DIR/frames.jsonl" | tr -d ' ')"
@@ -118,6 +123,19 @@ _heartbeat() {
     printf '%s [heartbeat] still running: %ss elapsed%s\n' "$(date +%H:%M:%S)" "$(( $(date +%s) - _t0 ))" "$_fr" \
       | tee -a "$LOG"
   done
+}
+
+_logged_abort() {
+  trap - INT TERM
+  touch "$RUN_DIR/.done"
+  if [ -n "${_hb:-}" ]; then kill "$_hb" 2>/dev/null || true; fi
+  rm -f "$RUN_DIR/.rc"
+  echo "$1" > "$RUN_DIR/exit_code"
+  _msg="$(printf '%s %s: exit %s after %ss; run folder %s' "$(date +%H:%M:%S)" "$2" "$1" \
+    "$(( $(date +%s) - _start ))" "$RUN_DIR")"
+  echo "$_msg" >> "$LOG"
+  echo "$_msg" >&2
+  exit "$1"
 }
 
 # logged CMD ARGS...: run with output to the console and log.txt (each line timestamped), heartbeat, exit code
@@ -128,11 +146,16 @@ logged() {
   _start="$(date +%s)"
   _hb=""
   if [ "${HEARTBEAT_S:-30}" != "0" ]; then
-    _heartbeat "$_start" &
+    _heartbeat "$_start" "$$" &
     _hb=$!
   fi
+  # Ctrl-C / kill: the command gets the signal too (same process group); here we stop the heartbeat, record
+  # the exit code (130 = Ctrl-C, 143 = TERM) and leave instead of running the rest of the script.
+  trap '_logged_abort 130 interrupted' INT
+  trap '_logged_abort 143 terminated' TERM
   { "$@" 2>&1; echo $? > "$RUN_DIR/.rc"; } \
     | while IFS= read -r _l || [ -n "$_l" ]; do printf '%s %s\n' "$(date +%H:%M:%S)" "$_l"; done | tee -a "$LOG"
+  trap - INT TERM
   touch "$RUN_DIR/.done"
   if [ -n "$_hb" ]; then kill "$_hb" 2>/dev/null || true; fi
   _rc="$(cat "$RUN_DIR/.rc" 2>/dev/null || echo 1)"
