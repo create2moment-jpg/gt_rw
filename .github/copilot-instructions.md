@@ -1,9 +1,23 @@
 # Copilot instructions
 
-Follow `AGENTS.md` at the repository root. Key points:
+Follow `AGENTS.md` at the repository root; read §5 and §6 before changing code. Key points:
 
-- The model code lives in a separate, **read-only** reference project (path in `config/reference_project.toml`). Never suggest edits that are applied there directly; changes go through `integration_package/changesets/`.
-- Answer from the docs first: `docs/ground_truth/` (what), `docs/design_study/` (why, options, verdicts), `docs/ground_truth/11_findings.md` (known issues), `docs/sensors/` (sensor physics, classical methods).
-- Cite `path:line` in the reference and decision IDs (DC-xx, F-xx). Mark inferences.
-- Every model recommendation must cover both consumers of the head: the offline DYO ground-truth model and the online 1v5r camera-radar model (QNN/latency).
-- Workspace code is Python stdlib only and build-free ES modules; the workbench is config-agnostic (use the run manifest profile, never GT-specific constants).
+- **Read-only reference.** The model code lives in a separate reference project; its path is set per machine in
+  `config/reference_project.local.toml` or `$GTDEBUG_REFERENCE_PATH`. Never edit it; model changes go through
+  `integration_package/changesets/`.
+- **Linux first.** The target platform is Linux (Ubuntu). Never commit machine-specific paths or real data.
+- **Never crash or hang.**
+  - Register caches with `resources/registry.py`.
+  - Route heavy work through the guard and the process pool (`parallel.py`), and keep waits bounded.
+  - Wrap expensive steps in `stages.stage(...)`.
+  - Declare tunables in the settings registry, not as constants.
+- **Tests and commits.** Run `tools/dev/check.py` or the per-suite `tests/*/run_tests.py`. The pre-commit hook
+  (integrity, ruff, pyrefly ratchet) must pass; fix findings instead of suppressing them.
+- **After a GPU validation run,** follow the fix-round procedure in `AGENTS.md` §6. Re-run single stages with
+  `tools/validate/validate_gpu.py --stages …`.
+- **Model questions.**
+  - Answer from the docs first: `docs/ground_truth/`, `docs/online_1v5r/`, `docs/design_study/`,
+    `docs/ground_truth/11_findings.md`, `docs/sensors/`.
+  - Cite `path:line` and DC-xx / F-xx IDs, and mark inferences.
+  - Cover both consumers of the head: offline GT and online 1v5r.
+  - The workbench is config-agnostic: use the run's manifest profile, never GT-specific constants.
