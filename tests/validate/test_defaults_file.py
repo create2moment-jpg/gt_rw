@@ -66,3 +66,11 @@ def test_lidar_guess_and_override():
     assert D.config_has_lidar(R(config_name="sparse_detection_temporal_1v5r_loomy", has_lidar=True))
     a = cli.parse_args(["--dry-run", "--no-lidar"])
     assert a.has_lidar is False and cli.parse_args(["--dry-run"]).has_lidar is None
+
+
+def test_underscore_option_spelling_is_accepted():
+    a = cli.parse_args(["--dry-run", "--config_name", "sparse_detection_temporal_1v5r_loomy_trifocal",
+                        "--overrides", "loomy_data_config.use_local_dataset=False", "--bundle_report"])
+    assert a.config_name == "sparse_detection_temporal_1v5r_loomy_trifocal"
+    assert a.bundle_report is True
+    assert "loomy_data_config.use_local_dataset=False" in a.overrides   # values are never rewritten

@@ -81,13 +81,29 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="S8 backend RSS bound when the hardware RAM budget is unknown")
     o.add_argument("--no-defaults-file", dest="no_defaults_file", action="store_true",
                    help="ignore config/validation.toml and config/validation.local.toml")
+    argv = normalise_option_spelling(p, sys.argv[1:] if argv is None else list(argv))
     files: list[str] = []
-    if "--no-defaults-file" not in (sys.argv[1:] if argv is None else argv):
+    if "--no-defaults-file" not in argv:
         file_defaults, files = load_defaults_files(p)
         p.set_defaults(**file_defaults)
     a = p.parse_args(argv)
     a.defaults_files = files
     return a
+
+
+def normalise_option_spelling(p: argparse.ArgumentParser, argv: list[str]) -> list[str]:
+    """Accept underscore spellings of the dashed options (``--config_name`` = ``--config-name``), as used by
+    run_capture; values (e.g. ``--overrides a_b=1``) are never touched, only option names known to the parser."""
+    known = {s for act in p._actions for s in act.option_strings}
+    out: list[str] = []
+    for tok in argv:
+        if tok.startswith("--") and "_" in tok:
+            name, eq, val = tok.partition("=")
+            dashed = name.replace("_", "-")
+            if name not in known and dashed in known:
+                tok = dashed + eq + val
+        out.append(tok)
+    return out
 
 
 DEFAULTS_FILES = ("validation.toml", "validation.local.toml")   # repo defaults, then this machine (git-ignored)
