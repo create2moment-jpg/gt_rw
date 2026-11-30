@@ -33,3 +33,6 @@ Thumbs.db
 
 # per-machine overrides (e.g. the Linux path of the reference checkout)
 config/*.local.toml
+
+# per-machine command settings
+commands/env.local.sh

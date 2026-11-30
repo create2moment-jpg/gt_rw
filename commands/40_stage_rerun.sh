@@ -1,0 +1,16 @@
+#!/usr/bin/env sh
+# GPU: re-run single stages after a fix (1v5r trifocal, remote data), e.g.  sh commands/40_stage_rerun.sh S3
+# or  sh commands/40_stage_rerun.sh S3,S5 --quick
+. "$(dirname "$0")/_common.sh"
+need TRIFOCAL_CHECKPOINT_PATH
+if [ $# -lt 1 ]; then
+  echo "usage: sh commands/40_stage_rerun.sh S3[,S5] [more validator options]" >&2
+  exit 2
+fi
+STAGES="$1"
+shift
+run_validation --stages "$STAGES" \
+  --config-name sparse_detection_temporal_1v5r_loomy_trifocal \
+  --checkpoint "$TRIFOCAL_CHECKPOINT_PATH" \
+  --split "${REMOTE_SPLIT:-TEST}" \
+  --overrides loomy_data_config.use_local_dataset=False "$@"

@@ -1,0 +1,10 @@
+#!/usr/bin/env sh
+# GPU, ~1-2 h on an A6000: full validation of the 1v5r trifocal model on remote data, plus the report zip.
+. "$(dirname "$0")/_common.sh"
+need TRIFOCAL_CHECKPOINT_PATH
+run_validation \
+  --config-name sparse_detection_temporal_1v5r_loomy_trifocal \
+  --checkpoint "$TRIFOCAL_CHECKPOINT_PATH" \
+  --split "${REMOTE_SPLIT:-TEST}" \
+  --overrides loomy_data_config.use_local_dataset=False \
+  --bundle-report "$@"
