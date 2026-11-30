@@ -42,6 +42,15 @@ S0, S8 and S9, and prints what every other stage would run.
 
 ## 2. The command
 
+**Defaults file (recommended).** Put your machine's values once into `config/validation.local.toml` (git-ignored;
+copy `config/validation.local.toml.example`): checkpoint, split, `overrides` (e.g.
+`loomy_data_config.use_local_dataset=False` for the remote Azure data), model-environment `python`. Then the whole
+validation is `tools/validate/run_validation.sh --bundle-report`. Precedence: built-in < `config/validation.toml` <
+`config/validation.local.toml` < command line; `overrides` lists are concatenated. `--no-defaults-file` ignores both
+files. Note: `--frames` is frames *per capture* (default 20); S1 reads its >= 200 frames independently, so don't raise
+`--frames` to get more data checks.
+
+
 ```bash
 cd ~/GT_Research_Workspace
 source ~/venvs/model/bin/activate            # the model environment (torch)

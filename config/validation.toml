@@ -1,0 +1,10 @@
+# Defaults for tools/validate (one-command GPU validation). Precedence:
+#   built-in < this file < config/validation.local.toml (git-ignored, per machine) < command line.
+# Keys are the command-line option names (dashes or underscores). `overrides` lists are concatenated
+# (this file, then the local file, then --overrides on the command line).
+# Copy config/validation.local.toml.example to config/validation.local.toml for machine-specific values
+# (checkpoint path, remote data, model-environment python).
+[defaults]
+config-name = "sparse_detection_temporal_ground_truth_loomy"
+split = "TINY_VAL"
+frames = 20

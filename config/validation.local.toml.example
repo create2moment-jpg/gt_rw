@@ -1,0 +1,12 @@
+# Copy to config/validation.local.toml (git-ignored) on the model machine and adapt.
+# Then the whole validation is:  tools/validate/run_validation.sh --bundle-report
+[defaults]
+checkpoint = "/path/to/your/gt.ckpt"
+# remote Loomy data (Azure base path from the GT definitions.py; Loomy needs Azure access on this machine)
+split = "VALIDATION"
+overrides = ["loomy_data_config.use_local_dataset=False"]
+# model environment interpreter for the child processes, if not the one you start the validator with
+# python = "/home/you/venvs/model/bin/python"
+# optional 1v5r
+# config-1v5r = "sparse_detection_temporal_1v5r_loomy"
+# checkpoint-1v5r = "/path/to/your/1v5r.ckpt"

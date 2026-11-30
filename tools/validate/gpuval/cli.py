@@ -53,7 +53,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     m.add_argument("--config-1v5r", dest="config_1v5r", default=None, help="a 1v5r config (E4, R3, S6, S1 rate)")
     m.add_argument("--checkpoint-1v5r", dest="checkpoint_1v5r", default=None)
     m.add_argument("--python", default=None, help="model environment interpreter for the children (default: this one)")
-    m.add_argument("--overrides", nargs="*", default=[], help="extra key=value config overrides (all captures)")
+    m.add_argument("--overrides", nargs="*", action="extend", default=[],
+                   help="extra key=value config overrides (all captures); added to the defaults file's overrides")
     t = p.add_argument_group("training probe (S7)")
     t.add_argument("--with-train", dest="with_train", action="store_true", help="T3 smoke run (2 GPUs, 300 steps)")
     t.add_argument("--train-args", dest="train_args", default=None, help="multimodal/train.py arguments for T3")
@@ -73,8 +74,47 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     o.add_argument("--no-images", dest="no_images", action="store_true", help="leave the contact sheet out of the zip")
     o.add_argument("--rss-limit-mb", dest="rss_limit_mb", type=float, default=8192.0,
                    help="S8 backend RSS bound when the hardware RAM budget is unknown")
+    o.add_argument("--no-defaults-file", dest="no_defaults_file", action="store_true",
+                   help="ignore config/validation.toml and config/validation.local.toml")
+    files: list[str] = []
+    if "--no-defaults-file" not in (sys.argv[1:] if argv is None else argv):
+        file_defaults, files = load_defaults_files(p)
+        p.set_defaults(**file_defaults)
     a = p.parse_args(argv)
+    a.defaults_files = files
     return a
+
+
+DEFAULTS_FILES = ("validation.toml", "validation.local.toml")   # repo defaults, then this machine (git-ignored)
+
+
+def load_defaults_files(p: argparse.ArgumentParser, config_dir: Path | None = None) -> tuple[dict[str, Any], list[str]]:
+    """Defaults for any option from ``config/validation.toml`` and the git-ignored ``config/validation.local.toml``
+    (``[defaults]`` table, keys = option names with ``-`` or ``_``). Precedence: built-in < repo file < local file <
+    command line. ``overrides`` lists are concatenated (repo, local, then command line)."""
+    import tomllib
+
+    known = {act.dest: act for act in p._actions if act.dest not in ("help",)}
+    merged: dict[str, Any] = {}
+    used: list[str] = []
+    for name in DEFAULTS_FILES:
+        f = (config_dir or WS / "config") / name
+        if not f.is_file():
+            continue
+        with open(f, "rb") as fh:
+            table = tomllib.load(fh).get("defaults") or {}
+        for raw_key, value in table.items():
+            key = str(raw_key).replace("-", "_")
+            if key not in known:
+                raise SystemExit(f"{f}: unknown option {raw_key!r} in [defaults]")
+            if key == "overrides":
+                if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                    raise SystemExit(f"{f}: [defaults] overrides must be a list of 'key=value' strings")
+                merged["overrides"] = [*merged.get("overrides", []), *value]
+            else:
+                merged[key] = value
+        used.append(str(f))
+    return merged, used
 
 
 def norm_ids(spec: str | None, valid: list[str]) -> set[str] | None:
