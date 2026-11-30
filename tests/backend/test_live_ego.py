@@ -3,6 +3,7 @@ frame.ego_motion, else none) and every ego_motion mode / dt_override behaves as 
 as_recorded and scale 1 are bit-identical to the baseline, no_compensation moves the memory reference points by the
 recorded transform, scale is linear, Δt moves them by v·Δdt, a fast-yaw frame without compensation breaks carried
 tracks, a run without ego motion reports it and still takes 'delta'."""
+import inspect
 import json
 import math
 import os
@@ -15,7 +16,7 @@ from gtdebug_backend.live import protocol as P
 from gtdebug_backend.live.synthetic import SyntheticEngine
 from gtdebug_backend.store import Store
 from gtdebug_live import ego as EGO
-from helpers import tmpdir
+from helpers import cached_dir
 from test_live import live_runs
 
 SEQ = "seq_0001"
@@ -36,36 +37,42 @@ def _rewrite(run_dir, fn):
 
 def variant_runs() -> str:
     """Copies of the explain run 'x': 'fastyaw' (the ego turns 12° into frame 8), 'noego' (identity ego poses, no
-    ego_motion), 'rates' (identity ego poses, ego_motion kept)."""
+    ego_motion), 'rates' (identity ego poses, ego_motion kept); shared fixture cache (READ-ONLY)."""
     with _lock:
         if not _variants:
             src = os.path.join(live_runs()["runs_dir"], "x")
-            root = os.path.join(tmpdir(), "ego_runs")
-            for name in ("x", "fastyaw", "noego", "rates"):
-                shutil.copytree(src, os.path.join(root, name))
-            T7 = None
-
-            def fast(fr):
-                nonlocal T7
-                if fr["index"] == 7:
-                    T7 = EGO.as4(fr["ego_pose"])
-                if fr["index"] >= 8:  # rotate the rest of the trajectory by 12° about the ego at frame 7
-                    R = EGO.matmul(EGO.matmul(T7, EGO.rz(math.radians(12.0))), EGO.inv_rigid(T7))
-                    fr["ego_pose"] = EGO.matmul(R, EGO.as4(fr["ego_pose"]))
-
-            def noego(fr):
-                fr["ego_pose"] = EGO.eye()
-                fr.pop("ego_motion", None)
-
-            def rates(fr):
-                fr["ego_pose"] = EGO.eye()
-                fr["ego_motion"] = {"velocity": [11.0, 0.0], "yaw_rate": 0.05, "source": "test odometry"}
-
-            _rewrite(os.path.join(root, "fastyaw"), fast)
-            _rewrite(os.path.join(root, "noego"), noego)
-            _rewrite(os.path.join(root, "rates"), rates)
-            _variants["root"] = root
+            spec = {"kind": "ego_variants", "src": src, "rewrite": inspect.getsource(_rewrite)}
+            _variants["root"] = cached_dir(spec, _build_variants(src), key_builder=_build_variants)
         return _variants["root"]
+
+
+def _build_variants(src):
+    def build(root):
+        for name in ("x", "fastyaw", "noego", "rates"):
+            shutil.copytree(src, os.path.join(root, name))
+        T7 = None
+
+        def fast(fr):
+            nonlocal T7
+            if fr["index"] == 7:
+                T7 = EGO.as4(fr["ego_pose"])
+            if fr["index"] >= 8:  # rotate the rest of the trajectory by 12° about the ego at frame 7
+                assert T7 is not None
+                R = EGO.matmul(EGO.matmul(T7, EGO.rz(math.radians(12.0))), EGO.inv_rigid(T7))
+                fr["ego_pose"] = EGO.matmul(R, EGO.as4(fr["ego_pose"]))
+
+        def noego(fr):
+            fr["ego_pose"] = EGO.eye()
+            fr.pop("ego_motion", None)
+
+        def rates(fr):
+            fr["ego_pose"] = EGO.eye()
+            fr["ego_motion"] = {"velocity": [11.0, 0.0], "yaw_rate": 0.05, "source": "test odometry"}
+
+        _rewrite(os.path.join(root, "fastyaw"), fast)
+        _rewrite(os.path.join(root, "noego"), noego)
+        _rewrite(os.path.join(root, "rates"), rates)
+    return build
 
 
 class EgoSyntheticTests(unittest.TestCase):

@@ -7,32 +7,34 @@ import os
 import threading
 import unittest
 
-import make_synthetic_run as msr
 import recorder_synth as rs
 from append_live import LiveReplay
 from gtdebug_backend import recorder as R
 from gtdebug_backend.server import App, make_server
 from gtdebug_backend.store import Store
-from helpers import WS, BundleBuilder, det, gt, tmpdir
+from helpers import WS, BundleBuilder, det, fixture_runs, gt, tmpdir
 
 _runs: dict = {}
 
 
 def recorder_runs() -> dict:
-    """runs/rec (online profile, no GT, background standard), runs/rec_none (background none), runs/plain (no recorder)."""
+    """runs/rec (online profile, no GT, background standard), runs/rec_none (background none), runs/plain (no recorder);
+    shared fixture cache (READ-ONLY)."""
     if not _runs:
-        runs = os.path.join(tmpdir(), "runs")
-        msr.generate(os.path.join(runs, "rec"), seed=31, variant="c", n_seq=1, n_frames=90, images=True, quiet=True,
-                     profile="online", sensors=True, no_gt=True, recorder=True, recorder_opts={"pre": 6, "post": 6})
-        msr.generate(os.path.join(runs, "rec_none"), seed=32, variant="c", n_seq=1, n_frames=70, images=False,
-                     quiet=True, profile="online", sensors=True, no_gt=True, recorder=True,
-                     recorder_opts={"pre": 5, "post": 5, "background": "none"})
-        b = BundleBuilder(runs, "plain")
-        for i in range(3):
-            b.add_frame("s1", i, [gt(0, 0, 10.0, 0.0)], [det(0, 0, 0, 0.9, 10.2, 0.0)])
-        b.write()
-        _runs["runs_dir"] = runs
+        _runs["runs_dir"] = fixture_runs({
+            "rec": dict(seed=31, variant="c", n_seq=1, n_frames=90, images=True, quiet=True, profile="online",
+                        sensors=True, no_gt=True, recorder=True, recorder_opts={"pre": 6, "post": 6}),
+            "rec_none": dict(seed=32, variant="c", n_seq=1, n_frames=70, images=False, quiet=True, profile="online",
+                             sensors=True, no_gt=True, recorder=True,
+                             recorder_opts={"pre": 5, "post": 5, "background": "none"})}, extra=_plain)
     return _runs
+
+
+def _plain(runs: str) -> None:
+    b = BundleBuilder(runs, "plain")
+    for i in range(3):
+        b.add_frame("s1", i, [gt(0, 0, 10.0, 0.0)], [det(0, 0, 0, 0.9, 10.2, 0.0)])
+    b.write()
 
 
 def read_json(path):

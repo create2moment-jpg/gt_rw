@@ -10,7 +10,7 @@ import threading
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 
-from helpers import BundleBuilder, synth_runs, tmpdir
+from helpers import BundleBuilder, fixture_runs, synth_runs, tmpdir
 from gtdebug_backend.evidence import versions
 from gtdebug_backend.evidence.analysis import EvidenceAnalysis, check_predicate
 from gtdebug_backend.evidence.cli import main as cli_main, validate
@@ -232,9 +232,8 @@ class EvidenceSensorTests(unittest.TestCase):
         import make_synthetic_run as msr
         if "sensors" not in inspect.signature(msr.generate).parameters:
             self.skipTest("synthetic generator has no sensor points")
-        runs = os.path.join(tmpdir(), "runs")
-        msr.generate(os.path.join(runs, "sens"), seed=3, variant="a", n_seq=1, n_frames=12, images=False, quiet=True,
-                     sensors=True)
+        runs = fixture_runs({"sens": dict(seed=3, variant="a", n_seq=1, n_frames=12, images=False, quiet=True,
+                                          sensors=True)})
         ev = os.path.join(tmpdir(), "evidence")
         materialize(MaterializeRequest(runs=["sens"], dataset_version="s", evidence_dir=ev, runs_dir=runs))
         q = ReadOnlySQLQueryEngine(db_path(ev, "s"))

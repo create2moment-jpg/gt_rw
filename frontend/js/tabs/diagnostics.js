@@ -124,15 +124,17 @@ export function mount(root, ctx) {
     const sum = stageHistory.summary();
     const runs = Object.keys(sum);
     const fam = (/** @type {string} */ n) => { const f = /** @type {keyof typeof FAMILIES} */ (stageFamily(n)); return `${emojiOn() ? FAMILIES[f].emoji + ' ' : ''}${(STAGES[n] && STAGES[n].label) || n}`; };
-    local.append(h('section', { class: 'diag-group' }, h('h3', null, 'Performance (per stage, last frames per run)'),
+    local.append(h('section', { class: 'diag-group' }, h('h3', null, 'Performance (per stage of each frame: core load + the tab\'s own requests, last frames per run)'),
       runs.length ? h('table', { class: 'tbl compact stage-tbl' },
         h('thead', null, h('tr', null, ...['run', 'frames', 'bottleneck (most frequent)', 'stages p50 / p95 ms'].map((x) => h('th', null, x)))),
         h('tbody', null, ...runs.map((run) => {
           const r = sum[run];
-          const st = Object.entries(r.stages).sort((a, b) => /** @type {any} */ (b[1]).p50 - /** @type {any} */ (a[1]).p50).slice(0, 7);
+          const top = (/** @type {Record<string, any>} */ m) => Object.entries(m).sort((a, b) => b[1].p50 - a[1].p50).slice(0, 7)
+            .map(([n, v]) => `${fam(n)} ${Math.round(v.p50)}/${Math.round(v.p95)}`).join(' · ');
+          const ahead = top(r.ahead || {});
           return h('tr', null, h('td', { class: 'mono' }, run), h('td', { class: 'num' }, String(r.frames)),
             h('td', null, r.bottleneck ? `${fam(r.bottleneck)} (${Math.round(100 * r.bottleneck_share)} % of frames)` : '—'),
-            h('td', { class: 'mono' }, st.map(([n, v]) => `${fam(n)} ${Math.round(/** @type {any} */ (v).p50)}/${Math.round(/** @type {any} */ (v).p95)}`).join(' · ')));
+            h('td', { class: 'mono' }, top(r.stages), ahead ? h('div', { class: 'dim', title: 'read-ahead of other frames while this frame loaded (not part of the frame or its bottleneck)' }, `read-ahead: ${ahead}`) : null));
         })))
         : h('div', { class: 'dim' }, 'No frame load measured yet: switch frames in a tab (stages come from Server-Timing headers and the browser).')));
     const adj = adjuster.events.slice(-12).reverse();

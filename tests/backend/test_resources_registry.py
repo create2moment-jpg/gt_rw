@@ -7,10 +7,9 @@ import time
 import unittest
 from collections import OrderedDict
 
-import make_synthetic_run as msr
 from gtdebug_backend.resources import registry as R
 from gtdebug_backend.store import LRU, CostLRU
-from helpers import WS, tmpdir
+from helpers import WS, fixture_runs, tmpdir
 
 BACKEND = os.path.join(WS, "backend", "gtdebug_backend")
 
@@ -275,9 +274,8 @@ class CacheScanTests(unittest.TestCase):
         from gtdebug_backend.ext import player
         from gtdebug_backend.server import App
 
-        runs = os.path.join(tmpdir(), "runs_reg")
-        msr.generate(os.path.join(runs, "regsens"), seed=4, n_seq=1, n_frames=12, images=False, quiet=True,
-                     sensors=True)
+        runs = fixture_runs({"regsens": dict(seed=4, n_seq=1, n_frames=12, images=False, quiet=True,
+                                             sensors=True)})
         app = App(runs, os.path.join(tmpdir(), "s"), os.path.join(WS, "frontend"))
         run = app.store.get("regsens")
         from gtdebug_backend.analysis import frame_with_analysis, params_from_query

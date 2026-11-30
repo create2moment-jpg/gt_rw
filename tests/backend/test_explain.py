@@ -8,9 +8,8 @@ import os
 import threading
 import unittest
 
-import make_synthetic_run as msr
 import explain_synth as xs
-from helpers import WS, synth_runs, tmpdir
+from helpers import WS, fixture_runs, synth_runs, tmpdir
 from gtdebug_backend.analysis import params_from_query
 from gtdebug_backend.explain.common import XF, explain_meta
 from gtdebug_backend.explain.contrib import ablation, frame_contrib, slot_contrib
@@ -28,15 +27,17 @@ SEQ = "seq_0001"
 _runs: dict = {}
 
 
+X_ARGS = dict(seed=21, variant="b", n_seq=2, n_frames=16, images=False, quiet=True, profile="explain", sensors=True,
+              explain=True)
+X_NOGT_ARGS = dict(seed=22, variant="b", n_seq=1, n_frames=12, images=False, quiet=True, profile="explain", no_gt=True,
+                   explain=True)
+
+
 def explain_runs() -> dict:
-    """runs/x (explain profile, sensors, GT; seed of synthetic_explain), runs/x_nogt (explain, no GT)."""
+    """runs/x (explain profile, sensors, GT; seed of synthetic_explain), runs/x_nogt (explain, no GT); shared fixture
+    cache (READ-ONLY)."""
     if not _runs:
-        runs = os.path.join(tmpdir(), "runs")
-        msr.generate(os.path.join(runs, "x"), seed=21, variant="b", n_seq=2, n_frames=16, images=False, quiet=True,
-                     profile="explain", sensors=True, explain=True)
-        msr.generate(os.path.join(runs, "x_nogt"), seed=22, variant="b", n_seq=1, n_frames=12, images=False, quiet=True,
-                     profile="explain", no_gt=True, explain=True)
-        _runs["runs_dir"] = runs
+        _runs["runs_dir"] = fixture_runs({"x": X_ARGS, "x_nogt": X_NOGT_ARGS})
     return _runs
 
 

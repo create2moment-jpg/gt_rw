@@ -12,23 +12,29 @@ from gtdebug_backend.ext import trainprobe as X
 from gtdebug_backend.server import App, make_server
 from gtdebug_backend.store import BadRequest, NotFound
 from gtdebug_backend.trainprobe import objects as OB
-from helpers import tmpdir
+from helpers import cached_dir, cached_result, tmpdir
 
 RID = "synthetic_train_probe"
 _FIX: dict = {}
 
 
-def fixture() -> dict:
-    """Generate the synthetic run once per process into a temp workspace (runs + artifacts/training + frontend)."""
-    if not _FIX:
-        import training_probe_synth as G
+def _build_workspace(root: str) -> dict:
+    import training_probe_synth as G
 
-        root = tmpdir()
-        os.makedirs(os.path.join(root, "frontend"))
-        with open(os.path.join(root, "frontend", "index.html"), "w") as f:
-            f.write("<!doctype html><title>wb</title>")
-        res = G.generate(os.path.join(root, "runs"), os.path.join(root, "artifacts", "training"), quiet=True)
-        _FIX.update(root=root, res=res, planted=res["planted"])
+    os.makedirs(os.path.join(root, "frontend"))
+    with open(os.path.join(root, "frontend", "index.html"), "w") as f:
+        f.write("<!doctype html><title>wb</title>")
+    res = G.generate(os.path.join(root, "runs"), os.path.join(root, "artifacts", "training"), quiet=True)
+    return {"planted": res["planted"]}
+
+
+def fixture() -> dict:
+    """The synthetic run in a temp workspace (runs + artifacts/training + frontend), generated once into the shared
+    fixture cache (READ-ONLY: sessions go to a private temp dir)."""
+    if not _FIX:
+        root = cached_dir({"kind": "trainprobe_workspace"}, _build_workspace, key_builder=_build_workspace)
+        res = cached_result(root)
+        _FIX.update(root=root, res=res, planted=res["planted"], sessions=os.path.join(tmpdir(), "sessions"))
     return _FIX
 
 
@@ -41,7 +47,7 @@ class TrainProbeAggregationTests(unittest.TestCase):
     def setUpClass(cls):
         fx = fixture()
         cls.root, cls.planted = fx["root"], fx["planted"]
-        cls.app = App(os.path.join(cls.root, "runs"), os.path.join(cls.root, "sessions"),
+        cls.app = App(os.path.join(cls.root, "runs"), fx["sessions"],
                       os.path.join(cls.root, "frontend"))
         cls.tl = get(cls.app, "runs", RID, "timeline")["steps"]
 
@@ -222,7 +228,7 @@ class TrainProbeApiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         fx = fixture()
-        cls.app = App(os.path.join(fx["root"], "runs"), os.path.join(fx["root"], "sessions"),
+        cls.app = App(os.path.join(fx["root"], "runs"), fx["sessions"],
                       os.path.join(fx["root"], "frontend"))
         cls.srv = make_server(cls.app, "127.0.0.1", 0)
         cls.port = cls.srv.server_address[1]

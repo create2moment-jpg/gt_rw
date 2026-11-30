@@ -6,8 +6,10 @@
  *   Server-Timing: ssd_read;dur=12.4;desc="3 files 41 MB", derive;dur=38.0, queue_wait;dur=0
  * plus client stages measured in the browser: network (time to response headers minus the server's own time),
  * transfer (body read), client_decode (camera image bitmaps), upload (WebGL buffer uploads), render (the frame drawn
- * after its data arrived). Aggregated per load (all requests of a frame switch, core/progress.js): the requests run
- * concurrently, so a stage counts with its longest request (wall-time view); the dominant stage is the bottleneck. Missing headers: only the client stages. Headers only, no per-point work.
+ * after its data arrived). Aggregated per frame (core/progress.js: the core frame load AND the tabs' own requests of
+ * that frame, e.g. the Sensor Player's points / stats / boxes; read-ahead of other frames separately): concurrent
+ * requests count with their longest request, sequential bursts add up (wall-time view); the dominant stage is the
+ * bottleneck. Missing headers: only the client stages. Headers only, no per-point work.
  */
 
 /** @type {Record<string, {family: string, label: string}>} */
@@ -123,18 +125,22 @@ export class StageHistory {
   /** @param {number} [max] */
   constructor(max = 200) {
     this.max = max;
-    /** @type {Array<{run: string, stages: Record<string, number>, bottleneck: string | null}>} */
+    /** @type {Array<{run: string, stages: Record<string, number>, bottleneck: string | null, ahead: Record<string, number>}>} */
     this.items = [];
   }
 
-  /** @param {string} run @param {Record<string, number>} stages */
-  push(run, stages) {
+  /**
+   * One rendered frame: its own stages and (labelled apart, never in the frame's stages or bottleneck) the read-ahead
+   * of other frames that ran meanwhile.
+   * @param {string} run @param {Record<string, number>} stages @param {Record<string, number>} [ahead]
+   */
+  push(run, stages, ahead = {}) {
     const b = bottleneck(stages);
-    this.items.push({ run, stages: { ...stages }, bottleneck: b ? b.name : null });
+    this.items.push({ run, stages: { ...stages }, bottleneck: b ? b.name : null, ahead: { ...ahead } });
     if (this.items.length > this.max) this.items.shift();
   }
 
-  /** {run: {frames, stages: {name: {p50, p95}}, bottleneck (most frequent), bottleneck_share}} */
+  /** {run: {frames, stages: {name: {p50, p95}}, bottleneck (most frequent), bottleneck_share, ahead: {name: {p50, p95}}}} */
   summary() {
     /** @type {Record<string, any>} */
     const out = {};
@@ -146,17 +152,24 @@ export class StageHistory {
       const rows = this.items.filter((i) => i.run === run);
       /** @type {Record<string, number[]>} */
       const by = {};
+      /** @type {Record<string, number[]>} */
+      const byAhead = {};
       /** @type {Record<string, number>} */
       const bn = {};
       for (const r of rows) {
         for (const [n, d] of Object.entries(r.stages)) (by[n] = by[n] || []).push(d);
+        for (const [n, d] of Object.entries(r.ahead || {})) (byAhead[n] = byAhead[n] || []).push(d);
         if (r.bottleneck) bn[r.bottleneck] = (bn[r.bottleneck] || 0) + 1;
       }
-      /** @type {Record<string, {p50: number, p95: number}>} */
-      const stages = {};
-      for (const [n, xs] of Object.entries(by)) { const s = xs.slice().sort((a, b) => a - b); stages[n] = { p50: q(s, 0.5), p95: q(s, 0.95) }; }
+      const pct = (/** @type {Record<string, number[]>} */ m) => {
+        /** @type {Record<string, {p50: number, p95: number}>} */
+        const o = {};
+        for (const [n, xs] of Object.entries(m)) { const s = xs.slice().sort((a, b) => a - b); o[n] = { p50: q(s, 0.5), p95: q(s, 0.95) }; }
+        return o;
+      };
       const top = Object.entries(bn).sort((a, b) => b[1] - a[1])[0];
-      out[run] = { frames: rows.length, stages, bottleneck: top ? top[0] : null, bottleneck_share: top ? top[1] / rows.length : 0 };
+      out[run] = { frames: rows.length, stages: pct(by), bottleneck: top ? top[0] : null, bottleneck_share: top ? top[1] / rows.length : 0,
+        ahead: pct(byAhead) };
     }
     return out;
   }

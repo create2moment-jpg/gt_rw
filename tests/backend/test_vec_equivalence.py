@@ -10,7 +10,6 @@ import os
 import struct
 import unittest
 
-import make_synthetic_run as msr
 from gtdebug_backend.ext import player
 from gtdebug_backend.sensors import vec
 from gtdebug_backend.sensors.derived import (
@@ -25,19 +24,17 @@ from gtdebug_backend.sensors.derived import (
 from gtdebug_backend.sensors.points import PointCloud
 from gtdebug_backend.sensors.stats import box_stats
 from gtdebug_backend.server import App
-from helpers import tmpdir
+from helpers import fixture_runs, tmpdir
 
 SEQ = "seq_0001"
 REL, ABS = 1e-5, 1e-4
 
 
 def _runs():
-    runs = os.path.join(tmpdir(), "runs_vec")
-    if not os.path.isdir(runs):
-        msr.generate(os.path.join(runs, "sens"), seed=11, n_seq=1, n_frames=12, images=False, quiet=True, sensors=True)
-        msr.generate(os.path.join(runs, "sens_nogt"), seed=12, n_seq=1, n_frames=12, images=False, quiet=True,
-                     sensors=True, no_gt=True, lidar_dtype="f16")
-    return runs
+    """runs/sens, runs/sens_nogt (the player tests' fixture runs; shared fixture cache, READ-ONLY)."""
+    return fixture_runs({"sens": dict(seed=11, n_seq=1, n_frames=12, images=False, quiet=True, sensors=True),
+                         "sens_nogt": dict(seed=12, n_seq=1, n_frames=12, images=False, quiet=True, sensors=True,
+                                           no_gt=True, lidar_dtype="f16")})
 
 
 def close(a, b) -> bool:

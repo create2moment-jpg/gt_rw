@@ -5,7 +5,7 @@ import os
 import threading
 import unittest
 
-from helpers import BundleBuilder, synth_runs, tmpdir
+from helpers import BundleBuilder, private_runs, synth_runs, tmpdir
 from gtdebug_backend.server import App, make_server
 from gtdebug_backend.writer import write_json
 
@@ -28,17 +28,18 @@ class ApiTests(unittest.TestCase):
         os.makedirs(os.path.join(root, "tests", "frontend"))
         with open(os.path.join(root, "tests", "frontend", "index.html"), "w") as f:
             f.write("<!doctype html><title>fe tests</title>")
-        # a broken run next to the synthetic ones
-        b = BundleBuilder(s["runs_dir"], "broken_run")
+        # a broken run next to the synthetic ones: in a private copy (the cached fixture runs are read-only)
+        runs = private_runs(s["runs_dir"])
+        b = BundleBuilder(runs, "broken_run")
         b.add_frame("s1", 0, [], [])
         b.manifest_overrides = {"schema_version": "2.0.0"}
         b.write()
-        cls.app = App(s["runs_dir"], cls.sessions_dir, cls.frontend)
+        cls.app = App(runs, cls.sessions_dir, cls.frontend)
         cls.srv = make_server(cls.app, "127.0.0.1", 0)
         cls.port = cls.srv.server_address[1]
         cls.th = threading.Thread(target=cls.srv.serve_forever, daemon=True)
         cls.th.start()
-        cls.run_dir = s["a"]
+        cls.run_dir = os.path.join(runs, "synth_a")
 
     @classmethod
     def tearDownClass(cls):

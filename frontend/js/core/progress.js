@@ -4,6 +4,13 @@
  * several requests: frame JSON, clouds, images), with bytes loaded / total, throughput, ETA and where the bytes came
  * from (X-Source-Tier ram | disk | compute, X-Disk-Class nvme | ssd | hdd). The bar shows only after SHOW_AFTER_MS
  * (no flicker on warm frames). Light requests (health, settings, status polling) never count.
+ *
+ * Per-frame stages: requests are attributed to a frame by their path (.../runs/<run>/frames/<seq>/<index>...): the
+ * core frame load (frame JSON, tensors) and the tabs' own requests of that frame (Sensor Player points / stats /
+ * boxes) add up into the CURRENT frame's stages (setFrame); requests of other frames are read-ahead (prefetch) and
+ * kept apart (aheadStages), never mixed into the current frame; requests without a frame (meta, images) count for
+ * the current frame. Within one burst of concurrent requests a stage counts with its longest request; sequential
+ * bursts of the same frame (points, then stats / boxes) add up (wall-time view).
  */
 import { maxStages, bottleneck } from './stages.js';
 
@@ -26,12 +33,37 @@ export function tierOf(r) {
   return null;
 }
 
+/**
+ * "run/seq/index" of a request path (api/client.js paths: /api/runs/<run>/frames/<seq>/<index>[/...],
+ * /api/x/player/runs/<run>/frames/<seq>/<index>/points ...; camera images of the bundle layout
+ * /artifacts/<run>/images/<seq>/<index:06d>/<camera>.png), or null for requests without a frame.
+ * @param {string | null | undefined} path
+ */
+export function frameKeyOf(path) {
+  const s = String(path || '');
+  const m = /\/runs\/([^/?#]+)\/frames\/([^/?#]+)\/(-?\d+)(?=[/?#]|$)/.exec(s)
+    || /\/artifacts\/([^/?#]+)\/images\/([^/?#]+)\/(\d+)\/[^/?#]+(?=[?#]|$)/.exec(s);
+  if (!m) return null;
+  const dec = (/** @type {string} */ x) => { try { return decodeURIComponent(x); } catch { return x; } };
+  return `${dec(m[1])}/${dec(m[2])}/${Number(m[3])}`;
+}
+
+/** @param {string} run @param {string} seq @param {number} index */
+export function frameKey(run, seq, index) { return `${run}/${seq}/${Number(index)}`; }
+
+/** @param {Record<string, number>} a @param {Record<string, number>} b */
+function addStages(a, b) {
+  const out = { ...a };
+  for (const [n, d] of Object.entries(b)) out[n] = (out[n] || 0) + d;
+  return out;
+}
+
 export class LoadTracker {
   /** @param {{now?: () => number, showAfterMs?: number}} [o] */
   constructor(o = {}) {
     this.now = o.now || (() => performance.now());
     this.showAfterMs = o.showAfterMs ?? SHOW_AFTER_MS;
-    /** @type {Map<number, {loaded: number, total: number, done: boolean}>} */
+    /** @type {Map<number, {loaded: number, total: number, done: boolean, fk?: string | null, startKey?: string | null}>} */
     this.reqs = new Map();
     this.start = 0;
     /** @type {Record<string, number>} bytes per tier in this load */
@@ -45,9 +77,55 @@ export class LoadTracker {
     /** @type {Array<{path: string, ms: number, bytes: number, tier: string | null, stages: any[]}>} requests of this load (hover detail) */
     this.detail = [];
     this.lastDoneAt = 0;
+    /** @type {string | null} the frame on screen ("run/seq/index", setFrame); null = every request is current */
+    this.frameKey = null;
+    /** @type {Record<string, number>} stages of earlier bursts of the current frame (frameStages() adds this.stages) */
+    this.frameBase = {};
+    /** @type {Record<string, number>} read-ahead requests (other frames) since the frame was set */
+    this.aheadStages = {};
+    /** @type {Array<{path: string, ms: number, bytes: number, tier: string | null, stages: any[]}>} */
+    this.aheadDetail = [];
+    this.aheadCount = 0;
   }
 
-  /** @param {{id: number, cls?: string}} e */
+  /**
+   * The frame on screen changed: its requests (and the tabs' requests of it) are now the current frame, all others
+   * read-ahead. Resets the per-frame and read-ahead stages.
+   * @param {string | null} key frameKey(run, seq, index)
+   */
+  setFrame(key) {
+    if (key === this.frameKey) return;
+    this.frameKey = key;
+    this.frameBase = {};
+    this.stages = {};
+    this.detail = [];
+    this.aheadStages = {};
+    this.aheadDetail = [];
+    this.aheadCount = 0;
+    this.lastDoneAt = this.now();       // a frame served without any request: render = from the switch
+  }
+
+  /**
+   * 'current' (the frame on screen, or no frame), 'ahead' (read-ahead of another frame) or 'stale' (started for a
+   * frame that is no longer on screen). @param {string | null | undefined} fk @param {string | null} [startKey]
+   */
+  kindOf(fk, startKey = this.frameKey) {
+    if (!fk || !this.frameKey || fk === this.frameKey) return 'current';
+    return fk === startKey ? 'stale' : 'ahead';
+  }
+
+  /** Stages of the current frame: earlier bursts + this one. @returns {Record<string, number>} */
+  frameStages() {
+    return addStages(this.frameBase, this.stages);
+  }
+
+  /** Is a request of the current frame (or without a frame) still running? Read-ahead does not count. */
+  currentActive() {
+    for (const r of this.reqs.values()) if (!r.done && this.kindOf(r.fk, r.startKey) === 'current') return true;
+    return false;
+  }
+
+  /** @param {{id: number, cls?: string, path?: string}} e */
   onStart(e) {
     if (e.cls === 'light') return;
     if (!this.active()) {
@@ -56,10 +134,11 @@ export class LoadTracker {
       this.tierBytes = {};
       this.computeMs = 0;
       this.finished = 0;
+      this.frameBase = this.frameKey ? this.frameStages() : {};   // an earlier burst of the same frame: sequential, adds up
       this.stages = {};
-      this.detail = [];
+      if (!this.frameKey) this.detail = [];                         // per frame: every burst of it (setFrame resets)
     }
-    this.reqs.set(e.id, { loaded: 0, total: 0, done: false });
+    this.reqs.set(e.id, { loaded: 0, total: 0, done: false, fk: frameKeyOf(e.path), startKey: this.frameKey });
   }
 
   /** @param {{id: number, loaded: number, total: number}} e */
@@ -80,9 +159,17 @@ export class LoadTracker {
     if (t) this.tierBytes[t] = (this.tierBytes[t] || 0) + (e.bytes || 0);
     if (e.computeMs) this.computeMs += e.computeMs;
     const st = /** @type {any} */ (e).stages;
-    if (Array.isArray(st)) maxStages(st, this.stages);   // requests run concurrently: wall time per stage ~ the longest
-    if (this.detail.length < 40) this.detail.push({ path: String(/** @type {any} */ (e).path || '').split('?')[0], ms: /** @type {any} */ (e).ms || 0, bytes: e.bytes || 0, tier: t, stages: st || [] });
-    this.lastDoneAt = this.now();
+    const kind = this.kindOf(r.fk, r.startKey);
+    const row = { path: String(/** @type {any} */ (e).path || '').split('?')[0], ms: /** @type {any} */ (e).ms || 0, bytes: e.bytes || 0, tier: t, stages: st || [] };
+    if (kind === 'current') {
+      if (Array.isArray(st)) maxStages(st, this.stages);   // requests run concurrently: wall time per stage ~ the longest
+      if (this.detail.length < 40) this.detail.push(row);
+      this.lastDoneAt = this.now();
+    } else if (kind === 'ahead') {                        // read-ahead of another frame: kept apart, labelled separately
+      if (Array.isArray(st)) maxStages(st, this.aheadStages);
+      this.aheadCount++;
+      if (this.aheadDetail.length < 40) this.aheadDetail.push(row);
+    }                                                    // stale (a frame no longer on screen): bytes only
     this.finished++;
     if (!this.active()) this.last = this.state();
   }
@@ -92,7 +179,12 @@ export class LoadTracker {
     if (!(dur >= 0)) return;
     // main-thread work adds up (render, upload); off-thread decodes overlap (longest)
     this.stages[name] = name === 'render' || name === 'upload' ? (this.stages[name] || 0) + dur : Math.max(this.stages[name] || 0, dur);
-    if (this.last && !this.active()) { this.last.stages = { ...this.stages }; this.last.bottleneck = bottleneck(this.stages); }
+    if (this.last && !this.active()) {
+      this.last.stages = { ...this.stages };
+      this.last.bottleneck = bottleneck(this.stages);
+      this.last.frameStages = this.frameStages();
+      this.last.frameBottleneck = bottleneck(this.last.frameStages);
+    }
   }
 
   active() {
@@ -119,6 +211,8 @@ export class LoadTracker {
       active: open > 0, visible: open > 0 && elapsed >= this.showAfterMs, requests: this.reqs.size, open,
       loaded, total: determinate ? total : null, frac, rate, eta, elapsedMs: elapsed, tiers, computeMs: this.computeMs,
       stages: { ...this.stages }, bottleneck: bottleneck(this.stages), detail: this.detail.slice(),
+      frame: this.frameKey, frameStages: this.frameStages(), frameBottleneck: bottleneck(this.frameStages()),
+      aheadStages: { ...this.aheadStages }, aheadCount: this.aheadCount, aheadDetail: this.aheadDetail.slice(),
     };
   }
 }

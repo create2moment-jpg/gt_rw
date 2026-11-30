@@ -311,4 +311,5 @@ tr.st-fail td { color: var(--err); } tr.st-warn td { color: var(--warn); }
 .fam-storage { background: var(--accent); } .fam-cpu { background: var(--fn); } .fam-gpu { background: var(--tp); }
 .fam-network { background: var(--aux); } .fam-render { background: var(--memory); } .fam-other { background: var(--below); }
 .pbar-bn { color: var(--accent-ink); font-weight: 600; }
+.pbar-ahead { color: var(--text-dim); border: 1px dashed var(--border); }
 .stage-tbl td.num { text-align: right; font-family: var(--font-mono); }

@@ -699,6 +699,20 @@ def test_points_route_decimated_by_guard_header(server):
 # ---------------------------------------------------------------------------------------------------- streaming
 
 
+def _long_sequences(root: str) -> None:
+    """runs r60 / r450 of one sequence each with ~0.2 MB of per-frame payload the summary does not need."""
+    from helpers import BundleBuilder, det, gt
+
+    for n in (60, 450):
+        b = BundleBuilder(root, f"r{n}")
+        for i in range(n):
+            # holding the whole sequence would be ~90 MB
+            b.add_frame("seq_a", i, [gt(k, 0, 10 + k * 5 + 0.1 * i, k) for k in range(4)],
+                        [det(k, k, 0, 0.9, 10.2 + k * 5 + 0.1 * i, k) for k in range(4)],
+                        extra={"debug_payload": [float(j) for j in range(6000)]})
+        b.write()
+
+
 def test_sequence_aggregate_memory_does_not_scale_with_frames():
     """A 450-frame sequence (online 15 Hz length) aggregates frame by frame: with the RAM budget injected small, the
     traced peak of the sequence summary stays within a fixed bound and does not grow with the 7.5x frames."""
@@ -708,17 +722,9 @@ def test_sequence_aggregate_memory_does_not_scale_with_frames():
     from gtdebug_backend.resources.registry import registry
     from gtdebug_backend.store import Store
     from gtdebug_backend.summary import run_summary
-    from helpers import BundleBuilder, det, gt, tmpdir
+    from helpers import cached_dir
 
-    root = tmpdir()
-    for n in (60, 450):
-        b = BundleBuilder(root, f"r{n}")
-        for i in range(n):
-            # ~0.2 MB of per-frame payload the summary does not need: holding the whole sequence would be ~90 MB
-            b.add_frame("seq_a", i, [gt(k, 0, 10 + k * 5 + 0.1 * i, k) for k in range(4)],
-                        [det(k, k, 0, 0.9, 10.2 + k * 5 + 0.1 * i, k) for k in range(4)],
-                        extra={"debug_payload": [float(j) for j in range(6000)]})
-        b.write()
+    root = cached_dir({"kind": "long_sequences"}, _long_sequences, key_builder=_long_sequences)   # shared, READ-ONLY
     old = registry.budget_bytes
     registry.set_budget(16)
     peaks = {}

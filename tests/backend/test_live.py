@@ -8,8 +8,7 @@ import os
 import threading
 import unittest
 
-import make_synthetic_run as msr
-from helpers import synth_profile_runs, tmpdir
+from helpers import fixture_runs, synth_profile_runs, tmpdir
 from gtdebug_backend.analysis import analyze_frame, params_from_query
 from gtdebug_backend.live import SessionStore, protocol as P
 from gtdebug_backend.live import proxy
@@ -23,13 +22,12 @@ _lock = threading.Lock()
 
 
 def live_runs() -> dict:
-    """runs/x: synthetic explain run (seed 21, variant b, 1 sequence x 16 frames, planted FP causes)."""
+    """runs/x: synthetic explain run (seed 21, variant b, 1 sequence x 16 frames, planted FP causes); shared fixture
+    cache (READ-ONLY)."""
     with _lock:
         if not _runs:
-            runs = os.path.join(tmpdir(), "runs")
-            msr.generate(os.path.join(runs, "x"), seed=21, variant="b", n_seq=1, n_frames=16, images=False, quiet=True,
-                         profile="explain", explain=True)
-            _runs["runs_dir"] = runs
+            _runs["runs_dir"] = fixture_runs({"x": dict(seed=21, variant="b", n_seq=1, n_frames=16, images=False,
+                                                         quiet=True, profile="explain", explain=True)})
         return dict(_runs)
 
 

@@ -11,12 +11,11 @@ import os
 import shutil
 import unittest
 
-import make_synthetic_run as msr
 from gtdebug_backend.geometry import deformed_uv, make_projector
 from gtdebug_backend.sensors.derived import frame_context
 from gtdebug_backend.sensors.stats import box_stats
 from gtdebug_backend.store import CostLRU, SchemaError, Store, validate_manifest
-from helpers import tmpdir
+from helpers import fixture_runs, private_copy, tmpdir
 
 FU, U0, V0, CUT = 458.3662, 768.0, 606.0584, math.radians(20.0)
 
@@ -133,8 +132,9 @@ class VelocityUnknownTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        runs = os.path.join(tmpdir(), "runs_velocity")
-        msr.generate(os.path.join(runs, "sens"), seed=11, n_seq=1, n_frames=12, images=False, quiet=True, sensors=True)
+        # private copy of the shared fixture run (a variant without GT velocity is written next to it)
+        runs = private_copy(fixture_runs({"sens": dict(seed=11, n_seq=1, n_frames=12, images=False, quiet=True,
+                                                       sensors=True)}), "runs_velocity")
         src = os.path.join(runs, "sens")
         dst = os.path.join(runs, "sens_novel")
         shutil.copytree(src, dst)

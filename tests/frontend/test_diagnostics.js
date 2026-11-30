@@ -15,6 +15,9 @@ export async function register(base) {
   const { longOp } = await import(base + 'js/components/LongOp.js');
   const DG = await import(base + 'js/tabs/diagnostics.js');
   const ST = await import(base + 'js/core/stages.js');
+  const { ProgressBar } = await import(base + 'js/components/ProgressBar.js');
+  const { createEmitter } = await import(base + 'js/core/events.js');
+  const { createStore } = await import(base + 'js/core/store.js');
 
   /** @param {number} status @param {any} body @param {Record<string, string>} [headers] */
   const resp = (status, body, headers = {}) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers });
@@ -355,12 +358,90 @@ export async function register(base) {
       expect(ST.bottleneck({})).toBeNull();
       expect(t.last.detail.length).toBe(2);
     });
+    it('per frame: the Sensor Player requests of the current frame add up, read-ahead stays apart', () => {
+      expect(P.frameKeyOf('/api/x/player/runs/real%20run/frames/seq_1/7/points')).toBe('real run/seq_1/7');
+      expect(P.frameKeyOf('/api/runs/r/frames/s/12')).toBe('r/s/12');
+      expect(P.frameKeyOf('/api/runs/r/frames/s/12/tensors')).toBe('r/s/12');
+      expect(P.frameKeyOf('/api/x/player/runs/r/frames/s/3/stats/hist')).toBe('r/s/3');
+      expect(P.frameKeyOf('/api/x/player/runs/r/sensors')).toBeNull();
+      expect(P.frameKeyOf('/api/runs/r/frames/s/12x')).toBeNull();
+      expect(P.frameKeyOf('/artifacts/r/images/s/000007/tv_front.jpeg')).toBe('r/s/7');   // camera image of frame 7
+      expect(P.frameKeyOf('/artifacts/r/other/s/000007/x.png')).toBeNull();
+      let now = 0;
+      const t = new P.LoadTracker({ now: () => now });
+      const srv = (/** @type {string} */ h, /** @type {number} */ head, /** @type {number} */ body) => ST.requestStages(ST.parseServerTiming(h), head, body);
+      const pts = (/** @type {number} */ i) => `/api/x/player/runs/r/frames/s/${i}/points`;
+      t.setFrame(P.frameKey('r', 's', 7));
+      // burst 1: the core frame load (frame JSON)
+      t.onStart({ id: 1, cls: 'data', path: '/api/runs/r/frames/s/7' });
+      now = 20;
+      t.onDone({ id: 1, path: '/api/runs/r/frames/s/7', bytes: 10, stages: srv('ram_hit;dur=2', 5, 1) });
+      // burst 2: the player's lidar + radar points of frame 7 (concurrent) and the read-ahead of frame 8
+      t.onStart({ id: 2, cls: 'data', path: pts(7) });
+      t.onStart({ id: 3, cls: 'data', path: pts(7) });
+      t.onStart({ id: 4, cls: 'data', path: pts(8) });
+      now = 400;
+      t.onDone({ id: 2, path: pts(7), bytes: 10, stages: srv('ssd_read;dur=120, derive;dur=385', 520, 10) });
+      t.onDone({ id: 3, path: pts(7), bytes: 10, stages: srv('ssd_read;dur=40, derive;dur=60', 110, 2) });
+      expect(t.currentActive()).toBe(false);                  // only the read-ahead is still running
+      expect(t.active()).toBe(true);
+      t.onDone({ id: 4, path: pts(8), bytes: 10, stages: srv('ssd_read;dur=90, derive;dur=300', 400, 3) });
+      // burst 3: stats / boxes of frame 7 after the first draw
+      t.onStart({ id: 5, cls: 'data', path: '/api/x/player/runs/r/frames/s/7/stats/hist' });
+      t.onDone({ id: 5, path: '/api/x/player/runs/r/frames/s/7/stats/hist', bytes: 1, stages: srv('derive;dur=15', 20, 1) });
+      const f = t.frameStages();
+      expect(f).toEqual({ ram_hit: 2, network: 3 + 15 + 5, transfer: 1 + 10 + 1, ssd_read: 120, derive: 385 + 15 });
+      expect(ST.bottleneck(f).name).toBe('derive');
+      expect(t.aheadStages).toEqual({ ssd_read: 90, derive: 300, network: 10, transfer: 3 });   // labelled apart
+      expect(t.aheadCount).toBe(1);
+      expect(t.state().frameBottleneck.name).toBe('derive');
+      expect(t.state().detail.length).toBe(4);                // every request of the frame, not only the last burst
+      // a request of frame 7 that finishes after the switch to frame 8 counts nowhere
+      t.onStart({ id: 6, cls: 'data', path: '/api/x/player/runs/r/frames/s/7/boxes' });
+      t.setFrame(P.frameKey('r', 's', 8));
+      t.onDone({ id: 6, path: '/api/x/player/runs/r/frames/s/7/boxes', bytes: 1, stages: srv('derive;dur=999', 1000, 1) });
+      expect(t.frameStages()).toEqual({});
+      expect(t.aheadStages).toEqual({});
+    });
+    it('the bar records a frame once its own player requests are done, read-ahead apart', () => {
+      const bus = createEmitter();
+      const store = createStore({});
+      store.set({ run: 'rr', seq: 's', frame: 3 });
+      const host = document.createElement('div');
+      const pb = new ProgressBar(host, { bus, store, enabled: () => false });
+      const n0 = ST.stageHistory.items.length;
+      const srv = (/** @type {string} */ h) => ST.requestStages(ST.parseServerTiming(h), 50, 1);
+      const p = (/** @type {number} */ i, /** @type {string} */ what) => `/api/x/player/runs/rr/frames/s/${i}/${what}`;
+      try {
+        C.netEvents.emit('start', { id: 9001, cls: 'data', path: p(3, 'points') });
+        C.netEvents.emit('done', { id: 9001, path: p(3, 'points'), bytes: 5, stages: srv('ssd_read;dur=30') });
+        C.netEvents.emit('start', { id: 9002, cls: 'data', path: p(3, 'stats') });
+        C.netEvents.emit('start', { id: 9003, cls: 'data', path: p(4, 'points') });
+        bus.emit('frame-rendered', { tab: 'player', run: 'rr', seq: 's', index: 3 });
+        expect(ST.stageHistory.items.length).toBe(n0);          // stats of frame 3 still running: not yet
+        C.netEvents.emit('done', { id: 9002, path: p(3, 'stats'), bytes: 5, stages: srv('derive;dur=40') });
+        expect(ST.stageHistory.items.length).toBe(n0 + 1);      // read-ahead (frame 4) does not hold it back
+        const it0 = ST.stageHistory.items[ST.stageHistory.items.length - 1];
+        expect(it0.run).toBe('rr');
+        expect([it0.stages.ssd_read, it0.stages.derive, it0.bottleneck]).toEqual([30, 40, 'derive']);
+        C.netEvents.emit('done', { id: 9003, path: p(4, 'points'), bytes: 5, stages: srv('derive;dur=70') });
+        expect(pb.tracker.aheadStages.derive).toBe(70);
+        expect(pb.tracker.frameStages().derive).toBe(40);
+        expect(ST.stageHistory.summary().rr.stages.derive.p50).toBe(40);
+      } finally {
+        pb.destroy();
+        ST.stageHistory.items = ST.stageHistory.items.filter((/** @type {any} */ x) => x.run !== 'rr');
+      }
+    });
     it('history per run: p50 / p95 and the most frequent bottleneck', () => {
       const h = new ST.StageHistory(10);
       for (let i = 0; i < 4; i++) h.push('real', { ssd_read: 100 + i, render: 10 });
       h.push('real', { ssd_read: 5, render: 50 });
-      h.push('synth', { derive: 3 });
+      h.push('synth', { derive: 3 }, { ssd_read: 7 });
       const s = h.summary();
+      expect(s.synth.ahead.ssd_read.p50).toBe(7);
+      expect("ssd_read" in s.synth.stages).toBe(false);        // read-ahead never in the frame's stages
+      expect(s.real.ahead).toEqual({});
       expect(s.real.frames).toBe(5);
       expect(s.real.bottleneck).toBe('ssd_read');
       expect(s.real.bottleneck_share).toBeCloseTo(0.8, 1e-9);

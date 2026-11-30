@@ -8,27 +8,27 @@ import threading
 import unittest
 import zlib
 
-import make_synthetic_run as msr
 from gtdebug_backend import patches as P
 from gtdebug_backend.server import App, make_server
 from gtdebug_backend.store import NotFound, Store
-from helpers import WS, BundleBuilder, det, gt, tmpdir
+from helpers import WS, BundleBuilder, det, fixture_run, fixture_runs, gt, tmpdir
 
 SEQ = "seq_0001"
 _runs: dict = {}
 
 
+def _crafted(runs: str) -> None:
+    b = BundleBuilder(runs, "crafted")
+    b.add_frame("s1", 0, [gt(0, 0, 10.0, 0.0)], [det(0, 0, 0, 0.9, 10.2, 0.0)])
+    b.write()
+
+
 def patch_runs() -> dict:
+    """runs/xp (explain + patches), runs/xp_plain (no patches), runs/crafted; shared fixture cache (READ-ONLY)."""
     if not _runs:
-        runs = os.path.join(tmpdir(), "runs")
         kw = dict(seed=21, variant="b", n_seq=1, n_frames=12, images=False, quiet=True, profile="explain",
                   sensors=True, explain=True)
-        msr.generate(os.path.join(runs, "xp"), patches=True, **kw)
-        msr.generate(os.path.join(runs, "xp_plain"), **kw)
-        b = BundleBuilder(runs, "crafted")
-        b.add_frame("s1", 0, [gt(0, 0, 10.0, 0.0)], [det(0, 0, 0, 0.9, 10.2, 0.0)])
-        b.write()
-        _runs["runs_dir"] = runs
+        _runs["runs_dir"] = fixture_runs({"xp": dict(kw, patches=True), "xp_plain": kw}, extra=_crafted)
     return _runs
 
 
@@ -174,11 +174,10 @@ class PatchSynthTests(unittest.TestCase):
 
 class RecorderPatchTests(unittest.TestCase):
     def test_patches_only_in_full_frames(self):
-        runs = os.path.join(tmpdir(), "runs")
-        msr.generate(os.path.join(runs, "rp"), seed=31, variant="c", n_seq=1, n_frames=60, images=False, quiet=True,
+        rp = fixture_run("rp", seed=31, variant="c", n_seq=1, n_frames=60, images=False, quiet=True,
                      profile="online", sensors=True, no_gt=True, recorder=True, recorder_opts={"pre": 4, "post": 4},
                      patches=True, patch_max_slots=4)
-        run = Store(runs).get("rp")
+        run = Store(os.path.dirname(rp)).get("rp")
         n_full = n_bg = 0
         for i in run.seq_frames[SEQ]:
             lvl = run.frame(SEQ, i)["recorder"]["level"]

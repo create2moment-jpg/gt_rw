@@ -15,30 +15,32 @@ import types
 import unittest
 from typing import Any
 
-import make_synthetic_run as msr
 from gtdebug_backend.diagnostics import checks as K
 from gtdebug_backend.diagnostics import tier as T
 from gtdebug_backend.diagnostics.timing import RequestTimings, percentile, route_template
 from gtdebug_backend.server import App, make_server
-from helpers import WS, BundleBuilder, det, gt, tmpdir
+from helpers import WS, BundleBuilder, det, fixture_runs, gt, tmpdir
 
 _runs: dict = {}
 
 
+def _broken(runs: str) -> None:
+    b = BundleBuilder(runs, "broken")
+    cam = {"id": "cam_a", "image_size": [100, 50], "intrinsics": {"fu": 30.0, "fv": 30.0, "u0": 50.0, "v0": 25.0},
+           "R": [[2, 0, 0], [0, 1, 0], [0, 0, 1]], "t": [0, 0, 1.5], "image": "images/missing.png"}
+    b.add_frame("s1", 0, [gt(0, 0, 10.0, 0.0)], [det(0, 0, 0, 0.9, 10.2, 0.0)], extra={"cameras": [cam]})
+    b.add_frame("s1", 1, [], [])
+    b.write()
+    os.remove(os.path.join(runs, "broken", "frames", "s1", "000001.json"))   # listed in the manifest, missing
+
+
 def runs_dir() -> str:
+    """runs/sens (images), runs/sens_nogt, runs/broken (bad calibration, a missing frame); shared fixture cache."""
     if not _runs:
-        runs = os.path.join(tmpdir(), "runs")
-        msr.generate(os.path.join(runs, "sens"), seed=11, n_seq=1, n_frames=12, images=True, quiet=True, sensors=True)
-        msr.generate(os.path.join(runs, "sens_nogt"), seed=12, n_seq=1, n_frames=12, images=False, quiet=True,
-                     sensors=True, no_gt=True)
-        b = BundleBuilder(runs, "broken")
-        cam = {"id": "cam_a", "image_size": [100, 50], "intrinsics": {"fu": 30.0, "fv": 30.0, "u0": 50.0, "v0": 25.0},
-               "R": [[2, 0, 0], [0, 1, 0], [0, 0, 1]], "t": [0, 0, 1.5], "image": "images/missing.png"}
-        b.add_frame("s1", 0, [gt(0, 0, 10.0, 0.0)], [det(0, 0, 0, 0.9, 10.2, 0.0)], extra={"cameras": [cam]})
-        b.add_frame("s1", 1, [], [])
-        b.write()
-        os.remove(os.path.join(runs, "broken", "frames", "s1", "000001.json"))   # listed in the manifest, missing
-        _runs["dir"] = runs
+        _runs["dir"] = fixture_runs({
+            "sens": dict(seed=11, n_seq=1, n_frames=12, images=True, quiet=True, sensors=True),
+            "sens_nogt": dict(seed=12, n_seq=1, n_frames=12, images=False, quiet=True, sensors=True, no_gt=True)},
+            extra=_broken)
     return _runs["dir"]
 
 

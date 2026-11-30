@@ -9,9 +9,8 @@ import sqlite3
 import threading
 import unittest
 
-import make_synthetic_run as msr
-from helpers import WS, synth_runs, tmpdir
-from test_explain import explain_runs
+from helpers import WS, fixture_runs, synth_runs, tmpdir
+from test_explain import X_ARGS, X_NOGT_ARGS, explain_runs
 from gtdebug_backend.analysis import analyze_frame, params_from_query
 from gtdebug_backend.evidence.cli import validate
 from gtdebug_backend.evidence.domain import MatchConfig
@@ -26,17 +25,14 @@ from gtdebug_backend.server import App, make_server
 from gtdebug_backend.store import BadRequest, NotFound, Store
 
 SEQ = "seq_0001"
-_va: dict = {}
+XA_ARGS = dict(seed=21, variant="a", n_seq=1, n_frames=16, images=False, quiet=True, profile="explain", sensors=True,
+               explain=True)
 
 
 def variant_a() -> str:
-    """runs/xa next to explain_runs()'s x: same seed / scene (seq_0001, 16 frames), variant a (baseline) predictions."""
-    runs = explain_runs()["runs_dir"]
-    if not _va:
-        msr.generate(os.path.join(runs, "xa"), seed=21, variant="a", n_seq=1, n_frames=16, images=False, quiet=True,
-                     profile="explain", sensors=True, explain=True)
-        _va["ok"] = True
-    return runs
+    """explain_runs()'s x and x_nogt plus runs/xa: same seed / scene (seq_0001, 16 frames), variant a (baseline)
+    predictions (shared fixture cache, READ-ONLY)."""
+    return fixture_runs({"x": X_ARGS, "x_nogt": X_NOGT_ARGS, "xa": XA_ARGS})
 
 
 def sha(path):

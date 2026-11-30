@@ -14,7 +14,6 @@ import time
 import unittest
 from unittest import mock
 
-import make_synthetic_run as msr
 from gtdebug_backend import store as S
 from gtdebug_backend.ext import player as XP
 from gtdebug_backend.resources import config as C
@@ -26,18 +25,18 @@ from gtdebug_backend.sensors import derived as D
 from gtdebug_backend.sensors import npkernels as K
 from gtdebug_backend.sensors import vec
 from gtdebug_backend.server import App
-from helpers import WS, synth_runs, tmpdir
+from helpers import WS, fixture_runs, private_runs, synth_runs, tmpdir
 
 SEQ = "seq_0001"
 _RUNS: dict = {}
 
 
 def sensor_runs_dir() -> str:
-    """A small synthetic run with lidar + radar points (schema 1.2), generated once per process."""
+    """A small synthetic run with lidar + radar points (schema 1.2): a private copy (test_changed_input_recomputes
+    touches a frame's mtime) of the shared fixture-cache run, made once per process."""
     if not _RUNS:
-        runs = os.path.join(tmpdir(), "runs")
-        msr.generate(os.path.join(runs, "psens"), seed=11, n_seq=1, n_frames=12, images=False, quiet=True, sensors=True)
-        _RUNS["dir"] = runs
+        _RUNS["dir"] = private_runs(fixture_runs({"psens": dict(seed=11, n_seq=1, n_frames=12, images=False,
+                                                                quiet=True, sensors=True)}))
     return _RUNS["dir"]
 
 

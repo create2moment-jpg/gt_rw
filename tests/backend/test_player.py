@@ -9,7 +9,7 @@ import threading
 import unittest
 
 import make_synthetic_run as msr
-from helpers import WS, tmpdir
+from helpers import WS, fixture_run, fixture_runs, tmpdir
 from gtdebug_backend.server import App, make_server
 from gtdebug_backend.store import Store
 from gtdebug_backend.sensors import hints as H
@@ -21,14 +21,15 @@ SEQ = "seq_0001"
 _runs: dict = {}
 
 
+SENS_ARGS = dict(seed=11, n_seq=1, n_frames=12, images=False, quiet=True, sensors=True)
+SENS_NOGT_ARGS = dict(seed=12, n_seq=1, n_frames=12, images=False, quiet=True, sensors=True, no_gt=True,
+                      lidar_dtype="f16")
+
+
 def sensor_runs():
+    """runs/sens, runs/sens_nogt (f16 lidar); shared fixture cache (READ-ONLY)."""
     if not _runs:
-        runs = os.path.join(tmpdir(), "runs")
-        msr.generate(os.path.join(runs, "sens"), seed=11, n_seq=1, n_frames=12, images=False, quiet=True,
-                     sensors=True)
-        msr.generate(os.path.join(runs, "sens_nogt"), seed=12, n_seq=1, n_frames=12, images=False, quiet=True,
-                     sensors=True, no_gt=True, lidar_dtype="f16")
-        _runs.update({"runs_dir": runs})
+        _runs.update({"runs_dir": fixture_runs({"sens": SENS_ARGS, "sens_nogt": SENS_NOGT_ARGS})})
     return _runs
 
 
@@ -71,7 +72,7 @@ class SyntheticSensorTests(unittest.TestCase):
         self.assertEqual(sorted(fc.clouds), ["lidar", "radar"])
 
     def test_default_generator_has_no_sensor_tensors(self):
-        d = msr.generate(os.path.join(tmpdir(), "plain"), seed=3, n_seq=1, n_frames=12, images=False, quiet=True)
+        d = fixture_run("plain", seed=3, n_seq=1, n_frames=12, images=False, quiet=True)
         with open(os.path.join(d, "manifest.json"), encoding="utf-8") as f:
             m = json.load(f)
         self.assertEqual(m["schema_version"], "1.1.0")

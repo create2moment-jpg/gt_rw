@@ -10,24 +10,22 @@ import threading
 import time
 import unittest
 
-import make_synthetic_run as msr
 from gtdebug_backend import guard as G
 from gtdebug_backend import parallel as PL
 from gtdebug_backend import stages as ST
 from gtdebug_backend.guard import deadline as DL
 from gtdebug_backend.hypotheses import Params
 from gtdebug_backend.store import Store
-from helpers import tmpdir
+from helpers import fixture_runs
 
 _runs: dict = {}
 
 
 def runs_dir() -> str:
     if not _runs:
-        runs = os.path.join(tmpdir(), "runs")
-        msr.generate(os.path.join(runs, "sens"), seed=11, n_seq=2, n_frames=12, images=False, quiet=True, sensors=True)
-        msr.generate(os.path.join(runs, "expl"), seed=21, variant="b", profile="explain", n_seq=1, n_frames=12,
-                     images=False, quiet=True, sensors=True, explain=True)
+        runs = fixture_runs({"sens": dict(seed=11, n_seq=2, n_frames=12, images=False, quiet=True, sensors=True),
+                             "expl": dict(seed=21, variant="b", profile="explain", n_seq=1, n_frames=12,
+                                          images=False, quiet=True, sensors=True, explain=True)})
         _runs["dir"] = runs
     return _runs["dir"]
 
@@ -84,10 +82,37 @@ class PoolTests(unittest.TestCase):
         self.assertEqual(PL.chunks([], 3), [])
 
 
+class _RoomyGuard:
+    """Fixed memory headroom for the equivalence tests. ``map_units`` lowers the worker count so that
+    workers x est_mb fits the guard's headroom / the available RAM (evidence extraction: 1024 MB per worker,
+    signatures 768 MB): with less than ~2 GB free on the box (a 16 GB machine with a benchmark or another suite
+    running) the "parallel" pass silently ran serially and ``last_run["mode"] == "process"`` failed. That admission
+    path is tested on its own (PoolTests.test_serial_paths); here it is pinned so the pool is really used."""
+
+    def headroom(self) -> int:
+        return 64 * 1024 ** 3
+
+    def feature_allowed(self, feature: str) -> bool:
+        return True
+
+    def points_cap(self, requested):
+        return requested, False
+
+
 class EquivalenceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.store = Store(runs_dir())
+
+    def setUp(self):
+        self.prev_guard = G.set_guard(_RoomyGuard())
+
+    def tearDown(self):
+        G.set_guard(self.prev_guard)
+
+    def assertProcess(self):
+        self.assertEqual(PL.last_run["mode"], "process", PL.last_run)
+        self.assertEqual(PL.last_run["workers"], 2, PL.last_run)
 
     def test_studies_sensor_tables(self):
         from gtdebug_backend.studies import REGISTRY, RunContext
@@ -103,7 +128,7 @@ class EquivalenceTests(unittest.TestCase):
                 self.assertEqual(r["status"], "ok", r.get("reason"))
             out[w] = dumps(res)
             if w == 2:
-                self.assertEqual(PL.last_run["mode"], "process")
+                self.assertProcess()
         self.assertEqual(out[1], out[2])
 
     def test_evidence_extraction(self):
@@ -112,8 +137,10 @@ class EquivalenceTests(unittest.TestCase):
         src = BundleDatasetAdapter(runs_dir()).resolve(["sens"])[0]
         ex = BundleStateExtractor()
         ser = ex.extract_dataset(src, workers=1), ex.extract_predictions(src, src.classes(), 5, workers=1)
-        par = ex.extract_dataset(src, workers=2), ex.extract_predictions(src, src.classes(), 5, workers=2)
-        self.assertEqual(PL.last_run["mode"], "process")
+        par_ds = ex.extract_dataset(src, workers=2)
+        self.assertProcess()                              # both passes on the pool, not only the last one
+        par = par_ds, ex.extract_predictions(src, src.classes(), 5, workers=2)
+        self.assertProcess()
         self.assertEqual(dumps(ser), dumps(par))
         self.assertEqual(ser[1][0][0]["pred_key"], 5)
         self.assertGreater(len(ser[0]["object_state"]), 0)
@@ -125,7 +152,7 @@ class EquivalenceTests(unittest.TestCase):
         self.assertGreater(len(tg), 3)
         a = batch_signatures(run, Params(), targets=tg, workers=1)
         b = batch_signatures(run, Params(), targets=tg, workers=2)
-        self.assertEqual(PL.last_run["mode"], "process")
+        self.assertProcess()
         for d in (a, b):
             d.pop("compute_s")
         self.assertEqual(dumps(a), dumps(b))

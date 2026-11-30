@@ -232,8 +232,19 @@ class AllRunsTests(unittest.TestCase):
         names = [k for k in st.run_keys() if k.startswith("synthetic_")]
         if not names:
             self.skipTest("artifacts/runs/synthetic_* not generated")
-        for k in names:
-            self.run_all(st, k)
+        # the runs are independent: every study on each run in a spawned process pool (the backend's start method),
+        # each document checked here in run order exactly as run_all does
+        import concurrent.futures as cf
+        import multiprocessing as mp
+
+        from helpers import studies_doc
+        workers = max(1, min(len(names), os.cpu_count() or 1))
+        size = {k: sum(len(v) for v in st.get(k).seq_frames.values()) for k in names}
+        with cf.ProcessPoolExecutor(max_workers=workers, mp_context=mp.get_context("spawn")) as ex:
+            futs = {k: ex.submit(studies_doc, rd, k) for k in sorted(names, key=lambda k: -size[k])}   # longest first
+            docs = [futs[k].result() for k in names]
+        for k, doc in zip(names, docs, strict=True):
+            _check_doc(self, doc, k)
 
 
 class RunnerTests(unittest.TestCase):

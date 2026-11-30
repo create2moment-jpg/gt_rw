@@ -179,7 +179,7 @@ async function boot() {
     h('span', { class: 'spacer' }),
     modeBadge, themeBtn, helpBtn,
   );
-  const progressBar = new ProgressBar(topbar, { bus, enabled: () => settings.get('appearance.progress_bar', true) !== false });
+  const progressBar = new ProgressBar(topbar, { bus, store, enabled: () => settings.get('appearance.progress_bar', true) !== false });
   void progressBar;
 
   /** @type {any[]} */

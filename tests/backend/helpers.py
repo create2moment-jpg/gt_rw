@@ -1,5 +1,6 @@
-"""Shared test helpers: paths, temp dirs (under artifacts/runs/_tmp_tests), crafted bundles,
-and a once-per-process synthetic run fixture."""
+"""Shared test helpers: paths, temp dirs (under artifacts/runs/_tmp_tests), crafted bundles, and the shared
+synthetic fixture runs (fixture_cache.py: generated once, reused across classes, files, processes and sessions;
+READ-ONLY, private_copy / private_runs for a test that changes a run)."""
 from __future__ import annotations
 
 import atexit
@@ -16,6 +17,7 @@ for p in (BACKEND, SYNTH):
         sys.path.insert(0, p)
 sys.dont_write_bytecode = True
 
+from fixture_cache import cached_dir, cached_result, fixture_run, fixture_runs, private_copy, private_runs  # noqa: E402,F401
 from gtdebug_backend.writer import write_json, write_tensor_bundle  # noqa: E402
 
 TMP_ROOT = os.path.join(WS, "artifacts", "runs", "_tmp_tests")
@@ -108,22 +110,17 @@ class BundleBuilder:
 _synth_lock = threading.Lock()
 _synth: dict = {}
 
+SYNTH_A = dict(seed=7, variant="a", n_seq=1, n_frames=24, images=True, quiet=True)
+SYNTH_B = dict(seed=7, variant="b", n_seq=1, n_frames=24, images=False, quiet=True)
+
 
 def synth_runs() -> dict:
-    """Generate (once) runs/synth_a (variant a, images) and runs/synth_b (variant b) in a temp dir.
-
-    Returns {"runs_dir", "a", "b", "frames", "seqs"}.
-    """
+    """runs/synth_a (variant a, images) and runs/synth_b (variant b) from the shared fixture cache (READ-ONLY: use
+    private_runs(runs_dir) to change them). Returns {"runs_dir", "a", "b", "frames", "seqs"}."""
     with _synth_lock:
         if not _synth:
-            import make_synthetic_run as msr
-            root = tmpdir()
-            runs = os.path.join(root, "runs")
-            msr.generate(os.path.join(runs, "synth_a"), seed=7, variant="a", n_seq=1, n_frames=24, images=True,
-                         quiet=True)
-            msr.generate(os.path.join(runs, "synth_b"), seed=7, variant="b", n_seq=1, n_frames=24, images=False,
-                         quiet=True)
-            _synth.update({"root": root, "runs_dir": runs, "a": os.path.join(runs, "synth_a"),
+            runs = fixture_runs({"synth_a": SYNTH_A, "synth_b": SYNTH_B})
+            _synth.update({"root": os.path.dirname(runs), "runs_dir": runs, "a": os.path.join(runs, "synth_a"),
                            "b": os.path.join(runs, "synth_b"), "frames": 24, "seqs": ["seq_0001"]})
         return dict(_synth)
 
@@ -132,13 +129,19 @@ _profile_runs: dict = {}
 
 
 def synth_profile_runs() -> dict:
-    """Generate (once) small release / nontemporal synthetic runs: {"runs_dir", "release", "nontemporal"}."""
+    """Small release / nontemporal synthetic runs (fixture cache, READ-ONLY): {"runs_dir", "release", "nontemporal"}."""
     with _synth_lock:
         if not _profile_runs:
-            import make_synthetic_run as msr
-            runs = os.path.join(tmpdir(), "runs")
-            for prof in ("release", "nontemporal"):
-                msr.generate(os.path.join(runs, "synth_" + prof), seed=5, variant="a", n_seq=1, n_frames=12,
-                             images=False, quiet=True, profile=prof)
+            kw = dict(seed=5, variant="a", n_seq=1, n_frames=12, images=False, quiet=True)
+            runs = fixture_runs({"synth_" + prof: dict(kw, profile=prof) for prof in ("release", "nontemporal")})
             _profile_runs.update({"runs_dir": runs, "release": "synth_release", "nontemporal": "synth_nontemporal"})
         return dict(_profile_runs)
+
+
+def studies_doc(runs_dir: str, key: str) -> dict:
+    """Every study on one run of ``runs_dir`` (default params, no run B): the result document. Module level so a
+    test can run independent runs on a process pool (spawn re-imports this module by name)."""
+    from gtdebug_backend.hypotheses import Params
+    from gtdebug_backend.store import Store
+    from gtdebug_backend.studies import run_studies
+    return run_studies(Store(runs_dir).get(key), Params())
