@@ -79,4 +79,4 @@ def add_common(ap: Any) -> None:
     ap.add_argument("--dataset_name", default=None)
     ap.add_argument("--checkpoint", default=None)
     ap.add_argument("--allow_data_read_from_reference", action="store_true")
-    ap.add_argument("--overrides", nargs="*", default=[])
+    ap.add_argument("--overrides", nargs="*", action="extend", default=[])  # repeated flags accumulate

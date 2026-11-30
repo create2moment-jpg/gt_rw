@@ -146,7 +146,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--allow-local-geometry", dest="allow_local_geometry", action="store_true",
                    help="permit LOCAL overrides / bev_layout != detection_range (sampling artefacts, F-33)")
     p.add_argument("--run_mode", default="long", help="short | medium | long")
-    p.add_argument("--overrides", nargs="*", default=[], help="extra key=value config overrides (applied last)")
+    p.add_argument("--overrides", nargs="*", action="extend", default=[],
+                   help="extra key=value config overrides (applied last; repeated --overrides accumulate)")
     p.add_argument("--num_workers", type=int, default=0)
     p.add_argument("--attention", choices=["auto", "off", "hooks", "trace"], default="auto",
                    help="self-attention capture: hooks = tracer activated with a no-op tag, weights read by hooks; "
