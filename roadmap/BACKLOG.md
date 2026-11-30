@@ -286,6 +286,29 @@ frame-load stage aggregation.
 - **Process pool** for pure-Python batch work (studies, evidence materialisation, sequence-wide aggregates) sized by the hardware policy (`server.process_workers`); threads stay for I/O and numpy (GIL released). Measure speed-up per stage on real-scale synthetic data; free-threaded Python 3.13t evaluated later (experimental).
 - **Batched ablation replay** in the live sweep (one forward for all variants of a detection).
 
+### W33. Evaluation throughput on the A6000 ⬜ (owner report 2026-11-30: 1v5r eval uses ~1 GB VRAM, GPU mostly idle)
+Measured on the A6000 (quick validation, 1v5r trifocal, remote TEST split, one split SHA): S1 reads **0.38 frames/s**
+(~2.6 s per frame) and S2 captures take **~11 s per frame**, while the model holds ~1 GB of the 48 GB. Cause: the
+capture runs like Lightning predict with `batch_size_val = 1` and `--num_workers 0`, so each frame is read from Azure,
+decoded and moved to the GPU in the main process between forward passes. The GPU waits for data. Batch 2 alone would
+not help while data is the bottleneck. Order of work (each step measured before the next):
+1. **Per-frame timing in the capture log**: data wait / transfer / forward / hooks + convert / write per frame and a
+   summary at the end (stage vocabulary of W31). Acceptance: the log says which part dominates.
+2. **DataLoader workers + prefetch with sequence-contiguous order.** The temporal model must see each sequence's
+   frames in order: with plain worker sharding Loomy interleaves recordings across workers and the new-sequence check
+   would reset the memory mid-sequence. Assign whole recordings to workers and re-order in the capture (small
+   per-sequence buffer), or one worker per sequence. Acceptance: identical bundles (V1 equivalence) with
+   `--num_workers 0` and `8`; frames/s on remote data several times higher.
+3. **Several sequences at once.** Simplest and safe: N capture processes on one GPU, each with its own share of the
+   sequences (`--sequences` / split SHAs), one bundle each (the workbench lists them; optional merge). ~1 GB per
+   model, so 8-16 processes fit in 48 GB. Later, if worth it: batch N with one temporal-memory slot per sequence
+   (the model supports per-slot reset; the capture hooks would need per-slot extraction; today the capture refuses
+   `batch_size_val > 1`). Acceptance: N sequences take about the time of one.
+4. **Local NVMe mirror of a remote split / split SHAs** (owner idea 2026-11-30: download once, evaluate many times):
+   copy what Loomy reads to the data cache and point `local_dataset_basepath` at it. Acceptance: second run without
+   network reads.
+Run Control gets "workers" and "parallel processes" options once 2 and 3 land.
+
 ### W32. Stack upgrades from the scale benchmark ⬜ (owner request 2026-11-30: "see if the tools and frameworks we use are modern/advanced enough … upgrade the setup for a hassle-free experience")
 Evidence: `docs/research/scale_benchmark.md` (tooling `tools/bench/`, raw numbers `tools/bench/results/`). The first
 thing that breaks at production scale is pure-Python per-point / per-frame loops: all studies on one 60-frame GT

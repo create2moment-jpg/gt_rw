@@ -177,13 +177,15 @@ def run_pass(ctx: dict, batches: list, hooks: Any | None, explain: Any | None = 
     from .run_capture import frame_record, transfer
 
     module, backend, task_id = ctx["module"], ctx["backend"], ctx["task_id"]
-    # identical start: fresh new-sequence detector and reset temporal state of all batch slots
     module._new_sequence_check = NewSequenceCheck()
-    module._reset_temporal_state(torch.ones(1, dtype=torch.bool, device=ctx["device"]))
     outputs: dict[str, Any] = {}
     raws: list[dict] = []
     grad_ctx = torch.no_grad() if ctx.get("no_grad") else torch.inference_mode()
     with grad_ctx, ctx["autocast_factory"]():
+        # identical start: reset the temporal state of all batch slots *inside* the pass's grad mode. The previous
+        # pass left its memory as inference tensors; resetting them in place outside inference mode raises
+        # "Inplace update to inference tensor outside InferenceMode" (memory_manager.reset, 1v5r trifocal run).
+        module._reset_temporal_state(torch.ones(1, dtype=torch.bool, device=ctx["device"]))
         for i, batch in enumerate(batches):
             b = transfer(module, _clone_tree(batch), ctx["device"])
             if hooks is not None:

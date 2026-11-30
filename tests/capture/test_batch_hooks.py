@@ -82,3 +82,20 @@ def test_without_datamodule_override_the_module_hooks_are_used():
     assert rc.hook_owner(dm, ModWithBefore(), "transfer_batch_to_device").__class__ is ModWithBefore
     assert rc.is_overridden_hook(LoomyLikeDM(), "on_before_batch_transfer")
     assert not rc.is_overridden_hook(PlainDM(), "on_before_batch_transfer")
+
+
+def test_equivalence_resets_temporal_state_inside_the_grad_mode():
+    """Regression (A6000, 1v5r trifocal, S2): the reset between passes ran outside inference_mode and failed with
+    'Inplace update to inference tensor outside InferenceMode'. The reset must be inside the pass's `with`."""
+    import ast
+    import pathlib
+
+    src = (pathlib.Path(__file__).resolve().parents[2] / "adapters" / "capture" / "gtdebug_capture" /
+           "equivalence.py").read_text(encoding="utf-8")
+    fn = next(n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.FunctionDef) and n.name == "run_pass")
+    withs = [n for n in ast.walk(fn) if isinstance(n, ast.With)]
+    assert withs, "run_pass has no grad-mode `with` block"
+    inside = {id(c) for w in withs for c in ast.walk(w)}
+    calls = [n for n in ast.walk(fn) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+             and n.func.attr == "_reset_temporal_state"]
+    assert calls and all(id(c) in inside for c in calls)
