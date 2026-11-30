@@ -33,6 +33,10 @@ export async function register(base) {
       const bad = L.formProblems(cmd, { SENSOR_FRAMES: '2x', SENSOR_SEQUENCES: 'a\nb', TRIFOCAL_CHECKPOINT_PATH: '', 'ARG:1': 'S3;S4' });
       expect(bad.length).toBe(4);
       expect(L.needsText(['gpu', 'checkpoint']).join()).toBe('GPU,checkpoint');
+      const c2 = { ...cmd, params: [P({ name: 'SPLIT_SHA', kind: 'sha' }), P({ name: 'EVAL_DATA', kind: 'choice', choices: ['remote', 'local'], default: 'remote' })] };
+      expect(L.formProblems(c2, { SPLIT_SHA: 'abcdef1, 0123456', EVAL_DATA: 'local' }).length).toBe(0);
+      expect(L.formProblems(c2, { SPLIT_SHA: '', EVAL_DATA: 'remote' }).length).toBe(0);           // empty = whole split
+      expect(L.formProblems(c2, { SPLIT_SHA: 'abc,$(x)', EVAL_DATA: 's3' }).length).toBe(2);
     });
   });
 

@@ -22,6 +22,11 @@ How do I record a real model run (predictions plus internals: per-layer predicti
 | `detailed` | Plus sampling points, camera projections, sensor norms, attention top-K | ~0.9 MB |
 | `full` | Plus embeddings and feature-map norms | ~6 MB |
 
+### Only some Loomy splits
+`--split_sha a1b2c3d[,0f1e2d3]` keeps only recordings whose `split_hash` matches (full SHA or a unique prefix of at
+least 7 characters). The filter wraps each task iterator's own recording filter (`gtdebug_capture/split_filter.py`),
+logs the recording counts before and after, and records the SHAs in the manifest (`source.split_shas`).
+
 ## Explain capture (schema 1.3)
 `--level explain` (= `detailed` + all flags) or individual flags add the internals needed to trace an FP backwards:
 - `--explain-logits`: raw logits, top-k funnel (rank, kept, output index), memory selection (boost, kept-by-boost), track decisions.

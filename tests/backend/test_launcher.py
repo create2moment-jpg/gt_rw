@@ -76,7 +76,7 @@ class CatalogAndChecks(unittest.TestCase):
                     self.assertIn(p.name, src, f"{c.script} does not use {p.name}")
                 # the form's default is the script's own default (${NAME:-default}) where it has one
                 m = re.search(r"\$\{" + re.escape(p.name) + r":-([^}]*)\}", src)
-                if m:
+                if m and "$" not in m.group(1):   # nested defaults (${A:-${B:-}}) are resolved by the script
                     self.assertEqual(p.default, m.group(1), f"{c.script}: default of {p.name}")
 
     def test_value_checks(self):
@@ -283,3 +283,52 @@ class Progress(unittest.TestCase):
             key = "GT_CHECKPOINT_PATH" if "gt" in cid else "TRIFOCAL_CHECKPOINT_PATH"
             _, _, env = real.build(cid, {key: ckpt, "VAL_SEQUENCES": "2", "VAL_FRAMES": "40"})
             self.assertEqual((env["VAL_SEQUENCES"], env["VAL_FRAMES"]), ("2", "40"), cid)
+
+
+class EvalAndSplits(unittest.TestCase):
+    def test_new_kinds_and_eval_command(self):
+        lc = L.Launcher(WS, own_pgid=-1)
+        P = L.Param
+        self.assertEqual(lc.check_value(P("S", "s", "sha"), " abcdef1, abcdef1 0123456 "), "abcdef1,0123456")
+        self.assertEqual(lc.check_value(P("C", "c", "choice", choices=("remote", "local")), "local"), "local")
+        for p, v in [(P("S", "s", "sha"), "abc"), (P("S", "s", "sha"), "abcdef1;$(x)"),
+                     (P("C", "c", "choice", choices=("remote", "local")), "s3")]:
+            with self.assertRaises(BadRequest):
+                lc.check_value(p, v)
+        ckpt = os.path.join(WS, "commands", "_common.sh")
+        c, argv, env = lc.build("eval_capture", {"EVAL_CHECKPOINT_PATH": ckpt, "EVAL_SEQUENCES": "2",
+                                                 "SPLIT_SHA": "abcdef1"})
+        self.assertEqual((c.opens, argv), ("detections", []))
+        self.assertEqual((env["EVAL_LEVEL"], env["EVAL_DATA"], env["SPLIT_SHA"], env["EVAL_SEQUENCES"]),
+                         ("explain", "remote", "abcdef1", "2"))
+        ids = [x.id for x in L.CATALOG if any(p.name == "SPLIT_SHA" for p in x.params)]
+        self.assertEqual(set(ids), {"sensors_remote", "sensors_local", "data_checks", "eval_capture",
+                                    "quick_trifocal_remote", "quick_trifocal_local", "full_trifocal_remote",
+                                    "stage_rerun", "quick_gt_testdata", "full_gt_remote"})
+        for cid in ids:   # every script that offers SPLIT_SHA passes it on
+            with open(os.path.join(WS, "commands", L._BY_ID[cid].script), encoding="utf-8") as f:
+                self.assertIn("SPLIT_SHA", f.read(), cid)
+
+    def test_validation_captures_listed_and_linked(self):
+        root = fake_workspace()
+        lc = L.Launcher(root, own_pgid=-1)
+        work = os.path.join(root, "artifacts", "runs", "gpuval_20260101T000000")
+        for cap in ("r0_standard", "explain_fp32", "_equiv_standard"):
+            os.makedirs(os.path.join(work, cap))
+            with open(os.path.join(work, cap, "manifest.json"), "w") as f:
+                f.write("{}")
+        d = os.path.join(lc.runs_root(), "20260101_000000_20_quick_trifocal_remote")
+        os.makedirs(d)
+        with open(os.path.join(d, "log.txt"), "w", encoding="utf-8") as f:
+            f.write(f"00:00:00 report folder: {d}/report\n00:00:00 work folder:   {work}\n")
+        row = lc.runs()["runs"][0]
+        self.assertEqual(row["captures"], ["explain_fp32", "r0_standard"])    # internal _* left out
+        with self.assertRaises(NotFound):
+            lc.open_capture(row["name"], "_equiv_standard")
+        if not POSIX:
+            return   # symlinks: Linux (the target)
+        res = lc.open_capture(row["name"], "r0_standard")
+        self.assertEqual(res, {"run_id": "gpuval_20260101T000000.r0_standard", "linked": True})
+        link = os.path.join(root, "artifacts", "runs", res["run_id"])
+        self.assertTrue(os.path.islink(link) and os.path.isfile(os.path.join(link, "manifest.json")))
+        self.assertFalse(lc.open_capture(row["name"], "r0_standard")["linked"])   # idempotent

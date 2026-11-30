@@ -11,6 +11,7 @@ set -- --no-model --config_name "$CONFIG" --split "${REMOTE_SPLIT:-TEST}" \
   --overrides loomy_data_config.use_local_dataset=False "$@"
 # only when set in env.local.sh: a number (the first N sequences) or comma-separated names; unset = all sequences
 if [ -n "${SENSOR_SEQUENCES:-}" ]; then set -- "$@" --sequences "$SENSOR_SEQUENCES"; fi
+if [ -n "${SPLIT_SHA:-}" ]; then set -- "$@" --split_sha "$SPLIT_SHA"; fi   # only these Loomy split SHAs
 # reuse an identical earlier export instead of downloading again (FORCE_EXPORT=1 to re-download)
 KEY="sensors|remote|$CONFIG|split=${REMOTE_SPLIT:-TEST}|seq=${SENSOR_SEQUENCES:-all}|frames=${SENSOR_FRAMES:-20}"
 KEY="$KEY|args=$(printf '%s ' "$@" | sed 's/--run_id [^ ]* //')|$(capture_version)"

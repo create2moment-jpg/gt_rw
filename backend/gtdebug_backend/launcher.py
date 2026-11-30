@@ -43,7 +43,8 @@ _SIGKILL = getattr(signal, "SIGKILL", signal.SIGTERM)
 class Param:
     name: str            # environment variable (or ARG:<n> for a positional argument)
     label: str
-    kind: str            # config | split | int | sequences | file | dir | path | bool | stages | run | python
+    kind: str            # config | split | int | sequences | file | dir | path | bool | stages | run | python |
+                         # choice (one of choices) | sha (Loomy split SHAs, comma-separated)
     default: str = ""
     required: bool = False
     help: str = ""
@@ -91,6 +92,10 @@ _P_VSEQ = Param("VAL_SEQUENCES", "Sequences", "sequences", "1",
                      "sequences x frames (the stage time boxes still apply)")
 _P_VFRAMES = Param("VAL_FRAMES", "Frames per capture", "int", "20",
                    help="frames of each sequence per capture (from the sequence start); --quick lowers it per stage")
+_P_SHA = Param("SPLIT_SHA", "Split SHA(s)", "sha", "",
+               help="optional: only recordings of these Loomy split SHAs (split_hash, as in the Loomy browser); "
+                    "comma-separated, full SHA or a unique prefix of >= 7 characters; empty = the whole split")
+LEVELS = ("explain", "detailed", "standard", "minimal", "full")
 _MODEL = ("model_env",)
 _GPU = ("gpu", "model_env", "checkpoint")
 
@@ -98,10 +103,11 @@ CATALOG: tuple[Command, ...] = (
     Command("sensors_remote", "52_sensors_remote_config.sh", "Sensor data, remote", "Sensor data (no checkpoint)",
             "Export real sensor data (cameras, lidar, radar, labels, ego motion) through the config's data pipeline "
             "from the remote dataset (use_local_dataset=False). An identical earlier export is reused.",
-            (_P_CONFIG, _P_RSPLIT, _P_SEQ, _P_FRAMES, _P_FORCE, _P_PY, _P_HB), _MODEL, "minutes", "player"),
+            (_P_CONFIG, _P_RSPLIT, _P_SEQ, _P_FRAMES, _P_SHA, _P_FORCE, _P_PY, _P_HB), _MODEL, "minutes", "player"),
     Command("sensors_local", "51_sensors_local_config.sh", "Sensor data, local", "Sensor data (no checkpoint)",
             "The same from the config's local dataset (use_local_dataset=True) or another local root.",
-            (_P_CONFIG, _P_LSPLIT, _P_LROOT, _P_SEQ, _P_FRAMES, _P_FORCE, _P_PY, _P_HB), _MODEL, "minutes", "player"),
+            (_P_CONFIG, _P_LSPLIT, _P_LROOT, _P_SEQ, _P_FRAMES, _P_SHA, _P_FORCE, _P_PY, _P_HB), _MODEL, "minutes",
+            "player"),
     Command("sensors_stdlib", "50_sensors_local_stdlib.sh", "Sensor data, test data (no torch)",
             "Sensor data (no checkpoint)",
             "Export the reference's local Loomy test data with the stdlib reader; works on any machine.",
@@ -110,33 +116,55 @@ CATALOG: tuple[Command, ...] = (
             "player"),
     Command("data_checks", "53_data_checks_remote.sh", "Data checks, remote", "Sensor data (no checkpoint)",
             "Validator stages S0 + S1: environment, Loomy data, frame spacing, ego motion, label cap.",
-            (_P_CONFIG, _P_RSPLIT, _P_PY, _P_HB), _MODEL, "minutes"),
+            (_P_CONFIG, _P_RSPLIT, _P_SHA, _P_PY, _P_HB), _MODEL, "minutes"),
     Command("fix_classes", "55_fix_bundle_classes.sh", "Repair GT classes of a run", "Sensor data (no checkpoint)",
             "Repairs GT class ids in an already exported run (the '422 schema_error gt[i].cls' message).",
             (Param("ARG:1", "Run", "run", "", required=True, help="exported run (folder in artifacts/runs)"), _P_HB),
             (), "seconds", "player"),
+    Command("eval_capture", "25_eval_capture.sh", "Evaluate a checkpoint", "Model evaluation (checkpoint)",
+            "Run the model with a checkpoint on chosen sequences / frames / split SHAs and open the result in the "
+            "workbench (Detections, FP / FN Investigation, FP Backtrace, Sparse Internals, ...). One capture, no "
+            "validation stages. Level explain records everything the FP Backtrace needs.",
+            (Param("EVAL_CONFIG", "Config", "config", CONFIGS[0], choices=CONFIGS,
+                   help="ground-truth configs default to GT_CHECKPOINT_PATH, others to TRIFOCAL_CHECKPOINT_PATH"),
+             Param("EVAL_CHECKPOINT_PATH", "Checkpoint", "file", "",
+                   help="empty = TRIFOCAL_CHECKPOINT_PATH / GT_CHECKPOINT_PATH from env.local.sh, by config"),
+             Param("EVAL_DATA", "Data", "choice", "remote", choices=("remote", "local"),
+                   help="remote = the config's dataset_basepath; local = its local_dataset_basepath (or Local data "
+                        "root)"),
+             Param("EVAL_SPLIT", "Split", "split", "TEST", choices=SPLITS, help="local test data: TINY_VAL"),
+             Param("EVAL_SEQUENCES", "Sequences", "sequences", "1",
+                   help="a number (the first N sequences) or comma-separated names"),
+             Param("EVAL_FRAMES", "Frames per sequence", "int", "20"),
+             _P_SHA,
+             Param("EVAL_LEVEL", "Capture level", "choice", "explain", choices=LEVELS,
+                   help="explain: everything the FP Backtrace and Sparse Internals need; detailed / standard: "
+                        "smaller and faster"),
+             Param("LOCAL_DATA_ROOT", "Local data root", "dir", "", advanced=True,
+                   help="with Data = local: replaces the config's local_dataset_basepath"),
+             _P_PY, _P_HB), _GPU, "minutes", "detections"),
     Command("quick_trifocal_remote", "20_quick_trifocal_remote.sh", "Quick validation, trifocal, remote",
             "Model validation (checkpoint)", "S0-S2: the checkpoint loads, remote frames iterate, capture works.",
-            (_P_TRI, _P_RSPLIT, _P_VSEQ, _P_VFRAMES, _P_PY, _P_HB), _GPU, "minutes"),
+            (_P_TRI, _P_RSPLIT, _P_VSEQ, _P_VFRAMES, _P_SHA, _P_PY, _P_HB), _GPU, "minutes"),
     Command("quick_trifocal_local", "22_quick_trifocal_local.sh", "Quick validation, trifocal, local",
             "Model validation (checkpoint)", "S0-S2 on the config's local data.",
             (_P_TRI, _P_LSPLIT, Param("LOCAL_DATA_ROOT_TRIFOCAL", "Local data root", "dir", "",
                                       help="optional: replaces the config's local path"), _P_VSEQ, _P_VFRAMES,
-             _P_PY, _P_HB),
+             _P_SHA, _P_PY, _P_HB),
             _GPU, "minutes"),
     Command("full_trifocal_remote", "21_full_trifocal_remote.sh", "Full validation, trifocal, remote",
             "Model validation (checkpoint)", "All stages on remote data plus the report zip.",
-            (_P_TRI, _P_RSPLIT, _P_VSEQ, _P_VFRAMES, _P_PY, _P_HB), _GPU, "1-2 h on an A6000"),
+            (_P_TRI, _P_RSPLIT, _P_VSEQ, _P_VFRAMES, _P_SHA, _P_PY, _P_HB), _GPU, "1-2 h on an A6000"),
     Command("stage_rerun", "40_stage_rerun.sh", "Re-run stages, trifocal, remote", "Model validation (checkpoint)",
             "Re-run single validation stages after a fix.",
             (Param("ARG:1", "Stages", "stages", "S3", required=True, help="e.g. S3 or S3,S5"), _P_TRI, _P_RSPLIT,
-             _P_VSEQ, _P_VFRAMES, _P_PY, _P_HB), _GPU, "minutes"),
+             _P_VSEQ, _P_VFRAMES, _P_SHA, _P_PY, _P_HB), _GPU, "minutes"),
     Command("quick_gt_testdata", "30_quick_gt_local_testdata.sh", "Quick validation, GT, local test data",
             "Model validation (checkpoint)", "S0-S2 with the GT model on the 20-frame test data (prepare it first).",
-            (_P_GT, _P_TESTDATA, _P_VSEQ, _P_VFRAMES, _P_PY, _P_HB), _GPU, "minutes"),
+            (_P_GT, _P_TESTDATA, _P_VSEQ, _P_VFRAMES, _P_SHA, _P_PY, _P_HB), _GPU, "minutes"),
     Command("full_gt_remote", "31_full_gt_remote.sh", "Full validation, GT, remote", "Model validation (checkpoint)",
             "All stages with the GT model on remote data plus the report zip.",
-            (_P_GT, _P_RSPLIT, _P_VSEQ, _P_VFRAMES, _P_PY, _P_HB), _GPU, "~2 h on an A6000"),
+            (_P_GT, _P_RSPLIT, _P_VSEQ, _P_VFRAMES, _P_SHA, _P_PY, _P_HB), _GPU, "~2 h on an A6000"),
     Command("dry_run", "00_dry_run.sh", "Dry run", "Setup and checks",
             "Checks the environment and prints what every stage would run (no GPU).", (_P_HB,), (), "~2 min"),
     Command("dry_run_trifocal", "01_dry_run_trifocal.sh", "Dry run, trifocal, remote", "Setup and checks",
@@ -297,6 +325,14 @@ class Launcher:
                 raise BadRequest(f"{p.label}: a number or comma-separated sequence names")
         elif k == "bool":
             v = "1" if v.lower() in ("1", "true", "yes", "on") else ""
+        elif k == "choice":
+            if v not in p.choices:
+                raise BadRequest(f"{p.label}: one of {', '.join(p.choices)}")
+        elif k == "sha":
+            items = [x.strip() for x in v.replace(";", ",").replace(" ", ",").split(",") if x.strip()]
+            if not items or not all(re.fullmatch(r"[0-9A-Za-z_-]{7,128}", x) for x in items):
+                raise BadRequest(f"{p.label}: comma-separated SHAs (7-128 letters, digits, - or _)")
+            v = ",".join(dict.fromkeys(items))
         elif k == "stages":
             v = v.upper().replace(" ", "")
             if not re.fullmatch(r"S\d{1,2}(,S\d{1,2}){0,15}", v):
@@ -412,6 +448,7 @@ class Launcher:
         row["command"] = cmd.id if cmd else None
         row["title"] = cmd.title if cmd else script
         row["gpu"] = bool(cmd and "gpu" in cmd.needs)
+        row["opens"] = (cmd.opens if cmd else "") or "player"
         pid = pgid = None
         try:
             with open(os.path.join(d, "pid"), encoding="utf-8") as f:
@@ -458,7 +495,7 @@ class Launcher:
         row["plan"] = plans[-1].split("plan: ", 1)[1][:200] if plans else ""
         fm = re.findall(r"frames written: (\d+)", tail)
         row["frames_written"] = int(fm[-1]) if fm else None
-        om = re.findall(r"Sensor Player tab, run (\S+)", tail)
+        om = re.findall(r"open it: .*? tab, run (\S+)", tail)
         row["export_run"] = om[-1] if om else None
         if row["export_run"] is None:
             lm = re.findall(r"--run_id (\S+)|--run-id (\S+)", _read_head(os.path.join(d, "command.txt")))
@@ -466,6 +503,7 @@ class Launcher:
                 cand = a or b
                 if cand and os.path.isfile(os.path.join(self.export_runs_dir(), cand, "manifest.json")):
                     row["export_run"] = cand
+        row["captures"] = [c["name"] for c in self.validation_captures(d)]
         rep = os.path.join(d, "report")
         files = []
         if os.path.isdir(rep):
@@ -506,6 +544,55 @@ class Launcher:
                          "status": "starting" if rc is None else ("ok" if rc == 0 else "failed"), "exit_code": rc,
                          "output": _tail(j.out_path, 4000)})
         return {"runs": rows, "jobs": jobs, "root": root, "now": time.time()}
+
+    # ------------------------------------------------------------ validation captures in the workbench
+    def validation_captures(self, d: str) -> list[dict]:
+        """Bundles a validation run wrote to its work folder (logged as "work folder: <path>"), newest layout:
+        <work>/<capture>/manifest.json; internal ones (``_*``) are left out."""
+        m = re.search(r"work folder:\s+(\S+)", _read_head(os.path.join(d, "log.txt"), 65536))
+        if not m or not os.path.isdir(m.group(1)):
+            return []
+        work = os.path.realpath(m.group(1))
+        out = []
+        try:
+            names = sorted(os.listdir(work))
+        except OSError:
+            return []
+        for n in names:
+            if n.startswith(("_", ".")) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,60}", n):
+                continue
+            if os.path.isfile(os.path.join(work, n, "manifest.json")):
+                out.append({"name": n, "path": os.path.join(work, n), "work": work})
+        return out
+
+    def open_capture(self, name: str, capture: str) -> dict:
+        """Make a validation capture a workbench run: a link artifacts/runs/<work folder name>.<capture> -> the
+        capture (nothing is copied; the link is skipped by the store once the capture is deleted)."""
+        d = self.resolve_run(name)
+        cap = next((c for c in self.validation_captures(d) if c["name"] == capture), None)
+        if cap is None:
+            raise NotFound(f"run {name} has no capture {capture!r}")
+        run_id = f"{os.path.basename(cap['work'])}.{capture}"[:128]
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", run_id):
+            raise BadRequest(f"cannot name the capture {run_id!r}")
+        runs = self.export_runs_dir()
+        os.makedirs(runs, exist_ok=True)
+        link = os.path.join(runs, run_id)
+        target = os.path.realpath(cap["path"])
+        if os.path.realpath(link) == target and os.path.isfile(os.path.join(link, "manifest.json")):
+            return {"run_id": run_id, "linked": False}
+        if os.path.lexists(link):
+            if not os.path.islink(link):
+                raise BadRequest(f"artifacts/runs/{run_id} exists and is not a link; not replacing it")
+            os.unlink(link)
+        if os.path.realpath(os.path.dirname(target)) == os.path.realpath(runs) and os.path.basename(target) == run_id:
+            return {"run_id": run_id, "linked": False}
+        try:
+            os.symlink(target, link, target_is_directory=True)
+        except OSError as e:
+            raise BadRequest(f"could not link the capture into artifacts/runs ({e}); use "
+                             f"sh commands/61_workbench_validation.sh instead") from e
+        return {"run_id": run_id, "linked": True}
 
     def resolve_run(self, name: str) -> str:
         if not isinstance(name, str) or not RUN_NAME_RE.match(name):

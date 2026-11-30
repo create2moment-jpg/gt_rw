@@ -57,4 +57,6 @@ export class LauncherApi {
   stop(run) { return this.call('POST', 'stop', { run }); }
   processes() { return this.call('GET', 'processes'); }
   stopStale() { return this.call('POST', 'processes/stop_stale', {}); }
+  /** @param {string} run @param {string} capture */
+  openCapture(run, capture) { return this.call('POST', 'open_capture', { run, capture }); }
 }

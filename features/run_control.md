@@ -25,6 +25,12 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py`,
 - **Sequences and frames** are options of every command that reads data: the sensor exports (`SENSOR_SEQUENCES`,
   `SENSOR_FRAMES`) and the validations (`VAL_SEQUENCES`, `VAL_FRAMES`, per data capture). The runs list shows the
   capture's latest `frame k/N · sequence i/n` line, and the log header shows its plan.
+- **Evaluate a checkpoint** (`25_eval_capture.sh`): config, checkpoint, remote / local data, split, sequences,
+  frames, split SHAs and capture level. The result opens in Detections with the **Open** button.
+- **Split SHA(s)** on every command that reads Loomy data: only the recordings of those split SHAs (`split_hash` of
+  the dataset index, as in the Loomy browser); the config's own recording filters still apply first.
+- **Validation captures**: a validation run's **open a capture** menu links a capture into `artifacts/runs` as
+  `<validation id>.<capture>` (a symbolic link, nothing copied) and opens it in Detections.
 - **One GPU run at a time** by default: starting a second GPU command asks first (two runs share the GPU memory).
 - **Progress**: status, elapsed time, frames written and the last heartbeat or log line per run; the log follows new
   lines and colours errors, warnings and heartbeats.

@@ -55,6 +55,8 @@ def data_argv(r: Runner, *, config: str | None = None, checkpoint: str | bool | 
         argv += ["--dataset_name", str(opt(r, "dataset_name"))]
     if opt(r, "allow_data_read_from_reference"):
         argv += ["--allow_data_read_from_reference"]
+    if opt(r, "split_sha"):
+        argv += ["--split_sha", str(opt(r, "split_sha"))]
     if opt(r, "overrides"):
         argv += ["--overrides", *opt(r, "overrides")]
     return argv

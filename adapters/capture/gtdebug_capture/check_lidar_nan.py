@@ -138,6 +138,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--overrides", nargs="*", default=[])
     p.add_argument("--num_workers", type=int, default=0)
     p.add_argument("--allow_data_read_from_reference", action="store_true")
+    p.add_argument("--split_sha", "--split-sha", dest="split_sha", action="append", default=None,
+                   help="evaluate only recordings of these Loomy split SHAs (split_hash; full or a unique prefix of >= 7 chars); comma-separated or repeated. The config's own recording filters stay in force")
     p.add_argument("--out", default=None, help="report dir (default <workspace>/artifacts/checks/f58_<timestamp>)")
     a = p.parse_args(argv)
     # fields expected by run_capture.build_config / iterate_batches

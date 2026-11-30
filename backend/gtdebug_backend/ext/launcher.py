@@ -14,6 +14,8 @@ Routes
                                    then SIGKILL (in the background); never the workbench's own group
   GET  processes                   output of commands/95_processes.sh (every process of this workspace)
   POST processes/stop_stale        95_processes.sh stop stale
+  POST open_capture                {"run", "capture"} -> a validation capture becomes a workbench run (a link
+                                   artifacts/runs/<work folder>.<capture>) -> {"run_id"}
 
 Safety (request_guard): every route needs a Host of the bound loopback address; POST needs JSON and, when the
 browser sends an Origin, a loopback origin. Starting and stopping need a loopback-bound server (127.0.0.1 / ::1,
@@ -124,4 +126,6 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
         return lc.stop(str(b.get("run") or ""))
     if route == "processes/stop_stale":
         return lc.processes("stop_stale")
+    if route == "open_capture":
+        return lc.open_capture(str(b.get("run") or ""), str(b.get("capture") or ""))
     raise NotFound(f"no route POST /api/x/launcher/{route}")

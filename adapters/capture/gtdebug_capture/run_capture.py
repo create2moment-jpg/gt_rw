@@ -119,6 +119,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="comma-separated sequence names to keep, or an integer = first N sequences")
     p.add_argument("--max_frames", type=int, default=None, help="max frames per sequence (from its start)")
     p.add_argument("--max_total_frames", type=int, default=None)
+    p.add_argument("--split_sha", "--split-sha", dest="split_sha", action="append", default=None,
+                   help="evaluate only recordings of these Loomy split SHAs (split_hash; full or a unique prefix of >= 7 chars); comma-separated or repeated. The config's own recording filters stay in force")
     p.add_argument("--progress-every", "--progress_every", dest="progress_every", type=int, default=1,
                    help="print a timestamped progress line every N frames (0 = phases only)")
     p.add_argument("--max-wall-s", "--max_wall_s", dest="max_wall_s", type=float, default=None,
@@ -276,6 +278,13 @@ def build_config(args: argparse.Namespace, run_dir: Path, reference: Path) -> tu
     config = OmegaConf.to_object(config)
     config.finalize()
     progress(f"config {args.config_name} built; {describe_data_source(config)}")
+    shas = split_shas(args)
+    if shas:
+        from . import split_filter
+
+        note = split_filter.install(config, shas)
+        notes.append(note)
+        progress(f"data filter: {note}")
 
     # eval-path adjustments (same as loomy_browser/utilities.py:485-487 and inference_backends.py:49-51)
     from xcontract.data.definitions.usage import Usage
@@ -464,12 +473,26 @@ def iterate_batches(config: Any, args: argparse.Namespace):
             yield seq_name, frame_idx, batch
             if args.max_total_frames is not None and total >= args.max_total_frames:
                 break
+        if total == 0 and split_shas(args):
+            progress(f"no frames: no recording of split {args.split} matches split SHA(s) "
+                     f"{','.join(split_shas(args))} (check the split / dataset version, or use a longer SHA "
+                     "prefix); the split-filter lines above show the recordings before / after")
     finally:
         with contextlib.suppress(Exception):
             dm.teardown("predict")
 
 
 _T0 = time.monotonic()
+
+
+def split_shas(args: argparse.Namespace) -> list[str]:
+    """The --split_sha values (comma-separated or repeated), checked; [] when not given."""
+    from .split_filter import parse_shas
+
+    try:
+        return parse_shas(getattr(args, "split_sha", None))
+    except ValueError as e:
+        raise SystemExit(f"--split_sha: {e}") from e
 
 
 def plan_total(n_seq: int | None, max_frames: int | None, max_total: int | None) -> int | None:
@@ -772,6 +795,8 @@ def main(argv: list[str] | None = None) -> int:
                 "reference_baseline_manifest_sha256": (latest_baseline_manifest_sha256(layout.config_root)
                                                         if layout.config_root else None),
                 "capture_level": args.level,
+                "split": args.split,
+                "split_shas": split_shas(args) or None,
                 "capture_code_version": CAPTURE_CODE_VERSION,
                 "notes": "",
             },

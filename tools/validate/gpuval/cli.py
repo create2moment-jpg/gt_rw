@@ -53,6 +53,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    "the workspace, adapters/capture/README.md setup step 4)")
     m.add_argument("--dataset-name", dest="dataset_name", default=None)
     m.add_argument("--split", default="TINY_VAL", help="xtorch Usage member (TINY_VAL = tiny_test)")
+    m.add_argument("--split-sha", dest="split_sha", default=None,
+                   help="evaluate only recordings of these Loomy split SHAs (split_hash; comma-separated, full or a "
+                        "unique prefix of >= 7 chars); passed to every capture and data probe")
     m.add_argument("--allow-data-read-from-reference", dest="allow_data_read_from_reference", action="store_true")
     m.add_argument("--config-1v5r", dest="config_1v5r", default=None, help="a 1v5r config (E4, R3, S6, S1 rate)")
     m.add_argument("--checkpoint-1v5r", dest="checkpoint_1v5r", default=None)
@@ -250,7 +253,9 @@ def main(argv: list[str] | None = None) -> int:
     est = estimate([s for s in stages if s.id in selected], a.quick)
     runner.log(f"stages: {', '.join(s.id for s in stages if s.id in selected)}; A6000 estimate {est:.0f} min"
                f"{' (dry-run: S0, S8, S9 only)' if a.dry_run else ''}")
-    runner.log(f"data: config {a.config_name}, split {a.split}; per data capture {a.sequences} sequence(s) x up to "
+    runner.log(f"data: config {a.config_name}, split {a.split}"
+               f"{f', split SHA(s) {a.split_sha}' if a.split_sha else ''}; per data capture {a.sequences} "
+               f"sequence(s) x up to "
                f"{a.frames} frames{' (--quick caps the frames per stage)' if a.quick else ''}")
     with contextlib.suppress(ValueError, AttributeError):   # SIGTERM behaves like Ctrl-C (partial report)
         signal.signal(signal.SIGTERM, _sigterm)

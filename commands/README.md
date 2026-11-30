@@ -71,6 +71,38 @@ Loomy reads the paths of the config you name (`--config-name` / `SENSOR_CONFIG`)
 | `55_fix_bundle_classes.sh <run id>` | nothing | Repairs GT class ids in an already exported run (the "422 schema_error gt[i].cls" message) |
 | `60_workbench.sh` | nothing | Starts the workbench. Open the Sensor Player tab and pick the exported run. Prints the SSH command for laptop viewing |
 
+## With a checkpoint: evaluate the model and look at it
+
+`25_eval_capture.sh` runs the model with a checkpoint on the data you choose and writes one capture to
+`artifacts/runs/<run id>`. The workbench lists it right away: Detections, FP / FN Investigation, FP Backtrace,
+Sparse Internals, Queries, Tracking. There are no validation stages; this is the run for looking at what the model
+does. Options, in `env.local.sh`, on the command line or in the Run Control form:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `EVAL_CONFIG` | 1v5r trifocal | config; `*ground_truth*` configs use `GT_CHECKPOINT_PATH` |
+| `EVAL_CHECKPOINT_PATH` | `TRIFOCAL_CHECKPOINT_PATH` / `GT_CHECKPOINT_PATH` | checkpoint |
+| `EVAL_DATA` | `remote` | `remote` (the config's `dataset_basepath`) or `local` (`local_dataset_basepath`, or `LOCAL_DATA_ROOT`) |
+| `EVAL_SPLIT` | `TEST` | split (local test data: `TINY_VAL`) |
+| `EVAL_SEQUENCES`, `EVAL_FRAMES` | 1, 20 | sequences (number or names) and frames per sequence |
+| `EVAL_LEVEL` | `explain` | `explain` records everything the FP Backtrace needs; `detailed` / `standard` are smaller |
+| `SPLIT_SHA` | (whole split) | only these Loomy split SHAs, see below |
+
+```sh
+EVAL_SEQUENCES=3 EVAL_FRAMES=40 SPLIT_SHA=a1b2c3d sh commands/25_eval_capture.sh
+```
+
+## Only some Loomy splits: split SHA
+
+In a Loomy dataset index every recording has a `split_hash`, the split SHA that the Loomy browser and exports show.
+`SPLIT_SHA` (comma-separated, full SHA or a unique prefix of at least 7 characters) restricts a run to those
+recordings. It works for the sensor exports (51/52), the data checks (53), the evaluation (25) and every validation
+(20/21/22/30/31/40), and in the Run Control form as "Split SHA(s)". The capture puts a filter on each of the
+config's task iterators: the config's own recording filter (for example the GT config's manual / auto label rules)
+runs first, then only the matching split SHAs stay. The log shows the recordings before and after, and the bundle
+manifest records the SHAs. A SHA that is not in the chosen split and dataset version gives no frames, with a message
+saying so.
+
 ## With a checkpoint: validate the model
 
 | Script | Data | What it does |
@@ -81,6 +113,10 @@ Loomy reads the paths of the config you name (`--config-name` / `SENSOR_CONFIG`)
 | `30_quick_gt_local_testdata.sh` | local test data | S0-S2 with the GT model (run `10_prepare_local_testdata.sh` first) |
 | `31_full_gt_remote.sh` | remote | Full validation, GT model, plus the report zip |
 | `40_stage_rerun.sh S3` | remote | Re-run single stages after a fix |
+
+To look at a validation run's captures (r0_standard, explain_fp32, ...), use the run's **open a capture** menu in Run
+Control. It links the capture into `artifacts/runs` as `<validation id>.<capture>` and opens it in Detections; nothing is
+copied. From a terminal, `61_workbench_validation.sh` still starts a second workbench on the validation folder.
 
 Sequences and frames: each data capture of a validation takes `VAL_SEQUENCES` sequences (default 1; a number or
 comma-separated names) with `VAL_FRAMES` frames each (default 20; `--quick` lowers it per stage). Set them in

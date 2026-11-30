@@ -80,3 +80,12 @@ def test_sequences_option_default_and_value():
     assert cli.parse_args(["--dry-run"]).sequences == "1"
     assert cli.parse_args(["--dry-run", "--sequences", "3", "--frames", "40"]).sequences == "3"
     assert cli.parse_args(["--dry-run", "--sequences", "a,b"]).sequences == "a,b"
+
+
+def test_split_sha_reaches_every_data_command():
+    from gpuval.stages import common  # pyrefly: ignore[missing-import]
+    a = cli.parse_args(["--dry-run", "--split-sha", "abcdef1,0123456"])
+    assert a.split_sha == "abcdef1,0123456"
+    argv = common.data_argv(type("R", (), {"s": a})())
+    assert argv[argv.index("--split_sha") + 1] == "abcdef1,0123456"
+    assert "--split_sha" not in common.data_argv(type("R", (), {"s": cli.parse_args(["--dry-run"])})())

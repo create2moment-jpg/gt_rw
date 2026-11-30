@@ -65,6 +65,8 @@ def capture_argv(a: Any, extra: list[str] | None = None) -> list[str]:
         argv += ["--dataset_name", a.dataset_name]
     if getattr(a, "allow_data_read_from_reference", False):
         argv += ["--allow_data_read_from_reference"]
+    if getattr(a, "split_sha", None):
+        argv += ["--split_sha", a.split_sha]
     if getattr(a, "overrides", None):
         argv += ["--overrides", *a.overrides]
     return argv + list(extra or [])
@@ -80,3 +82,4 @@ def add_common(ap: Any) -> None:
     ap.add_argument("--checkpoint", default=None)
     ap.add_argument("--allow_data_read_from_reference", action="store_true")
     ap.add_argument("--overrides", nargs="*", action="extend", default=[])  # repeated flags accumulate
+    ap.add_argument("--split_sha", default=None, help="Loomy split SHA(s), comma-separated")

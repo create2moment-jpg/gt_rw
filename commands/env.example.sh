@@ -15,6 +15,19 @@ export REMOTE_SPLIT="TEST"          # split for the remote commands
 export LOCAL_SPLIT="TINY_VAL"       # split for the local commands (tiny_test)
 # export LOCAL_DATA_ROOT="artifacts/data/dyo_ground_truth_loomy"   # optional: replace the config's local path
 
+# --- only some Loomy splits (split SHA = split_hash of the dataset index, as in the Loomy browser):
+#     sensor export, data checks, validation and evaluation then read only those recordings
+# export SPLIT_SHA="0123abc,4567def"   # comma-separated; full SHA or a unique prefix of >= 7 characters
+
+# --- evaluate a checkpoint (25_eval_capture.sh): one capture to look at in the workbench
+# export EVAL_CONFIG="sparse_detection_temporal_1v5r_loomy_trifocal"
+# export EVAL_CHECKPOINT_PATH=""      # default: TRIFOCAL_CHECKPOINT_PATH / GT_CHECKPOINT_PATH by config
+# export EVAL_DATA="remote"           # remote | local
+# export EVAL_SPLIT="TEST"            # local test data: TINY_VAL
+# export EVAL_SEQUENCES="1"
+# export EVAL_FRAMES="20"
+# export EVAL_LEVEL="explain"         # explain (FP Backtrace) | detailed | standard | minimal | full
+
 # --- sensor-only commands (no checkpoint)
 export SENSOR_CONFIG="sparse_detection_temporal_1v5r_loomy_trifocal"   # or sparse_detection_temporal_ground_truth_loomy
 export SENSOR_SEQUENCES="1"         # sequences to export: a number (the first N) or comma-separated names;

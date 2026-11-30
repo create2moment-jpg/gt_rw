@@ -10,6 +10,7 @@ if [ $# -lt 1 ]; then
 fi
 STAGES="$1"
 shift
+if [ -n "${SPLIT_SHA:-}" ]; then set -- --split-sha "$SPLIT_SHA" "$@"; fi   # only these Loomy split SHAs
 run_validation --stages "$STAGES" \
   --config-name sparse_detection_temporal_1v5r_loomy_trifocal \
   --sequences "${VAL_SEQUENCES:-1}" --frames "${VAL_FRAMES:-20}" \

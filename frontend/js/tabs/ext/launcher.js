@@ -112,6 +112,9 @@ export function mount(root, ctx) {
     /** @type {HTMLElement} */ let input;
     if (p.kind === 'bool') {
       input = h('input', { id, type: 'checkbox', checked: v[p.name] === '1', onchange: (/** @type {Event} */ e) => set(/** @type {HTMLInputElement} */ (e.target).checked ? '1' : '') });
+    } else if (p.kind === 'choice') {
+      input = h('select', { id, class: 'select', value: v[p.name] || p.default || '', onchange: (/** @type {Event} */ e) => set(/** @type {HTMLSelectElement} */ (e.target).value) },
+        (p.choices || []).map((/** @type {string} */ x) => h('option', { value: x }, x)));
     } else if (p.kind === 'run') {
       const runs = (cat.export_runs || []);
       input = h('select', { id, class: 'select', value: v[p.name] || '', onchange: (/** @type {Event} */ e) => set(/** @type {HTMLSelectElement} */ (e.target).value) },
@@ -266,7 +269,7 @@ export function mount(root, ctx) {
         h('td', { class: 'mono' }, r.group ?? '—'),
         h('td', { class: 'lc-actions' },
           si.live && !r.is_workbench && r.group ? h('button', { class: 'btn btn-sm rs-danger', onclick: (/** @type {Event} */ e) => { e.stopPropagation(); stopRun(r); } }, 'Stop') : null,
-          r.export_run ? h('button', { class: 'btn btn-sm', title: `open run ${r.export_run} in the Sensor Player`, onclick: (/** @type {Event} */ e) => { e.stopPropagation(); openPlayer(r.export_run); } }, 'Open') : null));
+          r.export_run ? h('button', { class: 'btn btn-sm', title: `open run ${r.export_run} (${tabName(r.opens)})`, onclick: (/** @type {Event} */ e) => { e.stopPropagation(); openRun(r.export_run, r.opens); } }, 'Open') : null));
     });
     runsHost.append(h('table', { class: 'tbl lc-table' },
       h('thead', null, h('tr', null, ['Status', 'Command', 'Started', 'Time', 'Progress', 'Group', ''].map((x) => h('th', null, x)))),
@@ -286,7 +289,20 @@ export function mount(root, ctx) {
   };
 
   /** @param {string} run */
-  const openPlayer = (run) => { ctx.bus.emit('runs-refresh', { run, tab: 'player' }); };
+  /** @param {string} run @param {string} [tab] the tab the command's result belongs to (catalog `opens`) */
+  const openRun = (run, tab) => { ctx.bus.emit('runs-refresh', { run, tab: tab || 'player' }); };
+  /** @param {string} [tab] */
+  const tabName = (tab) => ({ player: 'Sensor Player', detections: 'Detections' })[/** @type {'player'} */ (tab || 'player')] || tab || 'Sensor Player';
+  /** A validation capture becomes a workbench run (a link in artifacts/runs), then opens in Detections. @param {any} r @param {string} capture */
+  const openCapture = async (r, capture) => {
+    try {
+      const res = await api.openCapture(r.name, capture);
+      toast(`opening ${res.run_id}`);
+      openRun(res.run_id, 'detections');
+    } catch (err) {
+      toast(/** @type {any} */ (err).message, 'error');
+    }
+  };
 
   // ------------------------------------------------------------------ log
   /** @param {string} name */
@@ -306,7 +322,7 @@ export function mount(root, ctx) {
   const renderLogHead = () => {
     const r = currentRow();
     // rebuilt only when it changes: the 2 s poll must not close the report menu or move a button under the mouse
-    const sig = r ? [r.name, r.status, r.group, r.export_run, r.plan, (r.report_files || []).join('|')].join(';') : '';
+    const sig = r ? [r.name, r.status, r.group, r.export_run, r.plan, (r.report_files || []).join('|'), (r.captures || []).join('|')].join(';') : '';
     if (logHead.dataset.sig === sig && logHead.childNodes.length) return;
     logHead.dataset.sig = sig;
     clear(logHead);
@@ -315,7 +331,12 @@ export function mount(root, ctx) {
     put(logHead, badge(si.label, si.kind), h('span', { class: 'mono lc-runname' }, ` ${r.name}`),
       r.group ? h('span', { class: 'lc-why' }, ` · group ${r.group}`) : null,
       r.plan ? h('span', { class: 'lc-why', title: 'what the capture will process' }, ` · plan: ${r.plan}`) : null,
-      r.export_run ? h('button', { class: 'btn btn-sm', onclick: () => openPlayer(r.export_run) }, `Open ${r.export_run} in Sensor Player`) : null,
+      r.export_run ? h('button', { class: 'btn btn-sm', onclick: () => openRun(r.export_run, r.opens) }, `Open ${r.export_run} in ${tabName(r.opens)}`) : null,
+      (r.captures || []).length ? h('select', { class: 'select', title: 'captures of this validation run: open one in the workbench (Detections, FP Backtrace, ...)', onchange: (/** @type {Event} */ e) => {
+        const c = /** @type {HTMLSelectElement} */ (e.target).value;
+        /** @type {HTMLSelectElement} */ (e.target).value = '';
+        if (c) openCapture(r, c);
+      } }, h('option', { value: '' }, `open a capture (${r.captures.length})…`), r.captures.map((/** @type {string} */ c) => h('option', { value: c }, c))) : null,
       (r.report_files || []).length ? h('select', { class: 'select', title: 'validation report files', onchange: (/** @type {Event} */ e) => {
         const p = /** @type {HTMLSelectElement} */ (e.target).value;
         if (p) window.open(api.url('file', { run: r.name, path: p }), '_blank', 'noopener');
