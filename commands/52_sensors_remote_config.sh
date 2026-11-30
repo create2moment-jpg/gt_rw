@@ -7,6 +7,6 @@ use_model_python
 CONFIG="${SENSOR_CONFIG:-sparse_detection_temporal_1v5r_loomy_trifocal}"
 RUN_ID="${SENSOR_RUN_ID:-sensors_remote_$(date +%Y%m%dT%H%M%S)}"
 capture --no-model --config_name "$CONFIG" --split "${REMOTE_SPLIT:-TEST}" \
-  --max_frames "${SENSOR_FRAMES:-20}" --run_id "$RUN_ID" \
+  --sequences "${SENSOR_SEQUENCES:-1}" --max_frames "${SENSOR_FRAMES:-20}" --run_id "$RUN_ID" \
   --overrides loomy_data_config.use_local_dataset=False "$@"
 echo "open it: sh commands/60_workbench.sh   then the Sensor Player tab, run $RUN_ID"
