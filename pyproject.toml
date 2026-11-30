@@ -6,7 +6,9 @@ version = "0.1.0"
 description = "GT Research Workspace: debugging workbench for the GT model"
 # The capture adapter runs in the model environment (Python 3.12); the workstation uses 3.13.
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "numpy>=2.5.5",
+]
 
 [dependency-groups]
 dev = [
