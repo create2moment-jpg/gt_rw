@@ -21,6 +21,10 @@ export SENSOR_SEQUENCES="1"         # sequences to export: a number (the first N
                                     # remove / comment out to export all sequences of the split
 export SENSOR_FRAMES="20"           # frames per sequence to export (from the sequence start)
 
+# --- export reuse: identical exports (config, split, data source, sequences, frames, capture version) are reused
+# instead of downloading again; set FORCE_EXPORT=1 for one fresh export
+# export FORCE_EXPORT=1
+
 # --- run folders: every command writes <root>/<date_time>_<script>/ with log.txt, command.txt, env.txt,
 #     exit_code (and the validation report / a link to the exported bundle); <root>/latest points to the newest
 # export COMMAND_RUNS_ROOT="/data/gt_workbench/command_runs"   # default <workspace>/artifacts/command_runs

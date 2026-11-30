@@ -143,6 +143,43 @@ logged() {
   return "$_rc"
 }
 
+# ---------------------------------------------------------------- export reuse (no download when nothing changed)
+# An export records its key in artifacts/runs/<run id>/.export_key; the same key later reuses that bundle.
+# The key holds everything that changes the data: config, split, data source, sequences, frames, extra arguments
+# and the capture code version (a capture change, e.g. camera export, forces a new export). FORCE_EXPORT=1 skips reuse.
+capture_version() {
+  sed -n 's/^CAPTURE_CODE_VERSION = "\(.*\)"/\1/p' "$WS/adapters/capture/gtdebug_capture/__init__.py" | head -1
+}
+
+find_export() {
+  [ -n "${FORCE_EXPORT:-}" ] && return 1
+  for _k in $(ls -t "$WS"/artifacts/runs/*/.export_key 2>/dev/null); do
+    [ "$(cat "$_k")" = "$1" ] || continue
+    _d="$(dirname "$_k")"
+    [ -f "$_d/manifest.json" ] || continue
+    if [ -f "$_d/progress.json" ] && grep -Eq '"state": *"(running|failed)"' "$_d/progress.json"; then continue; fi
+    basename "$_d"
+    return 0
+  done
+  return 1
+}
+
+# export_or_reuse KEY RUN_ID CAPTURE_ARGS...: reuse a finished export with KEY, else capture and record KEY
+export_or_reuse() {
+  _key="$1"
+  _new="$2"
+  shift 2
+  if _old="$(find_export "$_key")"; then
+    echo "reusing export $_old (same config, split, data source, sequences, frames, capture version): no download."
+    echo "  force a fresh export with: FORCE_EXPORT=1 sh $0"
+    EXPORT_RUN_ID="$_old"
+    return 0
+  fi
+  capture "$@"
+  printf '%s\n' "$_key" > "$WS/artifacts/runs/$_new/.export_key"
+  EXPORT_RUN_ID="$_new"
+}
+
 # same PYTHONPATH the validator gives its children: the reference */src packages + the workspace adapters
 capture() {
   _ref="$(reference_path)"

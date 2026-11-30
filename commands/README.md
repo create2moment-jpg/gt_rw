@@ -27,6 +27,13 @@ Every command creates `$COMMAND_RUNS_ROOT/<YYYYmmdd_HHMMSS>_<script>/`. The defa
 - `config/validation.local.toml` applies only when you call `tools/validate/run_validation.sh` or `validate_gpu.py`
   directly.
 
+## Export reuse: no download when nothing changed
+`51` / `52` record what each export contains (`artifacts/runs/<run id>/.export_key`): config, split, data source,
+sequences, frames, extra arguments and the capture code version. Asking for the same export again reuses that bundle
+(no Loomy / Azure download); a change in any of these, a newer capture version (e.g. the camera export), or
+`FORCE_EXPORT=1 sh commands/52_sensors_remote_config.sh` exports again. Failed or still-running exports are never
+reused. Exports made before this feature have no key and are exported once more.
+
 ## Where the data comes from: the config decides
 
 Loomy reads the paths of the config you name (`--config-name` / `SENSOR_CONFIG`), from that config's

@@ -11,5 +11,8 @@ set -- --no-model --config_name "$CONFIG" --split "${REMOTE_SPLIT:-TEST}" \
   --overrides loomy_data_config.use_local_dataset=False "$@"
 # only when set in env.local.sh: a number (the first N sequences) or comma-separated names; unset = all sequences
 if [ -n "${SENSOR_SEQUENCES:-}" ]; then set -- "$@" --sequences "$SENSOR_SEQUENCES"; fi
-capture "$@"
-echo "open it: sh commands/60_workbench.sh   then the Sensor Player tab, run $RUN_ID"
+# reuse an identical earlier export instead of downloading again (FORCE_EXPORT=1 to re-download)
+KEY="sensors|remote|$CONFIG|split=${REMOTE_SPLIT:-TEST}|seq=${SENSOR_SEQUENCES:-all}|frames=${SENSOR_FRAMES:-20}"
+KEY="$KEY|args=$(printf '%s ' "$@" | sed 's/--run_id [^ ]* //')|$(capture_version)"
+export_or_reuse "$KEY" "$RUN_ID" "$@"
+echo "open it: sh commands/60_workbench.sh   then the Sensor Player tab, run $EXPORT_RUN_ID"
