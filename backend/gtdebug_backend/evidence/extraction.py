@@ -318,59 +318,40 @@ class BundleStateExtractor:
                 "point_grid_cell_m": self.p.point_grid_cell_m}
 
     # ---- dataset state
-    def extract_dataset(self, src: SourceBundle) -> dict[str, list[dict]]:
+    def extract_dataset(self, src: SourceBundle, scene_hashes: dict | None = None,
+                        workers: int = 1) -> dict[str, list[dict]]:
+        """Scene / frame / object / track state. The per-frame part (sensor point indexes, per-object geometry and
+        point counts) runs on a process pool when ``workers > 1`` (W31); keys and temporal context are assigned in
+        frame order afterwards, so the result equals the serial one. ``scene_hashes``: {(seq, index): hash} already
+        computed by the materialiser (else hashed here)."""
+        from ..stages import stage
         classes = src.classes()
         cams = src.camera_ids()
         frames_out, objs_out, scenes_out = [], [], []
         obj_key = 0
         seq_meta = {s["id"]: s for s in src.manifest().get("sequences", [])}
-        for seq in src.sequences():
-            idxs = src.frame_indices(seq)
-            frs = [src.frame(seq, i) for i in idxs]
-            ts = [(_ts_ns(f, i) or 0) / 1e9 for i, f in zip(idxs, frs)]
-            kin = ego_kinematics(ts, [f.get("ego_pose") for f in frs])
+        items: list[tuple] = []
+        per_seq: list[tuple] = []
+        with stage("derive", "ego kinematics"):
+            for seq in src.sequences():
+                idxs = src.frame_indices(seq)
+                frs = [src.frame(seq, i) for i in idxs]
+                ts = [(_ts_ns(f, i) or 0) / 1e9 for i, f in zip(idxs, frs)]
+                kin = ego_kinematics(ts, [f.get("ego_pose") for f in frs])
+                per_seq.append((seq, idxs, ts, len(items)))
+                for pos, index in enumerate(idxs):
+                    items.append((seq, index, pos, ts[pos], ts[pos - 1] if pos > 0 else None, ts[0], kin[pos],
+                                  (scene_hashes or {}).get((seq, index))))
+        with stage("derive", f"dataset state {len(items)} frames"):
+            res = _map_frames(src, "dataset", items, workers, (self.p, cams, classes))
+        for k, (seq, idxs, ts, first) in enumerate(per_seq):
             seq_objs: list[dict] = []
-            for pos, (index, fr) in enumerate(zip(idxs, frs)):
-                sens = FrameSensors(src.sensor_points(seq, index), self.p.point_grid_cell_m)
-                cam = CameraModel(fr, cams)
-                gts = sorted(fr["gt"], key=lambda g: g["id"])
-                real = [g for g in gts if not g.get("ignore")]
-                occ = dict(zip([id(g) for g in real], occlusion_fractions(real)))
-                interval = ts[pos] - ts[pos - 1] if pos > 0 else None
-                frow = {"seq_id": seq, "frame_index": index, "frame_pos": pos, "timestamp_ns": _ts_ns(fr, index),
-                        "timestamp_s": _r(ts[pos], 6), "frame_interval_s": _r(interval, 6),
-                        "sampling_frequency_hz": _r(1.0 / interval, 4) if interval else None,
-                        "temporal_window_frames": pos + 1, "temporal_window_seconds": _r(ts[pos] - ts[0], 6),
-                        **kin[pos],
-                        "num_gt": len(real), "num_gt_ignored": len(gts) - len(real),
-                        "num_gt_manual": sum(1 for g in gts if g.get("manual")),
-                        "num_cameras": len(fr.get("cameras") or []),
-                        "num_camera_images": sum(1 for c in fr.get("cameras") or [] if c.get("image")),
-                        "lidar_points_total": sens.lidar_total, "radar_points_total": sens.radar_total,
-                        "sensor_points_json": json.dumps(sens.counts, sort_keys=True) if sens.available else None,
-                        "scene_hash": src.scene_hash(seq, index)}
+            last = per_seq[k + 1][3] if k + 1 < len(per_seq) else len(items)
+            for frow, objs in res[first:last]:
                 frames_out.append(frow)
-                for g in gts:
+                for o in objs:
                     obj_key += 1
-                    cx, cy = g["center"][0], g["center"][1]
-                    others = [math.hypot(o["center"][0] - cx, o["center"][1] - cy) for o in real if o is not g]
-                    n_rad, rcs, dop = sens.radar_details(g)
-                    lid = sens.lidar_in(g)
-                    row = {"obj_key": obj_key, "seq_id": seq, "frame_index": index, "timestamp_s": _r(ts[pos], 6),
-                           "gt_id": g["id"], "track_id": g.get("track_id", -1),
-                           "class": classes[g["cls"]] if 0 <= g["cls"] < len(classes) else str(g["cls"]),
-                           "class_id": g["cls"], **_geom(g), **cam.flags(g["center"]), **cam.box_visibility(g),
-                           "occlusion_fraction": occ.get(id(g)) if not g.get("ignore") else None,
-                           "lidar_points_in_gt_box": lid, "radar_points_in_gt_box": n_rad,
-                           "radar_rcs_mean_dbsm": rcs, "radar_doppler_residual_m_s": dop,
-                           "nearby_gt_count": sum(1 for d in others if d <= self.p.density_radius_m),
-                           "nearest_gt_dist_m": _r(min(others)) if others else None,
-                           "ego_speed_m_s": kin[pos]["ego_speed_m_s"], "ego_accel_m_s2": kin[pos]["ego_accel_m_s2"],
-                           "ego_yaw_rate_deg_s": kin[pos]["ego_yaw_rate_deg_s"],
-                           "manual": int(bool(g.get("manual"))), "ignore": int(bool(g.get("ignore")))}
-                    cv = row["cams_visible"]
-                    row["visible"] = (None if cv is None and lid is None else int(bool(cv) or bool(lid)))
-                    seq_objs.append(row)
+                    seq_objs.append({"obj_key": obj_key, **o})
             _temporal_context(seq_objs)
             objs_out.extend(seq_objs)
             scenes_out.append((seq, idxs, ts, seq_meta.get(seq, {})))
@@ -380,42 +361,134 @@ class BundleStateExtractor:
 
     # ---- predictions
     def extract_predictions(self, src: SourceBundle, gt_classes: list[str], start_key: int = 1,
-                            frames: list[tuple[str, int]] | None = None) -> tuple[list[dict], list[dict]]:
-        """(prediction rows, model_frame rows). Class ids are mapped to the dataset class list by name."""
-        mcls = src.classes()
-        name_to_gt = {n: i for i, n in enumerate(gt_classes)}
-        cams = src.camera_ids()
+                            frames: list[tuple[str, int]] | None = None, workers: int = 1) -> tuple[list[dict], list[dict]]:
+        """(prediction rows, model_frame rows). Class ids are mapped to the dataset class list by name. Per-frame
+        work on a process pool when ``workers > 1`` (W31); keys assigned in frame order afterwards."""
+        from ..stages import stage
+        items = [(seq, index) for seq in src.sequences() for index in src.frame_indices(seq)
+                 if frames is None or (seq, index) in frames]
+        with stage("derive", f"prediction state {len(items)} frames"):
+            res = _map_frames(src, "pred", items, workers, (self.p, gt_classes))
         key = start_key - 1
         rows, mframes = [], []
-        for seq in src.sequences():
-            for index in src.frame_indices(seq):
-                if frames is not None and (seq, index) not in frames:
-                    continue
-                fr = src.frame(seq, index)
-                ts = (_ts_ns(fr, index) or 0) / 1e9
-                cam = CameraModel(fr, cams)
-                ign = [g for g in fr["gt"] if g.get("ignore")]
-                dets = sorted(fr["detections"], key=lambda d: d["id"])
-                sens = None
-                if any(d["score"] >= self.p.pred_evidence_min_score for d in dets):
-                    pts = src.sensor_points(seq, index)
-                    sens = FrameSensors(pts, self.p.point_grid_cell_m) if pts else None
-                for d in dets:
-                    key += 1
-                    name = mcls[d["cls"]] if 0 <= d["cls"] < len(mcls) else str(d["cls"])
-                    ev = sens is not None and d["score"] >= self.p.pred_evidence_min_score
-                    rows.append({"pred_key": key, "model_id": src.model_id, "seq_id": seq, "frame_index": index,
-                                 "timestamp_s": _r(ts, 6), "det_id": d["id"], "query_slot": d.get("query"),
-                                 "slot_kind": src.slot_kind(d.get("query", -1)), "class": name,
-                                 "class_id": name_to_gt.get(name, -1), "score": _r(d["score"], 6), **_geom(d),
-                                 "track_id": d.get("track_id", -1), **cam.flags(d["center"]),
-                                 "lidar_points_in_pred_box": sens.lidar_in(d) if ev else None,
-                                 "radar_points_in_pred_box": sens.radar_in(d) if ev else None,
-                                 "in_ignore_region": int(any(point_in_box_bev(d["center"][0], d["center"][1], g["center"],
-                                                                              g["size"], g["yaw"]) for g in ign))})
-                mframes.append({"model_id": src.model_id, "seq_id": seq, "frame_index": index,
-                                "num_predictions": len(dets)})
+        for prow, mframe in res:
+            for r in prow:
+                key += 1
+                rows.append({"pred_key": key, **r})
+            mframes.append(mframe)
         return rows, mframes
+
+
+# ---------------------------------------------------------------- per-frame work units (W31 process pool)
+
+
+def _map_frames(src: SourceBundle, kind: str, items: list[tuple], workers: int, args: tuple) -> list:
+    from .. import parallel
+    if workers > 1 and len(items) > 1 and hasattr(src, "run"):
+        spec = (src.run.path, src.run.key, src.model_id, getattr(src, "hash_mode", "full"))
+        units = [(kind, spec, args, ch) for ch in parallel.chunks(items, workers)]
+        return [x for ch in parallel.map_units(frames_unit, units, workers=workers, label=f"evidence {kind}",
+                                               est_mb=1024) for x in ch]
+    return _frames(src, kind, args, items)
+
+
+_bundles: dict = {}
+
+
+def frames_unit(kind: str, spec: tuple, args: tuple, items: list[tuple]) -> list:
+    """Process-pool unit: one chunk of frames of a bundle (the RunBundle is opened once per worker)."""
+    from ..parallel import worker_run
+    from .dataset import RunBundle
+    src = _bundles.get(spec)
+    if src is None:
+        _bundles.clear()
+        src = _bundles[spec] = RunBundle(worker_run(spec[0], spec[1]), spec[2], spec[3])
+    return _frames(src, kind, args, items)
+
+
+def _frames(src: SourceBundle, kind: str, args: tuple, items: list[tuple]) -> list:
+    from ..guard import pace
+    out = []
+    for n, it in enumerate(items):
+        pace(frames=n)
+        out.append(_dataset_frame(src, args, it) if kind == "dataset" else _pred_frame(src, args, it))
+    return out
+
+
+def _dataset_frame(src: SourceBundle, args: tuple, item: tuple) -> tuple[dict, list]:
+    p, cams, classes = args
+    seq, index, pos, t_cur, t_prev, t_first, kin, scene_hash = item
+    fr = src.frame(seq, index)
+    sens = FrameSensors(src.sensor_points(seq, index), p.point_grid_cell_m)
+    cam = CameraModel(fr, cams)
+    gts = sorted(fr["gt"], key=lambda g: g["id"])
+    real = [g for g in gts if not g.get("ignore")]
+    occ = dict(zip([id(g) for g in real], occlusion_fractions(real)))
+    interval = t_cur - t_prev if t_prev is not None else None
+    frow = {"seq_id": seq, "frame_index": index, "frame_pos": pos, "timestamp_ns": _ts_ns(fr, index),
+            "timestamp_s": _r(t_cur, 6), "frame_interval_s": _r(interval, 6),
+            "sampling_frequency_hz": _r(1.0 / interval, 4) if interval else None,
+            "temporal_window_frames": pos + 1, "temporal_window_seconds": _r(t_cur - t_first, 6),
+            **kin,
+            "num_gt": len(real), "num_gt_ignored": len(gts) - len(real),
+            "num_gt_manual": sum(1 for g in gts if g.get("manual")),
+            "num_cameras": len(fr.get("cameras") or []),
+            "num_camera_images": sum(1 for c in fr.get("cameras") or [] if c.get("image")),
+            "lidar_points_total": sens.lidar_total, "radar_points_total": sens.radar_total,
+            "sensor_points_json": json.dumps(sens.counts, sort_keys=True) if sens.available else None,
+            "scene_hash": scene_hash if scene_hash is not None else src.scene_hash(seq, index)}
+    objs = []
+    for g in gts:
+        cx, cy = g["center"][0], g["center"][1]
+        others = [math.hypot(o["center"][0] - cx, o["center"][1] - cy) for o in real if o is not g]
+        n_rad, rcs, dop = sens.radar_details(g)
+        lid = sens.lidar_in(g)
+        row = {"seq_id": seq, "frame_index": index, "timestamp_s": _r(t_cur, 6),
+               "gt_id": g["id"], "track_id": g.get("track_id", -1),
+               "class": classes[g["cls"]] if 0 <= g["cls"] < len(classes) else str(g["cls"]),
+               "class_id": g["cls"], **_geom(g), **cam.flags(g["center"]), **cam.box_visibility(g),
+               "occlusion_fraction": occ.get(id(g)) if not g.get("ignore") else None,
+               "lidar_points_in_gt_box": lid, "radar_points_in_gt_box": n_rad,
+               "radar_rcs_mean_dbsm": rcs, "radar_doppler_residual_m_s": dop,
+               "nearby_gt_count": sum(1 for d in others if d <= p.density_radius_m),
+               "nearest_gt_dist_m": _r(min(others)) if others else None,
+               "ego_speed_m_s": kin["ego_speed_m_s"], "ego_accel_m_s2": kin["ego_accel_m_s2"],
+               "ego_yaw_rate_deg_s": kin["ego_yaw_rate_deg_s"],
+               "manual": int(bool(g.get("manual"))), "ignore": int(bool(g.get("ignore")))}
+        cv = row["cams_visible"]
+        row["visible"] = (None if cv is None and lid is None else int(bool(cv) or bool(lid)))
+        objs.append(row)
+    return frow, objs
+
+
+def _pred_frame(src: SourceBundle, args: tuple, item: tuple) -> tuple[list, dict]:
+    p, gt_classes = args
+    seq, index = item
+    mcls = src.classes()
+    name_to_gt = {n: i for i, n in enumerate(gt_classes)}
+    fr = src.frame(seq, index)
+    ts = (_ts_ns(fr, index) or 0) / 1e9
+    cam = CameraModel(fr, src.camera_ids())
+    ign = [g for g in fr["gt"] if g.get("ignore")]
+    dets = sorted(fr["detections"], key=lambda d: d["id"])
+    sens = None
+    if any(d["score"] >= p.pred_evidence_min_score for d in dets):
+        pts = src.sensor_points(seq, index)
+        sens = FrameSensors(pts, p.point_grid_cell_m) if pts else None
+    rows = []
+    for d in dets:
+        name = mcls[d["cls"]] if 0 <= d["cls"] < len(mcls) else str(d["cls"])
+        ev = d["score"] >= p.pred_evidence_min_score
+        rows.append({"model_id": src.model_id, "seq_id": seq, "frame_index": index,
+                     "timestamp_s": _r(ts, 6), "det_id": d["id"], "query_slot": d.get("query"),
+                     "slot_kind": src.slot_kind(d.get("query", -1)), "class": name,
+                     "class_id": name_to_gt.get(name, -1), "score": _r(d["score"], 6), **_geom(d),
+                     "track_id": d.get("track_id", -1), **cam.flags(d["center"]),
+                     "lidar_points_in_pred_box": sens.lidar_in(d) if ev and sens is not None else None,
+                     "radar_points_in_pred_box": sens.radar_in(d) if ev and sens is not None else None,
+                     "in_ignore_region": int(any(point_in_box_bev(d["center"][0], d["center"][1], g["center"],
+                                                                  g["size"], g["yaw"]) for g in ign))})
+    return rows, {"model_id": src.model_id, "seq_id": seq, "frame_index": index, "num_predictions": len(dets)}
 
 
 def _ts_ns(fr: dict, index: int):

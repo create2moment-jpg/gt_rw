@@ -22,6 +22,7 @@ from collections import OrderedDict
 
 from ..analysis import analyze_frame
 from ..hypotheses import Params
+from ..resources import persist as PS
 from ..resources.registry import MappingCache
 from ..store import Run
 from ..studies.runner import run_signature
@@ -29,6 +30,13 @@ from .common import CAP_TENSORS, r, run_has_gt
 from .trace import COMPETE_M, build_trace
 
 SIGNATURE_VERSION = "fp-signature-1.0.0"
+WAIT_S = 300.0              # bounded wait for another request's computation of the same key (then 503 busy)
+P_SIGNATURES = PS.producer("explain.signatures", SIGNATURE_VERSION,
+                           ("gtdebug_backend.explain.*", "gtdebug_backend.analysis", "gtdebug_backend.hypotheses",
+                            "gtdebug_backend.matching", "gtdebug_backend.lineage", "gtdebug_backend.profile",
+                            "gtdebug_backend.studies.runner", "gtdebug_backend.sensors.derived"),
+                           ram_caches=("explain.signatures",),
+                           description="FP signatures of a run (batch traces with sensor evidence)")
 SENSOR_GROUPS = ("camera", "lidar", "radar")
 MAX_SIGNATURES = 5000
 TURN_DEG_S = 3.0          # |ego yaw rate| above this counts as turning (cohort context)
@@ -195,26 +203,36 @@ def fp_targets(run: Run, p: Params) -> list[tuple[str, int, int]]:
 
 
 def batch_signatures(run: Run, p: Params, workspace_root: str | None = None,
-                     targets: list[tuple[str, int, int]] | None = None, max_n: int = MAX_SIGNATURES) -> dict:
-    """Signatures of the given detections (default: every FP of the run under p), in run order."""
+                     targets: list[tuple[str, int, int]] | None = None, max_n: int = MAX_SIGNATURES,
+                     workers: int | None = None) -> dict:
+    """Signatures of the given detections (default: every FP of the run under p), in run order.
+
+    W31: the traces run on a process pool (``workers``, default min(server.process_workers, studies.workers); 1 =
+    serial) in frame-contiguous chunks; results are concatenated in target order, identical to the serial run."""
+    from .. import parallel
+    from ..stages import stage
     t0 = time.perf_counter()
     tg = fp_targets(run, p) if targets is None else list(targets)
     truncated = len(tg) > max_n
     tg = tg[:max_n]
-    egos: dict = {}
-    life = track_lifetimes(run, p.score_thr)
+    with stage("derive", "ego motion + track lifetimes"):
+        egos = {seq: ego_motion(run, seq) for seq in dict.fromkeys(t[0] for t in tg)}
+        life = track_lifetimes(run, p.score_thr)
+    w = parallel.workers_for("studies.workers", workers)
+    with stage("derive", f"{len(tg)} FP traces"):
+        if w > 1 and len(tg) > 1:
+            units = []
+            for ch in parallel.chunks(tg, w, per_worker=4):
+                seqs = dict.fromkeys(t[0] for t in ch)
+                units.append((run.path, run.key, p, workspace_root, ch, {s: egos[s] for s in seqs},
+                              {k: v for k, v in life.items() if k[0] in seqs}))
+            res = parallel.map_units(signature_unit, units, workers=w, label="FP signatures", est_mb=768)
+        else:
+            res = [_signatures_of(run, p, workspace_root, tg, egos, life)]
     sigs, errors = [], []
-    for seq, i, det_id in tg:
-        if seq not in egos:
-            egos[seq] = ego_motion(run, seq)
-        try:
-            tr = build_trace(run, seq, i, p, det_id=det_id, workspace_root=workspace_root, light=True, sensors=True)
-        except Exception as e:  # one broken frame must not kill the batch
-            errors.append({"seq_id": seq, "index": i, "det_id": det_id, "error": f"{type(e).__name__}: {e}"})
-            continue
-        t = (tr.get("detection") or {}).get("track_id")
-        sigs.append(signature_from_trace(tr, {"ego": egos[seq].get(i), "classes": run.classes,
-                                              "lifetime": life.get((seq, t), 1) if t is not None and t >= 0 else 1}))
+    for s_, e_ in res:
+        sigs.extend(s_)
+        errors.extend(e_)
     explain = any(s["explain_captured"] for s in sigs)
     return {"run": run.key, "signature_version": SIGNATURE_VERSION, "params": {"dist_thr": p.dist_thr, "score_thr": p.score_thr},
             "n": len(sigs), "targets": len(tg), "truncated": truncated, "errors": errors[:20],
@@ -228,47 +246,79 @@ def batch_signatures(run: Run, p: Params, workspace_root: str | None = None,
             "signatures": sigs, "compute_s": r(time.perf_counter() - t0, 2)}
 
 
-class ContentCache:
-    """content key -> value, LRU, one computation per key at a time (like explain.internals.InternalsCache)."""
+def signature_unit(run_path: str, run_key: str, p: Params, workspace_root: str | None, targets: list,
+                   egos: dict, life: dict) -> tuple[list, list]:
+    """Process-pool unit (W31): signatures of a chunk of targets (run opened once per worker)."""
+    from ..parallel import worker_run
+    return _signatures_of(worker_run(run_path, run_key), p, workspace_root, targets, egos, life)
 
-    def __init__(self, compute, keyfn, max_keys: int = 8, name: str = "explain.signatures"):
+
+def _signatures_of(run: Run, p: Params, workspace_root: str | None, targets: list, egos: dict,
+                   life: dict) -> tuple[list, list]:
+    from ..guard import pace
+    sigs, errors = [], []
+    for n, (seq, i, det_id) in enumerate(targets):
+        pace(signatures=n)
+        try:
+            tr = build_trace(run, seq, i, p, det_id=det_id, workspace_root=workspace_root, light=True, sensors=True)
+        except Exception as e:  # one broken frame must not kill the batch
+            errors.append({"seq_id": seq, "index": i, "det_id": det_id, "error": f"{type(e).__name__}: {e}"})
+            continue
+        t = (tr.get("detection") or {}).get("track_id")
+        sigs.append(signature_from_trace(tr, {"ego": egos[seq].get(i), "classes": run.classes,
+                                              "lifetime": life.get((seq, t), 1) if t is not None and t >= 0 else 1}))
+    return sigs, errors
+
+
+class ContentCache:
+    """content key -> value: RAM LRU -> disk tier (``producer``, resources/persist.py) -> compute; one computation per
+    key at a time with bounded waits (guard.singleflight). ``get`` returns (value, {"key", "hit", "tier"})."""
+
+    def __init__(self, compute, keyfn, max_keys: int = 8, name: str = "explain.signatures",
+                 producer: PS.Producer | None = None):
         self.compute, self.keyfn = compute, keyfn
         self.d: OrderedDict = OrderedDict()
         self.max = max_keys
         self.lock = threading.Lock()
-        self.busy: dict = {}
         self.reg = MappingCache(name, self.d, max_items=max_keys, lock=self.lock)
+        self.producer = producer
+        from ..guard.singleflight import SingleFlight
+        self.sf = SingleFlight(timeout_s=WAIT_S)
 
     def get(self, run: Run, p: Params, workspace_root: str | None):
         key = self.keyfn(run, p)
         with self.lock:
-            if key in self.d:
+            val = self.d.get(key)
+            if val is not None:
                 self.d.move_to_end(key)
-                return self.d[key], {"key": key, "hit": True}
-            ev = self.busy.get(key)
-            owner = ev is None
-            if owner:
-                ev = threading.Event()
-                self.busy[key] = ev
-        if not owner:
-            ev.wait(600)
+        if val is not None:
+            self.reg.touch(True)
+            PS.ram_hit(self.reg.name)
+            return val, {"key": key, "hit": True, "tier": "ram"}
+
+        def load() -> tuple:
             with self.lock:
                 if key in self.d:
-                    return self.d[key], {"key": key, "hit": True}
-        try:
-            val = self.compute(run, p, workspace_root)
+                    return self.d[key], "ram"
+            self.reg.touch(False)
+            if self.producer is not None:
+                from .internals import workspace_inputs
+                pkey = PS.content_key(self.producer, [key, workspace_inputs(workspace_root)])
+                v, tier = PS.through_json(self.producer, pkey, lambda: self.compute(run, p, workspace_root),
+                                          runs=[run.key], desc=self.reg.name)
+            else:
+                with PS.derive_stage(self.reg.name):
+                    v, tier = self.compute(run, p, workspace_root), "compute"
             with self.lock:
-                self.d[key] = val
+                self.d[key] = v
                 while len(self.d) > self.max:
                     self.d.popitem(last=False)
             self.reg.added(key)
-        finally:
-            with self.lock:
-                e = self.busy.pop(key, None)
-            if e:
-                e.set()
-        return val, {"key": key, "hit": False}
+            return v, tier
+
+        val, tier = self.sf.do(key, load)
+        return val, {"key": key, "hit": tier == "ram", "tier": tier}
 
 
 def signature_cache() -> ContentCache:
-    return ContentCache(lambda run, p, ws: batch_signatures(run, p, ws), content_key)
+    return ContentCache(lambda run, p, ws: batch_signatures(run, p, ws), content_key, producer=P_SIGNATURES)

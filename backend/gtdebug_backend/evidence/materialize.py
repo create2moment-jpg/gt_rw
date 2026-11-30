@@ -63,6 +63,7 @@ class MaterializeRequest:
     signatures: bool = False                 # also materialise fp_signature (sig:<model>:<config> stages)
     signature_threshold: float = DEFAULT_THRESHOLD
     workspace_root: str | None = None        # knowledge base for sensor hints (default: this workspace)
+    workers: int | None = None               # W31 worker processes (default min(server.process_workers, evidence.workers))
 
 
 def dataset_dir(evidence_dir: str, dv: str) -> str:
@@ -213,43 +214,52 @@ class Materializer:
                     os.remove(p)
         store = SQLiteEvidenceStore(dbp, schema)
         computed = 0
+        from .. import parallel
+        from ..guard import pace
+        from ..stages import stage as timed
+        workers = parallel.workers_for("evidence.workers", req.workers)
         try:
             store.ensure_schema()
             have = store.stage_fingerprints()
             obj_cache = None
             frame_cache = None
-            for stage, fp, kind, b, c in plan:
+            for stage_name, fp, kind, b, c in plan:
+                pace(stage=stage_name)
                 t0 = time.perf_counter()
-                if have.get(stage) == fp:
-                    report["stages"].append({"stage": stage, "kind": kind, "status": "cached", "fingerprint": fp})
+                if have.get(stage_name) == fp:
+                    report["stages"].append({"stage": stage_name, "kind": kind, "status": "cached", "fingerprint": fp})
                     continue
                 computed += 1
-                self.log(f"computing {stage} ...")
+                self.log(f"computing {stage_name} ...")
                 with store.stage():
                     if kind == "dataset":
-                        state = self.extractor.extract_dataset(gt_src)
-                        rows = store.replace_dataset(state)
+                        state = self.extractor.extract_dataset(gt_src, scene.get(gt_src.model_id) if gt_src else None,
+                                                                 workers=workers)
+                        with timed("db_query", "write dataset state"):
+                            rows = store.replace_dataset(state)
                         details = rows
                     elif kind == "prediction":
+                        assert b is not None    # prediction stages always carry their bundle
                         store.delete_model_outputs(b.model_id)
                         start = store.next_key("prediction", "pred_key")
-                        preds, mframes = self.extractor.extract_predictions(b, classes, start)
-                        n = store.replace_predictions(b.model_id, preds, mframes)
+                        preds, mframes = self.extractor.extract_predictions(b, classes, start, workers=workers)
+                        with timed("db_query", "write predictions"):
+                            n = store.replace_predictions(b.model_id, preds, mframes)
                         store.write_model({**b.describe(), "content_sha256": b.content_hash()["sha256"],
                                            "num_frames": len(mframes), "num_predictions": n,
                                            "is_gt_source": int(b.model_id == report["gt_source"])})
                         details = {"prediction": n, "model_frame": len(mframes)}
                     elif kind == "signature":
-                        details = self._signatures(store, b, c)
+                        details = self._signatures(store, b, c, workers)
                     else:
                         if obj_cache is None:
                             obj_cache, frame_cache = store.objects_by_frame(), store.frames()
                         details = self._evaluate(store, b, c, obj_cache, frame_cache)
                     total = sum(v for v in details.values() if isinstance(v, int))
-                    store.record_stage(stage, kind, fp, total, details)
+                    store.record_stage(stage_name, kind, fp, total, details)
                     if kind == "dataset":
                         obj_cache = frame_cache = None
-                report["stages"].append({"stage": stage, "kind": kind, "status": "computed", "fingerprint": fp,
+                report["stages"].append({"stage": stage_name, "kind": kind, "status": "computed", "fingerprint": fp,
                                          "rows": details, "elapsed_s": round(time.perf_counter() - t0, 3)})
             manifest = self._manifest(store, dv, old_manifest, ds_fp, scene_sha, classes, cams, bundles,
                                       report["gt_source"], computed)
@@ -283,7 +293,9 @@ class Materializer:
         by_seq: dict[str, list] = {}
         for seq, index in store.model_frames(model):
             by_seq.setdefault(seq, []).append(index)
+        from ..guard import pace
         for seq in sorted(by_seq):
+            pace(sequence=seq)
             seq_frames = []
             for index in sorted(by_seq[seq], key=lambda i: frames[(seq, i)]["frame_pos"]):
                 fs = frames[(seq, index)]
@@ -320,11 +332,12 @@ class Materializer:
     def _sig_params(self) -> dict:
         return {"threshold": float(self.req.signature_threshold), "weights": DEFAULT_WEIGHTS}
 
-    def _signatures(self, store: SQLiteEvidenceStore, b: RunBundle, cfg: MatchConfig) -> dict:
+    def _signatures(self, store: SQLiteEvidenceStore, b: RunBundle, cfg: MatchConfig, workers: int | None = None) -> dict:
         recs = store.fp_records(b.model_id, cfg.id)
         p = Params(dist_thr=cfg.dist_thr_m, score_thr=cfg.score_thr)
         res = batch_signatures(b.run, p, self.req.workspace_root or WS,
-                               targets=[(x["seq_id"], x["frame_index"], x["det_id"]) for x in recs], max_n=10 ** 9)
+                               targets=[(x["seq_id"], x["frame_index"], x["det_id"]) for x in recs], max_n=10 ** 9,
+                               workers=workers)
         sigs = res["signatures"]
         thr = float(self.req.signature_threshold)
         cl = cluster(sigs, DEFAULT_WEIGHTS, thr, p.dist_thr, p.loc_max)

@@ -1,10 +1,8 @@
-"""Run the capture-adapter unit tests (stdlib only, no torch needed).
+"""Run the capture-adapter unit tests (pytest when importable, else stdlib unittest; tests/suite_runner.py; stdlib only, no torch needed).
 
 From the workspace root:  py -3.13 -I -B tests\\capture\\run_tests.py
 """
-import os
 import sys
-import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -17,7 +15,12 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(WS / "adapters" / "capture"))
 sys.path.insert(0, str(HERE))
 
+
+def _run() -> int:
+    sys.path.append(str(HERE.parent))           # tests/suite_runner.py (appended: never shadows suite modules)
+    from suite_runner import run_suite  # pyrefly: ignore  (tests/ is appended to sys.path at run time)
+    return run_suite(HERE)
+
+
 if __name__ == "__main__":
-    suite = unittest.defaultTestLoader.discover(str(HERE), pattern="test_*.py", top_level_dir=str(HERE))
-    result = unittest.TextTestRunner(verbosity=2).run(suite)
-    sys.exit(0 if result.wasSuccessful() else 1)
+    sys.exit(_run())

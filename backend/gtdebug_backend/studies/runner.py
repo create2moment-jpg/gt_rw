@@ -1,4 +1,10 @@
-"""Study runner: requirement checks, execution with error isolation, per-run content-key cache, ranking, export."""
+"""Study runner: requirement checks, execution with error isolation, per-run content-key cache, ranking, export.
+
+W30: per-study results read through RAM (``studies.results``) -> the derived disk tier (producer
+``studies.results``, resources/persist.py; key = content key + study id + its parameter override + code version of
+the studies package) -> compute. Results with status ``error`` are not persisted. The export document counts
+``cached`` (RAM) and ``persisted`` (disk) results.
+"""
 from __future__ import annotations
 
 import hashlib
@@ -10,12 +16,18 @@ import traceback
 from collections import OrderedDict
 
 from ..hypotheses import Params
+from ..resources import persist as PS
 from ..resources.registry import MappingCache
 from ..store import Run
 from .context import RunContext
 from .core import CATEGORIES, REGISTRY, SEVERITY_RANK, Skip, rank_findings
 
 REGISTRY_VERSION = "studies-1.0.0"
+P_STUDIES = PS.producer("studies.results", REGISTRY_VERSION,
+                        ("gtdebug_backend.studies.*", "gtdebug_backend.analysis", "gtdebug_backend.hypotheses",
+                         "gtdebug_backend.matching", "gtdebug_backend.profile", "gtdebug_backend.tracks",
+                         "gtdebug_backend.summary"),
+                        ram_caches=("studies.results",), description="Insights study results per run and study")
 _lock = threading.Lock()
 
 
@@ -115,6 +127,8 @@ def applicability(ctx: RunContext, s) -> tuple[bool, str]:
 
 
 def run_one(ctx: RunContext, s, params_override: dict | None = None) -> dict:
+    from ..guard import GuardError, pace
+    pace(study=s.id)    # W31: deadline / cancel / pause act between studies
     t0 = time.perf_counter()
     base = {"study_id": s.id, "title": s.title, "category": s.category}
     ok, reason = applicability(ctx, s)
@@ -128,6 +142,8 @@ def run_one(ctx: RunContext, s, params_override: dict | None = None) -> dict:
         status, reason = "ok", ""
     except Skip as e:
         findings, status, reason = [], "skipped", str(e) or "not applicable"
+    except GuardError:      # deadline / cancel / memory pressure stop the whole run, not one study
+        raise
     except Exception as e:  # noqa: BLE001 - one broken study must not break the run
         findings, status = [], "error"
         reason = f"{type(e).__name__}: {e}"
@@ -147,19 +163,36 @@ def run_studies(run: Run, params: Params | None = None, run_b: Run | None = None
     studies = select(ids, categories, query)
     if cache is None:
         cache = ResultCache()
-    ctx = cache.context(key, lambda: RunContext(run, params, run_b))
+    ctx = None                 # built on the first study computed (all may come from RAM / disk)
     have = {} if force else (cache.get_results(key) or {})
+    if have:
+        PS.ram_hit("studies")
+    tier = PS.tier()
+    runs = [run.key] + ([run_b.key] if run_b else [])
     results = []
-    cached = 0
+    cached = persisted = 0
     for s in studies:
         if s.id in have:
             results.append(have[s.id])
             cached += 1
             continue
-        res = run_one(ctx, s, (study_params or {}).get(s.id))
+        sp = (study_params or {}).get(s.id)
+        pkey = PS.content_key(P_STUDIES, [key], [s.id, sp])
+        res = PS.MISS if (tier is None or force) else tier.get_json(P_STUDIES, pkey)
+        if res is PS.MISS:
+            if ctx is None:
+                ctx = cache.context(key, lambda: RunContext(run, params, run_b))
+            with PS.derive_stage(f"study {s.id}"):
+                res = run_one(ctx, s, sp)
+            if tier is not None and res.get("status") != "error":
+                tier.put_json(P_STUDIES, pkey, res, runs)
+        else:
+            persisted += 1
         cache.put_result(key, s.id, res)
         results.append(res)
-    return export_document(run, run_b, params, key, results, cached, time.perf_counter() - t0)
+    doc = export_document(run, run_b, params, key, results, cached, time.perf_counter() - t0)
+    doc["persisted"] = persisted
+    return doc
 
 
 def summarize(results: list) -> dict:

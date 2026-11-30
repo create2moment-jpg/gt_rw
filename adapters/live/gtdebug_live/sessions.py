@@ -19,7 +19,7 @@ import secrets
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from typing import Any
 
 from . import protocol as P
@@ -195,7 +195,19 @@ class SessionStore:
             raise SessionError("dist_thr must be a number in (0, 20]")
         return float(d)
 
-    def evaluate(self, s: Session, body: dict) -> dict:
+    def _plan(self, s: Session, body: dict) -> tuple[int, Any, float, Any, bool]:
+        """(frame, normalized interventions, dist_thr, post params, needs an engine replay)."""
+        frame = self._frame(s, body.get("frame"))
+        norm = P.normalize(body.get("interventions") or [], s.ctx.info, s.ctx.unsupported,
+                           has_range=len(s.spec["frames"]) > 1)
+        dist = self._dist(body)
+        params = P.post_params(norm, s.ctx.info, dist_thr=dist)
+        replay = bool(P.replay_ops(norm) or params["memory_size"] != s.ctx.info["memory_size"]
+                      or not params["memory_boost"])
+        return frame, norm, dist, params, replay
+
+    def evaluate(self, s: Session, body: dict, state: dict | None = None) -> dict:
+        """One what-if evaluation. ``state``: the engine state when it was already computed (batched sweep)."""
         t0 = time.perf_counter()
         frame = self._frame(s, body.get("frame"))
         norm = P.normalize(body.get("interventions") or [], s.ctx.info, s.ctx.unsupported,
@@ -204,7 +216,9 @@ class SessionStore:
         base = self._baseline(s, frame)
         params = P.post_params(norm, s.ctx.info, dist_thr=dist)
         base_sum = base["summary"] if dist == 2.0 else P.summarize(base["state"], s.ctx.info, dict(base["params"], dist_thr=dist))
-        if P.replay_ops(norm) or params["memory_size"] != s.ctx.info["memory_size"] or not params["memory_boost"]:
+        if state is not None:
+            pass
+        elif P.replay_ops(norm) or params["memory_size"] != s.ctx.info["memory_size"] or not params["memory_boost"]:
             state = s.engine.evaluate(s.ctx, frame, norm, params)
         else:
             state = dict(base["state"], notes=list(base["state"].get("notes") or []) +
@@ -264,12 +278,15 @@ class SessionStore:
         slot = body.get("slot")
         slot = None if slot is None else _need_int(slot, "slot")
         rows = []
+        for v in variants:
+            if not isinstance(v, dict):
+                raise SessionError("each variant must be an object")
+        bodies = [{"frame": body.get("frame"), "interventions": v.get("interventions") or [],
+                   "watch": [slot] if slot is not None else [], "dist_thr": body.get("dist_thr", 2.0)} for v in variants]
         with _hold(s):
-            for v in variants:
-                if not isinstance(v, dict):
-                    raise SessionError("each variant must be an object")
-                r = self.evaluate(s, {"frame": body.get("frame"), "interventions": v.get("interventions") or [],
-                                      "watch": [slot] if slot is not None else [], "dist_thr": body.get("dist_thr", 2.0)})
+            pre = self._batched_states(s, bodies)
+            for k, v in enumerate(variants):
+                r = self.evaluate(s, bodies[k], state=pre.get(k))
                 row = {"label": str(v.get("label") or "; ".join(r["described"]))[:80], "interventions": r["interventions"],
                        "counts": r["counts"], "diff_n": r["diff"]["n"], "timing_ms": r["timing_ms"]}
                 if slot is not None:
@@ -282,6 +299,31 @@ class SessionStore:
                                    "center_new": det["center"] if det else None}
                 rows.append(row)
         return {"session": s.id, "frame": self._frame(s, body.get("frame")), "slot": slot, "rows": rows}
+
+    def _batched_states(self, s: Session, bodies: Sequence[Any]) -> Any:
+        """Batched ablation replay (W31): engines with ``evaluate_many`` replay all variants of the sweep that need
+        a replay in one call (one forward for all variants of a detection, ``replay_batch`` rows per forward);
+        others (the synthetic engine) evaluate variant by variant as before. {variant index: engine state}."""
+        many = getattr(s.engine, "evaluate_many", None)
+        if many is None:
+            return {}
+        idx, norms, params, frame = [], [], [], None
+        for k, b in enumerate(bodies):
+            try:
+                f, norm, _dist, prm, replay = self._plan(s, b)
+            except Exception:   # the variant's own evaluate() raises the same error, in order
+                continue
+            if not replay:
+                continue
+            frame = f
+            self._baseline(s, f)     # base scores first, exactly as the sequential path
+            idx.append(k)
+            norms.append(norm)
+            params.append(prm)
+        if len(idx) < 2 or frame is None:
+            return {}
+        states = many(s.ctx, frame, norms, params)
+        return dict(zip(idx, states, strict=True))
 
     def history(self, sid: str) -> dict:
         s = self.get(sid)

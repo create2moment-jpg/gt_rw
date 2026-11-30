@@ -73,8 +73,10 @@ def _png_chunk(tag: bytes, data: bytes) -> bytes:
 
 
 def encode_png_rgb(width: int, height: int, rows: Sequence[bytes | bytearray], level: int = 6) -> bytes:
-    """Encode 8-bit RGB rows (each width*3 bytes) as PNG (filter type 0)."""
-    raw = b"".join(b"\x00" + bytes(r) for r in rows)
-    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
-    return (b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", ihdr)
-            + _png_chunk(b"IDAT", zlib.compress(raw, level)) + _png_chunk(b"IEND", b""))
+    """Encode 8-bit RGB rows (each width*3 bytes) as PNG (filter type 0). Timed as stage ``encode`` (W31)."""
+    from .stages import stage
+    with stage("encode", f"png {width}x{height}"):
+        raw = b"".join(b"\x00" + bytes(r) for r in rows)
+        ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+        return (b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", ihdr)
+                + _png_chunk(b"IDAT", zlib.compress(raw, level)) + _png_chunk(b"IEND", b""))

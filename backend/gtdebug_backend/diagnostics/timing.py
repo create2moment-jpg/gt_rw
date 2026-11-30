@@ -73,8 +73,9 @@ class RequestTimings:
         with self._lock:
             self._buf = collections.deque(self._buf, maxlen=max(10, int(window)))
 
-    def record(self, method: str, path: str, status: int, ms: float) -> None:
-        rec = (time.time(), method, route_template(path), int(status or 0), float(ms))
+    def record(self, method: str, path: str, status: int, ms: float, stages: dict[str, float] | None = None) -> None:
+        """``stages``: {stage name: exclusive ms} of the request (W31 Server-Timing), aggregated per route."""
+        rec = (time.time(), method, route_template(path), int(status or 0), float(ms), stages or None)
         with self._lock:
             self._buf.append(rec)
             self.total += 1
@@ -90,9 +91,14 @@ class RequestTimings:
         routes: list[dict[str, Any]] = []
         for name, rs in by.items():
             v = sorted(r[4] for r in rs)
+            st: dict[str, float] = {}
+            for r in rs:
+                for k, d in (r[5] or {}).items():
+                    st[k] = st.get(k, 0.0) + d
             routes.append({"route": name, "count": len(rs), "p50_ms": round(percentile(v, 0.5) or 0, 1),
                            "p95_ms": round(percentile(v, 0.95) or 0, 1), "max_ms": round(v[-1], 1),
-                           "errors": sum(1 for r in rs if r[3] >= 500)})
+                           "errors": sum(1 for r in rs if r[3] >= 500),
+                           "stages_mean_ms": {k: round(d / len(rs), 1) for k, d in sorted(st.items(), key=lambda x: -x[1])}})
         routes.sort(key=lambda r: -float(r["p95_ms"]))
         span = (rows[-1][0] - rows[0][0]) if len(rows) > 1 else 0.0
         return {"window": self.window, "requests": len(rows), "api_requests": len(api), "total_since_start": self.total,

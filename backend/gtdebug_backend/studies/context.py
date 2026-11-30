@@ -19,6 +19,7 @@ from urllib.parse import urlencode
 
 from ..analysis import analyze_frame, match_cached
 from ..geometry import make_projector, point_in_box_bev
+from ..guard import pace
 from ..hypotheses import Params
 from ..matching import FN, FP, TP
 from ..store import NotFound, Run, SchemaError
@@ -37,8 +38,14 @@ def _f(x):
 
 
 class RunContext:
-    def __init__(self, run: Run, params: Params | None = None, run_b: Run | None = None):
+    def __init__(self, run: Run, params: Params | None = None, run_b: Run | None = None, workers: int | None = None):
         self.run = run
+        # W31: worker processes for the sequence-wide pure-Python tables (sensor stats, FP sensor support);
+        # min(server.process_workers, studies.workers); 1 = serial (light tier)
+        if workers is None:
+            from ..parallel import workers_for
+            workers = workers_for("studies.workers")
+        self.workers = max(1, int(workers))
         self.p = params or Params()
         self.run_b = run_b
         self.classes = list(run.classes)
@@ -237,6 +244,7 @@ class RunContext:
         for s, idxs in self.run.seq_frames.items():
             prev = None
             for k, i in enumerate(idxs):
+                pace(frames=k)
                 fr = self.run.frame(s, i)
                 m = match_cached(self.run, s, i, p.dist_thr, p.score_thr)
                 a = analyze_frame(self.run, s, i, p)
@@ -286,6 +294,7 @@ class RunContext:
         p = self.p
         run = self.run
         for s, i in self.frames:
+            pace(frames=f"{s}#{i}")
             fr = run.frame(s, i)
             a = analyze_frame(run, s, i, p)
             gts = fr["gt"]
@@ -354,6 +363,7 @@ class RunContext:
         p = self.p
         bx, by, bz = self.bev["x"], self.bev["y"], self.bev.get("z", [-1e9, 1e9])
         for s, i in self.frames:
+            pace(frames=f"{s}#{i}")
             fr = self.run.frame(s, i)
             a = analyze_frame(self.run, s, i, p)
             projs = self._projectors(s, i)
@@ -400,6 +410,7 @@ class RunContext:
         for r in self.det_rows():
             by_frame.setdefault((r["seq"], r["index"]), []).append(r)
         for (s, i), rows in by_frame.items():
+            pace(frames=f"{s}#{i}")
             if not run.has_tensors(s, i):
                 continue
             T = {n: run.tensor(s, i, n) for n in ("q.layer.score", "q.layer.cls", "q.layer.center", "q.layer.size",
@@ -483,6 +494,7 @@ class RunContext:
         bx, by = self.bev["x"], self.bev["y"]
         groups = run.profile["slot_groups"]
         for s, i in self.frames:
+            pace(frames=f"{s}#{i}")
             if not run.has_tensors(s, i):
                 continue
             sc = run.tensor(s, i, "q.layer.score")
@@ -623,86 +635,152 @@ class RunContext:
         return self.cached(("sensor_stats", max_frames), lambda: self._sensor_stats(max_frames))
 
     def _sensor_stats(self, max_frames):
+        """Per sensor: field statistics, counts and points-in-GT-box over the sampled frames.
+
+        Computed as one partial per (sensor, frame) (``sensor_frame_partials``, a process-pool work unit) merged in
+        frame order (``_merge_sensor_partials``); serial and pool runs use the same two functions, so they agree
+        exactly (W31, tests/backend/test_parallel.py)."""
+        from .. import parallel
+        from ..stages import stage
         out = {}
         sensors = self.sensors()
         if not sensors:
             return out
         frames = self.sensor_frames(max_frames)
-        for sm in sensors:
-            F = None
-            st = {"meta": sm, "frames": [], "fields": None, "in_box": [], "near_ego": 0, "z_out": 0, "total": 0}
-            for s, i in frames:
-                try:
-                    t = self.run.tensor(s, i, sm["tensor"])
-                except (NotFound, SchemaError):
-                    t = None
-                if t is None or len(t.shape) != 2:
-                    st["frames"].append({"seq": s, "index": i, "count": None})
-                    continue
-                K, F = t.shape
-                if st["fields"] is None:
-                    names = list(sm["fields"]) + [f"f{k}" for k in range(len(sm["fields"]), F)]
-                    st["fields"] = [{"name": names[k], "n": 0, "nonfinite": 0, "min": None, "max": None, "sum": 0.0,
-                                     "distinct": set()} for k in range(F)]
-                d = t.data
-                fields = st["fields"]
-                for k in range(min(F, len(fields))):
-                    fs = fields[k]
-                    for j in range(K):
-                        v = d[j * F + k]
-                        fs["n"] += 1
-                        if v != v or v in (math.inf, -math.inf):
-                            fs["nonfinite"] += 1
-                            continue
-                        if fs["min"] is None or v < fs["min"]:
-                            fs["min"] = v
-                        if fs["max"] is None or v > fs["max"]:
-                            fs["max"] = v
-                        fs["sum"] += v
-                        if len(fs["distinct"]) < 64:
-                            fs["distinct"].add(v)
-                names = [f["name"] for f in fields]
-                ix = names.index("x") if "x" in names else 0
-                iy = names.index("y") if "y" in names else 1
-                iz = names.index("z") if "z" in names else (2 if F > 2 else None)
-                st["frames"].append({"seq": s, "index": i, "count": K})
-                st["total"] += K
-                if sm.get("frame", "ego") not in ("ego", "vehicle", None) or F < 2:
-                    continue
-                # grid hash (2 m cells) for points-in-box counts
-                grid: dict = {}
-                for j in range(K):
-                    x, y = d[j * F + ix], d[j * F + iy]
-                    if x != x or y != y:
-                        continue
-                    if math.hypot(x, y) < 3.0:
-                        st["near_ego"] += 1
-                    if iz is not None:
-                        z = d[j * F + iz]
-                        if z == z and not -5.0 <= z <= 5.0:
-                            st["z_out"] += 1
-                    grid.setdefault((int(math.floor(x / 2.0)), int(math.floor(y / 2.0))), []).append(j)
-                fr = self.run.frame(s, i)
-                a = analyze_frame(self.run, s, i, self.p)
-                for g, ag in zip(fr["gt"], a["gt"]):
-                    if g.get("ignore"):
-                        continue
-                    cx, cy = g["center"][0], g["center"][1]
-                    rad = 0.5 * math.hypot(g["size"][0], g["size"][1]) + 0.5
-                    cnt = 0
-                    for gx in range(int(math.floor((cx - rad) / 2.0)), int(math.floor((cx + rad) / 2.0)) + 1):
-                        for gy in range(int(math.floor((cy - rad) / 2.0)), int(math.floor((cy + rad) / 2.0)) + 1):
-                            for j in grid.get((gx, gy), ()):
-                                if point_in_box_bev(d[j * F + ix], d[j * F + iy], g["center"],
-                                                    [g["size"][0] + 0.4, g["size"][1] + 0.4], g["yaw"]):
-                                    cnt += 1
-                    st["in_box"].append({"seq": s, "index": i, "gt_id": g["id"], "cls": g["cls"],
-                                         "range": math.hypot(cx, cy), "count": cnt, "status": ag["status"]})
-            if st["fields"]:
-                for fs in st["fields"]:
-                    fs["n_distinct"] = len(fs.pop("distinct"))
-            out[sm["id"]] = st
+        w = self.workers
+        with stage("derive", f"sensor stats {len(frames)} frames x {len(sensors)} sensors"):
+            if w > 1 and len(frames) > 1:
+                units = [(self.run.path, self.run.key, self.p, sensors, ch) for ch in parallel.chunks(frames, w)]
+                parts = [x for ch in parallel.map_units(sensor_frame_partials, units, workers=w, label="sensor stats",
+                                                       est_mb=768) for x in ch]
+            else:
+                parts = _sensor_frame_partials(self.run, self.p, sensors, frames)
+        for k, sm in enumerate(sensors):
+            out[sm["id"]] = _merge_sensor_partials(sm, [pp[k] for pp in parts])
         return out
+
+
+def sensor_frame_partials(run_path: str, run_key: str, p, sensors: list[dict], frames: list) -> list[list[dict]]:
+    """Process-pool unit: partials for a chunk of frames (run opened once per worker)."""
+    from ..parallel import worker_run
+    return _sensor_frame_partials(worker_run(run_path, run_key), p, sensors, frames)
+
+
+def _sensor_frame_partials(run, p, sensors: list[dict], frames: list) -> list[list[dict]]:
+    """[[partial of sensor k at frame f for k] for f in frames]."""
+    out = []
+    for n, (s, i) in enumerate(frames):
+        pace(frames=n)
+        out.append([_sensor_frame_partial(run, p, sm, s, i) for sm in sensors])
+    return out
+
+
+def _sensor_frame_partial(run, p, sm: dict, s: str, i: int) -> dict:
+    try:
+        t = run.tensor(s, i, sm["tensor"])
+    except (NotFound, SchemaError):
+        t = None
+    if t is None or len(t.shape) != 2:
+        return {"seq": s, "index": i, "count": None}
+    K, F = t.shape
+    names = list(sm["fields"]) + [f"f{k}" for k in range(len(sm["fields"]), F)]
+    d = t.data
+    fields = []
+    for k in range(F):
+        n = nonfinite = 0
+        mn = mx = None
+        total = 0.0
+        distinct: list = []
+        seen: set = set()
+        for j in range(K):
+            v = d[j * F + k]
+            n += 1
+            if v != v or v in (math.inf, -math.inf):
+                nonfinite += 1
+                continue
+            if mn is None or v < mn:
+                mn = v
+            if mx is None or v > mx:
+                mx = v
+            total += v
+            if len(distinct) < 64 and v not in seen:
+                seen.add(v)
+                distinct.append(v)
+        fields.append({"n": n, "nonfinite": nonfinite, "min": mn, "max": mx, "sum": total, "distinct": distinct})
+    part = {"seq": s, "index": i, "count": K, "F": F, "fields": fields, "in_box": [], "near_ego": 0, "z_out": 0}
+    ix = names.index("x") if "x" in names else 0
+    iy = names.index("y") if "y" in names else 1
+    iz = names.index("z") if "z" in names else (2 if F > 2 else None)
+    if sm.get("frame", "ego") not in ("ego", "vehicle", None) or F < 2:
+        return part
+    # grid hash (2 m cells) for points-in-box counts
+    grid: dict = {}
+    for j in range(K):
+        x, y = d[j * F + ix], d[j * F + iy]
+        if x != x or y != y:
+            continue
+        if math.hypot(x, y) < 3.0:
+            part["near_ego"] += 1
+        if iz is not None:
+            z = d[j * F + iz]
+            if z == z and not -5.0 <= z <= 5.0:
+                part["z_out"] += 1
+        grid.setdefault((int(math.floor(x / 2.0)), int(math.floor(y / 2.0))), []).append(j)
+    fr = run.frame(s, i)
+    a = analyze_frame(run, s, i, p)
+    for g, ag in zip(fr["gt"], a["gt"]):
+        if g.get("ignore"):
+            continue
+        cx, cy = g["center"][0], g["center"][1]
+        rad = 0.5 * math.hypot(g["size"][0], g["size"][1]) + 0.5
+        cnt = 0
+        for gx in range(int(math.floor((cx - rad) / 2.0)), int(math.floor((cx + rad) / 2.0)) + 1):
+            for gy in range(int(math.floor((cy - rad) / 2.0)), int(math.floor((cy + rad) / 2.0)) + 1):
+                for j in grid.get((gx, gy), ()):
+                    if point_in_box_bev(d[j * F + ix], d[j * F + iy], g["center"],
+                                        [g["size"][0] + 0.4, g["size"][1] + 0.4], g["yaw"]):
+                        cnt += 1
+        part["in_box"].append({"seq": s, "index": i, "gt_id": g["id"], "cls": g["cls"],
+                               "range": math.hypot(cx, cy), "count": cnt, "status": ag["status"]})
+    return part
+
+
+def _merge_sensor_partials(sm: dict, parts: list[dict]) -> dict:
+    """Frame-ordered merge of one sensor's partials (field layout from the first readable frame)."""
+    st: dict = {"meta": sm, "frames": [], "fields": None, "in_box": [], "near_ego": 0, "z_out": 0, "total": 0}
+    for pt in parts:
+        if pt["count"] is None:
+            st["frames"].append({"seq": pt["seq"], "index": pt["index"], "count": None})
+            continue
+        F = pt["F"]
+        if st["fields"] is None:
+            names = list(sm["fields"]) + [f"f{k}" for k in range(len(sm["fields"]), F)]
+            st["fields"] = [{"name": names[k], "n": 0, "nonfinite": 0, "min": None, "max": None, "sum": 0.0,
+                             "distinct": set()} for k in range(F)]
+        fields: list[dict] = st["fields"]
+        for k in range(min(F, len(fields))):
+            fs, pk = fields[k], pt["fields"][k]
+            dset: set = fs["distinct"]
+            fs["n"] += pk["n"]
+            fs["nonfinite"] += pk["nonfinite"]
+            if pk["min"] is not None and (fs["min"] is None or pk["min"] < fs["min"]):
+                fs["min"] = pk["min"]
+            if pk["max"] is not None and (fs["max"] is None or pk["max"] > fs["max"]):
+                fs["max"] = pk["max"]
+            fs["sum"] += pk["sum"]
+            for v in pk["distinct"]:
+                if len(dset) >= 64:
+                    break
+                dset.add(v)
+        st["frames"].append({"seq": pt["seq"], "index": pt["index"], "count": pt["count"]})
+        st["total"] += pt["count"]
+        st["near_ego"] += pt["near_ego"]
+        st["z_out"] += pt["z_out"]
+        st["in_box"].extend(pt["in_box"])
+    if st["fields"]:
+        for fs in st["fields"]:
+            fs["n_distinct"] = len(fs.pop("distinct"))
+    return st
 
 
 def _valid_pose(p) -> bool:

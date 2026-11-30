@@ -159,12 +159,106 @@ The registry budget stays the **soft** limit; on top of it a watchdog thread (ev
   sheds, cancelled jobs, hangs, OOM retries; rejections memory / busy / shed; queue depth; thresholds) and
   `status()["gpu"]`.
 
+## Persistent results tier (W30) 🟢
+
+Owner requirement (2026-11-30): "keep it on SSD / even SATA and load it to RAM as needed, so that if I close the app
+and open it again it is still there until we request to wipe it (from the resource monitor widget)".
+Module: `backend/gtdebug_backend/resources/persist.py`; objects live in the L1 `derived` namespace.
+
+**Read order of every producer: RAM LRU → disk (derived tier) → compute.** A computed result is handed to a bounded
+background writer (write-behind) and the request returns at once; after a backend restart the first request is
+served from disk.
+
+| Producer | What | RAM cache (registry) | Format |
+|---|---|---|---|
+| `sensors.derived_columns` | derived point columns per frame / sensor / field group (geo, ground, box, doppler; + point → GT box owner) | `player.frame_contexts` | arrays |
+| `sensors.box_members` | point indices per GT / detection box (CSR) | `player.frame_contexts` | arrays |
+| `sensors.frame_scalars` | ground model, static boundary | `player.frame_contexts` | json |
+| `player.stats` | box tables, histograms, scatter (frame or sequence scope) | `player.stats` (48 MB) | json |
+| `studies.results` | one Insights study result per run (pair) + parameters (errors are not persisted) | `studies.results` | json |
+| `explain.internals` / `explain.signatures` | Sparse Internals aggregates / FP signatures of a run | `explain.internals` / `explain.signatures` | json |
+| `explain.clusters` | FP clusters of a signature population (≥ 50 signatures) | `explain.clusters` | json |
+| `trainprobe.step_summary` | per-step summary of a probe bundle | `trainprobe.steps` | json |
+
+- **Content key** = sha256 of {producer, version, code version, inputs, params}. Inputs are file identities (size +
+  mtime_ns): for a frame the manifest, the frame JSON, its two neighbours (ego-pose difference) and the tensor blob
+  + index; for run-level producers `studies.runner.run_signature` (manifest sha256 + frames / tensors tree
+  signature); the explain knowledge files; the hints KB for box tables. Params: every query / analysis parameter and
+  the numpy / stdlib path. Code version: sha256 of the producer's source modules (`gtdebug_backend.explain.*` = the
+  whole package), so editing a producer never serves an old result. Changed input / param / code → new key →
+  recompute; old keys age out by LRU within `disk.quota_gb.derived` or are wiped.
+- **Formats.** arrays: `GTDA0001` + u64 header length + JSON header (`columns: [{name, dtype "<f4", shape, offset,
+  nbytes}]`, `meta`) + 64-byte aligned raw little-endian columns; read with `numpy.frombuffer` over an `mmap`
+  (`resources.io.prefer_mmap`, SSD / NVMe: zero copy, read-only) or one sequential buffered read with a read-ahead
+  hint (HDD / unknown); without numpy as `array.array`. json: `GTDJ0001` + UTF-8 JSON with tuples / non-string dict
+  keys / sets tagged so values round-trip exactly (NaN kept). Index row: `source = derived:<producer>`, refs
+  `run:<id>` per input run.
+- **Write-behind**: one daemon thread; queue ≤ 64 items / 512 MB; a full queue, disk pressure (free − object <
+  `disk.min_free_gb` + 256 MB), the guard at `shed`, an unencodable value or `CacheFull` **skip** the write (counted
+  per producer as `skipped.*`). The writer yields (≤ 0.5 s) while foreground player requests run. Never blocks a
+  request.
+- **Read mode**: `resources.io.prefer_mmap` (hardware layer: true on SSD / NVMe) → `mmap`; else `buffered`. Env
+  `GTWB_IO_MODE=mmap|buffered` forces it. Windows (dev box) stays buffered unless forced (a mapped file cannot be
+  deleted / replaced there). The same mode applies to **bundle blobs**: `Run.tensor_bytes` returns a read-only
+  memoryview of a mapping (zero copy into numpy) in mmap mode.
+- **Enablement**: on by default in the backend; `GTWB_DERIVED_PERSIST=0` turns it off; test processes (pytest,
+  tests/*/run_tests.py) default to RAM only (hermetic suites; `tests/backend/test_persist.py` enables it on temp
+  roots with `persist.configure`).
+- **Sources** (`resources.sources.cache_local_sources`, hardware layer: false on SSD / NVMe): a plain `local`
+  source is then read in place (no copy into `raw`); mounted / slow sources are always copied; a source's own
+  `cache = true|false` in cache.toml wins.
+- **Stage timing** (W31 `stages.py`): `ram_hit` on RAM hits, `nvme_read` / `ssd_read` / `hdd_read` / `net_read`
+  for buffered disk-tier reads, `mmap` for mapped reads (derived objects and bundle blobs), `decode` for JSON,
+  `derive` for computations.
+- **Single flight**: `store.LRU.get`, `explain.internals.InternalsCache` and `explain.signature.ContentCache` use
+  `guard.singleflight.SingleFlight` (waits bounded: `GTWB_SINGLEFLIGHT_TIMEOUT_S`, default 120 s, then 503 busy; the
+  waiter's own deadline; a dead or failed owner lets the waiter compute). No unbounded 600 s waits are left.
+
+### Wipe (Resources tab → "Persistent results (derived tier)")
+`POST /api/x/resources/clear` scopes, dry run first with exact sizes from the index (`disk.selected.bytes`,
+`by_producer`, `pending_writes`), then the real call (`disk.result.freed_bytes`, `pending_dropped`):
+
+| Scope | Disk | RAM |
+|---|---|---|
+| `derived` | every persisted result | all producers' RAM caches |
+| `derived:run:<id>` | results computed from run `<id>` (also pair results that read it) | that run's entries (frame contexts, player stats) |
+| `derived:producer:<name>` | one producer | that producer's RAM caches |
+
+Queued writes of the scope are dropped, so a wipe is not undone by the writer. Pinned groups (`run:<id>` pins) are
+kept unless `include_pinned`. `namespace:derived` and `run:<id>` (bundle + RAM) keep working as before. Status:
+`GET status` → `derived` (producers with disk bytes / items / hits / writes / queued / skips, per-run usage, queue,
+io mode, disk class) and `io`; every registry row of a producer's RAM cache carries `disk` (both tiers in one row).
+The tab shows a per-producer table and a per-run table with wipe buttons, and a "disk tier" column in the RAM cache
+table.
+
+### Measured (dev box: Intel N95, Windows 11, cache disk class "unknown" to the probe; 8 frames, lidar + radar, one frame switch = summary + lidar points + radar points (all derived columns) + GT box table + radar histogram)
+| | real_dyo_gt_tiny_test (379k lidar + 30k radar) | synth_real (395k + 29k) |
+|---|---|---|
+| cold, no tier (before W30) p50 | 323-492 ms | 368-380 ms |
+| cold with tier (compute + enqueue) p50 | 328-413 ms | 379-380 ms |
+| RAM hit p50 | 33-46 ms | 35-37 ms |
+| disk tier, same process right after the writes, p50 | 186 (mmap) / 447 (buffered) ms | 196 (mmap) / 226 (buffered) ms |
+| **after a backend restart** (new tier / DiskCache / Store, empty RAM) p50 / mean | **59 / 131 ms (mmap), 123 / 186 ms (buffered)** | **68 / 150 ms (mmap), 78 / 165 ms (buffered)** |
+| disk bytes per frame | 9.9-10.6 MB (derived columns 99.5 %) | 10.2-10.8 MB |
+| writer drain for 8 frames | 0.7-0.8 s (background) | 0.7-0.8 s |
+
+Run-level (real_dyo_gt_tiny_test): all studies cold 37.4 s → RAM 0.01 s → **after restart 3.5 s** (disk; most of it
+the run-signature tree walk + 100+ small reads); explain internals / signatures 0.08 s cold → 0.015 s from disk.
+Notes: the "same process right after the writes" row is inflated on Windows by the antivirus scanning freshly written
+objects (profiled: ~10 ms per `open` of a new file); a restarted process reads already-scanned files. The remaining
+per-switch cost after a restart is the raw point decode + JSON serialisation of ~10 MB of float32 columns, not the
+derived computation. Linux target (NVMe, 128 GB) not measured here.
+
 ## Tests
 `tests/backend/test_resources.py` (config, DiskCache incl. interruption + resume in a killed subprocess, two-process
 access, cross-process lock, LRU / quota / pin / gc / min_free with a fake disk probe, integrity, sources, prefetch),
 `tests/backend/test_resources_api.py` (HTTP contract, refusal, clear scopes, runs listing),
 `tests/loomy_direct/test_cache.py` (read-through on fixtures; real-data integration, skipped when absent),
-`tests/frontend/test_resources.js` (bars, rows, dry-run summary, limits, L3 report, API client).
+`tests/frontend/test_resources.js` (bars, rows, dry-run summary, limits, L3 report, API client),
+`tests/backend/test_persist.py` (W30: formats, restart persistence with zero recompute, key invalidation, player /
+studies / explain / trainprobe / clusters, write-behind bounds and slow disk, disk-pressure skip, quota LRU, wipe
+scopes with dry run, mmap vs buffered equivalence incl. bundle blobs, bounded single flight, registry rows, local
+sources read in place).
 
 ## Open
 - Capture wiring (adapters/capture, owner: capture): default output → `capture_run_dir(run_id)`.
@@ -173,3 +267,6 @@ access, cross-process lock, LRU / quota / pin / gc / min_free with a fake disk p
   tab reports L3 and clears it with RAM.
 - server.py: attach the cache runs at start-up (today on the first `/api/x/resources` call).
 - A parsed-catalog cache (Delta/parquet rows in `derived`) would cut the CPU part of a second open.
+- W30 persistent tier: numbers on the Linux target (NVMe, mmap) are still to be measured;
+  `ext/explain.py` / `ext/trainprobe.py` keep their RAM caches in front of the disk tier (their route code is
+  not owned by the tier); the frontend frame buffer is not persisted (L3).

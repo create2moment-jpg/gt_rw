@@ -6,7 +6,7 @@
 
 export const WARN = 0.9;
 export const NAMESPACES = ['raw', 'bundles', 'derived', 'thumbs'];
-export const SCOPES = ['ram', 'disk', 'all'];
+export const SCOPES = ['ram', 'disk', 'all', 'derived'];
 
 /** @param {number | null | undefined} n */
 export function fmtBytes(n) {
@@ -118,7 +118,43 @@ export function scopeLabel(scope) {
   if (scope === 'all') return 'RAM and the whole disk cache';
   if (scope.startsWith('run:')) return `run ${scope.slice(4)} (RAM + its cache bundle and exclusive objects)`;
   if (scope.startsWith('namespace:')) return `disk namespace ${scope.slice(10)}`;
+  if (scope === 'derived') return "every persisted result (derived tier: disk + the producers' RAM caches)";
+  if (scope.startsWith('derived:run:')) return `persisted results of run ${scope.slice(12)}`;
+  if (scope.startsWith('derived:producer:')) return `persisted results of ${scope.slice(17)}`;
   return scope;
+}
+
+/**
+ * Persistent results tier (W30): one row per producer (disk bytes / items / hit rate / writes / queue / skips).
+ * @param {any} st status payload of /api/x/resources/status
+ * @returns {Array<{name: string, kind: string, bytes: number, items: number, hits: number, misses: number,
+ *   hitRate: number | null, writes: number, queued: number, skipped: number, ramCaches: string[], description: string}>}
+ */
+export function derivedRows(st) {
+  const d = st && st.derived;
+  if (!d || !d.available) return [];
+  return (d.producers || []).map((/** @type {any} */ p) => {
+    const k = p.disk || {};
+    const skipped = Object.values(k.skipped || {}).reduce((/** @type {number} */ a, /** @type {any} */ b) => a + (b || 0), 0);
+    return {
+      name: p.name, kind: p.kind || '', bytes: k.bytes || 0, items: k.items || 0, hits: k.hits || 0,
+      misses: k.misses || 0, hitRate: k.hit_rate ?? null, writes: k.writes || 0, queued: k.queued || 0,
+      skipped, ramCaches: p.ram_caches || [], description: p.description || '',
+    };
+  }).sort((/** @type {any} */ a, /** @type {any} */ b) => b.bytes - a.bytes || a.name.localeCompare(b.name));
+}
+
+/**
+ * One-line summary of the derived tier (size, read mode, disk class, write-behind queue).
+ * @param {any} st
+ */
+export function derivedSummary(st) {
+  const d = st && st.derived;
+  if (!d) return 'persistent results tier: not reported by this backend';
+  if (!d.available) return `persistent results tier off: ${d.reason || d.note || 'disabled'}`;
+  const q = d.queue || {};
+  return `${fmtBytes(d.bytes || 0)} in ${d.items || 0} result(s)${d.quota_bytes ? ` of ${fmtBytes(d.quota_bytes)} quota` : ''}` +
+    ` · reads ${d.io_mode || '?'} (${d.disk_class || 'unknown'} disk) · write-behind ${q.items || 0}/${q.max_items ?? '?'} queued`;
 }
 
 /**
@@ -144,6 +180,10 @@ export function clearSummary(res) {
   if (res && res.disk) {
     const d = res.disk;
     const sel = d.selected || { bytes: 0, items: 0, by_namespace: {}, runs: [] };
+    const byp = Object.entries(sel.by_producer || {});
+    if (byp.length) lines.push(`results: ${byp.map(([k, v]) => `${k} ${fmtBytes(/** @type {any} */ (v).bytes)} (${/** @type {any} */ (v).items})`).join(', ')}`);
+    const pend = d.pending_writes ?? d.pending_dropped;
+    if (pend) lines.push(`${pend} queued write(s) ${dry ? 'would be ' : ''}dropped`);
     const bytes = dry ? sel.bytes : (d.result ? d.result.freed_bytes : 0);
     const parts = Object.entries(sel.by_namespace || {}).map(([k, v]) => `${k} ${fmtBytes(/** @type {any} */ (v).bytes)} (${/** @type {any} */ (v).items})`);
     lines.push(`disk: ${fmtBytes(bytes)} in ${sel.items} item(s)${parts.length ? ` — ${parts.join(', ')}` : ''}`);

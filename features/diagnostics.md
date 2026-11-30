@@ -36,6 +36,20 @@ API: `GET /api/diagnostics[?deep=0]`, `GET /api/diagnostics/status`, `POST /api/
 `POST /api/diagnostics/selftest {runs?}`, `GET /api/diagnostics/export`. Responses carry `X-Source-Tier` and
 `X-Disk-Class` (diagnostics/tier.py).
 
+## Stage timing (W31, `backend/gtdebug_backend/stages.py`)
+Every backend and model-server response carries `Server-Timing` with the fixed vocabulary of
+`frontend/js/core/stages.js` (ram_hit, nvme_read, ssd_read, hdd_read, net_read, mmap, decode, compute, derive,
+db_query, queue_wait, gpu_h2d, gpu_compute, gpu_d2h, encode); it is listed in `Access-Control-Expose-Headers`.
+Durations are **exclusive** (a nested stage is subtracted from its parent, whose desc carries `incl=<ms>`), so the
+stages add up to the server time; the part no stage covered is sent as `compute` (desc "other"). API:
+`with stage(name, desc) as st`, `add_stage(name, ms, desc)`, `storage_stage(path, desc)` (disk class of the path ->
+nvme/ssd/hdd/net_read; unknown counts as ssd_read), `current_stages()`, `wrap` / `submit` (thread pools),
+`capture` / `merge` (process-pool units; parallel units are scaled to the wall time of the parallel section).
+Emitters: queue_wait (admission, worker pool), encode (JSON responses, PNG crops), derive (studies sensor tables,
+FP signatures, evidence extraction, pool units), db_query (evidence store writes), decode (model-server JSON),
+gpu_* (live replay, CUDA events), storage reads (store / resources / sensors, W30 builder). The diagnostics timing
+ring buffer keeps the stages of every request: `slowest_routes[].stages_mean_ms`.
+
 ## Client robustness
 Every request has a timeout by route class (light 1/4, data 1x, jobs 10x of `advanced.request_timeout_s`) and is
 cancellable; a 503 (memory pressure) on a GET is retried after `Retry-After` at most twice with a page-wide retry

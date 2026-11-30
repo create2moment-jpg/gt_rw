@@ -9,8 +9,8 @@ import { h, clear, isAbortError } from '../../core/util.js';
 import { card, empty, errorBox, loading, badge, toast, simpleTable } from '../../components/ui.js';
 import { ResourcesApi } from './resources_api.js';
 import {
-  clearSummary, clientReport, fmtBytes, fmtRate, layerBars, limitsPatch, limitsProblems, namespaceRows,
-  resolveFrameBuffer, runRows, scopeLabel,
+  clearSummary, clientReport, derivedRows, derivedSummary, fmtBytes, fmtRate, layerBars, limitsPatch, limitsProblems,
+  namespaceRows, resolveFrameBuffer, runRows, scopeLabel,
 } from './resources_logic.js';
 
 /** @typedef {import('../registry.js').AppContext} AppContext */
@@ -42,6 +42,7 @@ export function mount(root, ctx) {
   const sysHost = h('div');
   const limHost = h('div');
   const srcHost = h('div');
+  const derivedHost = h('div');
   const dialog = /** @type {HTMLDialogElement} */ (h('dialog', { class: 'rs-dialog', 'aria-label': 'Confirm clear' }));
   const body = h('div', { class: 'tab-body tab-scroll' },
     warnHost,
@@ -54,6 +55,11 @@ export function mount(root, ctx) {
     h('div', { class: 'rs-grid' },
       card('Disk cache namespaces (L1)', nsHost, { kind: 'observation' }),
       card('Prefetch (read-ahead)', pfHost, { kind: 'observation' })),
+    card('Persistent results (derived tier)', derivedHost, { kind: 'observation',
+      subtitle: 'computed results kept on disk across restarts until wiped here (dry run first)',
+      actions: [
+        h('button', { class: 'btn btn-sm rs-danger', title: "Delete every persisted result (disk) and the producers' RAM caches (dry run first)", onclick: () => confirmClear('derived') }, 'Wipe all results…'),
+      ] }),
     card('Runs in the cache (bundles namespace)', runsHost, { kind: 'observation',
       subtitle: 'artifacts/runs is never touched by a clear' }),
     h('div', { class: 'rs-grid' },
@@ -213,9 +219,11 @@ export function mount(root, ctx) {
     if (st.l2 && st.l2.available && (st.l2.caches || []).length) {
       const top = st.l2.caches.slice(0, 8);
       barsHost.append(h('details', { class: 'rs-details' }, h('summary', null, `RAM caches (${st.l2.caches.length})`),
-        simpleTable(['cache', 'run', 'items', 'bytes', 'max', 'hit rate', 'evictions'], top.map((/** @type {any} */ c) => {
+        simpleTable(['cache', 'run', 'items', 'bytes', 'max', 'hit rate', 'evictions', 'disk tier'], top.map((/** @type {any} */ c) => {
           const look = (c.hits || 0) + (c.misses || 0);
-          return [c.name, c.run || '', c.items ?? '', fmtBytes(c.bytes), c.max_bytes ? fmtBytes(c.max_bytes) : '', look ? fmtRate(c.hits / look) : '—', c.evictions ?? ''];
+          const d = c.disk;
+          return [c.name, c.run || '', c.items ?? '', fmtBytes(c.bytes), c.max_bytes ? fmtBytes(c.max_bytes) : '', look ? fmtRate(c.hits / look) : '—', c.evictions ?? '',
+            d ? `${fmtBytes(d.bytes)} · ${d.hits} hits${d.queued ? ` · ${d.queued} queued` : ''}` : ''];
         }), { cls: 'tbl-compact' })));
     }
   };
@@ -262,6 +270,27 @@ export function mount(root, ctx) {
         title: r.running && !r.stale ? 'a running capture cannot be cleared' : 'RAM + disk of this run (dry run first)',
         onclick: () => confirmClear(`run:${r.run_id}`, r.stale ? { include_stale_running: true } : {}) }, 'clear…'),
     ]), { cls: 'tbl-compact' }));
+  };
+
+  const renderDerived = () => {
+    clear(derivedHost);
+    derivedHost.append(h('div', { class: 'hint' }, derivedSummary(st)));
+    const rows = derivedRows(st);
+    if (!rows.length) return;
+    derivedHost.append(simpleTable(['producer', 'on disk', 'items', 'disk hits', 'writes', 'queued', 'skipped', ''], rows.map((r) => [
+      h('span', { class: 'mono', title: `${r.description}${r.ramCaches.length ? ` (RAM: ${r.ramCaches.join(', ')})` : ''}` }, r.name),
+      fmtBytes(r.bytes), r.items, `${fmtRate(r.hitRate)} (${r.hits}/${r.hits + r.misses})`, r.writes, r.queued || '', r.skipped || '',
+      h('button', { class: 'btn btn-sm', disabled: !r.items, title: "Delete this producer's persisted results (dry run first)",
+        onclick: () => confirmClear(`derived:producer:${r.name}`) }, 'wipe…'),
+    ]), { cls: 'tbl-compact' }));
+    const runs = (st.derived && st.derived.runs) || [];
+    if (runs.length) {
+      derivedHost.append(h('div', { class: 'hint' }, 'Per run:'), simpleTable(['run', 'on disk', 'items', ''], runs.map((/** @type {any} */ r) => [
+        h('span', { class: 'mono' }, r.run), fmtBytes(r.bytes), r.items,
+        h('button', { class: 'btn btn-sm', title: 'Delete the results computed from this run (dry run first)',
+          onclick: () => confirmClear(`derived:run:${r.run}`) }, 'wipe…'),
+      ]), { cls: 'tbl-compact' }));
+    }
   };
 
   const renderPrefetch = () => {
@@ -342,6 +371,7 @@ export function mount(root, ctx) {
     renderWarnings();
     renderBars();
     renderNamespaces();
+    renderDerived();
     renderRuns();
     renderPrefetch();
     renderSystem();

@@ -14,6 +14,7 @@ import time
 from collections.abc import Callable, Iterator
 from typing import Any
 
+from ..stages import add_stage
 from .deadline import Busy, MemoryPressure
 
 MB = 1024 ** 2
@@ -71,6 +72,7 @@ class Admission:
     @contextlib.contextmanager
     def admit(self, cls: str, est_bytes: int | None = None, label: str = "") -> Iterator[int]:
         need = self.estimate(cls, est_bytes)
+        t_in = time.perf_counter()
         with self._cv:
             if self.shed():
                 self._reject("shed", cls, need, f"memory pressure: the server is shedding load; {cls} request "
@@ -114,6 +116,8 @@ class Admission:
             self.stats["admitted"] += 1
             if self.running[cls] >= self.slots(cls) and self.busy_since.get(cls) is None:
                 self.busy_since[cls] = self.clock()
+        # W31: admission wait of this request (0 when a slot was free) -> Server-Timing queue_wait
+        add_stage("queue_wait", (time.perf_counter() - t_in) * 1000.0, f"admission {cls}")
         try:
             yield need
         finally:

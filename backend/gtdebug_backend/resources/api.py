@@ -16,9 +16,15 @@ Hooks for other modules:
   ``[runs] search_paths``) in addition to artifacts/runs, without editing store.py (a ``Store`` subclass replaces
   ``app.store``; the primary runs dir keeps priority on name clashes).
 
-Clear scopes: ``ram`` | ``disk`` | ``run:<id>`` | ``namespace:<raw|bundles|derived|thumbs>`` | ``all``. ``dry_run``
+Clear scopes: ``ram`` | ``disk`` | ``run:<id>`` | ``namespace:<raw|bundles|derived|thumbs>`` | ``all`` and the
+persistent results tier (W30, resources/persist.py): ``derived`` (every persisted result), ``derived:run:<id>``
+(results computed from that run), ``derived:producer:<name>`` (one producer). A derived scope also clears the
+producers' RAM caches (all, or that run's entries) and drops queued write-behind writes of the scope. ``dry_run``
 (default) returns exactly what would be freed. Disk deletion is confined to the cache root (DiskCache._safe_delete):
 source data, the reference project and artifacts/runs are never touched.
+
+Sources (``resources.sources.cache_local_sources``, hardware layer: off on SSD / NVMe): a plain ``local`` source
+on a fast local disk is then read in place (no copy into ``raw``); mounted / slow sources are always cached.
 """
 from __future__ import annotations
 
@@ -31,6 +37,7 @@ import time
 from typing import Any
 
 from . import config as C
+from . import persist as PS
 from .disk import CacheError, DiskCache, disk_usage
 from .prefetch import Prefetcher
 from .sources import CachedSource, LocalSource, make_source
@@ -219,6 +226,9 @@ class ResourceManager:
                 self.disk = self._make_disk(probe)
             except (OSError, CacheError) as e:
                 self.problems.append(f"cache root unusable: {type(e).__name__}: {e}")
+        if self.disk is not None:
+            PS.adopt(self.disk)          # one DiskCache per root in this process (the W30 tier shares it)
+        self.cache_local = cache_local_sources(self.cfg)
         self.sources: dict[str, Any] = {}
         self.cached: dict[str, CachedSource] = {}
         for name, scfg in (self.cfg.get("sources") or {}).items():
@@ -226,7 +236,8 @@ class ResourceManager:
             self.sources[name] = src
             if self.disk is not None and isinstance(src, LocalSource):
                 self.cached[name] = CachedSource(src, self.disk, listing_ttl_s=float(scfg.get("listing_ttl_s", 86400)),
-                                                 groups=(f"dataset:{name}",))
+                                                 groups=(f"dataset:{name}",),
+                                                 cache_local=bool((scfg or {}).get("cache", self.cache_local)))
         p = self.cfg["prefetch"]
         self.prefetcher = Prefetcher(frames_ahead=int(p["frames_ahead"]), frames_behind=int(p["frames_behind"]),
                                      workers=int(p["workers"]), queue_max=int(p["queue_max"]),
@@ -278,6 +289,8 @@ class ResourceManager:
                         for n, s in self.sources.items()],
             "limits": C.limits_view(self.cfg),
             "runs_search": self._runs_search(app),
+            "derived": self.derived_status(),
+            "io": {"mode": PS.io_mode(), "cache_local_sources": self.cache_local, "disk_class": PS.disk_class()},
         }
         out["warnings"] = warnings(out)
         return out
@@ -326,13 +339,75 @@ class ResourceManager:
                                   workers=int(p["workers"]), queue_max=int(p["queue_max"]))
         return self.ram.set_budget(float(new["ram"]["max_mb"]), float(new["ram"].get("min_free_mb", 512)))
 
+    # ------------------------------------------------------------------ persistent results tier (W30)
+    def derived_status(self) -> dict:
+        if self.disk is None:
+            return {"available": False, "reason": "disk cache unavailable"}
+        t = PS.view(self.disk)
+        st = t.status() if t.enabled else {"available": False}
+        proc = PS.tier()
+        st["process_tier"] = proc is t
+        if proc is not t:
+            st["note"] = PS.status().get("reason") or "the backend's tier lives at another cache root"
+        return st
+
+    def clear_derived(self, scope: str, *, dry_run: bool = True, include_pinned: bool = False) -> dict:
+        """``derived`` | ``derived:run:<id>`` | ``derived:producer:<name>``: disk objects (exact sizes from the index),
+        the producers' RAM caches and queued writes of the scope."""
+        rest = scope[len("derived:"):] if scope.startswith("derived:") else ""
+        kind, _, arg = rest.partition(":")
+        if scope != "derived":
+            if kind not in ("run", "producer"):
+                raise ValueError(f"unknown scope {scope!r} (derived | derived:run:<id> | derived:producer:<name>)")
+            if kind == "run" and not C.RUN_ID_RE.match(arg):
+                raise ValueError(f"invalid run id {arg!r}")
+            if kind == "producer" and not arg:
+                raise ValueError("derived:producer:<name> needs a producer name")
+        disk = self.require_disk()
+        t = PS.view(disk)
+        dres = t.clear(scope, dry_run=dry_run, include_pinned=include_pinned)
+        ram = self._clear_producer_ram("all" if scope == "derived" else kind, arg, dry_run)
+        total = int(dres["selected"]["bytes"] if dry_run else (dres.get("result") or {}).get("freed_bytes", 0))
+        total += int(ram["freed_bytes"])
+        return {"scope": scope, "dry_run": dry_run, "disk": dres, "ram": ram, "total_bytes": total,
+                "touches_only": self.root, "producers": sorted(PS.PRODUCERS)}
+
+    def _clear_producer_ram(self, kind: str, arg: str, dry_run: bool) -> dict:
+        """RAM caches of the producers (all / one producer's / one run's entries)."""
+        names: set[str] = set()
+        for p in PS.PRODUCERS.values():
+            if kind != "producer" or p.name == arg:
+                names.update(p.ram_caches)
+        rows: list[dict] = []
+        total = 0
+        if not self.ram.available:
+            return {"available": False, "freed_bytes": 0, "caches": []}
+        for c in self.ram.reg.caches():
+            if c.name not in names:
+                continue
+            if kind == "run":
+                if getattr(c, "shared_by_run", False):
+                    b = int(c.run_bytes(arg) if dry_run else c.drop_run(arg))
+                elif getattr(c, "run", None) == arg:
+                    b = int(c.cost_bytes() if dry_run else c.clear())
+                else:
+                    continue
+            else:
+                b = int(c.cost_bytes() if dry_run else c.clear())
+            rows.append({"name": c.name, "freed_bytes": b})
+            total += b
+        return {"available": True, "freed_bytes": total, "caches": rows, "dry_run": dry_run}
+
     # ------------------------------------------------------------------ clear / gc / pins
     def clear(self, scope: str, *, dry_run: bool = True, include_pinned: bool = False,
               include_stale_running: bool = False) -> dict:
         scope = (scope or "").strip()
+        if scope == "derived" or scope.startswith("derived:"):
+            return self.clear_derived(scope, dry_run=dry_run, include_pinned=include_pinned)
         kind, _, arg = scope.partition(":")
         if scope not in ("ram", "disk", "all") and kind not in ("run", "namespace"):
-            raise ValueError(f"unknown scope {scope!r} (ram | disk | run:<id> | namespace:<n> | all)")
+            raise ValueError(f"unknown scope {scope!r} (ram | disk | run:<id> | namespace:<n> | all | derived | "
+                             "derived:run:<id> | derived:producer:<name>)")
         if kind == "run" and not C.RUN_ID_RE.match(arg):
             raise ValueError(f"invalid run id {arg!r}")
         if kind == "namespace" and arg not in C.NAMESPACES:
@@ -438,6 +513,17 @@ def _warm(path: str, cancelled: Any) -> bool:
         return True
     except OSError:
         return False
+
+
+def cache_local_sources(cfg: dict) -> bool:
+    """``resources.sources.cache_local_sources``: the settings registry (hardware layer: false on SSD / NVMe), else
+    True (copy local sources into ``raw``). A source's own ``cache = true|false`` in cache.toml wins."""
+    with contextlib.suppress(Exception):
+        from ..settings.api import safe_get
+        got = safe_get("resources.sources.cache_local_sources", None)
+        if isinstance(got, bool):
+            return got
+    return True
 
 
 def warnings(st: dict) -> list[dict]:

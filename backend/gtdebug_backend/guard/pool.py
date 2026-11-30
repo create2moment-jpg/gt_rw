@@ -13,6 +13,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from .. import stages as ST
 from . import deadline as DL
 
 
@@ -50,7 +51,10 @@ class WorkerPool:
             self.queued += 1
             self.stats["submitted"] += 1
 
+        t_sub = time.perf_counter()
+
         def job() -> Any:
+            ST.add_stage("queue_wait", (time.perf_counter() - t_sub) * 1000.0, "worker pool")
             self._enter()
             if tok is not None:
                 tok.thread_ident = threading.get_ident()    # the watchdog cancels the thread doing the work
@@ -60,7 +64,7 @@ class WorkerPool:
             finally:
                 self._leave()
 
-        fut = self._ex.submit(job)
+        fut = ST.submit(self._ex, job)    # the request's stage recorder follows the job onto the pool thread
         limit = timeout_s
         if tok is not None and tok.deadline is not None:
             left = max(0.0, tok.deadline - tok.clock())

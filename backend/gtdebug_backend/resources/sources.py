@@ -15,6 +15,10 @@ loading (auth included) during eval**; the capture adapter writes bundles straig
 358 test-data files); other files are keyed by (source, path) and, unless immutable (Delta commits, parquet parts,
 data_lake files), by (size, mtime) too. Directory listings and stats are cached with a TTL (``listing_ttl_s``;
 -1 = never revalidate, 0 = always). Within the TTL a second open never touches the source.
+
+``cache_local=False`` (``resources.sources.cache_local_sources``, the hardware layer's choice on SSD / NVMe): a plain
+``local`` source is read **in place** - no copy into ``raw`` (it already is a fast local disk); listings / stats
+stay cached. Mounted / slow sources are always copied.
 """
 from __future__ import annotations
 
@@ -278,7 +282,7 @@ class CachedSource:
 
     def __init__(self, source: Any, cache: DiskCache, *, listing_ttl_s: float = 86400.0,
                  immutable_globs: tuple[str, ...] = DEFAULT_IMMUTABLE, groups: tuple[str, ...] = (),
-                 offline: bool = False) -> None:
+                 offline: bool = False, cache_local: bool = True) -> None:
         self.source = source
         self.cache = cache
         self.ttl = listing_ttl_s
@@ -287,6 +291,15 @@ class CachedSource:
         self.offline = offline  # never touch the source; a miss raises SourceError
         self.counters: collections.Counter = collections.Counter()
         self.sid = source.name
+        # read a fast local source in place (never for mounted / slow / remote kinds)
+        self.in_place = (not cache_local and getattr(source, "kind", "") == "local"
+                         and not getattr(source, "slow", True) and not offline)
+
+    def source_path(self, rel: str) -> str | None:
+        """Absolute path of ``rel`` in a local source read in place (None otherwise)."""
+        if not self.in_place:
+            return None
+        return self.source._abs(clean_rel(rel))
 
     def _mk(self, what: str, rel: str) -> str:
         return f"src:{self.sid}:{what}:{rel}"
@@ -344,11 +357,19 @@ class CachedSource:
         return hashlib.sha256(f"{self.sid}\0{rel}\0{st.get('size')}\0{st.get('mtime_ns')}".encode()).hexdigest(), False
 
     def cached_path(self, rel: str) -> str | None:
+        if self.in_place:
+            return self.source_path(rel)
         key, _ = self.key_for(clean_rel(rel))
         return self.cache.get_path(key, "raw")
 
     def read_bytes(self, rel: str) -> bytes:
         rel = clean_rel(rel)
+        if self.in_place:
+            with self.source.open(rel) as fh:
+                data = fh.read()
+            self.counters["in_place"] += 1
+            self.counters["in_place_bytes"] += len(data)
+            return data
         key, is_digest = self.key_for(rel)
         data = self.cache.read_bytes(key, "raw")
         if data is not None:
@@ -363,6 +384,8 @@ class CachedSource:
     def ensure(self, rel: str, cancel: Any = None) -> bool:
         """Bring ``rel`` into L1 without returning the data (prefetch). True if it was fetched now."""
         rel = clean_rel(rel)
+        if self.in_place:
+            return False            # nothing to copy: the source is read where it is
         key, is_digest = self.key_for(rel)
         if self.cache.entry(key) is not None and os.path.isfile(self.cache.object_path(key)):
             return False
@@ -400,5 +423,5 @@ class CachedSource:
 
     def stats(self) -> dict:
         look = self.counters["hits"] + self.counters["misses"]
-        return {"source": self.source.describe(), **dict(self.counters),
+        return {"source": self.source.describe(), **dict(self.counters), "in_place": self.in_place,
                 "hit_rate": self.counters["hits"] / look if look else None, "source_ops": dict(self.source.ops)}

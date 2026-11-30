@@ -104,8 +104,34 @@ def step_result(app, tr: DS.TrainingRun, step: int, task: str, p) -> dict:
     return hit
 
 
+def step_unit(path: str, key: str, p) -> dict:
+    """Process-pool unit (W31): the summary of one probe step's bundle."""
+    from ..parallel import worker_run
+    return AG.step_summary(worker_run(path, key), p)
+
+
 def _all_steps(app, tr: DS.TrainingRun, task: str, p) -> list[tuple[int, dict]]:
-    return [(s.step, step_result(app, tr, s.step, task, p)) for s in tr.steps if task in s.bundles]
+    """Per-step summaries; steps not in the RAM cache are computed on the process pool (W31, one unit per step;
+    min(server.process_workers, studies.workers) workers, serial on the light tier)."""
+    from .. import parallel
+    steps = [s.step for s in tr.steps if task in s.bundles]
+    w = parallel.workers_for("studies.workers")
+    if w > 1:
+        st = _state(app)
+        todo = []
+        for step in steps:
+            k = tr.run_key(step, task)
+            run = app.store.get(k)
+            ck = (k, run.mtime, p.key())
+            if st["steps"].get(ck) is None:
+                todo.append((ck, run))
+        if len(todo) > 1:
+            res = parallel.map_units(step_unit, [(run.path, run.key, p) for _, run in todo], workers=w,
+                                     label="trainprobe steps", est_mb=512)
+            for (ck, _run), hit in zip(todo, res, strict=True):
+                st["steps"][ck] = hit
+                st["_reg"]["steps"].added(ck)
+    return [(step, step_result(app, tr, step, task, p)) for step in steps]
 
 
 def _objects(app, tr: DS.TrainingRun, task: str, p) -> dict:

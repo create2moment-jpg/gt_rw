@@ -17,6 +17,11 @@ Routes (GET, under /api/x/player/):
                                                  curve=static, max_points]
 ``where`` = ``field:min:max;field:min:max`` (empty bound = open). ``group`` = box_class | device_role |
 synthetic_tag | sensor | any field. Hints are hypotheses, never classifications.
+
+Persistent results (W30): ``boxes``, ``stats/hist`` and ``stats/scatter`` results are kept in a byte-bounded RAM LRU
+(``player.stats``) and in the derived disk tier (``resources/persist.py``, producer ``player.stats``), keyed by the
+input files of every frame in scope + all query parameters + the code version; derived point columns, box members,
+ground model and static boundary persist through the frame context (``sensors/derived.py``).
 """
 from __future__ import annotations
 
@@ -26,10 +31,11 @@ import math
 import struct
 import sys
 
+from ..resources import persist as PS
 from ..sensors import fields as F
 from ..sensors import hints as H
 from ..sensors import vec
-from ..sensors.derived import ORIGIN, frame_context, point_context, radar_mounts, static_curve
+from ..sensors.derived import _CODE, ORIGIN, frame_context, frame_inputs, point_context, radar_mounts, static_curve
 from ..sensors.points import sensor_problems, sensor_specs
 from ..sensors.stats import (
     binned2d,
@@ -42,7 +48,7 @@ from ..sensors.stats import (
     parse_where,
 )
 from ..sensors.warm import foreground, schedule_neighbours
-from ..store import BadRequest, NotFound
+from ..store import LRU, SHARED_RUN_CACHES, BadRequest, NotFound
 from . import ExtResponse
 
 NAME = "player"
@@ -52,6 +58,15 @@ MAGIC = b"GTPC"
 SEQ_SCOPE_MAX_FRAMES = 40
 
 ROUTES = [line.strip() for line in __doc__.split("\n") if line.strip().startswith(("runs/", "fields", "hints", '""'))]
+
+# W30: statistics results, RAM tier (keys start with the run key: clear("run:<id>") drops them) + disk tier
+P_STATS = PS.producer("player.stats", "1", (*_CODE, "gtdebug_backend.ext.player", "gtdebug_backend.sensors.stats",
+                                            "gtdebug_backend.sensors.hints", "gtdebug_backend.sensors.fields"),
+                      ram_caches=("player.stats",), kind="json",
+                      description="sensor player box tables, histograms and scatter plots (frame or sequence scope)")
+STATS_CACHE = LRU(256, name="player.stats", max_bytes=48 * 2**20)
+STATS_CACHE.shared_by_run = True
+SHARED_RUN_CACHES.append(STATS_CACHE)
 
 
 def _q(q: dict, key: str, default=None):
@@ -124,13 +139,13 @@ def _handle(app, method: str, parts: list[str], query: dict, body: bytes | None)
             if tail == ["point"]:
                 return _point(app, fc, query)
             if tail == ["boxes"]:
-                return _boxes(app, fc, query)
+                return _stats_cached(app, fc, "boxes", query, lambda: _boxes(app, fc, query))
             if tail == ["box"]:
                 return _box(app, fc, query)
             if tail == ["stats", "hist"]:
-                return _hist(fc, query)
+                return _stats_cached(app, fc, "hist", query, lambda: _hist(fc, query))
             if tail == ["stats", "scatter"]:
-                return _scatter(fc, query)
+                return _stats_cached(app, fc, "scatter", query, lambda: _scatter(fc, query))
     raise NotFound(f"no player route /api/x/player/{'/'.join(parts)}")
 
 
@@ -360,16 +375,41 @@ def _box(app, fc, q: dict) -> dict:
 # ---------------------------------------------------------------- statistics
 
 
-def _scope_contexts(fc, q: dict) -> list:
+def _scope_indices(fc, q: dict) -> list[int]:
     scope = _q(q, "scope", "frame")
     if scope == "frame":
-        return [fc]
+        return [fc.index]
     if scope != "seq":
         raise BadRequest("scope must be frame or seq")
     idxs = fc.run.seq_frames[fc.seq]
     mx = _qi(q, "max_frames", SEQ_SCOPE_MAX_FRAMES, 1, 400)
     step = max(1, math.ceil(len(idxs) / mx))
-    return [frame_context(fc.run, fc.seq, i) for i in idxs[::step]]
+    return list(idxs[::step])
+
+
+def _scope_contexts(fc, q: dict) -> list:
+    idxs = _scope_indices(fc, q)
+    if idxs == [fc.index]:
+        return [fc]
+    return [frame_context(fc.run, fc.seq, i) for i in idxs]
+
+
+def _stats_cached(app, fc, route: str, q: dict, compute):
+    """RAM LRU -> disk tier -> compute for a statistics result (W30). The key covers the input files of every frame
+    in scope (and the hints knowledge base for box tables), all query parameters, the numpy / stdlib path and the
+    code version, so a changed input or parameter never reuses an old result."""
+    idxs = [fc.index] if route == "boxes" else _scope_indices(fc, q)
+    inputs: list = [frame_inputs(fc.run, fc.seq, i) for i in idxs]
+    if route == "boxes":
+        inputs.append(PS.file_identity([H.kb_path(app.workspace_root)]))
+    params = {"route": route, "seq": fc.seq, "index": fc.index, "np": vec.enabled(),
+              "q": sorted((str(k), str(_q(q, k))) for k in q)}
+    key = PS.content_key(P_STATS, inputs, params)
+    rk = (fc.run.key, route, key)
+    if rk in STATS_CACHE:
+        PS.ram_hit(f"player {route}")
+    return STATS_CACHE.get(rk, lambda: PS.through_json(P_STATS, key, compute, runs=[fc.run.key],
+                                                         desc=f"player {route}")[0])
 
 
 def _gather_np(fcs: list, sid: str, names: list[str], group: str | None, where):

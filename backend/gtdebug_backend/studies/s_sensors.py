@@ -178,7 +178,8 @@ def radar_doppler(ctx, p):
        next="Sensor player on the examples.", refs=("FM-S15", "FM-S04"))
 def fp_support(ctx, p):
     """Points in FP boxes."""
-    from ..geometry import point_in_box_bev
+    from .. import parallel
+    from ..stages import stage
     sts = _stats(ctx, p)
     frames = set(ctx.sensor_frames(int(p.get("max_frames", 40))))
     out = []
@@ -188,29 +189,67 @@ def fp_support(ctx, p):
             continue
         ix = names.index("x") if "x" in names else 0
         iy = names.index("y") if "y" in names else 1
+        # the first 200 FPs (run order) of the sampled frames, grouped per frame (one tensor read per frame)
+        picked = [r for r in ctx.above() if r["status"] == FP and (r["seq"], r["index"]) in frames][:200]
+        groups: dict = {}
+        for r in picked:
+            groups.setdefault((r["seq"], r["index"]), []).append(r)
+        items = [(sq, ix_, [(r["x"], r["y"], r["l"], r["w"], r["yaw"]) for r in rs]) for (sq, ix_), rs in groups.items()]
+        tensor = s["meta"]["tensor"]
+        with stage("derive", f"FP sensor support {sid}: {len(picked)} FPs"):
+            if ctx.workers > 1 and len(items) > 1:
+                units = [(ctx.run.path, ctx.run.key, tensor, ix, iy, ch) for ch in parallel.chunks(items, ctx.workers)]
+                counts = [c for ch in parallel.map_units(fp_box_counts, units, workers=ctx.workers,
+                                                         label="FP sensor support", est_mb=512) for c in ch]
+            else:
+                counts = _fp_box_counts(ctx.run, tensor, ix, iy, items)
+        cnt_of = {}
+        for (sq, ix_, _boxes), cs in zip(items, counts, strict=True):
+            if cs is None:
+                continue
+            for r, c in zip(groups[(sq, ix_)], cs, strict=True):
+                cnt_of[id(r)] = c
         zero = []
         n = 0
-        for r in ctx.above():
-            if r["status"] != FP or (r["seq"], r["index"]) not in frames:
+        for r in picked:
+            if id(r) not in cnt_of:     # tensor missing in this frame
                 continue
-            if n >= 200:
-                break
-            t = ctx.run.tensor(r["seq"], r["index"], s["meta"]["tensor"])
-            if t is None:
-                continue
-            K, F = t.shape
-            d = t.data
-            cnt = 0
-            for j in range(K):
-                x, y = d[j * F + ix], d[j * F + iy]
-                if abs(x - r["x"]) < 6 and abs(y - r["y"]) < 6 and point_in_box_bev(x, y, [r["x"], r["y"]],
-                                                                                    [r["l"] + 0.4, r["w"] + 0.4], r["yaw"]):
-                    cnt += 1
             n += 1
-            if cnt == 0:
+            if cnt_of[id(r)] == 0:
                 zero.append(r)
         if n:
             out.append(finding("low" if len(zero) / n > 0.5 else "info", f"{sid}: {len(zero)} of {n} sampled FPs have "
                                f"no {sid} point in their box", "correlation", metrics={"zero": len(zero), "n": n},
                                examples=[ctx.det_example(r, "player") for r in zero[:5]]))
     return out or [finding("info", "No FP in the sampled sensor frames")]
+
+
+def fp_box_counts(run_path: str, run_key: str, tensor: str, ix: int, iy: int, items: list) -> list:
+    """Process-pool unit (W31): points of ``tensor`` in each FP box, per frame of ``items``."""
+    from ..parallel import worker_run
+    return _fp_box_counts(worker_run(run_path, run_key), tensor, ix, iy, items)
+
+
+def _fp_box_counts(run, tensor: str, ix: int, iy: int, items: list) -> list:
+    """[[count per box] or None (no tensor) for (seq, index, boxes) in items]; boxes = (x, y, l, w, yaw)."""
+    from ..geometry import point_in_box_bev
+    from ..guard import pace
+    res = []
+    for k, (seq, index, boxes) in enumerate(items):
+        pace(frames=k)
+        t = run.tensor(seq, index, tensor)
+        if t is None:
+            res.append(None)
+            continue
+        K, F = t.shape
+        d = t.data
+        cs = []
+        for bx, by, bl, bw, byaw in boxes:
+            cnt = 0
+            for j in range(K):
+                x, y = d[j * F + ix], d[j * F + iy]
+                if abs(x - bx) < 6 and abs(y - by) < 6 and point_in_box_bev(x, y, [bx, by], [bl + 0.4, bw + 0.4], byaw):
+                    cnt += 1
+            cs.append(cnt)
+        res.append(cs)
+    return res

@@ -143,13 +143,15 @@ OOM retry, stuck sync, request timeout, session lock timeout).
   adjustments panel (Settings/Diagnostics builder).
 - `config/cache.toml` pins (see above); `player.lidar.max_points` / points cap header handled by the guard hook only
   for `?max=` on the points route.
-- W28 must measure bytes per cached frame and replay row (placeholders in `[estimates]`); batched ablation replay in
-  the live sweep (the engine exposes `replay_batch`, the sweep still replays variants one by one).
+- W28 must measure bytes per cached frame and replay row (placeholders in `[estimates]`). Batched ablation replay in
+  the live sweep is done (W31, features/what_if_replay.md "Batched sweep"); `server.process_workers` /
+  `studies.workers` / `evidence.workers` size the W31 process pool (`backend/gtdebug_backend/parallel.py`:
+  min(process workers, feature key), spawn / forkserver, serial on the light tier); `guard.pace()` (checkpoint +
+  wait while a background job is paused) runs in the studies / evidence / summary / explain / trainprobe loops;
+  `run_capture --max-wall-s` and the probe's `max_wall_s` cap capture wall time.
 - Not owned here: mmap reads / no copy of local sources (`resources/sources.py`, `api.py` should read
-  `resources.io.prefer_mmap` / `resources.sources.cache_local_sources`); `guard.checkpoint()` calls inside studies /
-  evidence / summary loops and `guard.feature_allowed("background")` in studies; store.LRU single-flight with
-  bounded waits (`guard.singleflight` is the drop-in); wall-clock cap of capture / training probes; tools/synth
-  reading `hardware.synth_defaults()`.
+  `resources.io.prefer_mmap` / `resources.sources.cache_local_sources`); tools/synth reading
+  `hardware.synth_defaults()`.
 
 ## Note: WSL reports its virtual disk as rotational
 Under WSL 2 the Linux filesystem lives on a Hyper-V virtual disk whose block device reports `rotational = 1`, so the

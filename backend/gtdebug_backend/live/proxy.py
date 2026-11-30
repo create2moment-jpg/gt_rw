@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 import tomllib
 import urllib.error
 import urllib.request
@@ -125,9 +126,11 @@ def request(cfg: dict, method: str, parts: list[str], query: dict | None = None,
     req = urllib.request.Request(url, data=data, method=method,
                                  headers={"Content-Type": "application/json", "Accept": "application/json",
                                           "User-Agent": "gtdebug-workbench"})
+    t0 = time.perf_counter()
     try:
         with _opener().open(req, timeout=timeout or float(lv.get("timeout_s") or 60)) as r:
             raw = r.read()
+            _forward_timing(r.headers.get("Server-Timing"), (time.perf_counter() - t0) * 1000.0)
     except urllib.error.HTTPError as e:
         try:
             env = json.loads(e.read().decode("utf-8")).get("error") or {}
@@ -140,9 +143,23 @@ def request(cfg: dict, method: str, parts: list[str], query: dict | None = None,
                               f"{getattr(e, 'reason', e)}. Start adapters/live (run_live_server) on the model "
                               f"machine and forward its port to localhost, or fix config/live.toml.")
     try:
-        return json.loads(raw.decode("utf-8"))
+        from ..stages import stage
+        with stage("decode", f"model server json {len(raw) // 1024} KB"):
+            return json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         raise LiveUnavailable("live model server returned non-JSON content")
+
+
+def _forward_timing(header: str | None, wall_ms: float) -> None:
+    """W31: the model server's Server-Timing stages (gpu_h2d / gpu_compute / gpu_d2h / encode ...) become stages of
+    this request (desc "model server: ..."); the rest of the round trip stays in the request's unattributed time."""
+    from ..stages import add_stage, parse_header
+    try:
+        rows = parse_header(header)
+    except Exception:
+        return
+    for name, dur, desc in rows:
+        add_stage(name, min(float(dur), wall_ms), f"model server{': ' + desc if desc else ''}")
 
 
 def health(cfg: dict) -> dict:

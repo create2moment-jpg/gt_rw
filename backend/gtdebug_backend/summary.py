@@ -35,8 +35,10 @@ def _summary(run: Run, p: Params, worst_n: int) -> dict:
     cal_tp = [0] * NUM_BINS
     cal_sum = [0.0] * NUM_BINS
     frames = []
+    from .guard import pace
     for seq, idxs in run.seq_frames.items():
         for index in idxs:
+            pace(frames=f"{seq}#{index}")   # W31: deadline / cancel / pause between frames
             fr = run.frame(seq, index)
             a = analyze_frame(run, seq, index, p)
             ffp = ffn = 0

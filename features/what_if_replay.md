@@ -121,6 +121,18 @@ See `adapters/live/README.md` (API section) for routes, request and response sha
 `diff`, `slots` (per-layer score and centre of watched slots), `records`, `params`, `sequence`, `notes`, `guard`
 (model server: weights unchanged) and `timing_ms`.
 
+**Batched sweep (W31).** On the model engine, `POST sessions/{sid}/sweep` replays every variant that is one
+attribution row (one dropped feature map / sensor group on one slot, or focus-only; no sequence replay) as the rows
+of batched head forwards (`ModelEngine.evaluate_many`): `replay_batch` rows per forward (hardware plan, lowered by
+the guard cap), inputs expanded along the batch axis, memory state copied per row; CUDA OOM halves the batch. The
+engine's first batched replay carries an un-ablated probe row that must reproduce the B = 1 base scores (≤ 1e-3),
+else batching switches off for that engine (`GET /v1/guard`: `batched_probe_max_abs`, `batched_fallback`,
+`batched_replays`). Per-row outputs come from the same `CaptureHooks` methods called once per row
+(`_RowCapture`). Other variants and the synthetic engine evaluate one by one as before. Equivalence vs the
+sequential path is tested with fakes (`tests/live/test_batched_replay.py`); the real-model check needs the GPU box.
+Both the model server and the backend proxy send `Server-Timing` (`gpu_h2d` / `gpu_compute` / `gpu_d2h` from CUDA
+events, `encode`); the backend forwards the model server's stages into its own header (desc "model server: ...").
+
 ## Safety
 
 - The model server binds 127.0.0.1 only; another host needs `allow_remote_bind`.

@@ -119,6 +119,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="comma-separated sequence names to keep, or an integer = first N sequences")
     p.add_argument("--max_frames", type=int, default=None, help="max frames per sequence (from its start)")
     p.add_argument("--max_total_frames", type=int, default=None)
+    p.add_argument("--max-wall-s", "--max_wall_s", dest="max_wall_s", type=float, default=None,
+                   help="wall-clock cap in seconds: stop cleanly before the next frame once exceeded; the bundle "
+                        "is finalized with the frames so far and a note (W31 guard)")
     p.add_argument("--level", choices=(*LEVELS, EXPLAIN_LEVEL), default="standard",
                    help="explain = detailed + every --explain-* flag (schema 1.3)")
     g = p.add_argument_group("explain (schema 1.3, docs/architecture/EXPLAIN_DESIGN.md §2)")
@@ -413,8 +416,14 @@ def iterate_batches(config: Any, args: argparse.Namespace):
     seen: list[str] = []
     per_seq: dict[str, int] = {}
     total = 0
+    cap = getattr(args, "max_wall_s", None)
+    t_start = time.monotonic()
     try:
         for batch in dm.predict_dataloader():
+            if wall_cap_reached(t_start, cap):
+                args.wall_capped_s = round(time.monotonic() - t_start, 1)
+                print(f"--max-wall-s {cap:g}: stopping after {total} frames ({args.wall_capped_s} s)", flush=True)
+                break
             meta = batch[InputDataId.FRAME_META][ValueKey.DATA]
             seq_name = str(meta.sequence_name[0])
             frame_idx = int(meta.frame_idx[0])
@@ -438,6 +447,22 @@ def iterate_batches(config: Any, args: argparse.Namespace):
     finally:
         with contextlib.suppress(Exception):
             dm.teardown("predict")
+
+
+def wall_cap_reached(t_start: float, cap_s: float | None, now: float | None = None) -> bool:
+    """True once ``cap_s`` seconds (monotonic) passed since ``t_start``; ``None`` / <= 0 = no cap."""
+    if not cap_s or cap_s <= 0:
+        return False
+    return (time.monotonic() if now is None else now) - t_start >= cap_s
+
+
+def wall_cap_note(args: Any) -> str | None:
+    """Bundle note when ``iterate_batches`` stopped on ``--max-wall-s`` (None otherwise)."""
+    t = getattr(args, "wall_capped_s", None)
+    if t is None:
+        return None
+    return (f"stopped by the wall-clock cap --max-wall-s {args.max_wall_s:g} after {t} s: the bundle holds the "
+            "frames captured until then (the run is complete up to that frame)")
 
 
 def transfer(module: Any, batch: Any, device: Any) -> Any:
@@ -782,6 +807,9 @@ def main(argv: list[str] | None = None) -> int:
                     if not same:
                         print("ERROR: head parameters changed during the explain capture", file=sys.stderr)
             c["writer"].add_note(f"frames captured: {n_frames} in {time.time() - t0:.1f}s")
+            cap_note = wall_cap_note(args)
+            if cap_note:
+                c["writer"].add_note(cap_note)
             c["writer"].finalize("failed" if failed else "finished")
     for tid, c in caps.items():
         print(f"bundle written: {c['writer'].run_dir} (task {tid}, {n_frames} frames)")

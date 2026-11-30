@@ -102,6 +102,7 @@ class ProbeConfig:
     max_probes: int = 50                    # bundles kept per training run (thinned uniformly, first/last kept)
     keep_checkpoint_probes: bool = True
     max_seconds: float = 600.0              # a probe slower than this is logged as a warning (NCCL timeout margin)
+    max_wall_s: float = 0.0                 # hard wall-clock cap: stop before the next frame once exceeded (0 = off)
     disable_after_failures: int = 3
     cache_batches: bool = True              # keep the probe batches on CPU after the first load
     max_cached_mb: float = 4096.0
@@ -132,6 +133,8 @@ class ProbeConfig:
             raise ProbeConfigError("max_probes must be >= 2 (the first and the last probe are always kept)")
         if self.disable_after_failures < 1:
             raise ProbeConfigError("disable_after_failures must be >= 1")
+        if self.max_wall_s < 0:
+            raise ProbeConfigError("max_wall_s must be >= 0 (0 = no wall-clock cap)")
         if self.max_seconds <= 0 or self.max_cached_mb < 0 or self.max_buffer_snapshot_mb < 0:
             raise ProbeConfigError("max_seconds must be > 0, max_cached_mb / max_buffer_snapshot_mb >= 0")
         if not self.frames and not self.sequences and self.frames_per_sequence == 0:

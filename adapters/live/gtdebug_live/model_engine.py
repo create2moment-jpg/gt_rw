@@ -44,6 +44,7 @@ from typing import Any
 
 from . import ego as EGO
 from . import protocol as P
+from . import timing as T
 
 REL_SOURCE = "rel_odometry of the head input (as the model received it)"
 MODEL_UNSUPPORTED = {
@@ -336,6 +337,68 @@ def _single_attrib_row(plan: dict) -> dict | None:
     return {"slot": None if it["slots"] is None else it["slots"][0], "spec": spec}
 
 
+def _noop_plan(plan: dict) -> bool:
+    """True when the plan installs no replay hook (a plain head forward)."""
+    return not (plan["scale"] or plan["moves"] or plan["blocked"] or plan["zero_slots"] or plan["zero_all_memory"]
+                or plan["ego"] is not None or plan["embed_moves"])
+
+
+class _RowCapture:
+    """Per-row capture of a batched replay. ``CaptureHooks`` record batch row ``hooks.b`` only, so during a B-row
+    forward its permanent hooks are suspended and two temporary forward hooks (fusion head, memory manager) call
+    the same ``CaptureHooks`` methods once per row into per-row buffers; ``raws()`` = ``pop_frame()`` per row.
+    The memory-manager hook is added only when the capture registered one (same fields as a B = 1 replay)."""
+
+    def __init__(self, hooks: Any, fh: Any, k: int) -> None:
+        self.hooks, self.fh, self.k = hooks, fh, k
+        self.bufs: list[dict] = [{} for _ in range(k)]
+        self.handles: list[Any] = []
+        self._susp: Any = None
+
+    def __enter__(self) -> _RowCapture:
+        self._susp = self.hooks.suspended()
+        self._susp.__enter__()
+        self.handles.append(self.fh.register_forward_hook(self._on_fh))
+        mm = getattr(self.fh, "_memory_manager", None)
+        has_mm = any(str(getattr(h, "path", "")).endswith("_memory_manager")
+                     for h in getattr(self.hooks, "hook_points", []))
+        if mm is not None and has_mm:
+            self.handles.append(mm.register_forward_hook(self._on_mm, with_kwargs=True))
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        for h in self.handles:
+            h.remove()
+        self.handles.clear()
+        self._susp.__exit__(*exc)
+
+    def _each(self, fn: Any, *a: Any) -> None:
+        b0, buf0 = self.hooks.b, self.hooks._buf
+        try:
+            for r in range(self.k):
+                self.hooks.b, self.hooks._buf = r, self.bufs[r]
+                fn(*a)
+        finally:
+            self.hooks.b, self.hooks._buf = b0, buf0
+
+    def _on_fh(self, module: Any, args: tuple, output: Any) -> None:
+        self._each(self.hooks._on_fusion_head, module, args, output)
+
+    def _on_mm(self, module: Any, args: tuple, kwargs: dict, output: Any) -> None:
+        self._each(self.hooks._on_memory_manager, module, args, kwargs, output)
+
+    def raws(self) -> list[dict]:
+        buf0 = self.hooks._buf
+        out = []
+        try:
+            for b in self.bufs:
+                self.hooks._buf = b
+                out.append(self.hooks.pop_frame())
+        finally:
+            self.hooks._buf = buf0
+        return out
+
+
 class FrameCache:
     """Cached head inputs per (seq, frame) of the model server's data (filled by running the full model)."""
 
@@ -374,6 +437,7 @@ class ModelEngine:
         self.replay_batch_plan = int(self.hw.get("replay_batch", 1) or 1)
         self.replay_batch_cap: int | None = None
         self.gpu_stats: dict[str, Any] = {"oom_retries": 0, "oom_failures": 0, "stuck": 0}
+        self.batched_ok: bool | None = None   # batched ablation replay: None = not probed yet (W31)
         self.unhealthy: str | None = None
         self.module, self.head, self.hooks, self.args, self.config = module, head, hooks, args, config
         self.fh = head._fusion_head
@@ -423,7 +487,7 @@ class ModelEngine:
                 torch.cuda.empty_cache()
         return n
 
-    def _guarded(self, run: Any) -> Any:
+    def _guarded(self, run: Any, *, batched: bool = False) -> Any:
         """Run one replay under the GPU guards: CUDA OOM -> release cached VRAM, retry (batch halving down to 1)
         -> clean 503; a replay whose GPU work does not finish within cuda_sync_timeout_s marks the engine unhealthy."""
         from .sessions import SessionError
@@ -433,7 +497,8 @@ class ModelEngine:
             raise SessionError(f"model engine unhealthy: {self.unhealthy}; restart the model server", 503,
                                "engine_unhealthy")
         try:
-            out = oom_retry(lambda _b: run(), self.replay_batch, on_oom=self._release_vram, stats=self.gpu_stats)
+            fn = run if batched else (lambda _b: run())   # batched: run(b) replays b rows per forward
+            out = oom_retry(fn, self.replay_batch, on_oom=self._release_vram, stats=self.gpu_stats)
             if self.sync is not None:
                 sync_with_timeout(self.sync, float(self.hw.get("cuda_sync_timeout_s", 30)))
             return out
@@ -517,7 +582,9 @@ class ModelEngine:
         from gtdebug_capture.explain.attrib import _Interventions
         from gtdebug_capture.explain.dn import tree_clone
 
-        inp = _to(cached["inp"], self.device)
+        gt = T.GpuTimer.for_device(self.device)
+        with gt.span("gpu_h2d", "head input"):
+            inp = _to(cached["inp"], self.device)
         if hasattr(inp, "_replace"):
             inp = inp._replace(gt=None)  # no DN branch in a live replay
         # rel_override: (pose, dt) composed over a stride step; plan["ego"]: ego_motion / dt_override (ego.apply)
@@ -535,9 +602,10 @@ class ModelEngine:
         n = int(self.info["num_slots"])
 
         def run() -> Any:
-            mem = tree_clone(memory if memory is not None else _to(cached["mem"], self.device))
+            with gt.span("gpu_h2d", "memory state"):
+                mem = tree_clone(memory if memory is not None else _to(cached["mem"], self.device))
             self.hooks.reset_frame()
-            with torch.no_grad(), self.autocast:
+            with torch.no_grad(), self.autocast, gt.span("gpu_compute", "head replay B=1"):
                 if row is not None:  # exactly the attribution replay of the capture (reused, not re-implemented)
                     with _Interventions(self.fh, [row], num_slots=n):
                         return self.fh(inp, mem)
@@ -545,7 +613,9 @@ class ModelEngine:
                     return self.fh(inp, mem)
 
         out = self._guarded(run)
-        raw = self.hooks.pop_frame()
+        with gt.span("gpu_d2h", "captured outputs"):
+            raw = self.hooks.pop_frame()
+        gt.flush()
         guard = self.guard.check("replay")
         return {"raw": raw, "guard": guard}, out[2]
 
@@ -556,13 +626,7 @@ class ModelEngine:
         t0 = time.perf_counter()
         stride = int(params.get("stride", 1))
         frames = replay_frames(ctx.spec["frames"], frame, stride, needs_sequence(norm))
-        base = self.cache.frames[(seq, frame)].get("base_scores")
-        if base is None:
-            r, _ = self._replay(self.cache.frames[(seq, frame)], plan_replay([], self.info, is_focus=True,
-                                base_scores=[0.0] * self.info["num_slots"], num_query=int(self.fh._num_query),
-                                learned_start=self._learned_start()))
-            base = [float(v) for v in r["raw"]["layer_score"][-1].tolist()]
-            self.cache.frames[(seq, frame)]["base_scores"] = base
+        base = self._base_scores(seq, frame)
         memory = None
         seqrows = []
         res = None
@@ -602,6 +666,125 @@ class ModelEngine:
             st["notes"].append("ego motion / Δt: only rel_odometry of the head input was replaced "
                                f"({P.describe(plan['ego']['ego']) if plan['ego'] and plan['ego']['ego'] else 'Δt only'})")
         return st
+
+    def _base_scores(self, seq: str, frame: int) -> list[float]:
+        base = self.cache.frames[(seq, frame)].get("base_scores")
+        if base is None:
+            r, _ = self._replay(self.cache.frames[(seq, frame)], plan_replay([], self.info, is_focus=True,
+                                base_scores=[0.0] * self.info["num_slots"], num_query=int(self.fh._num_query),
+                                learned_start=self._learned_start()))
+            ls = r["raw"]["layer_score"][-1]
+            base = [float(v) for v in (ls.tolist() if hasattr(ls, "tolist") else ls)]
+            self.cache.frames[(seq, frame)]["base_scores"] = base
+        return base
+
+    # ---- batched ablation replay (W31) -----------------------------------------------------------------------
+    def evaluate_many(self, ctx: _Ctx, frame: int, norms: list, params_list: list) -> list[dict]:
+        """Several what-if variants of one frame (the live sweep). Variants that are one attribution row each (a
+        dropped feature map / sensor group on one slot or globally, or no hook at all) and need no sequence replay
+        run as the rows of batched head forwards: ``replay_batch`` rows per forward (inputs expanded along the
+        batch axis, the memory state copied per row; rows are independent), CUDA OOM halves the batch
+        (``vram_tier.oom_retry`` via ``_guarded``). The first batched replay of the engine carries an un-ablated probe
+        row that must reproduce the B = 1 base scores (as the capture's attribution, ``explain.attrib``), else
+        batching is switched off. Every other variant, and all of them when batching is off, go through
+        :meth:`evaluate`. The states equal the sequential ones (tests/live/test_batched_replay.py)."""
+        import time
+
+        seq = ctx.spec["seq"]
+        out: list[dict | None] = [None] * len(norms)
+        base = self._base_scores(seq, frame)
+        rows, idx, plans = [], [], []
+        for k, (norm, prm) in enumerate(zip(norms, params_list, strict=True)):
+            if needs_sequence(norm) or int(prm.get("stride", 1)) != 1:
+                continue
+            plan = plan_replay(norm, self.info, is_focus=True, base_scores=base, num_query=int(self.fh._num_query),
+                               learned_start=self._learned_start())
+            row = _single_attrib_row(plan)
+            if row is None and _noop_plan(plan):
+                row = {"slot": None, "spec": None}
+            if row is None:
+                continue
+            rows.append(row)
+            idx.append(k)
+            plans.append(plan)
+        if len(rows) >= 2 and self.replay_batch > 1 and self.batched_ok is not False:
+            t0 = time.perf_counter()
+            res = self._replay_rows(self.cache.frames[(seq, frame)], rows, base)
+            if res is not None:
+                raws, guard, sizes = res
+                ms = 1000 * (time.perf_counter() - t0)
+                gt = self.cache.frames[(seq, frame)]["gt"]
+                rec = self.cache.ego.get((seq, frame))
+                shape = "/".join(str(x) for x in sizes)
+                for k, raw, plan in zip(idx, raws, plans, strict=True):
+                    st = state_from_raw(raw, gt, plan["cleared"])
+                    st["records"] = plan["records"]
+                    st["guard"] = guard
+                    st["sequence"] = []
+                    st["notes"] = [f"head-only replay of 1 frame(s) in {ms:.0f} ms (batched: {len(rows)} variants "
+                                   f"in {len(sizes)} forward(s) of {shape} rows)"]
+                    st["ego"] = ego_readouts(rec, None, frame)
+                    out[k] = st
+        return [o if o is not None else self.evaluate(ctx, frame, norms[k], params_list[k]) for k, o in enumerate(out)]
+
+    def _replay_rows(self, cached: dict, rows: list[dict], base: list[float]) -> tuple[list, Any, list] | None:
+        """(raw per row, weight-guard result, rows per forward) of a batched replay, or None when the probe row does
+        not reproduce the B = 1 baseline (batching then stays off for this engine)."""
+        probe = self.batched_ok is None
+        run_rows = [{"slot": None, "spec": None}, *rows] if probe else rows
+        sizes: list[int] = []
+
+        def run(b: int) -> list:
+            sizes.clear()
+            raws: list = []
+            step = max(1, int(b))
+            for i in range(0, len(run_rows), step):
+                chunk = run_rows[i:i + step]
+                sizes.append(len(chunk))
+                raws.extend(self._rows_forward(cached, chunk))
+            return raws
+
+        raws = self._guarded(run, batched=True)
+        guard = self.guard.check("replay (batched)")
+        if probe:
+            ls = raws[0]["layer_score"][-1]
+            got = [float(v) for v in (ls.tolist() if hasattr(ls, "tolist") else ls)]
+            diff = max((abs(a - b) for a, b in zip(got, base, strict=False)), default=0.0)
+            self.gpu_stats["batched_probe_max_abs"] = diff
+            self.batched_ok = diff <= 1e-3
+            if not self.batched_ok:
+                self.gpu_stats["batched_fallback"] = f"probe row differs from the B=1 baseline by {diff:g}"
+                return None
+            raws = raws[1:]
+            sizes[0] -= 1
+        self.gpu_stats["batched_replays"] = self.gpu_stats.get("batched_replays", 0) + 1
+        return raws, guard, sizes
+
+    def _rows_forward(self, cached: dict, rows: list[dict]) -> list[dict]:
+        """One head forward with ``len(rows)`` batch rows (row r = attribution row ``rows[r]``) -> raw per row."""
+        import torch
+        from gtdebug_capture.explain.attrib import _Interventions, tree_expand
+        from gtdebug_capture.explain.dn import tree_clone
+
+        k = len(rows)
+        gt = T.GpuTimer.for_device(self.device)
+        with gt.span("gpu_h2d", f"head input x{k}"):
+            inp = _to(cached["inp"], self.device)
+            if hasattr(inp, "_replace"):
+                inp = inp._replace(gt=None)
+            mem = _to(cached["mem"], self.device)
+            inp_k = tree_expand(inp, k)
+            mem_k = tree_expand(tree_clone(mem), k, copy_tensors=True) if mem is not None else None
+        n = int(self.info["num_slots"])
+        with (torch.no_grad(), self.autocast, _RowCapture(self.hooks, self.fh, k) as cap,
+              _Interventions(self.fh, rows, num_slots=n), gt.span("gpu_compute", f"head replay B={k}")):
+            self.fh(inp_k, mem_k)
+        if self.sync is not None:
+            self.sync()
+        with gt.span("gpu_d2h", f"captured outputs x{k}"):
+            raws = cap.raws()
+        gt.flush()
+        return raws
 
     def _learned_start(self) -> int:
         for g in self.info["slot_groups"]:

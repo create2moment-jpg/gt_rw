@@ -83,6 +83,11 @@ def foreground():
             _lock.notify_all()
 
 
+def foreground_count() -> int:
+    """Foreground player requests in flight (the derived-tier writer yields to them, resources/persist.py)."""
+    return _busy
+
+
 def warm_frame(run, seq: str, index: int, sid: str | None = None, fields: list[str] | None = None) -> bool:
     """Build (or touch) the frame context of one frame and the given columns. Returns False when it was cached."""
     from . import vec

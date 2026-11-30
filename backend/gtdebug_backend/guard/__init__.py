@@ -17,6 +17,7 @@ API for other modules (cheap, safe to call anywhere):
     guard.chunked(frames, every=1)          # iterate with checkpoints
     with guard.admit("aggregate", est_bytes): ...   # declare a peak estimate (503 when it does not fit)
     guard.feature_allowed("background")     # False while paused (pressure, user, hangs)
+    guard.pace(frames=i)                    # loops of batch work: checkpoint + wait while a background job is paused
     guard.points_cap(requested) -> (max, decimated)
     guard.run_heavy(fn, *args)              # on the bounded worker pool, with the caller's deadline
 """
@@ -25,6 +26,7 @@ from __future__ import annotations
 import contextlib
 import os
 import threading
+import time
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -109,6 +111,27 @@ def feature_allowed(feature: str) -> bool:
     return True if g is None else g.feature_allowed(feature)
 
 
+def pace(feature: str = "background", max_wait_s: float = 600.0, **progress: Any) -> None:
+    """Between frames / chunks of batch work (studies, evidence, summary, explain, trainprobe): ``checkpoint()``
+    (deadline, cancel, disconnect) and, inside a background *job* (``background_job`` / pool worker units), wait
+    while ``feature`` is paused by the guard (pressure, user pause, hangs), checking the deadline every 0.25 s.
+    Foreground requests are never paused (the user is waiting for them); the deadline still bounds every wait."""
+    checkpoint(**progress)
+    g = _guard
+    if g is None:
+        return
+    tok = current()
+    if tok is None or tok.kind != "job":
+        return
+    feat = tok.feature or feature
+    t0 = time.monotonic()
+    while not g.feature_allowed(feat) and time.monotonic() - t0 < max_wait_s:
+        tok.progress["paused"] = feat
+        time.sleep(0.25)
+        checkpoint()
+    tok.progress.pop("paused", None)
+
+
 def points_cap(requested: int | None) -> tuple[int | None, bool]:
     g = _guard
     return (requested, False) if g is None else g.points_cap(requested)
@@ -126,5 +149,5 @@ def background_job(feature: str, deadline_s: float, label: str = "") -> Iterator
 
 
 __all__ = ["AsyncDeadline", "Busy", "DeadlineExceeded", "GuardError", "MemoryPressure", "admit", "background_job",
-           "checkpoint", "chunked", "current", "feature_allowed", "get", "points_cap", "run_heavy", "scope",
+           "checkpoint", "chunked", "current", "feature_allowed", "get", "pace", "points_cap", "run_heavy", "scope",
            "set_guard", "start"]

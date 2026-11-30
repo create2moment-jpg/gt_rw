@@ -18,13 +18,19 @@ Clusters (deterministic, stdlib): 1) group by (top factor, dominant sensor, slot
 groups greedily by average linkage (mean distance over at most LINK_SAMPLE members per group, highest score first)
 while the closest pair is below ``threshold``; ties break on the group keys. Cluster ids are hashes of the founding
 group key, so they are stable when the threshold changes and other groups merge.
+
+W30: ``cluster`` reads through the derived disk tier (producer ``explain.clusters``, resources/persist.py) for
+populations of at least PERSIST_MIN signatures; the key hashes the signatures themselves (canonical JSON), the
+weights, the threshold, the bucket parameters and the code version.
 """
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 from collections import Counter
 
+from ..resources import persist as PS
 from ..store import BadRequest
 from .common import r
 
@@ -33,6 +39,10 @@ DEFAULT_THRESHOLD = 0.30
 LINK_SAMPLE = 40
 DIST_BINS = [0, 30, 60, 100, 1e9]
 PTS_SCALE = math.log1p(50)
+PERSIST_MIN = 50            # smaller populations cluster in milliseconds: not worth a disk object
+P_CLUSTERS = PS.producer("explain.clusters", "1", ("gtdebug_backend.explain.similarity",),
+                         ram_caches=("explain.clusters",),
+                         description="deterministic FP clusters of a signature population")
 
 
 def parse_weights(s: str | None) -> dict:
@@ -199,8 +209,20 @@ def _median(xs):
 
 def cluster(sigs: list[dict], w: dict | None = None, threshold: float = DEFAULT_THRESHOLD,
             dist_thr: float = 2.0, loc_max: float = 4.0) -> list[dict]:
-    """Deterministic clusters: list of {id, key, members: [sig indices]} sorted by size desc, then id."""
+    """Deterministic clusters: list of {id, key, members: [sig indices]} sorted by size desc, then id.
+    Read through the derived disk tier for populations >= PERSIST_MIN (identical result, see module doc)."""
     w = w or DEFAULT_WEIGHTS
+    if len(sigs) < PERSIST_MIN or PS.tier() is None:
+        return _cluster(sigs, w, threshold, dist_thr, loc_max)
+    ident = hashlib.sha256(json.dumps(sigs, sort_keys=True, default=repr, separators=(",", ":")).encode()).hexdigest()
+    key = PS.content_key(P_CLUSTERS, [ident, len(sigs)], [sorted(w.items()), threshold, dist_thr, loc_max])
+    runs = sorted({str(s.get("run")) for s in sigs if s.get("run")})[:8]
+    val, _tier = PS.through_json(P_CLUSTERS, key, lambda: _cluster(sigs, w, threshold, dist_thr, loc_max), runs=runs,
+                                 desc="explain clusters")
+    return val
+
+
+def _cluster(sigs: list[dict], w: dict, threshold: float, dist_thr: float, loc_max: float) -> list[dict]:
     groups: dict[tuple, list[int]] = {}
     for i, s in enumerate(sigs):
         groups.setdefault(group_key(s, dist_thr, loc_max), []).append(i)

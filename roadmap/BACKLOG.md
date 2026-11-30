@@ -273,7 +273,15 @@ VRAM as a managed tier in the ResourceRegistry (GPU → pinned host RAM → disk
 ### W30. Persistent results tier (RAM ↔ SSD/SATA) ⬜ (owner request 2026-11-30; starts after the guard work lands)
 Expensive computed results (derived point fields, frame contexts, player stats, studies, explain internals/signatures/clusters, trainprobe aggregates) are written to the cache's `derived` namespace on disk (content key = input hash + parameters + code version) and loaded into RAM on demand (mmap on SSD, read-ahead on SATA/HDD). They survive app restarts and stay until the user wipes them in the Resources widget (per run / all, dry-run first); disk quotas + LRU keep it bounded. Today the `derived` namespace exists but is unused: these results live in RAM only.
 
-### W31. Stage timing and CPU/GPU parallelism ⬜ (owner request 2026-11-30; with the W30 integration pass)
+### W31. Stage timing and CPU/GPU parallelism 🟡 backend + model server done (2026-11-30); GPU-box verification pending
+Done: `backend/gtdebug_backend/stages.py` (exclusive stages, Server-Timing on every backend / model-server response,
+forwarded through the live proxy), `parallel.py` (spawn / forkserver process pool: studies sensor tables, FP
+signatures, evidence extraction, trainprobe steps; serial on the light tier, identical output), `guard.pace()` in
+studies / evidence / summary / explain / trainprobe loops, `run_capture --max-wall-s`, probe `max_wall_s`, batched
+ablation replay in the live sweep (`ModelEngine.evaluate_many`). Docs: features/diagnostics.md "Stage timing",
+features/what_if_replay.md "Batched sweep". Open: explain internals stays serial (cross-frame state), real-model
+batched replay + CUDA-event stages to verify on the A6000, player requests are not yet part of the frontend's
+frame-load stage aggregation.
 - **Server-Timing on every response** (backend + model server), fixed stage vocabulary: ram_hit, nvme_read, ssd_read, hdd_read, net_read, mmap, decode, compute, derive, db_query, queue_wait, gpu_h2d, gpu_compute, gpu_d2h, encode. Frontend shows per-frame stacked stage bars with the bottleneck highlighted and a Performance section in Diagnostics.
 - **Process pool** for pure-Python batch work (studies, evidence materialisation, sequence-wide aggregates) sized by the hardware policy (`server.process_workers`); threads stay for I/O and numpy (GIL released). Measure speed-up per stage on real-scale synthetic data; free-threaded Python 3.13t evaluated later (experimental).
 - **Batched ablation replay** in the live sweep (one forward for all variants of a detection).

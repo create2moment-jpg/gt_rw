@@ -14,11 +14,14 @@ is an approximation that is poor for corner radars at short range (radar.md 3.6,
 from __future__ import annotations
 
 import array
+import contextlib
 import math
+import os
 import threading
-from typing import TYPE_CHECKING, Iterable
+from typing import TYPE_CHECKING, Any, Iterable
 
 from ..geometry import point_in_box_bev
+from ..resources import persist as PS
 from ..store import SHARED_RUN_CACHES, CostLRU, Run
 from . import vec
 from .points import PointCloud, cloud_nbytes, frame_clouds, sensor_specs
@@ -364,6 +367,51 @@ def box_points(cloud: PointCloud, box: dict, grid: PointGrid | NpPointGrid | Non
     return out
 
 
+# ---------------------------------------------------------------- persistent tier (W30)
+
+_CODE = ("gtdebug_backend.sensors.derived", "gtdebug_backend.sensors.npkernels", "gtdebug_backend.sensors.points",
+         "gtdebug_backend.sensors.vec", "gtdebug_backend.geometry")
+P_COLS = PS.producer("sensors.derived_columns", "1", _CODE, ram_caches=("player.frame_contexts",), kind="arrays",
+                     description="derived point columns per frame / sensor / field group (+ point -> GT box owner)")
+P_MEMBERS = PS.producer("sensors.box_members", "1", _CODE, ram_caches=("player.frame_contexts",), kind="arrays",
+                        description="point indices per GT / detection box (CSR)")
+P_FRAME = PS.producer("sensors.frame_scalars", "1", _CODE, ram_caches=("player.frame_contexts",), kind="json",
+                      description="ground model and static boundary of a frame")
+
+
+def frame_inputs(run: Run, seq: str, index: int) -> list:
+    """Input identity of everything a frame context reads: manifest (sensor specs, mounts), the frame JSON and its
+    neighbours (ego-pose finite difference), the tensor blob + index (points)."""
+    paths = [os.path.join(run.path, "manifest.json"), run.frame_path(seq, index)]
+    for j in (run.prev_index(seq, index), run.next_index(seq, index)):
+        if j is not None:
+            paths.append(run.frame_path(seq, j))
+    with contextlib.suppress(Exception):     # no tensors / bad path: the frame JSON identity is enough
+        paths.extend(run.tensor_paths(seq, index))
+    return [run.key, seq, int(index), PS.file_identity(paths)]
+
+
+def _csr(m: dict) -> dict:
+    """{box id: [point indices]} -> CSR columns (ids int64, offsets int64, idx int32)."""
+    ids = array.array("q", [int(k) for k in m])
+    offs = array.array("q", [0])
+    idx = array.array("i")
+    for v in m.values():
+        idx.extend(v)
+        offs.append(len(idx))
+    return {"ids": ids, "offsets": offs, "idx": idx}
+
+
+def _uncsr(cols: dict) -> dict[int, list[int]]:
+    ids, offs, idx = cols["ids"], cols["offsets"], cols["idx"]
+    out = {}
+    for j in range(len(ids)):
+        a, b = int(offs[j]), int(offs[j + 1])
+        part = idx[a:b]
+        out[int(ids[j])] = part.tolist() if hasattr(part, "tolist") else list(part)
+    return out
+
+
 # ---------------------------------------------------------------- frame context
 
 
@@ -405,6 +453,50 @@ class FrameContext:
         self._boundary: dict | None = None
         self._geo: dict = {}
         self.cache_key: tuple | None = None
+        self._inputs: list | None = None
+        self.loaded: dict[str, int] = {"disk": 0, "computed": 0}    # persistent-tier loads vs computations
+
+    # ---- persistent tier (W30): content keys over this frame's input files
+    def _pkey(self, prod: PS.Producer, *params: Any) -> str:
+        if self._inputs is None:
+            self._inputs = frame_inputs(self.run, self.seq, self.index)
+        return PS.content_key(prod, self._inputs, list(params))
+
+    def _persist(self, prod: PS.Producer, key: str, cols: dict | None = None, value: Any = None) -> None:
+        t = PS.tier()
+        if t is None:
+            return
+        if cols is not None:
+            t.put_arrays(prod, key, cols, runs=[self.run.key])
+        else:
+            t.put_json(prod, key, value, runs=[self.run.key])
+
+    def _load_cols(self, sid: str, group: str, numpy: bool) -> dict | None:
+        t = PS.tier()
+        if t is None:
+            return None
+        got = t.get_arrays(P_COLS, self._pkey(P_COLS, sid, group, numpy), numpy=numpy)
+        if got is None:
+            return None
+        cols = got[0]
+        k = self.clouds[sid].k
+        if any(len(v) != k for v in cols.values()):
+            return None          # cannot happen for one content key; never serve a mismatching column
+        self.loaded["disk"] += 1
+        return cols
+
+    def _load_group(self, sid: str, group: str) -> bool:
+        """numpy path: the field group's columns (+ the point -> box owner for group "box") from the disk tier."""
+        cols = self._load_cols(sid, group, True)
+        if cols is None:
+            return False
+        pb = cols.pop("__pb", None)
+        with self._lock:
+            if pb is not None and ("pb", sid) not in self._derived:
+                self._derived[("pb", sid)] = pb
+            self._derived.setdefault(("np", sid, group), cols)
+        self._grew()
+        return True
 
     # ---- lazily computed frame-level quantities
     @property
@@ -423,8 +515,20 @@ class FrameContext:
             with self._lock:
                 g = self._ground
                 if g is None:
-                    lidar = next((c for c in self.clouds.values() if c.kind == "lidar"), None)
-                    g = self._ground = GroundModel.from_lidar(lidar)
+                    key = self._pkey(P_FRAME, "ground", vec.enabled())
+                    t = PS.tier()
+                    v = t.get_json(P_FRAME, key) if t is not None else PS.MISS
+                    if isinstance(v, dict) and "cells" in v:
+                        g = GroundModel(v["cells"], v["default"], v["source"])
+                        self.loaded["disk"] += 1
+                    else:
+                        lidar = next((c for c in self.clouds.values() if c.kind == "lidar"), None)
+                        with PS.derive_stage("ground model"):
+                            g = GroundModel.from_lidar(lidar)
+                        self.loaded["computed"] += 1
+                        self._persist(P_FRAME, key, value={"cells": g.cells, "default": g.default,
+                                                           "source": g.source})
+                    self._ground = g
         return g
 
     @property
@@ -491,11 +595,23 @@ class FrameContext:
         """box id -> point indices (GT without ignore boxes, or detections)."""
         key = (sid, kind)
         if key not in self._members:
+            pkey = self._pkey(P_MEMBERS, sid, kind, vec.enabled())
+            t = PS.tier()
+            got = t.get_arrays(P_MEMBERS, pkey, numpy=vec.enabled()) if t is not None else None
+            if got is not None:
+                with self._lock:
+                    self._members.setdefault(key, _uncsr(got[0]))
+                self.loaded["disk"] += 1
+                self._grew()
+                return self._members[key]
             grid = self.grid(sid)
             with self._lock:
                 if key not in self._members:
                     boxes = self.gts if kind == "gt" else self.dets
-                    self._members[key] = {b["id"]: box_points(self.clouds[sid], b, grid) for b in boxes}
+                    with PS.derive_stage(f"box members {sid}/{kind}"):
+                        self._members[key] = {b["id"]: box_points(self.clouds[sid], b, grid) for b in boxes}
+                    self.loaded["computed"] += 1
+                    self._persist(P_MEMBERS, pkey, cols=_csr(self._members[key]))
             self._grew()
         return self._members[key]
 
@@ -504,6 +620,11 @@ class FrameContext:
         A list (stdlib) or an int64 numpy array (numpy path)."""
         key = ("pb", sid)
         if key not in self._derived:
+            if self._np(sid):
+                if self._load_group(sid, "box") and key in self._derived:
+                    return self._derived[key]
+            elif self._load_stdlib_cols(sid) and key in self._derived:
+                return self._derived[key]
             mem = self.members(sid, "gt")
             with self._lock:
                 if key not in self._derived:
@@ -558,6 +679,8 @@ class FrameContext:
 
     def _compute_group(self, sid: str, group: str) -> None:
         from . import npkernels as K
+        if ("np", sid, group) in self._derived or self._load_group(sid, group):
+            return
         c = self.clouds[sid]
         radar = c.kind == "radar"
         owner = self.point_box(sid) if group in ("box", "doppler") else None
@@ -568,17 +691,23 @@ class FrameContext:
             key = ("np", sid, group)
             if key in self._derived:
                 return
-            g = self._geometry(sid)
-            if group == "geo":
-                cols = K.geometry_columns(g, radar)
-            elif group == "ground":
-                assert ground is not None
-                cols = K.height_column(g, ground.heights(g["x"], g["y"]))
-            elif group == "box":
-                cols = K.box_columns(g, owner, self.gts)
-            else:
-                cols = K.doppler_columns(g, c, owner, self.gts)
+            with PS.derive_stage(f"derived {sid}/{group}"):
+                g = self._geometry(sid)
+                if group == "geo":
+                    cols = K.geometry_columns(g, radar)
+                elif group == "ground":
+                    assert ground is not None
+                    cols = K.height_column(g, ground.heights(g["x"], g["y"]))
+                elif group == "box":
+                    cols = K.box_columns(g, owner, self.gts)
+                else:
+                    cols = K.doppler_columns(g, c, owner, self.gts)
             self._derived[key] = cols
+            self.loaded["computed"] += 1
+            out = dict(cols)
+            if group == "box" and owner is not None:
+                out["__pb"] = owner
+            self._persist(P_COLS, self._pkey(P_COLS, sid, group, True), cols=out)
             groups = {"geo", "ground", "box"} | ({"doppler"} if radar else set())
             if all(("np", sid, gr) in self._derived for gr in groups):
                 self._geo.pop(sid, None)
@@ -589,14 +718,34 @@ class FrameContext:
         if self._np(sid):
             return {n: self.derived(sid, n) for n in self.derived_names(sid)}
         key = ("cols", sid)
-        if key not in self._derived:
+        if key not in self._derived and not self._load_stdlib_cols(sid):
             self.point_box(sid)
             _ = self.ground, self.ego
             with self._lock:
                 if key not in self._derived:
-                    self._derived[key] = self._derived_stdlib(sid)
+                    with PS.derive_stage(f"derived {sid} (stdlib)"):
+                        self._derived[key] = self._derived_stdlib(sid)
+                    self.loaded["computed"] += 1
+                    pb = self._derived[("pb", sid)]
+                    self._persist(P_COLS, self._pkey(P_COLS, sid, "cols", False),
+                                  cols={**self._derived[key], "__pb": array.array("q", pb)})
             self._grew()
         return self._derived[key]
+
+    def _load_stdlib_cols(self, sid: str) -> bool:
+        """stdlib path: all derived columns (+ owner) of a sensor from the disk tier."""
+        if ("cols", sid) in self._derived:
+            return True
+        cols = self._load_cols(sid, "cols", False)
+        if cols is None:
+            return False
+        pb = cols.pop("__pb", None)
+        with self._lock:
+            if pb is not None and ("pb", sid) not in self._derived:
+                self._derived[("pb", sid)] = list(pb)
+            self._derived.setdefault(("cols", sid), cols)
+        self._grew()
+        return True
 
     # ---- derived columns for a whole cloud
     def _derived_stdlib(self, sid: str) -> dict:
@@ -699,6 +848,21 @@ class FrameContext:
     def static_boundary(self) -> dict:
         if self._boundary is not None:
             return self._boundary
+        key = self._pkey(P_FRAME, "boundary", vec.enabled())
+        t = PS.tier()
+        v = t.get_json(P_FRAME, key) if t is not None else PS.MISS
+        if isinstance(v, dict) and "left" in v:
+            self._boundary = v
+            self.loaded["disk"] += 1
+            return v
+        with PS.derive_stage("static boundary"):
+            res = self._static_boundary()
+        self.loaded["computed"] += 1
+        self._persist(P_FRAME, key, value=res)
+        self._boundary = res
+        return res
+
+    def _static_boundary(self) -> dict:
         res: dict = {"left": None, "right": None}
         for sid, c in self.clouds.items():
             if c.kind != "radar":
@@ -727,7 +891,6 @@ class FrameContext:
                             res[side] = {"abs_y_m": e["sy"] / e["n"], "points": e["n"], "sensor": sid,
                                          "x_extent_m": [e["x0"], e["x1"]]}
                         break
-        self._boundary = res
         return res
 
 
@@ -741,7 +904,10 @@ SHARED_RUN_CACHES.append(FRAME_CTX_CACHE)
 
 
 def frame_context(run: Run, seq: str, index: int) -> FrameContext:
+    """RAM LRU (``player.frame_contexts``) -> new context, whose derived parts read through the disk tier (W30)."""
     key = (*run.cache_key, seq, index, vec.enabled())
+    if key in FRAME_CTX_CACHE:
+        PS.ram_hit(f"frame context {seq}#{index}")
 
     def build() -> FrameContext:
         fc = FrameContext(run, seq, index)

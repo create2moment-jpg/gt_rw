@@ -276,6 +276,10 @@ def export_main(args: Any) -> int:
             writer.add_note(f"classes not resolved: {type(e).__name__}: {e}")
         writer.update_model(**placeholder_model(classes, None, args.config_name, [v for v in specs.values() if v]))
         writer.add_note(f"frames exported: {n}")
+        from .run_capture import wall_cap_note
+        cap_note = wall_cap_note(args)
+        if cap_note:
+            writer.add_note(cap_note)
         writer.finalize()
     with open(run_dir / "_env" / "sensor_specs.json", "w", encoding="utf-8") as fh:
         json.dump([v for v in specs.values() if v], fh, indent=1)

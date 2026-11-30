@@ -2,17 +2,23 @@
 
 Cached by content key (run signature + parameters), like the studies runner. Each section says whether its
 capability was captured; a section without data carries ``needs`` with the capture flag.
+
+W30: RAM (``explain.internals``) -> disk tier (producer ``explain.internals``, resources/persist.py; key = content
+key + explain knowledge files + code version of the explain package) -> compute; one computation per key at a time
+with bounded waits (guard.singleflight).
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import math
+import os
 import threading
 import time
 from collections import OrderedDict
 
 from ..hypotheses import Params
+from ..resources import persist as PS
 from ..resources.registry import MappingCache
 from ..store import Run
 from ..studies.runner import run_signature
@@ -24,9 +30,15 @@ from .matching import Matching
 from .trace import build_trace
 
 VERSION = "explain-internals-1.0.0"
+EXPLAIN_CODE = ("gtdebug_backend.explain.*", "gtdebug_backend.analysis", "gtdebug_backend.hypotheses",
+                "gtdebug_backend.matching", "gtdebug_backend.lineage", "gtdebug_backend.profile",
+                "gtdebug_backend.studies.runner")
+P_INTERNALS = PS.producer("explain.internals", VERSION, EXPLAIN_CODE, ram_caches=("explain.internals",),
+                          description="run-level aggregates of the sparse head internals (Sparse Internals tab)")
 DIST_BINS = [0, 30, 60, 100, 1e9]
 MAX_FRAMES = 400
 MAX_TRACES = 800
+WAIT_S = 300.0              # a request waits at most this long for another request's computation (then 503 busy)
 _lock = threading.Lock()
 
 
@@ -93,7 +105,9 @@ def compute(run: Run, p: Params, workspace_root: str | None = None) -> dict:
     pl_key = {(x["seq_id"], x["index"], x["det_id"]): x for x in planted}
     pl_res: dict = {}
     prev_boost: dict = {}
+    from ..guard import pace
     for seq, i in frames:
+        pace(frames=f"{seq}#{i}")   # W31: deadline / cancel / pause between frames
         xf = XF(run, seq, i, p)
         for k in seen_caps:
             if xf.caps()[k]:
@@ -328,40 +342,53 @@ def compute(run: Run, p: Params, workspace_root: str | None = None) -> dict:
     return out
 
 
+def workspace_inputs(workspace_root: str | None) -> list:
+    """Identity of the knowledge files traces read (explain/findings.py)."""
+    if not workspace_root:
+        return []
+    from .findings import FINDINGS_REL, KB_REL
+    return PS.file_identity([os.path.join(workspace_root, FINDINGS_REL), os.path.join(workspace_root, KB_REL)])
+
+
 class InternalsCache:
+    """content key -> internals: RAM LRU -> disk tier -> compute (``cache.tier`` says which one served it); one
+    computation per key at a time, waits bounded (guard.singleflight)."""
+
     def __init__(self, max_keys: int = 8):
         self.d: OrderedDict = OrderedDict()
         self.max = max_keys
         self.lock = threading.Lock()
-        self.busy: dict = {}
         self.reg = MappingCache("explain.internals", self.d, max_items=max_keys, lock=self.lock)
+        from ..guard.singleflight import SingleFlight
+        self.sf = SingleFlight(timeout_s=WAIT_S)
 
     def get(self, run: Run, p: Params, workspace_root: str | None):
         key = content_key(run, p)
         with self.lock:
             if key in self.d:
                 self.d.move_to_end(key)
-                return {**self.d[key], "cache": {"key": key, "hit": True}}
-            ev = self.busy.get(key)
-            owner = ev is None
-            if owner:
-                ev = threading.Event()
-                self.busy[key] = ev
-        if not owner:
-            ev.wait(600)
+                val = self.d[key]
+            else:
+                val = None
+        if val is not None:
+            self.reg.touch(True)
+            PS.ram_hit("explain internals")
+            return {**val, "cache": {"key": key, "hit": True, "tier": "ram"}}
+
+        def load() -> tuple:
             with self.lock:
                 if key in self.d:
-                    return {**self.d[key], "cache": {"key": key, "hit": True}}
-        try:
-            val = compute(run, p, workspace_root)
+                    return self.d[key], "ram"
+            self.reg.touch(False)
+            pkey = PS.content_key(P_INTERNALS, [key, workspace_inputs(workspace_root)])
+            v, tier = PS.through_json(P_INTERNALS, pkey, lambda: compute(run, p, workspace_root), runs=[run.key],
+                                      desc="explain internals")
             with self.lock:
-                self.d[key] = val
+                self.d[key] = v
                 while len(self.d) > self.max:
                     self.d.popitem(last=False)
             self.reg.added(key)
-        finally:
-            with self.lock:
-                e = self.busy.pop(key, None)
-            if e:
-                e.set()
-        return {**val, "cache": {"key": key, "hit": False}}
+            return v, tier
+
+        val, tier = self.sf.do(key, load)
+        return {**val, "cache": {"key": key, "hit": tier == "ram", "tier": tier}}

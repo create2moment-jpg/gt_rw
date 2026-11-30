@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import LIVE_CODE_VERSION
 from . import protocol as P
+from . import timing as T
 from .routes import dispatch
 from .safety import OutputRoot, ParameterChangedError, SafetyError, check_bind_host, is_loopback
 from .sessions import SessionError, SessionStore
@@ -37,7 +38,8 @@ def _clean(o: Any) -> Any:
 
 
 def dumps(o: Any) -> bytes:
-    return json.dumps(_clean(o), separators=(",", ":"), default=str).encode("utf-8")
+    with T.stage("encode", "json"):
+        return json.dumps(_clean(o), separators=(",", ":"), default=str).encode("utf-8")
 
 
 def _host_of(h: str) -> str:
@@ -85,6 +87,17 @@ class LiveServer:
         self.output_root.write_json(rel, doc)
         return rel
 
+    def handle_timed(self, method: str, path: str, headers: dict, body: bytes | None) -> tuple[int, bytes, str]:
+        """``handle`` under a stage recorder (W31): (status, JSON bytes, Server-Timing value)."""
+        t0 = time.perf_counter()
+        with T.recording() as rec:
+            st, data = self.handle(method, path, headers, body)
+        try:
+            timing = T.server_timing(rec, elapsed_ms=(time.perf_counter() - t0) * 1000.0)
+        except Exception:   # timing never breaks a response
+            timing = ""
+        return st, data, timing
+
     def handle(self, method: str, path: str, headers: dict, body: bytes | None) -> tuple[int, bytes]:
         """One request -> (status, JSON bytes). Pure (no socket): unit-testable."""
         host = _host_of(headers.get("Host") or headers.get("host") or "")
@@ -116,7 +129,7 @@ class LiveServer:
     def _run(self, fn: Any, parts: list[str]) -> Any:
         if self.request_timeout_s is None:
             return fn()
-        fut = self._pool.submit(fn)
+        fut = self._pool.submit(T.wrap(fn))     # the request's stage recorder follows onto the pool thread
         try:
             return fut.result(timeout=self.request_timeout_s)
         except cf.TimeoutError:
@@ -165,20 +178,23 @@ class LiveServer:
                         if int(n) > MAX_BODY:
                             return self._send(413, dumps({"error": {"status": 413, "code": "too_large", "message": "body too large"}}))
                         body = self.rfile.read(int(n))
-                st, data = srv.handle(method, self.path, dict(self.headers.items()), body)
-                self._send(st, data)
+                st, data, timing = srv.handle_timed(method, self.path, dict(self.headers.items()), body)
+                self._send(st, data, timing)
 
-            def _send(self, st: int, data: bytes):
+            def _send(self, st: int, data: bytes, timing: str = ""):
                 self.send_response(st)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(data)))
                 self.send_header("Cache-Control", "no-store")
+                if timing:
+                    self.send_header("Server-Timing", timing)
                 origin = self.headers.get("Origin")
                 if origin and ORIGIN_RE.match(origin):
                     self.send_header("Access-Control-Allow-Origin", origin)
                     self.send_header("Vary", "Origin")
                     self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
                     self.send_header("Access-Control-Allow-Headers", "Content-Type")
+                    self.send_header("Access-Control-Expose-Headers", "Server-Timing")
                 self.end_headers()
                 if self.command != "HEAD":
                     self.wfile.write(data)

@@ -1,7 +1,11 @@
 """Run discovery, bundle loading (manifest, frames, tensor index), validation and tensor reading.
 
 Everything is lazy and LRU-cached. Tensors are read with `array` from the byte range named
-in the .idx.json (f16 decoded via struct 'e').
+in the .idx.json (f16 decoded via struct 'e'). ``Run.tensor_bytes`` (numpy consumers, sensors/points.py) maps the
+blob (``resources.io.prefer_mmap``: SSD / NVMe, zero copy) or reads the byte range (buffered).
+
+LRU.get is single-flight with bounded waits (``guard.singleflight.SingleFlight``): a waiter gives up after
+``SINGLEFLIGHT_TIMEOUT_S`` (503 busy), on its own deadline, or computes itself when the owner died or failed.
 """
 from __future__ import annotations
 
@@ -64,13 +68,18 @@ class SchemaError(StoreError):
 # ---------------------------------------------------------------- LRU
 
 
+SINGLEFLIGHT_TIMEOUT_S = float(os.environ.get("GTWB_SINGLEFLIGHT_TIMEOUT_S", "120") or 120)
+
+
 class LRU(ManagedCache):
     """Thread-safe LRU cache with a get-or-compute helper, registered with the RAM ResourceRegistry.
 
     Bounded by entry count, and by bytes when ``max_bytes`` is given (``cost(value)`` = bytes of an entry, default
     ``approx_sizeof``; measured once at insert). ``get`` is single-flight: concurrent requests for a key that is being
     computed wait for that computation instead of repeating it (on real data several requests of one frame switch
-    arrive together; computing a 380k-point frame context 6 times in parallel under the GIL took seconds).
+    arrive together; computing a 380k-point frame context 6 times in parallel under the GIL took seconds). Waits are
+    bounded (``guard.singleflight``: ``SINGLEFLIGHT_TIMEOUT_S`` then 503 busy, the waiter's own deadline, a dead or
+    failed owner lets the waiter compute) - no unbounded waits.
     """
 
     kind = "lru"
@@ -88,34 +97,48 @@ class LRU(ManagedCache):
         self._costs: dict = {}
         self._total = 0.0
         self._lock = threading.Lock()
-        self._inflight: dict = {}
+        self._sf: Any = None          # guard.singleflight.SingleFlight, created on first use (import cycle)
+
+    def _flight(self) -> Any:
+        sf = self._sf
+        if sf is None:
+            from .guard.singleflight import SingleFlight  # guard.deadline imports this module's errors
+            with self._lock:
+                if self._sf is None:
+                    self._sf = SingleFlight(timeout_s=SINGLEFLIGHT_TIMEOUT_S)
+                sf = self._sf
+        return sf
 
     def get(self, key, factory: Callable[[], Any]):
-        while True:
-            with self._lock:
+        with self._lock:
+            if key in self._d:
+                self._d.move_to_end(key)
+                self.hits += 1
+                self.last_used = time.monotonic()
+                return self._d[key]
+        computed = []
+
+        def compute():
+            computed.append(1)
+            with self._lock:          # another flight may have finished between the check above and now
                 if key in self._d:
                     self._d.move_to_end(key)
                     self.hits += 1
-                    self.last_used = time.monotonic()
                     return self._d[key]
-                ev = self._inflight.get(key)
-                if ev is None:
-                    ev = self._inflight[key] = threading.Event()
-                    owner = True
-                    self.misses += 1
-                else:
-                    owner = False
-            if not owner:
-                ev.wait(600)
-                continue          # hit now, or the owner failed: compute ourselves
-            try:
-                value = factory()
-                self.put(key, value)
-                return value
-            finally:
-                with self._lock:
-                    self._inflight.pop(key, None)
-                ev.set()
+                self.misses += 1
+            value = factory()
+            self.put(key, value)
+            return value
+
+        value = self._flight().do(key, compute)
+        if not computed:              # shared the owner's computation
+            with self._lock:
+                self.hits += 1
+                self.last_used = time.monotonic()
+        return value
+
+    def inflight(self) -> int:
+        return self._sf.inflight() if self._sf is not None else 0
 
     def peek(self, key, default=None):
         with self._lock:
@@ -748,10 +771,12 @@ class Run:
             return TensorArray(name, t["dtype"], t["shape"], raw)
         return TENSOR_CACHE.get((*self.cache_key, seq, index, name), load)
 
-    def tensor_bytes(self, seq: str, index: int, name: str) -> tuple[dict, bytes] | None:
+    def tensor_bytes(self, seq: str, index: int, name: str) -> tuple[dict, bytes | memoryview] | None:
         """(index entry {dtype, shape, offset, nbytes}, raw little-endian bytes) of one tensor, uncached.
 
-        For callers that decode with numpy (sensors/points.py) and cache the decoded form themselves.
+        For callers that decode with numpy (sensors/points.py) and cache the decoded form themselves. With
+        ``resources.io.prefer_mmap`` (SSD / NVMe, resources/persist.io_mode) the bytes are a read-only memoryview of
+        a mapping of the blob (zero copy, pages loaded on demand); otherwise one buffered read of the range.
         """
         try:
             ix = self.idx(seq, index)
@@ -761,7 +786,14 @@ class Run:
         if t is None:
             return None
         b, _ = self.tensor_paths(seq, index)
-        with open(b, "rb") as f:
+        from .resources import persist as PS
+        if PS.io_mode() == "mmap" and int(t["nbytes"]) > 0:
+            try:
+                with PS.storage_stage(b, name, mmap=True):
+                    return t, PS.map_range(b, int(t["offset"]), int(t["nbytes"]))
+            except (OSError, ValueError, PS.CacheError):
+                pass            # short / unmappable file: the buffered read below reports it
+        with PS.storage_stage(b, name), open(b, "rb") as f:
             f.seek(t["offset"])
             raw = f.read(t["nbytes"])
         if len(raw) != t["nbytes"]:

@@ -12,6 +12,7 @@ loads it by file path, adapters/live/gtdebug_live/hwprofile.py):
     hardware.gpu_status() -> dict                  per-GPU memory for the Resources tab (registry status "gpu")
     hardware.synth_defaults() -> dict              {workers, scale, sequences, frames, reason} for tools/synth
     hardware.enabled() -> bool                     config/hardware.toml [apply] enabled and env GTWB_HARDWARE != 0
+    hardware.disk_class(path) -> str               nvme / ssd / hdd / network / unknown (cached per mount)
 
 CLI: ``python -m gtdebug_backend.hardware [--json] [--refresh] [--tier NAME]``.
 """
@@ -103,6 +104,40 @@ def gpu_status() -> dict:
             "reason": None if gpus else prof.get("gpu_error"), "detected_at": prof.get("detected_at")}
 
 
+_disk_lock = threading.Lock()
+_disk_classes: dict[str, str] = {}
+
+
+def disk_class(path: str) -> str:
+    """Speed class (nvme / ssd / hdd / network / unknown) of the disk holding ``path`` (W31 stage timing, the
+    X-Disk-Class header). Probed once per mount point (Linux ``/proc/mounts``) / drive; never raises."""
+    try:
+        probe = D.Probe()
+        ap = os.path.abspath(path)
+        key = os.path.splitdrive(ap)[0].upper() or _mount_of(probe, ap)
+        hit = _disk_classes.get(key)
+        if hit is not None:
+            return hit
+        wsl = probe.platform.startswith("linux") and ("microsoft" in (probe.read("/proc/version") or "").lower()
+                                                     or bool(os.environ.get("WSL_DISTRO_NAME")))
+        cls = str(D._disk_class(probe, ap, wsl).get("speed_class") or "unknown")
+    except Exception:
+        return "unknown"
+    with _disk_lock:
+        if len(_disk_classes) < 256:
+            _disk_classes[key] = cls
+    return cls
+
+
+def _mount_of(probe: D.Probe, ap: str) -> str:
+    best = "/"
+    for line in (probe.read("/proc/mounts") or "").splitlines():
+        f = line.split()
+        if len(f) >= 2 and (ap == f[1] or ap.startswith(f[1].rstrip("/") + "/")) and len(f[1]) > len(best):
+            best = f[1]
+    return best
+
+
 def recommend_for(prof: dict, pol: dict | None = None) -> dict:
     """The full policy result for a given profile (tests, the model server's plan)."""
     return P.recommend(prof, pol or get_policy())
@@ -126,5 +161,5 @@ def synth_defaults() -> dict:
             "reason": reason}
 
 
-__all__ = ["clamp_precision", "effective", "enabled", "get_policy", "gpu_status", "hardware_report", "profile",
+__all__ = ["clamp_precision", "disk_class", "effective", "enabled", "get_policy", "gpu_status", "hardware_report", "profile",
            "recommend_for", "recommendations", "synth_defaults", "tier"]

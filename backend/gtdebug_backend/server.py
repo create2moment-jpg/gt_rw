@@ -38,6 +38,7 @@ from .diagnostics import tier
 from .lineage import query_record
 from .sensors.warm import foreground
 from .sessions import MAX_BYTES, SessionStore
+from .stages import recording, server_timing, stage
 from .store import BadRequest, Forbidden, NotFound, SchemaError, Store, StoreError, safe_join
 from .summary import run_summary
 from .tracks import tracks_payload
@@ -169,7 +170,20 @@ def make_handler(app: App):
                 self.send_header("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, DELETE, OPTIONS")
                 self.send_header("Access-Control-Allow-Headers", "Content-Type, Range")
                 self.send_header("Access-Control-Expose-Headers",
-                                 "Content-Range, Content-Length, Accept-Ranges, X-Compute-Ms, ETag, X-Source-Tier, X-Disk-Class")
+                                 "Content-Range, Content-Length, Accept-Ranges, X-Compute-Ms, ETag, X-Source-Tier, X-Disk-Class, "
+                                 "Server-Timing, X-GTWB-Decimated")
+
+        def _timing(self):
+            """W31: Server-Timing of this request so far (stages.py; unattributed server time as compute "other")."""
+            rec, t0 = getattr(self, "_stage_rec", None), getattr(self, "_t0", None)
+            if rec is None or t0 is None:
+                return
+            try:
+                v = server_timing(rec, elapsed_ms=(time.perf_counter() - t0) * 1000.0)
+            except Exception:   # timing must never break a response
+                return
+            if v:
+                self.send_header("Server-Timing", v)
 
         def _send_bytes(self, status: int, body: bytes, ctype: str, extra: dict | None = None, head=False):
             self.send_response(status)
@@ -178,6 +192,7 @@ def make_handler(app: App):
             self.send_header("Cache-Control", "no-store")
             for k, v in {**(extra or {}), **(getattr(self, "_guard_headers", None) or {})}.items():
                 self.send_header(k, v)
+            self._timing()
             self._cors()
             self.end_headers()
             if not head:
@@ -188,8 +203,10 @@ def make_handler(app: App):
             if t0:
                 ms = (time.perf_counter() - t0) * 1000
                 extra = {"X-Compute-Ms": f"{ms:.1f}", "X-Source-Tier": tier.json_tier(ms)}
-            self._send_bytes(status, dumps(obj), "application/json; charset=utf-8", extra,
-                             head=self.command == "HEAD")
+            with stage("encode", "json") as st:
+                body = dumps(obj)
+                st.desc = f"json {len(body) // 1024} KB"
+            self._send_bytes(status, body, "application/json; charset=utf-8", extra, head=self.command == "HEAD")
 
         def _error(self, e: StoreError):
             extra = None
@@ -217,6 +234,7 @@ def make_handler(app: App):
                 self.send_response(304)
                 self.send_header("ETag", etag)
                 self.send_header("Cache-Control", cache)
+                self._timing()
                 self._cors()
                 self.end_headers()
                 return
@@ -236,6 +254,7 @@ def make_handler(app: App):
             self.send_header("X-Disk-Class", tier.disk_class(path))
             if rng:
                 self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self._timing()
             self._cors()
             self.end_headers()
             if self.command == "HEAD" or length == 0:
@@ -255,6 +274,9 @@ def make_handler(app: App):
             if method in ("PUT", "POST", "DELETE"):
                 self.close_connection = True  # never reuse a connection whose body may be unread
             self._status = 0
+            self._t0 = t0
+            rec_ctx = recording()   # W31 stage timing of this request (stages.py), emitted as Server-Timing
+            self._stage_rec = rec_ctx.__enter__()
             try:
                 u = urlsplit(self.path)
                 segs = _segments(u.path)
@@ -272,8 +294,11 @@ def make_handler(app: App):
             except Exception as e:  # pragma: no cover - last-resort JSON error
                 self._error(StoreError(f"{type(e).__name__}: {e}"))
             finally:
+                rec_ctx.__exit__(None, None, None)
                 if method != "OPTIONS":
-                    app.timings.record(method, self.path, self._status, (time.perf_counter() - t0) * 1000)
+                    st = {r["name"]: r["dur"] for r in self._stage_rec.merged()}
+                    app.timings.record(method, self.path, self._status, (time.perf_counter() - t0) * 1000, st)
+                self._stage_rec = None
 
         def do_GET(self):
             self._dispatch("GET")

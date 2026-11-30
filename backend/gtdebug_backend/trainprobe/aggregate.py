@@ -13,6 +13,10 @@ Per step:
               (explain frames; "measured") or normalised ``q.layer.sensor_norm`` (detailed level; "hypothesis");
               ``None`` when the probe level has neither
 and per frame the records the object evolution needs (GT statuses; FPs in world coordinates via ``ego_pose``).
+
+W30: ``step_summary`` reads through the derived disk tier (producer ``trainprobe.step_summary``,
+resources/persist.py; key = the bundle's file signature (studies.runner.run_signature) + parameters + code version);
+the extension's RAM cache (``trainprobe.steps``) sits in front of it.
 """
 from __future__ import annotations
 
@@ -23,9 +27,14 @@ from ..analysis import match_cached
 from ..explain.common import map_groups
 from ..hypotheses import Params
 from ..matching import FN, FP, TP
+from ..resources import persist as PS
 from ..store import NotFound, Run, SchemaError
 
 AGG_VERSION = "trainprobe-agg-1.0.0"
+P_STEPS = PS.producer("trainprobe.step_summary", AGG_VERSION,
+                      ("gtdebug_backend.trainprobe.aggregate", "gtdebug_backend.analysis", "gtdebug_backend.matching",
+                       "gtdebug_backend.explain.common", "gtdebug_backend.hypotheses"),
+                      ram_caches=("trainprobe.steps",), description="per-step summary of a training-probe bundle")
 
 
 def r(x: float | None, nd: int = 4) -> float | None:
@@ -65,7 +74,17 @@ def _contrib_vec(run: Run, seq: str, index: int, names: set[str]) -> tuple[Any, 
 
 
 def step_summary(run: Run, p: Params, *, max_norm_frames: int = 8) -> dict:
-    """Summary + per-frame records of one probe bundle."""
+    """Summary + per-frame records of one probe bundle (disk tier -> compute)."""
+    if PS.tier() is None:
+        return _step_summary(run, p, max_norm_frames=max_norm_frames)
+    from ..studies.runner import run_signature
+    key = PS.content_key(P_STEPS, run_signature(run), [list(p.key()), max_norm_frames])
+    val, _tier = PS.through_json(P_STEPS, key, lambda: _step_summary(run, p, max_norm_frames=max_norm_frames),
+                                 runs=[run.key], desc="trainprobe step summary")
+    return val
+
+
+def _step_summary(run: Run, p: Params, *, max_norm_frames: int = 8) -> dict:
     classes = run.classes
     per_cls = {c: {"gt": 0, "tp": 0, "fn": 0, "fp": 0} for c in classes}
     tot = {"gt": 0, "tp": 0, "fp": 0, "fn": 0, "below": 0, "frames": 0}
@@ -79,8 +98,10 @@ def step_summary(run: Run, p: Params, *, max_norm_frames: int = 8) -> dict:
     c_n, c_frames, c_src = 0, 0, None
     norm_frames = 0
     frames: dict[str, dict] = {}
+    from ..guard import pace
     for seq, idxs in run.seq_frames.items():
         for index in idxs:
+            pace(frames=f"{seq}#{index}")   # W31: deadline / cancel / pause between frames
             try:
                 fr = run.frame(seq, index)
             except (NotFound, SchemaError):

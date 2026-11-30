@@ -427,6 +427,11 @@ class ResourceRegistry:
     def status(self) -> dict:
         rows = sorted((c.stats() for c in self.caches()), key=lambda s: (-(s.get("bytes") or 0), s.get("name", "")))
         used = sum(int(s.get("bytes") or 0) for s in rows)
+        try:       # W30: the persistent (disk) tier of each producer next to its RAM cache (row["disk"])
+            from . import persist
+            rows = persist.annotate(rows)
+        except Exception:
+            pass
         out = {"budget_bytes": self.budget_bytes, "min_free_bytes": self.min_free_bytes, "used_bytes": used,
                "config": dict(self.config), "caches": rows, "system": system_memory(),
                "process": {"rss_bytes": process_rss_bytes(), "pid": os.getpid()}, "events": dict(self.events),
@@ -480,8 +485,15 @@ def _guard_status() -> dict:
 
 registry = ResourceRegistry()
 registry.configure(None)
+def _derived_status() -> dict:
+    """Persistent results tier (W30, resources/persist.py): producers, disk bytes / hits, write-behind queue."""
+    from . import persist
+    return persist.status()
+
+
 registry.add_status_provider("gpu", _gpu_status)
 registry.add_status_provider("guard", _guard_status)
+registry.add_status_provider("derived", _derived_status)
 
 
 def get_registry() -> ResourceRegistry:

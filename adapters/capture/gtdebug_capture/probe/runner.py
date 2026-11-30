@@ -135,7 +135,15 @@ class ProbeRunner:
         from ..explain import SCHEMA_VERSION_EXPLAIN
         from ..hooks import CaptureHooks, all_task_heads, find_sparse_heads
         from ..profiles import load_profiles, match_profile, select_tasks, unsupported_tasks
-        from ..run_capture import extract_gt, frame_record, model_fields, sanitize_seq_id, task_config, transfer
+        from ..run_capture import (
+            extract_gt,
+            frame_record,
+            model_fields,
+            sanitize_seq_id,
+            task_config,
+            transfer,
+            wall_cap_reached,
+        )
         from .state import TrainingStateGuard
 
         cfg = self.cfg
@@ -202,6 +210,10 @@ class ProbeRunner:
                     ego.preferred.insert(0, em_key)
                 windows = getattr(src, "windows", {})
                 for seq, frame_idx, role, batch in src.stream():
+                    if wall_cap_reached(t_start, cfg.max_wall_s, time.perf_counter()):   # W31 hang guard
+                        res.notes.append(f"stopped by the wall-clock cap max_wall_s = {cfg.max_wall_s:g} s after "
+                                         f"{n_frames} probe frames ({n_forward} forwards); later frames not written")
+                        break
                     if seq != last_seq:
                         for c in caps.values():
                             c["hooks"].remove()

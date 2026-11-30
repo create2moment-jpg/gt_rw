@@ -433,8 +433,9 @@ class DiskCache:
             self._db().execute("INSERT OR IGNORE INTO refs(key, grp) VALUES (?, ?)", (key, g))
 
     def put_bytes(self, key: str, data: bytes, ns: str = "raw", *, refs: Iterable[str] = (),
-                  source: str | None = None, digest_key: bool = False) -> str:
-        """Store ``data`` under ``key``; ``digest_key``: the key must equal sha256(data) (verified)."""
+                  source: str | None = None, digest_key: bool = False, info: dict | None = None) -> str:
+        """Store ``data`` under ``key``; ``digest_key``: the key must equal sha256(data) (verified). ``info``: small
+        JSON metadata kept in the index row (derived tier: producer, format, runs)."""
         if ns not in NAMESPACES:
             raise CacheError(f"unknown namespace {ns!r}")
         sha = hashlib.sha256(data).hexdigest()
@@ -444,7 +445,7 @@ class DiskCache:
         if os.path.isfile(p) and os.path.getsize(p) == len(data) and (self.entry(key) is not None or digest_key):
             # present (maybe written by another process just now): content-addressed, so only (re)index it
             if self.entry(key) is None:
-                self._insert(key, ns, "obj", len(data), sha, source, refs)
+                self._insert(key, ns, "obj", len(data), sha, source, refs, info)
             self.add_refs(key, refs)
             return p
         self.reserve(len(data), ns)
@@ -455,7 +456,7 @@ class DiskCache:
             # content, so the existing file is fine (POSIX replaces atomically and never gets here)
             if not (os.path.isfile(p) and os.path.getsize(p) == len(data)):
                 raise
-        self._insert(key, ns, "obj", len(data), sha, source, refs)
+        self._insert(key, ns, "obj", len(data), sha, source, refs, info)
         self._count(ns, "puts")
         self._count(ns, "bytes_in", len(data))
         return p

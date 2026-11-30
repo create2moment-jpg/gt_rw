@@ -3,6 +3,7 @@ controller escalation / restore / pinning / no oscillation, shed path, advisor p
 health under saturation. Fake clocks and fake loads throughout."""
 from __future__ import annotations
 
+import gc
 import json
 import os
 import tempfile
@@ -430,13 +431,17 @@ def test_hang_watchdog_dumps_stacks_cancels_and_disables_feature():
 
     th = threading.Thread(target=hung_request, name="hung-worker")
     th.start()
-    time.sleep(0.2)
+    # under CPU load the worker may start late: wait until its token is registered and past its deadline instead of
+    # assuming a fixed sleep is enough (the tick would otherwise find nothing to cancel)
+    t_end = time.monotonic() + 10
+    while time.monotonic() < t_end and not any(t.label == "stuck route" and t.elapsed() > 0.1 for t in DL.active()):
+        time.sleep(0.01)
     g.clock = time.monotonic
     g.tick()
-    th.join(3)
+    th.join(5)
     stop.set()
     assert result.get("raised") is True
-    h = g.hangs[-1]
+    h = next(x for x in reversed(g.hangs) if x["token"]["label"] == "stuck route")   # ignore foreign tokens
     assert "hung_request" in h["stack"] and h["token"]["cancelled"]
     with open(h["log"], encoding="utf-8") as f:
         assert "hang: aggregate stuck route" in f.read()
@@ -602,13 +607,19 @@ def server():
     g.admission.clock = time.monotonic
     prev = G.set_guard(g)
     srv = make_server(app, "127.0.0.1", 0)
-    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th = threading.Thread(target=srv.serve_forever, daemon=True, name="test-guard-server")
     th.start()
+    # Latency assertions below (< 1 s health) must not absorb a stop-the-world gen-2 garbage collection of the heap
+    # the earlier tests of the suite left behind (0.2 s at 600k objects on the 4-core WSL box, seconds when that
+    # heap is paged out under memory pressure): collect now so no pending full collection lands in the request.
+    gc.collect()
     try:
         yield f"http://127.0.0.1:{srv.server_address[1]}", g, load
     finally:
+        g.stop()                      # no watchdog may outlive the fixture
         srv.shutdown()
         srv.server_close()
+        th.join(5)
         G.set_guard(prev)
 
 
@@ -638,7 +649,10 @@ def test_health_answers_while_heavy_slots_are_saturated_and_503(server):
             time.sleep(0.01)
         t0 = time.monotonic()
         st, _h, doc = _get(base + "/api/health")
-        assert st == 200 and doc["ok"] and time.monotonic() - t0 < 1.0
+        dt = time.monotonic() - t0
+        assert st == 200 and doc["ok"], (st, doc)
+        assert dt < 1.0, (f"health took {dt:.3f} s; threads {[t.name for t in threading.enumerate()]}, "
+                          f"gc counts {gc.get_count()}, objects {len(gc.get_objects())}")
         assert doc["guard"]["busy_workers"] >= 2 and doc["guard"]["level"] == "ok"
         st, hdr, doc = _get(base + "/api/runs/synth_a/summary")
         assert st == 503 and doc["error"]["code"] == "busy" and hdr.get("Retry-After") == "5"
