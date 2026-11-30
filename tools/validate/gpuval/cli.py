@@ -259,6 +259,9 @@ def main(argv: list[str] | None = None) -> int:
                f"{f', split SHA(s) {a.split_sha}' if a.split_sha else ''}; per data capture {a.sequences} "
                f"sequence(s) x up to "
                f"{a.frames} frames{' (--quick caps the frames per stage)' if a.quick else ''}")
+    runner.log("note: every step (▶) runs in its own process and reads its frames from the data source again: the "
+               "same frames appear several times (data check, equivalence, captures). There is no shared cache "
+               "between steps yet (BACKLOG W33 step 4)")
     with contextlib.suppress(ValueError, AttributeError):   # SIGTERM behaves like Ctrl-C (partial report)
         signal.signal(signal.SIGTERM, _sigterm)
     try:

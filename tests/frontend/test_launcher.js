@@ -73,6 +73,9 @@ export async function register(base) {
       expect(L.logLineKind('WARN F-94 not set')).toBe('warn');
       expect(L.logLineKind('S7 PASS')).toBe('ok');
       expect(L.logLineKind('plain line')).toBe('');
+      expect(L.logLineKind('22:07:50 [S2] ▶ step 3: capture_cap_standard - capture: ...')).toBe('step');
+      expect(L.logLineKind('22:07:23 === S1 data')).toBe('step');
+      expect(L.logLineKind('[capture split-filter] iterator 0: 2260 recordings -> 1')).toBe('data');
     });
   });
 

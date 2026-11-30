@@ -98,6 +98,27 @@ class Stage:
     describe: str = ""                      # what it checks (report / --list)
 
 
+def step_purpose(name: str) -> str:
+    """One line on what a child step does and whether it reads the data again (each step is its own process)."""
+    n = name.lower()
+    if n.startswith("s1_data") or n.startswith("data"):
+        return "data check: Loomy loads the frames (frame spacing, ego motion, label cap); reads the frames"
+    if n.startswith("equiv_"):
+        return ("equivalence: the same frames twice in one process, hooks off vs on, outputs must be identical; "
+                "reads the frames again (own process)")
+    if n.startswith("capture_"):
+        return f"capture: model + hooks write the bundle '{name[len('capture_'):]}'; reads the frames again (own process)"
+    if n.startswith("report_"):
+        return "bundle checks on the capture just written; no data reading"
+    if "integrity" in n:
+        return "integrity: reference checkout and checkpoint unchanged; no data reading"
+    if n.startswith(("probe", "check_lidar", "f58")):
+        return "probe of the model / data setup; reads a few frames"
+    if n.startswith("live"):
+        return "live model server check"
+    return "child step"
+
+
 class StageCtx:
     """The handle a stage function works with. Calls after the stage was closed (time-out) are ignored."""
 
@@ -109,6 +130,7 @@ class StageCtx:
         self.deadline = self.t0 + budget_s
         self.closed = threading.Event()
         self._lock = threading.Lock()
+        self._step = 0
 
     # ---- recording ----------------------------------------------------------------------------------------------
     def check(self, id: str, title: str, status: str, value: Any = None, criterion: str = "", detail: str = "",
@@ -160,6 +182,8 @@ class StageCtx:
         if self.cancelled() or t <= 0:
             return proc.ProcResult(list(cmd), None, 0.0, log_path, timed_out=t <= 0, interrupted=self.cancelled(),
                                    error="stage time box exhausted" if t <= 0 else "cancelled")
+        self._step += 1
+        self.log(f"▶ step {self._step}: {name} - {step_purpose(name)}")    # orientation line (coloured in logs)
         self.log(f"run {name}: {' '.join(str(c) for c in cmd)} (time box {t:.0f} s)")
         # the child's own progress lines ("[capture ...] frame 12: seq/idx ...") also go to the main log, so a long
         # capture shows which sequence and frame it is on (the full child output stays in <out>/logs)

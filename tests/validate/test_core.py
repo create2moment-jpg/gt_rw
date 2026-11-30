@@ -162,3 +162,15 @@ def test_progress_tail_passes_progress_lines_only(tmp_path):
         f.write("[capture 10:00:02 +3.0s] frame 2/2: s/1 (sequence 1/1)\n")
     t.poll()
     assert got[-1].startswith("[capture 10:00:02 +3.0s] frame 2/2: s/1")
+
+
+def test_each_child_step_gets_an_orientation_banner(tmp_path):
+    kids = FakeChildren(rc=0)
+    r = runner(tmp_path, children=kids)
+    r.run_all([stage("S2", lambda sc: (sc.run("capture_cap_standard", ["python", "-c", "x"]),
+                                       sc.run("report_cap_standard", ["python", "-c", "x"])))])
+    banners = [ln for ln in r.log_lines if "▶ step" in ln]
+    assert len(banners) == 2
+    assert "▶ step 1: capture_cap_standard - capture:" in banners[0] and "reads the frames again" in banners[0]
+    assert "▶ step 2: report_cap_standard" in banners[1] and "no data reading" in banners[1]
+    assert C.step_purpose("equiv_standard").startswith("equivalence:")

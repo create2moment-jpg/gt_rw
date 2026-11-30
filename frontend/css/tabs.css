@@ -307,3 +307,5 @@ span.rs-crit { color: var(--err); }
 .lc-log .ll-err { color: var(--err); }
 .lc-log .ll-warn { color: var(--warn); }
 .lc-log .ll-ok { color: var(--ok); }
+.lc-log .ll-step { color: var(--accent); font-weight: 600; }
+.lc-log .ll-data { color: var(--aux); }

@@ -179,8 +179,28 @@ logged() {
   # the exit code (130 = Ctrl-C, 143 = TERM) and leave instead of running the rest of the script.
   trap '_logged_abort 130 interrupted' INT
   trap '_logged_abort 143 terminated' TERM
+  # every line: timestamped into log.txt (plain) and to the terminal, coloured by kind when it is one (NO_COLOR=1: off)
+  _color=0
+  if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then _color=1; fi
   { "$@" 2>&1; echo $? > "$RUN_DIR/.rc"; } \
-    | while IFS= read -r _l || [ -n "$_l" ]; do printf '%s %s\n' "$(date +%H:%M:%S)" "$_l"; done | tee -a "$LOG"
+    | while IFS= read -r _l || [ -n "$_l" ]; do
+        _ts="$(date +%H:%M:%S)"
+        printf '%s %s\n' "$_ts" "$_l" >> "$LOG"
+        if [ "$_color" = 1 ]; then
+          case "$_l" in
+            *"▶ step"*|*"=== S"*) _c='1;36' ;;                                   # step / stage banners: bold cyan
+            *Traceback*|*" FAIL"*|*BLOCKED*|*Error:*|*ERROR*|*"exit 1"*) _c='31' ;;  # problems: red
+            *WARN*|*interrupted*|*terminated*) _c='33' ;;                         # warnings: yellow
+            *" PASS"*|*"READY"*|*"finished: exit 0"*) _c='32' ;;                  # good: green
+            *"[heartbeat]"*) _c='2' ;;                                            # heartbeat: dim
+            *"split-filter"*|*"plan:"*|*"data filter"*|*"timing"*|*"data setup"*) _c='36' ;;   # data / timing: cyan
+            *) _c='' ;;
+          esac
+          if [ -n "$_c" ]; then printf '\033[%sm%s %s\033[0m\n' "$_c" "$_ts" "$_l"; else printf '%s %s\n' "$_ts" "$_l"; fi
+        else
+          printf '%s %s\n' "$_ts" "$_l"
+        fi
+      done
   trap - INT TERM
   touch "$RUN_DIR/.done"
   _stop_heartbeat

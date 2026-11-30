@@ -36,6 +36,12 @@ Every command creates `$COMMAND_RUNS_ROOT/<YYYYmmdd_HHMMSS>_<script>/`. The defa
 - A heartbeat line is added every 30 s while a command runs (`HEARTBEAT_S`): elapsed time and frames written so far.
 - The capture prints timestamped phases: config built (with **which data path Loomy reads**, LOCAL or REMOTE),
   data setup (opening a remote index can take minutes), the first batch, then one line per frame with frames/s.
+- Orientation: each validation step starts with a `▶ step N: <name> - <what it does>` line, which also says whether
+  it reads the data again. Every step is its own process, so the same frames are read several times (data check,
+  equivalence, captures); there is no shared cache between steps yet (BACKLOG W33 step 4).
+- Colours in the terminal: step and stage lines bold cyan, data / filter / plan / timing lines cyan, PASS green, WARN
+  yellow, FAIL / errors red, heartbeats dim. `log.txt` stays plain text; `NO_COLOR=1` turns the colours off. Run
+  Control colours its log the same way.
 
 ## Settings: one file per tool
 - `commands/` scripts read only `commands/env.local.sh` and pass `--no-defaults-file` to the validator.

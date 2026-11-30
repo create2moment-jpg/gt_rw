@@ -104,10 +104,12 @@ export function progressText(row) {
 
 /** CSS class for a log line. @param {string} line */
 export function logLineKind(line) {
+  if (/▶ step|=== S\d/.test(line)) return 'step';
   if (/\[heartbeat\]/.test(line)) return 'hb';
   if (/\b(Traceback|Error|ERROR|FAIL(ED)?|BLOCKED|exception|Killed)\b/.test(line)) return 'err';
   if (/\b(WARN(ING)?|warning|interrupted|terminated|stopped)\b/.test(line)) return 'warn';
   if (/\b(PASS|OK|finished: exit 0|done)\b/.test(line)) return 'ok';
+  if (/split-filter|plan: |data filter|timing|data setup/.test(line)) return 'data';
   return '';
 }
 
