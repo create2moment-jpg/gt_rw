@@ -306,7 +306,7 @@ export function mount(root, ctx) {
   const renderLogHead = () => {
     const r = currentRow();
     // rebuilt only when it changes: the 2 s poll must not close the report menu or move a button under the mouse
-    const sig = r ? [r.name, r.status, r.group, r.export_run, (r.report_files || []).join('|')].join(';') : '';
+    const sig = r ? [r.name, r.status, r.group, r.export_run, r.plan, (r.report_files || []).join('|')].join(';') : '';
     if (logHead.dataset.sig === sig && logHead.childNodes.length) return;
     logHead.dataset.sig = sig;
     clear(logHead);
@@ -314,6 +314,7 @@ export function mount(root, ctx) {
     const si = statusInfo(r.status);
     put(logHead, badge(si.label, si.kind), h('span', { class: 'mono lc-runname' }, ` ${r.name}`),
       r.group ? h('span', { class: 'lc-why' }, ` · group ${r.group}`) : null,
+      r.plan ? h('span', { class: 'lc-why', title: 'what the capture will process' }, ` · plan: ${r.plan}`) : null,
       r.export_run ? h('button', { class: 'btn btn-sm', onclick: () => openPlayer(r.export_run) }, `Open ${r.export_run} in Sensor Player`) : null,
       (r.report_files || []).length ? h('select', { class: 'select', title: 'validation report files', onchange: (/** @type {Event} */ e) => {
         const p = /** @type {HTMLSelectElement} */ (e.target).value;

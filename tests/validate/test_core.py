@@ -143,3 +143,22 @@ def test_ok_helper_statuses(tmp_path):
     st = {c.id: (c.status, c.blocks_pilot) for c in res[0].checks}
     assert st == {"t": (C.PASS, False), "f": (C.WARN, False), "n": (C.SKIP, False), "b": (C.FAIL, True)}
     assert [c.id for c in res[0].blocking_failures] == ["b"]
+
+
+def test_progress_tail_passes_progress_lines_only(tmp_path):
+    from gpuval import proc  # pyrefly: ignore[missing-import]
+    log = tmp_path / "child.log"
+    got: list[str] = []
+    t = proc.ProgressTail(log, got.append, max_lines=3)
+    assert t.poll() == 0                                    # no file yet
+    log.write_text("noise\n[capture 10:00:00 +1.0s] plan: 1 sequence(s)\n[capture 10:00:01 +2.0s] frame 1/2: s/0 (")
+    t.poll()
+    assert got == ["[capture 10:00:00 +1.0s] plan: 1 sequence(s)"]   # the unfinished line waits
+    with open(log, "a") as f:
+        f.write("sequence 1/1)\nmore noise\n" + "".join(f"[progress] p{i}\n" for i in range(5)))
+    t.poll()   # 6 new progress lines (the completed frame line + p0..p4), at most 3 shown: summary + the newest 3
+    assert got[1:] == ["... (3 progress lines in the step log)", "[progress] p2", "[progress] p3", "[progress] p4"]
+    with open(log, "a") as f:
+        f.write("[capture 10:00:02 +3.0s] frame 2/2: s/1 (sequence 1/1)\n")
+    t.poll()
+    assert got[-1].startswith("[capture 10:00:02 +3.0s] frame 2/2: s/1")

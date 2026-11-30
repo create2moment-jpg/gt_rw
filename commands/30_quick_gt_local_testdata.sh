@@ -5,6 +5,7 @@ use_model_python
 need GT_CHECKPOINT_PATH
 run_validation --quick --stages S0,S1,S2 \
   --config-name sparse_detection_temporal_ground_truth_loomy \
+  --sequences "${VAL_SEQUENCES:-1}" --frames "${VAL_FRAMES:-20}" \
   --checkpoint "$GT_CHECKPOINT_PATH" \
   --data-root "${LOCAL_DATA_ROOT:-artifacts/data/dyo_ground_truth_loomy}" \
   --split TINY_VAL "$@"

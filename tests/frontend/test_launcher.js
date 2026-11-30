@@ -56,6 +56,9 @@ export async function register(base) {
       expect(L.progressText({ frames_written: 12, last_line: '10:00:00 [heartbeat] still running: 30s elapsed', heartbeat: '10:00:00 [heartbeat] still running: 30s elapsed (group 9)' }))
         .toBe('12 frames written · ♥ still running: 30s elapsed (group 9)');
       expect(L.progressText({ last_line: '10:00:01 S2 capture: frame 3/20' })).toBe('S2 capture: frame 3/20');
+      expect(L.progressText({ status: 'running', last_line: '10:00:00 [heartbeat] still running', progress_line: 'capture_standard · frame 12/40: s/11 (sequence 1/2)' }))
+        .toBe('capture_standard · frame 12/40: s/11 (sequence 1/2)');
+      expect(L.progressText({ status: 'ok', last_line: '10:09:00 finished: exit 0', progress_line: 'frame 40/40' })).toBe('finished: exit 0');
       expect(L.busyGpu([{ gpu: false, status: 'running' }, { gpu: true, status: 'ok' }])).toBe(null);
       expect(L.busyGpu([{ gpu: true, status: 'running', name: 'r' }]).name).toBe('r');
     });

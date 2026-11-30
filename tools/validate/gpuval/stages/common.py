@@ -37,6 +37,12 @@ def frames(r: Runner, cap: int | None = None, quick: int | None = None) -> int:
     return max(1, n)
 
 
+def seqs(r: Runner) -> str:
+    """``--sequences`` for the data captures (default "1": the first sequence)."""
+    v = str(opt(r, "sequences") or "1").strip()
+    return v or "1"
+
+
 def data_argv(r: Runner, *, config: str | None = None, checkpoint: str | bool | None = True) -> list[str]:
     """run_capture options for data / weights / config (shared by every capture, equivalence and live command)."""
     argv = ["--config_name", config or opt(r, "config_name") or DEFAULT_CONFIG, "--split", opt(r, "split") or "TINY_VAL"]

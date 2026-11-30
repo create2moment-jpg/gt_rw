@@ -67,6 +67,7 @@ Useful options:
 | `--quick` | Fewer frames and variants. About 1 h instead of 2 h. Skips E5 boost, R4, the R5 Ctrl-C test and S5 per-precision restarts |
 | `--stages S2,S5` / `--skip S7` | Run part of it (S0 and S9 are always added) |
 | `--frames N` | Frames per capture (default 20; S1 always reads at least 200, or 30 with `--quick`) |
+| `--sequences S` | Sequences per data capture (S2 standard/detailed, S3 explain, S5 r0/r1): a number (the first N) or comma-separated names; default 1. Fixed-size checks (recorder, Ctrl-C, patches) keep 1. Each capture prints `plan:` and `frame k/N` lines, which also appear in the main log |
 | `--budget-minutes M` | Overall budget: stages that would start after it are SKIP |
 | `--config-name`, `--split`, `--dataset-name`, `--overrides k=v ...` | As for `run_capture` |
 | `--config-1v5r C --checkpoint-1v5r K` | The 1v5r parts |

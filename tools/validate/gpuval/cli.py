@@ -38,6 +38,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="run S0 and the non-torch stages only, print what the others would run and why they skip")
     g.add_argument("--list", action="store_true", help="list the stages with their checks and estimates, then exit")
     g.add_argument("--frames", type=int, default=20, help="frames per capture (default 20; S1 reads >= 200)")
+    g.add_argument("--sequences", default="1",
+                   help="sequences per data capture (S2 standard/detailed, S3 explain, S5 r0/r1): a number (the first "
+                        "N) or comma-separated names; default 1. Fixed-size checks (recorder, Ctrl-C, patches) keep 1. "
+                        "Time grows with sequences x frames; the stage time boxes still apply (--budget-minutes)")
     g.add_argument("--integrity-timeout-min", dest="integrity_timeout_min", type=float, default=30.0,
                    help="time box of one integrity scan of the reference (S0 snapshot + verify, S9 verify)")
     g.add_argument("--budget-minutes", dest="budget_minutes", type=float, default=0.0,
@@ -246,6 +250,8 @@ def main(argv: list[str] | None = None) -> int:
     est = estimate([s for s in stages if s.id in selected], a.quick)
     runner.log(f"stages: {', '.join(s.id for s in stages if s.id in selected)}; A6000 estimate {est:.0f} min"
                f"{' (dry-run: S0, S8, S9 only)' if a.dry_run else ''}")
+    runner.log(f"data: config {a.config_name}, split {a.split}; per data capture {a.sequences} sequence(s) x up to "
+               f"{a.frames} frames{' (--quick caps the frames per stage)' if a.quick else ''}")
     with contextlib.suppress(ValueError, AttributeError):   # SIGTERM behaves like Ctrl-C (partial report)
         signal.signal(signal.SIGTERM, _sigterm)
     try:

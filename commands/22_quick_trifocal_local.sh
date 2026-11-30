@@ -6,6 +6,7 @@ use_model_python
 need TRIFOCAL_CHECKPOINT_PATH
 set -- --quick --stages S0,S1,S2 \
   --config-name sparse_detection_temporal_1v5r_loomy_trifocal \
+  --sequences "${VAL_SEQUENCES:-1}" --frames "${VAL_FRAMES:-20}" \
   --checkpoint "$TRIFOCAL_CHECKPOINT_PATH" \
   --split "${LOCAL_SPLIT:-TINY_VAL}" "$@"
 if [ -n "${LOCAL_DATA_ROOT_TRIFOCAL:-}" ]; then set -- "$@" --data-root "$LOCAL_DATA_ROOT_TRIFOCAL"; fi

@@ -29,6 +29,7 @@ from .common import (
     py,
     read_json,
     remember_bundle,
+    seqs,
     work,
 )
 
@@ -101,7 +102,7 @@ def s2_capture(sc: StageCtx) -> None:
         _v_checks(sc, f"equiv_{level}", rep, v3=level == "detailed")
     for level, extra in (("standard", ()), ("detailed", ("--deterministic",))):
         name = f"cap_{level}"
-        path, res = _capture(sc, name, "--level", level, "--sequences", "1", "--max_frames", str(n), *extra)
+        path, res = _capture(sc, name, "--level", level, "--sequences", seqs(r), "--max_frames", str(n), *extra)
         sc.check(f"capture_{level}", f"run_capture --level {level} ({n} frames)", PASS if res.ok else FAIL,
                  f"rc={res.returncode}, {res.duration_s:.0f} s", blocks=True)
         sc.number(f"s_per_frame_{level}", _secs_per_frame(res, path))
@@ -119,8 +120,8 @@ def s2_capture(sc: StageCtx) -> None:
 def plan_s2(r: Runner) -> list[str]:
     return ["python -B -m gtdebug_capture.equivalence --level standard --frames 8 --deterministic",
             "python -B -m gtdebug_capture.equivalence --level detailed --frames 8 --deterministic",
-            "python -B -m gtdebug_capture.run_capture --level standard --sequences 1 --max_frames N",
-            "python -B -m gtdebug_capture.run_capture --level detailed --sequences 1 --max_frames N --deterministic",
+            "python -B -m gtdebug_capture.run_capture --level standard --sequences S --max_frames N",
+            "python -B -m gtdebug_capture.run_capture --level detailed --sequences S --max_frames N --deterministic",
             "open both bundles with gtdebug_backend.store.Store; explain.report on both"]
 
 
@@ -154,7 +155,7 @@ def s3_explain(sc: StageCtx) -> None:
                      detail="E6.1: the predict split may not run the sparse-detection GT converter (owner decision)")
     # E2: explain capture fp32 + bundle report
     n = frames(r, cap=10, quick=5)
-    p32, res32 = _capture(sc, "explain_fp32", "--level", "explain", "--sequences", "1", "--max_frames", str(n),
+    p32, res32 = _capture(sc, "explain_fp32", "--level", "explain", "--sequences", seqs(r), "--max_frames", str(n),
                           "--no_autocast", "--deterministic")
     r.shared["s_per_frame_explain"] = _secs_per_frame(res32, p32)
     sc.number("s_per_frame_explain_fp32", r.shared["s_per_frame_explain"])
@@ -164,7 +165,7 @@ def s3_explain(sc: StageCtx) -> None:
         _explain_checks(sc, "E2", p32, autocast=False)
         _open(sc, "explain_fp32", p32)
     # E3: production precision (bf16 autocast)
-    p16, res16 = _capture(sc, "explain_bf16", "--level", "explain", "--sequences", "1", "--max_frames", str(n))
+    p16, res16 = _capture(sc, "explain_bf16", "--level", "explain", "--sequences", seqs(r), "--max_frames", str(n))
     sc.ok("E3_capture", "E3: explain capture with the config precision (autocast)", res16.ok,
           value=f"rc={res16.returncode}", blocks=True)
     if res16.ok:
@@ -318,7 +319,7 @@ def s4_recorder(sc: StageCtx) -> None:
     n = frames(r, quick=10)
     std = bundle_or_none(r, "cap_standard")
     if std is None:
-        std, res = _capture(sc, "r0_standard", "--level", "standard", "--sequences", "1", "--max_frames", str(n))
+        std, res = _capture(sc, "r0_standard", "--level", "standard", "--sequences", seqs(r), "--max_frames", str(n))
         if not res.ok:
             sc.check("R0", "R0: plain capture for the R0/R1 checks", FAIL, f"rc={res.returncode}", blocks=True)
             std = None
@@ -338,7 +339,7 @@ def s4_recorder(sc: StageCtx) -> None:
         sc.ok("R1_yaw_rate", "R1: ego_motion.yaw_rate vs -yaw(rel_ego)/dt (median)",
               None if yd["median"] is None else yd["median"] <= 1.0, value=yd, criterion="<= 1 deg/s",
               fail_status=WARN)
-    nm, resn = _capture(sc, "r1_nomodel", "--no-model", "--sequences", "1", "--max_frames", str(min(n, 10)),
+    nm, resn = _capture(sc, "r1_nomodel", "--no-model", "--sequences", seqs(r), "--max_frames", str(min(n, 10)),
                         checkpoint=False)
     if resn.ok:
         en = B.ego_summary(nm)

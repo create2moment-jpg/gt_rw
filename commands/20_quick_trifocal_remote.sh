@@ -5,6 +5,7 @@ use_model_python
 need TRIFOCAL_CHECKPOINT_PATH
 run_validation --quick --stages S0,S1,S2 \
   --config-name sparse_detection_temporal_1v5r_loomy_trifocal \
+  --sequences "${VAL_SEQUENCES:-1}" --frames "${VAL_FRAMES:-20}" \
   --checkpoint "$TRIFOCAL_CHECKPOINT_PATH" \
   --split "${REMOTE_SPLIT:-TEST}" \
   --overrides loomy_data_config.use_local_dataset=False "$@"

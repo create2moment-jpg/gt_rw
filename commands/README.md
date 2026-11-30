@@ -82,6 +82,13 @@ Loomy reads the paths of the config you name (`--config-name` / `SENSOR_CONFIG`)
 | `31_full_gt_remote.sh` | remote | Full validation, GT model, plus the report zip |
 | `40_stage_rerun.sh S3` | remote | Re-run single stages after a fix |
 
+Sequences and frames: each data capture of a validation takes `VAL_SEQUENCES` sequences (default 1; a number or
+comma-separated names) with `VAL_FRAMES` frames each (default 20; `--quick` lowers it per stage). Set them in
+`env.local.sh`, on the command line (`VAL_SEQUENCES=2 VAL_FRAMES=40 sh commands/20_quick_trifocal_remote.sh`), or in
+the Run Control form. Time grows with sequences x frames, and the stage time boxes still apply. While a capture runs,
+the log shows its plan and progress, for example
+`capture_standard | ... frame 12/40: seqA/11 (sequence 1/2, frame 12/20 of it; ... ~70 s left)`.
+
 ## Anywhere, no GPU
 
 These commands help with setup:

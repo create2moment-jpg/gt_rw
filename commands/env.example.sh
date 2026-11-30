@@ -21,6 +21,10 @@ export SENSOR_SEQUENCES="1"         # sequences to export: a number (the first N
                                     # remove / comment out to export all sequences of the split
 export SENSOR_FRAMES="20"           # frames per sequence to export (from the sequence start)
 
+# --- model validation (20/21/22/30/31/40): sequences and frames of each data capture
+# export VAL_SEQUENCES="1"          # a number (the first N) or comma-separated names; time grows with sequences x frames
+# export VAL_FRAMES="20"            # frames per capture (--quick lowers it per stage)
+
 # --- export reuse: identical exports (config, split, data source, sequences, frames, capture version) are reused
 # instead of downloading again; set FORCE_EXPORT=1 for one fresh export
 # export FORCE_EXPORT=1

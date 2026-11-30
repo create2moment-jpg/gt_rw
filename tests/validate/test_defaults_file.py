@@ -74,3 +74,9 @@ def test_underscore_option_spelling_is_accepted():
     assert a.config_name == "sparse_detection_temporal_1v5r_loomy_trifocal"
     assert a.bundle_report is True
     assert "loomy_data_config.use_local_dataset=False" in a.overrides   # values are never rewritten
+
+
+def test_sequences_option_default_and_value():
+    assert cli.parse_args(["--dry-run"]).sequences == "1"
+    assert cli.parse_args(["--dry-run", "--sequences", "3", "--frames", "40"]).sequences == "3"
+    assert cli.parse_args(["--dry-run", "--sequences", "a,b"]).sequences == "a,b"

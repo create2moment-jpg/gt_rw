@@ -92,7 +92,9 @@ export function progressText(row) {
   const parts = [];
   if (row.frames_written !== null && row.frames_written !== undefined) parts.push(`${row.frames_written} frames written`);
   const last = String(row.last_line || '').replace(/^\d\d:\d\d:\d\d\s+/, '');
-  if (last && !/\[heartbeat\]/.test(last)) parts.push(last);
+  // while a capture runs: its latest "frame 12/40: seq/idx (sequence 1/2, frame 12/20 of it; ...)" line
+  if (row.progress_line && (statusInfo(row.status).live || !last)) parts.push(String(row.progress_line));
+  else if (last && !/\[heartbeat\]/.test(last)) parts.push(last);
   else if (row.heartbeat) parts.push(String(row.heartbeat).replace(/^\d\d:\d\d:\d\d\s+\[heartbeat\]\s*/, '♥ '));
   const s = parts.join(' · ');
   return s.length > 160 ? `${s.slice(0, 157)}…` : s;

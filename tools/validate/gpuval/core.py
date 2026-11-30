@@ -161,9 +161,19 @@ class StageCtx:
             return proc.ProcResult(list(cmd), None, 0.0, log_path, timed_out=t <= 0, interrupted=self.cancelled(),
                                    error="stage time box exhausted" if t <= 0 else "cancelled")
         self.log(f"run {name}: {' '.join(str(c) for c in cmd)} (time box {t:.0f} s)")
+        # the child's own progress lines ("[capture ...] frame 12: seq/idx ...") also go to the main log, so a long
+        # capture shows which sequence and frame it is on (the full child output stays in <out>/logs)
+        tail = proc.ProgressTail(log_path, lambda line: self.log(f"  {name} | {line}"))
+
+        def _watch(p: Any) -> None:
+            tail.poll()
+            if watch is not None:
+                watch(p)
+
         r = self.runner.runner_fn(list(cmd), log_path=log_path, timeout_s=t, cwd=cwd,
                                   env=env if env is not None else self.runner.child_env(),
-                                  registry=self.runner.registry, watch=watch, cancelled=self.cancelled)
+                                  registry=self.runner.registry, watch=_watch, cancelled=self.cancelled)
+        tail.poll()
         with self._lock:
             if not self.closed.is_set():
                 self.result.processes.append({"name": name, **r.summary()})

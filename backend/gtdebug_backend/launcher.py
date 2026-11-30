@@ -86,6 +86,11 @@ _P_PY = Param("GTVAL_PYTHON", "Model Python", "python", "", advanced=True,
               help="python of the model environment (torch + reference requirements); empty = the active one")
 _P_HB = Param("HEARTBEAT_S", "Heartbeat seconds (0 = off)", "int", "30", advanced=True)
 
+_P_VSEQ = Param("VAL_SEQUENCES", "Sequences", "sequences", "1",
+                help="per data capture: a number (the first N sequences) or comma-separated names; time grows with "
+                     "sequences x frames (the stage time boxes still apply)")
+_P_VFRAMES = Param("VAL_FRAMES", "Frames per capture", "int", "20",
+                   help="frames of each sequence per capture (from the sequence start); --quick lowers it per stage")
 _MODEL = ("model_env",)
 _GPU = ("gpu", "model_env", "checkpoint")
 
@@ -112,25 +117,26 @@ CATALOG: tuple[Command, ...] = (
             (), "seconds", "player"),
     Command("quick_trifocal_remote", "20_quick_trifocal_remote.sh", "Quick validation, trifocal, remote",
             "Model validation (checkpoint)", "S0-S2: the checkpoint loads, remote frames iterate, capture works.",
-            (_P_TRI, _P_RSPLIT, _P_PY, _P_HB), _GPU, "minutes"),
+            (_P_TRI, _P_RSPLIT, _P_VSEQ, _P_VFRAMES, _P_PY, _P_HB), _GPU, "minutes"),
     Command("quick_trifocal_local", "22_quick_trifocal_local.sh", "Quick validation, trifocal, local",
             "Model validation (checkpoint)", "S0-S2 on the config's local data.",
             (_P_TRI, _P_LSPLIT, Param("LOCAL_DATA_ROOT_TRIFOCAL", "Local data root", "dir", "",
-                                      help="optional: replaces the config's local path"), _P_PY, _P_HB),
+                                      help="optional: replaces the config's local path"), _P_VSEQ, _P_VFRAMES,
+             _P_PY, _P_HB),
             _GPU, "minutes"),
     Command("full_trifocal_remote", "21_full_trifocal_remote.sh", "Full validation, trifocal, remote",
             "Model validation (checkpoint)", "All stages on remote data plus the report zip.",
-            (_P_TRI, _P_RSPLIT, _P_PY, _P_HB), _GPU, "1-2 h on an A6000"),
+            (_P_TRI, _P_RSPLIT, _P_VSEQ, _P_VFRAMES, _P_PY, _P_HB), _GPU, "1-2 h on an A6000"),
     Command("stage_rerun", "40_stage_rerun.sh", "Re-run stages, trifocal, remote", "Model validation (checkpoint)",
             "Re-run single validation stages after a fix.",
             (Param("ARG:1", "Stages", "stages", "S3", required=True, help="e.g. S3 or S3,S5"), _P_TRI, _P_RSPLIT,
-             _P_PY, _P_HB), _GPU, "minutes"),
+             _P_VSEQ, _P_VFRAMES, _P_PY, _P_HB), _GPU, "minutes"),
     Command("quick_gt_testdata", "30_quick_gt_local_testdata.sh", "Quick validation, GT, local test data",
             "Model validation (checkpoint)", "S0-S2 with the GT model on the 20-frame test data (prepare it first).",
-            (_P_GT, _P_TESTDATA, _P_PY, _P_HB), _GPU, "minutes"),
+            (_P_GT, _P_TESTDATA, _P_VSEQ, _P_VFRAMES, _P_PY, _P_HB), _GPU, "minutes"),
     Command("full_gt_remote", "31_full_gt_remote.sh", "Full validation, GT, remote", "Model validation (checkpoint)",
             "All stages with the GT model on remote data plus the report zip.",
-            (_P_GT, _P_RSPLIT, _P_PY, _P_HB), _GPU, "~2 h on an A6000"),
+            (_P_GT, _P_RSPLIT, _P_VSEQ, _P_VFRAMES, _P_PY, _P_HB), _GPU, "~2 h on an A6000"),
     Command("dry_run", "00_dry_run.sh", "Dry run", "Setup and checks",
             "Checks the environment and prints what every stage would run (no GPU).", (_P_HB,), (), "~2 min"),
     Command("dry_run_trifocal", "01_dry_run_trifocal.sh", "Dry run, trifocal, remote", "Setup and checks",
@@ -446,6 +452,10 @@ class Launcher:
         row["last_line"] = lines[-1][-300:] if lines else ""
         hb = [ln for ln in lines if "[heartbeat]" in ln]
         row["heartbeat"] = hb[-1] if hb else ""
+        prog = [ln for ln in lines if _FRAME_LINE.search(ln)]
+        row["progress_line"] = _short_progress(prog[-1]) if prog else ""
+        plans = [ln for ln in lines if "plan: " in ln]
+        row["plan"] = plans[-1].split("plan: ", 1)[1][:200] if plans else ""
         fm = re.findall(r"frames written: (\d+)", tail)
         row["frames_written"] = int(fm[-1]) if fm else None
         om = re.findall(r"Sensor Player tab, run (\S+)", tail)
@@ -621,6 +631,20 @@ class Launcher:
         except subprocess.TimeoutExpired:
             return {"text": "95_processes.sh timed out", "exit_code": None}
         return {"text": (r.stdout + r.stderr).strip(), "exit_code": r.returncode}
+
+
+_FRAME_LINE = re.compile(r"\] frame \d+(?:/\d+)?: ")
+
+
+def _short_progress(line: str) -> str:
+    """'... [S2] capture_standard | [capture 10:01:02 +  31.0s] frame 12/40: seqA/11 (sequence 1/2, ...)'
+    -> 'capture_standard · frame 12/40: seqA/11 (sequence 1/2, ...)'."""
+    step = ""
+    m = re.search(r"\]\s+(\S+) \| \[capture", line)
+    if m:
+        step = m.group(1) + " · "
+    i = line.find("] frame ")
+    return (step + line[i + 2:])[:220] if i >= 0 else line[-220:]
 
 
 def _read_head(path: str, n: int = 8192) -> str:

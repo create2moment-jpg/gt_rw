@@ -429,6 +429,9 @@ def iterate_batches(config: Any, args: argparse.Namespace):
     total = 0
     cap = getattr(args, "max_wall_s", None)
     t_start = time.monotonic()
+    n_seq = keep_count if keep_count is not None else (len(keep_names) if keep_names is not None else None)
+    planned = plan_total(n_seq, args.max_frames, getattr(args, "max_total_frames", None))
+    progress(plan_text(n_seq, args.max_frames, planned))
     try:
         for batch in prepare_batches(dm, dm.predict_dataloader()):
             if wall_cap_reached(t_start, cap):
@@ -455,8 +458,9 @@ def iterate_batches(config: Any, args: argparse.Namespace):
             every = int(getattr(args, "progress_every", 1) or 0)
             if total == 1 or (every > 0 and total % every == 0):
                 el = time.monotonic() - t_start
-                progress(f"frame {total}: {seq_name}/{frame_idx} (sequence {len(seen)}, {el:.0f} s since setup, "
-                         f"{total / el if el > 0 else 0:.2f} frames/s)")
+                k = list(per_seq).index(seq_name) + 1   # kept sequences in the order they were reached
+                progress(frame_text(total, planned, seq_name, frame_idx, k, n_seq, per_seq[seq_name], args.max_frames,
+                                    el))
             yield seq_name, frame_idx, batch
             if args.max_total_frames is not None and total >= args.max_total_frames:
                 break
@@ -466,6 +470,33 @@ def iterate_batches(config: Any, args: argparse.Namespace):
 
 
 _T0 = time.monotonic()
+
+
+def plan_total(n_seq: int | None, max_frames: int | None, max_total: int | None) -> int | None:
+    """Frames this capture will process, when known (sequences x frames, capped by --max_total_frames)."""
+    t = n_seq * max_frames if n_seq is not None and max_frames is not None else None
+    if max_total is not None:
+        t = max_total if t is None else min(t, max_total)
+    return t
+
+
+def plan_text(n_seq: int | None, max_frames: int | None, planned: int | None) -> str:
+    seqs = f"{n_seq} sequence(s)" if n_seq is not None else "all sequences of the split"
+    frames = f"up to {max_frames} frames each" if max_frames is not None else "all their frames"
+    return f"plan: {seqs}, {frames}" + (f" = up to {planned} frames" if planned is not None else "")
+
+
+def frame_text(total: int, planned: int | None, seq: str, frame_idx: int, k: int, n_seq: int | None,
+               in_seq: int, max_frames: int | None, elapsed_s: float) -> str:
+    """One progress line: overall frame (of planned), sequence k (of n), frame within the sequence (of max)."""
+    def of(a: int, b: int | None) -> str:
+        return f"{a}/{b}" if b is not None else str(a)
+    rate = total / elapsed_s if elapsed_s > 0 else 0.0
+    eta = ""
+    if planned is not None and rate > 0 and planned > total:
+        eta = f", ~{(planned - total) / rate:.0f} s left"
+    return (f"frame {of(total, planned)}: {seq}/{frame_idx} (sequence {of(k, n_seq)}, frame {of(in_seq, max_frames)} "
+            f"of it; {elapsed_s:.0f} s since setup, {rate:.2f} frames/s{eta})")
 
 
 def progress(msg: str) -> None:

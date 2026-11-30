@@ -5,6 +5,7 @@ use_model_python
 need GT_CHECKPOINT_PATH
 run_validation \
   --config-name sparse_detection_temporal_ground_truth_loomy \
+  --sequences "${VAL_SEQUENCES:-1}" --frames "${VAL_FRAMES:-20}" \
   --checkpoint "$GT_CHECKPOINT_PATH" \
   --split "${REMOTE_SPLIT:-TEST}" \
   --overrides loomy_data_config.use_local_dataset=False \

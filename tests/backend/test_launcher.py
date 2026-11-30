@@ -258,3 +258,28 @@ class Http(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Progress(unittest.TestCase):
+    def test_validation_progress_and_plan_in_runs(self):
+        root = fake_workspace()
+        lc = L.Launcher(root, own_pgid=-1)
+        d = os.path.join(lc.runs_root(), "20260101_000000_20_quick_trifocal_remote")
+        os.makedirs(d)
+        with open(os.path.join(d, "log.txt"), "w", encoding="utf-8") as f:
+            f.write("10:00:00 [S2] capture_standard | [capture 10:00:00 +  1.0s] plan: 2 sequence(s), up to 20 frames "
+                    "each = up to 40 frames\n"
+                    "10:00:31 [S2] capture_standard | [capture 10:00:31 + 31.0s] frame 12/40: seqA/11 (sequence 1/2, "
+                    "frame 12/20 of it; 30 s since setup)\n"
+                    "10:01:00 [heartbeat] still running: 60s elapsed  (group 5)\n")
+        row = lc.runs()["runs"][0]
+        self.assertEqual(row["plan"], "2 sequence(s), up to 20 frames each = up to 40 frames")
+        self.assertTrue(row["progress_line"].startswith("capture_standard · frame 12/40: seqA/11 (sequence 1/2"))
+        self.assertTrue(row["gpu"])
+        # the real catalog: every validation command takes sequences and frames (script: VAL_SEQUENCES / VAL_FRAMES)
+        real = L.Launcher(WS, own_pgid=-1)
+        ckpt = os.path.join(WS, "commands", "_common.sh")   # any existing file stands in for the checkpoint
+        for cid in ("quick_trifocal_remote", "quick_trifocal_local", "full_trifocal_remote", "full_gt_remote"):
+            key = "GT_CHECKPOINT_PATH" if "gt" in cid else "TRIFOCAL_CHECKPOINT_PATH"
+            _, _, env = real.build(cid, {key: ckpt, "VAL_SEQUENCES": "2", "VAL_FRAMES": "40"})
+            self.assertEqual((env["VAL_SEQUENCES"], env["VAL_FRAMES"]), ("2", "40"), cid)

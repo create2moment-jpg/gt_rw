@@ -22,6 +22,9 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py`,
 - **Runs survive a workbench restart.** Each run gets its own process group and session; the list is rebuilt from the
   run folders. Stop sends Ctrl-C to the group (a validation still writes its report), SIGTERM after `STOP_GRACE_S`
   (default 20 s), then SIGKILL, and records `exit_code` 143 if the script did not.
+- **Sequences and frames** are options of every command that reads data: the sensor exports (`SENSOR_SEQUENCES`,
+  `SENSOR_FRAMES`) and the validations (`VAL_SEQUENCES`, `VAL_FRAMES`, per data capture). The runs list shows the
+  capture's latest `frame k/N · sequence i/n` line, and the log header shows its plan.
 - **One GPU run at a time** by default: starting a second GPU command asks first (two runs share the GPU memory).
 - **Progress**: status, elapsed time, frames written and the last heartbeat or log line per run; the log follows new
   lines and colours errors, warnings and heartbeats.

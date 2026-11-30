@@ -57,6 +57,42 @@ class ProcResult:
                 "log": self.log_path, "error": self.error}
 
 
+class ProgressTail:
+    """Follows a child's log file and passes its progress lines on (``[capture ...]`` from run_capture and
+    ``[progress]`` lines); everything else stays in the log file. Reads only new bytes; at most ``max_lines`` per
+    poll (the rest is summarised) so a chatty child cannot flood the main log."""
+
+    PREFIXES = ("[capture ", "[progress]")
+
+    def __init__(self, path: str | os.PathLike, emit: Callable[[str], None], max_lines: int = 20) -> None:
+        self.path = str(path)
+        self.emit = emit
+        self.max_lines = max_lines
+        self.pos = 0
+        self.buf = b""
+
+    def poll(self) -> int:
+        try:
+            with open(self.path, "rb") as f:
+                f.seek(self.pos)
+                data = f.read(1 << 20)
+        except OSError:
+            return 0
+        if not data:
+            return 0
+        self.pos += len(data)
+        self.buf += data
+        *lines, self.buf = self.buf.split(b"\n")
+        hits = [ln.decode("utf-8", "replace").rstrip() for ln in lines]
+        hits = [ln for ln in hits if ln.startswith(self.PREFIXES)]
+        if len(hits) > self.max_lines:
+            skipped = len(hits) - self.max_lines
+            hits = [f"... ({skipped} progress lines in the step log)", *hits[-self.max_lines:]]
+        for ln in hits:
+            self.emit(ln)
+        return len(hits)
+
+
 def tail_file(path: str | os.PathLike, lines: int = 40, max_bytes: int = 256 << 10) -> str:
     try:
         with open(path, "rb") as fh:
