@@ -150,3 +150,9 @@ OOM retry, stuck sync, request timeout, session lock timeout).
   evidence / summary loops and `guard.feature_allowed("background")` in studies; store.LRU single-flight with
   bounded waits (`guard.singleflight` is the drop-in); wall-clock cap of capture / training probes; tools/synth
   reading `hardware.synth_defaults()`.
+
+## Note: WSL reports its virtual disk as rotational
+Under WSL 2 the Linux filesystem lives on a Hyper-V virtual disk whose block device reports `rotational = 1`, so the
+profiler classifies `/home` as `hdd` even when the host has an SSD (seen on the dev box, 2026-11-30). On real Ubuntu
+the NVMe/SSD detection reads the physical device. Override with `resources.io.prefer_mmap = true` in the user
+settings if needed under WSL.
