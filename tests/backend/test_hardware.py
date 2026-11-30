@@ -110,7 +110,7 @@ def mini_pc_windows() -> FakeProbe:
                      disk=(330 * GiB, 128 * GiB))
 
 
-POLICY = P.load_policy()   # the repo's config/hardware.toml
+POLICY = P.load_policy(measured=False)   # the repo's config/hardware.toml (placeholder estimates, any machine)
 
 
 def report(probe: FakeProbe, env=None) -> dict:
@@ -387,3 +387,51 @@ def test_settings_layer_picks_up_recommendations():
     for k in ("gpu.vram_budget_mb", "gpu.replay_batch", "gpu.precision", "gpu.torch_compile", "resources.ram.max_mb"):
         assert k in schema and k in hw, k
     assert reg.resolve()["gpu.vram_budget_mb"]["layers"]["hardware"] == 36864
+
+
+# ---------------------------------------------------------------------------------------------------- measured values (W28)
+
+
+def _measured_doc(**est) -> str:
+    return json.dumps({"schema": P.MEASURED_SCHEMA, "measured_at": "2026-12-01T10:00:00", "estimates": est})
+
+
+def test_measured_values_replace_placeholders(tmp_path, monkeypatch):
+    monkeypatch.delenv("GTWB_HARDWARE_MEASURED", raising=False)
+    toml = tmp_path / "hardware.toml"
+    toml.write_text("[estimates]\nhead_input_mb_per_frame = 96\nreplay_mb_per_row = 768\n")
+    assert "_measured" not in P.load_policy(toml)                       # no file: unchanged, no entry
+    (tmp_path / P.MEASURED_FILE).write_text(_measured_doc(head_input_mb_per_frame=48.5, replay_mb_per_row=512,
+                                                          unknown_key=3, frame_points_mb=-1))
+    pol = P.load_policy(toml)
+    assert pol["estimates"]["head_input_mb_per_frame"] == 48.5 and pol["estimates"]["replay_mb_per_row"] == 512
+    assert pol["estimates"]["frame_points_mb"] == 48                     # invalid value ignored, placeholder kept
+    m = pol["_measured"]
+    assert sorted(m["keys"]) == ["head_input_mb_per_frame", "replay_mb_per_row"]
+    assert sorted(m["ignored"]) == ["frame_points_mb", "unknown_key"] and m["error"] is None
+    prof = D.detect(workstation(), cache_root="/home/u/.cache/gt_workbench")
+    r = P.recommend(prof, pol)
+    rec = r["recommendations"]
+    assert rec["gpu.replay_batch"]["value"] == 32                        # 36864 / 512 -> capped at 32
+    assert rec["gpu.resident_frames"]["value"] == int((36864 - 32 * 512) // 48.5)
+    assert "measured 2026-12-01" in rec["gpu.resident_frames"]["reason"]
+    assert r["measured"]["file"].endswith(P.MEASURED_FILE)
+    # opt-outs: the keyword and the environment variable; the variable can also name another file
+    assert P.load_policy(toml, measured=False)["estimates"]["head_input_mb_per_frame"] == 96
+    monkeypatch.setenv("GTWB_HARDWARE_MEASURED", "off")
+    assert P.load_policy(toml)["estimates"]["head_input_mb_per_frame"] == 96
+    other = tmp_path / "other.json"
+    other.write_text(_measured_doc(head_input_mb_per_frame=10))
+    monkeypatch.setenv("GTWB_HARDWARE_MEASURED", str(other))
+    assert P.load_policy(toml)["estimates"]["head_input_mb_per_frame"] == 10
+
+
+@pytest.mark.parametrize("content", ["{not json", json.dumps({"schema": "other/1", "estimates": {}}),
+                                     json.dumps({"schema": P.MEASURED_SCHEMA, "estimates": [1]})])
+def test_measured_values_bad_file_is_reported_not_applied(tmp_path, monkeypatch, content):
+    monkeypatch.delenv("GTWB_HARDWARE_MEASURED", raising=False)
+    toml = tmp_path / "hardware.toml"
+    toml.write_text("")
+    (tmp_path / P.MEASURED_FILE).write_text(content)
+    pol = P.load_policy(toml)
+    assert pol["estimates"] == P.BUILTIN["estimates"] and pol["_measured"]["error"]

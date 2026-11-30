@@ -69,6 +69,7 @@ The goal is a competitive edge: understand the sparse-detection head deeply, ana
 3. **F-94 camera init**: is `AZUREML_DATAREFERENCE_ingest_init` set in GT jobs?
 4. **250-box label cap**: how often frames exceed it.
 5. **1v5r at the deployment rate**: FP/h at 15 Hz.
+All five, with every other GPU check (E0-E7, R/P, L0-L6, T0-T3, W28/W29), run in one command with one report: `docs/runbooks/GPU_VALIDATION.md`.
 
 **North star:** the best ground truth possible. Every workstream ranks its proposals by expected impact on GT quality, with 1v5r transfer as a secondary column.
 

@@ -69,8 +69,12 @@ def _merge(base: dict, over: Mapping) -> dict:
     return out
 
 
-def load_policy(path: str | os.PathLike | None = None) -> dict:
-    """config/hardware.toml merged over the built-in fallback; ``policy["_file"]`` / ``["_error"]`` say what was read."""
+def load_policy(path: str | os.PathLike | None = None, *, measured: bool = True) -> dict:
+    """config/hardware.toml merged over the built-in fallback; ``policy["_file"]`` / ``["_error"]`` say what was read.
+    Measured values (``hardware.measured.json`` next to the TOML, written by the GPU validation, W28) then replace
+    the ``[estimates]`` placeholders; ``policy["_measured"]`` says which. ``measured=False`` or
+    ``GTWB_HARDWARE_MEASURED=off`` ignores that file (tests with fixed expectations); another value of the variable
+    names the file."""
     p = Path(path) if path else Path(os.environ.get("GTWB_HARDWARE_CONFIG") or DEFAULT_POLICY_FILE)
     pol = copy.deepcopy(BUILTIN)
     pol["_file"] = None
@@ -81,7 +85,52 @@ def load_policy(path: str | os.PathLike | None = None) -> dict:
             pol["_file"] = str(p)
         except (OSError, tomllib.TOMLDecodeError) as e:
             pol["_error"] = f"{p}: {e}"
+    mv = os.environ.get("GTWB_HARDWARE_MEASURED") or ""
+    if measured and mv.lower() not in ("off", "0", "none", "false"):
+        apply_measured(pol, mv or p.with_name(MEASURED_FILE))
     return pol
+
+
+MEASURED_FILE = "hardware.measured.json"
+MEASURED_SCHEMA = "gtwb.hardware.measured/1"
+
+
+def apply_measured(pol: dict, path: str | os.PathLike) -> dict:
+    """Overlay ``estimates`` of a measured-values JSON (tools/validate S6) onto ``pol["estimates"]``: only the keys
+    already in ``[estimates]``, only finite numbers in (0, 1e6]; anything else is ignored and reported in
+    ``pol["_measured"]`` (``{file, measured_at, keys, ignored, error}``). Missing file: no change, no entry."""
+    import json
+
+    p = Path(path)
+    if not p.is_file():
+        return pol
+    info: dict[str, Any] = {"file": str(p), "keys": [], "ignored": [], "measured_at": None, "error": None}
+    pol["_measured"] = info
+    try:
+        doc = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as e:
+        info["error"] = f"{type(e).__name__}: {e}"
+        return pol
+    if not isinstance(doc, dict) or doc.get("schema") != MEASURED_SCHEMA or not isinstance(doc.get("estimates"), dict):
+        info["error"] = f"not a {MEASURED_SCHEMA} document with an 'estimates' object"
+        return pol
+    info["measured_at"] = doc.get("measured_at")
+    for k, v in doc["estimates"].items():
+        ok = (k in pol["estimates"] and isinstance(v, (int, float)) and not isinstance(v, bool)
+              and math.isfinite(float(v)) and 0 < float(v) <= 1e6)
+        if ok:
+            pol["estimates"][k] = float(v)
+            info["keys"].append(k)
+        else:
+            info["ignored"].append(k)
+    return pol
+
+
+def _est_source(policy: Mapping, key: str) -> str:
+    m = policy.get("_measured") or {}
+    if key in (m.get("keys") or []):
+        return f"measured {str(m.get('measured_at') or '')[:10]}".strip()
+    return "placeholder until W28 measures it"
 
 
 # ---------------------------------------------------------------------------------------------------- helpers
@@ -310,7 +359,8 @@ def recommend(profile: Mapping, policy: Mapping | None = None, env: Mapping[str,
             f"{', fp32 x2' if prec == 'fp32' else ''}) -> {batch} (cap {t['max_replay_batch']})", "rows")
         resident = int(max(0, (budget - batch * row) // per))
         put("gpu.resident_frames", resident, f"(budget {_mb_gb(budget)} - {batch} x {row:.0f} MB replay) / "
-            f"{per:.0f} MB per cached frame (placeholder until W28 measures it) -> {resident} frames", "frames")
+            f"{per:.0f} MB per cached frame ({_est_source(policy, 'head_input_mb_per_frame')}) -> {resident} frames",
+            "frames")
         pin = int(min(float(t["pinned_host_cap_mb"]), (total or 0) * float(t["pinned_host_fraction"]) / MiB))
         put("gpu.pinned_host_mb", pin, f"{float(t['pinned_host_fraction']):.0%} of {_gb(total)} RAM (cap "
             f"{_mb_gb(float(t['pinned_host_cap_mb']))}) -> pinned host tier {_mb_gb(pin)} "
@@ -334,6 +384,7 @@ def recommend(profile: Mapping, policy: Mapping | None = None, env: Mapping[str,
     put("live.min_free_vram_mb", int(lv.get("min_free_vram_mb", 1536)), "VRAM kept free for activations", "MB")
     return {"tier": tier, "tier_reason": tier_reason, "gpu": gpu_out, "recommendations": recs, "warnings": warnings,
             "policy_file": policy.get("_file"), "policy_error": policy.get("_error"),
+            "measured": policy.get("_measured"),
             "estimates": dict(est), "disk_class": dcls}
 
 

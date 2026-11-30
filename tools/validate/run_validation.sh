@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# One command for the GPU / Linux validation of the GT Research Workspace (docs/runbooks/GPU_VALIDATION.md).
+#
+#   tools/validate/run_validation.sh --checkpoint /ckpt/gt.ckpt --data-root ~/GT_Research_Workspace/artifacts/data/dyo_ground_truth_loomy
+#   tools/validate/run_validation.sh --checkpoint ... --quick --bundle-report
+#   tools/validate/run_validation.sh --dry-run
+#
+# The interpreter is the model environment's python (torch + the reference's requirements): $GTVAL_PYTHON, else the
+# active virtualenv, else `python` / `python3` on PATH. The validator itself is stdlib only; it runs from the
+# workspace root and never writes into the reference (integrity snapshot before, verify after).
+set -u
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WS="$(cd "$HERE/../.." && pwd)"
+cd "$WS" || exit 2
+
+PY="${GTVAL_PYTHON:-}"
+if [ -z "$PY" ]; then
+  if [ -n "${VIRTUAL_ENV:-}" ] && [ -x "$VIRTUAL_ENV/bin/python" ]; then
+    PY="$VIRTUAL_ENV/bin/python"
+  elif command -v python >/dev/null 2>&1; then
+    PY="python"
+  else
+    PY="python3"
+  fi
+fi
+export PYTHONDONTWRITEBYTECODE=1
+echo "validator python: $(command -v "$PY" || echo "$PY")"
+exec "$PY" -B tools/validate/validate_gpu.py "$@"
