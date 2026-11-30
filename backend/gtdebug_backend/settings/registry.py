@@ -56,6 +56,7 @@ DECLARING_MODULES = (
     "gtdebug_backend.startup",
     "gtdebug_backend.diagnostics.timing",
     "gtdebug_backend.settings.catalog",
+    "gtdebug_backend.sensors.health",
 )
 # hardware (auto) layer: gtdebug_backend.hardware.recommendations() -> {key: {"value", "reason"}} (owned by the
 # hardware module; imported lazily, absent = no layer). Some recommendation keys name a setting differently:

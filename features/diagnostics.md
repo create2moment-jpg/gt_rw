@@ -25,7 +25,7 @@ FAIL with a detail and a fix hint; the header dot (green / amber / red) links to
 | Extensions | each extension loaded or its import error |
 | Settings | declarations, user file valid, stored values valid, pending restart, hardware layer |
 | Run store | runs found; per run: manifest valid, schema major, missing frame files (sampled), missing camera images, capabilities |
-| Real data | per run, first frame: calibration (R orthonormal, det > 0, intrinsics), optical axis projects to (u0, v0), lidar lands in every camera, NaN / constant fields (F-58: all-NaN `delta_t`), ego motion (needed with radar), GT present |
+| Real data | per run, first frame: calibration (R orthonormal, det > 0, intrinsics), optical axis projects to (u0, v0), lidar lands in every camera, NaN / constant fields (F-58: all-NaN `delta_t`), ego motion (needed with radar), GT present; sensor health summary per run with point sensors (`real.<run>.health`, features/sensor_health.md) |
 | Resources | cache root usable and writable, RAM budget headroom, system RAM, disk headroom vs min free, RAM evictions per minute |
 | Performance | route latency p50 / p95 over the last N requests (ring buffer in server.py, `advanced.diagnostics_window`), slowest routes, 4xx / 5xx, browser frame-switch p50 / p95 |
 | Integrations | local AI reachable, integrity guard (latest `integrity/reports/verify_*.json`), git state, running captures (progress.json, stale) |

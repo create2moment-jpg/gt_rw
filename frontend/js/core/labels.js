@@ -17,6 +17,7 @@ export const EMOJI = {
   inspect: '🔍', 'explain-fp': '🎯', 'what-if': '🧪', 'clear-cache': '🧹', pin: '📌', play: '⏯️', cameras: '📷',
   radar: '📡', lidar: '🌫️', advisories: '⚠️', fit: '🔲', reset: '↩️', export: '📤', import: '📥', selftest: '🧪',
   refresh: '🔄', search: '🔎', bookmark: '🔖', theme: '🌓', help: '❔', auto: '✨', undo: '↩️', cancel: '✖️',
+  'sensor-health': '🩻', 'display-health': '🖥️', ego: '🚗', 'gt-boxes': '📦',
 };
 
 let enabled = false;

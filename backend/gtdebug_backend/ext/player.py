@@ -5,6 +5,8 @@ Routes (GET, under /api/x/player/):
   fields                                        raw field catalogue, aliases, derived quantities
   hints [scope, sensor, q]                      knowledge/sensor_hints.json (+ validation problems)
   runs/{run}/sensors                            sensor specs (manifest.model.sensors + discovered), counts, has_gt
+  runs/{run}/health                             [seq, frame]  sensor health of one frame (rows, items, summary)
+  runs/{run}/health/sequence                    [seq, max_frames]  per-frame status strip per sensor + summary
   runs/{run}/frames/{seq}/{i}/summary           per-sensor counts, ego motion, ground model, static boundary
   runs/{run}/frames/{seq}/{i}/points            [sensor, format=bin|json, derived=1, fields=a,b, max=N]
         bin:  b"GTPC" + u32 header length + JSON header + float32 columns (column-major [C][K], NaN = missing)
@@ -127,6 +129,8 @@ def _handle(app, method: str, parts: list[str], query: dict, body: bytes | None)
         rest = parts[2:]
         if rest == ["sensors"]:
             return _sensors(run)
+        if rest[0] == "health" and len(rest) <= 2:
+            return _health(run, rest[1:], query)
         if rest[0] == "frames" and len(rest) >= 4:
             seq, index = rest[1], _index(rest[2])
             run.check_frame(seq, index)
@@ -150,6 +154,26 @@ def _handle(app, method: str, parts: list[str], query: dict, body: bytes | None)
 
 
 # ---------------------------------------------------------------- catalogue / hints / sensors
+
+
+def _health(run, tail: list[str], q: dict) -> dict:
+    """Sensor health (sensors/health.py, features/sensor_health.md)."""
+    from ..sensors import health as SH
+    seq = _q(q, "seq")
+    if not seq:
+        seq = next((s for s, i in run.seq_frames.items() if i), None)
+        if seq is None:
+            raise NotFound(f"run {run.key!r} has no frames")
+    if seq not in run.seq_frames:
+        raise NotFound(f"run {run.key!r}: unknown sequence {seq!r}")
+    if tail == ["sequence"]:
+        mx = _qi(q, "max_frames", 0, 0, 5000)
+        return SH.sequence_health(run, seq, mx or None)
+    if tail:
+        raise NotFound(f"no player health route {'/'.join(tail)!r}")
+    fr = _q(q, "frame")
+    index = _index(str(fr)) if fr not in (None, "") else run.seq_frames[seq][0]
+    return SH.frame_health(run, seq, index)
 
 
 def _hints(app, q: dict) -> dict:

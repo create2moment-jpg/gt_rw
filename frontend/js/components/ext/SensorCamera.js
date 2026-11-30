@@ -19,7 +19,7 @@ import { trackedFetchBlob, netEvents } from '../../api/client.js';
  * Camera images, decoded once off the main thread (createImageBitmap) at the display resolution and kept in a small
  * LRU. A plain <img> of a 2304x1280 JPEG is re-decoded synchronously inside drawImage whenever the browser has dropped
  * its decoded copy (5 cameras: ~0.5 s on a revisited frame); a held ImageBitmap never is.
- * @typedef {{url: string, value: ImageBitmap | HTMLImageElement | null, promise: Promise<boolean>, bytes: number, t0?: number}} CamImage
+ * @typedef {{url: string, value: ImageBitmap | HTMLImageElement | null, promise: Promise<boolean>, bytes: number, t0?: number, state: 'loading' | 'loaded' | 'failed'}} CamImage
  */
 /** @type {Map<string, CamImage>} */
 const images = new Map();
@@ -49,7 +49,7 @@ export function preloadImage(url) {
     return e;
   }
   /** @type {CamImage} */
-  const ent = { url, value: null, promise: Promise.resolve(false), bytes: 0, t0: 0 };
+  const ent = { url, value: null, promise: Promise.resolve(false), bytes: 0, t0: 0, state: /** @type {CamImage['state']} */ ('loading') };
   if (typeof createImageBitmap === 'function') {
     ent.promise = trackedFetchBlob(url)
       .then((blob) => { ent.t0 = performance.now(); return createImageBitmap(blob, { resizeWidth: IMAGE_DECODE_WIDTH, resizeQuality: 'medium' }); })
@@ -59,8 +59,9 @@ export function preloadImage(url) {
         ent.bytes = bm.width * bm.height * 4;
         imageBytes += ent.bytes;
         evictImages();
+        ent.state = 'loaded';
         return true;
-      }, () => false);
+      }, () => { ent.state = 'failed'; return false; });
   } else {
     const img = new Image();
     img.decoding = 'async';
@@ -68,8 +69,8 @@ export function preloadImage(url) {
     ent.value = img;
     ent.bytes = 1;
     ent.promise = new Promise((res) => {
-      img.addEventListener('load', () => res(true), { once: true });
-      img.addEventListener('error', () => res(false), { once: true });
+      img.addEventListener('load', () => { ent.state = 'loaded'; res(true); }, { once: true });
+      img.addEventListener('error', () => { ent.state = 'failed'; res(false); }, { once: true });
     });
   }
   images.set(url, ent);
@@ -173,6 +174,8 @@ export class SensorCamera {
     this.dpr = 1;
     /** @type {Array<{u: number, v: number, pick: any}>} */
     this.boxPicks = [];
+    /** what the last draw showed (Display health) */
+    this.lastDraw = { image: false, gl: false, boxes: 0, points: false };
     this.requestDraw = rafCoalesce(() => this.draw());
     this.ro = new ResizeObserver(() => this._resize());
     this.ro.observe(this.root);
@@ -221,6 +224,13 @@ export class SensorCamera {
   proj(L) {
     if (!L.proj) L.proj = projectPoints(this.cam, L.xs, L.ys, L.zs, L.mask);
     return L.proj;
+  }
+
+  /** Display health: what this camera shows now. */
+  status() {
+    const rect = !!(this.cam && this.native && this.cam !== this.native);
+    return { id: this.native ? this.native.id : null, url: this.img ? this.img.url : null,
+      state: this.img ? this.img.state : 'none', mode: rect ? 'rectified' : 'native', ...this.lastDraw };
   }
 
   /** Resolves when this camera's image is ready (loaded or failed). */
@@ -296,7 +306,8 @@ export class SensorCamera {
     ctx.fillStyle = pal.bg;
     ctx.fillRect(0, 0, this.width, this.height);
     const im = this.img && this.img.value;
-    if (im && ('naturalWidth' in im ? im.complete && im.naturalWidth : im.width)) {
+    const hasImage = !!(im && ('naturalWidth' in im ? im.complete && im.naturalWidth : im.width));
+    if (im && hasImage) {
       ctx.globalAlpha = 0.85;
       if (this.cam !== this.native) {
         const rg = GLRectify.get();
@@ -306,7 +317,7 @@ export class SensorCamera {
     } else {
       ctx.fillStyle = pal.textDim;
       ctx.font = '10px monospace';
-      ctx.fillText('no image captured', 6, 14);
+      ctx.fillText(!this.img ? 'no image captured' : this.img.state === 'failed' ? 'image failed to load' : 'loading image…', 6, 14);
     }
     const layers = this.view.points ? this.layers : [];
     const gl = layers.length ? GLPoints.get() : null;
@@ -325,6 +336,7 @@ export class SensorCamera {
       this.splat.end(ctx);
     }
     this.boxPicks = [];
+    let boxesDrawn = 0;
     ctx.save();
     ctx.scale(s, s);
     for (const b of this.view.boxes ? this.boxes : []) {
@@ -340,10 +352,12 @@ export class SensorCamera {
       }
       ctx.stroke();
       ctx.setLineDash([]);
+      boxesDrawn++;
       const c = projectCylindrical(b.center, this.cam);
       if (c.front && b.pick !== undefined) this.boxPicks.push({ u: c.u, v: c.v, pick: b.pick });
     }
     ctx.restore();
+    this.lastDraw = { image: hasImage, gl: layers.length > 0 && glOk, boxes: boxesDrawn, points: layers.length > 0 };
     if (this.selected) {
       const L = this.layers.find((x) => x.sensor === this.selected?.sensor);
       const i = this.selected.i;

@@ -13,7 +13,7 @@
  * a Canvas 2D fallback. A frame is drawn synchronously when its data is complete (stale loads are dropped) and
  * announced on the bus as 'frame-rendered' once its camera images are ready (play mode waits for it).
  */
-import { h, clear, isAbortError } from '../../core/util.js';
+import { h, clear, isAbortError, rafCoalesce } from '../../core/util.js';
 import { frameBuffer } from '../../core/frameBuffer.js';
 import { palette } from '../../core/colors.js';
 import { frameList } from '../../core/frameIndex.js';
@@ -36,6 +36,8 @@ import { decimate, applyFilters as applySettingsFilters } from '../../core/decim
 import { adjuster } from '../../components/AdvisoryTray.js';
 import { netEvents } from '../../api/client.js';
 import { labelText } from '../../core/labels.js';
+import { stageHistory } from '../../core/stages.js';
+import { HealthWidget, HEALTH_CSS } from './player_health.js';
 
 /** @typedef {import('../registry.js').AppContext} AppContext */
 /** @typedef {import('./player_logic.js').Cloud} Cloud */
@@ -90,8 +92,9 @@ export function mount(root, ctx) {
   const camHost = h('div', { class: 'player-cams' });
   const statsHost = h('div', { class: 'player-stats' });
   const boxesHost = h('div', { class: 'player-boxes' });
+  const healthHost = h('div', { class: 'player-health' });
   const notice = h('div', { class: 'player-notice' });
-  const body = h('div', { class: 'player-body' }, notice, main, legendHost, camHost, statsHost, boxesHost);
+  const body = h('div', { class: 'player-body' }, notice, main, legendHost, healthHost, camHost, statsHost, boxesHost);
   const tab = h('div', { class: 'tab player' }, h('div', { class: 'tab-head' }, toolbar), h('div', { class: 'tab-toolbar' }, filterHost), body);
   root.append(tab);
   const overlay = stateOverlay(body, () => watcher.reload());
@@ -117,8 +120,17 @@ export function mount(root, ctx) {
   /** @type {SensorCamera[]} */
   let cams = [];
 
+  // ------------------------------------------------------------------ sensor + display health (player_health.js)
+  /** sensors whose cloud the backend does not have for the frame on screen (404 = data) */
+  let missingSensors = new Set();
+  let staleDropped = 0;
+  let viewState = 'idle';
+  let bevGl = /** @type {boolean | null} */ (null);
+  const health = new HealthWidget({ ctx, ts, chipHost: h('span'), host: healthHost, displayState: () => displayState() });
+  const refreshHealth = rafCoalesce(() => health.refreshDisplay());
+
   // ------------------------------------------------------------------ loading
-  const watcher = watchFrame(ctx, (b, signal) => { onFrame(b, signal); }, { tensors: false, reportsRender: true, onState: (st, err) => overlay.set(st, err) });
+  const watcher = watchFrame(ctx, (b, signal) => { onFrame(b, signal); }, { tensors: false, reportsRender: true, onState: (st, err) => { viewState = st; overlay.set(st, err); } });
 
   /** @param {any} b @param {AbortSignal} signal */
   async function onFrame(b, signal) {
@@ -130,6 +142,7 @@ export function mount(root, ctx) {
       showNotice(empty('The sensor player needs the real backend', 'Mock mode (?mock=1) has no /api/x/player routes. Start backend/run_backend.py and open a schema-1.2 run (e.g. synthetic_sensors).'));
       return;
     }
+    health.setFrame(b);
     try {
       if (metaRun !== b.run) {
         meta = await apiGet(ctx, `/runs/${enc(b.run)}/sensors`, undefined, { signal });
@@ -146,10 +159,11 @@ export function mount(root, ctx) {
       }
       showNotice(null);
       const loaded = await Promise.all(ps.map((s) => loadCloud(b.run, b.seq, b.index, s.id, signal)));
-      if (signal.aborted || bundle !== b) return;
+      if (signal.aborted || bundle !== b) { staleDropped++; return; }
       timing.clouds = performance.now();
       clouds = new Map();
-      ps.forEach((s, k) => { if (loaded[k]) clouds.set(s.id, /** @type {Cloud} */ (loaded[k])); });
+      missingSensors = new Set();
+      ps.forEach((s, k) => { if (loaded[k]) clouds.set(s.id, /** @type {Cloud} */ (loaded[k])); else missingSensors.add(s.id); });
       if (!ts.stats.sensor || !clouds.has(ts.stats.sensor)) ts.stats.sensor = clouds.has('radar') ? 'radar' : (clouds.keys().next().value ?? null);
       layers = new Map();
       renderAll();
@@ -250,6 +264,7 @@ export function mount(root, ctx) {
         tab.dataset.renderTiming = [timing.start - frameSetAt, timing.clouds - timing.start, timing.drawn - timing.clouds, timing.rendered - timing.drawn].map(Math.round).join(',');
       }
       ctx.bus.emit('frame-rendered', { tab: 'player', run: b.run, seq: b.seq, index: b.index });
+      refreshHealth();
     });
   }
   let renderedKey = '';
@@ -280,7 +295,10 @@ export function mount(root, ctx) {
     const field = ts.colorBy[sid] && cl.cols[ts.colorBy[sid]] ? ts.colorBy[sid]
       : pref && cl.cols[pref] ? pref : defaultColorField(cl.header.kind, cl.header.columns.filter((n) => n in cl.cols));
     if (!L || L.field !== field) {
-      const full = applySettingsFilters(filterMask(cl, ts.filters), cl.cols, settingsFilters());
+      const tabMask = filterMask(cl, ts.filters);
+      const afterTab = countMask(tabMask);
+      const full = applySettingsFilters(tabMask, cl.cols, settingsFilters());
+      const afterSettings = countMask(full);
       const kind = cl.header.kind === 'radar' ? 'radar' : 'lidar';
       const max = adjuster.value(`player.${kind}.max_points`, Number(settings.get(`player.${kind}.max_points`, kind === 'radar' ? 50000 : 400000)));
       const dec = decimate(full, cl.cols.x, cl.cols.y, cl.cols.z || null, max, String(settings.get('player.decimation', 'range-stratified')), decimationBoxes());
@@ -290,7 +308,8 @@ export function mount(root, ctx) {
       const scale = colorScale(field, cl.cols[field], { lo: rng.lo, hi: rng.hi, mask });
       const colors = packColorsFast(cl.cols[field], scale);
       const sizes = ts.sizeBy !== 'none' && cl.cols[ts.sizeBy] ? pointSizes(cl.cols[ts.sizeBy], ts.pointSize, 3) : null;
-      L = { mask, colors, sizes, scale, field, full };
+      L = { mask, colors, sizes, scale, field, full, counts: { afterTab, afterSettings, drawn: dec.kept, cap: max,
+        strategy: String(settings.get('player.decimation', 'range-stratified')), decimated: dec.decimated } };
       layers.set(sid, L);
     }
     return L;
@@ -356,6 +375,7 @@ export function mount(root, ctx) {
 
   // ------------------------------------------------------------------ rendering
   function renderAll() {
+    refreshHealth();
     renderToolbar();
     renderFilters();
     main.classList.toggle('one-view', ts.view !== 'both');
@@ -433,6 +453,7 @@ export function mount(root, ctx) {
         size: Math.max(1, Math.round(sensorSize(sid) * dpr)) });
     }
     const glOk = !!gl && gl.render(c, W * dpr, H * dpr, glLayers, { mode: 'bev', cx: v.cx, cy: v.cy, scale: v.scale * dpr });
+    if (glLayers.length) bevGl = glOk;
     if (!glOk) {
       splat.begin(W * dpr, H * dpr);
       for (const [sid, sc] of bevScreenNow()) {
@@ -512,6 +533,47 @@ export function mount(root, ctx) {
     });
   }
 
+  /** Snapshot of what is drawn vs available (Display health, player_health_logic.displayAccounting). */
+  function displayState() {
+    const sensors = pointSensors().map((/** @type {any} */ s) => {
+      const cl = clouds.get(s.id);
+      const L = cl ? /** @type {any} */ (layerOf(s.id)) : null;
+      const kind = s.kind === 'radar' ? 'radar' : 'lidar';
+      const cap = adjuster.value(`player.${kind}.max_points`, Number(settings.get(`player.${kind}.max_points`, kind === 'radar' ? 50000 : 400000)));
+      const c = L ? L.counts : null;
+      return { id: s.id, kind: s.kind, enabled: ts.enabled[s.id] !== false, loaded: !!cl, missing: missingSensors.has(s.id),
+        total: cl ? cl.header.total : 0, received: cl ? cl.n : 0, afterTab: c ? c.afterTab : 0, afterSettings: c ? c.afterSettings : 0,
+        drawn: c ? c.drawn : 0, decimation: { strategy: c ? c.strategy : String(settings.get('player.decimation', 'range-stratified')), cap, decimated: !!(c && c.decimated) } };
+    });
+    const frameCams = (bundle && bundle.frame.cameras) || [];
+    const cv = camView();
+    const ids = (meta && meta.cameras && meta.cameras.length) ? meta.cameras : frameCams.map((/** @type {any} */ c) => c.id);
+    const list = ids.map((/** @type {string} */ id) => {
+      const k = frameCams.findIndex((/** @type {any} */ c) => c.id === id);
+      const fc = k >= 0 ? frameCams[k] : null;
+      const sc = k >= 0 && cams[k] && ts.cams ? cams[k].status() : null;
+      return { id, inFrame: !!fc, image: fc ? fc.image || null : null, state: sc ? sc.state : (fc && fc.image ? 'not shown' : 'none'),
+        mode: sc ? sc.mode : cv.mode, drawnImage: sc ? sc.image : false, boxes: sc ? sc.boxes : null, gl: sc ? sc.gl : null };
+    });
+    let boxes = null;
+    if (bundle) {
+      const vis = visibleObjects(bundle, ctx.store.getState());
+      const detDrawn = vis.dets.filter((/** @type {any} */ d) => { const a = bundle.fi.detAna.get(d.id); return a && a.status !== 'BELOW'; }).length;
+      boxes = { gtAvailable: (bundle.frame.gt || []).length, gtDrawn: vis.gts.length, detAvailable: (bundle.frame.detections || []).length, detDrawn };
+    }
+    const hist = stageHistory.items.filter((i) => !bundle || i.run === bundle.run);
+    return {
+      sensors, boxes,
+      cameras: { enabled: !!ts.cams, mode: cv.mode, overlayPoints: cv.points, overlayBoxes: cv.boxes, list },
+      renderer: { webgl: !!GLPoints.get(), bevGl },
+      timing: timing.rendered ? { total: timing.rendered - frameSetAt, data: timing.clouds - timing.start, draw: timing.drawn - timing.clouds, images: timing.rendered - timing.drawn } : {},
+      stale: { dropped: staleDropped, state: viewState },
+      frameBuffer: frameBuffer.stats(),
+      stages: hist.length ? hist[hist.length - 1] : null,
+      serverDecimated,
+    };
+  }
+
   // ------------------------------------------------------------------ toolbar, filters, legend
   /** Every column any loaded sensor offers (loaded or not). */
   function allColumns() {
@@ -523,7 +585,7 @@ export function mount(root, ctx) {
 
   function renderToolbar() {
     clear(toolbar);
-    toolbar.append(h('span', { class: 'player-title' }, labelText('player', 'Sensor Player')), decBadge);
+    toolbar.append(h('span', { class: 'player-title' }, labelText('player', 'Sensor Player')), decBadge, health.chip);
     if (!meta) return;
     const pal = palette();
     for (const s of pointSensors()) {
@@ -894,6 +956,7 @@ export function mount(root, ctx) {
       if (statsCtl) statsCtl.abort();
       if (boxesCtl) boxesCtl.abort();
       if (inspectorCtl) inspectorCtl.abort();
+      health.destroy();
       bev.destroy();
       orbit.destroy();
       cams.forEach((c) => c.destroy());
@@ -939,5 +1002,5 @@ function injectStyles() {
 .orbit-canvas { display: block; cursor: grab; }
 @media (max-width: 1100px) { .player-main, .player-main.one-view { grid-template-columns: minmax(0, 1fr); height: auto; } .player-view { height: 420px; } .player-stats-grid { grid-template-columns: minmax(0, 1fr); } }
 `;
-  document.head.append(h('style', { id: STYLE_ID }, css));
+  document.head.append(h('style', { id: STYLE_ID }, css + HEALTH_CSS));
 }

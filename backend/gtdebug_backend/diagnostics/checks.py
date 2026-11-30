@@ -262,6 +262,36 @@ def _nan_stats(col: Any, k: int) -> tuple[int, float | None, float | None]:
         return n_nan, lo, hi
 
 
+HEALTH_FRAMES = 12     # frames per sequence sampled for the sensor-health summary (sensors/health.py)
+
+
+def sensor_health_check(run: Any) -> dict:
+    from ..guard import GuardError
+    """Compact sensor-health summary of a run (features/sensor_health.md): worst items over sampled frames."""
+    rid = run.key
+    try:
+        from ..sensors.health import run_summary
+        s = run_summary(run, max_frames=HEALTH_FRAMES, max_seqs=2)
+    except GuardError:
+        # the diagnostics request ran out of time: report, do not cache (Diagnostics.real_data skips partial results)
+        return check(f"real.{rid}.health", "real_data", f"{rid}: sensor health", OK,
+                     "skipped (time budget; run the diagnostics again: measured frames are kept)", data={"partial": True})
+    except Exception as e:  # a summary failure is a finding, not a crash
+        return check(f"real.{rid}.health", "real_data", f"{rid}: sensor health", FAIL,
+                     f"sensor health failed: {type(e).__name__}: {e}")
+    c = s["counts"]
+    if s["worst"]:
+        detail = "; ".join(f"{w['row']} {w.get('text') or w['title']} ({w['frames']} frames)"
+                           for w in s["worst"][:4])
+    else:
+        detail = f"every sensor present and plausible in {s['frames']} sampled frames"
+    return check(f"real.{rid}.health", "real_data", f"{rid}: sensor health", s["status"],
+                 f"{detail} [items: {c['fail']} fail, {c['warn']} warn, {c['ok']} ok]",
+                 "Open the Sensor Player: Sensor health card (per-sensor rows, sequence strip)" if s["status"] != OK else None,
+                 data={"counts": c, "frames": s["frames"], "sequences": s["sequences"],
+                       "worst": [{k: w[k] for k in ("row", "item", "status", "frames")} for w in s["worst"]]})
+
+
 def real_data_run(run: Any) -> list[dict]:
     """Sanity of one sample frame of a run (first frame of the first sequence)."""
     rid = run.key
@@ -374,6 +404,8 @@ def real_data_run(run: Any) -> list[dict]:
     out.append(check(f"real.{rid}.gt", "real_data", f"{rid}: ground truth", OK if has_gt or nogt else WARN,
                      "GT boxes present" if has_gt else "no GT in the sampled frames" + (" (a GT-less run)" if nogt else ""),
                      None if has_gt or nogt else "TP / FP / FN need GT: export with labels"))
+    if clouds:
+        out.append(sensor_health_check(run))
     ms = (time.perf_counter() - t0) * 1000
     for c in out:
         c.setdefault("ms", round(ms / max(1, len(out)), 1))
@@ -715,7 +747,8 @@ class Diagnostics:
             except Exception as e:
                 res = [check(f"real.{key}", "real_data", f"Real data {key}", FAIL,
                              f"sample frame check failed: {type(e).__name__}: {e}")]
-            self.real_cache[key] = (run.mtime, res)
+            if not any(isinstance(c.get("data"), dict) and c["data"].get("partial") for c in res):
+                self.real_cache[key] = (run.mtime, res)
             out += res
         return out
 
