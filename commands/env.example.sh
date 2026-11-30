@@ -29,6 +29,7 @@ export SENSOR_FRAMES="20"           # frames per sequence to export (from the se
 #     exit_code (and the validation report / a link to the exported bundle); <root>/latest points to the newest
 # export COMMAND_RUNS_ROOT="/data/gt_workbench/command_runs"   # default <workspace>/artifacts/command_runs
 # export HEARTBEAT_S="30"           # progress heartbeat in seconds (0 = off)
+# export STOP_GRACE_S="20"          # 95_processes.sh stop: seconds after Ctrl-C before SIGTERM
 
 # --- workbench
 # export WORKBENCH_PORT="8765"      # default; a busy port moves to the next free one

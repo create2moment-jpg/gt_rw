@@ -74,6 +74,24 @@ These commands help with setup:
 - `90_list_stages.sh` lists the stages.
 - `10_prepare_local_testdata.sh` copies the 20-frame test data into `artifacts/data/`.
 
+## Running processes: list and stop
+
+Ctrl-C stops a command, its heartbeat and its worker processes, and records exit 130 in the run folder.
+For anything still running (a command started in another terminal or over SSH, a run that hangs, or a
+heartbeat left over from a wrapper older than this fix), use `95_processes.sh`:
+
+```sh
+sh commands/95_processes.sh                 # list: one group per started command, with run folder, RAM, GPU memory
+sh commands/95_processes.sh stop 12345      # stop one group (a pid from the list works too)
+sh commands/95_processes.sh stop --only 12345   # just that one process
+sh commands/95_processes.sh stop stale      # every group marked STALE (leftovers with no real work running)
+sh commands/95_processes.sh stop all        # everything listed (asks first; -y skips the question)
+```
+
+Stopping first sends Ctrl-C (so the validator still writes its report), then SIGTERM after `STOP_GRACE_S`
+seconds (default 20), then SIGKILL. The run folder gets `.done` and `exit_code` 143. Only your own processes of
+this workspace are listed, and never the shell you run it from.
+
 ## Typical sequence on the A6000
 
 ```sh

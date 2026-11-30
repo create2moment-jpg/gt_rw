@@ -143,6 +143,8 @@ logged() {
   start_run
   printf '%s\n' "$*" >> "$RUN_DIR/command.txt"
   rm -f "$RUN_DIR/.done" "$RUN_DIR/.rc"
+  # "<script pid> <process group>": lets commands/95_processes.sh show and stop the run by its folder
+  echo "$$ $(COLUMNS=8192 LINES=1000 ps -o pgid= -p $$ 2>/dev/null | tr -d ' ')" > "$RUN_DIR/pid" || true
   _start="$(date +%s)"
   _hb=""
   if [ "${HEARTBEAT_S:-30}" != "0" ]; then
