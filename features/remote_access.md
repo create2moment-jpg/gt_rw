@@ -5,7 +5,11 @@ How do I run the workbench next to the data and the GPU (Linux, Ubuntu) and use 
 like the Loomy browser?
 
 ## How to use
-On the remote machine (inside `tmux` so it survives logout):
+On the remote machine, in a session that survives an SSH disconnect (tmux, else screen, else nohup):
+```sh
+sh commands/70_session.sh workbench          # attach / list / stop: see commands/README.md
+```
+or by hand inside `tmux`:
 ```sh
 tools/remote/serve.sh            # or: tools/remote/serve.sh 8800
 ```

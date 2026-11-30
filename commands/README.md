@@ -146,6 +146,24 @@ These commands help with setup:
 - `90_list_stages.sh` lists the stages.
 - `10_prepare_local_testdata.sh` copies the 20-frame test data into `artifacts/data/`.
 
+## Keep running when SSH drops: `70_session.sh`
+
+On the A6000 over SSH, start the workbench and long commands inside a session that does not end with the connection
+(tmux; else GNU screen; else setsid + nohup with the output in `artifacts/command_runs/_detached/`):
+
+```sh
+sh commands/70_session.sh workbench                        # the workbench in the session (window "workbench")
+sh commands/70_session.sh run 21_full_trifocal_remote.sh   # any commands/ script in its own window
+sh commands/70_session.sh attach                           # look at it; tmux: Ctrl-b d detaches, Ctrl-b w windows
+sh commands/70_session.sh list                             # what runs in it
+sh commands/70_session.sh stop                             # end the session and everything in it (asks first)
+```
+
+After a disconnect: ssh in again with the same `-L` port forward, reload the browser page (Run Control, logs and
+the views continue), and `attach` to see the live terminal output. A finished command's window stays open with its
+exit code until you press Enter. Runs started from Run Control are independent of SSH anyway (own process session);
+only the workbench itself and commands started in a terminal need the session.
+
 ## Running processes: list and stop
 
 Ctrl-C stops a command, its heartbeat and its worker processes, and records exit 130 in the run folder.

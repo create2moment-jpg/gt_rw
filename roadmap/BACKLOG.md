@@ -308,9 +308,17 @@ not help while data is the bottleneck. Order of work (each step measured before 
    model, so 8-16 processes fit in 48 GB. Later, if worth it: batch N with one temporal-memory slot per sequence
    (the model supports per-slot reset; the capture hooks would need per-slot extraction; today the capture refuses
    `batch_size_val > 1`). Acceptance: N sequences take about the time of one.
-4. **Local NVMe mirror of a remote split / split SHAs** (owner idea 2026-11-30: download once, evaluate many times):
-   copy what Loomy reads to the data cache and point `local_dataset_basepath` at it. Acceptance: second run without
-   network reads.
+4. **Local NVMe mirror of a remote split / split SHAs** (owner idea 2026-11-30: download once, evaluate many times;
+   also removes the repeated reads of the same frames by the validation steps, each its own process). Findings
+   2026-11-30: Loomy ships the converter (`loomy/tools/convert_to_offline_dataset.py`,
+   `convert_dataset_for_offline_use_parallel(partition_id=...)`, CLI `loomy_usecases/ada/tools/
+   convert_to_offline_dataset_partition.py`): it converts a dataset version or ONE partition into the local layout
+   (dataset index + datasets + data lake) that `local_dataset_basepath` reads; it cannot select by split SHA, and its
+   docstring says referenced raw data (images, labels) needs a separate download script (to identify). Plan: resolve
+   the remote index URL / dataset name / version from the config, find the partition(s) holding the split SHA(s) in
+   the index (`split_hash`, `partition_id` columns), convert only those into the cache root, download the raw data,
+   then run with `EVAL_DATA=local LOCAL_DATA_ROOT=<cache>` and the split SHA filter. Needs Azure access to build and
+   verify (A6000). Acceptance: second run without network reads, identical bundles to the remote run.
 Run Control gets "workers" and "parallel processes" options once 2 and 3 land.
 
 ### W32. Stack upgrades from the scale benchmark ⬜ (owner request 2026-11-30: "see if the tools and frameworks we use are modern/advanced enough … upgrade the setup for a hassle-free experience")
