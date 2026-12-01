@@ -9,6 +9,7 @@ LRU.get is single-flight with bounded waits (``guard.singleflight.SingleFlight``
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -861,9 +862,33 @@ class Store:
                 out.append(name)
         return out
 
+    def _open_cold(self, keys: list[str]) -> None:
+        """Open runs that are not cached yet on a few threads (W32). The cold cost is the first open of each
+        manifest: on Windows the on-access virus scan of a freshly written file takes ~10-20 ms, on a network share
+        a round trip; both wait outside the GIL, so a handful of threads cut a cold listing ~3x. Errors are left
+        to the ordered pass in ``list_runs``."""
+        with self._lock:
+            cold = [k for k in keys if k not in self._runs]
+        if len(cold) < 8:
+            return
+        import concurrent.futures as cf
+
+        def one(k: str) -> None:
+            with contextlib.suppress(StoreError):
+                self.get(k)
+        ex = cf.ThreadPoolExecutor(max_workers=min(8, len(cold)), thread_name_prefix="gtwb-runs")
+        try:   # bounded: a stuck open falls back to the ordered pass instead of blocking the listing here
+            list(ex.map(one, cold, timeout=60.0))
+        except cf.TimeoutError:
+            pass
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
+
     def list_runs(self) -> list[dict]:
         rows = []
-        for k in self.run_keys():
+        keys = self.run_keys()
+        self._open_cold(keys)
+        for k in keys:
             try:
                 rows.append(self.get(k).summary_row())
             except SchemaError as e:

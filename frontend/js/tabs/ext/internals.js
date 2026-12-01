@@ -18,6 +18,7 @@ import { BevCanvas } from '../../components/BevCanvas.js';
 import { frameBevItems } from '../../components/scene.js';
 import { watchFrame, stateOverlay, applyPick } from '../_shared.js';
 import { ExplainApi } from './explain_api.js';
+import { jobLabel, jobProgressText } from '../../api/jobs.js';
 import { funnelView, groupColor } from './explain_views.js';
 import { assignmentCells, dnRows, dnSegments, factorDistribution, flattenGrid, normaliseHists, plantedRows } from './internals_logic.js';
 import { clusterRows, cohortFromFps, cohortIdFor, datasetForRun } from './explain_population.js';
@@ -183,10 +184,13 @@ export function mount(root, ctx) {
 
   /** @param {FrameBundle} b */
   const clusterCard = (b) => {
-    const host = h('div', null, loading('Clustering the FPs by trace signature…'));
+    const ld = loading('Clustering the FPs by trace signature…');
+    const host = h('div', null, ld);
     const c = card('FP clusters by trace signature', host, { kind: 'correlation', subtitle: 'W20' });
     c.style.gridColumn = '1 / -1';
-    api.clusters(b.run, th()).then((res) => {
+    // W32: signatures and clusters are background jobs; show their progress in the loading line
+    const onJob = (/** @type {any} */ j) => { if (ld.lastChild) ld.lastChild.textContent = `${jobLabel(j)}: ${jobProgressText(j)}`; };
+    api.clusters(b.run, th(), { onJob }).then((res) => {
       if (bundle !== b) return;
       clear(host);
       const rows = clusterRows(res);

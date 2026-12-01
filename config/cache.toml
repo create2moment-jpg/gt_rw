@@ -32,6 +32,10 @@ thumbs = 2.0     # thumbnails
 [ram]
 # auto from the hardware policy (backend/gtdebug_backend/hardware: a share of the machine's RAM); set here to override
 # for every user of this checkout, or per user in the Settings tab (user file / GTWB_RESOURCES_RAM_MAX_MB).
+# Keep these commented (W32): a pin here wins over the hardware layer on every machine. Auto gives the A6000 host
+# (128 GB, tier workstation_gpu) a 64 GB budget, so a whole GT sequence stays RAM-warm, a 12 GB-GPU laptop with
+# 32 GB RAM ~11 GB, and the 16 GB dev box (tier light) <= 3 GB. tests/backend/test_w32_server.py checks that no
+# config/*.toml pins a key the hardware layer decides.
 # max_mb = 4096       # all backend RAM caches together (ResourceRegistry, resources/registry.py)
 # min_free_mb = 512   # shed RAM caches when the machine has less free memory
 

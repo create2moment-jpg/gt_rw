@@ -45,6 +45,10 @@ SETTINGS: list[dict] = [
     {"key": "server.process_workers", "type": "int", "default": 1, "min": 1, "max": 256, "unit": "processes",
      "apply": "restart", "label": "Process workers", "description": "Worker processes for CPU-bound jobs.",
      "owner": GUARD_OWNER},
+    {"key": "server.offload_cpu", "type": "bool", "default": True, "group": "server",
+     "label": "CPU work in worker processes", "description": "Run the CPU-bound batch work of a request (studies, "
+     "evidence extraction, FP signatures, training probe) in worker processes, also with one process worker, so "
+     "the server stays responsive while it runs (results are the same).", "owner": "backend/gtdebug_backend/parallel.py"},
     {"key": "studies.workers", "type": "int", "default": 1, "min": 1, "max": 64, "group": "server",
      "label": "Study workers", "description": "Parallel study runs (Insights).", "owner": "backend/gtdebug_backend/studies"},
     {"key": "evidence.workers", "type": "int", "default": 1, "min": 1, "max": 64, "group": "server",

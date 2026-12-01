@@ -5,6 +5,8 @@
 #   EVAL_CONFIG       config (default the 1v5r trifocal; *ground_truth* configs use GT_CHECKPOINT_PATH)
 #   EVAL_CHECKPOINT_PATH  checkpoint (default TRIFOCAL_CHECKPOINT_PATH / GT_CHECKPOINT_PATH by config)
 #   EVAL_DATA         remote (default, the config's dataset_basepath) | local (local_dataset_basepath or LOCAL_DATA_ROOT)
+#                     | mirror (a local copy made by 16_mirror_split.sh: MIRROR_DIR, else the newest complete mirror
+#                     for this config / split / SPLIT_SHA under MIRROR_ROOT, default artifacts/data_mirror)
 #   EVAL_SPLIT        split (default TEST; local test data: TINY_VAL)
 #   EVAL_SEQUENCES    a number (the first N) or comma-separated names (default 1); EVAL_FRAMES frames each (default 20)
 #   EVAL_LEVEL        explain (default: everything the FP Backtrace needs) | detailed | standard | minimal | full
@@ -29,7 +31,25 @@ set -- --config_name "$CONFIG" --checkpoint "$CK" --level "${EVAL_LEVEL:-explain
 case "${EVAL_DATA:-remote}" in
   remote) set -- "$@" --overrides loomy_data_config.use_local_dataset=False ;;
   local) if [ -n "${LOCAL_DATA_ROOT:-}" ]; then set -- "$@" --data_root "$LOCAL_DATA_ROOT"; fi ;;
-  *) echo "$(basename "$0"): EVAL_DATA must be remote or local" >&2; exit 2 ;;
+  mirror)  # 16_mirror_split.sh: --data_root / --dataset_name (/ local version) of the mirror, from its manifest
+    if [ -n "${MIRROR_DIR:-}" ]; then
+      _margs="$(PYTHONPATH="$WS/adapters/capture" "$GTVAL_PYTHON" -B -m gtdebug_capture.mirror \
+        --capture-args "$MIRROR_DIR")" || exit 2
+    else
+      _margs="$(PYTHONPATH="$WS/adapters/capture" "$GTVAL_PYTHON" -B -m gtdebug_capture.mirror --capture-args-for \
+        --config_name "$CONFIG" --split "${EVAL_SPLIT:-TEST}" ${SPLIT_SHA:+--split_sha "$SPLIT_SHA"} \
+        ${MIRROR_ROOT:+--root "$MIRROR_ROOT"})" || exit 2
+    fi
+    # one option per line (a path with spaces stays one word; a trailing CR of a Windows python is dropped)
+    _cr="$(printf '\r')"
+    while IFS= read -r _a; do
+      _a="${_a%"$_cr"}"
+      if [ -n "$_a" ]; then set -- "$@" "$_a"; fi
+    done <<MIRROR_ARGS
+$_margs
+MIRROR_ARGS
+    echo "data: local mirror: $(printf '%s ' "$_margs" | tr '\n' ' ')" ;;
+  *) echo "$(basename "$0"): EVAL_DATA must be remote, local or mirror" >&2; exit 2 ;;
 esac
 if [ -n "${SPLIT_SHA:-}" ]; then set -- "$@" --split_sha "$SPLIT_SHA"; fi
 if [ "${EVAL_WORKERS:-0}" != "0" ]; then set -- "$@" --num_workers "$EVAL_WORKERS"; fi

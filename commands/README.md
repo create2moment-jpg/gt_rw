@@ -77,6 +77,38 @@ Loomy reads the paths of the config you name (`--config-name` / `SENSOR_CONFIG`)
 | `55_fix_bundle_classes.sh <run id>` | nothing | Repairs GT class ids in an already exported run (the "422 schema_error gt[i].cls" message) |
 | `60_workbench.sh` | nothing | Starts the workbench. Open the Sensor Player tab and pick the exported run. Prints the SSH command for laptop viewing |
 
+## Local mirror of remote data: download once, evaluate many times (W33 step 4)
+
+`16_mirror_split.sh` (model env, Azure access, no checkpoint) copies the recordings of some split SHAs (or a whole
+split) of the config's REMOTE dataset to a local disk: the catalog and the raw data, with the reference's own Loomy
+downloader (`gtdebug_capture.mirror`, details in `features/model_capture.md`). The default is a **dry run** that prints
+the remote index, dataset and version, the partitions and number of recordings, and the target folder.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MIRROR_CONFIG` | `EVAL_CONFIG`, else the 1v5r trifocal | config whose remote dataset is mirrored |
+| `REMOTE_SPLIT` | `TEST` | split |
+| `SPLIT_SHA` | (whole split) | split SHAs to mirror; a whole split also needs `MIRROR_ALL=1` |
+| `MIRROR_RUN` | 0 | `1` downloads; otherwise dry run |
+| `MIRROR_ROOT` | `artifacts/data_mirror` (git-ignored) | where mirrors go (a fast local NVMe disk); 25 looks there too |
+| `MIRROR_CONCURRENCY` | Loomy's 4 | parallel downloads inside Loomy |
+
+```sh
+SPLIT_SHA=a1b2c3d sh commands/16_mirror_split.sh                     # dry run: what would be downloaded
+SPLIT_SHA=a1b2c3d MIRROR_RUN=1 sh commands/16_mirror_split.sh        # download (a second run reuses it)
+EVAL_DATA=mirror SPLIT_SHA=a1b2c3d sh commands/25_eval_capture.sh    # evaluate on the local copy
+```
+
+The mirror writes `mirror_manifest.json` (what, when, from where, partitions, split SHAs, capture options); the same
+request again downloads nothing. `EVAL_DATA=mirror` takes `MIRROR_DIR`, or else the newest complete mirror for the
+same config (`EVAL_CONFIG`), split (`EVAL_SPLIT`) and `SPLIT_SHA` under `MIRROR_ROOT`, and adds its `--data_root` /
+`--dataset_name` (and, if needed, a local version override) to the capture. Use the same config and split for 16 and
+25 (16 uses `REMOTE_SPLIT`, 25 uses `EVAL_SPLIT`).
+
+**Not verified yet:** this has not run against Azure. On the A6000, check the dry run first, then one small SHA with
+`MIRROR_RUN=1`, then `EVAL_DATA=mirror` against `EVAL_DATA=remote` on the same SHA and frames (bundles should be
+identical, and the second capture should not touch the network). Run Control does not offer `mirror` yet.
+
 ## With a checkpoint: evaluate the model and look at it
 
 `25_eval_capture.sh` runs the model with a checkpoint on the data you choose and writes one capture to
@@ -88,7 +120,7 @@ does. Options, in `env.local.sh`, on the command line or in the Run Control form
 |---|---|---|
 | `EVAL_CONFIG` | 1v5r trifocal | config; `*ground_truth*` configs use `GT_CHECKPOINT_PATH` |
 | `EVAL_CHECKPOINT_PATH` | `TRIFOCAL_CHECKPOINT_PATH` / `GT_CHECKPOINT_PATH` | checkpoint |
-| `EVAL_DATA` | `remote` | `remote` (the config's `dataset_basepath`) or `local` (`local_dataset_basepath`, or `LOCAL_DATA_ROOT`) |
+| `EVAL_DATA` | `remote` | `remote` (the config's `dataset_basepath`), `local` (`local_dataset_basepath`, or `LOCAL_DATA_ROOT`) or `mirror` (a copy made by `16_mirror_split.sh`; `MIRROR_DIR` or the newest matching one) |
 | `EVAL_SPLIT` | `TEST` | split (local test data: `TINY_VAL`) |
 | `EVAL_SEQUENCES`, `EVAL_FRAMES` | 1, 20 | sequences (number or names) and frames per sequence |
 | `EVAL_LEVEL` | `explain` | `explain` records everything the FP Backtrace needs; `detailed` / `standard` are smaller |

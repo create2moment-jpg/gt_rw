@@ -118,6 +118,16 @@ CATALOG: tuple[Command, ...] = (
             (Param("STDLIB_SPLIT", "Split", "split", "tiny_test", choices=("tiny_test", "test", "val", "train"),
                    help="folder name in the local test data (lower case)"), _P_LROOT, _P_HB), (), "seconds",
             "player"),
+    Command("mirror_split", "16_mirror_split.sh", "Mirror a split locally", "Sensor data (no checkpoint)",
+            "Copy a remote split, or only its split SHAs, to a local folder once (catalog + raw data, Loomy's own "
+            "downloader); later runs read it with Data = mirror. Without 'Download' it is a dry run that shows what "
+            "would be copied. W33 step 4: verify the first run on the A6000.",
+            (Param("MIRROR_CONFIG", "Config", "config", CONFIGS[0], choices=CONFIGS), _P_RSPLIT, _P_SHA,
+             Param("MIRROR_RUN", "Download (else dry run)", "bool", "0"),
+             Param("MIRROR_ALL", "Whole split (no split SHA; can be terabytes)", "bool", "0", advanced=True),
+             Param("MIRROR_ROOT", "Mirror root folder", "path", "", advanced=True,
+                   help="default artifacts/data_mirror (git-ignored); a fast local NVMe disk is the point"),
+             _P_PY, _P_HB), _MODEL, "minutes to hours"),
     Command("data_checks", "53_data_checks_remote.sh", "Data checks, remote", "Sensor data (no checkpoint)",
             "Validator stages S0 + S1: environment, Loomy data, frame spacing, ego motion, label cap.",
             (_P_CONFIG, _P_RSPLIT, _P_SHA, _P_PY, _P_HB), _MODEL, "minutes"),
@@ -133,9 +143,10 @@ CATALOG: tuple[Command, ...] = (
                    help="ground-truth configs default to GT_CHECKPOINT_PATH, others to TRIFOCAL_CHECKPOINT_PATH"),
              Param("EVAL_CHECKPOINT_PATH", "Checkpoint", "file", "",
                    help="empty = TRIFOCAL_CHECKPOINT_PATH / GT_CHECKPOINT_PATH from env.local.sh, by config"),
-             Param("EVAL_DATA", "Data", "choice", "remote", choices=("remote", "local"),
+             Param("EVAL_DATA", "Data", "choice", "remote", choices=("remote", "local", "mirror"),
                    help="remote = the config's dataset_basepath; local = its local_dataset_basepath (or Local data "
-                        "root)"),
+                        "root); mirror = the local copy made by 'Mirror a split locally' (same config / split / "
+                        "split SHA)"),
              Param("EVAL_SPLIT", "Split", "split", "TEST", choices=SPLITS, help="local test data: TINY_VAL"),
              Param("EVAL_SEQUENCES", "Sequences", "sequences", "1",
                    help="a number (the first N sequences) or comma-separated names"),

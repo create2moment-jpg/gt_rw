@@ -79,8 +79,10 @@ config/*.toml < user < env < run. Keys: `resources.ram.max_mb`, `resources.ram.m
 `resources.sources.cache_local_sources`, `synth.default_scale`, `synth.workers`, `gpu.device`,
 `gpu.resident_frames`, `gpu.pinned_host_mb`, `gpu.streams`, `live.*` (read through `hardware.effective(key)`).
 
-Note: `config/cache.toml` pins `ram.max_mb = 4096` and the prefetch values, so the repo layer wins over the hardware
-layer until the owner removes those pins or uses "use auto" (POST /api/settings/auto) for the keys.
+Note: `config/cache.toml` no longer pins `ram.max_mb` or the prefetch values (W32): the hardware layer decides them
+(A6000 host 128 GB: 64 GB RAM budget; 16 GB dev box: <= 3 GB). A value pinned in `config/*.toml` or saved in the
+Settings tab would win again; "use auto" (POST /api/settings/auto) removes a per-user pin.
+`tests/backend/test_w32_server.py` fails when a `config/*.toml` pins a key the hardware layer recommends.
 
 Consumers wired: `ResourceRegistry.configure` (RAM budget when neither cache.toml nor env sets one, only in a
 workspace with config/hardware.toml), `prefetch.hardware_defaults()`, sensor-player warm-up depth

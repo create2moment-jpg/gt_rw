@@ -285,6 +285,26 @@ class ContentCache:
         from ..guard.singleflight import SingleFlight
         self.sf = SingleFlight(timeout_s=WAIT_S)
 
+    def peek(self, key: str):
+        """The RAM value of ``key`` or None (no computation, no disk read)."""
+        with self.lock:
+            val = self.d.get(key)
+            if val is not None:
+                self.d.move_to_end(key)
+        if val is not None:
+            self.reg.touch(True)
+            PS.ram_hit(self.reg.name)
+        return val
+
+    def put(self, key: str, value) -> None:
+        """Seed the RAM tier with a value computed elsewhere (the W32 background job layer, jobs/kinds.py)."""
+        with self.lock:
+            self.d[key] = value
+            self.d.move_to_end(key)
+            while len(self.d) > self.max:
+                self.d.popitem(last=False)
+        self.reg.added(key)
+
     def get(self, run: Run, p: Params, workspace_root: str | None):
         key = self.keyfn(run, p)
         with self.lock:

@@ -179,13 +179,13 @@ class VelocityUnknownTests(unittest.TestCase):
         self.assertEqual(_geom(g)["speed_m_s"], 0.0)
 
     def test_evidence_store_without_motion_labels(self):
-        from gtdebug_backend.evidence.materialize import MaterializeRequest, db_path, materialize
-        from gtdebug_backend.evidence.stores import ReadOnlySQLQueryEngine
+        from gtdebug_backend.evidence.materialize import MaterializeRequest, dataset_dir, materialize
+        from gtdebug_backend.evidence.stores import open_query_engine
 
         ev = os.path.join(tmpdir(), "evidence_novel")
         materialize(MaterializeRequest(runs=["sens_novel"], dataset_version="novel_v1", evidence_dir=ev,
                                        runs_dir=self.runs))
-        q = ReadOnlySQLQueryEngine(db_path(ev, "novel_v1"))
+        q = open_query_engine(dataset_dir(ev, "novel_v1"))
         n_null, n = q.execute("SELECT SUM(speed_m_s IS NULL), COUNT(*) FROM object_state "
                               "WHERE frame_index = 1 AND ignore = 0").rows[0]
         self.assertEqual(n_null, n)

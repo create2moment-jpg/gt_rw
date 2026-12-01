@@ -14,17 +14,20 @@ Model A ("model_a"):
   d5 car  0.1  (0, -20)                                                     -> BELOW
   g2 is never detected (6 FN).
 Model B ("model_b"): perfect for g0, g1, g2, no FP.
+
+The tests run once per evidence store implementation (SQLite, DuckDB + Parquet).
 """
 import math
 import os
 import shutil
 import unittest
+from typing import Any
 
 from helpers import BundleBuilder, det, gt, tmpdir
 from gtdebug_backend.evidence.analysis import EvidenceAnalysis, mcnemar_exact_p, wilson
 from gtdebug_backend.evidence.domain import ConflictError, MatchConfig
-from gtdebug_backend.evidence.materialize import MaterializeRequest, db_path, materialize
-from gtdebug_backend.evidence.stores import ReadOnlySQLQueryEngine
+from gtdebug_backend.evidence.materialize import MaterializeRequest, dataset_dir, materialize
+from gtdebug_backend.evidence.stores import duckdb_available, open_query_engine
 
 SENSORS = [{"id": "lidar_top", "kind": "lidar", "fields": ["x", "y", "z", "intensity"]},
            {"id": "radar_front", "kind": "radar", "fields": ["x", "y", "z", "rcs", "radial_velocity_over_ground"]}]
@@ -77,9 +80,20 @@ def write_model(runs_dir, run_id, which, gts_fn=scene_gts):
     return b.dir
 
 
-class CraftedEvidenceTests(unittest.TestCase):
+class _CraftedEvidence:
+    STORE = "sqlite"
+    assertEqual: Any
+    assertAlmostEqual: Any
+    assertIsNone: Any
+    assertIn: Any
+    assertTrue: Any
+    assertGreater: Any
+    assertRaises: Any
+
     @classmethod
     def setUpClass(cls):
+        if cls.STORE == "duckdb" and not duckdb_available():
+            raise unittest.SkipTest("duckdb / pyarrow not installed")
         root = tmpdir()
         cls.runs = os.path.join(root, "runs")
         cls.ev = os.path.join(root, "evidence")
@@ -87,8 +101,8 @@ class CraftedEvidenceTests(unittest.TestCase):
         write_model(cls.runs, "model_b", "b")
         cls.rep = materialize(MaterializeRequest(runs=["model_a", "model_b"], dataset_version="crafted",
                                                  evidence_dir=cls.ev, runs_dir=cls.runs,
-                                                 match_configs=[MatchConfig()]))
-        cls.q = ReadOnlySQLQueryEngine(db_path(cls.ev, "crafted"), max_limit=1_000_000)
+                                                 match_configs=[MatchConfig()], store=cls.STORE))
+        cls.q = open_query_engine(dataset_dir(cls.ev, "crafted"), max_limit=1_000_000)
         cls.a = EvidenceAnalysis(cls.q)
 
     def one(self, sql):
@@ -247,5 +261,13 @@ class CraftedEvidenceTests(unittest.TestCase):
         write_model(self.runs, "model_c", "b", moved)
         with self.assertRaises(ConflictError):
             materialize(MaterializeRequest(runs=["model_c"], dataset_version="crafted", evidence_dir=self.ev,
-                                           runs_dir=self.runs))
+                                           runs_dir=self.runs, store=self.STORE))
         shutil.rmtree(os.path.join(self.runs, "model_c"))
+
+
+class CraftedEvidenceSQLiteTests(_CraftedEvidence, unittest.TestCase):
+    STORE = "sqlite"
+
+
+class CraftedEvidenceDuckDBTests(_CraftedEvidence, unittest.TestCase):
+    STORE = "duckdb"

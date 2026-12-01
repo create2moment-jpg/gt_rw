@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import json
 import os
-import sqlite3
 import threading
 import time
 from dataclasses import dataclass, field
@@ -36,7 +35,8 @@ from .evaluation import RecordEvaluationEngine
 from .extraction import BundleStateExtractor
 from .matching import FrameMatchingEngine
 from .schema import DatasetSchema
-from .stores import DB_NAME, SQLiteEvidenceStore, utcnow
+from . import stores
+from .stores import DB_NAME, EvidenceWriter, utcnow
 
 WS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 _locks: dict[str, threading.Lock] = {}
@@ -64,6 +64,7 @@ class MaterializeRequest:
     signature_threshold: float = DEFAULT_THRESHOLD
     workspace_root: str | None = None        # knowledge base for sensor hints (default: this workspace)
     workers: int | None = None               # W31 worker processes (default min(server.process_workers, evidence.workers))
+    store: str | None = None                 # duckdb | sqlite; None = $GTWB_EVIDENCE_STORE (auto: duckdb if importable)
 
 
 def dataset_dir(evidence_dir: str, dv: str) -> str:
@@ -71,6 +72,7 @@ def dataset_dir(evidence_dir: str, dv: str) -> str:
 
 
 def db_path(evidence_dir: str, dv: str) -> str:
+    """The SQLite file of a dataset version (the SQLite implementation only; see stores.open_query_engine)."""
     return os.path.join(dataset_dir(evidence_dir, dv), DB_NAME)
 
 
@@ -135,13 +137,14 @@ class Materializer:
         req = self.req
         t_start = time.perf_counter()
         bundles = BundleDatasetAdapter(req.runs_dir, req.hash_mode).resolve(req.runs)
-        dbp = os.path.join(ddir, DB_NAME)
+        kind = stores.configured_store(req.store)
+        dbp = stores.store_location(ddir, kind)
         mpath = os.path.join(ddir, "manifest.json")
         old_manifest = None
-        if os.path.isfile(mpath) and os.path.isfile(dbp) and not req.force:
+        if os.path.isfile(mpath) and stores.has_store(ddir) and not req.force:
             with open(mpath, "r", encoding="utf-8") as f:
                 old_manifest = json.load(f)
-        existing = self._existing_state(dbp) if old_manifest else None
+        existing = stores.existing_state(ddir) if old_manifest else None
 
         # ---- choose the GT/scene source and check scene identity of every bundle
         self.log(f"hashing {len(bundles)} bundle(s) ...")
@@ -197,7 +200,8 @@ class Materializer:
                                       self._sig_params())
                     plan.append((f"sig:{b.model_id}:{c.id}", sfp, "signature", b, c))
 
-        report = {"dataset_version": dv, "dry_run": req.dry_run, "db": dbp, "manifest_path": mpath, "stages": [],
+        report = {"dataset_version": dv, "dry_run": req.dry_run, "db": dbp, "store": kind, "manifest_path": mpath,
+                  "stages": [],
                   "gt_source": gt_src.model_id if gt_src else existing["gt_source"]}
         if req.dry_run:
             for stage, fp, kind, _b, _c in plan:
@@ -209,10 +213,10 @@ class Materializer:
 
         os.makedirs(ddir, exist_ok=True)
         if req.force:
-            for p in (dbp, dbp + "-journal", mpath):
-                if os.path.exists(p):
-                    os.remove(p)
-        store = SQLiteEvidenceStore(dbp, schema)
+            stores.remove_store(ddir)
+            if os.path.exists(mpath):
+                os.remove(mpath)
+        store = stores.open_writer(ddir, schema, kind)
         computed = 0
         from .. import parallel
         from ..guard import pace
@@ -278,12 +282,11 @@ class Materializer:
         return report
 
     # ---- evaluation stage
-    def _evaluate(self, store: SQLiteEvidenceStore, b: RunBundle, cfg: MatchConfig, objs, frames) -> dict:
+    def _evaluate(self, store: EvidenceWriter, b: RunBundle, cfg: MatchConfig, objs, frames) -> dict:
         model = b.model_id
         store.write_match_config(cfg)
         store.delete_signatures(model, cfg.id)   # they reference this stage's eval keys
-        for t in ("fp_forensics", "evaluation_record", "match"):
-            store.conn.execute(f'DELETE FROM "{t}" WHERE model_id = ? AND match_config_id = ?', (model, cfg.id))
+        store.delete_evaluation(model, cfg.id)
         key = store.next_key("evaluation_record", "eval_key")
         preds = store.predictions_by_frame(model)
         engine = FrameMatchingEngine(cfg)
@@ -315,10 +318,10 @@ class Materializer:
 
     # ---- signature stage
     @staticmethod
-    def _sig_manifest(conn) -> dict:
+    def _sig_manifest(store: EvidenceWriter) -> dict:
         """manifest.signatures (only when a sig: stage exists, so stores without signatures keep their manifest)."""
         st = {}
-        for stage, details in conn.execute("SELECT stage, details_json FROM stage_cache WHERE stage LIKE 'sig:%' ORDER BY stage"):
+        for stage, details in store.select("SELECT stage, details_json FROM stage_cache WHERE stage LIKE 'sig:%' ORDER BY stage"):
             try:
                 st[stage] = json.loads(details or "{}")
             except ValueError:
@@ -332,7 +335,7 @@ class Materializer:
     def _sig_params(self) -> dict:
         return {"threshold": float(self.req.signature_threshold), "weights": DEFAULT_WEIGHTS}
 
-    def _signatures(self, store: SQLiteEvidenceStore, b: RunBundle, cfg: MatchConfig, workers: int | None = None) -> dict:
+    def _signatures(self, store: EvidenceWriter, b: RunBundle, cfg: MatchConfig, workers: int | None = None) -> dict:
         recs = store.fp_records(b.model_id, cfg.id)
         p = Params(dist_thr=cfg.dist_thr_m, score_thr=cfg.score_thr)
         res = batch_signatures(b.run, p, self.req.workspace_root or WS,
@@ -384,31 +387,8 @@ class Materializer:
         return {**n, "fp_records": len(recs), "errors": len(res["errors"]), "clusters": summ["n_clusters"],
                 "explain_captured": int(res["explain_captured"]), "threshold": thr}
 
-    # ---- existing database
-    @staticmethod
-    def _existing_state(dbp: str) -> dict | None:
-        try:
-            conn = sqlite3.connect("file:" + os.path.abspath(dbp).replace("\\", "/") + "?mode=ro", uri=True)
-        except sqlite3.Error:
-            return None
-        try:
-            stages = {r[0]: r[1] for r in conn.execute("SELECT stage, fingerprint FROM stage_cache")}
-            if "dataset" not in stages:
-                return None
-            fh = {(r[0], r[1]): r[2] for r in conn.execute("SELECT seq_id, frame_index, scene_hash FROM frame_state")}
-            prov = {r[0]: json.loads(r[1]) for r in conn.execute("SELECT key, value_json FROM provenance")}
-            gt = prov.get("gt") or {}
-            return {"stages": stages, "frame_hashes": fh, "gt_source": gt.get("source_model"),
-                    "classes": gt.get("classes") or [], "camera_ids": gt.get("camera_ids") or []}
-        except sqlite3.Error:
-            return None
-        finally:
-            conn.close()
-
     def _manifest(self, store, dv, old, ds_fp, scene_sha, classes, cams, bundles, gt_source, computed) -> dict:
-        conn = store.conn
-        models = [dict(zip([d[0] for d in cur.description], r)) for cur in [conn.execute("SELECT * FROM model ORDER BY model_id")]
-                  for r in cur.fetchall()]
+        models = store.select_dicts("SELECT * FROM model ORDER BY model_id")
         hashes = {b.model_id: b.content_hash() for b in bundles}
         old_sources = {s["model_id"]: s for s in (old or {}).get("sources", [])}
         sources = []
@@ -422,10 +402,10 @@ class Materializer:
                             "hash_mode": h["mode"] if h else prev.get("hash_mode"),
                             "num_frames": mrow["num_frames"], "prediction_version": mrow["content_sha256"][:16],
                             "is_gt_source": bool(mrow["is_gt_source"])})
-        cfgs = [json.loads(r[0]) for r in conn.execute("SELECT params_json FROM match_config ORDER BY match_config_id")]
-        seqs = [dict(zip(["seq_id", "num_frames", "mean_sampling_frequency_hz", "duration_s"], r)) for r in conn.execute(
+        cfgs = [json.loads(r[0]) for r in store.select("SELECT params_json FROM match_config ORDER BY match_config_id")]
+        seqs = [dict(zip(["seq_id", "num_frames", "mean_sampling_frequency_hz", "duration_s"], r)) for r in store.select(
             "SELECT seq_id, num_frames, mean_sampling_frequency_hz, duration_s FROM scene_state ORDER BY seq_id")]
-        stages = {r[0]: r[1] for r in conn.execute("SELECT stage, fingerprint FROM stage_cache ORDER BY stage")}
+        stages = {r[0]: r[1] for r in store.select("SELECT stage, fingerprint FROM stage_cache ORDER BY stage")}
         enr = FpEnricher(MatchConfig(), self.req.enrichment, self.req.extraction.density_radius_m)
         now = utcnow()
         m = {
@@ -441,8 +421,8 @@ class Materializer:
             "extraction_params": self.extractor.params(), "enrichment_params": {k: v for k, v in enr.params().items()},
             "sources": sources, "match_configs": cfgs, "stages": stages,
             "tables": {k: v for k, v in store.table_counts().items() if k != "provenance"},
-            **self._sig_manifest(conn),
-            "storage": {"engine": "sqlite", "file": DB_NAME, "sqlite_version": sqlite3.sqlite_version},
+            **self._sig_manifest(store),
+            "storage": store.storage_info(),
         }
         if old and {k: v for k, v in m.items() if k != "updated"} == {k: v for k, v in old.items() if k != "updated"}:
             m["updated"] = old.get("updated")
@@ -454,5 +434,5 @@ def materialize(req: MaterializeRequest, progress: Callable[[str], None] | None 
         return Materializer(req, progress).run()
     except EvidenceError:
         raise
-    except sqlite3.Error as e:
+    except stores.store_errors() as e:
         raise EvidenceError(f"evidence store error: {e}")

@@ -27,11 +27,19 @@ Rules:
   time of the parallel section (stages.py ``merge``).
 - **Fallback**: workers <= 1, a single unit, a broken pool or an unpicklable unit -> serial (``last_run["mode"]``
   says which and why).
+- **Offload from the server** (W32, on every tier): inside a guarded request or job of the server process (a guard
+  deadline token is active) CPU-bound units never run in the server's own threads, because a pure-Python loop there
+  holds the GIL and stalls every other request (a 1 ms request becomes ~126 ms). There ``workers_for`` returns at
+  least ``OFFLOAD_FANOUT`` (so the callers take their pool path) and ``map_units`` caps the worker processes at
+  ``server.process_workers``: on the light tier (1) the units run one after another in ONE worker process, with the
+  same results. ``run_in_worker(fn, *args)`` does the same for a single call. Setting ``server.offload_cpu`` (env
+  ``GTWB_SERVER_OFFLOAD_CPU=0``) turns it off; outside a request (tests, tools) nothing changes.
 """
 from __future__ import annotations
 
 import atexit
 import concurrent.futures as cf
+import contextlib
 import math
 import multiprocessing as mp
 import os
@@ -61,17 +69,44 @@ def _setting(key: str, default: Any) -> Any:
         return default
 
 
+OFFLOAD_FANOUT = 2   # fan-out reported to callers while offloading (their pool path needs workers > 1)
+
+
+def process_cap() -> int:
+    """``server.process_workers`` (>= 1): the most worker processes the server may use."""
+    try:
+        return max(1, int(_setting("server.process_workers", 1) or 1))
+    except (TypeError, ValueError):
+        return 1
+
+
+def offload_wanted() -> bool:
+    """True inside a guarded request / job of the server process (not in a pool worker) while
+    ``server.offload_cpu`` is on: CPU-bound units must then run in a worker process (module docstring)."""
+    if os.environ.get("GTWB_WORKER_PROCESS") == "1":
+        return False
+    from .guard import deadline as DL
+    if DL.current() is None:
+        return False
+    return bool(_setting("server.offload_cpu", True))
+
+
 def workers_for(key: str | None = None, explicit: int | None = None) -> int:
-    """Worker processes for a feature: ``explicit`` if given, else min(server.process_workers, ``key``)."""
+    """Worker processes for a feature: ``explicit`` if given, else min(server.process_workers, ``key``); inside a
+    server request at least ``OFFLOAD_FANOUT`` so the work leaves the server's threads (``map_units`` then caps the
+    processes at ``server.process_workers``)."""
     if explicit is not None:
         return max(1, int(explicit))
     try:
-        n = int(_setting("server.process_workers", 1) or 1)
+        n = process_cap()
         if key:
             n = min(n, int(_setting(key, n) or n))
     except (TypeError, ValueError):
         n = 1
-    return max(1, n)
+    n = max(1, n)
+    if n < OFFLOAD_FANOUT and offload_wanted():
+        return OFFLOAD_FANOUT
+    return n
 
 
 def start_method() -> str:
@@ -143,6 +178,27 @@ def _drop_pool(workers: int) -> None:
 def _worker_init() -> None:
     os.environ.setdefault("GTWB_GUARD", "0")      # no watchdog thread in a worker
     os.environ["GTWB_WORKER_PROCESS"] = "1"
+    _exit_with_parent()
+
+
+def _exit_with_parent() -> None:
+    """A worker must not outlive its server: when the parent process dies (killed, crashed) its sentinel becomes
+    ready and the worker exits. Without this an idle spawn worker on Windows stayed alive after its parent was
+    killed."""
+    from multiprocessing import connection
+    try:
+        parent = mp.parent_process()
+        sentinel = parent.sentinel if parent is not None else None
+    except Exception:
+        sentinel = None
+    if sentinel is None:
+        return
+
+    def watch() -> None:
+        with contextlib.suppress(Exception):
+            connection.wait([sentinel])
+        os._exit(0)
+    threading.Thread(target=watch, name="gtwb-parent-watch", daemon=True).start()
 
 
 # ------------------------------------------------------------------------------------------------ worker side
@@ -187,10 +243,12 @@ def map_units(fn: Callable[..., Any], units: Sequence[tuple], *, workers: int = 
     """``[fn(*u) for u in units]`` (in order), on a process pool when ``workers > 1``; see the module docstring."""
     units = list(units)
     t0 = time.perf_counter()
-    w, why = _admit_workers(min(workers, max(1, len(units))), est_mb)
+    offload = bool(units) and offload_wanted()     # server request: never in a server thread, <= process_cap()
+    want = min(workers, process_cap()) if offload else workers
+    w, why = _admit_workers(min(want, max(1, len(units))), est_mb)
     info: dict[str, Any] = {"label": label, "units": len(units), "requested": workers, "workers": w,
-                            "start_method": None, "mode": "serial", "reason": why}
-    if w <= 1 or len(units) < min_units:
+                            "start_method": None, "mode": "serial", "reason": why, "offload": offload}
+    if not offload and (w <= 1 or len(units) < min_units):
         if not info["reason"]:
             info["reason"] = "1 worker" if w <= 1 else f"{len(units)} unit(s)"
         res = _serial(fn, units, label)
@@ -199,6 +257,9 @@ def map_units(fn: Callable[..., Any], units: Sequence[tuple], *, workers: int = 
         last_run.update(info)
         return res
     from .guard import deadline as DL
+    DL.checkpoint()   # an expired / cancelled request stops here, before any unit is queued
+    if offload and not info["reason"]:
+        info["reason"] = f"server request: {w} worker process(es) keep the server threads free"
     tok = DL.current()
     left = None
     if tok is not None and tok.deadline is not None:
@@ -247,6 +308,22 @@ def map_units(fn: Callable[..., Any], units: Sequence[tuple], *, workers: int = 
     return results
 
 
+def run_in_worker(fn: Callable[..., Any], *args: Any, label: str = "", est_mb: float | None = None) -> Any:
+    """``fn(*args)`` for one CPU-bound call: in a worker process inside a server request (``offload_wanted``), else
+    here. ``fn`` and the arguments must be picklable (a module-level function, plain data, run path + key)."""
+    return map_units(fn, [args], workers=1, label=label, est_mb=est_mb, min_units=1)[0]
+
+
+def burn_unit(seconds: float) -> int:
+    """Self-test / benchmark unit: a pure-Python loop of ``seconds`` (holds the GIL like a per-point study loop)."""
+    t_end = time.perf_counter() + seconds
+    n = 0
+    while time.perf_counter() < t_end:
+        for j in range(2000):
+            n += j * j % 7
+    return n
+
+
 def probe_unit(ms: float) -> int:
     """Self-test / benchmark unit: ``ms`` milliseconds of stage ``compute`` in the worker; returns its pid."""
     with ST.stage("compute", "probe"):
@@ -268,7 +345,8 @@ def status() -> dict:
     with _pools_lock:
         pools = [{"workers": k[0], "start_method": k[1]} for k in _pools]
     return {"pools": pools, "last_run": dict(last_run), "start_method": start_method(),
-            "process_workers": workers_for()}
+            "process_workers": process_cap(), "offload_cpu": bool(_setting("server.offload_cpu", True))}
 
 
-__all__ = ["chunks", "last_run", "map_units", "probe_unit", "shutdown", "start_method", "status", "worker_run", "workers_for"]
+__all__ = ["OFFLOAD_FANOUT", "burn_unit", "chunks", "last_run", "map_units", "offload_wanted", "probe_unit",
+           "process_cap", "run_in_worker", "shutdown", "start_method", "status", "worker_run", "workers_for"]

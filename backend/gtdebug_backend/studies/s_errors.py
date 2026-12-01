@@ -5,7 +5,7 @@ import math
 
 from ..geometry import point_in_box_bev
 from ..hypotheses import CODES
-from ..matching import FN, FP, TP, find_duplicates, match_frame
+from ..matching import FN, FP, TP, match_frame
 from .core import Skip, finding, sev_from, study
 from .stats import describe, mean, ratio, rnd
 
@@ -440,12 +440,18 @@ def du_gap(ctx, p):
        refs=("FM-D02",))
 def du_sweep(ctx, p):
     """Pair counts by distance."""
-    rows = []
-    for d in p["grid"]:
-        n = 0
+    from . import kernels
+    grid = [float(d) for d in p["grid"]]
+    cut = max((d for d in grid if d == d), default=None)
+    # one pass over the frames: the same-class pair distances below the largest grid distance (computed as
+    # matching.find_duplicates does), then counted per grid distance; same counts as one find_duplicates per distance
+    dists: list = []
+    if cut is not None:
         for s, i in ctx.frames:
-            n += len(find_duplicates(ctx.run.frame(s, i)["detections"], ctx.p.score_thr, float(d)))
-        rows.append({"dup_dist": d, "pairs": n})
+            dists.extend(kernels.same_class_pair_dists(ctx.run.frame(s, i)["detections"], ctx.p.score_thr, cut))
+    rows = []
+    for d, fd in zip(p["grid"], grid, strict=True):
+        rows.append({"dup_dist": d, "pairs": sum(1 for x in dists if x < fd)})
     return [finding("info", "Duplicate pairs by distance: " + ", ".join(f"<{r['dup_dist']} m: {r['pairs']}" for r in rows),
                     evidence={"sweep": rows})]
 

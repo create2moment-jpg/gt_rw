@@ -15,6 +15,7 @@ import {
   healthStatus, filterPrompts, isDeepLink, extractPlaceholders,
 } from './insights_logic.js';
 import { InsightsApi } from './insights_api.js';
+import { jobProgressText } from '../../api/jobs.js';
 
 /** @typedef {import('../registry.js').AppContext} AppContext */
 
@@ -144,9 +145,13 @@ export function mount(root, ctx) {
     const s = ctx.store.getState();
     if (!s.run) { toast('Choose a run first', 'warn'); return; }
     clear(body);
-    body.append(loading(`Running ${ids ? ids.length : category ? `category ${category}` : 'all'} studies on ${s.run}…`));
+    const what = `Running ${ids ? ids.length : category ? `category ${category}` : 'all'} studies on ${s.run}`;
+    const ld = loading(`${what}…`);
+    body.append(ld);
     try {
-      const doc = await api.run({ run: s.run, run_b: s.runB && s.runB !== s.run ? s.runB : null, ids, categories: category ? [category] : null, params: thresholds() });
+      // W32: a background job on the server; its progress (studies done / total) replaces the loading text
+      const doc = await api.run({ run: s.run, run_b: s.runB && s.runB !== s.run ? s.runB : null, ids, categories: category ? [category] : null, params: thresholds() },
+        { onJob: (/** @type {any} */ j) => { if (ld.lastChild) ld.lastChild.textContent = `${what}: ${jobProgressText(j).replace(' chunks', ' studies')}`; } });
       // merge with what was already shown for the same run
       ts.doc = await api.results(s.run, s.runB && s.runB !== s.run ? s.runB : null, thresholds()).catch(() => doc);
       toast(`${doc.summary.studies} studies: ${doc.summary.status.ok} ok, ${doc.summary.status.skipped} skipped, ${doc.summary.status.error} errors (${doc.seconds}s${doc.cached ? `, ${doc.cached} cached` : ''})`);

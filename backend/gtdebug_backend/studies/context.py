@@ -24,6 +24,7 @@ from ..hypotheses import Params
 from ..matching import FN, FP, TP
 from ..store import NotFound, Run, SchemaError
 from ..tracks import compute_tracks
+from . import kernels
 from .stats import wrap_deg
 
 LOW_MISS_TOL = 4
@@ -421,38 +422,42 @@ class RunContext:
             sp, Pp = run.point_tensor(s, i, "q.layer.sample_point")
             sc = T["q.layer.score"]
             L = sc.shape[0] if sc is not None else 0
+            c = T["q.layer.cls"]
+            ce = T["q.layer.center"]
+            sz = T["q.layer.size"]
+            yw = T["q.layer.yaw"]
+            rp = T["q.ref_point"]
+            tm = T["q.num_misses"]
+            # numpy path: each per-slot value of the frame in one gather per tensor (identical values); a key
+            # missing from G means the stdlib helper computes that value
+            G = _det_tensor_gathers(T, cv, sn, xw, sp, [r["slot"] for r in rows]) if kernels.enabled() else {}
             for r in rows:
                 n = r["slot"]
                 rec: dict = {}
                 if sc is not None and n < sc.shape[1]:
-                    rec["layer_scores"] = [sc.at(l, n) for l in range(L)]
-                c = T["q.layer.cls"]
+                    rec["layer_scores"] = G["sc"][n] if "sc" in G else [sc.at(l, n) for l in range(L)]
                 if c is not None and n < c.shape[1]:
-                    rec["layer_cls"] = [int(c.at(l, n)) for l in range(c.shape[0])]
-                ce = T["q.layer.center"]
+                    rec["layer_cls"] = ([int(v) for v in G["cls"][n]] if "cls" in G
+                                        else [int(c.at(l, n)) for l in range(c.shape[0])])
                 if ce is not None and n < ce.shape[1]:
-                    rec["layer_centers"] = [ce.block(l, n) for l in range(ce.shape[0])]
-                sz = T["q.layer.size"]
+                    rec["layer_centers"] = G["ce"][n] if "ce" in G else [ce.block(l, n) for l in range(ce.shape[0])]
                 if sz is not None and n < sz.shape[1]:
-                    rec["layer_sizes"] = [sz.block(l, n) for l in range(sz.shape[0])]
-                yw = T["q.layer.yaw"]
+                    rec["layer_sizes"] = G["sz"][n] if "sz" in G else [sz.block(l, n) for l in range(sz.shape[0])]
                 if yw is not None and n < yw.shape[1]:
-                    rec["layer_yaws"] = [yw.at(l, n) for l in range(yw.shape[0])]
-                rp = T["q.ref_point"]
+                    rec["layer_yaws"] = G["yw"][n] if "yw" in G else [yw.at(l, n) for l in range(yw.shape[0])]
                 if rp is not None and n < rp.shape[0]:
-                    rec["ref"] = rp.block(n)
-                tm = T["q.num_misses"]
+                    rec["ref"] = G["rp"][n] if "rp" in G else rp.block(n)
                 if tm is not None and n < tm.shape[0]:
                     rec["misses"] = int(tm.data[n])
                 if cv is not None and n < cv.shape[1]:
                     Lc = cv.shape[0]
-                    rec["valid_last"] = _points_any(cv, Lc - 1, n, Pc)
+                    rec["valid_last"] = G["cv_last"][n] if "cv_last" in G else _points_any(cv, Lc - 1, n, Pc)
                     rec["n_valid_last"] = sum(rec["valid_last"])
-                    rec["valid_first"] = _points_any(cv, 0, n, Pc)
+                    rec["valid_first"] = G["cv_first"][n] if "cv_first" in G else _points_any(cv, 0, n, Pc)
                 if sn is not None and n < sn.shape[1]:
                     Ls = sn.shape[0]
-                    rec["norms_last"] = _points_mean(sn, Ls - 1, n, Ps)
-                    rec["norms_first"] = _points_mean(sn, 0, n, Ps)
+                    rec["norms_last"] = G["sn_last"][n] if "sn_last" in G else _points_mean(sn, Ls - 1, n, Ps)
+                    rec["norms_first"] = G["sn_first"][n] if "sn_first" in G else _points_mean(sn, 0, n, Ps)
                     if "valid_last" in rec and len(rec["norms_last"]) == len(fm):
                         tot = sum(v for v in rec["norms_last"] if v > 0) or 0.0
                         leak = 0.0
@@ -475,10 +480,10 @@ class RunContext:
                             kinds[k] = kinds.get(k, 0.0) + max(0.0, rec["norms_last"][m])
                         rec["kind_share"] = {k: (v / tot if tot > 0 else None) for k, v in kinds.items()}
                 if xw is not None and n < xw.shape[1]:
-                    rec["xattn_last"] = _points_mean(xw, xw.shape[0] - 1, n, Px)
+                    rec["xattn_last"] = G["xw"][n] if "xw" in G else _points_mean(xw, xw.shape[0] - 1, n, Px)
                 if sp is not None and n < sp.shape[1]:
                     Lp = sp.shape[0]
-                    pts = _points_list(sp, Lp - 1, n, Pp)
+                    pts = G["sp"][n] if "sp" in G else _points_list(sp, Lp - 1, n, Pp)
                     rec["sample_last"] = pts
                 out[(s, i, r["id"])] = rec
         return out
@@ -599,6 +604,13 @@ class RunContext:
             if ai is None or aw is None or len(ai.shape) != 3:
                 continue
             L, N, K = ai.shape
+            if kernels.enabled() and list(aw.shape[:2]) == [L, N] and len(aw.shape) == 3:
+                ok = [r for r in rows if r["slot"] < N]
+                g = kernels.topk_rows(ai, aw, [r["slot"] for r in ok])
+                for r in ok:
+                    layers = g[r["slot"]]
+                    out[(s, i, r["id"])] = {"layers": layers, "topk": layers[-1]}
+                continue
             for r in rows:
                 n = r["slot"]
                 if n >= N:
@@ -676,6 +688,10 @@ def _sensor_frame_partials(run, p, sensors: list[dict], frames: list) -> list[li
 
 
 def _sensor_frame_partial(run, p, sm: dict, s: str, i: int) -> dict:
+    """Field statistics, near-ego / z-out counts and points-in-GT-box counts of one sensor tensor in one frame.
+
+    numpy kernels (studies/kernels.py) when numpy is enabled, the stdlib loops otherwise; both give identical results
+    (tests/backend/test_study_kernels.py)."""
     try:
         t = run.tensor(s, i, sm["tensor"])
     except (NotFound, SchemaError):
@@ -684,7 +700,31 @@ def _sensor_frame_partial(run, p, sm: dict, s: str, i: int) -> dict:
         return {"seq": s, "index": i, "count": None}
     K, F = t.shape
     names = list(sm["fields"]) + [f"f{k}" for k in range(len(sm["fields"]), F)]
-    d = t.data
+    a = kernels.view(t) if kernels.enabled() else None
+    fields = kernels.field_stats(a) if a is not None else _field_stats_py(t.data, K, F)
+    part = {"seq": s, "index": i, "count": K, "F": F, "fields": fields, "in_box": [], "near_ego": 0, "z_out": 0}
+    ix = names.index("x") if "x" in names else 0
+    iy = names.index("y") if "y" in names else 1
+    iz = names.index("z") if "z" in names else (2 if F > 2 else None)
+    if sm.get("frame", "ego") not in ("ego", "vehicle", None) or F < 2:
+        return part
+    pts = kernels.FramePoints(a, ix, iy, iz) if a is not None else _GridPoints(t.data, K, F, ix, iy, iz)
+    part["near_ego"] = pts.near_ego
+    part["z_out"] = pts.z_out
+    fr = run.frame(s, i)
+    an = analyze_frame(run, s, i, p)
+    for g, ag in zip(fr["gt"], an["gt"]):
+        if g.get("ignore"):
+            continue
+        cx, cy = g["center"][0], g["center"][1]
+        cnt = pts.count_in_box(g["center"], g["size"], g["yaw"])
+        part["in_box"].append({"seq": s, "index": i, "gt_id": g["id"], "cls": g["cls"],
+                               "range": math.hypot(cx, cy), "count": cnt, "status": ag["status"]})
+    return part
+
+
+def _field_stats_py(d, K: int, F: int) -> list[dict]:
+    """stdlib path of the per-field statistics (kernels.field_stats is the numpy path)."""
     fields = []
     for k in range(F):
         n = nonfinite = 0
@@ -707,42 +747,42 @@ def _sensor_frame_partial(run, p, sm: dict, s: str, i: int) -> dict:
                 seen.add(v)
                 distinct.append(v)
         fields.append({"n": n, "nonfinite": nonfinite, "min": mn, "max": mx, "sum": total, "distinct": distinct})
-    part = {"seq": s, "index": i, "count": K, "F": F, "fields": fields, "in_box": [], "near_ego": 0, "z_out": 0}
-    ix = names.index("x") if "x" in names else 0
-    iy = names.index("y") if "y" in names else 1
-    iz = names.index("z") if "z" in names else (2 if F > 2 else None)
-    if sm.get("frame", "ego") not in ("ego", "vehicle", None) or F < 2:
-        return part
-    # grid hash (2 m cells) for points-in-box counts
-    grid: dict = {}
-    for j in range(K):
-        x, y = d[j * F + ix], d[j * F + iy]
-        if x != x or y != y:
-            continue
-        if math.hypot(x, y) < 3.0:
-            part["near_ego"] += 1
-        if iz is not None:
-            z = d[j * F + iz]
-            if z == z and not -5.0 <= z <= 5.0:
-                part["z_out"] += 1
-        grid.setdefault((int(math.floor(x / 2.0)), int(math.floor(y / 2.0))), []).append(j)
-    fr = run.frame(s, i)
-    a = analyze_frame(run, s, i, p)
-    for g, ag in zip(fr["gt"], a["gt"]):
-        if g.get("ignore"):
-            continue
-        cx, cy = g["center"][0], g["center"][1]
-        rad = 0.5 * math.hypot(g["size"][0], g["size"][1]) + 0.5
+    return fields
+
+
+class _GridPoints:
+    """stdlib path of kernels.FramePoints: near-ego and z-out counts, 2 m grid hash for points-in-box counts."""
+
+    def __init__(self, d, K: int, F: int, ix: int, iy: int, iz):
+        self.d, self.F, self.ix, self.iy = d, F, ix, iy
+        self.near_ego = self.z_out = 0
+        self.grid: dict = {}
+        for j in range(K):
+            x, y = d[j * F + ix], d[j * F + iy]
+            if x != x or y != y:
+                continue
+            if math.hypot(x, y) < 3.0:
+                self.near_ego += 1
+            if iz is not None:
+                z = d[j * F + iz]
+                if z == z and not -5.0 <= z <= 5.0:
+                    self.z_out += 1
+            if x in (math.inf, -math.inf) or y in (math.inf, -math.inf):
+                continue        # never inside a box (and floor(inf) has no grid cell)
+            self.grid.setdefault((int(math.floor(x / 2.0)), int(math.floor(y / 2.0))), []).append(j)
+
+    def count_in_box(self, center, size, yaw) -> int:
+        d, F, ix, iy = self.d, self.F, self.ix, self.iy
+        cx, cy = center[0], center[1]
+        rad = 0.5 * math.hypot(size[0], size[1]) + 0.5
+        grown = [size[0] + 0.4, size[1] + 0.4]
         cnt = 0
         for gx in range(int(math.floor((cx - rad) / 2.0)), int(math.floor((cx + rad) / 2.0)) + 1):
             for gy in range(int(math.floor((cy - rad) / 2.0)), int(math.floor((cy + rad) / 2.0)) + 1):
-                for j in grid.get((gx, gy), ()):
-                    if point_in_box_bev(d[j * F + ix], d[j * F + iy], g["center"],
-                                        [g["size"][0] + 0.4, g["size"][1] + 0.4], g["yaw"]):
+                for j in self.grid.get((gx, gy), ()):
+                    if point_in_box_bev(d[j * F + ix], d[j * F + iy], center, grown, yaw):
                         cnt += 1
-        part["in_box"].append({"seq": s, "index": i, "gt_id": g["id"], "cls": g["cls"],
-                               "range": math.hypot(cx, cy), "count": cnt, "status": ag["status"]})
-    return part
+        return cnt
 
 
 def _merge_sensor_partials(sm: dict, parts: list[dict]) -> dict:
@@ -794,6 +834,36 @@ def _guess_kind(sid: str) -> str:
         if k in s:
             return k
     return "other"
+
+
+def _det_tensor_gathers(T: dict, cv, sn, xw, sp, slots: list) -> dict:
+    """numpy gathers for RunContext._det_tensor: {key: {slot: value}} for the slots in range of each tensor. A key
+    is absent when the tensor is missing or has a layout only the stdlib helpers handle."""
+    G: dict = {}
+
+    def ok(t, dim):
+        return [n for n in slots if n < t.shape[dim]]
+
+    sc, c, ce, sz, yw, rp = (T[k] for k in ("q.layer.score", "q.layer.cls", "q.layer.center", "q.layer.size",
+                                             "q.layer.yaw", "q.ref_point"))
+    for key, t, fn in (("sc", sc, kernels.at_rows), ("cls", c, kernels.at_rows), ("ce", ce, kernels.block_rows),
+                       ("sz", sz, kernels.block_rows), ("yw", yw, kernels.at_rows)):
+        if t is not None and len(t.shape) >= 2:
+            G[key] = fn(t, ok(t, 1), t.shape[0])
+    if rp is not None and len(rp.shape) >= 1:
+        G["rp"] = kernels.block1_rows(rp, ok(rp, 0))
+    for key, t, pfn, last in (("cv_last", cv, kernels.points_any_rows, True),
+                              ("cv_first", cv, kernels.points_any_rows, False),
+                              ("sn_last", sn, kernels.points_mean_rows, True),
+                              ("sn_first", sn, kernels.points_mean_rows, False),
+                              ("xw", xw, kernels.points_mean_rows, True),
+                              ("sp", sp, kernels.points_list_rows, True)):
+        if t is None or len(t.shape) < 2:
+            continue
+        v = pfn(t, t.shape[0] - 1 if last else 0, ok(t, 1))
+        if v is not None:
+            G[key] = v
+    return G
 
 
 def _points_any(t, l, n, P) -> list[int]:

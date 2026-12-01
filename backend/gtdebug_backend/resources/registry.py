@@ -261,7 +261,9 @@ def _default_workspace() -> str:
 
 class ResourceRegistry:
     def __init__(self, max_mb: float = DEFAULT_MAX_MB, min_free_mb: float = DEFAULT_MIN_FREE_MB):
-        self._lock = threading.Lock()
+        # re-entrant: a weakref callback (_drop) can run from the garbage collector inside a locked section of the
+        # same thread (register() allocates); with a plain Lock that thread deadlocked on itself
+        self._lock = threading.RLock()
         self._enforcing = threading.Lock()
         self._caches: dict[int, weakref.ref] = {}
         self.budget_bytes = int(max_mb * 2**20)

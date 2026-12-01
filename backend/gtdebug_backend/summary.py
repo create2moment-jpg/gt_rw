@@ -3,6 +3,10 @@
 Calibration uses an *un-thresholded* match (score_thr = 0, same dist_thr) so every decoded
 detection gets TP/FP; bins are [k/10, (k+1)/10) with the last bin closed at 1.0, and
 `precision` is the TP fraction in the bin (null when empty).
+
+W32: the summary is the merge of per-chunk partials (``summary_partial`` over any list of frames, ``summary_merge``
+in run order), so the background job layer (jobs/kinds.py) can compute it per sequence chunk, persist the chunks and
+resume. ``run_summary`` computes all chunks in one go and gives the same document.
 """
 from __future__ import annotations
 
@@ -26,52 +30,88 @@ def run_summary(run: Run, p: Params, worst_n: int = 10) -> dict:
 
 def _summary(run: Run, p: Params, worst_n: int) -> dict:
     t0 = time.perf_counter()
+    frames = [(seq, index) for seq, idxs in run.seq_frames.items() for index in idxs]
+    return summary_merge(run, p, [summary_partial(run, p, frames)], worst_n, t0)
+
+
+def summary_partial(run: Run, p: Params, frames: list[tuple[str, int]]) -> dict:
+    """Counters of the given frames (JSON-able; partials of disjoint frame sets add up in ``summary_merge``)."""
     nc = len(run.classes)
     tp, fp, fn = [0] * nc, [0] * nc, [0] * nc
     below = ignored = n_gt = 0
-    hyp = {c: 0 for c in CODES}
+    hyp: dict[str, int] = {}
     unexplained = 0
     cal_n = [0] * NUM_BINS
     cal_tp = [0] * NUM_BINS
     cal_sum = [0.0] * NUM_BINS
-    frames = []
+    rows = []
     from .guard import pace
-    for seq, idxs in run.seq_frames.items():
-        for index in idxs:
-            pace(frames=f"{seq}#{index}")   # W31: deadline / cancel / pause between frames
-            fr = run.frame(seq, index)
-            a = analyze_frame(run, seq, index, p)
-            ffp = ffn = 0
-            for d, s in zip(fr["detections"], a["det"]):
-                st = s["status"]
-                if st == TP:
-                    tp[d["cls"]] += 1
-                elif st == FP:
-                    fp[d["cls"]] += 1
-                    ffp += 1
-                    if s["hypotheses"]:
-                        for h in s["hypotheses"]:
-                            hyp[h["code"]] = hyp.get(h["code"], 0) + 1
-                    else:
-                        unexplained += 1
+    for seq, index in frames:
+        pace(frames=f"{seq}#{index}")   # W31: deadline / cancel / pause between frames
+        fr = run.frame(seq, index)
+        a = analyze_frame(run, seq, index, p)
+        ffp = ffn = 0
+        for d, s in zip(fr["detections"], a["det"]):
+            st = s["status"]
+            if st == TP:
+                tp[d["cls"]] += 1
+            elif st == FP:
+                fp[d["cls"]] += 1
+                ffp += 1
+                if s["hypotheses"]:
+                    for h in s["hypotheses"]:
+                        hyp[h["code"]] = hyp.get(h["code"], 0) + 1
                 else:
-                    below += 1
-            for g, s in zip(fr["gt"], a["gt"]):
-                if s["status"] == FN:
-                    fn[g["cls"]] += 1
-                    ffn += 1
-                if s["status"] == "IGNORED":
-                    ignored += 1
-                else:
-                    n_gt += 1
-            frames.append({"seq_id": seq, "index": index, "fp": ffp, "fn": ffn})
-            m0 = match_cached(run, seq, index, p.dist_thr, 0.0)
-            for di, d in enumerate(fr["detections"]):
-                b = min(NUM_BINS - 1, max(0, int(d["score"] * NUM_BINS)))
-                cal_n[b] += 1
-                cal_sum[b] += d["score"]
-                if m0.det_status[di] == TP:
-                    cal_tp[b] += 1
+                    unexplained += 1
+            else:
+                below += 1
+        for g, s in zip(fr["gt"], a["gt"]):
+            if s["status"] == FN:
+                fn[g["cls"]] += 1
+                ffn += 1
+            if s["status"] == "IGNORED":
+                ignored += 1
+            else:
+                n_gt += 1
+        rows.append({"seq_id": seq, "index": index, "fp": ffp, "fn": ffn})
+        m0 = match_cached(run, seq, index, p.dist_thr, 0.0)
+        for di, d in enumerate(fr["detections"]):
+            b = min(NUM_BINS - 1, max(0, int(d["score"] * NUM_BINS)))
+            cal_n[b] += 1
+            cal_sum[b] += d["score"]
+            if m0.det_status[di] == TP:
+                cal_tp[b] += 1
+    return {"tp": tp, "fp": fp, "fn": fn, "below": below, "ignored": ignored, "n_gt": n_gt, "hyp": hyp,
+            "unexplained": unexplained, "cal_n": cal_n, "cal_tp": cal_tp, "cal_sum": cal_sum, "frames": rows}
+
+
+def summary_merge(run: Run, p: Params, partials: list[dict], worst_n: int = 10, t0: float | None = None) -> dict:
+    """The summary document from partials in run order (identical to one partial over all frames)."""
+    t0 = time.perf_counter() if t0 is None else t0
+    nc = len(run.classes)
+    tp, fp, fn = [0] * nc, [0] * nc, [0] * nc
+    below = ignored = n_gt = unexplained = 0
+    hyp = {c: 0 for c in CODES}
+    cal_n = [0] * NUM_BINS
+    cal_tp = [0] * NUM_BINS
+    cal_sum = [0.0] * NUM_BINS
+    frames: list[dict] = []
+    for part in partials:
+        for c in range(nc):
+            tp[c] += part["tp"][c]
+            fp[c] += part["fp"][c]
+            fn[c] += part["fn"][c]
+        below += part["below"]
+        ignored += part["ignored"]
+        n_gt += part["n_gt"]
+        unexplained += part["unexplained"]
+        for code, n in part["hyp"].items():
+            hyp[code] = hyp.get(code, 0) + n
+        for k in range(NUM_BINS):
+            cal_n[k] += part["cal_n"][k]
+            cal_tp[k] += part["cal_tp"][k]
+            cal_sum[k] += part["cal_sum"][k]
+        frames.extend(part["frames"])
     per_class = []
     for c in range(nc):
         per_class.append({"cls": c, "name": run.classes[c], "tp": tp[c], "fp": fp[c], "fn": fn[c],

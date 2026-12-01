@@ -1,27 +1,39 @@
-"""SQLite implementation of the evidence stores and of the read-only QueryEngine (brief §11).
+"""Evidence stores and read-only QueryEngines (brief §11), and the choice between the two implementations.
 
-This is the only module that imports sqlite3. Swapping to DuckDB/Parquet means re-implementing
-`SQLiteEvidenceStore` (writes per stage) and `ReadOnlySQLQueryEngine` (SQL reads) against the same
-protocols in domain.py; extraction, matching, evaluation, enrichment and analysis stay unchanged.
+Two implementations of the same interface (the store protocols and ``QueryEngine`` in domain.py):
+* ``SQLiteEvidenceStore`` / ``ReadOnlySQLQueryEngine`` (this module): one ``evidence.sqlite`` per dataset version,
+  stdlib only. The fallback.
+* ``ParquetEvidenceStore`` / ``DuckDBQueryEngine`` (parquet_store.py): Parquet files per table and stage partition
+  under ``parquet/``, queried with DuckDB. The default when duckdb and pyarrow are importable (W32 item 2).
+Extraction, matching, evaluation, enrichment and analysis only see the interface.
 
-Read-only enforcement for user SQL (four independent layers):
+Choice (``configured_store``): ``$GTWB_EVIDENCE_STORE`` = ``auto`` (default: duckdb when importable, else sqlite) |
+``duckdb`` | ``sqlite``, or ``MaterializeRequest.store``. A query uses the store that exists on disk (the configured
+kind when both exist); a materialisation into a dataset version stored in the other format first copies it over
+(``open_writer``), so the stage caches carry over.
+
+Read-only enforcement for user SQL on SQLite (four independent layers):
 1. text check: one statement, first keyword SELECT or WITH, bounded length;
 2. the database file is opened with the URI ``mode=ro`` and ``PRAGMA query_only = ON``;
 3. ``sqlite3.Connection.set_authorizer`` allows only SELECT/READ/FUNCTION/RECURSIVE (and a few read
    pragmas); INSERT/UPDATE/DELETE/CREATE/DROP/ALTER/ATTACH/DETACH/TRANSACTION/PRAGMA writes are denied;
 4. a progress handler aborts statements that run past the timeout, and at most `limit` rows are fetched.
+The DuckDB engine has the equivalent layers (parquet_store.py).
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
+import shutil
 import sqlite3
 import time
+from collections.abc import Iterator
 from datetime import datetime, timezone
-from typing import Any, Iterable, Sequence
+from typing import Any, Iterable, Protocol, Sequence
 
-from .domain import EvidenceError, MatchConfig, QueryRejected, QueryResult, canonical_json
+from .domain import EvidenceError, MatchConfig, NotFoundError, QueryEngine, QueryRejected, QueryResult, canonical_json
 from .schema import DatasetSchema
 
 DB_NAME = "evidence.sqlite"
@@ -30,6 +42,7 @@ DEFAULT_LIMIT = 1000
 MAX_LIMIT = 50000
 DEFAULT_TIMEOUT_S = 10.0
 MAX_TIMEOUT_S = 60.0
+ALL_ROWS = 2_000_000_000            # "no limit" for internal reads (fits the C int of fetchmany)
 
 
 def utcnow() -> str:
@@ -45,6 +58,8 @@ class SQLiteEvidenceStore:
     Every `replace_*`/`write_*` call of a stage runs inside one transaction (via `stage()`), so a crash leaves
     either the old or the new stage, and the stage_cache row is written in the same transaction.
     """
+
+    kind = "sqlite"
 
     def __init__(self, path: str, schema: DatasetSchema):
         self.path = path
@@ -236,6 +251,23 @@ class SQLiteEvidenceStore:
         return {t.name: self.conn.execute(f'SELECT COUNT(*) FROM "{t.name}"').fetchone()[0]
                 for t in self.schema.tables() if t.kind == "table"}
 
+    # ---- implementation-neutral helpers for the materialiser
+    def delete_evaluation(self, model_id: str, match_config_id: str) -> None:
+        for t in ("fp_forensics", "evaluation_record", "match"):
+            self.conn.execute(f'DELETE FROM "{t}" WHERE model_id = ? AND match_config_id = ?', (model_id, match_config_id))
+
+    def select(self, sql: str, params: Sequence[Any] = ()) -> list[tuple]:
+        """Internal SQL for the materialiser (manifest, keys); not for user input."""
+        return [tuple(r) for r in self.conn.execute(sql, tuple(params)).fetchall()]
+
+    def select_dicts(self, sql: str, params: Sequence[Any] = ()) -> list[dict]:
+        cur = self.conn.execute(sql, tuple(params))
+        names = [d[0] for d in cur.description or []]
+        return [dict(zip(names, r, strict=True)) for r in cur.fetchall()]
+
+    def storage_info(self) -> dict:
+        return {"engine": "sqlite", "file": DB_NAME, "sqlite_version": sqlite3.sqlite_version}
+
 
 class _Txn:
     def __init__(self, conn):
@@ -317,6 +349,8 @@ class ReadOnlySQLQueryEngine:
         uri = "file:" + _uri_path(self.path) + "?mode=ro"
         conn = sqlite3.connect(uri, uri=True, timeout=5.0, isolation_level=None, check_same_thread=False)
         conn.execute("PRAGMA query_only = ON")
+        if not _sqlite_has_trunc():   # SQLite built without math functions: the examples use trunc() (DuckDB has it)
+            conn.create_function("trunc", 1, _trunc, deterministic=True)
         conn.set_authorizer(_authorizer)
         return conn
 
@@ -369,6 +403,32 @@ class ReadOnlySQLQueryEngine:
             conn.close()
 
 
+_has_trunc: bool | None = None
+
+
+def _sqlite_has_trunc() -> bool:
+    global _has_trunc
+    if _has_trunc is None:
+        c = sqlite3.connect(":memory:")
+        try:
+            c.execute("SELECT trunc(1.5)")
+            _has_trunc = True
+        except sqlite3.Error:
+            _has_trunc = False
+        finally:
+            c.close()
+    return _has_trunc
+
+
+def _trunc(v):
+    if v is None:
+        return None
+    try:
+        return float(int(float(v)))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def _json_cell(v):
     if isinstance(v, bytes):
         return v.hex()
@@ -381,3 +441,240 @@ def _uri_path(path: str) -> str:
     p = os.path.abspath(path).replace("\\", "/")
     p = p.replace("%", "%25").replace("?", "%3F").replace("#", "%23")
     return ("/" + p) if re.match(r"^[A-Za-z]:", p) else p
+
+
+# ---------------------------------------------------------------- choice of the implementation
+
+STORE_ENV = "GTWB_EVIDENCE_STORE"
+STORE_KINDS = ("sqlite", "duckdb")
+_duckdb_ok: bool | None = None
+
+
+class EvidenceWriter(Protocol):
+    """What the materialiser needs from a store (both implementations provide it)."""
+    kind: str
+    path: str
+
+    def close(self) -> None: ...
+    def ensure_schema(self) -> None: ...
+    def stage(self) -> Any: ...
+    def stage_fingerprints(self) -> dict[str, str]: ...
+    def record_stage(self, stage: str, kind: str, fp: str, rows: int, details: dict | None = None) -> None: ...
+    def drop_stage(self, stage: str) -> None: ...
+    def replace_dataset(self, state: dict[str, list[dict]]) -> dict[str, int]: ...
+    def objects_by_frame(self) -> dict[tuple[str, int], list[dict]]: ...
+    def frames(self) -> dict[tuple[str, int], dict]: ...
+    def next_key(self, table: str, key: str) -> int: ...
+    def write_model(self, row: dict) -> None: ...
+    def delete_model_outputs(self, model_id: str) -> None: ...
+    def replace_predictions(self, model_id: str, rows: list[dict], frames: list[dict]) -> int: ...
+    def predictions_by_frame(self, model_id: str) -> dict[tuple[str, int], list[dict]]: ...
+    def model_frames(self, model_id: str) -> list[tuple[str, int]]: ...
+    def write_match_config(self, cfg: MatchConfig) -> None: ...
+    def delete_evaluation(self, model_id: str, match_config_id: str) -> None: ...
+    def replace_evaluation(self, model_id: str, match_config_id: str, matches: list[dict],
+                           records: list[dict], forensics: list[dict]) -> dict[str, int]: ...
+    def delete_signatures(self, model_id: str, match_config_id: str) -> None: ...
+    def replace_signatures(self, model_id: str, match_config_id: str, rows: list[dict]) -> dict[str, int]: ...
+    def fp_records(self, model_id: str, match_config_id: str) -> list[dict]: ...
+    def write_provenance(self, manifest: dict) -> None: ...
+    def table_counts(self) -> dict[str, int]: ...
+    def select(self, sql: str, params: Sequence[Any] = ()) -> list[tuple]: ...
+    def select_dicts(self, sql: str, params: Sequence[Any] = ()) -> list[dict]: ...
+    def storage_info(self) -> dict: ...
+
+
+def duckdb_available() -> bool:
+    """True when the DuckDB + Parquet store can be used (duckdb and pyarrow importable)."""
+    global _duckdb_ok
+    if _duckdb_ok is None:
+        try:
+            from . import parquet_store  # noqa: F401
+            _duckdb_ok = True
+        except ImportError:
+            _duckdb_ok = False
+    return _duckdb_ok
+
+
+def store_errors() -> tuple[type[BaseException], ...]:
+    """Driver exceptions of the available implementations (the materialiser reports them as EvidenceError)."""
+    errs: list[type[BaseException]] = [sqlite3.Error]
+    if duckdb_available():
+        import duckdb
+        errs.append(duckdb.Error)
+    return tuple(errs)
+
+
+def configured_store(explicit: str | None = None) -> str:
+    """'duckdb' or 'sqlite': ``explicit`` or $GTWB_EVIDENCE_STORE (auto | duckdb | sqlite). auto, and duckdb when
+    it is not importable, fall back to sqlite."""
+    v = (explicit or os.environ.get(STORE_ENV) or "auto").strip().lower()
+    if v == "auto":
+        return "duckdb" if duckdb_available() else "sqlite"
+    if v not in STORE_KINDS:
+        raise EvidenceError(f"evidence store must be one of auto, duckdb, sqlite (got {v!r}; ${STORE_ENV})")
+    return "sqlite" if v == "duckdb" and not duckdb_available() else v
+
+
+def _parquet_dir(dataset_dir: str) -> str:
+    return os.path.join(dataset_dir, "parquet")        # = parquet_store.PARQUET_DIR (duckdb is optional here)
+
+
+def stored_kinds(dataset_dir: str) -> list[str]:
+    """Implementations with a committed store in this dataset directory."""
+    out = []
+    if os.path.isfile(os.path.join(_parquet_dir(dataset_dir), "_catalog.json")):
+        out.append("duckdb")
+    if os.path.isfile(os.path.join(dataset_dir, DB_NAME)):
+        out.append("sqlite")
+    return out
+
+
+def has_store(dataset_dir: str) -> bool:
+    return bool(stored_kinds(dataset_dir))
+
+
+def store_location(dataset_dir: str, kind: str) -> str:
+    return os.path.join(dataset_dir, DB_NAME) if kind == "sqlite" else _parquet_dir(dataset_dir)
+
+
+def _read_kind(dataset_dir: str, kind: str | None = None) -> str:
+    present = stored_kinds(dataset_dir)
+    if not present:
+        raise NotFoundError(f"no evidence store in {dataset_dir}")
+    pref = configured_store(kind)
+    k = pref if pref in present else present[0]
+    if k == "duckdb" and not duckdb_available():
+        raise EvidenceError(f"the evidence store in {dataset_dir} is Parquet and needs duckdb + pyarrow "
+                            f"(uv sync), or re-materialise it with {STORE_ENV}=sqlite")
+    return k
+
+
+def open_query_engine(dataset_dir: str, kind: str | None = None, **kw) -> QueryEngine:
+    """Read-only QueryEngine over the store of one dataset version (keyword args as ReadOnlySQLQueryEngine)."""
+    if _read_kind(dataset_dir, kind) == "sqlite":
+        return ReadOnlySQLQueryEngine(os.path.join(dataset_dir, DB_NAME), **kw)
+    from .parquet_store import DuckDBQueryEngine
+    return DuckDBQueryEngine(dataset_dir, **kw)
+
+
+def existing_state(dataset_dir: str) -> dict | None:
+    """Stage fingerprints, frame scene hashes and GT provenance of an existing store (None: none / unreadable)."""
+    try:
+        q = open_query_engine(dataset_dir, max_limit=ALL_ROWS, default_timeout_s=MAX_TIMEOUT_S)
+
+        def rows(sql: str) -> list[list]:
+            return q.execute(sql, limit=ALL_ROWS).rows
+        stages = {r[0]: r[1] for r in rows("SELECT stage, fingerprint FROM stage_cache")}
+        if "dataset" not in stages:
+            return None
+        fh = {(r[0], r[1]): r[2] for r in rows("SELECT seq_id, frame_index, scene_hash FROM frame_state")}
+        prov = {r[0]: json.loads(r[1]) for r in rows("SELECT key, value_json FROM provenance")}
+    except (EvidenceError, ValueError, *store_errors()):
+        return None
+    gt = prov.get("gt") or {}
+    return {"stages": stages, "frame_hashes": fh, "gt_source": gt.get("source_model"),
+            "classes": gt.get("classes") or [], "camera_ids": gt.get("camera_ids") or []}
+
+
+def remove_store(dataset_dir: str) -> None:
+    """Delete both implementations' files of a dataset version (materialise --force)."""
+    p = os.path.join(dataset_dir, DB_NAME + ".migrating")
+    if os.path.exists(p):
+        os.remove(p)
+    for kind in STORE_KINDS:
+        _remove_kind(dataset_dir, kind)
+
+
+def open_writer(dataset_dir: str, schema: DatasetSchema, kind: str | None = None) -> EvidenceWriter:
+    """The writable store of one dataset version in the configured implementation. A store that exists only in the
+    other format is copied over first (one transaction, then the old files are deleted), so the stage caches
+    carry over; a leftover copy in the other format (crash after a copy) is deleted."""
+    k = configured_store(kind)
+    present = stored_kinds(dataset_dir)
+    other = "sqlite" if k == "duckdb" else "duckdb"
+    if other in present and k not in present:
+        _migrate(dataset_dir, schema, other, k)
+    elif other in present:
+        _remove_kind(dataset_dir, other)
+    return _open_kind(dataset_dir, schema, k)
+
+
+def _open_kind(dataset_dir: str, schema: DatasetSchema, kind: str, path: str | None = None) -> EvidenceWriter:
+    if kind == "sqlite":
+        return SQLiteEvidenceStore(path or os.path.join(dataset_dir, DB_NAME), schema)
+    from .parquet_store import ParquetEvidenceStore
+    return ParquetEvidenceStore(dataset_dir, schema)
+
+
+def _remove_kind(dataset_dir: str, kind: str) -> None:
+    if kind == "sqlite":
+        for p in (os.path.join(dataset_dir, DB_NAME), os.path.join(dataset_dir, DB_NAME + "-journal")):
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(p)
+        return
+    pdir = _parquet_dir(dataset_dir)
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(os.path.join(pdir, "_catalog.json"))   # first: without a catalog the directory is no store
+    shutil.rmtree(pdir, ignore_errors=True)               # files a reader still holds open (Windows) may stay
+    if duckdb_available():
+        from .parquet_store import drop_cached
+        drop_cached(pdir)
+
+
+def _iter_rows(dataset_dir: str, kind: str, table: str) -> tuple[list[str] | None, Iterator[list[dict]]]:
+    """(columns, batches of row dicts) of one table of a committed store; columns None when the table is absent."""
+    if kind == "duckdb":
+        from .parquet_store import iter_table_rows, parquet_root, table_columns
+        root = parquet_root(dataset_dir)
+        return table_columns(root).get(table), iter_table_rows(root, table)
+    conn = sqlite3.connect("file:" + _uri_path(os.path.join(dataset_dir, DB_NAME)) + "?mode=ro", uri=True)
+    names = [r[1] for r in conn.execute(f'PRAGMA table_info("{table}")')]
+    if not names:
+        conn.close()
+        return None, iter(())
+
+    def gen() -> Iterator[list[dict]]:
+        try:
+            cur = conn.execute(f'SELECT * FROM "{table}"')
+            while True:
+                batch = cur.fetchmany(50_000)
+                if not batch:
+                    break
+                yield [dict(zip(names, r, strict=True)) for r in batch]
+        finally:
+            conn.close()
+    return names, gen()
+
+
+def _migrate(dataset_dir: str, schema: DatasetSchema, src: str, dst: str) -> None:
+    """Copy every table of the ``src`` store into a new ``dst`` store in one transaction, then delete ``src``.
+    The destination becomes visible only when complete: SQLite is written to a side file and renamed, the Parquet
+    catalog is written once, at the commit."""
+    tmp = os.path.join(dataset_dir, DB_NAME + ".migrating")
+    if dst == "sqlite" and os.path.exists(tmp):
+        os.remove(tmp)
+    store: Any = _open_kind(dataset_dir, schema, dst, path=tmp if dst == "sqlite" else None)
+    try:
+        if dst == "sqlite":
+            store.ensure_schema()
+        with store.stage():
+            if dst == "duckdb":
+                store.ensure_schema()
+            for t in schema.tables():
+                if t.kind != "table":
+                    continue
+                cols, batches = _iter_rows(dataset_dir, src, t.name)
+                if cols is None:
+                    continue
+                want = [c.name for c in t.columns]
+                if cols != want:
+                    raise EvidenceError(f"existing table {t.name} has columns {cols}, expected {want} "
+                                        "(schema changed: re-materialise with --force or a new dataset version)")
+                for batch in batches:
+                    store._insert(t.name, batch)
+    finally:
+        store.close()
+    if dst == "sqlite":
+        os.replace(tmp, os.path.join(dataset_dir, DB_NAME))
+    _remove_kind(dataset_dir, src)

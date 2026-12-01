@@ -1,6 +1,9 @@
 """Evidence platform on the synthetic fixture (1 sequence x 24 frames, variants a and b; helpers.synth_runs):
 materialisation, content-based caching, provenance, read-only SQL, consistency with the core backend,
-example queries, CLI and the HTTP extension routes."""
+example queries, CLI and the HTTP extension routes.
+
+Every test runs against both store implementations (SQLite and DuckDB + Parquet, stores.py). The equivalence tests
+(test_evidence_stores.py) compare their tables, example queries and analysis results directly."""
 import hashlib
 import http.client
 import io
@@ -9,6 +12,7 @@ import os
 import threading
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from typing import Any
 
 from helpers import BundleBuilder, fixture_runs, synth_runs, tmpdir
 from gtdebug_backend.evidence import versions
@@ -17,8 +21,8 @@ from gtdebug_backend.evidence.cli import main as cli_main, validate
 from gtdebug_backend.evidence.dataset import BundleDatasetAdapter
 from gtdebug_backend.evidence.domain import EvidenceError, MatchConfig, QueryRejected
 from gtdebug_backend.evidence.examples import EXAMPLES
-from gtdebug_backend.evidence.materialize import MaterializeRequest, db_path, materialize, read_manifest
-from gtdebug_backend.evidence.stores import ReadOnlySQLQueryEngine
+from gtdebug_backend.evidence.materialize import MaterializeRequest, dataset_dir, materialize, read_manifest
+from gtdebug_backend.evidence.stores import duckdb_available, open_query_engine, stored_kinds
 from gtdebug_backend.hypotheses import Params
 from gtdebug_backend.server import App, make_server
 from gtdebug_backend.store import Store
@@ -34,18 +38,59 @@ def sha(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
-class EvidenceSyntheticTests(unittest.TestCase):
+def store_digest(ev: str, dv: str) -> str:
+    """sha256 over every file of a dataset version's evidence store (either implementation), by relative path."""
+    root = dataset_dir(ev, dv)
+    h = hashlib.sha256()
+    files = [os.path.join(root, "evidence.sqlite")] if os.path.isfile(os.path.join(root, "evidence.sqlite")) else []
+    for dp, _dn, fns in os.walk(os.path.join(root, "parquet")):
+        files += [os.path.join(dp, f) for f in fns if f != ".lock"]
+    for f in sorted(files):
+        h.update((os.path.relpath(f, root).replace(os.sep, "/") + " " + sha(f) + "\n").encode())
+    return h.hexdigest()
+
+
+def engine(ev: str, dv: str, **kw):
+    return open_query_engine(dataset_dir(ev, dv), **kw)
+
+
+STORES = ("sqlite", "duckdb")
+
+
+def needs_store(kind: str) -> None:
+    if kind == "duckdb" and not duckdb_available():
+        raise unittest.SkipTest("duckdb / pyarrow not installed")
+
+
+class _EvidenceSynthetic:
+    """The synthetic-fixture tests; run once per store implementation by the subclasses below."""
+    STORE = "sqlite"
+    assertEqual: Any
+    assertTrue: Any
+    assertIn: Any
+    assertNotIn: Any
+    assertGreater: Any
+    assertGreaterEqual: Any
+    assertLessEqual: Any
+    assertRaises: Any
+
     @classmethod
     def setUpClass(cls):
+        needs_store(cls.STORE)
         cls.s = synth_runs()
         cls.ev = os.path.join(tmpdir(), "evidence")
         cls.req = lambda self=None, **kw: MaterializeRequest(**{
             "runs": ["synth_a", "synth_b"], "dataset_version": DV, "evidence_dir": cls.ev,
-            "runs_dir": cls.s["runs_dir"], "match_configs": [CA], **kw})
+            "runs_dir": cls.s["runs_dir"], "match_configs": [CA], "store": cls.STORE, **kw})
         cls.rep = materialize(cls.req())
-        cls.db = db_path(cls.ev, DV)
-        cls.q = ReadOnlySQLQueryEngine(cls.db)
-        cls.a = EvidenceAnalysis(ReadOnlySQLQueryEngine(cls.db, max_limit=5_000_000))
+        cls.q = engine(cls.ev, DV)
+        cls.a = EvidenceAnalysis(engine(cls.ev, DV, max_limit=5_000_000))
+
+    def test_store_kind(self):
+        self.assertEqual(stored_kinds(dataset_dir(self.ev, DV)), [self.STORE])
+        self.assertEqual(self.rep["store"], self.STORE)
+        self.assertEqual(read_manifest(self.ev, DV)["storage"]["engine"],
+                         "sqlite" if self.STORE == "sqlite" else "duckdb+parquet")
 
     # ---- materialisation
     def test_tables_match_bundles(self):
@@ -78,18 +123,18 @@ class EvidenceSyntheticTests(unittest.TestCase):
         self.assertEqual(r[1], 0)
 
     def test_idempotent_cache_and_incremental_stage(self):
-        before = sha(self.db)
+        before = store_digest(self.ev, DV)
         mbefore = sha(os.path.join(self.ev, DV, "manifest.json"))
         rep = materialize(self.req())
         self.assertEqual(rep["computed_stages"], 0)
         self.assertTrue(all(s["status"] == "cached" for s in rep["stages"]))
-        self.assertEqual(sha(self.db), before)
+        self.assertEqual(store_digest(self.ev, DV), before)
         self.assertEqual(sha(os.path.join(self.ev, DV, "manifest.json")), mbefore)
         dry = materialize(self.req(match_configs=[CA, CAG], dry_run=True))
         st = {s["stage"]: s["status"] for s in dry["stages"]}
         self.assertEqual(st["dataset"], "cached")
         self.assertEqual(st[f"eval:synth_a:{CAG.id}"], "would_compute")
-        self.assertEqual(sha(self.db), before)  # dry run writes nothing
+        self.assertEqual(store_digest(self.ev, DV), before)  # dry run writes nothing
 
     def test_new_match_config_only_computes_its_stages(self):
         ev = os.path.join(tmpdir(), "evidence")
@@ -97,7 +142,7 @@ class EvidenceSyntheticTests(unittest.TestCase):
         rep = materialize(self.req(evidence_dir=ev, match_configs=[CA, CAG]))
         computed = sorted(s["stage"] for s in rep["stages"] if s["status"] == "computed")
         self.assertEqual(computed, [f"eval:synth_a:{CAG.id}", f"eval:synth_b:{CAG.id}"])
-        q = ReadOnlySQLQueryEngine(db_path(ev, DV))
+        q = engine(ev, DV)
         ids = [r[0] for r in q.execute("SELECT match_config_id FROM match_config ORDER BY 1").rows]
         self.assertEqual(ids, sorted([CA.id, CAG.id]))
         # class-agnostic matching with a larger gate never has fewer TPs
@@ -193,7 +238,7 @@ class EvidenceSyntheticTests(unittest.TestCase):
             self.q.execute("SELECT 1", limit=0)
         with self.assertRaises(QueryRejected):
             self.q.execute("SELECT 1", limit=10 ** 9)
-        self.assertEqual(sha(self.db), sha(self.db))
+        self.assertEqual(stored_kinds(dataset_dir(self.ev, DV)), [self.STORE])
 
     def test_examples_all_run(self):
         self.assertGreaterEqual(len(EXAMPLES), 20)
@@ -224,6 +269,14 @@ class EvidenceSyntheticTests(unittest.TestCase):
             self.assertEqual(cli_main(["--evidence-dir", self.ev, "schema", "--markdown"]), 0)
 
 
+class EvidenceSyntheticSQLiteTests(_EvidenceSynthetic, unittest.TestCase):
+    STORE = "sqlite"
+
+
+class EvidenceSyntheticDuckDBTests(_EvidenceSynthetic, unittest.TestCase):
+    STORE = "duckdb"
+
+
 class EvidenceSensorTests(unittest.TestCase):
     """Schema-1.2 point tensors (synthetic --sensors) fill the sensor-evidence columns."""
 
@@ -234,9 +287,16 @@ class EvidenceSensorTests(unittest.TestCase):
             self.skipTest("synthetic generator has no sensor points")
         runs = fixture_runs({"sens": dict(seed=3, variant="a", n_seq=1, n_frames=12, images=False, quiet=True,
                                           sensors=True)})
+        for kind in STORES:
+            if kind == "duckdb" and not duckdb_available():
+                continue
+            with self.subTest(store=kind):
+                self._sensor_columns(runs, kind)
+
+    def _sensor_columns(self, runs, kind):
         ev = os.path.join(tmpdir(), "evidence")
-        materialize(MaterializeRequest(runs=["sens"], dataset_version="s", evidence_dir=ev, runs_dir=runs))
-        q = ReadOnlySQLQueryEngine(db_path(ev, "s"))
+        materialize(MaterializeRequest(runs=["sens"], dataset_version="s", evidence_dir=ev, runs_dir=runs, store=kind))
+        q = engine(ev, "s")
         n, lid, rad = q.execute("SELECT COUNT(*), COUNT(lidar_points_in_gt_box), COUNT(radar_points_in_gt_box) "
                                 "FROM object_state").rows[0]
         self.assertEqual((lid, rad), (n, n))
@@ -253,8 +313,13 @@ class EvidenceSensorTests(unittest.TestCase):
 class EvidenceApiTests(unittest.TestCase):
     """HTTP smoke test of the 'evidence' extension (real server on a free port)."""
 
+    STORE: str | None = None        # None: the configured default ($GTWB_EVIDENCE_STORE, else duckdb if importable)
+
     @classmethod
     def setUpClass(cls):
+        cls._env = os.environ.get("GTWB_EVIDENCE_STORE")
+        if cls.STORE:
+            os.environ["GTWB_EVIDENCE_STORE"] = cls.STORE
         s = synth_runs()
         root = tmpdir()
         os.makedirs(os.path.join(root, "frontend"))
@@ -268,6 +333,10 @@ class EvidenceApiTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.srv.shutdown()
         cls.srv.server_close()
+        if cls._env is None:
+            os.environ.pop("GTWB_EVIDENCE_STORE", None)
+        else:
+            os.environ["GTWB_EVIDENCE_STORE"] = cls._env
 
     def req(self, method, path, body=None):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=120)
@@ -285,7 +354,8 @@ class EvidenceApiTests(unittest.TestCase):
         self.assertEqual(body["datasets"], [])
         self.assertEqual(self.req("POST", "/materialize", {"runs": ["synth_a", "synth_b"], "dataset_version": "api",
                                                             "match_configs": ["dist=2,score=0.3"]})[0], 200)
-        self.assertTrue(os.path.isfile(os.path.join(self.ev, "api", "evidence.sqlite")))
+        want = self.STORE or ("duckdb" if duckdb_available() else "sqlite")
+        self.assertEqual(stored_kinds(os.path.join(self.ev, "api")), [want])
         self.assertEqual(self.req("POST", "/materialize", {"runs": ["../x"], "dataset_version": "api"})[0], 404)
         st, ds = self.req("GET", "/datasets")
         self.assertEqual([d["dataset_version"] for d in ds], ["api"])
@@ -326,3 +396,8 @@ class EvidenceApiTests(unittest.TestCase):
         self.assertEqual(self.req("GET", "/datasets/api/cohorts/far_cars")[0], 404)
         self.assertEqual(self.req("GET", "/datasets/missing/schema")[0], 404)
         self.assertGreaterEqual(len(self.req("GET", "/examples")[1]["examples"]), 20)
+
+
+class EvidenceApiSQLiteTests(EvidenceApiTests):
+    """The same routes with $GTWB_EVIDENCE_STORE=sqlite (the fallback store)."""
+    STORE = "sqlite"

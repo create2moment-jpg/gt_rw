@@ -5,6 +5,7 @@
 
 Commands:
   materialize  --runs R [R ...] --dataset-version ID [--match SPEC ...] [--dry-run] [--force] [--hash-mode full|stat]
+               [--store auto|duckdb|sqlite]
                [--signatures [--signature-threshold T]]   (+ fp_signature: FP trace signatures and clusters)
   list         list materialised dataset versions
   schema       [--dataset-version ID] [--markdown]      table/column/unit catalogue
@@ -28,11 +29,11 @@ import sys
 from . import versions
 from .analysis import EvidenceAnalysis
 from .cohorts import CohortRepository
-from .domain import ConflictError, EnrichmentParams, EvidenceError, ExtractionParams, MatchConfig
-from .materialize import MaterializeRequest, dataset_dir, db_path, list_datasets, materialize, read_manifest
+from .domain import ConflictError, EnrichmentParams, EvidenceError, ExtractionParams, MatchConfig, QueryEngine
+from .materialize import MaterializeRequest, dataset_dir, list_datasets, materialize, read_manifest
 from .schema import OPTIONAL_TABLES, DatasetSchema
 from ..explain.similarity import DEFAULT_THRESHOLD
-from .stores import ReadOnlySQLQueryEngine
+from .stores import has_store, open_query_engine
 
 WS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
@@ -41,11 +42,11 @@ def default_dirs() -> dict:
     return {"runs_dir": os.path.join(WS, "artifacts", "runs"), "evidence_dir": os.path.join(WS, "artifacts", "evidence")}
 
 
-def engine(evidence_dir: str, dv: str, analysis: bool = False) -> ReadOnlySQLQueryEngine:
-    p = db_path(evidence_dir, dv)
-    if not os.path.isfile(p):
-        raise EvidenceError(f"dataset version {dv!r} is not materialised ({p} missing)")
-    return ReadOnlySQLQueryEngine(p, max_limit=5_000_000 if analysis else 50_000)
+def engine(evidence_dir: str, dv: str, analysis: bool = False) -> QueryEngine:
+    d = dataset_dir(evidence_dir, dv)
+    if not has_store(d):
+        raise EvidenceError(f"dataset version {dv!r} is not materialised (no evidence store in {d})")
+    return open_query_engine(d, max_limit=5_000_000 if analysis else 50_000)
 
 
 def _table(cols, rows, width=28) -> str:
@@ -82,6 +83,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="also materialise fp_signature: FP backtrace signature + FP cluster per FP record (sig: stages)")
     m.add_argument("--signature-threshold", type=float, default=DEFAULT_THRESHOLD,
                    help="cluster merge threshold on the signature distance (features/fp_population.md)")
+    m.add_argument("--store", choices=["auto", "duckdb", "sqlite"], default=None,
+                   help="evidence store implementation (default $GTWB_EVIDENCE_STORE, else auto: duckdb if importable)")
 
     sub.add_parser("list", help="list dataset versions")
     s = sub.add_parser("schema", help="table/column catalogue")
@@ -183,7 +186,7 @@ def main(argv=None) -> int:
                                             pred_evidence_min_score=args.pred_evidence_min_score),
                 enrichment=EnrichmentParams(ghost_min_frames=args.ghost_min_frames,
                                             persistent_min_frames=args.persistent_min_frames),
-                signatures=args.signatures, signature_threshold=args.signature_threshold)
+                signatures=args.signatures, signature_threshold=args.signature_threshold, store=args.store)
             rep = materialize(req, None if args.json else (lambda s: print("  " + s, file=sys.stderr)))
             lines = [f"dataset version {rep['dataset_version']}{' (dry run)' if rep['dry_run'] else ''}: {rep['db']}"]
             for s in rep["stages"]:

@@ -28,11 +28,11 @@ from ..store import BadRequest, NotFound, StoreError
 from ..evidence import versions
 from ..evidence.analysis import EvidenceAnalysis
 from ..evidence.cohorts import CohortRepository
-from ..evidence.domain import EvidenceError, MatchConfig, check_dataset_version
+from ..evidence.domain import EvidenceError, MatchConfig, QueryEngine, check_dataset_version
 from ..evidence.examples import EXAMPLES
-from ..evidence.materialize import MaterializeRequest, dataset_dir, db_path, list_datasets, materialize, read_manifest
+from ..evidence.materialize import MaterializeRequest, dataset_dir, list_datasets, materialize, read_manifest
 from ..evidence.schema import DatasetSchema
-from ..evidence.stores import ReadOnlySQLQueryEngine
+from ..evidence.stores import has_store, open_query_engine
 
 NAME = "evidence"
 DESCRIPTION = "Evidence platform: read-only SQL over scene/frame/object/track state and evaluation records, cohorts, FP forensics"
@@ -61,11 +61,11 @@ def _err(e: EvidenceError) -> StoreError:
     return err
 
 
-def _engine(app, dv: str, analysis: bool = False) -> ReadOnlySQLQueryEngine:
-    p = db_path(_evidence_dir(app), dv)
-    if not os.path.isfile(p):
+def _engine(app, dv: str, analysis: bool = False) -> QueryEngine:
+    ddir = dataset_dir(_evidence_dir(app), dv)
+    if not has_store(ddir):
         raise NotFound(f"dataset version {dv!r} is not materialised")
-    return ReadOnlySQLQueryEngine(p, max_limit=5_000_000 if analysis else 50_000)
+    return open_query_engine(ddir, max_limit=5_000_000 if analysis else 50_000)
 
 
 def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):

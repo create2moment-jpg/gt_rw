@@ -40,8 +40,6 @@ from .sensors.warm import foreground
 from .sessions import MAX_BYTES, SessionStore
 from .stages import recording, server_timing, stage
 from .store import BadRequest, Forbidden, NotFound, SchemaError, Store, StoreError, safe_join
-from .summary import run_summary
-from .tracks import tracks_payload
 
 ORIGIN_RE = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$")
 CONTENT_TYPES = {".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
@@ -153,6 +151,10 @@ def make_handler(app: App):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         server_version = "gtdebug-backend/" + __version__
+        # TCP_NODELAY (StreamRequestHandler.setup): the headers and the body go out as separate small writes; with
+        # Nagle on, every small response on a reused keep-alive connection waits ~40 ms on Linux for the client's
+        # delayed ACK (W32, docs/research/scale_benchmark.md)
+        disable_nagle_algorithm = True
 
         def log_message(self, fmt, *args):
             if app.verbose:
@@ -407,8 +409,10 @@ def make_handler(app: App):
                     return self._json(run.manifest, t0=t0)
                 if rest == ["profile"]:
                     return self._json(run.resolved_profile(), t0=t0)
-                if rest == ["summary"]:
-                    return self._json(run_summary(run, params_from_query(q, run=run.key)), t0=t0)
+                if rest == ["summary"]:   # W32: background job, 202 + job status while computing (jobs/http.py)
+                    from .jobs.http import summary_response
+                    st, body = summary_response(app, run, q)
+                    return self._json(body, status=st, t0=t0)
                 if rest[0] == "frames" and len(rest) in (3, 4):
                     seq, index = rest[1], _int(rest[2], "frame index")
                     run.check_frame(seq, index)
@@ -425,7 +429,9 @@ def make_handler(app: App):
                 if rest[0] == "tracks" and len(rest) == 2:
                     if rest[1] not in run.seq_frames:
                         raise NotFound(f"run {run.key!r}: unknown sequence {rest[1]!r}")
-                    return self._json(tracks_payload(run, rest[1], params_from_query(q, run=run.key)), t0=t0)
+                    from .jobs.http import tracks_response
+                    st, body = tracks_response(app, run, rest[1], q)
+                    return self._json(body, status=st, t0=t0)
             if a[0] == "compare" and len(a) == 6 and a[3] == "frames":
                 ra, rb = app.store.get(a[1]), app.store.get(a[2])
                 seq, index = a[4], _int(a[5], "frame index")

@@ -218,7 +218,7 @@ New questions: add a row, give the verdict, and update §3 if the verdict change
 |---|---|---|---|
 | **U1** ✅ 2026-11-30 | pyarrow + deltalake path in `loomy_direct` (`parquet.py`, `delta.py`), stdlib fallback, equivalence test on the real test data | pyarrow 26.0.1, deltalake 1.7.0 | **None**: done without touching any file with pending work (see U1 result below) |
 | U2 | psutil + fsspec/adlfs (or DuckDB azure/delta) inside W24 `resources/` | psutil, fsspec, adlfs | High now (W24 uncommitted). Hand to W24's owner, or start once it is committed |
-| U3 | DuckDB over Parquet for the evidence platform | duckdb | Low (`evidence/` has no pending changes) |
+| **U3** ✅ 2026-12-01 | DuckDB over Parquet for the evidence platform (W32 item 2), SQLite fallback, equivalence tests on both stores (see U3 result below) | duckdb 2.0.1 | Low: `stores.py` + new `parquet_store.py`, call sites only |
 | U4 | FastAPI app in parallel with the stdlib server | fastapi, pydantic, uvicorn | Medium (`server.py` pending). Start after commit; it is additive (new module, second port) |
 | U5 | `web/` React app, tab by tab | Node.js LTS + npm packages in §3 | Low for the new folder, but a freeze rule is needed (rule 3) |
 | U6 | Bundle schema 2.0 (Parquet tables, safetensors tensors) | safetensors, zarr | High: every producer; agreed window |
@@ -250,3 +250,23 @@ collision, and the reference itself uses the same libraries.
 - **Not touched:** `dataset.py`, `paths.py`, `export.py`, `cache_io.py` and `features/real_test_data.md` had another
   session's staged work. `features/real_test_data.md` still describes the stdlib reader only; update it when that work
   lands.
+
+### 7.6 U3 result (2026-12-01): evidence store on DuckDB + Parquet
+- **Adopted:** `duckdb==2.0.1` (the 2.0 LTS line; `uv add duckdb`, pinned in `pyproject.toml` + `uv.lock`). Only Parquet
+  is persisted; DuckDB databases are in memory and rebuilt from `parquet/_catalog.json`, so the 2.0 storage-format
+  break does not matter. The team's 1.4.x pin (§7.2) concerns queries that must also run in the team environment;
+  the evidence platform is workspace-local.
+- **Where:** `backend/gtdebug_backend/evidence/parquet_store.py` (writer + read-only query engine) behind the store
+  interface in `stores.py`, which chooses the implementation: `$GTWB_EVIDENCE_STORE` = `auto` (default: DuckDB when
+  importable) | `duckdb` | `sqlite`. SQLite stays as the fallback, and existing SQLite dataset versions stay
+  queryable; materialising one with DuckDB selected copies it to Parquet with its stage caches.
+- **Same results:** `tests/backend/test_evidence_stores.py` compares every table, every example query, cohort-eval
+  (all fp modes), forensics, schema and validate between the two stores. The existing evidence tests
+  (`test_evidence.py`, `test_evidence_crafted.py`) run against both. The examples were rewritten in the SQL subset both
+  engines evaluate identically (`features/query_and_cohorts.md`, "Storage").
+- **Measured:** query p95 at 10,240 frames 8.1 s (SQLite) vs 0.26 s (DuckDB), max 53.6 s vs 0.27 s, store 4.1 GB vs
+  0.14 GB. Cohort-eval only ~20 % faster (Python-side analysis dominates; next step: push its aggregations into SQL).
+- **Open:** `schemas/evidence_v1.md`, `docs/architecture/EVIDENCE_PLATFORM_DESIGN.md`, the Query tab help text and
+  `tools/bench/bench.py` b3 still name `evidence.sqlite` (b3: run with `GTWB_EVIDENCE_STORE=sqlite`, or teach it the
+  Parquet store). The DuckDB memory budget per dataset (`$GTWB_EVIDENCE_DUCKDB_MEMORY_MB`, default 25 % of RAM within
+  0.5-8 GB) is not yet a registry setting.

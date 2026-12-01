@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import json
 import math
+from array import array
 from collections import Counter
 from typing import Sequence
 
 from ..geometry import box_corners_3d, make_projector, point_in_box_bev, wrap_angle
+from ..sensors import vec
 from . import EXTRACTOR_VERSION
 from .domain import ExtractionParams, SensorPoints, SourceBundle
 from .schema import camera_groups, sanitize
@@ -92,8 +94,23 @@ def _d(rad):
 # ---------------------------------------------------------------- sensor points
 
 
+def _columns(s: SensorPoints) -> tuple:
+    """(ix, iy, iz, i_rcs, i_vr, i_device_role) of one sensor's point layout."""
+    ix, iy, iz = s.column("x"), s.column("y"), s.column("z")
+    if ix is None or iy is None:
+        ix, iy, iz = 0, 1, 2 if len(s.fields) > 2 else None
+    ir, iv = s.column(*RCS_FIELDS), s.column(*VR_GROUND_FIELDS)
+    idev = s.column("device_role") if s.mounts else None
+    return ix, iy, iz, ir, iv, idev
+
+
 class PointIndex:
-    """Spatial hash of one sensor kind's points of a frame (BEV cells) for fast point-in-box counts."""
+    """Spatial hash of one sensor kind's points of a frame (BEV cells) for fast point-in-box counts.
+
+    Two equivalent implementations: numpy columns sorted by BEV cell (when numpy is enabled, sensors/vec.py) or the
+    stdlib grid dict. Both keep the finite-x/y points in the same order and return the same indices in the same order
+    from ``in_box`` (cells in (gx, gy) order, points in input order within a cell); tests/backend/test_study_kernels.py
+    compares them. Point attributes are read with ``point(j)``."""
 
     def __init__(self, sensors: list[SensorPoints], cell: float):
         self.cell = cell
@@ -104,14 +121,17 @@ class PointIndex:
         self.origin: list[tuple[float, float]] = []   # sensor position for the line of sight (ego origin if unknown)
         self.has_rcs = False
         self.has_vr = False
+        self._np: dict | None = None
         for s in sensors:
-            ix, iy, iz = s.column("x"), s.column("y"), s.column("z")
-            if ix is None or iy is None:
-                ix, iy, iz = 0, 1, 2 if len(s.fields) > 2 else None
-            ir, iv = s.column(*RCS_FIELDS), s.column(*VR_GROUND_FIELDS)
-            idev = s.column("device_role") if s.mounts else None
+            _ix, _iy, _iz, ir, iv, _idev = _columns(s)
             self.has_rcs |= ir is not None
             self.has_vr |= iv is not None
+        if vec.enabled():
+            self._np = self._build_np(sensors, cell)
+        if self._np is not None:
+            return
+        for s in sensors:
+            ix, iy, iz, ir, iv, idev = _columns(s)
             F = len(s.fields)
             data = s.data
             for k in range(s.count):
@@ -127,12 +147,79 @@ class PointIndex:
                 self.origin.append(s.mounts.get(int(data[o + idev]), (0.0, 0.0)) if idev is not None else (0.0, 0.0))
                 self.grid.setdefault((math.floor(x / cell), math.floor(y / cell)), []).append(j)
 
+    @staticmethod
+    def _build_np(sensors: list[SensorPoints], cell: float) -> dict | None:
+        """numpy columns of the finite-x/y points, sorted by BEV cell column; None when the stdlib loop has to run
+        (a layout it reads differently or an input it rejects, so that it raises exactly as before)."""
+        np = vec.np
+        if cell == 0:
+            return None
+        cols: dict = {k: [] for k in ("x", "y", "z", "rcs", "rcs_ok", "vr", "vr_ok", "dev", "sid")}
+        for k, s in enumerate(sensors):
+            ix, iy, iz, ir, iv, idev = _columns(s)
+            F = len(s.fields)
+            n = int(s.count)
+            if F == 0 or any(c is not None and c >= F for c in (ix, iy, iz, ir, iv, idev)):
+                return None
+            try:
+                d = s.data
+                flat = (np.frombuffer(d, dtype=np.dtype(d.typecode)) if isinstance(d, array) and len(d)
+                        else np.asarray(d, dtype=np.float64).reshape(-1))
+            except (TypeError, ValueError):
+                return None
+            if flat.size < n * F:
+                return None
+            a = flat[:n * F].reshape(n, F).astype(np.float64)
+            keep = np.isfinite(a[:, ix]) & np.isfinite(a[:, iy])
+            a = a[keep]
+            m = len(a)
+            nan = np.full(m, np.nan)
+            cols["x"].append(a[:, ix])
+            cols["y"].append(a[:, iy])
+            cols["z"].append(a[:, iz] if iz is not None else np.zeros(m))
+            cols["rcs"].append(a[:, ir] if ir is not None else nan)
+            cols["rcs_ok"].append(np.full(m, ir is not None))
+            cols["vr"].append(a[:, iv] if iv is not None else nan)
+            cols["vr_ok"].append(np.full(m, iv is not None))
+            if idev is not None:
+                dev = a[:, idev]
+                if not bool(np.isfinite(dev).all()):
+                    return None     # int(nan) raises in the stdlib loop
+            else:
+                dev = nan
+            cols["dev"].append(dev)
+            cols["sid"].append(np.full(m, k, dtype=np.int64))
+        P = {k: (np.concatenate(v) if v else np.zeros(0)) for k, v in cols.items()}
+        with np.errstate(invalid="ignore", over="ignore", divide="ignore"):
+            gx = np.floor(P["x"] / cell)
+            gy = np.floor(P["y"] / cell)
+        if not (bool(np.isfinite(gx).all()) and bool(np.isfinite(gy).all())):
+            return None     # math.floor of an overflowing x / cell raises in the stdlib loop
+        order = np.argsort(gx, kind="stable")
+        P.update(gx=gx[order], gy=gy[order], j=order.astype(np.int64), xs=P["x"][order], ys=P["y"][order],
+                 zs=P["z"][order], mounts=[s.mounts for s in sensors], has_dev=[_columns(s)[5] is not None
+                                                                         for s in sensors])
+        return P
+
+    def point(self, j: int) -> tuple:
+        """(x, y, rcs or None, vr or None, (origin x, origin y)) of indexed point j."""
+        P = self._np
+        if P is None:
+            x, y, _ = self.xyz[j]
+            return x, y, self.rcs[j], self.vr[j], self.origin[j]
+        k = int(P["sid"][j])
+        origin = (P["mounts"][k].get(int(float(P["dev"][j])), (0.0, 0.0)) if P["has_dev"][k] else (0.0, 0.0))
+        return (float(P["x"][j]), float(P["y"][j]), float(P["rcs"][j]) if P["rcs_ok"][j] else None,
+                float(P["vr"][j]) if P["vr_ok"][j] else None, origin)
+
     def in_box(self, center, size, yaw, use_z: bool) -> list[int]:
         r = 0.5 * math.hypot(size[0], size[1])
         c = self.cell
         x0, x1 = math.floor((center[0] - r) / c), math.floor((center[0] + r) / c)
         y0, y1 = math.floor((center[1] - r) / c), math.floor((center[1] + r) / c)
         z0, z1 = center[2] - size[2] / 2.0, center[2] + size[2] / 2.0
+        if self._np is not None:
+            return self._in_box_np(center, size, yaw, use_z, (x0, x1, y0, y1, z0, z1))
         out = []
         for gx in range(x0, x1 + 1):
             for gy in range(y0, y1 + 1):
@@ -143,6 +230,33 @@ class PointIndex:
                     if point_in_box_bev(x, y, center, size, yaw):
                         out.append(j)
         return out
+
+    def _in_box_np(self, center, size, yaw, use_z: bool, bounds: tuple) -> list[int]:
+        """numpy in_box: same cells, same z and point_in_box_bev tests (float64, same operation order), same order."""
+        np = vec.np
+        P = self._np
+        assert P is not None
+        x0, x1, y0, y1, z0, z1 = bounds
+        lo = int(np.searchsorted(P["gx"], x0, side="left"))
+        hi = int(np.searchsorted(P["gx"], x1, side="right"))
+        if hi <= lo:
+            return []
+        gx, gy = P["gx"][lo:hi], P["gy"][lo:hi]
+        m = (gy >= y0) & (gy <= y1)
+        if use_z:
+            z = P["zs"][lo:hi]
+            m &= (z >= z0) & (z <= z1)
+        sel = np.flatnonzero(m)
+        c, s = math.cos(yaw), math.sin(yaw)
+        with np.errstate(invalid="ignore", over="ignore"):
+            dx = P["xs"][lo:hi][sel] - center[0]
+            dy = P["ys"][lo:hi][sel] - center[1]
+            lx = c * dx + s * dy
+            ly = -s * dx + c * dy
+            inside = (np.abs(lx) <= size[0] / 2.0) & (np.abs(ly) <= size[1] / 2.0)
+        sel = sel[inside]
+        j = P["j"][lo:hi][sel]
+        return j[np.lexsort((j, gy[sel], gx[sel]))].tolist()
 
 
 class FrameSensors:
@@ -167,19 +281,17 @@ class FrameSensors:
         if not self.radar:
             return None, None, None
         idx = self.radar.in_box(box["center"], box["size"], box["yaw"], False)
-        rcs = [self.radar.rcs[j] for j in idx if self.radar.rcs[j] is not None]
+        pts = [self.radar.point(j) for j in idx]
+        rcs = [p[2] for p in pts if p[2] is not None]
         res = []
         vx, vy = (box.get("velocity") or [0.0, 0.0])[:2]
         if box.get("velocity_known", True) is False:  # GT without motion labels: no Doppler residual
-            idx_res: list[int] = []
+            pts_res: list[tuple] = []
         else:
-            idx_res = idx
-        for j in idx_res:
-            vr = self.radar.vr[j]
+            pts_res = pts
+        for x, y, _rcs, vr, (ox, oy) in pts_res:
             if vr is None:
                 continue
-            x, y, _ = self.radar.xyz[j]
-            ox, oy = self.radar.origin[j]
             dx, dy = x - ox, y - oy
             d = math.hypot(dx, dy)
             if d < 1e-6:

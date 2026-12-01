@@ -5,6 +5,7 @@
  * envelope message, status and code.
  */
 import { ApiError } from '../../api/client.js';
+import { fetchJobOps, withJobs } from '../../api/jobs.js';
 
 /** @param {Record<string, any> | null | undefined} params */
 export function qs(params) {
@@ -26,11 +27,15 @@ export class ExplainApi {
     this.cache = new Map();
   }
 
-  /** @param {string} path @param {{signal?: AbortSignal, cache?: boolean}} [o] */
+  /**
+   * GET; a 202 of a job-backed route (signatures, fp-clusters, signature, similar: W32 background jobs) is polled
+   * until done and the request repeated (api/jobs.js); `onJob` gets the job's progress.
+   * @param {string} path @param {{signal?: AbortSignal, cache?: boolean, onJob?: (job: any) => void}} [o]
+   */
   get(path, o = {}) {
     const url = `${this.base}/api/x/explain/${path}`;
     if (o.cache !== false && this.cache.has(url)) return /** @type {Promise<any>} */ (this.cache.get(url));
-    const p = (async () => {
+    const send = async () => {
       const res = await this.fetch(url, { signal: o.signal });
       const text = await res.text();
       /** @type {any} */ let data = null;
@@ -41,8 +46,9 @@ export class ExplainApi {
         err.code = env ? env.code : null;
         throw err;
       }
-      return data;
-    })();
+      return { status: res.status, body: data };
+    };
+    const p = withJobs(send, { ...fetchJobOps(this.fetch, this.base), signal: o.signal, onProgress: o.onJob });
     if (o.cache !== false) {
       this.cache.set(url, p);
       p.catch(() => this.cache.delete(url));
@@ -73,9 +79,9 @@ export class ExplainApi {
   dn(run, seq, index, q, o) { return this.get(this.framePath(run, seq, index, 'dn') + qs(q), o); }
   /** @param {string} run @param {string} seq @param {number} index @param {Record<string, any>} q @param {{signal?: AbortSignal}} [o] */
   contrib(run, seq, index, q, o) { return this.get(this.framePath(run, seq, index, 'contrib') + qs(q), o); }
-  /** FP trace signatures of the run (W20). @param {string} run @param {Record<string, any>} th @param {{signal?: AbortSignal}} [o] */
+  /** FP trace signatures of the run (W20). @param {string} run @param {Record<string, any>} th @param {{signal?: AbortSignal, onJob?: (job: any) => void}} [o] */
   signatures(run, th, o) { return this.get(`runs/${enc(run)}/signatures${qs(th)}`, o); }
-  /** FP clusters by signature (W20). @param {string} run @param {Record<string, any>} q @param {{signal?: AbortSignal}} [o] */
+  /** FP clusters by signature (W20). @param {string} run @param {Record<string, any>} q @param {{signal?: AbortSignal, onJob?: (job: any) => void}} [o] */
   clusters(run, q, o) { return this.get(`runs/${enc(run)}/fp-clusters${qs(q)}`, o); }
   /** FPs similar to one detection (W20). @param {string} run @param {string} seq @param {number} index @param {Record<string, any>} q @param {{signal?: AbortSignal}} [o] */
   similar(run, seq, index, q, o) { return this.get(this.framePath(run, seq, index, 'similar') + qs(q), o); }

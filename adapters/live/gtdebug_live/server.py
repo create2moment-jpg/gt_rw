@@ -164,6 +164,9 @@ class LiveServer:
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
             server_version = "gtdebug-live/" + LIVE_CODE_VERSION
+            # TCP_NODELAY: headers and body are separate small writes; with Nagle on, a reused keep-alive
+            # connection waits ~40 ms on Linux for the client's delayed ACK (docs/research/scale_benchmark.md)
+            disable_nagle_algorithm = True
 
             def log_message(self, fmt, *args):
                 if srv.verbose:

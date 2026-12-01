@@ -4,8 +4,9 @@ Routes (/api/x/insights/...):
   GET  studies                         catalogue {count, categories, studies[]}
   GET  studies/{id}                    one study definition
   GET  applicable/{run}[?run_b=]       per study: applicable / skip reason (no computation)
-  POST run                             {run, run_b?, ids?, categories?, query?, params?, study_params?, force?}
-                                       -> result document (results, ranked_findings, summary, content_key)
+  POST run                             {run, run_b?, ids?, categories?, query?, params?, study_params?, force?,
+                                       wait?} -> result document (results, ranked_findings, summary, content_key);
+                                       W32: a background job, 202 + job status while computing (jobs/http.py)
   GET  results/{run}[?run_b=&dist_thr=&score_thr=]   cached result document (404 if nothing ran yet)
   GET  export/{run}[?run_b=...]        the same document as a JSON download (all cached results)
   GET  prompts                         prompt library {categories[], placeholders, count}
@@ -672,8 +673,12 @@ def _body(body: bytes | None) -> dict:
     return d
 
 
-def _run_studies(app, body: dict) -> dict:
-    from ..studies import run_studies
+def _run_studies(app, body: dict, query: dict | None = None) -> dict:
+    """W32: the selected studies as a background job (jobs/kinds.StudiesSpec; per-study results shared with
+    studies.run_studies); raises jobs.http.Pending (-> 202 + job status) while it runs longer than ``wait``."""
+    from ..jobs.http import run_job
+    from ..jobs.kinds import StudiesSpec
+    from ..studies.runner import select
     rk = body.get("run")
     if not rk:
         raise BadRequest("run is required")
@@ -684,8 +689,9 @@ def _run_studies(app, body: dict) -> dict:
     if ids is not None and not isinstance(ids, list):
         raise BadRequest("ids must be a list")
     st = _state(app)
-    doc = run_studies(run, params, rb, ids=ids, categories=body.get("categories"), query=body.get("query"),
-                      cache=st["cache"], force=bool(body.get("force")), study_params=body.get("study_params"))
+    spec = StudiesSpec(run, params, rb, select(ids, body.get("categories"), body.get("query")),
+                       body.get("study_params"), st["cache"])
+    doc, _info = run_job(spec, {k: _q1(query or {}, k) for k in ("wait", "force")}, body)
     key = (run.key, rb.key if rb else None, params.key())
     with _lock:
         prev = st["last"].get(key)
@@ -758,7 +764,11 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
     if method == "POST":
         b = _body(body)
         if parts == ["run"]:
-            return _run_studies(app, b)
+            from ..jobs.http import Pending
+            try:
+                return _run_studies(app, b, query)
+            except Pending as pending:   # W32: still computed by a background job
+                return ExtResponse(pending.status, pending.body(), "application/json; charset=utf-8")
         if parts == ["prompts", "render"]:
             pr = find_prompt(app, str(b.get("prompt_id")))
             text, missing = render_template(pr["template"], dict(b.get("values") or {}))

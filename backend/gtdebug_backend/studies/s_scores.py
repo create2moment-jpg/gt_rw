@@ -1,7 +1,7 @@
 """Score and calibration studies."""
 from __future__ import annotations
 
-from ..matching import FP, TP, match_frame
+from ..matching import BELOW, FP, TP, match_frame
 from .core import Skip, finding, sev_from, study
 from .stats import auroc, describe, ece, histogram, pearson, ratio, rnd
 
@@ -123,14 +123,33 @@ def best_threshold(ctx, p):
     """Threshold sweep."""
     rows = []
     best = None
+    # match_frame is greedy in (-score, id) order and the detections kept at a threshold are a prefix of that order,
+    # so one match at the lowest threshold of the grid gives the match at every threshold: a detection with
+    # score >= thr keeps its TP / FP status, and FN = real GT - TP. One match per frame instead of one per frame and
+    # threshold, same counts (tests/backend/test_study_kernels.py compares with re-matching).
+    finite = [t for t in (float(x) for x in p["grid"]) if t == t]
+    t0 = min(finite) if finite else 0.0
+    per_frame = []
+    for s, i in ctx.frames:
+        fr = ctx.run.frame(s, i)
+        dets = fr["detections"]
+        m = match_frame(fr["gt"], dets, ctx.p.dist_thr, t0)
+        kept = [(dets[di]["score"], m.det_status[di] == TP) for di in range(len(dets)) if m.det_status[di] != BELOW]
+        per_frame.append((kept, m.counts["tp"] + m.counts["fn"]))
     for thr in p["grid"]:
+        fthr = float(thr)
         tp = fp = fn = 0
-        for s, i in ctx.frames:
-            fr = ctx.run.frame(s, i)
-            m = match_frame(fr["gt"], fr["detections"], ctx.p.dist_thr, float(thr))
-            tp += m.counts["tp"]
-            fp += m.counts["fp"]
-            fn += m.counts["fn"]
+        for kept, n_real in per_frame:
+            ftp = ffp = 0
+            for score, is_tp in kept:
+                if score >= fthr:
+                    if is_tp:
+                        ftp += 1
+                    else:
+                        ffp += 1
+            tp += ftp
+            fp += ffp
+            fn += n_real - ftp
         prec = ratio(tp, tp + fp)
         rec = ratio(tp, tp + fn)
         f1 = ratio(2 * tp, 2 * tp + fp + fn)

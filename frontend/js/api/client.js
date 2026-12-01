@@ -11,6 +11,7 @@
  */
 import { LRU } from '../core/util.js';
 import { parseServerTiming, requestStages } from '../core/stages.js';
+import { awaitJob, isJobPending, JobError, MAX_ROUNDS } from './jobs.js';
 
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
@@ -41,7 +42,7 @@ export const MAX_503_RETRIES = 2;
  */
 export function routeClass(path, method = 'GET') {
   const p = path.split('?')[0];
-  if (/^\/api\/(health|settings|guard|hardware)(\/|$)|^\/api\/diagnostics\/(status|client)$|^\/api\/x\/resources\/status$/.test(p)) return 'light';
+  if (/^\/api\/(health|settings|guard|hardware)(\/|$)|^\/api\/diagnostics\/(status|client)$|^\/api\/x\/resources\/status$|^\/api\/x\/jobs(\/|$)/.test(p)) return 'light';
   if (/\/(run|materialize|export|selftest|cohort-eval|forensics|replay)(\/|$)/.test(p) || /^\/api\/diagnostics$/.test(p)) return 'job';
   return method === 'GET' ? 'data' : 'data';
 }
@@ -143,6 +144,12 @@ export async function trackedFetchBlob(url, o = {}) {
 }
 
 
+/** A 202 answer of a job-backed route (api/jobs.js): `_send` waits for the job and repeats the request. */
+class JobPending {
+  /** @param {any} job */
+  constructor(job) { this.job = job; }
+}
+
 export class ApiError extends Error {
   /** @param {string} message @param {number} status @param {string} url */
   constructor(message, status, url) {
@@ -160,6 +167,7 @@ export class ApiError extends Error {
  * @property {AbortSignal} [signal]
  * @property {boolean} [cache] default true for GET
  * @property {'json' | 'binary'} [as]
+ * @property {(job: any) => void} [onJob] progress of a background job while a job-backed route computes (api/jobs.js)
  */
 
 /** @param {Record<string, any> | undefined} params */
@@ -190,7 +198,7 @@ export class ApiClient {
     this.mode = this.mock ? 'mock' : 'api';
     /** @type {LRU<string, any>} */
     this.cache = new LRU(opts.cacheSize ?? 300);
-    /** @type {Map<string, {promise: Promise<any>, controller: AbortController, waiters: number}>} */
+    /** @type {Map<string, {promise: Promise<any>, controller: AbortController, waiters: number, onJob: Set<(job: any) => void>}>} */
     this.inflight = new Map();
     /** @type {Map<string, AbortController>} */
     this.channels = new Map();
@@ -203,6 +211,8 @@ export class ApiClient {
     this.requestTimeoutS = 30;
     /** page-wide budget of 503 retries */
     this.retryBudget = new RetryBudget(6, 10000);
+    /** first poll interval (ms) of a background job a request waits for (api/jobs.js; backs off to 2 s) */
+    this.jobPollMs = 500;
   }
 
   /**
@@ -305,7 +315,9 @@ export class ApiClient {
     let entry = this.inflight.get(key);
     if (!entry) {
       const controller = new AbortController();
-      const promise = this._send('GET', path, params, undefined, as, controller.signal)
+      /** @type {Set<(job: any) => void>} */
+      const onJob = new Set();
+      const promise = this._send('GET', path, params, undefined, as, controller.signal, (job) => { for (const fn of onJob) fn(job); })
         .then((v) => {
           if (useCache) this.cache.set(key, v);
           return v;
@@ -313,7 +325,7 @@ export class ApiClient {
         .finally(() => {
           if (this.inflight.get(key) === newEntry) this.inflight.delete(key);
         });
-      const newEntry = { promise, controller, waiters: 0 };
+      const newEntry = { promise, controller, waiters: 0, onJob };
       entry = newEntry;
       this.inflight.set(key, entry);
       // Avoid unhandled rejections when every waiter left.
@@ -322,12 +334,15 @@ export class ApiClient {
     const e = entry;
     e.waiters++;
     const signal = opts.signal;
+    const myJob = opts.onJob;
+    if (myJob) e.onJob.add(myJob);
     return new Promise((resolve, reject) => {
       let done = false;
       const onAbort = () => {
         if (done) return;
         done = true;
         e.waiters--;
+        if (myJob) e.onJob.delete(myJob);
         if (e.waiters <= 0) {
           e.controller.abort();
           if (this.inflight.get(key) === e) this.inflight.delete(key);
@@ -367,8 +382,9 @@ export class ApiClient {
    * @param {any} body
    * @param {'json' | 'binary'} as
    * @param {AbortSignal} [signal]
+   * @param {(job: any) => void} [onJob]
    */
-  async _send(method, path, params, body, as, signal) {
+  async _send(method, path, params, body, as, signal, onJob) {
     if (this.mode === 'mock' && this.mock) {
       try {
         return await this.mock.handle(method, path, toQuery(params), body, signal);
@@ -382,9 +398,20 @@ export class ApiClient {
     const url = this.url(path, params);
     const cls = routeClass(path, method);
     const timeoutMs = this.timeoutMs(cls);
+    let rounds = 0;
     for (let attempt = 0; ; attempt++) {
       try {
-        return await this._sendOnce(method, url, path, body, as, signal, cls, timeoutMs);
+        const v = await this._sendOnce(method, url, path, body, as, signal, cls, timeoutMs);
+        if (!(v instanceof JobPending)) return v;
+        // W32: a sequence-wide result is computed by a background job: poll it, then repeat the request
+        if (++rounds > MAX_ROUNDS) throw new JobError(`still pending after ${MAX_ROUNDS} rounds: ${path}`, v.job, 'job_rounds');
+        const light = this.timeoutMs('light');
+        await awaitJob(v.job, {
+          getStatus: (u, s) => this._sendOnce('GET', `${this.base}${u}`, u, undefined, 'json', s, 'light', light),
+          cancel: (u) => this._sendOnce('POST', `${this.base}${u}`, u, undefined, 'json', undefined, 'light', light),
+          signal, onProgress: onJob, intervalMs: this.jobPollMs,
+        });
+        attempt = -1;
       } catch (err) {
         const e = /** @type {any} */ (err);
         // 503 (backend guard: memory pressure) on a GET: retry after Retry-After, at most twice, never in a storm
@@ -490,7 +517,8 @@ export class ApiClient {
       done.stages = requestStages(done.serverTiming, tHead - t0, now() - tHead);
       if (as === 'binary') return buf;
       if (res.status === 204 || !buf.byteLength) return null;
-      return JSON.parse(new TextDecoder().decode(buf));
+      const parsed = JSON.parse(new TextDecoder().decode(buf));
+      return isJobPending(res.status, parsed) ? new JobPending(parsed.job) : parsed;
     } catch (err) {
       if (timedOut && /** @type {any} */ (err).name === 'AbortError') {
         done.timeout = true;
@@ -509,9 +537,9 @@ export class ApiClient {
     }
   }
 
-  /** POST (not cached). @param {string} path @param {any} body @param {{signal?: AbortSignal}} [o] */
+  /** POST (not cached). @param {string} path @param {any} body @param {{signal?: AbortSignal, onJob?: (job: any) => void}} [o] */
   post(path, body, o = {}) {
-    return this._send('POST', path, undefined, body, 'json', o.signal);
+    return this._send('POST', path, undefined, body, 'json', o.signal, o.onJob);
   }
 
   /** @param {string} path @param {any} body */

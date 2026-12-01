@@ -308,20 +308,41 @@ not help while data is the bottleneck. Order of work (each step measured before 
    model, so 8-16 processes fit in 48 GB. Later, if worth it: batch N with one temporal-memory slot per sequence
    (the model supports per-slot reset; the capture hooks would need per-slot extraction; today the capture refuses
    `batch_size_val > 1`). Acceptance: N sequences take about the time of one.
-4. **Local NVMe mirror of a remote split / split SHAs** (owner idea 2026-11-30: download once, evaluate many times;
-   also removes the repeated reads of the same frames by the validation steps, each its own process). Findings
-   2026-11-30: Loomy ships the converter (`loomy/tools/convert_to_offline_dataset.py`,
-   `convert_dataset_for_offline_use_parallel(partition_id=...)`, CLI `loomy_usecases/ada/tools/
-   convert_to_offline_dataset_partition.py`): it converts a dataset version or ONE partition into the local layout
-   (dataset index + datasets + data lake) that `local_dataset_basepath` reads; it cannot select by split SHA, and its
-   docstring says referenced raw data (images, labels) needs a separate download script (to identify). Plan: resolve
-   the remote index URL / dataset name / version from the config, find the partition(s) holding the split SHA(s) in
-   the index (`split_hash`, `partition_id` columns), convert only those into the cache root, download the raw data,
-   then run with `EVAL_DATA=local LOCAL_DATA_ROOT=<cache>` and the split SHA filter. Needs Azure access to build and
-   verify (A6000). Acceptance: second run without network reads, identical bundles to the remote run.
+4. **Local NVMe mirror of a remote split / split SHAs** 🟡 built 2026-11-30, first run on the A6000 pending
+   (owner idea: download once, evaluate many times; also removes the repeated reads of the validation steps).
+   `gtdebug_capture.mirror` + `commands/16_mirror_split.sh` (dry run by default, `MIRROR_RUN=1` downloads) and
+   `EVAL_DATA=mirror` in `25_eval_capture.sh` / Run Control. Uses the reference's own downloader
+   (`loomy.tools.download_dataset.download_dataset`, as in `loomy_usecases/ada/pipelines/download_ada_dataset.py`):
+   it selects by split hash + partition and copies catalog and raw data. The partition converter was not used (catalog
+   only, no split SHA selection). Filters on the dataset's own recording type (the ADA helper's hard-coded
+   `AdaRecording` filter would be silently ignored and download the whole split). Manifest + lock, reuse when
+   complete, self-check that the capture config points at the mirror. Unverified until it runs against Azure: the
+   remote index columns / latest version, `download_dataset` with a non-Ray pipeline config, the local layout and
+   version the data module reads, the `local_dataset_version.<SPLIT>` dotlist override, time and size. Acceptance
+   still: second run without network reads, bundles identical to the remote run.
 Run Control gets "workers" and "parallel processes" options once 2 and 3 land.
 
-### W32. Stack upgrades from the scale benchmark ⬜ (owner request 2026-11-30: "see if the tools and frameworks we use are modern/advanced enough … upgrade the setup for a hassle-free experience")
+### W32. Stack upgrades from the scale benchmark 🟡 items 1-4 and 6 done 2026-12-01 (owner request 2026-11-30: "see if the tools and frameworks we use are modern/advanced enough … upgrade the setup for a hassle-free experience")
+Done (2026-12-01; measured on the Windows dev box / WSL):
+- **1 Vectorised kernels** (`studies/kernels.py`, `evidence/extraction.py`): all 670 studies on a 60-frame GT
+  sequence 70 s -> 13 s, FP box counts ~25-30x, sensor frame stats ~10x, evidence extraction 35 -> 11 s; results
+  identical (numpy vs stdlib path, `GTWB_NO_NUMPY=1`). Open: `_det_tensor` re-reads tensor files (store I/O).
+- **2 Evidence store on DuckDB + Parquet** (`evidence/parquet_store.py`, default when duckdb is installed, SQLite
+  fallback, `GTWB_EVIDENCE_STORE`): at 10,240 frames query p95 8.1 s -> 0.26 s, store 4.1 GB -> 137 MB, identical
+  results; existing SQLite datasets keep working and are converted on the next materialisation. User SQL now uses
+  DuckDB's dialect. Open: cohort-eval aggregations still in Python (only ~20 % faster); docs still naming
+  `evidence.sqlite` (schemas/evidence_v1.md, EVIDENCE_PLATFORM_DESIGN.md).
+- **3 Sequence-wide results as persisted background jobs** (`jobs/`, `/api/x/jobs/`, `frontend/js/api/jobs.js`,
+  JobsTray): the heavy endpoints answer 202 + job, the UI polls with progress, results are persisted in the derived
+  tier (instant after a restart).
+- **4 CPU work out of the server process** (`parallel.py`, setting `server.offload_cpu`), `TCP_NODELAY` on backend
+  and live server (Linux small requests 44 -> ~1 ms), interactive p50 during a heavy job 79 -> ~1 ms (Windows). The
+  "guard per-run cost" was not the guard: Windows' on-access scan of freshly written manifests (12-18 ms per first
+  open); cold run listing now opens runs on 8 threads (~4 ms/run). Also fixed: a self-deadlock in the RAM registry
+  (RLock), pool workers exit with their parent.
+- **6 RAM budget from the hardware layer** (no pins in config/*.toml; a test guards it): A6000 host 64 GB, 32 GB
+  laptop ~11 GB, 12 GB laptop 4 GB.
+Still open: 5 (compressed point blobs), 7 (GPU point kernels), later items as listed below.
 Evidence: `docs/research/scale_benchmark.md` (tooling `tools/bench/`, raw numbers `tools/bench/results/`). The first
 thing that breaks at production scale is pure-Python per-point / per-frame loops: all studies on one 60-frame GT
 sequence take 96 s. The HTTP server, file formats, SQLite and disk come later. Next: explain FP signatures / clusters

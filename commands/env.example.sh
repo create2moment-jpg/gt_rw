@@ -22,7 +22,9 @@ export LOCAL_SPLIT="TINY_VAL"       # split for the local commands (tiny_test)
 # --- evaluate a checkpoint (25_eval_capture.sh): one capture to look at in the workbench
 # export EVAL_CONFIG="sparse_detection_temporal_1v5r_loomy_trifocal"
 # export EVAL_CHECKPOINT_PATH=""      # default: TRIFOCAL_CHECKPOINT_PATH / GT_CHECKPOINT_PATH by config
-# export EVAL_DATA="remote"           # remote | local
+# export EVAL_DATA="remote"           # remote | local | mirror (a local copy made by 16_mirror_split.sh)
+# export MIRROR_DIR=""                # EVAL_DATA=mirror: this mirror folder (default: the newest complete mirror
+                                      # for EVAL_CONFIG / EVAL_SPLIT / SPLIT_SHA under MIRROR_ROOT)
 # export EVAL_SPLIT="TEST"            # local test data: TINY_VAL
 # export EVAL_SEQUENCES="1"
 # export EVAL_FRAMES="20"
@@ -30,6 +32,13 @@ export LOCAL_SPLIT="TINY_VAL"       # split for the local commands (tiny_test)
 # export EVAL_WORKERS="8"             # DataLoader workers (default 0); sequence order is kept; needs EVAL_FRAMES
 # export EVAL_PARALLEL="4"            # captures at once, each on its own share of the recordings (default 1)
 # export SENSOR_WORKERS="8"           # the same for the sensor exports 51 / 52
+
+# --- local mirror of a remote split / split SHAs (16_mirror_split.sh; model env + Azure; W33 step 4)
+# export MIRROR_CONFIG="sparse_detection_temporal_1v5r_loomy_trifocal"   # default EVAL_CONFIG; split: REMOTE_SPLIT
+# export MIRROR_RUN=1                 # download (default: dry run that prints what would be downloaded)
+# export MIRROR_ALL=1                 # allow mirroring a whole split (no SPLIT_SHA; can be terabytes)
+# export MIRROR_ROOT="/nvme/gt_workbench/data_mirror"   # default <workspace>/artifacts/data_mirror (git-ignored)
+# export MIRROR_CONCURRENCY="16"      # parallel downloads inside Loomy (default 4)
 
 # --- sensor-only commands (no checkpoint)
 export SENSOR_CONFIG="sparse_detection_temporal_1v5r_loomy_trifocal"   # or sparse_detection_temporal_ground_truth_loomy

@@ -249,7 +249,32 @@ objects (profiled: ~10 ms per `open` of a new file); a restarted process reads a
 per-switch cost after a restart is the raw point decode + JSON serialisation of ~10 MB of float32 columns, not the
 derived computation. Linux target (NVMe, 128 GB) not measured here.
 
+## Background jobs of sequence-wide results (W32 item 3) 🟢
+Run summary, tracks, explain FP signatures / clusters and studies no longer run inside an HTTP request against its
+deadline (the 504s of docs/research/scale_benchmark.md). `backend/gtdebug_backend/jobs/`:
+- **Job** = (kind, run, params), content key = input hash + params + code version (`resources/persist.py`); same key =
+  same job (a second request joins it). Runs in a daemon thread (`jobs.concurrent`, default 2), chunked per sequence
+  (`jobs.chunk_frames`, default 120 frames; studies: one unit per study), batches on the process pool
+  (`parallel.map_units`) when more than one worker is configured, each batch under a guard background-job token
+  (`jobs.chunk_deadline_s`, `guard.pace` pauses it under memory pressure).
+- **Resumable**: every finished chunk is written to the derived tier at once; a cancelled job or a restarted server
+  continues from them (studies share the per-study `studies.results` objects with `run_studies`).
+- **Result** persisted in the derived tier (signatures under the same `explain.signatures` key the explain cache reads)
+  and kept in the registered RAM LRU `jobs.results`; after a restart the first request is a disk read.
+- **HTTP**: a ready result answers 200 at once; else the request waits at most `wait` s (query `wait=` / body `"wait"`,
+  default `jobs.wait_s` = 2 s, capped by `jobs.max_wait_s` and the guard deadline) and answers **202**
+  `{status: "pending", job: {id, state, progress {done, total, sequences_done, sequences_total, resumed}, eta_s,
+  status_url, cancel_url}}`. `GET /api/x/jobs[/{id}]`, `POST /api/x/jobs/{id}/cancel` (or `DELETE`). `force=1` reruns.
+- **Frontend**: `js/api/jobs.js` (`withJobs` / `awaitJob`: poll 0.5 → 2 s, then repeat the request) used by the API
+  client and the explain / insights clients; `components/JobsTray.js` shows a LongOp row (progress, Cancel) per job.
+
+Measured (dev box, synth_real = 1 GT sequence of 60 frames, 1 worker, chunks of 20 frames): request answers in
+< 0.1 s (202) instead of blocking; job wall time summary 1.2 s, FP signatures 18.8 s, all 670 studies 30-79 s (other
+CPU load on the box); **after a restart** summary 0.04 s, signatures 0.05-0.09 s, studies 0.13-0.15 s (disk tier).
+
 ## Tests
+`tests/backend/test_jobs.py` (W32 jobs: keys, resume after a simulated restart, cancel, failure, forced rerun, kinds
+equal to the synchronous code, HTTP 202 → poll → 200, persisted result after restart), `tests/frontend/test_jobs.js`,
 `tests/backend/test_resources.py` (config, DiskCache incl. interruption + resume in a killed subprocess, two-process
 access, cross-process lock, LRU / quota / pin / gc / min_free with a fake disk probe, integrity, sources, prefetch),
 `tests/backend/test_resources_api.py` (HTTP contract, refusal, clear scopes, runs listing),

@@ -10,12 +10,13 @@ import threading
 import unittest
 
 from helpers import WS, fixture_runs, synth_runs, tmpdir
+from test_evidence import store_digest
 from test_explain import X_ARGS, X_NOGT_ARGS, explain_runs
 from gtdebug_backend.analysis import analyze_frame, params_from_query
 from gtdebug_backend.evidence.cli import validate
 from gtdebug_backend.evidence.domain import MatchConfig
-from gtdebug_backend.evidence.materialize import MaterializeRequest, db_path, materialize, read_manifest
-from gtdebug_backend.evidence.stores import ReadOnlySQLQueryEngine
+from gtdebug_backend.evidence.materialize import MaterializeRequest, dataset_dir, db_path, materialize, read_manifest
+from gtdebug_backend.evidence.stores import duckdb_available, open_query_engine
 from gtdebug_backend.explain.diff import FLIPS, align, diff_traces, trace_diff
 from gtdebug_backend.explain.signature import SIGNATURE_VERSION, batch_signatures, signature_cache, signature_from_trace
 from gtdebug_backend.explain.similarity import (DEFAULT_WEIGHTS, cluster, distance, find_similar, parse_weights,
@@ -216,8 +217,7 @@ class SignatureMaterialisationTests(unittest.TestCase):
                                                                 "runs_dir": cls.runs, "match_configs": [MatchConfig()],
                                                                 "signatures": True, **kw})
         cls.rep = materialize(cls.req())
-        cls.db = db_path(cls.ev, "xsig")
-        cls.q = ReadOnlySQLQueryEngine(cls.db)
+        cls.q = open_query_engine(dataset_dir(cls.ev, "xsig"))
 
     def test_rows_and_stage(self):
         st = {s["stage"]: s for s in self.rep["stages"]}
@@ -256,11 +256,11 @@ class SignatureMaterialisationTests(unittest.TestCase):
         self.assertIn("factors", js)
 
     def test_rerun_is_cached_and_byte_identical(self):
-        h0 = (sha(self.db), sha(os.path.join(self.ev, "xsig", "manifest.json")))
+        h0 = (store_digest(self.ev, "xsig"), sha(os.path.join(self.ev, "xsig", "manifest.json")))
         rep = materialize(self.req())
         self.assertEqual(rep["computed_stages"], 0)
         self.assertTrue(all(s["status"] == "cached" for s in rep["stages"]))
-        self.assertEqual(h0, (sha(self.db), sha(os.path.join(self.ev, "xsig", "manifest.json"))))
+        self.assertEqual(h0, (store_digest(self.ev, "xsig"), sha(os.path.join(self.ev, "xsig", "manifest.json"))))
         dry = materialize(self.req(dry_run=True, signature_threshold=0.5))
         st = {s["stage"]: s["status"] for s in dry["stages"]}
         self.assertEqual(st["sig:x:greedy_center_bev-d2-s0.3-ca"], "would_compute")
@@ -278,12 +278,24 @@ class SignatureMaterialisationTests(unittest.TestCase):
 
     def test_old_store_without_table_validates(self):
         ev = os.path.join(tmpdir(), "evidence")
-        materialize(MaterializeRequest(runs=["x"], dataset_version="old", evidence_dir=ev, runs_dir=self.runs))
+        materialize(MaterializeRequest(runs=["x"], dataset_version="old", evidence_dir=ev, runs_dir=self.runs,
+                                       store="sqlite"))
         conn = sqlite3.connect(db_path(ev, "old"))
         conn.execute("DROP TABLE fp_signature")
         conn.commit()
         conn.close()
         self.assertTrue(validate(ev, "old")["ok"])
+        if not duckdb_available():
+            return
+        materialize(MaterializeRequest(runs=["x"], dataset_version="oldp", evidence_dir=ev, runs_dir=self.runs,
+                                       store="duckdb"))
+        cat_path = os.path.join(dataset_dir(ev, "oldp"), "parquet", "_catalog.json")
+        with open(cat_path, encoding="utf-8") as f:
+            cat = json.load(f)
+        del cat["tables"]["fp_signature"]
+        with open(cat_path, "w", encoding="utf-8") as f:
+            json.dump(cat, f)
+        self.assertTrue(validate(ev, "oldp")["ok"])
 
 
 class TraceDiffTests(unittest.TestCase):
@@ -388,7 +400,8 @@ class PopulationRouteTests(unittest.TestCase):
 
     def get(self, path, status=200):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=300)
-        c.request("GET", "/api/x/explain" + path)
+        # W32: signatures / clusters are background jobs; this caller waits for them (bounded wait=, else 202)
+        c.request("GET", "/api/x/explain" + path + ("&" if "?" in path else "?") + "wait=280")
         r = c.getresponse()
         data = r.read()
         c.close()

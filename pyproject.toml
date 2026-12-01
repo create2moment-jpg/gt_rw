@@ -8,6 +8,7 @@ description = "GT Research Workspace: debugging workbench for the GT model"
 requires-python = ">=3.12"
 dependencies = [
     "deltalake==1.7.0",
+    "duckdb==2.0.1",
     "numpy>=2.5.5",
     "pyarrow==26.0.1",
 ]

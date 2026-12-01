@@ -7,7 +7,7 @@ Not "the model scores 0.92" but **which objects, scenes, sensor conditions and t
 - Did model B fix the misses of model A on post-occlusion frames, and is the difference significant?
 
 ## How it works
-1. **Materialise once per dataset version.** Bundles (runs) are turned into a versioned SQLite evidence store: scene, frame, object and track state (dataset-derived, model-independent), predictions per model, versioned matches, canonical evaluation records and FP forensics. Unchanged stages are never recomputed (content hashes + versions).
+1. **Materialise once per dataset version.** Bundles (runs) are turned into a versioned evidence store (Parquet files queried with DuckDB; SQLite as the fallback, see [Storage](#storage-duckdb--parquet-and-sqlite)): scene, frame, object and track state (dataset-derived, model-independent), predictions per model, versioned matches, canonical evaluation records and FP forensics. Unchanged stages are never recomputed (content hashes + versions).
 2. **Query.** Arbitrary populations are SQL predicates over the stored state; no inference or matching is rerun.
 3. **Evaluate a cohort.** Recall, precision, localisation/velocity/yaw/size errors and tracking continuity per model with Wilson 95 % intervals, on the identical population for every model (population sha256 shown), plus an exact McNemar test on the paired GT boxes.
 4. **FP forensics.** Categories (instantaneous, persistent, ghost track, duplicate), the eight FP hypotheses, concentrations by context (lift over the overall FP rate) and representative cases with deep links into the workbench.
@@ -40,7 +40,7 @@ Add `--signatures` to also materialise `fp_signature` (FP backtrace signature + 
 Bundles of schema 1.0–1.2. Without GT the state tables are empty and metrics say so. Sensor columns (`lidar_points_in_gt_box`, `radar_points_in_gt_box`, RCS, Doppler residual, points in predicted boxes, `sensor_disagreement`) need schema-1.2 point tensors (`s0.<sensor>.points`, e.g. synthetic `--sensors` runs or a `--no-model` sensor export); otherwise they are NULL. Ego motion needs `ego_pose`; FoV flags need camera calibration in the frames.
 
 ## Limits
-- **Storage:** SQLite (stdlib) behind store interfaces; DuckDB/Parquet can replace it without touching extraction, matching, evaluation or analysis (see below). Analysis loads populations into Python; fine for ~48 000 frames on a workstation, not for much more.
+- **Storage:** DuckDB + Parquet by default, SQLite (stdlib) as the fallback, behind the same store interfaces (see below). Analysis loads populations into Python; fine for ~48 000 frames on a workstation, not for much more.
 - **Matching:** one strategy (`greedy_center_bev`, mirrors the reference); class-aware or agnostic, any distance/score threshold. No Hungarian/IoU matcher, no AP curves (the curve-based metrics stay in Overview/evil).
 - **Occlusion** is a geometric BEV proxy, not a label; `visible` is "in a camera FoV or has lidar points".
 - **Tracking continuity** is computed from frame-level matches (MT/PT/ML, fragmentation, ID switches as in `tracks.py`); it is not motmetrics/HOTA.
@@ -48,8 +48,44 @@ Bundles of schema 1.0–1.2. Without GT the state tables are empty and metrics s
 - **Concentrations** are correlations (lift), not causes. Quartile bins are used for features without natural edges.
 - Materialisation over HTTP is limited to runs the backend already lists.
 
-## Moving to DuckDB / Parquet
-Replace `stores.py` only: write each stage's rows to Parquet partitions (`<dv>/<table>/stage=<key>/part.parquet`) and implement `ReadOnlySQLQueryEngine` with DuckDB (read-only connection, `enable_external_access=false`, statement-type check). The SQL used by `analysis.py` is plain (SELECT/JOIN/IN sub-selects) and should run unchanged on DuckDB; some examples use SQLite idioms (`AVG(status = 'TP')`, `abs()` on NULL) that may need a `CAST(... AS INT)`. The stage keys and manifest stay the same, so caches carry over conceptually and the evidence can move to shared Azure storage.
+## Storage: DuckDB + Parquet and SQLite
+Two implementations of the same store interface (`evidence/stores.py`, `evidence/parquet_store.py`; W32 item 2);
+extraction, matching, evaluation, enrichment and analysis do not know which one runs.
+
+| | DuckDB + Parquet (default) | SQLite (fallback) |
+|---|---|---|
+| Files | `artifacts/evidence/<dv>/parquet/`: `_catalog.json` + zstd Parquet per table and partition | `artifacts/evidence/<dv>/evidence.sqlite` |
+| Partitions | dataset tables: one; `prediction`, `model_frame`: per model; `match`, `evaluation_record`, `fp_forensics`, `fp_signature`: per (model, match config); small tables rewritten whole | one file |
+| Atomic stage | new files, then `_catalog.json` replaced (write, fsync, rename); unlisted files are deleted by the next writer | one SQLite transaction |
+| Writers | one per dataset version (`parquet/.lock`, waits up to 60 s) | SQLite file lock |
+| Reads | in-memory DuckDB per dataset version, cached per catalog version (RAM registry `evidence.duckdb`), a view per table | fresh read-only connection per query |
+
+- **Choice:** `$GTWB_EVIDENCE_STORE` = `auto` (default: DuckDB when `duckdb` and `pyarrow` are importable, else SQLite) |
+  `duckdb` | `sqlite`; per run `materialize --store ...` or `MaterializeRequest.store`. A query uses whatever store the
+  dataset version has on disk. Materialising a dataset version that exists in the other format copies it over first
+  (one transaction; the old files are then deleted), so its stage caches carry over: nothing is recomputed.
+- **Read-only user SQL on DuckDB:** the same text check as SQLite, DuckDB's parser must see exactly one SELECT, file
+  access outside the dataset's `parquet/` directory, extensions and configuration changes are off
+  (`enable_external_access = false`, `allowed_directories`, `lock_configuration = true`), plus timeout and row limit.
+- **SQL dialect:** the DuckDB engine is set up like SQLite where they differ: integer division (`7 / 2 = 3`), NULLs
+  first in ascending order, comparison results returned as 0/1, "no such column" errors worded as in SQLite.
+  Remaining differences: DuckDB has no `AVG()` over a comparison (write `AVG(CAST(status = 'TP' AS INT))`),
+  `CAST(x AS INT)` rounds (use `CAST(trunc(x) AS INT)`; the SQLite engine provides `trunc` too), `LIKE` is case
+  sensitive, non-aggregated columns must be in `GROUP BY`, and rows without `ORDER BY` can come back in another
+  order. The examples are written in the common subset; the tests run every example, cohort-eval and forensics on
+  both stores and require identical results.
+- **Measured** (synthetic_v1 store doubled up to 10,240 frames, every example + 6 cohort-evals, Windows dev box):
+
+| frames | SQLite MB | Parquet MB | query p95 SQLite / DuckDB ms | query max SQLite / DuckDB ms | cohort-eval p95 SQLite / DuckDB ms |
+|---|---|---|---|---|---|
+| 80 | 29 | 3 | 32 / 26 | 168 / 35 | 82 / 98 |
+| 640 | 245 | 14 | 279 / 38 | 1,304 / 40 | 215 / 261 |
+| 2,560 | 1,003 | 42 | 1,411 / 82 | 5,030 / 97 | 907 / 743 |
+| 10,240 | 4,112 | 137 | 8,097 / 262 | 53,572 / 270 | 3,860 / 3,068 |
+
+  Queries stay interactive (p95 0.26 s at 10k frames, 31x faster than SQLite; 30x smaller files). Cohort-eval
+  gains only ~20 %: it loads the population into Python (`analysis.py`), which now dominates. A first query after a
+  new materialisation builds the DuckDB views (p95 ~0.1-0.3 s). Each query costs ~2 ms fixed overhead (SQLite 0.2 ms).
 
 ## Related
 - `schemas/evidence_v1.md` (tables, columns, units, versions), `backend/gtdebug_backend/evidence/` (code), `backend/gtdebug_backend/ext/evidence.py` (routes)

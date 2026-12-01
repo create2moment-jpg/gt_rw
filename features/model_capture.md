@@ -38,6 +38,56 @@ How do I record a real model run (predictions plus internals: per-layer predicti
 least 7 characters). The filter wraps each task iterator's own recording filter (`gtdebug_capture/split_filter.py`),
 logs the recording counts before and after, and records the SHAs in the manifest (`source.split_shas`).
 
+### Local mirror of a remote split (W33 step 4) - NOT YET RUN AGAINST AZURE
+Download the recordings of some split SHAs (or a whole split) once to a local disk, then run every capture and
+validation step on that copy instead of reading Azure again. `gtdebug_capture/mirror.py`, model environment:
+```bash
+python -B -m gtdebug_capture.mirror --config_name <cfg> --split TEST --split_sha a1b2c3d          # dry run (default)
+python -B -m gtdebug_capture.mirror --config_name <cfg> --split TEST --split_sha a1b2c3d --run    # download
+python -B -m gtdebug_capture.run_capture ... --data_root <mirror> --dataset_name <name> --split_sha a1b2c3d
+```
+- **Which dataset:** the config is built with the capture's own `run_capture.build_config`
+  (`use_local_dataset=False`); the mirror reads the remote fields `dataset_basepath`, `dataset_name` and
+  `dataset_version[<split>]` of `loomy_data_config` and forms the index `<basepath>/<usage>/dataset_index` and the
+  dataset `<name>_<usage>` with the reference's `get_dataset_index_location` / `get_dataset_name`
+  (`xtorch_common/datasets/loomy/dataset.py:22-35`). A `None` version means the latest in the index.
+- **Which recordings:** the remote recordings table (`get_all_recordings_metadata`: `split_hash`, `partition_id`)
+  gives the partitions of the requested SHAs (prefixes resolved to full split hashes). Without `--split_sha` the whole
+  split is mirrored, which needs `--all` (it can be terabytes).
+- **How it downloads:** `loomy.tools.download_dataset.download_dataset`, the body of the reference's ADA downloader
+  (`loomy_usecases/ada/pipelines/download_ada_dataset.py`). It copies the catalog and the raw data (images, point
+  clouds, labels) into `<mirror>/data_lake` and rewrites the storage locations, filtered by `split_hash`, restricted
+  to one source partition when all recordings sit in one. The filter uses the dataset's own recording type from the
+  index (the ADA tool hard-codes `AdaRecording`, and Loomy silently ignores a filter for a type the index does not
+  hold, which would download the whole split). Loomy's offline converter (`loomy/tools/convert_to_offline_dataset.py`)
+  is not used: per partition it only converts the catalog and expects the raw data in the local data lake already,
+  and it cannot select split SHAs.
+- **Where:** `<root>/<name>_<usage>/v<version>/<all | sha-<hash of the SHAs>>/` (root: `--root`,
+  `$GTDEBUG_MIRROR_ROOT`, default `artifacts/data_mirror/`, git-ignored). `--out` picks a folder. Never inside the
+  reference. The catalog holds absolute paths into the data lake: do not move a mirror, make a new one.
+- **Manifest** `mirror_manifest.json`: request (config, split, SHAs, overrides), remote index / dataset / version,
+  recording type, partitions and recordings, the download call, the local index / version / recordings, the capture
+  options, the self-check, state (`running` / `complete` / `failed`), times, host. A second call with the same
+  request finds a complete manifest and downloads nothing; a lock file stops two runs writing one mirror.
+- **After the download** the mirror checks that every requested split hash is in the local index (warns about
+  extra ones) and builds the capture config again with the mirror's capture options to confirm that
+  `get_effective_dataset_basepath / name / version` now point at the mirror.
+- **Capture options:** `--data_root <mirror> --dataset_name <name>`, plus
+  `--overrides loomy_data_config.local_dataset_version.<SPLIT>=<N>` only when the config's own local version would
+  not pick the mirror's version (a config without `local_dataset_version` falls back to the REMOTE version numbers).
+  `--capture-args <mirror>` prints them; `--capture-args-for --config_name X --split S [--split_sha ...]` finds the
+  newest complete mirror covering those SHAs; `--find` lists mirrors. These three are stdlib only.
+- Commands: `commands/16_mirror_split.sh` (dry run; `MIRROR_RUN=1` downloads) and `EVAL_DATA=mirror` in
+  `commands/25_eval_capture.sh`.
+
+**Unverified until it runs on the A6000 with Azure access** (written from reading the reference; the tests use
+fakes): the Loomy calls themselves (`get_dataset_metadata`, `get_all_recordings_metadata` on the remote index,
+`download_dataset` with a non-Ray `PipelineConfig`, the local index version, the `StorageConfig` input data lake
+value, which the downloader should not read), that the local layout is what the data module reads, that the
+`local_dataset_version.<SPLIT>` dotlist override with an enum key merges into the config, download time and disk
+size (the index has no byte sizes), and the backlog acceptance: a second capture without network reads and bundles
+identical to the remote run.
+
 ## Explain capture (schema 1.3)
 `--level explain` (= `detailed` + all flags) or individual flags add the internals needed to trace an FP backwards:
 - `--explain-logits`: raw logits, top-k funnel (rank, kept, output index), memory selection (boost, kept-by-boost), track decisions.

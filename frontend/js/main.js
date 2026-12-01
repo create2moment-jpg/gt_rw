@@ -27,6 +27,7 @@ import { monitor, installMonitor, p50p95 } from './core/monitor.js';
 import { frameBuffer } from './core/frameBuffer.js';
 import { netEvents } from './api/client.js';
 import { ProgressBar } from './components/ProgressBar.js';
+import { mountJobsTray } from './components/JobsTray.js';
 import { mountHealth } from './components/AdvisoryTray.js';
 
 /** @typedef {import('./tabs/registry.js').AppContext} AppContext */
@@ -185,6 +186,7 @@ async function boot() {
   );
   const progressBar = new ProgressBar(topbar, { bus, store, before: modeBadge, enabled: () => settings.get('appearance.progress_bar', true) !== false });
   void progressBar;
+  mountJobsTray(document.body);   // W32: progress + Cancel of background jobs (summary, tracks, FP signatures, studies)
 
   /** @type {any[]} */
   let runs = [];

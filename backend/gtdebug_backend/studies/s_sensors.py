@@ -231,9 +231,13 @@ def fp_box_counts(run_path: str, run_key: str, tensor: str, ix: int, iy: int, it
 
 
 def _fp_box_counts(run, tensor: str, ix: int, iy: int, items: list) -> list:
-    """[[count per box] or None (no tensor) for (seq, index, boxes) in items]; boxes = (x, y, l, w, yaw)."""
+    """[[count per box] or None (no tensor) for (seq, index, boxes) in items]; boxes = (x, y, l, w, yaw).
+
+    numpy kernel (kernels.fp_box_counts_frame) when numpy is enabled, the stdlib loop otherwise; identical counts."""
     from ..geometry import point_in_box_bev
     from ..guard import pace
+    from . import kernels
+    use_np = kernels.enabled()
     res = []
     for k, (seq, index, boxes) in enumerate(items):
         pace(frames=k)
@@ -242,6 +246,10 @@ def _fp_box_counts(run, tensor: str, ix: int, iy: int, items: list) -> list:
             res.append(None)
             continue
         K, F = t.shape
+        if use_np:
+            a = kernels.view(t).reshape(K, F)
+            res.append(kernels.fp_box_counts_frame(a[:, ix], a[:, iy], boxes))
+            continue
         d = t.data
         cs = []
         for bx, by, bl, bw, byaw in boxes:

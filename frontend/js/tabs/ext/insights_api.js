@@ -4,6 +4,7 @@
  * with the backend envelope message, status and code.
  */
 import { ApiError } from '../../api/client.js';
+import { fetchJobOps, withJobs } from '../../api/jobs.js';
 
 /** @param {Record<string, any> | null | undefined} params */
 function qs(params) {
@@ -20,24 +21,31 @@ export class InsightsApi {
     this.fetch = fetchImpl || ((/** @type {any} */ u, /** @type {any} */ o) => fetch(u, o));
   }
 
-  /** @param {string} method @param {string} path @param {any} [body] */
-  async req(method, path, body) {
+  /**
+   * One request; a 202 (POST run: a W32 background job) is polled until done and the request repeated (api/jobs.js).
+   * @param {string} method @param {string} path @param {any} [body]
+   * @param {{signal?: AbortSignal, onJob?: (job: any) => void, cancelOnAbort?: boolean}} [o]
+   */
+  async req(method, path, body, o = {}) {
     const url = `${this.base}/api/x/insights/${path}`;
-    const res = await this.fetch(url, {
-      method, headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
-    const text = await res.text();
-    /** @type {any} */ let data = null;
-    try { data = text ? JSON.parse(text) : null; } catch { data = null; }
-    if (!res.ok) {
-      const env = data && data.error ? data.error : null;
-      const err = new ApiError(env ? env.message : `${res.status} ${res.statusText}`, res.status, url);
-      err.code = env ? env.code : null;
-      /** @type {any} */ (err).details = env ? env.details : null;
-      throw err;
-    }
-    return data;
+    const send = async () => {
+      const res = await this.fetch(url, {
+        method, headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+        body: body !== undefined ? JSON.stringify(body) : undefined, signal: o.signal,
+      });
+      const text = await res.text();
+      /** @type {any} */ let data = null;
+      try { data = text ? JSON.parse(text) : null; } catch { data = null; }
+      if (!res.ok) {
+        const env = data && data.error ? data.error : null;
+        const err = new ApiError(env ? env.message : `${res.status} ${res.statusText}`, res.status, url);
+        err.code = env ? env.code : null;
+        /** @type {any} */ (err).details = env ? env.details : null;
+        throw err;
+      }
+      return { status: res.status, body: data };
+    };
+    return withJobs(send, { ...fetchJobOps(this.fetch, this.base), signal: o.signal, onProgress: o.onJob, cancelOnAbort: o.cancelOnAbort });
   }
 
   studies() { return this.req('GET', 'studies'); }
@@ -46,8 +54,8 @@ export class InsightsApi {
   config() { return this.req('GET', 'config'); }
   /** @param {string} run @param {string | null} [runB] */
   applicable(run, runB) { return this.req('GET', `applicable/${encodeURIComponent(run)}${qs({ run_b: runB && runB !== run ? runB : null })}`); }
-  /** @param {any} body */
-  run(body) { return this.req('POST', 'run', body); }
+  /** @param {any} body @param {{signal?: AbortSignal, onJob?: (job: any) => void, cancelOnAbort?: boolean}} [o] */
+  run(body, o) { return this.req('POST', 'run', body, o); }
   /** @param {string} run @param {string | null} runB @param {Record<string, any>} [params] */
   results(run, runB, params) { return this.req('GET', `results/${encodeURIComponent(run)}${qs({ run_b: runB && runB !== run ? runB : null, ...params })}`); }
   /** @param {string} run @param {string | null} runB @param {Record<string, any>} [params] */
