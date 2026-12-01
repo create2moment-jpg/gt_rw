@@ -14,6 +14,15 @@ one or more interventions, and you get the new head output plus a diff against t
 | `synthetic` (default) | in the workbench backend, any run with per-layer scores | additive logit model per slot, reconstructed from the bundle (`x.ablate_score`, `q.layer.contrib`, update deltas) as in `tools/synth/explain_synth.py`. Effects are plausible and consistent with the captured evidence, but they are **not measurements** (results are tagged *hypothesis*). |
 | `model` | the model machine, `adapters/live` (`run_live_server`) | the real model: head-only replay from cached `FusionHeadInput` (encoders run once), reusing the capture's attribution replay. Results are measurements. The backend proxies to it (`config/live.toml`, localhost only). |
 
+## Starting the model server (A6000)
+
+1. Evaluate a checkpoint (`sh commands/25_eval_capture.sh`, or Run Control **Evaluate a checkpoint**) on the
+   sequences / frames you want to question.
+2. Start the server with the same settings: `sh commands/26_live_server.sh` (Run Control **What-if model server**;
+   the `EVAL_*` / `SPLIT_SHA` variables are shared). It runs until stopped.
+3. In the workbench pick the eval run, open the **What-if** tab and choose **engine: model server**. Opening a
+   session runs the encoders once for its frames; every intervention after that re-runs only the head.
+
 ## Using the tab
 
 1. Pick a run and frame as usual; the tab follows the global selection. Coming from **FP Backtrace**, the selected

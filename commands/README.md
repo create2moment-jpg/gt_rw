@@ -139,6 +139,21 @@ that 0 and N workers give identical bundles in S2).
 EVAL_SEQUENCES=3 EVAL_FRAMES=40 SPLIT_SHA=a1b2c3d sh commands/25_eval_capture.sh
 ```
 
+## Head-only recompute: the What-if model server
+
+`26_live_server.sh` (GPU, checkpoint) starts the What-if model server (W19). It caches the head inputs of the chosen
+sequences / frames (the encoders run once per frame), and then the What-if tab with **engine: model server** re-runs
+only the fusion head for each intervention (drop / scale a sensor or map, clear memory, move or inject a query,
+threshold / top-k / memory size, ego motion / Δt). It takes the same `EVAL_*` and `SPLIT_SHA` settings as
+`25_eval_capture.sh`, so its sequence names match an eval run with the same settings: open that run in What-if.
+It runs until stopped (Ctrl-C, or ■ in Run Control). `LIVE_PORT` (default 8790, must match `config/live.toml`),
+`LIVE_CACHE_DEVICE` (auto / cpu / cuda), `LIVE_PRECISION` (auto / config / bf16 / fp16 / fp32).
+
+```sh
+EVAL_SEQUENCES=3 EVAL_FRAMES=40 sh commands/25_eval_capture.sh    # the run to look at
+EVAL_SEQUENCES=3 EVAL_FRAMES=40 sh commands/26_live_server.sh     # then What-if, engine: model server
+```
+
 ## Only some Loomy splits: split SHA
 
 In a Loomy dataset index every recording has a `split_hash`, the split SHA that the Loomy browser and exports show.
