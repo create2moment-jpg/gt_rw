@@ -117,3 +117,74 @@ export function logLineKind(line) {
 export function busyGpu(rows) {
   return (rows || []).find((r) => r.gpu && statusInfo(r.status).live) || null;
 }
+
+// ------------------------------------------------------------------ run manager (Runs table)
+/** Status groups of the filter chips. */
+export const RUN_FILTERS = [
+  { id: 'all', label: 'All', test: () => true },
+  { id: 'live', label: 'Running', test: (/** @type {string} */ s) => ['running', 'stopping', 'starting'].includes(s) },
+  { id: 'ok', label: 'Finished', test: (/** @type {string} */ s) => s === 'ok' },
+  { id: 'failed', label: 'Failed', test: (/** @type {string} */ s) => s === 'failed' || s === 'lost' },
+  { id: 'stopped', label: 'Stopped', test: (/** @type {string} */ s) => s === 'interrupted' || s === 'stopped' },
+];
+
+/** @param {any[]} rows @returns {Record<string, number>} */
+export function statusCounts(rows) {
+  /** @type {Record<string, number>} */ const out = {};
+  for (const f of RUN_FILTERS) out[f.id] = (rows || []).filter((r) => f.test(r.status)).length;
+  return out;
+}
+
+/** Filter by status group and free text (title, run name, script, exported run, captures). @param {any[]} rows @param {{q?: string, status?: string}} o */
+export function filterRuns(rows, o = {}) {
+  const f = RUN_FILTERS.find((x) => x.id === (o.status || 'all')) || RUN_FILTERS[0];
+  const words = String(o.q || '').toLowerCase().split(/\s+/).filter(Boolean);
+  return (rows || []).filter((r) => {
+    if (!f.test(r.status)) return false;
+    if (!words.length) return true;
+    const hay = [r.title, r.name, r.script, r.export_run, ...(r.captures || []), r.status].filter(Boolean).join(' ').toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+}
+
+/** @param {any[]} rows @param {string} key started | title | status | time @param {'asc' | 'desc'} dir @param {number} now */
+export function sortRuns(rows, key, dir, now) {
+  const val = (/** @type {any} */ r) => (key === 'title' ? String(r.title || '').toLowerCase()
+    : key === 'status' ? String(r.status || '') : key === 'time' ? (runElapsed(r, now) ?? -1) : (r.started ?? 0));
+  const s = dir === 'asc' ? 1 : -1;
+  return [...(rows || [])].sort((a, b) => {
+    const x = val(a), y = val(b);
+    if (x < y) return -s;
+    if (x > y) return s;
+    return String(b.name).localeCompare(String(a.name));   // stable: newest name first
+  });
+}
+
+/** "just now", "5 min ago", "2 h ago", "yesterday", "3 d ago". @param {number | null | undefined} t epoch s @param {number} now epoch s */
+export function relTime(t, now) {
+  if (!t) return '—';
+  const d = Math.max(0, now - t);
+  if (d < 45) return 'just now';
+  if (d < 3600) return `${Math.round(d / 60)} min ago`;
+  if (d < 86400) return `${Math.round(d / 3600)} h ago`;
+  if (d < 2 * 86400) return 'yesterday';
+  return `${Math.round(d / 86400)} d ago`;
+}
+
+/** Fraction done from the capture's "frame k/N" line, else null. @param {any} row */
+export function progressFrac(row) {
+  const m = /frame (\d+)\/(\d+)/.exec(String((row && row.progress_line) || ''));
+  if (!m) return null;
+  const k = Number(m[1]), n = Number(m[2]);
+  return n > 0 ? Math.max(0, Math.min(1, k / n)) : null;
+}
+
+/** @param {number | null | undefined} b */
+export function fmtSize(b) {
+  if (b === null || b === undefined || !Number.isFinite(b)) return '—';
+  if (b < 1024) return `${b} B`;
+  const u = ['KB', 'MB', 'GB', 'TB'];
+  let v = b / 1024, i = 0;
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${u[i]}`;
+}

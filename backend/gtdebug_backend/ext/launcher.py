@@ -14,6 +14,9 @@ Routes
                                    then SIGKILL (in the background); never the workbench's own group
   GET  processes                   output of commands/95_processes.sh (every process of this workspace)
   POST processes/stop_stale        95_processes.sh stop stale
+  GET  size?run=<name>             run folder and produced data with sizes (what a delete would remove)
+  POST rerun                       {"run", "force"} -> the run's command again with the same options
+  POST delete                      {"runs": [...], "include_data": false, "dry_run": true} -> what is / would be removed
   POST open_capture                {"run", "capture"} -> a validation capture becomes a workbench run (a link
                                    artifacts/runs/<work folder>.<capture>) -> {"run_id"}
 
@@ -112,11 +115,18 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
         return ExtResponse(200, data, ctype)
     if route == "processes" and read:
         return lc.processes("list")
+    if route == "size" and read:
+        return lc.run_sizes(str(query.get("run") or ""))
     if method != "POST":
         raise NotFound(f"no route {method} /api/x/launcher/{route}")
     b = _body(body)
     if route == "preview":
         return lc.preview(str(b.get("command") or ""), b.get("params") or {})
+    if route == "delete":   # files only: no POSIX needed, but only on a loopback-bound server (or explicitly allowed)
+        if not _bound_loopback(app) and os.environ.get("GTWB_ALLOW_LAUNCH") != "1":
+            raise Forbidden("deleting runs needs a loopback-bound workbench (or GTWB_ALLOW_LAUNCH=1)")
+        return lc.delete(b.get("runs") or [], include_data=b.get("include_data") is True,
+                         dry_run=b.get("dry_run") is not False)
     ok, why = launch_allowed(app)
     if not ok:
         raise Forbidden(why)
@@ -128,4 +138,7 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
         return lc.processes("stop_stale")
     if route == "open_capture":
         return lc.open_capture(str(b.get("run") or ""), str(b.get("capture") or ""))
+    if route == "rerun":
+        return lc.rerun(str(b.get("run") or ""), force=b.get("force") is True)
+
     raise NotFound(f"no route POST /api/x/launcher/{route}")

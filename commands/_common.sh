@@ -8,6 +8,9 @@
 #     run_validation ARGS...   tools/validate/run_validation.sh with the chosen python
 #     capture ARGS...          adapters/capture run_capture in the model environment (reference on PYTHONPATH)
 set -eu
+# every script gets its own run folder: never inherit one from the process that started it (e.g. the workbench run
+# by 60_workbench.sh starting a command from Run Control, or a terminal inside a run)
+unset RUN_DIR LOG BUNDLE_DIR EXPORT_RUN_ID 2>/dev/null || true
 WS="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$WS"
 # Values chosen in the workbench's Run Control tab (names in GTWB_LAUNCH_VARS) win over env.local.sh.
@@ -107,6 +110,7 @@ start_run() {
     echo "script:      $0"
     echo "workspace:   $WS ($(git -C "$WS" rev-parse --short HEAD 2>/dev/null || echo no-git))"
     echo "python:      ${GTVAL_PYTHON:-?}"
+    if [ -n "${GTWB_LAUNCH_JOB:-}" ]; then echo "launch_job:  $GTWB_LAUNCH_JOB"; fi
     echo "reference:   $(reference_path)"
     for _k in SENSOR_CONFIG REMOTE_SPLIT LOCAL_SPLIT LOCAL_DATA_ROOT TRIFOCAL_CHECKPOINT_PATH GT_CHECKPOINT_PATH; do
       eval "_v=\${$_k:-}"

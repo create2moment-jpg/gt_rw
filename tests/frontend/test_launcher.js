@@ -97,6 +97,34 @@ export async function register(base) {
     });
   });
 
+  describe('launcher.runmanager', () => {
+    const rows = [
+      { name: '20261201_120000_20_quick', title: 'Quick validation', status: 'running', started: 1000, progress_line: 'frame 5/20: s/4' },
+      { name: '20261201_110000_52_sensors', title: 'Sensor data, remote', status: 'ok', started: 900, export_run: 'sens_a', updated: 960 },
+      { name: '20261201_100000_21_full', title: 'Full validation', status: 'failed', started: 800, updated: 950, captures: ['r0_standard'] },
+      { name: '20261201_090000_00_dry', title: 'Dry run', status: 'interrupted', started: 700, updated: 710 },
+    ];
+    it('counts, filters and searches', () => {
+      const c = L.statusCounts(rows);
+      expect([c.all, c.live, c.ok, c.failed, c.stopped].join()).toBe('4,1,1,1,1');
+      expect(L.filterRuns(rows, { status: 'failed' }).map((r) => r.title).join()).toBe('Full validation');
+      expect(L.filterRuns(rows, { q: 'sens_a' }).length).toBe(1);
+      expect(L.filterRuns(rows, { q: 'validation r0' }).map((r) => r.title).join()).toBe('Full validation');
+    });
+    it('sorts and formats', () => {
+      expect(L.sortRuns(rows, 'started', 'asc', 2000).map((r) => r.started).join()).toBe('700,800,900,1000');
+      expect(L.sortRuns(rows, 'title', 'asc', 2000)[0].title).toBe('Dry run');
+      expect(L.relTime(1000, 1010)).toBe('just now');
+      expect(L.relTime(1000, 1000 + 2 * 3600)).toBe('2 h ago');
+      expect(L.relTime(null, 5)).toBe('—');
+      expect(L.progressFrac(rows[0])).toBe(0.25);
+      expect(L.progressFrac(rows[1])).toBe(null);
+      expect(L.fmtSize(512)).toBe('512 B');
+      expect(L.fmtSize(1536)).toBe('1.5 KB');
+      expect(L.fmtSize(5 * 1024 ** 3)).toBe('5.0 GB');
+    });
+  });
+
   describe('core.maximize', () => {
     it('one element at a time; Esc and the same toggle restore; release on unmount', async () => {
       const M = await import(base + 'js/core/maximize.js');

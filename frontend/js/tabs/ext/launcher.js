@@ -9,6 +9,7 @@ import { h, clear } from '../../core/util.js';
 import { card, empty, errorBox, badge, toast } from '../../components/ui.js';
 import { LauncherApi } from './launcher_api.js';
 import {
+  RUN_FILTERS, filterRuns, fmtSize, progressFrac, relTime, sortRuns, statusCounts,
   busyGpu, changedParams, fmtDuration, formProblems, groupCommands, initialValues, logLineKind, needsText,
   progressText, runElapsed, statusInfo,
 } from './launcher_logic.js';
@@ -48,6 +49,19 @@ export function mount(root, ctx) {
   const formHost = h('div', { class: 'lc-form' });
   const jobsHost = h('div');
   const runsHost = h('div', { class: 'lc-runs' });
+  // run manager state (kept while the tab is open)
+  ts.runQ = ts.runQ ?? '';
+  ts.runFilter = ts.runFilter ?? 'all';
+  ts.runSort = ts.runSort ?? { key: 'started', dir: 'desc' };
+  ts.runLimit = ts.runLimit ?? 100;
+  /** @type {Set<string>} */ const picked = new Set(ts.picked || []);
+  const savePicked = () => { ts.picked = [...picked]; };
+  const runSearch = /** @type {HTMLInputElement} */ (h('input', { class: 'input lc-search', type: 'search', placeholder: 'search runs (command, name, run id)…',
+    value: ts.runQ, 'aria-label': 'search runs', oninput: () => { ts.runQ = runSearch.value; renderRuns(); } }));
+  const chipHost = h('div', { class: 'lc-chips', role: 'radiogroup', 'aria-label': 'filter runs by status' });
+  const bulkHost = h('div', { class: 'lc-bulk' });
+  const runsHead = h('div', { class: 'lc-runs-head' }, runSearch, chipHost, bulkHost);
+  const delDialog = /** @type {HTMLDialogElement} */ (h('dialog', { class: 'lc-dialog', 'aria-label': 'Delete runs' }));
   const logHead = h('div', { class: 'lc-loghead' });
   const logPre = h('pre', { class: 'lc-log', tabindex: '0', 'aria-label': 'run log' });
   const followBox = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', checked: ts.follow, onchange: () => { ts.follow = followBox.checked; if (ts.follow) logPre.scrollTop = logPre.scrollHeight; } }));
@@ -59,11 +73,12 @@ export function mount(root, ctx) {
       h('button', { class: 'btn btn-sm', title: 'stop every group marked STALE (leftovers with no real work, e.g. an old heartbeat)', onclick: () => stopStale() }, 'Stop stale leftovers')),
     procPre));
 
+  // the run manager gets the full width; below it the command form and the selected run's log side by side
   const body = h('div', { class: 'tab-body tab-scroll' },
-    h('div', { class: 'lc-grid' },
+    card('Runs', h('div', null, runsHead, jobsHost, runsHost, delDialog), { kind: 'observation', subtitle: 'every run folder, started here or in a terminal' }),
+    h('div', { class: 'lc-grid lc-grid-below' },
       card('Start a command', h('div', null, cmdHost, formHost), { subtitle: 'the same scripts as commands/ in the terminal' }),
       h('div', { class: 'lc-right' },
-        card('Runs', h('div', null, jobsHost, runsHost), { kind: 'observation', subtitle: 'every run folder, started here or in a terminal' }),
         card('Log', h('div', null, logHead, logPre), { kind: 'observation',
           actions: [h('label', { class: 'lc-check', title: 'keep scrolled to the newest line' }, followBox, ' follow')] }))),
     procDetails);
@@ -214,7 +229,7 @@ export function mount(root, ctx) {
 
   const loadRuns = async () => {
     try {
-      runsData = await api.runs();
+      runsData = await api.runsPage(ts.runLimit);
     } catch (err) {
       clear(runsHost).append(errorBox(err, loadRuns));
       scheduleRuns();
@@ -243,37 +258,163 @@ export function mount(root, ctx) {
   };
 
   const renderRuns = () => {
+    if (!runsData) return;
     const now = runsData.now || Date.now() / 1000;
+    const all = runsData.runs || [];
+    // filter chips with counts
+    const counts = statusCounts(all);
+    clear(chipHost);
+    for (const f of RUN_FILTERS) {
+      chipHost.append(h('button', { class: `lc-chip ${ts.runFilter === f.id ? 'on' : ''}`, role: 'radio', 'aria-checked': ts.runFilter === f.id ? 'true' : 'false',
+        onclick: () => { ts.runFilter = f.id; renderRuns(); } }, f.label, h('span', { class: 'lc-chip-n' }, String(counts[f.id] || 0))));
+    }
+    // runs started here that have no run folder yet
     clear(jobsHost);
     for (const j of runsData.jobs || []) {
       const si = statusInfo(j.status);
-      jobsHost.append(h('div', { class: 'lc-job' }, badge(si.label, si.kind), ` ${j.script} — no run folder yet`,
+      jobsHost.append(h('details', { class: 'lc-job' }, h('summary', null, badge(si.label, si.kind), ` ${j.script}: waiting for its run folder`),
         j.output ? h('pre', { class: 'lc-jobout' }, j.output.split('\n').slice(-12).join('\n')) : null));
     }
+    for (const n of [...picked]) if (!all.some((r) => r.name === n)) picked.delete(n);
+    savePicked();
+    const rows = sortRuns(filterRuns(all, { q: ts.runQ, status: ts.runFilter }), ts.runSort.key, ts.runSort.dir, now);
+    // bulk actions
+    clear(bulkHost);
+    if (picked.size) {
+      bulkHost.append(h('span', { class: 'lc-why' }, `${picked.size} selected`),
+        h('button', { class: 'btn btn-sm rs-danger', onclick: () => openDelete([...picked]) }, `Delete ${picked.size}…`),
+        h('button', { class: 'btn btn-sm', onclick: () => { picked.clear(); savePicked(); renderRuns(); } }, 'Clear'));
+    }
     clear(runsHost);
-    if (!runsData.runs.length) {
+    if (!all.length) {
       runsHost.append(empty('No runs yet', `run folders appear in ${runsData.root}`));
       return;
     }
-    const rows = runsData.runs.map((/** @type {any} */ r) => {
+    const sortTh = (/** @type {string} */ key, /** @type {string} */ label, /** @type {string} */ cls = '') => {
+      const on = ts.runSort.key === key;
+      return h('th', { class: `lc-sort ${cls} ${on ? 'on' : ''}`, 'aria-sort': on ? (ts.runSort.dir === 'asc' ? 'ascending' : 'descending') : 'none',
+        onclick: () => { ts.runSort = { key, dir: on && ts.runSort.dir === 'desc' ? 'asc' : 'desc' }; renderRuns(); } },
+      label, on ? (ts.runSort.dir === 'asc' ? ' ▲' : ' ▼') : '');
+    };
+    const selectable = rows.filter((r) => deletable(r));
+    const allBox = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', 'aria-label': 'select all shown', title: 'select all shown (deletable) runs',
+      checked: selectable.length > 0 && selectable.every((r) => picked.has(r.name)),
+      onchange: () => { for (const r of selectable) { if (allBox.checked) picked.add(r.name); else picked.delete(r.name); } savePicked(); renderRuns(); } }));
+    const icon = (/** @type {string} */ label, /** @type {string} */ title, /** @type {() => void} */ fn, /** @type {string} */ cls = '') =>
+      h('button', { class: `lc-icon ${cls}`, type: 'button', title, 'aria-label': title, onclick: (/** @type {Event} */ e) => { e.stopPropagation(); fn(); } }, label);
+    const body = rows.map((/** @type {any} */ r) => {
       const si = statusInfo(r.status);
       const st = r.started ? new Date(r.started * 1000) : null;
-      return h('tr', { class: `lc-runrow ${r.name === ts.run ? 'on' : ''}`, tabindex: '0',
+      const frac = progressFrac(r);
+      const box = deletable(r) ? h('input', { type: 'checkbox', 'aria-label': `select ${r.name}`, checked: picked.has(r.name),
+        onclick: (/** @type {Event} */ e) => e.stopPropagation(),
+        onchange: (/** @type {Event} */ e) => { if (/** @type {HTMLInputElement} */ (e.target).checked) picked.add(r.name); else picked.delete(r.name); savePicked(); renderRuns(); } }) : null;
+      const outputs = [];
+      if (r.export_run) outputs.push(icon('▶', `open ${r.export_run} in ${tabName(r.opens)}`, () => openRun(r.export_run, r.opens), 'lc-icon-go'));
+      if ((r.captures || []).length) {
+        outputs.push(h('select', { class: 'select lc-capsel', title: 'open a capture of this validation in the workbench', onclick: (/** @type {Event} */ e) => e.stopPropagation(),
+          onchange: (/** @type {Event} */ e) => { const c = /** @type {HTMLSelectElement} */ (e.target).value; /** @type {HTMLSelectElement} */ (e.target).value = ''; if (c) openCapture(r, c); } },
+        h('option', { value: '' }, `▶ ${r.captures.length} captures`), r.captures.map((/** @type {string} */ c) => h('option', { value: c }, c))));
+      }
+      const acts = [];
+      if (r.rerun && !si.live) acts.push(icon('↻', 'run again with the same options', () => rerunRun(r)));
+      if (si.live && !r.is_workbench && r.group) acts.push(icon('■', 'stop (Ctrl-C, then SIGTERM, then SIGKILL)', () => stopRun(r), 'lc-icon-stop'));
+      if (deletable(r)) acts.push(icon('🗑', 'delete this run (shows what is removed first)', () => openDelete([r.name]), 'lc-icon-del'));
+      return h('tr', { class: `lc-runrow ${r.name === ts.run ? 'on' : ''} st-${r.status}`, tabindex: '0',
         onclick: () => { selectRun(r.name); renderRuns(); renderLogHead(); },
         onkeydown: (/** @type {KeyboardEvent} */ e) => { if (e.key === 'Enter') { selectRun(r.name); renderRuns(); renderLogHead(); } } },
-        h('td', null, badge(si.label, si.kind, r.exit_code !== null ? `exit ${r.exit_code}` : undefined)),
-        h('td', { title: r.name }, r.title, r.is_workbench ? h('span', { class: 'lc-why' }, ' (this workbench)') : null),
-        h('td', { class: 'mono' }, st ? `${st.toLocaleDateString(undefined, { month: '2-digit', day: '2-digit' })} ${st.toLocaleTimeString()}` : '—'),
-        h('td', { class: 'mono' }, fmtDuration(runElapsed(r, now))),
-        h('td', { class: 'lc-prog', title: r.last_line || '' }, progressText(r)),
-        h('td', { class: 'mono' }, r.group ?? '—'),
-        h('td', { class: 'lc-actions' },
-          si.live && !r.is_workbench && r.group ? h('button', { class: 'btn btn-sm rs-danger', onclick: (/** @type {Event} */ e) => { e.stopPropagation(); stopRun(r); } }, 'Stop') : null,
-          r.export_run ? h('button', { class: 'btn btn-sm', title: `open run ${r.export_run} (${tabName(r.opens)})`, onclick: (/** @type {Event} */ e) => { e.stopPropagation(); openRun(r.export_run, r.opens); } }, 'Open') : null));
+        h('td', { class: 'lc-cbox' }, box),
+        h('td', null, h('span', { class: `lc-pill lc-pill-${si.kind}`, title: r.exit_code !== null && r.exit_code !== undefined ? `exit ${r.exit_code}` : si.label }, h('span', { class: `lc-dot ${si.live ? 'live' : ''}` }), si.label)),
+        h('td', { class: 'lc-runcell', title: r.name },
+          h('div', { class: 'lc-runtitle' }, r.title, r.is_workbench ? h('span', { class: 'lc-tag' }, 'this workbench') : null),
+          h('div', { class: 'lc-runname mono' }, r.name)),
+        h('td', { class: 'lc-when', title: st ? st.toLocaleString() : '' }, relTime(r.started, now)),
+        h('td', { class: 'mono lc-dur' }, fmtDuration(runElapsed(r, now))),
+        h('td', { class: 'lc-prog', title: r.last_line || '' },
+          frac !== null && si.live ? h('div', { class: 'lc-bar' }, h('div', { class: 'lc-bar-fill', style: `width:${Math.round(frac * 100)}%` })) : null,
+          h('div', { class: 'lc-prog-text' }, progressText(r))),
+        h('td', { class: 'lc-out' }, ...outputs),
+        h('td', { class: 'lc-actions' }, ...acts));
     });
-    runsHost.append(h('table', { class: 'tbl lc-table' },
-      h('thead', null, h('tr', null, ['Status', 'Command', 'Started', 'Time', 'Progress', 'Group', ''].map((x) => h('th', null, x)))),
-      h('tbody', null, rows)));
+    const scroll = h('div', { class: 'lc-runs-scroll' }, h('table', { class: 'tbl lc-table' },
+      h('thead', null, h('tr', null, h('th', { class: 'lc-cbox' }, selectable.length ? allBox : null), sortTh('status', 'Status'), sortTh('title', 'Run'),
+        sortTh('started', 'Started'), sortTh('time', 'Time'), h('th', null, 'Progress'), h('th', null, 'Open'), h('th', null, ''))),
+      h('tbody', null, body.length ? body : h('tr', null, h('td', { colspan: '8', class: 'lc-none' }, 'no run matches the search / filter')))));
+    runsHost.append(scroll,
+      h('div', { class: 'lc-runs-foot' }, h('span', { class: 'lc-why' }, `${rows.length} of ${all.length} shown${all.length >= ts.runLimit ? ` (newest ${ts.runLimit})` : ''}`),
+        all.length >= ts.runLimit ? h('button', { class: 'btn btn-sm', onclick: () => { ts.runLimit += 100; loadRuns(); } }, 'Load older runs') : null));
+  };
+
+  /** Runs that may be deleted: finished ones (never a running run or the workbench itself). @param {any} r */
+  const deletable = (r) => !statusInfo(r.status).live && !r.is_workbench;
+
+  /** @param {any} r */
+  const rerunRun = async (r) => {
+    try {
+      const res = await api.rerun(r.name);
+      toast(`started ${r.title} again (group ${res.group})`);
+      ts.pendingJob = res.job;
+      ts.pendingSince = Date.now();
+      loadRuns();
+    } catch (err) {
+      const e = /** @type {any} */ (err);
+      if (e.status === 400 && /already running/.test(e.message) && confirm(`${e.message}\n\nStart anyway?`)) {
+        try { const res = await api.rerun(r.name, true); ts.pendingJob = res.job; ts.pendingSince = Date.now(); loadRuns(); } catch (e2) { toast(/** @type {any} */ (e2).message, 'error'); }
+        return;
+      }
+      toast(e.message || String(e), 'error');
+    }
+  };
+
+  /** Delete dialog: the backend's dry run first (exactly what goes, with sizes), then the real delete. @param {string[]} names */
+  const openDelete = async (names) => {
+    let includeData = false;
+    const listHost = h('div', { class: 'lc-del-list' }, 'checking…');
+    const totalHost = h('div', { class: 'lc-del-total' });
+    const confirmBtn = /** @type {HTMLButtonElement} */ (h('button', { class: 'btn rs-danger', disabled: true }, 'Delete'));
+    const dataBox = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', onchange: () => { includeData = dataBox.checked; preview(); } }));
+    const preview = async () => {
+      confirmBtn.disabled = true;
+      clear(listHost).append('checking…');
+      try {
+        const res = await api.deleteRuns(names, includeData, true);
+        clear(listHost);
+        for (const r of res.runs) {
+          listHost.append(h('div', { class: 'lc-del-run' }, h('strong', { class: 'mono' }, r.run), ` ${fmtSize(r.bytes)}`,
+            h('ul', null, r.items.map((/** @type {any} */ it) => h('li', null, `${it.label}: ${it.kind === 'link' ? 'link only' : fmtSize(it.bytes)}`))),
+            r.export_shared_with ? h('div', { class: 'lc-warn' }, `the exported run is also used by ${r.export_shared_with} other run folder(s) (export reuse)`) : null));
+        }
+        for (const sk of res.skipped) listHost.append(h('div', { class: 'lc-warn' }, `${sk.run}: not deleted (${sk.reason})`));
+        totalHost.textContent = `${res.runs.length} run(s), ${fmtSize(res.total_bytes)} freed`;
+        confirmBtn.disabled = res.runs.length === 0;
+      } catch (err) {
+        clear(listHost).append(h('div', { class: 'lc-warn' }, /** @type {any} */ (err).message));
+      }
+    };
+    confirmBtn.onclick = async () => {
+      confirmBtn.disabled = true;
+      try {
+        const res = await api.deleteRuns(names, includeData, false);
+        toast(`deleted ${res.runs.length} run(s), ${fmtSize(res.total_bytes)} freed`);
+        for (const r of res.runs) picked.delete(r.run);
+        savePicked();
+        if (names.includes(ts.run)) { ts.run = null; logRun = ''; clear(logPre); }
+        delDialog.close();
+        loadRuns();
+        if (includeData) ctx.bus.emit('runs-refresh', {});
+      } catch (err) {
+        toast(/** @type {any} */ (err).message, 'error');
+        confirmBtn.disabled = false;
+      }
+    };
+    clear(delDialog).append(
+      h('h3', null, names.length === 1 ? 'Delete this run?' : `Delete ${names.length} runs?`),
+      h('p', { class: 'lc-why' }, 'The run folder (log, report, exit code) is removed. Running runs and the workbench itself are never deleted.'),
+      h('label', { class: 'lc-check lc-del-data' }, dataBox, ' also delete what the run produced (exported bundle, validation captures and their links)'),
+      listHost, totalHost,
+      h('div', { class: 'lc-row lc-del-btns' }, h('button', { class: 'btn', onclick: () => delDialog.close() }, 'Cancel'), confirmBtn));
+    delDialog.showModal();
+    preview();
   };
 
   /** @param {any} r */

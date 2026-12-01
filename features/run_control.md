@@ -35,6 +35,20 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py`,
 - **Progress**: status, elapsed time, frames written and the last heartbeat or log line per run; the log follows new
   lines and colours errors, warnings and heartbeats.
 
+## Managing runs
+- The **Runs** table (full width at the top) lists every run folder, started here or in a terminal: search (command,
+  run name, exported run, capture), status filters with counts (All, Running, Finished, Failed, Stopped), sortable
+  columns, relative start time, duration, and a progress bar where the capture reports `frame k/N`.
+- Per run: **▶** opens the exported run in its tab (Sensor Player or Detections), the capture menu opens a validation
+  capture, **↻** runs it again with the same options (runs started from Run Control; the options are saved in
+  `<runs root>/_launcher/<job>.json` and the run folder's `env.txt` names the job), **■** stops it, **🗑** deletes it.
+- Delete (one run or the selected ones) first shows the backend's dry run: what is removed and its size. Optionally
+  also what the run produced (the exported bundle, a validation's capture folder and its workbench links; a warning
+  when another run reuses the same export). Running runs and the workbench's own run are never deleted; only paths
+  inside `<workspace>/artifacts` are touched. Deleting works on any OS; it needs a loopback-bound workbench.
+- Every command gets its own run folder: `commands/_common.sh` clears an inherited `RUN_DIR` (a run started from the
+  workbench, itself started with `60_workbench.sh`, used to write into the workbench's run folder).
+
 ## Safety
 - Starting and stopping need a **loopback-bound** workbench (`127.0.0.1`, the default; use an SSH tunnel from the
   laptop, `features/remote_access.md`). On a server bound to another address they are off unless

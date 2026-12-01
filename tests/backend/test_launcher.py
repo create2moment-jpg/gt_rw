@@ -332,3 +332,82 @@ class EvalAndSplits(unittest.TestCase):
         link = os.path.join(root, "artifacts", "runs", res["run_id"])
         self.assertTrue(os.path.islink(link) and os.path.isfile(os.path.join(link, "manifest.json")))
         self.assertFalse(lc.open_capture(row["name"], "r0_standard")["linked"])   # idempotent
+
+
+class RunManager(unittest.TestCase):
+    def _finished_run(self, lc, root, name, export=None, rc=0):
+        d = os.path.join(lc.runs_root(), name)
+        os.makedirs(os.path.join(d, "report"))
+        with open(os.path.join(d, "log.txt"), "w", encoding="utf-8") as f:
+            f.write("12:00:00 hello\n" + (f"12:00:01 open it: sh commands/60_workbench.sh   then the Sensor Player tab, "
+                                          f"run {export}\n" if export else ""))
+        with open(os.path.join(d, "exit_code"), "w") as f:
+            f.write(f"{rc}\n")
+        if export:
+            b = os.path.join(root, "artifacts", "runs", export)
+            os.makedirs(b, exist_ok=True)
+            with open(os.path.join(b, "manifest.json"), "w") as f:
+                f.write("{}" + " " * 2000)
+        return d
+
+    def test_delete_dry_run_then_real_with_and_without_data(self):
+        root = fake_workspace()
+        lc = L.Launcher(root, own_pgid=-1)
+        d1 = self._finished_run(lc, root, "20260101_000001_52_sensors_remote_config", export="sens_a")
+        d2 = self._finished_run(lc, root, "20260101_000002_52_sensors_remote_config", export="sens_a", rc=1)
+        info = lc.run_sizes(os.path.basename(d1))
+        self.assertEqual(info["export_shared_with"], 1)                      # export reuse: d2 points to it too
+        self.assertEqual([x["kind"] for x in info["data"]], ["bundle"])
+        dry = lc.delete([os.path.basename(d1)], include_data=True, dry_run=True)
+        self.assertTrue(dry["dry_run"] and dry["total_bytes"] > 2000 and os.path.isdir(d1))   # nothing removed
+        res = lc.delete([os.path.basename(d1)], include_data=False, dry_run=False)
+        self.assertEqual(len(res["runs"]), 1)
+        self.assertFalse(os.path.exists(d1))
+        self.assertTrue(os.path.isdir(os.path.join(root, "artifacts", "runs", "sens_a")))     # data kept
+        lc.delete([os.path.basename(d2)], include_data=True, dry_run=False)
+        self.assertFalse(os.path.exists(d2) or os.path.exists(os.path.join(root, "artifacts", "runs", "sens_a")))
+        with self.assertRaises(BadRequest):
+            lc.delete([], dry_run=True)
+        self.assertEqual(lc.delete(["../../etc"], dry_run=True)["skipped"][0]["run"], "../../etc")
+
+    def test_running_run_is_never_deleted_and_rerun_needs_saved_options(self):
+        root = fake_workspace()
+        lc = L.Launcher(root, own_pgid=-1)
+        d = os.path.join(lc.runs_root(), "20260101_000003_00_dry_run")
+        os.makedirs(d)
+        getpgid = L._getpgid
+        group = getpgid(0) if getpgid is not None else os.getpid()
+        with open(os.path.join(d, "pid"), "w") as f:
+            f.write(f"{os.getpid()} {group}\n")     # this test process and its group: alive -> "running"
+        if POSIX:
+            res = lc.delete([os.path.basename(d)], dry_run=False)
+            self.assertEqual(res["runs"], [])
+            self.assertTrue(os.path.isdir(d) and res["skipped"])
+        d2 = self._finished_run(lc, root, "20260101_000004_00_dry_run")
+        with self.assertRaises(BadRequest):
+            lc.rerun(os.path.basename(d2))                 # not started from Run Control: no saved options
+
+    @unittest.skipUnless(POSIX, "starting commands needs POSIX process groups")
+    def test_launched_run_gets_its_own_run_folder_and_can_be_rerun(self):
+        root = fake_workspace('export HEARTBEAT_S="0"\n', script_body='. "$(dirname "$0")/_common.sh"\nlogged sh -c "echo done"\n')
+        lc = L.Launcher(root)
+        os.environ["RUN_DIR"] = "/tmp/the_workbench_run"      # what 60_workbench.sh leaves in the backend's env
+        os.environ["LOG"] = "/tmp/the_workbench_run/log.txt"
+        try:
+            out = lc.start("dry_run", {"HEARTBEAT_S": "0"})
+            row = None
+            for _ in range(100):
+                rows = [r for r in lc.runs()["runs"] if r.get("job") == out["job"]]
+                if rows and rows[0]["status"] == "ok":
+                    row = rows[0]
+                    break
+                time.sleep(0.1)
+            self.assertIsNotNone(row, lc.runs())
+            assert row is not None
+            self.assertTrue(row["path"].startswith(lc.runs_root()) and row["rerun"])
+            self.assertFalse(os.path.exists("/tmp/the_workbench_run"))
+            again = lc.rerun(row["name"])
+            self.assertNotEqual(again["job"], out["job"])
+        finally:
+            os.environ.pop("RUN_DIR", None)
+            os.environ.pop("LOG", None)

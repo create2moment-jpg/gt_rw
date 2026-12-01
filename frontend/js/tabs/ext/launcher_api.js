@@ -59,4 +59,12 @@ export class LauncherApi {
   stopStale() { return this.call('POST', 'processes/stop_stale', {}); }
   /** @param {string} run @param {string} capture */
   openCapture(run, capture) { return this.call('POST', 'open_capture', { run, capture }); }
+  /** @param {number} limit @param {{signal?: AbortSignal}} [o] */
+  runsPage(limit, o) { return this.call('GET', 'runs', undefined, { ...o, q: { limit } }); }
+  /** @param {string} run */
+  size(run) { return this.call('GET', 'size', undefined, { q: { run } }); }
+  /** @param {string} run @param {boolean} [force] */
+  rerun(run, force = false) { return this.call('POST', 'rerun', { run, force }); }
+  /** @param {string[]} runs @param {boolean} includeData @param {boolean} dryRun */
+  deleteRuns(runs, includeData, dryRun) { return this.call('POST', 'delete', { runs, include_data: includeData, dry_run: dryRun }); }
 }

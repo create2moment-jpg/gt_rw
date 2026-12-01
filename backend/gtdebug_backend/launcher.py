@@ -17,8 +17,10 @@ workbench's own process group is never stopped. Python stdlib only.
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import threading
@@ -422,11 +424,16 @@ class Launcher:
         os.makedirs(out_dir, exist_ok=True)
         jid = time.strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:6]
         out_path = os.path.join(out_dir, jid + ".out")
-        full_env = dict(os.environ)
+        full_env = {k: v for k, v in os.environ.items() if k not in _INHERITED_RUN_VARS}
         full_env.update(env)
         full_env["GTWB_LAUNCH_VARS"] = " ".join(sorted(env))
         full_env["GTWB_LAUNCHED_BY"] = "workbench"
+        full_env["GTWB_LAUNCH_JOB"] = jid
         full_env["PYTHONUNBUFFERED"] = "1"
+        params = {**env, **{f"ARG:{i + 1}": a for i, a in enumerate(argv)}}
+        # what was started, for "Re-run" (the run folder's env.txt names the job)
+        with contextlib.suppress(OSError), open(os.path.join(out_dir, jid + ".json"), "w", encoding="utf-8") as fh:
+            json.dump({"job": jid, "command": c.id, "params": params, "started": time.time()}, fh, indent=1)
 
         def _child_setup():   # Ctrl-C (SIGINT) must reach the run even if the backend was started with it ignored
             signal.signal(signal.SIGINT, signal.SIG_DFL)
@@ -435,8 +442,7 @@ class Launcher:
             proc = subprocess.Popen(["sh", os.path.join(self.commands_dir, c.script), *argv], cwd=self.ws,
                                     env=full_env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                                     start_new_session=True, preexec_fn=_child_setup, close_fds=True)
-        job = Job(jid, c.id, c.script, {**env, **{f"ARG:{i + 1}": a for i, a in enumerate(argv)}}, proc.pid,
-                  time.time(), out_path, proc)
+        job = Job(jid, c.id, c.script, params, proc.pid, time.time(), out_path, proc)
         with self._lock:
             self.jobs[jid] = job
         threading.Thread(target=self._reap, args=(job,), daemon=True, name=f"launcher-{jid}").start()
@@ -525,6 +531,10 @@ class Launcher:
                 if cand and os.path.isfile(os.path.join(self.export_runs_dir(), cand, "manifest.json")):
                     row["export_run"] = cand
         row["captures"] = [c["name"] for c in self.validation_captures(d)]
+        lj = re.search(r"^launch_job:\s+(\S+)", _read_head(os.path.join(d, "env.txt")), re.M)
+        if lj:
+            row["job"] = lj.group(1)
+        row["rerun"] = bool(row.get("job") and self._launch_record(row["job"]) and row["command"] in _BY_ID)
         rep = os.path.join(d, "report")
         files = []
         if os.path.isdir(rep):
@@ -565,6 +575,107 @@ class Launcher:
                          "status": "starting" if rc is None else ("ok" if rc == 0 else "failed"), "exit_code": rc,
                          "output": _tail(j.out_path, 4000)})
         return {"runs": rows, "jobs": jobs, "root": root, "now": time.time()}
+
+    # ------------------------------------------------------------ re-run, sizes, delete
+    def _launch_record(self, jid: str) -> dict | None:
+        if not re.fullmatch(r"[0-9]{8}_[0-9]{6}_[0-9a-f]{6}", str(jid or "")):
+            return None
+        try:
+            with open(os.path.join(self.runs_root(), "_launcher", jid + ".json"), encoding="utf-8") as fh:
+                rec = json.load(fh)
+        except (OSError, ValueError):
+            return None
+        return rec if isinstance(rec, dict) else None
+
+    def rerun(self, name: str, force: bool = False) -> dict:
+        """Start the command of a run again with the same options (runs started from Run Control)."""
+        d = self.resolve_run(name)
+        row = self._run_row(d, name)
+        rec = self._launch_record(row.get("job") or "")
+        if rec is None or rec.get("command") not in _BY_ID:
+            raise BadRequest("this run was not started from Run Control (no saved options); start it from the form")
+        return self.start(str(rec["command"]), dict(rec.get("params") or {}), force=force)
+
+    def _data_items(self, d: str, row: dict) -> list[dict]:
+        """What a run produced outside its run folder: the exported bundle, a validation's work folder and the links
+        Run Control made for its captures. Only paths inside <workspace>/artifacts (never the runs folder itself)."""
+        arts = os.path.realpath(os.path.join(self.ws, "artifacts"))
+        runs_dir = os.path.realpath(self.export_runs_dir())
+        out: list[dict] = []
+
+        def add(path: str, kind: str, label: str) -> None:
+            real = os.path.realpath(path)
+            if os.path.islink(path):
+                out.append({"path": path, "kind": "link", "label": label, "bytes": 0})
+                return
+            if not os.path.isdir(real) or not real.startswith(arts + os.sep) or real in (arts, runs_dir):
+                return
+            out.append({"path": real, "kind": kind, "label": label, "bytes": None})
+
+        if row.get("export_run"):
+            add(os.path.join(self.export_runs_dir(), row["export_run"]), "bundle", f"exported run {row['export_run']}")
+        m = re.search(r"work folder:\s+(\S+)", _read_head(os.path.join(d, "log.txt"), 65536))
+        if m and os.path.isdir(m.group(1)):
+            work = os.path.realpath(m.group(1))
+            add(work, "captures", f"validation captures {os.path.basename(work)}")
+            base = os.path.basename(work) + "."
+            with contextlib.suppress(OSError):
+                for n in os.listdir(self.export_runs_dir()):
+                    p = os.path.join(self.export_runs_dir(), n)
+                    if n.startswith(base) and os.path.islink(p):
+                        add(p, "link", f"workbench link {n}")
+        return out
+
+    def run_sizes(self, name: str) -> dict:
+        d = self.resolve_run(name)
+        row = self._run_row(d, name)
+        items = self._data_items(d, row)
+        for it in items:
+            if it["bytes"] is None:
+                it["bytes"] = _dir_bytes(it["path"])
+        shared = 0
+        if row.get("export_run"):
+            shared = sum(1 for r in self.runs(limit=500)["runs"]
+                         if r["name"] != name and r.get("export_run") == row["export_run"])
+        return {"run": name, "status": row["status"], "run_folder_bytes": _dir_bytes(d), "data": items,
+                "export_shared_with": shared,
+                "protected": row["status"] in ("running", "stopping") or bool(row.get("is_workbench"))}
+
+    def delete(self, names: list[str], include_data: bool = False, dry_run: bool = True) -> dict:
+        """Delete run folders (and with include_data what they produced). Dry run first: same answer, nothing
+        removed. Running runs and the workbench's own run are never deleted."""
+        if not isinstance(names, list) or not names or len(names) > 500:
+            raise BadRequest("runs: a list of 1..500 run names")
+        done, skipped = [], []
+        total = 0
+        for name in names:
+            try:
+                info = self.run_sizes(str(name))
+            except NotFound as e:
+                skipped.append({"run": name, "reason": str(e)})
+                continue
+            if info["protected"]:
+                skipped.append({"run": name, "reason": f"{info['status']} (or the workbench itself): stop it first"})
+                continue
+            items = [{"path": self.resolve_run(name), "kind": "run_folder", "label": "run folder",
+                      "bytes": info["run_folder_bytes"]}]
+            if include_data:
+                items += info["data"]
+            size = sum(int(it["bytes"] or 0) for it in items)
+            total += size
+            if not dry_run:
+                for it in items:
+                    p = it["path"]
+                    if it["kind"] == "link" or os.path.islink(p):
+                        with contextlib.suppress(OSError):
+                            os.unlink(p)
+                    else:
+                        shutil.rmtree(p, ignore_errors=True)
+            done.append({"run": name, "bytes": size, "items": [{k: it[k] for k in ("kind", "label", "bytes")}
+                                                               for it in items],
+                         "export_shared_with": info["export_shared_with"] if include_data else 0})
+        return {"dry_run": dry_run, "include_data": include_data, "runs": done, "skipped": skipped,
+                "total_bytes": total}
 
     # ------------------------------------------------------------ validation captures in the workbench
     def validation_captures(self, d: str) -> list[dict]:
@@ -753,6 +864,19 @@ def _short_progress(line: str) -> str:
         step = m.group(1) + " · "
     i = line.find("] frame ")
     return (step + line[i + 2:])[:220] if i >= 0 else line[-220:]
+
+
+# variables of the process that started a run that must not leak into it (its own run folder etc.)
+_INHERITED_RUN_VARS = ("RUN_DIR", "LOG", "BUNDLE_DIR", "EXPORT_RUN_ID", "GTWB_LAUNCH_JOB", "GTWB_LAUNCH_VARS")
+
+
+def _dir_bytes(path: str) -> int:
+    total = 0
+    for root, _dirs, files in os.walk(path, followlinks=False):
+        for f in files:
+            with contextlib.suppress(OSError):
+                total += os.lstat(os.path.join(root, f)).st_size
+    return total
 
 
 def _read_head(path: str, n: int = 8192) -> str:
