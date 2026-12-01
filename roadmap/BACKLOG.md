@@ -334,7 +334,12 @@ Done (2026-12-01; measured on the Windows dev box / WSL):
   `evidence.sqlite` (schemas/evidence_v1.md, EVIDENCE_PLATFORM_DESIGN.md).
 - **3 Sequence-wide results as persisted background jobs** (`jobs/`, `/api/x/jobs/`, `frontend/js/api/jobs.js`,
   JobsTray): the heavy endpoints answer 202 + job, the UI polls with progress, results are persisted in the derived
-  tier (instant after a restart).
+  tier (instant after a restart). Measured on synth_real (60 GT frames): summary 1.2 s -> 0.04 s, FP signatures 18.8 s -> ~0.07 s,
+  670 studies 30-79 s -> ~0.14 s after a restart. Open: no automatic resume at startup (a job continues from its
+  persisted chunks only when requested again); studies split per study, not per sequence; summary / tracks /
+  studies still compute in a server thread unless `studies.workers` / `server.process_workers` > 1; signatures past
+  the 5000 cap are computed then dropped at merge; tracks and FP clusters are single-unit jobs (progress 0/1 -> 1/1);
+  the 600-frame run that produced the 504s and the A6000 are not measured yet.
 - **4 CPU work out of the server process** (`parallel.py`, setting `server.offload_cpu`), `TCP_NODELAY` on backend
   and live server (Linux small requests 44 -> ~1 ms), interactive p50 during a heavy job 79 -> ~1 ms (Windows). The
   "guard per-run cost" was not the guard: Windows' on-access scan of freshly written manifests (12-18 ms per first
