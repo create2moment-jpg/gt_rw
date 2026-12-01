@@ -75,6 +75,7 @@ Loomy reads the paths of the config you name (`--config-name` / `SENSOR_CONFIG`)
 | `53_data_checks_remote.sh` | model env | Validator S0 + S1 (environment, Loomy data, frame spacing, ego motion, label cap) on remote data |
 | `61_workbench_validation.sh [gpuval_<id>]` | nothing | Opens the captures of the newest (or a given) validation run in the workbench, also while it is still running |
 | `55_fix_bundle_classes.sh <run id>` | nothing | Repairs GT class ids in an already exported run (the "422 schema_error gt[i].cls" message) |
+| `56_bundle_check.sh [<bundle or gpuval_ folder>]` | nothing | Checks every frame of capture bundles with the workbench's schema rules ("SchemaError", validation S2 `open_cap_*`); default: the captures of the newest validation. Result in log.txt; send log.txt, bundle_check.json and *_frame_head.txt from its run folder |
 | `60_workbench.sh` | nothing | Starts the workbench. Open the Sensor Player tab and pick the exported run. Prints the SSH command for laptop viewing |
 
 ## Local mirror of remote data: download once, evaluate many times (W33 step 4)

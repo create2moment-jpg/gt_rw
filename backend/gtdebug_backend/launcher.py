@@ -137,6 +137,15 @@ CATALOG: tuple[Command, ...] = (
             "Repairs GT class ids in an already exported run (the '422 schema_error gt[i].cls' message).",
             (Param("ARG:1", "Run", "run", "", required=True, help="exported run (folder in artifacts/runs)"), _P_HB),
             (), "seconds", "player"),
+    Command("bundle_check", "56_bundle_check.sh", "Check bundle schema", "Sensor data (no checkpoint)",
+            "Checks every frame of capture bundles with the workbench's schema rules (the 'SchemaError' message, "
+            "validation S2 open_cap_*): one line per broken rule with frame count and an example. Empty = the "
+            "captures of the newest validation. The run folder keeps bundle_check.json and the start of the first "
+            "failing frame.",
+            (Param("ARG:1", "Bundle or validation folder", "run", "",
+                   help="folder in artifacts/runs: a bundle, or a validation work folder (gpuval_...: all its "
+                        "captures); empty = the newest validation"), _P_HB),
+            (), "seconds"),
     Command("eval_capture", "25_eval_capture.sh", "Evaluate a checkpoint", "Model evaluation (checkpoint)",
             "Run the model with a checkpoint on chosen sequences / frames / split SHAs and open the result in the "
             "workbench (Detections, FP / FN Investigation, FP Backtrace, Sparse Internals, ...). One capture, no "
@@ -400,6 +409,8 @@ class Launcher:
                 assert VAR_RE.match(p.name)
                 env[p.name] = v
         argv = [args[i] for i in sorted(args)]
+        while argv and argv[-1] == "":   # an empty optional trailing argument is left out (script default)
+            argv.pop()
         return c, argv, env
 
     def preview(self, command_id: str, values: dict) -> dict:
