@@ -571,9 +571,13 @@ class Launcher:
                         r["job"] = j.id
                 continue
             rc = j.proc.poll() if j.proc is not None else None
+            out = _tail(j.out_path, 4000)
+            last = next((ln for ln in reversed(out.splitlines()) if ln.strip()), "")
+            cmd = _BY_ID.get(j.command)
+            status = ("stopping" if j.stopping else "starting") if rc is None else ("ok" if rc == 0 else "failed")
             jobs.append({"job": j.id, "command": j.command, "script": j.script, "started": j.started,
-                         "status": "starting" if rc is None else ("ok" if rc == 0 else "failed"), "exit_code": rc,
-                         "output": _tail(j.out_path, 4000)})
+                         "title": cmd.title if cmd is not None else j.script, "status": status, "exit_code": rc,
+                         "group": j.pid if rc is None else None, "last_line": last[-300:], "output": out})
         return {"runs": rows, "jobs": jobs, "root": root, "now": time.time()}
 
     # ------------------------------------------------------------ re-run, sizes, delete
@@ -755,10 +759,7 @@ class Launcher:
                 "truncated": start > 0 and offset < 0}
 
     def job_output(self, jid: str) -> dict:
-        with self._lock:
-            j = self.jobs.get(jid)
-        if j is None:
-            raise NotFound(f"unknown job {jid!r}")
+        j = self._job(jid)
         return {"job": jid, "text": _tail(j.out_path, MAX_LOG_CHUNK),
                 "exit_code": j.proc.poll() if j.proc is not None else None}
 
@@ -784,6 +785,8 @@ class Launcher:
         ok, why = posix_ok()
         if not ok:
             raise Forbidden(why)
+        if name.startswith("job:"):
+            return self._stop_job(name[4:])
         d = self.resolve_run(name)
         row = self._run_row(d, name)
         pgid = row.get("group")
@@ -802,6 +805,38 @@ class Launcher:
                          name=f"launcher-stop-{pgid}").start()
         return {"run": name, "status": "stopping", "group": pgid, "grace_s": self.grace_s}
 
+    def _job(self, jid: str) -> Job:
+        with self._lock:
+            j = self.jobs.get(jid)
+        if j is None:
+            raise NotFound(f"unknown job {jid!r}")
+        return j
+
+    def _stop_job(self, jid: str) -> dict:
+        """A job started here that has no run folder (yet): its group is its pid (start_new_session)."""
+        j = self._job(jid)
+        if j.proc is not None and j.proc.poll() is not None:
+            return {"run": "job:" + jid, "status": "ended", "message": "not running"}
+        if j.pid == self.own_pgid or j.pid <= 1:
+            raise Forbidden("this is the workbench's own process group - it is not stopped from here")
+        with self._lock:
+            if j.stopping:
+                return {"run": "job:" + jid, "status": "stopping"}
+            j.stopping = True
+        d = self._job_run_dir(j)
+        threading.Thread(target=self._stop_group, args=("job:" + jid, d, j.pid), daemon=True,
+                         name=f"launcher-stop-{j.pid}").start()
+        return {"run": "job:" + jid, "status": "stopping", "group": j.pid, "grace_s": self.grace_s}
+
+    def dismiss_job(self, jid: str) -> dict:
+        """Forget a finished job that never got a run folder (its console output file stays in _launcher/)."""
+        j = self._job(jid)
+        if j.proc is not None and j.proc.poll() is None:
+            raise BadRequest("the job is still running - stop it first")
+        with self._lock:
+            self.jobs.pop(jid, None)
+        return {"job": jid, "dismissed": True}
+
     def _stop_group(self, name: str, d: str, pgid: int) -> None:
         try:
             for sig, wait in ((signal.SIGINT, self.grace_s), (signal.SIGTERM, 3.0), (_SIGKILL, 1.0)):
@@ -818,6 +853,8 @@ class Launcher:
                 t_end = time.time() + wait
                 while time.time() < t_end and _alive_group(pgid):
                     time.sleep(0.2)
+            if not d:  # a job without a run folder: nothing to mark
+                return
             try:
                 open(os.path.join(d, ".done"), "a").close()
                 ec = os.path.join(d, "exit_code")

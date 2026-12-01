@@ -188,3 +188,25 @@ export function fmtSize(b) {
   while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
   return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${u[i]}`;
 }
+
+/** Jobs started here without a run folder (yet) as rows of the Runs table (name ``job:<id>``). @param {any[]} jobs */
+export function jobRows(jobs) {
+  return (jobs || []).map((j) => ({
+    name: `job:${j.job}`, job: j.job, is_job: true, title: j.title || j.script, script: j.script, command: j.command,
+    status: j.status, started: j.started, exit_code: j.exit_code, group: j.group || null,
+    last_line: j.last_line || '', output: j.output || '',
+  }));
+}
+
+/** Runs table rows: jobs without a run folder first (newest started first), then the run folders. @param {any[]} runs @param {any[]} jobs */
+export function withJobs(runs, jobs) {
+  const js = jobRows(jobs).sort((a, b) => (b.started || 0) - (a.started || 0));
+  return [...js, ...(runs || [])];
+}
+
+/** The run folder a job got once it exists (the log follows it), else null. @param {any[]} runs @param {string} name */
+export function runOfJob(runs, name) {
+  if (!String(name || '').startsWith('job:')) return null;
+  const id = String(name).slice(4);
+  return (runs || []).find((r) => r.job === id) || null;
+}

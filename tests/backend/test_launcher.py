@@ -350,6 +350,41 @@ class RunManager(unittest.TestCase):
                 f.write("{}" + " " * 2000)
         return d
 
+    def test_job_without_run_folder_is_a_row_and_can_be_dismissed(self):
+        import subprocess
+        import sys
+        root = fake_workspace()
+        lc = L.Launcher(root, own_pgid=-1)
+        out_dir = os.path.join(lc.runs_root(), "_launcher")
+        os.makedirs(out_dir, exist_ok=True)
+        jobs, procs = {}, {}
+        for jid, code in (("done1", "print('setting up'); print('ERROR: no checkpoint')"), ("live1", "import time; time.sleep(30)")):
+            outp = os.path.join(out_dir, jid + ".out")
+            with open(outp, "w", encoding="utf-8") as fh:
+                fh.write("12:00:00 setting up\n12:00:01 ERROR: no checkpoint\n" if jid == "done1" else "")
+            proc = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.DEVNULL)
+            procs[jid] = proc
+            jobs[jid] = L.Job(jid, "dry_run", "00_dry_run.sh", {}, proc.pid, time.time(), outp, proc)
+            lc.jobs[jid] = jobs[jid]
+        try:
+            procs["done1"].wait(30)
+            rows = {j["job"]: j for j in lc.runs()["jobs"]}
+            self.assertEqual(rows["done1"]["status"], "failed" if procs["done1"].returncode else "ok")
+            self.assertEqual(rows["done1"]["last_line"], "12:00:01 ERROR: no checkpoint")
+            self.assertIsNone(rows["done1"]["group"])
+            self.assertEqual(rows["live1"]["status"], "starting")
+            self.assertEqual(rows["live1"]["group"], jobs["live1"].pid)
+            self.assertTrue(rows["live1"]["title"])
+            with self.assertRaises(BadRequest):        # a running job is stopped, not dismissed
+                lc.dismiss_job("live1")
+            with self.assertRaises(NotFound):
+                lc.dismiss_job("nope")
+            self.assertTrue(lc.dismiss_job("done1")["dismissed"])
+            self.assertNotIn("done1", {j["job"] for j in lc.runs()["jobs"]})
+        finally:
+            procs["live1"].kill()
+            procs["live1"].wait(10)
+
     def test_delete_dry_run_then_real_with_and_without_data(self):
         root = fake_workspace()
         lc = L.Launcher(root, own_pgid=-1)

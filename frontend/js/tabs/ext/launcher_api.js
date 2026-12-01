@@ -55,6 +55,8 @@ export class LauncherApi {
   start(command, params, force = false) { return this.call('POST', 'start', { command, params, force }); }
   /** @param {string} run */
   stop(run) { return this.call('POST', 'stop', { run }); }
+  /** @param {string} job */
+  dismissJob(job) { return this.call('POST', 'dismiss_job', { job }); }
   processes() { return this.call('GET', 'processes'); }
   stopStale() { return this.call('POST', 'processes/stop_stale', {}); }
   /** @param {string} run @param {string} capture */

@@ -123,6 +123,20 @@ export async function register(base) {
       expect(L.fmtSize(1536)).toBe('1.5 KB');
       expect(L.fmtSize(5 * 1024 ** 3)).toBe('5.0 GB');
     });
+    it('jobs without a run folder are rows; the log follows a job into its folder', () => {
+      const jobs = [{ job: 'a1', script: '20_quick.sh', title: 'Quick validation', status: 'starting', started: 1500, group: 77, last_line: 'x', output: 'a\nb' },
+        { job: 'b2', script: '52_sensors.sh', status: 'failed', started: 1400, exit_code: 2 }];
+      const all = L.withJobs(rows, jobs);
+      expect(all.length).toBe(6);
+      expect(all.slice(0, 2).map((r) => r.name).join()).toBe('job:a1,job:b2');   // jobs first, newest first
+      expect(all[0].is_job && all[0].group === 77 && all[0].title === 'Quick validation').toBe(true);
+      expect(all[1].title).toBe('52_sensors.sh');
+      expect(L.statusCounts(all).live).toBe(2);                                  // a starting job counts as running
+      const runs = [{ name: '20261201_130000_20_quick', job: 'a1' }];
+      expect(L.runOfJob(runs, 'job:a1').name).toBe('20261201_130000_20_quick');
+      expect(L.runOfJob(runs, 'job:zz')).toBe(null);
+      expect(L.runOfJob(runs, '20261201_130000_20_quick')).toBe(null);
+    });
   });
 
   describe('core.maximize', () => {

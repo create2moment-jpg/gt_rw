@@ -39,6 +39,12 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py`,
 - The **Runs** table (full width at the top) lists every run folder, started here or in a terminal: search (command,
   run name, exported run, capture), status filters with counts (All, Running, Finished, Failed, Stopped), sortable
   columns, relative start time, duration, and a progress bar where the capture reports `frame k/N`.
+- A command started here is a row at once (tag *starting…*), before its run folder exists; the Log follows it and
+  switches to the run folder when the script has created it. A job that ended without a run folder stays as a row
+  (tag *no run folder*) with its console output until **✕** removes it. **■** also stops such a job.
+- **▸** unfolds a row: folder, command, start, time, exit code, process group, plan, frames written, exported run,
+  captures, report files and the last lines; **Fold all** folds them again. The unfolded rows are kept while the tab is
+  open.
 - Per run: **▶** opens the exported run in its tab (Sensor Player or Detections), the capture menu opens a validation
   capture, **↻** runs it again with the same options (runs started from Run Control; the options are saved in
   `<runs root>/_launcher/<job>.json` and the run folder's `env.txt` names the job), **■** stops it, **🗑** deletes it.

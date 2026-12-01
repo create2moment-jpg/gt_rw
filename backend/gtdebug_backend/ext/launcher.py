@@ -10,7 +10,8 @@ Routes
   GET  log?run=<name>&offset=-1    log.txt from offset (-1 = the last 256 KB) -> {"text", "offset", "size"}
   GET  job?id=<job>                console output of a job started here (before its run folder exists)
   GET  file?run=<name>&path=<rel>  a text report file of the run (report/...)
-  POST stop                        {"run"} -> Ctrl-C to the run's process group, SIGTERM after the grace time,
+  POST dismiss_job                 {"job"} -> forget a finished job that never got a run folder
+  POST stop                        {"run"} ("job:<id>" for a job without a run folder) -> Ctrl-C to the run's process group, SIGTERM after the grace time,
                                    then SIGKILL (in the background); never the workbench's own group
   GET  processes                   output of commands/95_processes.sh (every process of this workspace)
   POST processes/stop_stale        95_processes.sh stop stale
@@ -127,6 +128,10 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
             raise Forbidden("deleting runs needs a loopback-bound workbench (or GTWB_ALLOW_LAUNCH=1)")
         return lc.delete(b.get("runs") or [], include_data=b.get("include_data") is True,
                          dry_run=b.get("dry_run") is not False)
+    if route == "dismiss_job":  # in-memory only; same guard as delete
+        if not _bound_loopback(app) and os.environ.get("GTWB_ALLOW_LAUNCH") != "1":
+            raise Forbidden("dismissing jobs needs a loopback-bound workbench (or GTWB_ALLOW_LAUNCH=1)")
+        return lc.dismiss_job(str(b.get("job") or ""))
     ok, why = launch_allowed(app)
     if not ok:
         raise Forbidden(why)
