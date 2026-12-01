@@ -731,7 +731,7 @@ def main(argv: list[str] | None = None) -> int:
 
     import torch
 
-    from .convert import EgoPoseTracker, cover_classes, normalise_gt_classes
+    from .convert import EgoPoseTracker, cover_classes, max_detection_class, normalise_gt_classes
     from .hooks import CaptureHooks
 
     safety.assert_bytecode_disabled()
@@ -867,7 +867,7 @@ def main(argv: list[str] | None = None) -> int:
     last_seq = None
     t0 = time.time()
     n_frames = 0
-    max_gt_cls = -1  # largest GT class id seen; model.classes is extended to cover it (subclass ids)
+    max_gt_cls = -1  # largest GT / detection class id seen; model.classes is extended to cover it (subclass ids)
     # attribution needs autograd for gradient x input on the head replays: no_grad gives the same numerics as
     # inference_mode but keeps the cached head inputs usable by autograd (EXPLAIN_VALIDATION.md, E0)
     grad_ctx = torch.no_grad() if xflags.attrib else torch.inference_mode()
@@ -942,6 +942,11 @@ def main(argv: list[str] | None = None) -> int:
                                 writer.update_model(score_threshold=float(thr))
                     frame, tensors = frame_record(raw, gt, ego_fields.get("ego_pose"), hook_level, src_idx,
                                                   temporal=c["temporal"])
+                    # detections carry raw label ids too (subclasses with predict_subclasses): cover them at once,
+                    # so a manifest flushed mid-capture already opens in the workbench
+                    max_gt_cls = max(max_gt_cls, max_detection_class(frame["detections"]))
+                    if max_gt_cls >= len(writer.model.get("classes") or []):
+                        writer.model["classes"] = cover_classes(writer.model.get("classes") or [], max_gt_cls)
                     for k in ("ego_motion", "rel_ego"):
                         if ego_fields.get(k) is not None:
                             frame[k] = ego_fields[k]

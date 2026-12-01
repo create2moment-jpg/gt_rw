@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from gtdebug_capture.convert import cover_classes, normalise_gt_classes
+from gtdebug_capture.convert import cover_classes, max_detection_class, normalise_gt_classes
 from gtdebug_capture.fix_gt_classes import fix_bundle
 
 
@@ -39,3 +39,19 @@ def test_fix_bundle_rewrites_frames_and_classes(tmp_path):
     assert m["model"]["classes"][-2:] == ["id_5", "id_6"] and "fix_gt_classes" in m["source"]["notes"]
     again = fix_bundle(run)                         # idempotent
     assert again["frames_changed"] == 0 and again["classes_added"] == []
+
+
+def test_detection_subclass_ids_are_covered(tmp_path):
+    """Model detections are raw label ids: with predict_subclasses a Van id exceeds the 5 parent classes."""
+    assert max_detection_class([{"cls": 2}, {"cls": 9}]) == 9
+    assert max_detection_class([]) == -1
+    run = tmp_path / "run"
+    (run / "frames" / "s0").mkdir(parents=True)
+    (run / "manifest.json").write_text(json.dumps({"model": {"classes": ["c0", "c1", "c2", "c3", "c4"]},
+                                                   "source": {}}), encoding="utf-8")
+    (run / "frames" / "s0" / "000000.json").write_text(json.dumps({"gt": [{"cls": 1}],
+                                                                   "detections": [{"cls": 3}, {"cls": 8}]}),
+                                                       encoding="utf-8")
+    rep = fix_bundle(run)
+    assert rep["max_class_id"] == 8 and rep["classes_added"] == ["id_5", "id_6", "id_7", "id_8"]
+    assert len(json.loads((run / "manifest.json").read_text())["model"]["classes"]) == 9

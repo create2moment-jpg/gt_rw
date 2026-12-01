@@ -134,7 +134,8 @@ CATALOG: tuple[Command, ...] = (
             "Validator stages S0 + S1: environment, Loomy data, frame spacing, ego motion, label cap.",
             (_P_CONFIG, _P_RSPLIT, _P_SHA, _P_PY, _P_HB), _MODEL, "minutes"),
     Command("fix_classes", "55_fix_bundle_classes.sh", "Repair GT classes of a run", "Sensor data (no checkpoint)",
-            "Repairs GT class ids in an already exported run (the '422 schema_error gt[i].cls' message).",
+            "Repairs class ids in an already exported run or capture (the '422 schema_error gt[i].cls' or "
+            "'detections[i].cls: expected integer in [0, n)' message): subclass ids get class names.",
             (Param("ARG:1", "Run", "run", "", required=True, help="exported run (folder in artifacts/runs)"), _P_HB),
             (), "seconds", "player"),
     Command("bundle_check", "56_bundle_check.sh", "Check bundle schema", "Sensor data (no checkpoint)",

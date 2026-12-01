@@ -294,6 +294,13 @@ def normalise_gt_classes(gt: list[dict]) -> int:
     return max_id
 
 
+def max_detection_class(detections: Sequence[dict]) -> int:
+    """Largest class id of the model's detections (-1 if none). They are raw label ids
+    (``revert_label_class_offset_removal``), so with ``predict_subclasses`` a subclass id (e.g. Van) can exceed the
+    parent-class list; ``model.classes`` must cover them as it covers the GT ids."""
+    return max((int(d.get("cls", -1)) for d in detections or ()), default=-1)
+
+
 def cover_classes(classes: Sequence[str], max_id: int) -> list[str]:
     """``classes`` extended with ``id_<k>`` names so that every id up to ``max_id`` has an entry."""
     out = list(classes)

@@ -1,11 +1,13 @@
-"""Repair GT class ids in an existing bundle (stdlib only; no torch, no reference access).
+"""Repair GT / detection class ids in an existing bundle (stdlib only; no torch, no reference access).
 
 Bundles written before the capture normalised GT classes can hold Loomy's ignore class (-1) and subclass ids beyond
 ``model.classes``; the workbench then rejects those frames (HTTP 422 ``gt[i].cls: expected integer in [0, n)``).
 This applies the same rule as the capture now does (``convert.normalise_gt_classes`` / ``cover_classes``):
 
 - a negative class id becomes ``cls 0`` + ``ignore: true``; the original id is kept in ``cls_raw``;
-- ``model.classes`` is extended with ``id_<k>`` names to cover every class id that occurs.
+- ``model.classes`` is extended with ``id_<k>`` names to cover every class id that occurs, in the GT and in the
+  model's detections (raw label ids: subclass ids such as Van exceed the parent classes; the workbench then says
+  ``detections[i].cls: expected integer in [0, n)``).
 
 Usage (from the workspace root)::
 
@@ -23,9 +25,9 @@ from pathlib import Path
 
 if __package__ in (None, ""):  # run as a script: import the package (its __init__ imports nothing heavy)
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from gtdebug_capture.convert import cover_classes, normalise_gt_classes
+    from gtdebug_capture.convert import cover_classes, max_detection_class, normalise_gt_classes
 else:
-    from .convert import cover_classes, normalise_gt_classes
+    from .convert import cover_classes, max_detection_class, normalise_gt_classes
 
 
 def _write_json(path: Path, doc: dict) -> None:
@@ -45,7 +47,7 @@ def fix_bundle(run_dir: Path, dry_run: bool = False) -> dict:
         gt = frame.get("gt") or []
         before = [(g.get("cls"), g.get("ignore")) for g in gt]
         n_neg = sum(1 for g in gt if int(g.get("cls", 0)) < 0)
-        max_id = max(max_id, normalise_gt_classes(gt))
+        max_id = max(max_id, normalise_gt_classes(gt), max_detection_class(frame.get("detections") or []))
         if [(g.get("cls"), g.get("ignore")) for g in gt] != before:
             frames_changed += 1
             boxes_ignored += n_neg
