@@ -126,7 +126,7 @@ export function pickTooltip(b, pick) {
  * BEV points for all query slots at a layer, coloured by score or slot type.
  * @param {FrameBundle} b
  * @param {AppState} s
- * @param {{colorBy?: 'score' | 'type', position?: 'ref' | 'center', range?: [number, number], minScore?: number}} [o]
+ * @param {{colorBy?: 'score' | 'type', position?: 'ref' | 'center', range?: [number, number], only?: Set<number>, minScore?: number}} [o]
  * @returns {BevItem[]}
  */
 export function queryPoints(b, s, o = {}) {
@@ -144,6 +144,7 @@ export function queryPoints(b, s, o = {}) {
   const items = [];
   const posOff = o.position === 'center' ? layer * N * 3 : 0;
   for (let i = lo; i < hi; i++) {
+    if (o.only && !o.only.has(i)) continue;   // the Queries tab's slot filter (groups / state)
     const sc = score ? score[layer * N + i] : 0;
     if (o.minScore !== undefined && sc < o.minScore) continue;
     const x = pos[posOff + i * 3];

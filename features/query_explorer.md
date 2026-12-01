@@ -8,7 +8,17 @@
 ## How to use
 **Queries tab:**
 - All slots in BEV, positioned by reference point or by predicted centre at the current layer, and coloured by score or slot type.
-- A table of all slots.
+- **Which slots:** one filter drives the BEV and the table.
+  - *Slots* chips: `all`, or one or more slot groups at once (learned, memory, radar, … as the model has them).
+  - *State* chips: any, decoded (became a detection), TP, FP, kept in memory (selected into the next frame's
+    memory), tracked (track id ≥ 0), not decoded. Kept / tracked only show for models with temporal memory.
+  - *Min score* at the selected layer.
+  - Every chip shows how many slots clicking it would show (e.g. `memory 92/192` = 92 of the 192 memory slots match
+    the state and score filter). The HUD says `N of M slots shown`.
+- A table of the shown slots: slot, type, score at the selected layer, **final** (last-layer) score, **peak L** (the
+  layer with the highest score), **conf** (the decoded detection's confidence), class at the layer and final class,
+  track, misses, reference range, |centre − ref|, detection id, **kept** (in memory next frame), matched **GT** with
+  BEV **dist** and **IoU**, **x / y** of the shown position, status.
 - **Learned reference-point coverage:** coverage of GT by learned reference points per range bin, and density of reference points vs GT along x. *Correlation.*
 - Selecting a slot shows its layer evolution and history.
 

@@ -15,7 +15,8 @@ import { card, kv, empty, segmented, legend, badge } from '../components/ui.js';
 import { frameBevItems, queryPoints, queryTrajectory, pickTooltip } from '../components/scene.js';
 import { decoderEvolutionCard, queryOriginCard } from '../components/evidence.js';
 import { watchFrame, stateOverlay, applyPick } from './_shared.js';
-import { groupRangeText } from '../core/profile.js';
+import { groupRangeText, groupOfSlot } from '../core/profile.js';
+import { SLOT_STATES, filterSlots, selectedGroups, slotCounts, toggleGroup } from './queries_logic.js';
 import { slotColor } from '../core/colors.js';
 
 /** Non-learned slot group ids, e.g. "memory / radar". @param {import('../api/data.js').FrameBundle} b */
@@ -36,8 +37,15 @@ export function mount(root, ctx) {
   ts.position = ts.position ?? 'ref';
   ts.range = ts.range ?? 'all';
   ts.minScore = ts.minScore ?? 0;
+  ts.state = ts.state ?? 'any';
   /** @type {FrameBundle | null} */
   let bundle = null;
+  /** @type {import('./queries_logic.js').SlotRow[]} */
+  let allRows = [];
+  /** @type {Set<number> | null} slots that pass the filter (null = no tensors yet) */
+  let shown = null;
+  const knownGroups = () => (bundle ? bundle.model.slotGroups.map((g) => g.id) : []);
+  const filterSpec = () => ({ groups: selectedGroups(ts, knownGroups()), state: ts.state, minScore: ts.minScore });
   /** @type {Array<() => void>} */
   let bag = [];
   /** @type {Array<() => void>} */
@@ -69,13 +77,23 @@ export function mount(root, ctx) {
     columns: [
       { key: 'slot', label: 'slot', width: 56, align: 'right' },
       { key: 'type', label: 'type', width: 66 },
-      { key: 'score', label: 'score', width: 60, align: 'right', format: (v) => fmt(v, 3) },
-      { key: 'clsName', label: 'class', width: 84 },
+      { key: 'score', label: 'score', width: 60, align: 'right', format: (v) => fmt(v, 3), title: 'objectness score at the selected layer (sigmoid of the best class logit)' },
+      { key: 'final', label: 'final', width: 60, align: 'right', format: (v) => fmt(v, 3), title: 'score at the last decoder layer (what decides the output)' },
+      { key: 'best', label: 'peak L', width: 54, align: 'right', format: (v) => (v === null ? '—' : `L${v}`), title: 'layer with the highest score' },
+      { key: 'conf', label: 'conf', width: 60, align: 'right', format: (v) => fmt(v, 3), title: 'confidence of the decoded detection (empty: not decoded)' },
+      { key: 'clsName', label: 'class', width: 84, title: 'class at the selected layer' },
+      { key: 'finalCls', label: 'final class', width: 90, title: 'class at the last layer' },
       { key: 'track', label: 'track', width: 56, align: 'right' },
       { key: 'misses', label: 'miss', width: 44, align: 'right' },
       { key: 'refRange', label: 'ref range', width: 70, align: 'right', format: (v) => fmt(v, 0) },
       { key: 'shift', label: '|c−ref|', width: 62, align: 'right', format: (v) => fmt(v, 1), title: 'distance from reference point to the predicted centre at the selected layer' },
       { key: 'det', label: 'det', width: 48, align: 'right' },
+      { key: 'kept', label: 'kept', width: 44, align: 'center', format: (v) => (v ? '✓' : ''), title: 'selected into the memory for the next frame' },
+      { key: 'gt', label: 'GT', width: 48, align: 'right', title: 'GT box the detection was matched / compared with' },
+      { key: 'dist', label: 'dist', width: 50, align: 'right', format: (v) => fmt(v, 1), title: 'BEV centre distance to that GT (m)' },
+      { key: 'iou', label: 'IoU', width: 48, align: 'right', format: (v) => fmt(v, 2), title: 'BEV IoU with that GT' },
+      { key: 'x', label: 'x', width: 52, align: 'right', format: (v) => fmt(v, 1), title: 'x of the shown position (reference point or centre at the layer), m' },
+      { key: 'y', label: 'y', width: 52, align: 'right', format: (v) => fmt(v, 1), title: 'y of the shown position, m' },
       { key: 'status', label: 'status', width: 'minmax(60px,1fr)' },
     ],
     getId: (r) => r.slot,
@@ -93,20 +111,62 @@ export function mount(root, ctx) {
       h('span', { class: 'fb-label' }, 'colour'),
       segmented([{ value: 'score', label: 'score' }, { value: 'type', label: 'slot type' }], ts.colorBy, (v) => { ts.colorBy = v; renderToolbar(); refresh(); }, 'Colour by'),
       h('span', { class: 'fb-label' }, 'position'),
-      segmented([{ value: 'ref', label: 'reference point' }, { value: 'center', label: 'centre @ layer' }], ts.position, (v) => { ts.position = v; renderToolbar(); refresh(); }, 'Position'),
+      segmented([{ value: 'ref', label: 'reference point' }, { value: 'center', label: 'centre @ layer' }], ts.position, (v) => { ts.position = v; rebuildTable(); }, 'Position'),
       h('span', { class: 'fb-label' }, 'slots'),
-      segmented([
-        { value: 'all', label: bundle ? `all ${bundle.model.numSlots}` : 'all' },
-        ...(bundle ? bundle.model.slotGroups : []).map((g) => ({ value: g.id, label: `${g.id} ${g.count}`, title: `${g.label} slots ${groupRangeText(g)}` })),
-      ], ts.range, (v) => { ts.range = v; renderToolbar(); refresh(); }, 'Slot range'),
+      groupChips(pal),
+      h('span', { class: 'fb-label' }, 'state'),
+      stateChips(),
       h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'min score'),
-        h('input', { type: 'number', class: 'num', min: '0', max: '1', step: '0.05', value: String(ts.minScore), style: 'width:64px', onchange: (/** @type {Event} */ e) => { ts.minScore = Number(/** @type {HTMLInputElement} */ (e.target).value) || 0; refresh(); } })),
+        h('input', { type: 'number', class: 'num', min: '0', max: '1', step: '0.05', value: String(ts.minScore), style: 'width:64px', title: 'score at the selected layer', onchange: (/** @type {Event} */ e) => { ts.minScore = Number(/** @type {HTMLInputElement} */ (e.target).value) || 0; applyFilter(); } })),
       h('span', { class: 'spacer' }),
       ts.colorBy === 'type'
         ? legend((bundle ? bundle.model.slotGroups : []).map((g) => ({ label: g.id, color: slotColor(g.kind, pal) })))
         : h('span', { class: 'ramp-legend' }, 'score 0', h('span', { class: 'ramp', style: `background:linear-gradient(90deg, ${[0, 0.25, 0.5, 0.75, 1].map((t) => rampColor(t)).join(',')})` }), '1 (√ scale)'),
     );
   };
+  /** Slot-group chips (several at once; none or all = every slot) with the count each would show. @param {any} pal */
+  const groupChips = (pal) => {
+    const wrap = h('div', { class: 'chips', role: 'group', 'aria-label': 'Slot groups' });
+    if (!bundle) return wrap;
+    const known = knownGroups();
+    const sel = selectedGroups(ts, known);
+    const counts = allRows.length ? slotCounts(allRows, filterSpec()) : null;
+    const set = (/** @type {string[]} */ next) => { ts.groups = next; delete ts.range; applyFilter(); };
+    wrap.append(h('button', { class: `chip ${sel.length ? '' : 'on'}`, 'aria-pressed': sel.length ? 'false' : 'true', title: 'every slot group',
+      onclick: () => set([]) }, `all ${bundle.model.numSlots}`));
+    for (const g of bundle.model.slotGroups) {
+      const on = sel.includes(g.id);
+      const n = counts ? counts.groups[g.id] || 0 : g.count;
+      wrap.append(h('button', { class: `chip ${on ? 'on' : ''}`, 'aria-pressed': on ? 'true' : 'false', style: `--chip-color:${slotColor(g.kind, pal)}`,
+        title: `${g.label} slots ${groupRangeText(g)}${counts ? ` · ${n} match the state / score filter` : ''}; click to add / remove (several groups at once)`,
+        onclick: () => set(toggleGroup(sel, g.id, known)) }, `${g.id} ${counts ? `${n}/${g.count}` : g.count}`));
+    }
+    return wrap;
+  };
+
+  /** Slot-state chips (one at a time) with counts. */
+  const stateChips = () => {
+    const wrap = h('div', { class: 'chips', role: 'radiogroup', 'aria-label': 'Slot state' });
+    const counts = allRows.length ? slotCounts(allRows, filterSpec()).states : null;
+    const temporal = !!(bundle && bundle.model.slotGroups.some((g) => g.kind === 'memory'));
+    for (const st of SLOT_STATES) {
+      if ((st.id === 'kept' || st.id === 'tracked') && !temporal) continue;
+      const on = ts.state === st.id;
+      wrap.append(h('button', { class: `chip ${on ? 'on' : ''}`, role: 'radio', 'aria-checked': on ? 'true' : 'false', title: st.title,
+        onclick: () => { ts.state = st.id; applyFilter(); } }, counts ? `${st.label} ${counts[st.id]}` : st.label));
+    }
+    return wrap;
+  };
+
+  /** One filter for the BEV and the table. */
+  const applyFilter = () => {
+    const rows = filterSlots(allRows, filterSpec());
+    shown = allRows.length ? new Set(rows.map((r) => r.slot)) : null;
+    table.setRows(rows);
+    renderToolbar();
+    refresh();
+  };
+
   renderToolbar();
 
   const refresh = () => {
@@ -118,19 +178,20 @@ export function mount(root, ctx) {
       bev.setHud('query tensors not captured for this frame');
       return;
     }
-    const grp = b.model.slotGroups.find((g) => g.id === ts.range);
-    const range = /** @type {[number, number]} */ (grp ? [grp.start, grp.end] : [0, b.model.numSlots]);
     const gtItems = frameBevItems(b, { ...s, filters: { ...s.filters, showDet: false } }, { dim: true, dupLinks: false });
-    const pts = queryPoints(b, s, { colorBy: /** @type {any} */ (ts.colorBy), position: /** @type {any} */ (ts.position), range, minScore: ts.minScore });
+    const pts = queryPoints(b, s, { colorBy: /** @type {any} */ (ts.colorBy), position: /** @type {any} */ (ts.position), only: shown || undefined, minScore: ts.minScore });
     const traj = s.selectedQuery !== null ? queryTrajectory(b, s.selectedQuery, { layer: s.layer, showBoxes: true }) : [];
     bev.setItems([...gtItems, ...pts, ...traj]);
-    bev.setHud(`${pts.length} slots shown · layer L${s.layer} · ${ts.position === 'ref' ? 'reference points' : 'predicted centres'}`);
+    bev.setHud(`${pts.length} of ${b.model.numSlots} slots shown · layer L${s.layer} · ${ts.position === 'ref' ? 'reference points' : 'predicted centres'}`);
     table.setSelected(s.selectedQuery);
   };
 
   const rebuildTable = () => {
     if (!bundle || !bundle.tensors) {
+      allRows = [];
+      shown = null;
       table.setRows([]);
+      renderToolbar();
       return;
     }
     const b = bundle;
@@ -145,22 +206,34 @@ export function mount(root, ctx) {
     const ref = T.get('q.ref_point');
     const track = T.get('q.track_id');
     const misses = T.get('q.num_misses');
+    const kept = new Set(b.frame.memory_selected_slots || []);
+    const last = L - 1;
     const rows = new Array(N);
     for (let i = 0; i < N; i++) {
       const det = b.fi.detBySlot.get(i);
       const a = det ? b.fi.detAna.get(det.id) : null;
       const ci = (lay * N + i) * 3;
+      let best = null, bestV = -Infinity;
+      if (score) for (let l = 0; l < L; l++) { const v = score[l * N + i]; if (v > bestV) { bestV = v; best = l; } }
+      const pos = ts.position === 'center' && center ? [center[ci], center[ci + 1]] : ref ? [ref[i * 3], ref[i * 3 + 1]] : [null, null];
       rows[i] = {
-        slot: i, type: b.model.kindOf(i),
+        slot: i, type: b.model.kindOf(i), group: (groupOfSlot(b.model, i) || { id: b.model.kindOf(i) }).id, kept: kept.has(i),
         score: score ? score[lay * N + i] : null,
         clsName: cls ? className(b.model.classes, cls[lay * N + i]) : '—',
         track: track ? track[i] : null, misses: misses ? misses[i] : null,
         refRange: ref ? Math.hypot(ref[i * 3], ref[i * 3 + 1]) : null,
         shift: ref && center ? Math.hypot(center[ci] - ref[i * 3], center[ci + 1] - ref[i * 3 + 1]) : null,
         det: det ? det.id : null, status: a ? a.status : det ? '?' : '—',
+        final: score ? score[last * N + i] : null, best,
+        finalCls: cls ? className(b.model.classes, cls[last * N + i]) : '—',
+        conf: det && typeof det.score === 'number' ? det.score : null,
+        gt: a && a.gt_id !== null && a.gt_id !== undefined ? a.gt_id : null,
+        dist: a && typeof a.dist === 'number' ? a.dist : null, iou: a && typeof a.iou_bev === 'number' ? a.iou_bev : null,
+        x: pos[0], y: pos[1],
       };
     }
-    table.setRows(rows);
+    allRows = rows;
+    applyFilter();
   };
 
   const renderCoverage = () => {
@@ -269,8 +342,7 @@ export function mount(root, ctx) {
 
   const watcher = watchFrame(ctx, (b) => {
     bundle = b;
-    refresh();
-    rebuildTable();
+    rebuildTable();   // also applies the filter and draws the BEV
     renderCoverage();
     renderDetail();
   }, { tensors: true, onState: (st, err) => overlay.set(st, err) });
@@ -280,7 +352,6 @@ export function mount(root, ctx) {
     renderDetail();
   }, (s) => [s.selectedQuery, s.selectedDet, s.selectedGt]);
   const unsubLayer = ctx.store.subscribe(() => {
-    refresh();
     rebuildTable();
     renderDetail();
   }, (s) => [s.layer]);
