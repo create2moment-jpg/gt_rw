@@ -182,6 +182,9 @@ These do not block the pilot. Record them and decide:
 - **`xhelpers` WARN:** it is not part of the reference. Install it into the model environment, or add its folder to
   `PYTHONPATH`.
 - **S0 `integrity_repo_baseline` WARN on a new machine:** expected. Run `integrity.py manifest` once (section 1).
+- **S2 `open_cap_*` FAIL with `SchemaError`:** a frame breaks a schema rule the workbench enforces. The check's detail
+  lists each failing rule with its frame count and one example. To check an existing capture without a new run:
+  `python tools/validate/bundle_check.py <work>/cap_standard` (`--json` for everything).
 - **A stage hits its time box:** rerun only that stage (`--stages S4`), with `--quick` or fewer `--frames`.
 - **On Windows with the Microsoft Store Python:** writes below `%LOCALAPPDATA%` are virtualised, so the default
   report folder falls back to `artifacts/validation/`. Use the `.venv` python or `--out`.

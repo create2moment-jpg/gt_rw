@@ -15,6 +15,7 @@ import contextlib
 import json
 import math
 import os
+import re
 import struct
 import sys
 import zlib
@@ -53,6 +54,71 @@ def read_tensors(run_dir: str | os.PathLike, frame: dict, names: Sequence[str] |
 
 
 # ------------------------------------------------------------------------------------------------ store API (S2/S8)
+def _short_src(src: str) -> str:
+    """``run/frames/<64-hex seq>/000012.json`` -> ``frames/00fc5a5c…a64acb67/000012.json`` (readable in a report)."""
+    parts = [p[:8] + "…" + p[-8:] if len(p) > 24 else p for p in src.split("/")]
+    return "/".join(parts[1:] if len(parts) > 3 else parts)
+
+
+def _rule(problem: str) -> str:
+    """Group key of a schema problem: indices generalised (``gt[12].cls: ...`` -> ``gt[i].cls``)."""
+    return re.sub(r"\[\d+\]", "[i]", problem.split(":", 1)[0])
+
+
+def schema_scan(run_dir: str | os.PathLike, *, max_frames: int | None = None) -> dict:
+    """Check every frame of ``run_dir`` with the backend's schema rules (what the workbench enforces on open).
+
+    -> {frames, bad_frames, rules: [{rule, count, frames, example}], manifest_problems}. Problems are grouped by
+    rule so a systematic problem shows as one line, not one per frame."""
+    _paths()
+    from gtdebug_backend.store import SchemaError, Store, StoreError  # pyrefly: ignore[missing-import]
+
+    run_dir = Path(run_dir)
+    out: dict[str, Any] = {"run": run_dir.name, "frames": 0, "bad_frames": 0, "rules": [], "manifest_problems": []}
+    try:
+        run = Store(str(run_dir.parent)).get(run_dir.name)
+    except SchemaError as e:
+        out["manifest_problems"] = list(e.problems)
+        return out
+    except StoreError as e:
+        out["manifest_problems"] = [str(e)]
+        return out
+    rules: dict[str, dict] = {}
+    refs = [(s, i) for s, fr in run.seq_frames.items() for i in fr]
+    for seq, i in refs[:max_frames] if max_frames else refs:
+        out["frames"] += 1
+        try:
+            run._load_frame(seq, i)  # uncached: every frame is checked
+        except SchemaError as e:
+            out["bad_frames"] += 1
+            seen: set[str] = set()
+            for p in e.problems:
+                r = _rule(p)
+                g = rules.setdefault(r, {"rule": r, "count": 0, "frames": 0,
+                                         "example": f"{_short_src(e.source)}: {p}"})
+                g["count"] += 1
+                if r not in seen:
+                    g["frames"] += 1
+                    seen.add(r)
+        except StoreError as e:
+            out["bad_frames"] += 1
+            g = rules.setdefault(type(e).__name__, {"rule": type(e).__name__, "count": 0, "frames": 0,
+                                                    "example": str(e)[:300]})
+            g["count"] += 1
+            g["frames"] += 1
+    out["rules"] = sorted(rules.values(), key=lambda g: -g["frames"])
+    return out
+
+
+def scan_text(scan: dict) -> str:
+    """One line per problem group (report detail and the bundle_check CLI)."""
+    if scan.get("manifest_problems"):
+        return "manifest: " + "; ".join(scan["manifest_problems"][:5])
+    head = f"{scan['bad_frames']} of {scan['frames']} frames violate the schema"
+    return head + "".join(f"\n  {g['rule']}: {g['frames']} frames ({g['count']}x), e.g. {g['example']}"
+                          for g in scan["rules"][:12])
+
+
 def open_with_store(run_dir: str | os.PathLike, *, max_frames: int = 3) -> dict:
     """Open ``run_dir`` with ``gtdebug_backend.store.Store`` (as the workbench does) and read a few frames + their
     tensor index. -> {ok, run, frames, sequences, read: [...], problems}."""
@@ -81,7 +147,13 @@ def open_with_store(run_dir: str | os.PathLike, *, max_frames: int = 3) -> dict:
         if not out["ok"]:
             out["problems"].append("bundle has no frames")
     except StoreError as e:
-        out["problems"].append(f"{type(e).__name__}: {getattr(e, 'message', e)} {getattr(e, 'details', '') or ''}")
+        probs = getattr(e, "problems", None)
+        if probs:  # the rule first: the frame path (long sequence hashes) used to push it out of the report
+            src = str(getattr(e, "source", ""))
+            out["problems"].append(f"{type(e).__name__}: " + "; ".join(probs[:5])
+                                   + (f" (+{len(probs) - 5} more)" if len(probs) > 5 else "") + f" [in {_short_src(src)}]")
+        else:
+            out["problems"].append(f"{type(e).__name__}: {getattr(e, 'message', e)} {getattr(e, 'details', '') or ''}")
     except Exception as e:
         out["problems"].append(f"{type(e).__name__}: {e}")
     return out

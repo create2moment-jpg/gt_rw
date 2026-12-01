@@ -78,9 +78,16 @@ def _v_checks(sc: StageCtx, tag: str, rep: dict | None, *, v3: bool) -> None:
 
 def _open(sc: StageCtx, name: str, path: Path, blocks: bool = True) -> dict:
     o = B.open_with_store(path) if (path / "manifest.json").is_file() else {"ok": False, "problems": ["no bundle"]}
+    detail = ""
+    if not o["ok"] and (path / "manifest.json").is_file():
+        try:  # which schema rules fail, over all frames (one line per rule)
+            o["scan"] = B.schema_scan(path)
+            detail = B.scan_text(o["scan"])
+        except Exception as e:  # the scan is diagnostics only
+            detail = f"schema scan failed: {type(e).__name__}: {e}"
     sc.check(f"open_{name}", f"bundle {name} opens through the backend store API", PASS if o["ok"] else FAIL,
-             f"{o.get('frames')} frames, {o.get('sequences')} seq" if o["ok"] else "; ".join(o["problems"])[:300],
-             blocks=blocks, data=o.get("read"))
+             f"{o.get('frames')} frames, {o.get('sequences')} seq" if o["ok"] else "; ".join(o["problems"])[:400],
+             detail=detail, blocks=blocks, data=o.get("read") if o["ok"] else o.get("scan"))
     return o
 
 

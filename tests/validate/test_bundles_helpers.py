@@ -165,3 +165,49 @@ def test_capture_command_shape():
     assert cmd[i + 1] == "a.b=1" and cmd[i + 2] == "--out"          # positional extras after the nargs list
     assert "--checkpoint" in cmd and "/c.ckpt" in cmd and cmd[-2:] == ["--level", "standard"]
     assert "--checkpoint" not in SC.capture_cmd(r, Path("/o"), checkpoint=False)
+
+
+BASELINE = RUNS / "synthetic_baseline"
+LONG_SEQ = "00fc5a5c1854ec22099e8187260a6359cb7ae0451cbd27c7d4f41e893912eef8_4183afcd64acb67"  # real Loomy-style id
+
+
+def _long_seq_bundle(tmp_path: Path) -> Path:
+    """synthetic_baseline's first sequence, renamed to an 80-char hash id, frames only (no tensors / images)."""
+    man = json.loads((BASELINE / "manifest.json").read_text(encoding="utf-8"))
+    seq = man["sequences"][0]
+    old = seq["id"]
+    seq["id"] = LONG_SEQ
+    man["sequences"] = [seq]
+    out = tmp_path / "runs" / "cap_standard"
+    (out / "frames" / LONG_SEQ).mkdir(parents=True)
+    (out / "manifest.json").write_text(json.dumps(man), encoding="utf-8")
+    for f in (BASELINE / "frames" / old).glob("*.json"):
+        fr = json.loads(f.read_text(encoding="utf-8"))
+        fr["seq_id"] = LONG_SEQ
+        fr.pop("tensors", None)
+        for c in fr.get("cameras") or []:
+            c["image"] = None
+        (out / "frames" / LONG_SEQ / f.name).write_text(json.dumps(fr), encoding="utf-8")
+    return out
+
+
+@pytest.mark.skipif(not (BASELINE / "manifest.json").is_file(), reason="synthetic_baseline not generated")
+def test_schema_scan_names_the_failing_rule_for_long_sequence_ids(tmp_path):
+    run = _long_seq_bundle(tmp_path)
+    assert B.open_with_store(run)["ok"], "an 80-char hash sequence id is valid"
+    assert B.schema_scan(run)["bad_frames"] == 0
+    frames = sorted((run / "frames" / LONG_SEQ).glob("*.json"))
+    for f in frames[:2]:  # break two frames the same way
+        fr = json.loads(f.read_text(encoding="utf-8"))
+        fr["detections"] = [{"id": 1}]
+        f.write_text(json.dumps(fr), encoding="utf-8")
+    o = B.open_with_store(run)
+    assert not o["ok"]
+    msg = o["problems"][0]
+    assert msg.startswith("SchemaError: detections[0]."), msg   # the rule first, not the 140-char path
+    assert "…" in msg and LONG_SEQ not in msg
+    scan = B.schema_scan(run)
+    assert scan["bad_frames"] == 2 and scan["frames"] == len(frames)
+    rules = {g["rule"]: g for g in scan["rules"]}
+    assert rules["detections[i].query"]["frames"] == 2
+    assert "2 of" in B.scan_text(scan)
