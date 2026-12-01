@@ -302,7 +302,7 @@ class EvalAndSplits(unittest.TestCase):
         self.assertEqual((env["EVAL_LEVEL"], env["EVAL_DATA"], env["SPLIT_SHA"], env["EVAL_SEQUENCES"]),
                          ("explain", "remote", "abcdef1", "2"))
         ids = [x.id for x in L.CATALOG if any(p.name == "SPLIT_SHA" for p in x.params)]
-        self.assertEqual(set(ids), {"sensors_remote", "sensors_local", "data_checks", "eval_capture", "mirror_split",
+        self.assertEqual(set(ids), {"sensors_remote", "sensors_local", "data_checks", "eval_capture", "mirror_split", "live_server",
                                     "quick_trifocal_remote", "quick_trifocal_local", "full_trifocal_remote",
                                     "stage_rerun", "quick_gt_testdata", "full_gt_remote"})
         for cid in ids:   # every script that offers SPLIT_SHA passes it on
