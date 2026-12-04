@@ -46,4 +46,29 @@ export async function register(base) {
       expect([c.states.any, c.states.decoded, c.states.kept].join()).toBe('2,1,1');
     });
   });
+
+  describe('queries.overlay', () => {
+    it('modes pick the slots the Sensor Player draws', () => {
+      expect(Q.overlaySlots(rows, 'off').length).toBe(0);
+      expect(Q.overlaySlots(rows, 'all').length).toBe(6);
+      expect(Q.overlaySlots(rows, 'decoded').join()).toBe('1,2,4');
+      expect(Q.overlaySlots(rows, 'filter', { groups: ['memory'], state: 'decoded' }).join()).toBe('4');
+    });
+    it('positions: reference points or centres at a layer', () => {
+      const ref = new Float32Array([0, 0, 0, 1, 2, 3, 4, 5, 6]);
+      const center = new Float32Array([...new Array(9).fill(0), 10, 11, 12, 13, 14, 15, 16, 17, 18]);   // 2 layers x 3 slots
+      const T = { get: (/** @type {string} */ n) => (n === 'q.ref_point' ? ref : n === 'q.layer.center' ? center : null) };
+      const r = /** @type {any} */ (Q.slotPositions(T, 3, [1, 2], 'ref', 0));
+      expect([...r.xs, ...r.ys, ...r.zs].join()).toBe('1,4,2,5,3,6');
+      const c = /** @type {any} */ (Q.slotPositions(T, 3, [2], 'center', 1));
+      expect([c.xs[0], c.ys[0], c.zs[0]].join()).toBe('16,17,18');
+      expect(Q.slotPositions({ get: () => null }, 3, [0], 'ref', 0)).toBe(null);
+    });
+    it('css colours', () => {
+      expect(Q.cssRGB('#0a0').join()).toBe('0,170,0');
+      expect(Q.cssRGB('#ff8000').join()).toBe('255,128,0');
+      expect(Q.cssRGB('rgba(1, 2, 3, 0.5)').join()).toBe('1,2,3');
+      expect(Q.cssRGB('nonsense').join()).toBe('160,160,160');
+    });
+  });
 }

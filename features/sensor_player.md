@@ -47,6 +47,14 @@ Hints are **hypotheses** (labelled so everywhere), never classifications.
    - **Click a box** (view or table) → point statistics per sensor, Doppler consistency (e = v_r_og − v_box·u), expected vs observed lidar points, box hints.
    - **Statistics:** histogram of any field and scatter of any two (presets: Doppler vs azimuth with the static-world curve per radar, v_r_og vs azimuth, RCS vs range by class, SNR vs range, ego residual vs sensor azimuth, radar z vs range, lidar intensity / height vs range); group by class, radar id or synthetic tag; scope frame or sequence. Click a scatter point to inspect it (jumps to its frame).
    - **Boxes table:** per GT box (or per detection when the frame has no GT).
+   - **Queries on the sensor data** (toolbar *queries*: off / decoded / Queries filter / all; model captures): the
+     query slots drawn above the points in BEV, in 3D and projected into the camera images, coloured by slot group
+     (learned / memory / radar). *decoded* = the slots that became detections; *Queries filter* = exactly the slots the
+     Queries tab shows (its groups, state and min score; with its position "centre @ layer" the predicted centres at
+     the header layer, else the reference points). Click a query to select it in every tab (layer evolution in
+     Queries / Sampling Microscope). The camera bar has a *queries* switch for the images.
+     A model capture without point clouds still opens here (cameras, boxes, queries); for the real points capture
+     with *Keep point clouds* (Evaluate a checkpoint, `EVAL_POINTS=1`, `run_capture --sensor-points`).
 
 ## What it needs
 - Schema 1.2 sensor tensors `s0.<sensor>.points` and `manifest.model.sensors` (`schemas/README.md`, "Schema 1.2: sensor data"). Runs without sensors show an explanation; mock mode (`?mock=1`) has no player routes.

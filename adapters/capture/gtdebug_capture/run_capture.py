@@ -170,7 +170,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         "no model (gtdebug_capture.sensor_export)")
     p.add_argument("--max_lidar_points", type=int, default=120000,
                    help="--no-model: stride-subsample lidar to at most this many points per frame (0 = all)")
-    p.add_argument("--lidar_dtype", choices=["f32", "f16"], default="f16", help="--no-model: lidar point dtype")
+    p.add_argument("--lidar_dtype", choices=["f32", "f16"], default="f16",
+                   help="lidar point dtype (--no-model, --sensor-points)")
+    p.add_argument("--sensor-points", "--sensor_points", dest="sensor_points", action="store_true",
+                   help="model capture: also store the lidar / radar point clouds of every frame (s0.<sensor>.points, "
+                        "as --no-model), so the Sensor Player shows queries and detections on the real points "
+                        "(--max_lidar_points caps lidar)")
     from . import cameras as _cameras
     from . import patches as _patches
     from . import recorder as _recorder
@@ -204,6 +209,16 @@ def schema14_options(args: argparse.Namespace) -> tuple[Any, Any]:
         except (ValueError, ImportError, AttributeError) as e:
             raise SystemExit(f"invalid --trigger: {e}") from e
     return rec, pat
+
+
+def point_tensors(clouds: dict) -> dict:
+    """``s0.<sensor>.points`` tensors (dtype, rows, [K, F]) of ``batch_clouds`` output (as the --no-model export)."""
+    out = {}
+    for sid, spec in clouds.items():
+        dtype, rows = spec[0], spec[1]
+        width = len(rows[0]) if rows else (int(spec[2]) if len(spec) > 2 else 0)
+        out[f"s0.{sid}.points"] = (dtype, rows if rows else [], [len(rows), width])
+    return out
 
 
 def needs_points(rec: Any, pat: Any) -> bool:
@@ -705,7 +720,8 @@ def main(argv: list[str] | None = None) -> int:
     xflags = flags_from_args(args)  # schema 1.3 explain flags (all off unless requested)
     hook_level = effective_level(args.level)
     rcfg, pcfg = schema14_options(args)  # schema 1.4 recorder / patches (off unless requested)
-    with_points = needs_points(rcfg, pcfg)
+    keep_points = bool(getattr(args, "sensor_points", False))
+    with_points = needs_points(rcfg, pcfg) or keep_points
     from . import cameras as cam_mod
 
     try:  # camera images + calibration (cameras.py): default on at --level standard and above
@@ -910,7 +926,7 @@ def main(argv: list[str] | None = None) -> int:
 
                     clouds = batch_clouds(batch, config, sensor_specs,
                                           lambda n: [c2["writer"].add_note(n) for c2 in caps.values()],
-                                          args.max_lidar_points, "f32")
+                                          args.max_lidar_points, args.lidar_dtype if keep_points else "f32")
                     pindex = {k: PointIndex(v[1]) for k, v in clouds.items()}
                     kinds = {k: sensor_specs[k]["kind"] for k in clouds if sensor_specs.get(k)}
                 sid = seq_ids[seq_name]
@@ -968,6 +984,9 @@ def main(argv: list[str] | None = None) -> int:
                         frame["cameras"] = cams
                         frame[cam_mod.PENDING_KEY] = pending
                         frame["capture_checks"]["cameras"] = cam_checks
+                    if keep_points:  # schema 1.2 sensor tensors next to the model's (Sensor Player)
+                        tensors.update(point_tensors(clouds))
+                        frame["sensor_stats"] = {"points": {k: len(v[1]) for k, v in clouds.items()}}
                     idx = c["counters"].get(sid, 0)
                     c["counters"][sid] = idx + 1
                     if c["recorder"] is not None:  # schema 1.4 flight recorder decides what is written
@@ -1010,6 +1029,8 @@ def main(argv: list[str] | None = None) -> int:
                     if not same:
                         print("ERROR: head parameters changed during the explain capture", file=sys.stderr)
             c["writer"].update_model(camera_export=c["cameras"].manifest())
+            if keep_points and sensor_specs:
+                c["writer"].update_model(sensors=[v for v in sensor_specs.values() if v])
             c["cameras"].finish_notes()
             c["writer"].add_note(f"frames captured: {n_frames} in {time.time() - t0:.1f}s")
             if timer.frames:

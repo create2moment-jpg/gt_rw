@@ -173,6 +173,14 @@ CATALOG: tuple[Command, ...] = (
              Param("EVAL_PARALLEL", "Parallel captures", "int", "1",
                    help="captures at once on the GPU (W33), each on its own share of the recordings; the sequences "
                         "are split over them; one bundle each (<run id>_p0, _p1, ...); ~1-2 GB VRAM each"),
+             Param("EVAL_POINTS", "Keep point clouds", "bool", "0",
+                   help="also store the lidar / radar points of every frame: the Sensor Player then shows queries "
+                        "and detections on the real points (bundle grows by the clouds)"),
+             Param("EVAL_PATCHES", "Feature patches", "bool", "0",
+                   help="camera crops, lidar / radar windows and feature-map patches at the sample points of the "
+                        "selected slots (FP Backtrace 'What it saw', Sampling Microscope)"),
+             Param("EVAL_MAX_LIDAR_POINTS", "Max lidar points per frame", "int", "120000", advanced=True,
+                   help="with Keep point clouds: stride-subsample lidar to at most this many points (0 = all)"),
              Param("LOCAL_DATA_ROOT", "Local data root", "dir", "", advanced=True,
                    help="with Data = local: replaces the config's local_dataset_basepath"),
              _P_PY, _P_HB), _GPU, "minutes", "detections"),

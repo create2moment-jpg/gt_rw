@@ -55,3 +55,10 @@ def test_detection_subclass_ids_are_covered(tmp_path):
     rep = fix_bundle(run)
     assert rep["max_class_id"] == 8 and rep["classes_added"] == ["id_5", "id_6", "id_7", "id_8"]
     assert len(json.loads((run / "manifest.json").read_text())["model"]["classes"]) == 9
+
+
+def test_point_tensors_shape_and_empty_cloud():
+    from gtdebug_capture.run_capture import point_tensors
+    t = point_tensors({"radar": ("f32", [[1.0, 2.0, 0.5, 9.0], [3.0, 4.0, 0.1, 1.0]], 4), "ref_lidar": ("f16", [], 5)})
+    assert t["s0.radar.points"] == ("f32", [[1.0, 2.0, 0.5, 9.0], [3.0, 4.0, 0.1, 1.0]], [2, 4])
+    assert t["s0.ref_lidar.points"] == ("f16", [], [0, 5])           # an empty cloud keeps its field count

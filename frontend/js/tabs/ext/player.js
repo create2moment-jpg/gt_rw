@@ -15,12 +15,13 @@
  */
 import { h, clear, isAbortError, rafCoalesce } from '../../core/util.js';
 import { frameBuffer } from '../../core/frameBuffer.js';
-import { palette } from '../../core/colors.js';
+import { palette, slotColor } from '../../core/colors.js';
 import { frameList } from '../../core/frameIndex.js';
 import { BevCanvas } from '../../components/BevCanvas.js';
 import { createChart } from '../../components/charts.js';
 import { card, kv, selectEl, segmented, empty, errorBox, badge, loading } from '../../components/ui.js';
 import { frameBevItems, frameCameraBoxes, pickTooltip, visibleObjects } from '../../components/scene.js';
+import { OVERLAY_MODES, buildSlotRows, cssRGB, overlaySlots, selectedGroups, slotPositions } from '../queries_logic.js';
 import { watchFrame, stateOverlay, applyPick } from '../_shared.js';
 import { OrbitView } from '../../components/ext/OrbitView.js';
 import { SensorCamera, preloadImage, imageReady } from '../../components/ext/SensorCamera.js';
@@ -66,6 +67,7 @@ export function mount(root, ctx) {
   ts.view = ts.view ?? 'both';            // both | bev | 3d
   ts.filters = ts.filters ?? [];          // [{field, min, max}]
   ts.cams = ts.cams ?? true;
+  ts.queries = ts.queries ?? 'off';       // query overlay: off | decoded | filter (the Queries tab's) | all
   ts.camSize = ts.camSize ?? 'M';         // S | M | L: minimum width of a camera in the grid
   ts.camFocus = ts.camFocus ?? null;      // camera id shown alone at full width, or null
   ts.camHero = ts.camHero ?? true;        // the primary camera (fc1) as large as 2 x 2 grid cells
@@ -74,6 +76,11 @@ export function mount(root, ctx) {
   ts.stats = ts.stats ?? { sensor: null, histField: null, x: 'azimuth_deg', y: 'radial_velocity', group: 'box_class', scope: 'frame', curve: true, bins: 40 };
   /** @type {{sensor: string, i: number} | null} */
   let selPoint = null;
+  /** @type {any} tensors of the current frame (query overlay only; loaded when the overlay is on) */
+  let qTensors = null;
+  let qKey = '';
+  /** @type {{slots: number[], xs: Float32Array, ys: Float32Array, zs: Float32Array, colors: Uint32Array, mask: Uint8Array, qb: any, position: string, only: Set<number>} | null} */
+  let qOverlay = null;
   /** @type {any} */
   let bundle = null;
   /** @type {any} */
@@ -172,10 +179,21 @@ export function mount(root, ctx) {
         for (const s of pointSensors()) if (ts.enabled[s.id] === undefined) ts.enabled[s.id] = !off.includes(s.id);
       }
       const ps = pointSensors();
+      await loadQueryTensors(b, signal);
+      if (signal.aborted || bundle !== b) { staleDropped++; return; }
       if (!ps.length) {
-        showNotice(empty('This run has no sensor points', 'Sensor points come with schema 1.2 bundles: `run_capture --no-model` on the model machine, or tools/synth/make_synthetic_run.py --sensors.'));
         clouds = new Map();
+        if (!((b.frame && b.frame.cameras) || []).length && !qTensors) {
+          showNotice(empty('This run has no sensor points', 'Sensor points come with schema 1.2 bundles: `run_capture --no-model` on the model machine, a model capture with --sensor-points (Evaluate a checkpoint: "Keep point clouds"), or tools/synth/make_synthetic_run.py --sensors.'));
+          renderAll();
+          return;
+        }
+        // a model capture without point clouds: cameras, boxes and queries still show
+        showNotice(null);
+        layers = new Map();
         renderAll();
+        drawNow(b);
+        renderSideDefault();
         return;
       }
       showNotice(null);
@@ -208,6 +226,48 @@ export function mount(root, ctx) {
       if (isAbortError(err)) return;
       showNotice(errorBox(err, () => watcher.reload()));
     }
+  }
+
+  /** Tensors for the query overlay (only while it is on; shared tensor cache). @param {any} b @param {AbortSignal} [signal] */
+  async function loadQueryTensors(b, signal) {
+    const key = `${b.run}/${b.seq}/${b.index}`;
+    if (ts.queries === 'off') { qOverlay = null; return; }
+    if (qKey === key && qTensors) return;
+    qKey = key;
+    qTensors = null;
+    try { qTensors = await ctx.data.tensors(b.run, b.seq, b.index, signal); } catch (err) { if (isAbortError(err)) throw err; qTensors = null; }
+  }
+
+  /** Slots of the query overlay with positions and colours (by slot group), or null. */
+  function computeQueryOverlay() {
+    qOverlay = null;
+    if (ts.queries === 'off' || !bundle || !qTensors || !bundle.model || !bundle.fi) return null;
+    const s = ctx.store.getState();
+    const qb = { ...bundle, tensors: qTensors };
+    const qts = ctx.tabState('queries');
+    const position = ts.queries === 'filter' && qts.position === 'center' ? 'center' : 'ref';
+    const layer = Math.min(s.layer, bundle.model.numLayers - 1);
+    const rows = buildSlotRows(qb, layer, /** @type {any} */ (position));
+    const known = bundle.model.slotGroups.map((/** @type {any} */ g) => g.id);
+    const slots = overlaySlots(rows, ts.queries, { groups: selectedGroups(qts, known), state: qts.state || 'any', minScore: qts.minScore || 0 });
+    const pos = slotPositions(qTensors, bundle.model.numSlots, slots, /** @type {any} */ (position), layer);
+    if (!pos) return null;
+    const pal = palette();
+    const colors = new Uint32Array(slots.length);
+    slots.forEach((i, k) => {
+      const [r, g, bl] = cssRGB(slotColor(bundle.model.kindOf(i), pal));
+      colors[k] = ((255 << 24) | (bl << 16) | (g << 8) | r) >>> 0;
+    });
+    qOverlay = { slots, ...pos, colors, mask: new Uint8Array(slots.length).fill(1), qb, position, only: new Set(slots) };
+    return qOverlay;
+  }
+
+  /** Selected query as an overlay point (highlight ring in the cameras / 3D). */
+  function querySel() {
+    const q = ctx.store.getState().selectedQuery;
+    if (!qOverlay || q === null) return null;
+    const k = qOverlay.slots.indexOf(q);
+    return k >= 0 ? { sensor: 'queries', i: k } : null;
   }
 
   function pointSensors() {
@@ -400,6 +460,7 @@ export function mount(root, ctx) {
       kinds.has('lidar') ? toggle('camera.overlay.lidar', 'lidar', 'Project the lidar points into the camera images') : null,
       kinds.has('radar') ? toggle('camera.overlay.radar', 'radar', 'Project the radar points into the camera images') : null,
       toggle('camera.overlay.boxes', 'boxes', 'Project the 3D boxes (GT / detections) into the camera images'),
+      ts.queries !== 'off' ? toggle('camera.overlay.queries', 'queries', 'Project the query overlay (toolbar "queries") into the camera images') : null,
       h('span', { class: 'dim cam-hint' }, 'zoom: Ctrl+wheel or click then wheel · drag to pan · double-click resets · drag a camera corner to resize it'),
     ].filter((x) => x !== null));
   }
@@ -528,6 +589,7 @@ export function mount(root, ctx) {
     if (!bundle) return;
     const s = ctx.store.getState();
     const vis = visibleObjects(bundle, s);
+    const qo = computeQueryOverlay();
     bev.setItems(frameBevItems(bundle, s, { ...vis, dupLinks: false }));
     const counts = activeSensors().map((sid) => {
       const L = layerOf(sid);
@@ -538,7 +600,8 @@ export function mount(root, ctx) {
     decBadge.hidden = !anyDec;
     decBadge.title = [serverDecimated ? `backend sent decimated points (${serverDecimated})` : '',
       ...[...decInfo.entries()].filter(([, d]) => d.decimated).map(([sid, d]) => `${sid}: ${d.kept} of ${d.visible} visible points drawn (${settings.get('player.decimation')}, max ${settings.get(`player.${clouds.get(sid)?.header.kind === 'radar' ? 'radar' : 'lidar'}.max_points`)})`)].filter(Boolean).join('\n');
-    bev.setHud(`${s.seq} · frame ${s.frame} · ${counts || 'no points'} · GT ${(bundle.frame.gt || []).length}${(bundle.frame.gt || []).length ? '' : ' (no GT)'}`);
+    bev.setHud(`${s.seq} · frame ${s.frame} · ${counts || 'no points'} · GT ${(bundle.frame.gt || []).length}${(bundle.frame.gt || []).length ? '' : ' (no GT)'}`
+      + (ts.queries !== 'off' ? ` · queries ${qo ? `${qo.slots.length} (${qo.position === 'center' ? `centres L${Math.min(s.layer, bundle.model.numLayers - 1)}` : 'reference points'})` : 'not captured'}` : ''));
     // 3D
     const pal = palette();
     const olayers = activeSensors().map((sid) => {
@@ -554,7 +617,8 @@ export function mount(root, ctx) {
       if (st === 'BELOW') continue;
       boxes.push({ center: d.center, size: d.size, yaw: d.yaw, color: st === 'TP' ? pal.tp : pal.fp, selected: s.selectedDet === d.id, pick: { type: 'det', id: d.id } });
     }
-    if (ts.view !== 'bev') orbit.setScene({ layers: olayers, boxes, selected: selPoint });
+    if (qo && qo.slots.length) olayers.push({ sensor: 'queries', xs: qo.xs, ys: qo.ys, zs: qo.zs, colors: qo.colors, sizes: null, size: 6, visible: qo.mask });
+    if (ts.view !== 'bev') orbit.setScene({ layers: olayers, boxes, selected: selPoint || querySel() });
     renderCams(vis);
   }
 
@@ -601,6 +665,7 @@ export function mount(root, ctx) {
       }
       splat.end(c);
     }
+    drawBevQueries(c, bv);
     if (selPoint) {
       const cl = clouds.get(selPoint.sensor);
       if (cl && selPoint.i < cl.n) {
@@ -614,9 +679,52 @@ export function mount(root, ctx) {
     }
   }
 
+  /** Query markers above the points: filled by slot group, dark outline; the selected query gets a ring.
+   * @param {CanvasRenderingContext2D} c @param {BevCanvas} bv */
+  function drawBevQueries(c, bv) {
+    if (!qOverlay || !qOverlay.slots.length) return;
+    const W = bv.width, H = bv.height, v = bv.view;
+    const pal = palette();
+    const sel = ctx.store.getState().selectedQuery;
+    c.lineWidth = 1.5;
+    qOverlay.slots.forEach((slot, k) => {
+      const x = W / 2 - (qOverlay.ys[k] - v.cy) * v.scale, y = H / 2 - (qOverlay.xs[k] - v.cx) * v.scale;
+      if (x < -8 || y < -8 || x > W + 8 || y > H + 8) return;
+      const col = qOverlay.colors[k];
+      c.fillStyle = `rgb(${col & 255},${(col >>> 8) & 255},${(col >>> 16) & 255})`;
+      c.strokeStyle = 'rgba(0,0,0,0.85)';
+      c.beginPath();
+      c.arc(x, y, 4, 0, Math.PI * 2);
+      c.fill();
+      c.stroke();
+      if (slot === sel) {
+        c.strokeStyle = pal.select;
+        c.lineWidth = 2.5;
+        c.beginPath();
+        c.arc(x, y, 9, 0, Math.PI * 2);
+        c.stroke();
+        c.lineWidth = 1.5;
+      }
+    });
+  }
+
+  /** Query marker under the mouse (CSS px), or -1. @param {number} x @param {number} y */
+  function queryAt(x, y) {
+    if (!qOverlay) return -1;
+    const W = bev.width, H = bev.height, v = bev.view;
+    let best = -1, bd = 7;
+    qOverlay.slots.forEach((_, k) => {
+      const d = Math.hypot(W / 2 - (qOverlay.ys[k] - v.cy) * v.scale - x, H / 2 - (qOverlay.xs[k] - v.cx) * v.scale - y);
+      if (d <= bd) { bd = d; best = k; }
+    });
+    return best;
+  }
+
   /** @param {any} pick @param {MouseEvent} ev */
   function onBevPick(pick, ev) {
     const r = bev.canvas.getBoundingClientRect();
+    const qk = queryAt(ev.clientX - r.left, ev.clientY - r.top);
+    if (qk >= 0) { onViewPick({ type: 'point', sensor: 'queries', i: qk }); return; }
     const x = (ev.clientX - r.left) * bev.dpr, y = (ev.clientY - r.top) * bev.dpr;
     /** @type {{sensor: string, i: number} | null} */
     let best = null;
@@ -634,8 +742,13 @@ export function mount(root, ctx) {
 
   /** @param {any} p */
   function onViewPick(p) {
+    if (p && p.type === 'point' && p.sensor === 'queries') {
+      if (qOverlay && qOverlay.slots[p.i] !== undefined) { selPoint = null; applyPick(ctx, qOverlay.qb, { type: 'query', id: qOverlay.slots[p.i] }); refreshViews(); }
+      return;
+    }
     if (p && p.type === 'point') { selectPoint(p.sensor, p.i); return; }
     selPoint = null;
+    if (p && p.type === 'query') { applyPick(ctx, qOverlay ? qOverlay.qb : bundle, p); refreshViews(); bev.requestDraw(); return; }
     applyPick(ctx, bundle, p && (p.type === 'gt' || p.type === 'det') ? p : null);
     if (!p) { renderSideDefault(); refreshViews(); bev.requestDraw(); }
   }
@@ -695,7 +808,10 @@ export function mount(root, ctx) {
         const L = /** @type {any} */ (layerOf(sid));
         return { sensor: sid, xs: cl.cols.x, ys: cl.cols.y, zs: cl.cols.z, mask: L.mask, colors: L.colors, size: Math.max(1, sensorSize(sid) - 1) };
       });
-      cv.setContent(lay, boxes, selPoint);
+      if (qOverlay && qOverlay.slots.length && settings.get('camera.overlay.queries', true) !== false) {
+        lay.push({ sensor: 'queries', xs: qOverlay.xs, ys: qOverlay.ys, zs: qOverlay.zs, mask: qOverlay.mask, colors: qOverlay.colors, size: 5 });
+      }
+      cv.setContent(/** @type {any} */ (lay), boxes, selPoint || querySel());
     });
     if (ts.camFocus && !frameCams.some((/** @type {any} */ c) => c.id === ts.camFocus)) ts.camFocus = null;
     applyCamLayout();
@@ -782,6 +898,8 @@ export function mount(root, ctx) {
       h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'px'),
         selectEl(['1', '2', '3', '4'].map((v) => ({ value: v, label: v })), String(ts.pointSize), (v) => { ts.pointSize = Number(v); invalidateLayers(); renderAll(); bev.requestDraw(); })),
       segmented([{ value: 'both', label: 'BEV + 3D' }, { value: 'bev', label: 'BEV' }, { value: '3d', label: '3D' }], ts.view, (v) => { ts.view = v; renderAll(); }, 'Views'),
+      h('span', { class: 'fb-label', title: 'Query slots on the sensor data: reference points (or, with the Queries tab position "centre @ layer" and mode "Queries filter", the predicted centres) in BEV, 3D and the camera images, coloured by slot group. Click one to select it in every tab.' }, 'queries'),
+      segmented(OVERLAY_MODES.map((m) => ({ value: m.value, label: m.label, title: m.title })), ts.queries, (v) => { ts.queries = v; setQueryMode(); }, 'Query overlay'),
       h('label', { class: 'field', title: 'Show the camera images (what is drawn on them: the camera bar below the views)' }, h('input', { type: 'checkbox', checked: ts.cams, onchange: (/** @type {Event} */ e) => { ts.cams = /** @type {HTMLInputElement} */ (e.target).checked; refreshViews(); } }), h('span', null, labelText('cameras', 'cameras'))),
       segmented([{ value: 'native', label: 'native' }, { value: 'rectified', label: 'rectified' }], String(settings.get('camera.view', 'native')),
         (v) => { settings.put({ 'camera.view': v }).catch((err) => ctx.bus.emit('toast', { kind: 'error', message: `camera.view: ${err.message}` })); }, 'Camera view: native cylinder image or rectified virtual pinhole'),
@@ -789,6 +907,17 @@ export function mount(root, ctx) {
       h('button', { class: 'btn btn-ghost', title: 'Fit BEV (range: setting player.bev_range_m)', onclick: () => bev.fit(bevExtent()) }, labelText('fit', 'Fit')),
       h('button', { class: 'btn btn-ghost', title: 'Reset the 3D camera', onclick: () => orbit.reset() }, 'Reset 3D'),
     );
+  }
+
+  async function setQueryMode() {
+    renderToolbar();
+    renderCamBar();
+    if (!bundle) return;
+    const b = bundle;
+    try { await loadQueryTensors(b); } catch { /* aborted */ }
+    if (bundle !== b) return;
+    refreshViews();
+    bev.requestDraw();
   }
 
   function renderFilters() {
@@ -1113,6 +1242,7 @@ export function mount(root, ctx) {
     loadBoxes();
   }, (s) => [s.selectedDet, s.selectedGt]));
   disposers.push(ctx.store.subscribe(() => { if (bundle) { refreshViews(); bev.requestDraw(); } }, (s) => [s.filters.showGt, s.filters.showDet, s.filters.minScore, s.filters.classes, s.filters.statuses]));
+  disposers.push(ctx.store.subscribe(() => { if (bundle && ts.queries !== 'off') { refreshViews(); bev.requestDraw(); } }, (s) => [s.selectedQuery, s.layer]));
 
   renderToolbar();
   renderSideDefault();

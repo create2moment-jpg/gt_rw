@@ -15,8 +15,8 @@ import { card, kv, empty, segmented, legend, badge } from '../components/ui.js';
 import { frameBevItems, queryPoints, queryTrajectory, pickTooltip } from '../components/scene.js';
 import { decoderEvolutionCard, queryOriginCard } from '../components/evidence.js';
 import { watchFrame, stateOverlay, applyPick } from './_shared.js';
-import { groupRangeText, groupOfSlot } from '../core/profile.js';
-import { SLOT_STATES, filterSlots, selectedGroups, slotCounts, toggleGroup } from './queries_logic.js';
+import { groupRangeText } from '../core/profile.js';
+import { SLOT_STATES, buildSlotRows, filterSlots, selectedGroups, slotCounts, toggleGroup } from './queries_logic.js';
 import { slotColor } from '../core/colors.js';
 
 /** Non-learned slot group ids, e.g. "memory / radar". @param {import('../api/data.js').FrameBundle} b */
@@ -194,45 +194,7 @@ export function mount(root, ctx) {
       renderToolbar();
       return;
     }
-    const b = bundle;
-    const T = /** @type {import('../core/tensors.js').TensorBundle} */ (b.tensors);
-    const s = ctx.store.getState();
-    const L = b.model.numLayers;
-    const lay = Math.min(s.layer, L - 1);
-    const N = b.model.numSlots;
-    const score = T.get('q.layer.score');
-    const cls = T.get('q.layer.cls');
-    const center = T.get('q.layer.center');
-    const ref = T.get('q.ref_point');
-    const track = T.get('q.track_id');
-    const misses = T.get('q.num_misses');
-    const kept = new Set(b.frame.memory_selected_slots || []);
-    const last = L - 1;
-    const rows = new Array(N);
-    for (let i = 0; i < N; i++) {
-      const det = b.fi.detBySlot.get(i);
-      const a = det ? b.fi.detAna.get(det.id) : null;
-      const ci = (lay * N + i) * 3;
-      let best = null, bestV = -Infinity;
-      if (score) for (let l = 0; l < L; l++) { const v = score[l * N + i]; if (v > bestV) { bestV = v; best = l; } }
-      const pos = ts.position === 'center' && center ? [center[ci], center[ci + 1]] : ref ? [ref[i * 3], ref[i * 3 + 1]] : [null, null];
-      rows[i] = {
-        slot: i, type: b.model.kindOf(i), group: (groupOfSlot(b.model, i) || { id: b.model.kindOf(i) }).id, kept: kept.has(i),
-        score: score ? score[lay * N + i] : null,
-        clsName: cls ? className(b.model.classes, cls[lay * N + i]) : '—',
-        track: track ? track[i] : null, misses: misses ? misses[i] : null,
-        refRange: ref ? Math.hypot(ref[i * 3], ref[i * 3 + 1]) : null,
-        shift: ref && center ? Math.hypot(center[ci] - ref[i * 3], center[ci + 1] - ref[i * 3 + 1]) : null,
-        det: det ? det.id : null, status: a ? a.status : det ? '?' : '—',
-        final: score ? score[last * N + i] : null, best,
-        finalCls: cls ? className(b.model.classes, cls[last * N + i]) : '—',
-        conf: det && typeof det.score === 'number' ? det.score : null,
-        gt: a && a.gt_id !== null && a.gt_id !== undefined ? a.gt_id : null,
-        dist: a && typeof a.dist === 'number' ? a.dist : null, iou: a && typeof a.iou_bev === 'number' ? a.iou_bev : null,
-        x: pos[0], y: pos[1],
-      };
-    }
-    allRows = rows;
+    allRows = buildSlotRows(bundle, ctx.store.getState().layer, /** @type {any} */ (ts.position));
     applyFilter();
   };
 

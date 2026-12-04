@@ -14,6 +14,10 @@
 #   EVAL_WORKERS      DataLoader workers (default 0; frames are kept in sequence order, needs EVAL_FRAMES)
 #   EVAL_PARALLEL     captures at once on the GPU, each on its own share of the recordings (default 1); the
 #                     sequences are split over them; one bundle each: <run id>_p0, _p1, ...
+#   EVAL_POINTS       1 = also store the lidar / radar point clouds (Sensor Player: queries and detections on the
+#                     real points; larger bundle, lidar capped by EVAL_MAX_LIDAR_POINTS, default 120000)
+#   EVAL_PATCHES      1 = feature patches (camera crops, lidar / radar windows, feature-map patches at the sample
+#                     points of the selected slots: FP Backtrace "What it saw", Sampling Microscope)
 . "$(dirname "$0")/_common.sh"
 use_model_python
 CONFIG="${EVAL_CONFIG:-sparse_detection_temporal_1v5r_loomy_trifocal}"
@@ -53,6 +57,8 @@ MIRROR_ARGS
 esac
 if [ -n "${SPLIT_SHA:-}" ]; then set -- "$@" --split_sha "$SPLIT_SHA"; fi
 if [ "${EVAL_WORKERS:-0}" != "0" ]; then set -- "$@" --num_workers "$EVAL_WORKERS"; fi
+if [ "${EVAL_POINTS:-0}" = "1" ]; then set -- "$@" --sensor-points --max_lidar_points "${EVAL_MAX_LIDAR_POINTS:-120000}"; fi
+if [ "${EVAL_PATCHES:-0}" = "1" ]; then set -- "$@" --patches; fi
 CAPTURE_PARALLEL="${EVAL_PARALLEL:-1}"
 capture "$@"
 if [ "$CAPTURE_PARALLEL" -gt 1 ] 2>/dev/null; then RUN_ID="${RUN_ID}_p0"; fi

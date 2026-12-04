@@ -10,6 +10,55 @@
  *   track: number | null, kept: boolean}} SlotRow
  */
 
+import { className } from '../core/frameIndex.js';
+import { groupOfSlot } from '../core/profile.js';
+
+/**
+ * One row per slot of a frame with tensors (Queries table; the Sensor Player's query overlay filters the same rows).
+ * @param {any} b frame bundle with tensors @param {number} layer @param {'ref' | 'center'} [position]
+ * @returns {any[]}
+ */
+export function buildSlotRows(b, layer, position = 'ref') {
+  const T = b.tensors;
+  if (!T) return [];
+  const L = b.model.numLayers;
+  const lay = Math.max(0, Math.min(layer, L - 1));
+  const N = b.model.numSlots;
+  const score = T.get('q.layer.score');
+  const cls = T.get('q.layer.cls');
+  const center = T.get('q.layer.center');
+  const ref = T.get('q.ref_point');
+  const track = T.get('q.track_id');
+  const misses = T.get('q.num_misses');
+  const kept = new Set(b.frame.memory_selected_slots || []);
+  const last = L - 1;
+  const rows = new Array(N);
+  for (let i = 0; i < N; i++) {
+    const det = b.fi.detBySlot.get(i);
+    const a = det ? b.fi.detAna.get(det.id) : null;
+    const ci = (lay * N + i) * 3;
+    let best = null, bestV = -Infinity;
+    if (score) for (let l = 0; l < L; l++) { const v = score[l * N + i]; if (v > bestV) { bestV = v; best = l; } }
+    const pos = position === 'center' && center ? [center[ci], center[ci + 1]] : ref ? [ref[i * 3], ref[i * 3 + 1]] : [null, null];
+    rows[i] = {
+      slot: i, type: b.model.kindOf(i), group: (groupOfSlot(b.model, i) || { id: b.model.kindOf(i) }).id, kept: kept.has(i),
+      score: score ? score[lay * N + i] : null,
+      clsName: cls ? className(b.model.classes, cls[lay * N + i]) : '—',
+      track: track ? track[i] : null, misses: misses ? misses[i] : null,
+      refRange: ref ? Math.hypot(ref[i * 3], ref[i * 3 + 1]) : null,
+      shift: ref && center ? Math.hypot(center[ci] - ref[i * 3], center[ci + 1] - ref[i * 3 + 1]) : null,
+      det: det ? det.id : null, status: a ? a.status : det ? '?' : '—',
+      final: score ? score[last * N + i] : null, best,
+      finalCls: cls ? className(b.model.classes, cls[last * N + i]) : '—',
+      conf: det && typeof det.score === 'number' ? det.score : null,
+      gt: a && a.gt_id !== null && a.gt_id !== undefined ? a.gt_id : null,
+      dist: a && typeof a.dist === 'number' ? a.dist : null, iou: a && typeof a.iou_bev === 'number' ? a.iou_bev : null,
+      x: pos[0], y: pos[1],
+    };
+  }
+  return rows;
+}
+
 /** Slot states: id, label, tooltip, test. */
 export const SLOT_STATES = [
   { id: 'any', label: 'any', title: 'every slot', test: () => true },
@@ -68,4 +117,52 @@ export function slotCounts(rows, f) {
   const base = filterSlots(rows, { groups: f.groups, minScore: f.minScore });
   for (const s of SLOT_STATES) states[s.id] = base.filter((r) => s.test(r)).length;
   return { groups, states };
+}
+
+/** Query overlay modes of the Sensor Player (queries on the sensor data). */
+export const OVERLAY_MODES = [
+  { value: 'off', label: 'off', title: 'no queries on the views' },
+  { value: 'decoded', label: 'decoded', title: 'the slots that became detections' },
+  { value: 'filter', label: 'Queries filter', title: 'the slots the Queries tab filter shows (groups, state, min score)' },
+  { value: 'all', label: 'all', title: 'every slot' },
+];
+
+/**
+ * Slots drawn by the overlay.
+ * @param {SlotRow[]} rows @param {string} mode off | decoded | filter | all
+ * @param {{groups?: string[], state?: string, minScore?: number}} [spec] the Queries tab filter (mode filter)
+ * @returns {number[]}
+ */
+export function overlaySlots(rows, mode, spec = {}) {
+  if (mode === 'off' || !rows || !rows.length) return [];
+  if (mode === 'all') return rows.map((r) => r.slot);
+  if (mode === 'decoded') return filterSlots(rows, { state: 'decoded' }).map((r) => r.slot);
+  return filterSlots(rows, spec).map((r) => r.slot);
+}
+
+/**
+ * 3-D positions of slots: reference point, or the predicted centre at ``layer``.
+ * @param {{get: (name: string) => any}} T tensor bundle @param {number} N slots @param {number[]} slots
+ * @param {'ref' | 'center'} position @param {number} layer
+ * @returns {{xs: Float32Array, ys: Float32Array, zs: Float32Array} | null}
+ */
+export function slotPositions(T, N, slots, position, layer) {
+  const src = position === 'center' ? T.get('q.layer.center') : T.get('q.ref_point');
+  if (!src) return null;
+  const off = position === 'center' ? layer * N * 3 : 0;
+  const xs = new Float32Array(slots.length), ys = new Float32Array(slots.length), zs = new Float32Array(slots.length);
+  slots.forEach((i, k) => { xs[k] = src[off + i * 3]; ys[k] = src[off + i * 3 + 1]; zs[k] = src[off + i * 3 + 2]; });
+  return { xs, ys, zs };
+}
+
+/** CSS colour (#rgb, #rrggbb, rgb()/rgba()) -> [r, g, b]; grey when unknown. @param {string} css @returns {[number, number, number]} */
+export function cssRGB(css) {
+  const s = String(css || '').trim();
+  let m = /^#([0-9a-f]{3})$/i.exec(s);
+  if (m) return /** @type {[number, number, number]} */ (m[1].split('').map((c) => parseInt(c + c, 16)));
+  m = /^#([0-9a-f]{6})/i.exec(s);
+  if (m) return [parseInt(m[1].slice(0, 2), 16), parseInt(m[1].slice(2, 4), 16), parseInt(m[1].slice(4, 6), 16)];
+  m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i.exec(s);
+  if (m) return [Math.round(Number(m[1])), Math.round(Number(m[2])), Math.round(Number(m[3]))];
+  return [160, 160, 160];
 }
