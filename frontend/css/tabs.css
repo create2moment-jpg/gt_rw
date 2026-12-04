@@ -277,6 +277,10 @@ span.rs-crit { color: var(--err); }
 .lc-field label { font-size: var(--fs-sm); color: var(--text-dim); }
 .lc-field .input, .lc-field .select { width: 100%; box-sizing: border-box; }
 .lc-field.changed label { color: var(--accent); }
+.lc-cfg { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
+.lc-cfg .select, .lc-cfg .input { width: 100%; min-width: 0; }
+.lc-cfg-info { font-size: var(--fs-xs); color: var(--text-dim); overflow-wrap: anywhere; }
+.lc-cfg-info.warn { color: var(--warn, #b7791f); }
 .lc-field.changed label::after { content: ' (changed)'; font-size: var(--fs-xs); }
 .lc-req { color: var(--err); }
 .lc-help { font-size: var(--fs-xs); color: var(--text-faint); line-height: 1.35; }

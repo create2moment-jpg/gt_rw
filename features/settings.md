@@ -42,6 +42,7 @@ API: `GET /api/settings[?run=]`, `PUT /api/settings {values, run?}`, `POST /api/
 | GPU | `gpu.vram_budget_mb`, `gpu.replay_batch`, `gpu.precision`, `gpu.torch_compile` | targets of the hardware layer; consumers: live replay / probes |
 | Guard | `guard.mode` (advise / auto / auto_aggressive), `guard.pinned` | backend guard; the browser's own auto-adjustments (components/AdvisoryTray.js) |
 | Server | `server.port` (restart; `--port` and `GTWB_PORT` win), `server.workers` | startup.py |
+| Model configs | `configs.collection_path` (the `config_collection.py` read for every Config picker; empty = the reference's), `configs.show_deprecated` | configs.py (Run Control catalog, `/api/x/launcher/configs`) |
 | Advanced | `advanced.debug_logging`, `advanced.diagnostics_window`, `advanced.perf_overlay`, `advanced.request_timeout_s`, `advanced.health_poll_s` | server.py, diagnostics/timing.py, main.js, api/client.js, core/health.js |
 
 Rectified camera: each virtual pixel is a ray of a pinhole camera with the same pose; its colour is the native

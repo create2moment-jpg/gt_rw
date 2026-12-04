@@ -379,3 +379,102 @@ export function isTemporal(session) {
   const m = session && session.model;
   return !!(m && m.temporal && m.memory_size > 0);
 }
+
+/**
+ * Keeps a what-if session alive while the What-if tab is not shown (owner request 2026-12-04: leaving the tab used
+ * to cancel the model recompute and close the session, so coming back recomputed the whole window). One session
+ * per page: `key` = [engine, run, seq, range]. While the tab is away the open keeps running; its result, the history
+ * and the shown result are restored on return. A different key closes the kept session. `storage` (sessionStorage)
+ * remembers {key, sid} so a page reload can pick the server session up again.
+ */
+export class SessionKeeper {
+  /** @param {(sid: string) => any} closeFn @param {{getItem: Function, setItem: Function, removeItem: Function} | null} [storage] */
+  constructor(closeFn, storage = null) {
+    this.closeFn = closeFn;
+    this.storage = storage;
+    this.key = '';
+    /** @type {Promise<any> | null} */ this.opening = null;
+    /** @type {any} */ this.state = null;
+  }
+
+  /** The kept state for `key` (and forget it: the tab owns it again), or null. @param {string} key */
+  take(key) {
+    if (this.key !== key || !this.state) return null;
+    const st = this.state;
+    this.state = null;
+    return st;
+  }
+
+  /** An open still running for `key`, or null. @param {string} key */
+  pending(key) { return this.key === key ? this.opening : null; }
+
+  /**
+   * Start keeping `key`: a kept session of another key is closed (now, or when its open finishes).
+   * `open()` resolves to {session, result}; its state is kept until the tab takes it.
+   * @param {string} key @param {() => Promise<{session: any, result: any}>} open
+   */
+  start(key, open) {
+    this.release(key);
+    this.key = key;
+    this.state = null;
+    const p = open().then((r) => {
+      if (this.key === key && this.opening === p) {
+        this.state = { session: r.session, result: r.result, history: [], sweep: null, compareSel: [] };
+        this.remember(key, r.session.id);
+      } else if (r && r.session) {
+        this.closeQuietly(r.session.id);
+      }
+      return r;
+    }).finally(() => { if (this.opening === p) this.opening = null; });
+    this.opening = p;
+    return p;
+  }
+
+  /** The tab leaves: keep what it shows. @param {string} key @param {any} state {session, result, history, sweep, compareSel} */
+  keep(key, state) {
+    if (!state || !state.session) return;
+    if (this.key !== key) this.release(key);
+    this.key = key;
+    this.state = state;
+    this.remember(key, state.session.id);
+  }
+
+  /** Close what is kept for a key other than `key`. @param {string} key */
+  release(key) {
+    if (this.key === key) return;
+    if (this.state && this.state.session) this.closeQuietly(this.state.session.id);
+    this.state = null;
+    this.opening = null;   // its .then closes the session when it finishes (key no longer matches)
+    this.key = '';
+    this.forget();
+  }
+
+  /** The tab closed this session itself. @param {string} sid */
+  closed(sid) {
+    if (this.state && this.state.session && this.state.session.id === sid) this.state = null;
+    const r = this.recalled();
+    if (r && r.sid === sid) this.forget();
+  }
+
+  /** @param {string} sid */
+  closeQuietly(sid) {
+    try { Promise.resolve(this.closeFn(sid)).catch(() => {}); } catch { /* best effort */ }
+  }
+
+  /** {key, sid} remembered across a page reload, or null. */
+  recalled() {
+    try {
+      const v = this.storage ? JSON.parse(this.storage.getItem('gtwb.whatif.session') || 'null') : null;
+      return v && typeof v.key === 'string' && typeof v.sid === 'string' ? v : null;
+    } catch { return null; }
+  }
+
+  /** @param {string} key @param {string} sid */
+  remember(key, sid) {
+    try { if (this.storage) this.storage.setItem('gtwb.whatif.session', JSON.stringify({ key, sid })); } catch { /* storage off */ }
+  }
+
+  forget() {
+    try { if (this.storage) this.storage.removeItem('gtwb.whatif.session'); } catch { /* storage off */ }
+  }
+}

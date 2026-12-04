@@ -40,6 +40,39 @@ export async function register(base) {
     });
   });
 
+  describe('launcher.configs', () => {
+    const cf = { default: 'rel_b', configs: [
+      { name: 'rel_a', group: 'release', builder: 'rel_a_config', module: 'pkg.model.release.model', override_registry: null, deprecated: false },
+      { name: 'rel_b', group: 'release', builder: 'rel_b_config', module: 'pkg.model.release.model', override_registry: null, deprecated: false },
+      { name: 'gt_loomy', group: 'ground truth', builder: 'gt_config', module: 'pkg.model.gt.model', override_registry: 'override_registry_gt', deprecated: false },
+      { name: 'old', group: 'release', builder: null, module: null, override_registry: null, deprecated: true, alternative: 'rel_a' },
+    ] };
+    it('groups every config in registry order and marks the default', () => {
+      const g = L.configOptions(cf, 'rel_a');
+      expect(g.map((/** @type {any} */ x) => x.label).join()).toBe('release,ground truth');
+      expect(g[0].items.map((/** @type {any} */ x) => x.value).join()).toBe('rel_a,rel_b,old');
+      expect(g[0].items[1].label).toBe('rel_b (default)');
+      expect(g[0].items[2].label).toBe('old (deprecated)');
+    });
+    it('filters by words but keeps the chosen value', () => {
+      const g = L.configOptions(cf, 'rel_a', 'gt');
+      expect(g.flatMap((/** @type {any} */ x) => x.items.map((/** @type {any} */ i) => i.value)).join()).toBe('rel_a,gt_loomy');
+      expect(L.configOptions(cf, '', 'override_registry').length).toBe(0);
+    });
+    it('keeps a value the registry does not know', () => {
+      const g = L.configOptions(cf, 'from_branch');
+      expect(g[0].label).toBe('not in the config registry');
+      expect(g[0].items[0].value).toBe('from_branch');
+      expect(L.configOptions(null, '').length).toBe(0);
+    });
+    it('describes builder, module and overrides', () => {
+      expect(L.configInfo(cf, 'gt_loomy')).toBe('gt.model: gt_config · overrides: override_registry_gt');
+      expect(L.configInfo(cf, 'rel_a')).toBe('release.model: rel_a_config · overrides: release-temporal (default)');
+      expect(L.configInfo(cf, 'old')).toBe('deprecated: use rel_a');
+      expect(L.configInfo(cf, 'nope')).toBe('');
+    });
+  });
+
   describe('launcher.runs', () => {
     it('status presentation', () => {
       expect(L.statusInfo('running').live).toBe(true);

@@ -2,7 +2,10 @@
 
 Routes
   GET  catalog                     commands that can be started, their parameters with defaults (env.local.sh),
-                                   can_launch + reason, exported runs (for the run parameter)
+                                   can_launch + reason, exported runs (for the run parameter); every Config
+                                   parameter lists the reference's registered configs (configs.py) + "configs"
+  GET  configs                     the model configs of config_collection.py (configs.py): names, groups, builder,
+                                   module, override registry, default, file read, error
   POST preview                     {"command", "params"} -> the same run as a terminal command (checks parameters)
   POST start                       {"command", "params", "force": false} -> {"job", "group", "terminal"}
   GET  runs?limit=50               run folders (newest first; terminal and workbench runs) with status, group,
@@ -31,6 +34,7 @@ import json
 import os
 import re
 
+from .. import configs
 from .. import launcher as L
 from ..store import BadRequest, Forbidden, NotFound
 from . import ExtResponse
@@ -95,6 +99,18 @@ def _int(q: dict, k: str, default: int) -> int:
         raise BadRequest(f"{k} must be an integer") from e
 
 
+def with_configs(app, out: dict) -> dict:
+    """Every Config parameter offers all registered configs of the reference (not only the scripts' two defaults);
+    a value from env.local.sh that the registry does not know stays selectable (the form marks it)."""
+    cf = configs.for_app(app)
+    for c in out.get("commands", []):
+        for p in c.get("params", []):
+            if p.get("kind") == "config":
+                p["choices"] = list(cf["names"])
+    out["configs"] = {k: cf.get(k) for k in ("path", "default", "groups", "configs", "error", "source")}
+    return out
+
+
 def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
     lc = L.get(app)
     route = "/".join(parts)
@@ -103,7 +119,9 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
         out = lc.catalog()
         ok, why = launch_allowed(app)
         out["can_launch"], out["reason"] = ok, why
-        return out
+        return with_configs(app, out)
+    if route == "configs" and read:
+        return configs.for_app(app)
     if route == "runs" and read:
         return lc.runs(limit=_int(query, "limit", 50))
     if route == "log" and read:

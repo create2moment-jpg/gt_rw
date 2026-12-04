@@ -19,6 +19,17 @@ import { watchFrame, stateOverlay, applyPick } from '../_shared.js';
 import { LiveApi } from './whatif_api.js';
 import * as W from './whatif_logic.js';
 
+/** @type {W.SessionKeeper | null} the session outlives the tab (one per page) */
+let KEEPER = null;
+const keeperFor = (/** @type {LiveApi} */ api) => {
+  if (!KEEPER) {
+    /** @type {any} */ let storage = null;
+    try { storage = globalThis.sessionStorage || null; } catch { storage = null; }
+    KEEPER = new W.SessionKeeper((sid) => api.close(sid), storage);
+  }
+  return KEEPER;
+};
+
 /** @typedef {import('../registry.js').AppContext} AppContext */
 /** @typedef {import('../../api/data.js').FrameBundle} FrameBundle */
 
@@ -30,6 +41,9 @@ export function mount(root, ctx) {
   /** @type {any[]} */
   ts.pending = ts.pending || [];
   const api = new LiveApi(ctx.client.base || '');
+  const keeper = keeperFor(api);
+  let alive = true;
+  let openGen = 0;
   /** @type {FrameBundle | null} */ let bundle = null;
   /** @type {any} */ let session = null;
   /** @type {any} */ let result = null;
@@ -41,7 +55,6 @@ export function mount(root, ctx) {
   let sessKey = '';
   let busy = false;
   /** @type {any} */ let sessErr = null;
-  /** @type {AbortController | null} */ let ctl = null;
   /** @type {Array<() => void>} */ let bag = [];
   /** @type {Array<() => void>} */ let egoBag = [];
   /** @type {BevCanvas | null} */ let bev = null;
@@ -87,25 +100,60 @@ export function mount(root, ctx) {
     if (key === sessKey && session && !force) { renderAll(); return; }
     if (sessKey && key !== sessKey) ts.pending = W.portablePending(ts.pending);
     sessKey = key;
-    if (ctl) ctl.abort();
-    ctl = new AbortController();
-    const signal = ctl.signal;
+    const gen = ++openGen;
     const old = session;
     session = null; result = null; sweep = null; history = []; compareSel = []; compareRes = null; sessErr = null;
-    if (old) api.close(old.id).catch(() => {});
+    if (old) { keeper.closed(old.id); api.close(old.id).catch(() => {}); }
+    // back on the tab: the session (and what was shown) kept while the tab was away
+    const kept = force ? null : keeper.take(key);
+    if (kept) {
+      ({ session, result, history, sweep, compareSel } = kept);
+      renderAll();
+      return;
+    }
     renderAll();
     try {
-      const s = await api.open({ engine: ts.engine, run: b.run, seq: b.seq, ...range }, { signal });
-      if (signal.aborted) return;
-      session = s;
-      const slot = selectedSlot();
-      result = await api.baseline(s.id, { watch: slot !== null ? [slot] : [] }, { signal });
-      if (signal.aborted) return;
+      let r = null;
+      const recalled = force ? null : keeper.recalled();
+      if (recalled && recalled.key === key && !keeper.pending(key)) r = await reattach(recalled.sid);
+      if (gen !== openGen || !alive) return;
+      if (r) {
+        keeper.keep(key, r);
+        keeper.take(key);
+        ({ session, result, history } = r);
+      } else {
+        const slot = selectedSlot();
+        const spec = { engine: ts.engine, run: b.run, seq: b.seq, ...range };
+        // not aborted when the tab is left: the model keeps computing and the result waits in the keeper
+        const p = (!force && keeper.pending(key)) || keeper.start(key, async () => {
+          const s = await api.open(spec);
+          return { session: s, result: await api.baseline(s.id, { watch: slot !== null ? [slot] : [] }) };
+        });
+        const done = await p;
+        if (gen !== openGen || !alive) return;
+        keeper.take(key);
+        session = done.session;
+        result = done.result;
+      }
       renderAll();
     } catch (err) {
-      if (isAbortError(err) || signal.aborted) return;
+      if (gen !== openGen || !alive || isAbortError(err)) return;
       sessErr = err;
       renderAll();
+    }
+  };
+
+  /** After a page reload: the server session of the remembered key, with its history (null when it is gone). @param {string} sid */
+  const reattach = async (sid) => {
+    try {
+      const s = await api.get(sid);
+      const rows = Array.isArray(s.history) ? s.history : [];
+      const hist = rows.map((/** @type {any} */ x) => ({ id: x.id, label: x.label || (x.interventions && x.interventions.length ? '' : 'baseline'), counts: x.counts, diff_n: x.diff_n, timing_ms: x.timing_ms, frame: x.frame }));
+      const res = hist.length ? await api.entry(sid, hist[hist.length - 1].id) : await api.baseline(sid, {});
+      return { session: s, result: res, history: hist, sweep: null, compareSel: [] };
+    } catch {
+      keeper.forget();
+      return null;
     }
   };
 
@@ -519,11 +567,12 @@ export function mount(root, ctx) {
       watcher.dispose();
       unsub();
       window.removeEventListener('keydown', onKey);
-      if (ctl) ctl.abort();
+      alive = false;
       bag.forEach((fn) => fn());
       egoBag.forEach((fn) => fn());
       if (bev) bev.destroy();
-      if (session) api.close(session.id).catch(() => {});
+      // the session stays open (and an open in flight keeps running): coming back restores it without a recompute
+      if (session) keeper.keep(sessKey, { session, result, history, sweep, compareSel });
     },
   };
 }

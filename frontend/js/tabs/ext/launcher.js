@@ -10,7 +10,7 @@ import { card, empty, errorBox, badge, toast } from '../../components/ui.js';
 import { LauncherApi } from './launcher_api.js';
 import {
   RUN_FILTERS, filterRuns, fmtSize, progressFrac, relTime, sortRuns, statusCounts,
-  busyGpu, changedParams, fmtDuration, formProblems, groupCommands, initialValues, logLineKind, needsText,
+  busyGpu, changedParams, configInfo, configOptions, fmtDuration, formProblems, groupCommands, initialValues, logLineKind, needsText,
   progressText, runElapsed, runOfJob, statusInfo, withJobs,
 } from './launcher_logic.js';
 
@@ -123,6 +123,33 @@ export function mount(root, ctx) {
     }
   };
 
+  /**
+   * Every config of the reference's config_collection.py, grouped like the registry, with a filter box and the
+   * builder / override registry of the chosen one (Settings > Model configs chooses the file).
+   * @param {string} id @param {any} p @param {Record<string, string>} v @param {(x: string) => void} set
+   */
+  const configPicker = (id, p, v, set) => {
+    const cf = cat.configs;
+    const info = h('div', { class: 'lc-cfg-info' });
+    const select = /** @type {HTMLSelectElement} */ (h('select', { id, class: 'select' }));
+    const fill = (/** @type {string} */ filter) => {
+      const cur = v[p.name] || p.default || '';
+      clear(select);
+      const groups = configOptions(cf, cur, filter);
+      for (const g of groups) {
+        select.append(h('optgroup', { label: `${g.label} (${g.items.length})` },
+          g.items.map((it) => h('option', { value: it.value, title: it.title, selected: it.value === cur }, it.label))));
+      }
+      select.value = cur;
+      info.textContent = configInfo(cf, cur) || (cur ? '' : 'choose a config');
+    };
+    select.addEventListener('change', () => { set(select.value); info.textContent = configInfo(cf, select.value); });
+    const search = /** @type {HTMLInputElement} */ (h('input', { class: 'input lc-cfg-filter', type: 'search', placeholder: `filter ${cf.configs.length} configs…`, spellcheck: 'false', 'aria-label': `${p.label}: filter` }));
+    search.addEventListener('input', () => fill(search.value));
+    fill('');
+    return h('div', { class: 'lc-cfg' }, search, select, info);
+  };
+
   /** @param {any} p @param {Record<string, string>} v @param {LCommand} c */
   const field = (p, v, c) => {
     const id = `lc-${c.id}-${p.name.replace(/[^A-Za-z0-9]/g, '_')}`;
@@ -133,6 +160,8 @@ export function mount(root, ctx) {
     } else if (p.kind === 'choice') {
       input = h('select', { id, class: 'select', value: v[p.name] || p.default || '', onchange: (/** @type {Event} */ e) => set(/** @type {HTMLSelectElement} */ (e.target).value) },
         (p.choices || []).map((/** @type {string} */ x) => h('option', { value: x }, x)));
+    } else if (p.kind === 'config' && cat.configs && Array.isArray(cat.configs.configs) && cat.configs.configs.length) {
+      input = configPicker(id, p, v, set);
     } else if (p.kind === 'run') {
       const runs = (cat.export_runs || []);
       input = h('select', { id, class: 'select', value: v[p.name] || '', onchange: (/** @type {Event} */ e) => set(/** @type {HTMLSelectElement} */ (e.target).value) },
@@ -146,6 +175,7 @@ export function mount(root, ctx) {
         oninput: (/** @type {Event} */ e) => set(/** @type {HTMLInputElement} */ (e.target).value),
       });
       if (listId) input = h('span', null, input, h('datalist', { id: listId }, p.choices.map((/** @type {string} */ x) => h('option', { value: x }))));
+      if (p.kind === 'config' && cat.configs && cat.configs.error) input = h('span', null, input, h('div', { class: 'lc-cfg-info warn' }, `config list: ${cat.configs.error}`));
     }
     return h('div', { class: 'lc-field', dataset: { name: p.name } },
       h('label', { for: id }, p.label, p.required ? h('span', { class: 'lc-req' }, ' *') : null),

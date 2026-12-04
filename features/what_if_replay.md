@@ -52,6 +52,11 @@ one or more interventions, and you get the new head output plus a diff against t
    - records (which slot an injection replaced, what evidence it found, duplicate suppression) and notes.
 6. **History:** click an entry to show it again, **Undo last**, tick two entries to compare them.
    **Export JSON** downloads the whole session.
+7. **Leaving the tab does not stop anything** (2026-12-04). The session stays open on the server and a session that
+   is still being opened (the model recompute over the pre-roll window) keeps computing; coming back to What-if shows
+   the same session, history and result without a recompute. After a page reload the tab picks the server session up
+   again (session id kept in the browser's sessionStorage) with its history. Opening another run / sequence / window
+   closes the old session (one kept session per page). A model-server restart still loses its sessions.
 
 ## Fewer queries (head recompute with a changed query count)
 

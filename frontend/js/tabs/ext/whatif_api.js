@@ -44,6 +44,8 @@ export class LiveApi {
   health(o) { return this.req('GET', 'health', undefined, o); }
   /** @param {Record<string, any>} spec {engine, run, seq, frame | frames, focus} @param {{signal?: AbortSignal}} [o] */
   open(spec, o) { return this.req('POST', 'sessions', spec, o); }
+  /** The session as it is now (spec, model, history rows). @param {string} sid @param {{signal?: AbortSignal}} [o] */
+  get(sid, o) { return this.req('GET', `sessions/${enc(sid)}`, undefined, o); }
   /** @param {string} sid */
   close(sid) { return this.req('DELETE', `sessions/${enc(sid)}`); }
   /** @param {string} sid @param {{frame?: number, dist_thr?: number, watch?: number[]}} [body] @param {{signal?: AbortSignal}} [o] */

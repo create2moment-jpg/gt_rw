@@ -199,6 +199,10 @@ How to integrate: [../integration_package/README.md](../integration_package/READ
 - Sensor Player: queries on the sensor data (BEV, 3D, cameras); model captures keep point clouds on request
   (features/sensor_player.md).
 - What-if: fewer queries (`disable_slots`), real-model run pending on the A6000 (features/what_if_replay.md).
+- What-if: the session (and an open still computing) survives leaving the tab and a page reload (2026-12-04).
+- Config pickers: every config of the reference's `config_collection.py` (AST read, `configs.py`; file chosen in
+  Settings > Model configs), grouped with a filter and builder / override info (features/run_control.md).
+  Open: unregistered builder functions (e.g. the 1v5r GT configs on a feature branch) as `module:function` choices.
 
 ## Done
 

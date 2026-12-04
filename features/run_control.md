@@ -22,6 +22,17 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py`,
 - **Runs survive a workbench restart.** Each run gets its own process group and session; the list is rebuilt from the
   run folders. Stop sends Ctrl-C to the group (a validation still writes its report), SIGTERM after `STOP_GRACE_S`
   (default 20 s), then SIGKILL, and records `exit_code` 143 if the script did not.
+- **Every model config, not two.** The Config option lists all configs registered in the reference's
+  `config_collection.py` (65 on 2026-12-04: release, sparse detection, sparse detection ground truth, lanesegnet,
+  occupancy, other tasks, utility), grouped like the registry, with a filter box and, under the list, the builder
+  function, its module and the override registry of the chosen config (as the Loomy browser's model-config menu).
+  The file is read with the Python parser only (`backend/gtdebug_backend/configs.py`): nothing is imported, no torch
+  is needed, the reference is not changed; a new config in the registry appears without a workbench change. The
+  file is `<reference>/xtorch_usecases/.../configs/config_collection.py` unless **Settings > Model configs > Config
+  registry file** names another one (another checkout or branch). Deprecated configs are hidden unless
+  `configs.show_deprecated` is on. A value the registry does not know (from `env.local.sh`) stays selectable and is
+  marked "not registered". If the file cannot be read, the form falls back to a text field with the two script
+  defaults and shows why. `GET /api/x/launcher/configs` returns the list.
 - **Sequences and frames** are options of every command that reads data: the sensor exports (`SENSOR_SEQUENCES`,
   `SENSOR_FRAMES`) and the validations (`VAL_SEQUENCES`, `VAL_FRAMES`, per data capture). The runs list shows the
   capture's latest `frame k/N · sequence i/n` line, and the log header shows its plan.

@@ -210,3 +210,42 @@ export function runOfJob(runs, name) {
   const id = String(name).slice(4);
   return (runs || []).find((r) => r.job === id) || null;
 }
+
+/**
+ * Config picker (all configs of the reference's config_collection.py, catalog.configs from backend configs.py):
+ * option groups in registry order, filtered by a text (every word must appear in the name, builder or group);
+ * a value the registry does not know (env.local.sh, another branch) is kept as its own group.
+ * @param {any} configs catalog.configs @param {string} value @param {string} [filter]
+ * @returns {Array<{label: string, items: Array<{value: string, label: string, title: string}>}>}
+ */
+export function configOptions(configs, value, filter = '') {
+  const list = (configs && Array.isArray(configs.configs)) ? configs.configs : [];
+  const words = String(filter || '').toLowerCase().split(/\s+/).filter(Boolean);
+  const hit = (/** @type {any} */ c) => words.every((w) => `${c.name} ${c.builder || ''} ${c.group || ''}`.toLowerCase().includes(w));
+  /** @type {Map<string, Array<{value: string, label: string, title: string}>>} */ const groups = new Map();
+  for (const c of list) {
+    if (c.name !== value && !hit(c)) continue;
+    const g = c.group || 'other';
+    if (!groups.has(g)) groups.set(g, []);
+    const isDefault = configs.default === c.name;
+    /** @type {any} */ (groups.get(g)).push({
+      value: c.name,
+      label: `${c.name}${isDefault ? ' (default)' : ''}${c.deprecated ? ' (deprecated)' : ''}`,
+      title: configInfo(configs, c.name),
+    });
+  }
+  const out = [...groups].map(([label, items]) => ({ label, items }));
+  if (value && !list.some((/** @type {any} */ c) => c.name === value)) {
+    out.unshift({ label: 'not in the config registry', items: [{ value, label: `${value} (not registered)`, title: 'not found in config_collection.py: the run fails unless this machine\'s reference registers it' }] });
+  }
+  return out;
+}
+
+/** One line about a config: builder function, its module, override registry. @param {any} configs @param {string} name */
+export function configInfo(configs, name) {
+  const c = configs && Array.isArray(configs.configs) ? configs.configs.find((/** @type {any} */ x) => x.name === name) : null;
+  if (!c) return '';
+  if (c.deprecated) return `deprecated${c.alternative ? `: use ${c.alternative}` : ''}`;
+  const mod = c.module ? String(c.module).split('.').slice(-2).join('.') : '';
+  return [c.builder ? `${mod ? `${mod}: ` : ''}${c.builder}` : '', c.override_registry ? `overrides: ${c.override_registry}` : 'overrides: release-temporal (default)'].filter(Boolean).join(' · ');
+}

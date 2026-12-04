@@ -11,6 +11,49 @@ export async function register(base) {
   const model = { feature_maps: [{ id: 'cam_a', group: 'camera' }, { id: 'lidar_s4', group: 'lidar' }, { id: 'radar', group: 'radar' }],
     temporal: true, memory_size: 4, self_attention: true };
 
+  describe('whatif.keeper', () => {
+    const mem = () => { const m = new Map(); return { getItem: (/** @type {string} */ k) => (m.has(k) ? m.get(k) : null), setItem: (/** @type {string} */ k, /** @type {string} */ v) => m.set(k, v), removeItem: (/** @type {string} */ k) => m.delete(k) }; };
+    it('keeps an open running while the tab is away and hands it back', async () => {
+      const closed = [];
+      const k = new W.SessionKeeper((/** @type {string} */ sid) => { closed.push(sid); return Promise.resolve(); }, mem());
+      /** @type {(v: any) => void} */ let finish = () => {};
+      const p = k.start('A', () => new Promise((res) => { finish = res; }));
+      expect(k.pending('A')).toBe(p);
+      expect(k.pending('B')).toBe(null);
+      finish({ session: { id: 's1' }, result: { n: 1 } });
+      await p;
+      const st = k.take('A');
+      expect(st.session.id).toBe('s1');
+      expect(st.result.n).toBe(1);
+      expect(k.take('A')).toBe(null);
+      expect(k.recalled()).toEqual({ key: 'A', sid: 's1' });
+      expect(closed.length).toBe(0);
+    });
+    it('keeps the shown state on leave and closes it when another window is opened', async () => {
+      const closed = [];
+      const k = new W.SessionKeeper((/** @type {string} */ sid) => { closed.push(sid); return Promise.resolve(); }, mem());
+      k.keep('A', { session: { id: 's1' }, result: {}, history: [{ id: 'h1' }], sweep: null, compareSel: [] });
+      expect(k.take('A').history.length).toBe(1);
+      k.keep('A', { session: { id: 's1' }, result: {}, history: [], sweep: null, compareSel: [] });
+      await k.start('B', async () => ({ session: { id: 's2' }, result: {} }));
+      expect(closed).toEqual(['s1']);
+      expect(k.recalled()).toEqual({ key: 'B', sid: 's2' });
+    });
+    it('closes an open that finishes after its window was replaced', async () => {
+      const closed = [];
+      const k = new W.SessionKeeper((/** @type {string} */ sid) => { closed.push(sid); return Promise.resolve(); }, null);
+      /** @type {(v: any) => void} */ let finish = () => {};
+      const p = k.start('A', () => new Promise((res) => { finish = res; }));
+      const q = k.start('B', async () => ({ session: { id: 's2' }, result: {} }));
+      await q;
+      finish({ session: { id: 's1' }, result: {} });
+      await p;
+      expect(closed).toEqual(['s1']);
+      expect(k.take('B').session.id).toBe('s2');
+      expect(k.recalled()).toBe(null);
+    });
+  });
+
   describe('whatif.targets', () => {
     it('lists existing sensor groups first, then maps', () => {
       expect(W.sensorTargets(model).map((t) => t.value)).toEqual(['camera_all', 'lidar', 'radar', 'cam_a', 'lidar_s4']);
