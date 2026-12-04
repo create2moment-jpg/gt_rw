@@ -1,4 +1,4 @@
-# Data cache and resource management (W24) 🟢 backend + tab · 🟡 wiring of player / capture / frame buffer pending
+# Data cache and resource management (W24) 🟢 backend + tab + frame / player wiring · 🟡 capture wiring pending
 
 Contract: `docs/architecture/DATA_CACHE_RESOURCES_DESIGN.md`. Config: `config/cache.toml`.
 
@@ -287,10 +287,9 @@ sources read in place).
 
 ## Open
 - Capture wiring (adapters/capture, owner: capture): default output → `capture_run_dir(run_id)`.
-- Sensor Player / frame routes: call `resources.api.prefetch_focus(app, run, seq, frame)` per viewed frame.
-- Frontend frame buffer: expose `stats()` / `clear()` as `ctx.frameBuffer` (or `globalThis.gtwbFrameBuffer`) so the
-  tab reports L3 and clears it with RAM.
-- server.py: attach the cache runs at start-up (today on the first `/api/x/resources` call).
+- Done 2026-12-04: every frame request (any tab, the Sensor Player included) moves the server read-ahead
+  (`prefetch_focus`, only with the manager the server created at start-up); the browser frame buffer
+  (`globalThis.gtwbFrameBuffer`) is reported as L3 and cleared with RAM; the cache runs are attached at start-up.
 - A parsed-catalog cache (Delta/parquet rows in `derived`) would cut the CPU part of a second open.
 - W30 persistent tier: numbers on the Linux target (NVMe, mmap) are still to be measured;
   `ext/explain.py` / `ext/trainprobe.py` keep their RAM caches in front of the disk tier (their route code is

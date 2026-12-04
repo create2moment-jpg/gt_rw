@@ -9,8 +9,8 @@ import { h, clear, isAbortError } from '../../core/util.js';
 import { card, empty, errorBox, loading, badge, toast, simpleTable } from '../../components/ui.js';
 import { ResourcesApi } from './resources_api.js';
 import {
-  clearSummary, clientReport, derivedRows, derivedSummary, fmtBytes, fmtRate, layerBars, limitsPatch, limitsProblems,
-  namespaceRows, resolveFrameBuffer, runRows, scopeLabel,
+  clearSummary, clientReport, derivedRows, derivedSummary, fmtBytes, fmtRate, gpuRows, guardSummary, layerBars, limitsPatch,
+  limitsProblems, namespaceRows, resolveFrameBuffer, runRows, scopeLabel,
 } from './resources_logic.js';
 
 /** @typedef {import('../registry.js').AppContext} AppContext */
@@ -43,6 +43,7 @@ export function mount(root, ctx) {
   const limHost = h('div');
   const srcHost = h('div');
   const derivedHost = h('div');
+  const gpuHost = h('div');
   const dialog = /** @type {HTMLDialogElement} */ (h('dialog', { class: 'rs-dialog', 'aria-label': 'Confirm clear' }));
   const body = h('div', { class: 'tab-body tab-scroll' },
     warnHost,
@@ -52,6 +53,8 @@ export function mount(root, ctx) {
         h('button', { class: 'btn btn-sm', title: 'Clear the whole disk cache (dry run first)', onclick: () => confirmClear('disk') }, 'Clear disk cache'),
         h('button', { class: 'btn btn-sm rs-danger', title: 'RAM and disk (dry run first)', onclick: () => confirmClear('all') }, 'Clear all'),
       ] }),
+    card('GPU memory and memory guard', gpuHost, { kind: 'observation',
+      subtitle: 'GPU memory from nvidia-smi; the guard sheds caches / refuses heavy work before the machine runs out of RAM' }),
     h('div', { class: 'rs-grid' },
       card('Disk cache namespaces (L1)', nsHost, { kind: 'observation' }),
       card('Prefetch (read-ahead)', pfHost, { kind: 'observation' })),
@@ -293,6 +296,31 @@ export function mount(root, ctx) {
     }
   };
 
+  const renderGpuGuard = () => {
+    clear(gpuHost);
+    const rows = gpuRows(st);
+    const gpu = (st.l2 && st.l2.gpu) || {};
+    if (rows.length) {
+      for (const r of rows) {
+        const pct = r.frac === null ? '—' : `${Math.round(r.frac * 100)} %`;
+        put(gpuHost, h('div', { class: `rs-bar-row rs-${r.level}` },
+          h('span', { class: 'rs-bar-layer' }, `GPU${r.index}`),
+          h('span', { class: 'rs-bar-label', title: r.name }, r.name),
+          h('span', { class: 'rs-bar' }, h('span', { class: 'rs-bar-fill', style: `width:${((r.frac ?? 0) * 100).toFixed(1)}%` })),
+          h('span', { class: 'rs-bar-num mono' }, `${r.used_mb ?? '?'} / ${r.total_mb ?? '?'} MB`),
+          h('span', { class: 'rs-bar-note' }, `${pct} used${r.util !== null ? ` · utilisation ${r.util} %` : ''}`)));
+      }
+    } else {
+      put(gpuHost, h('div', { class: 'hint' }, `no GPU: ${gpu.reason || 'not detected'}`));
+    }
+    const g = guardSummary(st);
+    if (!g) { put(gpuHost, h('div', { class: 'hint' }, 'memory guard: not running')); return; }
+    put(gpuHost, h('div', { class: 'rs-kv' }, badge(`guard: ${g.level}`, g.kind), h('span', null, ` ${g.text}`),
+      h('span', { class: 'hint' }, ` · mode ${g.mode}${g.watchdog ? '' : ' · watchdog off'}`)),
+    simpleTable(g.counters.map(([k]) => k), [g.counters.map(([, v]) => v)], { cls: 'tbl-compact' }),
+    Object.keys(g.thresholds).length ? h('div', { class: 'hint mono' }, `thresholds (MB available): ${Object.entries(g.thresholds).map(([k, v]) => `${k} ${v}`).join(' · ')}`) : null);
+  };
+
   const renderPrefetch = () => {
     clear(pfHost);
     const p = st.prefetch || {};
@@ -373,6 +401,7 @@ export function mount(root, ctx) {
     renderNamespaces();
     renderDerived();
     renderRuns();
+    renderGpuGuard();
     renderPrefetch();
     renderSystem();
     renderSources();

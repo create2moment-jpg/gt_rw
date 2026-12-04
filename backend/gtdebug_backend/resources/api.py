@@ -591,8 +591,13 @@ def manager(app: Any) -> ResourceManager:
 
 
 def prefetch_focus(app: Any, run_id: str, seq: str, frame: int) -> dict | None:
-    """Hook for the frame routes / Sensor Player: never raises, never blocks (enqueue only)."""
+    """Hook for the frame routes / Sensor Player: never raises, never blocks (enqueue only). Uses the resource
+    manager only when it exists (the server creates it at start-up): a frame request never creates it (creating it
+    attaches the data-cache runs, which must not be a side effect of viewing a frame)."""
     try:
-        return manager(app).prefetch_focus(app, run_id, seq, frame)
+        m = (getattr(app, "ext_state", {}).get("resources") or {}).get("manager")
+        if m is None:
+            return None
+        return m.prefetch_focus(app, run_id, seq, frame)
     except Exception:
         return None

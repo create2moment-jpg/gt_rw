@@ -474,6 +474,9 @@ class JobManager:
             with self._lock:
                 if self.active.get(spec.key) is j:
                     del self.active[spec.key]
+            if j.state in FINAL:
+                from . import resume
+                resume.drop(spec.key)   # nothing to resume after a restart
             j.event.set()
 
     def status(self) -> dict:

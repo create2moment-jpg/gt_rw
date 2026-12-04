@@ -32,6 +32,8 @@ class Pending(Exception):
     def __init__(self, job: Job) -> None:
         super().__init__(f"job {job.id} {job.state}")
         self.job = job
+        from . import resume
+        resume.note(job)   # a restart replays this request, so the job continues from its persisted chunks
 
     def payload(self) -> dict:
         j = self.job.public()

@@ -27,6 +27,7 @@ import mimetypes
 import os
 import re
 import sys
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -39,7 +40,7 @@ from .lineage import query_record
 from .sensors.warm import foreground
 from .sessions import MAX_BYTES, SessionStore
 from .stages import recording, server_timing, stage
-from .store import BadRequest, Forbidden, NotFound, SchemaError, Store, StoreError, safe_join
+from .store import BadRequest, Forbidden, NotFound, Store, StoreError, safe_join
 
 ORIGIN_RE = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$")
 CONTENT_TYPES = {".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
@@ -280,6 +281,8 @@ def make_handler(app: App):
             self._t0 = t0
             rec_ctx = recording()   # W31 stage timing of this request (stages.py), emitted as Server-Timing
             self._stage_rec = rec_ctx.__enter__()
+            from .jobs import resume as job_resume
+            job_resume.begin(method, self.path)   # recorded only if a job answers 202 (restart resume)
             try:
                 u = urlsplit(self.path)
                 segs = _segments(u.path)
@@ -332,7 +335,10 @@ def make_handler(app: App):
             n = int(n)
             if n > MAX_BYTES:
                 raise BadRequest(f"body too large ({n} bytes)")
-            return self.rfile.read(n)
+            data = self.rfile.read(n)
+            from .jobs import resume as job_resume
+            job_resume.set_body(data)
+            return data
 
         # ---------------------------------------------------------- extensions
         def _extension(self, method: str, parts: list[str], q: dict, t0: float):
@@ -417,6 +423,8 @@ def make_handler(app: App):
                     seq, index = rest[1], _int(rest[2], "frame index")
                     run.check_frame(seq, index)
                     if len(rest) == 3:
+                        from .resources.api import prefetch_focus
+                        prefetch_focus(app, run.key, seq, index)   # W24: warm the neighbours (enqueue only, bounded)
                         return self._json(frame_with_analysis(run, seq, index, params_from_query(q, run=run.key)), t0=t0)
                     if rest[3] == "tensors":
                         return self._json(run.idx(seq, index), t0=t0)
@@ -486,6 +494,20 @@ def default_paths() -> dict:
             "frontend_dir": os.path.join(ws, "frontend")}
 
 
+def _attach_cache_runs_soon(app: App) -> None:
+    """Runs in the data cache appear in the run list from the start (before, only after the first Resources call);
+    in a thread so a slow cache disk never delays the first page."""
+    def go() -> None:
+        try:
+            from .resources.api import attach_runs
+            attach_runs(app)
+        except Exception as e:   # the cache is optional: never stop the server for it
+            if getattr(app, "verbose", False):
+                print(f"cache runs not attached: {type(e).__name__}: {e}", flush=True)
+
+    threading.Thread(target=go, name="attach-cache-runs", daemon=True).start()
+
+
 def main(argv=None) -> int:
     import argparse
     d = default_paths()
@@ -513,6 +535,10 @@ def main(argv=None) -> int:
     app.port = port
     from .guard import start as start_guard
     start_guard(app)   # memory / hang watchdog thread (config/hardware.toml [guard]; GTWB_GUARD=0 disables)
+    _attach_cache_runs_soon(app)   # W24: data-cache runs in the run list from the start
+    from .jobs import resume as job_resume
+    job_resume.configure(app.workspace_root)
+    job_resume.resume_soon(args.host, port, log=lambda m: print(m, flush=True))   # jobs running at the last stop
     port_file = write_port_file(args.host, port)
     try:
         srv.serve_forever()

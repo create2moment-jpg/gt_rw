@@ -54,7 +54,7 @@ How to integrate: [../integration_package/README.md](../integration_package/READ
 ### 2. Workbench user guide ⬜
 - **Acceptance:** `docs/workbench/USER_GUIDE.md` covers setup, starting the backend, generating synthetic data, and a walkthrough of an FP investigation with screenshots.
 
-### 3. Large-sequence performance check (V7) ⬜
+### 3. Large-sequence performance check (V7) 🟡 measured on synthetic scale runs (docs/research/scale_benchmark.md, W32); the A6000 numbers are open
 - **Acceptance:**
   - A synthetic run of 1000 frames loads.
   - The summary completes in under 10 s.
@@ -191,6 +191,15 @@ How to integrate: [../integration_package/README.md](../integration_package/READ
   - A ranked list of suspicious labels and frames for one dataset version, with evidence per item and an estimated share of affected samples.
   - A proposal (decision record) for automatic filters or relabelling.
 
+### W34. Run Control and owner requests of 2026-12-01..04 ✅
+- Run Control tab: start / stop / re-run / delete commands, run manager table with fold-out details, live jobs as
+  rows (features/run_control.md); commands 26_live_server.sh (What-if model server), 56_bundle_check.sh.
+- Queries tab: filter by slot group(s) and state (decoded / TP / FP / kept in memory / tracked), more columns
+  (features/query_explorer.md).
+- Sensor Player: queries on the sensor data (BEV, 3D, cameras); model captures keep point clouds on request
+  (features/sensor_player.md).
+- What-if: fewer queries (`disable_slots`), real-model run pending on the A6000 (features/what_if_replay.md).
+
 ## Done
 
 | Item | Commit |
@@ -238,25 +247,25 @@ looking and testing a hypothesis. Ranked by expected difference in day-to-day de
   (contributions, matching margins, funnel, memory).
 - **Acceptance:** trace diff view reachable from Compare and FP Backtrace.
 
-### W22. Flight recorder (triggered capture for long and 15 Hz runs) ⬜
+### W22. Flight recorder (triggered capture for long and 15 Hz runs) ✅ synthetic (features/flight_recorder.md); GPU run pending
 - **Scope:** ring buffer in the capture adapter; persist the N frames around trigger events (track birth with no
   support, score spike, sensor disagreement, kept-by-boost FP, ego yaw-rate spike) so long or GT-less online runs
   can be debugged without capturing everything; live tail mode in the workbench.
 
-### W23. Feature patches at sampled locations ⬜ (extends item 7)
+### W23. Feature patches at sampled locations ✅ synthetic (features/feature_patches.md); Evaluate a checkpoint: 'Feature patches' (2026-12-04)
 - **Scope:** store the camera crop / lidar BEV patch / radar cell around each sampled point of selected slots, so
   "what did the query actually see" is visible, not only its norm.
 
 ## Configuration, diagnostics and training (owner requests 2026-11-30)
 Design: `docs/architecture/SETTINGS_DIAGNOSTICS_TRAINING_PROBE_DESIGN.md`.
 
-### W24. Data cache and resource management 🔵
+### W24. Data cache and resource management 🟢 (2026-12-04: frame / player read-ahead, L3, start-up attach wired; capture wiring open)
 Fixed cache folder, RAM/disk budgets, prefetch, Resources tab; captures write into the cache during eval (Loomy does the remote loading). Design: `docs/architecture/DATA_CACHE_RESOURCES_DESIGN.md`.
 
-### W25. Settings: every tool parameter in one place ⬜
+### W25. Settings: every tool parameter in one place ✅ (features/settings.md)
 Settings registry + Settings tab: theme, plot/performance (max points, decimation, filters), camera rectified-to-pinhole view from calibration, evaluation thresholds, local AI, resource budgets.
 
-### W26. Diagnostics panel ⬜
+### W26. Diagnostics panel ✅ (features/diagnostics.md); W29 advisories panel open
 Live health checks (backend, extensions, runs, real-data sanity, resources, performance, frontend errors, AI endpoint, integrity, running captures), one-click self-test, diagnostics export, header status dot.
 
 ### W27. Training probe: see the learning process 🔵
@@ -267,7 +276,7 @@ Probe set evaluated at checkpoints / every N steps via the capture adapter (rank
 ### W28. Saved head inputs ("eval and save feature maps") ⬜
 Capture encoder outputs and the other head inputs (queries, memory state, odometry) for selected frame ranges into the cache (fp16), so head recompute (What-if, ablations, attribution, DN) is instant and repeatable after restarts, feature maps can be viewed, and head variants can be compared on identical encoder features. Checkpoint download and dataset selection reuse the Loomy browser's code on the model machine (no duplication). Size per frame to be measured by the GPU validation script.
 
-### W29. GPU-aware head replay and hardware profiles ⬜
+### W29. GPU-aware head replay and hardware profiles 🟢 backend + model server + Resources GPU / guard card (2026-12-04); Diagnostics advisories panel open
 VRAM as a managed tier in the ResourceRegistry (GPU → pinned host RAM → disk cache, clear-VRAM action); batched ablation replay (all variants of a detection in one forward); bf16/fp16 autocast and optional torch.compile / CUDA graphs with fp32 equivalence checks; auto-detected hardware profile (VRAM → resident frames, replay batch size, precision). Targets: A6000 48 GB (model server + workbench host) and a 12 GB laptop GPU (head-only replay, browser WebGL).
 
 ### W30. Persistent results tier (RAM ↔ SSD/SATA) ⬜ (owner request 2026-11-30; starts after the guard work lands)
@@ -335,8 +344,8 @@ Done (2026-12-01; measured on the Windows dev box / WSL):
 - **3 Sequence-wide results as persisted background jobs** (`jobs/`, `/api/x/jobs/`, `frontend/js/api/jobs.js`,
   JobsTray): the heavy endpoints answer 202 + job, the UI polls with progress, results are persisted in the derived
   tier (instant after a restart). Measured on synth_real (60 GT frames): summary 1.2 s -> 0.04 s, FP signatures 18.8 s -> ~0.07 s,
-  670 studies 30-79 s -> ~0.14 s after a restart. Open: no automatic resume at startup (a job continues from its
-  persisted chunks only when requested again); studies split per study, not per sequence; summary / tracks /
+  670 studies 30-79 s -> ~0.14 s after a restart. Resume at start-up done 2026-12-04 (jobs/resume.py: a
+  request answered 202 is recorded until its job ends and replayed after a restart). Open: studies split per study, not per sequence; summary / tracks /
   studies still compute in a server thread unless `studies.workers` / `server.process_workers` > 1; signatures past
   the 5000 cap are computed then dropped at merge; tracks and FP clusters are single-unit jobs (progress 0/1 -> 1/1);
   the 600-frame run that produced the 504s and the A6000 are not measured yet.

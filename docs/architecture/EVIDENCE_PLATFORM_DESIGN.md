@@ -24,7 +24,7 @@
 | Feature | Backend ext | Frontend tab | Other |
 |---|---|---|---|
 | Sensor player | `ext/player.py` | `tabs/ext/player.js` | schema 1.2 sensor tensors; synthetic sensor profile; capture `--no-model` export; `knowledge/sensor_hints.json` |
-| Evidence platform (query & cohorts) | `ext/evidence.py` (+ `backend/gtdebug_backend/evidence/`) | `tabs/ext/cohorts.js` | `artifacts/evidence/<dataset_version>/evidence.sqlite`; `schemas/evidence_v1.md` |
+| Evidence platform (query & cohorts) | `ext/evidence.py` (+ `backend/gtdebug_backend/evidence/`) | `tabs/ext/cohorts.js` | `artifacts/evidence/<dataset_version>/parquet/` (DuckDB + Parquet, default) or `evidence.sqlite` (fallback); `schemas/evidence_v1.md` |
 | Studies + AI assistant | `ext/insights.py` (+ `backend/gtdebug_backend/studies/`) | `tabs/ext/insights.js` | `knowledge/prompts/*.json` (prompt library); `config/ai.toml` |
 | Loss balancing | `ext/training.py` | `tabs/ext/training.js` | `docs/research/loss_balancing_study.md`; training-log parser |
 | Evaluation study | - | - | `docs/research/evaluation_study.md` |
@@ -53,7 +53,7 @@
 - **Without GT:** bundles may have empty `gt`. All GT-free views and studies still work: query distributions, scores, sampling, tracks, sensor statistics, self-attention. Matching-based views say "no GT".
 
 ## 3. Evidence platform: query-first evaluation (owner brief)
-- **Materialise once per dataset version:** `python -m gtdebug_backend.evidence materialize --runs <bundle dirs> --dataset-version <id> [--dry-run]` builds `artifacts/evidence/<dataset_version>/evidence.sqlite` with a manifest (dataset version, extractor version, schema version, source bundle hashes).
+- **Materialise once per dataset version:** `python -m gtdebug_backend.evidence materialize --runs <bundle dirs> --dataset-version <id> [--dry-run]` builds `artifacts/evidence/<dataset_version>/parquet/` (or `evidence.sqlite` without duckdb, W32 item 2) with a manifest (dataset version, extractor version, schema version, source bundle hashes).
 - **Tables** (brief §3; continuous values, units in column names):
 
 | Table | Content |

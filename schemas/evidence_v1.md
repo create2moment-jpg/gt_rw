@@ -1,4 +1,4 @@
-# Evidence schema v1 (`evidence.sqlite`, evidence_schema 1.0.0)
+# Evidence schema v1 (evidence_schema 1.0.0; DuckDB + Parquet store, SQLite fallback)
 
 Contract of the materialised evidence layer of the query-first evaluation platform (owner brief
 `docs/research/briefs/sensor_state_evaluation_platform_prompt.md`, design `docs/architecture/EVIDENCE_PLATFORM_DESIGN.md` §3).
@@ -10,7 +10,10 @@ Feature page: `features/query_and_cohorts.md`.
 
 ```
 artifacts/evidence/<dataset_version>/
-  evidence.sqlite        all tables below (SQLite 3, journal mode DELETE)
+  parquet/               default store (W32 item 2, duckdb installed): _catalog.json + zstd Parquet per table and
+                         partition, queried with DuckDB (user SQL uses DuckDB's dialect)
+  evidence.sqlite        fallback store (no duckdb, or GTWB_EVIDENCE_STORE=sqlite): all tables below (SQLite 3,
+                         journal mode DELETE); converted to Parquet on the next materialisation when duckdb is present
   manifest.json          dataset manifest (also in the provenance table)
   cohorts/<id>.json      saved cohorts (logical datasets)
 ```

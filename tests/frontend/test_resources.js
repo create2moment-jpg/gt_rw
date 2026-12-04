@@ -66,6 +66,23 @@ export async function register(base) {
     });
   });
 
+  describe('resources.gpu_guard', () => {
+    it('GPU rows and the guard summary (W29)', () => {
+      const st = { l2: { gpu: { available: true, gpus: [{ index: 0, name: 'RTX A6000', memory_total_mb: 49140, memory_used_mb: 44226, utilization_pct: 37 }] },
+        guard: { level: 'high', mode: 'auto', counts: { evictions: 3, evicted_bytes: 3 * 2 ** 20, sheds: 1 }, rejections: { memory: 2 }, queue_depth: 0,
+          thresholds_mb: { soft: 3000, high: 12000 }, watchdog: true } } };
+      const g = R.gpuRows(st);
+      expect(g.length).toBe(1);
+      expect([g[0].name, g[0].level, g[0].util].join()).toBe('RTX A6000,warn,37');   // 90 % used
+      expect(R.gpuRows({ l2: { gpu: { available: false, gpus: [] } } }).length).toBe(0);
+      const s = /** @type {any} */ (R.guardSummary(st));
+      expect([s.level, s.kind].join()).toBe('high,warn');
+      expect(s.counters.find((/** @type {any} */ c) => c[0] === 'evicted MB')[1]).toBe(3);
+      expect(s.counters.find((/** @type {any} */ c) => c[0] === 'refused (memory)')[1]).toBe(2);
+      expect(R.guardSummary({ l2: {} })).toBe(null);
+    });
+  });
+
   describe('resources.rows', () => {
     it('runs: largest first, protection and auto-pin for running captures', () => {
       const rows = R.runRows(status);

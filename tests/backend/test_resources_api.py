@@ -182,6 +182,15 @@ class ResourcesApiTests(unittest.TestCase):
         st, d = self.s.req("GET", "/api/x/resources/status")
         self.assertEqual(d["l3"]["clients"][0]["frame_buffer"]["items"], 2)
 
+    def test_06b_viewing_a_frame_moves_the_read_ahead(self):
+        """W24: GET of a frame (any tab) queues the read-ahead around it, as the explicit prefetch/focus call."""
+        m = self.s.app.ext_state["resources"]["manager"]
+        before = m.prefetcher.stats()["focus"]
+        st, _fr = self.s.req("GET", "/api/runs/cache_run/frames/s1/3")
+        self.assertEqual(st, 200)
+        self.assertEqual(m.prefetcher.stats()["focus"], before + 1)
+        self.assertTrue(m.prefetcher.wait_idle(10))
+
     def test_07_gc_and_verify(self):
         st, d = self.s.req("POST", "/api/x/resources/gc", {})
         self.assertEqual(st, 200)

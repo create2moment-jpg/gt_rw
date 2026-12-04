@@ -254,3 +254,40 @@ export function clientReport(clientId, fb, perf) {
   const mem = perf && perf.memory ? perf.memory.usedJSHeapSize : null;
   return { client_id: clientId, frame_buffer: stats, js_heap_bytes: typeof mem === 'number' ? mem : null };
 }
+
+/**
+ * GPU memory rows (W29): one per GPU with used / total MB, fill fraction and level; [] without a GPU.
+ * @param {any} st status payload @returns {Array<{index: number, name: string, used_mb: number | null, total_mb: number | null, frac: number | null, level: string, util: number | null}>}
+ */
+export function gpuRows(st) {
+  const g = (st && st.l2 && st.l2.gpu) || {};
+  return (g.gpus || []).map((/** @type {any} */ x) => {
+    const f = frac(x.memory_used_mb, x.memory_total_mb);
+    return { index: x.index ?? 0, name: x.name || 'GPU', used_mb: x.memory_used_mb ?? null, total_mb: x.memory_total_mb ?? null,
+      frac: f, level: level(f), util: x.utilization_pct ?? null };
+  });
+}
+
+/** Guard levels (memory + hang guard, W29) -> badge kind and a plain-language line. */
+const GUARD_TEXT = {
+  ok: ['tp', 'memory OK: nothing is being shed'],
+  soft: ['warn', 'memory getting tight: caches are trimmed first'],
+  high: ['warn', 'memory high: caches evicted, new heavy jobs wait'],
+  hard: ['fp', 'memory critical: heavy requests are refused (503) until memory frees up'],
+};
+
+/**
+ * Guard summary for the Resources tab: level badge, text, counters worth showing (non-zero ones first).
+ * @param {any} st status payload @returns {{level: string, kind: string, text: string, mode: string, counters: Array<[string, number]>, thresholds: Record<string, number>, watchdog: boolean} | null}
+ */
+export function guardSummary(st) {
+  const g = st && st.l2 && st.l2.guard;
+  if (!g || !g.level) return null;
+  const [kind, text] = /** @type {any} */ (GUARD_TEXT)[g.level] || ['neutral', `level ${g.level}`];
+  const c = g.counts || {}, r = g.rejections || {};
+  /** @type {Array<[string, number]>} */
+  const counters = [['evictions', c.evictions || 0], ['evicted MB', Math.round((c.evicted_bytes || 0) / 2 ** 20)],
+    ['sheds', c.sheds || 0], ['cancelled jobs', c.cancelled_jobs || 0], ['hangs', c.hangs || 0],
+    ['refused (memory)', r.memory || 0], ['refused (busy)', r.busy || 0], ['queue', g.queue_depth || 0]];
+  return { level: g.level, kind, text, mode: g.mode || 'auto', counters, thresholds: g.thresholds_mb || {}, watchdog: !!g.watchdog };
+}
