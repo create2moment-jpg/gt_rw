@@ -75,6 +75,19 @@ class SyntheticEngineTests(unittest.TestCase):
             self.assertEqual(sum(r["diff"]["n"].values()), 0)
             self.assertEqual(r["api_version"], P.API_VERSION)
 
+    def test_fewer_queries_drop_their_detections(self):
+        """disable_slots (fewer learned queries): the switched-off slots leave the output; the rest keep going."""
+        sid = self.open(frame=4)
+        base = self.ss.baseline(sid, {})
+        learned = next(g for g in self.R.profile["slot_groups"] if g["kind"] == "learned")
+        keep = learned["count"] // 2
+        off = set(range(learned["start"] + keep, learned["start"] + learned["count"]))
+        r = self.go(sid, [{"op": "disable_slots", "group": learned["id"], "keep": keep}])
+        slots = {d["slot"] for d in r["detections"]}
+        self.assertFalse(slots & off)
+        self.assertEqual(slots, {d["slot"] for d in base["detections"] if d["slot"] not in off} & slots)
+        self.assertTrue(any(x.get("op") == "disable_slots" for x in r.get("records", [])), r.get("records"))
+
     def test_identity_interventions_change_nothing(self):
         sid = self.open(frame=4)
         r = self.go(sid, [{"op": "scale_input", "target": "lidar", "scale": 1.0}, {"op": "score_threshold", "value": 0.3}])

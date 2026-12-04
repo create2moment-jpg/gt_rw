@@ -453,3 +453,39 @@ class ModelEnginePureTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FewerQueriesTests(unittest.TestCase):
+    """disable_slots: fewer queries for the head run (W19 follow-up)."""
+
+    def test_normalise_group_keep_and_slots(self):
+        n = P.normalize([{"op": "disable_slots", "group": "learned", "keep": 4, "slots": [0]}], info())[0]
+        self.assertEqual(n["slots"], [0, 6, 7])          # learned 2..7: keep 2..5, off 6, 7; plus radar slot 0
+        self.assertEqual(n["scope"], "all")              # every replayed frame runs with fewer queries
+        self.assertIn("keeps 4", P.describe(n))
+        by_kind = P.normalize([{"op": "disable_slots", "group": "memory", "keep": 0}], info())[0]
+        self.assertEqual(by_kind["slots"], [8, 9])
+        for iv in ({"op": "disable_slots"}, {"op": "disable_slots", "group": "nope", "keep": 1},
+                   {"op": "disable_slots", "group": "learned", "keep": 6},          # keeps every slot: nothing off
+                   {"op": "disable_slots", "group": "learned", "keep": 7},          # more than the group has
+                   {"op": "disable_slots", "slots": list(range(N))}):               # nothing left on
+            with self.assertRaises(P.InterventionError, msg=iv):
+                P.normalize([iv], info())
+
+    def test_disabled_slots_are_never_outputs(self):
+        st = state(BASE)
+        ME.apply_disabled(st, {2, 6})
+        self.assertEqual((st["scores"][2], st["layer_scores"][0][6], st["active"][2]), (0.0, 0.0, False))
+        out = P.summarize(st, info(), P.post_params([], info()))
+        self.assertNotIn(2, [d["slot"] for d in out["detections"]])
+        self.assertNotIn(6, [d["slot"] for d in out["detections"]])
+        top = P.summarize(st, info(), dict(P.post_params([], info()), top_k=N))
+        self.assertEqual(top["funnel"]["top_k"], N - 2)
+
+    def test_plan_masks_and_is_never_batched(self):
+        norm = P.normalize([{"op": "disable_slots", "group": "learned", "keep": 3}], info())
+        p = ME.plan_replay(norm, info(), is_focus=False, base_scores=BASE, num_query=6, learned_start=2)
+        self.assertEqual(p["disabled"], {5, 6, 7})        # scope all: also on the pre-roll frames
+        self.assertEqual(p["records"][0]["slots_off"], 3)
+        self.assertIsNone(ME._single_attrib_row(p))
+        self.assertFalse(ME._noop_plan(p))

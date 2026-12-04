@@ -53,6 +53,15 @@ one or more interventions, and you get the new head output plus a diff against t
 6. **History:** click an entry to show it again, **Undo last**, tick two entries to compare them.
    **Export JSON** downloads the whole session.
 
+## Fewer queries (head recompute with a changed query count)
+
+Intervention builder → **Fewer queries**: choose a slot group (learned, memory, radar) and how many of its slots stay
+on (the first N), **Add**, **Run**. Example: `learned` keep 128 of 256 = the head with half the learned object
+queries, every replayed frame (with a pre-roll the memory builds up with fewer queries too). The diff shows TP / FP / FN
+before → after, which detections vanished, and the score changes of the remaining ones. Combine with **Top-k** and
+**Memory** (size) for the other "smaller model" knobs. Engine *model server* gives measurements on the real model
+(`commands/26_live_server.sh`); *synthetic* gives a labelled approximation.
+
 ## Interventions (`op`)
 
 | op | fields | scope | synthetic | model server |
@@ -70,6 +79,7 @@ one or more interventions, and you get the new head output plus a diff against t
 | `ego_perturb` | alias of `ego_motion` mode `delta` | focus | yes | yes |
 | `calib_perturb` | `target`, `translation`, `rotation_deg` | all frames | yes (misalignment falloff) | **no**: the encoders would have to re-run (clear 422 error) |
 | `block_attention` | `pairs` [[a, b]], `symmetric` | focus | yes (needs self-attention top-K in the bundle) | yes (attention mask) |
+| `disable_slots` (UI: **Fewer queries**) | `group` + `keep` (the first `keep` slots of the group stay on), and / or `slots` | all frames (or `scope: focus`) | approximation: the switched-off slots leave the output; the others lose the self-attention input they read from them (hypothesis; duplicate suppression is not modelled) | yes: the slots are masked out of self-attention in every decoder layer (no slot attends to them, they attend only to themselves) and removed before top-k / memory keep, i.e. the head run as if those queries did not exist. They still sample features (no effect on the others). In a sequence replay the memory manager may still pick them (they score 0) |
 
 ### Ego motion
 

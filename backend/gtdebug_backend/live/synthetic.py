@@ -254,6 +254,17 @@ class FrameModel:
             out.append(acc)
         return out
 
+    def partners_frac(self, a: int, others: set) -> float:
+        """Share of the slots ``others`` among a's last-layer self-attention partners (0 when none / no weights)."""
+        if self.attn_idx is None or self.attn_w is None:
+            return 0.0
+        ids = list(self.attn_idx.block(self.L - 1, a))
+        ws = list(self.attn_w.block(self.L - 1, a))
+        tot = sum(w for i, w in zip(ids, ws, strict=False) if i != a and i >= 0 and w > 0)
+        if tot <= 0:
+            return 0.0
+        return sum(w for i, w in zip(ids, ws, strict=False) if i in others and i != a and w > 0) / tot
+
     def partner_frac(self, a: int, b: int) -> float | None:
         """Share of slot b among a's last-layer self-attention partners (None if not in its top-K)."""
         if self.attn_idx is None or self.attn_w is None:
@@ -557,6 +568,7 @@ class SyntheticEngine:
             notes.append(f"stride {stride}: memory decay ×{decay:.2f}, memory boxes lag v·Δt·{(stride - 1) * STRIDE_LAG:.2f}")
 
         moved: dict[int, dict] = {}
+        disabled: set[int] = set()
         ego_spec = dt_spec = None
         for nv in norm:
             if nv["scope"] == "focus" and not is_focus:
@@ -613,6 +625,8 @@ class SyntheticEngine:
                 r = cands[0]
                 moved[r] = {"loc": list(nv["xyz"]), "keep_own": False, "cls": nv["cls"], "why": "inject_query",
                             "replaced_score": fm.scores[r]}
+            elif op == "disable_slots":
+                disabled |= set(nv["slots"])
             elif op == "block_attention":
                 for a, b in nv["pairs"]:
                     for x, y in ([(a, b), (b, a)] if nv["symmetric"] else [(a, b)]):
@@ -769,11 +783,38 @@ class SyntheticEngine:
                     layer_centers[li][n] = [o["m"]["loc"][i] + (o["center"][i] - o["m"]["loc"][i]) * a for i in range(3)]
         else:
             layer_centers = fm.layer_centers
+        if disabled:
+            # fewer queries: the switched-off slots leave the output; the others lose what they read from them
+            # through self-attention (as block_attention); duplicate suppression between queries is not modelled
+            scores = list(scores)
+            layer_scores = [list(r) for r in layer_scores]
+            changed = 0
+            for x in range(N):
+                if x in disabled:
+                    continue
+                lost_s = fm.partners_frac(x, disabled) * fm.comps[x]["sattn"]
+                if lost_s:
+                    changed += 1
+                    for li in range(L):
+                        z = logit(layer_scores[li][x]) - lost_s * (li + 1) / L
+                        layer_scores[li][x] = sigmoid(z)
+                    scores[x] = layer_scores[L - 1][x]
+            for d in disabled:
+                scores[d] = 0.0
+                for li in range(L):
+                    layer_scores[li][d] = 0.0
+                active[d] = False
+            records.append({"op": "disable_slots", "slots_off": len(disabled), "others_changed": changed})
+            notes.append(f"fewer queries: {len(disabled)} slot(s) off; {changed} remaining slot(s) lost self-attention "
+                         "input from them (synthetic: hypothesis; duplicate suppression is not modelled)")
         out = {"scores": scores, "layer_scores": layer_scores, "centers": centers, "layer_centers": layer_centers,
                "sizes": sizes, "yaws": yaws, "cls": cls, "active": active, "gt": fm.gt,
                "det_ids": {k: v for k, v in fm.det_ids.items()
-                           if k not in mv_out or (mv_out[k]["m"]["why"] == "ego_motion" and mv_out[k]["src"] is None)},
+                           if k not in disabled and (k not in mv_out or (mv_out[k]["m"]["why"] == "ego_motion"
+                                                                         and mv_out[k]["src"] is None))},
                "records": records, "notes": notes, "_lost": lost}
+        if disabled:
+            out["disabled"] = sorted(disabled)
         if ego_out is not None:
             out["ego"] = ego_out
             out["memory_shift"] = mem_shift

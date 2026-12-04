@@ -164,6 +164,9 @@ export function memoryShiftRows(ms, limit = 12) {
 export const calibPerturb = (target, translation, rotationDeg) => ({ op: 'calib_perturb', target, translation, rotation_deg: rotationDeg });
 /** @param {Array<[number, number]>} pairs @param {boolean} [symmetric] */
 export const blockAttention = (pairs, symmetric = true) => ({ op: 'block_attention', pairs, symmetric });
+/** Fewer queries: keep the first ``keep`` slots of a slot group (the rest are switched off for the head run).
+ * @param {string} group @param {number} keep */
+export const fewerQueries = (group, keep) => ({ op: 'disable_slots', group, keep });
 
 /** @param {number} v @param {number} d */
 function round(v, d) { const k = 10 ** d; return Math.round(v * k) / k; }
@@ -238,6 +241,7 @@ export function describe(iv) {
       return `Δt = ${iv.hz ? `1/${iv.hz}` : String(iv.dt_s)} s (${(1 / dt).toFixed(dt < 0.1 ? 0 : 1)} Hz)${iv.scope === 'all' ? ' (all frames)' : ''}`;
     }
     case 'calib_perturb': return `calib ${iv.target} +(${iv.translation.join(', ')}) m, (${iv.rotation_deg.join(', ')})°`;
+    case 'disable_slots': return iv.group !== undefined ? `fewer queries: ${iv.group} keeps ${iv.keep}` : `disable ${sl(iv.slots)}`;
     case 'block_attention': return `block attention ${iv.pairs.map((/** @type {number[]} */ p) => p.join(iv.symmetric ? '↔' : '→')).join('; ')}`;
     default: return String(iv.op);
   }

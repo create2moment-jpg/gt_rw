@@ -64,6 +64,10 @@ export async function register(base) {
       expect(W.describe(W.clearMemory())).toBe('clear memory');
       expect(W.describe(W.memoryOp({ size: 8, boost: false }))).toBe('memory size 8 boost off');
       expect(W.describe(W.blockAttention([[1, 2]], false))).toBe('block attention 1→2');
+      expect(W.fewerQueries('learned', 128)).toEqual({ op: 'disable_slots', group: 'learned', keep: 128 });
+      expect(W.describe(W.fewerQueries('learned', 128))).toBe('fewer queries: learned keeps 128');
+      expect(W.describe({ op: 'disable_slots', slots: [4, 9] })).toBe('disable slots 4,9');
+      expect(W.portablePending([W.fewerQueries('learned', 2)]).length).toBe(1);   // carries over to other frames
     });
     it('session range from the pre-roll', () => {
       expect(W.sessionRange([0, 1, 2, 3, 4], 3, 0)).toEqual({ frame: 3 });

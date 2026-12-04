@@ -154,7 +154,8 @@ def plan_replay(norm: Sequence[dict], info: dict, *, is_focus: bool, base_scores
                 num_query: int, learned_start: int) -> dict:
     """What the replay hooks must do for one frame (pure; unit-tested)."""
     plan: dict[str, Any] = {"scale": [], "zero_slots": set(), "zero_all_memory": False, "moves": {},
-                            "embed_moves": {}, "blocked": [], "ego": None, "records": [], "cleared": set()}
+                            "embed_moves": {}, "blocked": [], "ego": None, "records": [], "cleared": set(),
+                            "disabled": set()}
     mem = set(range(info["memory_start"], info["memory_start"] + info["memory_size"]))
     used: set[int] = set()
     learned = P.learned_slots(info)
@@ -194,11 +195,27 @@ def plan_replay(norm: Sequence[dict], info: dict, *, is_focus: bool, base_scores
                 plan["blocked"].append((a, b))
                 if n["symmetric"]:
                     plan["blocked"].append((b, a))
+        elif op == "disable_slots":
+            plan["disabled"] |= set(n["slots"])
+            plan["records"].append({"op": "disable_slots", "slots_off": len(n["slots"]),
+                                    "group": n.get("group"), "keep": n.get("keep")})
         elif op in ("ego_motion", "dt_override"):
             e = plan["ego"] or {"ego": None, "dt": None}
             e["ego" if op == "ego_motion" else "dt"] = n
             plan["ego"] = e
     return plan
+
+
+def apply_disabled(st: dict, disabled: set[int]) -> None:
+    """disable_slots: the switched-off slots leave the output (score 0 in every layer, not active, no detection)."""
+    if not disabled:
+        return
+    for i in disabled:
+        st["scores"][i] = 0.0
+        for row in st["layer_scores"]:
+            row[i] = 0.0
+        st["active"][i] = False
+    st["disabled"] = sorted(disabled)
 
 
 def state_from_raw(raw: dict, gt: list[dict], cleared: set[int] | None = None) -> dict:
@@ -242,7 +259,7 @@ class LiveHooks:
             layer = dec._layers[i]
             if p["scale"]:
                 self.handles.append(layer._cross_attn.register_forward_hook(self._xattn_hook, with_kwargs=True))
-            if p["blocked"]:
+            if p["blocked"] or p["disabled"]:
                 self.handles.append(layer._hybrid_attn.register_forward_pre_hook(self._sattn_pre, with_kwargs=True))
         return self
 
@@ -317,6 +334,10 @@ class LiveHooks:
         mask = torch.zeros(B * h, tq, tk, dtype=torch.bool, device=q.device)
         for a, b in self.plan["blocked"]:
             mask[:, off + a, off + b] = True  # keys [current slots | older memory frames]: current block only
+        for d in self.plan["disabled"]:       # fewer queries: no slot attends to d, d attends only to itself
+            mask[:, off:off + self.n, off + d] = True
+            mask[:, off + d, :] = True
+            mask[:, off + d, off + d] = False
         old = kwargs.get("attn_mask")
         if old is not None:
             mask = mask | old.bool()
@@ -325,7 +346,8 @@ class LiveHooks:
 
 def _single_attrib_row(plan: dict) -> dict | None:
     """The plan as one ``attrib._Interventions`` row when it is exactly one drop on one slot / globally."""
-    if plan["moves"] or plan["blocked"] or plan["zero_slots"] or plan["zero_all_memory"] or plan["ego"] is not None:
+    if (plan["moves"] or plan["blocked"] or plan["zero_slots"] or plan["zero_all_memory"] or plan["ego"] is not None
+            or plan["disabled"]):
         return None
     if len(plan["scale"]) != 1 or plan["scale"][0]["scale"] != 0.0:
         return None
@@ -340,7 +362,7 @@ def _single_attrib_row(plan: dict) -> dict | None:
 def _noop_plan(plan: dict) -> bool:
     """True when the plan installs no replay hook (a plain head forward)."""
     return not (plan["scale"] or plan["moves"] or plan["blocked"] or plan["zero_slots"] or plan["zero_all_memory"]
-                or plan["ego"] is not None or plan["embed_moves"])
+                or plan["ego"] is not None or plan["embed_moves"] or plan["disabled"])
 
 
 class _RowCapture:
@@ -651,7 +673,10 @@ class ModelEngine:
             res, memory = self._replay(cached, plan, memory if k > 0 else None, rel)
             if f != frame:
                 seqrows.append({"index": f, "replayed": True})
+        if plan is None or res is None:   # replay_frames always contains the focus frame
+            raise RuntimeError(f"frame {frame} was not replayed")
         st = state_from_raw(res["raw"], self.cache.frames[(seq, frame)]["gt"], plan["cleared"])
+        apply_disabled(st, plan["disabled"])
         st["records"] = plan["records"]
         st["guard"] = res["guard"]
         st["sequence"] = seqrows

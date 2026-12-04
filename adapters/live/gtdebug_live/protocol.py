@@ -53,6 +53,8 @@ OPS: dict[str, tuple[str, str]] = {
                     "dt_s seconds or hz", "focus"),
     "calib_perturb": ("perturb a sensor's extrinsic calibration (translation m, rotation deg roll/pitch/yaw)", "all"),
     "block_attention": ("block self-attention between slot pairs", "focus"),
+    "disable_slots": ("fewer queries: switch slots off for the head run (listed slots, or keep only the first N of a "
+                      "slot group); they are masked out of self-attention and dropped from the output", "all"),
 }
 LIMITS = {"scale": (0.0, 4.0), "translation_m": 5.0, "calib_translation_m": 1.0, "yaw_deg": 15.0, "rotation_deg": 5.0,
           "stride": (1, 30), "max_interventions": 32, "max_pairs": 64, "max_slots": 512, "ego_scale": (0.0, 4.0),
@@ -176,6 +178,26 @@ def _slots(v: Any, info: dict, what: str) -> list[int] | None:
     if not isinstance(v, (list, tuple)) or not v or len(v) > LIMITS["max_slots"]:
         raise InterventionError(f"{what} must be a non-empty list of slot indices (<= {LIMITS['max_slots']}) or null")
     return sorted({_int(s, what, 0, info["num_slots"] - 1) for s in v})
+
+
+def disabled_slots(iv: dict, info: dict, what: str) -> list[int]:
+    """Slots of a ``disable_slots`` intervention: ``slots`` and / or ``group`` (id or kind) + ``keep`` (the first
+    ``keep`` slots of the group stay on, the rest are switched off). At least one slot must stay on."""
+    out = set(_slots(iv.get("slots"), info, f"{what}.slots") or [])
+    grp = iv.get("group")
+    if grp is not None:
+        gs = [g for g in info["slot_groups"] if g.get("id", g["kind"]) == grp or g["kind"] == grp]
+        if not gs:
+            have = sorted({str(g.get("id", g["kind"])) for g in info["slot_groups"]})
+            raise InterventionError(f"{what}.group {grp!r} is not a slot group of this model ({', '.join(have)})")
+        g = gs[0]
+        keep = _int(iv.get("keep", 0), f"{what}.keep", 0, g["count"])
+        out |= set(range(g["start"] + keep, g["start"] + g["count"]))
+    if not out:
+        raise InterventionError(f"{what}: give 'slots' and / or 'group' with 'keep' (fewer than the group's slots)")
+    if len(out) >= info["num_slots"]:
+        raise InterventionError(f"{what}: at least one slot must stay on")
+    return sorted(out)
 
 
 def normalize(interventions: Any, info: dict, unsupported: dict[str, str] | None = None, *,
@@ -318,6 +340,10 @@ def _normalize_one(op: str, iv: dict, info: dict, what: str, has_range: bool) ->
             out.append([a, b])
         n["pairs"] = out
         n["symmetric"] = bool(iv.get("symmetric", True))
+    elif op == "disable_slots":
+        n["slots"] = disabled_slots(iv, info, what)
+        if iv.get("group") is not None:
+            n["group"], n["keep"] = str(iv["group"]), int(iv.get("keep", 0))
     scope = OPS[op][1]
     if op == "scale_input" and n["slots"] is not None:
         scope = "focus"
@@ -379,6 +405,10 @@ def describe(n: dict) -> str:
         return f"Δt = {n['dt_s']:.4g} s ({1.0 / n['dt_s']:.3g} Hz){where}"
     if op == "calib_perturb":
         return f"calibration {n['target']} +{n['translation']} m, {n['rotation_deg']}°"
+    if op == "disable_slots":
+        if n.get("group") is not None:
+            return f"fewer queries: {n['group']} keeps {n['keep']} ({len(n['slots'])} slots off)"
+        return f"disable {len(n['slots'])} slot(s) {', '.join(map(str, n['slots'][:5]))}{' …' if len(n['slots']) > 5 else ''}"
     if op == "block_attention":
         return f"block self-attention {'; '.join(f'{a}↔{b}' if n['symmetric'] else f'{a}→{b}' for a, b in n['pairs'][:3])}"
     return op.replace("_", " ")
@@ -438,8 +468,9 @@ def summarize(state: dict, info: dict, params: dict) -> dict:
     scores = state["scores"]
     n = len(scores)
     thr = params["score_threshold"]
-    k = min(params["top_k"], n)
-    order = sorted(range(n), key=lambda i: (-float(scores[i]), i))
+    off = set(state.get("disabled") or ())          # disable_slots: never an output, never kept in memory
+    k = min(params["top_k"], n - len(off))
+    order = [i for i in sorted(range(n), key=lambda i: (-float(scores[i]), i)) if i not in off]
     topk = order[:k]
     det_ids = state.get("det_ids") or {}
     dets = []

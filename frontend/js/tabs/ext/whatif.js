@@ -328,6 +328,13 @@ export function mount(root, ctx) {
     const cyaw = num('calib yaw deg', 0.5, 0.1), cdx = num('calib dx m', 0, 0.05);
     const partner = num('partner slot', 0, 1);
     partner.value = '';
+    // fewer queries: a slot group and how many of its slots stay on
+    const qGroups = (m.slot_groups || []).filter((/** @type {any} */ g) => g.count > 1);
+    const qSel = /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Slot group' },
+      ...qGroups.map((/** @type {any} */ g) => h('option', { value: g.id || g.kind }, `${g.id || g.kind} (${g.count})`))));
+    if (qGroups.some((/** @type {any} */ g) => g.kind === 'learned')) qSel.value = qGroups.find((/** @type {any} */ g) => g.kind === 'learned').id || 'learned';
+    const qKeep = num('slots kept', Math.max(1, Math.floor(((qGroups.find((/** @type {any} */ g) => (g.id || g.kind) === qSel.value) || { count: 2 }).count) / 2)), 1);
+    qSel.addEventListener('change', () => { const g = qGroups.find((/** @type {any} */ x) => (x.id || x.kind) === qSel.value); if (g) qKeep.value = String(Math.max(1, Math.floor(g.count / 2))); });
     const range = session.frames && session.frames.length > 1;
 
     const presets = h('div', { class: 'wi-row' },
@@ -349,6 +356,13 @@ export function mount(root, ctx) {
       }, 'replay the sequence every k-th frame (needs pre-roll)'), range ? null : h('span', { class: 'hint' }, 'needs pre-roll'))],
       ['Ego motion', egoControls(add, range, ex, ey, eyaw)],
       ['Calibration', h('div', { class: 'wi-row' }, cSel, cdx, cyaw, opBtn('Add', 'calib_perturb', () => add(W.calibPerturb(cSel.value, [Number(cdx.value) || 0, 0, 0], [0, 0, Number(cyaw.value) || 0])), 'dx (m), yaw (deg) of a sensor extrinsic'))],
+      ['Fewer queries', qGroups.length ? h('div', { class: 'wi-row' }, qSel, h('span', { class: 'hint' }, 'keep first'), qKeep,
+        opBtn('Add', 'disable_slots', () => {
+          const g = qGroups.find((/** @type {any} */ x) => (x.id || x.kind) === qSel.value);
+          const k = Math.round(Number(qKeep.value));
+          if (!g || !Number.isInteger(k) || k < 0 || k >= g.count) return toast(`keep 0-${g ? g.count - 1 : 0} of the ${qSel.value} slots`, 'info');
+          add(W.fewerQueries(qSel.value, k));
+        }, 'run the head with only the first N slots of the group; the others are switched off (masked out of self-attention, no output) on every replayed frame')) : h('span', { class: 'hint' }, 'no slot groups')],
       ['Self-attention', h('div', { class: 'wi-row' }, h('span', { class: 'hint' }, slot !== null ? `block ${slot} ↔` : 'select a slot'), partner,
         opBtn('Add', 'block_attention', () => { const p = Math.round(Number(partner.value)); if (slot === null || !Number.isInteger(p) || p === slot || partner.value === '') return toast('give a partner slot', 'info'); add(W.blockAttention([[slot, p]])); }))],
     ];
