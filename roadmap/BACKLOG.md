@@ -200,6 +200,10 @@ How to integrate: [../integration_package/README.md](../integration_package/READ
   (features/sensor_player.md).
 - What-if: fewer queries (`disable_slots`), real-model run pending on the A6000 (features/what_if_replay.md).
 - What-if: the session (and an open still computing) survives leaving the tab and a page reload (2026-12-04).
+- Head-only re-run of a whole run (W28): `EVAL_HEAD_INPUTS=1` saves the fusion-head inputs; `27_head_replay.sh` /
+  Run Control "Head-only re-run" re-runs only the head with presets or What-if interventions (features/head_only_rerun.md).
+- GPU use: `EVAL_PARALLEL=auto` (default) runs the config's eval batch_size_val captures side by side within free VRAM
+  / RAM and merges the parts into one run (W33 step 3 completed; owner report: 5 % of 48 GB used).
 - Config pickers: every config of the reference's `config_collection.py` (AST read, `configs.py`; file chosen in
   Settings > Model configs), grouped with a filter and builder / override info (features/run_control.md).
   Open: unregistered builder functions (e.g. the 1v5r GT configs on a feature branch) as `module:function` choices.
@@ -277,7 +281,7 @@ Probe set evaluated at checkpoints / every N steps via the capture adapter (rank
 
 ## GPU use (owner questions 2026-11-30)
 
-### W28. Saved head inputs ("eval and save feature maps") ⬜
+### W28. Saved head inputs ("eval and save feature maps") 🟢 save + head-only re-run built 2026-12-04 (features/head_only_rerun.md); A6000 parity check pending; open: feature-map viewer, What-if reading saved inputs instead of recomputing
 Capture encoder outputs and the other head inputs (queries, memory state, odometry) for selected frame ranges into the cache (fp16), so head recompute (What-if, ablations, attribution, DN) is instant and repeatable after restarts, feature maps can be viewed, and head variants can be compared on identical encoder features. Checkpoint download and dataset selection reuse the Loomy browser's code on the model machine (no duplication). Size per frame to be measured by the GPU validation script.
 
 ### W29. GPU-aware head replay and hardware profiles 🟢 backend + model server + Resources GPU / guard card (2026-12-04); Diagnostics advisories panel open

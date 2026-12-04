@@ -58,6 +58,9 @@ one or more interventions, and you get the new head output plus a diff against t
    again (session id kept in the browser's sessionStorage) with its history. Opening another run / sequence / window
    closes the old session (one kept session per page). A model-server restart still loses its sessions.
 
+For the same changes on **every frame of a whole run** (a new run to compare), see the head-only re-run
+(features/head_only_rerun.md).
+
 ## Fewer queries (head recompute with a changed query count)
 
 Intervention builder → **Fewer queries**: choose a slot group (learned, memory, radar) and how many of its slots stay

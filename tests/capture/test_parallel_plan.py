@@ -1,0 +1,134 @@
+"""--parallel auto sizing and merging of parallel capture parts (parallel_plan.py, run_parallel.py; 2026-12-04)."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from gtdebug_capture import parallel_plan as PP
+
+ADAPTERS = os.path.join(os.path.dirname(__file__), "..", "..", "adapters", "capture")
+
+
+def test_auto_parallel_takes_the_config_batch_and_the_machine_limits():
+    assert PP.auto_parallel(8)[0] == 8
+    assert PP.auto_parallel(None)[0] == 1
+    assert PP.auto_parallel(64)[0] == PP.MAX_PARALLEL
+    n, why = PP.auto_parallel(8, free_vram_mb=10000, vram_per_mb=3000)
+    assert n == 3 and "free GPU memory" in why[-1]
+    n, why = PP.auto_parallel(8, avail_ram_mb=20000, ram_per_mb=6000)
+    assert n == 3 and "RAM" in why[-1]
+    assert PP.auto_parallel(8, sequences=2)[0] == 2                    # never more processes than sequences
+    assert PP.auto_parallel(8, free_vram_mb=100, vram_per_mb=3000)[0] == 1
+    assert PP.auto_parallel(8, free_vram_mb=46000, avail_ram_mb=200000)[0] == 8   # A6000: the batch fits
+
+
+def test_machine_value_parsers():
+    assert PP.parse_nvidia_free("45123\n") == 45123.0
+    assert PP.parse_nvidia_free("45123, 1\n") == 45123.0
+    assert PP.parse_nvidia_free("N/A\n") is None
+    assert PP.parse_meminfo("MemTotal: 100 kB\nMemAvailable:   2048000 kB\n") == 2000.0
+    assert PP.parse_meminfo("MemTotal: 100 kB\n") is None
+
+
+def _part(root: Path, run: str, seqs: dict[str, int], shard: str, *, head: bool = False, state="finished") -> Path:
+    d = root / run
+    for sid, n in seqs.items():
+        (d / "frames" / sid).mkdir(parents=True)
+        (d / "tensors" / sid).mkdir(parents=True)
+        for i in range(n):
+            (d / "frames" / sid / f"{i:06d}.json").write_text(json.dumps(
+                {"seq_id": sid, "index": i, "tensors": f"tensors/{sid}/{i:06d}.bin",
+                 "cameras": [{"id": "c", "image": f"images/{sid}/{i:06d}/c.jpeg"}]}), encoding="utf-8")
+            (d / "tensors" / sid / f"{i:06d}.bin").write_bytes(b"x")
+        if head:
+            (d / "head_inputs" / sid).mkdir(parents=True)
+            (d / "head_inputs" / sid / "000000.pt").write_bytes(b"pt")
+    if head:
+        (d / "head_inputs" / "head_inputs.json").write_text(json.dumps({"frames": sum(seqs.values()), "bytes": 10}))
+    (d / "_env").mkdir()
+    (d / "_env" / "timing.json").write_text("{}")
+    (d / "progress.json").write_text(json.dumps({"state": state}))
+    (d / "manifest.json").write_text(json.dumps({
+        "schema": "gtdebug.artifact", "run_id": run, "source": {"kind": "capture", "shard": shard},
+        "model": {"classes": ["a", "b"] if shard == "0/2" else ["a", "b", "id_2"], "notes": [f"note {shard}"]},
+        "sequences": [{"id": s, "name": f"rec_{s}", "frames": [{"index": i, "timestamp_ns": i} for i in range(n)]}
+                      for s, n in seqs.items()]}), encoding="utf-8")
+    return d
+
+
+def test_merge_parts_joins_sequences_and_removes_the_parts(tmp_path):
+    p0 = _part(tmp_path, "r_p0", {"s1": 2}, "0/2", head=True)
+    p1 = _part(tmp_path, "r_p1", {"s2": 3, "s1": 1}, "1/2", head=True)   # s1 clashes: renamed s1_p1
+    res = PP.merge_parts([p0, p1], tmp_path / "r", "r")
+    assert res == {"run_dir": str(tmp_path / "r"), "parts": 2, "missing": [], "sequences": 3, "frames": 6,
+                   "state": "finished"}
+    m = json.loads((tmp_path / "r" / "manifest.json").read_text())
+    assert m["run_id"] == "r"
+    assert [s["id"] for s in m["sequences"]] == ["s1", "s2", "s1_p1"]
+    assert m["model"]["classes"] == ["a", "b", "id_2"]                       # the widest class list
+    assert m["model"]["notes"][0].startswith("merged from 2") and "[p1] note 1/2" in m["model"]["notes"]
+    assert m["source"]["parallel"]["parts"][1]["shard"] == "1/2" and m["source"]["shard"] is None
+    renamed = json.loads((tmp_path / "r" / "frames" / "s1_p1" / "000000.json").read_text())
+    assert renamed["seq_id"] == "s1_p1" and renamed["tensors"] == "tensors/s1_p1/000000.bin"
+    assert renamed["cameras"][0]["image"] == "images/s1_p1/000000/c.jpeg"
+    assert (tmp_path / "r" / "tensors" / "s2" / "000002.bin").is_file()
+    assert (tmp_path / "r" / "head_inputs" / "s2" / "000000.pt").is_file()
+    assert json.loads((tmp_path / "r" / "head_inputs" / "head_inputs.json").read_text())["frames"] == 6
+    assert (tmp_path / "r" / "_env" / "p1" / "timing.json").is_file()
+    assert not p0.exists() and not p1.exists()
+    with pytest.raises(FileExistsError):
+        PP.merge_parts([p0], tmp_path / "r", "r")
+
+
+def test_merge_marks_a_missing_or_failed_part(tmp_path):
+    p0 = _part(tmp_path, "r_p0", {"s1": 1}, "0/2", state="failed")
+    res = PP.merge_parts([p0, tmp_path / "r_p1"], tmp_path / "r", "r", remove_parts=False)
+    assert res["state"] == "failed" and res["missing"] == [str(tmp_path / "r_p1")]
+    assert p0.exists()
+
+
+def test_run_parallel_auto_probes_the_batch_and_merges(tmp_path):
+    """auto: the stand-in answers the probe with batch 4; 2 sequences asked -> 2 processes; parts merged."""
+    root = tmp_path / "artifacts" / "runs"
+    root.mkdir(parents=True)
+    (tmp_path / "fake_capture.py").write_text(
+        "import json, os, sys\nfrom pathlib import Path\nargs = sys.argv[1:]\n"
+        "if '--print-eval-batch' in args:\n"
+        "    print('GTDEBUG_EVAL_BATCH ' + json.dumps({'batch_size_val': 4})); sys.exit(0)\n"
+        "shard = args[args.index('--shard') + 1]; rid = args[args.index('--run_id') + 1]\n"
+        "d = Path(os.environ['GTDEBUG_RUNS_ROOT']) / rid; sid = 'seq' + shard[0]\n"
+        "(d / 'frames' / sid).mkdir(parents=True)\n"
+        "(d / 'frames' / sid / '000000.json').write_text(json.dumps({'seq_id': sid}))\n"
+        "(d / 'manifest.json').write_text(json.dumps({'run_id': rid, 'source': {'shard': shard}, 'model': {},"
+        " 'sequences': [{'id': sid, 'frames': [{'index': 0}]}]}))\n"
+        "print('captured', shard)\n", encoding="utf-8")
+    env = dict(os.environ, GTDEBUG_PARALLEL_CHILD="fake_capture", GTDEBUG_RUNS_ROOT=str(root),
+               PYTHONPATH=os.pathsep.join([str(tmp_path), ADAPTERS]))
+    r = subprocess.run([sys.executable, "-B", "-m", "gtdebug_capture.run_parallel", "--parallel", "auto", "--",
+                        "--run_id", "ev", "--sequences", "2"], capture_output=True, text=True, env=env, timeout=120)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "auto: 2 capture(s): config eval batch_size_val = 4" in r.stdout
+    assert "merged 2 parts into artifacts/runs/ev: 2 sequences, 2 frames" in r.stdout
+    m = json.loads((root / "ev" / "manifest.json").read_text())
+    assert sorted(s["id"] for s in m["sequences"]) == ["seq0", "seq1"]
+    assert not (root / "ev_p0").exists()
+    assert not [p for p in (tmp_path / "artifacts").iterdir() if p.name.startswith("eval_batch_probe_")]
+
+
+def test_head_input_layout_helpers(tmp_path):
+    from gtdebug_capture import head_inputs as HI
+
+    assert HI.read_manifest(tmp_path) is None and HI.saved_frames(tmp_path) == {}
+    for sid, idx in (("s1", 0), ("s1", 2), ("s1", 1), ("s2", 0)):
+        p = HI.frame_path(tmp_path, sid, idx)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"pt")
+    (tmp_path / "head_inputs" / "s1" / "000003.pt.part").write_bytes(b"half")   # unfinished write: ignored
+    (tmp_path / "head_inputs" / HI.MANIFEST).write_text(json.dumps({"frames": 4, "checkpoint_sha256": "ab"}))
+    assert HI.saved_frames(tmp_path) == {"s1": [0, 1, 2], "s2": [0]}
+    assert (HI.read_manifest(tmp_path) or {}).get("frames") == 4
+    assert HI.frame_path(tmp_path, "s1", 7).name == "000007.pt"

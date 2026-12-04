@@ -38,6 +38,15 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py`,
   capture's latest `frame k/N · sequence i/n` line, and the log header shows its plan.
 - **Evaluate a checkpoint** (`25_eval_capture.sh`): config, checkpoint, remote / local data, split, sequences,
   frames, split SHAs and capture level. The result opens in Detections with the **Open** button.
+- **The GPU is used like the reference's evaluation** (2026-12-04): "Parallel captures" defaults to **auto**. The
+  reference evaluates GT configs with `batch_size_val = 8` (8 sequences side by side); the capture runs one frame per
+  forward (its hooks need one temporal-memory slot), so auto starts that many captures, each on its own share of the
+  recordings, lowered to the free GPU memory (3 GB per capture by default), the available RAM (6 GB each) and the
+  number of sequences asked for. The log says what it chose and why. When all finish, the parts are merged into one
+  run (sequences moved, not copied). A number instead of auto sets it; 1 = one capture. With one sequence there is
+  nothing to share: use more sequences to fill the GPU.
+- **Head-only re-run** (`27_head_replay.sh`): re-runs only the fusion head of a full evaluation that saved its head
+  inputs, with fewer queries, a sensor dropped, ego motion off, top-k, … (features/head_only_rerun.md).
 - **Split SHA(s)** on every command that reads Loomy data: only the recordings of those split SHAs (`split_hash` of
   the dataset index, as in the Loomy browser); the config's own recording filters still apply first.
 - **Validation captures**: a validation run's **open a capture** menu links a capture into `artifacts/runs` as

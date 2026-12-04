@@ -1,6 +1,12 @@
 """N captures at once on one GPU (W33): each reads only its own share of the recordings (``--shard i/N``).
 
-    python -B -m gtdebug_capture.run_parallel --parallel 4 -- <run_capture options> [--run_id X] [--sequences 8]
+    python -B -m gtdebug_capture.run_parallel --parallel 4|auto -- <run_capture options> [--run_id X] [--sequences 8]
+
+* ``--parallel auto`` (2026-12-04): as many captures as the config's eval ``batch_size_val`` (the reference runs that
+  many sequences side by side), lowered to the free GPU memory, available RAM and the sequences asked for
+  (``parallel_plan.auto_parallel``; the eval batch comes from a quick config-only probe of run_capture);
+* when all processes finish, the part bundles ``<X>_p0 .. _pN-1`` are merged into one bundle ``<X>``
+  (``parallel_plan.merge_parts``; ``--no-merge`` keeps the parts); a failed process keeps all parts;
 
 * process i gets ``--shard i/N`` and ``--run_id <X>_p<i>`` (one bundle each; the workbench lists them all);
 * a total ``--sequences K`` (a number) is split over the processes (ceil(K / N) each); sequence names are kept as
@@ -13,13 +19,21 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import json
 import math
 import os
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+from pathlib import Path
+
+from .parallel_plan import RAM_PER_CAPTURE_MB, VRAM_PER_CAPTURE_MB, auto_parallel, machine_free, merge_parts
+
+PROBE_TAG = "GTDEBUG_EVAL_BATCH "
 
 
 def split_argv(argv: list[str]) -> tuple[list[str], list[str]]:
@@ -67,14 +81,72 @@ def child_argvs(capture_argv: list[str], n: int) -> list[list[str]]:
     return [[*base, "--shard", f"{i}/{n}", "--run_id", f"{run_id}_p{i}"] for i in range(n)]
 
 
+def runs_root() -> Path:
+    """Where run_capture writes bundles (``<workspace>/artifacts/runs``; ``GTDEBUG_RUNS_ROOT`` for tests)."""
+    env = os.environ.get("GTDEBUG_RUNS_ROOT")
+    if env:
+        return Path(env)
+    from .safety import resolve_layout
+
+    return Path(resolve_layout().output_root) / "artifacts" / "runs"
+
+
+def probe_eval_batch(capture_argv: list[str]) -> int | None:
+    """The config's eval batch_size_val (run_capture --print-eval-batch: builds the config only, no model)."""
+    child = os.environ.get("GTDEBUG_PARALLEL_CHILD") or "gtdebug_capture.run_capture"
+    out = tempfile.mkdtemp(prefix="eval_batch_probe_", dir=str(runs_root().parent))
+    try:
+        argv = [*without(capture_argv, "--run_id", "--out"), "--print-eval-batch", "--out", out]
+        r = subprocess.run([sys.executable, "-B", "-m", child, *argv], capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL, timeout=900, env=dict(os.environ))
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"[parallel] eval batch probe failed: {e}", flush=True)
+        return None
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+    for line in r.stdout.splitlines():
+        if line.startswith(PROBE_TAG):
+            with contextlib.suppress(ValueError, TypeError):
+                return int(json.loads(line[len(PROBE_TAG):]).get("batch_size_val"))
+    tail = (r.stdout + r.stderr).strip().splitlines()[-3:]
+    print(f"[parallel] eval batch probe gave no answer (exit {r.returncode}): {' | '.join(tail)}", flush=True)
+    return None
+
+
+def resolve_parallel(value: str, capture_argv: list[str], vram_per_mb: float, ram_per_mb: float) -> int:
+    if value != "auto":
+        try:
+            return int(value)
+        except ValueError:
+            raise SystemExit("--parallel must be a number or auto") from None
+    seq = option(capture_argv, "--sequences")
+    batch = probe_eval_batch(capture_argv)
+    vram, ram = machine_free()
+    n, why = auto_parallel(batch, sequences=int(seq) if seq and seq.isdigit() else None, free_vram_mb=vram,
+                           vram_per_mb=vram_per_mb, avail_ram_mb=ram, ram_per_mb=ram_per_mb)
+    print(f"[parallel] auto: {n} capture(s): " + "; ".join(why), flush=True)
+    return n
+
+
 def main(argv: list[str] | None = None) -> int:
     own, cap = split_argv(list(sys.argv[1:] if argv is None else argv))
     ap = argparse.ArgumentParser(prog="gtdebug_capture.run_parallel", description=__doc__.split("\n")[0])
-    ap.add_argument("--parallel", type=int, required=True, help="number of capture processes (1-32)")
+    ap.add_argument("--parallel", required=True, help="number of capture processes (1-32) or auto")
+    ap.add_argument("--vram-per-capture-mb", dest="vram_per", type=float, default=VRAM_PER_CAPTURE_MB)
+    ap.add_argument("--ram-per-capture-mb", dest="ram_per", type=float, default=RAM_PER_CAPTURE_MB)
+    ap.add_argument("--no-merge", dest="merge", action="store_false", help="keep the part bundles <run>_p<i>")
     a = ap.parse_args(own)
-    n = a.parallel
+    n = resolve_parallel(str(a.parallel).strip().lower(), cap, a.vram_per, a.ram_per)
     if not 1 <= n <= 32:
         raise SystemExit("--parallel must be 1..32")
+    if n > 1 and option(cap, "--out"):
+        raise SystemExit("--out names one bundle folder; leave it out with several captures (--run_id names them)")
+    if n == 1:   # one process: the plain capture, its bundle is the run itself
+        child = os.environ.get("GTDEBUG_PARALLEL_CHILD") or "gtdebug_capture.run_capture"
+        return subprocess.call([sys.executable, "-B", "-m", child, *cap], env=dict(os.environ))
+    if not option(cap, "--run_id"):
+        cap = [*cap, "--run_id", time.strftime("%Y%m%dT%H%M%S") + "_parallel"]
+    run_id = str(option(cap, "--run_id"))
     argvs = child_argvs(cap, n)
     procs: list[subprocess.Popen] = []
     lock = threading.Lock()
@@ -123,7 +195,19 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[parallel] p{i} exit {rc}: bundle artifacts/runs/{option(x, '--run_id')}", flush=True)
     codes = [128 - rc if rc < 0 else rc for rc in rcs]   # killed by signal s -> 128 + s, like a shell
     bad = [c for c in codes if c != 0]
-    return max(bad) if bad else 0
+    if bad or not a.merge:
+        if bad:
+            print("[parallel] not merged: a capture failed; the part bundles stay as they are", flush=True)
+        return max(bad) if bad else 0
+    root = runs_root()
+    try:
+        res = merge_parts([root / str(option(x, "--run_id")) for x in argvs], root / run_id, run_id)
+    except (OSError, ValueError) as e:
+        print(f"[parallel] merge failed ({type(e).__name__}: {e}); the part bundles stay as they are", flush=True)
+        return 1
+    print(f"[parallel] merged {res['parts']} parts into artifacts/runs/{run_id}: {res['sequences']} sequences, "
+          f"{res['frames']} frames", flush=True)
+    return 0
 
 
 if __name__ == "__main__":

@@ -35,6 +35,9 @@ export function formProblems(cmd, v) {
     const x = String(v[p.name] ?? '').trim();
     if (p.required && !x) out.push(`${p.label} is required`);
     else if (x && p.kind === 'int' && !/^\d{1,6}$/.test(x)) out.push(`${p.label}: a whole number`);
+    else if (x && p.kind === 'json' && !isJsonList(x)) out.push(`${p.label}: a JSON list, e.g. [{"op":"top_k","value":100}]`);
+    else if (x && p.kind === 'name' && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(x)) out.push(`${p.label}: letters, digits, _ . - only`);
+    else if (x && p.kind === 'parallel' && !/^(auto|([1-9]|[12]\d|3[0-2]))$/i.test(x)) out.push(`${p.label}: auto or a number 1-32`);
     else if (x && p.kind === 'stages' && !/^S\d{1,2}(,\s*S\d{1,2})*$/i.test(x)) out.push(`${p.label}: e.g. S3 or S3,S5`);
     else if (x && p.kind === 'sha' && !x.split(/[\s,;]+/).filter(Boolean).every((s) => /^[0-9A-Za-z_-]{7,128}$/.test(s))) out.push(`${p.label}: SHAs of 7-128 letters / digits, comma-separated`);
     else if (x && p.kind === 'choice' && p.choices.length && !p.choices.includes(x)) out.push(`${p.label}: one of ${p.choices.join(', ')}`);
@@ -248,4 +251,9 @@ export function configInfo(configs, name) {
   if (c.deprecated) return `deprecated${c.alternative ? `: use ${c.alternative}` : ''}`;
   const mod = c.module ? String(c.module).split('.').slice(-2).join('.') : '';
   return [c.builder ? `${mod ? `${mod}: ` : ''}${c.builder}` : '', c.override_registry ? `overrides: ${c.override_registry}` : 'overrides: release-temporal (default)'].filter(Boolean).join(' · ');
+}
+
+/** @param {string} x */
+function isJsonList(x) {
+  try { return Array.isArray(JSON.parse(x)); } catch { return false; }
 }

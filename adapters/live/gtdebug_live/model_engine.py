@@ -911,7 +911,6 @@ def build_engine(args: Any) -> tuple[ModelEngine, dict]:
     from gtdebug_capture import run_capture as rc
     from gtdebug_capture import safety
     from gtdebug_capture.hooks import CaptureHooks, find_sparse_heads
-    from gtdebug_capture.profiles import load_profiles, match_profile
 
     from .safety import WeightGuard
 
@@ -957,6 +956,7 @@ def build_engine(args: Any) -> tuple[ModelEngine, dict]:
                       batches=batches, tier=tier, hw=hw, sync=sync)
     # model info from one warm-up frame (same fields as the capture manifest)
     first_seq = None
+    raw: dict = {}
     for name, _idx, batch in rc.iterate_batches(config, args):
         first_seq = name
         with torch.no_grad(), autocast:
@@ -966,10 +966,18 @@ def build_engine(args: Any) -> tuple[ModelEngine, dict]:
         break
     if first_seq is None:
         raise SystemExit("no data frames")
-    _profile, pnotes = match_profile(args.config_name, load_profiles(args.profiles))
-    mf = rc.model_fields(config, args, tid, sd_tasks[tid], hooks, raw, pnotes)
-    from gtdebug_capture.explain.contrib import map_groups
+    eng.info = engine_info(config, args, tid, sd_tasks[tid], hooks, raw, head)
+    return eng, {"task_id": tid, "notes": notes}
 
+
+def engine_info(config: Any, args: Any, tid: Any, sd_task: Any, hooks: Any, raw: dict, head: Any) -> dict:
+    """Model info (protocol.model_info) from one captured frame: the What-if model server and head_replay."""
+    from gtdebug_capture import run_capture as rc
+    from gtdebug_capture.explain.contrib import map_groups
+    from gtdebug_capture.profiles import load_profiles, match_profile
+
+    _profile, pnotes = match_profile(args.config_name, load_profiles(args.profiles))
+    mf = rc.model_fields(config, args, tid, sd_task, hooks, raw, pnotes)
     groups = map_groups(mf["feature_maps"])
     gname = {}
     for g, idxs in groups.items():
@@ -978,11 +986,10 @@ def build_engine(args: Any) -> tuple[ModelEngine, dict]:
     caps = mf.get("capabilities", {})
     mem_group = next((g for g in mf["slot_groups"] if g["kind"] == "memory"), None)
     tc = rc.task_config(config, tid)
-    eng.info = P.model_info(
+    return P.model_info(
         num_slots=int(raw["num_slots"]), num_layers=int(mf["num_layers"]), classes=mf["classes"],
         feature_maps=[{"id": f["id"], "group": gname.get(i, "other")} for i, f in enumerate(mf["feature_maps"])],
         slot_groups=mf["slot_groups"], memory_start=mem_group["start"] if mem_group else int(raw["num_slots"]),
         memory_size=mem_group["count"] if mem_group else 0, temporal=bool(caps.get("temporal_memory")),
         self_attention=True, score_threshold=float(getattr(tc, "eval_objectness_threshold", 0.3) or 0.3),
         top_k=int(getattr(head._fusion_head, "_max_num_detections", 0) or 0) or None, bev_range=mf["bev_range"])
-    return eng, {"task_id": tid, "notes": notes}

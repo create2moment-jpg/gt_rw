@@ -157,6 +157,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--overrides", nargs="*", action="extend", default=[],
                    help="extra key=value config overrides (applied last; repeated --overrides accumulate)")
     p.add_argument("--num_workers", type=int, default=0)
+    p.add_argument("--save-head-inputs", dest="save_head_inputs", action="store_true",
+                   help="also save the fusion-head input of every frame (<run>/head_inputs/, head_inputs.py) for "
+                        "head-only re-runs (gtdebug_live.head_replay); several MB per frame")
+    p.add_argument("--head-inputs-fp16", dest="head_inputs_fp16", action="store_true",
+                   help="store the saved head inputs as fp16 (half the size; no bit-exact parity with the full run)")
+    p.add_argument("--print-eval-batch", dest="print_eval_batch", action="store_true",
+                   help="build the config only, print the config's eval batch_size_val (run_parallel --parallel auto) "
+                        "and exit; no model, no data")
     p.add_argument("--attention", choices=["auto", "off", "hooks", "trace"], default="auto",
                    help="self-attention capture: hooks = tracer activated with a no-op tag, weights read by hooks; "
                         "trace = also write TRACE() HDF5 for tags attention,tracking (large)")
@@ -253,6 +261,9 @@ def tracer_env_for(args: argparse.Namespace, run_dir: Path) -> dict[str, str]:
 # ----------------------------------------------------------------------------------------------------------------
 
 
+CONFIG_EVAL_BATCH: int | None = None   # the config's own eval batch_size_val, read by build_config
+
+
 def build_config(args: argparse.Namespace, run_dir: Path, reference: Path) -> tuple[Any, list[str]]:
     """Compose the run config like load_config_with_overrides, without argv parsing or cwd writes."""
     from omegaconf import OmegaConf
@@ -310,6 +321,10 @@ def build_config(args: argparse.Namespace, run_dir: Path, reference: Path) -> tu
     from xcontract.data.definitions.usage import Usage
 
     ldc = config.loomy_data_config
+    global CONFIG_EVAL_BATCH
+    CONFIG_EVAL_BATCH = int(getattr(ldc, "batch_size_val", 0) or 0) or None
+    notes.append(f"config eval batch_size_val: {CONFIG_EVAL_BATCH} (the capture runs 1 frame per forward; "
+                 "run_parallel --parallel auto runs that many captures side by side)")
     ldc.batch_size_val = 1
     ldc.num_workers_val = args.num_workers
     ldc.dataset_split = Usage[args.split]
@@ -752,6 +767,10 @@ def main(argv: list[str] | None = None) -> int:
 
     safety.assert_bytecode_disabled()
     config, notes = build_config(args, run_dir, reference)
+    if getattr(args, "print_eval_batch", False):   # run_parallel --parallel auto: the config's eval batch only
+        print("GTDEBUG_EVAL_BATCH " + json.dumps({"batch_size_val": CONFIG_EVAL_BATCH,
+                                                  "config_name": args.config_name}), flush=True)
+        return 0
     notes.append(f"attention capture: {attention_mode(args)}; tracer env: {sorted(extra_env)}")
     setup_determinism(config, args.deterministic)
     module, sd_tasks, backend = build_inference_module(config)
@@ -867,6 +886,23 @@ def main(argv: list[str] | None = None) -> int:
             if xflags.dn or xflags.attrib:
                 caps[tid]["param_sha256_start"] = param_sha256(hooks.head)
 
+    saver = None
+    saver_tid = next(iter(caps))
+    if getattr(args, "save_head_inputs", False):   # W28: head-only re-runs (head_inputs.py, gtdebug_live.head_replay)
+        from .head_inputs import HeadInputSaver
+
+        fh_mod = getattr(caps[saver_tid]["hooks"].head, "_fusion_head", None)
+        if fh_mod is None:
+            raise SystemExit("--save-head-inputs: the sparse-detection head has no _fusion_head")
+        saver = HeadInputSaver(Path(caps[saver_tid]["writer"].run_dir), fh_mod,
+                               meta={"run_id": caps[saver_tid]["writer"].run_id, "task_id": saver_tid,
+                                     "config_name": args.config_name, "checkpoint": args.checkpoint,
+                                     "checkpoint_sha256": ckpt_sha, "split": args.split,
+                                     "overrides": list(args.overrides), "level": args.level,
+                                     "data_root": args.data_root, "dataset_name": args.dataset_name},
+                               fp16=bool(getattr(args, "head_inputs_fp16", False))).register()
+        caps[saver_tid]["writer"].add_note(
+            "head inputs saved per frame (head_inputs/): head-only re-runs with commands/27_head_replay.sh")
     taken: set[str] = set()
     seq_ids: dict[str, str] = {}
     from xcontract.data.definitions.inputs import InputDataId
@@ -989,6 +1025,8 @@ def main(argv: list[str] | None = None) -> int:
                         frame["sensor_stats"] = {"points": {k: len(v[1]) for k, v in clouds.items()}}
                     idx = c["counters"].get(sid, 0)
                     c["counters"][sid] = idx + 1
+                    if saver is not None and tid == saver_tid:
+                        saver.write(sid, idx, seq_name=seq_name, src_idx=src_idx, gt=gt, ts=ts, ego=ego_fields)
                     if c["recorder"] is not None:  # schema 1.4 flight recorder decides what is written
                         from .recorder.triggers import context_from_capture
 
@@ -1010,6 +1048,10 @@ def main(argv: list[str] | None = None) -> int:
                 timer.t = timer.clock()   # the progress print is not data wait
     finally:
         failed = sys.exc_info()[0] is not None
+        if saver is not None:
+            saver.remove()
+            saver.flush()
+            progress(f"head inputs saved: {saver.frames} frames, {saver.bytes / 1e9:.2f} GB")
         for c in caps.values():
             c["hooks"].remove()
             if c["recorder"] is not None:

@@ -45,7 +45,7 @@ _SIGKILL = getattr(signal, "SIGKILL", signal.SIGTERM)
 class Param:
     name: str            # environment variable (or ARG:<n> for a positional argument)
     label: str
-    kind: str            # config | split | int | sequences | file | dir | path | bool | stages | run | python |
+    kind: str            # config | split | int | parallel (auto | 1-32) | json (a JSON list) | name (run name) | sequences | file | dir | path | bool | stages | run | python |
                          # choice (one of choices) | sha (Loomy split SHAs, comma-separated)
     default: str = ""
     required: bool = False
@@ -170,9 +170,18 @@ CATALOG: tuple[Command, ...] = (
              Param("EVAL_WORKERS", "Data workers", "int", "0",
                    help="DataLoader workers (W33): frames are kept in sequence order; try 8 on the A6000 for remote "
                         "data (the timing lines in the log show whether the GPU waits for data)"),
-             Param("EVAL_PARALLEL", "Parallel captures", "int", "1",
-                   help="captures at once on the GPU (W33), each on its own share of the recordings; the sequences "
-                        "are split over them; one bundle each (<run id>_p0, _p1, ...); ~1-2 GB VRAM each"),
+             Param("EVAL_PARALLEL", "Parallel captures", "parallel", "auto",
+                   help="captures at once on the GPU, each on its own share of the recordings, merged into one run at "
+                        "the end. auto = the config's eval batch_size_val (GT configs: 8 sequences side by side, as "
+                        "the reference evaluates), lowered to the free GPU memory, RAM and the number of sequences; "
+                        "or a number (1 = one capture)"),
+             Param("EVAL_HEAD_INPUTS", "Save head inputs (for head-only re-runs)", "bool", "0",
+                   help="also save the fusion-head inputs of every frame, so 'Head-only re-run' can replay only the "
+                        "head with changed settings (minutes instead of a full run). Large: several MB per frame"),
+             Param("EVAL_VRAM_PER_CAPTURE_MB", "GPU memory per capture (MB, for auto)", "int", "", advanced=True,
+                   help="empty = 3000; lower it to run more captures at once"),
+             Param("EVAL_RAM_PER_CAPTURE_MB", "RAM per capture (MB, for auto)", "int", "", advanced=True,
+                   help="empty = 6000"),
              Param("EVAL_POINTS", "Keep point clouds", "bool", "0",
                    help="also store the lidar / radar points of every frame: the Sensor Player then shows queries "
                         "and detections on the real points (bundle grows by the clouds)"),
@@ -210,6 +219,29 @@ CATALOG: tuple[Command, ...] = (
              Param("LOCAL_DATA_ROOT", "Local data root", "dir", "", advanced=True,
                    help="with Data = local: replaces the config's local_dataset_basepath"),
              _P_PY, _P_HB), _GPU, "until stopped"),
+    Command("head_replay", "27_head_replay.sh", "Head-only re-run", "Model evaluation (checkpoint)",
+            "Re-run only the fusion head of a full evaluation with changed settings (W28): fewer queries, a sensor "
+            "dropped, ego motion off, top-k, ... The full run must have saved its head inputs ('Evaluate a "
+            "checkpoint' with 'Save head inputs'). Encoders and data are not run again, so it takes minutes. The "
+            "result is a new run: open it in Compare against the full run. Preset 'none' is the parity check (must "
+            "reproduce the full run).",
+            (Param("HR_FROM_RUN", "Full run (with saved head inputs)", "run", "", required=True),
+             Param("HR_PRESET", "Change", "choice", "none", choices=(
+                 "none", "fewer_queries", "drop_camera", "drop_lidar", "drop_radar", "ego_off", "ego_no_yaw",
+                 "ego_no_translation", "no_memory"),
+                   help="none = parity check; fewer_queries keeps the first N learned queries (N below); ego_off = "
+                        "no ego-motion compensation of the memory; no_memory = memory cleared on every frame"),
+             Param("HR_KEEP_QUERIES", "Learned queries kept (fewer_queries)", "int", ""),
+             Param("HR_CHANGES", "More changes (JSON list of What-if interventions)", "json", "",
+                   help='added after the preset, e.g. [{"op":"top_k","value":100}] or '
+                        '[{"op":"scale_input","target":"lidar","scale":0.5}]'),
+             Param("HR_SEQUENCES", "Sequences", "sequences", "",
+                   help="comma-separated sequence ids; empty = every saved sequence"),
+             Param("HR_RUN_ID", "Name of the new run", "name", "",
+                   help="empty = <full run>__hr_<time>"),
+             Param("EVAL_CHECKPOINT_PATH", "Checkpoint", "file", "", advanced=True,
+                   help="empty = the checkpoint of the full run (its sha256 must match)"),
+             _P_PY, _P_HB), _GPU, "minutes", "detections"),
     Command("quick_trifocal_remote", "20_quick_trifocal_remote.sh", "Quick validation, trifocal, remote",
             "Model validation (checkpoint)", "S0-S2: the checkpoint loads, remote frames iterate, capture works.",
             (_P_TRI, _P_RSPLIT, _P_VSEQ, _P_VFRAMES, _P_SHA, _P_VWORK, _P_PY, _P_HB), _GPU, "minutes"),
@@ -392,6 +424,21 @@ class Launcher:
                 raise BadRequest(f"{p.label}: a number or comma-separated sequence names")
         elif k == "bool":
             v = "1" if v.lower() in ("1", "true", "yes", "on") else ""
+        elif k == "json":
+            if len(v) > 8000:
+                raise BadRequest(f"{p.label}: at most 8000 characters")
+            try:
+                if not isinstance(json.loads(v), list):
+                    raise ValueError
+            except ValueError:
+                raise BadRequest(f"{p.label}: a JSON list, e.g. [{{\"op\": \"top_k\", \"value\": 100}}]") from None
+        elif k == "name":
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}", v):
+                raise BadRequest(f"{p.label}: letters, digits, _ . - only")
+        elif k == "parallel":
+            v = v.lower()
+            if v != "auto" and not (re.fullmatch(r"\d{1,2}", v) and 1 <= int(v) <= 32):
+                raise BadRequest(f"{p.label}: auto or a number 1-32")
         elif k == "choice":
             if v not in p.choices:
                 raise BadRequest(f"{p.label}: one of {', '.join(p.choices)}")

@@ -361,7 +361,8 @@ def test_commands_assembly():
         assert p.returncode == 0, p.stdout + p.stderr
         argv = next(line for line in p.stdout.splitlines() if "ARGV:" in line)
         assert f"--data_root {d} --dataset_name release_multitask --split_sha aaaaaaa" in argv
-        assert "gtdebug_capture.run_capture" in argv and "use_local_dataset=False" not in argv
+        # default EVAL_PARALLEL=auto: run_parallel sizes the captures from the config's eval batch
+        assert "gtdebug_capture.run_parallel --parallel auto --" in argv and "use_local_dataset=False" not in argv
         p = subprocess.run(["sh", str(ws / "commands" / "25_eval_capture.sh")], env={**e25, "SPLIT_SHA": "bbbbbbb"},
                            capture_output=True, text=True, timeout=120)
         assert p.returncode == 2 and "no complete mirror" in p.stderr

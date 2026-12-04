@@ -133,8 +133,9 @@ _heartbeat() {
     [ -f "$RUN_DIR/.done" ] && break
     kill -0 "$_parent" 2>/dev/null || break
     _fr=""
-    if [ -n "${BUNDLE_DIR:-}" ] && [ -f "$BUNDLE_DIR/frames.jsonl" ]; then
-      _fr=", frames written: $(wc -l < "$BUNDLE_DIR/frames.jsonl" | tr -d ' ')"
+    if [ -n "${BUNDLE_DIR:-}" ]; then   # the bundle, or the parts <bundle>_p<i> of a parallel capture
+      _n=$(cat "$BUNDLE_DIR/frames.jsonl" "$BUNDLE_DIR"_p*/frames.jsonl 2>/dev/null | wc -l | tr -d ' ')
+      if [ "${_n:-0}" -gt 0 ] 2>/dev/null; then _fr=", frames written: $_n"; fi
     fi
     printf '%s [heartbeat] still running: %ss elapsed%s  (group %s)\n' "$(date +%H:%M:%S)" \
       "$(( $(date +%s) - _t0 ))" "$_fr" "${_pg:-?}" | tee -a "$LOG"
@@ -280,12 +281,16 @@ capture() {
     echo "$BUNDLE_DIR" > "$RUN_DIR/bundle_path.txt"
     ln -sfn "$BUNDLE_DIR" "$RUN_DIR/bundle" 2>/dev/null || true
   fi
-  # CAPTURE_PARALLEL=N (> 1): N captures at once, each on its own shard of the recordings (run_parallel, W33)
-  if [ "${CAPTURE_PARALLEL:-1}" -gt 1 ] 2>/dev/null; then
-    if [ -n "$_rid" ]; then BUNDLE_DIR="$WS/artifacts/runs/${_rid}_p0"; export BUNDLE_DIR; fi
-    echo "+ python -B -m gtdebug_capture.run_parallel --parallel $CAPTURE_PARALLEL -- $* --live-progress" | tee -a "$LOG"
+  # CAPTURE_PARALLEL=N (> 1) or auto: N captures at once, each on its own shard of the recordings, merged into
+  # one bundle at the end (run_parallel, W33; auto = the config's eval batch_size_val within free VRAM / RAM)
+  if [ "${CAPTURE_PARALLEL:-1}" = "auto" ] || [ "${CAPTURE_PARALLEL:-1}" -gt 1 ] 2>/dev/null; then
+    _pargs="--parallel $CAPTURE_PARALLEL"
+    if [ -n "${CAPTURE_VRAM_PER_MB:-}" ]; then _pargs="$_pargs --vram-per-capture-mb $CAPTURE_VRAM_PER_MB"; fi
+    if [ -n "${CAPTURE_RAM_PER_MB:-}" ]; then _pargs="$_pargs --ram-per-capture-mb $CAPTURE_RAM_PER_MB"; fi
+    echo "+ python -B -m gtdebug_capture.run_parallel $_pargs -- $* --live-progress" | tee -a "$LOG"
+    # shellcheck disable=SC2086
     PYTHONPATH="$_pp" GTDEBUG_REFERENCE_PATH="$_ref" PYTHONDONTWRITEBYTECODE=1 \
-      logged "$GTVAL_PYTHON" -B -m gtdebug_capture.run_parallel --parallel "$CAPTURE_PARALLEL" -- "$@" --live-progress
+      logged "$GTVAL_PYTHON" -B -m gtdebug_capture.run_parallel $_pargs -- "$@" --live-progress
     return
   fi
   echo "+ python -B -m gtdebug_capture.run_capture $* --live-progress" | tee -a "$LOG"

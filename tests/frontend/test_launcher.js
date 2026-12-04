@@ -40,6 +40,18 @@ export async function register(base) {
     });
   });
 
+  describe('launcher.kinds', () => {
+    const c = { ...cmd, params: [P({ name: 'EVAL_PARALLEL', kind: 'parallel' }), P({ name: 'HR_CHANGES', kind: 'json' }), P({ name: 'HR_RUN_ID', kind: 'name' })] };
+    it('accepts auto / 1-32, a JSON list and a run name', () => {
+      expect(L.formProblems(c, { EVAL_PARALLEL: 'auto', HR_CHANGES: '[{"op":"top_k","value":5}]', HR_RUN_ID: 'ev__hr.1' }).length).toBe(0);
+      expect(L.formProblems(c, { EVAL_PARALLEL: '8', HR_CHANGES: '', HR_RUN_ID: '' }).length).toBe(0);
+    });
+    it('refuses other values', () => {
+      expect(L.formProblems(c, { EVAL_PARALLEL: '33', HR_CHANGES: '{"op":1}', HR_RUN_ID: '../x' }).length).toBe(3);
+      expect(L.formProblems(c, { EVAL_PARALLEL: '0', HR_CHANGES: 'nope', HR_RUN_ID: '_x' }).length).toBe(3);
+    });
+  });
+
   describe('launcher.configs', () => {
     const cf = { default: 'rel_b', configs: [
       { name: 'rel_a', group: 'release', builder: 'rel_a_config', module: 'pkg.model.release.model', override_registry: null, deprecated: false },

@@ -12,8 +12,12 @@
 #   EVAL_LEVEL        explain (default: everything the FP Backtrace needs) | detailed | standard | minimal | full
 #   SPLIT_SHA         only recordings of these Loomy split SHAs (comma-separated; full or >= 7-char prefix)
 #   EVAL_WORKERS      DataLoader workers (default 0; frames are kept in sequence order, needs EVAL_FRAMES)
-#   EVAL_PARALLEL     captures at once on the GPU, each on its own share of the recordings (default 1); the
-#                     sequences are split over them; one bundle each: <run id>_p0, _p1, ...
+#   EVAL_PARALLEL     captures at once on the GPU, each on its own share of the recordings (default auto = the
+#                     config's eval batch_size_val, e.g. 8 for the GT configs, lowered to free GPU memory / RAM and
+#                     the number of sequences; a number sets it). The parts are merged into one bundle <run id>.
+#   EVAL_VRAM_PER_CAPTURE_MB / EVAL_RAM_PER_CAPTURE_MB   memory per capture for auto (default 3000 / 6000)
+#   EVAL_HEAD_INPUTS  1 = also save the fusion-head inputs of every frame (artifacts/runs/<run id>/head_inputs/):
+#                     27_head_replay.sh then re-runs only the head with changed settings (large: MBs per frame)
 #   EVAL_POINTS       1 = also store the lidar / radar point clouds (Sensor Player: queries and detections on the
 #                     real points; larger bundle, lidar capped by EVAL_MAX_LIDAR_POINTS, default 120000)
 #   EVAL_PATCHES      1 = feature patches (camera crops, lidar / radar windows, feature-map patches at the sample
@@ -59,7 +63,9 @@ if [ -n "${SPLIT_SHA:-}" ]; then set -- "$@" --split_sha "$SPLIT_SHA"; fi
 if [ "${EVAL_WORKERS:-0}" != "0" ]; then set -- "$@" --num_workers "$EVAL_WORKERS"; fi
 if [ "${EVAL_POINTS:-0}" = "1" ]; then set -- "$@" --sensor-points --max_lidar_points "${EVAL_MAX_LIDAR_POINTS:-120000}"; fi
 if [ "${EVAL_PATCHES:-0}" = "1" ]; then set -- "$@" --patches; fi
-CAPTURE_PARALLEL="${EVAL_PARALLEL:-1}"
+if [ "${EVAL_HEAD_INPUTS:-0}" = "1" ]; then set -- "$@" --save-head-inputs; fi
+CAPTURE_PARALLEL="${EVAL_PARALLEL:-auto}"
+CAPTURE_VRAM_PER_MB="${EVAL_VRAM_PER_CAPTURE_MB:-}"
+CAPTURE_RAM_PER_MB="${EVAL_RAM_PER_CAPTURE_MB:-}"
 capture "$@"
-if [ "$CAPTURE_PARALLEL" -gt 1 ] 2>/dev/null; then RUN_ID="${RUN_ID}_p0"; fi
 echo "open it: sh commands/60_workbench.sh   then the Detections tab, run $RUN_ID"
