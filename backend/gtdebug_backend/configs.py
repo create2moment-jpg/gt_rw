@@ -32,6 +32,11 @@ SETTINGS: list[dict] = [   # W25 declaration (settings/registry.py DECLARING_MOD
                     "<reference>/" + DEFAULT_REL.replace(os.sep, "/") + ". Read with the Python parser only: "
                     "nothing is imported, the reference is not changed.",
      "owner": "backend/gtdebug_backend/configs.py"},
+    {"key": "configs.favorites", "type": "list", "items": "str", "default": [], "group": "model",
+     "label": "My configs",
+     "description": "Configs you use often: shown first in every Config picker (Run Control). Add or remove one with "
+                    "the star next to the picker, or edit the list here (one config name per entry).",
+     "owner": "frontend/js/tabs/ext/launcher.js (config picker)"},
     {"key": "configs.show_deprecated", "type": "bool", "default": False, "group": "model",
      "label": "Show deprecated configs",
      "description": "List configs whose builder is deprecated_config_marker(...) (they fail when built).",

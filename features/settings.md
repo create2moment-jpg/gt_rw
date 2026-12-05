@@ -5,19 +5,25 @@ Where do I change a parameter of the workbench, which layer set the value I see,
 export it? Every tunable parameter is declared once (next to the code that uses it) and edited in one **Settings**
 tab (W25, `docs/architecture/SETTINGS_DIAGNOSTICS_TRAINING_PROBE_DESIGN.md`).
 
-## How to use
-1. Open the **Settings** tab (left navigation). Search by key, label or value; `modified` and `auto` are search words.
-2. Change a value: it is validated (type, range, choices) and saved at once. The row shows:
-   - the **source layer**: `default`, `auto: <reason>` (hardware recommendation), `config/<file>.toml`, `user file`,
-     `env GTWB_<KEY>`, `this run`;
-   - the **apply mode**: `live` (immediately), `reload` (reload the page / reopen the run), `restart` (restart the
-     backend; the running value is shown until then and Diagnostics lists it as "pending restart");
-   - **↩ reset** (back to the next layer below) and **use auto** (follow the hardware recommendation even where
-     `config/*.toml` sets a value).
-3. **Scope**: `user` edits the user file; `run <id>` edits per-run overrides of the current run (only keys with
-   scope `run`: evaluation thresholds, classes, ignore handling).
-4. **Export** downloads the user layer as JSON (no data content); **Import** merges a JSON export;
-   **Reset all** / **reset group**; **Re-detect hardware** re-reads the hardware recommendations.
+## How to use (redesigned 2026-12-05, like System Settings)
+1. Open **Settings** (left navigation). The sidebar lists the categories (Appearance, Player & Points, Cameras,
+   Evaluation, Model Configs, Local AI, Memory & Disk, GPU, Protection, Server & Jobs, Developer); a number next to a
+   category counts the values you changed. **Changed by you** (top) lists all of them. **Search** finds a setting in
+   any category by its name, description, key or value (`changed` and `auto` are filters).
+2. Each category shows its everyday settings in one card; the rest is folded under **Advanced**, sub-grouped
+   (Filters, Sensor health, Read-ahead, Disk, Background jobs, ...). Small categories show everything.
+3. Every row: name and a line of explanation on the left, the control on the right: a switch, segmented buttons,
+   a menu, a number with its unit, tags (lists such as My configs: type and press Enter, × removes) or a text field.
+   A value is checked and saved at once. A changed value gets a blue dot and **Reset**; "Takes effect after the
+   workbench restarts / after reloading the page" appears only when it does not apply immediately. **Auto** marks a
+   value chosen for this machine (hardware).
+4. **ⓘ** (on hover) shows the technical details: the key, which layer set the value (default, auto, config file,
+   user file, env, this run), the running value and the hardware recommendation with **Use it**.
+5. **All runs / This run** (top right of Evaluation): per-run overrides of the open run.
+6. Bottom of the sidebar: **Export… / Import…** (JSON, no data), **Re-detect hardware**, **Reset all…** (asks twice).
+
+**My configs** (Model Configs, `configs.favorites`): configs you use often appear first in every Config picker of
+Run Control. Add one with the ☆ next to the picker, or type it here (suggestions from config_collection.py).
 
 Precedence (later wins): `default < hardware (auto) < config/*.toml (repo) < user file < env GTWB_<KEY> < per-run`.
 

@@ -279,6 +279,9 @@ span.rs-crit { color: var(--err); }
 .lc-field.changed label { color: var(--accent); }
 .lc-cfg { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
 .lc-cfg .select, .lc-cfg .input { width: 100%; min-width: 0; }
+.lc-cfg-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
+.lc-cfg-star { min-width: 2.2em; font-size: 1.05em; line-height: 1; }
+.lc-cfg-star[aria-pressed="true"] { color: var(--accent); }
 .lc-cfg-info { font-size: var(--fs-xs); color: var(--text-dim); overflow-wrap: anywhere; }
 .lc-cfg-info.warn { color: var(--warn, #b7791f); }
 .lc-field.changed label::after { content: ' (changed)'; font-size: var(--fs-xs); }

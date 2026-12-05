@@ -23,6 +23,7 @@ SUITES.push('./test_patches.js');
 SUITES.push('./test_trainprobe.js');
 SUITES.push('./test_resources.js');
 SUITES.push('./test_settings.js');
+SUITES.push('./test_settings_layout.js');
 SUITES.push('./test_diagnostics.js');
 SUITES.push('./test_player_health.js');
 SUITES.push('./test_launcher.js');

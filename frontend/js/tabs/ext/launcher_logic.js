@@ -214,19 +214,30 @@ export function runOfJob(runs, name) {
   return (runs || []).find((r) => r.job === id) || null;
 }
 
+export const MY_CONFIGS = '★ My configs';
+
 /**
  * Config picker (all configs of the reference's config_collection.py, catalog.configs from backend configs.py):
- * option groups in registry order, filtered by a text (every word must appear in the name, builder or group);
- * a value the registry does not know (env.local.sh, another branch) is kept as its own group.
- * @param {any} configs catalog.configs @param {string} value @param {string} [filter]
+ * "My configs" (setting configs.favorites) first, then option groups in registry order, filtered by a text (every
+ * word must appear in the name, builder or group); a value the registry does not know (env.local.sh, another
+ * branch) is kept as its own group. A favourite appears only in "My configs".
+ * @param {any} configs catalog.configs @param {string} value @param {string} [filter] @param {string[]} [favorites]
  * @returns {Array<{label: string, items: Array<{value: string, label: string, title: string}>}>}
  */
-export function configOptions(configs, value, filter = '') {
+export function configOptions(configs, value, filter = '', favorites = []) {
   const list = (configs && Array.isArray(configs.configs)) ? configs.configs : [];
   const words = String(filter || '').toLowerCase().split(/\s+/).filter(Boolean);
   const hit = (/** @type {any} */ c) => words.every((w) => `${c.name} ${c.builder || ''} ${c.group || ''}`.toLowerCase().includes(w));
+  const favs = [...new Set((Array.isArray(favorites) ? favorites : []).map((x) => String(x).trim()).filter(Boolean))];
+  const known = new Map(list.map((/** @type {any} */ c) => [c.name, c]));
+  const mine = favs.filter((n) => n === value || hit(known.get(n) || { name: n })).map((n) => ({
+    value: n,
+    label: `${n}${known.has(n) ? '' : ' (not registered)'}`,
+    title: known.has(n) ? configInfo(configs, n) : 'not found in config_collection.py on this machine',
+  }));
   /** @type {Map<string, Array<{value: string, label: string, title: string}>>} */ const groups = new Map();
   for (const c of list) {
+    if (favs.includes(c.name)) continue;
     if (c.name !== value && !hit(c)) continue;
     const g = c.group || 'other';
     if (!groups.has(g)) groups.set(g, []);
@@ -238,7 +249,8 @@ export function configOptions(configs, value, filter = '') {
     });
   }
   const out = [...groups].map(([label, items]) => ({ label, items }));
-  if (value && !list.some((/** @type {any} */ c) => c.name === value)) {
+  if (mine.length) out.unshift({ label: MY_CONFIGS, items: mine });
+  if (value && !list.some((/** @type {any} */ c) => c.name === value) && !favs.includes(value)) {
     out.unshift({ label: 'not in the config registry', items: [{ value, label: `${value} (not registered)`, title: 'not found in config_collection.py: the run fails unless this machine\'s reference registers it' }] });
   }
   return out;

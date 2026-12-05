@@ -77,6 +77,15 @@ export async function register(base) {
       expect(g[0].items[0].value).toBe('from_branch');
       expect(L.configOptions(null, '').length).toBe(0);
     });
+    it('shows My configs first, only there, and keeps unknown favourites', () => {
+      const g = L.configOptions(cf, 'rel_a', '', ['gt_loomy', 'from_branch', 'gt_loomy']);
+      expect(g[0].label).toBe(L.MY_CONFIGS);
+      expect(g[0].items.map((/** @type {any} */ x) => x.value).join()).toBe('gt_loomy,from_branch');
+      expect(g[0].items[1].label).toBe('from_branch (not registered)');
+      expect(g.map((/** @type {any} */ x) => x.label).join()).toBe(`${L.MY_CONFIGS},release`);
+      expect(L.configOptions(cf, 'from_branch', '', ['from_branch'])[0].label).toBe(L.MY_CONFIGS);  // not also "not in the registry"
+      expect(L.configOptions(cf, 'rel_a', 'rel', ['gt_loomy']).map((/** @type {any} */ x) => x.label).join()).toBe('release');
+    });
     it('describes builder, module and overrides', () => {
       expect(L.configInfo(cf, 'gt_loomy')).toBe('gt.model: gt_config · overrides: override_registry_gt');
       expect(L.configInfo(cf, 'rel_a')).toBe('release.model: rel_a_config · overrides: release-temporal (default)');

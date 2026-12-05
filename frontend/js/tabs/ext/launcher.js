@@ -7,6 +7,7 @@
  */
 import { h, clear } from '../../core/util.js';
 import { card, empty, errorBox, badge, toast } from '../../components/ui.js';
+import { settings } from '../../core/settings.js';
 import { LauncherApi } from './launcher_api.js';
 import {
   RUN_FILTERS, filterRuns, fmtSize, progressFrac, relTime, sortRuns, statusCounts,
@@ -132,22 +133,46 @@ export function mount(root, ctx) {
     const cf = cat.configs;
     const info = h('div', { class: 'lc-cfg-info' });
     const select = /** @type {HTMLSelectElement} */ (h('select', { id, class: 'select' }));
+    const favs = () => /** @type {string[]} */ (settings.get('configs.favorites', []) || []);
+    const star = /** @type {HTMLButtonElement} */ (h('button', { type: 'button', class: 'btn lc-cfg-star' }));
+    const paintStar = () => {
+      const on = favs().includes(select.value);
+      star.textContent = on ? '★' : '☆';
+      star.title = on ? 'Remove from My configs' : 'Add to My configs (shown first in every Config picker; also in Settings > Model configs)';
+      star.setAttribute('aria-pressed', on ? 'true' : 'false');
+      star.setAttribute('aria-label', star.title);
+    };
+    star.addEventListener('click', async () => {
+      const cur = select.value;
+      if (!cur) return;
+      const list = favs();
+      const next = list.includes(cur) ? list.filter((x) => x !== cur) : [...list, cur];
+      try {
+        await settings.put({ 'configs.favorites': next });
+        toast(list.includes(cur) ? `${cur} removed from My configs` : `${cur} added to My configs`);
+      } catch (err) {
+        toast(`could not save My configs: ${/** @type {any} */ (err).message || err}`, 'error');
+      }
+      fill(search.value);
+    });
     const fill = (/** @type {string} */ filter) => {
       const cur = v[p.name] || p.default || '';
       clear(select);
-      const groups = configOptions(cf, cur, filter);
+      const groups = configOptions(cf, cur, filter, favs());
       for (const g of groups) {
         select.append(h('optgroup', { label: `${g.label} (${g.items.length})` },
           g.items.map((it) => h('option', { value: it.value, title: it.title, selected: it.value === cur }, it.label))));
       }
       select.value = cur;
       info.textContent = configInfo(cf, cur) || (cur ? '' : 'choose a config');
+      paintStar();
     };
-    select.addEventListener('change', () => { set(select.value); info.textContent = configInfo(cf, select.value); });
+    select.addEventListener('change', () => { set(select.value); info.textContent = configInfo(cf, select.value); paintStar(); });
     const search = /** @type {HTMLInputElement} */ (h('input', { class: 'input lc-cfg-filter', type: 'search', placeholder: `filter ${cf.configs.length} configs…`, spellcheck: 'false', 'aria-label': `${p.label}: filter` }));
     search.addEventListener('input', () => fill(search.value));
     fill('');
-    return h('div', { class: 'lc-cfg' }, search, select, info);
+    const off = settings.on('configs.favorites', () => { if (select.isConnected) fill(search.value); else off(); });
+    return h('div', { class: 'lc-cfg' }, search, h('div', { class: 'lc-cfg-row' }, select, star), info);
   };
 
   /** @param {any} p @param {Record<string, string>} v @param {LCommand} c */

@@ -1,35 +1,41 @@
 // @ts-check
 /**
- * Settings tab (W25): every tunable parameter of the workbench in one place (core/settings.js, backend
- * /api/settings). Search, groups, "modified" badges, the layer that set each value (default, auto: <hardware
- * reason>, config/*.toml, user file, env, this run), per-key reset and "use auto", the apply mode (live / reload /
- * restart), export / import JSON. Per-run overrides for scope=run keys of the current run.
+ * Settings tab (W25; redesigned 2026-12-05 after the owner's "modern, Apple philosophy" request).
+ *
+ * Two panes like System Settings: a sidebar (search, "Changed", categories with an icon) and one category at a time
+ * on the right. Each category shows its everyday settings in one rounded card; the rest is in a folded "Advanced"
+ * card, sub-grouped. Every row is: label + one line of explanation on the left, the right control on the right
+ * (switch, segmented buttons, menu, number with unit, tags, text). A changed value gets a blue dot and "Reset".
+ * Technical details (key, which layer set the value, when it applies, the running value, the hardware
+ * recommendation) are one ⓘ away. Per-run overrides: "This run" in the header of categories with run settings.
+ * Layout rules: tabs/settings_logic.js. Values: core/settings.js (backend /api/settings).
  */
 import { h, clear, debounce, downloadBlob } from '../core/util.js';
-import { settings, groupRows, parseInput, sourceText } from '../core/settings.js';
-import { badge, empty, errorBox } from '../components/ui.js';
-import { labelNode } from '../core/labels.js';
-
-const APPLY_TEXT = { live: 'applies immediately', reload: 'applies after reloading the page / reopening the run', restart: 'applies after a backend restart' };
+import { settings, parseInput, sourceText } from '../core/settings.js';
+import { empty, errorBox } from '../components/ui.js';
+import * as SL from './settings_logic.js';
 
 /** @param {HTMLElement} root @param {import('./registry.js').AppContext} ctx */
 export function mount(root, ctx) {
   const ts = ctx.tabState('settings');
   ts.q = ts.q ?? '';
-  ts.scope = ts.scope ?? 'all';     // all | run
-  const search = /** @type {HTMLInputElement} */ (h('input', { type: 'search', class: 'input', placeholder: 'search settings: key, label, value … ("modified", "auto")', value: ts.q, 'data-search': '1', 'aria-label': 'Search settings', style: 'min-width:320px' }));
-  const status = h('span', { class: 'dim settings-file' });
+  ts.cat = ts.cat || 'appearance';
+  ts.scope = ts.scope ?? 'all';            // all | run (per-run overrides of the current run)
+  ts.adv = ts.adv || {};                   // category -> Advanced card open
+  ts.info = ts.info || {};                 // key -> details open
+  /** @type {string[]} */ let configNames = [];
+
+  const searchIn = /** @type {HTMLInputElement} */ (h('input', { type: 'search', class: 'sx-search', placeholder: 'Search', value: ts.q, 'aria-label': 'Search settings' }));
+  const nav = h('nav', { class: 'sx-nav', 'aria-label': 'Settings categories' });
+  const pane = h('div', { class: 'sx-pane tab-scroll' });
   const fileIn = /** @type {HTMLInputElement} */ (h('input', { type: 'file', accept: 'application/json,.json', hidden: true }));
-  const scopeSeg = h('span', { class: 'seg' });
-  const head = h('div', { class: 'tab-head settings-head' }, h('h2', null, labelNode('settings', 'Settings')), search, scopeSeg,
-    h('span', { class: 'spacer' }),
-    h('button', { class: 'btn', title: 'Download the user layer as JSON (no data content)', onclick: () => doExport() }, labelNode('export', 'Export')),
-    h('button', { class: 'btn', title: 'Merge settings from a JSON export', onclick: () => fileIn.click() }, labelNode('import', 'Import')),
-    h('button', { class: 'btn', title: 'Re-detect hardware recommendations (auto layer)', onclick: () => run(() => ctx.client._send('POST', '/api/settings/hardware/refresh', undefined, {}, 'json')) }, labelNode('refresh', 'Re-detect hardware')),
-    h('button', { class: 'btn btn-danger', title: 'Reset every setting to its default / config value', onclick: (/** @type {Event} */ e) => confirmThen(/** @type {HTMLElement} */ (e.currentTarget), 'Reset all?', () => run(() => settings.reset({ all: true }))) }, labelNode('reset', 'Reset all')),
+  const foot = h('div', { class: 'sx-foot' },
+    h('button', { class: 'sx-link', title: 'Download your settings as JSON (no data)', onclick: () => doExport() }, 'Export…'),
+    h('button', { class: 'sx-link', title: 'Merge settings from a JSON export', onclick: () => fileIn.click() }, 'Import…'),
+    h('button', { class: 'sx-link', title: 'Look at this machine again and refresh the automatic (hardware) values', onclick: () => act(() => ctx.client._send('POST', '/api/settings/hardware/refresh', undefined, {}, 'json')) }, 'Re-detect hardware'),
+    h('button', { class: 'sx-link danger', onclick: (/** @type {Event} */ e) => confirmThen(/** @type {HTMLElement} */ (e.currentTarget), 'Click again to reset everything', () => act(() => settings.reset({ all: true }))) }, 'Reset all…'),
     fileIn);
-  const body = h('div', { class: 'tab-scroll settings-body' });
-  root.append(h('div', { class: 'tab settings' }, head, h('div', { class: 'tab-toolbar' }, status), body));
+  root.append(h('div', { class: 'tab settings sx' }, h('aside', { class: 'sx-side' }, h('div', { class: 'sx-search-wrap' }, searchIn), nav, foot), pane));
 
   /** @param {HTMLElement} btn @param {string} q @param {() => void} fn */
   const confirmThen = (btn, q, fn) => {
@@ -40,17 +46,16 @@ export function mount(root, ctx) {
     setTimeout(() => { if (btn.dataset.armed === '1') { btn.dataset.armed = ''; btn.textContent = btn.dataset.label || ''; } }, 4000);
   };
   /** @param {() => Promise<any>} fn */
-  const run = async (fn) => {
+  const act = async (fn) => {
     try {
       const rep = await fn();
-      if (rep && rep.restart_required && rep.restart_required.length) ctx.bus.emit('toast', { kind: 'warn', message: `Saved; restart the backend for: ${rep.restart_required.join(', ')}` });
-      else if (rep && rep.reload_required && rep.reload_required.length) ctx.bus.emit('toast', { kind: 'info', message: `Saved; reload the page for: ${rep.reload_required.join(', ')}` });
+      if (rep && rep.restart_required && rep.restart_required.length) ctx.bus.emit('toast', { kind: 'warn', message: 'Saved. Restart the workbench to apply it.' });
+      else if (rep && rep.reload_required && rep.reload_required.length) ctx.bus.emit('toast', { kind: 'info', message: 'Saved. Reload the page to apply it.' });
       await settings.refresh().catch(() => {});
       render();
     } catch (e) {
-      const det = /** @type {any} */ (e).details;
       ctx.bus.emit('toast', { kind: 'error', message: `${/** @type {any} */ (e).message}` });
-      render(det);
+      render(/** @type {any} */ (e).details);
     }
   };
   const doExport = async () => {
@@ -62,97 +67,194 @@ export function mount(root, ctx) {
     if (!f) return;
     try {
       const doc = JSON.parse(await f.text());
-      await run(() => settings.importDoc(doc, 'merge'));
+      await act(() => settings.importDoc(doc, 'merge'));
     } catch (e) {
       ctx.bus.emit('toast', { kind: 'error', message: `import failed: ${/** @type {any} */ (e).message}` });
     }
     fileIn.value = '';
   });
-  const applyQ = debounce(() => { ts.q = search.value; render(); }, 150);
-  search.addEventListener('input', applyQ);
+  searchIn.addEventListener('input', debounce(() => { ts.q = searchIn.value; render(); }, 120));
 
-  /** @param {any} row */
-  const control = (row) => {
-    const run_ = ts.scope === 'run' ? ctx.store.getState().run : null;
-    const save = async (/** @type {any} */ raw, /** @type {HTMLElement} */ el) => {
-      let v;
-      try { v = parseInput(row, raw); } catch (e) { el.classList.add('invalid'); el.title = /** @type {any} */ (e).message; return; }
-      el.classList.remove('invalid');
-      await run(() => settings.put({ [row.key]: v }, { run: run_ }));
-    };
-    const value = row.value;
-    if (row.type === 'bool') {
-      const el = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', checked: !!value, 'aria-label': row.label }));
-      el.addEventListener('change', () => save(el.checked, el));
+  const runId = () => (ts.scope === 'run' ? ctx.store.getState().run : null);
+
+  /** @param {any} r @param {any} raw @param {HTMLElement} el */
+  const save = async (r, raw, el) => {
+    let v;
+    try { v = parseInput(r, raw); } catch (e) { el.classList.add('invalid'); el.title = /** @type {any} */ (e).message; return; }
+    el.classList.remove('invalid');
+    await act(() => settings.put({ [r.key]: v }, { run: runId() }));
+  };
+
+  // ------------------------------------------------------------------ controls
+  /** @param {any} r */
+  const control = (r) => {
+    const kind = SL.controlKind(r);
+    const v = r.value;
+    if (kind === 'switch') {
+      const el = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', role: 'switch', class: 'sx-switch', checked: !!v, 'aria-label': r.label || r.key }));
+      el.addEventListener('change', () => save(r, el.checked, el));
       return el;
     }
-    if (row.type === 'enum') {
-      const el = /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': row.label }, ...(row.choices || []).map((/** @type {any} */ c) => h('option', { value: String(c), selected: String(c) === String(value) }, String(c)))));
-      el.addEventListener('change', () => save(el.value, el));
+    if (kind === 'segmented') {
+      const seg = h('div', { class: 'sx-seg', role: 'radiogroup', 'aria-label': r.label || r.key });
+      for (const c of r.choices || []) {
+        const on = String(c) === String(v);
+        const b = h('button', { type: 'button', role: 'radio', 'aria-checked': on ? 'true' : 'false', class: on ? 'on' : '' }, SL.choiceText(r.key, c));
+        b.addEventListener('click', () => { if (!on) save(r, String(c), seg); });
+        seg.append(b);
+      }
+      return seg;
+    }
+    if (kind === 'menu') {
+      const el = /** @type {HTMLSelectElement} */ (h('select', { class: 'sx-menu', 'aria-label': r.label || r.key },
+        ...(r.choices || []).map((/** @type {any} */ c) => h('option', { value: String(c), selected: String(c) === String(v) }, SL.choiceText(r.key, c)))));
+      el.addEventListener('change', () => save(r, el.value, el));
       return el;
     }
-    const isNum = row.type === 'int' || row.type === 'float';
+    if (kind === 'number') {
+      const el = /** @type {HTMLInputElement} */ (h('input', {
+        type: 'number', class: 'sx-num', 'aria-label': r.label || r.key, value: v === null || v === undefined ? '' : String(v),
+        placeholder: r.nullable ? 'Off' : '', step: r.type === 'int' ? '1' : 'any', min: r.min ?? null, max: r.max ?? null,
+      }));
+      el.addEventListener('change', () => save(r, el.value, el));
+      return h('span', { class: 'sx-numwrap' }, el, r.unit ? h('span', { class: 'sx-unit' }, r.unit) : null);
+    }
+    if (kind === 'tags') return tags(r);
     const el = /** @type {HTMLInputElement} */ (h('input', {
-      type: isNum ? 'number' : 'text', class: isNum ? 'num' : 'input', 'aria-label': row.label,
-      value: value === null || value === undefined ? '' : Array.isArray(value) ? value.join(', ') : String(value),
-      placeholder: row.nullable ? 'off' : row.type === 'list' ? 'comma separated' : '',
-      step: row.type === 'int' ? '1' : 'any', min: row.min ?? null, max: row.max ?? null, style: isNum ? 'width:110px' : 'min-width:240px',
+      type: 'text', class: 'sx-text', 'aria-label': r.label || r.key, spellcheck: 'false',
+      value: v === null || v === undefined ? '' : Array.isArray(v) ? v.join(', ') : String(v),
+      placeholder: r.nullable ? 'Off' : r.type === 'list' ? 'comma separated' : 'Not set',
     }));
-    el.addEventListener('change', () => save(el.value, el));
+    el.addEventListener('change', () => save(r, el.value, el));
     return el;
   };
 
+  /** Tag list (chips with ×, a field to add; My configs suggests the registry's configs). @param {any} r */
+  const tags = (r) => {
+    const list = Array.isArray(r.value) ? r.value.map(String) : [];
+    const box = h('div', { class: 'sx-tags' });
+    const put = (/** @type {string[]} */ next) => act(() => settings.put({ [r.key]: next }, { run: runId() }));
+    for (const t of list) {
+      box.append(h('span', { class: 'sx-tag' }, t,
+        h('button', { type: 'button', class: 'sx-tag-x', 'aria-label': `Remove ${t}`, title: 'Remove', onclick: () => put(SL.toggleTag(list, t, false)) }, '×')));
+    }
+    const listId = `sx-dl-${r.key.replace(/[^a-z0-9]/gi, '_')}`;
+    const add = /** @type {HTMLInputElement} */ (h('input', { type: 'text', class: 'sx-tag-in', placeholder: list.length ? 'Add…' : 'Add one…', spellcheck: 'false', list: r.key === 'configs.favorites' ? listId : null, 'aria-label': `Add to ${r.label || r.key}` }));
+    const commit = () => { if (add.value.trim()) put(SL.toggleTag(list, add.value, true)); };
+    add.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); commit(); } });
+    add.addEventListener('change', () => { if (r.key === 'configs.favorites' && configNames.includes(add.value.trim())) commit(); });
+    box.append(add);
+    if (r.key === 'configs.favorites') box.append(h('datalist', { id: listId }, configNames.map((n) => h('option', { value: n }))));
+    return box;
+  };
+
+  // ------------------------------------------------------------------ rows and cards
+  /** @param {any} r @param {any} [problems] */
+  const row = (r, problems) => {
+    const err = (problems && problems.problems && problems.problems[r.key]) || (r.problems ? Object.values(r.problems).join('; ') : '');
+    const note = SL.applyNote(r);
+    const open = !!ts.info[r.key];
+    const infoBtn = h('button', { type: 'button', class: `sx-i ${open ? 'on' : ''}`, 'aria-expanded': open ? 'true' : 'false', 'aria-label': `Details of ${r.label || r.key}`, title: 'Details' }, 'ⓘ');
+    infoBtn.addEventListener('click', () => { ts.info[r.key] = !open; render(); });
+    const reset = r.modified || (ts.scope === 'run' && r.source === 'run')
+      ? h('button', { type: 'button', class: 'sx-link sm', title: 'Back to the default', onclick: () => act(() => settings.reset({ keys: [r.key], run: runId() })) }, 'Reset') : null;
+    return h('div', { class: `sx-row ${r.modified ? 'changed' : ''}`, dataset: { key: r.key } },
+      h('div', { class: 'sx-text-col' },
+        h('div', { class: 'sx-label' }, r.modified ? h('span', { class: 'sx-dot', title: 'Changed by you' }) : null, r.label || r.key,
+          r.auto ? h('span', { class: 'sx-cap', title: r.auto_reason || 'set for this machine' }, 'Auto') : null),
+        r.description ? h('div', { class: 'sx-desc' }, r.description) : null,
+        note ? h('div', { class: 'sx-note' }, note) : null,
+        r.pending_restart ? h('div', { class: 'sx-note warn' }, `Restart pending (running: ${JSON.stringify(r.runtime)})`) : null,
+        err ? h('div', { class: 'sx-err' }, err) : null,
+        open ? h('div', { class: 'sx-details' },
+          h('div', null, h('span', { class: 'dim' }, 'Key '), h('code', null, r.key)),
+          h('div', null, h('span', { class: 'dim' }, 'Set by '), sourceText(r)),
+          r.runtime !== undefined ? h('div', null, h('span', { class: 'dim' }, 'Running value '), JSON.stringify(r.runtime)) : null,
+          r.auto_reason && !r.auto ? h('div', null, h('span', { class: 'dim' }, 'Recommended for this machine '), JSON.stringify(r.layers && r.layers.hardware), ' ',
+            h('button', { type: 'button', class: 'sx-link sm', onclick: () => act(() => settings.useAuto([r.key])) }, 'Use it')) : null,
+          r.scope === 'run' ? h('div', { class: 'dim' }, 'Can be set per run (This run, at the top).') : null) : null),
+      h('div', { class: 'sx-ctl' }, control(r), reset, infoBtn));
+  };
+  /** @param {string | null} title @param {any[]} rows @param {any} [problems] */
+  const card = (title, rows, problems) => h('section', { class: 'sx-card-wrap' },
+    title ? h('h3', { class: 'sx-card-title' }, title) : null,
+    h('div', { class: 'sx-card' }, rows.map((r) => row(r, problems))));
+
+  // ------------------------------------------------------------------ render
   /** @param {any} [problems] */
   function render(problems) {
-    clear(scopeSeg);
-    const curRun = ctx.store.getState().run;
-    for (const [v, lab] of /** @type {const} */ ([['all', 'user'], ['run', `run ${curRun || '—'}`]])) {
-      scopeSeg.append(h('button', { class: `seg-btn ${ts.scope === v ? 'on' : ''}`, disabled: v === 'run' && !curRun, title: v === 'run' ? 'Per-run overrides (scope = run keys only) of the current run' : 'User settings file', onclick: () => { ts.scope = v; render(); } }, lab));
-    }
     const doc = settings.doc;
-    clear(body);
-    if (!doc) { body.append(empty('Settings not loaded', 'The backend did not answer /api/settings.')); return; }
-    status.textContent = `${doc.local ? 'mock mode: browser localStorage' : `user file ${doc.user_file}${doc.user_file_exists ? '' : ' (created on the first change)'}`}`
-      + (doc.hardware ? ` · hardware layer: ${doc.hardware.available ? `${doc.hardware.keys.length} recommendations` : doc.hardware.note || 'none'}` : '')
-      + ` · precedence: ${(doc.layers || []).join(' < ')}`;
-    if (doc.user_file_error) body.append(errorBox(new Error(doc.user_file_error)));
-    if ((doc.declaration_errors || []).length) body.append(h('div', { class: 'note warn' }, `declaration errors: ${doc.declaration_errors.map((/** @type {any} */ e) => `${e.module}: ${e.error}`).join('; ')}`));
+    clear(nav);
+    clear(pane);
+    if (!doc) { pane.append(empty('Settings are not loaded', 'The workbench backend did not answer.')); return; }
     let rows = settings.rows();
-    if (ts.scope === 'run') rows = rows.filter((/** @type {any} */ r) => r.scope === 'run');
-    const groups = groupRows(rows, doc.groups || [], ts.q);
-    if (!groups.length) body.append(empty('No setting matches', ts.q ? `Search: ${ts.q}` : undefined));
-    for (const g of groups) {
-      const gd = (doc.groups || []).find((/** @type {any} */ x) => x.id === g.id);
-      const tbl = h('div', { class: 'set-rows' });
-      for (const r of g.rows) {
-        const err = problems && problems.problems && problems.problems[r.key];
-        const src = sourceText(r);
-        tbl.append(h('div', { class: `set-row ${r.modified ? 'modified' : ''}`, dataset: { key: r.key } },
-          h('div', { class: 'set-name' },
-            h('div', { class: 'set-label' }, r.label || r.key, r.modified ? badge('modified', 'warn', 'Set above the defaults / config (user file, env or run)') : null,
-              r.auto ? badge('auto', 'tp', r.auto_reason || '') : null, r.pending_restart ? badge('restart pending', 'fp', `running value ${JSON.stringify(r.runtime)}`) : null),
-            h('div', { class: 'set-key mono' }, r.key, r.unit ? ` [${r.unit}]` : ''),
-            r.description ? h('div', { class: 'set-desc' }, r.description) : null,
-            r.problems ? h('div', { class: 'set-err' }, Object.values(r.problems).join('; ')) : null,
-            err ? h('div', { class: 'set-err' }, err) : null),
-          h('div', { class: 'set-ctl' }, control(r)),
-          h('div', { class: 'set-meta' },
-            h('span', { class: `src src-${r.auto ? 'hardware' : r.source}`, title: `layers: ${JSON.stringify(r.layers)}` }, src),
-            h('span', { class: `apply apply-${r.apply}`, title: APPLY_TEXT[/** @type {keyof typeof APPLY_TEXT} */ (r.apply)] || '' }, r.apply),
-            r.runtime !== undefined && !r.pending_restart ? h('span', { class: 'dim', title: 'value in use by the running backend' }, `running ${JSON.stringify(r.runtime)}`) : null),
-          h('div', { class: 'set-act' },
-            r.auto_reason && !r.auto ? h('button', { class: 'btn btn-sm', title: `use the hardware recommendation: ${JSON.stringify(r.layers && r.layers.hardware)} (${r.auto_reason})`, onclick: () => run(() => settings.useAuto([r.key])) }, labelNode('auto', 'use auto')) : null,
-            r.modified || (ts.scope === 'run' && r.source === 'run') ? h('button', { class: 'btn btn-sm', title: 'Reset to the next layer below', onclick: () => run(() => settings.reset({ keys: [r.key], run: ts.scope === 'run' ? ctx.store.getState().run : null })) }, '↩ reset') : null)));
-      }
-      body.append(h('section', { class: 'set-group' },
-        h('div', { class: 'set-group-head' }, h('h3', null, g.title), gd ? h('span', { class: 'dim' }, gd.description) : null, h('span', { class: 'spacer' }),
-          h('button', { class: 'btn btn-ghost btn-sm', title: `Reset every ${g.title} setting`, onclick: () => run(() => settings.reset({ group: g.id, run: ts.scope === 'run' ? ctx.store.getState().run : null })) }, 'reset group')),
-        tbl));
+    const curRun = ctx.store.getState().run;
+    if (ts.scope === 'run' && !curRun) ts.scope = 'all';
+    const side = SL.sidebar(rows);
+    if (!side.some((c) => c.id === ts.cat) && side.length) ts.cat = side[0].id;
+    const changed = rows.filter((r) => r.modified).length;
+    if (changed) {
+      nav.append(h('button', { type: 'button', class: `sx-item ${ts.q === 'changed' ? 'on' : ''}`, onclick: () => { ts.q = ts.q === 'changed' ? '' : 'changed'; searchIn.value = ts.q; render(); } },
+        h('span', { class: 'sx-ico', style: 'background:#0a84ff' }, '●'), h('span', { class: 'sx-item-t' }, 'Changed by you'), h('span', { class: 'sx-badge' }, String(changed))));
+      nav.append(h('div', { class: 'sx-sep' }));
     }
-    if (Object.keys(doc.orphans || {}).length) body.append(h('div', { class: 'note' }, `Unknown keys kept in the user file: ${Object.keys(doc.orphans).join(', ')}`));
+    for (const c of side) {
+      nav.append(h('button', { type: 'button', class: `sx-item ${!ts.q && c.id === ts.cat ? 'on' : ''}`, 'aria-current': !ts.q && c.id === ts.cat ? 'page' : null,
+        onclick: () => { ts.cat = c.id; ts.q = ''; searchIn.value = ''; render(); pane.scrollTop = 0; } },
+      h('span', { class: 'sx-ico', style: `background:${c.tint}` }, c.icon), h('span', { class: 'sx-item-t' }, c.title),
+      c.changed ? h('span', { class: 'sx-badge', title: `${c.changed} changed` }, String(c.changed)) : null));
+    }
+    if (doc.user_file_error) pane.append(errorBox(new Error(doc.user_file_error)));
+    if ((doc.declaration_errors || []).length) pane.append(h('div', { class: 'note warn' }, `declaration errors: ${doc.declaration_errors.map((/** @type {any} */ e) => `${e.module}: ${e.error}`).join('; ')}`));
+
+    if (ts.q) {   // search results across every category
+      const hits = SL.search(rows, ts.q);
+      pane.append(h('header', { class: 'sx-head' }, h('h2', null, ts.q === 'changed' ? 'Changed by you' : 'Search'),
+        h('p', null, hits.length ? `${hits.length} setting${hits.length === 1 ? '' : 's'}` : `Nothing matches “${ts.q}”.`)));
+      for (const c of SL.CATEGORIES) {
+        const rs = hits.filter((r) => SL.categoryOf(r) === c.id);
+        if (rs.length) pane.append(card(c.title, rs, problems));
+      }
+    } else {
+      const cat = SL.CATEGORIES.find((c) => c.id === ts.cat) || SL.CATEGORIES[0];
+      let cr = rows.filter((r) => SL.categoryOf(r) === cat.id);
+      const hasRun = cr.some((r) => r.scope === 'run');
+      if (ts.scope === 'run') cr = cr.filter((r) => r.scope === 'run');
+      const scopeSeg = hasRun ? h('div', { class: 'sx-seg sm', role: 'radiogroup', 'aria-label': 'Applies to' },
+        ...[['all', 'All runs'], ['run', 'This run']].map(([v, t]) => {
+          const b = h('button', { type: 'button', role: 'radio', 'aria-checked': ts.scope === v ? 'true' : 'false', class: ts.scope === v ? 'on' : '', disabled: v === 'run' && !curRun,
+            title: v === 'run' ? `Only for run ${curRun || '(none open)'}` : 'Your settings for every run' }, t);
+          b.addEventListener('click', () => { ts.scope = v; render(); });
+          return b;
+        })) : null;
+      pane.append(h('header', { class: 'sx-head' },
+        h('div', { class: 'sx-head-row' }, h('span', { class: 'sx-ico lg', style: `background:${cat.tint}` }, cat.icon), h('h2', null, cat.title), h('span', { class: 'spacer' }), scopeSeg),
+        h('p', null, cat.blurb)));
+      const lay = SL.layout(cr);
+      if (lay.main.length) pane.append(card(null, lay.main, problems));
+      if (lay.advanced.length) {
+        const open = !!ts.adv[cat.id];
+        const n = lay.advanced.reduce((a, s) => a + s.rows.length, 0);
+        const tog = h('button', { type: 'button', class: 'sx-adv', 'aria-expanded': open ? 'true' : 'false' },
+          h('span', { class: `sx-chev ${open ? 'open' : ''}` }, '›'), `Advanced`, h('span', { class: 'sx-adv-n' }, `${n} setting${n === 1 ? '' : 's'}`));
+        tog.addEventListener('click', () => { ts.adv[cat.id] = !open; render(); });
+        pane.append(tog);
+        if (open) for (const s of lay.advanced) pane.append(card(s.title, s.rows, problems));
+      }
+      if (!cr.length) pane.append(empty('Nothing to set here', ts.scope === 'run' ? 'No per-run settings in this category.' : undefined));
+    }
+    pane.append(h('p', { class: 'sx-file' }, doc.local ? 'Saved in this browser (no backend).' : `Saved to ${doc.user_file}`));
+    if (Object.keys(doc.orphans || {}).length) pane.append(h('p', { class: 'sx-file' }, `Unknown keys kept in the file: ${Object.keys(doc.orphans).join(', ')}`));
   }
+
   render();
-  const off = settings.on('', () => { if (!root.contains(document.activeElement) || /** @type {HTMLElement} */ (document.activeElement).tagName === 'BUTTON') render(); });
+  // config names for the My configs suggestions (Run Control's list of config_collection.py)
+  ctx.client._send('GET', '/api/x/launcher/configs', undefined, undefined, 'json')
+    .then((/** @type {any} */ r) => { configNames = (r && r.names) || []; if (ts.cat === 'model') render(); }).catch(() => {});
+  const off = settings.on('', () => {
+    const a = /** @type {HTMLElement | null} */ (document.activeElement);
+    if (!root.contains(a) || !a || a.tagName === 'BUTTON' || a.getAttribute('role') === 'switch') render();
+  });
   const unsub = ctx.store.subscribe(() => render(), (s) => [s.run]);
   return { unmount() { off(); unsub(); } };
 }
