@@ -19,6 +19,20 @@ default (use an SSH tunnel from the laptop). Details are in `features/run_contro
 sh commands/60_workbench.sh        # then open the Run Control tab
 ```
 
+## Validation: a config OR a preset (24_validate.sh)
+
+One command validates any config; the fixed trifocal / GT set-ups are presets of it. Set **either** `VAL_CONFIG`
+(+ `VAL_DATA`, `VAL_SPLIT`) **or** `VAL_PRESET`; with a preset, config / data / split come from the preset and the
+others are ignored (the log says which). `VAL_CHECK`: quick (S0-S2) | full | stages (`VAL_STAGES`) | dry_run.
+
+```sh
+VAL_CONFIG=sparse_detection_temporal_ground_truth_loomy_lidar_only VAL_CHECK=quick sh commands/24_validate.sh
+VAL_PRESET=gt_remote VAL_CHECK=full sh commands/24_validate.sh   # = 31_full_gt_remote.sh
+```
+
+Presets: `trifocal_remote`, `trifocal_local`, `gt_local_testdata`, `gt_remote`. The old scripts (`20`, `21`, `22`,
+`30`, `31`, `40`, `01`) still work in the terminal; Run Control offers only `Validate a checkpoint`.
+
 ## Run folders and logs
 
 Every command creates `$COMMAND_RUNS_ROOT/<YYYYmmdd_HHMMSS>_<script>/`. The default root is

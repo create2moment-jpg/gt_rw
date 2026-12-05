@@ -11,6 +11,7 @@
 export function groupCommands(cmds) {
   /** @type {Map<string, LCommand[]>} */ const m = new Map();
   for (const c of cmds || []) {
+    if (/** @type {any} */ (c).hidden) continue;   // a fixed set-up that is now a preset of another command
     if (!m.has(c.group)) m.set(c.group, []);
     /** @type {LCommand[]} */ (m.get(c.group)).push(c);
   }
@@ -31,9 +32,12 @@ export function initialValues(cmd, saved) {
 /** Quick checks before asking the backend (which checks everything again). @param {LCommand} cmd @param {Record<string, string>} v */
 export function formProblems(cmd, v) {
   /** @type {string[]} */ const out = [];
+  const by = replacedBy(cmd, v);
   for (const p of cmd.params) {
+    if (by[p.name]) continue;   // set by the chosen preset: the form value is not used
     const x = String(v[p.name] ?? '').trim();
     if (p.required && !x) out.push(`${p.label} is required`);
+    else if (x && p.kind === 'preset' && !(p.choices || []).includes(x)) out.push(`${p.label}: not a preset`);
     else if (x && p.kind === 'int' && !/^\d{1,6}$/.test(x)) out.push(`${p.label}: a whole number`);
     else if (x && p.kind === 'json' && !isJsonList(x)) out.push(`${p.label}: a JSON list, e.g. [{"op":"top_k","value":100}]`);
     else if (x && p.kind === 'name' && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(x)) out.push(`${p.label}: letters, digits, _ . - only`);
@@ -44,6 +48,27 @@ export function formProblems(cmd, v) {
     else if (/[\n\r\0]/.test(x)) out.push(`${p.label}: one line only`);
   }
   return out;
+}
+
+/**
+ * Either / or (owner request 2026-12-05): parameters that a chosen preset sets (param kind "preset", its
+ * ``replaces``) -> the preset's readable name. Those fields are locked in the form and never sent to the script.
+ * @param {LCommand} cmd @param {Record<string, string>} v @returns {Record<string, string>}
+ */
+export function replacedBy(cmd, v) {
+  /** @type {Record<string, string>} */ const out = {};
+  for (const p of cmd.params) {
+    const x = String(v[p.name] ?? '').trim();
+    if (/** @type {any} */ (p).kind !== 'preset' || !x) continue;
+    for (const n of /** @type {any} */ (p).replaces || []) out[n] = presetLabel(p, x);
+  }
+  return out;
+}
+
+/** Readable name of a choice (``labels`` in the same order as ``choices``). @param {any} p @param {string} x */
+export function presetLabel(p, x) {
+  const i = (p.choices || []).indexOf(x);
+  return (p.labels && i >= 0 && p.labels[i]) || x;
 }
 
 /** Only the values that differ from the defaults (for "reset" and the changed marker). @param {LCommand} cmd @param {Record<string, string>} v */

@@ -202,6 +202,10 @@ How to integrate: [../integration_package/README.md](../integration_package/READ
 - What-if: the session (and an open still computing) survives leaving the tab and a page reload (2026-12-04).
 - Head-only re-run of a whole run (W28): `EVAL_HEAD_INPUTS=1` saves the fusion-head inputs; `27_head_replay.sh` /
   Run Control "Head-only re-run" re-runs only the head with presets or What-if interventions (features/head_only_rerun.md).
+- Settings redesigned like System Settings (sidebar, categories, everyday vs Advanced, inline controls); My configs
+  (`configs.favorites`, star in every Config picker) (2026-12-05).
+- Validate a checkpoint (`24_validate.sh`): a config OR a preset (trifocal / GT, remote / local), never both; the
+  six fixed validation entries became presets (2026-12-05).
 - GPU use: `EVAL_PARALLEL=auto` (default) runs the config's eval batch_size_val captures side by side within free VRAM
   / RAM and merges the parts into one run (W33 step 3 completed; owner report: 5 % of 48 GB used).
 - Config pickers: every config of the reference's `config_collection.py` (AST read, `configs.py`; file chosen in

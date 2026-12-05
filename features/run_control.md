@@ -22,6 +22,12 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py`,
 - **Runs survive a workbench restart.** Each run gets its own process group and session; the list is rebuilt from the
   run folders. Stop sends Ctrl-C to the group (a validation still writes its report), SIGTERM after `STOP_GRACE_S`
   (default 20 s), then SIGKILL, and records `exit_code` 143 if the script did not.
+- **Validate a checkpoint: a config OR a preset** (2026-12-05). One command replaces the six trifocal / GT
+  validation entries and the trifocal dry run. **Use: Config | Preset**: with Config you pick any config (the
+  checkpoint follows it: GT configs use `GT_CHECKPOINT_PATH`), data and split; with Preset (Trifocal 1v5r remote /
+  local, GT local test data, GT remote) those fields are locked ("set by the preset") and their values are dropped
+  before the script starts, so a preset and a config never mix. **Check**: quick (S0-S2), full, chosen stages, dry
+  run. The old entries are hidden but still known, so their runs keep their titles and **Re-run** works.
 - **Every model config, not two.** The Config option lists all configs registered in the reference's
   `config_collection.py` (65 on 2026-12-04: release, sparse detection, sparse detection ground truth, lanesegnet,
   occupancy, other tasks, utility), grouped like the registry, with a filter box and, under the list, the builder

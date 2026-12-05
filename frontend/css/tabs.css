@@ -277,6 +277,8 @@ span.rs-crit { color: var(--err); }
 .lc-field label { font-size: var(--fs-sm); color: var(--text-dim); }
 .lc-field .input, .lc-field .select { width: 100%; box-sizing: border-box; }
 .lc-field.changed label { color: var(--accent); }
+.lc-use { align-self: start; width: max-content; }
+.lc-locked .lc-locked-v { font-size: var(--fs-sm); color: var(--text-dim); padding: 3px 0; font-style: italic; }
 .lc-cfg { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
 .lc-cfg .select, .lc-cfg .input { width: 100%; min-width: 0; }
 .lc-cfg-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }

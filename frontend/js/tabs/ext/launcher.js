@@ -11,7 +11,7 @@ import { settings } from '../../core/settings.js';
 import { LauncherApi } from './launcher_api.js';
 import {
   RUN_FILTERS, filterRuns, fmtSize, progressFrac, relTime, sortRuns, statusCounts,
-  busyGpu, changedParams, configInfo, configOptions, fmtDuration, formProblems, groupCommands, initialValues, logLineKind, needsText,
+  busyGpu, changedParams, configInfo, configOptions, fmtDuration, presetLabel, replacedBy, formProblems, groupCommands, initialValues, logLineKind, needsText,
   progressText, runElapsed, runOfJob, statusInfo, withJobs,
 } from './launcher_logic.js';
 
@@ -89,7 +89,7 @@ export function mount(root, ctx) {
   root.append(h('div', { class: 'tab launcher' }, toolbar, body));
 
   // ------------------------------------------------------------------ catalog + form
-  const selected = () => (cat && cat.commands || []).find((/** @type {LCommand} */ c) => c.id === ts.command) || null;
+  const selected = () => (cat && cat.commands || []).find((/** @type {LCommand} */ c) => c.id === ts.command && !/** @type {any} */ (c).hidden) || null;
 
   const loadCatalog = async () => {
     try {
@@ -99,7 +99,7 @@ export function mount(root, ctx) {
       return;
     }
     if (disposed) return;
-    if (!selected() && cat.commands.length) ts.command = cat.commands[0].id;
+    if (!selected() && cat.commands.length) ts.command = (cat.commands.find((/** @type {any} */ c) => !c.hidden) || cat.commands[0]).id;
     renderState();
     renderCommands();
     renderForm();
@@ -179,7 +179,32 @@ export function mount(root, ctx) {
   const field = (p, v, c) => {
     const id = `lc-${c.id}-${p.name.replace(/[^A-Za-z0-9]/g, '_')}`;
     const set = (/** @type {string} */ x) => { v[p.name] = x; ts.values[c.id] = { ...v }; markChanged(); };
+    const lockedBy = replacedBy(c, v)[p.name];
+    if (lockedBy) {   // either / or: a preset is chosen, so this value comes from the preset
+      return h('div', { class: 'lc-field lc-locked', dataset: { name: p.name } },
+        h('label', null, p.label),
+        h('div', { class: 'lc-locked-v' }, `set by the preset: ${lockedBy}`));
+    }
     /** @type {HTMLElement} */ let input;
+    if (p.kind === 'preset') {   // Use: Config | Preset (either / or)
+      const choices = (p.choices || []).filter((/** @type {string} */ x) => x);
+      const cur = v[p.name] || '';
+      const pick = /** @type {HTMLSelectElement} */ (h('select', { id, class: 'select', hidden: !cur },
+        choices.map((/** @type {string} */ x) => h('option', { value: x, selected: x === cur }, presetLabel(p, x)))));
+      pick.addEventListener('change', () => { set(pick.value); renderForm(); });
+      const seg = h('div', { class: 'seg lc-use', role: 'radiogroup', 'aria-label': 'Use a config or a preset' },
+        ...[['', 'Config'], ['preset', 'Preset']].map(([mode, text]) => {
+          const on = mode ? !!cur : !cur;
+          const b = h('button', { type: 'button', role: 'radio', 'aria-checked': on ? 'true' : 'false', class: `seg-btn ${on ? 'on' : ''}` }, text);
+          b.addEventListener('click', () => { if (on) return; set(mode ? (ts.lastPreset && ts.lastPreset[c.id]) || choices[0] || '' : ''); renderForm(); });
+          return b;
+        }));
+      if (cur) { ts.lastPreset = ts.lastPreset || {}; ts.lastPreset[c.id] = cur; }
+      return h('div', { class: 'lc-field', dataset: { name: p.name } },
+        h('label', { for: id }, 'Use'), seg, pick,
+        h('div', { class: 'lc-help' }, cur ? 'The preset decides config, data and split; switch to Config to choose them yourself.'
+          : 'Choose any config below, or switch to Preset for a fixed set-up.'));
+    }
     if (p.kind === 'bool') {
       input = h('input', { id, type: 'checkbox', checked: v[p.name] === '1', onchange: (/** @type {Event} */ e) => set(/** @type {HTMLInputElement} */ (e.target).checked ? '1' : '') });
     } else if (p.kind === 'choice') {

@@ -304,10 +304,30 @@ class EvalAndSplits(unittest.TestCase):
         ids = [x.id for x in L.CATALOG if any(p.name == "SPLIT_SHA" for p in x.params)]
         self.assertEqual(set(ids), {"sensors_remote", "sensors_local", "data_checks", "eval_capture", "mirror_split", "live_server",
                                     "quick_trifocal_remote", "quick_trifocal_local", "full_trifocal_remote",
-                                    "stage_rerun", "quick_gt_testdata", "full_gt_remote"})
+                                    "stage_rerun", "quick_gt_testdata", "full_gt_remote", "validate"})
         for cid in ids:   # every script that offers SPLIT_SHA passes it on
             with open(os.path.join(WS, "commands", L._BY_ID[cid].script), encoding="utf-8") as f:
                 self.assertIn("SPLIT_SHA", f.read(), cid)
+
+    def test_validate_config_or_preset_never_both(self):
+        """Owner request 2026-12-05: a preset sets config / data / split; the form's values never reach the script."""
+        lc = L.Launcher(WS, own_pgid=-1)
+        _c, _a, env = lc.build("validate", {"VAL_PRESET": "gt_remote", "VAL_CONFIG": "some_other_config",
+                                            "VAL_DATA": "local", "VAL_SPLIT": "VAL", "VAL_CHECK": "dry_run"})
+        self.assertEqual((env["VAL_PRESET"], env["VAL_CONFIG"], env["VAL_DATA"], env["VAL_SPLIT"]), ("gt_remote", "", "", ""))
+        _c, _a, env = lc.build("validate", {"VAL_PRESET": "", "VAL_CONFIG": "lanesegnet_loomy", "VAL_DATA": "local",
+                                            "VAL_CHECK": "dry_run"})
+        self.assertEqual((env["VAL_PRESET"], env["VAL_CONFIG"], env["VAL_DATA"]), ("", "lanesegnet_loomy", "local"))
+        with self.assertRaises(BadRequest):
+            lc.build("validate", {"VAL_PRESET": "no_such_preset"})
+        cat = lc.catalog()
+        v = next(c for c in cat["commands"] if c["id"] == "validate")
+        pre = next(p for p in v["params"] if p["name"] == "VAL_PRESET")
+        self.assertEqual(pre["replaces"], ["VAL_CONFIG", "VAL_DATA", "VAL_SPLIT"])
+        self.assertEqual(len(pre["labels"]), len(pre["choices"]))
+        hidden = {c["id"] for c in cat["commands"] if c["hidden"]}
+        self.assertEqual(hidden, {"quick_trifocal_remote", "quick_trifocal_local", "full_trifocal_remote", "stage_rerun",
+                                  "quick_gt_testdata", "full_gt_remote", "dry_run_trifocal"})
 
     def test_validation_captures_listed_and_linked(self):
         root = fake_workspace()

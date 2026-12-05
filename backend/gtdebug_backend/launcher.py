@@ -45,13 +45,15 @@ _SIGKILL = getattr(signal, "SIGKILL", signal.SIGTERM)
 class Param:
     name: str            # environment variable (or ARG:<n> for a positional argument)
     label: str
-    kind: str            # config | split | int | parallel (auto | 1-32) | json (a JSON list) | name (run name) | sequences | file | dir | path | bool | stages | run | python |
+    kind: str            # config | split | int | preset (one of choices or empty; replaces others) | parallel (auto | 1-32) | json (a JSON list) | name (run name) | sequences | file | dir | path | bool | stages | run | python |
                          # choice (one of choices) | sha (Loomy split SHAs, comma-separated)
     default: str = ""
     required: bool = False
     help: str = ""
     choices: tuple[str, ...] = ()
     advanced: bool = False
+    labels: tuple[str, ...] = ()      # readable text per choice (same order); empty = the choice itself
+    replaces: tuple[str, ...] = ()    # kind preset: these parameters are set by a chosen preset (either / or)
 
 
 @dataclass(frozen=True)
@@ -65,6 +67,8 @@ class Command:
     needs: tuple[str, ...] = ()        # gpu | model_env | checkpoint
     duration: str = ""
     opens: str = ""                    # "player" when the result is an exported run for the Sensor Player
+    hidden: bool = False               # not offered in the form any more (a preset of another command); kept so
+                                       # its runs keep their title and can be re-run
 
 
 CONFIGS = ("sparse_detection_temporal_1v5r_loomy_trifocal", "sparse_detection_temporal_ground_truth_loomy")
@@ -242,32 +246,61 @@ CATALOG: tuple[Command, ...] = (
              Param("EVAL_CHECKPOINT_PATH", "Checkpoint", "file", "", advanced=True,
                    help="empty = the checkpoint of the full run (its sha256 must match)"),
              _P_PY, _P_HB), _GPU, "minutes", "detections"),
+    Command("validate", "24_validate.sh", "Validate a checkpoint", "Model validation (checkpoint)",
+            "Validation stages with EITHER a config (any config of config_collection.py, its data and split) OR a "
+            "preset (a fixed set-up: trifocal / GT, remote / local). A preset sets config, data and split itself, "
+            "so the two never conflict. Check: quick = S0-S2 (minutes), full = every stage + report (1-2 h on an "
+            "A6000), stages = the ones you list, dry run = what would run (no GPU).",
+            (Param("VAL_PRESET", "Preset (instead of a config)", "preset", "",
+                   choices=("", "trifocal_remote", "trifocal_local", "gt_local_testdata", "gt_remote"),
+                   labels=("None: use the config below", "Trifocal 1v5r, remote data", "Trifocal 1v5r, local data",
+                           "GT, local test data", "GT, remote data"),
+                   replaces=("VAL_CONFIG", "VAL_DATA", "VAL_SPLIT"),
+                   help="a preset decides config, data and split (and the checkpoint variable); the fields below "
+                        "are then not used"),
+             Param("VAL_CONFIG", "Config", "config", CONFIGS[0], choices=CONFIGS,
+                   help="ground-truth configs use GT_CHECKPOINT_PATH, others TRIFOCAL_CHECKPOINT_PATH"),
+             Param("VAL_DATA", "Data", "choice", "remote", choices=("remote", "local"),
+                   help="remote = the config's dataset; local = LOCAL_DATA_ROOT or the config's local path"),
+             Param("VAL_SPLIT", "Split", "split", "TEST", choices=SPLITS, help="local test data: TINY_VAL"),
+             Param("VAL_CHECK", "Check", "choice", "quick", choices=("quick", "full", "stages", "dry_run"),
+                   help="quick = S0-S2; full = every stage + report zip; stages = the ones below; dry_run = what "
+                        "would run (no GPU, no checkpoint)"),
+             Param("VAL_STAGES", "Stages (Check = stages)", "stages", "", help="e.g. S3 or S3,S5"),
+             Param("VAL_CHECKPOINT_PATH", "Checkpoint", "file", "",
+                   help="empty = GT_CHECKPOINT_PATH / TRIFOCAL_CHECKPOINT_PATH from env.local.sh, by config"),
+             _P_VSEQ, _P_VFRAMES, _P_SHA,
+             Param("LOCAL_DATA_ROOT", "Local data root", "dir", "", advanced=True,
+                   help="with Data = local: replaces the config's local_dataset_basepath"),
+             _P_VWORK, _P_PY, _P_HB), _GPU, "minutes to 2 h"),
     Command("quick_trifocal_remote", "20_quick_trifocal_remote.sh", "Quick validation, trifocal, remote",
             "Model validation (checkpoint)", "S0-S2: the checkpoint loads, remote frames iterate, capture works.",
-            (_P_TRI, _P_RSPLIT, _P_VSEQ, _P_VFRAMES, _P_SHA, _P_VWORK, _P_PY, _P_HB), _GPU, "minutes"),
+            (_P_TRI, _P_RSPLIT, _P_VSEQ, _P_VFRAMES, _P_SHA, _P_VWORK, _P_PY, _P_HB), _GPU, "minutes", hidden=True),
     Command("quick_trifocal_local", "22_quick_trifocal_local.sh", "Quick validation, trifocal, local",
             "Model validation (checkpoint)", "S0-S2 on the config's local data.",
             (_P_TRI, _P_LSPLIT, Param("LOCAL_DATA_ROOT_TRIFOCAL", "Local data root", "dir", "",
                                       help="optional: replaces the config's local path"), _P_VSEQ, _P_VFRAMES,
              _P_SHA, _P_VWORK, _P_PY, _P_HB),
-            _GPU, "minutes"),
+            _GPU, "minutes", hidden=True),
     Command("full_trifocal_remote", "21_full_trifocal_remote.sh", "Full validation, trifocal, remote",
             "Model validation (checkpoint)", "All stages on remote data plus the report zip.",
-            (_P_TRI, _P_RSPLIT, _P_VSEQ, _P_VFRAMES, _P_SHA, _P_VWORK, _P_PY, _P_HB), _GPU, "1-2 h on an A6000"),
+            (_P_TRI, _P_RSPLIT, _P_VSEQ, _P_VFRAMES, _P_SHA, _P_VWORK, _P_PY, _P_HB), _GPU, "1-2 h on an A6000",
+            hidden=True),
     Command("stage_rerun", "40_stage_rerun.sh", "Re-run stages, trifocal, remote", "Model validation (checkpoint)",
             "Re-run single validation stages after a fix.",
             (Param("ARG:1", "Stages", "stages", "S3", required=True, help="e.g. S3 or S3,S5"), _P_TRI, _P_RSPLIT,
-             _P_VSEQ, _P_VFRAMES, _P_SHA, _P_VWORK, _P_PY, _P_HB), _GPU, "minutes"),
+             _P_VSEQ, _P_VFRAMES, _P_SHA, _P_VWORK, _P_PY, _P_HB), _GPU, "minutes", hidden=True),
     Command("quick_gt_testdata", "30_quick_gt_local_testdata.sh", "Quick validation, GT, local test data",
             "Model validation (checkpoint)", "S0-S2 with the GT model on the 20-frame test data (prepare it first).",
-            (_P_GT, _P_TESTDATA, _P_VSEQ, _P_VFRAMES, _P_SHA, _P_VWORK, _P_PY, _P_HB), _GPU, "minutes"),
+            (_P_GT, _P_TESTDATA, _P_VSEQ, _P_VFRAMES, _P_SHA, _P_VWORK, _P_PY, _P_HB), _GPU, "minutes", hidden=True),
     Command("full_gt_remote", "31_full_gt_remote.sh", "Full validation, GT, remote", "Model validation (checkpoint)",
             "All stages with the GT model on remote data plus the report zip.",
-            (_P_GT, _P_RSPLIT, _P_VSEQ, _P_VFRAMES, _P_SHA, _P_VWORK, _P_PY, _P_HB), _GPU, "~2 h on an A6000"),
+            (_P_GT, _P_RSPLIT, _P_VSEQ, _P_VFRAMES, _P_SHA, _P_VWORK, _P_PY, _P_HB), _GPU, "~2 h on an A6000",
+            hidden=True),
     Command("dry_run", "00_dry_run.sh", "Dry run", "Setup and checks",
             "Checks the environment and prints what every stage would run (no GPU).", (_P_HB,), (), "~2 min"),
     Command("dry_run_trifocal", "01_dry_run_trifocal.sh", "Dry run, trifocal, remote", "Setup and checks",
-            "Dry run with the 1v5r trifocal config and remote data.", (_P_RSPLIT, _P_HB), (), "~2 min"),
+            "Dry run with the 1v5r trifocal config and remote data.", (_P_RSPLIT, _P_HB), (), "~2 min", hidden=True),
     Command("prepare_testdata", "10_prepare_local_testdata.sh", "Prepare local test data", "Setup and checks",
             "Copies the reference's 20-frame Loomy test data into the workspace (the source is only read).",
             (Param("LOCAL_DATA_ROOT", "Copy to", "path", _TESTDATA, help="destination folder (created)"), _P_HB),
@@ -386,12 +419,13 @@ class Launcher:
             for p in c.params:
                 from_env = env.get(p.name)
                 ps.append({"name": p.name, "label": p.label, "kind": p.kind, "required": p.required, "help": p.help,
-                           "choices": list(p.choices), "advanced": p.advanced,
+                           "choices": list(p.choices), "advanced": p.advanced, "labels": list(p.labels),
+                           "replaces": list(p.replaces),
                            "default": from_env if from_env is not None else p.default,
                            "default_source": "env.local.sh" if from_env is not None else "script"})
             cmds.append({"id": c.id, "script": c.script, "title": c.title, "group": c.group,
                          "description": c.description, "needs": list(c.needs), "duration": c.duration,
-                         "opens": c.opens, "params": ps})
+                         "opens": c.opens, "hidden": c.hidden, "params": ps})
         runs = []
         with contextlib.suppress(OSError):
             runs = sorted(n for n in os.listdir(self.export_runs_dir())
@@ -424,6 +458,9 @@ class Launcher:
                 raise BadRequest(f"{p.label}: a number or comma-separated sequence names")
         elif k == "bool":
             v = "1" if v.lower() in ("1", "true", "yes", "on") else ""
+        elif k == "preset":
+            if v not in p.choices:
+                raise BadRequest(f"{p.label}: one of {', '.join(x for x in p.choices if x) or 'none'}")
         elif k == "json":
             if len(v) > 8000:
                 raise BadRequest(f"{p.label}: at most 8000 characters")
@@ -482,7 +519,15 @@ class Launcher:
         env_local = self.env_local()
         args: dict[int, str] = {}
         env: dict[str, str] = {}
+        # either / or: a chosen preset sets the parameters it replaces; their form values never reach the script
+        replaced: set[str] = set()
         for p in c.params:
+            if p.kind == "preset" and str(values.get(p.name, env_local.get(p.name, p.default)) or "").strip():
+                replaced |= set(p.replaces)
+        for p in c.params:
+            if p.name in replaced:
+                env[p.name] = ""
+                continue
             raw = values.get(p.name, env_local.get(p.name, p.default))
             v = self.check_value(p, raw)
             if p.name.startswith("ARG:"):

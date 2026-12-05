@@ -52,6 +52,26 @@ export async function register(base) {
     });
   });
 
+  describe('launcher.preset', () => {
+    const v = { ...cmd, id: 'validate', params: [
+      P({ name: 'VAL_PRESET', kind: 'preset', choices: ['', 'gt_remote'], labels: ['None', 'GT, remote data'], replaces: ['VAL_CONFIG', 'VAL_SPLIT'] }),
+      P({ name: 'VAL_CONFIG', kind: 'config', required: true }), P({ name: 'VAL_SPLIT', kind: 'split' }), P({ name: 'VAL_FRAMES', kind: 'int' })] };
+    it('a chosen preset locks the fields it replaces', () => {
+      expect(JSON.stringify(L.replacedBy(v, { VAL_PRESET: 'gt_remote' }))).toBe(JSON.stringify({ VAL_CONFIG: 'GT, remote data', VAL_SPLIT: 'GT, remote data' }));
+      expect(Object.keys(L.replacedBy(v, { VAL_PRESET: '' })).length).toBe(0);
+      expect(L.presetLabel(v.params[0], 'gt_remote')).toBe('GT, remote data');
+    });
+    it('checks only what is used: the config is required without a preset', () => {
+      expect(L.formProblems(v, { VAL_PRESET: 'gt_remote', VAL_CONFIG: '', VAL_FRAMES: '20' }).length).toBe(0);
+      expect(L.formProblems(v, { VAL_PRESET: '', VAL_CONFIG: '', VAL_FRAMES: '20' }).length).toBe(1);
+      expect(L.formProblems(v, { VAL_PRESET: 'nope', VAL_CONFIG: 'c' }).length).toBe(1);
+    });
+    it('hides the old fixed set-ups from the command list', () => {
+      const g = L.groupCommands([{ ...cmd, id: 'a', group: 'X' }, { ...cmd, id: 'b', group: 'X', hidden: true }]);
+      expect(g[0].commands.map((/** @type {any} */ c) => c.id).join()).toBe('a');
+    });
+  });
+
   describe('launcher.configs', () => {
     const cf = { default: 'rel_b', configs: [
       { name: 'rel_a', group: 'release', builder: 'rel_a_config', module: 'pkg.model.release.model', override_registry: null, deprecated: false },
