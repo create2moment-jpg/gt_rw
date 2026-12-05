@@ -62,16 +62,35 @@ class UpdateCommandTests(unittest.TestCase):
         r = self.run_update()
         self.assertIn("already up to date", r.stdout)
 
-    def test_local_changes_stop_it_unless_stashed(self):
-        (self.ws / "backend" / "a.py").write_text("x = 99\n")
+    def test_local_edits_are_kept_when_the_update_does_not_touch_them(self):
+        (self.up / "backend" / "b.py").write_text("y = 2\n")
+        git(self.up, "add", "-A")
+        git(self.up, "commit", "-qm", "two")
+        (self.ws / "backend" / "a.py").write_text("x = 99  # my local config\n")
+        r = self.run_update()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("kept as they are", r.stdout)
+        self.assertTrue((self.ws / "backend" / "b.py").is_file())
+        self.assertEqual((self.ws / "backend" / "a.py").read_text(), "x = 99  # my local config\n")
+
+    def test_an_update_of_an_edited_file_needs_the_stash_option(self):
+        base, upstream, local, both = ("x = 1\n\n\n\nend = 1\n", "x = 2\n\n\n\nend = 1\n",
+                                       "x = 1\n\n\n\nend = 7\n", "x = 2\n\n\n\nend = 7\n")
+        (self.up / "backend" / "a.py").write_text(base)
+        git(self.up, "add", "-A")
+        git(self.up, "commit", "-qm", "base")
+        self.assertEqual(self.run_update().returncode, 0)
+        (self.up / "backend" / "a.py").write_text(upstream)      # upstream changes the first line
+        git(self.up, "add", "-A")
+        git(self.up, "commit", "-qm", "upstream edit")
+        (self.ws / "backend" / "a.py").write_text(local)         # you changed the last line
         r = self.run_update()
         self.assertEqual(r.returncode, 2)
-        self.assertIn("local changes", r.stderr)
-        self.assertEqual((self.ws / "backend" / "a.py").read_text(), "x = 99\n")   # nothing touched
+        self.assertIn("edited locally", r.stderr)
+        self.assertEqual((self.ws / "backend" / "a.py").read_text(), local)   # nothing touched
         r = self.run_update(UPDATE_STASH="1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("stashed", r.stdout)
-        self.assertIn("05_update.sh", git(self.ws, "stash", "list"))
+        self.assertEqual((self.ws / "backend" / "a.py").read_text(), both)    # update in, your edit kept
 
     def test_diverged_branch_is_left_alone(self):
         (self.up / "backend" / "b.py").write_text("y = 2\n")

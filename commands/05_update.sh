@@ -1,6 +1,7 @@
 #!/usr/bin/env sh
 # Bring this workspace up to date, then restart the workbench so the next page load has every change:
-#   1. refuses when tracked files have local changes (UPDATE_STASH=1 stashes them first, `git stash pop` restores)
+#   1. lists local changes; they stay (a local config edit is fine). Git refuses the pull only when an incoming change
+#      touches a file you edited: then UPDATE_STASH=1 pulls with --autostash (your edits are put back afterwards)
 #   2. git pull --ff-only (never merges or rewrites history; on a diverged branch it stops and says so)
 #   3. cleans what an update can leave stale: Python caches (__pycache__, *.pyc, .pytest_cache, .ruff_cache) of the
 #      code folders; never artifacts/, data, run folders, settings or env.local.sh
@@ -20,13 +21,14 @@ git rev-parse --is-inside-work-tree >/dev/null 2>&1 || fail "$WS is not a git ch
 
 say "1/5 local changes"
 _dirty="$(git status --porcelain --untracked-files=no)"
+_pull_opts="--ff-only"
 if [ -n "$_dirty" ]; then
+  echo "$_dirty"
   if [ "${UPDATE_STASH:-0}" = "1" ]; then
-    git stash push -m "05_update.sh $(date +%Y%m%d_%H%M%S)" || fail "git stash failed"
-    echo "local changes stashed (restore them later: git stash pop)"
+    _pull_opts="--ff-only --autostash"
+    echo "kept: stashed for the pull and put back afterwards (--autostash)"
   else
-    echo "$_dirty"
-    fail "tracked files have local changes (listed above). Commit them, or run UPDATE_STASH=1 sh commands/05_update.sh"
+    echo "kept as they are (the pull only stops if an update touches one of these files)"
   fi
 else
   echo "none"
@@ -37,7 +39,19 @@ _branch="$(git rev-parse --abbrev-ref HEAD)"
 _old="$(git rev-parse --short HEAD)"
 git fetch --prune || fail "git fetch failed (network? credentials?)"
 git rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1 || fail "branch $_branch has no upstream (git branch -u origin/$_branch)"
-git pull --ff-only || fail "the branch has diverged from its upstream; nothing was changed. Look at: git log --oneline --graph -20 --all"
+# shellcheck disable=SC2086
+if ! _out="$(LC_ALL=C git pull $_pull_opts 2>&1)"; then
+  printf '%s\n' "$_out"
+  case "$_out" in
+    *"would be overwritten"*|*"Please commit your changes or stash them"*)
+      fail "an update changes a file you edited locally (listed above); nothing was changed. Run again with
+UPDATE_STASH=1 sh commands/05_update.sh   (your edits are put back after the pull; on a conflict git says where)" ;;
+    *"Not possible to fast-forward"*|*"diverge"*)
+      fail "the branch has diverged from its upstream; nothing was changed. Look at: git log --oneline --graph -20 --all" ;;
+    *) fail "git pull failed (see above)" ;;
+  esac
+fi
+printf '%s\n' "$_out" | tail -3
 _new="$(git rev-parse --short HEAD)"
 if [ "$_old" = "$_new" ]; then
   echo "already up to date ($_new on $_branch)"

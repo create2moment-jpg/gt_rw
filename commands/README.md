@@ -10,7 +10,8 @@ with `sh` (or directly), never with `python`.
 sh commands/05_update.sh          # git pull, clean Python caches, uv sync, restart the workbench
 ```
 
-It stops when tracked files have local changes (`UPDATE_STASH=1` stashes them; `git stash pop` brings them back),
+Local edits (e.g. your configs) are listed and kept; the pull only stops when an update changes a file you edited,
+and then `UPDATE_STASH=1 sh commands/05_update.sh` pulls with `--autostash` (your edits are put back after it). It
 pulls fast-forward only (a diverged branch is left alone), removes `__pycache__` / `.pytest_cache` / `.ruff_cache`
 of the code folders (never `artifacts/`, runs, data, settings or `env.local.sh`), runs `uv sync`, and restarts the
 workbench when it runs in the `70_session.sh` session (`UPDATE_RESTART=0` skips). Runs started in Run Control keep
