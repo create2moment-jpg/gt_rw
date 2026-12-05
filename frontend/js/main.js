@@ -9,6 +9,7 @@ import { createStore } from './core/store.js';
 import { startRouter } from './core/router.js';
 import { bus } from './core/events.js';
 import { badgeState } from './tabs/update_logic.js';
+import { meters as loadMeters, details as loadDetails } from './core/meters.js';
 import { frameList, stepFrame, modelInfo } from './core/frameIndex.js';
 import { SPEEDS, PlayMeter, RENDER_TIMEOUT_MS, playInterval, waitRendered } from './core/playback.js';
 import { carrySelection, linkFromDetection, linkFromQuery } from './core/selection.js';
@@ -158,6 +159,9 @@ async function boot() {
   const themeBtn = h('button', { class: 'btn btn-icon', title: 'Toggle theme (t)', 'aria-label': 'Toggle theme' }, '◐');
   const helpBtn = h('button', { class: 'btn btn-icon', title: 'Keyboard shortcuts (?)', 'aria-label': 'Keyboard shortcuts' }, '?');
   const healthSlot = h('span', { class: 'health-slot' });
+  // machine load (hardware/live.py): CPU %, GPU %, GPU memory % in every tab; click: Resources
+  const meterBox = h('button', { class: 'load-meters', type: 'button', hidden: true, 'aria-label': 'Machine load: CPU, GPU, GPU memory',
+    onclick: () => ctx.navigate('resources') });
   // Software Update (ext/update.py): a badge in every tab when new commits wait or a restart is pending
   const updateBtn = h('button', { class: 'update-pill', hidden: true, type: 'button',
     onclick: () => { ctx.tabState('settings').cat = 'update'; bus.emit('settings-open', 'update'); ctx.navigate('settings'); } });
@@ -186,7 +190,7 @@ async function boot() {
     h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'score≥'), scoreInput),
     h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'dist<'), distInput),
     h('span', { class: 'spacer' }),
-    updateBtn, modeBadge, themeBtn, helpBtn,
+    meterBox, updateBtn, modeBadge, themeBtn, helpBtn,
   );
   const progressBar = new ProgressBar(topbar, { bus, store, before: modeBadge, enabled: () => settings.get('appearance.progress_bar', true) !== false });
   void progressBar;
@@ -702,6 +706,21 @@ async function boot() {
     } catch { updateBtn.hidden = true; }
   };
   bus.on('update-check', () => { checkUpdates(); });
+  const readLoad = async () => {
+    if (client.mode !== 'api' || document.hidden) return;
+    try {
+      const u = await client._send('GET', '/api/hardware/live', undefined, undefined, 'json');
+      const ms = loadMeters(u);
+      meterBox.hidden = !ms.length;
+      meterBox.title = loadDetails(u);
+      meterBox.replaceChildren(...ms.map((m) => h('span', { class: `meter meter-${m.level}`, dataset: { key: m.key } },
+        h('span', { class: 'meter-label' }, m.label),
+        h('span', { class: 'meter-bar' }, h('span', { class: 'meter-fill', style: `width:${Math.max(2, Math.min(100, m.pct))}%` })),
+        h('span', { class: 'meter-val' }, `${m.pct}%`))));
+    } catch { meterBox.hidden = true; }
+  };
+  readLoad();
+  setInterval(readLoad, 3000);
   checkUpdates();
   setInterval(checkUpdates, 5 * 60 * 1000);
   /** @type {any} */ (window).gtwbHealth = health;

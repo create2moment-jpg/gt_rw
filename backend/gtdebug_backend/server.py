@@ -410,6 +410,10 @@ def make_handler(app: App):
                 return self._json({"ok": True, "version": __version__, "schema_version": SCHEMA_VERSION,
                                    "supported_schema_versions": ["1.0", "1.1"],
                                    "runs_dir": app.store.runs_dir, "code": codeversion.status()}, t0=t0)
+            if a == ["hardware", "live"]:   # top-bar CPU / GPU / VRAM meters (hardware/live.py)
+                from .hardware import live as hw_live
+
+                return self._json(hw_live.usage(), t0=t0)
             if a == ["runs"]:
                 return self._json(app.store.list_runs(), t0=t0)
             if a[0] == "runs" and len(a) >= 3:
