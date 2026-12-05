@@ -215,14 +215,46 @@ def _settings_get(key: str, default: Any) -> Any:
         return default
 
 
+def candidates(setting: str | None, reference: str | None, workspace: str | None,
+               env: str | None = None) -> list[str]:
+    """Where config_collection.py may be, in order: the setting, $GTDEBUG_REFERENCE_PATH, the configured reference,
+    and the folders above the workspace (on the GPU machine the workspace may sit inside the reference checkout)."""
+    out: list[str] = []
+    s = (setting or "").strip()
+    if s:
+        out.append(os.path.expanduser(s))
+    for root in (env, reference):
+        if root:
+            out.append(os.path.join(root, DEFAULT_REL))
+    if workspace:
+        cur = Path(workspace).resolve()
+        for parent in list(cur.parents)[:8]:
+            out.append(str(parent / DEFAULT_REL))
+    seen: set[str] = set()
+    return [c for c in out if not (c in seen or seen.add(c))]
+
+
 def for_app(app: Any = None) -> dict[str, Any]:
-    """The configs as the pickers use them: setting / reference path resolved, deprecated ones filtered."""
+    """The configs as the pickers use them: the first existing candidate file, deprecated ones filtered."""
     from .resources.config import reference_root
 
     ws = getattr(app, "workspace_root", None)
-    ref = reference_root(Path(ws)) if ws else reference_root()
-    path = collection_path(_settings_get("configs.collection_path", ""), ref)
+    try:
+        ref = reference_root(Path(ws)) if ws else reference_root()
+    except Exception:
+        ref = None
+    setting = _settings_get("configs.collection_path", "")
+    tried = candidates(setting, ref, ws or str(Path(__file__).resolve().parents[2]),
+                       os.environ.get("GTDEBUG_REFERENCE_PATH"))
+    if (setting or "").strip():
+        path: str | None = tried[0]   # an explicit setting is used as it is (a missing file is reported, not replaced)
+    else:
+        path = next((c for c in tried if os.path.isfile(c)), None)
     res = dict(discover(path))
+    if path is None:
+        res["error"] = ("config_collection.py not found; looked in: " + "; ".join(tried[:6])
+                        + ". Set Settings > Model configs > Config registry file")
+    res["tried"] = tried
     show_dep = bool(_settings_get("configs.show_deprecated", False))
     res["configs"] = [c for c in res["configs"] if show_dep or not c["deprecated"]]
     res["names"] = [c["name"] for c in res["configs"]] or list(FALLBACK)

@@ -249,9 +249,40 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .help::backdrop { background: rgba(0, 0, 0, 0.35); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
 details > summary { cursor: pointer; }
 
-/* Run Control and other forms */
-.lc-field label { color: var(--text); font-weight: 500; }
-.lc-help { color: var(--text-dim); }
+/* Run Control form (calm layout 2026-12-05): label + control, details behind ⓘ, compute in its own box */
+.lc-title { display: flex; align-items: baseline; gap: 10px; }
+.lc-title h3 { margin: 0; font-size: var(--fs-lg); font-weight: 650; }
+.lc-dur { color: var(--text-dim); font-size: var(--fs-xs); }
+.lc-lead { margin: 2px 0 0; color: var(--text-dim); font-size: var(--fs-sm); line-height: 1.4; }
+.lc-about { font-size: var(--fs-xs); color: var(--text-dim); }
+.lc-about summary { color: var(--accent); cursor: pointer; list-style: none; }
+.lc-about summary::-webkit-details-marker { display: none; }
+.lc-about p { margin: 6px 0; line-height: 1.4; }
+.lc-fields { display: grid; gap: 12px; margin-top: 10px; }
+.lc-field { gap: 4px; padding-left: 12px; }
+.lc-label-row { display: flex; align-items: center; gap: 6px; }
+.lc-field label { color: var(--text); font-weight: 500; font-size: var(--fs-sm); }
+.lc-field.changed label { color: var(--text); }
+.lc-i { border: 0; background: transparent; color: var(--text-faint); cursor: pointer; padding: 0 2px; font-size: 13px; line-height: 1;
+  opacity: 0; transition: opacity .12s; }
+.lc-field:hover .lc-i, .lc-i:focus-visible, .lc-i.on { opacity: 1; }
+.lc-i.on { color: var(--accent); }
+@media (hover: none) { .lc-i { opacity: 1; } }
+.lc-help { color: var(--text-dim); font-size: var(--fs-xs); line-height: 1.4; background: var(--fill); border-radius: var(--radius-sm); padding: 6px 8px; }
+.lc-def { font-family: var(--font-ui); color: var(--text-faint); margin-top: 3px; }
+.lc-use-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.lc-compute { margin-top: 14px; border: 0.5px solid var(--border-strong); border-radius: var(--radius); padding: 10px 12px 12px; background: var(--fill); }
+.lc-compute-head { font-weight: 600; font-size: var(--fs-sm); display: flex; gap: 8px; align-items: baseline; margin-bottom: 8px; }
+.lc-compute-sub { font-weight: 400; color: var(--text-faint); font-size: var(--fs-xs); }
+.lc-compute-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px 14px; }
+.lc-compute .lc-field { padding-left: 0; }
+.lc-adv { margin-top: 12px; }
+.lc-adv summary { color: var(--accent); }
+.lc-cfg-info { color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
+.lc-cfg-info.warn { white-space: normal; color: var(--warn); }
+/* on / off options: a switch on the label's row */
+.lc-field.lc-k-bool { grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; }
+.lc-field.lc-k-bool .lc-help, .lc-field.lc-k-bool .lc-save-def { grid-column: 1 / -1; }
 
 /* thin, quiet scrollbars */
 ::-webkit-scrollbar { width: 9px; height: 9px; }

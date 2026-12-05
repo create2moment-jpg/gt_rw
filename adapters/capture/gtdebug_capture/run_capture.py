@@ -727,10 +727,11 @@ def frame_record(raw: dict, gt: list[dict], ego_pose: list, level: str, source_f
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    if args.no_model:  # sensor export through the data module only (no checkpoint, no hooks)
+    probe = bool(getattr(args, "print_eval_batch", False))   # run_parallel --parallel auto: config only, then exit
+    if args.no_model and not probe:  # sensor export through the data module only (no checkpoint, no hooks)
         from .sensor_export import export_main
         return export_main(args)
-    if not args.checkpoint and not args.random_weights:
+    if not args.checkpoint and not args.random_weights and not probe:
         raise SystemExit("--checkpoint is required (or --random_weights for plumbing tests)")
     xflags = flags_from_args(args)  # schema 1.3 explain flags (all off unless requested)
     hook_level = effective_level(args.level)

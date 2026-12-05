@@ -22,9 +22,12 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py`,
 - **Runs survive a workbench restart.** Each run gets its own process group and session; the list is rebuilt from the
   run folders. Stop sends Ctrl-C to the group (a validation still writes its report), SIGTERM after `STOP_GRACE_S`
   (default 20 s), then SIGKILL, and records `exit_code` 143 if the script did not.
-- **Batch size and data workers, your defaults** (2026-12-05). Every form that runs the model shows **Batch size
-  (sequences at once)** (Evaluate a checkpoint: auto or 1-32 captures side by side) and **Data workers per capture**
-  (evaluate, validate, sensor export). Try values on a run; **Save as my default** under a field stores it in
+- **Calm form** (2026-12-05): each command shows its title and one line; the rest is under **About this command**.
+  Fields show a label and a control; ⓘ (on hover) explains the field and names its default; a blue dot marks a value
+  that differs from the default; on / off options are switches; rarely needed options sit under **More options**.
+- **Batch size and data workers, your defaults** (2026-12-05). The **Compute** box of Evaluate a checkpoint and of
+  the sensor exports holds **Batch size** (auto or 1-32 sequences side by side, merged into one run) and **Data
+  workers**; Validate a checkpoint has data workers only (its stages run one capture at a time). Try values on a run; **Save as my default** under a field stores it in
   **Settings > Compute**, and every form starts from it from then on (the default line says "(Settings)"). Form
   defaults: Settings (when you changed it) > `commands/env.local.sh` > the script's default. Settings > Compute
   also holds the GPU / RAM per capture that auto uses.

@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import time
 import unittest
+from pathlib import Path
 
 from gtdebug_backend import configs as C
 from gtdebug_backend.ext import launcher as XL
@@ -92,6 +93,22 @@ class DiscoverTests(unittest.TestCase):
         self.assertEqual(C.collection_path(" /x/cc.py ", "/ref"), "/x/cc.py")
         self.assertEqual(C.collection_path("", "/ref"), os.path.join("/ref", C.DEFAULT_REL))
         self.assertIsNone(C.collection_path("", None))
+
+
+class LookupTests(unittest.TestCase):
+    def test_workspace_inside_the_reference_finds_the_registry_above_it(self):
+        ref = Path(tmpdir())
+        f = ref / C.DEFAULT_REL
+        f.parent.mkdir(parents=True)
+        f.write_text(SOURCE, encoding="utf-8")
+        ws = ref / "tmp" / "gt_rw"
+        ws.mkdir(parents=True)
+        tried = C.candidates("", str(ref / "tmp" / "gt_rw"), str(ws))   # a wrong reference path, as on the A6000
+        self.assertEqual(tried[0], str(ws / C.DEFAULT_REL))
+        self.assertIn(str(f), tried)
+        self.assertEqual(next(c for c in tried if os.path.isfile(c)), str(f))
+        self.assertEqual(C.candidates("/x/cc.py", None, None)[0], "/x/cc.py")
+        self.assertEqual(len(C.candidates("", "/r", None, "/r")), 1)                           # no duplicates
 
 
 class CatalogTests(unittest.TestCase):

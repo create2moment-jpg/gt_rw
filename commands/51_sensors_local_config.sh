@@ -17,5 +17,7 @@ if [ "${SENSOR_WORKERS:-0}" != "0" ]; then set -- "$@" --num_workers "$SENSOR_WO
 KEY="sensors|local|$CONFIG|split=${LOCAL_SPLIT:-TINY_VAL}|root=${LOCAL_DATA_ROOT:-config}"
 KEY="$KEY|seq=${SENSOR_SEQUENCES:-all}|frames=${SENSOR_FRAMES:-20}"
 KEY="$KEY|args=$(printf '%s ' "$@" | sed 's/--run_id [^ ]* //')|$(capture_version)"
+# batch size: sequences exported side by side (own share of the recordings each), merged into one run
+CAPTURE_PARALLEL="${SENSOR_PARALLEL:-auto}"
 export_or_reuse "$KEY" "$RUN_ID" "$@"
 echo "open it: sh commands/60_workbench.sh   then the Sensor Player tab, run $EXPORT_RUN_ID"

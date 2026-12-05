@@ -201,12 +201,10 @@ export function mount(root, ctx) {
         }));
       if (cur) { ts.lastPreset = ts.lastPreset || {}; ts.lastPreset[c.id] = cur; }
       return h('div', { class: 'lc-field', dataset: { name: p.name } },
-        h('label', { for: id }, 'Use'), seg, pick,
-        h('div', { class: 'lc-help' }, cur ? 'The preset decides config, data and split; switch to Config to choose them yourself.'
-          : 'Choose any config below, or switch to Preset for a fixed set-up.'));
+        h('div', { class: 'lc-label-row' }, h('label', { for: id }, 'Use')), h('div', { class: 'lc-use-row' }, seg, pick));
     }
     if (p.kind === 'bool') {
-      input = h('input', { id, type: 'checkbox', checked: v[p.name] === '1', onchange: (/** @type {Event} */ e) => set(/** @type {HTMLInputElement} */ (e.target).checked ? '1' : '') });
+      input = h('input', { id, type: 'checkbox', role: 'switch', class: 'sx-switch', checked: v[p.name] === '1', onchange: (/** @type {Event} */ e) => set(/** @type {HTMLInputElement} */ (e.target).checked ? '1' : '') });
     } else if (p.kind === 'choice') {
       input = h('select', { id, class: 'select', value: v[p.name] || p.default || '', onchange: (/** @type {Event} */ e) => set(/** @type {HTMLSelectElement} */ (e.target).value) },
         (p.choices || []).map((/** @type {string} */ x) => h('option', { value: x }, x)));
@@ -227,10 +225,18 @@ export function mount(root, ctx) {
       if (listId) input = h('span', null, input, h('datalist', { id: listId }, p.choices.map((/** @type {string} */ x) => h('option', { value: x }))));
       if (p.kind === 'config' && cat.configs && cat.configs.error) input = h('span', null, input, h('div', { class: 'lc-cfg-info warn' }, `config list: ${cat.configs.error}`));
     }
-    return h('div', { class: 'lc-field', dataset: { name: p.name } },
-      h('label', { for: id }, p.label, p.required ? h('span', { class: 'lc-req' }, ' *') : null),
-      input,
-      h('div', { class: 'lc-help' }, p.help || '', p.default ? h('span', { class: 'lc-def' }, `${p.help ? ' · ' : ''}default ${p.default} (${p.default_source})`) : null),
+    // calm form (2026-12-05): label + control; the explanation and the default are one click away (ⓘ)
+    ts.help = ts.help || {};
+    const hasHelp = !!(p.help || p.default);
+    const open = !!ts.help[`${c.id}.${p.name}`];
+    const info = hasHelp ? h('button', { type: 'button', class: `lc-i ${open ? 'on' : ''}`, 'aria-expanded': open ? 'true' : 'false',
+      'aria-label': `About ${p.label}`, title: 'What is this?' }, 'ⓘ') : null;
+    const helpBox = h('div', { class: 'lc-help', hidden: !open }, p.help || '',
+      p.default ? h('div', { class: 'lc-def' }, `Default ${p.default} (${p.default_source === 'script' ? 'built in' : p.default_source})`) : null);
+    if (info) info.addEventListener('click', () => { ts.help[`${c.id}.${p.name}`] = !open; renderForm(); });
+    const head = h('div', { class: 'lc-label-row' },
+      h('label', { for: id }, p.label, p.required ? h('span', { class: 'lc-req' }, ' *') : null), info);
+    return h('div', { class: `lc-field lc-k-${p.kind}`, dataset: { name: p.name } }, head, input, helpBox,
       p.setting ? saveDefault(p, v) : null);
   };
 
@@ -278,16 +284,28 @@ export function mount(root, ctx) {
     if (!c) { formHost.append(empty('No commands found', 'commands/ is missing in this workspace')); return; }
     const v = initialValues(c, ts.values[c.id]);
     ts.values[c.id] = v;
-    const basic = c.params.filter((p) => !p.advanced);
+    // Compute box: batch size first, then workers; rarely changed compute knobs stay under More options
+    const compute = c.params.filter((p) => !!/** @type {any} */ (p).setting && !p.advanced)
+      .sort((a, b) => Number(b.kind === 'parallel') - Number(a.kind === 'parallel'));
+    const basic = c.params.filter((p) => !p.advanced && !/** @type {any} */ (p).setting);
     const adv = c.params.filter((p) => p.advanced);
+    const dot = c.description.indexOf('. ');
+    const lead = dot > 0 ? c.description.slice(0, dot + 1) : c.description;
+    const rest = dot > 0 ? c.description.slice(dot + 2) : '';
     const busy = busyGpu(runsData ? runsData.runs : []);
     const startBtn = h('button', { class: 'btn btn-primary', disabled: !cat.can_launch, title: cat.can_launch ? `runs commands/${c.script}` : cat.reason, onclick: () => start(c, v) }, '▶ Start');
     clear(previewHost);
     put(formHost,
-      h('div', { class: 'lc-desc' }, h('strong', null, c.title), ' — ', c.description),
-      h('div', { class: 'lc-needs' }, needsText(c.needs).map((n) => badge(n, 'neutral')), c.duration ? badge(c.duration, 'neutral', 'typical duration') : null,
-        h('span', { class: 'lc-script mono' }, `commands/${c.script}`)),
-      ...basic.map((p) => field(p, v, c)),
+      h('div', { class: 'lc-title' }, h('h3', null, c.title), c.duration ? h('span', { class: 'lc-dur' }, c.duration) : null),
+      h('p', { class: 'lc-lead' }, lead),
+      h('details', { class: 'lc-about' }, h('summary', null, 'About this command'),
+        rest ? h('p', null, rest) : null,
+        h('div', { class: 'lc-needs' }, needsText(c.needs).map((n) => badge(n, 'neutral')),
+          h('span', { class: 'lc-script mono' }, `commands/${c.script}`))),
+      h('div', { class: 'lc-fields' }, ...basic.map((p) => field(p, v, c))),
+      compute.length ? h('div', { class: 'lc-compute' },
+        h('div', { class: 'lc-compute-head' }, 'Compute', h('span', { class: 'lc-compute-sub' }, 'your defaults: Settings › Compute')),
+        h('div', { class: 'lc-compute-grid' }, ...compute.map((p) => field(p, v, c)))) : null,
       adv.length ? h('details', { class: 'lc-adv' }, h('summary', null, 'More options'), adv.map((p) => field(p, v, c))) : null,
       busy && c.needs.includes('gpu') ? h('div', { class: 'lc-warn' }, `GPU busy: ${busy.title} is running (${busy.name}). Starting another GPU command asks first.`) : null,
       h('div', { class: 'lc-row' }, startBtn,

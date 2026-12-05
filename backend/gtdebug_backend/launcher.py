@@ -97,7 +97,7 @@ SETTINGS: list[dict] = [   # W25 declarations (settings/registry.py DECLARING_MO
      "group": "compute", "label": "RAM per capture (auto)",
      "description": "What auto reckons one capture needs in main memory (model + data pipeline).", "owner": _OWNER},
 ]
-PARAM_SETTINGS = {"EVAL_PARALLEL": "compute.batch", "EVAL_WORKERS": "compute.workers", "VAL_WORKERS": "compute.workers",
+PARAM_SETTINGS = {"EVAL_PARALLEL": "compute.batch", "SENSOR_PARALLEL": "compute.batch", "EVAL_WORKERS": "compute.workers", "VAL_WORKERS": "compute.workers",
                   "SENSOR_WORKERS": "compute.workers", "EVAL_VRAM_PER_CAPTURE_MB": "compute.vram_per_capture_mb",
                   "EVAL_RAM_PER_CAPTURE_MB": "compute.ram_per_capture_mb"}
 
@@ -147,9 +147,12 @@ _P_SHA = Param("SPLIT_SHA", "Split SHA(s)", "sha", "",
                help="optional: only recordings of these Loomy split SHAs (split_hash, as in the Loomy browser); "
                     "comma-separated, full SHA or a unique prefix of >= 7 characters; empty = the whole split")
 LEVELS = ("explain", "detailed", "standard", "minimal", "full")
-_P_SWORK = Param("SENSOR_WORKERS", "Data workers per capture", "int", "0",
+_P_SPAR = Param("SENSOR_PARALLEL", "Batch size", "parallel", "auto", choices=PARALLEL_CHOICES,
+                help="exports that run side by side, each on its own share of the recordings, merged into one run; "
+                     "auto = the config's eval batch size within free RAM / GPU memory and the sequences asked for")
+_P_SWORK = Param("SENSOR_WORKERS", "Data workers", "int", "0",
                  help="DataLoader workers (W33): frames are kept in sequence order; try 8 on the A6000 for remote data")
-_P_VWORK = Param("VAL_WORKERS", "Data workers per capture", "int", "0",
+_P_VWORK = Param("VAL_WORKERS", "Data workers", "int", "0",
                  help="DataLoader workers of every capture (W33); 0 and 8 must give identical bundles (S2 equivalence)")
 _MODEL = ("model_env",)
 _GPU = ("gpu", "model_env", "checkpoint")
@@ -158,10 +161,12 @@ CATALOG: tuple[Command, ...] = (
     Command("sensors_remote", "52_sensors_remote_config.sh", "Sensor data, remote", "Sensor data (no checkpoint)",
             "Export real sensor data (cameras, lidar, radar, labels, ego motion) through the config's data pipeline "
             "from the remote dataset (use_local_dataset=False). An identical earlier export is reused.",
-            (_P_CONFIG, _P_RSPLIT, _P_SEQ, _P_FRAMES, _P_SHA, _P_FORCE, _P_SWORK, _P_PY, _P_HB), _MODEL, "minutes", "player"),
+            (_P_CONFIG, _P_RSPLIT, _P_SEQ, _P_FRAMES, _P_SHA, _P_FORCE, _P_SPAR, _P_SWORK, _P_PY, _P_HB), _MODEL, "minutes",
+            "player"),
     Command("sensors_local", "51_sensors_local_config.sh", "Sensor data, local", "Sensor data (no checkpoint)",
             "The same from the config's local dataset (use_local_dataset=True) or another local root.",
-            (_P_CONFIG, _P_LSPLIT, _P_LROOT, _P_SEQ, _P_FRAMES, _P_SHA, _P_FORCE, _P_SWORK, _P_PY, _P_HB), _MODEL, "minutes",
+            (_P_CONFIG, _P_LSPLIT, _P_LROOT, _P_SEQ, _P_FRAMES, _P_SHA, _P_FORCE, _P_SPAR, _P_SWORK, _P_PY, _P_HB), _MODEL,
+            "minutes",
             "player"),
     Command("sensors_stdlib", "50_sensors_local_stdlib.sh", "Sensor data, test data (no torch)",
             "Sensor data (no checkpoint)",
@@ -216,10 +221,10 @@ CATALOG: tuple[Command, ...] = (
              Param("EVAL_LEVEL", "Capture level", "choice", "explain", choices=LEVELS,
                    help="explain: everything the FP Backtrace and Sparse Internals need; detailed / standard: "
                         "smaller and faster"),
-             Param("EVAL_WORKERS", "Data workers per capture", "int", "0",
+             Param("EVAL_WORKERS", "Data workers", "int", "0",
                    help="DataLoader workers (W33): frames are kept in sequence order; try 8 on the A6000 for remote "
                         "data (the timing lines in the log show whether the GPU waits for data)"),
-             Param("EVAL_PARALLEL", "Batch size (sequences at once)", "parallel", "auto", choices=PARALLEL_CHOICES,
+             Param("EVAL_PARALLEL", "Batch size", "parallel", "auto", choices=PARALLEL_CHOICES,
                    help="captures at once on the GPU, each on its own share of the recordings, merged into one run at "
                         "the end. auto = the config's eval batch_size_val (GT configs: 8 sequences side by side, as "
                         "the reference evaluates), lowered to the free GPU memory, RAM and the number of sequences; "

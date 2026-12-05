@@ -288,7 +288,8 @@ span.rs-crit { color: var(--err); }
 .lc-cfg-star[aria-pressed="true"] { color: var(--accent); }
 .lc-cfg-info { font-size: var(--fs-xs); color: var(--text-dim); overflow-wrap: anywhere; }
 .lc-cfg-info.warn { color: var(--warn, #b7791f); }
-.lc-field.changed label::after { content: ' (changed)'; font-size: var(--fs-xs); }
+.lc-field.changed label::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--accent); margin: 0 6px 1px -12px; vertical-align: middle; }
 .lc-req { color: var(--err); }
 .lc-help { font-size: var(--fs-xs); color: var(--text-faint); line-height: 1.35; }
 .lc-def { font-family: var(--font-mono); }
