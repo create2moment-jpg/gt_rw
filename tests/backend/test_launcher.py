@@ -361,7 +361,7 @@ class EvalAndSplits(unittest.TestCase):
         self.assertEqual(len(pre["labels"]), len(pre["choices"]))
         hidden = {c["id"] for c in cat["commands"] if c["hidden"]}
         self.assertEqual(hidden, {"quick_trifocal_remote", "quick_trifocal_local", "full_trifocal_remote", "stage_rerun",
-                                  "quick_gt_testdata", "full_gt_remote", "dry_run_trifocal"})
+                                  "quick_gt_testdata", "full_gt_remote", "dry_run_trifocal", "update"})
 
     def test_validation_captures_listed_and_linked(self):
         root = fake_workspace()

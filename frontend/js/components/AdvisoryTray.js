@@ -44,8 +44,9 @@ export function mountHealth(host, bannerHost, ctx, hooks) {
     bannerHost.textContent = '';
     bannerHost.append(
       h('strong', null, 'The workbench was updated on disk but still runs the old version'), `${ver}. `,
-      'The page is new, Run Control and the server are not yet. Restart the workbench: ',
-      h('code', null, 'sh commands/05_update.sh'), ' (or Ctrl-C in its window, then ', h('code', null, 'sh commands/70_session.sh workbench'), '), then reload this page.');
+      'The page is new, Run Control and the server are not yet. ',
+      h('button', { type: 'button', class: 'btn btn-sm btn-primary', onclick: () => { ctx.tabState('settings').cat = 'update'; ctx.bus.emit('settings-open', 'update'); ctx.navigate('settings'); } }, 'Open Software Update'),
+      ' to restart it, or in a terminal: ', h('code', null, 'sh commands/05_update.sh'), '.');
     bannerHost.hidden = false;
   };
   /** @type {any[]} */ let backendItems = [];

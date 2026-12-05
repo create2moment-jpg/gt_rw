@@ -86,6 +86,11 @@ fi
 say "5/5 workbench"
 _name="${GTWB_SESSION:-gtwb}"
 _restarted=0
+if [ "${GTWB_LAUNCHED_BY:-}" = "workbench" ]; then
+  echo "started from the workbench: it restarts itself (Settings > Software Update > Restart workbench)"
+  UPDATE_RESTART=0
+  _restarted=2
+fi
 if [ "${UPDATE_RESTART:-1}" = "1" ]; then
   if command -v tmux >/dev/null 2>&1 && tmux has-session -t "$_name" 2>/dev/null \
      && tmux list-windows -t "$_name" -F '#W' 2>/dev/null | grep -qx workbench; then
@@ -98,7 +103,7 @@ if [ "${UPDATE_RESTART:-1}" = "1" ]; then
 fi
 if [ "$_restarted" = "1" ]; then
   echo "workbench restarted with the new code; reload the browser page"
-elif [ "${UPDATE_RESTART:-1}" = "1" ]; then
+elif [ "$_restarted" = "0" ] && [ "${UPDATE_RESTART:-1}" = "1" ]; then
   echo "no workbench in the session '$_name'. Start it: sh commands/70_session.sh workbench"
   echo "(a workbench started with 60_workbench.sh in a terminal: stop it with Ctrl-C and start it again)"
 fi

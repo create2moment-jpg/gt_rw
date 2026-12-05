@@ -350,6 +350,10 @@ CATALOG: tuple[Command, ...] = (
             "Copies the reference's 20-frame Loomy test data into the workspace (the source is only read).",
             (Param("LOCAL_DATA_ROOT", "Copy to", "path", _TESTDATA, help="destination folder (created)"), _P_HB),
             (), "seconds"),
+    Command("update", "05_update.sh", "Update the workbench", "Setup and checks",
+            "git pull, clean caches, uv sync (Settings > Software Update starts it and then restarts the workbench).",
+            (Param("UPDATE_STASH", "Put local edits aside during the pull (--autostash)", "bool", "0"),),
+            (), "seconds to minutes", hidden=True),
     Command("list_stages", "90_list_stages.sh", "List validation stages", "Setup and checks",
             "The validation stages, their checks and time estimates.", (_P_HB,), (), "seconds"),
 )

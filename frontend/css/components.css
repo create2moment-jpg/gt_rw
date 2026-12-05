@@ -407,6 +407,19 @@ html.page-hidden .spinner, html.page-hidden .pbar-fill { animation-play-state: p
 .sx-chev.open { transform: rotate(90deg); }
 .sx-adv-n { font-weight: 400; color: var(--text-dim); font-size: 12px; }
 .sx-file { color: var(--text-faint); font-size: 11px; text-align: center; margin-top: 18px; }
+/* Settings > Software Update (tabs/settings_update.js) */
+.up-hero { padding: 16px 16px 10px; }
+.up-hero-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 14px; align-items: center; }
+.up-badge { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; color: #fff; font-size: 22px; font-weight: 700; }
+.up-title { font-size: 16px; font-weight: 650; }
+.up-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.up-foot { margin-top: 10px; padding-top: 8px; border-top: 0.5px solid var(--border); font-size: 12px; }
+.up-warn { color: var(--warn); }
+.up-log { margin: 0; padding: 10px 14px; max-height: 320px; overflow: auto; font: 11.5px/1.45 var(--font-mono); white-space: pre-wrap; }
+.up-commit .sx-label { font-size: 12.5px; }
+.sx-badge.up-dot { background: var(--accent); color: #fff; }
+.sx-item.on .sx-badge.up-dot { background: rgba(255, 255, 255, 0.28); }
+@container (max-width: 600px) { .up-hero-row { grid-template-columns: auto minmax(0, 1fr); } .up-actions { grid-column: 1 / -1; justify-content: flex-start; } }
 @container (max-width: 600px) {
   .sx-row { grid-template-columns: minmax(0, 1fr); }
   .sx-ctl { justify-content: flex-start; flex-wrap: wrap; }

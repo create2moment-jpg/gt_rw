@@ -204,6 +204,9 @@ How to integrate: [../integration_package/README.md](../integration_package/READ
   Run Control "Head-only re-run" re-runs only the head with presets or What-if interventions (features/head_only_rerun.md).
 - Settings redesigned like System Settings (sidebar, categories, everyday vs Advanced, inline controls); My configs
   (`configs.favorites`, star in every Config picker) (2026-12-05).
+- Software Update in the GUI (2026-12-05): top-bar badge, Settings > Software Update (new commits, local changes,
+  Update now = 05_update.sh as a job, Restart = server re-exec), stale-code banner. Verified end to end on Linux in
+  throwaway clones (fetch, update job, stale, restart, new commit running).
 - Compute defaults (Settings > Compute: batch size, data workers, memory per capture) fill every Run Control form;
   "Save as my default" next to the fields (2026-12-05). Validation still runs one capture at a time (no batch).
 - Validate a checkpoint (`24_validate.sh`): a config OR a preset (trifocal / GT, remote / local), never both; the

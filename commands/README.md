@@ -6,6 +6,11 @@ with `sh` (or directly), never with `python`.
 
 ## Updating the workspace
 
+From the workbench: **Settings > Software Update** (an "Update" badge appears in the top bar of every tab when new
+commits wait). It lists the new commits and your local changes, **Update now** runs this script as a Run Control
+job (log on the page), **Restart workbench** restarts the server in place; the page reloads by itself. Same rules as
+Run Control (Linux, workbench on 127.0.0.1). From a terminal:
+
 ```sh
 sh commands/05_update.sh          # git pull, clean Python caches, uv sync, restart the workbench
 ```

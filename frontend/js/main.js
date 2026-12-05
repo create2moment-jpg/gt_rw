@@ -8,6 +8,7 @@ import { h, clear, debounce, isAbortError } from './core/util.js';
 import { createStore } from './core/store.js';
 import { startRouter } from './core/router.js';
 import { bus } from './core/events.js';
+import { badgeState } from './tabs/update_logic.js';
 import { frameList, stepFrame, modelInfo } from './core/frameIndex.js';
 import { SPEEDS, PlayMeter, RENDER_TIMEOUT_MS, playInterval, waitRendered } from './core/playback.js';
 import { carrySelection, linkFromDetection, linkFromQuery } from './core/selection.js';
@@ -157,6 +158,9 @@ async function boot() {
   const themeBtn = h('button', { class: 'btn btn-icon', title: 'Toggle theme (t)', 'aria-label': 'Toggle theme' }, '◐');
   const helpBtn = h('button', { class: 'btn btn-icon', title: 'Keyboard shortcuts (?)', 'aria-label': 'Keyboard shortcuts' }, '?');
   const healthSlot = h('span', { class: 'health-slot' });
+  // Software Update (ext/update.py): a badge in every tab when new commits wait or a restart is pending
+  const updateBtn = h('button', { class: 'update-pill', hidden: true, type: 'button',
+    onclick: () => { ctx.tabState('settings').cat = 'update'; bus.emit('settings-open', 'update'); ctx.navigate('settings'); } });
   const btn = (/** @type {string} */ label, /** @type {string} */ title, /** @type {() => void} */ fn) => h('button', { class: 'btn btn-icon', title, 'aria-label': title, onclick: fn }, label);
 
   topbar.append(
@@ -182,7 +186,7 @@ async function boot() {
     h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'score≥'), scoreInput),
     h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'dist<'), distInput),
     h('span', { class: 'spacer' }),
-    modeBadge, themeBtn, helpBtn,
+    updateBtn, modeBadge, themeBtn, helpBtn,
   );
   const progressBar = new ProgressBar(topbar, { bus, store, before: modeBadge, enabled: () => settings.get('appearance.progress_bar', true) !== false });
   void progressBar;
@@ -684,6 +688,22 @@ async function boot() {
   settings.on('advanced.request_timeout_s', (_k, v) => { client.requestTimeoutS = Number(v); });
   settings.on('player.play_speed', (_k, v) => { speedSel.value = String(v); });
   const health = mountHealth(healthSlot, banner, ctx, { reloadView: () => showTab(store.getState().tab) });
+  // Software Update status: at start and every 5 minutes (the backend fetches the remote itself, in the background)
+  const checkUpdates = async () => {
+    if (client.mode !== 'api') return;
+    try {
+      const st = await client._send('GET', '/api/x/update/status', undefined, undefined, 'json');
+      const b = badgeState(st);
+      updateBtn.hidden = !b.show;
+      updateBtn.textContent = b.text;
+      updateBtn.title = b.title;
+      updateBtn.dataset.kind = b.kind || '';
+      bus.emit('update-status', st);
+    } catch { updateBtn.hidden = true; }
+  };
+  bus.on('update-check', () => { checkUpdates(); });
+  checkUpdates();
+  setInterval(checkUpdates, 5 * 60 * 1000);
   /** @type {any} */ (window).gtwbHealth = health;
   // frame-switch timing (frame change -> 'frame-rendered' of that frame)
   store.subscribe((s) => { if (s.run && s.seq) monitor.frameRequested(`${s.run}/${s.seq}/${s.frame}`); }, (s) => [s.run, s.seq, s.frame]);

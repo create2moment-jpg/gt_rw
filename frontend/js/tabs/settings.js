@@ -14,6 +14,9 @@ import { h, clear, debounce, downloadBlob } from '../core/util.js';
 import { settings, parseInput, sourceText } from '../core/settings.js';
 import { empty, errorBox } from '../components/ui.js';
 import * as SL from './settings_logic.js';
+import { bus } from '../core/events.js';
+import { renderUpdate } from './settings_update.js';
+import { badgeState } from './update_logic.js';
 
 /** @param {HTMLElement} root @param {import('./registry.js').AppContext} ctx */
 export function mount(root, ctx) {
@@ -24,6 +27,7 @@ export function mount(root, ctx) {
   ts.adv = ts.adv || {};                   // category -> Advanced card open
   ts.info = ts.info || {};                 // key -> details open
   /** @type {string[]} */ let configNames = [];
+  /** @type {any} */ let updateSt = null;   // Software Update status (top bar check, bus 'update-status')
 
   const searchIn = /** @type {HTMLInputElement} */ (h('input', { type: 'search', class: 'sx-search', placeholder: 'Search', value: ts.q, 'aria-label': 'Search settings' }));
   const nav = h('nav', { class: 'sx-nav', 'aria-label': 'Settings categories' });
@@ -191,7 +195,13 @@ export function mount(root, ctx) {
     const curRun = ctx.store.getState().run;
     if (ts.scope === 'run' && !curRun) ts.scope = 'all';
     const side = SL.sidebar(rows);
-    if (!side.some((c) => c.id === ts.cat) && side.length) ts.cat = side[0].id;
+    if (ts.cat !== 'update' && !side.some((c) => c.id === ts.cat) && side.length) ts.cat = side[0].id;
+    const ub = badgeState(updateSt);
+    nav.append(h('button', { type: 'button', class: `sx-item ${!ts.q && ts.cat === 'update' ? 'on' : ''}`, 'aria-current': !ts.q && ts.cat === 'update' ? 'page' : null,
+      onclick: () => { ts.cat = 'update'; ts.q = ''; searchIn.value = ''; render(); pane.scrollTop = 0; } },
+    h('span', { class: 'sx-ico', style: 'background:#0a84ff' }, '↓'), h('span', { class: 'sx-item-t' }, 'Software Update'),
+    ub.show ? h('span', { class: 'sx-badge up-dot', title: ub.title }, ub.kind === 'restart' ? '↻' : String(updateSt.behind)) : null));
+    nav.append(h('div', { class: 'sx-sep' }));
     const changed = rows.filter((r) => r.modified).length;
     if (changed) {
       nav.append(h('button', { type: 'button', class: `sx-item ${ts.q === 'changed' ? 'on' : ''}`, onclick: () => { ts.q = ts.q === 'changed' ? '' : 'changed'; searchIn.value = ts.q; render(); } },
@@ -207,6 +217,10 @@ export function mount(root, ctx) {
     if (doc.user_file_error) pane.append(errorBox(new Error(doc.user_file_error)));
     if ((doc.declaration_errors || []).length) pane.append(h('div', { class: 'note warn' }, `declaration errors: ${doc.declaration_errors.map((/** @type {any} */ e) => `${e.module}: ${e.error}`).join('; ')}`));
 
+    if (!ts.q && ts.cat === 'update') {
+      renderUpdate(pane, ctx, () => render());
+      return;
+    }
     if (ts.q) {   // search results across every category
       const hits = SL.search(rows, ts.q);
       pane.append(h('header', { class: 'sx-head' }, h('h2', null, ts.q === 'changed' ? 'Changed by you' : 'Search'),
@@ -256,5 +270,8 @@ export function mount(root, ctx) {
     if (!root.contains(a) || !a || a.tagName === 'BUTTON' || a.getAttribute('role') === 'switch') render();
   });
   const unsub = ctx.store.subscribe(() => render(), (s) => [s.run]);
-  return { unmount() { off(); unsub(); } };
+  const offSt = bus.on('update-status', (/** @type {any} */ st) => { updateSt = st; render(); });
+  bus.emit('update-check');   // the sidebar badge of Software Update
+  const offOpen = bus.on('settings-open', (/** @type {any} */ cat) => { ts.cat = String(cat); ts.q = ''; searchIn.value = ''; render(); });
+  return { unmount() { off(); unsub(); if (typeof offSt === 'function') offSt(); if (typeof offOpen === 'function') offOpen(); } };
 }

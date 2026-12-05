@@ -22,6 +22,13 @@ tab (W25, `docs/architecture/SETTINGS_DIAGNOSTICS_TRAINING_PROBE_DESIGN.md`).
 5. **All runs / This run** (top right of Evaluation): per-run overrides of the open run.
 6. Bottom of the sidebar: **Export… / Import…** (JSON, no data), **Re-detect hardware**, **Reset all…** (asks twice).
 
+**Software Update** (top of the sidebar): the version this workbench runs and its branch, the new commits on the
+upstream branch (checked every 30 min in the background, **Check now** at once), your local changes (kept; "Put my
+edits aside" pulls with `--autostash`), **Update now** (`commands/05_update.sh` as a Run Control job, log on the page)
+and **Restart workbench** (the server re-executes itself; runs in Run Control keep going; the page reloads when it is
+back). An **Update · N** badge (or **Restart**) in the top bar of every tab leads here. Backend: `ext/update.py`
+(`/api/x/update/status|run|restart`); starting needs Linux and a loopback-bound workbench, like Run Control.
+
 **My configs** (Model Configs, `configs.favorites`): configs you use often appear first in every Config picker of
 Run Control. Add one with the ☆ next to the picker, or type it here (suggestions from config_collection.py).
 
