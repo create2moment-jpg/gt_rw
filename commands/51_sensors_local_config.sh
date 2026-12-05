@@ -19,5 +19,7 @@ KEY="$KEY|seq=${SENSOR_SEQUENCES:-all}|frames=${SENSOR_FRAMES:-20}"
 KEY="$KEY|args=$(printf '%s ' "$@" | sed 's/--run_id [^ ]* //')|$(capture_version)"
 # batch size: sequences exported side by side (own share of the recordings each), merged into one run
 CAPTURE_PARALLEL="${SENSOR_PARALLEL:-auto}"
-export_or_reuse "$KEY" "$RUN_ID" "$@"
+if export_or_reuse "$KEY" "$RUN_ID" "$@"; then _erc=0; else _erc=$?; fi
+if [ -z "$EXPORT_RUN_ID" ]; then exit "$_erc"; fi
 echo "open it: sh commands/60_workbench.sh   then the Sensor Player tab, run $EXPORT_RUN_ID"
+exit "$_erc"

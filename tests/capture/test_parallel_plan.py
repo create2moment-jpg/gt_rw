@@ -21,7 +21,9 @@ def test_auto_parallel_takes_the_config_batch_and_the_machine_limits():
     assert n == 3 and "free GPU memory" in why[-1]
     n, why = PP.auto_parallel(8, avail_ram_mb=20000, ram_per_mb=6000)
     assert n == 3 and "RAM" in why[-1]
-    assert PP.auto_parallel(8, sequences=2)[0] == 2                    # never more processes than sequences
+    assert PP.auto_parallel(8, sequences=2)[0] == 1                    # few sequences: one capture, no split
+    assert PP.auto_parallel(8, sequences=8)[0] == 2                    # at least 4 sequences per capture
+    assert PP.auto_parallel(8, sequences=40)[0] == 8
     assert PP.auto_parallel(8, free_vram_mb=100, vram_per_mb=3000)[0] == 1
     assert PP.auto_parallel(8, free_vram_mb=46000, avail_ram_mb=200000)[0] == 8   # A6000: the batch fits
 
@@ -53,8 +55,10 @@ def _part(root: Path, run: str, seqs: dict[str, int], shard: str, *, head: bool 
     (d / "_env" / "timing.json").write_text("{}")
     (d / "progress.json").write_text(json.dumps({"state": state}))
     (d / "manifest.json").write_text(json.dumps({
-        "schema": "gtdebug.artifact", "run_id": run, "source": {"kind": "capture", "shard": shard},
-        "model": {"classes": ["a", "b"] if shard == "0/2" else ["a", "b", "id_2"], "notes": [f"note {shard}"]},
+        "schema": "gtdebug.artifact", "run_id": run,
+        "model": {"classes": ["a", "b"] if shard == "0/2" else ["a", "b", "id_2"],
+                  "notes": [{"id": "N1", "level": "info", "text": "same in every part"}]},
+        "source": {"kind": "capture", "shard": shard, "notes": f"note {shard}"},
         "sequences": [{"id": s, "name": f"rec_{s}", "frames": [{"index": i, "timestamp_ns": i} for i in range(n)]}
                       for s, n in seqs.items()]}), encoding="utf-8")
     return d
@@ -70,7 +74,8 @@ def test_merge_parts_joins_sequences_and_removes_the_parts(tmp_path):
     assert m["run_id"] == "r"
     assert [s["id"] for s in m["sequences"]] == ["s1", "s2", "s1_p1"]
     assert m["model"]["classes"] == ["a", "b", "id_2"]                       # the widest class list
-    assert m["model"]["notes"][0].startswith("merged from 2") and "[p1] note 1/2" in m["model"]["notes"]
+    assert m["model"]["notes"][0]["id"] == "PARALLEL" and all(isinstance(n, dict) for n in m["model"]["notes"])
+    assert "[p1] note 1/2" in m["source"]["notes"]
     assert m["source"]["parallel"]["parts"][1]["shard"] == "1/2" and m["source"]["shard"] is None
     renamed = json.loads((tmp_path / "r" / "frames" / "s1_p1" / "000000.json").read_text())
     assert renamed["seq_id"] == "s1_p1" and renamed["tensors"] == "tensors/s1_p1/000000.bin"
@@ -109,7 +114,7 @@ def test_run_parallel_auto_probes_the_batch_and_merges(tmp_path):
     env = dict(os.environ, GTDEBUG_PARALLEL_CHILD="fake_capture", GTDEBUG_RUNS_ROOT=str(root),
                PYTHONPATH=os.pathsep.join([str(tmp_path), ADAPTERS]))
     r = subprocess.run([sys.executable, "-B", "-m", "gtdebug_capture.run_parallel", "--parallel", "auto", "--",
-                        "--run_id", "ev", "--sequences", "2"], capture_output=True, text=True, env=env, timeout=120)
+                        "--run_id", "ev", "--sequences", "8"], capture_output=True, text=True, env=env, timeout=120)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "auto: 2 capture(s): config eval batch_size_val = 4" in r.stdout
     assert "merged 2 parts into artifacts/runs/ev: 2 sequences, 2 frames" in r.stdout
@@ -132,3 +137,28 @@ def test_head_input_layout_helpers(tmp_path):
     assert HI.saved_frames(tmp_path) == {"s1": [0, 1, 2], "s2": [0]}
     assert (HI.read_manifest(tmp_path) or {}).get("frames") == 4
     assert HI.frame_path(tmp_path, "s1", 7).name == "000007.pt"
+
+
+def test_run_parallel_merges_what_finished_when_a_capture_fails(tmp_path):
+    """A failed part no longer loses the others: they are merged, the run is marked failed, the exit code says so."""
+    root = tmp_path / "artifacts" / "runs"
+    root.mkdir(parents=True)
+    (tmp_path / "fake_capture.py").write_text(
+        "import json, os, sys\nfrom pathlib import Path\nargs = sys.argv[1:]\n"
+        "shard = args[args.index('--shard') + 1]; rid = args[args.index('--run_id') + 1]\n"
+        "if shard.startswith('1/'):\n    print('no recordings in this shard'); sys.exit(3)\n"
+        "d = Path(os.environ['GTDEBUG_RUNS_ROOT']) / rid; sid = 'seq' + shard[0]\n"
+        "(d / 'frames' / sid).mkdir(parents=True)\n"
+        "(d / 'frames' / sid / '000000.json').write_text(json.dumps({'seq_id': sid}))\n"
+        "(d / 'manifest.json').write_text(json.dumps({'run_id': rid, 'source': {'shard': shard}, 'model': {'notes': []},"
+        " 'sequences': [{'id': sid, 'frames': [{'index': 0}]}]}))\n", encoding="utf-8")
+    env = dict(os.environ, GTDEBUG_PARALLEL_CHILD="fake_capture", GTDEBUG_RUNS_ROOT=str(root),
+               PYTHONPATH=os.pathsep.join([str(tmp_path), ADAPTERS]))
+    r = subprocess.run([sys.executable, "-B", "-m", "gtdebug_capture.run_parallel", "--parallel", "2", "--",
+                        "--run_id", "ev", "--sequences", "8"], capture_output=True, text=True, env=env, timeout=120)
+    assert r.returncode == 3, r.stdout + r.stderr
+    assert "1 of 2 capture(s) failed: ev_p1" in r.stdout and "(incomplete: a capture failed)" in r.stdout
+    m = json.loads((root / "ev" / "manifest.json").read_text())
+    assert [s["id"] for s in m["sequences"]] == ["seq0"]
+    assert m["model"]["notes"][0]["text"].startswith("Incomplete: failed parallel captures ev_p1")
+    assert json.loads((root / "ev" / "progress.json").read_text())["state"] == "failed"

@@ -774,7 +774,7 @@ async function boot() {
     } catch { return; }
     updateTopbar();
     if (e && e.run && runs.some((x) => x.run_id === e.run && !x.error)) store.set({ run: e.run, ...(e.tab ? { tab: e.tab } : {}) });
-    else if (e && e.run) bus.emit('toast', { kind: 'warn', message: `run ${e.run} is not in the workbench's runs folder` });
+    else if (e && e.run) bus.emit('toast', { kind: 'warn', message: `Run ${e.run} does not exist (yet): the export probably failed or is still running. Its log in Run Control says why.` });
   });
 
   // ---------------- keyboard ----------------

@@ -249,9 +249,18 @@ export_or_reuse() {
     EXPORT_RUN_ID="$_old"
     return 0
   fi
-  capture "$@"
+  EXPORT_RUN_ID=""
+  if capture "$@"; then _crc=0; else _crc=$?; fi   # set -e: a failed capture must still be reported below
+  if [ ! -f "$WS/artifacts/runs/$_new/manifest.json" ]; then
+    echo "EXPORT FAILED (exit $_crc): no run artifacts/runs/$_new was written; the lines above say why." | tee -a "$LOG"
+    return "$(( _crc == 0 ? 1 : _crc ))"
+  fi
   printf '%s\n' "$_key" > "$WS/artifacts/runs/$_new/.export_key"
   EXPORT_RUN_ID="$_new"
+  if [ "$_crc" != "0" ]; then
+    echo "EXPORT INCOMPLETE (exit $_crc): artifacts/runs/$_new has what was exported; the lines above say what failed." | tee -a "$LOG"
+    return "$_crc"
+  fi
 }
 
 # same PYTHONPATH the validator gives its children: the reference */src packages + the workspace adapters

@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 MAX_PARALLEL = 16
+MIN_SEQ_PER_CAPTURE = 4   # fewer sequences per process: sharding gains little and a shard may hold none
 VRAM_PER_CAPTURE_MB = 3000
 RAM_PER_CAPTURE_MB = 6000
 SEQ_DIRS = ("frames", "tensors", "images", "head_inputs")
@@ -50,9 +51,12 @@ def auto_parallel(config_batch: int | None, *, sequences: int | None = None, fre
         if fit < n:
             n = fit
             why.append(f"available RAM {avail_ram_mb:.0f} MB / {ram_per_mb:.0f} MB per capture -> {fit}")
-    if sequences is not None and 0 < sequences < n:
-        n = sequences
-        why.append(f"only {sequences} sequence(s) asked for")
+    if sequences is not None and sequences > 0:
+        fit = max(1, sequences // MIN_SEQ_PER_CAPTURE)
+        if fit < n:
+            n = fit
+            why.append(f"{sequences} sequence(s) asked for: at least {MIN_SEQ_PER_CAPTURE} per capture"
+                       + (" (one capture, no split)" if fit == 1 else ""))
     return max(1, n), why
 
 
@@ -138,7 +142,9 @@ def merge_parts(parts: list[Path], dest: Path, run_id: str, *, remove_parts: boo
     dest.mkdir(parents=True)
     base = _read_json(found[0][1] / "manifest.json")
     seqs: list[dict] = []
-    notes: list[str] = []
+    notes: list[dict] = []          # model.notes: schema objects {id, level, text}, kept once
+    seen_notes: set[tuple] = set()
+    free: list[str] = []            # source.notes: the parts' free text, prefixed [p<i>]
     taken: set[str] = set()
     states = []
     shards = []
@@ -148,7 +154,14 @@ def merge_parts(parts: list[Path], dest: Path, run_id: str, *, remove_parts: boo
         shards.append({"part": i, "run_id": m.get("run_id"), "shard": src.get("shard"),
                        "sequences": len(m.get("sequences") or [])})
         for n in (m.get("model") or {}).get("notes") or []:
-            notes.append(f"[p{i}] {n}")
+            obj = n if isinstance(n, dict) else {"id": f"p{i}", "level": "info", "text": str(n)}
+            key = (obj.get("id"), obj.get("text"))
+            if key not in seen_notes:
+                seen_notes.add(key)
+                notes.append(obj)
+        for line in str(src.get("notes") or "").splitlines():
+            if line.strip():
+                free.append(f"[p{i}] {line}")
         with contextlib.suppress(OSError, ValueError):
             states.append((_read_json(p / "progress.json") or {}).get("state"))
         for s in m.get("sequences") or []:
@@ -186,8 +199,10 @@ def merge_parts(parts: list[Path], dest: Path, run_id: str, *, remove_parts: boo
     classes = max(((_read_json(p / "manifest.json").get("model") or {}).get("classes") or [] for _i, p in found),
                   key=len)
     model["classes"] = classes
-    model["notes"] = [f"merged from {len(found)} parallel captures (one shard of the recordings each)", *notes]
-    source = dict(base.get("source") or {}, shard=None, parallel={"parts": shards, "missing": missing})
+    model["notes"] = [{"id": "PARALLEL", "level": "info",
+                       "text": f"Merged from {len(found)} parallel captures (one share of the recordings each)."}, *notes]
+    source = dict(base.get("source") or {}, shard=None, parallel={"parts": shards, "missing": missing},
+                  notes="\n".join([f"merged from {len(found)} parallel captures", *free]))
     manifest = dict(base, run_id=run_id, model=model, source=source, sequences=seqs)
     _write_json(dest / "manifest.json", manifest)
     state = "failed" if missing or any(s == "failed" for s in states) else "finished"

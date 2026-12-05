@@ -315,6 +315,11 @@ def validate_manifest(m: Any, source: str = "manifest.json") -> None:
         fms = model.get("feature_maps", [])
         if not isinstance(fms, list) or not all(isinstance(f, dict) and isinstance(f.get("id"), str) for f in fms):
             p.append("model.feature_maps: expected list of objects with string id")
+        notes = model.get("notes")
+        if isinstance(notes, list) and any(isinstance(n, str) for n in notes):
+            # plain-text notes (merged parallel captures and head-only re-runs of 2026-12-05) read as note objects
+            model["notes"] = [n if not isinstance(n, str) else {"id": f"N{i + 1}", "level": "info", "text": n}
+                              for i, n in enumerate(notes)]
         if not p:
             p.extend(profile_problems(model))  # schema 1.1 additions (slot groups, capabilities, notes)
     seqs = m.get("sequences")

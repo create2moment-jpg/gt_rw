@@ -256,12 +256,15 @@ def run(args: Any, own: Any, src: Path, orig: dict, hm: dict, frames: dict, chan
                                   "config_name": args.config_name, "head_inputs": {k: hm.get(k) for k in (
                                       "frames", "fp16", "dtypes", "checkpoint_sha256")}})
     model = dict(orig.get("model") or {})
-    model["notes"] = [f"head-only re-run of {own.from_run}: " + ("; ".join(desc) or "no changes (parity check)"),
-                      "encoders, data and cameras come from the full run (saved head inputs); only the fusion head "
-                      "and the box decoder ran", *notes]
+    model["notes"] = [{"id": "HEAD-REPLAY", "level": "info",
+                       "text": f"Head-only re-run of {own.from_run}: " + ("; ".join(desc) or "no changes (parity check)")
+                       + ". Encoders, data and cameras come from the full run; only the fusion head and the box "
+                       "decoder ran."}, *[n for n in model.get("notes") or [] if isinstance(n, dict)]]
     if post.get("score_threshold") is not None and any(x["op"] == "score_threshold" for x in norm):
         model["score_threshold"] = float(post["score_threshold"])
     writer.update_model(**model)
+    for note in notes:   # free text (config, overrides): source.notes, as in a capture
+        writer.add_note(str(note))
     top_k = int(post["top_k"]) if any(x["op"] == "top_k" for x in norm) and post.get("top_k") is not None else None
     disabled = set(plan_all["disabled"])
     origin = {s["id"]: s for s in orig.get("sequences") or []}

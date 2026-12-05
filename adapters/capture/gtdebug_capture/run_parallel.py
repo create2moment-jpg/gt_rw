@@ -195,19 +195,43 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[parallel] p{i} exit {rc}: bundle artifacts/runs/{option(x, '--run_id')}", flush=True)
     codes = [128 - rc if rc < 0 else rc for rc in rcs]   # killed by signal s -> 128 + s, like a shell
     bad = [c for c in codes if c != 0]
-    if bad or not a.merge:
-        if bad:
-            print("[parallel] not merged: a capture failed; the part bundles stay as they are", flush=True)
+    if not a.merge:
         return max(bad) if bad else 0
     root = runs_root()
-    try:
-        res = merge_parts([root / str(option(x, "--run_id")) for x in argvs], root / run_id, run_id)
+    parts = [root / str(option(x, "--run_id")) for x in argvs]
+    failed = [p for p, c in zip(parts, codes, strict=True) if c != 0]
+    ok_parts = [p for p, c in zip(parts, codes, strict=True) if c == 0]
+    if failed:
+        print(f"[parallel] {len(failed)} of {n} capture(s) failed: " + ", ".join(p.name for p in failed)
+              + " (their folders stay for their logs)", flush=True)
+    if not any((p / "manifest.json").is_file() for p in ok_parts):
+        print("[parallel] nothing to merge: no capture finished", flush=True)
+        return max(bad) if bad else 1
+    try:   # what finished is merged into one run (marked failed when a part failed)
+        res = merge_parts(ok_parts, root / run_id, run_id)
     except (OSError, ValueError) as e:
         print(f"[parallel] merge failed ({type(e).__name__}: {e}); the part bundles stay as they are", flush=True)
         return 1
+    if failed:
+        _mark_failed(root / run_id, [p.name for p in failed])
     print(f"[parallel] merged {res['parts']} parts into artifacts/runs/{run_id}: {res['sequences']} sequences, "
-          f"{res['frames']} frames", flush=True)
-    return 0
+          f"{res['frames']} frames" + (" (incomplete: a capture failed)" if failed else ""), flush=True)
+    return max(bad) if bad else 0
+
+
+def _mark_failed(run_dir: Path, failed: list[str]) -> None:
+    """A merged run with a failed part: progress state failed (never reused as a finished export) + a note."""
+    with contextlib.suppress(OSError, ValueError):
+        pj = run_dir / "progress.json"
+        prog = json.loads(pj.read_text(encoding="utf-8")) if pj.is_file() else {}
+        prog.update(state="failed", failed_parts=failed)
+        pj.write_text(json.dumps(prog), encoding="utf-8")
+        mf = run_dir / "manifest.json"
+        man = json.loads(mf.read_text(encoding="utf-8"))
+        man.setdefault("model", {}).setdefault("notes", []).insert(0, {
+            "id": "PARALLEL-FAILED", "level": "warn",
+            "text": "Incomplete: failed parallel captures " + ", ".join(failed) + " (their logs: same folders)."})
+        mf.write_text(json.dumps(man, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":
