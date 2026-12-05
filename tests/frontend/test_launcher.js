@@ -67,6 +67,26 @@ export async function register(base) {
     });
   });
 
+  describe('launcher.captures', () => {
+    it('uses the server\'s words, best first', () => {
+      const r = { captures: ['cap_detailed', 'r5_killed'], capture_info: [
+        { name: 'cap_detailed', label: 'Detailed', about: 'richest', opens: 'detections', frames: 12, sequences: 2, state: 'finished' },
+        { name: 'r5_killed', label: 'Interrupted on purpose', about: 'Ctrl-C test', opens: 'detections', frames: 2, sequences: 1, state: 'failed' }] };
+      const c = L.captureChoices(r);
+      expect(c.map((/** @type {any} */ x) => x.label).join()).toBe('Detailed,Interrupted on purpose');
+      expect(L.captureMeta(c[0])).toBe('12 frames · 2 sequences');
+      expect(L.captureMeta(c[1])).toBe('2 frames · 1 sequence · failed');
+    });
+    it('an older server sends names only', () => {
+      const c = L.captureChoices({ captures: ['a_b'] });
+      expect(c.length).toBe(1);
+      expect(c[0].label).toBe('a_b');
+      expect(c[0].opens).toBe('detections');
+      expect(L.captureMeta(c[0])).toBe('');
+      expect(L.captureChoices({}).length).toBe(0);
+    });
+  });
+
   describe('launcher.preset', () => {
     const v = { ...cmd, id: 'validate', params: [
       P({ name: 'VAL_PRESET', kind: 'preset', choices: ['', 'gt_remote'], labels: ['None', 'GT, remote data'], replaces: ['VAL_CONFIG', 'VAL_SPLIT'] }),

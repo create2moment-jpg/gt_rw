@@ -255,6 +255,29 @@ export function runOfJob(runs, name) {
   return (runs || []).find((r) => r.job === id) || null;
 }
 
+/**
+ * The test captures a validation run wrote, best first, in words. Older servers only send the names.
+ * @param {any} r a runs row
+ * @returns {{name: string, label: string, about: string, opens: string, frames: number|null, sequences: number|null, state: string}[]}
+ */
+export function captureChoices(r) {
+  if (Array.isArray(r.capture_info) && r.capture_info.length) {
+    return r.capture_info.map((/** @type {any} */ c) => ({ name: c.name, label: c.label || c.name, about: c.about || '',
+      opens: c.opens || 'detections', frames: typeof c.frames === 'number' ? c.frames : null,
+      sequences: typeof c.sequences === 'number' ? c.sequences : null, state: c.state || '' }));
+  }
+  return (r.captures || []).map((/** @type {string} */ n) => ({ name: n, label: n, about: '', opens: 'detections', frames: null, sequences: null, state: '' }));
+}
+
+/** "12 frames · 2 sequences · failed": what a capture holds. @param {{frames: number|null, sequences: number|null, state: string}} c */
+export function captureMeta(c) {
+  const parts = [];
+  if (c.frames !== null) parts.push(`${c.frames} frame${c.frames === 1 ? '' : 's'}`);
+  if (c.sequences) parts.push(`${c.sequences} sequence${c.sequences === 1 ? '' : 's'}`);
+  if (c.state && c.state !== 'finished') parts.push(c.state);
+  return parts.join(' · ');
+}
+
 export const MY_CONFIGS = '★ My configs';
 
 /**

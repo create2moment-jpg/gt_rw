@@ -11,7 +11,7 @@ import { settings } from '../../core/settings.js';
 import { LauncherApi } from './launcher_api.js';
 import {
   RUN_FILTERS, filterRuns, fmtSize, progressFrac, relTime, sortRuns, statusCounts,
-  busyGpu, changedParams, configInfo, configOptions, defaultValues, fmtDuration, presetLabel, replacedBy, suggestions, formProblems, groupCommands, initialValues, logLineKind, needsText,
+  busyGpu, captureChoices, captureMeta, changedParams, configInfo, configOptions, defaultValues, fmtDuration, presetLabel, replacedBy, suggestions, formProblems, groupCommands, initialValues, logLineKind, needsText,
   progressText, runElapsed, runOfJob, statusInfo, withJobs,
 } from './launcher_logic.js';
 
@@ -461,11 +461,7 @@ export function mount(root, ctx) {
         onchange: (/** @type {Event} */ e) => { if (/** @type {HTMLInputElement} */ (e.target).checked) picked.add(r.name); else picked.delete(r.name); savePicked(); renderRuns(); } }) : null;
       const outputs = [];
       if (r.export_run) outputs.push(icon('▶', `open ${r.export_run} in ${tabName(r.opens)}`, () => openRun(r.export_run, r.opens), 'lc-icon-go'));
-      if ((r.captures || []).length) {
-        outputs.push(h('select', { class: 'select lc-capsel', title: 'open a capture of this validation in the workbench', onclick: (/** @type {Event} */ e) => e.stopPropagation(),
-          onchange: (/** @type {Event} */ e) => { const c = /** @type {HTMLSelectElement} */ (e.target).value; /** @type {HTMLSelectElement} */ (e.target).value = ''; if (c) openCapture(r, c); } },
-        h('option', { value: '' }, `▶ ${r.captures.length} captures`), r.captures.map((/** @type {string} */ c) => h('option', { value: c }, c))));
-      }
+      outputs.push(...captureButtons(r, true));
       const acts = [];
       if (r.rerun && !si.live) acts.push(icon('↻', 'run again with the same options', () => rerunRun(r)));
       if (si.live && !r.is_workbench && r.group) acts.push(icon('■', 'stop (Ctrl-C, then SIGTERM, then SIGKILL)', () => stopRun(r), 'lc-icon-stop'));
@@ -632,15 +628,68 @@ export function mount(root, ctx) {
   const openRun = (run, tab) => { ctx.bus.emit('runs-refresh', { run, tab: tab || 'player' }); };
   /** @param {string} [tab] */
   const tabName = (tab) => ({ player: 'Sensor Player', detections: 'Detections' })[/** @type {'player'} */ (tab || 'player')] || tab || 'Sensor Player';
-  /** A validation capture becomes a workbench run (a link in artifacts/runs), then opens in Detections. @param {any} r @param {string} capture */
-  const openCapture = async (r, capture) => {
+  /** A validation capture becomes a workbench run (a link in artifacts/runs), then opens in its tab. @param {any} r @param {string} capture @param {string} [tab] */
+  const openCapture = async (r, capture, tab) => {
     try {
       const res = await api.openCapture(r.name, capture);
-      toast(`opening ${res.run_id}`);
-      openRun(res.run_id, 'detections');
+      toast(`opening ${res.run_id} in ${tabName(tab || 'detections')}`);
+      openRun(res.run_id, tab || 'detections');
     } catch (err) {
       toast(/** @type {any} */ (err).message, 'error');
     }
+  };
+
+  /**
+   * A validation's test captures: one button opens the best one, a second lists all of them in words. The list is a
+   * popover outside the runs table, so the 2 s refresh of the table cannot close it (the old dropdown closed under
+   * the mouse). @param {any} r @param {boolean} compact
+   */
+  const captureButtons = (r, compact) => {
+    const caps = captureChoices(r);
+    if (!caps.length) return [];
+    const best = caps[0];
+    const stop = (/** @type {Event} */ e) => e.stopPropagation();
+    const go = h('button', { class: compact ? 'lc-icon lc-icon-go lc-capgo' : 'btn btn-sm', type: 'button',
+      title: `open the ${best.label} capture of this validation in ${tabName(best.opens)}${best.about ? `: ${best.about}` : ''}`,
+      onclick: (/** @type {Event} */ e) => { stop(e); openCapture(r, best.name, best.opens); } },
+    compact ? `▶ ${best.label}` : `Open the ${best.label} capture`);
+    if (caps.length === 1) return [go];
+    const more = h('button', { class: compact ? 'lc-icon lc-capmore' : 'btn btn-sm', type: 'button', 'aria-haspopup': 'dialog',
+      title: `all ${caps.length} test captures of this validation, what each is`,
+      onclick: (/** @type {Event} */ e) => { stop(e); capturePopover(r, caps, /** @type {HTMLElement} */ (e.currentTarget)); } },
+    compact ? `+${caps.length - 1}` : `All ${caps.length} captures…`);
+    return [go, more];
+  };
+
+  /** @type {HTMLElement | null} */ let pop = null;
+  const closePop = () => { if (pop) { pop.remove(); pop = null; document.removeEventListener('mousedown', popOutside, true); document.removeEventListener('keydown', popKey, true); } };
+  const popOutside = (/** @type {Event} */ e) => { if (pop && !pop.contains(/** @type {Node} */ (e.target))) closePop(); };
+  const popKey = (/** @type {KeyboardEvent} */ e) => { if (e.key === 'Escape') closePop(); };
+  /** @param {any} r @param {ReturnType<typeof captureChoices>} caps @param {HTMLElement} anchor */
+  const capturePopover = (r, caps, anchor) => {
+    closePop();
+    pop = h('div', { class: 'lc-pop', role: 'dialog', 'aria-label': 'captures of this validation' },
+      h('div', { class: 'lc-pop-head' }, 'Test captures of this validation'),
+      h('div', { class: 'lc-pop-lead' }, 'While it checks the capture tool, a validation writes a few small bundles, one per check (a few frames each). '
+        + 'They are test data, not results; open one to look at it.'),
+      h('div', { class: 'lc-pop-list' }, caps.map((c, i) => h('button', { class: `lc-pop-item ${i === 0 ? 'best' : ''}`, type: 'button',
+        onclick: () => { closePop(); openCapture(r, c.name, c.opens); } },
+      h('div', { class: 'lc-pop-title' }, c.label, i === 0 ? h('span', { class: 'lc-tag' }, 'opens with ▶') : null,
+        h('span', { class: 'lc-pop-tab' }, tabName(c.opens))),
+      c.about ? h('div', { class: 'lc-pop-about' }, c.about) : null,
+      h('div', { class: 'lc-pop-meta mono' }, [c.name, captureMeta(c)].filter(Boolean).join(' · '))))));
+    document.body.append(pop);
+    const a = anchor.getBoundingClientRect();
+    const w = pop.offsetWidth;
+    const hgt = pop.offsetHeight;
+    const left = Math.max(8, Math.min(a.right - w, window.innerWidth - w - 8));
+    const top = a.bottom + 4 + hgt > window.innerHeight - 8 ? Math.max(8, a.top - 4 - hgt) : a.bottom + 4;
+    pop.style.left = `${left}px`;
+    pop.style.top = `${top}px`;
+    document.addEventListener('mousedown', popOutside, true);
+    document.addEventListener('keydown', popKey, true);
+    const first = /** @type {HTMLElement | null} */ (pop.querySelector('.lc-pop-item'));
+    if (first) first.focus();
   };
 
   // ------------------------------------------------------------------ log
@@ -661,7 +710,7 @@ export function mount(root, ctx) {
   const renderLogHead = () => {
     const r = currentRow();
     // rebuilt only when it changes: the 2 s poll must not close the report menu or move a button under the mouse
-    const sig = r ? [r.name, r.status, r.group, r.export_run, r.plan, (r.report_files || []).join('|'), (r.captures || []).join('|')].join(';') : '';
+    const sig = r ? [r.name, r.status, r.group, r.export_run, r.plan, (r.report_files || []).join('|'), JSON.stringify(r.capture_info || r.captures || [])].join(';') : '';
     if (logHead.dataset.sig === sig && logHead.childNodes.length) return;
     logHead.dataset.sig = sig;
     clear(logHead);
@@ -671,11 +720,7 @@ export function mount(root, ctx) {
       r.group ? h('span', { class: 'lc-why' }, ` · group ${r.group}`) : null,
       r.plan ? h('span', { class: 'lc-why', title: 'what the capture will process' }, ` · plan: ${r.plan}`) : null,
       r.export_run ? h('button', { class: 'btn btn-sm', onclick: () => openRun(r.export_run, r.opens) }, `Open ${r.export_run} in ${tabName(r.opens)}`) : null,
-      (r.captures || []).length ? h('select', { class: 'select', title: 'captures of this validation run: open one in the workbench (Detections, FP Backtrace, ...)', onchange: (/** @type {Event} */ e) => {
-        const c = /** @type {HTMLSelectElement} */ (e.target).value;
-        /** @type {HTMLSelectElement} */ (e.target).value = '';
-        if (c) openCapture(r, c);
-      } }, h('option', { value: '' }, `open a capture (${r.captures.length})…`), r.captures.map((/** @type {string} */ c) => h('option', { value: c }, c))) : null,
+      ...captureButtons(r, false),
       (r.report_files || []).length ? h('select', { class: 'select', title: 'validation report files', onchange: (/** @type {Event} */ e) => {
         const p = /** @type {HTMLSelectElement} */ (e.target).value;
         if (p) window.open(api.url('file', { run: r.name, path: p }), '_blank', 'noopener');

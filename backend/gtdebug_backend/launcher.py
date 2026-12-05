@@ -35,6 +35,29 @@ RUN_NAME_RE = re.compile(r"^(\d{8})_(\d{6})_([A-Za-z0-9_.-]{1,80})$")
 VAR_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _EXPORT_RE = re.compile(r"""^\s*export\s+([A-Z][A-Z0-9_]*)=(?:"([^"]*)"|'([^']*)'|([^\s#]*))""")
 MAX_LOG_CHUNK = 256 * 1024
+# The bundles a validation (24_validate.sh) writes while it tests the capture tool on a few frames, in words (owner
+# 2026-12-05: "don't know what multiple captures mean"): name -> (label, what it is, the tab it opens in). They are
+# test bundles of the check, not results; CAPTURE_PREFERENCE picks the one the Open button opens.
+VALIDATION_CAPTURES = {
+    "cap_detailed": ("Detailed", "detections, tracks and GT with per-query scores and memory: the richest everyday "
+                     "capture", "detections"),
+    "cap_standard": ("Standard", "detections, tracks and GT per frame (the everyday capture level)", "detections"),
+    "r0_standard": ("Standard (recorder baseline)", "standard capture the recorder checks compare against",
+                    "detections"),
+    "explain_bf16": ("Explain", "why each detection was made (attribution), at the config's precision", "detections"),
+    "explain_fp32": ("Explain, fp32", "explain level in full precision, deterministic: the reference of the precision "
+                     "check", "detections"),
+    "explain_1v5r": ("Explain, 1v5r config", "explain level on the second (1v5r) config, one sequence", "detections"),
+    "recorder": ("Flight recorder", "explain level, only the frames around trigger events", "detections"),
+    "recorder_1v5r": ("Flight recorder, 1v5r", "recorder on the 1v5r config, without GT", "detections"),
+    "recorder_cap": ("Recorder memory test", "full level with a 50 MB ring buffer, one sequence", "detections"),
+    "patches": ("Camera patches", "detailed level plus image patches around the detections, 5 frames", "detections"),
+    "r1_nomodel": ("Sensor data only", "no model: frames, ego pose and GT", "player"),
+    "r5_killed": ("Interrupted on purpose", "stopped with Ctrl-C after 2 frames to test that a broken capture stays "
+                  "readable", "detections"),
+}
+CAPTURE_PREFERENCE = ("cap_detailed", "cap_standard", "r0_standard", "explain_bf16", "explain_fp32", "recorder",
+                      "patches")
 # POSIX-only APIs, looked up so the module imports (and type-checks) on Windows too, where launching is off
 _killpg = getattr(os, "killpg", None)
 _getpgid = getattr(os, "getpgid", None)
@@ -455,6 +478,7 @@ class Launcher:
         self.jobs: dict[str, Job] = {}
         self.stopping: set[str] = set()
         self._lock = threading.Lock()
+        self._capinfo: dict[str, tuple[float, dict]] = {}   # capture folder -> (manifest mtime, frames / state)
         self.grace_s = float(os.environ.get("STOP_GRACE_S") or self.env_local().get("STOP_GRACE_S") or 20)
 
     # ------------------------------------------------------------ paths
@@ -779,7 +803,11 @@ class Launcher:
                 cand = a or b
                 if cand and os.path.isfile(os.path.join(self.export_runs_dir(), cand, "manifest.json")):
                     row["export_run"] = cand
-        row["captures"] = [c["name"] for c in self.validation_captures(d)]
+        caps = self.validation_captures(d)
+        row["captures"] = [c["name"] for c in caps]
+        row["capture_info"] = [{k: c[k] for k in ("name", "label", "about", "opens", "frames", "sequences", "state")}
+                               for c in caps]
+        row["capture_pick"] = caps[0]["name"] if caps else None
         lj = re.search(r"^launch_job:\s+(\S+)", _read_head(os.path.join(d, "env.txt")), re.M)
         if lj:
             row["job"] = lj.group(1)
@@ -947,8 +975,47 @@ class Launcher:
             if n.startswith(("_", ".")) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,60}", n):
                 continue
             if os.path.isfile(os.path.join(work, n, "manifest.json")):
-                out.append({"name": n, "path": os.path.join(work, n), "work": work})
+                label, about, opens = VALIDATION_CAPTURES.get(n, (n.replace("_", " ").capitalize(), "", "detections"))
+                out.append({"name": n, "path": os.path.join(work, n), "work": work, "label": label, "about": about,
+                            "opens": opens, **self._capture_stats(os.path.join(work, n))})
+        # the one to open first (an everyday level that finished), then the known ones in order, then the rest
+        rank = {n: i for i, n in enumerate(CAPTURE_PREFERENCE)}
+        known = list(VALIDATION_CAPTURES)
+        out.sort(key=lambda c: (c["state"] == "failed" or not c["frames"],
+                                rank.get(c["name"], len(rank)),
+                                known.index(c["name"]) if c["name"] in known else len(known), c["name"]))
         return out
+
+    def _capture_stats(self, path: str) -> dict:
+        """Frames / sequences / state of a capture (cached by the manifest's mtime: the runs list polls)."""
+        man = os.path.join(path, "manifest.json")
+        try:
+            mt = os.path.getmtime(man)
+        except OSError:
+            return {"frames": 0, "sequences": 0, "state": "missing"}
+        hit = self._capinfo.get(path)
+        if hit and hit[0] == mt:
+            return hit[1]
+        frames = seqs = 0
+        state = "finished"
+        try:
+            with open(man, encoding="utf-8") as fh:
+                m = json.load(fh)
+            for s in (m.get("sequences") or []) if isinstance(m, dict) else []:
+                seqs += 1
+                frames += len(s.get("frames") or []) if isinstance(s, dict) else 0
+        except (OSError, ValueError, AttributeError):
+            state = "unreadable"
+        try:
+            with open(os.path.join(path, "progress.json"), encoding="utf-8") as fh:
+                st = (json.load(fh) or {}).get("state")
+            if isinstance(st, str) and st:
+                state = st
+        except (OSError, ValueError, AttributeError):
+            pass
+        info = {"frames": frames, "sequences": seqs, "state": state}
+        self._capinfo[path] = (mt, info)
+        return info
 
     def open_capture(self, name: str, capture: str) -> dict:
         """Make a validation capture a workbench run: a link artifacts/runs/<work folder name>.<capture> -> the

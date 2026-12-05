@@ -392,16 +392,26 @@ class EvalAndSplits(unittest.TestCase):
         root = fake_workspace()
         lc = L.Launcher(root, own_pgid=-1)
         work = os.path.join(root, "artifacts", "runs", "gpuval_20260101T000000")
-        for cap in ("r0_standard", "explain_fp32", "_equiv_standard"):
+        for cap in ("r0_standard", "explain_fp32", "_equiv_standard", "r5_killed"):
             os.makedirs(os.path.join(work, cap))
+            seqs = [] if cap == "r0_standard" else [{"id": 0, "frames": [{"index": 0}, {"index": 1}]}]
             with open(os.path.join(work, cap, "manifest.json"), "w") as f:
-                f.write("{}")
+                json.dump({"sequences": seqs}, f)
+        with open(os.path.join(work, "r5_killed", "progress.json"), "w") as f:
+            json.dump({"state": "failed"}, f)
         d = os.path.join(lc.runs_root(), "20260101_000000_20_quick_trifocal_remote")
         os.makedirs(d)
         with open(os.path.join(d, "log.txt"), "w", encoding="utf-8") as f:
             f.write(f"00:00:00 report folder: {d}/report\n00:00:00 work folder:   {work}\n")
         row = lc.runs()["runs"][0]
-        self.assertEqual(row["captures"], ["explain_fp32", "r0_standard"])    # internal _* left out
+        # internal _* left out; best first: a finished one with frames, then the known order; failed / empty last
+        self.assertEqual(row["captures"], ["explain_fp32", "r0_standard", "r5_killed"])
+        self.assertEqual(row["capture_pick"], "explain_fp32")
+        info = {c["name"]: c for c in row["capture_info"]}
+        self.assertEqual((info["explain_fp32"]["label"], info["explain_fp32"]["frames"], info["explain_fp32"]["sequences"]),
+                         ("Explain, fp32", 2, 1))
+        self.assertEqual(info["r5_killed"]["state"], "failed")
+        self.assertTrue(info["r5_killed"]["about"])
         with self.assertRaises(NotFound):
             lc.open_capture(row["name"], "_equiv_standard")
         if not POSIX:
