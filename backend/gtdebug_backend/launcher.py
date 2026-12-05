@@ -97,6 +97,13 @@ SETTINGS: list[dict] = [   # W25 declarations (settings/registry.py DECLARING_MO
      "group": "compute", "label": "RAM per capture (auto)",
      "description": "What auto reckons one capture needs in main memory (model + data pipeline).", "owner": _OWNER},
 ]
+# Form memory (owner request 2026-12-05: "keep the checkpoint path so I don't paste it again"): the values used
+# at the last Start, per command, are the form's starting values next time (also after a restart / in another
+# browser); paths, SHAs and runs keep a short list of recent values per field name, shared by every command.
+FORM_MEMORY = "form_memory.json"
+RECENT_KINDS = ("file", "dir", "path", "sha", "run", "config", "sequences")
+RECENT_MAX = 8
+
 PARAM_SETTINGS = {"EVAL_PARALLEL": "compute.batch", "SENSOR_PARALLEL": "compute.batch", "EVAL_WORKERS": "compute.workers", "VAL_WORKERS": "compute.workers",
                   "SENSOR_WORKERS": "compute.workers", "EVAL_VRAM_PER_CAPTURE_MB": "compute.vram_per_capture_mb",
                   "EVAL_RAM_PER_CAPTURE_MB": "compute.ram_per_capture_mb"}
@@ -462,8 +469,51 @@ class Launcher:
         return os.path.join(self.ws, "artifacts", "runs")
 
     # ------------------------------------------------------------ catalog
+    # ------------------------------------------------------------ form memory
+    def _memory_path(self) -> str:
+        return os.path.join(self.runs_root(), "_launcher", FORM_MEMORY)
+
+    def form_memory(self) -> dict:
+        try:
+            with open(self._memory_path(), encoding="utf-8") as fh:
+                mem = json.load(fh)
+        except (OSError, ValueError):
+            mem = {}
+        if not isinstance(mem, dict):
+            mem = {}
+        mem.setdefault("last", {})
+        mem.setdefault("recent", {})
+        return mem
+
+    def remember(self, command_id: str, values: dict) -> None:
+        """Keep the values of a Start: the form's starting values next time and the recent values per field."""
+        c = _BY_ID.get(command_id)
+        if c is None or c.hidden or not isinstance(values, dict):
+            return
+        with self._lock:
+            mem = self.form_memory()
+            last = {}
+            for p in c.params:
+                v = values.get(p.name)
+                if not isinstance(v, str) or any(ch in v for ch in "\0\n\r"):
+                    continue
+                last[p.name] = v
+                v = v.strip()
+                if v and p.kind in RECENT_KINDS:
+                    rec = [x for x in mem["recent"].get(p.name, []) if x != v]
+                    mem["recent"][p.name] = [v, *rec][:RECENT_MAX]
+            mem["last"][command_id] = last
+            path = self._memory_path()
+            with contextlib.suppress(OSError):
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                tmp = path + ".part"
+                with open(tmp, "w", encoding="utf-8") as fh:
+                    json.dump(mem, fh, indent=1)
+                os.replace(tmp, path)
+
     def catalog(self) -> dict:
         env = self.env_local()
+        mem = self.form_memory()
         ok, why = posix_ok()
         cmds = []
         for c in CATALOG:
@@ -479,7 +529,9 @@ class Launcher:
                            "default": from_env if from_env is not None else p.default,
                            "default_source": "Settings" if from_set is not None else
                            "env.local.sh" if from_env is not None else "script",
-                           "setting": PARAM_SETTINGS.get(p.name)})
+                           "setting": PARAM_SETTINGS.get(p.name),
+                           "last": (mem["last"].get(c.id) or {}).get(p.name),
+                           "recent": list(mem["recent"].get(p.name) or [])[:RECENT_MAX] if p.kind in RECENT_KINDS else []})
             cmds.append({"id": c.id, "script": c.script, "title": c.title, "group": c.group,
                          "description": c.description, "needs": list(c.needs), "duration": c.duration,
                          "opens": c.opens, "hidden": c.hidden, "params": ps})
@@ -639,6 +691,7 @@ class Launcher:
                                     env=full_env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                                     start_new_session=True, preexec_fn=_child_setup, close_fds=True)
         job = Job(jid, c.id, c.script, params, proc.pid, time.time(), out_path, proc)
+        self.remember(c.id, values)   # next time the form starts from these values
         with self._lock:
             self.jobs[jid] = job
         threading.Thread(target=self._reap, args=(job,), daemon=True, name=f"launcher-{jid}").start()

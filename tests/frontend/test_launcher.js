@@ -52,6 +52,21 @@ export async function register(base) {
     });
   });
 
+  describe('launcher.memory', () => {
+    const c = { ...cmd, params: [P({ name: 'CK', kind: 'file', default: '', last: '/ck/a.ckpt', recent: ['/ck/a.ckpt', '/ck/b.ckpt'] }),
+      P({ name: 'N', kind: 'int', default: '20' }), P({ name: 'S', kind: 'split', default: 'TEST', choices: ['TEST', 'VAL'], last: 'VAL', recent: [] })] };
+    it('starts from the last Start, Reset goes back to the defaults', () => {
+      expect(JSON.stringify(L.initialValues(c, undefined))).toBe(JSON.stringify({ CK: '/ck/a.ckpt', N: '20', S: 'VAL' }));
+      expect(JSON.stringify(L.initialValues(c, { CK: '/typed.ckpt' }))).toBe(JSON.stringify({ CK: '/typed.ckpt', N: '20', S: 'VAL' }));
+      expect(JSON.stringify(L.defaultValues(c))).toBe(JSON.stringify({ CK: '', N: '20', S: 'TEST' }));
+    });
+    it('suggests recent values first, then the choices', () => {
+      expect(L.suggestions(c.params[0]).join()).toBe('/ck/a.ckpt,/ck/b.ckpt');
+      expect(L.suggestions(c.params[2]).join()).toBe('TEST,VAL');
+      expect(L.suggestions({ recent: ['VAL'], choices: ['TEST', 'VAL'] }).join()).toBe('VAL,TEST');
+    });
+  });
+
   describe('launcher.preset', () => {
     const v = { ...cmd, id: 'validate', params: [
       P({ name: 'VAL_PRESET', kind: 'preset', choices: ['', 'gt_remote'], labels: ['None', 'GT, remote data'], replaces: ['VAL_CONFIG', 'VAL_SPLIT'] }),

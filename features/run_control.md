@@ -22,6 +22,11 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py`,
 - **Runs survive a workbench restart.** Each run gets its own process group and session; the list is rebuilt from the
   run folders. Stop sends Ctrl-C to the group (a validation still writes its report), SIGTERM after `STOP_GRACE_S`
   (default 20 s), then SIGKILL, and records `exit_code` 143 if the script did not.
+- **Form memory** (2026-12-05): Start remembers the values per command (`<command runs>/_launcher/form_memory.json`,
+  on the workbench machine): next time, also after a restart or in another browser, the form opens with them (ⓘ shows
+  "Last run: …"). Paths, split SHAs, configs, runs and sequences offer the last 8 values in their dropdown, shared by
+  every command (a checkpoint used in Evaluate is offered in What-if and Validate). **Reset** goes back to the
+  defaults (Settings / env.local.sh / built in).
 - **Layout** (2026-12-05): **Start a command** and its **Log** side by side at the top; **Runs** below shows the
   latest 5 (plus anything running and the selected run), **Show all** for the rest; a search or a status filter
   always searches every run.

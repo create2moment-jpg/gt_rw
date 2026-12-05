@@ -25,8 +25,24 @@ export function groupCommands(cmds) {
  */
 export function initialValues(cmd, saved) {
   /** @type {Record<string, string>} */ const out = {};
-  for (const p of cmd.params) out[p.name] = saved && typeof saved[p.name] === 'string' ? saved[p.name] : (p.default ?? '');
+  for (const p of cmd.params) {
+    const last = /** @type {any} */ (p).last;
+    out[p.name] = saved && typeof saved[p.name] === 'string' ? saved[p.name]
+      : typeof last === 'string' ? last : (p.default ?? '');   // the values of the last Start (form memory)
+  }
   return out;
+}
+
+/** The defaults (env.local.sh / Settings / script), not the last run's values: what Reset goes back to. @param {LCommand} cmd */
+export function defaultValues(cmd) {
+  /** @type {Record<string, string>} */ const out = {};
+  for (const p of cmd.params) out[p.name] = p.default ?? '';
+  return out;
+}
+
+/** Suggestions for a text field: recent values first, then the field's own choices, no duplicates. @param {any} p */
+export function suggestions(p) {
+  return [...new Set([...(p.recent || []), ...(p.choices || [])].filter((x) => typeof x === 'string' && x))];
 }
 
 /** Quick checks before asking the backend (which checks everything again). @param {LCommand} cmd @param {Record<string, string>} v */

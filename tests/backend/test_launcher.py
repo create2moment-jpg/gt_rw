@@ -343,6 +343,31 @@ class EvalAndSplits(unittest.TestCase):
         finally:
             R.set_registry(prev)
 
+    def test_form_remembers_the_last_start_and_recent_paths(self):
+        """Owner request 2026-12-05: the checkpoint path (and every other value) is kept for next time."""
+        ws = fake_workspace()
+        shutil.copy(os.path.join(WS, "commands", "25_eval_capture.sh"), os.path.join(ws, "commands"))
+        shutil.copy(os.path.join(WS, "commands", "26_live_server.sh"), os.path.join(ws, "commands"))
+        lc = L.Launcher(ws, own_pgid=-1)
+        lc.remember("eval_capture", {"EVAL_CHECKPOINT_PATH": "/ck/a.ckpt", "EVAL_SEQUENCES": "4", "EVAL_LEVEL": "explain"})
+        lc.remember("eval_capture", {"EVAL_CHECKPOINT_PATH": "/ck/b.ckpt", "EVAL_SEQUENCES": "8"})
+        lc.remember("eval_capture", {"EVAL_CHECKPOINT_PATH": "/ck/a.ckpt", "EVAL_SEQUENCES": "8", "BAD": "x\ny"})
+        lc.remember("update", {"UPDATE_STASH": "1"})                       # hidden commands are not remembered
+        cat = L.Launcher(ws, own_pgid=-1).catalog()                         # a new process: read from disk
+        ev = next(c for c in cat["commands"] if c["id"] == "eval_capture")
+        ck = next(p for p in ev["params"] if p["name"] == "EVAL_CHECKPOINT_PATH")
+        self.assertEqual(ck["last"], "/ck/a.ckpt")
+        self.assertEqual(ck["recent"], ["/ck/a.ckpt", "/ck/b.ckpt"])        # newest first, no duplicates
+        lvl = next(p for p in ev["params"] if p["name"] == "EVAL_LEVEL")
+        self.assertIsNone(lvl["last"])                                      # not given at the last Start
+        self.assertEqual(lvl["recent"], [])                                 # choices need no recent list
+        live = next(c for c in cat["commands"] if c["id"] == "live_server")
+        self.assertEqual(next(p for p in live["params"] if p["name"] == "EVAL_CHECKPOINT_PATH")["recent"][0], "/ck/a.ckpt")
+        self.assertNotIn("update", L.Launcher(ws, own_pgid=-1).form_memory()["last"])
+        for _ in range(12):
+            lc.remember("eval_capture", {"EVAL_CHECKPOINT_PATH": f"/ck/{_}.ckpt"})
+        self.assertEqual(len(lc.form_memory()["recent"]["EVAL_CHECKPOINT_PATH"]), L.RECENT_MAX)
+
     def test_validate_config_or_preset_never_both(self):
         """Owner request 2026-12-05: a preset sets config / data / split; the form's values never reach the script."""
         lc = L.Launcher(WS, own_pgid=-1)

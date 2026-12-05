@@ -11,7 +11,7 @@ import { settings } from '../../core/settings.js';
 import { LauncherApi } from './launcher_api.js';
 import {
   RUN_FILTERS, filterRuns, fmtSize, progressFrac, relTime, sortRuns, statusCounts,
-  busyGpu, changedParams, configInfo, configOptions, fmtDuration, presetLabel, replacedBy, formProblems, groupCommands, initialValues, logLineKind, needsText,
+  busyGpu, changedParams, configInfo, configOptions, defaultValues, fmtDuration, presetLabel, replacedBy, suggestions, formProblems, groupCommands, initialValues, logLineKind, needsText,
   progressText, runElapsed, runOfJob, statusInfo, withJobs,
 } from './launcher_logic.js';
 
@@ -217,14 +217,15 @@ export function mount(root, ctx) {
       input = h('select', { id, class: 'select', value: v[p.name] || '', onchange: (/** @type {Event} */ e) => set(/** @type {HTMLSelectElement} */ (e.target).value) },
         h('option', { value: '' }, runs.length ? 'choose a run…' : 'no exported runs'), runs.map((/** @type {string} */ r) => h('option', { value: r }, r)));
     } else {
-      const listId = p.choices && p.choices.length ? `${id}-list` : null;
+      const sugg = suggestions(p);   // recent values (form memory) + the field's choices
+      const listId = sugg.length ? `${id}-list` : null;
       input = h('input', {
         id, class: 'input', type: 'text', value: v[p.name] ?? '', spellcheck: 'false', list: listId,
         placeholder: p.required ? 'required' : (p.kind === 'sequences' ? 'empty = all sequences' : ''),
         inputmode: p.kind === 'int' ? 'numeric' : null,
         oninput: (/** @type {Event} */ e) => set(/** @type {HTMLInputElement} */ (e.target).value),
       });
-      if (listId) input = h('span', null, input, h('datalist', { id: listId }, p.choices.map((/** @type {string} */ x) => h('option', { value: x }))));
+      if (listId) input = h('span', null, input, h('datalist', { id: listId }, sugg.map((x) => h('option', { value: x }))));
       if (p.kind === 'config' && cat.configs && cat.configs.error) input = h('span', null, input, h('div', { class: 'lc-cfg-info warn' }, `config list: ${cat.configs.error}`));
     }
     // calm form (2026-12-05): label + control; the explanation and the default are one click away (ⓘ)
@@ -234,7 +235,8 @@ export function mount(root, ctx) {
     const info = hasHelp ? h('button', { type: 'button', class: `lc-i ${open ? 'on' : ''}`, 'aria-expanded': open ? 'true' : 'false',
       'aria-label': `About ${p.label}`, title: 'What is this?' }, 'ⓘ') : null;
     const helpBox = h('div', { class: 'lc-help', hidden: !open }, p.help || '',
-      p.default ? h('div', { class: 'lc-def' }, `Default ${p.default} (${p.default_source === 'script' ? 'built in' : p.default_source})`) : null);
+      p.default ? h('div', { class: 'lc-def' }, `Default ${p.default} (${p.default_source === 'script' ? 'built in' : p.default_source})`) : null,
+      typeof p.last === 'string' && p.last !== (p.default ?? '') ? h('div', { class: 'lc-def' }, `Last run: ${p.last || '(empty)'}`) : null);
     if (info) info.addEventListener('click', () => { ts.help[`${c.id}.${p.name}`] = !open; renderForm(); });
     const head = h('div', { class: 'lc-label-row' },
       h('label', { for: id }, p.label, p.required ? h('span', { class: 'lc-req' }, ' *') : null), info);
@@ -311,7 +313,7 @@ export function mount(root, ctx) {
       adv.length ? h('details', { class: 'lc-adv' }, h('summary', null, 'More options'), adv.map((p) => field(p, v, c))) : null,
       busy && c.needs.includes('gpu') ? h('div', { class: 'lc-warn' }, `GPU busy: ${busy.title} is running (${busy.name}). Starting another GPU command asks first.`) : null,
       h('div', { class: 'lc-row' }, startBtn,
-        h('button', { class: 'btn btn-sm', title: 'back to the defaults (env.local.sh / script)', onclick: () => { delete ts.values[c.id]; renderForm(); } }, 'Reset'),
+        h('button', { class: 'btn btn-sm', title: 'back to the defaults (Settings / env.local.sh / built in), not the last run\'s values', onclick: () => { ts.values[c.id] = defaultValues(c); renderForm(); } }, 'Reset'),
         h('button', { class: 'btn btn-sm', title: 'the same run as a terminal command (also checks the options)', onclick: () => preview(c, v) }, 'Terminal command')),
       previewHost);
     markChanged();
