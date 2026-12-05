@@ -46,11 +46,25 @@
 export const SECTIONS = [
   { id: 'run', label: 'Run', emoji: '🚀' },
   { id: 'results', label: 'Results', emoji: '📊' },
-  { id: 'debug', label: 'Debug & explain', emoji: '🔎' },
-  { id: 'model', label: 'Model internals', emoji: '🧠' },
+  { id: 'debug', label: 'Investigate', emoji: '🔎' },
+  { id: 'model', label: 'Inside the model', emoji: '🧠' },
   { id: 'data', label: 'Data', emoji: '🛰️' },
   { id: 'training', label: 'Training', emoji: '📈' },
   { id: 'workbench', label: 'Workbench', emoji: '🧰', bottom: true },
+];
+
+/**
+ * Order inside each sidebar section (2026-12-05 redesign): the way you work, not the order the tabs were built.
+ * Tabs not listed keep their place after the listed ones.
+ */
+export const NAV_ORDER = [
+  'launcher',
+  'overview', 'detections', 'tracking', 'compare', 'recorder',
+  'investigation', 'explain', 'whatif', 'internals', 'insights',
+  'queries', 'learned-vs-tracked', 'microscope', 'attention',
+  'player', 'cohorts',
+  'training', 'trainprobe',
+  'settings', 'resources', 'diagnostics', 'sessions',
 ];
 
 /** @type {TabDef[]} */
@@ -86,7 +100,9 @@ export const TAB_IDS = TABS.map((t) => t.id);
 
 /** Tabs of each section in sidebar order (sections without tabs are left out). @returns {{section: SectionDef, tabs: TabDef[]}[]} */
 export function navSections() {
-  return SECTIONS.map((section) => ({ section, tabs: TABS.filter((t) => t.section === section.id) })).filter((g) => g.tabs.length);
+  const rank = (/** @type {TabDef} */ t) => { const i = NAV_ORDER.indexOf(t.id); return i < 0 ? 1e6 + TABS.indexOf(t) : i; };
+  return SECTIONS.map((section) => ({ section, tabs: TABS.filter((t) => t.section === section.id).sort((a, b) => rank(a) - rank(b)) }))
+    .filter((g) => g.tabs.length);
 }
 export const DEFAULT_TAB = 'overview';
 
