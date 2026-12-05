@@ -4,6 +4,18 @@ POSIX `sh` scripts with the right options. Machine-specific values go in `comman
 git-ignored: copy `commands/env.example.sh` and edit it once. Extra arguments are passed through. Run the scripts
 with `sh` (or directly), never with `python`.
 
+## Updating the workspace
+
+```sh
+sh commands/05_update.sh          # git pull, clean Python caches, uv sync, restart the workbench
+```
+
+It stops when tracked files have local changes (`UPDATE_STASH=1` stashes them; `git stash pop` brings them back),
+pulls fast-forward only (a diverged branch is left alone), removes `__pycache__` / `.pytest_cache` / `.ruff_cache`
+of the code folders (never `artifacts/`, runs, data, settings or `env.local.sh`), runs `uv sync`, and restarts the
+workbench when it runs in the `70_session.sh` session (`UPDATE_RESTART=0` skips). Runs started in Run Control keep
+running. Run it from a terminal, not from Run Control (it restarts the workbench). Then reload the browser page.
+
 ## From the workbench instead of the terminal
 
 Every command here can also be started from the workbench's **Run Control** tab. There you can:

@@ -1,0 +1,91 @@
+#!/usr/bin/env sh
+# Bring this workspace up to date, then restart the workbench so the next page load has every change:
+#   1. refuses when tracked files have local changes (UPDATE_STASH=1 stashes them first, `git stash pop` restores)
+#   2. git pull --ff-only (never merges or rewrites history; on a diverged branch it stops and says so)
+#   3. cleans what an update can leave stale: Python caches (__pycache__, *.pyc, .pytest_cache, .ruff_cache) of the
+#      code folders; never artifacts/, data, run folders, settings or env.local.sh
+#   4. uv sync (the workspace .venv from uv.lock; the model environment with torch is not touched)
+#   5. restarts the workbench when it runs in the tmux / screen session of 70_session.sh (UPDATE_RESTART=0 skips);
+#      runs started from Run Control are separate processes and keep running (background jobs resume)
+# Run it from a terminal (not from Run Control: it restarts the workbench itself):
+#   sh commands/05_update.sh
+WS="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$WS" || exit 1
+if [ -f "$WS/commands/env.local.sh" ]; then . "$WS/commands/env.local.sh"; fi
+say() { printf '\n== %s\n' "$*"; }
+fail() { printf 'update stopped: %s\n' "$*" >&2; exit 2; }
+
+command -v git >/dev/null 2>&1 || fail "git is not installed"
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 || fail "$WS is not a git checkout"
+
+say "1/5 local changes"
+_dirty="$(git status --porcelain --untracked-files=no)"
+if [ -n "$_dirty" ]; then
+  if [ "${UPDATE_STASH:-0}" = "1" ]; then
+    git stash push -m "05_update.sh $(date +%Y%m%d_%H%M%S)" || fail "git stash failed"
+    echo "local changes stashed (restore them later: git stash pop)"
+  else
+    echo "$_dirty"
+    fail "tracked files have local changes (listed above). Commit them, or run UPDATE_STASH=1 sh commands/05_update.sh"
+  fi
+else
+  echo "none"
+fi
+
+say "2/5 git pull"
+_branch="$(git rev-parse --abbrev-ref HEAD)"
+_old="$(git rev-parse --short HEAD)"
+git fetch --prune || fail "git fetch failed (network? credentials?)"
+git rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1 || fail "branch $_branch has no upstream (git branch -u origin/$_branch)"
+git pull --ff-only || fail "the branch has diverged from its upstream; nothing was changed. Look at: git log --oneline --graph -20 --all"
+_new="$(git rev-parse --short HEAD)"
+if [ "$_old" = "$_new" ]; then
+  echo "already up to date ($_new on $_branch)"
+else
+  echo "updated $_old -> $_new on $_branch:"
+  git log --oneline --no-decorate "$_old..$_new" | head -30
+fi
+
+say "3/5 clean caches"
+_n=0
+for _d in backend adapters tools tests frontend commands; do
+  [ -d "$WS/$_d" ] || continue
+  for _c in $(find "$WS/$_d" -type d \( -name __pycache__ -o -name .pytest_cache -o -name .ruff_cache \) -prune -print 2>/dev/null); do
+    rm -rf "$_c" && _n=$((_n + 1))
+  done
+  find "$WS/$_d" -type f -name '*.pyc' -delete 2>/dev/null
+done
+for _c in "$WS/.pytest_cache" "$WS/.ruff_cache"; do
+  if [ -d "$_c" ]; then rm -rf "$_c" && _n=$((_n + 1)); fi
+done
+echo "removed $_n cache folder(s); data, runs and settings untouched"
+
+say "4/5 uv sync"
+if [ ! -f "$WS/pyproject.toml" ]; then
+  echo "no pyproject.toml here: skipped"
+elif command -v uv >/dev/null 2>&1; then
+  uv sync || fail "uv sync failed (see above); the code is updated, the environment is not"
+else
+  echo "uv not found: skipped. Install it (https://docs.astral.sh/uv/) or keep using the existing .venv"
+fi
+
+say "5/5 workbench"
+_name="${GTWB_SESSION:-gtwb}"
+_restarted=0
+if [ "${UPDATE_RESTART:-1}" = "1" ]; then
+  if command -v tmux >/dev/null 2>&1 && tmux has-session -t "$_name" 2>/dev/null \
+     && tmux list-windows -t "$_name" -F '#W' 2>/dev/null | grep -qx workbench; then
+    tmux kill-window -t "$_name:workbench" && sleep 1
+    sh "$WS/commands/70_session.sh" workbench && _restarted=1
+  elif command -v screen >/dev/null 2>&1 && screen -ls 2>/dev/null | grep -q "[.]$_name[[:space:]]"; then
+    echo "the workbench runs in a screen session: restart it there (sh commands/70_session.sh attach, Ctrl-C, then"
+    echo "sh commands/70_session.sh workbench)"
+  fi
+fi
+if [ "$_restarted" = "1" ]; then
+  echo "workbench restarted with the new code; reload the browser page"
+elif [ "${UPDATE_RESTART:-1}" = "1" ]; then
+  echo "no workbench in the session '$_name'. Start it: sh commands/70_session.sh workbench"
+  echo "(a workbench started with 60_workbench.sh in a terminal: stop it with Ctrl-C and start it again)"
+fi
+say "done: $(git rev-parse --short HEAD) on $_branch"
