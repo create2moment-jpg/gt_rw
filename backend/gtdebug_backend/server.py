@@ -32,7 +32,11 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import SCHEMA_VERSION, __version__
+from . import (
+    SCHEMA_VERSION,
+    __version__,
+    codeversion,  # imported at start-up: the snapshot behind /api/health 'code.stale'
+)
 from .analysis import frame_with_analysis, params_from_query
 from .compare import check_same_frames, compare_frame
 from .diagnostics import tier
@@ -405,7 +409,7 @@ def make_handler(app: App):
             if a == ["health"]:
                 return self._json({"ok": True, "version": __version__, "schema_version": SCHEMA_VERSION,
                                    "supported_schema_versions": ["1.0", "1.1"],
-                                   "runs_dir": app.store.runs_dir}, t0=t0)
+                                   "runs_dir": app.store.runs_dir, "code": codeversion.status()}, t0=t0)
             if a == ["runs"]:
                 return self._json(app.store.list_runs(), t0=t0)
             if a[0] == "runs" and len(a) >= 3:

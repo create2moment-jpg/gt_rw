@@ -32,8 +32,22 @@ export function mountHealth(host, bannerHost, ctx, hooks) {
   const wrap = h('div', { class: 'tray' }, dot, chip, trayBtn, panel);
   host.append(wrap);
   const banner = h('div', { class: 'adv-banner', hidden: true, role: 'alert' });
-  void bannerHost;
   document.body.append(banner);
+  // the backend runs older Python than the code on disk (pulled, not restarted): say so until it restarts
+  let staleShown = false;
+  const showStale = (/** @type {any} */ code) => {
+    const stale = !!(code && code.stale);
+    if (!bannerHost || stale === staleShown) return;
+    staleShown = stale;
+    if (!stale) { bannerHost.hidden = true; bannerHost.textContent = ''; return; }
+    const ver = code.running_commit && code.disk_commit && code.running_commit !== code.disk_commit ? ` (running ${code.running_commit}, on disk ${code.disk_commit})` : '';
+    bannerHost.textContent = '';
+    bannerHost.append(
+      h('strong', null, 'The workbench was updated on disk but still runs the old version'), `${ver}. `,
+      'The page is new, Run Control and the server are not yet. Restart the workbench: ',
+      h('code', null, 'sh commands/05_update.sh'), ' (or Ctrl-C in its window, then ', h('code', null, 'sh commands/70_session.sh workbench'), '), then reload this page.');
+    bannerHost.hidden = false;
+  };
   /** @type {any[]} */ let backendItems = [];
   let advisoriesAvailable = true;
   let advisoriesRetryAt = 0;
@@ -62,6 +76,7 @@ export function mountHealth(host, bannerHost, ctx, hooks) {
     try {
       const hl = await ctx.client._send('GET', '/api/health', undefined, undefined, 'json');
       next = poller.record(true, hl);
+      showStale(hl && hl.code);
       if (poller.wantAdvisories(hl) || backendItems.length) await fetchAdvisories();
     } catch {
       next = poller.record(false);

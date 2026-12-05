@@ -1,0 +1,81 @@
+"""Is the running workbench older than its code on disk? (owner report 2026-12-05)
+
+After `git pull` the browser already gets the new page (HTML / CSS / JS are read from disk on every request), but the
+backend process keeps running the Python it loaded at start: Run Control's command list, its options and every API
+stay old until the workbench restarts. That mix is confusing ("I pulled, why is it not there?"). At start-up this
+module records the newest modification time of the backend's own ``*.py`` files and the git commit; ``status()``
+(cached for a few seconds) says ``stale`` once a file on disk is newer, and ``/api/health`` carries it so the page
+can say "restart the workbench to use the update". Stdlib only; never raises.
+"""
+from __future__ import annotations
+
+import os
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+PKG = Path(__file__).resolve().parent
+WS = PKG.parent.parent
+CACHE_S = 10.0
+_lock = threading.Lock()
+_cache: dict[str, Any] = {"at": 0.0, "value": None}
+
+
+def newest_py(root: Path = PKG) -> float:
+    """Newest modification time of the package's .py files (0.0 when none can be read)."""
+    newest = 0.0
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d != "__pycache__" and not d.startswith(".")]
+        for f in filenames:
+            if f.endswith(".py"):
+                try:
+                    newest = max(newest, os.stat(os.path.join(dirpath, f)).st_mtime)
+                except OSError:
+                    continue
+    return newest
+
+
+def git_commit(ws: Path = WS) -> str | None:
+    """The checked-out commit (short), read from .git without running git."""
+    try:
+        gd = ws / ".git"
+        if gd.is_file():   # worktree: "gitdir: <path>"
+            gd = Path(gd.read_text(encoding="utf-8").split(":", 1)[1].strip())
+        head = (gd / "HEAD").read_text(encoding="utf-8").strip()
+        if not head.startswith("ref:"):
+            return head[:7]
+        ref = head.split(":", 1)[1].strip()
+        p = gd / ref
+        if p.is_file():
+            return p.read_text(encoding="utf-8").strip()[:7]
+        packed = gd / "packed-refs"
+        if packed.is_file():
+            for line in packed.read_text(encoding="utf-8").splitlines():
+                if line.endswith(" " + ref):
+                    return line.split()[0][:7]
+    except (OSError, IndexError, ValueError):
+        return None
+    return None
+
+
+STARTED_AT = time.time()
+STARTED_NEWEST = newest_py()
+STARTED_COMMIT = git_commit()
+
+
+def status(now: float | None = None, newest: float | None = None, commit: str | None = None) -> dict:
+    """{stale, running_commit, disk_commit, started}; ``newest`` / ``commit`` are for tests."""
+    t = time.time() if now is None else now
+    if newest is None and commit is None:
+        with _lock:
+            if _cache["value"] is not None and t - _cache["at"] < CACHE_S:
+                return _cache["value"]
+    n = newest_py() if newest is None else newest
+    c = git_commit() if commit is None else commit
+    value = {"stale": bool(n > STARTED_NEWEST + 1.0), "running_commit": STARTED_COMMIT, "disk_commit": c,
+             "started": STARTED_AT}
+    if newest is None and commit is None:
+        with _lock:
+            _cache.update(at=t, value=value)
+    return value
