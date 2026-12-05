@@ -387,5 +387,10 @@ span.rs-crit { color: var(--err); }
 .lc-del-total { font-weight: 600; margin-bottom: 8px; }
 .lc-del-btns { justify-content: flex-end; }
 
-.lc-grid-below { margin-top: var(--gap); }
+.lc-grid-top { margin-bottom: var(--gap); }
+.lc-grid-top > .card { max-width: 480px; }
+.lc-grid-top .lc-log { min-height: 340px; max-height: 70vh; }
+.lc-more { border: 0; background: transparent; color: var(--accent); cursor: pointer; font: inherit; font-size: var(--fs-sm); padding: 0; }
+.lc-more:hover { text-decoration: underline; }
+.lc-foot-acts { display: inline-flex; gap: 12px; align-items: center; }
 .launcher .lc-runs-scroll { max-height: 42vh; }

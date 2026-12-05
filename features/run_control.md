@@ -22,6 +22,9 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py`,
 - **Runs survive a workbench restart.** Each run gets its own process group and session; the list is rebuilt from the
   run folders. Stop sends Ctrl-C to the group (a validation still writes its report), SIGTERM after `STOP_GRACE_S`
   (default 20 s), then SIGKILL, and records `exit_code` 143 if the script did not.
+- **Layout** (2026-12-05): **Start a command** and its **Log** side by side at the top; **Runs** below shows the
+  latest 5 (plus anything running and the selected run), **Show all** for the rest; a search or a status filter
+  always searches every run.
 - **Calm form** (2026-12-05): each command shows its title and one line; the rest is under **About this command**.
   Fields show a label and a control; ⓘ (on hover) explains the field and names its default; a blue dot marks a value
   that differs from the default; on / off options are switches; rarely needed options sit under **More options**.

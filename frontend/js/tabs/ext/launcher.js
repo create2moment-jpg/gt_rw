@@ -21,6 +21,7 @@ import {
 const RUNS_POLL_MS = 2000;
 const LOG_POLL_MS = 1000;
 const MAX_LOG_LINES = 6000;
+const RECENT_RUNS = 5;   // the run history shows this many by default
 /** DOM append without the native 'null' text for skipped parts. @param {HTMLElement} host @param {...(Node | string | null | undefined)} parts */
 const put = (host, ...parts) => host.append(.../** @type {(Node | string)[]} */ (parts.filter((x) => x !== null && x !== undefined)));
 
@@ -77,14 +78,15 @@ export function mount(root, ctx) {
       h('button', { class: 'btn btn-sm', title: 'stop every group marked STALE (leftovers with no real work, e.g. an old heartbeat)', onclick: () => stopStale() }, 'Stop stale leftovers')),
     procPre));
 
-  // the run manager gets the full width; below it the command form and the selected run's log side by side
+  // 2026-12-05: what you do most comes first: start a command and watch its log side by side; the run history
+  // below shows the latest few (all of them on "Show all", a search or a filter)
   const body = h('div', { class: 'tab-body tab-scroll' },
-    card('Runs', h('div', null, runsHead, runsHost, delDialog), { kind: 'observation', subtitle: 'every run folder, started here or in a terminal' }),
-    h('div', { class: 'lc-grid lc-grid-below' },
-      card('Start a command', h('div', null, cmdHost, formHost), { subtitle: 'the same scripts as commands/ in the terminal' }),
+    h('div', { class: 'lc-grid lc-grid-top' },
+      card('Start a command', h('div', null, cmdHost, formHost)),
       h('div', { class: 'lc-right' },
         card('Log', h('div', null, logHead, logPre), { kind: 'observation',
           actions: [h('label', { class: 'lc-check', title: 'keep scrolled to the newest line' }, followBox, ' follow')] }))),
+    card('Runs', h('div', null, runsHead, runsHost, delDialog), { subtitle: 'started here or in a terminal' }),
     procDetails);
   root.append(h('div', { class: 'tab launcher' }, toolbar, body));
 
@@ -413,7 +415,13 @@ export function mount(root, ctx) {
     for (const n of [...unfolded]) if (!all.some((r) => r.name === n)) unfolded.delete(n);
     saveUnfolded();
     foldBtn.toggleAttribute('disabled', unfolded.size === 0);
-    const rows = sortRuns(filterRuns(all, { q: ts.runQ, status: ts.runFilter }), ts.runSort.key, ts.runSort.dir, now);
+    const matching = sortRuns(filterRuns(all, { q: ts.runQ, status: ts.runFilter }), ts.runSort.key, ts.runSort.dir, now);
+    // compact history: the latest RECENT_RUNS plus anything running and the selected run; everything on "Show all",
+    // a search or a filter
+    const compact = !ts.runsAll && !ts.runQ && ts.runFilter === 'all' && matching.length > RECENT_RUNS;
+    const rows = compact
+      ? matching.filter((/** @type {any} */ r, /** @type {number} */ i) => i < RECENT_RUNS || statusInfo(r.status).live || r.name === ts.run)
+      : matching;
     // bulk actions
     clear(bulkHost);
     if (picked.size) {
@@ -483,9 +491,14 @@ export function mount(root, ctx) {
       h('thead', null, h('tr', null, h('th', { class: 'lc-cbox' }, selectable.length ? allBox : null), sortTh('status', 'Status'), sortTh('title', 'Run'),
         sortTh('started', 'Started'), sortTh('time', 'Time'), h('th', null, 'Progress'), h('th', null, 'Open'), h('th', null, ''))),
       h('tbody', null, body.length ? body : h('tr', null, h('td', { colspan: '8', class: 'lc-none' }, 'no run matches the search / filter')))));
+    const more = compact
+      ? h('button', { type: 'button', class: 'lc-more', onclick: () => { ts.runsAll = true; renderRuns(); } }, `Show all ${matching.length} runs`)
+      : (ts.runsAll && !ts.runQ && ts.runFilter === 'all' && matching.length > RECENT_RUNS
+        ? h('button', { type: 'button', class: 'lc-more', onclick: () => { ts.runsAll = false; renderRuns(); } }, 'Show fewer') : null);
     runsHost.append(scroll,
       h('div', { class: 'lc-runs-foot' }, h('span', { class: 'lc-why' }, `${rows.length} of ${all.length} shown${all.length >= ts.runLimit ? ` (newest ${ts.runLimit})` : ''}`),
-        all.length >= ts.runLimit ? h('button', { class: 'btn btn-sm', onclick: () => { ts.runLimit += 100; loadRuns(); } }, 'Load older runs') : null));
+        h('span', { class: 'lc-foot-acts' }, more,
+          all.length >= ts.runLimit && !compact ? h('button', { class: 'btn btn-sm', onclick: () => { ts.runLimit += 100; loadRuns(); } }, 'Load older runs') : null)));
   };
 
   /** Unfolded row: where it lives, how it ended, what it produced, the last lines. @param {any} r @param {number} now */
