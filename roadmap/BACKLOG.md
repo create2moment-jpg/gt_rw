@@ -204,6 +204,8 @@ How to integrate: [../integration_package/README.md](../integration_package/READ
   Run Control "Head-only re-run" re-runs only the head with presets or What-if interventions (features/head_only_rerun.md).
 - Settings redesigned like System Settings (sidebar, categories, everyday vs Advanced, inline controls); My configs
   (`configs.favorites`, star in every Config picker) (2026-12-05).
+- Compute defaults (Settings > Compute: batch size, data workers, memory per capture) fill every Run Control form;
+  "Save as my default" next to the fields (2026-12-05). Validation still runs one capture at a time (no batch).
 - Validate a checkpoint (`24_validate.sh`): a config OR a preset (trifocal / GT, remote / local), never both; the
   six fixed validation entries became presets (2026-12-05).
 - GPU use: `EVAL_PARALLEL=auto` (default) runs the config's eval batch_size_val captures side by side within free VRAM

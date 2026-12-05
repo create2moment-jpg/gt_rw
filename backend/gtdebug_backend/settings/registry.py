@@ -59,6 +59,7 @@ DECLARING_MODULES = (
     "gtdebug_backend.sensors.health",
     "gtdebug_backend.jobs.core",
     "gtdebug_backend.configs",
+    "gtdebug_backend.launcher",
 )
 # hardware (auto) layer: gtdebug_backend.hardware.recommendations() -> {key: {"value", "reason"}} (owned by the
 # hardware module; imported lazily, absent = no layer). Some recommendation keys name a setting differently:
@@ -77,6 +78,7 @@ GROUPS = [
     ("guard", "Guard", "Pressure handling: advise only, or adjust automatically and restore; keys never adjusted."),
     ("server", "Server", "Backend port, workers and start-up."),
     ("model", "Model configs", "Where the config pickers read the model configs from (config_collection.py)."),
+    ("compute", "Compute", "Batch size and data workers of evaluations, validations and exports (Run Control)."),
     ("advanced", "Advanced", "Debug logging, performance overlay, diagnostics window."),
 ]
 GROUP_IDS = [g[0] for g in GROUPS]

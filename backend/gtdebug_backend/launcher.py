@@ -72,6 +72,51 @@ class Command:
 
 
 CONFIGS = ("sparse_detection_temporal_1v5r_loomy_trifocal", "sparse_detection_temporal_ground_truth_loomy")
+PARALLEL_CHOICES = ("auto", "1", "2", "3", "4", "5", "6", "8", "10", "12", "16", "24", "32")
+
+# Compute defaults (owner request 2026-12-05): set once in Settings > Compute (or with "Save as my default" in a
+# Run Control form) and used by every form from then on. Precedence for a form's default:
+# Settings (when you changed it) > commands/env.local.sh > the script's own default.
+_OWNER = "backend/gtdebug_backend/launcher.py (Run Control form defaults)"
+SETTINGS: list[dict] = [   # W25 declarations (settings/registry.py DECLARING_MODULES)
+    {"key": "compute.batch", "type": "enum", "default": "auto", "choices": list(PARALLEL_CHOICES), "group": "compute",
+     "label": "Batch size (sequences at once)",
+     "description": "Captures that run side by side on the GPU, one sequence each (the reference's eval batch_size_val "
+                    "works the same way). auto = the config's eval batch size, lowered to free GPU memory and RAM.",
+     "owner": _OWNER},
+    {"key": "compute.workers", "type": "int", "default": 0, "min": 0, "max": 64, "group": "compute",
+     "label": "Data workers per capture",
+     "description": "DataLoader worker processes that read and decode frames for each capture (0 = in the capture "
+                    "itself). More workers help when the GPU waits for data (remote data); frames stay in order.",
+     "owner": _OWNER},
+    {"key": "compute.vram_per_capture_mb", "type": "int", "default": 3000, "min": 256, "max": 98304, "unit": "MB",
+     "group": "compute", "label": "GPU memory per capture (auto)",
+     "description": "What auto reckons one capture needs on the GPU; lower it to let auto run more captures at once.",
+     "owner": _OWNER},
+    {"key": "compute.ram_per_capture_mb", "type": "int", "default": 6000, "min": 256, "max": 524288, "unit": "MB",
+     "group": "compute", "label": "RAM per capture (auto)",
+     "description": "What auto reckons one capture needs in main memory (model + data pipeline).", "owner": _OWNER},
+]
+PARAM_SETTINGS = {"EVAL_PARALLEL": "compute.batch", "EVAL_WORKERS": "compute.workers", "VAL_WORKERS": "compute.workers",
+                  "SENSOR_WORKERS": "compute.workers", "EVAL_VRAM_PER_CAPTURE_MB": "compute.vram_per_capture_mb",
+                  "EVAL_RAM_PER_CAPTURE_MB": "compute.ram_per_capture_mb"}
+
+
+def setting_default(name: str) -> str | None:
+    """The Settings value for a form parameter, only when you changed it (not the built-in default)."""
+    key = PARAM_SETTINGS.get(name)
+    if key is None:
+        return None
+    try:
+        from .settings.registry import registry
+
+        row = registry().resolve(None).get(key)
+    except Exception:   # settings not available (scripts, tests): fall back to env.local.sh / the script
+        return None
+    if not row or row.get("source") in (None, "default"):
+        return None
+    v = row.get("value")
+    return None if v is None else str(v)
 SPLITS = ("TEST", "VAL", "TRAIN", "TINY_VAL", "TINY_TEST")
 
 _P_CONFIG = Param("SENSOR_CONFIG", "Config", "config", CONFIGS[0], choices=CONFIGS,
@@ -102,9 +147,9 @@ _P_SHA = Param("SPLIT_SHA", "Split SHA(s)", "sha", "",
                help="optional: only recordings of these Loomy split SHAs (split_hash, as in the Loomy browser); "
                     "comma-separated, full SHA or a unique prefix of >= 7 characters; empty = the whole split")
 LEVELS = ("explain", "detailed", "standard", "minimal", "full")
-_P_SWORK = Param("SENSOR_WORKERS", "Data workers", "int", "0", advanced=True,
+_P_SWORK = Param("SENSOR_WORKERS", "Data workers per capture", "int", "0",
                  help="DataLoader workers (W33): frames are kept in sequence order; try 8 on the A6000 for remote data")
-_P_VWORK = Param("VAL_WORKERS", "Data workers", "int", "0", advanced=True,
+_P_VWORK = Param("VAL_WORKERS", "Data workers per capture", "int", "0",
                  help="DataLoader workers of every capture (W33); 0 and 8 must give identical bundles (S2 equivalence)")
 _MODEL = ("model_env",)
 _GPU = ("gpu", "model_env", "checkpoint")
@@ -171,10 +216,10 @@ CATALOG: tuple[Command, ...] = (
              Param("EVAL_LEVEL", "Capture level", "choice", "explain", choices=LEVELS,
                    help="explain: everything the FP Backtrace and Sparse Internals need; detailed / standard: "
                         "smaller and faster"),
-             Param("EVAL_WORKERS", "Data workers", "int", "0",
+             Param("EVAL_WORKERS", "Data workers per capture", "int", "0",
                    help="DataLoader workers (W33): frames are kept in sequence order; try 8 on the A6000 for remote "
                         "data (the timing lines in the log show whether the GPU waits for data)"),
-             Param("EVAL_PARALLEL", "Parallel captures", "parallel", "auto",
+             Param("EVAL_PARALLEL", "Batch size (sequences at once)", "parallel", "auto", choices=PARALLEL_CHOICES,
                    help="captures at once on the GPU, each on its own share of the recordings, merged into one run at "
                         "the end. auto = the config's eval batch_size_val (GT configs: 8 sequences side by side, as "
                         "the reference evaluates), lowered to the free GPU memory, RAM and the number of sequences; "
@@ -417,12 +462,15 @@ class Launcher:
                 continue
             ps = []
             for p in c.params:
-                from_env = env.get(p.name)
+                from_set = setting_default(p.name)
+                from_env = env.get(p.name) if from_set is None else from_set
                 ps.append({"name": p.name, "label": p.label, "kind": p.kind, "required": p.required, "help": p.help,
                            "choices": list(p.choices), "advanced": p.advanced, "labels": list(p.labels),
                            "replaces": list(p.replaces),
                            "default": from_env if from_env is not None else p.default,
-                           "default_source": "env.local.sh" if from_env is not None else "script"})
+                           "default_source": "Settings" if from_set is not None else
+                           "env.local.sh" if from_env is not None else "script",
+                           "setting": PARAM_SETTINGS.get(p.name)})
             cmds.append({"id": c.id, "script": c.script, "title": c.title, "group": c.group,
                          "description": c.description, "needs": list(c.needs), "duration": c.duration,
                          "opens": c.opens, "hidden": c.hidden, "params": ps})
@@ -528,7 +576,8 @@ class Launcher:
             if p.name in replaced:
                 env[p.name] = ""
                 continue
-            raw = values.get(p.name, env_local.get(p.name, p.default))
+            from_set = setting_default(p.name)
+            raw = values.get(p.name, from_set if from_set is not None else env_local.get(p.name, p.default))
             v = self.check_value(p, raw)
             if p.name.startswith("ARG:"):
                 args[int(p.name[4:])] = v

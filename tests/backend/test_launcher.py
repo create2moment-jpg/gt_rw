@@ -309,6 +309,40 @@ class EvalAndSplits(unittest.TestCase):
             with open(os.path.join(WS, "commands", L._BY_ID[cid].script), encoding="utf-8") as f:
                 self.assertIn("SPLIT_SHA", f.read(), cid)
 
+    def test_compute_defaults_come_from_settings_when_changed(self):
+        """Owner request 2026-12-05: batch size / workers chosen once in Settings > Compute fill every form."""
+        from gtdebug_backend.settings import registry as R
+
+        class Stub(R.SettingsRegistry):
+            def __init__(self, rows: dict) -> None:   # no declarations needed: resolve() is answered here
+                self.rows = rows
+
+            def resolve(self, run: str | None = None) -> dict[str, dict]:
+                return self.rows
+
+        prev = R.set_registry(Stub({"compute.batch": {"value": "6", "source": "user"},
+                                    "compute.workers": {"value": 0, "source": "default"}}))
+        try:
+            self.assertEqual(L.setting_default("EVAL_PARALLEL"), "6")
+            self.assertIsNone(L.setting_default("EVAL_WORKERS"))       # not changed: env.local.sh / script decide
+            self.assertIsNone(L.setting_default("EVAL_CONFIG"))        # not a compute parameter
+            ws = fake_workspace('export EVAL_PARALLEL="2"\nexport EVAL_WORKERS="4"\n')
+            shutil.copy(os.path.join(WS, "commands", "25_eval_capture.sh"), os.path.join(ws, "commands"))
+            lc = L.Launcher(ws, own_pgid=-1)
+            ev = next(c for c in lc.catalog()["commands"] if c["id"] == "eval_capture")
+            par = next(p for p in ev["params"] if p["name"] == "EVAL_PARALLEL")
+            self.assertEqual((par["default"], par["default_source"], par["setting"]), ("6", "Settings", "compute.batch"))
+            wk = next(p for p in ev["params"] if p["name"] == "EVAL_WORKERS")
+            self.assertEqual((wk["default"], wk["default_source"]), ("4", "env.local.sh"))   # Settings untouched
+            lc = L.Launcher(WS, own_pgid=-1)
+            ck = os.path.join(WS, "commands", "_common.sh")
+            _c, _a, env = lc.build("eval_capture", {"EVAL_CHECKPOINT_PATH": ck})
+            self.assertEqual(env["EVAL_PARALLEL"], "6")
+            _c, _a, env = lc.build("eval_capture", {"EVAL_CHECKPOINT_PATH": ck, "EVAL_PARALLEL": "3"})
+            self.assertEqual(env["EVAL_PARALLEL"], "3")                  # the form value still wins
+        finally:
+            R.set_registry(prev)
+
     def test_validate_config_or_preset_never_both(self):
         """Owner request 2026-12-05: a preset sets config / data / split; the form's values never reach the script."""
         lc = L.Launcher(WS, own_pgid=-1)

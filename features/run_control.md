@@ -22,6 +22,12 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py`,
 - **Runs survive a workbench restart.** Each run gets its own process group and session; the list is rebuilt from the
   run folders. Stop sends Ctrl-C to the group (a validation still writes its report), SIGTERM after `STOP_GRACE_S`
   (default 20 s), then SIGKILL, and records `exit_code` 143 if the script did not.
+- **Batch size and data workers, your defaults** (2026-12-05). Every form that runs the model shows **Batch size
+  (sequences at once)** (Evaluate a checkpoint: auto or 1-32 captures side by side) and **Data workers per capture**
+  (evaluate, validate, sensor export). Try values on a run; **Save as my default** under a field stores it in
+  **Settings > Compute**, and every form starts from it from then on (the default line says "(Settings)"). Form
+  defaults: Settings (when you changed it) > `commands/env.local.sh` > the script's default. Settings > Compute
+  also holds the GPU / RAM per capture that auto uses.
 - **Validate a checkpoint: a config OR a preset** (2026-12-05). One command replaces the six trifocal / GT
   validation entries and the trifocal dry run. **Use: Config | Preset**: with Config you pick any config (the
   checkpoint follows it: GT configs use `GT_CHECKPOINT_PATH`), data and split; with Preset (Trifocal 1v5r remote /

@@ -230,10 +230,37 @@ export function mount(root, ctx) {
     return h('div', { class: 'lc-field', dataset: { name: p.name } },
       h('label', { for: id }, p.label, p.required ? h('span', { class: 'lc-req' }, ' *') : null),
       input,
-      h('div', { class: 'lc-help' }, p.help || '', p.default ? h('span', { class: 'lc-def' }, `${p.help ? ' · ' : ''}default ${p.default} (${p.default_source})`) : null));
+      h('div', { class: 'lc-help' }, p.help || '', p.default ? h('span', { class: 'lc-def' }, `${p.help ? ' · ' : ''}default ${p.default} (${p.default_source})`) : null),
+      p.setting ? saveDefault(p, v) : null);
+  };
+
+  /**
+   * Compute parameters (batch size, workers, ...) keep a default in Settings > Compute: "Save as my default" stores
+   * the value in the form, and every form starts from it from then on.
+   * @param {any} p @param {Record<string, string>} v
+   */
+  const saveDefault = (p, v) => {
+    const link = h('button', { type: 'button', class: 'lc-save-def', title: `Store in Settings > Compute (${p.setting}); every Run Control form starts from it` }, 'Save as my default');
+    const sync = () => { const x = String(v[p.name] ?? '').trim(); link.hidden = !x || x === String(p.default ?? ''); };
+    link.addEventListener('click', async () => {
+      const x = String(v[p.name] ?? '').trim();
+      const val = /^\d+$/.test(x) && p.setting !== 'compute.batch' ? Number(x) : x;
+      try {
+        await settings.put({ [p.setting]: val });
+        toast(`${p.label}: ${x} is now your default`);
+        await loadCatalog();
+      } catch (err) {
+        toast(`could not save: ${/** @type {any} */ (err).message || err}`, 'error');
+      }
+    });
+    sync();
+    link.dataset.sync = '1';
+    /** @type {any} */ (link)._sync = sync;
+    return link;
   };
 
   const markChanged = () => {
+    formHost.querySelectorAll('.lc-save-def').forEach((el) => { const f = /** @type {any} */ (el)._sync; if (f) f(); });
     const c = selected();
     if (!c) return;
     const v = ts.values[c.id] || initialValues(c, undefined);
