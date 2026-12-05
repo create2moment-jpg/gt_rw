@@ -67,11 +67,35 @@ def topk_set(scores: Sequence[float], k: int) -> set[int]:
     return set(order[:k])
 
 
-def keep_mask(selected: Sequence[int] | None, n: int) -> list[int]:
+def as_int_list(x: Any) -> list[int] | None:
+    """Slot ids from a list, a numpy array or a torch tensor (any shape, e.g. [1, k] with the batch axis) -> a flat
+    list of ints; None stays None. (An array must never be tested with ``x or []``: numpy refuses the truth value of
+    an array with more than one element, owner report 2026-12-05.)"""
+    if x is None:
+        return None
+    if hasattr(x, "detach"):
+        x = x.detach().cpu()
+    if hasattr(x, "tolist"):
+        x = x.tolist()
+    out: list[int] = []
+
+    def walk(v: Any) -> None:
+        if isinstance(v, (list, tuple)):
+            for w in v:
+                walk(w)
+        else:
+            out.append(int(v))
+
+    walk(x)
+    return out
+
+
+def keep_mask(selected: Any, n: int) -> list[int]:
     """``mem.keep``: 1 for slots propagated to the next frame's memory."""
     keep = [0] * n
-    for i in selected or []:
-        keep[int(i)] = 1
+    for i in as_int_list(selected) or []:
+        if 0 <= i < n:
+            keep[i] = 1
     return keep
 
 
@@ -104,21 +128,23 @@ def track_decisions(prev_ids: Sequence[int], post_ids: Sequence[int], prev_misse
     return out
 
 
-def same_set(a: Sequence[int] | None, b: Sequence[int] | None) -> bool | None:
-    if a is None or b is None:
+def same_set(a: Any, b: Any) -> bool | None:
+    la, lb = as_int_list(a), as_int_list(b)
+    if la is None or lb is None:
         return None
-    return sorted(int(x) for x in a) == sorted(int(x) for x in b)
+    return sorted(la) == sorted(lb)
 
 
 def scoring_tensors(*, n: int, rank_ids: Sequence[int], out_ids: Sequence[int], final_scores: Sequence[float],
                     score_threshold: float | None, mem_scores: Sequence[float] | None = None,
                     post_track_ids: Sequence[int] | None = None, num_new: int = 0, prioritise: bool = False,
-                    memory_selected: Sequence[int] | None = None, memory_k: int = 0,
+                    memory_selected: Any = None, memory_k: int = 0,   # list / array / tensor (as_int_list)
                     tim_prev: tuple[Sequence[int], Sequence[int]] | None = None,
                     tim_post: tuple[Sequence[int], Sequence[int]] | None = None) -> tuple[dict, dict]:
     """§2.1 ``post.*`` / ``mem.*`` / ``trk.*`` tensors from lists; returns (tensors, checks)."""
     t: dict[str, tuple] = {}
     checks: dict[str, Any] = {}
+    memory_selected = as_int_list(memory_selected)
     t["post.rank"] = ("i32", ranks_from_sorted_ids(rank_ids, n))
     keep, out_index = topk_keep_and_index(out_ids, n)
     t["post.topk_keep"] = ("u8", keep)

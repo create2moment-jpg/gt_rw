@@ -387,9 +387,19 @@ span.rs-crit { color: var(--err); }
 .lc-del-total { font-weight: 600; margin-bottom: 8px; }
 .lc-del-btns { justify-content: flex-end; }
 
-.lc-grid-top { margin-bottom: var(--gap); }
-.lc-grid-top > .card { max-width: 480px; }
-.lc-grid-top .lc-log { min-height: 340px; max-height: 70vh; }
+/* top: the form on the left, the log fills the rest of the width and the form's height, with its own scrollbars
+   (long lines are not wrapped: scroll sideways like a terminal) */
+.lc-grid.lc-grid-top { display: grid; grid-template-columns: minmax(320px, 440px) minmax(0, 1fr); align-items: stretch;
+  margin-bottom: var(--gap); }
+.lc-grid-top > .card { max-width: none; margin-bottom: 0; }
+/* the log stays in view while the form scrolls (sticky), as tall as the window allows */
+.lc-grid-top > .lc-right { min-width: 0; position: sticky; top: 0; align-self: start;
+  height: calc(100vh - var(--topbar-h) - var(--bottombar-h) - 90px); min-height: 380px; }
+.lc-grid-top > .lc-right > .card { flex: 1; display: flex; flex-direction: column; margin-bottom: 0; min-height: 0; }
+.lc-grid-top > .lc-right > .card > .card-body { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.lc-grid-top > .lc-right > .card > .card-body > div { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.lc-grid-top .lc-log { flex: 1; height: 0; min-height: 340px; max-height: none; overflow: auto; white-space: pre; word-break: normal; }
+@media (max-width: 1000px) { .lc-grid.lc-grid-top { grid-template-columns: minmax(0, 1fr); } .lc-grid-top > .lc-right { position: static; height: 70vh; } }
 .lc-more { border: 0; background: transparent; color: var(--accent); cursor: pointer; font: inherit; font-size: var(--fs-sm); padding: 0; }
 .lc-more:hover { text-decoration: underline; }
 .lc-foot-acts { display: inline-flex; gap: 12px; align-items: center; }

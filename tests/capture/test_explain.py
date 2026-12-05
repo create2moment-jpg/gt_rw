@@ -112,6 +112,25 @@ class ScoringTests(unittest.TestCase):
         self.assertEqual(scoring.kept_by_boost(scores, keep, 2, prioritise=True), [0, 0, 0, 0, 1])
         self.assertEqual(scoring.kept_by_boost(scores, keep, 2, prioritise=False), [0] * 5)
 
+    def test_memory_selection_as_an_array(self):
+        """Owner report 2026-12-05: the hooks give the selected memory slots as an array ([1, k] with the batch
+        axis); 'selected or []' raised 'truth value of an array ... is ambiguous' and stopped the evaluation."""
+        import numpy as np
+
+        sel = np.array([[4, 0]])
+        self.assertEqual(scoring.as_int_list(sel), [4, 0])
+        self.assertEqual(scoring.as_int_list([[1], [2]]), [1, 2])
+        self.assertIsNone(scoring.as_int_list(None))
+        self.assertEqual(scoring.keep_mask(sel, 5), [1, 0, 0, 0, 1])
+        self.assertEqual(scoring.keep_mask(np.array([], dtype=int), 3), [0, 0, 0])
+        self.assertTrue(scoring.same_set(np.array([0, 4]), [4, 0]))
+        t, c = scoring.scoring_tensors(n=5, rank_ids=[0, 1, 2, 3, 4], out_ids=[0, 4], final_scores=[0.9, 0.8, 0.7, 0.2, 1.0],
+                                       score_threshold=0.3, mem_scores=[0.9, 0.8, 0.7, 0.2, 0.1],
+                                       post_track_ids=[-1, 5, -1, -1, 7], num_new=3, prioritise=True,
+                                       memory_selected=sel, memory_k=2)
+        self.assertEqual(t["mem.keep"][1], [1, 0, 0, 0, 1])
+        self.assertTrue(c["mem_boost_verified"])
+
     def test_track_decisions(self):
         prev_ids = [-1, -1, 3, 4, 5, 6]
         post_ids = [-1, 9, 3, 4, -1, 6]
