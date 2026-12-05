@@ -4,6 +4,22 @@
  * (backend ext/update.py, GET /api/x/update/status).
  */
 
+/**
+ * The server answering is older than this page (it was pulled, not restarted): a 404 for the Software Update
+ * extension, or a health answer without the ``code`` field (added together with it). @param {any} err
+ */
+export function isOldServer(err) {
+  if (!err) return false;
+  const msg = String(err.message || err);
+  return err.status === 404 && /no extension 'update'|\/api\/x\/update/.test(msg) || /no extension 'update'/.test(msg);
+}
+
+/** Commands to restart a workbench that cannot restart itself yet. */
+export const RESTART_HELP = [
+  ['In the tmux session (70_session.sh)', 'sh commands/05_update.sh'],
+  ['Started in a terminal (60_workbench.sh)', 'Ctrl-C in that terminal, then: sh commands/60_workbench.sh'],
+];
+
 /** The top-bar badge: hidden, "N new", or "Restart". @param {any} st status (or null) */
 export function badgeState(st) {
   if (!st || !st.available) return { show: false, text: '', title: '' };
@@ -20,6 +36,7 @@ export function badgeState(st) {
  * @returns {{title: string, sub: string, state: 'error' | 'running' | 'restart' | 'update' | 'current' | 'failed'}}
  */
 export function headline(st, job = {}) {
+  if (st && st.old_server) return { title: 'Restart the workbench once', sub: 'This page is newer than the workbench server that answers it: the server was updated on disk but not restarted, so it has no Software Update yet. Restart it once from a terminal (below); after that, updates and restarts work from here.', state: 'restart' };
   if (!st || !st.available) return { title: 'Updates are not available here', sub: (st && st.reason) || 'This workspace is not a git checkout.', state: 'error' };
   if (job.running) return { title: 'Updating…', sub: 'Pulling the new version, cleaning caches and syncing the environment.', state: 'running' };
   if (job.done && job.exit !== 0) return { title: 'The update stopped', sub: 'Nothing was changed where it stopped; the log below says why.', state: 'failed' };

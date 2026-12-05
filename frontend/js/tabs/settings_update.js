@@ -27,7 +27,13 @@ async function load(ctx, fetch) {
     S.err = null;
     bus.emit('update-check');
   } catch (e) {
-    S.err = /** @type {any} */ (e).message || String(e);
+    if (U.isOldServer(e)) {
+      S.st = { available: false, old_server: true };
+      S.err = null;
+    } else {
+      const m = String(/** @type {any} */ (e).message || e);
+      S.err = m.length > 300 ? `${m.slice(0, 297)}…` : m;
+    }
   } finally {
     S.loading = false;
   }
@@ -78,7 +84,9 @@ export function renderUpdate(pane, ctx, rerender) {
       h('div', { class: 'up-actions' }, ...actions)),
     h('div', { class: 'up-foot' }, check,
       st && st.available && !can ? h('span', { class: 'sx-note' }, ` · ${st.reason}. In a terminal on that machine: `, h('code', null, 'sh commands/05_update.sh')) : null),
-    S.err ? h('div', { class: 'sx-err' }, S.err) : null)));
+    S.err ? h('div', { class: 'sx-err' }, S.err) : null,
+    st && st.old_server ? h('div', { class: 'up-restart-help' }, U.RESTART_HELP.map(([where, cmd]) =>
+      h('div', { class: 'sx-row' }, h('div', { class: 'sx-text-col' }, h('div', { class: 'sx-label' }, where), h('div', { class: 'sx-note' }, h('code', null, cmd)))))) : null)));
 
   if (job.id) {
     pane.append(h('section', { class: 'sx-card-wrap' }, h('h3', { class: 'sx-card-title' }, job.running ? 'Updating' : `Update log (exit ${job.exit})`),

@@ -40,13 +40,16 @@ export function mountHealth(host, bannerHost, ctx, hooks) {
     if (!bannerHost || stale === staleShown) return;
     staleShown = stale;
     if (!stale) { bannerHost.hidden = true; bannerHost.textContent = ''; return; }
-    const ver = code.running_commit && code.disk_commit && code.running_commit !== code.disk_commit ? ` (running ${code.running_commit}, on disk ${code.disk_commit})` : '';
+    const ver = code.legacy ? ' (its server predates Software Update)' : code.running_commit && code.disk_commit && code.running_commit !== code.disk_commit ? ` (running ${code.running_commit}, on disk ${code.disk_commit})` : '';
     bannerHost.textContent = '';
     bannerHost.append(
       h('strong', null, 'The workbench was updated on disk but still runs the old version'), `${ver}. `,
       'The page is new, Run Control and the server are not yet. ',
-      h('button', { type: 'button', class: 'btn btn-sm btn-primary', onclick: () => { ctx.tabState('settings').cat = 'update'; ctx.bus.emit('settings-open', 'update'); ctx.navigate('settings'); } }, 'Open Software Update'),
-      ' to restart it, or in a terminal: ', h('code', null, 'sh commands/05_update.sh'), '.');
+      code.legacy ? h('span', null, 'Restart it once from a terminal: ', h('code', null, 'sh commands/05_update.sh'), ' (tmux session) or Ctrl-C + ',
+        h('code', null, 'sh commands/60_workbench.sh'), '. After that, updates work from Settings > Software Update.') :
+      h('span', null,
+        h('button', { type: 'button', class: 'btn btn-sm btn-primary', onclick: () => { ctx.tabState('settings').cat = 'update'; ctx.bus.emit('settings-open', 'update'); ctx.navigate('settings'); } }, 'Open Software Update'),
+        ' to restart it, or in a terminal: ', h('code', null, 'sh commands/05_update.sh'), '.'));
     bannerHost.hidden = false;
   };
   /** @type {any[]} */ let backendItems = [];
@@ -77,7 +80,8 @@ export function mountHealth(host, bannerHost, ctx, hooks) {
     try {
       const hl = await ctx.client._send('GET', '/api/health', undefined, undefined, 'json');
       next = poller.record(true, hl);
-      showStale(hl && hl.code);
+      // a health answer without "code" comes from a server older than this page (pulled, not restarted)
+      showStale(hl && hl.ok && !('code' in hl) ? { stale: true, legacy: true } : hl && hl.code);
       if (poller.wantAdvisories(hl) || backendItems.length) await fetchAdvisories();
     } catch {
       next = poller.record(false);

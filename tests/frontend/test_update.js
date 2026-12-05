@@ -17,6 +17,15 @@ export async function register(base) {
     });
   });
 
+  describe('update.oldserver', () => {
+    it('recognises a server that predates Software Update', () => {
+      expect(U.isOldServer({ status: 404, message: "no extension 'update' (available: [...])" })).toBe(true);
+      expect(U.isOldServer({ status: 500, message: 'boom' })).toBe(false);
+      expect(U.isOldServer(null)).toBe(false);
+      expect(U.headline({ available: false, old_server: true }).title).toBe('Restart the workbench once');
+    });
+  });
+
   describe('update.headline', () => {
     it('follows the state of the checkout and of a running update', () => {
       expect(U.headline(st({})).state).toBe('current');
