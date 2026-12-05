@@ -309,3 +309,15 @@ details > summary { cursor: pointer; }
 .section-title { font-size: var(--fs-sm); color: var(--text); margin: 12px 0 6px; }
 .stat-label { font-size: var(--fs-xs); }
 .lc-group { font-size: var(--fs-xs); color: var(--text-dim); margin: 12px 0 4px; }
+
+/* native dropdown lists (select popups): Chrome on Linux draws them with a light background but takes the text colour
+   from the page, so dark-mode entries came out white on white. Give the list its own colours in both themes. */
+select { color-scheme: dark; }
+[data-theme="light"] select { color-scheme: light; }
+select option, select optgroup { background-color: #2c2c2e; color: #f5f5f7; }
+select optgroup { color: #a1a1a6; font-weight: 600; }
+select option:checked { background-color: #0a84ff; color: #ffffff; }
+select option:disabled { color: #6e6e73; }
+[data-theme="light"] select option, [data-theme="light"] select optgroup { background-color: #ffffff; color: #1d1d1f; }
+[data-theme="light"] select optgroup { color: #6e6e73; }
+[data-theme="light"] select option:checked { background-color: #007aff; color: #ffffff; }
