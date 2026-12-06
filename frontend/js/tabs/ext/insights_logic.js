@@ -201,3 +201,64 @@ export function filterPrompts(lib, f) {
 export function isDeepLink(link) {
   return typeof link === 'string' && /^#\/[a-z-]+(\?|$)/.test(link);
 }
+
+// ---------------------------------------------------------------------------------------------- label review
+
+/** Columns of the review CSV (same as GET /api/x/insights/labels/{run}?format=csv). */
+export const LABEL_CSV_COLUMNS = ['score', 'seq', 'index', 'gt_id', 'track_id', 'cls', 'range_m', 'reasons'];
+
+/**
+ * Review rows (rows of GET /api/x/insights/labels/{run}) with at least one of the chosen reason codes (none chosen =
+ * all) and a score of at least ``minScore``; keeps the backend order (best first).
+ * @param {any[]} rows
+ * @param {{reasons?: Iterable<string> | null, minScore?: number | null}} [f]
+ */
+export function filterLabelRows(rows, f = {}) {
+  const want = new Set(f.reasons || []);
+  const min = Number.isFinite(Number(f.minScore)) ? Number(f.minScore) : 0;
+  return (rows || []).filter((r) => r.score >= min && (!want.size || (r.reasons || []).some((/** @type {any} */ x) => want.has(x.code))));
+}
+
+/**
+ * CSV field: text starting with = + - @ tab or CR gets a leading ' (spreadsheet formula injection; numbers are left
+ * alone, so a track id -1 stays -1); quoted when it holds a comma, quote or line break.
+ * @param {any} v
+ */
+export function csvField(v) {
+  let s = v === null || v === undefined ? '' : String(v);
+  if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+/**
+ * CSV text of review rows: LABEL_CSV_COLUMNS, reasons = codes joined by ';', CRLF line ends (as the backend export).
+ * @param {any[]} rows
+ */
+export function labelsCsv(rows) {
+  const lines = [LABEL_CSV_COLUMNS.join(',')];
+  for (const r of rows || []) {
+    lines.push([r.score, r.seq, r.index, r.gt_id, r.track_id, r.cls_name ?? r.cls, r.range_m,
+      (r.reasons || []).map((/** @type {any} */ x) => x.code).join(';')].map(csvField).join(','));
+  }
+  return `${lines.join('\r\n')}\r\n`;
+}
+
+/**
+ * Reason chips of the review: [{value, label 'code (n)'}] in the order of ``byReason`` (backend: weight order).
+ * @param {Record<string, number> | null | undefined} byReason
+ */
+export function reasonChips(byReason) {
+  return Object.entries(byReason || {}).map(([code, n]) => ({ value: code, label: `${code} (${n})` }));
+}
+
+/**
+ * One-line summary of a review document.
+ * @param {{n_flagged?: number, n_gt?: number, frames_affected?: number} | null | undefined} doc
+ */
+export function labelSummary(doc) {
+  if (!doc) return '';
+  const n = doc.n_flagged || 0;
+  const tot = doc.n_gt || 0;
+  const pct = tot ? ` (${(100 * n / tot).toFixed(1)}%)` : '';
+  return `${n} of ${tot} GT boxes${pct} in ${doc.frames_affected || 0} frames fail a label check`;
+}

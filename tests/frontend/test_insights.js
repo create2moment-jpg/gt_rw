@@ -107,5 +107,59 @@ export async function register(base) {
       expect(calls[1][1].method).toBe('POST');
       expect(JSON.parse(calls[1][1].body)).toEqual({ run: 'r' });
     });
+    it('requests the label review without a row limit', async () => {
+      /** @type {any[]} */ const calls = [];
+      const fake = async (/** @type {string} */ u, /** @type {any} */ o) => { calls.push([u, o]); return /** @type {any} */ ({ ok: true, status: 200, text: async () => '{"rows":[]}' }); };
+      const c = new api.InsightsApi('', /** @type {any} */ (fake));
+      await c.labels('r 1', { min_score: 2 });
+      expect(calls[0][0]).toBe('/api/x/insights/labels/r%201?limit=0&min_score=2');
+      expect(calls[0][1].method).toBe('GET');
+    });
+  });
+
+  describe('insights.labels', () => {
+    const rr = (/** @type {number} */ score, /** @type {string[]} */ codes, /** @type {any} */ extra = {}) => ({
+      score, seq: 'seq_0001', index: 3, gt_id: 7, track_id: 12, cls: 0, cls_name: 'car', range_m: 21.5,
+      reasons: codes.map((c) => ({ code: c, detail: 'd', weight: 1 })), link: '#/investigation?run=r&seq=seq_0001&frame=3&gt=7', ...extra,
+    });
+    const rows = [rr(5, ['duplicate_gt', 'size_outlier']), rr(3, ['no_sensor_evidence']), rr(2, ['class_flip']), rr(1, ['size_outlier'])];
+
+    it('filters by any chosen reason and the minimum score, keeping the order', () => {
+      expect(L.filterLabelRows(rows, {}).length).toBe(4);
+      expect(L.filterLabelRows(rows, { reasons: ['size_outlier'] }).map((r) => r.score)).toEqual([5, 1]);
+      expect(L.filterLabelRows(rows, { reasons: new Set(['class_flip', 'no_sensor_evidence']) }).map((r) => r.score)).toEqual([3, 2]);
+      expect(L.filterLabelRows(rows, { minScore: 3 }).map((r) => r.score)).toEqual([5, 3]);
+      expect(L.filterLabelRows(rows, { reasons: ['size_outlier'], minScore: 2 }).map((r) => r.score)).toEqual([5]);
+      expect(L.filterLabelRows(rows, { minScore: null }).length).toBe(4);
+      expect(L.filterLabelRows(null, {})).toEqual([]);
+    });
+
+    it('guards text cells that start like a spreadsheet formula, not numbers', () => {
+      for (const t of ['=1+1', '+1', '-1+2', '@SUM(A1)', '\tx', '\rx']) expect(L.csvField(t).includes(`'${t}`)).toBe(true);
+      expect(L.csvField('=HYPERLINK("http://x","y")')).toBe('"\'=HYPERLINK(""http://x"",""y"")"');
+      expect(L.csvField('car')).toBe('car');
+      expect(L.csvField(-1)).toBe('-1');
+      expect(L.csvField(null)).toBe('');
+      const csv = L.labelsCsv([{ score: 3, seq: 's', index: 0, gt_id: 1, track_id: -1, cls_name: '=cmd', range_m: 1.5, reasons: [{ code: 'duplicate_gt' }] }]);
+      expect(csv.split('\r\n')[1]).toBe("3,s,0,1,-1,'=cmd,1.5,duplicate_gt");
+    });
+
+    it('writes the CSV of the backend export, quoting commas, quotes and line breaks', () => {
+      const csv = L.labelsCsv([rr(5, ['duplicate_gt', 'size_outlier']), rr(2, ['class_flip'], { cls_name: 'class 3, "big"\nrig', range_m: 9 })]);
+      const lines = csv.split('\r\n');
+      expect(lines[0]).toBe('score,seq,index,gt_id,track_id,cls,range_m,reasons');
+      expect(lines[1]).toBe('5,seq_0001,3,7,12,car,21.5,duplicate_gt;size_outlier');
+      expect(lines[2]).toBe('2,seq_0001,3,7,12,"class 3, ""big""\nrig",9,class_flip');
+      expect(lines[3]).toBe('');
+      expect(L.labelsCsv([])).toBe('score,seq,index,gt_id,track_id,cls,range_m,reasons\r\n');
+    });
+
+    it('builds the reason chips and the summary line', () => {
+      expect(L.reasonChips({ duplicate_gt: 4, size_outlier: 45 })).toEqual([{ value: 'duplicate_gt', label: 'duplicate_gt (4)' }, { value: 'size_outlier', label: 'size_outlier (45)' }]);
+      expect(L.reasonChips(null)).toEqual([]);
+      expect(L.labelSummary({ n_flagged: 53, n_gt: 349, frames_affected: 16 })).toBe('53 of 349 GT boxes (15.2%) in 16 frames fail a label check');
+      expect(L.labelSummary({ n_flagged: 0, n_gt: 0, frames_affected: 0 })).toBe('0 of 0 GT boxes in 0 frames fail a label check');
+      expect(L.labelSummary(null)).toBe('');
+    });
   });
 }

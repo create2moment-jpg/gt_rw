@@ -9,6 +9,15 @@ Routes (/api/x/insights/...):
                                        W32: a background job, 202 + job status while computing (jobs/http.py)
   GET  results/{run}[?run_b=&dist_thr=&score_thr=]   cached result document (404 if nothing ran yet)
   GET  export/{run}[?run_b=...]        the same document as a JSON download (all cached results)
+  GET  labels/{run}[?limit=500&min_score=1&format=csv]
+                                       label review: the suspicious GT boxes of the run (studies/labels.py), computed
+                                       on demand and cached per run content (no matching threshold is involved). JSON {run, n_gt, n_flagged, share,
+                                       frames_affected, by_reason, unavailable, min_score, limit, n_rows, truncated,
+                                       rows[{seq, index, gt_id, track_id, cls, cls_name, range_m, score,
+                                       reasons[{code, detail, weight}], link}]}; rows with score >= min_score,
+                                       best first, at most limit (0 = all; CSV default: all). format=csv: a
+                                       text/csv download (score, seq, index, gt_id, track_id, cls, range_m, reasons =
+                                       reason codes joined by ';')
   GET  prompts                         prompt library {categories[], placeholders, count}
   POST prompts/render                  {prompt_id, values} -> {text, missing}
   GET  docs/search?q=&k=               keyword retrieval over workspace docs (debug)
@@ -27,6 +36,8 @@ through a proxy-less opener that refuses redirects, so nothing is sent to anothe
 """
 from __future__ import annotations
 
+import csv
+import io
 import json
 import math
 import os
@@ -143,9 +154,11 @@ def _state(app) -> dict:
         st["cache"] = ResultCache()
         st["last"] = {}
         # registered with the RAM ResourceRegistry (W24): last study documents, the doc index, the prompt library
+        st["labels"] = {}
         st["_reg"] = [MappingCache("insights.last_documents", st["last"], max_items=16, lock=_lock),
                       ValueCache("insights.doc_index", lambda: st.get("_docs"), lambda: st.pop("_docs", None)),
-                      ValueCache("insights.prompts", lambda: st.get("_prompts"), lambda: st.pop("_prompts", None))]
+                      ValueCache("insights.prompts", lambda: st.get("_prompts"), lambda: st.pop("_prompts", None)),
+                      MappingCache("insights.labels", st["labels"], max_items=4, lock=_lock)]
     return st
 
 
@@ -717,6 +730,76 @@ def _cached_doc(app, run_key, query) -> dict:
     return doc
 
 
+CSV_COLUMNS = ["score", "seq", "index", "gt_id", "track_id", "cls", "range_m", "reasons"]
+
+
+def _csv_cell(v):
+    """A CSV cell; text starting with = + - @ tab or CR gets a leading ' (spreadsheet formula injection). Numbers are
+    written as they are (a negative track id stays -1)."""
+    if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + v
+    return v
+
+
+def labels_csv(rows: list[dict]) -> bytes:
+    """CSV of review rows (columns CSV_COLUMNS; reasons = codes joined by ';'; text cells guarded against formulas)."""
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\r\n")
+    w.writerow(CSV_COLUMNS)
+    for r in rows:
+        w.writerow([_csv_cell(v) for v in (r["score"], r["seq"], r["index"], r["gt_id"], r["track_id"], r["cls_name"],
+                                           r["range_m"], ";".join(x["code"] for x in r["reasons"]))])
+    return buf.getvalue().encode("utf-8")
+
+
+def _num(query: dict, key: str, default: float, kind=float):
+    raw = _q1(query, key)
+    if raw is None or raw == "":
+        return default
+    try:
+        v = kind(raw)
+    except (TypeError, ValueError):
+        raise BadRequest(f"{key} must be a number, got {raw!r}") from None
+    if not math.isfinite(v) or v < 0:
+        raise BadRequest(f"{key} must be >= 0, got {raw!r}")
+    return v
+
+
+def labels_document(app, run_key: str) -> dict:
+    """The label-review table of a run (all rows), cached per run content (the checks use labels, poses and sensor
+    points only, so no matching threshold is part of the key)."""
+    from ..studies import RunContext
+    from ..studies.labels import suspicious_labels
+    from ..studies.runner import content_key
+    st = _state(app)
+    run = app.store.get(run_key)
+    key = content_key(run, Params())
+    with _lock:
+        doc = st["labels"].get(key)
+    st["_reg"][3].touch(doc is not None)
+    if doc is None:
+        doc = dict(suspicious_labels(RunContext(run, Params())), run=run.key)
+        with _lock:
+            st["labels"][key] = doc
+        st["_reg"][3].added(key)
+    return doc
+
+
+def labels_response(app, run_key: str, query: dict):
+    fmt = str(_q1(query, "format", "json") or "json").lower()
+    if fmt not in ("json", "csv"):
+        raise BadRequest(f"format must be json or csv, got {fmt!r}")
+    min_score = _num(query, "min_score", 1.0)
+    limit = int(_num(query, "limit", 0 if fmt == "csv" else 500, int))
+    doc = labels_document(app, run_key)
+    rows = [r for r in doc["rows"] if r["score"] >= min_score]
+    shown = rows[:limit] if limit else rows
+    if fmt == "csv":
+        return ExtResponse(200, labels_csv(shown), "text/csv; charset=utf-8")
+    out = {k: v for k, v in doc.items() if k != "rows"}
+    return dict(out, min_score=min_score, limit=limit, n_rows=len(rows), truncated=len(shown) < len(rows), rows=shown)
+
+
 def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
     from ..studies import REGISTRY, RunContext, applicability, catalogue
     p0 = parts[0] if parts else ""
@@ -724,7 +807,7 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
         if not parts:
             return {"name": NAME, "description": DESCRIPTION,
                     "routes": ["studies", "studies/{id}", "applicable/{run}", "run (POST)", "results/{run}",
-                               "export/{run}", "prompts", "prompts/render (POST)", "docs/search", "config", "health",
+                               "export/{run}", "labels/{run}", "prompts", "prompts/render (POST)", "docs/search", "config", "health",
                                "context (POST)", "chat (POST)"]}
         if p0 == "studies" and len(parts) == 1:
             return catalogue()
@@ -749,6 +832,8 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
             doc = _cached_doc(app, parts[1], query)
             return ExtResponse(200, json.dumps(doc, indent=1, default=str).encode("utf-8"),
                                "application/json; charset=utf-8")
+        if p0 == "labels" and len(parts) == 2:
+            return labels_response(app, parts[1], query)
         if p0 == "prompts" and len(parts) == 1:
             return load_prompts(app)
         if p0 == "docs" and parts[1:] == ["search"]:

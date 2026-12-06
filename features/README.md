@@ -38,7 +38,9 @@ What the GT Research Workspace can do for you, and where to read how. One page p
 | Settings | Where do I change a parameter (points drawn, decimation, rectified camera, thresholds, AI endpoint, RAM / disk budgets, port), which layer set it (default, auto hardware, config, user file, env, run), and how do I reset or export it? | ✅ | [settings.md](settings.md) |
 | Run Control | Can I start a sensor export, data check or validation from the workbench, follow its progress and log, stop it, and open the result, without a terminal? | ✅ | [run_control.md](run_control.md) |
 | Diagnostics | Is everything healthy (backend, extensions, runs, real-data sanity, resources, latency, integrations, guard, this browser)? Self-test, advisories, export for a bug report | ✅ | [diagnostics.md](diagnostics.md) |
-| Feature-map explorer, denoising explorer | (see backlog) | ⬜ | `roadmap/BACKLOG.md` items 7-8 |
+| Feature maps | How do the encoder feature-map norms (`fm.*`) look per sensor, inside objects vs background, frame to frame and across scales? | ✅ synthetic; real capture ⛔ B1 | [feature_maps.md](feature_maps.md) |
+| Label review | Which GT labels look wrong (duplicates, ghosts with no sensor evidence, class flips, size jumps, track breaks), ranked with evidence and CSV export? | ✅ synthetic; real labels not validated | [label_quality.md](label_quality.md) |
+| Denoising explorer | (see backlog) | ⬜ | `roadmap/BACKLOG.md` item 8 |
 
 ## Data capture (runs next to the model)
 

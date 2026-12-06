@@ -49,6 +49,7 @@ from gtdebug_backend.writer import encode_png_rgb, write_json, write_tensor_bund
 
 sys.path.insert(0, HERE)
 import explain_synth  # noqa: E402
+import label_defects_synth  # noqa: E402
 import patches_synth  # noqa: E402
 import recorder_synth  # noqa: E402
 
@@ -292,6 +293,47 @@ def make_scene(seed: int, seq_idx: int, n_frames: int, dt: float = DT, route: bo
     return {"poses": poses, "objects": objs, "ignore": ign}
 
 
+def ego_gt_boxes(scene, t):
+    """The GT boxes of frame t as simulate_sequence builds them (objects in range, then the ignore boxes; ids by
+    position), for callers that need the frame's GT before its loop iteration (the label-defect ghost placement)."""
+    pose = scene["poses"][t]
+    gts = []
+    for o in scene["objects"]:
+        st = o.states.get(t)
+        if st is None:
+            continue
+        x, y = world_to_ego(pose, st[0], st[1])
+        if not in_range(x, y):
+            continue
+        vx, vy = rot_to_ego(pose, st[2], st[3])
+        gts.append({"track_id": o.id, "cls": o.cls, "center": [x, y, o.size[2] / 2.0], "size": list(o.size),
+                    "yaw": wrap_angle(st[4] - pose[2]), "velocity": [vx, vy], "ignore": False, "manual": o.manual})
+    gts.sort(key=lambda g: g["track_id"])
+    ign = scene["ignore"]
+    ign_objs = scene.get("ignores")
+    igns = []
+    if ign_objs is None:
+        ix, iy = world_to_ego(pose, ign["x"], ign["y"])
+        if in_range(ix, iy):
+            igns.append({"track_id": -1, "cls": 0, "center": [ix, iy, 1.5], "size": list(ign["size"]),
+                         "yaw": wrap_angle(ign["yaw"] - pose[2]), "velocity": [0.0, 0.0], "ignore": True, "manual": False})
+    else:
+        for o in ign_objs:
+            st = o.states.get(t)
+            if st is None:
+                continue
+            x, y = world_to_ego(pose, st[0], st[1])
+            if in_range(x, y):
+                vx, vy = rot_to_ego(pose, st[2], st[3])
+                igns.append({"track_id": -1, "cls": 0, "center": [x, y, o.size[2] / 2.0], "size": list(o.size),
+                             "yaw": wrap_angle(st[4] - pose[2]), "velocity": [vx, vy], "ignore": True,
+                             "manual": o.manual})
+    all_gt = gts + igns
+    for i, g in enumerate(all_gt):
+        g["id"] = i
+    return all_gt
+
+
 def pose_matrix(ex, ey, eyaw):
     c, s = math.cos(eyaw), math.sin(eyaw)
     return [[c, -s, 0.0, ex], [s, c, 0.0, ey], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
@@ -485,12 +527,13 @@ def _layer_map(L):
 
 def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, refs, out_dir, images, prof=None,
                       sensors=False, no_gt=False, lidar_dtype="f32", explain=None, recorder=None, patches=None,
-                      sink=None):
+                      sink=None, label_defects=None):
     """Simulate and write one sequence. ``recorder`` (recorder_synth.RecorderSim) evaluates triggers and decides which
     frames are written at full / background level; ``patches`` (patches_synth.PatchSim) appends the schema-1.4 p.*
     tensors. Both use their own RNG streams; with neither the output is unchanged. ``sink(out_dir, seq_id, fid, frame,
     tensors, images_out, ctx)`` replaces the file writer (scale_synth.py adds sensors / images in worker processes;
-    ``ctx`` = {"t", "pose", "gts": all GT incl. ignore boxes, also for no-GT runs})."""
+    ``ctx`` = {"t", "pose", "gts": all GT incl. ignore boxes, also for no-GT runs}). ``label_defects`` (a list) plants
+    label defects into the written ``gt`` lists (label_defects_synth.py) and receives their manifest records."""
     prof = prof or PROFILES["gt"]
     dt = prof.get("dt", DT)
     cspecs = prof_cameras(prof)
@@ -531,6 +574,31 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
         base_rows.append(background_rows(projs[ci], cspecs[ci], *c["image_size"]))
     ign = scene["ignore"]
     ign_objs = scene.get("ignores")   # scale scenes: moving ignore regions (objects with o.ignore), see scale_scene.py
+
+    ld_ops, ld_log = [], {}
+    if label_defects is not None and not no_gt:
+        visible: dict = {}
+        for t_ in range(n_frames):
+            for o in objs:
+                st_ = o.states.get(t_)
+                if st_ is None:
+                    continue
+                x_, y_ = world_to_ego(scene["poses"][t_], st_[0], st_[1])
+                if in_range(x_, y_):
+                    visible.setdefault(t_, {})[o.id] = (o.cls, x_, y_, o.size[:2])
+        clutter = None
+        if sensors:
+            def clutter(t_):   # simulated sensor points of frame t_ (the same call the frame loop makes)
+                pose_ = scene["poses"][t_]
+                nxt_ = scene["poses"][t_ + 1] if t_ + 1 < n_frames else None
+                prv_ = scene["poses"][t_ - 1] if t_ > 0 else None
+                yr_ = ((nxt_[2] - pose_[2]) if nxt_ else (pose_[2] - prv_[2]) if prv_ else 0.0) / dt
+                tens_ = sensor_frame(seed, seq_idx, t_, pose_, ego_gt_boxes(scene, t_), world, yr_, lidar_dtype,
+                                     lidar=bool(lmaps))[0]
+                return [(vals[j * shape[1]], vals[j * shape[1] + 1], vals[j * shape[1] + 2])
+                        for name, _dt, shape, vals in tens_ if name in ("s0.lidar.points", "s0.radar.points")
+                        for j in range(shape[0])]
+        ld_ops = label_defects_synth.plan(seed, seq_idx, seq_id, n_frames, visible, max(o.id for o in objs), clutter)
 
     prev_rec = None       # slot -> record of previous frame (selected slots only)
     prev_sel = None
@@ -1089,6 +1157,8 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
                     "manual": g["manual"]} for g in all_gt]
         if no_gt:
             gt_json = []   # offline run without labels (schema 1.2: gt may be empty)
+        elif ld_ops:
+            label_defects_synth.apply(ld_ops, t, gt_json, ld_log, r3)
         sensor_tensors = []
         if sensors:
             sensor_tensors, ego_motion, sensor_counts = sens
@@ -1158,6 +1228,8 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
                       "misses": mis[n], "cls": cls[n], "size": size[n], "yaw": yaw[n], "score": score[n],
                       "carry_step": carry_step[n]}
         prev_rec, prev_sel, prev_pose = rec, sel, pose
+    if label_defects is not None:
+        label_defects.extend(label_defects_synth.records(ld_ops, ld_log))
     if recorder is not None:
         return recorder.finish(out_dir)
     return frames_meta
@@ -1643,7 +1715,7 @@ def slot_groups(prof):
 
 
 def build_manifest(run_id, seed, variant, seqs, created, cams, profile="gt", sensors=False, no_gt=False,
-                   explain=None, recorder=None, patches=None):
+                   explain=None, recorder=None, patches=None, label_defects=None):
     prof = PROFILES[profile]
     fms: list[dict] = []
     for ci, c in enumerate(prof_cameras(prof)):
@@ -1692,6 +1764,9 @@ def build_manifest(run_id, seed, variant, seqs, created, cams, profile="gt", sen
     if no_gt:
         m["synthetic"]["no_gt"] = True
         m["source"]["notes"] += "; GT removed (offline run without labels)"
+    if label_defects is not None:   # planted label defects (label_defects_synth.py): ground truth for the label review
+        m["synthetic"]["label_defects"] = label_defects
+        m["source"]["notes"] += f"; {len(label_defects)} label defects planted in gt"
     if explain:  # schema 1.3: explain tensors (docs/architecture/EXPLAIN_DESIGN.md section 2)
         caps, block = explain_synth.manifest_additions(prof, explain["ablate_names"], no_gt)
         m["schema_version"] = EXPLAIN_SCHEMA_VERSION
@@ -1721,9 +1796,11 @@ def build_manifest(run_id, seed, variant, seqs, created, cams, profile="gt", sen
 
 def generate(out_dir, seed=7, variant="a", n_seq=2, n_frames=40, images=True, run_id=None,
              created="2026-01-01T00:00:00Z", quiet=False, profile="gt", sensors=False, no_gt=False, lidar_dtype="f32",
-             explain=False, recorder=False, recorder_opts=None, patches=False, patch_max_slots=None):
+             explain=False, recorder=False, recorder_opts=None, patches=False, patch_max_slots=None,
+             label_defects=False):
     """Write a synthetic run. ``recorder`` (schema 1.4): long-run flight recorder with events.jsonl and windows,
-    ``recorder_opts`` {pre, post, background}; ``patches`` (schema 1.4): p.* feature patches for selected slots."""
+    ``recorder_opts`` {pre, post, background}; ``patches`` (schema 1.4): p.* feature patches for selected slots. ``label_defects``: plant label defects in the
+    written gt (label_defects_synth.py; manifest.synthetic.label_defects); off = byte-identical output."""
     if variant not in VARIANTS:
         raise ValueError(f"unknown variant {variant!r}")
     if profile not in PROFILES:
@@ -1750,6 +1827,7 @@ def generate(out_dir, seed=7, variant="a", n_seq=2, n_frames=40, images=True, ru
                  + [(fm_id, "lidar") for fm_id, _, _ in prof_lidar_maps(prof)])
     if prof.get("radar_map"):
         map_kinds.append((RADAR_MAP[0], "radar"))
+    ld_records = [] if label_defects else None
     rec_run = None
     if recorder:
         ro = dict(recorder_opts or {})
@@ -1772,7 +1850,7 @@ def generate(out_dir, seed=7, variant="a", n_seq=2, n_frames=40, images=True, ru
         rs = recorder_synth.RecorderSim(rec_run, seed, s, seq_id, n_frames, write_frame_files, no_gt=no_gt) if recorder else None
         fm = simulate_sequence(seed, variant, s, seq_id, n_frames, scene, cams, refs, out_dir, images, prof,
                                sensors=sensors, no_gt=no_gt, lidar_dtype=lidar_dtype, explain=ex, recorder=rs,
-                               patches=psim)
+                               patches=psim, label_defects=ld_records)
         if ex is not None:
             ex_info["planted"] += ex.planted
             ex_info["ablate_names"] = ex.ablate_names()
@@ -1784,7 +1862,8 @@ def generate(out_dir, seed=7, variant="a", n_seq=2, n_frames=40, images=True, ru
     if rec_run is not None:
         rec_run.close()
     write_json(mpath, build_manifest(run_id, seed, variant, seqs, created, cams, profile, sensors, no_gt, ex_info,
-                                     recorder=rec_run, patches={"max_slots": pmax} if patches else None), indent=1)
+                                     recorder=rec_run, patches={"max_slots": pmax} if patches else None,
+                                     label_defects=ld_records), indent=1)
     return out_dir
 
 
@@ -1822,6 +1901,9 @@ def main(argv=None):
                     help="schema 1.4 feature patches p.* (camera crops, feature-norm patches, lidar BEV, radar windows) "
                          "for planted slots + detections above 0.3; appended after all other tensors")
     ap.add_argument("--patch-max-slots", type=int, default=patches_synth.MAX_SLOTS)
+    ap.add_argument("--label-defects", dest="label_defects", action="store_true",
+                    help="plant label defects in the written gt (class flip, size jump, duplicate, ghost box, track "
+                         "break; manifest.synthetic.label_defects) as ground truth for the label review")
     ap.add_argument("--scale", default=None, metavar="PROFILE",
                     help="scale profile from config/synth_profiles.toml: tiny (this generator, today's sizes), dev, "
                          "real (5 native cameras, ~370k lidar points, gen5/gen7 radar, 60 frames), stress, tiny_1v5r, "
@@ -1845,7 +1927,7 @@ def main(argv=None):
                    profile=a.profile, sensors=a.sensors, no_gt=a.no_gt, lidar_dtype=a.lidar_dtype, explain=a.explain,
                    recorder=a.recorder, recorder_opts={"pre": a.recorder_pre, "post": a.recorder_post,
                                                        "background": a.recorder_background},
-                   patches=a.patches, patch_max_slots=a.patch_max_slots)
+                   patches=a.patches, patch_max_slots=a.patch_max_slots, label_defects=a.label_defects)
     print(f"wrote {out}")
     return 0
 
@@ -1855,7 +1937,7 @@ def _main_scaled(ap, a):
     import synth_profiles
 
     fixed = ("variant", "profile", "sequences", "frames", "no_images", "sensors", "no_gt", "lidar_dtype", "explain",
-             "recorder", "patches")
+             "recorder", "patches", "label_defects")
     given = [n for n in fixed if getattr(a, n) != ap.get_default(n)]
     if given:
         ap.error(f"with --scale use --set instead of --{given[0].replace('_', '-')} (e.g. --set frames=100)")

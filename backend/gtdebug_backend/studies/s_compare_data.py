@@ -4,10 +4,10 @@ from __future__ import annotations
 import math
 
 from ..compare import compare_frame
-from ..geometry import iou_bev
 from ..hypotheses import CODES
 from ..matching import FN, FP, TP
 from ..summary import run_summary
+from . import labels
 from .core import Skip, finding, sev_from, study
 from .stats import describe, mean, ratio, rnd
 
@@ -256,23 +256,11 @@ def g_bounds(ctx):
            "median, or non-positive.", next="Check the label source.", refs=("FM-L09",))
 def size_outliers(ctx, p):
     """Per-class size outliers."""
-    by = {}
-    for g in ctx.real_gt():
-        by.setdefault(g["cls"], []).append(g)
-    bad = []
-    for c, gs in by.items():
-        for k in ("l", "w", "h"):
-            vals = sorted(g[k] for g in gs)
-            med = vals[len(vals) // 2]
-            mad = sorted(abs(v - med) for v in vals)[len(vals) // 2] or 1e-3
-            for g in gs:
-                if g[k] <= 0 or abs(g[k] - med) / (1.4826 * mad) > p["z"]:
-                    bad.append((g, k))
-    uniq = {(g["seq"], g["index"], g["id"]): (g, k) for g, k in bad}
+    uniq = labels.size_outliers(ctx, p["z"])
     return [finding("low" if uniq else "info", f"{len(uniq)} GT boxes with an outlying size",
                     metrics={"n": len(uniq)}, examples=[ctx.gt_example(g, label=f"{g['seq']}#{g['index']} GT {g['id']} "
                                                                                  f"{ctx.cls_name(g['cls'])} {k}={g[k]:.2f}")
-                                                        for g, k in list(uniq.values())[:5]])]
+                                                        for g, k in uniq[:5]])]
 
 
 @study("ds.duplicate_gt", "Overlapping GT boxes of the same class", S, requires=("gt",), params={"iou": 0.5},
@@ -280,17 +268,7 @@ def size_outliers(ctx, p):
        next="They make one detection look like TP + FN.", refs=("F-25",))
 def duplicate_gt(ctx, p):
     """Double labels."""
-    by = {}
-    for g in ctx.real_gt():
-        by.setdefault((g["seq"], g["index"]), []).append(g)
-    pairs = []
-    for gs in by.values():
-        for i in range(len(gs)):
-            for j in range(i + 1, len(gs)):
-                a, b = gs[i], gs[j]
-                if a["cls"] == b["cls"] and math.hypot(a["x"] - b["x"], a["y"] - b["y"]) < 5:
-                    if iou_bev((a["x"], a["y"], a["l"], a["w"], a["yaw"]), (b["x"], b["y"], b["l"], b["w"], b["yaw"])) > p["iou"]:
-                        pairs.append(a)
+    pairs = [a for a, _b, _iou in labels.duplicate_pairs(ctx, p["iou"])]
     return [finding("medium" if pairs else "info", f"{len(pairs)} same-class GT pairs overlap with IoU > {p['iou']}",
                     metrics={"n": len(pairs)}, examples=[ctx.gt_example(g) for g in pairs[:5]])]
 
@@ -300,11 +278,7 @@ def duplicate_gt(ctx, p):
            "labels or id reuse.", next="Gaps change what 'fragmentation' means in tracking studies.", refs=("FM-S13",))
 def track_gaps(ctx, p):
     """Gaps in GT tracks."""
-    gaps = []
-    for (s, tid), rows in ctx.gt_tracks().items():
-        pos = [r["pos"] for r in rows]
-        if pos and pos[-1] - pos[0] + 1 > len(set(pos)):
-            gaps.append(rows[0])
+    gaps = [rows[0] for rows, _after in labels.track_gaps(ctx)]
     return [finding("info", f"{len(gaps)} GT tracks have gaps", metrics={"n": len(gaps)},
                     examples=[ctx.gt_example(g, "tracking") for g in gaps[:5]])]
 
@@ -376,24 +350,8 @@ def class_balance(ctx, p):
            "Large disagreements are label errors or frame-time problems (F-104).", next="", refs=("F-104", "F-99"))
 def gt_velocity(ctx, p):
     """Finite-difference speed vs labelled speed."""
-    bad = []
-    n = 0
-    for (s, tid), rows in ctx.gt_tracks().items():
-        for a, b in zip(rows, rows[1:]):
-            if b["pos"] != a["pos"] + 1 or not b.get("speed_known", True):  # no labelled speed to compare
-                continue
-            fa, fb = ctx.frame_row(s, a["index"]), ctx.frame_row(s, b["index"])
-            if not fa or not fb or fa["ex"] is None or fb["ex"] is None or not fb["dt"]:
-                continue
-
-            def world(fr, g):
-                c, sn = math.cos(fr["eyaw"]), math.sin(fr["eyaw"])
-                return fr["ex"] + c * g["x"] - sn * g["y"], fr["ey"] + sn * g["x"] + c * g["y"]
-            (xa, ya), (xb, yb) = world(fa, a), world(fb, b)
-            v_fd = math.hypot(xb - xa, yb - ya) / fb["dt"]
-            n += 1
-            if abs(v_fd - b["speed"]) > p["tol_m_s"]:
-                bad.append(b)
+    bad_v, n = labels.velocity_mismatches(ctx, p["tol_m_s"])
+    bad = [b for b, _v in bad_v]
     if not n:
         raise Skip("no consecutive GT track pairs")
     share = len(bad) / n
@@ -465,3 +423,90 @@ def class_ids(ctx, p):
     bad_g = sum(1 for g in ctx.gt_rows() if not 0 <= g["cls"] < nc)
     return [finding("high" if bad_d or bad_g else "info", f"{bad_g} GT and {bad_d} detections with an unknown class id",
                     metrics={"gt": bad_g, "det": bad_d})]
+
+
+# --------------------------------------------------------------------------------------- label review (W8 step 1)
+
+def _need_tracks(ctx):
+    if not ctx.gt_tracks():
+        raise Skip("no GT track ids (every non-ignored GT box has track_id -1)")
+
+
+@study("ds.track_class_flips", "GT tracks whose class changes", S, requires=("gt", "multi_frame"),
+       how="GT tracks of 3 or more frames whose boxes do not all carry the same class. The rows in the minority "
+           "class are the suspects: one object cannot be a car and a pedestrian. Tracks without a unique majority "
+           "class are not listed.", next="Label review in Insights (every check in one table).", refs=("FM-L09",))
+def track_class_flips(ctx, p):
+    """Class flips inside a GT track."""
+    _need_tracks(ctx)
+    flips = labels.class_flips(ctx)
+    n_box = sum(len(odd) for _rows, _maj, odd in flips)
+    coll = labels.track_id_collisions(ctx)
+    return [finding("medium" if flips else "info", f"{len(flips)} GT tracks change class ({n_box} boxes in a minority "
+                    f"class); {len(coll)} track ids are shared by two boxes of one frame and were not judged",
+                    metrics={"tracks": len(flips), "boxes": n_box, "id_collisions": len(coll)},
+                    examples=[ctx.gt_example(odd[0], label=f"{odd[0]['seq']}#{odd[0]['index']} GT {odd[0]['id']} "
+                                                           f"track {odd[0]['track_id']}: {ctx.cls_name(odd[0]['cls'])} vs "
+                                                           f"{ctx.cls_name(maj)}")
+                              for _rows, maj, odd in flips[:5]], score=n_box)]
+
+
+@study("ds.track_size_jumps", "GT box size jumps within a track", S, requires=("gt", "multi_frame"),
+       params={"rel": 0.3},
+       how="Consecutive frames of one GT track where the length or the width changes by more than rel (relative). A "
+           "real object keeps its size; a jump is a re-labelled or mis-fitted box. The box farther from the track's "
+           "median size is the suspect.", next="Label review in Insights.", refs=("FM-L09",))
+def track_size_jumps(ctx, p):
+    """Size changes between consecutive frames of a GT track."""
+    _need_tracks(ctx)
+    jumps = {labels.key_of(bad): bad for _rows, bad, _other in labels.size_jumps(ctx, p["rel"])}
+    return [finding("medium" if jumps else "info", f"{len(jumps)} GT boxes jump in size by more than "
+                    f"{100 * p['rel']:.0f}% against the adjacent frame", metrics={"n": len(jumps)},
+                    examples=[ctx.gt_example(g, "tracking") for g in list(jumps.values())[:5]], score=len(jumps))]
+
+
+@study("ds.gt_track_breaks", "GT track ids that change while the object continues", S, requires=("gt", "multi_frame"),
+       params={"dist_m": 1.5, "frames": 1},
+       how="A GT track ends and a track of the same class starts within dist_m of its last position (world frame "
+           "when poses exist) at most `frames` frames later: one object with two ids. Tracking metrics count an ID "
+           "switch the model cannot avoid.", next="Label review in Insights.", refs=("FM-S13",))
+def gt_track_breaks(ctx, p):
+    """Relabelled tracks."""
+    _need_tracks(ctx)
+    brk = labels.track_breaks(ctx, p["dist_m"], int(p["frames"]))
+    n = len({labels.key_of(b) for _a, b, _d in brk})
+    return [finding("medium" if brk else "info", f"{n} GT tracks start where another track of the same class "
+                    f"just ended", metrics={"n": n},
+                    examples=[ctx.gt_example(b, "tracking", label=f"{b['seq']}#{b['index']} track {a['track_id']} -> "
+                                                                  f"{b['track_id']} ({d:.1f} m)") for a, b, d in brk[:5]],
+                    score=n)]
+
+
+@study("ds.suspicious_labels", "Suspicious GT labels (combined review table)", S, requires=("gt",),
+       params={"iou": 0.5, "z": 4.0, "rel": 0.3, "tol_m_s": 3.0, "range_m": 60.0, "max_frames": 120, "max_points": 0},
+       how="Every label check on every non-ignored GT box (double labels, class flips, size jumps, track breaks and "
+           "gaps, size outliers, labelled velocity, outside the BEV, no sensor point inside the box), scored by the "
+           "sum of the reason weights. Severity follows the boxes with a reason of weight 2 or more; boxes with only "
+           "weak reasons (size outlier, track gap, ...) are counted as context. The examples are the 5 highest scores; the evidence holds the table (up to "
+           f"{labels.MAX_TABLE_ROWS} rows; the Label review view and /api/x/insights/labels/<run> have all of it). "
+           "Flagged boxes are candidates to review, not proven errors.",
+       next="Open the Label review view in Insights and step through the rows.", refs=("FM-L09", "F-25"))
+def suspicious_labels(ctx, p):
+    """Combined label review."""
+    res = labels.suspicious_labels(ctx, p)
+    rows = res["rows"]
+    share = res["share"]
+    strong = res["share_strong"]
+    ex = [{"label": f"{r['seq']}#{r['index']} GT {r['gt_id']} {r['cls_name']} (score {r['score']}): "
+                    + "; ".join(x["code"] for x in r["reasons"]), "link": r["link"]} for r in rows[:5]]
+    # severity follows the boxes with a strong reason (weight >= 2): size outliers alone are common and weak
+    return [finding(sev_from(strong, 0.05, 0.01, 0.0) if res["n_strong"] else "info",
+                    f"{res['n_strong']} of {res['n_gt']} GT boxes ({100 * strong:.1f}%) fail a strong label check "
+                    f"(double label, no sensor point, class flip, size jump); {res['n_flagged'] - res['n_strong']} more "
+                    f"carry only weak reasons ({res['n_flagged']} flagged in {res['frames_affected']} frames)",
+                    metrics={"n_flagged": res["n_flagged"], "n_strong": res["n_strong"], "n_gt": res["n_gt"],
+                             "share": share, "share_strong": strong,
+                             **{f"n_{c}": n for c, n in res["by_reason"].items()}},
+                    evidence={"by_reason": res["by_reason"], "unavailable": res["unavailable"],
+                              "rows": rows[:labels.MAX_TABLE_ROWS], "n_rows": len(rows)},
+                    examples=ex, score=strong)]

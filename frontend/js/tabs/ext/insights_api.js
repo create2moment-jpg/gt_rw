@@ -60,6 +60,11 @@ export class InsightsApi {
   results(run, runB, params) { return this.req('GET', `results/${encodeURIComponent(run)}${qs({ run_b: runB && runB !== run ? runB : null, ...params })}`); }
   /** @param {string} run @param {string | null} runB @param {Record<string, any>} [params] */
   exportDoc(run, runB, params) { return this.req('GET', `export/${encodeURIComponent(run)}${qs({ run_b: runB && runB !== run ? runB : null, ...params })}`); }
+  /**
+   * Label review table of a run (all rows by default; ``limit`` 0 = no limit).
+   * @param {string} run @param {{limit?: number, min_score?: number}} [opts]
+   */
+  labels(run, opts) { return this.req('GET', `labels/${encodeURIComponent(run)}${qs({ limit: 0, min_score: 1, ...opts })}`); }
   /** @param {any} body */
   context(body) { return this.req('POST', 'context', body); }
   /** @param {any} body */

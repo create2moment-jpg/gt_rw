@@ -13,6 +13,8 @@ The generator writes deterministic, schema-valid bundles to `artifacts/runs/` (f
 - temporal carry-over, FOV-border FPs, late-layer rises
 - misses, ID switches, memory evictions
 
+`--label-defects` additionally plants label defects into the written `gt` (class flip, size jump, double label, ghost box, track break; one of each per sequence, listed in `manifest.synthetic.label_defects`). It changes nothing but `gt`; without the flag the output is byte-identical. It is the ground truth for the label review (`label_quality.md`) and is not available with `--scale`.
+
 Model profiles (`--profile`, or `model` in a scale profile): `gt`, `release`, `nontemporal`, `explain`, `online`,
 `online_1v5r` (the documented 1v5r slots: 32 radar | 256 learned | 192 memory, C = 256).
 
@@ -62,7 +64,7 @@ parallel mode (`frames`: model in the main process, frames in workers; `sequence
 - `--explain`, `--recorder` and `--patches` work with the legacy profiles only. `--format loomy` (a synthetic Loomy
   layout for `adapters/loomy_direct`) is not implemented.
 - The scale pipeline needs numpy (`.venv`); the legacy profiles (`tiny`, `tiny_1v5r`) run on the stdlib.
-- Frames list their injected errors in `synthetic_injections`, which the tests use.
+- Frames list their injected errors in `synthetic_injections`, which the tests use. Planted label defects are listed in the manifest, not in the frames.
 
 ## Related
 - `tools/synth/make_synthetic_run.py`, `tools/synth/scale_synth.py`, `config/synth_profiles.toml`

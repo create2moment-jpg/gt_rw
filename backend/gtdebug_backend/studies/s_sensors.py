@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from ..matching import FN, FP, TP
+from . import labels
 from .core import Skip, finding, sev_from, study
 from .stats import describe, mean, ratio, rnd
 
@@ -222,6 +223,29 @@ def fp_support(ctx, p):
                                f"no {sid} point in their box", "correlation", metrics={"zero": len(zero), "n": n},
                                examples=[ctx.det_example(r, "player") for r in zero[:5]]))
     return out or [finding("info", "No FP in the sampled sensor frames")]
+
+
+@study("ds.gt_no_sensor_evidence", "GT boxes without any sensor point inside", "data_sanity", requires=(*REQ, "gt"),
+       params={"max_frames": 120, "range_m": 60.0, "max_points": 0},
+       how="Non-ignored GT boxes within range_m of the ego with at most max_points points from every raw sensor that "
+           "observed them. Points count inside the box footprint (+0.2 m margin) and at a height from 0.3 m above the "
+           "box bottom to 0.2 m above its top, so ground returns do not count; every frame with a box in range is "
+           "read (at most max_frames, evenly spaced beyond). A real object returns something; a box "
+           "with nothing inside is a ghost label, a stale box or a sensor/GT time offset. Far, small or occluded "
+           "objects can legitimately be empty: check the examples.", next="Sensor player box inspector on the examples.",
+       refs=("FM-S02", "FM-L09"))
+def gt_no_sensor_evidence(ctx, p):
+    """GT with zero points from every sensor."""
+    ev, why = labels.no_sensor_evidence(ctx, float(p["range_m"]), int(p["max_frames"]), int(p["max_points"]))
+    if ev is None:
+        raise Skip(why)
+    n_seen = len({labels.key_of(g) for g, _c in ev})
+    return [finding("medium" if ev else "info", f"{n_seen} GT boxes within {p['range_m']:.0f} m have no sensor point "
+                    f"inside", metrics={"n": n_seen},
+                    examples=[{"label": f"{g['seq']}#{g['index']} GT {g['id']} ({ctx.cls_name(g['cls'])}, "
+                                        f"{g['range']:.0f} m)",
+                               "link": ctx.link("player", g["seq"], g["index"], gt=g["id"])} for g, _c in ev[:5]],
+                    score=n_seen)]
 
 
 def fp_box_counts(run_path: str, run_key: str, tensor: str, ix: int, iy: int, items: list) -> list:

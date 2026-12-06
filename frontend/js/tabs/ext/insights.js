@@ -4,15 +4,19 @@
  * - Studies: catalogue filtered by category / requirement / text, applicability for the current run, run all / selected.
  * - Findings: ranked by severity with evidence level, metrics, evidence JSON and deep links into the other tabs.
  * - Prompts: the prompt library (knowledge/prompts) with placeholders filled from the current run and selection.
+ * - Label review: the suspicious GT boxes of the run (backend studies/labels.py: double labels, class flips, size jumps,
+ *   track breaks / gaps, outlier sizes, velocity, outside the BEV, no sensor point inside), filterable by reason and
+ *   score, downloadable as CSV, each row a deep link to the box.
  * - Chat: build the context (run, findings, selection evidence, doc excerpts), show and edit it, send it to the local
  *   AI endpoint through the backend proxy; the exact context used is shown with every answer.
  * Needs the real backend (not available in mock mode).
  */
 import { h, clear, downloadBlob } from '../../core/util.js';
 import { card, kv, badge, empty, errorBox, loading, selectEl, segmented, chips, toast } from '../../components/ui.js';
+import { DataTable } from '../../components/DataTable.js';
 import {
   SEVERITIES, filterStudies, filterFindings, severityCounts, fillTemplate, placeholderValues, selectionFromState,
-  healthStatus, filterPrompts, isDeepLink, extractPlaceholders,
+  healthStatus, filterPrompts, isDeepLink, extractPlaceholders, filterLabelRows, labelsCsv, reasonChips, labelSummary,
 } from './insights_logic.js';
 import { InsightsApi } from './insights_api.js';
 import { jobProgressText } from '../../api/jobs.js';
@@ -74,6 +78,7 @@ export function mount(root, ctx) {
   ts.findFilter = ts.findFilter || { severities: ['high', 'medium', 'low'], category: 'all', level: 'all', text: '' };
   ts.promptFilter = ts.promptFilter || { category: 'all', text: '' };
   ts.selectedStudies = ts.selectedStudies || [];
+  ts.labelFilter = ts.labelFilter || { reasons: [], minScore: 1 };
   ts.chat = ts.chat || { question: '', context: '', contextInfo: null, history: [], promptId: null, includeDocs: true };
 
   const api = new InsightsApi(ctx.client.base || '');
@@ -98,6 +103,7 @@ export function mount(root, ctx) {
       segmented([
         { value: 'studies', label: `Studies${catalogue ? ` (${catalogue.count})` : ''}` },
         { value: 'findings', label: `Findings${ts.doc ? ` (${ts.doc.ranked_findings.length})` : ''}` },
+        { value: 'labels', label: `Label review${ts.labels && ts.labels.doc && ts.labels.run === ctx.store.getState().run ? ` (${ts.labels.doc.n_flagged})` : ''}`, title: 'Suspicious GT labels of this run' },
         { value: 'prompts', label: `Prompts${prompts ? ` (${prompts.count})` : ''}` },
         { value: 'chat', label: 'Chat' },
       ], ts.view, (v) => { ts.view = v; renderBar(); render(); }, 'Insights view'),
@@ -296,6 +302,115 @@ export function mount(root, ctx) {
     );
   };
 
+  // ------------------------------------------------------------------ label review view
+  let labelsBusy = false;
+  /** @type {any} */ let labelTable = null;
+
+  const loadLabels = async () => {
+    const s = ctx.store.getState();
+    if (!s.run || labelsBusy) return;
+    labelsBusy = true;
+    const run = s.run;
+    try {
+      ts.labels = { run, doc: await api.labels(run), error: null };
+    } catch (e) {
+      ts.labels = { run, doc: null, error: e };
+    }
+    labelsBusy = false;
+    if (alive && ts.view === 'labels') { renderBar(); render(); }   // a run change meanwhile: render() starts the reload
+  };
+
+  /** @param {any} r */
+  const reasonBadges = (r) => h('span', { class: 'ins-meta' }, ...r.reasons.map((/** @type {any} */ x) =>
+    badge(x.code, x.weight >= 3 ? 'fp' : x.weight === 2 ? 'warn' : 'neutral', x.detail)));
+
+  const labelsView = () => {
+    const s = ctx.store.getState();
+    if (!s.run) return empty('No run selected', 'Choose a run in the top bar.');
+    const lab = ts.labels;
+    if (!lab || lab.run !== s.run) {
+      loadLabels();
+      return loading(`Checking the labels of ${s.run} (every label check on every GT box; a few seconds on a large run)...`);
+    }
+    if (lab.error) return errorBox(lab.error, () => { ts.labels = null; renderBar(); render(); });
+    const doc = lab.doc;
+    const f = ts.labelFilter;
+    /** @type {any[]} */ let rows = [];
+    const minIn = /** @type {HTMLInputElement} */ (h('input', { class: 'num', type: 'number', min: '1', step: '1', value: String(f.minScore), style: 'width:64px', 'aria-label': 'minimum score' }));
+    const countEl = h('span', { class: 'hint', style: 'margin:0' });
+    const chipsHost = h('span');
+    const csvBtn = /** @type {HTMLButtonElement} */ (h('button', { class: 'btn btn-sm', onclick: () => downloadBlob(`label_review_${doc.run}.csv`, labelsCsv(rows), 'text/csv') }, 'Download CSV'));
+    const detailHost = h('div');
+    /** @type {any} */ let selected = null;
+    const showDetail = (/** @type {any} */ r) => {
+      selected = r;
+      clear(detailHost);
+      if (!r) { detailHost.append(h('div', { class: 'hint' }, 'Select a row to see why it was flagged. Enter or double-click opens the box in the workbench.')); return; }
+      detailHost.append(card(`${r.seq}#${r.index} GT ${r.gt_id} \u00b7 ${r.cls_name} \u00b7 ${r.range_m} m \u00b7 score ${r.score}`, h('div', null,
+        ...r.reasons.map((/** @type {any} */ x) => h('div', { class: 'ins-meta', style: 'margin-bottom:4px' }, badge(x.code, x.weight >= 3 ? 'fp' : x.weight === 2 ? 'warn' : 'neutral', `weight ${x.weight}`), h('span', null, x.detail))),
+        isDeepLink(r.link) ? h('a', { class: 'btn btn-sm', href: r.link }, 'Open in the workbench') : null), { kind: 'observation' }));
+    };
+    const tableHost = h('div', { class: 'table-host', style: 'height: calc(100vh - 430px); min-height: 220px' });
+    // chips / min score only change the rows: the table (search text, sort, selection) stays
+    const apply = (/** @type {string | null} */ focusChip = null) => {
+      const sel = new Set(f.reasons.filter((/** @type {string} */ c) => c in doc.by_reason));
+      rows = filterLabelRows(doc.rows, { reasons: sel, minScore: f.minScore });
+      const opts = reasonChips(doc.by_reason);
+      clear(chipsHost);
+      chipsHost.append(chips(opts, sel, (next) => {
+        const changed = opts.find((o) => next.has(o.value) !== sel.has(o.value));
+        f.reasons = Array.from(next);
+        apply(changed ? changed.value : null);
+      }, 'reason'));
+      if (focusChip) {   // the chips were rebuilt: keep the keyboard focus on the one that was used
+        const at = opts.findIndex((o) => o.value === focusChip);
+        const btn = /** @type {HTMLElement | undefined} */ (chipsHost.querySelectorAll('button')[at]);
+        if (btn) btn.focus();
+      }
+      countEl.textContent = `${rows.length} of ${doc.rows.length} rows`;
+      csvBtn.disabled = !rows.length;
+      if (labelTable) labelTable.setRows(rows);
+      if (selected && !rows.includes(selected)) {   // the selected row was filtered out: its card must not stay
+        showDetail(null);
+        if (labelTable) labelTable.setSelected(null, { scroll: false });
+      }
+    };
+    minIn.addEventListener('change', () => { f.minScore = Math.max(1, Number(minIn.value) || 1); minIn.value = String(f.minScore); apply(); });
+    const unavailable = Object.entries(doc.unavailable || {});
+    const view = h('div', null,
+      h('div', { class: 'hint', style: 'margin:0 0 6px 0' }, `${labelSummary(doc)}. A box is flagged by one or more rule-based checks and scored by their weights; flagged boxes are candidates to review, not proven label errors.`),
+      unavailable.length ? h('div', { class: 'hint', style: 'margin:0 0 6px 0' }, `Not checked: ${unavailable.map(([c, why]) => `${c} (${why})`).join('; ')}`) : null,
+      h('div', { class: 'ins-bar', style: 'border:0; padding:0 0 8px 0' },
+        chipsHost,
+        h('label', { class: 'hint', style: 'margin:0' }, 'min score ', minIn),
+        countEl,
+        h('span', { style: 'flex:1' }),
+        h('button', { class: 'btn btn-sm', onclick: () => { ts.labels = null; renderBar(); render(); }, title: 'Recompute from the run files' }, 'Reload'),
+        csvBtn),
+      tableHost, detailHost);
+    if (labelTable) labelTable.destroy();
+    labelTable = new DataTable(tableHost, {
+      ariaLabel: 'Suspicious labels',
+      getId: (/** @type {any} */ r) => `${r.seq}#${r.index}#${r.gt_id}`,
+      searchPlaceholder: 'Filter rows (class, sequence, reason...)',
+      columns: [
+        { key: 'score', label: 'Score', width: 60, align: 'right', title: 'Sum of the reason weights' },
+        { key: 'seq', label: 'Seq', width: 90 },
+        { key: 'index', label: 'Frame', width: 64, align: 'right' },
+        { key: 'gt_id', label: 'GT', width: 56, align: 'right' },
+        { key: 'track_id', label: 'Track', width: 64, align: 'right' },
+        { key: 'cls_name', label: 'Class', width: 90 },
+        { key: 'range_m', label: 'Range m', width: 74, align: 'right' },
+        { key: 'reasons', label: 'Reasons', width: 'minmax(260px, 3fr)', sortable: false, value: (/** @type {any} */ r) => r.reasons.map((/** @type {any} */ x) => `${x.code} ${x.detail}`).join(' '), render: reasonBadges },
+      ],
+      onSelect: showDetail,
+      onActivate: (/** @type {any} */ r) => { if (isDeepLink(r.link)) location.hash = r.link; },
+    });
+    apply();
+    showDetail(null);
+    return view;
+  };
+
   // ------------------------------------------------------------------ prompts view
   const currentValues = async () => {
     const s = ctx.store.getState();
@@ -460,16 +575,17 @@ export function mount(root, ctx) {
   const render = () => {
     if (!alive) return;
     clear(body);
+    if (labelTable) { labelTable.destroy(); labelTable = null; }
     if (mock) {
       body.append(empty('Insights needs the workbench backend', 'The page runs on the mock data service. Start backend/run_backend.py and open the workbench from it.'));
       return;
     }
     if (!ctx.store.getState().run && ts.view !== 'prompts') body.append(h('div', { class: 'hint' }, 'No run selected: choose a run in the top bar to run studies or build a context.'));
     const v = ts.view;
-    body.append(v === 'studies' ? studiesView() : v === 'findings' ? findingsView() : v === 'prompts' ? promptsView() : chatView());
+    body.append(v === 'studies' ? studiesView() : v === 'findings' ? findingsView() : v === 'labels' ? labelsView() : v === 'prompts' ? promptsView() : chatView());
   };
 
-  const unsub = ctx.store.subscribe(() => { applicability = null; ts.doc = null; loadBase(); }, (s) => `${s.run}|${s.runB}|${s.filters.scoreThr}|${s.filters.distThr}`);
+  const unsub = ctx.store.subscribe(() => { applicability = null; ts.doc = null; ts.labels = null; renderBar(); loadBase(); if (ts.view === 'labels') render(); }, (s) => `${s.run}|${s.runB}|${s.filters.scoreThr}|${s.filters.distThr}`);
   renderBar();
   render();
   if (!mock) {
@@ -479,6 +595,7 @@ export function mount(root, ctx) {
   return {
     unmount() {
       alive = false;
+      if (labelTable) labelTable.destroy();
       unsub();
     },
   };
