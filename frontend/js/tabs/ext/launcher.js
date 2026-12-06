@@ -12,7 +12,7 @@ import { LauncherApi } from './launcher_api.js';
 import {
   RUN_FILTERS, filterRuns, fmtSize, progressFrac, relTime, sortRuns, statusCounts,
   busyGpu, captureChoices, captureMeta, changedParams, configInfo, configOptions, defaultValues, fmtDuration, presetLabel, replacedBy, suggestions, formProblems, groupCommands, initialValues, logLineKind, needsText,
-  progressText, runElapsed, runOfJob, statusInfo, withJobs,
+  progressText, runElapsed, runOfJob, sourceFields, sourceRows, statusInfo, withJobs,
 } from './launcher_logic.js';
 
 /** @typedef {import('../registry.js').AppContext} AppContext */
@@ -24,6 +24,16 @@ const MAX_LOG_LINES = 6000;
 const RECENT_RUNS = 5;   // the run history shows this many by default
 /** DOM append without the native 'null' text for skipped parts. @param {HTMLElement} host @param {...(Node | string | null | undefined)} parts */
 const put = (host, ...parts) => host.append(.../** @type {(Node | string)[]} */ (parts.filter((x) => x !== null && x !== undefined)));
+const SOURCE_MEMORY = 'gtwb.launcher.sourceByConfig';   // the Source last used with each config (this browser)
+/** @returns {Record<string, string>} */
+const sourceMemory = () => {
+  try { const m = JSON.parse(localStorage.getItem(SOURCE_MEMORY) || '{}'); return m && typeof m === 'object' ? m : {}; } catch { return {}; }
+};
+/** @param {string} config @param {string} source */
+const rememberSource = (config, source) => {
+  if (!config) return;
+  try { localStorage.setItem(SOURCE_MEMORY, JSON.stringify({ ...sourceMemory(), [config]: source })); } catch { /* private window: no memory */ }
+};
 
 /** @param {HTMLElement} root @param {AppContext} ctx */
 export function mount(root, ctx) {
@@ -180,7 +190,18 @@ export function mount(root, ctx) {
   /** @param {any} p @param {Record<string, string>} v @param {LCommand} c */
   const field = (p, v, c) => {
     const id = `lc-${c.id}-${p.name.replace(/[^A-Za-z0-9]/g, '_')}`;
-    const set = (/** @type {string} */ x) => { v[p.name] = x; ts.values[c.id] = { ...v }; markChanged(); };
+    const sf = sourceFields(c);
+    const set = (/** @type {string} */ x) => {
+      v[p.name] = x;
+      if (sf && p.name === sf.config) {   // a config brings back the Source last used with it (as loomy_browser)
+        const mem = sourceMemory()[x];
+        if (mem && sf.choices.includes(mem)) v[sf.source] = mem;
+      }
+      ts.values[c.id] = { ...v };
+      markChanged();
+      if (sf && [sf.config, sf.split, sf.root].includes(p.name)) sourceChanged(c, v, p.name === sf.root);
+    };
+    if (sf && p.name === sf.source) return sourcePanel(p, v, c, sf, id);
     const lockedBy = replacedBy(c, v)[p.name];
     if (lockedBy) {   // either / or: a preset is chosen, so this value comes from the preset
       return h('div', { class: 'lc-field lc-locked', dataset: { name: p.name } },
@@ -208,8 +229,9 @@ export function mount(root, ctx) {
     if (p.kind === 'bool') {
       input = h('input', { id, type: 'checkbox', role: 'switch', class: 'sx-switch', checked: v[p.name] === '1', onchange: (/** @type {Event} */ e) => set(/** @type {HTMLInputElement} */ (e.target).checked ? '1' : '') });
     } else if (p.kind === 'choice') {
-      input = h('select', { id, class: 'select', value: v[p.name] || p.default || '', onchange: (/** @type {Event} */ e) => set(/** @type {HTMLSelectElement} */ (e.target).value) },
-        (p.choices || []).map((/** @type {string} */ x) => h('option', { value: x }, x)));
+      const cur = v[p.name] || p.default || '';
+      input = h('select', { id, class: 'select', value: cur, onchange: (/** @type {Event} */ e) => set(/** @type {HTMLSelectElement} */ (e.target).value) },
+        (p.choices || []).map((/** @type {string} */ x, /** @type {number} */ i) => h('option', { value: x, selected: x === cur }, (p.labels && p.labels[i]) || x)));
     } else if (p.kind === 'config' && cat.configs && Array.isArray(cat.configs.configs) && cat.configs.configs.length) {
       input = configPicker(id, p, v, set);
     } else if (p.kind === 'run') {
@@ -242,6 +264,87 @@ export function mount(root, ctx) {
       h('label', { for: id }, p.label, p.required ? h('span', { class: 'lc-req' }, ' *') : null), info);
     return h('div', { class: `lc-field lc-k-${p.kind}`, dataset: { name: p.name } }, head, input, helpBox,
       p.setting ? saveDefault(p, v) : null);
+  };
+
+  // ------------------------------------------------------------------ Source panel (remote / local / mirror)
+  // owner request 2026-12-06 ("select the local dataset / remote dataset for a given config", as loomy_browser's
+  // azure / local switch): every source with where its data is for the chosen config and split, read from the config
+  // itself (17_data_source.sh); the Local data root sits under Local; each config remembers its Source.
+  ts.ds = ts.ds || {};
+  /** @type {{c: LCommand, v: Record<string, string>, sf: any, rows: HTMLElement, root: HTMLElement | null} | null} */
+  let src = null;
+  /** @type {ReturnType<typeof setTimeout> | null} */ let srcTimer = null;
+  const dsKey = (/** @type {Record<string, string>} */ v, /** @type {any} */ sf) => `${v[sf.config] || ''}\n${sf.root ? (v[sf.root] || '').trim() : ''}`;
+
+  /** @param {boolean} [refresh] */
+  const loadSource = async (refresh = false) => {
+    if (!src || !cat || !cat.can_launch) { paintSource(); return; }
+    const { v, sf } = src;
+    const key = dsKey(v, sf);
+    const [config, root] = key.split('\n');
+    if (!config) { paintSource(); return; }
+    const have = ts.ds[key];
+    if (have && have.state !== 'probing' && !refresh) { paintSource(); return; }
+    try {
+      ts.ds[key] = await api.dataSource(config, root, refresh);
+    } catch (err) {
+      ts.ds[key] = { state: 'error', error: /** @type {any} */ (err).message || String(err) };
+    }
+    if (disposed || !src || dsKey(src.v, src.sf) !== key) return;
+    paintSource();
+    if (ts.ds[key].state === 'probing') {
+      if (srcTimer) clearTimeout(srcTimer);
+      srcTimer = setTimeout(() => { if (src && src.rows.isConnected) loadSource(); }, 2000);
+    }
+  };
+
+  const paintSource = () => {
+    if (!src) return;
+    const { c, v, sf, rows } = src;
+    const key = dsKey(v, sf);
+    const info = !cat || !cat.can_launch ? { state: 'unavailable', reason: cat ? cat.reason : '' } : ts.ds[key];
+    const cur = v[sf.source] || 'remote';
+    clear(rows);
+    for (const r of sourceRows(sf.choices, info, sf.split ? v[sf.split] || '' : '', sf.root ? v[sf.root] || '' : '')) {
+      const on = r.value === cur;
+      const b = h('button', { type: 'button', role: 'radio', 'aria-checked': on ? 'true' : 'false', class: `lc-src-row ${on ? 'on' : ''}` },
+        h('span', { class: 'lc-src-dot' }),
+        h('span', { class: 'lc-src-main' },
+          h('span', { class: 'lc-src-title' }, r.title),
+          r.path ? h('span', { class: 'lc-src-path mono', title: r.path }, r.path) : null,
+          h('span', { class: `lc-src-detail tone-${r.tone}` }, r.detail)));
+      b.addEventListener('click', () => {
+        if (on) return;
+        v[sf.source] = r.value;
+        ts.values[c.id] = { ...v };
+        rememberSource(v[sf.config] || '', r.value);
+        markChanged();
+        paintSource();
+      });
+      rows.append(b);
+    }
+    if (src.root) src.root.hidden = cur !== 'local';
+  };
+
+  /** @param {LCommand} c @param {Record<string, string>} v @param {boolean} typed */
+  const sourceChanged = (c, v, typed) => {
+    if (!src || src.c !== c) return;
+    if (srcTimer) clearTimeout(srcTimer);
+    paintSource();
+    srcTimer = setTimeout(() => loadSource(), typed ? 700 : 0);   // a typed folder: look once typing pauses
+  };
+
+  /** @param {any} p @param {Record<string, string>} v @param {LCommand} c @param {any} sf @param {string} id */
+  const sourcePanel = (p, v, c, sf, id) => {
+    const rows = h('div', { id, class: 'lc-src', role: 'radiogroup', 'aria-label': p.label });
+    const rootP = sf.root ? c.params.find((x) => x.name === sf.root) : null;
+    const root = rootP ? h('div', { class: 'lc-src-root' }, field({ ...rootP, advanced: false, label: 'Local data root (empty = the config\'s local path)' }, v, c)) : null;
+    src = { c, v, sf, rows, root };
+    const again = h('button', { type: 'button', class: 'lc-save-def', title: 'read the config and the folders again' }, 'Check again');
+    again.addEventListener('click', () => loadSource(true));
+    queueMicrotask(() => loadSource());
+    return h('div', { class: 'lc-field lc-k-source', dataset: { name: p.name } },
+      h('div', { class: 'lc-label-row' }, h('label', { for: id }, p.label), again), rows, root);
   };
 
   /**
@@ -291,8 +394,11 @@ export function mount(root, ctx) {
     // Compute box: batch size first, then workers; rarely changed compute knobs stay under More options
     const compute = c.params.filter((p) => !!/** @type {any} */ (p).setting && !p.advanced)
       .sort((a, b) => Number(b.kind === 'parallel') - Number(a.kind === 'parallel'));
-    const basic = c.params.filter((p) => !p.advanced && !/** @type {any} */ (p).setting);
-    const adv = c.params.filter((p) => p.advanced);
+    const sf = sourceFields(c);
+    const inPanel = (/** @type {any} */ p) => !!sf && !!sf.root && p.name === sf.root;   // under Source > Local
+    src = null;
+    const basic = c.params.filter((p) => !p.advanced && !/** @type {any} */ (p).setting && !inPanel(p));
+    const adv = c.params.filter((p) => p.advanced && !inPanel(p));
     const dot = c.description.indexOf('. ');
     const lead = dot > 0 ? c.description.slice(0, dot + 1) : c.description;
     const rest = dot > 0 ? c.description.slice(dot + 2) : '';
@@ -803,6 +909,7 @@ export function mount(root, ctx) {
   return {
     unmount() {
       disposed = true;
+      if (srcTimer) clearTimeout(srcTimer);
       if (runsTimer) clearTimeout(runsTimer);
       if (logTimer) clearTimeout(logTimer);
       if (logCtl) logCtl.abort();

@@ -67,6 +67,43 @@ export async function register(base) {
     });
   });
 
+  describe('launcher.source', () => {
+    const evalCmd = { ...cmd, id: 'eval_capture', params: [P({ name: 'EVAL_CONFIG', kind: 'config' }),
+      P({ name: 'EVAL_DATA', kind: 'choice', choices: ['remote', 'local', 'mirror'] }), P({ name: 'EVAL_SPLIT', kind: 'split' }),
+      P({ name: 'LOCAL_DATA_ROOT', kind: 'dir', advanced: true })] };
+    it('finds the Source fields of a command', () => {
+      expect(JSON.stringify(L.sourceFields(evalCmd))).toBe(JSON.stringify({ source: 'EVAL_DATA', config: 'EVAL_CONFIG', split: 'EVAL_SPLIT', root: 'LOCAL_DATA_ROOT', choices: ['remote', 'local', 'mirror'] }));
+      expect(L.sourceFields(cmd)).toBe(null);
+    });
+    const info = { state: 'ready', result: {
+      remote: { basepath: 'abfs://c/ds', name: 'gt', versions: { TEST: 3, TINY_VAL: null } },
+      local: { basepath: '/data/gt', from: 'config', exists: true, splits: ['TINY_VAL'], flat: false, relative: false },
+      mirrors: { TEST: [{ dir: '/m/a', recordings: 4, split_shas: ['abc1234'], finished_utc: '2026-12-01T10:00:00Z' }] }, mirror_root: '/m' } };
+    it('says where each source is for the split', () => {
+      const rows = L.sourceRows(['remote', 'local', 'mirror'], info, 'TEST');
+      expect(rows.map((/** @type {any} */ r) => r.tone).join()).toBe('ok,warn,ok');
+      expect(rows[0].detail).toContain('version 3');
+      expect(rows[1].detail).toContain('no TEST here; has TINY_VAL');
+      expect(rows[2].detail).toContain('4 recording(s)');
+      expect(rows[2].path).toBe('/m/a');
+      const tiny = L.sourceRows(['remote', 'local', 'mirror'], info, 'TINY_VAL');
+      expect(tiny[0].detail).toContain('latest version');
+      expect(tiny[1].tone).toBe('ok');
+      expect(tiny[2].tone).toBe('warn');
+    });
+    it('while reading or on failure', () => {
+      expect(L.sourceRows(['remote'], { state: 'probing' }, 'TEST')[0].detail).toBe('reading the config…');
+      expect(L.sourceRows(['local'], { state: 'error', error: 'boom' }, 'TEST')[0].detail).toContain('boom');
+      expect(L.sourceRows(['local'], undefined, 'TEST', '/x')[0].path).toBe('/x');
+    });
+    it('the client asks the data_source route', async () => {
+      /** @type {string[]} */ const urls = [];
+      const api = new LauncherApi('', async (/** @type {string} */ u) => { urls.push(u); return { ok: true, text: async () => '{"state":"probing"}' }; });
+      expect((await api.dataSource('cfg_a', '/d', true)).state).toBe('probing');
+      expect(urls[0]).toBe('/api/x/launcher/data_source?config=cfg_a&data_root=%2Fd&refresh=1');
+    });
+  });
+
   describe('launcher.captures', () => {
     it('uses the server\'s words, best first', () => {
       const r = { captures: ['cap_detailed', 'r5_killed'], capture_info: [

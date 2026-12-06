@@ -240,7 +240,8 @@ CATALOG: tuple[Command, ...] = (
                    help="ground-truth configs default to GT_CHECKPOINT_PATH, others to TRIFOCAL_CHECKPOINT_PATH"),
              Param("EVAL_CHECKPOINT_PATH", "Checkpoint", "file", "",
                    help="empty = TRIFOCAL_CHECKPOINT_PATH / GT_CHECKPOINT_PATH from env.local.sh, by config"),
-             Param("EVAL_DATA", "Data", "choice", "remote", choices=("remote", "local", "mirror"),
+             Param("EVAL_DATA", "Source", "choice", "remote", choices=("remote", "local", "mirror"),
+                   labels=("Azure (remote)", "Local folder", "Mirror (downloaded copy)"),
                    help="remote = the config's dataset_basepath; local = its local_dataset_basepath (or Local data "
                         "root); mirror = the local copy made by 'Mirror a split locally' (same config / split / "
                         "split SHA)"),
@@ -293,7 +294,8 @@ CATALOG: tuple[Command, ...] = (
                    help="ground-truth configs default to GT_CHECKPOINT_PATH, others to TRIFOCAL_CHECKPOINT_PATH"),
              Param("EVAL_CHECKPOINT_PATH", "Checkpoint", "file", "",
                    help="empty = TRIFOCAL_CHECKPOINT_PATH / GT_CHECKPOINT_PATH from env.local.sh, by config"),
-             Param("EVAL_DATA", "Data", "choice", "remote", choices=("remote", "local", "mirror"),
+             Param("EVAL_DATA", "Source", "choice", "remote", choices=("remote", "local", "mirror"),
+                   labels=("Azure (remote)", "Local folder", "Mirror (downloaded copy)"),
                    help="as in 'Evaluate a checkpoint'"),
              Param("EVAL_SPLIT", "Split", "split", "TEST", choices=SPLITS, help="local test data: TINY_VAL"),
              Param("EVAL_SEQUENCES", "Sequences", "sequences", "1",
@@ -347,7 +349,8 @@ CATALOG: tuple[Command, ...] = (
                         "are then not used"),
              Param("VAL_CONFIG", "Config", "config", CONFIGS[0], choices=CONFIGS,
                    help="ground-truth configs use GT_CHECKPOINT_PATH, others TRIFOCAL_CHECKPOINT_PATH"),
-             Param("VAL_DATA", "Data", "choice", "remote", choices=("remote", "local"),
+             Param("VAL_DATA", "Source", "choice", "remote", choices=("remote", "local"),
+                   labels=("Azure (remote)", "Local folder"),
                    help="remote = the config's dataset; local = LOCAL_DATA_ROOT or the config's local path"),
              Param("VAL_SPLIT", "Split", "split", "TEST", choices=SPLITS, help="local test data: TINY_VAL"),
              Param("VAL_CHECK", "Check", "choice", "quick", choices=("quick", "full", "stages", "dry_run"),
@@ -400,6 +403,30 @@ CATALOG: tuple[Command, ...] = (
             "The validation stages, their checks and time estimates.", (_P_HB,), (), "seconds"),
 )
 _BY_ID = {c.id: c for c in CATALOG}
+
+
+DATA_SOURCE_SCRIPT = "17_data_source.sh"
+DATA_SOURCE_TAG = "GTDEBUG_DATA_SOURCE "
+DATA_SOURCE_TTL_S = 600        # a lookup is kept this long (the local folder may change); Refresh asks again
+DATA_SOURCE_TIMEOUT_S = 300
+_CONFIG_NAME_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,200}$")
+
+
+def parse_data_source(stdout: str, stderr: str, code: int) -> dict:
+    """The answer line of 17_data_source.sh -> {"state": "ready", "result": {...}} or {"state": "error", ...}."""
+    for line in reversed(stdout.splitlines()):
+        if line.startswith(DATA_SOURCE_TAG):
+            try:
+                data = json.loads(line[len(DATA_SOURCE_TAG):])
+            except ValueError:
+                break
+            if not isinstance(data, dict):
+                break
+            if data.get("error"):
+                return {"state": "error", "error": str(data["error"])}
+            return {"state": "ready", "result": data}
+    tail = " | ".join((stdout + "\n" + stderr).strip().splitlines()[-3:])
+    return {"state": "error", "error": f"no answer from {DATA_SOURCE_SCRIPT} (exit {code}): {tail}"[:600]}
 
 
 # ------------------------------------------------------------------ environment / paths
@@ -486,6 +513,7 @@ class Launcher:
         self.stopping: set[str] = set()
         self._lock = threading.Lock()
         self._capinfo: dict[str, tuple[float, dict]] = {}   # capture folder -> (manifest mtime, frames / state)
+        self._ds: dict[str, dict] = {}   # "config\ndata_root" -> data source lookup (data_source)
         self.grace_s = float(os.environ.get("STOP_GRACE_S") or self.env_local().get("STOP_GRACE_S") or 20)
 
     # ------------------------------------------------------------ paths
@@ -1210,6 +1238,52 @@ class Launcher:
         except subprocess.TimeoutExpired:
             return {"text": "95_processes.sh timed out", "exit_code": None}
         return {"text": (r.stdout + r.stderr).strip(), "exit_code": r.returncode}
+
+    # ------------------------------------------------------------ data sources (17_data_source.sh)
+    def data_source(self, config: str, data_root: str = "", refresh: bool = False) -> dict:
+        """The remote / local / mirror data of a config, for the form's Source panel (as loomy_browser's azure /
+        local switch). Building a config takes the model environment and some seconds, so the lookup runs in the
+        background: the first call answers {"state": "probing"}, later calls the result, kept DATA_SOURCE_TTL_S."""
+        config, data_root = str(config or "").strip(), str(data_root or "").strip()
+        if not _CONFIG_NAME_RE.match(config):
+            raise BadRequest("config: letters, digits, _ . - only")
+        if len(data_root) > 4096 or any(ord(ch) < 32 for ch in data_root):
+            raise BadRequest("data_root: not a usable path")
+        ok, why = posix_ok()
+        if not ok:
+            return {"state": "unavailable", "config": config, "reason": why}
+        script = os.path.join(self.commands_dir, DATA_SOURCE_SCRIPT)
+        if not os.path.isfile(script):
+            return {"state": "unavailable", "config": config, "reason": f"commands/{DATA_SOURCE_SCRIPT} is missing"}
+        key = f"{config}\n{data_root}"
+        now = time.time()
+        with self._lock:
+            cur = self._ds.get(key)
+            fresh = cur is not None and (cur["state"] == "probing" or now - cur.get("finished", 0) < DATA_SOURCE_TTL_S)
+            if cur is not None and fresh and not (refresh and cur["state"] != "probing"):
+                return dict(cur)
+            entry = {"state": "probing", "config": config, "data_root": data_root, "started": now}
+            self._ds[key] = entry
+        threading.Thread(target=self._probe_data_source, args=(key, script, config, data_root), daemon=True).start()
+        return dict(entry)
+
+    def _probe_data_source(self, key: str, script: str, config: str, data_root: str) -> None:
+        # both are the form's values, as a Start passes them: an empty Local data root means the config's own path
+        # (env.local.sh's LOCAL_DATA_ROOT is already the form's default, so it is not read a second time)
+        env = {k: v for k, v in os.environ.items() if k not in _INHERITED_RUN_VARS}
+        env.update(DS_CONFIG=config, LOCAL_DATA_ROOT=data_root, GTWB_LAUNCH_VARS="DS_CONFIG LOCAL_DATA_ROOT")
+        res: dict = {"state": "error", "config": config, "data_root": data_root}
+        try:
+            r = subprocess.run(["sh", script], cwd=self.ws, env=env, capture_output=True, text=True,
+                               timeout=DATA_SOURCE_TIMEOUT_S, stdin=subprocess.DEVNULL)
+            res.update(parse_data_source(r.stdout, r.stderr, r.returncode))
+        except subprocess.TimeoutExpired:
+            res["error"] = f"{DATA_SOURCE_SCRIPT} took longer than {DATA_SOURCE_TIMEOUT_S} s"
+        except OSError as e:
+            res["error"] = f"{DATA_SOURCE_SCRIPT}: {e}"
+        res["finished"] = time.time()
+        with self._lock:
+            self._ds[key] = res
 
 
 _FRAME_LINE = re.compile(r"\] frame \d+(?:/\d+)?: ")

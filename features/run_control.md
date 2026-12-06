@@ -68,6 +68,15 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py`,
   number of sequences asked for. The log says what it chose and why. When all finish, the parts are merged into one
   run (sequences moved, not copied). A number instead of auto sets it; 1 = one capture. With one sequence there is
   nothing to share: use more sequences to fill the GPU.
+- **Source** (2026-12-06, as loomy_browser's azure / local switch): Evaluate a checkpoint, the live server and the
+  validation command pick their data under the config. Each source is a row that says where the data is for the
+  chosen config and split: Azure (the config's `dataset_basepath`, dataset name and version), Local folder (the
+  config's `local_dataset_basepath`, or the Local data root typed under it, and which splits it holds on this
+  machine) and Mirror (the newest complete copy made by 'Mirror a split locally'). The rows come from the config
+  itself (`commands/17_data_source.sh` -> `gtdebug_capture.data_source`: builds the config in the model environment,
+  reads no index and downloads nothing; some seconds, kept 10 minutes, "Check again" asks again). Each config
+  remembers the Source last used with it (in this browser). A relative local path is flagged: the capture runs in
+  its own run folder, so it needs an absolute Local data root.
 - **Model batch** (2026-12-06): at levels minimal, standard, detailed and full the batch size is now the batch of
   the model itself, in ONE capture: one sequence per batch slot, as the reference's evaluation loader builds it (each
   slot is a stream of one recording, refilled with the next recording when it ends; the model keeps and resets its

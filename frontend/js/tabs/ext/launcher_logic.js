@@ -333,3 +333,80 @@ export function configInfo(configs, name) {
 function isJsonList(x) {
   try { return Array.isArray(JSON.parse(x)); } catch { return false; }
 }
+
+// ------------------------------------------------------------------ Source (remote / local / mirror) of a config
+/**
+ * The form fields that pick a config's data (owner request 2026-12-06, as loomy_browser's azure / local switch):
+ * the Source choice (a choice named *_DATA with remote among its choices), its Config, Split and Local data root.
+ * null when the command has no such choice. @param {LCommand} cmd
+ * @returns {{source: string, config: string, split: string, root: string, choices: string[]} | null}
+ */
+export function sourceFields(cmd) {
+  const ps = cmd && Array.isArray(cmd.params) ? cmd.params : [];
+  const src = ps.find((p) => p.kind === 'choice' && /_DATA$/.test(p.name) && (p.choices || []).includes('remote'));
+  if (!src) return null;
+  const cfg = ps.find((p) => p.kind === 'config');
+  const split = ps.find((p) => p.kind === 'split');
+  const root = ps.find((p) => p.name === 'LOCAL_DATA_ROOT');
+  return { source: src.name, config: cfg ? cfg.name : '', split: split ? split.name : '', root: root ? root.name : '',
+    choices: [...(src.choices || [])] };
+}
+
+/**
+ * One row per source for the panel: where the data is for this config and split, and whether it is usable.
+ * `info` is the backend's data_source answer ({state, result | error}); rows say "looking…" while it is probing.
+ * @param {string[]} choices @param {any} info @param {string} split @param {string} rootOverride
+ * @returns {{value: string, title: string, path: string, detail: string, tone: 'ok' | 'warn' | 'muted'}[]}
+ */
+export function sourceRows(choices, info, split, rootOverride = '') {
+  const ready = info && info.state === 'ready' && info.result ? info.result : null;
+  const wait = !info || info.state === 'probing';
+  const why = info && info.state === 'error' ? `could not read the config: ${info.error || 'unknown error'}`
+    : info && info.state === 'unavailable' ? (info.reason || 'not available here') : '';
+  let first = true;   // a failure reason is said once, on the first row
+  const pendingOnce = () => { const t = wait ? 'reading the config…' : (first ? why : ''); first = false; return t; };
+  /** @type {{value: string, title: string, path: string, detail: string, tone: 'ok' | 'warn' | 'muted'}[]} */
+  const rows = [];
+  const ver = (/** @type {Record<string, any>} */ vs) => {
+    if (!vs || !(split in vs)) return '';
+    return vs[split] === null || vs[split] === undefined ? 'latest version' : `version ${vs[split]}`;
+  };
+  for (const value of choices || []) {
+    if (value === 'remote') {
+      const r = ready ? ready.remote || {} : null;
+      rows.push({ value, title: 'Azure (remote)', path: r ? r.basepath || '(no dataset_basepath)' : '',
+        detail: r ? [r.name, ver(r.versions)].filter(Boolean).join(' · ') + ' · streamed from Azure every run' : pendingOnce(),
+        tone: r ? 'ok' : 'muted' });
+    } else if (value === 'local') {
+      const l = ready ? ready.local || {} : null;
+      let detail = ready ? '' : pendingOnce();
+      /** @type {'ok' | 'warn' | 'muted'} */ let tone = 'muted';
+      if (l) {
+        const has = split && Array.isArray(l.splits) && l.splits.includes(split);
+        if (!l.basepath) { detail = 'the config has no local_dataset_basepath: set a Local data root'; tone = 'warn'; }
+        else if (l.relative) { detail = l.note || 'a relative path'; tone = 'warn'; }
+        else if (!l.exists) { detail = 'not found on this machine'; tone = 'warn'; }
+        else if (has || l.flat) { detail = `${split || 'split'} found` + (l.splits && l.splits.length > 1 ? ` (also ${l.splits.filter((/** @type {string} */ s) => s !== split).join(', ')})` : ''); tone = 'ok'; }
+        else { detail = `no ${split} here` + (l.splits && l.splits.length ? `; has ${l.splits.join(', ')}` : '; no dataset_index found'); tone = 'warn'; }
+        if (l.from === 'config' && !rootOverride) detail += ' · from the config';
+      }
+      rows.push({ value, title: 'Local folder', path: l ? l.basepath || '' : rootOverride, detail, tone });
+    } else if (value === 'mirror') {
+      const ms = ready ? ((ready.mirrors || {})[split] || []) : null;
+      let detail = ready ? '' : pendingOnce();
+      /** @type {'ok' | 'warn' | 'muted'} */ let tone = 'muted';
+      if (ms) {
+        if (ms.length) {
+          const m = ms[0];
+          detail = `newest of ${ms.length}: ${m.recordings ?? '?'} recording(s)` + (m.split_shas && m.split_shas.length ? ` · SHA ${m.split_shas.join(', ')}` : ' · whole split') + (m.finished_utc ? ` · ${String(m.finished_utc).slice(0, 10)}` : '');
+          tone = 'ok';
+        } else {
+          detail = `no mirror of ${split || 'this split'} yet: make one with 'Mirror a split locally'`;
+          tone = 'warn';
+        }
+      }
+      rows.push({ value, title: 'Mirror (downloaded copy)', path: ms && ms.length ? ms[0].dir : (ready ? ready.mirror_root || '' : ''), detail, tone });
+    }
+  }
+  return rows;
+}

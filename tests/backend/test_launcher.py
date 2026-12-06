@@ -535,3 +535,40 @@ class RunManager(unittest.TestCase):
         finally:
             os.environ.pop("RUN_DIR", None)
             os.environ.pop("LOG", None)
+
+
+class DataSource(unittest.TestCase):
+    """The Source panel's lookup (owner request 2026-12-06: local / remote dataset per config, as loomy_browser)."""
+
+    def test_answer_line_parsed(self):
+        ok = L.parse_data_source('noise\nGTDEBUG_DATA_SOURCE {"config": "a", "remote": {"basepath": "x"}}\n', "", 0)
+        self.assertEqual((ok["state"], ok["result"]["remote"]["basepath"]), ("ready", "x"))
+        err = L.parse_data_source('GTDEBUG_DATA_SOURCE {"config": "a", "error": "ValueError: no loomy"}', "", 2)
+        self.assertEqual((err["state"], err["error"]), ("error", "ValueError: no loomy"))
+        none = L.parse_data_source("", "cannot import torch", 2)
+        self.assertEqual(none["state"], "error")
+        self.assertIn("cannot import torch", none["error"])
+
+    def test_bad_names_refused(self):
+        lc = L.Launcher(fake_workspace(), own_pgid=-1)
+        with self.assertRaises(BadRequest):
+            lc.data_source("cfg; rm -rf /")
+        with self.assertRaises(BadRequest):
+            lc.data_source("cfg", "/a\nb")
+
+    @unittest.skipUnless(POSIX, "runs a script with sh")
+    def test_lookup_runs_in_background_and_form_values_win(self):
+        root = fake_workspace('export LOCAL_DATA_ROOT="/from/env_local"\nexport DS_CONFIG="from_env"\n')
+        with open(os.path.join(root, "commands", L.DATA_SOURCE_SCRIPT), "w", newline="\n") as f:
+            f.write('. "$(dirname "$0")/_common.sh"\n'
+                    'echo "GTDEBUG_DATA_SOURCE {\\"config\\": \\"$DS_CONFIG\\", \\"root\\": \\"$LOCAL_DATA_ROOT\\"}"\n')
+        lc = L.Launcher(root, own_pgid=-1)
+        self.assertEqual(lc.data_source("cfg_a", "/mine")["state"], "probing")
+        for _ in range(100):
+            out = lc.data_source("cfg_a", "/mine")
+            if out["state"] != "probing":
+                break
+            time.sleep(0.05)
+        self.assertEqual(out["state"], "ready", out)
+        self.assertEqual(out["result"], {"config": "cfg_a", "root": "/mine"})
+        self.assertEqual(lc.data_source("cfg_a", "/mine", refresh=True)["state"], "probing")   # Check again

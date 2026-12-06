@@ -140,7 +140,9 @@ same config (`EVAL_CONFIG`), split (`EVAL_SPLIT`) and `SPLIT_SHA` under `MIRROR_
 
 **Not verified yet:** this has not run against Azure. On the A6000, check the dry run first, then one small SHA with
 `MIRROR_RUN=1`, then `EVAL_DATA=mirror` against `EVAL_DATA=remote` on the same SHA and frames (bundles should be
-identical, and the second capture should not touch the network). Run Control does not offer `mirror` yet.
+identical, and the second capture should not touch the network). In Run Control, Source = Mirror uses it; the
+Source rows show which mirror that is (`17_data_source.sh`, which prints a config's remote / local / mirror data as
+one `GTDEBUG_DATA_SOURCE {json}` line: `DS_CONFIG=<config> sh commands/17_data_source.sh`).
 
 ## With a checkpoint: evaluate the model and look at it
 
