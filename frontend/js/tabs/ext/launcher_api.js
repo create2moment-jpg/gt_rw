@@ -68,6 +68,17 @@ export class LauncherApi {
   dataSource(config, dataRoot = '', splitSha = '', refresh = false) {
     return this.call('GET', 'data_source', undefined, { q: { config, data_root: dataRoot || undefined, split_sha: splitSha || undefined, refresh: refresh ? 1 : undefined } });
   }
+  /** The folders the file browser may show (Browse… of the checkpoint / folder fields). */
+  browseRoots() { return this.call('GET', 'browse_roots'); }
+  /** One folder (metadata only). @param {string} path
+   * @param {{sort?: string, dir?: string, q?: string, only?: string, hidden?: boolean, offset?: number, limit?: number}} [o]
+   * @param {{signal?: AbortSignal}} [opt] */
+  browse(path, o = {}, opt) {
+    return this.call('GET', 'browse', undefined, { ...opt, q: { path, sort: o.sort, dir: o.dir, q: o.q || undefined, only: o.only || undefined, hidden: o.hidden ? 1 : undefined, offset: o.offset || undefined, limit: o.limit } });
+  }
+  /** The newest checkpoints under the roots ({state: scanning | ready | error | unavailable, items}).
+   * @param {boolean} [refresh] */
+  checkpoints(refresh = false) { return this.call('GET', 'checkpoints', undefined, { q: { refresh: refresh ? 1 : undefined } }); }
   /** @param {string} run */
   size(run) { return this.call('GET', 'size', undefined, { q: { run } }); }
   /** @param {string} run @param {boolean} [force] */

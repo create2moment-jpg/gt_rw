@@ -21,11 +21,17 @@ Routes
   GET  size?run=<name>             run folder and produced data with sizes (what a delete would remove)
   POST rerun                       {"run", "force"} -> the run's command again with the same options
   POST delete                      {"runs": [...], "include_data": false, "dry_run": true} -> what is / would be removed
+  GET  browse_roots                the folders the file browser may show (env.local.sh and recent values, the
+                                   model.checkpoint_roots setting, home, artifacts/) -> {"allowed", "roots", ...}
+  GET  browse?path=<abs>&sort=&dir=&q=&only=&hidden=&offset=&limit=
+                                   one folder's entries (metadata only), inside the roots only
+  GET  checkpoints?refresh=0|1     the newest checkpoints under the roots (background scan, cached) -> {"state", "items"}
   POST open_capture                {"run", "capture"} -> a validation capture becomes a workbench run (a link
                                    artifacts/runs/<work folder>.<capture>) -> {"run_id"}
 
 Safety (request_guard): every route needs a Host of the bound loopback address; POST needs JSON and, when the
-browser sends an Origin, a loopback origin. Starting and stopping need a loopback-bound server (127.0.0.1 / ::1,
+browser sends an Origin, a loopback origin; the file browser routes (browse_roots, browse, checkpoints) also refuse a
+cross-origin Origin (route_guard). The file browser needs a loopback-bound server too (any OS). Starting and stopping need a loopback-bound server (127.0.0.1 / ::1,
 the SSH-forward set-up) unless GTWB_ALLOW_LAUNCH=1 is set where the backend runs.
 """
 from __future__ import annotations
@@ -36,6 +42,7 @@ import re
 
 from .. import configs
 from .. import launcher as L
+from .. import launcher_browse as B
 from ..store import BadRequest, Forbidden, NotFound
 from . import ExtResponse
 
@@ -60,21 +67,57 @@ def launch_allowed(app) -> tuple[bool, str]:
     return True, ""
 
 
-def request_guard(app, method: str, headers) -> None:
-    """Called by the server before handle(): blocks cross-site requests and DNS rebinding."""
-    host = (headers.get("Host") or "").strip().lower()
-    if _bound_loopback(app) and host and not _LOOPBACK_HOST.match(host):
-        raise Forbidden(f"Run Control answers only on the loopback address (Host {host!r})")
-    if method in ("GET", "HEAD", "OPTIONS"):
-        return
-    ctype = (headers.get("Content-Type") or "").split(";")[0].strip().lower()
-    if ctype != "application/json":
-        raise Forbidden("Run Control needs Content-Type: application/json")
+BROWSE_ROUTES = ("browse_roots", "browse", "checkpoints")
+
+
+def _check_origin(headers, host: str) -> None:
     origin = (headers.get("Origin") or "").strip()
     if origin and not _LOOPBACK_ORIGIN.match(origin):
         allowed = os.environ.get("GTWB_ALLOW_LAUNCH") == "1" and host and origin.split("://", 1)[-1].lower() == host
         if not allowed:
             raise Forbidden(f"cross-origin request refused (Origin {origin!r})")
+
+
+def route_guard(app, method: str, parts: list[str], headers) -> None:
+    """Per-route header check (server.py, after request_guard): the file browser lists folders, so a GET from
+    another origin is refused too (other GET routes are unchanged)."""
+    if "/".join(parts) in BROWSE_ROUTES:
+        _check_origin(headers, (headers.get("Host") or "").strip().lower())
+        site = (headers.get("Sec-Fetch-Site") or "").strip().lower()   # browsers only; curl and tests send none
+        if site in ("cross-site", "same-site"):
+            raise Forbidden(f"cross-site request refused (Sec-Fetch-Site {site!r})")
+
+
+def browse_allowed(app) -> tuple[bool, str]:
+    """The file browser works on any OS, but only on a loopback-bound workbench (or GTWB_ALLOW_LAUNCH=1)."""
+    if not _bound_loopback(app) and os.environ.get("GTWB_ALLOW_LAUNCH") != "1":
+        return False, "the file browser needs a loopback-bound workbench (SSH tunnel) or GTWB_ALLOW_LAUNCH=1"
+    return True, ""
+
+
+def request_guard(app, method: str, headers, subject: str = "Run Control") -> None:
+    """Called by the server before handle(): blocks cross-site requests and DNS rebinding."""
+    host = (headers.get("Host") or "").strip().lower()
+    if _bound_loopback(app) and host and not _LOOPBACK_HOST.match(host):
+        raise Forbidden(f"{subject} answers only on the loopback address (Host {host!r})")
+    if method in ("GET", "HEAD", "OPTIONS"):
+        return
+    ctype = (headers.get("Content-Type") or "").split(";")[0].strip().lower()
+    if ctype != "application/json":
+        raise Forbidden(f"{subject} needs Content-Type: application/json")
+    _check_origin(headers, host)
+
+
+def settings_write_guard(app, method: str, headers) -> None:
+    """Settings writes (PUT / POST / DELETE /api/settings...): always JSON only (a JSON body forces a CORS preflight,
+    so a cross-site form cannot send it); the loopback Host / Origin rules only on a loopback-bound server, so a
+    workbench bound to a LAN address keeps working (features/remote_access.md)."""
+    if _bound_loopback(app):
+        request_guard(app, method, headers, subject="Settings")
+        return
+    ctype = (headers.get("Content-Type") or "").split(";")[0].strip().lower()
+    if ctype != "application/json":
+        raise Forbidden("Settings needs Content-Type: application/json")
 
 
 def _body(body: bytes | None) -> dict:
@@ -142,6 +185,29 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
             return {"state": "unavailable", "config": str(query.get("config") or ""), "reason": why}
         return lc.data_source(str(query.get("config") or ""), str(query.get("data_root") or ""),
                               str(query.get("split_sha") or ""), refresh=str(query.get("refresh") or "") == "1")
+    if route == "browse_roots" and read:
+        ok, why = browse_allowed(app)
+        if not ok:
+            return {"allowed": False, "reason": why, "roots": [], "skipped": []}
+        info = lc.browse_roots()
+        return {"allowed": True, "reason": "", "os": os.name, "sep": os.sep, "home": os.path.expanduser("~"), "workspace": lc.ws,
+                "roots": info["roots"], "skipped": info["skipped"], "ckpt_exts": list(B.CKPT_EXTS)}
+    if route == "browse" and read:
+        ok, why = browse_allowed(app)
+        if not ok:
+            raise Forbidden(why)
+        d = str(query.get("dir") or "desc")
+        if d not in ("asc", "desc"):
+            raise BadRequest("dir: asc or desc")
+        return lc.browse(str(query.get("path") or ""), sort=str(query.get("sort") or "mtime"), desc=d == "desc",
+                         q=str(query.get("q") or ""), only=str(query.get("only") or ""),
+                         hidden=str(query.get("hidden") or "") == "1", offset=_int(query, "offset", 0),
+                         limit=_int(query, "limit", B.LIST_LIMIT_DEFAULT))
+    if route == "checkpoints" and read:
+        ok, why = browse_allowed(app)
+        if not ok:
+            return {"state": "unavailable", "reason": why, "items": []}
+        return lc.checkpoints(refresh=str(query.get("refresh") or "") == "1")
     if method != "POST":
         raise NotFound(f"no route {method} /api/x/launcher/{route}")
     b = _body(body)

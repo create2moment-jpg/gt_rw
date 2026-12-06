@@ -400,6 +400,36 @@ span.rs-crit { color: var(--err); }
 .lc-del-list ul { margin: 2px 0 6px 18px; padding: 0; color: var(--text-dim); }
 .lc-del-total { font-weight: 600; margin-bottom: 8px; }
 .lc-del-btns { justify-content: flex-end; }
+/* Run Control file browser (2026-12-06): Browse… next to a path field, and its dialog */
+.lc-path-row { display: flex; gap: 4px; align-items: center; }
+.lc-path-row > span, .lc-path-row > .input { flex: 1 1 auto; min-width: 0; }
+.lc-browse { width: min(960px, 96vw); height: min(640px, 90vh); display: flex; flex-direction: column; gap: 6px; }
+.lc-browse[open] { display: flex; }
+.lcb-head { display: flex; gap: 12px; align-items: center; justify-content: space-between; min-height: 28px; }
+.lcb-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; font-size: var(--fs-sm); }
+.lcb-crumb { border: 0; background: transparent; color: var(--accent); cursor: pointer; font: inherit; padding: 1px 4px; border-radius: 4px; }
+.lcb-crumb:hover, .lcb-crumb:focus-visible { background: var(--bg-3); outline: none; }
+.lcb-crumb.off { color: var(--text-faint); cursor: default; padding: 1px 4px; }
+.lcb-sep { color: var(--text-faint); }
+.lcb-toggles { display: flex; gap: 12px; flex: 0 0 auto; font-size: var(--fs-sm); }
+.lcb-body { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 8px; flex: 1 1 auto; min-height: 0; }
+.lcb-roots { display: flex; flex-direction: column; gap: 2px; overflow: auto; border-right: 1px solid var(--border); padding-right: 6px; }
+.lcb-root { text-align: left; border: 1px solid transparent; background: transparent; color: var(--text); border-radius: 6px; padding: 5px 8px; cursor: pointer; font: inherit; display: flex; flex-direction: column; }
+.lcb-root:hover, .lcb-root:focus-visible { background: var(--bg-3); outline: none; }
+.lcb-root.on { border-color: var(--accent); }
+.lcb-root-t { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lcb-root-s { font-size: var(--fs-xs); color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lcb-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.lcb-table { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.lcb-table > .dt { flex: 1 1 auto; min-height: 0; }
+.lcb-note { font-size: var(--fs-sm); color: var(--text-dim); padding-top: 4px; min-height: 1.4em; }
+.lcb-note.bad { color: var(--err); }
+.lcb-foot { display: flex; gap: 8px; align-items: center; }
+.lcb-name { display: inline-flex; gap: 6px; align-items: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lcb-icon { flex: 0 0 auto; }
+.lc-browse .dt-row.dim { color: var(--text-faint); }
+.lc-browse .dt-row.escapes { font-style: italic; }
+.lc-browse .dt-row.interp { color: var(--accent); font-weight: 600; }
 
 /* Run Control (2026-12-05): the page does not scroll; three panes scroll on their own:
    Start a command (left) | Log (right) in the upper part, Runs below */

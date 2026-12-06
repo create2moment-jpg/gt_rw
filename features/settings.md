@@ -66,6 +66,13 @@ walls) are straight.
 ## What it needs
 The backend for persistence (mock mode keeps frontend keys in localStorage).
 
+## Safety of writes
+Every settings write (`PUT /api/settings`, `POST reset | auto | import | schema | hardware/refresh`) must send
+`Content-Type: application/json`: a JSON body forces a browser preflight, so a cross-site form cannot send it. On a
+loopback-bound workbench (the default, SSH tunnel) the loopback Host and Origin rules of Run Control apply too. On a
+workbench bound to another address only the JSON rule applies, so saving keeps working. Reading is unchanged.
+Settings matter for safety because `model.checkpoint_roots` decides which folders the Run Control file browser may show.
+
 ## Limits
 - `server.workers` and the GPU keys are declared for the hardware layer; their consumers live outside this tab's
   code (guard / live replay).

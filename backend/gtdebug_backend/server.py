@@ -361,6 +361,9 @@ def make_handler(app: App):
             guard = getattr(mod, "request_guard", None)   # optional per-extension header checks (e.g. launcher)
             if guard is not None:
                 guard(app, method, self.headers)
+            route_guard = getattr(mod, "route_guard", None)   # optional per-route checks (launcher: file browser)
+            if route_guard is not None:
+                route_guard(app, method, parts[1:], self.headers)
             body = self._read_body() if method in ("POST", "PUT") else None
             res = mod.handle(app, method, parts[1:], q, body)
             if isinstance(res, ext.ExtResponse):
@@ -402,6 +405,11 @@ def make_handler(app: App):
                 from .diagnostics import api as diagnostics_api
                 from .settings import api as settings_api
                 mod = settings_api if a[0] == "settings" else diagnostics_api
+                if a[0] == "settings" and method not in ("GET", "HEAD", "OPTIONS"):
+                    # settings decide what the file browser may show: JSON only, plus the loopback rules when loopback-bound
+                    from .ext import launcher as ext_launcher
+
+                    ext_launcher.settings_write_guard(app, method, self.headers)
                 body = self._read_body() if method in ("POST", "PUT") else None
                 return self._json(mod.handle(app, method, a[1:], q, body), t0=t0)
             if not read:

@@ -27,7 +27,9 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
+from typing import Any
 
+from . import launcher_browse as B
 from .store import BadRequest, Forbidden, NotFound
 
 LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")
@@ -120,6 +122,12 @@ SETTINGS: list[dict] = [   # W25 declarations (settings/registry.py DECLARING_MO
     {"key": "compute.ram_per_capture_mb", "type": "int", "default": 6000, "min": 256, "max": 524288, "unit": "MB",
      "group": "compute", "label": "RAM per capture (auto)",
      "description": "What auto reckons one capture needs in main memory (model + data pipeline).", "owner": _OWNER},
+    {"key": "model.checkpoint_roots", "type": "list", "items": "str", "default": [], "group": "model",
+     "label": "Checkpoint folders (file browser)",
+     "description": "Folders the Run Control file browser may show and scan for checkpoints (one absolute path per "
+                    "entry), besides your home folder, artifacts/ and the folders of env.local.sh and recent values. "
+                    "Add the folder that holds your experiments here.",
+     "owner": _OWNER},
 ]
 # Form memory (owner request 2026-12-05: "keep the checkpoint path so I don't paste it again"): the values used
 # at the last Start, per command, are the form's starting values next time (also after a restart / in another
@@ -148,7 +156,23 @@ def setting_default(name: str) -> str | None:
         return None
     v = row.get("value")
     return None if v is None else str(v)
+
+
+def setting_list(key: str) -> list[str]:
+    """A list setting (strings), empty when settings are not available (scripts, tests)."""
+    try:
+        from .settings.registry import registry
+
+        row = registry().resolve(None).get(key)
+    except Exception:
+        return []
+    v = row.get("value") if row else None
+    return [str(x) for x in v] if isinstance(v, list) else []
+
+
 SPLITS = ("TEST", "VAL", "TRAIN", "TINY_VAL", "TINY_TEST")
+BROWSE_ROOTS_TTL_S = 5.0
+BROWSE_KINDS = ("file", "python", "dir", "path")   # Param kinds the file browser can fill
 
 _P_CONFIG = Param("SENSOR_CONFIG", "Config", "config", CONFIGS[0], choices=CONFIGS,
                   help="model config; decides where Loomy reads from (its definitions.py)")
@@ -516,6 +540,8 @@ class Launcher:
         self._lock = threading.Lock()
         self._capinfo: dict[str, tuple[float, dict]] = {}   # capture folder -> (manifest mtime, frames / state)
         self._ds: dict[str, dict] = {}   # "config\ndata_root" -> data source lookup (data_source)
+        self._ckscan = B.CheckpointScanner()   # newest checkpoints (checkpoints)
+        self._roots_memo: tuple[float, B.BrowseRoots] | None = None   # browse_roots(), a few seconds
         self.grace_s = float(os.environ.get("STOP_GRACE_S") or self.env_local().get("STOP_GRACE_S") or 20)
 
     # ------------------------------------------------------------ paths
@@ -530,6 +556,42 @@ class Launcher:
         return os.path.join(self.ws, "artifacts", "runs")
 
     # ------------------------------------------------------------ catalog
+    # ------------------------------------------------------------ file browser (launcher_browse.py)
+    def browse_roots(self) -> B.BrowseRoots:
+        """The folders the file browser may show: those of env.local.sh and recent path values, the
+        ``model.checkpoint_roots`` setting, home and artifacts/."""
+        now = time.monotonic()
+        memo = self._roots_memo
+        if memo is not None and now - memo[0] < BROWSE_ROOTS_TTL_S:   # a hung mount among the roots slows one request, not all
+            return memo[1]
+        env = self.env_local()
+        recent = self.form_memory().get("recent") or {}
+        params = {(p.name, p.kind) for c in CATALOG for p in c.params if p.kind in BROWSE_KINDS}
+        params |= {("COMMAND_RUNS_ROOT", "dir")}
+        order = sorted(params)
+        cands: list[tuple[str, str, str]] = []
+        for name, kind in order:
+            v = env.get(name, "")
+            if v:
+                cands.append((f"env.local.sh:{name}", _expand(v, self.ws), kind))
+        for name, kind in order:
+            for v in recent.get(name) or []:
+                if isinstance(v, str) and v.strip():
+                    cands.append((f"recent:{name}", _expand(v.strip(), self.ws), kind))
+        info = B.browse_roots(self.ws, cands, setting_list("model.checkpoint_roots"), os.path.expanduser("~"))
+        self._roots_memo = (time.monotonic(), info)
+        return info
+
+    def browse(self, path: str, **opts: Any) -> dict[str, Any]:
+        """One folder of the file browser (``opts``: see launcher_browse.list_dir)."""
+        roots = [r["path"] for r in self.browse_roots()["roots"] if r["exists"]]
+        return B.list_dir(B.expand_user_path(path, self.ws) if path.strip() else "", roots, **opts)
+
+    def checkpoints(self, refresh: bool = False) -> dict[str, Any]:
+        """The newest checkpoints under the browse roots (background scan, cached)."""
+        info = self.browse_roots()
+        return self._ckscan.get([r for r in info["roots"] if r["exists"]], info["seeds"], refresh)
+
     # ------------------------------------------------------------ form memory
     def _memory_path(self) -> str:
         return os.path.join(self.runs_root(), "_launcher", FORM_MEMORY)
@@ -564,6 +626,7 @@ class Launcher:
                     rec = [x for x in mem["recent"].get(p.name, []) if x != v]
                     mem["recent"][p.name] = [v, *rec][:RECENT_MAX]
             mem["last"][command_id] = last
+            self._roots_memo = None   # recent values are browse roots
             path = self._memory_path()
             with contextlib.suppress(OSError):
                 os.makedirs(os.path.dirname(path), exist_ok=True)

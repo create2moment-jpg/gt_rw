@@ -9,6 +9,8 @@ import { h, clear } from '../../core/util.js';
 import { card, empty, errorBox, badge, toast } from '../../components/ui.js';
 import { settings } from '../../core/settings.js';
 import { LauncherApi } from './launcher_api.js';
+import { browseMode } from './launcher_browse_logic.js';
+import { openBrowser } from './launcher_browse.js';
 import {
   RUN_FILTERS, filterRuns, fmtSize, progressFrac, relTime, sortRuns, statusCounts,
   busyGpu, captureChoices, captureMeta, changedParams, configInfo, configOptions, defaultValues, fmtDuration, presetLabel, replacedBy, suggestions, formProblems, groupCommands, initialValues, logLineKind, needsText,
@@ -48,6 +50,7 @@ export function mount(root, ctx) {
   /** @type {ReturnType<typeof setTimeout> | null} */ let logTimer = null;
   /** @type {AbortController | null} */ let logCtl = null;
   let disposed = false;
+  /** @type {() => void} */ let browseClose = () => {};   // closes the open Browse… dialog
   let logOffset = 0;
   let logRun = '';
 
@@ -247,7 +250,24 @@ export function mount(root, ctx) {
         inputmode: p.kind === 'int' ? 'numeric' : null,
         oninput: (/** @type {Event} */ e) => set(/** @type {HTMLInputElement} */ (e.target).value),
       });
+      const textInput = /** @type {HTMLInputElement} */ (input);
       if (listId) input = h('span', null, input, h('datalist', { id: listId }, sugg.map((x) => h('option', { value: x }))));
+      if (browseMode(p.kind)) {   // Browse… : a file explorer of the model machine's folders (launcher_browse.js)
+        const browseBtn = h('button', { type: 'button', class: 'btn btn-sm lc-browse-btn', 'aria-haspopup': 'dialog',
+          title: "Browse the model machine's folders" }, 'Browse…');
+        browseBtn.addEventListener('click', () => {
+          browseClose();
+          browseClose = openBrowser({ api, ctx, param: p, value: textInput.value, onPick: (path) => {
+            // the form may have been drawn again meanwhile: write to the input that is on the page now
+            const live = document.getElementById(id);
+            if (!(live instanceof HTMLInputElement)) return;
+            live.value = path;
+            live.dispatchEvent(new Event('input', { bubbles: true }));   // the same path as typing: values, changed marker, Source
+            live.focus();
+          } });
+        });
+        input = h('span', { class: 'lc-path-row' }, input, browseBtn);
+      }
       if (p.kind === 'config' && cat.configs && cat.configs.error) input = h('span', null, input, h('div', { class: 'lc-cfg-info warn' }, `config list: ${cat.configs.error}`));
     }
     // calm form (2026-12-05): label + control; the explanation and the default are one click away (ⓘ)
@@ -918,6 +938,7 @@ export function mount(root, ctx) {
   return {
     unmount() {
       disposed = true;
+      browseClose();
       if (srcTimer) clearTimeout(srcTimer);
       if (runsTimer) clearTimeout(runsTimer);
       if (logTimer) clearTimeout(logTimer);

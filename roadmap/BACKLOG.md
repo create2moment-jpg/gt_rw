@@ -218,6 +218,10 @@ How to integrate: [../integration_package/README.md](../integration_package/READ
 - Config pickers: every config of the reference's `config_collection.py` (AST read, `configs.py`; file chosen in
   Settings > Model configs), grouped with a filter and builder / override info (features/run_control.md).
   Open: unregistered builder functions (e.g. the 1v5r GT configs on a feature branch) as `module:function` choices.
+- File browser for checkpoint / folder fields (2026-12-06): Browse... opens an explorer of the model machine's allowed
+  folders with the newest checkpoints first and keyboard navigation (features/run_control.md). Open: check on the
+  A6000 box which folders the search should cover (add the experiments folder under Settings > Model configs >
+  Checkpoint folders).
 
 ## Done
 

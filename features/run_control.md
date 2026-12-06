@@ -77,6 +77,28 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py`,
   reads no index and downloads nothing; some seconds, kept 10 minutes, "Check again" asks again). Each config
   remembers the Source last used with it (in this browser). A relative local path is flagged: the capture runs in
   its own run folder, so it needs an absolute Local data root.
+- **File browser** (2026-12-06, owner request "a file explorer view for the checkpoint selection so that I can pick
+  the checkpoint fast"): the checkpoint, Python, folder and path fields have a **Browse...** button next to them. The
+  dialog shows the model machine's folders (the backend's file system, over the SSH tunnel). Left: **Newest
+  checkpoints** (a background search of the allowed folders, newest first, with run, step and metric read from the
+  reference's file names such as `step=1000-min-val_total_loss_epoch=1.023.ckpt`; cached 2 minutes, **Rescan**
+  searches again; it looks 6 folders deep, 4 under home, for at most 4 s and says when it is partial, and it reads
+  `checkpoints` / `checkpoints_qat` folders even one level deeper, so Lightning's
+  `lightning_logs/version_N/checkpoints` is found), the folder of the field's current value, and the allowed roots.
+  Right: breadcrumb and the folder's files (newest first at the start; a click on a header sorts the rows that
+  are loaded, 1000 per page, "Load more" fetches the next page), with "only checkpoints" (checkpoint fields only) and
+  "hidden files" switches. The Python field shows hidden files at once (an interpreter is often in `.venv/bin`) and
+  lists executables and files named `python*` after the folders, highlighted as "interpreter". Keyboard: Up / Down / Home / End / PageUp / PageDown move,
+  **Enter** opens a folder or picks a file, **Backspace** goes up, typing filters the list (Enter in the filter opens
+  or picks the selected match, else the first one, after applying what you typed), **Esc** clears the filter and then closes. A pick fills the field exactly like typing
+  (marked as changed; kept as a recent value at the next Start), and each field remembers the folder last used.
+  Folder fields choose with "Use this folder". Allowed folders: those of the `env.local.sh` path values and of the
+  recent values (the folder of a checkpoint plus the experiments folder above a `checkpoints` folder), the setting
+  **Settings > Model configs > Checkpoint folders** (`model.checkpoint_roots`, add your experiments folder there),
+  your home folder and `artifacts/` (listed, not searched). Folders at the top of a file system (`/`, `C:\`, `/data`)
+  are refused as too broad and listed as skipped. The roots cannot be widened from a request; they change only
+  through those files and the setting (whose write routes need a JSON request from a loopback origin). Needs the
+  backend (not mock mode).
 - **Model batch** (2026-12-06): at levels minimal, standard, detailed and full the batch size is now the batch of
   the model itself, in ONE capture: one sequence per batch slot, as the reference's evaluation loader builds it (each
   slot is a stream of one recording, refilled with the next recording when it ends; the model keeps and resets its
@@ -127,6 +149,22 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py`,
 - Only the commands in the catalog can be started; there is no free command line and no shell between the form and
   the script. The workbench's own process group is never stopped.
 - On Windows the tab lists runs and logs, but starting is off (POSIX process groups are needed).
+- File browser (`browse_roots`, `browse`, `checkpoints`): reads names, sizes and times only, never file contents. A
+  folder can be listed only when its real path is inside an allowed root (see File browser): `..`, absolute paths
+  elsewhere and symlinks that leave the roots are refused (a link is shown but cannot be entered; a checkpoint link
+  is found only when its target is inside the roots); credential folders (`.ssh`, `.gnupg`, `.aws`, `.azure`,
+  `.kube`, `.docker`, `.password-store`, `.netrc`, `.pki`, `.git-credentials`) are never listed, even with hidden
+  files on. The roots are computed on the server: no request parameter widens them, and `$VARS` in a request path are
+  not expanded. It works on any OS but only on a loopback-bound workbench (or `GTWB_ALLOW_LAUNCH=1`), and these three
+  routes also refuse a request with a cross-origin `Origin` header and a browser's `Sec-Fetch-Site: cross-site` /
+  `same-site` (so a frontend served from another loopback port, the `?api=` client mode, is refused too) (the other GET routes are unchanged); the settings write routes (`PUT /api/settings`, `reset`, `auto`,
+  `import`, `schema`, ...) need JSON (and, on a loopback-bound server, a loopback Origin, like the Run Control POSTs; features/settings.md). With `GTWB_ALLOW_LAUNCH=1` on
+  a server that is not loopback-bound an Origin equal to the Host is accepted, which does not stop DNS rebinding:
+  use that only on a trusted network. Work is bounded (20000 entries per listing; the search has a time, depth,
+  folder and fan-out limit, runs in the background, and a search thread that hangs is reported as an error and never
+  joined by a second one; the roots are remembered 5 seconds). A directory read on a hung network mount cannot be
+  cancelled: it holds the request (or the search thread) that touched it, and the first roots lookup after a pause
+  can wait on such a mount, but other requests are served by other threads.
 
 ## Tests
 `tests/backend/test_launcher.py`:
@@ -136,4 +174,11 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py`,
 - request guard
 - on Linux: a real start through `_common.sh`, the log, a stop of the group, and protection of the own group
 
+`tests/backend/test_launcher_browse.py`: allowed roots (derivation, too-broad folders, dedupe), listing (traversal,
+outside paths, credential folders, hidden, sorts, paging, caps, symlinks), the checkpoint search (order, depth, fake
+clock budget, folder cap, skipped folders, fan-out, symlinks), the cached background scanner, and the three routes
+over HTTP with the Origin check.
+
 `tests/frontend/test_launcher.js`: the pure logic and the API client.
+`tests/frontend/test_launcher_browse.js`: the file browser's logic (paths, breadcrumbs, start folders, checkpoint
+names, which rows can be picked) and its API URLs.

@@ -203,6 +203,7 @@ class RegistryTests(unittest.TestCase):
 # Module-level / instance dicts that are not data caches (or bounded by construction), with the reason.
 NOT_CACHES = {
     ("ext/__init__.py", "_cache"): "imported extension modules (one per extension)",
+    ("launcher_browse.py", "_cache"): "Run Control checkpoint search results: at most SCAN_CACHE_MAX (8) entries of file names, kept SCAN_TTL_S (2 min)",
 }
 # Other W24 builders own these modules (disk cache, sources, prefetch, API): not scanned here.
 SKIP_FILES = {"resources/api.py", "resources/disk.py", "resources/sources.py", "resources/prefetch.py",
