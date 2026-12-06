@@ -48,6 +48,10 @@
   --ok: #3ecf8e;
   --hyp: #e7a6ff;
 
+  /* ego vehicle (champagne metallic, dark glass); solid fill so it stands apart from the outlined boxes */
+  --ego-body: #b09c78; --ego-body-hi: #e6dcc4; --ego-glass: #141b26;
+  --ego-trim: #0b0e12; --ego-light: #e9f4ff; --ego-tail: #ff3b4a;
+
   --canvas-bg: #0d1117;
   --canvas-grid: #1a212b;
   --canvas-grid-strong: #2b3544;
@@ -93,6 +97,9 @@
   --err: #d93636;
   --ok: #13915a;
   --hyp: #8a3fd1;
+
+  --ego-body: #9a8458; --ego-body-hi: #d2c298; --ego-glass: #2f3a48;
+  --ego-trim: #1d232b; --ego-light: #ffffff; --ego-tail: #d0202f;
 
   --canvas-bg: #fbfcfd;
   --canvas-grid: #e8ecf1;

@@ -25,7 +25,7 @@ Hints are **hypotheses** (labelled so everywhere), never classifications.
 3. In the tab:
    - **Toolbar:** sensor toggles, colour-by per sensor (any raw or derived field; legend with editable range, "auto" = 2nd-98th percentile), size-by, point size, BEV + 3D / BEV / 3D, camera overlay.
    - **Filters:** value ranges on any field (`+ filter`, presets such as "moving radar"); they also apply to the statistics.
-   - **Views:** BEV (wheel zoom after a click), 3D orbit (drag orbit, shift-drag pan, double-click reset), cameras with projected points and boxes. Frame scrubbing uses the normal timeline / arrow keys.
+   - **Views:** BEV (wheel zoom after a click), 3D orbit (drag orbit, shift-drag pan, double-click reset; the ego is a shaded premium coupé-SUV model that shrinks to a dot when far away; it hides the points behind it (a depth pre-pass in the GL and the Canvas 2D point paths, with a 4 cm bias so returns on its skin stay visible), boxes are drawn over it), cameras with projected points and boxes. Frame scrubbing uses the normal timeline / arrow keys.
    - **Bigger views:** drag the bottom edge of the BEV / 3D area to make it taller (kept while the tab is open). The
      ⛶ button on BEV, 3D and each camera maximises that view to the whole browser window; Esc or ✕ restores it. With
      the browser's own full screen (F11) the view then fills the screen. Arrow keys still step frames while maximised.

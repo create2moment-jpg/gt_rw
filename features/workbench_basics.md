@@ -58,6 +58,8 @@ How to start the workbench, choose runs, sequences and frames, and move around q
 
 BEV views zoom with the wheel only after you click them, or while holding Ctrl.
 
+The ego vehicle is drawn in every BEV view as a stylised premium coupé-SUV silhouette (Q8-like proportions, about 4.99 x 2.00 x 1.71 m, champagne metallic body, dark glass, octagonal grille shape, headlights and a tail light bar), built in code. The ego origin is the rear axle, so the car reaches about 1 m behind and 4 m ahead of the ring centre. It changes with the zoom: a small chevron when zoomed far out, a plan outline with glass and a heading tick at medium zoom, wheels, mirrors, grille and lights when zoomed in. Settings (Appearance): `appearance.ego_style` (Car, or Simple marker for the old triangle / dot), `appearance.ego_dims` (length, width, height, wheelbase in metres; empty = 4.99, 2.00, 1.71, 3.00) and `appearance.ego_origin` (Rear axle, or Box centre). The shape is drawn by `frontend/js/components/egoModel.js`; it is visual only (the backend ego footprint used for self-return masking is unchanged).
+
 ## What it needs
 At least one bundle in `artifacts/runs/`: a captured run ([model_capture.md](model_capture.md)) or a synthetic run ([synthetic_runs.md](synthetic_runs.md)). Without a backend, `?mock=1` serves built-in mock data.
 

@@ -10,6 +10,7 @@
 const PLAYER = 'frontend/js/tabs/ext/player.js';
 const SCAM = 'frontend/js/components/ext/SensorCamera.js';
 const MAIN = 'frontend/js/main.js';
+const EGO = 'frontend/js/components/egoModel.js';
 
 /** @type {Array<Record<string, any>>} */
 export const FRONTEND_SETTINGS = [
@@ -19,6 +20,9 @@ export const FRONTEND_SETTINGS = [
   { key: 'appearance.emoji', type: 'enum', default: 'off', choices: ['off', 'on'], group: 'appearance', label: 'Emoji labels', description: 'Prefix tab names, toolbar buttons and key actions with an emoji (core/labels.js). Screen readers skip them.', owner: 'frontend/js/core/labels.js' },
   { key: 'appearance.nav_icons', type: 'enum', default: 'emoji', choices: ['emoji', 'letters'], group: 'appearance', label: 'Sidebar icons', description: 'Icons in front of the tab names in the left sidebar: an emoji per tab, or the two-letter tab code on a tile. The narrow sidebar shows only the icons.', owner: MAIN },
   { key: 'appearance.progress_bar', type: 'bool', default: true, group: 'appearance', label: 'Loading progress bar', description: 'Slim bar with bytes, MB/s, ETA and the source tier (RAM / disk / computed) for loads over ~150 ms.', owner: 'frontend/js/components/ProgressBar.js' },
+  { key: 'appearance.ego_style', type: 'enum', default: 'car', choices: ['car', 'marker'], group: 'appearance', label: 'Ego vehicle', description: 'car: large premium coupé-SUV silhouette in the BEV views and the 3D orbit view (points behind it are hidden in 3D); marker: the old triangle / dot.', owner: EGO },
+  { key: 'appearance.ego_dims', type: 'list', items: 'float', lengths: [0, 4], default: [], unit: 'm', group: 'appearance', label: 'Ego size', description: 'length, width, height, wheelbase in metres; empty = 4.99, 2.00, 1.71, 3.00. Length, width and height outside 2-12, 1-4 and 1-4 m fall back to the defaults; the wheelbase is limited to what fits the car.', owner: EGO },
+  { key: 'appearance.ego_origin', type: 'enum', default: 'rear_axle', choices: ['rear_axle', 'center'], group: 'appearance', label: 'Ego origin', description: 'Where the ego frame origin sits on the car: the rear axle (about 1 m behind and 4 m ahead of the BEV ring centre) or the middle of the box.', owner: EGO },
   // ---- plot and performance
   { key: 'player.lidar.max_points', type: 'int', default: 400000, min: 1000, max: 5000000, unit: 'points', group: 'plot', label: 'Max lidar points drawn', description: 'Per frame and sensor; more are decimated with the strategy below (the cloud itself stays complete for statistics and picking).', owner: PLAYER },
   { key: 'player.radar.max_points', type: 'int', default: 50000, min: 100, max: 1000000, unit: 'points', group: 'plot', label: 'Max radar points drawn', owner: PLAYER },

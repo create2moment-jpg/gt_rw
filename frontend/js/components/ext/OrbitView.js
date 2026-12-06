@@ -10,6 +10,7 @@ import { boxCorners3d, BOX_EDGES } from '../../core/geometry.js';
 import { orbitProjector, nearestScreenPoint } from '../../tabs/ext/player_logic.js';
 import { PointSplatter } from './pointSplat.js';
 import { GLPoints, orbitGLView } from './glPoints.js';
+import { drawEgoOrbit, egoOptions, onEgoOptions } from '../egoModel.js';
 
 /**
  * @typedef {Object} OrbitLayer
@@ -58,6 +59,7 @@ export class OrbitView {
     this.height = 0;
     this.dpr = 1;
     this.requestDraw = rafCoalesce(() => this.draw());
+    this._unEgo = onEgoOptions(() => this.requestDraw());
     this._bind();
     this.ro = new ResizeObserver(() => this._resize());
     this.ro.observe(this.root);
@@ -87,9 +89,32 @@ export class OrbitView {
 
   destroy() {
     this.ro.disconnect();
+    this._unEgo();
     window.removeEventListener('mousemove', this._move);
     window.removeEventListener('mouseup', this._up);
     this.root.remove();
+  }
+
+  /** Depth pre-pass of the ego car for the Canvas 2D splat path (the GL path does it in glPoints.js). */
+  _occlude(/** @type {any} */ P, /** @type {Float32Array} */ occ, /** @type {number} */ dpr) {
+    const n = occ.length / 9;
+    if (!this._occTris || this._occTris.length < occ.length) this._occTris = new Float32Array(occ.length);
+    const t = this._occTris;
+    let m = 0;
+    for (let i = 0; i < n; i++) {
+      let ok = true;
+      for (let k = 0; k < 3; k++) {
+        const p = P.project(occ[i * 9 + k * 3], occ[i * 9 + k * 3 + 1], occ[i * 9 + k * 3 + 2]);
+        if (!p) { ok = false; break; }
+        t[m * 9 + k * 3] = p[0] * dpr; t[m * 9 + k * 3 + 1] = p[1] * dpr; t[m * 9 + k * 3 + 2] = p[2];
+      }
+      if (!ok) continue;
+      // back faces (screen area >= 0; outward faces wind clockwise on the y-down screen, as in egoModel.js) are skipped
+      const q = m * 9;
+      const area = (t[q + 3] - t[q]) * (t[q + 7] - t[q + 1]) - (t[q + 6] - t[q]) * (t[q + 4] - t[q + 1]);
+      if (area < 0) m++;
+    }
+    this.splat.occlude(t, m);
   }
 
   _resize() {
@@ -215,18 +240,18 @@ export class OrbitView {
       this._seg(ctx, P, [tx - R, ty + k, 0], [tx + R, ty + k, 0]);
     }
     ctx.stroke();
-    // ego
-    ctx.fillStyle = pal.accent;
-    const e0 = P.project(0, 0, 0);
-    if (e0) { ctx.beginPath(); ctx.arc(e0[0], e0[1], 4, 0, Math.PI * 2); ctx.fill(); }
+    // ego vehicle (a dot at small sizes); the points and boxes below draw over it
+    const ego = drawEgoOrbit(ctx, P, pal, egoOptions());
+    const occ = ego ? ego.occ : null;
     // points
     this.screen = new Map();
     const gl = GLPoints.get();
     const glOk = !!gl && gl.render(ctx, W * dpr, H * dpr, this.layers.map((L) => ({
       xs: L.xs, ys: L.ys, zs: L.zs, colors: L.colors, visible: L.visible, sizes: L.sizes, dpr,
-      size: Math.max(1, Math.round(L.size * dpr)) })), orbitGLView(this.cam, H, dpr));
+      size: Math.max(1, Math.round(L.size * dpr)) })), orbitGLView(this.cam, H, dpr), occ);
     if (!glOk) {
       this.splat.begin(W * dpr, H * dpr);
+      if (occ) this._occlude(P, occ, dpr);
       for (const [sensor, sc] of this._screen()) {
         const L = /** @type {OrbitLayer} */ (this.layers.find((x) => x.sensor === sensor));
         this.splat.draw(sc.sx, sc.sy, L.colors, L.sizes, Math.max(1, Math.round(L.size * dpr)), sc.vis, sc.dep);

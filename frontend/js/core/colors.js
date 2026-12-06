@@ -12,6 +12,7 @@
  * @property {string} below @property {string} ignored @property {string} gt @property {string} learned
  * @property {string} memory @property {string} radar @property {string} otherSlot @property {string} aux
  * @property {string} warn @property {string} err @property {string} ok
+ * @property {{body: string, bodyHi: string, glass: string, trim: string, light: string, tail: string}} ego
  * @property {string[]} cls @property {string[]} layers @property {string[]} sensors
  */
 
@@ -22,6 +23,7 @@ const FALLBACK = {
   bg: '#0e1116', panel: '#151a21', grid: '#1f2630', gridStrong: '#2c3643', text: '#d7dde5', textDim: '#8a96a6',
   accent: '#4ea1ff', select: '#ffd166', hover: '#ffffff', tp: '#3ecf8e', fp: '#ff5c5c', fn: '#ffa94d', below: '#6b7686',
   ignored: '#8f8f8f', gt: '#c3cad4', learned: '#4ea1ff', memory: '#c58cff', radar: '#ff8f5c', otherSlot: '#a3d977', aux: '#5ad1e6', warn: '#ffb020', err: '#ff5c5c', ok: '#3ecf8e',
+  ego: { body: '#b09c78', bodyHi: '#e6dcc4', glass: '#141b26', trim: '#0b0e12', light: '#e9f4ff', tail: '#ff3b4a' },
 };
 
 /** @returns {Palette} */
@@ -62,6 +64,10 @@ export function palette() {
     warn: v('--warn', FALLBACK.warn),
     err: v('--err', FALLBACK.err),
     ok: v('--ok', FALLBACK.ok),
+    ego: {
+      body: v('--ego-body', FALLBACK.ego.body), bodyHi: v('--ego-body-hi', FALLBACK.ego.bodyHi), glass: v('--ego-glass', FALLBACK.ego.glass),
+      trim: v('--ego-trim', FALLBACK.ego.trim), light: v('--ego-light', FALLBACK.ego.light), tail: v('--ego-tail', FALLBACK.ego.tail),
+    },
     cls: [0, 1, 2, 3, 4, 5, 6, 7].map((i) => v(`--cls-${i}`, ['#4ea1ff', '#ffa94d', '#3ecf8e', '#ff6b9a', '#c58cff', '#ffd166', '#5ad1e6', '#b0b8c4'][i])),
     layers: [0, 1, 2, 3, 4, 5].map((i) => v(`--layer-${i}`, ['#5ad1e6', '#4ea1ff', '#c58cff', '#ff6b9a', '#ffd166', '#3ecf8e'][i])),
     sensors: [0, 1, 2, 3, 4, 5, 6, 7].map((i) => v(`--sensor-${i}`, ['#4ea1ff', '#5ad1e6', '#3ecf8e', '#a3d977', '#ffd166', '#ff8f5c', '#ff6b9a', '#c58cff'][i])),

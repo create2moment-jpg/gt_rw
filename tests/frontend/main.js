@@ -34,6 +34,7 @@ SUITES.push('./test_launcher_browse.js');
 SUITES.push('./test_launcher_setups.js');
 SUITES.push('./test_queries.js');
 SUITES.push('./test_jobs.js');
+SUITES.push('./test_ego_model.js');
 
 (async () => {
   const out = /** @type {HTMLElement} */ (document.getElementById('results'));

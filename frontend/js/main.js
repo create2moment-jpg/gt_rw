@@ -23,6 +23,7 @@ import { mountInspector } from './components/Inspector.js';
 import { Timeline } from './components/Timeline.js';
 import { loading, errorBox, badge } from './components/ui.js';
 import { settings } from './core/settings.js';
+import { setEgoOptions } from './components/egoModel.js';
 import { setFilterDefaults, defaultFilters } from './core/filters.js';
 import { setEmoji, EMOJI } from './core/labels.js';
 import { monitor, installMonitor, p50p95 } from './core/monitor.js';
@@ -55,6 +56,7 @@ function resolveTheme(pref) {
 
 /** W25 appearance.*: density on <html>, emoji labels. */
 function applyAppearance() {
+  setEgoOptions({ style: String(settings.get('appearance.ego_style', 'car')), dims: settings.get('appearance.ego_dims', []), origin: String(settings.get('appearance.ego_origin', 'rear_axle')) });
   document.documentElement.dataset.density = String(settings.get('appearance.density', 'normal'));
   setEmoji(settings.get('appearance.emoji', 'off') === 'on');
   document.documentElement.dataset.emoji = String(settings.get('appearance.emoji', 'off'));

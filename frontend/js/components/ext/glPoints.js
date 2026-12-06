@@ -82,6 +82,28 @@ in vec4 v_color;
 out vec4 o;
 void main() { o = v_color; }`;
 
+// Depth pre-pass of an occluder mesh (the ego car in the orbit view): writes only depth, with the same linear
+// depth mapping as the points. Homogeneous form (w = depth along the view axis) keeps the interpolation
+// perspective-correct, so v_dd is exact per fragment.
+const OCC_VS = `#version 300 es
+precision highp float;
+in vec3 a_p;
+uniform vec2 u_vp; uniform vec3 u_eye; uniform vec3 u_f; uniform vec3 u_r; uniform vec3 u_u; uniform float u_focal;
+out float v_dd;
+void main() {
+  vec3 d = a_p - u_eye;
+  float dd = dot(d, u_f);
+  v_dd = dd;
+  gl_Position = vec4(2.0 * u_focal * dot(d, u_r) / u_vp.x, 2.0 * u_focal * dot(d, u_u) / u_vp.y, 0.0, dd);
+}`;
+
+const OCC_FS = `#version 300 es
+precision highp float;
+in float v_dd;
+uniform float u_far; uniform float u_bias;
+out vec4 o;
+void main() { o = vec4(0.0); gl_FragDepth = clamp((v_dd + u_bias) / u_far, 0.0, 1.0); }`;
+
 /**
  * @typedef {Object} GLLayer
  * @property {Float32Array} xs @property {Float32Array} ys @property {Float32Array | null} [zs]
@@ -97,6 +119,8 @@ void main() { o = v_color; }`;
  *   | {mode: 'camera', cam: any, k: number, far?: number}} GLView
  */
 
+/** Depth bias of the occluder (m): returns lying on the car's skin stay visible. */
+export const OCC_BIAS_M = 0.04;
 const GPU_BUDGET = 384 * 2 ** 20;
 /** @type {GLPoints | null | undefined} */
 let shared;
@@ -174,8 +198,45 @@ export class GLPoints {
     for (const u of ['u_mode', 'u_vp', 'u_bev', 'u_eye', 'u_f', 'u_r', 'u_u', 'u_focal', 'u_R', 'u_t', 'u_intr', 'u_cut',
       'u_img', 'u_k', 'u_far', 'u_sizeScale', 'u_pinOn', 'u_pin']) this.uni[u] = gl.getUniformLocation(p, u);
     this.vao = gl.createVertexArray();
+    // the occluder pre-pass program is built lazily on the first orbit draw that has an occluder (see _occProgram)
+    this.occProg = null;
+    this.occFailed = false;
+    this.occVao = null;
     this.buffers = new Map();
     this.gpuBytes = 0;
+  }
+
+  /**
+   * The occluder program (compiled and linked on first use). A failure disables only the pre-pass, never the points.
+   * @returns {WebGLProgram | null}
+   */
+  _occProgram() {
+    if (this.occProg || this.occFailed) return this.occProg;
+    const gl = this.gl;
+    try {
+      const sh = (/** @type {number} */ type, /** @type {string} */ src) => {
+        const s = /** @type {WebGLShader} */ (gl.createShader(type));
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error('GL shader: ' + gl.getShaderInfoLog(s));
+        return s;
+      };
+      const op = /** @type {WebGLProgram} */ (gl.createProgram());
+      gl.attachShader(op, sh(gl.VERTEX_SHADER, OCC_VS));
+      gl.attachShader(op, sh(gl.FRAGMENT_SHADER, OCC_FS));
+      gl.linkProgram(op);
+      if (!gl.getProgramParameter(op, gl.LINK_STATUS)) throw new Error('GL link: ' + gl.getProgramInfoLog(op));
+      this.occAttr = gl.getAttribLocation(op, 'a_p');
+      /** @type {Record<string, WebGLUniformLocation | null>} */
+      this.occUni = {};
+      for (const u of ['u_vp', 'u_eye', 'u_f', 'u_r', 'u_u', 'u_focal', 'u_far', 'u_bias']) this.occUni[u] = gl.getUniformLocation(op, u);
+      this.occVao = gl.createVertexArray();
+      this.occProg = op;
+    } catch {
+      this.occProg = null;
+      this.occFailed = true;
+    }
+    return this.occProg;
   }
 
   dispose() {
@@ -224,9 +285,11 @@ export class GLPoints {
    * Draw layers for one view and composite them onto `target` (device pixels, identity transform).
    * @param {CanvasRenderingContext2D} target @param {number} W device px @param {number} H device px
    * @param {GLLayer[]} layers @param {GLView} view
+   * @param {Float32Array | null} [occ] orbit mode: occluder triangles (xyz triples, world frame) written to the depth
+   *   buffer first (with a small bias so returns on the skin stay visible), hiding points behind them
    * @returns {boolean} false when the context is lost (caller falls back to Canvas 2D)
    */
-  render(target, W, H, layers, view) {
+  render(target, W, H, layers, view, occ = null) {
     if (this.lost) return false;
     const gl = this.gl;
     W = Math.max(1, Math.floor(W));
@@ -277,6 +340,28 @@ export class GLPoints {
       gl.uniform4f(U.u_pin, pin ? I.fx : 0, pin ? I.fy : 0, pin ? I.cx : 0, pin ? I.cy : 0);
       gl.uniform2f(U.u_img, cam.image_size[0], cam.image_size[1]);
       gl.uniform1f(U.u_k, view.k);
+    }
+    if (occ && occ.length && view.mode === 'orbit' && this._occProgram()) {
+      gl.useProgram(this.occProg);
+      gl.bindVertexArray(this.occVao);
+      const O = this.occUni;
+      gl.uniform2f(O.u_vp, W, H);
+      gl.uniform3fv(O.u_eye, view.eye);
+      gl.uniform3fv(O.u_f, view.f);
+      gl.uniform3fv(O.u_r, view.r);
+      gl.uniform3fv(O.u_u, view.u);
+      gl.uniform1f(O.u_focal, view.focal);
+      gl.uniform1f(O.u_far, far);
+      gl.uniform1f(O.u_bias, OCC_BIAS_M);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this._buffer(occ));
+      gl.enableVertexAttribArray(this.occAttr);
+      gl.vertexAttribPointer(this.occAttr, 3, gl.FLOAT, false, 0, 0);
+      gl.colorMask(false, false, false, false);
+      gl.depthMask(true);
+      gl.drawArrays(gl.TRIANGLES, 0, occ.length / 3);
+      gl.colorMask(true, true, true, true);
+      gl.useProgram(this.prog);
+      gl.bindVertexArray(this.vao);
     }
     const A = this.attr;
     const bindF = (/** @type {number} */ loc, /** @type {ArrayBufferView | null | undefined} */ arr, /** @type {number} */ n, /** @type {number} */ type, /** @type {boolean} */ norm, /** @type {number} */ fallback) => {

@@ -8,6 +8,7 @@
 import { h, rafCoalesce, clamp } from '../core/util.js';
 import { boxCornersBev, pointInBox } from '../core/geometry.js';
 import { palette, withAlpha } from '../core/colors.js';
+import { drawEgoBev, egoOptions, onEgoOptions } from './egoModel.js';
 
 /**
  * @typedef {Object} BevBox
@@ -72,6 +73,7 @@ import { palette, withAlpha } from '../core/colors.js';
  * @property {(ctx: CanvasRenderingContext2D, bev: BevCanvas) => void} [underlay]
  * @property {(ctx: CanvasRenderingContext2D, bev: BevCanvas) => void} [overlay]
  * @property {boolean} [rings]
+ * @property {boolean} [ego] draw the ego vehicle (default: same as rings)
  * @property {string} [ariaLabel]
  */
 
@@ -108,6 +110,7 @@ export class BevCanvas {
     this.requestDraw = rafCoalesce(() => this.draw());
     /** @type {number | undefined} */
     this._hintTimer = undefined;
+    this._unEgo = onEgoOptions(() => this.requestDraw());
     this._bindEvents();
     this.ro = new ResizeObserver(() => this._resize());
     this.ro.observe(this.root);
@@ -176,6 +179,7 @@ export class BevCanvas {
 
   destroy() {
     this.ro.disconnect();
+    this._unEgo();
     if (this._onWinMove) window.removeEventListener('mousemove', this._onWinMove);
     if (this._onWinUp) window.removeEventListener('mouseup', this._onWinUp);
     this.root.remove();
@@ -465,15 +469,10 @@ export class BevCanvas {
         ctx.stroke();
       }
       ctx.globalAlpha = 1;
-      // ego marker (triangle pointing +x = up)
-      const s = Math.max(5, 2.2 * this.view.scale);
-      ctx.fillStyle = pal.accent;
-      ctx.beginPath();
-      ctx.moveTo(ex, ey - s);
-      ctx.lineTo(ex - s * 0.6, ey + s * 0.6);
-      ctx.lineTo(ex + s * 0.6, ey + s * 0.6);
-      ctx.closePath();
-      ctx.fill();
+    }
+    if (this.opts.ego ?? this.opts.rings !== false) {
+      // ego vehicle (egoModel.js); x up the screen
+      drawEgoBev(ctx, (x, y) => this.w2s(x, y), this.view.scale, pal, egoOptions());
     }
   }
 

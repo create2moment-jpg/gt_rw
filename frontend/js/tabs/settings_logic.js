@@ -24,7 +24,7 @@ export const CATEGORIES = [
 
 /** Everyday settings: always visible in their category. Everything else is in "Advanced". */
 export const ESSENTIAL = new Set([
-  'appearance.theme', 'appearance.density', 'appearance.nav_icons', 'appearance.emoji', 'appearance.progress_bar',
+  'appearance.theme', 'appearance.ego_style', 'appearance.density', 'appearance.nav_icons', 'appearance.emoji', 'appearance.progress_bar',
   'player.lidar.max_points', 'player.radar.max_points', 'player.point_size', 'player.bev_range_m', 'player.play_speed',
   'player.decimation',
   'camera.view', 'camera.overlay.boxes', 'camera.overlay.points', 'camera.overlay.lidar', 'camera.overlay.radar',
@@ -53,6 +53,8 @@ export const SECTIONS = [
 const CHOICE_TEXT = /** @type {Record<string, Record<string, string>>} */ ({
   'player.play_speed': { 0: 'Max', 0.5: '½×', 1: '1×', 2: '2×', 4: '4×' },
   'appearance.emoji': { off: 'Off', on: 'On' },
+  'appearance.ego_style': { car: 'Car', marker: 'Simple marker' },
+  'appearance.ego_origin': { rear_axle: 'Rear axle', center: 'Box centre' },
   'guard.mode': { advise: 'Advise', auto: 'Automatic', auto_aggressive: 'Aggressive' },
   'gpu.precision': { auto: 'Auto', bf16: 'bf16', fp16: 'fp16', fp32: 'fp32' },
 });
