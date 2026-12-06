@@ -13,6 +13,7 @@ import { monitor, p50p95 } from '../core/monitor.js';
 import { longOp } from '../components/LongOp.js';
 import { tray, adjuster } from '../components/AdvisoryTray.js';
 import { adjustmentText } from '../core/health.js';
+import { createGuardPanel } from './diagnostics_guard.js';
 import { GLPoints } from '../components/ext/glPoints.js';
 import { labelNode, emojiOn } from '../core/labels.js';
 import { stageHistory, STAGES, FAMILIES, stageFamily } from '../core/stages.js';
@@ -59,6 +60,8 @@ export function mount(root, ctx) {
   const opHost = h('div', { class: 'diag-ops' });
   const body = h('div', { class: 'tab-scroll diag-body' });
   const local = h('div', { class: 'diag-local' });
+  const guardHost = h('div', { class: 'diag-guard' });
+  const guard = createGuardPanel(guardHost, ctx);
   const selfHost = h('div', { class: 'diag-self' });
   const head = h('div', { class: 'tab-head' }, h('h2', null, labelNode('diagnostics', 'Diagnostics')), summary, h('span', { class: 'spacer' }),
     h('button', { class: 'btn', title: 'Run every check (real-data checks read one frame per run)', onclick: () => load(true) }, labelNode('refresh', 'Run checks')),
@@ -95,6 +98,8 @@ export function mount(root, ctx) {
     }
     body.append(local);
     renderLocal();
+    body.append(guardHost);
+    guard.render();
     body.append(selfHost);
     if (!d) return;
     for (const g of groupChecks(d.checks)) {
@@ -158,6 +163,7 @@ export function mount(root, ctx) {
       const d = await ctx.client._send('GET', '/api/diagnostics', { deep: deep ? 1 : 0 }, undefined, 'json', signal);
       ts.last = d;
       render(d);
+      guard.load();
     } catch (e) {
       if (/** @type {any} */ (e).name === 'AbortError') return;
       clear(body);

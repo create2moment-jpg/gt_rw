@@ -14,6 +14,7 @@ export async function register(base) {
   const H = await import(base + 'js/core/health.js');
   const { longOp } = await import(base + 'js/components/LongOp.js');
   const DG = await import(base + 'js/tabs/diagnostics.js');
+  const GD = await import(base + 'js/tabs/diagnostics_guard.js');
   const ST = await import(base + 'js/core/stages.js');
   const { ProgressBar } = await import(base + 'js/components/ProgressBar.js');
   const { createEmitter } = await import(base + 'js/core/events.js');
@@ -215,13 +216,18 @@ export async function register(base) {
       expect(t.badge().severity).toBe('warn');
     });
     it('adjustment text in plain words and its actions', () => {
-      const a = { id: 'x', kind: 'adjustment', what: 'lidar points', from: 400000, to: 150000, why: 'RAM high', revert_condition: 'RAM < 70 %' };
-      expect(H.adjustmentText(a)).toBe('Lidar points reduced 400k → 150k — RAM high; restores automatically');
+      const a = { id: 'x', kind: 'adjustment', what: 'points.max', from: 400000, to: 150000, why: 'RAM high', revert_condition: 'RAM < 70 %' };
+      expect(H.adjustmentText(a)).toBe('Points.max reduced 400k → 150k — RAM high; restores automatically');
       expect(H.adjustmentText({ ...a, state: 'pinned' })).toContain('pinned');
       const acts = H.adjustmentActions({ ...a, key: 'player.lidar.max_points' });
-      expect(acts.map((x) => x.id)).toEqual(['pin', 'no-auto', 'undo']);
-      expect(acts[0].payload.key).toBe('player.lidar.max_points');
-      expect(H.adjustmentActions({ ...a, undo_safe: false }).length).toBe(2);
+      // the backend's POST /api/guard/pin reads {knob, pinned}; there is no undo action on the server
+      expect(acts.map((x) => x.id)).toEqual(['pin']);
+      expect(acts[0].payload).toEqual({ knob: 'points.max', pinned: true });
+      expect(acts[0].effect).toContain('restore the configured value');
+      expect(H.adjustmentActions({ ...a, actions: [{ id: 'x' }] }).length).toBe(1);
+      expect(H.actionPath({ endpoint: 'POST /api/guard/actions/pause' })).toBe('/api/guard/actions/pause');
+      expect(H.actionPath({ endpoint: '/api/guard/pin' })).toBe('/api/guard/pin');
+      expect(H.actionPath({ id: 'a b' })).toBe('/api/guard/actions/a%20b');
       expect(H.fmtCompact(1500000)).toBe('1.5M');
     });
     it('destructive actions need a confirmation', () => {
@@ -230,6 +236,131 @@ export async function register(base) {
       expect(H.needsConfirm({ id: 'x', label: 'Lower prefetch', destructive: true })).toBe(true);
       expect(H.needsConfirm({ id: 'pin', label: 'Pin' })).toBe(false);
       expect(H.needsConfirm({ id: 'drop-framebuffer', label: 'Drop frame buffer', local: true })).toBe(false);
+    });
+  });
+
+  describe('diagnostics.guard', () => {
+    it('guardView sorts, caps and tolerates missing fields', () => {
+      const adj = Array.from({ length: 30 }, (_, i) => ({ kind: 'adjustment', what: 'k', when: 1000 + i }));
+      const v = GD.guardView({ level: 'soft', mode: 'auto', adjustments: adj, advisories: [{ id: 'a', severity: 'info' }, { id: 'b', severity: 'critical' }], resolved: [{ id: 1 }, { id: 2 }] });
+      expect(v.adjustments.length).toBe(20);
+      expect(v.adjustments[0].when).toBe(1029);
+      expect(v.advisories[0].id).toBe('b');
+      expect(v.resolved[0].id).toBe(2);
+      const e = GD.guardView(null);
+      expect(e.level).toBe('ok');
+      expect(e.knobs).toEqual([]);
+    });
+    it('pin, mode and action requests use the backend keys and dry_run', () => {
+      expect(GD.pinRequest('points.max', true)).toEqual({ path: '/api/guard/pin', body: { knob: 'points.max', pinned: true, dry_run: false } });
+      expect(GD.pinRequest('points.max', false, true).body.pinned).toBe(false);
+      expect(GD.modeRequest('advise', true)).toEqual({ path: '/api/guard/actions/set_mode', body: { mode: 'advise', dry_run: true } });
+      const r = GD.actionRequest({ id: 'pause', endpoint: 'POST /api/guard/actions/pause', payload: { feature: 'background' } }, true);
+      expect(r).toEqual({ path: '/api/guard/actions/pause', body: { feature: 'background', dry_run: true } });
+      expect(GD.actionRequest({ id: 'reset' }, false)).toEqual({ path: '/api/guard/actions/reset', body: { dry_run: false } });
+    });
+    it('backendTrayItems merges only knob adjustments still in force', () => {
+      const doc = { advisories: [{ id: 'ram.level' }], knobs: [{ id: 'points.max', adjusted: true }, { id: 'prefetch.depth', adjusted: false }],
+        adjustments: [{ kind: 'adjustment', action: 'escalate', what: 'points.max', when: 5, from: 'a', to: 'b' }, { kind: 'adjustment', action: 'escalate', what: 'prefetch.depth', when: 6 },
+          { kind: 'adjustment', action: 'escalate', what: 'points.max', when: 9 }, { kind: 'action', what: 'pin' }] };
+      const items = H.backendTrayItems(doc);
+      expect(items.map((i) => i.id)).toEqual(['ram.level', 'adj:points.max:9']);
+      expect(H.backendTrayItems({ ...doc, knobs: [{ id: 'points.max', adjusted: false }] }).map((i) => i.id)).toEqual(['ram.level']);   // fully restored: no item
+      expect(H.adjustmentActions(items[1])[0].payload.knob).toBe('points.max');
+      expect(H.backendTrayItems([{ id: 'x' }]).length).toBe(1);
+      expect(H.backendTrayItems(null)).toEqual([]);
+    });
+    it('after a partial restore the tray item is the newest event, so it shows the current step', () => {
+      const doc = { knobs: [{ id: 'points.max', adjusted: true, value: '150k' }], adjustments: [
+        { kind: 'adjustment', action: 'escalate', what: 'points.max', when: 1, from: 'configured', to: '150k' },
+        { kind: 'adjustment', action: 'escalate', what: 'points.max', when: 2, from: '150k', to: '50k' },
+        { kind: 'adjustment', action: 'restore', what: 'points.max', when: 3, from: '50k', to: '150k' }] };
+      const items = H.backendTrayItems(doc);
+      expect(items.length).toBe(1);
+      expect([items[0].id, items[0].from, items[0].to]).toEqual(['adj:points.max:3', '50k', '150k']);
+    });
+    it('dryRunText in plain words', () => {
+      expect(GD.dryRunText({ action: 'clear_caches', dry_run: true, result: { freed_bytes: 3 * 2 ** 20 } })).toBe('Would: free 3 MB of regenerable RAM caches');
+      expect(GD.dryRunText({ action: 'set_mode', dry_run: false, mode: 'advise' })).toContain('mode is now advise');
+      expect(GD.dryRunText(null)).toBe('no answer');
+      expect(GD.dryRunText({ action: 'cancel_job', dry_run: true, job: { class: 'study', label: 'GET x' } })).toContain('cancel study GET x');
+      expect(GD.dryRunText({ action: 'set_points_cap', dry_run: true, manual_caps: {} }, { value: 150000 })).toBe('Would: set_points_cap to 150000');
+      const adjusted = { action: 'pin', dry_run: true, knob: { id: 'points.max', adjusted: true, pinned: false, value: '150k' } };
+      expect(GD.dryRunText(adjusted, { knob: 'points.max', pinned: true })).toContain('restore it from 150k to the configured value');
+      expect(GD.dryRunText(adjusted, { knob: 'points.max', pinned: false }).includes('restore')).toBe(false);
+    });
+  });
+
+  describe('diagnostics.guard.panel', () => {
+    const DOC = { level: 'soft', mode: 'auto', advisories: [{ id: 'a1', severity: 'info', title: 'Info one', actions: [{ id: 'pause', label: 'Pause it', endpoint: 'POST /api/guard/actions/pause', payload: { feature: 'background' } }] }],
+      knobs: [{ id: 'points.max', label: 'Points', value: '150k', position: 1, steps: 2, adjusted: true, pinned: false, min_level: 'high' }], adjustments: [], events: [], resolved: [] };
+    /** @param {any} [o] */
+    const fake = (o = {}) => {
+      /** @type {any[]} */ const sent = [];
+      const client = { mode: 'api', async _send(/** @type {string} */ method, /** @type {string} */ path, /** @type {any} */ _q, /** @type {any} */ body) {
+        sent.push({ method, path, body });
+        if (method === 'GET') { if (o.getFails) throw Object.assign(new Error('nope'), { status: 404 }); return DOC; }
+        if (o.previewFails && body.dry_run) throw new Error('boom');
+        return { action: path.split('/').pop(), dry_run: body.dry_run, mode: body.mode, knob: { id: body.knob, adjusted: true, pinned: false, value: '150k' }, paused: {} };
+      } };
+      return { sent, ctx: { client, bus: { emit() {} } } };
+    };
+    const tick = () => new Promise((r) => setTimeout(r, 10));
+    /** @param {HTMLElement} host @param {string} t */
+    const btn = (host, t) => /** @type {HTMLElement} */ ([...host.querySelectorAll('button')].find((b) => b.textContent === t));
+    it('renders without any POST; preview sends dry_run true, Confirm false, Cancel nothing', async () => {
+      const { sent, ctx } = fake();
+      const host = document.createElement('div');
+      const p = GD.createGuardPanel(host, /** @type {any} */ (ctx));
+      await p.load();
+      expect(sent.filter((s) => s.method === 'POST').length).toBe(0);
+      expect(host.querySelector('.diag-row.st-warn')).toBe(null);   // info advisory is neutral
+      btn(host, 'Pin').click();
+      await tick();
+      expect(sent.filter((s) => s.method === 'POST').map((s) => [s.path, s.body.knob, s.body.pinned, s.body.dry_run])).toEqual([['/api/guard/pin', 'points.max', true, true]]);
+      expect(host.textContent).toContain('restore it from 150k');
+      btn(host, 'Cancel').click();
+      expect(sent.filter((s) => s.method === 'POST').length).toBe(1);
+      btn(host, 'Pause it').click();
+      await tick();
+      const last = sent[sent.length - 1];
+      expect([last.path, last.body.feature, last.body.dry_run]).toEqual(['/api/guard/actions/pause', 'background', true]);
+      btn(host, 'Confirm: Pause it').click();
+      await tick();
+      const posts = sent.filter((s) => s.method === 'POST');
+      expect(posts[posts.length - 1].body.dry_run).toBe(false);
+      expect(posts.length).toBe(3);
+    });
+    it('failed GET hides the section; failed mode preview shows its text; same mode clears', async () => {
+      const bad = fake({ getFails: true });
+      const host = document.createElement('div');
+      await GD.createGuardPanel(host, /** @type {any} */ (bad.ctx)).load();
+      expect(host.children.length).toBe(0);
+      const { ctx } = fake({ previewFails: true });
+      const host2 = document.createElement('div');
+      const p = GD.createGuardPanel(host2, /** @type {any} */ (ctx));
+      await p.load();
+      const sel = /** @type {HTMLSelectElement} */ (host2.querySelector('select'));
+      sel.value = 'advise';
+      sel.onchange?.(new Event('change'));
+      await tick();
+      expect(host2.textContent).toContain('preview failed: boom');
+      expect(btn(host2, 'Confirm: mode advise')).toBe(undefined);
+      const sel2 = /** @type {HTMLSelectElement} */ (host2.querySelector('select'));
+      sel2.value = 'auto';
+      sel2.onchange?.(new Event('change'));
+      expect(host2.textContent.includes('preview failed')).toBe(false);
+    });
+    it('only the latest guard response is applied', async () => {
+      /** @type {any[]} */ const waiting = [];
+      const client = { mode: 'api', _send: () => new Promise((res) => waiting.push(res)) };
+      const host = document.createElement('div');
+      const p = GD.createGuardPanel(host, /** @type {any} */ ({ client, bus: { emit() {} } }));
+      const a = p.load(); const b = p.load();
+      waiting[1]({ ...DOC, level: 'shed' });
+      waiting[0]({ ...DOC, level: 'ok' });
+      await Promise.all([a, b]);
+      expect(host.textContent).toContain('SHED');
     });
   });
 

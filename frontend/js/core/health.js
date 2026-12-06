@@ -12,7 +12,8 @@
  *    request timeouts, WebGL context loss, backend unreachable) with local actions.
  *  - LocalAdjuster: the browser half of guard.mode (advise | auto | auto_aggressive): lowers drawn points, shrinks the
  *    frame buffer, switches WebGL -> 2D on context loss, restores when the pressure is gone; same event model as the
- *    backend adjustments {what, from, to, why, when, revert_condition}; Pin / Don't auto-adjust / Undo now.
+ *    backend adjustments {what, from, to, why, when, revert_condition}; Pin (restores the configured value and
+ *    leaves the knob alone; the server has no per-adjustment undo).
  */
 
 export const SEVERITY = { critical: 3, warn: 2, info: 1 };
@@ -126,14 +127,44 @@ export function adjustmentText(a) {
   return head + why + tail;
 }
 
-/** Actions of a backend adjustment (endpoints from the guard; Pin / Don't auto-adjust / Undo where safe). @param {any} a */
+/**
+ * Actions of a backend adjustment. The guard's POST /api/guard/pin reads {knob, pinned}; there is no per-adjustment
+ * undo action (a knob is restored automatically or by pinning it, or by switching the mode to advise).
+ * @param {any} a
+ */
 export function adjustmentActions(a) {
   if (Array.isArray(a.actions) && a.actions.length) return a.actions;
-  const key = a.key || a.what;
-  const out = [{ id: 'pin', label: 'Pin', effect: 'keep the current value', endpoint: `/api/guard/pin`, payload: { key, keep: 'current' } },
-    { id: 'no-auto', label: "Don't auto-adjust this", effect: 'never change it automatically', endpoint: `/api/guard/pin`, payload: { key, never: true } }];
-  if (a.undo_safe !== false) out.push({ id: 'undo', label: 'Undo now', effect: `back to ${fmtCompact(a.from)}`, endpoint: `/api/guard/actions/${encodeURIComponent(`undo:${a.id}`)}`, payload: {} });
+  return [{ id: 'pin', label: "Pin (don't auto-adjust)", effect: 'restore the configured value and never auto-adjust it', endpoint: '/api/guard/pin',
+    payload: { knob: a.what || a.key, pinned: true } }];
+}
+
+/**
+ * Tray items of a GET /api/guard/advisories document: its advisories plus the backend adjustments that are still in
+ * force (a knob currently adjusted; the newest event of that knob, a partial restore included, so the text shows the knob's current step), as kind 'adjustment' items with a stable id.
+ * Only events whose `what` is a knob id of the document qualify (pin needs one).
+ * @param {any} doc
+ * @returns {any[]}
+ */
+export function backendTrayItems(doc) {
+  if (Array.isArray(doc)) return doc;
+  if (!doc || typeof doc !== 'object') return [];
+  const out = [...(doc.advisories || doc.items || [])];
+  const adjusted = new Set((doc.knobs || []).filter((/** @type {any} */ k) => k.adjusted).map((/** @type {any} */ k) => k.id));
+  /** @type {Map<string, any>} */ const newest = new Map();
+  for (const e of doc.adjustments || []) {
+    if (e && e.kind === 'adjustment' && adjusted.has(e.what) && (!newest.has(e.what) || Number(e.when) >= Number(newest.get(e.what).when))) newest.set(e.what, e);
+  }
+  for (const e of newest.values()) out.push({ ...e, id: `adj:${e.what}:${e.when}`, kind: 'adjustment', severity: 'info', source: 'backend' });
   return out;
+}
+
+/**
+ * URL path of a guard action: backend advisories carry "POST /api/guard/actions/<id>", the fallback actions a bare path.
+ * @param {any} action
+ */
+export function actionPath(action) {
+  const ep = String(action.endpoint || '').replace(/^\s*(GET|POST|PUT|DELETE)\s+/i, '').trim();
+  return ep || `/api/guard/actions/${encodeURIComponent(action.id)}`;
 }
 
 /** Destructive actions need a confirmation (cancel a job, clear caches, drop data). @param {any} action */

@@ -676,6 +676,13 @@ def test_guard_routes(server):
     assert st == 200 and doc["paused"]["background"] == ["manual"]
     st, _h, doc = _get(base + "/api/guard/pin", "POST", {"knob": "points.max", "pinned": True})
     assert st == 200 and doc["knob"]["pinned"] is True
+    # the legacy browser payload {key, keep} never matched; it must be rejected, not silently ignored
+    st, _h, doc = _get(base + "/api/guard/pin", "POST", {"key": "points.max", "keep": "current"})
+    assert st == 400
+    st, _h, doc = _get(base + "/api/guard/pin", "POST", {"knob": "points.max", "pinned": False, "dry_run": True})
+    assert st == 200 and doc["dry_run"] is True and doc["knob"]["pinned"] is True   # dry run changes nothing
+    st, _h, doc = _get(base + "/api/guard/actions/undo:1", "POST", {})
+    assert st == 404   # there is no per-adjustment undo action
     load.rss = 15 * GB
     g.tick()
     st, _h, doc = _get(base + "/api/guard/advisories")

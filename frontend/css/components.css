@@ -452,3 +452,7 @@ tr.st-fail td { color: var(--err); } tr.st-warn td { color: var(--warn); }
 .pbar-bn { color: var(--accent-ink); font-weight: 600; }
 .pbar-ahead { color: var(--text-dim); border: 1px dashed var(--border); }
 .stage-tbl td.num { text-align: right; font-family: var(--font-mono); }
+
+/* Diagnostics: server guard section */
+.diag-guard h4 { margin: 8px 0 4px; font-size: var(--fs-sm); color: var(--text-dim); }
+.guard-confirm { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }

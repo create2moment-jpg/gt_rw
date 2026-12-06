@@ -1,4 +1,4 @@
-# Hardware profiles, CPU / GPU balancing and the memory + hang guard (W29) 🟢 backend + model server + Resources card · 🟡 Diagnostics advisories panel
+# Hardware profiles, CPU / GPU balancing and the memory + hang guard (W29) 🟢 backend + model server + Resources card · 🟢 Diagnostics "Server guard" section
 
 ## What it answers
 
@@ -142,8 +142,8 @@ OOM retry, stuck sync, request timeout, session lock timeout).
 ## Open
 
 - UI: done 2026-12-04: Resources tab card "GPU memory and memory guard" (GPU bars from nvidia-smi, guard level in
-  plain words, evictions / sheds / refusals, thresholds). Open: the Diagnostics advisories / adjustments panel
-  (Settings/Diagnostics builder).
+  plain words, evictions / sheds / refusals, thresholds). Done: the Diagnostics "Server guard" section (level, mode,
+  advisories with two-step actions, knobs with Pin, recent adjustments; see diagnostics.md).
 - `config/cache.toml` pins (see above); `player.lidar.max_points` / points cap header handled by the guard hook only
   for `?max=` on the points route.
 - W28 must measure bytes per cached frame and replay row (placeholders in `[estimates]`). Batched ablation replay in

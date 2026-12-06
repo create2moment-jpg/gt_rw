@@ -7,7 +7,7 @@
  * Logic: core/health.js; browser counters: core/monitor.js.
  */
 import { h, clear } from '../core/util.js';
-import { HealthPoller, TrayModel, LocalAdjuster, predictClient, adjustmentText, adjustmentActions, needsConfirm, RESTART_HINT, fmtCompact } from '../core/health.js';
+import { HealthPoller, TrayModel, LocalAdjuster, predictClient, adjustmentText, adjustmentActions, actionPath, backendTrayItems, needsConfirm, RESTART_HINT, fmtCompact } from '../core/health.js';
 import { monitor } from '../core/monitor.js';
 import { frameBuffer } from '../core/frameBuffer.js';
 import { settings } from '../core/settings.js';
@@ -93,7 +93,7 @@ export function mountHealth(host, bannerHost, ctx, hooks) {
     if (!advisoriesAvailable && Date.now() < advisoriesRetryAt) return;
     try {
       const r = await ctx.client._send('GET', '/api/guard/advisories', undefined, undefined, 'json');
-      backendItems = Array.isArray(r) ? r : (r && (r.advisories || r.items)) || [];
+      backendItems = backendTrayItems(r);
       advisoriesAvailable = true;
     } catch (e) {
       if (/** @type {any} */ (e).status === 404) { advisoriesAvailable = false; advisoriesRetryAt = Date.now() + 60000; backendItems = []; }
@@ -201,7 +201,7 @@ export function mountHealth(host, bannerHost, ctx, hooks) {
   const runAction = async (item, action) => {
     try {
       if (action.local) return localAction(item, action);
-      await ctx.client._send('POST', action.endpoint || `/api/guard/actions/${encodeURIComponent(action.id)}`, undefined, action.payload || {}, 'json');
+      await ctx.client._send('POST', actionPath(action), undefined, action.payload || {}, 'json');
       ctx.bus.emit('toast', { message: `${action.label}: done${action.effect ? ` (${action.effect})` : ''}`, kind: 'info' });
       await fetchAdvisories();
       update();

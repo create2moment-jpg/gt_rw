@@ -36,6 +36,26 @@ API: `GET /api/diagnostics[?deep=0]`, `GET /api/diagnostics/status`, `POST /api/
 `POST /api/diagnostics/selftest {runs?}`, `GET /api/diagnostics/export`. Responses carry `X-Source-Tier` and
 `X-Disk-Class` (diagnostics/tier.py).
 
+## Server guard (W26/W29)
+
+Section "Server guard" under the browser block (backend only; hidden when `GET /api/guard/advisories` is not served).
+It shows the guard level and mode, the open advisories with their actions, a table of the guard's knobs (value,
+step, level from which it acts, Pin / Unpin), the recent backend adjustments (what, from, to, why, restore condition)
+and, folded away, the guard events and resolved advisories.
+
+Nothing fires on render or on a single click: every button (an advisory action, Pin / Unpin, changing the mode) first
+asks the backend for a dry run and shows what would happen; only "Confirm" sends the real request, "Cancel" drops
+it. Destructive actions (clear caches, cancel a job) get a red confirm button.
+
+The advisory tray (bell) offers the same actions. It also lists the backend adjustments from the `adjustments` of the
+same document, but only while their knob is still adjusted, and shows the knob's current step. Their "Pin" posts
+`{knob, pinned: true}` to `POST /api/guard/pin` and also restores the knob to its configured value. Earlier the
+browser posted `{key, keep}`, which was refused, and offered an "Undo now" action the server does not have; both are
+gone. A knob is restored by the guard itself, by pinning it, or by switching the mode to `advise`.
+
+Code: `frontend/js/tabs/diagnostics_guard.js` (pure: `guardView`, `pinRequest`, `modeRequest`, `actionRequest`,
+`dryRunText`; DOM: `createGuardPanel`), `core/health.js` (`adjustmentActions`, `actionPath`, `backendTrayItems`).
+
 ## Stage timing (W31, `backend/gtdebug_backend/stages.py`)
 Every backend and model-server response carries `Server-Timing` with the fixed vocabulary of
 `frontend/js/core/stages.js` (ram_hit, nvme_read, ssd_read, hdd_read, net_read, mmap, decode, compute, derive,
