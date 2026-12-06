@@ -209,6 +209,12 @@ How to integrate: [../integration_package/README.md](../integration_package/READ
 - Software Update in the GUI (2026-12-05): top-bar badge, Settings > Software Update (new commits, local changes,
   Update now = 05_update.sh as a job, Restart = server re-exec), stale-code banner. Verified end to end on Linux in
   throwaway clones (fetch, update job, stale, restart, new commit running).
+- Run Control "Recent setups" (2026-12-06, owner request "store recent config / checkpoints / database path (local /
+  azure) .. to load the last one"): every Start records its config + checkpoint + source + local data root (+ split,
+  SHAs) in `form_memory.json` on the workbench machine; list above the form with Load / pin / forget, missing files
+  marked, the untouched form opens with the last setup (Undo); Source per config moved from localStorage to the
+  server (features/run_control.md). Verified on the Windows dev box through the memory methods and the browser; the
+  real Start path (Linux) is pending on the A6000.
 - Compute defaults (Settings > Compute: batch size, data workers, memory per capture) fill every Run Control form;
   "Save as my default" next to the fields (2026-12-05). Validation still runs one capture at a time (no batch).
 - Validate a checkpoint (`24_validate.sh`): a config OR a preset (trifocal / GT, remote / local), never both; the

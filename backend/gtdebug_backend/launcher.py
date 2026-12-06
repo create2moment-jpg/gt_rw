@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -30,7 +31,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import launcher_browse as B
+from . import launcher_memory as M
 from .store import BadRequest, Forbidden, NotFound
+
+log = logging.getLogger(__name__)
 
 LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")
 RUN_NAME_RE = re.compile(r"^(\d{8})_(\d{6})_([A-Za-z0-9_.-]{1,80})$")
@@ -79,6 +83,8 @@ class Param:
     advanced: bool = False
     labels: tuple[str, ...] = ()      # readable text per choice (same order); empty = the choice itself
     replaces: tuple[str, ...] = ()    # kind preset: these parameters are set by a chosen preset (either / or)
+    role: str = ""                    # what the value is in a Recent setup: config | checkpoint | source | split |
+                                      # data_root | split_sha (see SETUP_ROLES); empty = not part of a setup
 
 
 @dataclass(frozen=True)
@@ -134,7 +140,13 @@ SETTINGS: list[dict] = [   # W25 declarations (settings/registry.py DECLARING_MO
 # browser); paths, SHAs and runs keep a short list of recent values per field name, shared by every command.
 FORM_MEMORY = "form_memory.json"
 RECENT_KINDS = ("file", "dir", "path", "sha", "run", "config", "sequences")
-RECENT_MAX = 8
+RECENT_MAX = M.RECENT_MAX
+# Recent setups (owner request 2026-12-06: "store recent config / checkpoints / database path (local / azure) .. to load
+# the last one"): a setup is the combination of these roles of a command's parameters, recorded at every Start.
+SETUP_ROLES = ("config", "checkpoint", "source", "split", "data_root", "split_sha")
+# commands whose script fixes the Source (no Source choice in the form)
+FIXED_SOURCE = {"sensors_remote": "remote", "sensors_local": "local", "data_checks": "remote"}
+SOURCE_NAMES = {"remote": "Azure (remote)", "local": "Local folder", "mirror": "Mirror"}
 
 PARAM_SETTINGS = {"EVAL_PARALLEL": "compute.batch", "SENSOR_PARALLEL": "compute.batch", "EVAL_WORKERS": "compute.workers", "VAL_WORKERS": "compute.workers",
                   "SENSOR_WORKERS": "compute.workers", "EVAL_VRAM_PER_CAPTURE_MB": "compute.vram_per_capture_mb",
@@ -175,15 +187,15 @@ BROWSE_ROOTS_TTL_S = 5.0
 BROWSE_KINDS = ("file", "python", "dir", "path")   # Param kinds the file browser can fill
 
 _P_CONFIG = Param("SENSOR_CONFIG", "Config", "config", CONFIGS[0], choices=CONFIGS,
-                  help="model config; decides where Loomy reads from (its definitions.py)")
-_P_RSPLIT = Param("REMOTE_SPLIT", "Split", "split", "TEST", choices=SPLITS)
-_P_LSPLIT = Param("LOCAL_SPLIT", "Split", "split", "TINY_VAL", choices=SPLITS)
+                  help="model config; decides where Loomy reads from (its definitions.py)", role="config")
+_P_RSPLIT = Param("REMOTE_SPLIT", "Split", "split", "TEST", choices=SPLITS, role="split")
+_P_LSPLIT = Param("LOCAL_SPLIT", "Split", "split", "TINY_VAL", choices=SPLITS, role="split")
 _P_SEQ = Param("SENSOR_SEQUENCES", "Sequences", "sequences", "",
                help="a number (the first N sequences) or comma-separated names; empty = all sequences of the split")
 _P_FRAMES = Param("SENSOR_FRAMES", "Frames per sequence", "int", "20")
 _P_FORCE = Param("FORCE_EXPORT", "Export again (ignore an identical earlier export)", "bool", "")
 _P_LROOT = Param("LOCAL_DATA_ROOT", "Local data root", "dir", "",
-                 help="optional: replaces the config's local_dataset_basepath")
+                 help="optional: replaces the config's local_dataset_basepath", role="data_root")
 _TESTDATA = "artifacts/data/dyo_ground_truth_loomy"
 _P_TESTDATA = Param("LOCAL_DATA_ROOT", "Test data folder", "dir", _TESTDATA,
                     help="the copy made by 'Prepare local test data'")
@@ -200,7 +212,8 @@ _P_VFRAMES = Param("VAL_FRAMES", "Frames per capture", "int", "20",
                    help="frames of each sequence per capture (from the sequence start); --quick lowers it per stage")
 _P_SHA = Param("SPLIT_SHA", "Split SHA(s)", "sha", "",
                help="optional: only recordings of these Loomy split SHAs (split_hash, as in the Loomy browser); "
-                    "comma-separated, full SHA or a unique prefix of >= 7 characters; empty = the whole split")
+                    "comma-separated, full SHA or a unique prefix of >= 7 characters; empty = the whole split",
+               role="split_sha")
 LEVELS = ("explain", "detailed", "standard", "minimal", "full")
 _P_SPAR = Param("SENSOR_PARALLEL", "Batch size", "parallel", "auto", choices=PARALLEL_CHOICES,
                 help="exports that run side by side, each on its own share of the recordings, merged into one run; "
@@ -233,7 +246,7 @@ CATALOG: tuple[Command, ...] = (
             "Copy a remote split, or only its split SHAs, to a local folder once (catalog + raw data, Loomy's own "
             "downloader); later runs read it with Data = mirror. Without 'Download' it is a dry run that shows what "
             "would be copied. W33 step 4: verify the first run on the A6000.",
-            (Param("MIRROR_CONFIG", "Config", "config", CONFIGS[0], choices=CONFIGS), _P_RSPLIT, _P_SHA,
+            (Param("MIRROR_CONFIG", "Config", "config", CONFIGS[0], choices=CONFIGS, role="config"), _P_RSPLIT, _P_SHA,
              Param("MIRROR_RUN", "Download (else dry run)", "bool", "0"),
              Param("MIRROR_ALL", "Whole split (no split SHA; can be terabytes)", "bool", "0", advanced=True),
              Param("MIRROR_ROOT", "Mirror root folder", "path", "", advanced=True,
@@ -260,16 +273,16 @@ CATALOG: tuple[Command, ...] = (
             "Run the model with a checkpoint on chosen sequences / frames / split SHAs and open the result in the "
             "workbench (Detections, FP / FN Investigation, FP Backtrace, Sparse Internals, ...). One capture, no "
             "validation stages. Level explain records everything the FP Backtrace needs.",
-            (Param("EVAL_CONFIG", "Config", "config", CONFIGS[0], choices=CONFIGS,
+            (Param("EVAL_CONFIG", "Config", "config", CONFIGS[0], choices=CONFIGS, role="config",
                    help="ground-truth configs default to GT_CHECKPOINT_PATH, others to TRIFOCAL_CHECKPOINT_PATH"),
-             Param("EVAL_CHECKPOINT_PATH", "Checkpoint", "file", "",
+             Param("EVAL_CHECKPOINT_PATH", "Checkpoint", "file", "", role="checkpoint",
                    help="empty = TRIFOCAL_CHECKPOINT_PATH / GT_CHECKPOINT_PATH from env.local.sh, by config"),
-             Param("EVAL_DATA", "Source", "choice", "remote", choices=("remote", "local", "mirror"),
+             Param("EVAL_DATA", "Source", "choice", "remote", choices=("remote", "local", "mirror"), role="source",
                    labels=("Azure (remote)", "Local folder", "Mirror (downloaded copy)"),
                    help="remote = the config's dataset_basepath; local = its local_dataset_basepath (or Local data "
                         "root); mirror = the local copy made by 'Mirror a split locally' (same config / split / "
                         "split SHA)"),
-             Param("EVAL_SPLIT", "Split", "split", "TEST", choices=SPLITS, help="local test data: TINY_VAL"),
+             Param("EVAL_SPLIT", "Split", "split", "TEST", choices=SPLITS, role="split", help="local test data: TINY_VAL"),
              Param("EVAL_SEQUENCES", "Sequences", "sequences", "1",
                    help="a number (the first N sequences) or comma-separated names"),
              Param("EVAL_FRAMES", "Frames per sequence", "int", "20"),
@@ -306,7 +319,7 @@ CATALOG: tuple[Command, ...] = (
                         "selected slots (FP Backtrace 'What it saw', Sampling Microscope)"),
              Param("EVAL_MAX_LIDAR_POINTS", "Max lidar points per frame", "int", "120000", advanced=True,
                    help="with Keep point clouds: stride-subsample lidar to at most this many points (0 = all)"),
-             Param("LOCAL_DATA_ROOT", "Local data root", "dir", "", advanced=True,
+             Param("LOCAL_DATA_ROOT", "Local data root", "dir", "", advanced=True, role="data_root",
                    help="with Data = local: replaces the config's local_dataset_basepath"),
              _P_PY, _P_HB), _GPU, "minutes", "detections"),
     Command("live_server", "26_live_server.sh", "What-if model server", "Model evaluation (checkpoint)",
@@ -314,14 +327,14 @@ CATALOG: tuple[Command, ...] = (
             "(the encoders run once), then the What-if tab (engine: model server) re-runs only the fusion head per "
             "intervention. Use the same settings as an 'Evaluate a checkpoint' run and open that run in What-if. "
             "Runs until stopped.",
-            (Param("EVAL_CONFIG", "Config", "config", CONFIGS[0], choices=CONFIGS,
+            (Param("EVAL_CONFIG", "Config", "config", CONFIGS[0], choices=CONFIGS, role="config",
                    help="ground-truth configs default to GT_CHECKPOINT_PATH, others to TRIFOCAL_CHECKPOINT_PATH"),
-             Param("EVAL_CHECKPOINT_PATH", "Checkpoint", "file", "",
+             Param("EVAL_CHECKPOINT_PATH", "Checkpoint", "file", "", role="checkpoint",
                    help="empty = TRIFOCAL_CHECKPOINT_PATH / GT_CHECKPOINT_PATH from env.local.sh, by config"),
-             Param("EVAL_DATA", "Source", "choice", "remote", choices=("remote", "local", "mirror"),
+             Param("EVAL_DATA", "Source", "choice", "remote", choices=("remote", "local", "mirror"), role="source",
                    labels=("Azure (remote)", "Local folder", "Mirror (downloaded copy)"),
                    help="as in 'Evaluate a checkpoint'"),
-             Param("EVAL_SPLIT", "Split", "split", "TEST", choices=SPLITS, help="local test data: TINY_VAL"),
+             Param("EVAL_SPLIT", "Split", "split", "TEST", choices=SPLITS, role="split", help="local test data: TINY_VAL"),
              Param("EVAL_SEQUENCES", "Sequences", "sequences", "1",
                    help="a number (the first N sequences) or comma-separated names; the same as the eval run"),
              Param("EVAL_FRAMES", "Frames per sequence", "int", "20",
@@ -333,7 +346,7 @@ CATALOG: tuple[Command, ...] = (
                    advanced=True, help="where cached head inputs stay between replays"),
              Param("LIVE_PRECISION", "Precision", "choice", "auto", choices=("auto", "config", "bf16", "fp16", "fp32"),
                    advanced=True),
-             Param("LOCAL_DATA_ROOT", "Local data root", "dir", "", advanced=True,
+             Param("LOCAL_DATA_ROOT", "Local data root", "dir", "", advanced=True, role="data_root",
                    help="with Data = local: replaces the config's local_dataset_basepath"),
              _P_PY, _P_HB), _GPU, "until stopped"),
     Command("head_replay", "27_head_replay.sh", "Head-only re-run", "Model evaluation (checkpoint)",
@@ -356,7 +369,7 @@ CATALOG: tuple[Command, ...] = (
                    help="comma-separated sequence ids; empty = every saved sequence"),
              Param("HR_RUN_ID", "Name of the new run", "name", "",
                    help="empty = <full run>__hr_<time>"),
-             Param("EVAL_CHECKPOINT_PATH", "Checkpoint", "file", "", advanced=True,
+             Param("EVAL_CHECKPOINT_PATH", "Checkpoint", "file", "", advanced=True, role="checkpoint",
                    help="empty = the checkpoint of the full run (its sha256 must match)"),
              _P_PY, _P_HB), _GPU, "minutes", "detections"),
     Command("validate", "24_validate.sh", "Validate a checkpoint", "Model validation (checkpoint)",
@@ -371,20 +384,20 @@ CATALOG: tuple[Command, ...] = (
                    replaces=("VAL_CONFIG", "VAL_DATA", "VAL_SPLIT"),
                    help="a preset decides config, data and split (and the checkpoint variable); the fields below "
                         "are then not used"),
-             Param("VAL_CONFIG", "Config", "config", CONFIGS[0], choices=CONFIGS,
+             Param("VAL_CONFIG", "Config", "config", CONFIGS[0], choices=CONFIGS, role="config",
                    help="ground-truth configs use GT_CHECKPOINT_PATH, others TRIFOCAL_CHECKPOINT_PATH"),
-             Param("VAL_DATA", "Source", "choice", "remote", choices=("remote", "local"),
+             Param("VAL_DATA", "Source", "choice", "remote", choices=("remote", "local"), role="source",
                    labels=("Azure (remote)", "Local folder"),
                    help="remote = the config's dataset; local = LOCAL_DATA_ROOT or the config's local path"),
-             Param("VAL_SPLIT", "Split", "split", "TEST", choices=SPLITS, help="local test data: TINY_VAL"),
+             Param("VAL_SPLIT", "Split", "split", "TEST", choices=SPLITS, role="split", help="local test data: TINY_VAL"),
              Param("VAL_CHECK", "Check", "choice", "quick", choices=("quick", "full", "stages", "dry_run"),
                    help="quick = S0-S2; full = every stage + report zip; stages = the ones below; dry_run = what "
                         "would run (no GPU, no checkpoint)"),
              Param("VAL_STAGES", "Stages (Check = stages)", "stages", "", help="e.g. S3 or S3,S5"),
-             Param("VAL_CHECKPOINT_PATH", "Checkpoint", "file", "",
+             Param("VAL_CHECKPOINT_PATH", "Checkpoint", "file", "", role="checkpoint",
                    help="empty = GT_CHECKPOINT_PATH / TRIFOCAL_CHECKPOINT_PATH from env.local.sh, by config"),
              _P_VSEQ, _P_VFRAMES, _P_SHA,
-             Param("LOCAL_DATA_ROOT", "Local data root", "dir", "", advanced=True,
+             Param("LOCAL_DATA_ROOT", "Local data root", "dir", "", advanced=True, role="data_root",
                    help="with Data = local: replaces the config's local_dataset_basepath"),
              _P_VWORK, _P_PY, _P_HB), _GPU, "minutes to 2 h"),
     Command("quick_trifocal_remote", "20_quick_trifocal_remote.sh", "Quick validation, trifocal, remote",
@@ -453,6 +466,63 @@ def parse_data_source(stdout: str, stderr: str, code: int) -> dict:
             return {"state": "ready", "result": data}
     tail = " | ".join((stdout + "\n" + stderr).strip().splitlines()[-3:])
     return {"state": "error", "error": f"no answer from {DATA_SOURCE_SCRIPT} (exit {code}): {tail}"[:600]}
+
+
+MIGRATED_SOURCES = "source_by_config_local"   # flag in the memory file: the browser's Source memory was imported
+
+
+def _record_setup(mem: M.FormMemory, c: Command, env: dict[str, str], now: float) -> None:
+    """The Recent setup of a Start, from the checked values ``env``. Nothing is recorded for a preset (a fixed set-up
+    that has no config / checkpoint of its own) or when the command has neither a config nor a checkpoint, or both
+    are empty."""
+    roles = {p.role: env.get(p.name, "").strip() for p in c.params if p.role}
+    if "config" not in roles and "checkpoint" not in roles:
+        return
+    if any(p.kind == "preset" and env.get(p.name, "").strip() for p in c.params):
+        return
+    config, checkpoint = roles.get("config", ""), roles.get("checkpoint", "")
+    if not config and not checkpoint:
+        return
+    source = roles.get("source") or FIXED_SOURCE.get(c.id, "")
+    if source not in M.SOURCES:
+        source = ""
+    data_root = roles.get("data_root", "") if source == "local" else ""
+    M.record_setup(mem, config=config, checkpoint=checkpoint, source=source, data_root=data_root,
+                   split=roles.get("split", ""), split_sha=roles.get("split_sha"),
+                   command_id=c.id, now=now, checkpoint_role="checkpoint" in roles)
+    if config and source:
+        M.record_source(mem, config, source, data_root, now)
+
+
+def setup_fit(c: Command, s: M.Setup) -> tuple[bool, str, list[str]]:
+    """Does a setup fit a command: (fits, why not, the roles Load would fill)."""
+    roles = {p.role: p for p in c.params if p.role}
+    if "config" not in roles and "checkpoint" not in roles:
+        return False, f"'{c.title}' takes no config or checkpoint", []
+    src_p = roles.get("source")
+    fixed = FIXED_SOURCE.get(c.id)
+    src = s["source"]
+    why = ""
+    if src and src_p is not None and src not in src_p.choices:
+        why = f"'{c.title}' has no {SOURCE_NAMES.get(src, src)} source"
+    elif src and src_p is None and fixed and src != fixed:
+        why = f"'{c.title}' always reads {SOURCE_NAMES.get(fixed, fixed)} data"
+    applies: list[str] = []
+    if "config" in roles and s["config"]:
+        applies.append("config")
+    if "checkpoint" in roles and (s["checkpoint"] or s["checkpoint_role"]):   # "" = the env.local.sh default
+        applies.append("checkpoint")
+    if src_p is not None and src in src_p.choices:
+        applies.append("source")
+    if "data_root" in roles and src == "local" and not why:
+        applies.append("data_root")
+    if "split" in roles and s["split"]:
+        applies.append("split")
+    if "split_sha" in roles:
+        applies.append("split_sha")
+    if not why and not any(r in applies for r in ("config", "checkpoint")):
+        why = f"nothing in this setup applies to '{c.title}'"
+    return not why, why, applies
 
 
 # ------------------------------------------------------------------ environment / paths
@@ -542,6 +612,8 @@ class Launcher:
         self._ds: dict[str, dict] = {}   # "config\ndata_root" -> data source lookup (data_source)
         self._ckscan = B.CheckpointScanner()   # newest checkpoints (checkpoints)
         self._roots_memo: tuple[float, B.BrowseRoots] | None = None   # browse_roots(), a few seconds
+        self._mem = M.MemoryStore(self._memory_path)   # form_memory.json: every change under its own lock
+        self._path_status = M.PathStatus()             # do the files of the setups still exist (setups)
         self.grace_s = float(os.environ.get("STOP_GRACE_S") or self.env_local().get("STOP_GRACE_S") or 20)
 
     # ------------------------------------------------------------ paths
@@ -565,7 +637,8 @@ class Launcher:
         if memo is not None and now - memo[0] < BROWSE_ROOTS_TTL_S:   # a hung mount among the roots slows one request, not all
             return memo[1]
         env = self.env_local()
-        recent = self.form_memory().get("recent") or {}
+        memory = self.form_memory()
+        recent = memory["recent"]
         params = {(p.name, p.kind) for c in CATALOG for p in c.params if p.kind in BROWSE_KINDS}
         params |= {("COMMAND_RUNS_ROOT", "dir")}
         order = sorted(params)
@@ -578,6 +651,11 @@ class Launcher:
             for v in recent.get(name) or []:
                 if isinstance(v, str) and v.strip():
                     cands.append((f"recent:{name}", _expand(v.strip(), self.ws), kind))
+        for st in memory["setups"]:   # the checkpoints / data folders of recent setups (also shared by other commands)
+            if st["checkpoint"]:
+                cands.append(("recent:setup", st["checkpoint"], "file"))
+            if st["data_root"]:
+                cands.append(("recent:setup", st["data_root"], "dir"))
         info = B.browse_roots(self.ws, cands, setting_list("model.checkpoint_roots"), os.path.expanduser("~"))
         self._roots_memo = (time.monotonic(), info)
         return info
@@ -596,26 +674,20 @@ class Launcher:
     def _memory_path(self) -> str:
         return os.path.join(self.runs_root(), "_launcher", FORM_MEMORY)
 
-    def form_memory(self) -> dict:
-        try:
-            with open(self._memory_path(), encoding="utf-8") as fh:
-                mem = json.load(fh)
-        except (OSError, ValueError):
-            mem = {}
-        if not isinstance(mem, dict):
-            mem = {}
-        mem.setdefault("last", {})
-        mem.setdefault("recent", {})
-        return mem
+    def form_memory(self) -> M.FormMemory:
+        """The memory file (launcher_memory.py), validated; empty when missing, a damaged file is set aside."""
+        return self._mem.read()
 
-    def remember(self, command_id: str, values: dict) -> None:
-        """Keep the values of a Start: the form's starting values next time and the recent values per field."""
+    def remember(self, command_id: str, values: dict[str, Any], env: dict[str, str] | None = None) -> None:
+        """Keep a Start: the form's starting values next time, the recent values per field and, with ``env`` (the
+        checked values ``build`` returned: absolute paths), the Recent setup the Start used."""
         c = _BY_ID.get(command_id)
         if c is None or c.hidden or not isinstance(values, dict):
             return
-        with self._lock:
-            mem = self.form_memory()
-            last = {}
+        now = time.time()
+
+        def apply(mem: M.FormMemory) -> None:
+            last: dict[str, str] = {}
             for p in c.params:
                 v = values.get(p.name)
                 if not isinstance(v, str) or any(ch in v for ch in "\0\n\r"):
@@ -626,14 +698,72 @@ class Launcher:
                     rec = [x for x in mem["recent"].get(p.name, []) if x != v]
                     mem["recent"][p.name] = [v, *rec][:RECENT_MAX]
             mem["last"][command_id] = last
-            self._roots_memo = None   # recent values are browse roots
-            path = self._memory_path()
-            with contextlib.suppress(OSError):
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                tmp = path + ".part"
-                with open(tmp, "w", encoding="utf-8") as fh:
-                    json.dump(mem, fh, indent=1)
-                os.replace(tmp, path)
+            mem["last_at"][command_id] = now
+            if env is not None:
+                _record_setup(mem, c, env, now)
+
+        try:
+            self._mem.update(apply, quiet=True)
+        except OSError as e:   # unreadable memory: it is left as it is (never overwritten), the Start goes on
+            log.warning("form memory not updated: %s", e)
+        self._roots_memo = None   # recent values are browse roots
+
+    # ------------------------------------------------------------ recent setups
+    def setups(self, command_id: str) -> dict[str, Any]:
+        """The Recent setups for the form of one command: pinned first, then newest first, each with whether its
+        files still exist (checked here, within a time budget, never in the catalog) and whether it fits the command."""
+        c = _BY_ID.get(command_id)
+        if c is None or c.hidden:
+            raise NotFound(f"unknown command {command_id!r}")
+        mem = self._mem.read()
+        rows = sorted(mem["setups"], key=lambda s: not s["pinned"])   # pinned first; the list is newest first
+        checks: list[tuple[str, str]] = []
+        for s in rows:
+            if s["checkpoint"]:
+                checks.append(("file", s["checkpoint"]))
+            if s["data_root"]:
+                checks.append(("dir", s["data_root"]))
+        found = self._path_status.check(checks)
+        items: list[dict[str, Any]] = []
+        for s in rows:
+            fits, why, applies = setup_fit(c, s)
+            items.append({**s, "fits": fits, "why": why, "applies": applies, "status": {
+                "checkpoint": found[("file", s["checkpoint"])] if s["checkpoint"] else "default",
+                "data_root": found[("dir", s["data_root"])] if s["data_root"] else "n/a"}})
+        return {"items": items, "max": M.SETUPS_MAX, "pin_max": M.SETUPS_PIN_MAX}
+
+    def pin_setup(self, setup_id: str, pinned: bool) -> dict[str, Any]:
+        try:
+            item = self._mem.update(lambda mem: M.pin(mem, setup_id, pinned))
+        except M.UnknownSetupError:
+            raise NotFound(f"no recent setup {setup_id!r}") from None
+        except M.PinLimitError:
+            raise BadRequest(f"at most {M.SETUPS_PIN_MAX} setups can be pinned: unpin one first") from None
+        except OSError as e:
+            raise BadRequest(f"could not save the memory: {e}") from None
+        return {"ok": True, "item": dict(item)}
+
+    def forget_setups(self, setup_id: str = "", everything: bool = False, pinned_too: bool = False) -> dict[str, Any]:
+        if not setup_id and not everything:
+            raise BadRequest("forget: an id, or all")
+        try:
+            n = self._mem.update(lambda mem: M.forget(mem, [setup_id] if setup_id else None, everything=everything,
+                                                      pinned_too=pinned_too))
+        except OSError as e:
+            raise BadRequest(f"could not save the memory: {e}") from None
+        self._roots_memo = None
+        return {"ok": True, "removed": n}
+
+    def import_sources(self, sources: object) -> dict[str, Any]:
+        """One-time migration of a browser's own 'Source per config' memory into the memory file."""
+        if not isinstance(sources, dict) or len(sources) > M.SOURCE_MAX:
+            raise BadRequest(f"source_by_config: an object with at most {M.SOURCE_MAX} entries")
+        clean = {k: v for k, v in sources.items() if isinstance(k, str) and isinstance(v, str)}
+        try:
+            n = self._mem.update(lambda mem: M.import_sources(mem, clean, MIGRATED_SOURCES))
+        except OSError as e:
+            raise BadRequest(f"could not save the memory: {e}") from None
+        return {"ok": True, "imported": n}
 
     def catalog(self) -> dict:
         env = self.env_local()
@@ -654,18 +784,19 @@ class Launcher:
                            "default_source": "Settings" if from_set is not None else
                            "env.local.sh" if from_env is not None else "script",
                            "setting": PARAM_SETTINGS.get(p.name),
+                           "role": p.role,
                            "last": (mem["last"].get(c.id) or {}).get(p.name),
                            "recent": list(mem["recent"].get(p.name) or [])[:RECENT_MAX] if p.kind in RECENT_KINDS else []})
             cmds.append({"id": c.id, "script": c.script, "title": c.title, "group": c.group,
                          "description": c.description, "needs": list(c.needs), "duration": c.duration,
-                         "opens": c.opens, "hidden": c.hidden, "params": ps})
+                         "opens": c.opens, "hidden": c.hidden, "last_at": mem["last_at"].get(c.id), "params": ps})
         runs = []
         with contextlib.suppress(OSError):
             runs = sorted(n for n in os.listdir(self.export_runs_dir())
                           if os.path.isfile(os.path.join(self.export_runs_dir(), n, "manifest.json")))
         return {"commands": cmds, "can_launch": ok, "reason": why, "env_local": os.path.isfile(
             os.path.join(self.commands_dir, "env.local.sh")), "runs_root": self.runs_root(), "export_runs": runs,
-            "grace_s": self.grace_s}
+            "grace_s": self.grace_s, "source_by_config": mem["source_by_config"], "migrated": mem["migrated"]}
 
     # ------------------------------------------------------------ validation
     def check_value(self, p: Param, raw) -> str:
@@ -815,10 +946,13 @@ class Launcher:
                                     env=full_env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                                     start_new_session=True, preexec_fn=_child_setup, close_fds=True)
         job = Job(jid, c.id, c.script, params, proc.pid, time.time(), out_path, proc)
-        self.remember(c.id, values)   # next time the form starts from these values
         with self._lock:
             self.jobs[jid] = job
         threading.Thread(target=self._reap, args=(job,), daemon=True, name=f"launcher-{jid}").start()
+        try:   # the run is going: remembering it (next form's values, its setup) must never fail the Start
+            self.remember(c.id, values, env)
+        except Exception:
+            log.exception("form memory: remembering the start of %s failed", c.id)
         return {"job": jid, "pid": proc.pid, "group": proc.pid, "terminal": shell_line(c.script, argv, env)}
 
     def _reap(self, job: Job) -> None:

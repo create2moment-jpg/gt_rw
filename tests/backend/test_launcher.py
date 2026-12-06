@@ -8,12 +8,15 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import threading
 import time
 import unittest
 from typing import Any
+from unittest import mock
 
 from gtdebug_backend import launcher as L
+from gtdebug_backend import launcher_memory as M
 from gtdebug_backend.ext import launcher as XL
 from gtdebug_backend.server import App, make_server
 from gtdebug_backend.store import BadRequest, Forbidden, NotFound
@@ -582,3 +585,245 @@ class DataSource(unittest.TestCase):
         lc._ds["k"] = entry
         lc._probe_data_source("k", "/no/such/dir/script.sh", entry)
         self.assertEqual(lc._ds["k"]["state"], "error")
+
+
+CFG = L.CONFIGS[0]
+
+
+def setups_workspace() -> tuple[str, str, str]:
+    """A workspace with every catalog script, a fake checkpoint file and a data folder (all under tmpdir)."""
+    ws = fake_workspace()
+    for c in L.CATALOG:
+        shutil.copy(os.path.join(WS, "commands", c.script), os.path.join(ws, "commands"))
+    ck = os.path.join(ws, "models", "exp1", "checkpoints", "a.ckpt")
+    os.makedirs(os.path.dirname(ck))
+    with open(ck, "w", encoding="utf-8") as fh:
+        fh.write("x")
+    root = os.path.join(ws, "data", "loomy_local")
+    os.makedirs(root)
+    return ws, ck, root
+
+
+def start_record(lc: L.Launcher, cid: str, values: dict[str, str]) -> dict[str, str]:
+    """What start() does after a successful launch: check the values, then remember them with the checked values."""
+    _c, _argv, env = lc.build(cid, values)
+    lc.remember(cid, values, env)
+    return env
+
+
+class RecentSetups(unittest.TestCase):
+    def test_roles_are_tagged_on_every_visible_command(self):
+        roles = set(L.SETUP_ROLES)
+        for c in L.CATALOG:
+            seen = [p.role for p in c.params if p.role]
+            self.assertEqual(len(seen), len(set(seen)), f"{c.id}: a role twice")
+            self.assertTrue(set(seen) <= roles, c.id)
+            if c.hidden:
+                continue
+            for p in c.params:
+                if p.kind == "config":
+                    self.assertEqual(p.role, "config", f"{c.id}.{p.name}")
+                if p.name.endswith("CHECKPOINT_PATH"):
+                    self.assertEqual(p.role, "checkpoint", f"{c.id}.{p.name}")
+                if p.kind == "choice" and p.name.endswith("_DATA"):
+                    self.assertEqual(p.role, "source", f"{c.id}.{p.name}")
+                if p.kind == "sha":
+                    self.assertEqual(p.role, "split_sha", f"{c.id}.{p.name}")
+        self.assertEqual(set(L.FIXED_SOURCE) - {c.id for c in L.CATALOG}, set())
+
+    def test_evaluate_records_absolute_checkpoint_and_local_root_only_for_local(self):
+        ws, ck, root = setups_workspace()
+        lc = L.Launcher(ws, own_pgid=-1)
+        vals = {"EVAL_CONFIG": CFG, "EVAL_CHECKPOINT_PATH": ck, "EVAL_DATA": "local", "LOCAL_DATA_ROOT": root,
+                "EVAL_SPLIT": "VAL", "SPLIT_SHA": "abcdef1"}
+        env = start_record(lc, "eval_capture", vals)
+        (s,) = lc.form_memory()["setups"]
+        self.assertEqual((s["config"], s["source"], s["split"], s["split_sha"]), (CFG, "local", "VAL", "abcdef1"))
+        self.assertEqual((s["checkpoint"], s["data_root"]), (env["EVAL_CHECKPOINT_PATH"], env["LOCAL_DATA_ROOT"]))
+        self.assertTrue(os.path.isabs(s["checkpoint"]) and os.path.isabs(s["data_root"]))
+        start_record(lc, "eval_capture", {**vals, "EVAL_DATA": "remote"})   # the root is typed but not used
+        mem = lc.form_memory()
+        self.assertEqual([(x["source"], x["data_root"]) for x in mem["setups"]], [("remote", ""), ("local", env["LOCAL_DATA_ROOT"])])
+        self.assertEqual(mem["source_by_config"][CFG]["source"], "remote")
+        self.assertIn("eval_capture", mem["last_at"])
+        start_record(lc, "eval_capture", vals)                               # same combination again
+        (top, other) = lc.form_memory()["setups"]
+        self.assertEqual((top["source"], top["uses"], other["uses"]), ("local", 2, 1))
+
+    def test_default_checkpoint_is_a_setup_of_its_own_and_an_unreadable_memory_survives_a_start(self):
+        ws, _ck, _root = setups_workspace()
+        lc = L.Launcher(ws, own_pgid=-1)
+        start_record(lc, "eval_capture", {"EVAL_CONFIG": CFG, "EVAL_DATA": "remote"})          # env.local.sh default
+        start_record(lc, "sensors_remote", {"SENSOR_CONFIG": CFG})                              # no checkpoint field
+        mem = lc.form_memory()
+        self.assertEqual({(s["checkpoint"], s["checkpoint_role"]) for s in mem["setups"]}, {("", True), ("", False)})
+        by_cmd = {s["commands"][0]: s for s in mem["setups"]}
+        _fits, _why, applies = L.setup_fit(L._BY_ID["eval_capture"], by_cmd["sensors_remote"])
+        self.assertNotIn("checkpoint", applies)
+        _fits, _why, applies = L.setup_fit(L._BY_ID["validate"], by_cmd["eval_capture"])
+        self.assertIn("checkpoint", applies)
+        before = M.load(os.path.join(lc.runs_root(), "_launcher", L.FORM_MEMORY))
+        with mock.patch("builtins.open", side_effect=PermissionError("denied")):
+            lc.remember("eval_capture", {"EVAL_CONFIG": CFG}, {"EVAL_CONFIG": CFG})             # logged, never raised
+        self.assertEqual(lc.form_memory()["setups"], before["setups"])
+        # split SHAs are only replaced by a command that has them
+        start_record(lc, "eval_capture", {"EVAL_CONFIG": CFG, "EVAL_DATA": "remote", "SPLIT_SHA": "abcdef1"})
+        start_record(lc, "eval_capture", {"EVAL_CONFIG": CFG, "EVAL_DATA": "remote", "SPLIT_SHA": ""})
+        eval_setup = next(s for s in lc.form_memory()["setups"] if s["commands"][0] == "eval_capture")
+        self.assertEqual(eval_setup["split_sha"], "")
+
+    def test_a_preset_records_no_setup_but_the_last_values(self):
+        ws, ck, _root = setups_workspace()
+        lc = L.Launcher(ws, own_pgid=-1)
+        start_record(lc, "validate", {"VAL_PRESET": "gt_remote", "VAL_CHECKPOINT_PATH": ck, "VAL_CHECK": "dry_run"})
+        mem = lc.form_memory()
+        self.assertEqual(mem["setups"], [])
+        self.assertEqual(mem["last"]["validate"]["VAL_PRESET"], "gt_remote")
+        start_record(lc, "validate", {"VAL_PRESET": "", "VAL_CONFIG": CFG, "VAL_CHECKPOINT_PATH": ck, "VAL_CHECK": "quick"})
+        (s,) = lc.form_memory()["setups"]
+        self.assertEqual((s["config"], s["source"], s["commands"]), (CFG, "remote", ["validate"]))
+
+    def test_commands_with_a_fixed_source_and_the_mirror(self):
+        ws, _ck, root = setups_workspace()
+        lc = L.Launcher(ws, own_pgid=-1)
+        start_record(lc, "sensors_local", {"SENSOR_CONFIG": CFG, "LOCAL_DATA_ROOT": root})
+        start_record(lc, "sensors_remote", {"SENSOR_CONFIG": CFG, "REMOTE_SPLIT": "VAL"})
+        start_record(lc, "mirror_split", {"MIRROR_CONFIG": CFG, "REMOTE_SPLIT": "TEST"})
+        mem = lc.form_memory()
+        self.assertEqual([(s["source"], s["checkpoint"], s["commands"]) for s in mem["setups"]],
+                         [("", "", ["mirror_split"]), ("remote", "", ["sensors_remote"]), ("local", "", ["sensors_local"])])
+        self.assertEqual(mem["source_by_config"][CFG]["source"], "remote")   # the newest source known for the config
+        start_record(lc, "sensors_local", {"SENSOR_CONFIG": CFG, "LOCAL_DATA_ROOT": root})
+        sbc = lc.form_memory()["source_by_config"][CFG]
+        self.assertEqual((sbc["source"], sbc["data_root"]), ("local", os.path.join(root)))
+        before = lc.form_memory()
+        start_record(lc, "dry_run", {})                                       # no config or checkpoint: no setup
+        self.assertEqual(len(lc.form_memory()["setups"]), len(before["setups"]))
+
+    def test_catalog_has_roles_last_at_and_source_memory(self):
+        ws, ck, _root = setups_workspace()
+        lc = L.Launcher(ws, own_pgid=-1)
+        start_record(lc, "validate", {"VAL_CONFIG": CFG, "VAL_CHECKPOINT_PATH": ck, "VAL_DATA": "local"})
+        cat = lc.catalog()
+        val = next(c for c in cat["commands"] if c["id"] == "validate")
+        self.assertEqual({p["name"]: p["role"] for p in val["params"] if p["role"]},
+                         {"VAL_CONFIG": "config", "VAL_DATA": "source", "VAL_SPLIT": "split", "VAL_CHECKPOINT_PATH": "checkpoint",
+                          "SPLIT_SHA": "split_sha", "LOCAL_DATA_ROOT": "data_root"})
+        self.assertIsInstance(val["last_at"], float)
+        self.assertIsNone(next(c for c in cat["commands"] if c["id"] == "eval_capture")["last_at"])
+        self.assertEqual(cat["source_by_config"][CFG]["source"], "local")
+        self.assertEqual(cat["migrated"], {})
+
+    def test_setup_paths_are_browse_roots(self):
+        ws, ck, _root = setups_workspace()
+        lc = L.Launcher(ws, own_pgid=-1)
+        mem = M.empty()
+        M.record_setup(mem, config=CFG, checkpoint=ck, source="remote", data_root="", split="TEST", split_sha="",
+                       command_id="eval_capture", now=1.0)
+        M.save(os.path.join(lc.runs_root(), "_launcher", L.FORM_MEMORY), mem)
+        self.assertEqual(lc.form_memory()["recent"], {})                       # only the setup knows the path
+        paths = {os.path.normcase(os.path.normpath(r["path"])) for r in lc.browse_roots()["roots"]}
+        self.assertTrue({os.path.normcase(os.path.normpath(os.path.dirname(ck))),
+                         os.path.normcase(os.path.normpath(os.path.join(ws, "models", "exp1")))} & paths, paths)
+
+    def test_setups_route_status_fit_pin_forget_import(self):
+        ws, ck, root = setups_workspace()
+        lc = L.Launcher(ws, own_pgid=-1)
+        mirror = {"EVAL_CONFIG": CFG, "EVAL_CHECKPOINT_PATH": ck, "EVAL_DATA": "mirror", "EVAL_SPLIT": "VAL"}
+        start_record(lc, "eval_capture", mirror)
+        start_record(lc, "eval_capture", {**mirror, "EVAL_DATA": "local", "LOCAL_DATA_ROOT": root})
+        s = Server(ws)
+        s.app.ext_state["launcher"]["launcher"] = lc
+        try:
+            st, got = s.req("GET", "/api/x/launcher/setups?command=validate")
+            self.assertEqual(st, 200, got)
+            by_src = {i["source"]: i for i in got["items"]}
+            self.assertFalse(by_src["mirror"]["fits"])
+            self.assertEqual(by_src["mirror"]["why"], "'Validate a checkpoint' has no Mirror source")
+            self.assertTrue(by_src["local"]["fits"])
+            self.assertEqual(by_src["local"]["status"], {"checkpoint": "ok", "data_root": "ok"})
+            self.assertEqual(by_src["mirror"]["status"], {"checkpoint": "ok", "data_root": "n/a"})
+            self.assertEqual(by_src["local"]["applies"], ["config", "checkpoint", "source", "data_root", "split", "split_sha"])
+            st, got = s.req("GET", "/api/x/launcher/setups?command=sensors_remote")
+            self.assertIn("'Sensor data, remote' always reads Azure (remote) data", {i["why"] for i in got["items"]})
+            self.assertEqual(s.req("GET", "/api/x/launcher/setups?command=update")[0], 404)
+            self.assertEqual(s.req("GET", "/api/x/launcher/setups?command=nope")[0], 404)
+            local_id = by_src["local"]["id"]
+            os.remove(ck)
+            lc._path_status = M.PathStatus(ttl_s=0.0)
+            st, got = s.req("GET", "/api/x/launcher/setups?command=eval_capture")
+            self.assertEqual({i["status"]["checkpoint"] for i in got["items"]}, {"missing"})
+            # pin / unpin / limit
+            st, got = s.req("POST", "/api/x/launcher/setups/pin", {"id": local_id, "pinned": True})
+            self.assertEqual((st, got["item"]["pinned"]), (200, True))
+            st, got = s.req("GET", "/api/x/launcher/setups?command=eval_capture")
+            self.assertEqual(got["items"][0]["id"], local_id)                  # pinned first
+            self.assertEqual(s.req("POST", "/api/x/launcher/setups/pin", {"id": "nope", "pinned": True})[0], 404)
+            # forget one, then all (the pinned one stays)
+            other = next(i["id"] for i in got["items"] if i["id"] != local_id)
+            self.assertEqual(s.req("POST", "/api/x/launcher/setups/forget", {"id": other})[1]["removed"], 1)
+            start_record(lc, "validate", {"VAL_CONFIG": CFG, "VAL_CHECKPOINT_PATH": __file__})
+            self.assertEqual(s.req("POST", "/api/x/launcher/setups/forget", {"all": True})[1]["removed"], 1)
+            self.assertEqual(s.req("POST", "/api/x/launcher/setups/forget", {})[0], 400)
+            self.assertEqual(s.req("POST", "/api/x/launcher/setups/forget", {"all": True, "pinned_too": True})[1]["removed"], 1)
+            # import: only unknown configs, once flagged
+            st, got = s.req("POST", "/api/x/launcher/setups/import", {"source_by_config": {CFG: "mirror", "other_cfg": "local", "bad name": "local"}})
+            self.assertEqual((st, got["imported"]), (200, 1))                  # CFG is already remembered
+            self.assertEqual(lc.catalog()["migrated"], {L.MIGRATED_SOURCES: True})
+            self.assertEqual(lc.catalog()["source_by_config"]["other_cfg"]["source"], "local")
+            self.assertEqual(s.req("POST", "/api/x/launcher/setups/import", {"source_by_config": [1]})[0], 400)
+            too_many = {f"c{i}": "local" for i in range(M.SOURCE_MAX + 1)}
+            self.assertEqual(s.req("POST", "/api/x/launcher/setups/import", {"source_by_config": too_many})[0], 400)
+        finally:
+            s.close()
+
+    def test_pin_limit_is_a_400(self):
+        ws, _ck, _root = setups_workspace()
+        lc = L.Launcher(ws, own_pgid=-1)
+        mem = M.empty()
+        ids = [M.record_setup(mem, config=CFG, checkpoint=f"/ck/{n}.ckpt", source="remote", data_root="", split="TEST",
+                              split_sha="", command_id="eval_capture", now=float(n))["id"] for n in range(M.SETUPS_PIN_MAX + 1)]
+        M.save(os.path.join(lc.runs_root(), "_launcher", L.FORM_MEMORY), mem)
+        for sid in ids[:M.SETUPS_PIN_MAX]:
+            lc.pin_setup(sid, True)
+        with self.assertRaises(BadRequest):
+            lc.pin_setup(ids[-1], True)
+
+    def test_route_guard_refuses_cross_origin_setups(self):
+        app = type("A", (), {"bind_host": "127.0.0.1"})()
+        for route in (["setups"], ["setups", "pin"], ["setups", "forget"], ["setups", "import"]):
+            XL.route_guard(app, "GET", route, _H({"Host": "127.0.0.1:8765"}))
+            for h in ({"Host": "127.0.0.1:8765", "Origin": "https://evil.example"},
+                      {"Host": "127.0.0.1:8765", "Sec-Fetch-Site": "cross-site"},
+                      {"Host": "127.0.0.1:8765", "Sec-Fetch-Site": "same-site"}):
+                with self.assertRaises(Forbidden, msg=f"{route} {h}"):
+                    XL.route_guard(app, "GET", route, _H(h))
+            XL.route_guard(app, "GET", route, _H({"Host": "127.0.0.1:8765", "Origin": "http://localhost:8765",
+                                                  "Sec-Fetch-Site": "same-origin"}))
+
+    def test_changing_setups_needs_a_loopback_bound_server(self):
+        ws, _ck, _root = setups_workspace()
+        app = type("A", (), {"bind_host": "0.0.0.0", "ext_state": {"launcher": {"launcher": L.Launcher(ws, own_pgid=-1)}},
+                             "workspace_root": ws})()
+        old = os.environ.pop("GTWB_ALLOW_LAUNCH", None)
+        try:
+            for route, body in (("setups/pin", {"id": "x"}), ("setups/forget", {"all": True}),
+                                ("setups/import", {"source_by_config": {}})):
+                with self.assertRaises(Forbidden, msg=route):
+                    XL.handle(app, "POST", list(route.split("/")), {}, json.dumps(body).encode())
+            got = XL.handle(app, "GET", ["setups"], {"command": "validate"}, None)   # paths: the browser's gate
+            self.assertEqual(got["items"], [])
+            self.assertIn("loopback", got["reason"])
+        finally:
+            if old is not None:
+                os.environ["GTWB_ALLOW_LAUNCH"] = old
+
+    def test_the_memory_file_is_git_ignored(self):
+        git = shutil.which("git")
+        if git is None:
+            self.skipTest("git is not installed")
+        rel = "artifacts/command_runs/_launcher/form_memory.json"
+        r = subprocess.run([git, "check-ignore", "-q", rel], cwd=WS, check=False, capture_output=True)
+        if r.returncode == 128:
+            self.skipTest("not a git work tree")
+        self.assertEqual(r.returncode, 0, "form_memory.json holds checkpoint paths: it must stay git-ignored")

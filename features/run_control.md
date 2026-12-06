@@ -22,11 +22,36 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py`,
 - **Runs survive a workbench restart.** Each run gets its own process group and session; the list is rebuilt from the
   run folders. Stop sends Ctrl-C to the group (a validation still writes its report), SIGTERM after `STOP_GRACE_S`
   (default 20 s), then SIGKILL, and records `exit_code` 143 if the script did not.
-- **Form memory** (2026-12-05): Start remembers the values per command (`<command runs>/_launcher/form_memory.json`,
-  on the workbench machine): next time, also after a restart or in another browser, the form opens with them (ⓘ shows
-  "Last run: …"). Paths, split SHAs, configs, runs and sequences offer the last 8 values in their dropdown, shared by
-  every command (a checkpoint used in Evaluate is offered in What-if and Validate). **Reset** goes back to the
-  defaults (Settings / env.local.sh / built in).
+- **Form memory and Recent setups** (2026-12-05, 2026-12-06): every Start is remembered on the workbench machine
+  (`<command runs>/_launcher/form_memory.json`, so also after a restart and in every browser; it holds checkpoint and
+  data paths, so the runs folder must stay git-ignored; `artifacts/command_runs` is). Three things come from it:
+  - **Last values per command**: the form opens with the values of that command's last Start (ⓘ shows "Last run: ...").
+    Paths, split SHAs, configs, runs and sequences offer their last 8 values in the dropdown, per field name.
+    **Reset** goes back to the defaults (Settings / env.local.sh / built in).
+  - **Recent setups** (owner request 2026-12-06: "store recent config / checkpoints / database path (local / azure) ..
+    to load the last one"): a setup is the combination **config + checkpoint + source (Azure / local / mirror) + local
+    data root**, with the split and split SHAs last used with it. Every successful Start (Evaluate, What-if model
+    server, Validate, the sensor data commands, data checks, mirror, head-only re-run) records the one it used, from the
+    checked values (absolute paths); a Validate with a preset records none. The **Recent setups** list above the fields
+    shows the newest 5 (**Show all**); a click, **Load** or Enter fills what applies to this command into the form (a
+    source the command does not offer, a split it does not list, and a file or folder that no longer exists are left
+    out, and a toast says so; a chosen preset is switched back to Config). A setup made with the `env.local.sh` default
+    checkpoint (field empty) clears the checkpoint field on Load; one made by a command without a checkpoint field
+    (sensor data) leaves it alone. **☆** pins a setup to the top (at most 10),
+    **×** forgets it; 20 unpinned setups are kept. The row equal to the form is marked; a greyed row says why it does
+    not fit ("'Validate a checkpoint' has no Mirror source") or that the checkpoint no longer exists (checked on the
+    model machine each time the list opens, within 1.5 s per request; "could not check" on a slow disk). The Evaluate,
+    What-if and Validate checkpoints now share the checkpoints of the recent setups in their dropdown (they are three
+    different variables: `EVAL_CHECKPOINT_PATH` for Evaluate / What-if, `VAL_CHECKPOINT_PATH` for Validate).
+  - **Your last setup opens the form**: when you have not changed a form and the newest fitting setup is newer than
+    that command's own last Start (or it never started), the form opens with it ("Loaded your last setup · Undo").
+    Reset, any edit, and focus in the form stop this; it skips setups whose checkpoint no longer exists and never fills
+    an advanced checkpoint whose empty value means something of its own (Head-only re-run: the full run's checkpoint).
+  Keyboard: the list is one tab stop; Up / Down / Home / End move, Enter or Space loads, **P** pins, **Delete**
+  forgets, Esc goes to the first field. Two workbench processes on one runs folder: the last writer wins. A damaged
+  file is kept as `form_memory.json.corrupt-<time>` (one copy, moved only when something is saved) and the memory starts
+  empty; a file that cannot be read right now (permissions, a hung mount) is never overwritten. The list is available
+  where the file browser is (loopback-bound workbench or `GTWB_ALLOW_LAUNCH=1`).
 - **Layout** (2026-12-05): **Start a command** and its **Log** side by side at the top; **Runs** below shows the
   latest 5 (plus anything running and the selected run), **Show all** for the rest; a search or a status filter
   always searches every run.
@@ -75,7 +100,8 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py`,
   machine) and Mirror (the newest complete copy made by 'Mirror a split locally'). The rows come from the config
   itself (`commands/17_data_source.sh` -> `gtdebug_capture.data_source`: builds the config in the model environment,
   reads no index and downloads nothing; some seconds, kept 10 minutes, "Check again" asks again). Each config
-  remembers the Source last used with it (in this browser). A relative local path is flagged: the capture runs in
+  remembers the Source (and local data root) last used with it, on the workbench machine (any browser; a browser's older
+  per-browser memory is moved there once). A relative local path is flagged: the capture runs in
   its own run folder, so it needs an absolute Local data root.
 - **File browser** (2026-12-06, owner request "a file explorer view for the checkpoint selection so that I can pick
   the checkpoint fast"): the checkpoint, Python, folder and path fields have a **Browse...** button next to them. The
@@ -91,7 +117,7 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py`,
   lists executables and files named `python*` after the folders, highlighted as "interpreter". Keyboard: Up / Down / Home / End / PageUp / PageDown move,
   **Enter** opens a folder or picks a file, **Backspace** goes up, typing filters the list (Enter in the filter opens
   or picks the selected match, else the first one, after applying what you typed), **Esc** clears the filter and then closes. A pick fills the field exactly like typing
-  (marked as changed; kept as a recent value at the next Start), and each field remembers the folder last used.
+  (marked as changed; kept as a recent value at the next Start), and each field remembers the folder last used (this one stays per browser, in localStorage).
   Folder fields choose with "Use this folder". Allowed folders: those of the `env.local.sh` path values and of the
   recent values (the folder of a checkpoint plus the experiments folder above a `checkpoints` folder), the setting
   **Settings > Model configs > Checkpoint folders** (`model.checkpoint_roots`, add your experiments folder there),

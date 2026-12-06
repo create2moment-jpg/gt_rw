@@ -12,6 +12,9 @@ import { LauncherApi } from './launcher_api.js';
 import { browseMode } from './launcher_browse_logic.js';
 import { openBrowser } from './launcher_browse.js';
 import {
+  applySetup, checkpointSuggestions, hasSetups, migrationPayload, pickDefault, roleParams, setupAge, setupLabel, setupMatches,
+} from './launcher_setups_logic.js';
+import {
   RUN_FILTERS, filterRuns, fmtSize, progressFrac, relTime, sortRuns, statusCounts,
   busyGpu, captureChoices, captureMeta, changedParams, configInfo, configOptions, defaultValues, fmtDuration, presetLabel, replacedBy, suggestions, formProblems, groupCommands, initialValues, logLineKind, needsText,
   progressText, runElapsed, runOfJob, sourceFields, sourceRows, statusInfo, withJobs,
@@ -26,16 +29,10 @@ const MAX_LOG_LINES = 6000;
 const RECENT_RUNS = 5;   // the run history shows this many by default
 /** DOM append without the native 'null' text for skipped parts. @param {HTMLElement} host @param {...(Node | string | null | undefined)} parts */
 const put = (host, ...parts) => host.append(.../** @type {(Node | string)[]} */ (parts.filter((x) => x !== null && x !== undefined)));
-const SOURCE_MEMORY = 'gtwb.launcher.sourceByConfig';   // the Source last used with each config (this browser)
-/** @returns {Record<string, string>} */
-const sourceMemory = () => {
-  try { const m = JSON.parse(localStorage.getItem(SOURCE_MEMORY) || '{}'); return m && typeof m === 'object' ? m : {}; } catch { return {}; }
-};
-/** @param {string} config @param {string} source */
-const rememberSource = (config, source) => {
-  if (!config) return;
-  try { localStorage.setItem(SOURCE_MEMORY, JSON.stringify({ ...sourceMemory(), [config]: source })); } catch { /* private window: no memory */ }
-};
+// The Source last used with each config now lives on the workbench machine (form_memory.json, shown in the catalog as
+// source_by_config); this browser's old copy is moved there once (migrateSources) and then removed.
+const SOURCE_MEMORY = 'gtwb.launcher.sourceByConfig';
+const RECENT_SHOWN = 5;   // Recent setups listed before "Show all"
 
 /** @param {HTMLElement} root @param {AppContext} ctx */
 export function mount(root, ctx) {
@@ -43,6 +40,13 @@ export function mount(root, ctx) {
   ts.auto = ts.auto ?? true;
   ts.follow = ts.follow ?? true;
   ts.values = ts.values || {};            // per command: the form values typed before
+  ts.setups = ts.setups || {};            // per command: the Recent setups answer {items, max, pin_max, at, error?}
+  ts.touched = ts.touched || {};          // per command: the user changed the form (no automatic setup then)
+  ts.overlaid = ts.overlaid || {};        // per command: the setup put into the untouched form (once)
+  ts.undo = ts.undo || {};                // per command: the values before the last Load / automatic setup
+  ts.recentNote = ts.recentNote || {};    // per command: the line above the Recent list
+  ts.recentAll = ts.recentAll || {};      // per command: all setups shown
+  ts.recentFocus = ts.recentFocus || {};  // per command: the setup row that is in the tab order
   const api = new LauncherApi(ctx.client.base || '');
   /** @type {any} */ let cat = null;
   /** @type {any} */ let runsData = null;
@@ -102,6 +106,10 @@ export function mount(root, ctx) {
     card('Runs', h('div', null, runsHead, runsHost, delDialog), { subtitle: 'started here or in a terminal' }),
     procDetails);
   root.append(h('div', { class: 'tab launcher' }, toolbar, body));
+  // someone is working in the form (focus or keys): no automatic setup may replace it, whenever a late answer comes
+  const touchForm = () => { const c = selected(); if (c) ts.touched[c.id] = true; };
+  formHost.addEventListener('focusin', touchForm);
+  formHost.addEventListener('keydown', touchForm);
 
   // ------------------------------------------------------------------ catalog + form
   const selected = () => (cat && cat.commands || []).find((/** @type {LCommand} */ c) => c.id === ts.command && !/** @type {any} */ (c).hidden) || null;
@@ -118,6 +126,40 @@ export function mount(root, ctx) {
     renderState();
     renderCommands();
     renderForm();
+    migrateSources();
+  };
+
+  /** Fresh memory values (last Start, recent, Source per config) into the catalog already shown, without redrawing the form. */
+  const refreshMemory = async () => {
+    try {
+      const fresh = await api.catalog();
+      if (disposed || !cat) return;
+      cat.source_by_config = fresh.source_by_config;
+      cat.migrated = fresh.migrated;
+      for (const fc of fresh.commands || []) {
+        const c = cat.commands.find((/** @type {any} */ x) => x.id === fc.id);
+        if (!c) continue;
+        c.last_at = fc.last_at;
+        for (const fp of fc.params || []) {
+          const p = c.params.find((/** @type {any} */ x) => x.name === fp.name);
+          if (p) { p.last = fp.last; p.recent = fp.recent; }
+        }
+      }
+    } catch { /* the next Refresh brings it */ }
+  };
+
+  /** Once: this browser's old Source-per-config memory moves to the workbench machine (shared by every browser). */
+  const migrateSources = async () => {
+    if (!cat || (cat.migrated && cat.migrated.source_by_config_local)) return;
+    /** @type {string | null} */ let raw = null;
+    try { raw = localStorage.getItem(SOURCE_MEMORY); } catch { /* no storage: nothing to move */ }
+    const payload = migrationPayload(raw);
+    if (!payload) return;
+    try {
+      await api.importSources(payload.source_by_config);
+      try { localStorage.removeItem(SOURCE_MEMORY); } catch { /* keep: harmless */ }
+      await refreshMemory();
+    } catch { /* keep the old memory; the next visit tries again */ }
   };
 
   const renderState = () => {
@@ -196,9 +238,18 @@ export function mount(root, ctx) {
     const sf = sourceFields(c);
     const set = (/** @type {string} */ x) => {
       v[p.name] = x;
-      if (sf && p.name === sf.config) {   // a config brings back the Source last used with it (as loomy_browser)
-        const mem = sourceMemory()[x];
-        if (mem && sf.choices.includes(mem)) v[sf.source] = mem;
+      ts.touched[c.id] = true;
+      delete ts.recentNote[c.id];
+      if (sf && p.name === sf.config) {   // a config brings back the Source (and local data root) last used with it (as loomy_browser)
+        const mem = (cat.source_by_config || {})[x];
+        if (mem && sf.choices.includes(mem.source)) {
+          v[sf.source] = mem.source;
+          if (mem.source === 'local' && sf.root) {
+            v[sf.root] = mem.data_root || '';
+            const rootInput = formHost.querySelector(`.lc-field[data-name="${sf.root}"] input`);   // the field is on the page: show it
+            if (rootInput instanceof HTMLInputElement) rootInput.value = v[sf.root];
+          }
+        }
       }
       ts.values[c.id] = { ...v };
       markChanged();
@@ -242,7 +293,9 @@ export function mount(root, ctx) {
       input = h('select', { id, class: 'select', value: v[p.name] || '', onchange: (/** @type {Event} */ e) => set(/** @type {HTMLSelectElement} */ (e.target).value) },
         h('option', { value: '' }, runs.length ? 'choose a run…' : 'no exported runs'), runs.map((/** @type {string} */ r) => h('option', { value: r }, r)));
     } else {
-      const sugg = suggestions(p);   // recent values (form memory) + the field's choices
+      const rp = roleParams(c);
+      const sugg = [...new Set([...checkpointSuggestions(p, (ts.setups[c.id] || {}).items || [], rp.config ? v[rp.config.name] || '' : ''),
+        ...suggestions(p)])];   // checkpoints of the recent setups + recent values (form memory) + the field's choices
       const listId = sugg.length ? `${id}-list` : null;
       input = h('input', {
         id, class: 'input', type: 'text', value: v[p.name] ?? '', spellcheck: 'false', list: listId,
@@ -282,7 +335,9 @@ export function mount(root, ctx) {
     if (info) info.addEventListener('click', () => { ts.help[`${c.id}.${p.name}`] = !open; renderForm(); });
     const head = h('div', { class: 'lc-label-row' },
       h('label', { for: id }, p.label, p.required ? h('span', { class: 'lc-req' }, ' *') : null), info);
-    return h('div', { class: `lc-field lc-k-${p.kind}`, dataset: { name: p.name } }, head, input, helpBox,
+    const gone = p.role === 'checkpoint' || p.role === 'data_root'
+      ? h('div', { class: 'lc-missing', hidden: true, role: 'status', dataset: { name: p.name, role: p.role } }) : null;
+    return h('div', { class: `lc-field lc-k-${p.kind}`, dataset: { name: p.name } }, head, input, gone, helpBox,
       p.setting ? saveDefault(p, v) : null);
   };
 
@@ -343,8 +398,9 @@ export function mount(root, ctx) {
       b.addEventListener('click', () => {
         if (on) return;
         v[sf.source] = r.value;
+        ts.touched[c.id] = true;
+        delete ts.recentNote[c.id];
         ts.values[c.id] = { ...v };
-        rememberSource(v[sf.config] || '', r.value);
         markChanged();
         paintSource();
       });
@@ -408,6 +464,217 @@ export function mount(root, ctx) {
     for (const el of Array.from(formHost.querySelectorAll('.lc-field'))) {
       el.classList.toggle('changed', ch.has(/** @type {HTMLElement} */ (el).dataset.name || ''));
     }
+    paintMissing();
+    paintRecentOn();
+  };
+
+  // ------------------------------------------------------------------ Recent setups
+  // owner request 2026-12-06: "store recent config / checkpoints / database path (local / azure) .. to load the last one".
+  // The backend keeps the combinations of every Start (config + checkpoint + source + local data root, with the split
+  // and SHAs); the strip above the fields loads one into the form, pins it or forgets it.
+  /** @type {HTMLElement | null} */ let recentEl = null;
+  /** @type {{el: HTMLElement, s: any}[]} */ let recentRows = [];
+  let recentSeq = 0;
+  const setupsOf = (/** @type {string} */ id) => /** @type {any[]} */ ((ts.setups[id] || {}).items || []);
+
+  /** @param {LCommand} c */
+  const lastValues = (c) => Object.fromEntries(c.params.map((p) => [p.name, /** @type {any} */ (p).last]).filter((e) => typeof e[1] === 'string'));
+
+  /** Keep the "no longer exists" notes under the checkpoint / data root fields in step with the values and the answer. */
+  const paintMissing = () => {
+    const c = selected();
+    if (!c) return;
+    const v = ts.values[c.id] || {};
+    const items = setupsOf(c.id);
+    for (const el of Array.from(formHost.querySelectorAll('.lc-missing'))) {
+      const e = /** @type {HTMLElement} */ (el);
+      const val = String(v[e.dataset.name || ''] || '').trim();
+      const isCk = e.dataset.role === 'checkpoint';
+      const gone = !!val && items.some((s) => (isCk ? s.checkpoint === val && s.status?.checkpoint === 'missing' : s.data_root === val && s.status?.data_root === 'missing'));
+      e.hidden = !gone;
+      e.textContent = gone ? `This ${isCk ? 'file' : 'folder'} no longer exists on the model machine.` : '';
+    }
+  };
+
+  /** Mark the row that equals the current form values (typing moves it), and the note above the list. */
+  const paintRecentOn = () => {
+    const c = selected();
+    if (!c || !recentEl) return;
+    const v = ts.values[c.id] || {};
+    for (const r of recentRows) {
+      const on = setupMatches(c, v, r.s);
+      r.el.classList.toggle('on', on);
+      r.el.setAttribute('aria-selected', on ? 'true' : 'false');
+    }
+    const note = recentEl.querySelector('.lc-recent-note');
+    if (note && !ts.recentNote[c.id]) note.remove();
+  };
+
+  const firstField = () => /** @type {HTMLElement | null} */ (formHost.querySelector('.lc-fields input, .lc-fields select'));
+
+  /** @param {string} id */
+  const focusRow = (id) => {
+    const r = recentRows.find((x) => x.s.id === id) || recentRows[0];
+    if (r) r.el.focus();
+  };
+
+  /** Put a setup into the form (what applies; the rest is said in a toast). @param {LCommand} c @param {any} s @param {boolean} [auto] */
+  const loadSetup = (c, s, auto = false) => {
+    const before = { ...(ts.values[c.id] || {}) };
+    const r = applySetup(c, before, s, { auto });
+    if (!r.filled.length) { if (!auto) toast(r.skipped.map((k) => `${k.role}: ${k.why}`).join('; ') || 'nothing in this setup applies here', 'warn'); return false; }
+    ts.values[c.id] = r.values;
+    ts.undo[c.id] = { before };
+    ts.touched[c.id] = !auto;
+    ts.recentFocus[c.id] = s.id;
+    const lbl = setupLabel(s).text;
+    ts.recentNote[c.id] = { text: auto ? `Loaded your last setup: ${lbl}` : `Loaded: ${lbl}`, notes: r.notes };
+    if (!auto) {
+      const left = r.skipped.map((k) => `${k.role} (${k.why})`);
+      toast(left.length ? `Loaded, not filled: ${left.join('; ')}` : `Loaded ${lbl}${r.notes.length ? ` (${r.notes.join(', ')})` : ''}`, left.length ? 'warn' : 'info');
+    }
+    renderForm();
+    if (!auto) focusRow(s.id);
+    return true;
+  };
+
+  /** @param {LCommand} c */
+  const undoLoad = (c) => {
+    const u = ts.undo[c.id];
+    if (!u) return;
+    ts.values[c.id] = u.before;
+    ts.touched[c.id] = true;
+    delete ts.undo[c.id];
+    delete ts.recentNote[c.id];
+    renderForm();
+  };
+
+  /** The untouched form opens with the newest setup when it is newer than this command's own last Start. @param {LCommand} c */
+  const maybeOverlay = (c) => {
+    if (ts.touched[c.id] || !cat) return;
+    const s = pickDefault(c, lastValues(c), /** @type {any} */ (c).last_at, setupsOf(c.id));
+    if (!s) return;
+    const key = `${s.id}:${s.last_at}`;
+    if (ts.overlaid[c.id] === key) return;
+    ts.overlaid[c.id] = key;
+    loadSetup(c, s, true);
+  };
+
+  /** Ask for the setups of a command (a few seconds of cache; newest answer wins) and show them. @param {LCommand} c @param {boolean} [force] */
+  const fetchSetups = async (c, force = false) => {
+    const have = ts.setups[c.id];
+    if (!force && have && Date.now() - have.at < 3000) return;
+    const seq = ++recentSeq;
+    /** @type {any} */ let res;
+    try { res = await api.setups(c.id); } catch (err) { res = { items: [], error: /** @type {any} */ (err).message || String(err) }; }
+    if (disposed || seq !== recentSeq) return;
+    ts.setups[c.id] = { ...res, at: Date.now() };
+    const cur = selected();
+    if (!cur || cur.id !== c.id) return;
+    if (!res.error) maybeOverlay(c);
+    if (cur === selected() && recentEl && recentEl.isConnected) paintRecent();
+    paintMissing();
+  };
+
+  /** @param {LCommand} c @param {any} s */
+  const togglePin = async (c, s) => {
+    try { await api.pinSetup(s.id, !s.pinned); } catch (err) { toast(/** @type {any} */ (err).message || String(err), 'error'); return; }
+    ts.recentFocus[c.id] = s.id;
+    await fetchSetups(c, true);
+    focusRow(s.id);
+  };
+
+  /** @param {LCommand} c @param {any} s @param {string} [nextId] the row to focus afterwards */
+  const forgetSetup = async (c, s, nextId) => {
+    try { await api.forgetSetup(s.id); } catch (err) { toast(/** @type {any} */ (err).message || String(err), 'error'); return; }
+    await fetchSetups(c, true);
+    toast('setup forgotten');
+    if (nextId) { ts.recentFocus[c.id] = nextId; focusRow(nextId); }
+  };
+
+  /** Why a row is greyed, in words. @param {any} s */
+  const rowWhy = (s) => {
+    /** @type {string[]} */ const out = [];
+    const st = s.status || {};
+    if (s.fits === false && s.why) out.push(s.why);
+    if (st.checkpoint === 'missing') out.push(`checkpoint no longer exists: ${s.checkpoint}`);
+    if (st.data_root === 'missing') out.push(`data folder no longer exists: ${s.data_root}`);
+    if (st.checkpoint === 'unknown' || st.data_root === 'unknown') out.push('could not check (slow disk?)');
+    return out;
+  };
+
+  const paintRecent = () => {
+    const c = selected();
+    if (!c || !recentEl) return;
+    const host = recentEl;
+    const hadFocus = host.contains(document.activeElement) && recentRows.some((r) => r.el === document.activeElement);   // a late answer must not take the keyboard away
+    clear(host);
+    recentRows = [];
+    const ans = ts.setups[c.id];
+    const items = setupsOf(c.id);
+    const open = ts.recentOpen === undefined ? true : !!ts.recentOpen;
+    const all = !!ts.recentAll[c.id];
+    const shown = all ? items : items.slice(0, RECENT_SHOWN);
+    const focusId = shown.some((s) => s.id === ts.recentFocus[c.id]) ? ts.recentFocus[c.id] : shown[0]?.id;
+    const now = Date.now() / 1000;
+    const note = ts.recentNote[c.id];
+    const list = h('div', { class: 'lc-recent-list', role: 'listbox', 'aria-label': 'Recent setups: Enter loads, P pins, Delete forgets' });
+    shown.forEach((s, i) => {
+      const lbl = setupLabel(s);
+      const why = rowWhy(s);
+      const off = s.fits === false || s.status?.checkpoint === 'missing' || s.status?.data_root === 'missing';
+      const tags = (s.commands || []).map((id) => (cat.commands.find((/** @type {any} */ x) => x.id === id) || { title: id }).title);
+      const stop = (/** @type {Event} */ e) => e.stopPropagation();
+      const pinBtn = h('button', { type: 'button', class: `lc-rs-pin ${s.pinned ? 'on' : ''}`, tabindex: '-1', 'aria-pressed': s.pinned ? 'true' : 'false',
+        title: s.pinned ? 'Unpin' : 'Pin: keep this setup at the top (P)', 'aria-label': `${s.pinned ? 'Unpin' : 'Pin'} ${lbl.text}`,
+        onclick: (/** @type {Event} */ e) => { stop(e); togglePin(c, s); } }, s.pinned ? '★' : '☆');
+      const loadBtn = h('button', { type: 'button', class: 'btn btn-sm lc-rs-load', tabindex: '-1', title: 'Fill this setup into the form (Enter)',
+        onclick: (/** @type {Event} */ e) => { stop(e); loadSetup(c, s); } }, 'Load');
+      const forgetBtn = h('button', { type: 'button', class: 'lc-rs-forget', tabindex: '-1', title: 'Forget this setup (Delete)', 'aria-label': `Forget ${lbl.text}`,
+        onclick: (/** @type {Event} */ e) => { stop(e); forgetSetup(c, s, (shown[i + 1] || shown[i - 1] || {}).id); } }, '×');
+      const row = h('div', { class: `lc-recent-row ${off ? 'lc-recent-off' : ''}`, role: 'option', tabindex: s.id === focusId ? '0' : '-1', dataset: { setup: s.id },
+        'aria-selected': 'false', 'aria-label': `${lbl.text}. ${setupAge(s.last_at, now)}, used ${s.uses} time${s.uses === 1 ? '' : 's'}${s.pinned ? ', pinned' : ''}${why.length ? `. ${why.join('. ')}` : ''}`,
+        title: lbl.title },
+      pinBtn,
+      h('span', { class: 'lc-rs-main' },
+        h('span', { class: 'lc-rs-label mono' }, lbl.text),
+        h('span', { class: 'lc-rs-meta' }, [setupAge(s.last_at, now), s.uses > 1 ? `×${s.uses}` : '', ...tags].filter(Boolean).join(' · ')),
+        why.length ? h('span', { class: 'lc-rs-why' }, why.join(' · ')) : null),
+      loadBtn, forgetBtn);
+      row.addEventListener('click', () => loadSetup(c, s));
+      row.addEventListener('focus', () => {
+        ts.recentFocus[c.id] = s.id;
+        for (const r of recentRows) r.el.tabIndex = r.el === row ? 0 : -1;
+      });
+      row.addEventListener('keydown', (/** @type {KeyboardEvent} */ e) => {
+        if (e.target !== row || e.ctrlKey || e.metaKey || e.altKey) return;
+        const at = recentRows.findIndex((r) => r.el === row);
+        const go = (/** @type {number} */ k) => { e.preventDefault(); const r = recentRows[Math.max(0, Math.min(recentRows.length - 1, k))]; if (r) r.el.focus(); };
+        if (e.key === 'ArrowDown') go(at + 1);
+        else if (e.key === 'ArrowUp') go(at - 1);
+        else if (e.key === 'Home') go(0);
+        else if (e.key === 'End') go(recentRows.length - 1);
+        else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); loadSetup(c, s); }
+        else if (e.key === 'p' || e.key === 'P') { e.preventDefault(); togglePin(c, s); }
+        else if (e.key === 'Delete') { e.preventDefault(); forgetSetup(c, s, (shown[i + 1] || shown[i - 1] || {}).id); }
+        else if (e.key === 'Escape') { e.preventDefault(); const f = firstField(); if (f) f.focus(); }
+      });
+      recentRows.push({ el: row, s });
+      list.append(row);
+    });
+    const body = h('details', { class: 'lc-recent', open, ontoggle: (/** @type {Event} */ e) => { ts.recentOpen = /** @type {HTMLDetailsElement} */ (e.target).open; } },
+      h('summary', null, `Recent setups (${items.length})`),
+      ans && ans.error ? h('div', { class: 'lc-warn' }, `could not load the recent setups: ${ans.error}`) : null,
+      ans && ans.reason ? h('div', { class: 'lc-why' }, ans.reason) : null,
+      note ? h('div', { class: 'lc-recent-note', role: 'status' }, note.text, note.notes && note.notes.length ? ` (${note.notes.join(', ')})` : '', ' ',
+        ts.undo[c.id] ? h('button', { type: 'button', class: 'lc-save-def', onclick: () => undoLoad(c) }, 'Undo') : null) : null,
+      !items.length && ans && !ans.error && !ans.reason ? h('div', { class: 'lc-why' }, 'none yet: every Start remembers its config, checkpoint and data source here') : null,
+      list,
+      items.length > RECENT_SHOWN ? h('button', { type: 'button', class: 'lc-more', onclick: () => { ts.recentAll[c.id] = !all; paintRecent(); } },
+        all ? 'Show fewer' : `Show all (${items.length})`) : null);
+    host.append(body);
+    paintRecentOn();
+    if (hadFocus) focusRow(ts.recentFocus[c.id]);
   };
 
   const previewHost = h('div', { class: 'lc-preview' });
@@ -432,6 +699,7 @@ export function mount(root, ctx) {
     const lead = dot > 0 ? c.description.slice(0, dot + 1) : c.description;
     const rest = dot > 0 ? c.description.slice(dot + 2) : '';
     const busy = busyGpu(runsData ? runsData.runs : []);
+    recentEl = hasSetups(c) ? h('div', { class: 'lc-recent-wrap' }) : null;
     const startBtn = h('button', { class: 'btn btn-primary', disabled: !cat.can_launch, title: cat.can_launch ? `runs commands/${c.script}` : cat.reason, onclick: () => start(c, v) }, '▶ Start');
     clear(previewHost);
     put(formHost,
@@ -441,6 +709,7 @@ export function mount(root, ctx) {
         rest ? h('p', null, rest) : null,
         h('div', { class: 'lc-needs' }, needsText(c.needs).map((n) => badge(n, 'neutral')),
           h('span', { class: 'lc-script mono' }, `commands/${c.script}`))),
+      recentEl,
       h('div', { class: 'lc-fields' }, ...basic.map((p) => field(p, v, c))),
       compute.length ? h('div', { class: 'lc-compute' },
         h('div', { class: 'lc-compute-head' }, 'Compute', h('span', { class: 'lc-compute-sub' }, 'your defaults: Settings › Compute')),
@@ -448,10 +717,11 @@ export function mount(root, ctx) {
       adv.length ? h('details', { class: 'lc-adv' }, h('summary', null, 'More options'), adv.map((p) => field(p, v, c))) : null,
       busy && c.needs.includes('gpu') ? h('div', { class: 'lc-warn' }, `GPU busy: ${busy.title} is running (${busy.name}). Starting another GPU command asks first.`) : null,
       h('div', { class: 'lc-row' }, startBtn,
-        h('button', { class: 'btn btn-sm', title: 'back to the defaults (Settings / env.local.sh / built in), not the last run\'s values', onclick: () => { ts.values[c.id] = defaultValues(c); renderForm(); } }, 'Reset'),
+        h('button', { class: 'btn btn-sm', title: 'back to the defaults (Settings / env.local.sh / built in), not the last run\'s values', onclick: () => { ts.values[c.id] = defaultValues(c); ts.touched[c.id] = true; delete ts.recentNote[c.id]; renderForm(); } }, 'Reset'),
         h('button', { class: 'btn btn-sm', title: 'the same run as a terminal command (also checks the options)', onclick: () => preview(c, v) }, 'Terminal command')),
       previewHost);
     markChanged();
+    if (recentEl) { paintRecent(); fetchSetups(c); }
   };
 
   /** @param {LCommand} c @param {Record<string, string>} v */
@@ -479,6 +749,10 @@ export function mount(root, ctx) {
       if (ts.runFilter !== 'all' && ts.runFilter !== 'live') ts.runFilter = 'all';   // keep the new row visible
       selectRun(`job:${r.job}`);
       await loadRuns();
+      await refreshMemory();      // the Start is remembered: its setup, last values, Source of the config
+      for (const k of Object.keys(ts.setups)) ts.setups[k].at = 0;
+      const cur = selected();
+      if (cur) fetchSetups(cur, true);
     } catch (err) {
       const e = /** @type {any} */ (err);
       if (!force && e.status === 400 && /already running/.test(e.message) && confirm(`${e.message}\n\nStart anyway? Two GPU runs share the GPU memory.`)) {
@@ -685,6 +959,7 @@ export function mount(root, ctx) {
       ts.pendingJob = res.job;
       ts.pendingSince = Date.now();
       loadRuns();
+      refreshMemory().then(() => { for (const k of Object.keys(ts.setups)) ts.setups[k].at = 0; const cur = selected(); if (cur) fetchSetups(cur, true); });
     } catch (err) {
       const e = /** @type {any} */ (err);
       if (e.status === 400 && /already running/.test(e.message) && confirm(`${e.message}\n\nStart anyway?`)) {

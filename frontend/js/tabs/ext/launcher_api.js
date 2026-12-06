@@ -83,6 +83,17 @@ export class LauncherApi {
   size(run) { return this.call('GET', 'size', undefined, { q: { run } }); }
   /** @param {string} run @param {boolean} [force] */
   rerun(run, force = false) { return this.call('POST', 'rerun', { run, force }); }
+  /** The Recent setups for the form of a command, each with whether its files still exist and whether it fits.
+   * @param {string} command @param {{signal?: AbortSignal}} [o] */
+  setups(command, o) { return this.call('GET', 'setups', undefined, { ...o, q: { command } }); }
+  /** @param {string} id @param {boolean} pinned */
+  pinSetup(id, pinned) { return this.call('POST', 'setups/pin', { id, pinned }); }
+  /** One setup, or every unpinned one. @param {string | {all: true, pinnedToo?: boolean}} what */
+  forgetSetup(what) {
+    return this.call('POST', 'setups/forget', typeof what === 'string' ? { id: what } : { all: true, pinned_too: what.pinnedToo === true });
+  }
+  /** One-time move of this browser's Source-per-config memory. @param {Record<string, string>} sourceByConfig */
+  importSources(sourceByConfig) { return this.call('POST', 'setups/import', { source_by_config: sourceByConfig }); }
   /** @param {string[]} runs @param {boolean} includeData @param {boolean} dryRun */
   deleteRuns(runs, includeData, dryRun) { return this.call('POST', 'delete', { runs, include_data: includeData, dry_run: dryRun }); }
 }

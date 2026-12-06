@@ -28,10 +28,19 @@ Routes
   GET  checkpoints?refresh=0|1     the newest checkpoints under the roots (background scan, cached) -> {"state", "items"}
   POST open_capture                {"run", "capture"} -> a validation capture becomes a workbench run (a link
                                    artifacts/runs/<work folder>.<capture>) -> {"run_id"}
+  GET  setups?command=<id>         Recent setups (config + checkpoint + source + local data root, recorded at every
+                                   Start) for that command's form: {"items": [setup + {"status": {"checkpoint":
+                                   ok|missing|unknown|default, "data_root": ok|missing|unknown|n/a}, "fits", "why",
+                                   "applies": [roles]}], "max", "pin_max"}; pinned first, then newest first
+  POST setups/pin                  {"id", "pinned"} -> {"ok", "item"}; 400 at the pin limit
+  POST setups/forget               {"id"} or {"all": true, "pinned_too": false} -> {"ok", "removed"}
+  POST setups/import               {"source_by_config": {config: source}} -> {"ok", "imported"}: the one-time move of
+                                   a browser's Source memory (only configs not yet remembered)
 
 Safety (request_guard): every route needs a Host of the bound loopback address; POST needs JSON and, when the
-browser sends an Origin, a loopback origin; the file browser routes (browse_roots, browse, checkpoints) also refuse a
-cross-origin Origin (route_guard). The file browser needs a loopback-bound server too (any OS). Starting and stopping need a loopback-bound server (127.0.0.1 / ::1,
+browser sends an Origin, a loopback origin; the file browser routes (browse_roots, browse, checkpoints) and the setups
+routes also refuse a cross-origin Origin (route_guard); changing setups (pin / forget / import) needs a loopback-bound
+server (or GTWB_ALLOW_LAUNCH=1), like deleting runs. The file browser needs a loopback-bound server too (any OS). Starting and stopping need a loopback-bound server (127.0.0.1 / ::1,
 the SSH-forward set-up) unless GTWB_ALLOW_LAUNCH=1 is set where the backend runs.
 """
 from __future__ import annotations
@@ -68,6 +77,7 @@ def launch_allowed(app) -> tuple[bool, str]:
 
 
 BROWSE_ROUTES = ("browse_roots", "browse", "checkpoints")
+SETUPS_ROUTES = ("setups", "setups/pin", "setups/forget", "setups/import")   # paths of Recent setups: same guard
 
 
 def _check_origin(headers, host: str) -> None:
@@ -81,7 +91,7 @@ def _check_origin(headers, host: str) -> None:
 def route_guard(app, method: str, parts: list[str], headers) -> None:
     """Per-route header check (server.py, after request_guard): the file browser lists folders, so a GET from
     another origin is refused too (other GET routes are unchanged)."""
-    if "/".join(parts) in BROWSE_ROUTES:
+    if "/".join(parts) in BROWSE_ROUTES + SETUPS_ROUTES:
         _check_origin(headers, (headers.get("Host") or "").strip().lower())
         site = (headers.get("Sec-Fetch-Site") or "").strip().lower()   # browsers only; curl and tests send none
         if site in ("cross-site", "same-site"):
@@ -185,6 +195,11 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
             return {"state": "unavailable", "config": str(query.get("config") or ""), "reason": why}
         return lc.data_source(str(query.get("config") or ""), str(query.get("data_root") or ""),
                               str(query.get("split_sha") or ""), refresh=str(query.get("refresh") or "") == "1")
+    if route == "setups" and read:   # paths of the model machine: the same gate as the file browser
+        ok, why = browse_allowed(app)
+        if not ok:
+            return {"items": [], "max": L.M.SETUPS_MAX, "pin_max": L.M.SETUPS_PIN_MAX, "reason": why}
+        return lc.setups(str(query.get("command") or ""))
     if route == "browse_roots" and read:
         ok, why = browse_allowed(app)
         if not ok:
@@ -222,6 +237,15 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
         if not _bound_loopback(app) and os.environ.get("GTWB_ALLOW_LAUNCH") != "1":
             raise Forbidden("dismissing jobs needs a loopback-bound workbench (or GTWB_ALLOW_LAUNCH=1)")
         return lc.dismiss_job(str(b.get("job") or ""))
+    if route in ("setups/pin", "setups/forget", "setups/import"):   # the memory file only: no POSIX needed
+        if not _bound_loopback(app) and os.environ.get("GTWB_ALLOW_LAUNCH") != "1":
+            raise Forbidden("changing the recent setups needs a loopback-bound workbench (or GTWB_ALLOW_LAUNCH=1)")
+        if route == "setups/pin":
+            return lc.pin_setup(str(b.get("id") or ""), b.get("pinned") is True)
+        if route == "setups/forget":
+            return lc.forget_setups(str(b.get("id") or ""), everything=b.get("all") is True,
+                                    pinned_too=b.get("pinned_too") is True)
+        return lc.import_sources(b.get("source_by_config"))
     ok, why = launch_allowed(app)
     if not ok:
         raise Forbidden(why)

@@ -481,6 +481,26 @@ span.rs-crit { color: var(--err); }
 .lc-src-detail.tone-warn { color: var(--warn); }
 .lc-src-root { margin: 4px 0 0 20px; }
 
+/* Recent setups: one-click loading of a config + checkpoint + source combination */
+.lc-recent-wrap { margin: 6px 0 10px; }
+.lc-recent { border: 1px solid var(--border); border-radius: var(--radius, 6px); padding: 4px 8px 8px; }
+.lc-recent > summary { cursor: pointer; font-weight: 600; font-size: var(--fs-sm); padding: 2px 0; }
+.lc-recent-note { font-size: var(--fs-sm); color: var(--text-dim); margin: 4px 0; }
+.lc-recent-list { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+.lc-recent-row { display: flex; align-items: center; gap: 6px; padding: 3px 4px; border: 1px solid transparent; border-radius: 6px; cursor: pointer; }
+.lc-recent-row:hover { background: var(--bg-3); }
+.lc-recent-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.lc-recent-row.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.lc-recent-off .lc-rs-label { color: var(--text-dim); }
+.lc-rs-main { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.lc-rs-label { font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lc-rs-meta { font-size: var(--fs-xs); color: var(--text-dim); }
+.lc-rs-why { font-size: var(--fs-xs); color: var(--warn); overflow-wrap: anywhere; }
+.lc-rs-pin, .lc-rs-forget { flex: none; background: none; border: 0; color: var(--text-dim); cursor: pointer; font: inherit; padding: 0 4px; line-height: 1; }
+.lc-rs-pin.on { color: var(--warn); }
+.lc-rs-pin:hover, .lc-rs-forget:hover { color: var(--text); }
+.lc-missing { font-size: var(--fs-xs); color: var(--warn); margin-top: 2px; }
+
 /* Feature-map explorer (.fm-) */
 .fm-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .fm-toolbar .seg-btn:disabled { opacity: .4; cursor: not-allowed; }
