@@ -41,11 +41,28 @@ def test_mirrors_per_split(tmp_path):
     (m / "test" / "dataset_index").mkdir(parents=True)
     manifest = {"state": "complete", "finished_utc": "2026-12-01T10:00:00Z",
                 "request": {"config_name": "cfg", "split": "TEST", "split_shas": ["abc1234"]},
-                "selection": {"key": "sha_abc"},
+                "selection": {"key": "sha_abc", "requested_split_shas": ["abc1234"],
+                              "resolved_split_shas": ["abc1234deadbeef"]},
                 "local": {"index": str(m / "test" / "dataset_index"), "version": 1, "recordings": 4}}
     (m / "mirror_manifest.json").write_text(json.dumps(manifest))
-    out = ds.describe(_ldc(), "cfg", None, root)
+    # as the capture picks a mirror: one that holds the SPLIT_SHA asked for, or the MIRROR_DIR given
+    out = ds.describe(_ldc(), "cfg", None, root, ["abc1234"])
     assert list(out["mirrors"]) == ["TEST"]
     row = out["mirrors"]["TEST"][0]
     assert (row["dir"], row["recordings"], row["split_shas"]) == (str(m), 4, ["abc1234"])
-    assert ds.describe(_ldc(), "other_cfg", None, root)["mirrors"] == {}
+    assert ds.describe(_ldc(), "other_cfg", None, root, ["abc1234"])["mirrors"] == {}
+    assert ds.describe(_ldc(), "cfg", None, root, ["fff0000"])["mirrors"] == {}
+    assert ds.describe(_ldc(), "cfg", None, root)["mirrors"] == {}   # whole split asked: this mirror holds one SHA
+    pinned = ds.describe(_ldc(), "cfg", None, None, None, m)["mirrors"]["TEST"][0]
+    assert (pinned["dir"], pinned["from"]) == (str(m), "MIRROR_DIR")
+
+
+def test_stale_probe_folders_swept(tmp_path):
+    import os
+
+    old, new = tmp_path / "data_source_old", tmp_path / "data_source_new"
+    old.mkdir()
+    new.mkdir()
+    os.utime(old, (1, 1))
+    ds.sweep_stale(tmp_path)
+    assert not old.exists() and new.exists()

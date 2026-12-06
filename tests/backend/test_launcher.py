@@ -555,20 +555,30 @@ class DataSource(unittest.TestCase):
             lc.data_source("cfg; rm -rf /")
         with self.assertRaises(BadRequest):
             lc.data_source("cfg", "/a\nb")
+        with self.assertRaises(BadRequest):
+            lc.data_source("cfg", "", "abc$(x)")
 
     @unittest.skipUnless(POSIX, "runs a script with sh")
     def test_lookup_runs_in_background_and_form_values_win(self):
         root = fake_workspace('export LOCAL_DATA_ROOT="/from/env_local"\nexport DS_CONFIG="from_env"\n')
         with open(os.path.join(root, "commands", L.DATA_SOURCE_SCRIPT), "w", newline="\n") as f:
             f.write('. "$(dirname "$0")/_common.sh"\n'
-                    'echo "GTDEBUG_DATA_SOURCE {\\"config\\": \\"$DS_CONFIG\\", \\"root\\": \\"$LOCAL_DATA_ROOT\\"}"\n')
+                    'echo "GTDEBUG_DATA_SOURCE {\\"config\\": \\"$DS_CONFIG\\", \\"root\\": \\"$LOCAL_DATA_ROOT\\", '
+                    '\\"sha\\": \\"$SPLIT_SHA\\"}"\n')
         lc = L.Launcher(root, own_pgid=-1)
-        self.assertEqual(lc.data_source("cfg_a", "/mine")["state"], "probing")
+        self.assertEqual(lc.data_source("cfg_a", "/mine", "abc1234")["state"], "probing")
         for _ in range(100):
-            out = lc.data_source("cfg_a", "/mine")
+            out = lc.data_source("cfg_a", "/mine", "abc1234")
             if out["state"] != "probing":
                 break
             time.sleep(0.05)
         self.assertEqual(out["state"], "ready", out)
-        self.assertEqual(out["result"], {"config": "cfg_a", "root": "/mine"})
-        self.assertEqual(lc.data_source("cfg_a", "/mine", refresh=True)["state"], "probing")   # Check again
+        self.assertEqual(out["result"], {"config": "cfg_a", "root": "/mine", "sha": "abc1234"})
+        self.assertEqual(lc.data_source("cfg_a", "/mine", "abc1234", refresh=True)["state"], "probing")   # Check again
+
+    def test_a_crashing_probe_does_not_stay_probing(self):
+        lc = L.Launcher(fake_workspace(), own_pgid=-1)
+        entry = {"state": "probing", "config": "c", "data_root": "", "split_sha": "", "started": time.time()}
+        lc._ds["k"] = entry
+        lc._probe_data_source("k", "/no/such/dir/script.sh", entry)
+        self.assertEqual(lc._ds["k"]["state"], "error")

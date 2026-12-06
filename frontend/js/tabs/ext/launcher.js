@@ -199,10 +199,10 @@ export function mount(root, ctx) {
       }
       ts.values[c.id] = { ...v };
       markChanged();
-      if (sf && [sf.config, sf.split, sf.root].includes(p.name)) sourceChanged(c, v, p.name === sf.root);
+      if (sf && [sf.config, sf.split, sf.root, sf.sha].includes(p.name)) sourceChanged(c, v, p.name === sf.root || p.name === sf.sha);
     };
-    if (sf && p.name === sf.source) return sourcePanel(p, v, c, sf, id);
     const lockedBy = replacedBy(c, v)[p.name];
+    if (sf && p.name === sf.source && !lockedBy) return sourcePanel(p, v, c, sf, id);
     if (lockedBy) {   // either / or: a preset is chosen, so this value comes from the preset
       return h('div', { class: 'lc-field lc-locked', dataset: { name: p.name } },
         h('label', null, p.label),
@@ -274,22 +274,29 @@ export function mount(root, ctx) {
   /** @type {{c: LCommand, v: Record<string, string>, sf: any, rows: HTMLElement, root: HTMLElement | null} | null} */
   let src = null;
   /** @type {ReturnType<typeof setTimeout> | null} */ let srcTimer = null;
-  const dsKey = (/** @type {Record<string, string>} */ v, /** @type {any} */ sf) => `${v[sf.config] || ''}\n${sf.root ? (v[sf.root] || '').trim() : ''}`;
+  let srcSeq = 0;   // only the newest request's answer is used (a slow poll never overwrites a Check again)
+  const DS_TTL_MS = 10 * 60 * 1000;   // as the backend keeps it
+  const dsKey = (/** @type {Record<string, string>} */ v, /** @type {any} */ sf) => [v[sf.config] || '',
+    sf.root ? (v[sf.root] || '').trim() : '', sf.sha ? (v[sf.sha] || '').trim() : ''].join('\n');
 
   /** @param {boolean} [refresh] */
   const loadSource = async (refresh = false) => {
     if (!src || !cat || !cat.can_launch) { paintSource(); return; }
     const { v, sf } = src;
     const key = dsKey(v, sf);
-    const [config, root] = key.split('\n');
+    const [config, root, sha] = key.split('\n');
     if (!config) { paintSource(); return; }
     const have = ts.ds[key];
-    if (have && have.state !== 'probing' && !refresh) { paintSource(); return; }
+    if (have && have.state !== 'probing' && !refresh && Date.now() - (have._at || 0) < DS_TTL_MS) { paintSource(); return; }
+    const seq = ++srcSeq;
+    /** @type {any} */ let got;
     try {
-      ts.ds[key] = await api.dataSource(config, root, refresh);
+      got = await api.dataSource(config, root, sha, refresh);
     } catch (err) {
-      ts.ds[key] = { state: 'error', error: /** @type {any} */ (err).message || String(err) };
+      got = { state: 'error', error: /** @type {any} */ (err).message || String(err) };
     }
+    if (seq !== srcSeq) return;   // a newer request is on its way
+    ts.ds[key] = { ...got, _at: Date.now() };
     if (disposed || !src || dsKey(src.v, src.sf) !== key) return;
     paintSource();
     if (ts.ds[key].state === 'probing') {
@@ -331,7 +338,7 @@ export function mount(root, ctx) {
     if (!src || src.c !== c) return;
     if (srcTimer) clearTimeout(srcTimer);
     paintSource();
-    srcTimer = setTimeout(() => loadSource(), typed ? 700 : 0);   // a typed folder: look once typing pauses
+    srcTimer = setTimeout(() => loadSource(), typed ? 1200 : 0);   // a typed folder / SHA: look once typing pauses
   };
 
   /** @param {any} p @param {Record<string, string>} v @param {LCommand} c @param {any} sf @param {string} id */
@@ -395,7 +402,9 @@ export function mount(root, ctx) {
     const compute = c.params.filter((p) => !!/** @type {any} */ (p).setting && !p.advanced)
       .sort((a, b) => Number(b.kind === 'parallel') - Number(a.kind === 'parallel'));
     const sf = sourceFields(c);
-    const inPanel = (/** @type {any} */ p) => !!sf && !!sf.root && p.name === sf.root;   // under Source > Local
+    // under Source > Local; with a preset that sets the Source, the Local data root stays a field of its own
+    // (the GT local test data preset reads it)
+    const inPanel = (/** @type {any} */ p) => !!sf && !!sf.root && p.name === sf.root && !replacedBy(c, v)[sf.source];
     src = null;
     const basic = c.params.filter((p) => !p.advanced && !/** @type {any} */ (p).setting && !inPanel(p));
     const adv = c.params.filter((p) => p.advanced && !inPanel(p));

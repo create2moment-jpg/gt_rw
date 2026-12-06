@@ -339,7 +339,7 @@ function isJsonList(x) {
  * The form fields that pick a config's data (owner request 2026-12-06, as loomy_browser's azure / local switch):
  * the Source choice (a choice named *_DATA with remote among its choices), its Config, Split and Local data root.
  * null when the command has no such choice. @param {LCommand} cmd
- * @returns {{source: string, config: string, split: string, root: string, choices: string[]} | null}
+ * @returns {{source: string, config: string, split: string, root: string, sha: string, choices: string[]} | null}
  */
 export function sourceFields(cmd) {
   const ps = cmd && Array.isArray(cmd.params) ? cmd.params : [];
@@ -348,8 +348,9 @@ export function sourceFields(cmd) {
   const cfg = ps.find((p) => p.kind === 'config');
   const split = ps.find((p) => p.kind === 'split');
   const root = ps.find((p) => p.name === 'LOCAL_DATA_ROOT');
+  const sha = ps.find((p) => p.kind === 'sha');   // a mirror is picked by split SHA too (25_eval_capture.sh)
   return { source: src.name, config: cfg ? cfg.name : '', split: split ? split.name : '', root: root ? root.name : '',
-    choices: [...(src.choices || [])] };
+    sha: sha ? sha.name : '', choices: [...(src.choices || [])] };
 }
 
 /**
@@ -401,7 +402,9 @@ export function sourceRows(choices, info, split, rootOverride = '') {
           detail = `newest of ${ms.length}: ${m.recordings ?? '?'} recording(s)` + (m.split_shas && m.split_shas.length ? ` · SHA ${m.split_shas.join(', ')}` : ' · whole split') + (m.finished_utc ? ` · ${String(m.finished_utc).slice(0, 10)}` : '');
           tone = 'ok';
         } else {
-          detail = `no mirror of ${split || 'this split'} yet: make one with 'Mirror a split locally'`;
+          const shas = ready.split_shas && ready.split_shas.length ? ` with SHA ${ready.split_shas.join(', ')}` : '';
+          detail = ready.mirror_dir ? `MIRROR_DIR ${ready.mirror_dir} is not a complete mirror of ${split || 'this split'}`
+            : `no mirror of ${split || 'this split'}${shas} yet: make one with 'Mirror a split locally'`;
           tone = 'warn';
         }
       }

@@ -70,9 +70,9 @@ export async function register(base) {
   describe('launcher.source', () => {
     const evalCmd = { ...cmd, id: 'eval_capture', params: [P({ name: 'EVAL_CONFIG', kind: 'config' }),
       P({ name: 'EVAL_DATA', kind: 'choice', choices: ['remote', 'local', 'mirror'] }), P({ name: 'EVAL_SPLIT', kind: 'split' }),
-      P({ name: 'LOCAL_DATA_ROOT', kind: 'dir', advanced: true })] };
+      P({ name: 'LOCAL_DATA_ROOT', kind: 'dir', advanced: true }), P({ name: 'SPLIT_SHA', kind: 'sha' })] };
     it('finds the Source fields of a command', () => {
-      expect(JSON.stringify(L.sourceFields(evalCmd))).toBe(JSON.stringify({ source: 'EVAL_DATA', config: 'EVAL_CONFIG', split: 'EVAL_SPLIT', root: 'LOCAL_DATA_ROOT', choices: ['remote', 'local', 'mirror'] }));
+      expect(JSON.stringify(L.sourceFields(evalCmd))).toBe(JSON.stringify({ source: 'EVAL_DATA', config: 'EVAL_CONFIG', split: 'EVAL_SPLIT', root: 'LOCAL_DATA_ROOT', sha: 'SPLIT_SHA', choices: ['remote', 'local', 'mirror'] }));
       expect(L.sourceFields(cmd)).toBe(null);
     });
     const info = { state: 'ready', result: {
@@ -90,6 +90,8 @@ export async function register(base) {
       expect(tiny[0].detail).toContain('latest version');
       expect(tiny[1].tone).toBe('ok');
       expect(tiny[2].tone).toBe('warn');
+      const sha = L.sourceRows(['mirror'], { state: 'ready', result: { ...info.result, mirrors: {}, split_shas: ['ffff000'] } }, 'TEST');
+      expect(sha[0].detail).toContain('with SHA ffff000');
     });
     it('while reading or on failure', () => {
       expect(L.sourceRows(['remote'], { state: 'probing' }, 'TEST')[0].detail).toBe('reading the config…');
@@ -99,8 +101,8 @@ export async function register(base) {
     it('the client asks the data_source route', async () => {
       /** @type {string[]} */ const urls = [];
       const api = new LauncherApi('', async (/** @type {string} */ u) => { urls.push(u); return { ok: true, text: async () => '{"state":"probing"}' }; });
-      expect((await api.dataSource('cfg_a', '/d', true)).state).toBe('probing');
-      expect(urls[0]).toBe('/api/x/launcher/data_source?config=cfg_a&data_root=%2Fd&refresh=1');
+      expect((await api.dataSource('cfg_a', '/d', 'abc1234', true)).state).toBe('probing');
+      expect(urls[0]).toBe('/api/x/launcher/data_source?config=cfg_a&data_root=%2Fd&split_sha=abc1234&refresh=1');
     });
   });
 

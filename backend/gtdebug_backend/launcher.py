@@ -410,6 +410,8 @@ DATA_SOURCE_TAG = "GTDEBUG_DATA_SOURCE "
 DATA_SOURCE_TTL_S = 600        # a lookup is kept this long (the local folder may change); Refresh asks again
 DATA_SOURCE_TIMEOUT_S = 300
 _CONFIG_NAME_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,200}$")
+_SHA_LIST_RE = re.compile(r"^[A-Za-z0-9_\-]{1,128}(,\s*[A-Za-z0-9_\-]{1,128}){0,63}$")
+_DATA_SOURCE_SLOTS = threading.BoundedSemaphore(2)
 
 
 def parse_data_source(stdout: str, stderr: str, code: int) -> dict:
@@ -1240,50 +1242,79 @@ class Launcher:
         return {"text": (r.stdout + r.stderr).strip(), "exit_code": r.returncode}
 
     # ------------------------------------------------------------ data sources (17_data_source.sh)
-    def data_source(self, config: str, data_root: str = "", refresh: bool = False) -> dict:
+    def data_source(self, config: str, data_root: str = "", split_sha: str = "", refresh: bool = False) -> dict:
         """The remote / local / mirror data of a config, for the form's Source panel (as loomy_browser's azure /
         local switch). Building a config takes the model environment and some seconds, so the lookup runs in the
-        background: the first call answers {"state": "probing"}, later calls the result, kept DATA_SOURCE_TTL_S."""
-        config, data_root = str(config or "").strip(), str(data_root or "").strip()
+        background: the first call answers {"state": "probing"}, later calls the result, kept DATA_SOURCE_TTL_S.
+        ``split_sha``: the form's Split SHA(s), so the Mirror row shows the mirror a Start would use."""
+        config, data_root, split_sha = (str(x or "").strip() for x in (config, data_root, split_sha))
         if not _CONFIG_NAME_RE.match(config):
             raise BadRequest("config: letters, digits, _ . - only")
         if len(data_root) > 4096 or any(ord(ch) < 32 for ch in data_root):
             raise BadRequest("data_root: not a usable path")
+        if split_sha and not _SHA_LIST_RE.match(split_sha):
+            raise BadRequest("split_sha: SHAs (letters, digits, - _) separated by commas")
         ok, why = posix_ok()
         if not ok:
             return {"state": "unavailable", "config": config, "reason": why}
         script = os.path.join(self.commands_dir, DATA_SOURCE_SCRIPT)
         if not os.path.isfile(script):
             return {"state": "unavailable", "config": config, "reason": f"commands/{DATA_SOURCE_SCRIPT} is missing"}
-        key = f"{config}\n{data_root}"
+        key = "\n".join((config, data_root, split_sha))
         now = time.time()
         with self._lock:
+            # forget old answers; a probe that never answered counts as failed after its timeout (never stuck)
+            for k in [k for k, e in self._ds.items() if e["state"] != "probing"
+                      and now - e.get("finished", 0) > DATA_SOURCE_TTL_S]:
+                del self._ds[k]
             cur = self._ds.get(key)
-            fresh = cur is not None and (cur["state"] == "probing" or now - cur.get("finished", 0) < DATA_SOURCE_TTL_S)
-            if cur is not None and fresh and not (refresh and cur["state"] != "probing"):
+            if cur is not None and cur["state"] == "probing" and now - cur["started"] > DATA_SOURCE_TIMEOUT_S + 60:
+                cur = None
+            if cur is not None and (cur["state"] == "probing" or not refresh):
                 return dict(cur)
-            entry = {"state": "probing", "config": config, "data_root": data_root, "started": now}
+            entry = {"state": "probing", "config": config, "data_root": data_root, "split_sha": split_sha,
+                     "started": now}
             self._ds[key] = entry
-        threading.Thread(target=self._probe_data_source, args=(key, script, config, data_root), daemon=True).start()
+        threading.Thread(target=self._probe_data_source, args=(key, script, entry), daemon=True).start()
         return dict(entry)
 
-    def _probe_data_source(self, key: str, script: str, config: str, data_root: str) -> None:
-        # both are the form's values, as a Start passes them: an empty Local data root means the config's own path
+    def _probe_data_source(self, key: str, script: str, entry: dict) -> None:
+        # the form's values, as a Start passes them: an empty Local data root means the config's own path
         # (env.local.sh's LOCAL_DATA_ROOT is already the form's default, so it is not read a second time)
         env = {k: v for k, v in os.environ.items() if k not in _INHERITED_RUN_VARS}
-        env.update(DS_CONFIG=config, LOCAL_DATA_ROOT=data_root, GTWB_LAUNCH_VARS="DS_CONFIG LOCAL_DATA_ROOT")
-        res: dict = {"state": "error", "config": config, "data_root": data_root}
+        env.update(DS_CONFIG=entry["config"], LOCAL_DATA_ROOT=entry["data_root"], SPLIT_SHA=entry["split_sha"],
+                   GTWB_LAUNCH_VARS="DS_CONFIG LOCAL_DATA_ROOT SPLIT_SHA")
+        res: dict = {"state": "error", "config": entry["config"], "data_root": entry["data_root"],
+                     "split_sha": entry["split_sha"]}
         try:
-            r = subprocess.run(["sh", script], cwd=self.ws, env=env, capture_output=True, text=True,
-                               timeout=DATA_SOURCE_TIMEOUT_S, stdin=subprocess.DEVNULL)
-            res.update(parse_data_source(r.stdout, r.stderr, r.returncode))
+            with _DATA_SOURCE_SLOTS:   # at most a few config builds at once (a typed folder asks per pause)
+                # own process group: a timeout stops the model python too, not only sh
+                proc = subprocess.Popen(["sh", script], cwd=self.ws, env=env, stdout=subprocess.PIPE,
+                                        stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, start_new_session=True)
+                try:
+                    out, err = proc.communicate(timeout=DATA_SOURCE_TIMEOUT_S)
+                except subprocess.TimeoutExpired:
+                    with contextlib.suppress(OSError):
+                        if _killpg is not None:
+                            _killpg(proc.pid, signal.SIGTERM)
+                    try:
+                        proc.communicate(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        with contextlib.suppress(OSError):
+                            if _killpg is not None:
+                                _killpg(proc.pid, _SIGKILL)
+                        proc.communicate()
+                    raise
+            res.update(parse_data_source(out.decode("utf-8", "replace"), err.decode("utf-8", "replace"),
+                                         proc.returncode))
         except subprocess.TimeoutExpired:
-            res["error"] = f"{DATA_SOURCE_SCRIPT} took longer than {DATA_SOURCE_TIMEOUT_S} s"
-        except OSError as e:
-            res["error"] = f"{DATA_SOURCE_SCRIPT}: {e}"
+            res["error"] = f"{DATA_SOURCE_SCRIPT} took longer than {DATA_SOURCE_TIMEOUT_S} s (stopped)"
+        except Exception as e:   # whatever happens, the entry leaves "probing"
+            res["error"] = f"{DATA_SOURCE_SCRIPT}: {type(e).__name__}: {e}"
         res["finished"] = time.time()
         with self._lock:
-            self._ds[key] = res
+            if self._ds.get(key) is entry:   # a newer probe of the same key (Check again) wins
+                self._ds[key] = res
 
 
 _FRAME_LINE = re.compile(r"\] frame \d+(?:/\d+)?: ")

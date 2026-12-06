@@ -141,7 +141,7 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
         if not ok:
             return {"state": "unavailable", "config": str(query.get("config") or ""), "reason": why}
         return lc.data_source(str(query.get("config") or ""), str(query.get("data_root") or ""),
-                              refresh=str(query.get("refresh") or "") == "1")
+                              str(query.get("split_sha") or ""), refresh=str(query.get("refresh") or "") == "1")
     if method != "POST":
         raise NotFound(f"no route {method} /api/x/launcher/{route}")
     b = _body(body)

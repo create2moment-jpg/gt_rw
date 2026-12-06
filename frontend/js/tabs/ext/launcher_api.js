@@ -64,9 +64,9 @@ export class LauncherApi {
   /** @param {number} limit @param {{signal?: AbortSignal}} [o] */
   runsPage(limit, o) { return this.call('GET', 'runs', undefined, { ...o, q: { limit } }); }
   /** Remote / local / mirror data of a config (17_data_source.sh; {state: probing | ready | error | unavailable}).
-   * @param {string} config @param {string} [dataRoot] @param {boolean} [refresh] */
-  dataSource(config, dataRoot = '', refresh = false) {
-    return this.call('GET', 'data_source', undefined, { q: { config, data_root: dataRoot || undefined, refresh: refresh ? 1 : undefined } });
+   * @param {string} config @param {string} [dataRoot] @param {string} [splitSha] @param {boolean} [refresh] */
+  dataSource(config, dataRoot = '', splitSha = '', refresh = false) {
+    return this.call('GET', 'data_source', undefined, { q: { config, data_root: dataRoot || undefined, split_sha: splitSha || undefined, refresh: refresh ? 1 : undefined } });
   }
   /** @param {string} run */
   size(run) { return this.call('GET', 'size', undefined, { q: { run } }); }
