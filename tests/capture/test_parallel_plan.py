@@ -113,8 +113,8 @@ def test_run_parallel_auto_probes_the_batch_and_merges(tmp_path):
         "print('captured', shard)\n", encoding="utf-8")
     env = dict(os.environ, GTDEBUG_PARALLEL_CHILD="fake_capture", GTDEBUG_RUNS_ROOT=str(root),
                PYTHONPATH=os.pathsep.join([str(tmp_path), ADAPTERS]))
-    r = subprocess.run([sys.executable, "-B", "-m", "gtdebug_capture.run_parallel", "--parallel", "auto", "--",
-                        "--run_id", "ev", "--sequences", "8"], capture_output=True, text=True, env=env, timeout=120)
+    r = subprocess.run([sys.executable, "-B", "-m", "gtdebug_capture.run_parallel", "--parallel", "auto", "--mode",
+                        "processes", "--", "--run_id", "ev", "--sequences", "8"], capture_output=True, text=True, env=env, timeout=120)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "auto: 2 capture(s): config eval batch_size_val = 4" in r.stdout
     assert "merged 2 parts into artifacts/runs/ev: 2 sequences, 2 frames" in r.stdout
@@ -154,11 +154,52 @@ def test_run_parallel_merges_what_finished_when_a_capture_fails(tmp_path):
         " 'sequences': [{'id': sid, 'frames': [{'index': 0}]}]}))\n", encoding="utf-8")
     env = dict(os.environ, GTDEBUG_PARALLEL_CHILD="fake_capture", GTDEBUG_RUNS_ROOT=str(root),
                PYTHONPATH=os.pathsep.join([str(tmp_path), ADAPTERS]))
-    r = subprocess.run([sys.executable, "-B", "-m", "gtdebug_capture.run_parallel", "--parallel", "2", "--",
-                        "--run_id", "ev", "--sequences", "8"], capture_output=True, text=True, env=env, timeout=120)
+    r = subprocess.run([sys.executable, "-B", "-m", "gtdebug_capture.run_parallel", "--parallel", "2", "--mode",
+                        "processes", "--", "--run_id", "ev", "--sequences", "8"], capture_output=True, text=True, env=env, timeout=120)
     assert r.returncode == 3, r.stdout + r.stderr
     assert "1 of 2 capture(s) failed: ev_p1" in r.stdout and "(incomplete: a capture failed)" in r.stdout
     m = json.loads((root / "ev" / "manifest.json").read_text())
     assert [s["id"] for s in m["sequences"]] == ["seq0"]
     assert m["model"]["notes"][0]["text"].startswith("Incomplete: failed parallel captures ev_p1")
     assert json.loads((root / "ev" / "progress.json").read_text())["state"] == "failed"
+
+
+def _echo_child(tmp_path):
+    (tmp_path / "fake_capture.py").write_text(
+        "import json, sys\nargs = sys.argv[1:]\n"
+        "if '--print-eval-batch' in args:\n"
+        "    print('GTDEBUG_EVAL_BATCH ' + json.dumps({'batch_size_val': 8})); sys.exit(0)\n"
+        "print('ARGS ' + json.dumps(args))\n", encoding="utf-8")
+    root = tmp_path / "artifacts" / "runs"
+    root.mkdir(parents=True)
+    return dict(os.environ, GTDEBUG_PARALLEL_CHILD="fake_capture", GTDEBUG_RUNS_ROOT=str(root),
+                PYTHONPATH=os.pathsep.join([str(tmp_path), ADAPTERS]))
+
+
+def _child_args(out):
+    line = next(ln for ln in out.splitlines() if ln.startswith("ARGS "))
+    return json.loads(line[5:])
+
+
+def test_model_batch_one_capture_for_batchable_levels(tmp_path):
+    """auto, level detailed: ONE capture with --batch = the config batch, capped at the sequences asked for."""
+    env = _echo_child(tmp_path)
+    r = subprocess.run([sys.executable, "-B", "-m", "gtdebug_capture.run_parallel", "--parallel", "auto", "--",
+                        "--checkpoint", "x.ckpt", "--level", "detailed", "--run_id", "ev", "--sequences", "5"],
+                       capture_output=True, text=True, env=env, timeout=120)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "model batch: 5 sequence(s) per forward in one capture" in r.stdout
+    a = _child_args(r.stdout)
+    assert a[a.index("--batch") + 1] == "5" and "--shard" not in a
+
+
+def test_explain_falls_back_to_captures_side_by_side(tmp_path):
+    env = _echo_child(tmp_path)
+    r = subprocess.run([sys.executable, "-B", "-m", "gtdebug_capture.run_parallel", "--parallel", "1", "--mode",
+                        "model", "--", "--checkpoint", "x.ckpt", "--level", "explain"],
+                       capture_output=True, text=True, env=env, timeout=120)
+    assert r.returncode == 0 and "--batch" not in _child_args(r.stdout)   # 1 = plain capture, nothing to batch
+    r = subprocess.run([sys.executable, "-B", "-m", "gtdebug_capture.run_parallel", "--parallel", "4", "--mode",
+                        "model", "--", "--checkpoint", "x.ckpt", "--level", "explain"],
+                       capture_output=True, text=True, env=env, timeout=120)
+    assert r.returncode != 0 and "--mode model: explain" in r.stdout + r.stderr

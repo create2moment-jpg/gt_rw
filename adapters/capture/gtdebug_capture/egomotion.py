@@ -200,7 +200,7 @@ class FrameEgo:
         self.prev_ts = None
 
     def frame_fields(self, batch: Any, frame_ts_ns: int | None, model_rel: Any = None,
-                     model_dt_s: float | None = None) -> tuple[dict, dict]:
+                     model_dt_s: float | None = None, b: int = 0) -> tuple[dict, dict]:
         """(fields to merge into the frame JSON, capture_checks.ego)."""
         key, data = find_ego_motion(batch, self.preferred)
         checks: dict = {}
@@ -214,7 +214,7 @@ class FrameEgo:
                 out["rel_ego"] = {"curr_T_prev": model_rel, "dt_s": model_dt_s, "source": "model_input"}
             return out, {"source": "model_rel_chain"}
         self.key = key
-        vals = ego_values(data, 0, frame_ts_ns)
+        vals = ego_values(data, b, frame_ts_ns)   # batch element b (batched capture: one sequence per slot)
         world, derived = self.abs.update(vals["pose"], vals["timestamp_ns"])
         out = {"ego_pose": world, "ego_motion": ego_motion_record(vals)}
         if model_rel is not None:

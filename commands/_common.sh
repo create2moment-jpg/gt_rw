@@ -296,6 +296,11 @@ capture() {
     _pargs="--parallel $CAPTURE_PARALLEL"
     if [ -n "${CAPTURE_VRAM_PER_MB:-}" ]; then _pargs="$_pargs --vram-per-capture-mb $CAPTURE_VRAM_PER_MB"; fi
     if [ -n "${CAPTURE_RAM_PER_MB:-}" ]; then _pargs="$_pargs --ram-per-capture-mb $CAPTURE_RAM_PER_MB"; fi
+    # CAPTURE_BATCH_MODE: auto (the model batch when the level allows it, else processes) | model | processes
+    case "${CAPTURE_BATCH_MODE:-auto}" in
+      auto|model|processes) _pargs="$_pargs --mode ${CAPTURE_BATCH_MODE:-auto}" ;;
+      *) echo "CAPTURE_BATCH_MODE must be auto, model or processes" >&2; return 2 ;;
+    esac
     echo "+ python -B -m gtdebug_capture.run_parallel $_pargs -- $* --live-progress" | tee -a "$LOG"
     # shellcheck disable=SC2086
     PYTHONPATH="$_pp" GTDEBUG_REFERENCE_PATH="$_ref" PYTHONDONTWRITEBYTECODE=1 \

@@ -652,15 +652,18 @@ def _flat_floats(x: Any) -> list[float]:
     return _flat(_tolist(x))
 
 
-def _valid0(entry: Any) -> bool:
+def _valid0(entry: Any, b: int = 0) -> bool:
+    """VALID of batch element ``b`` (element 0 of any inner lists)."""
     v = _entry_value(entry, "VALID")
     if v is None:
         return True
     v = _tolist(v)
+    first = True
     while isinstance(v, (list, tuple)):
         if not v:
             return True
-        v = v[0]
+        v = v[b] if first and b < len(v) else v[0]
+        first = False
     return bool(v)
 
 
@@ -689,7 +692,7 @@ def batch_camera_views(batch: Mapping[Any, Any], opts: CameraOptions, encode: Ca
         if data is None or not _is_multiview(data):
             continue
         input_id = str(getattr(key, "value", key))
-        if not _valid0(entry):
+        if not _valid0(entry, b):
             if f"invalid:{input_id}" not in noted:
                 noted.add(f"invalid:{input_id}")
                 add_note(f"cameras: {input_id}: sample marked invalid (dummy calibration) in at least one frame; "
@@ -840,10 +843,10 @@ class CameraExporter:
         self.check: dict[str, dict] = {}
         self.links: dict[str, dict] = {}
 
-    def extract(self, batch: Mapping[Any, Any]) -> list[CameraView]:
+    def extract(self, batch: Mapping[Any, Any], b: int = 0) -> list[CameraView]:
         if not self.opts.enabled:
             return []
-        views = batch_camera_views(batch, self.opts, self.encode, self.ext, self.add_note, self.noted, self.hint)
+        views = batch_camera_views(batch, self.opts, self.encode, self.ext, self.add_note, self.noted, self.hint, b=b)
         self.adopt(views)
         return views
 

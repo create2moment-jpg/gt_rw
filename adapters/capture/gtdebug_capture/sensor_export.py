@@ -161,7 +161,7 @@ def _to_lists(t: Any) -> list:
 
 
 def batch_clouds(batch: Any, config: Any, specs: dict, add_note: Any, max_lidar_points: int | None,
-                 lidar_dtype: str = "f32") -> dict[str, tuple]:
+                 lidar_dtype: str = "f32", b: int = 0) -> dict[str, tuple]:
     """{sensor id: (dtype, rows, num_fields)} for every point stream of a batch (padding removed, lidar stride-
     subsampled to ``max_lidar_points``); fills ``specs`` (manifest sensor specs) on first sight. Used by the
     ``--no-model`` export and by model captures that need points (recorder triggers, feature patches)."""
@@ -180,7 +180,7 @@ def batch_clouds(batch: Any, config: Any, specs: dict, add_note: Any, max_lidar_
                 specs[sid] = None
             continue
         pc, pf = data[0], data[1]   # (point_cloud [B,N,3], point_features [B,N,F]) as in check_lidar_nan
-        xyz, feats = _to_lists(pc[0]), _to_lists(pf[0])
+        xyz, feats = _to_lists(pc[b]), _to_lists(pf[b])   # batch element b
         num_f = len(feats[0]) if feats else 0
         if specs.get(sid) is None:
             names, note = field_names(kind, _loader_features(config, kind), num_f)

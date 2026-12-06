@@ -12,8 +12,10 @@
 * a total ``--sequences K`` (a number) is split over the processes (ceil(K / N) each); sequence names are kept as
   given (each process only finds the ones in its shard);
 * every output line is prefixed ``[p<i>]``; Ctrl-C / SIGTERM reach every process; the exit code is the worst one;
-* why processes and not batch N: the capture and its hooks are written for batch size 1 (one temporal memory slot);
-  a model uses ~1 GB on the A6000 (48 GB), so 4-16 processes fit, and the data reading runs in parallel too.
+* model batch first (2026-12-06, owner: "use the batch inside the model"): when the capture can run several frames
+  per forward (``run_capture.batch_blockers``: levels minimal..full, no explain / recorder / patches / head inputs),
+  N is the model batch of ONE capture (``run_capture --batch N``: one sequence per batch slot, as the reference
+  evaluates); otherwise (explain, ...) N processes as above. ``--mode model|processes`` forces one way.
 """
 from __future__ import annotations
 
@@ -128,6 +130,48 @@ def resolve_parallel(value: str, capture_argv: list[str], vram_per_mb: float, ra
     return n
 
 
+def model_batch_blockers(capture_argv: list[str]) -> list[str]:
+    """Why this capture cannot use the model batch (run_capture.batch_blockers on its options)."""
+    from .run_capture import batch_blockers, parse_args
+
+    try:
+        return batch_blockers(parse_args([*capture_argv]))
+    except SystemExit:
+        return ["the capture options could not be read"]
+
+
+def sequence_count(capture_argv: list[str]) -> int | None:
+    """The number of sequences asked for (--sequences N or names), None = all."""
+    seq = option(capture_argv, "--sequences")
+    if not seq:
+        return None
+    if seq.isdigit():
+        return int(seq)
+    return len([s for s in seq.split(",") if s.strip()]) or None
+
+
+def resolve_model_batch(value: str, capture_argv: list[str]) -> int:
+    """Frames per forward: a number as given, auto = the config's eval batch_size_val; never more than the
+    sequences asked for (a slot without a sequence only carries dummy frames)."""
+    if value == "auto":
+        batch = probe_eval_batch(capture_argv)
+        n = batch or 1
+        why = [f"config eval batch_size_val = {batch}" if batch else "config eval batch unknown: 1"]
+    else:
+        try:
+            n = int(value)
+        except ValueError:
+            raise SystemExit("--parallel must be a number or auto") from None
+        why = [f"asked for {n}"]
+    k = sequence_count(capture_argv)
+    if k is not None and n > k:
+        n = k
+        why.append(f"{k} sequence(s) asked for")
+    n = max(1, min(n, 32))
+    print(f"[parallel] model batch: {n} sequence(s) per forward in one capture: " + "; ".join(why), flush=True)
+    return n
+
+
 def main(argv: list[str] | None = None) -> int:
     own, cap = split_argv(list(sys.argv[1:] if argv is None else argv))
     ap = argparse.ArgumentParser(prog="gtdebug_capture.run_parallel", description=__doc__.split("\n")[0])
@@ -135,8 +179,21 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--vram-per-capture-mb", dest="vram_per", type=float, default=VRAM_PER_CAPTURE_MB)
     ap.add_argument("--ram-per-capture-mb", dest="ram_per", type=float, default=RAM_PER_CAPTURE_MB)
     ap.add_argument("--no-merge", dest="merge", action="store_false", help="keep the part bundles <run>_p<i>")
+    ap.add_argument("--mode", choices=("auto", "model", "processes"), default="auto",
+                    help="auto = the model batch when the capture allows it, else processes; model / processes force")
     a = ap.parse_args(own)
-    n = resolve_parallel(str(a.parallel).strip().lower(), cap, a.vram_per, a.ram_per)
+    value = str(a.parallel).strip().lower()
+    if a.mode != "processes" and value != "1":
+        why = model_batch_blockers(cap)
+        if not why:
+            nb = resolve_model_batch(value, cap)
+            child = os.environ.get("GTDEBUG_PARALLEL_CHILD") or "gtdebug_capture.run_capture"
+            return subprocess.call([sys.executable, "-B", "-m", child, *cap, "--batch", str(nb)], env=dict(os.environ))
+        print(f"[parallel] no model batch for this capture ({'; '.join(why)}): captures side by side instead",
+              flush=True)
+        if a.mode == "model":
+            raise SystemExit("--mode model: " + "; ".join(why))
+    n = resolve_parallel(value, cap, a.vram_per, a.ram_per)
     if not 1 <= n <= 32:
         raise SystemExit("--parallel must be 1..32")
     if n > 1 and option(cap, "--out"):

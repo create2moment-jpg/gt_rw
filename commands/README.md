@@ -159,7 +159,12 @@ does. Options, in `env.local.sh`, on the command line or in the Run Control form
 | `EVAL_LEVEL` | `explain` | `explain` records everything the FP Backtrace needs; `detailed` / `standard` are smaller |
 | `SPLIT_SHA` | (whole split) | only these Loomy split SHAs, see below |
 | `EVAL_WORKERS` | 0 | DataLoader workers; frames are put back in sequence order for the temporal model (needs `EVAL_FRAMES`) |
-| `EVAL_PARALLEL` | 1 | captures at once on the GPU, each on its own share of the recordings; sequences split over them; bundles `<run id>_p0`, `_p1`, ... |
+| `EVAL_PARALLEL` | auto | batch size: sequences at once (auto = the config's eval `batch_size_val`, never more than the sequences asked for). Levels minimal..full: ONE capture, that many sequences per model forward (one per batch slot). Explain / patches / head inputs: that many captures side by side, merged into one bundle |
+| `EVAL_BATCH_MODE` | auto | `model` (model batch only) or `processes` (always captures side by side), for comparing |
+
+Model batch parity: capture the same sequences with `EVAL_PARALLEL=1` and with the batch, then compare them:
+`PYTHONPATH=adapters/capture python -B -m gtdebug_capture.compare_bundles artifacts/runs/<A> artifacts/runs/<B>`
+(per frame: detections by query slot, score and center differences, SAME / DIFFERENT).
 
 Speed (W33): every capture logs where a frame's time goes (`timing (last 10 frames, per frame): data wait ... · to
 GPU ... · forward ... · capture + write ...`) and a summary at the end, also in the bundle (`_env/timing.json`). When

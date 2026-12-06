@@ -104,8 +104,9 @@ _OWNER = "backend/gtdebug_backend/launcher.py (Run Control form defaults)"
 SETTINGS: list[dict] = [   # W25 declarations (settings/registry.py DECLARING_MODULES)
     {"key": "compute.batch", "type": "enum", "default": "auto", "choices": list(PARALLEL_CHOICES), "group": "compute",
      "label": "Batch size (sequences at once)",
-     "description": "Captures that run side by side on the GPU, one sequence each (the reference's eval batch_size_val "
-                    "works the same way). auto = the config's eval batch size, lowered to free GPU memory and RAM.",
+     "description": "Sequences processed at once: in one model forward, one sequence per batch slot (the reference's "
+                    "eval batch_size_val), or for explain-level captures that many captures side by side. auto = "
+                    "the config's eval batch size.",
      "owner": _OWNER},
     {"key": "compute.workers", "type": "int", "default": 0, "min": 0, "max": 64, "group": "compute",
      "label": "Data workers per capture",
@@ -255,10 +256,16 @@ CATALOG: tuple[Command, ...] = (
                    help="DataLoader workers (W33): frames are kept in sequence order; try 8 on the A6000 for remote "
                         "data (the timing lines in the log show whether the GPU waits for data)"),
              Param("EVAL_PARALLEL", "Batch size", "parallel", "auto", choices=PARALLEL_CHOICES,
-                   help="captures at once on the GPU, each on its own share of the recordings, merged into one run at "
-                        "the end. auto = the config's eval batch_size_val (GT configs: 8 sequences side by side, as "
-                        "the reference evaluates), lowered to the free GPU memory, RAM and the number of sequences; "
-                        "or a number (1 = one capture)"),
+                   help="sequences at once. Levels minimal to full run them in one model forward, one sequence per "
+                        "batch slot, as the reference evaluates. Explain, patches and head inputs need one frame per "
+                        "forward: they run that many captures side by side instead, merged into one run. auto = the "
+                        "config's eval batch_size_val (8 for these configs), never more than the sequences asked "
+                        "for; 1 = one frame per forward"),
+             Param("EVAL_BATCH_MODE", "How to batch", "choice", "auto", choices=("auto", "model", "processes"),
+                   advanced=True, labels=("Model batch when the level allows it", "Model batch only",
+                                          "Captures side by side"),
+                   help="auto = the model batch for minimal..full, captures side by side for explain; for comparing "
+                        "the two ways"),
              Param("EVAL_HEAD_INPUTS", "Save head inputs (for head-only re-runs)", "bool", "0",
                    help="also save the fusion-head inputs of every frame, so 'Head-only re-run' can replay only the "
                         "head with changed settings (minutes instead of a full run). Large: several MB per frame"),

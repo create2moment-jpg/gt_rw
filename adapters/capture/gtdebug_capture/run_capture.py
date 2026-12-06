@@ -157,6 +157,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--overrides", nargs="*", action="extend", default=[],
                    help="extra key=value config overrides (applied last; repeated --overrides accumulate)")
     p.add_argument("--num_workers", type=int, default=0)
+    p.add_argument("--batch", type=int, default=1,
+                   help="frames per model forward, one sequence per batch slot (the reference's eval batch_size_val: "
+                        "each slot is its own stream, the model keeps and resets memory per slot). 1 = one frame "
+                        "per forward. Levels minimal..full; explain, --recorder, --patches and --save-head-inputs need "
+                        "1 (batch_blockers)")
     p.add_argument("--save-head-inputs", dest="save_head_inputs", action="store_true",
                    help="also save the fusion-head input of every frame (<run>/head_inputs/, head_inputs.py) for "
                         "head-only re-runs (gtdebug_live.head_replay); several MB per frame")
@@ -192,6 +197,27 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     _patches.add_cli(p)
     _cameras.add_cli(p)
     return p.parse_args(argv)
+
+
+def batch_blockers(args: argparse.Namespace) -> list[str]:
+    """Why this capture cannot run several frames per forward (empty = it can). These parts replay or keep state
+    for one frame / one sequence at a time; run_parallel runs several processes for them instead."""
+    out: list[str] = []
+    if getattr(args, "no_model", False):
+        out.append("--no-model (sensor export, no model)")
+    if flags_from_args(args).any():
+        out.append("explain (--level explain / --explain-*): per-frame head replays")
+    try:
+        rcfg, pcfg = schema14_options(args)
+    except SystemExit:
+        rcfg = pcfg = None
+    if rcfg is not None and rcfg.enabled:
+        out.append("--recorder: trigger windows per sequence")
+    if pcfg is not None and pcfg.enabled:
+        out.append("--patches")
+    if getattr(args, "save_head_inputs", False):
+        out.append("--save-head-inputs: head-only re-runs replay one frame")
+    return out
 
 
 def schema14_options(args: argparse.Namespace) -> tuple[Any, Any]:
@@ -323,9 +349,19 @@ def build_config(args: argparse.Namespace, run_dir: Path, reference: Path) -> tu
     ldc = config.loomy_data_config
     global CONFIG_EVAL_BATCH
     CONFIG_EVAL_BATCH = int(getattr(ldc, "batch_size_val", 0) or 0) or None
-    notes.append(f"config eval batch_size_val: {CONFIG_EVAL_BATCH} (the capture runs 1 frame per forward; "
-                 "run_parallel --parallel auto runs that many captures side by side)")
-    ldc.batch_size_val = 1
+    bsz = max(1, int(getattr(args, "batch", 1) or 1))
+    notes.append(f"config eval batch_size_val: {CONFIG_EVAL_BATCH}; this capture: {bsz} frame(s) per forward"
+                 + (" (one sequence per batch slot)" if bsz > 1 else ""))
+    ldc.batch_size_val = bsz
+    if bsz > 1:
+        # the last batches are padded with dummy frames (skipped by the capture) instead of dropping the unfinished
+        # recordings of the other slots (drop_last=True would cut up to B-1 recording tails)
+        if hasattr(ldc, "drop_last"):
+            ldc.drop_last = False
+            notes.append("batched capture: loomy_data_config.drop_last=False (recording tails kept, dummy frames "
+                         "of the last batches skipped)")
+        else:
+            notes.append("batched capture: the data config has no drop_last; recording tails may be dropped")
     ldc.num_workers_val = args.num_workers
     ldc.dataset_split = Usage[args.split]
     config.eval_config.eval_onnx_model_file = None
@@ -530,6 +566,147 @@ def iterate_batches(config: Any, args: argparse.Namespace):
             dm.teardown("predict")
 
 
+def frame_valid(batch: Any, n: int) -> list[bool]:
+    """Per batch slot: a real frame (False = a dummy the loader pads the last batches with, FRAME_META valid)."""
+    from xcontract.data.definitions.inputs import InputDataId
+    from xcontract.data.definitions.usage import ValueKey
+
+    entry = batch[InputDataId.FRAME_META]
+    v = entry.get(ValueKey.VALID) if hasattr(entry, "get") else None
+    if v is None:
+        return [True] * n
+    vals = v.reshape(-1).tolist() if hasattr(v, "reshape") else (list(v) if isinstance(v, (list, tuple)) else [v])
+    vals = [bool(x) for x in vals]
+    if len(vals) == 1:
+        vals = vals * n
+    return (vals + [True] * n)[:n]
+
+
+class SlotOrderError(RuntimeError):
+    """A batch slot went back in its sequence: the temporal model would see frames out of order."""
+
+
+def select_slots(state: dict, names: list[str], idxs: list[int], valid: list[bool], args: argparse.Namespace,
+                 keep_names: set[str] | None, keep_count: int | None) -> list[tuple[int, str, int]]:
+    """The (slot, sequence, frame) of one batch to keep, applying the filters per slot (pure: unit-tested).
+
+    ``state``: seen (sequences in the order first reached), per_seq (kept frames), done (sequences ended or at
+    --max_frames), slot_seq / slot_last (per slot), total. Frames that are not kept still went through the model
+    (the batch runs as a whole); they are not written."""
+    out: list[tuple[int, str, int]] = []
+    for b, (s, i, ok) in enumerate(zip(names, idxs, valid, strict=False)):
+        prev = state["slot_seq"].get(b)
+        if not ok:   # a dummy frame: the slot's stream ended
+            if prev is not None:
+                state["done"].add(prev)
+            state["slot_seq"][b] = None
+            continue
+        if prev is not None and prev != s:
+            state["done"].add(prev)   # the slot moved on to the next recording
+        elif prev == s and i <= state["slot_last"].get(b, -1):
+            raise SlotOrderError(f"batch slot {b}: sequence {s} frame {i} after frame {state['slot_last'][b]}")
+        state["slot_seq"][b], state["slot_last"][b] = s, i
+        if s not in state["seen"]:
+            state["seen"].append(s)
+        if keep_names is not None and s not in keep_names:
+            continue
+        if keep_count is not None and state["seen"].index(s) >= keep_count:
+            continue
+        if args.max_frames is not None and state["per_seq"].get(s, 0) >= args.max_frames:
+            state["done"].add(s)
+            continue
+        mt = getattr(args, "max_total_frames", None)
+        if mt is not None and state["total"] >= mt:
+            continue
+        state["per_seq"][s] = state["per_seq"].get(s, 0) + 1
+        state["total"] += 1
+        if args.max_frames is not None and state["per_seq"][s] >= args.max_frames:
+            state["done"].add(s)
+        out.append((b, s, i))
+    return out
+
+
+def slots_finished(state: dict, args: argparse.Namespace, keep_names: set[str] | None,
+                   keep_count: int | None) -> bool:
+    """Nothing more can be kept: stop reading data."""
+    mt = getattr(args, "max_total_frames", None)
+    if mt is not None and state["total"] >= mt:
+        return True
+    wanted: set[str] | None = None
+    if keep_names is not None:
+        wanted = set(keep_names)
+    elif keep_count is not None and len(state["seen"]) >= keep_count:
+        wanted = set(state["seen"][:keep_count])
+    return wanted is not None and wanted <= state["done"]
+
+
+def iterate_slots(config: Any, args: argparse.Namespace):
+    """--batch B > 1: yield (batch, [(slot, seq_name, source_frame_idx), ...]) in loader order. Each slot is one
+    sequence stream (the reference's meta-batching), filters apply per slot; batches without a kept frame are not
+    run through the model."""
+    from xcontract.data.definitions.inputs import InputDataId
+    from xcontract.data.definitions.usage import ValueKey
+    from xtorch_usecases.multimodal.modules.data import get_data_module
+
+    bsz = int(args.batch)
+    progress("creating the data module")
+    dm = get_data_module(config)
+    progress(f"Loomy data setup (split {args.split}): opening the dataset index (remote data can take minutes "
+             "before the first frame)")
+    t_setup = time.monotonic()
+    dm.setup("predict")
+    progress(f"data setup done in {time.monotonic() - t_setup:.1f} s; waiting for the first batch "
+             f"({bsz} sequences side by side in one forward)")
+    keep_names: set[str] | None = None
+    keep_count: int | None = None
+    if args.sequences:
+        if args.sequences.isdigit():
+            keep_count = int(args.sequences)
+        else:
+            keep_names = {s.strip() for s in args.sequences.split(",") if s.strip()}
+    state: dict = {"seen": [], "per_seq": {}, "done": set(), "slot_seq": {}, "slot_last": {}, "total": 0}
+    cap = getattr(args, "max_wall_s", None)
+    t_start = time.monotonic()
+    n_seq = keep_count if keep_count is not None else (len(keep_names) if keep_names is not None else None)
+    planned = plan_total(n_seq, args.max_frames, getattr(args, "max_total_frames", None))
+    progress(plan_text(n_seq, args.max_frames, planned))
+    every = int(getattr(args, "progress_every", 1) or 0)
+    last_report = 0
+    try:
+        for batch in prepare_batches(dm, dm.predict_dataloader()):
+            if wall_cap_reached(t_start, cap):
+                args.wall_capped_s = round(time.monotonic() - t_start, 1)
+                print(f"--max-wall-s {cap:g}: stopping after {state['total']} frames ({args.wall_capped_s} s)",
+                      flush=True)
+                break
+            meta = batch[InputDataId.FRAME_META][ValueKey.DATA]
+            names = [str(x) for x in meta.sequence_name][:bsz]
+            fi = meta.frame_idx
+            idxs = [int(x) for x in (fi.reshape(-1).tolist() if hasattr(fi, "reshape") else list(fi))][:bsz]
+            try:
+                slots = select_slots(state, names, idxs, frame_valid(batch, len(names)), args, keep_names,
+                                     keep_count)
+            except SlotOrderError as e:
+                raise SystemExit(f"batched capture: {e}; run with --batch 1") from e
+            if slots:
+                total = state["total"]
+                if last_report == 0 or (every > 0 and total // every > last_report // every):
+                    _b, s, i = slots[-1]
+                    k = list(state["per_seq"]).index(s) + 1
+                    progress(frame_text(total, planned, s, i, k, n_seq, state["per_seq"][s], args.max_frames,
+                                        time.monotonic() - t_start) + f" [{len(slots)}/{bsz} slots]")
+                    last_report = total
+                yield batch, slots
+            if slots_finished(state, args, keep_names, keep_count):
+                break
+        if state["total"] == 0 and split_shas(args):
+            progress(f"no frames: no recording of split {args.split} matches split SHA(s) "
+                     f"{','.join(split_shas(args))}")
+    finally:
+        with contextlib.suppress(Exception):
+            dm.teardown("predict")
+
+
 _T0 = time.monotonic()
 
 
@@ -659,7 +836,7 @@ def transfer(module: Any, batch: Any, device: Any, datamodule: Any = None) -> An
     return hook_owner(dm, module, "on_after_batch_transfer").on_after_batch_transfer(batch, 0)
 
 
-def extract_gt(batch: Any) -> tuple[list[dict], int]:
+def extract_gt(batch: Any, b: int = 0) -> tuple[list[dict], int]:
     from xcontract.data.definitions.usage import ValueKey
     from xtorch_common.datasets.alliance.factory import BOX_3D_RELEASE_TASK_ID
 
@@ -668,7 +845,6 @@ def extract_gt(batch: Any) -> tuple[list[dict], int]:
     if BOX_3D_RELEASE_TASK_ID not in batch:
         return [], 0
     g = batch[BOX_3D_RELEASE_TASK_ID][ValueKey.DATA]
-    b = 0
     src = g.source_labels[b] if isinstance(g.source_labels, (list, tuple)) and g.source_labels else None
     if src is not None and not isinstance(src, (list, tuple)):
         src = None
@@ -687,7 +863,7 @@ def extract_gt(batch: Any) -> tuple[list[dict], int]:
     return recs, ts_val
 
 
-def frame_record(raw: dict, gt: list[dict], ego_pose: list, level: str, source_frame_idx: int,
+def frame_record(raw: dict, gt: list[dict], ego_pose: list | None, level: str, source_frame_idx: int,
                  temporal: bool = True) -> tuple[dict, dict]:
     from .convert import aux_records, build_tensors, detection_records, project_sample_points, tolist
 
@@ -733,6 +909,12 @@ def main(argv: list[str] | None = None) -> int:
         return export_main(args)
     if not args.checkpoint and not args.random_weights and not probe:
         raise SystemExit("--checkpoint is required (or --random_weights for plumbing tests)")
+    bsz = max(1, int(getattr(args, "batch", 1) or 1))
+    if bsz > 1 and not probe:
+        why = batch_blockers(args)
+        if why:
+            raise SystemExit(f"--batch {bsz} is not possible with: {'; '.join(why)}. Use --batch 1 (run_parallel "
+                             "runs several captures side by side for these)")
     xflags = flags_from_args(args)  # schema 1.3 explain flags (all off unless requested)
     hook_level = effective_level(args.level)
     rcfg, pcfg = schema14_options(args)  # schema 1.4 recorder / patches (off unless requested)
@@ -911,13 +1093,25 @@ def main(argv: list[str] | None = None) -> int:
     from .egomotion import FrameEgo
 
     first_head = next(iter(caps.values()))["hooks"].head
-    ego = FrameEgo(fallback=EgoPoseTracker(),  # schema 1.4: EgoMotionData from the batch, model rel chain fallback
-                   preferred_keys=[getattr(InputDataId, "ODOM", None)])
     em_key_head = getattr(getattr(first_head, "_data_hook", None), "_em_key", None)
-    if em_key_head is not None:
-        ego.preferred.insert(0, em_key_head)
+
+    def new_ego() -> Any:
+        e = FrameEgo(fallback=EgoPoseTracker(),  # schema 1.4: EgoMotionData from the batch, model rel chain fallback
+                     preferred_keys=[getattr(InputDataId, "ODOM", None)])
+        if em_key_head is not None:
+            e.preferred.insert(0, em_key_head)
+        return e
+
+    egos: dict[int, Any] = {}       # per batch slot: the ego pose chain of the slot's sequence
+    slot_seq: dict[int, str] = {}   # per batch slot: its current sequence
+    ego_missing_noted = False
     sensor_specs: dict[str, Any] = {}
-    last_seq = None
+    if bsz > 1:
+        for c in caps.values():
+            c["writer"].add_note(f"batched capture: {bsz} sequences per forward (one per batch slot); timing lines "
+                                 "are per forward")
+    batches = (iterate_slots(config, args) if bsz > 1
+               else ((b_, [(0, s_, i_)]) for s_, i_, b_ in iterate_batches(config, args)))
     t0 = time.time()
     n_frames = 0
     max_gt_cls = -1  # largest GT / detection class id seen; model.classes is extended to cover it (subclass ids)
@@ -931,120 +1125,127 @@ def main(argv: list[str] | None = None) -> int:
     every_t = max(1, int(getattr(args, "progress_every", 1) or 1)) * 5
     try:
         with grad_ctx, autocast:
-            for batch_idx, (seq_name, src_idx, batch) in enumerate(iterate_batches(config, args)):
+            for batch_idx, (batch, slots) in enumerate(batches):
                 timer.start_frame()
-                if seq_name not in seq_ids:
-                    seq_ids[seq_name] = sanitize_seq_id(seq_name, taken)
-                    for c in caps.values():
-                        c["writer"].begin_sequence(seq_ids[seq_name], name=seq_name)
-                if seq_name != last_seq:
-                    ego.reset()
-                    last_seq = seq_name
-                    for c in caps.values():
-                        c["prev_sel"] = None
+                for b, seq_name, _src in slots:
+                    if seq_name not in seq_ids:
+                        seq_ids[seq_name] = sanitize_seq_id(seq_name, taken)
+                        for c in caps.values():
+                            c["writer"].begin_sequence(seq_ids[seq_name], name=seq_name)
+                    if seq_name != slot_seq.get(b):
+                        egos[b] = egos.get(b) or new_ego()
+                        egos[b].reset()
+                        slot_seq[b] = seq_name
+                        for c in caps.values():
+                            c["prev_sel"] = None
                 batch = transfer(module, batch, device)
                 timer.mark("h2d")
                 for c in caps.values():
                     c["hooks"].reset_frame()
+                    if bsz > 1:
+                        c["hooks"].set_slots([b for b, _, _ in slots])
                     if c["explain"] is not None:
                         c["explain"].reset_frame()
                     if c["tap"] is not None:
                         c["tap"].reset_frame()
                 preds = module.predict_step(batch, batch_idx)  # one forward; every task's hooks fire
                 timer.mark("forward")
-                gt, ts = extract_gt(batch)
-                max_gt_cls = max(max_gt_cls, normalise_gt_classes(gt))
-                ego_fields: dict | None = None
-                ego_checks: dict = {}
-                pindex, kinds, clouds = None, {}, {}
-                if with_points:
-                    from .points import PointIndex
-                    from .sensor_export import batch_clouds
+                for tid, c in caps.items():  # same call as head.py:636 -> decoder hook (every slot)
+                    c["hooks"].head.decoder(preds[backend.name][tid].fusion_head_output)
+                for b, seq_name, src_idx in slots:
+                    ego = egos[b]
+                    ego.missing_noted = ego_missing_noted
+                    gt, ts = extract_gt(batch, b)
+                    max_gt_cls = max(max_gt_cls, normalise_gt_classes(gt))
+                    ego_fields: dict | None = None
+                    ego_checks: dict = {}
+                    pindex, kinds, clouds = None, {}, {}
+                    if with_points:
+                        from .points import PointIndex
+                        from .sensor_export import batch_clouds
 
-                    clouds = batch_clouds(batch, config, sensor_specs,
-                                          lambda n: [c2["writer"].add_note(n) for c2 in caps.values()],
-                                          args.max_lidar_points, args.lidar_dtype if keep_points else "f32")
-                    pindex = {k: PointIndex(v[1]) for k, v in clouds.items()}
-                    kinds = {k: sensor_specs[k]["kind"] for k in clouds if sensor_specs.get(k)}
-                sid = seq_ids[seq_name]
-                cam_views = None  # decoded + encoded once per frame, shared by the tasks
-                radar_pts = {k: v[1] for k, v in clouds.items() if kinds.get(k) == "radar"} or None
-                for tid, c in caps.items():
-                    hooks, writer = c["hooks"], c["writer"]
-                    head_out = preds[backend.name][tid]
-                    hooks.head.decoder(head_out.fusion_head_output)  # same call as head.py:636 -> decoder hook
-                    raw = hooks.pop_frame()
-                    if raw.get("batch_size", 1) != 1:
-                        raise SystemExit("batch_size_val must be 1")
-                    if ego_fields is None:  # the ego pose is the same for all tasks (schema 1.4 ego motion)
-                        ego_fields, ego_checks = ego.frame_fields(batch, ts, model_rel=raw.get("rel_ego_pose"),
-                                                                  model_dt_s=raw.get("rel_dt_s"))
-                        if ego.key is None and not ego.missing_noted:
-                            for c2 in caps.values():
-                                c2["writer"].add_note("ego motion: no EgoMotionData in the batch; ego_pose chained "
-                                                      "from the model's rel_odometry (EgoPoseTracker)")
-                            ego.missing_noted = True
-                        if not ts and ego_fields.get("ego_motion"):
-                            ts = int(ego_fields["ego_motion"]["timestamp_ns"])
-                    if n_frames == 0:
-                        c["temporal"] = int(raw.get("num_memory", 0)) > 0
-                        writer.update_model(**model_fields(config, args, tid, c["task"], hooks, raw, profile_notes))
-                        if rcfg.enabled or pcfg.enabled:
-                            thr = getattr(task_config(config, tid), "eval_objectness_threshold", None)
-                            if thr is not None:
-                                writer.update_model(score_threshold=float(thr))
-                    frame, tensors = frame_record(raw, gt, ego_fields.get("ego_pose"), hook_level, src_idx,
-                                                  temporal=c["temporal"])
-                    # detections carry raw label ids too (subclasses with predict_subclasses): cover them at once,
-                    # so a manifest flushed mid-capture already opens in the workbench
-                    max_gt_cls = max(max_gt_cls, max_detection_class(frame["detections"]))
-                    if max_gt_cls >= len(writer.model.get("classes") or []):
-                        writer.model["classes"] = cover_classes(writer.model.get("classes") or [], max_gt_cls)
-                    for k in ("ego_motion", "rel_ego"):
-                        if ego_fields.get(k) is not None:
-                            frame[k] = ego_fields[k]
-                    frame["capture_checks"]["ego"] = ego_checks
-                    if c["explain"] is not None:  # schema 1.3 (after the decoder call: hooks have all fired)
-                        x_tensors, x_checks = c["explain"].finish_frame(raw, frame)
-                        tensors.update(x_tensors)
-                        frame["capture_checks"]["explain"] = x_checks
-                    if c["tap"] is not None:  # schema 1.4 feature patches
-                        tensors.update(patch_tensors(pcfg, c["tap"], raw, frame, tensors, writer.model, pindex,
-                                                     kinds, sensor_specs))
-                    if cam_opts.enabled:  # after explain / patches: they index the model cameras (C axis)
-                        if cam_views is None:
-                            cam_views = c["cameras"].extract(batch)
+                        clouds = batch_clouds(batch, config, sensor_specs,
+                                              lambda n: [c2["writer"].add_note(n) for c2 in caps.values()],
+                                              args.max_lidar_points, args.lidar_dtype if keep_points else "f32", b=b)
+                        pindex = {k: PointIndex(v[1]) for k, v in clouds.items()}
+                        kinds = {k: sensor_specs[k]["kind"] for k in clouds if sensor_specs.get(k)}
+                    sid = seq_ids[seq_name]
+                    cam_views = None  # decoded + encoded once per frame, shared by the tasks
+                    radar_pts = {k: v[1] for k, v in clouds.items() if kinds.get(k) == "radar"} or None
+                    for tid, c in caps.items():
+                        hooks, writer = c["hooks"], c["writer"]
+                        raw = hooks.pop_frame(b if bsz > 1 else None)
+                        if raw.get("batch_size", 1) != bsz:
+                            raise SystemExit(f"the model ran {raw.get('batch_size')} frames per forward, expected {bsz}")
+                        if ego_fields is None:  # the ego pose is the same for all tasks (schema 1.4 ego motion)
+                            ego_fields, ego_checks = ego.frame_fields(batch, ts, model_rel=raw.get("rel_ego_pose"),
+                                                                      model_dt_s=raw.get("rel_dt_s"), b=b)
+                            if ego.key is None and not ego.missing_noted:
+                                for c2 in caps.values():
+                                    c2["writer"].add_note("ego motion: no EgoMotionData in the batch; ego_pose chained "
+                                                          "from the model's rel_odometry (EgoPoseTracker)")
+                                ego.missing_noted = ego_missing_noted = True
+                            if not ts and ego_fields.get("ego_motion"):
+                                ts = int(ego_fields["ego_motion"]["timestamp_ns"])
+                        if n_frames == 0:
+                            c["temporal"] = int(raw.get("num_memory", 0)) > 0
+                            writer.update_model(**model_fields(config, args, tid, c["task"], hooks, raw, profile_notes))
+                            if rcfg.enabled or pcfg.enabled:
+                                thr = getattr(task_config(config, tid), "eval_objectness_threshold", None)
+                                if thr is not None:
+                                    writer.update_model(score_threshold=float(thr))
+                        frame, tensors = frame_record(raw, gt, ego_fields.get("ego_pose"), hook_level, src_idx,
+                                                      temporal=c["temporal"])
+                        # detections carry raw label ids too (subclasses with predict_subclasses): cover them at once,
+                        # so a manifest flushed mid-capture already opens in the workbench
+                        max_gt_cls = max(max_gt_cls, max_detection_class(frame["detections"]))
+                        if max_gt_cls >= len(writer.model.get("classes") or []):
+                            writer.model["classes"] = cover_classes(writer.model.get("classes") or [], max_gt_cls)
+                        for k in ("ego_motion", "rel_ego"):
+                            if ego_fields.get(k) is not None:
+                                frame[k] = ego_fields[k]
+                        frame["capture_checks"]["ego"] = ego_checks
+                        if c["explain"] is not None:  # schema 1.3 (after the decoder call: hooks have all fired)
+                            x_tensors, x_checks = c["explain"].finish_frame(raw, frame)
+                            tensors.update(x_tensors)
+                            frame["capture_checks"]["explain"] = x_checks
+                        if c["tap"] is not None:  # schema 1.4 feature patches
+                            tensors.update(patch_tensors(pcfg, c["tap"], raw, frame, tensors, writer.model, pindex,
+                                                         kinds, sensor_specs))
+                        if cam_opts.enabled:  # after explain / patches: they index the model cameras (C axis)
+                            if cam_views is None:
+                                cam_views = c["cameras"].extract(batch, b)
+                            else:
+                                c["cameras"].adopt(cam_views)
+                            cams, pending, cam_checks = c["cameras"].frame(cam_views, gt, radar_pts,
+                                                                           model_cameras=frame.get("cameras") or [])
+                            frame["cameras"] = cams
+                            frame[cam_mod.PENDING_KEY] = pending
+                            frame["capture_checks"]["cameras"] = cam_checks
+                        if keep_points:  # schema 1.2 sensor tensors next to the model's (Sensor Player)
+                            tensors.update(point_tensors(clouds))
+                            frame["sensor_stats"] = {"points": {k: len(v[1]) for k, v in clouds.items()}}
+                        idx = c["counters"].get(sid, 0)
+                        c["counters"][sid] = idx + 1
+                        if saver is not None and tid == saver_tid:
+                            saver.write(sid, idx, seq_name=seq_name, src_idx=src_idx, gt=gt, ts=ts, ego=ego_fields)
+                        if c["recorder"] is not None:  # schema 1.4 flight recorder decides what is written
+                            from .recorder.triggers import context_from_capture
+
+                            ctx = context_from_capture(sid, idx, ts, frame, tensors, writer.model,
+                                                       prev_memory_selected=c["prev_sel"], points=pindex,
+                                                       sensor_kinds=kinds)
+                            c["prev_sel"] = frame.get("memory_selected_slots")
+                            c["recorder"].push(ctx, frame, tensors, timestamp_ns=ts)
                         else:
-                            c["cameras"].adopt(cam_views)
-                        cams, pending, cam_checks = c["cameras"].frame(cam_views, gt, radar_pts,
-                                                                       model_cameras=frame.get("cameras") or [])
-                        frame["cameras"] = cams
-                        frame[cam_mod.PENDING_KEY] = pending
-                        frame["capture_checks"]["cameras"] = cam_checks
-                    if keep_points:  # schema 1.2 sensor tensors next to the model's (Sensor Player)
-                        tensors.update(point_tensors(clouds))
-                        frame["sensor_stats"] = {"points": {k: len(v[1]) for k, v in clouds.items()}}
-                    idx = c["counters"].get(sid, 0)
-                    c["counters"][sid] = idx + 1
-                    if saver is not None and tid == saver_tid:
-                        saver.write(sid, idx, seq_name=seq_name, src_idx=src_idx, gt=gt, ts=ts, ego=ego_fields)
-                    if c["recorder"] is not None:  # schema 1.4 flight recorder decides what is written
-                        from .recorder.triggers import context_from_capture
-
-                        ctx = context_from_capture(sid, idx, ts, frame, tensors, writer.model,
-                                                   prev_memory_selected=c["prev_sel"], points=pindex,
-                                                   sensor_kinds=kinds)
-                        c["prev_sel"] = frame.get("memory_selected_slots")
-                        c["recorder"].push(ctx, frame, tensors, timestamp_ns=ts)
-                    else:
-                        c["sink"](sid, idx, timestamp_ns=ts, frame=frame, tensors=tensors)
-                    if (n_frames + 1) % 10 == 0:
-                        writer.flush_manifest()
-                    del raw, frame, tensors, head_out
-                n_frames += 1
+                            c["sink"](sid, idx, timestamp_ns=ts, frame=frame, tensors=tensors)
+                        if (n_frames + 1) % 10 == 0:
+                            writer.flush_manifest()
+                        del raw, frame, tensors
+                    n_frames += 1
                 del preds, batch
                 timer.end_frame()
-                if n_frames in (1, 3) or n_frames % every_t == 0:
+                if batch_idx + 1 in (1, 3) or (batch_idx + 1) % every_t == 0:   # per forward
                     progress(timer.line())
                 timer.t = timer.clock()   # the progress print is not data wait
     finally:

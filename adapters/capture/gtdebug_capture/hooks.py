@@ -98,9 +98,9 @@ def _stride_number(stride: Any) -> int | None:
     return int(m[-1]) if m else None
 
 
-def _first(t: Any) -> float:
-    """Scalar of batch element 0 for tensors of shape [B, ...] with a single element per sample."""
-    return float(t.reshape(t.shape[0], -1)[0, 0])
+def _first(t: Any, b: int = 0) -> float:
+    """Scalar of batch element ``b`` for tensors of shape [B, ...] with a single element per sample."""
+    return float(t.reshape(t.shape[0], -1)[b, 0])
 
 
 class CaptureHooks:
@@ -140,6 +140,10 @@ class CaptureHooks:
         self.attn_topk = attn_topk
         self.fm_max_hw = fm_max_hw
         self.b = batch_index
+        # batched capture (run_capture --batch B): the hooks run once per active batch slot, each into its own
+        # buffer (self.b / self._buf switched per slot); None = one element (self.b) as before
+        self._slots: list[int] | None = None
+        self._bufs: dict[int, dict[str, Any]] = {}
         self._handles: list[Any] = []
         self.hook_points: list[HookPoint] = []
         self.meta = FrameMeta()
@@ -195,8 +199,17 @@ class CaptureHooks:
         def guarded(*a: Any) -> None:
             if self._suspended:
                 return None
-            hook(*a)
-            return None  # capture hooks never replace inputs or outputs
+            if self._slots is None:
+                hook(*a)
+                return None  # capture hooks never replace inputs or outputs
+            keep_b, keep_buf = self.b, self._buf
+            try:
+                for b in self._slots:   # one pass per batch slot, each into the slot's own buffer
+                    self.b, self._buf = b, self._bufs.setdefault(b, {})
+                    hook(*a)
+            finally:
+                self.b, self._buf = keep_b, keep_buf
+            return None
 
         return guarded
 
@@ -311,12 +324,25 @@ class CaptureHooks:
     # ------------------------------------------------------------------------------------------------------------
     # per-frame buffer
     # ------------------------------------------------------------------------------------------------------------
+    def set_slots(self, slots: list[int] | None) -> None:
+        """Batched capture: capture the batch elements ``slots`` (each popped with ``pop_frame(b)``); None = the
+        single element ``self.b`` (batch size 1)."""
+        self._slots = list(slots) if slots is not None else None
+        self._bufs = {}
+
     def reset_frame(self) -> None:
         self._buf = {}
+        self._bufs = {}
 
-    def pop_frame(self) -> dict[str, Any]:
-        """Return everything captured since :meth:`reset_frame` as CPU numpy / python values, and clear."""
-        buf, self._buf = self._buf, {}
+    def pop_frame(self, b: int | None = None) -> dict[str, Any]:
+        """Return everything captured since :meth:`reset_frame` as CPU numpy / python values, and clear. With
+        :meth:`set_slots`, ``b`` names the batch slot."""
+        if self._slots is not None:
+            if b is None:
+                raise ValueError("batched capture: pop_frame(b) needs the batch slot")
+            buf = self._bufs.pop(b, {})
+        else:
+            buf, self._buf = self._buf, {}
         n = buf.get("num_slots")
         out: dict[str, Any] = {}
         for key, value in buf.items():
@@ -494,15 +520,16 @@ class CaptureHooks:
 
     def _on_cross_attn_l0(self, module: Any, args: tuple, kwargs: dict, output: Any) -> None:
         inputs = kwargs.get("inputs", args[3] if len(args) > 3 else None)
+        b = self.b
         cams: list[dict] = []
         if inputs is not None and inputs.camera_inputs:
             ids = [fm["sensor"] for fm in self.meta.feature_maps if fm["kind"] == "camera"]
             for i, ci in enumerate(inputs.camera_inputs):
                 e, k = ci.extrinsics, ci.intrinsics
-                R = [[_first(e.r_xx), _first(e.r_xy), _first(e.r_xz)],
-                     [_first(e.r_yx), _first(e.r_yy), _first(e.r_yz)],
-                     [_first(e.r_zx), _first(e.r_zy), _first(e.r_zz)]]
-                t = [_first(e.t_x), _first(e.t_y), _first(e.t_z)]
+                R = [[_first(e.r_xx, b), _first(e.r_xy, b), _first(e.r_xz, b)],
+                     [_first(e.r_yx, b), _first(e.r_yy, b), _first(e.r_yz, b)],
+                     [_first(e.r_zx, b), _first(e.r_zy, b), _first(e.r_zz, b)]]
+                t = [_first(e.t_x, b), _first(e.t_y, b), _first(e.t_z, b)]
                 size = ci.camera_model.image_size
                 if hasattr(size, "width"):
                     wh = [int(size.width), int(size.height)]
@@ -513,7 +540,7 @@ class CaptureHooks:
                     "model": "cylindrical" if type(ci.camera_model).__name__ == "CylindricalCameraModel"
                     else type(ci.camera_model).__name__,
                     "image_size": wh,
-                    "intrinsics": {"fu": _first(k.fu), "fv": _first(k.fv), "u0": _first(k.u0), "v0": _first(k.v0)},
+                    "intrinsics": {"fu": _first(k.fu, b), "fv": _first(k.fv, b), "u0": _first(k.u0, b), "v0": _first(k.v0, b)},
                     "R": R,
                     "t": t,
                 })

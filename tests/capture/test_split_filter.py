@@ -148,7 +148,7 @@ def test_run_parallel_end_to_end_with_a_stand_in(tmp_path, monkeypatch):
     env = dict(os.environ, GTDEBUG_PARALLEL_CHILD="fake_capture",
                PYTHONPATH=os.pathsep.join([str(tmp_path), os.path.join(os.path.dirname(__file__), "..", "..",
                                                                        "adapters", "capture")]))
-    r = subprocess.run([sys.executable, "-B", "-m", "gtdebug_capture.run_parallel", "--parallel", "2", "--",
+    r = subprocess.run([sys.executable, "-B", "-m", "gtdebug_capture.run_parallel", "--parallel", "2", "--mode", "processes", "--",
                         "--run_id", "r", "--sequences", "4"], capture_output=True, text=True, env=env, timeout=60)
     assert r.returncode == 3, r.stdout + r.stderr
     assert "[p0] frame 1 of shard 0/2" in r.stdout and "[p1] frame 1 of shard 1/2" in r.stdout

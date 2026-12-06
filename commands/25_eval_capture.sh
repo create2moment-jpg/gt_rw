@@ -12,9 +12,14 @@
 #   EVAL_LEVEL        explain (default: everything the FP Backtrace needs) | detailed | standard | minimal | full
 #   SPLIT_SHA         only recordings of these Loomy split SHAs (comma-separated; full or >= 7-char prefix)
 #   EVAL_WORKERS      DataLoader workers (default 0; frames are kept in sequence order, needs EVAL_FRAMES)
-#   EVAL_PARALLEL     captures at once on the GPU, each on its own share of the recordings (default auto = the
-#                     config's eval batch_size_val, e.g. 8 for the GT configs, lowered to free GPU memory / RAM and
-#                     the number of sequences; a number sets it). The parts are merged into one bundle <run id>.
+#   EVAL_PARALLEL     batch size: sequences at once (default auto = the config's eval batch_size_val, e.g. 8; a
+#                     number sets it; never more than the sequences asked for). Levels minimal..full run them in
+#                     ONE model forward (one sequence per batch slot, as the reference evaluates); explain, patches
+#                     and head inputs need one frame per forward, so they run that many captures side by side on
+#                     their own share of the recordings (auto there: lowered to free GPU memory / RAM), merged
+#                     into one bundle <run id>.
+#   EVAL_BATCH_MODE   auto (default, as above) | model (refuse when the level cannot batch) | processes (always
+#                     captures side by side)
 #   EVAL_VRAM_PER_CAPTURE_MB / EVAL_RAM_PER_CAPTURE_MB   memory per capture for auto (default 3000 / 6000)
 #   EVAL_HEAD_INPUTS  1 = also save the fusion-head inputs of every frame (artifacts/runs/<run id>/head_inputs/):
 #                     27_head_replay.sh then re-runs only the head with changed settings (large: MBs per frame)
@@ -65,6 +70,7 @@ if [ "${EVAL_POINTS:-0}" = "1" ]; then set -- "$@" --sensor-points --max_lidar_p
 if [ "${EVAL_PATCHES:-0}" = "1" ]; then set -- "$@" --patches; fi
 if [ "${EVAL_HEAD_INPUTS:-0}" = "1" ]; then set -- "$@" --save-head-inputs; fi
 CAPTURE_PARALLEL="${EVAL_PARALLEL:-auto}"
+CAPTURE_BATCH_MODE="${EVAL_BATCH_MODE:-auto}"
 CAPTURE_VRAM_PER_MB="${EVAL_VRAM_PER_CAPTURE_MB:-}"
 CAPTURE_RAM_PER_MB="${EVAL_RAM_PER_CAPTURE_MB:-}"
 capture "$@"

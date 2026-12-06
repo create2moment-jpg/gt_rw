@@ -68,6 +68,14 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py`,
   number of sequences asked for. The log says what it chose and why. When all finish, the parts are merged into one
   run (sequences moved, not copied). A number instead of auto sets it; 1 = one capture. With one sequence there is
   nothing to share: use more sequences to fill the GPU.
+- **Model batch** (2026-12-06): at levels minimal, standard, detailed and full the batch size is now the batch of
+  the model itself, in ONE capture: one sequence per batch slot, as the reference's evaluation loader builds it (each
+  slot is a stream of one recording, refilled with the next recording when it ends; the model keeps and resets its
+  temporal memory per slot). The hooks capture every slot into its own frame; filters (sequences, frames) apply per
+  slot; the loader pads the last batches with dummy frames instead of dropping recording tails. Explain, patches,
+  the flight recorder and saved head inputs need one frame per forward, so for them the batch size still means
+  captures side by side. "How to batch" (advanced) forces one way; `gtdebug_capture.compare_bundles` checks that
+  a batched capture gives the same detections as one frame per forward.
 - **Head-only re-run** (`27_head_replay.sh`): re-runs only the fusion head of a full evaluation that saved its head
   inputs, with fewer queries, a sensor dropped, ego motion off, top-k, … (features/head_only_rerun.md).
 - **Split SHA(s)** on every command that reads Loomy data: only the recordings of those split SHAs (`split_hash` of
