@@ -8,7 +8,7 @@
 - How do sensor statistics differ between recordings or datasets?
 
 ## Planned design
-- **Stages S0-S4:** raw inputs → model-ready inputs → encoder outputs → head inputs → sampled evidence.
+- **Stages S0-S4:** raw inputs → model-ready inputs → encoder outputs → head inputs → sampled evidence. The encoder-output stage has its own viewer: `feature_maps.md` (Feature maps tab).
 - **Per-object sensor evidence:** lidar points in box vs expected; radar returns, RCS, SNR and Doppler consistency; camera visibility.
 - **Sensors tab:** density maps, histograms (intensity, z, RCS, SNR, radial velocity), Doppler-vs-azimuth with the ego-motion curve, points-in-box vs range, encoder channel health, run and dataset comparisons.
 

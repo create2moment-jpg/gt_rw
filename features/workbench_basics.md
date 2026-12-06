@@ -34,7 +34,7 @@ How to start the workbench, choose runs, sequences and frames, and move around q
    - **Run:** Run Control
    - **Results:** Overview, Detections, Compare, Tracking, Flight Recorder
    - **Debug & explain:** FP / FN Investigation, FP Backtrace, Sparse Internals, What-if, Insights & AI
-   - **Model internals:** Queries, Slot groups, Sampling Microscope, Self-attention
+   - **Model internals:** Queries, Slot groups, Sampling Microscope, Self-attention, Feature maps
    - **Data:** Sensor Player, Query & Cohorts
    - **Training:** Training & Loss, Training timeline
    - **Workbench**, at the bottom: Sessions, Resources, Settings, Diagnostics

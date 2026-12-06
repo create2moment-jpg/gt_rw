@@ -69,6 +69,8 @@ export class CameraView {
     this.rects = [];
     /** @type {Array<{u: number, v: number, pick: any}>} */
     this.pickables = [];
+    /** @type {((ctx: CanvasRenderingContext2D, imgW: number, imgH: number) => void) | null} */
+    this.underlay = null;
     this.scale = 1;
     this.width = 0;
     this.height = 0;
@@ -122,6 +124,16 @@ export class CameraView {
   /** @param {CamPoint[]} points */
   setPoints(points) {
     this.points = points;
+    this.requestDraw();
+  }
+
+  /**
+   * Drawn over the image (or placeholder) and under the boxes; `fn(ctx2d, imgW, imgH)` draws in image-pixel space and
+   * is clipped to the image. Pass null to remove.
+   * @param {((ctx: CanvasRenderingContext2D, imgW: number, imgH: number) => void) | null} fn
+   */
+  setUnderlay(fn) {
+    this.underlay = fn || null;
     this.requestDraw();
   }
 
@@ -187,6 +199,15 @@ export class CameraView {
     this.pickables = [];
     ctx.save();
     ctx.scale(s, s);
+    if (this.underlay) {
+      const [iw, ih] = this.cam.image_size;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, iw, ih);
+      ctx.clip();
+      this.underlay(ctx, iw, ih);
+      ctx.restore();
+    }
     for (const b of this.boxes) {
       const runs = projectBoxEdges(b, this.cam, 5);
       if (!runs.length) continue;
