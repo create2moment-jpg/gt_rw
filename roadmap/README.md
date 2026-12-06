@@ -7,7 +7,7 @@ What is implemented, what is in progress and what is still to do. This is the si
 - **Feature catalogue** (what each feature does and how to use it): [../features/README.md](../features/README.md). Status lives here; feature pages link back.
 - **Model-improvement research** (P0-P4 proposals for the GT model itself): [../docs/research/ROADMAP.md](../docs/research/ROADMAP.md)
 
-Last updated: 2026-11-29 (frontend verified in the browser).
+Last updated: 2026-12-06 (Feature maps tab, Diagnostics Server guard, label review; stale rows corrected). Workstream detail W24-W34 lives in [BACKLOG.md](BACKLOG.md).
 
 ## Legend
 
@@ -30,7 +30,7 @@ Last updated: 2026-11-29 (frontend verified in the browser).
 | 4 | Research: ranked improvement proposals | 🟡 Partial | `docs/research/ROADMAP.md` (P0-P4) written; no experiments run; the "Advanced Research Challenge" pass is not done |
 | 5 | Debugger design (backend, frontend, instrumentation) | ✅ Done | `docs/architecture/DEBUGGER_DESIGN.md`, `schemas/README.md` (artifact schema v1 + API) |
 | 6 | MVP: detection, evaluation, FP investigation | 🟡 Partial | Backend + frontend verified in the browser on **synthetic** runs; real-model data pending (B1, B2) |
-| 7 | Advanced visualisation: queries, sampling, features, attention, denoising | 🟡 Partial | Queries, microscope, self-attention, learned-vs-tracked verified on synthetic data; feature-map and denoising views ⬜ |
+| 7 | Advanced visualisation: queries, sampling, features, attention, denoising | 🟡 Partial | Queries, microscope, self-attention, learned-vs-tracked verified on synthetic data; feature maps ✅ synthetic (2026-12-06); denoising view ⬜ |
 | 8 | Tracking analysis: temporal views, query lineage | 🟡 Partial | Track analytics, lineage and tracking tab verified on synthetic data |
 | 9 | Validation: performance, correctness, regression | 🟡 Partial | 190 tests pass here (7 integrity, 50 capture, 73 backend, 60 frontend); V1-V5 need the GPU machine |
 | 10 | Final platform: fully documented research workstation | ⬜ To do | |
@@ -48,7 +48,7 @@ The goal is a competitive edge: understand the sparse-detection head deeply, ana
 | W5 | **Sensor data explorer in the workbench**: read data at the needed place (raw inputs, encoder outputs, head inputs, sampled features) and plot statistics | capture points + workbench tab | ⬜ To do (design first) |
 | W6 | **Config-agnostic workbench**: any Loomy sparse-detection config and task (decision 0002) | schema 1.1, backend, frontend, capture | ✅ Done on synthetic gt/release/non-temporal runs (all 30 tab×run combinations clean in the browser; 97 backend, 77 capture, 85 frontend tests). Capture side unverified on a real model (B1) |
 | W7 | **Encoder study**: existing camera (YOLOv4-tiny), lidar (PointPillars/UNet, DLE) and radar (DeepRadarNet) encoders vs the most appropriate encoders for best-possible GT (offline) and for 1v5r (online); builds on the owner's ConvNeXt camera-encoder study | `docs/design_study/encoders/` | ✅ Done (DC-E) |
-| W8 | **Data clean-up** (label quality, ghost/duplicate labels, auto vs manual label noise, sensor-data defects) | backlog | ⬜ To do (backlog) |
+| W8 | **Data clean-up** (label quality, ghost/duplicate labels, auto vs manual label noise, sensor-data defects) | [features/label_quality.md](../features/label_quality.md), Insights → Label review | 🟡 Label-quality tooling done on synthetic (planted defects found on 3 seeds); real dataset ranking + decision record open |
 | W9 | **GT deep dives**: data pipeline, one frame worked example, code walkthrough, math appendix, compute/memory budget, temporal dynamics, evaluation pipeline, failure-mode catalogue | `docs/ground_truth/deep_dives/DD-01..08` | ✅ Done |
 | W10 | **Online 1v5r documentation**, mirroring the GT set (starting point `sparse_detection_temporal_1v5r/model.py`) | `docs/online_1v5r/01-12` | ✅ Done |
 | W11 | **Scenario study**: SAE levels and 39 capabilities, operating conditions (2 Hz training vs 15 Hz inference), 14 scenarios, expectation matrix, improvement plan | `scenario_study/` | ✅ Done |
@@ -124,9 +124,9 @@ All five, with every other GPU check (E0-E7, R/P, L0-L6, T0-T3, W28/W29), run in
 | Tab: Tracking | ✅ Done | Verified: evictions vs explicit deaths (F-32) |
 | Tab: Compare | ✅ Done | Verified baseline vs improved |
 | Tab: Sessions and export | ✅ Done | Renders; save/export not exercised end to end in the browser |
-| Tab: Feature maps | ⬜ To do | Schema has `fm.*` maps; no view yet |
+| Tab: Feature maps | ✅ Done on synthetic | `6828604`, [features/feature_maps.md](../features/feature_maps.md); real capture ⛔ B1 |
 | Tab: Denoising explorer | ⬜ To do | Needs training-mode capture (not supported yet) |
-| Tab: Training diagnostics | ⬜ To do | |
+| Tab: Training diagnostics | ✅ Done | Training / loss balancing (W15) and training probe (W27) |
 | Frontend tests page | ✅ Done | 60/60 pass at `/tests/frontend/` |
 | Frontend README | ✅ Done | `frontend/README.md` |
 

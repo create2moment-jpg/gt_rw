@@ -80,14 +80,16 @@ How to integrate: [../integration_package/README.md](../integration_package/READ
 
 ## Later
 
-### 7. Feature-map explorer tab ⬜
+### 7. Feature-map explorer tab ✅ synthetic (2026-12-06, `6828604`, features/feature_maps.md); real capture ⛔ B1
 - **Scope:** the `fm.*` norm maps per sensor with image and BEV overlays, channel selection (needs full-level capture with channel subsets), and a multiscale comparison.
+- **Done:** Feature maps tab (overlay, map only, Δ previous frame, multiscale, stats, BEV contrast in GT vs background, sequence chart) and `/api/x/featuremaps/`.
+- **Open:** channel selection needs a capture change (channel subsets); not built.
 
 ### 8. Denoising explorer ⬜
 - **Scope:** training-mode capture (DN groups, noisy boxes, DN predictions, matching), plus a tab comparing noisy input with predictions.
 - **Note:** this needs the capture adapter extended to training-mode forward passes without optimizer steps.
 
-### 9. Training diagnostics ⬜
+### 9. Training diagnostics ✅ (through W15 loss balancing and W27 training probe; features/training_and_loss.md, features/training_timeline.md)
 - **Scope:** parse Lightning CSV logs / captured training steps for loss components, UW sigmas, gradient norms and LR schedule. It also visualises F-04 (warmup).
 
 ### 10. Dataset-level error discovery ⬜
@@ -180,7 +182,7 @@ How to integrate: [../integration_package/README.md](../integration_package/READ
 ### W17. Rerun export (optional) ⬜
 - **Scope:** export a frame range of a bundle to Rerun (.rrd) for raw 3D viewing; the own GUI stays primary (design §6).
 
-### W8. Data clean-up (backlog, owner request 2026-11-29) ⬜
+### W8. Data clean-up (backlog, owner request 2026-11-29) 🟡 label-quality tooling done on synthetic 2026-12-06 (features/label_quality.md: Insights → Label review, 5 new studies, `--label-defects`); open: ranking on a real dataset version, the decision record, manual-vs-auto noise, sensor-data defects
 - **Scope:**
   - **Label quality:** duplicate or ghost boxes (extend the existing `sign_bridge_ghosts` filter idea), inconsistent class or size along tracks, track-ID breaks.
   - **Manual vs auto label noise:** 5% manual / 95% auto in training; find auto-label errors by disagreement with manual labels and the model.
@@ -282,7 +284,7 @@ Fixed cache folder, RAM/disk budgets, prefetch, Resources tab; captures write in
 ### W25. Settings: every tool parameter in one place ✅ (features/settings.md)
 Settings registry + Settings tab: theme, plot/performance (max points, decimation, filters), camera rectified-to-pinhole view from calibration, evaluation thresholds, local AI, resource budgets.
 
-### W26. Diagnostics panel ✅ (features/diagnostics.md); W29 advisories panel open
+### W26. Diagnostics panel ✅ (features/diagnostics.md); Server guard section ✅ 2026-12-06 (`502f84b`)
 Live health checks (backend, extensions, runs, real-data sanity, resources, performance, frontend errors, AI endpoint, integrity, running captures), one-click self-test, diagnostics export, header status dot.
 
 ### W27. Training probe: see the learning process 🔵
@@ -290,13 +292,13 @@ Probe set evaluated at checkpoints / every N steps via the capture adapter (rank
 
 ## GPU use (owner questions 2026-11-30)
 
-### W28. Saved head inputs ("eval and save feature maps") 🟢 save + head-only re-run built 2026-12-04 (features/head_only_rerun.md); A6000 parity check pending; open: feature-map viewer, What-if reading saved inputs instead of recomputing
+### W28. Saved head inputs ("eval and save feature maps") 🟢 save + head-only re-run built 2026-12-04 (features/head_only_rerun.md); A6000 parity check pending; feature-map viewer ✅ (#7); open: What-if reading saved inputs instead of recomputing
 Capture encoder outputs and the other head inputs (queries, memory state, odometry) for selected frame ranges into the cache (fp16), so head recompute (What-if, ablations, attribution, DN) is instant and repeatable after restarts, feature maps can be viewed, and head variants can be compared on identical encoder features. Checkpoint download and dataset selection reuse the Loomy browser's code on the model machine (no duplication). Size per frame to be measured by the GPU validation script.
 
-### W29. GPU-aware head replay and hardware profiles 🟢 backend + model server + Resources GPU / guard card (2026-12-04); Diagnostics advisories panel open
+### W29. GPU-aware head replay and hardware profiles 🟢 backend + model server + Resources GPU / guard card (2026-12-04); Diagnostics Server guard panel ✅ 2026-12-06 (`502f84b`, also fixes the tray's Pin payload)
 VRAM as a managed tier in the ResourceRegistry (GPU → pinned host RAM → disk cache, clear-VRAM action); batched ablation replay (all variants of a detection in one forward); bf16/fp16 autocast and optional torch.compile / CUDA graphs with fp32 equivalence checks; auto-detected hardware profile (VRAM → resident frames, replay batch size, precision). Targets: A6000 48 GB (model server + workbench host) and a 12 GB laptop GPU (head-only replay, browser WebGL).
 
-### W30. Persistent results tier (RAM ↔ SSD/SATA) ⬜ (owner request 2026-11-30; starts after the guard work lands)
+### W30. Persistent results tier (RAM ↔ SSD/SATA) 🟢 built (`5a5e44b`, features/resource_management.md "Persistent results tier"); owner request 2026-11-30
 Expensive computed results (derived point fields, frame contexts, player stats, studies, explain internals/signatures/clusters, trainprobe aggregates) are written to the cache's `derived` namespace on disk (content key = input hash + parameters + code version) and loaded into RAM on demand (mmap on SSD, read-ahead on SATA/HDD). They survive app restarts and stay until the user wipes them in the Resources widget (per run / all, dry-run first); disk quotas + LRU keep it bounded. Today the `derived` namespace exists but is unused: these results live in RAM only.
 
 ### W31. Stage timing and CPU/GPU parallelism 🟡 backend + model server done (2026-11-30); GPU-box verification pending
