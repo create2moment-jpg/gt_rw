@@ -4,14 +4,16 @@
         [--center-tol 0.05] [--json out.json]
 
 Made for the batched capture (run_capture --batch, 2026-12-06): a capture with one frame per forward and one with B
-sequences per forward must give the same detections, up to floating-point noise of batched GPU kernels. Sequences
-are matched by name, frames by their index in the sequence, detections by their query slot. Exit 0 when every
-common frame agrees within the tolerances, 1 when not, 2 when the bundles cannot be read.
+sequences per forward must give the same detections, up to floating-point noise of batched GPU kernels. Frames are
+matched by recording (a batched capture may write a recording cut by a frame gap as "R (part 2)") and source frame
+index, detections by their query slot. Exit 0 when every common frame agrees within the tolerances, 1 when not, 2
+when the bundles cannot be read.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -22,15 +24,24 @@ def _load(path: Path) -> Any:
         return json.load(fh)
 
 
+def recording_of(name: str) -> str:
+    m = re.match(r"^(.*) \(part \d+\)$", name)
+    return m.group(1) if m else name
+
+
 def sequences(run: Path) -> dict[str, dict[int, Path]]:
-    """{sequence name: {frame index: frame json}} of a bundle."""
+    """{recording: {source frame index: frame json}} of a bundle (the frame's index when it has no source index)."""
     man = _load(run / "manifest.json")
     out: dict[str, dict[int, Path]] = {}
     for s in man.get("sequences") or []:
         sid = str(s.get("id"))
-        name = str(s.get("name") or sid)
-        out[name] = {int(f["index"]): run / "frames" / sid / f"{int(f['index']):06d}.json"
-                     for f in s.get("frames") or [] if isinstance(f, dict) and "index" in f}
+        frames = out.setdefault(recording_of(str(s.get("name") or sid)), {})
+        for f in s.get("frames") or []:
+            if not (isinstance(f, dict) and "index" in f):
+                continue
+            path = run / "frames" / sid / f"{int(f['index']):06d}.json"
+            src = _load(path).get("source_frame_idx")
+            frames[int(src) if isinstance(src, int) else int(f["index"])] = path
     return out
 
 

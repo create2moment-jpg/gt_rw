@@ -340,7 +340,9 @@ class CaptureHooks:
         if self._slots is not None:
             if b is None:
                 raise ValueError("batched capture: pop_frame(b) needs the batch slot")
-            buf = self._bufs.pop(b, {})
+            if b not in self._bufs:
+                raise RuntimeError(f"batched capture: no hook output for batch slot {b} (slots {self._slots})")
+            buf = self._bufs.pop(b)
         else:
             buf, self._buf = self._buf, {}
         n = buf.get("num_slots")

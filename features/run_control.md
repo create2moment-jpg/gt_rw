@@ -75,7 +75,10 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py`,
   slot; the loader pads the last batches with dummy frames instead of dropping recording tails. Explain, patches,
   the flight recorder and saved head inputs need one frame per forward, so for them the batch size still means
   captures side by side. "How to batch" (advanced) forces one way; `gtdebug_capture.compare_bundles` checks that
-  a batched capture gives the same detections as one frame per forward.
+  a batched capture gives the same detections as one frame per forward (it matches frames by recording and source
+  frame). The loader cuts a recording at frame-index gaps into pieces, and two pieces can run in two slots at the
+  same time: the later piece is then written as its own sequence "R (part 2)". Data workers work with the model
+  batch (the loader builds the batches across workers); a slot going back in its recording stops the capture.
 - **Head-only re-run** (`27_head_replay.sh`): re-runs only the fusion head of a full evaluation that saved its head
   inputs, with fewer queries, a sensor dropped, ego motion off, top-k, … (features/head_only_rerun.md).
 - **Split SHA(s)** on every command that reads Loomy data: only the recordings of those split SHAs (`split_hash` of

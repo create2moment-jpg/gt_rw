@@ -10,7 +10,7 @@ from gtdebug_capture.hooks import CaptureHooks
 
 
 def _state():
-    return {"seen": [], "per_seq": {}, "done": set(), "slot_seq": {}, "slot_last": {}, "total": 0}
+    return rc.new_slot_state()
 
 
 def _args(**kw):
@@ -28,7 +28,7 @@ def test_max_frames_per_sequence_and_a_refilled_slot():
     st, a = _state(), _args(max_frames=2)
     rc.select_slots(st, ["A", "B"], [0, 0], [True, True], a, None, None)
     rc.select_slots(st, ["A", "B"], [1, 1], [True, True], a, None, None)
-    assert {"A", "B"} <= st["done"]
+    assert {"A", "B"} <= st["done"]   # both reached --max_frames
     assert rc.select_slots(st, ["A", "B"], [2, 2], [True, True], a, None, None) == []   # past max_frames
     # slot 1 moves on to C (B ended), slot 0 is still in A's long tail
     assert rc.select_slots(st, ["A", "C"], [3, 0], [True, True], a, None, None) == [(1, "C", 0)]
@@ -45,9 +45,10 @@ def test_named_sequences_and_dummies():
     keep = {"B"}
     assert rc.select_slots(st, ["A", "B"], [0, 0], [True, True], a, keep, None) == [(1, "B", 0)]
     assert not rc.slots_finished(st, a, keep, None)
-    # the loader pads the last batches with dummy frames: B's stream ended
+    # the loader pads the last batches with dummy frames: the slot ended, but without --max_frames the data is
+    # read to the end (another piece of B may still come), as with one frame per forward
     assert rc.select_slots(st, ["A", "B"], [1, 9], [True, False], a, keep, None) == []
-    assert rc.slots_finished(st, a, keep, None)
+    assert not rc.slots_finished(st, a, keep, None)
 
 
 def test_total_frame_cap():
@@ -55,6 +56,26 @@ def test_total_frame_cap():
     assert len(rc.select_slots(st, ["A", "B"], [0, 0], [True, True], a, None, None)) == 2
     assert len(rc.select_slots(st, ["A", "B"], [1, 1], [True, True], a, None, None)) == 1
     assert rc.slots_finished(st, a, None, None)
+
+
+def test_two_pieces_of_one_recording_at_once():
+    """The loader cuts a recording at frame gaps; two pieces can run in two slots at the same time (review of
+    669d57a). The second piece is its own bundle sequence; the recording is not finished because a slot moved on."""
+    st, a = _state(), _args(max_frames=3)
+    assert rc.select_slots(st, ["R", "R"], [0, 50], [True, True], a, {"R"}, None) == [(0, "R", 0), (1, "R (part 2)", 50)]
+    assert rc.select_slots(st, ["R", "S"], [1, 0], [True, True], a, {"R"}, None) == [(0, "R", 1)]   # piece 2 ended
+    assert "R" not in st["done"] and not rc.slots_finished(st, a, {"R"}, None)
+    assert rc.select_slots(st, ["R", "S"], [2, 1], [True, True], a, {"R"}, None) == [(0, "R", 2)]
+    assert rc.slots_finished(st, a, {"R"}, None)   # R's own sequence has its 3 frames
+    assert rc.recording_of("R (part 2)") == "R" and rc.recording_of("R") == "R"
+
+
+def test_a_later_piece_continues_the_recording_when_alone():
+    st, a = _state(), _args()
+    rc.select_slots(st, ["R"], [0], [True], a, None, None)
+    rc.select_slots(st, ["S"], [0], [True], a, None, None)
+    assert rc.select_slots(st, ["R"], [7], [True], a, None, None) == [(0, "R", 7)]   # after the gap, same sequence
+    assert rc.select_slots(st, ["S"], [0], [True], a, None, None) == [(0, "S (part 2)", 0)]   # below what S wrote
 
 
 def test_a_slot_going_back_is_an_error():

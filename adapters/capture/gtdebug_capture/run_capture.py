@@ -586,49 +586,85 @@ class SlotOrderError(RuntimeError):
     """A batch slot went back in its sequence: the temporal model would see frames out of order."""
 
 
+PART_RE = re.compile(r"^(.*) \(part (\d+)\)$")
+
+
+def part_name(recording: str, k: int) -> str:
+    """The bundle sequence name of piece k (>= 2) of a recording (see select_slots)."""
+    return f"{recording} (part {k})"
+
+
+def recording_of(name: str) -> str:
+    """The recording a bundle sequence name belongs to ("R (part 2)" -> "R")."""
+    m = PART_RE.match(name)
+    return m.group(1) if m else name
+
+
 def select_slots(state: dict, names: list[str], idxs: list[int], valid: list[bool], args: argparse.Namespace,
                  keep_names: set[str] | None, keep_count: int | None) -> list[tuple[int, str, int]]:
-    """The (slot, sequence, frame) of one batch to keep, applying the filters per slot (pure: unit-tested).
+    """The (slot, bundle sequence, frame) of one batch to keep, applying the filters per slot (pure: unit-tested).
 
-    ``state``: seen (sequences in the order first reached), per_seq (kept frames), done (sequences ended or at
-    --max_frames), slot_seq / slot_last (per slot), total. Frames that are not kept still went through the model
-    (the batch runs as a whole); they are not written."""
+    The loader cuts a recording into pieces at frame-index gaps and may run two pieces of one recording in two slots
+    at the same time (each piece starts with a memory reset). A piece that starts while another piece of its
+    recording is still running in another slot, or that starts below frames already written, is written as its own
+    bundle sequence "R (part k)" (own frame counter, ego chain and --max_frames budget); otherwise a piece continues
+    the recording's sequence, as with one frame per forward.
+
+    ``state``: seen (recordings in the order first reached), per_seq (kept frames per bundle sequence), done
+    (recordings whose main sequence reached --max_frames), slot_rec / slot_part / slot_last (per slot), parts
+    (pieces per recording), last_src (last source frame per bundle sequence), new_parts (names created), total.
+    Frames that are not kept still went through the model (the batch runs as a whole); they are not written."""
     out: list[tuple[int, str, int]] = []
     for b, (s, i, ok) in enumerate(zip(names, idxs, valid, strict=False)):
-        prev = state["slot_seq"].get(b)
+        prev = state["slot_rec"].get(b)
         if not ok:   # a dummy frame: the slot's stream ended
-            if prev is not None:
-                state["done"].add(prev)
-            state["slot_seq"][b] = None
+            state["slot_rec"][b] = None
+            state["slot_part"][b] = None
             continue
-        if prev is not None and prev != s:
-            state["done"].add(prev)   # the slot moved on to the next recording
-        elif prev == s and i <= state["slot_last"].get(b, -1):
-            raise SlotOrderError(f"batch slot {b}: sequence {s} frame {i} after frame {state['slot_last'][b]}")
-        state["slot_seq"][b], state["slot_last"][b] = s, i
+        if prev == s:
+            if i <= state["slot_last"].get(b, -1):
+                raise SlotOrderError(f"batch slot {b}: sequence {s} frame {i} after frame {state['slot_last'][b]}")
+            part = state["slot_part"][b]
+        else:   # the slot starts a piece of recording s
+            elsewhere = any(r == s for o, r in state["slot_rec"].items() if o != b)
+            last = state["last_src"].get(s)
+            if elsewhere or (last is not None and i <= last):
+                state["parts"][s] = state["parts"].get(s, 1) + 1
+                part = part_name(s, state["parts"][s])
+                state["new_parts"].append(part)
+            else:
+                part = s
+        state["slot_rec"][b], state["slot_part"][b], state["slot_last"][b] = s, part, i
         if s not in state["seen"]:
             state["seen"].append(s)
         if keep_names is not None and s not in keep_names:
             continue
         if keep_count is not None and state["seen"].index(s) >= keep_count:
             continue
-        if args.max_frames is not None and state["per_seq"].get(s, 0) >= args.max_frames:
-            state["done"].add(s)
+        if args.max_frames is not None and state["per_seq"].get(part, 0) >= args.max_frames:
             continue
         mt = getattr(args, "max_total_frames", None)
         if mt is not None and state["total"] >= mt:
             continue
-        state["per_seq"][s] = state["per_seq"].get(s, 0) + 1
+        state["per_seq"][part] = state["per_seq"].get(part, 0) + 1
+        state["last_src"][part] = i
         state["total"] += 1
-        if args.max_frames is not None and state["per_seq"][s] >= args.max_frames:
-            state["done"].add(s)
-        out.append((b, s, i))
+        if args.max_frames is not None and part == s and state["per_seq"][part] >= args.max_frames:
+            state["done"].add(s)   # the recording's own sequence is full (as --max_frames with one frame per forward)
+        out.append((b, part, i))
     return out
+
+
+def new_slot_state() -> dict:
+    return {"seen": [], "per_seq": {}, "done": set(), "slot_rec": {}, "slot_part": {}, "slot_last": {},
+            "parts": {}, "last_src": {}, "new_parts": [], "total": 0}
 
 
 def slots_finished(state: dict, args: argparse.Namespace, keep_names: set[str] | None,
                    keep_count: int | None) -> bool:
-    """Nothing more can be kept: stop reading data."""
+    """Nothing more can be kept: stop reading data. A recording counts as finished when its sequence reached
+    --max_frames (never because a slot moved on: another piece of it may still come); without --max_frames
+    the data is read to the end, as with one frame per forward."""
     mt = getattr(args, "max_total_frames", None)
     if mt is not None and state["total"] >= mt:
         return True
@@ -664,7 +700,7 @@ def iterate_slots(config: Any, args: argparse.Namespace):
             keep_count = int(args.sequences)
         else:
             keep_names = {s.strip() for s in args.sequences.split(",") if s.strip()}
-    state: dict = {"seen": [], "per_seq": {}, "done": set(), "slot_seq": {}, "slot_last": {}, "total": 0}
+    state = new_slot_state()
     cap = getattr(args, "max_wall_s", None)
     t_start = time.monotonic()
     n_seq = keep_count if keep_count is not None else (len(keep_names) if keep_names is not None else None)
@@ -688,11 +724,14 @@ def iterate_slots(config: Any, args: argparse.Namespace):
                                      keep_count)
             except SlotOrderError as e:
                 raise SystemExit(f"batched capture: {e}; run with --batch 1") from e
+            while state["new_parts"]:
+                progress(f"{state['new_parts'].pop(0)}: a piece of a recording cut by a frame gap runs in another "
+                         "batch slot at the same time; written as its own sequence")
             if slots:
                 total = state["total"]
                 if last_report == 0 or (every > 0 and total // every > last_report // every):
                     _b, s, i = slots[-1]
-                    k = list(state["per_seq"]).index(s) + 1
+                    k = state["seen"].index(recording_of(s)) + 1
                     progress(frame_text(total, planned, s, i, k, n_seq, state["per_seq"][s], args.max_frames,
                                         time.monotonic() - t_start) + f" [{len(slots)}/{bsz} slots]")
                     last_report = total
