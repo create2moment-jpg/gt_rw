@@ -1,0 +1,31 @@
+# "m0": mimic the reference's in-process DetectionMetric (docs/ground_truth/deep_dives/DD-07 §5.1) to check this
+# evaluator against an evaluate run (design phase P1). Radial 192 m, ignore regions count as FP, top-256.
+# Use with: contract freeze ... --protocol protocol_m0.toml
+schema = "gtbench.protocol"
+
+top_k = 256
+score_floor = 5e-5
+operating_score = 0.3
+ignore_policy = "fp"
+
+match_distances_m = [0.5, 1.0, 2.0, 4.0]
+tp_error_distance_m = 2.0
+min_recall = 0.1
+min_precision = 0.1
+tied_scores = "ordered"     # later frames and boxes first, like the reference
+
+[range]
+mode = "radial"
+r_max_m = 192.0
+radial_bins_m = [0.0, 20.0, 40.0, 60.0, 80.0, 100.0, 120.0, 150.0, 192.0]
+
+# Subclass label ids, mapped to the parent class for GT and predictions, as the reference metric does
+# (MM/common/data/dyo_label_utils.py: DyoLabelClasses and SUBCLASS_TO_PARENT_MAPPING; a watched file).
+[subclass_parents]
+id_5 = "LargeVehicle"     # Bus
+id_6 = "LargeVehicle"     # Truck
+id_7 = "LargeVehicle"     # Train
+id_8 = "LargeVehicle"     # OtherLargeVehicle
+id_9 = "RidableVehicle"   # Bicycle
+id_10 = "RidableVehicle"  # Motorbike
+id_11 = "RidableVehicle"  # OtherRidableVehicle

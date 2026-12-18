@@ -40,6 +40,7 @@ What the GT Research Workspace can do for you, and where to read how. One page p
 | Diagnostics | Is everything healthy (backend, extensions, runs, real-data sanity, resources, latency, integrations, guard, this browser)? Self-test, advisories, export for a bug report | ✅ | [diagnostics.md](diagnostics.md) |
 | Feature maps | How do the encoder feature-map norms (`fm.*`) look per sensor, inside objects vs background, frame to frame and across scales? | ✅ synthetic; real capture ⛔ B1 | [feature_maps.md](feature_maps.md) |
 | Label review | Which GT labels look wrong (duplicates, ghosts with no sensor evidence, class flips, size jumps, track breaks), ranked with evidence and CSV export? | ✅ synthetic; real labels not validated | [label_quality.md](label_quality.md) |
+| Model benchmark | How does the offline GT model compare with an outside model on the same frames, labels and rules (also at the label-emission score threshold), and is that comparison still valid? Command line | 🟡 synthetic + real test labels; no model capture or outside model yet | [modelbench.md](modelbench.md) |
 | Denoising explorer | (see backlog) | ⬜ | `roadmap/BACKLOG.md` item 8 |
 
 ## Data capture (runs next to the model)

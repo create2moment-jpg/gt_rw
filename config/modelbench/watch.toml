@@ -1,0 +1,25 @@
+# Reference files that define comparability of GT-model results, relative to the reference root ('/' separators).
+# `contract freeze` hashes them; any later change is drift until reviewed (`contract acknowledge`) or a new contract
+# is frozen. Online 1v5r configs are deliberately not listed (offline GT model only).
+files = [
+  # labels, geometry, task and GT model configuration
+  "xtorch_usecases/src/xtorch_usecases/multimodal/common/data/dyo_label_utils.py",
+  "xtorch_usecases/src/xtorch_usecases/multimodal/configs/geometry.py",
+  "xtorch_usecases/src/xtorch_usecases/multimodal/configs/model/sparse_detection_temporal/task_config.py",
+  "xtorch_usecases/src/xtorch_usecases/multimodal/configs/model/sparse_detection_temporal_ground_truth/model.py",
+  "xtorch_usecases/src/xtorch_usecases/multimodal/configs/model/sparse_detection_temporal_ground_truth/definitions.py",
+  "xtorch_usecases/src/xtorch_usecases/multimodal/configs/model/sparse_detection_temporal_ground_truth/data_filters.py",
+  # which boxes become ground truth
+  "xtorch_usecases/src/xtorch_usecases/multimodal/tasks/sparse_detection/data_converter.py",
+  "xtorch_usecases/src/xtorch_usecases/multimodal/tasks/sparse_detection/gt_filter.py",
+  "xtorch_usecases/src/xtorch_usecases/multimodal/tasks/sparse_detection/autolabel_filter/sign_bridge_ghosts_in_training.json",
+  # detection metric
+  "xtorch_usecases/src/xtorch_usecases/multimodal/tasks/sparse_detection/metrics/access_functions.py",
+  "xtorch_usecases/src/xtorch_usecases/multimodal/tasks/sparse_detection/metrics/detection_matcher.py",
+  "xtorch_usecases/src/xtorch_usecases/multimodal/tasks/sparse_detection/metrics/detection_metric.py",
+  "xtorch_usecases/src/xtorch_usecases/multimodal/tasks/sparse_detection/metrics/detection_metric_utils.py",
+  "xtorch_extensions/src/xtorch_extensions/metrics/tracking/attribute_evaluation.py",
+  # offline evaluation configs (the online ones are not run for GT, DD-07 §0.2)
+  "evil/src/evil/config/configs/prototypes/dynamic_objects/offline_ground_truth.yml",
+  "xtorch_usecases/src/xtorch_usecases/multimodal/configs/combined_metrics/offline/box3d_ground_truth.yml",
+]
