@@ -183,6 +183,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="auto = the model batch when the capture allows it, else processes; model / processes force")
     a = ap.parse_args(own)
     value = str(a.parallel).strip().lower()
+    if option(cap, "--source") == "scene" and value != "1":
+        raise SystemExit("--source scene runs one capture (one temporal stream, one reader worker): use --parallel 1")
     if a.mode != "processes" and value != "1":
         why = model_batch_blockers(cap)
         if not why:

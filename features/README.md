@@ -47,6 +47,7 @@ What the GT Research Workspace can do for you, and where to read how. One page p
 | Feature | Answers the question | Status | Page |
 |---|---|---|---|
 | Model capture | How do I record a real model run (predictions + internals) for the workbench? | 🟡 needs a GPU validation run | [model_capture.md](model_capture.md) |
+| Model run on raw recordings | How do I run the model on a `.scene` recording without a Loomy dataset (no ground truth)? | 🟡 built, needs an A6000 run | [model_capture.md](model_capture.md#raw-recordings-without-loomy---source-scene-decision-0005-w37-0-not-yet-run-on-a-real-recording) |
 | Capture equivalence check | Does capturing change the model's outputs? | 🟡 | [model_capture.md](model_capture.md#equivalence-check) |
 | GT-only capture | Can I look at real scenes, GT boxes and calibration without a checkpoint or GPU? | ⬜ | [gt_only_capture.md](gt_only_capture.md) |
 | Synthetic runs | Can I try the tool without any model or data? | ✅ | [synthetic_runs.md](synthetic_runs.md) |

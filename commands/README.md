@@ -108,6 +108,7 @@ Loomy reads the paths of the config you name (`--config-name` / `SENSOR_CONFIG`)
 | `61_workbench_validation.sh [gpuval_<id>]` | nothing | Opens the captures of the newest (or a given) validation run in the workbench, also while it is still running |
 | `55_fix_bundle_classes.sh <run id>` | nothing | Repairs GT class ids in an already exported run (the "422 schema_error gt[i].cls" message) |
 | `56_bundle_check.sh [<bundle or gpuval_ folder>]` | nothing | Checks every frame of capture bundles with the workbench's schema rules ("SchemaError", validation S2 `open_cap_*`); default: the captures of the newest validation. Result in log.txt; send log.txt, bundle_check.json and *_frame_head.txt from its run folder |
+| `18_scene_probe.sh` | model env (no checkpoint, no GPU) | What the reference's sequence reader finds in a raw `.scene` recording (`EVAL_SCENE=/abs/fake_scene_001.scene`): cameras, radars, lidars, odometry source, frame count, raw radar field names of the first frames. Prints `GTDEBUG_SCENE_PROBE {json}`; run it before `25_eval_capture.sh` with `EVAL_DATA=scene` (W37-0, decision 0005; needs `chmod +x` / `git update-index --chmod=+x` once) |
 | `60_workbench.sh` | nothing | Starts the workbench. Open the Sensor Player tab and pick the exported run. Prints the SSH command for laptop viewing |
 
 ## Local mirror of remote data: download once, evaluate many times (W33 step 4)
@@ -155,7 +156,7 @@ does. Options, in `env.local.sh`, on the command line or in the Run Control form
 |---|---|---|
 | `EVAL_CONFIG` | 1v5r trifocal | config; `*ground_truth*` configs use `GT_CHECKPOINT_PATH` |
 | `EVAL_CHECKPOINT_PATH` | `TRIFOCAL_CHECKPOINT_PATH` / `GT_CHECKPOINT_PATH` | checkpoint |
-| `EVAL_DATA` | `remote` | `remote` (the config's `dataset_basepath`), `local` (`local_dataset_basepath`, or `LOCAL_DATA_ROOT`) or `mirror` (a copy made by `16_mirror_split.sh`; `MIRROR_DIR` or the newest matching one) |
+| `EVAL_DATA` | `remote` | `remote` (the config's `dataset_basepath`), `local` (`local_dataset_basepath`, or `LOCAL_DATA_ROOT`), `mirror` (a copy made by `16_mirror_split.sh`; `MIRROR_DIR` or the newest matching one) or `scene` (raw `.scene` recordings, no Loomy, no ground truth: see below) |
 | `EVAL_SPLIT` | `TEST` | split (local test data: `TINY_VAL`) |
 | `EVAL_SEQUENCES`, `EVAL_FRAMES` | 1, 20 | sequences (number or names) and frames per sequence |
 | `EVAL_LEVEL` | `explain` | `explain` records everything the FP Backtrace needs; `detailed` / `standard` are smaller |
@@ -177,6 +178,20 @@ that 0 and N workers give identical bundles in S2).
 ```sh
 EVAL_SEQUENCES=3 EVAL_FRAMES=40 SPLIT_SHA=a1b2c3d sh commands/25_eval_capture.sh
 ```
+
+### Raw recordings without Loomy: `EVAL_DATA=scene` (W37-0, decision 0005)
+```bash
+EVAL_SCENE=/abs/path/fake_scene_001.scene sh commands/18_scene_probe.sh          # look first
+EVAL_DATA=scene EVAL_SCENE=/abs/path/fake_scene_001.scene EVAL_FRAMES=40 sh commands/25_eval_capture.sh
+```
+`EVAL_SCENE` (required, absolute path of one `.scene` or of a YAML scene list), `EVAL_SCENE_ROOT`, `EVAL_SCENE_START`,
+`EVAL_SCENE_EVERY_N`, `EVAL_SYSCAL`, `EVAL_ODOM_SOURCE` (auto | autobox | imu_gt_trajectory | flexray | getk),
+`EVAL_RADAR_SOURCE` (hdf5 | getk), `EVAL_MOCK_CALSTORAGE=1`, `EVAL_CAMERA_TIMESYNC=1`, `EVAL_CAMERA_CONTEXT` (A | B | none),
+`EVAL_RADAR_DEBUG=1` (MI-T-01: raw radar fields beside the points; turns `EVAL_POINTS` on). `EVAL_SEQUENCES` empty = every
+scene of the list. `EVAL_SPLIT`, `SPLIT_SHA` and `LOCAL_DATA_ROOT` are not used. The run has one capture and one data
+worker (`EVAL_PARALLEL` and `EVAL_WORKERS` are forced, with a note), and level `explain` runs as `detailed` (there is no
+ground truth for matching). The what-if server (`26_live_server.sh`) refuses `EVAL_DATA=scene`.
+`features/model_capture.md` has the A6000 checklist.
 
 ## Head-only recompute: the What-if model server
 

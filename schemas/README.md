@@ -170,6 +170,7 @@ All additions are **optional**. Writers set `schema_version: "1.1.0"`. Readers a
 **Memory selection:** `memory_selected_slots` (frame) has length `memory_size`; memory slot j of the next frame is `memory.start + j`.
 
 ### `manifest.source` additions
+- `data` (capture 0.6.0, runs on raw recordings, decision 0005): `{"kind": "scene", "gt": false, "origin": "config|trifocal_builder|mono_default", "odometry_source", "radar_source", "camera_context", "camera_timesync", "mock_calstorage", "syscal_sha256", "radar_debug_fields": null|"auto"|[names], "scenes": [{"id", "file", "index_sha256", "start_frame_id", "num_frames", "every_n_frames"}]}`. `gt: false` means the run has no labels at all: the backend summary returns `has_gt: false` with `null` TP / FP / FN, precision / recall and calibration precision, empty FP hypotheses and worst frames, and only the detection counts (`totals.detections`, `per_class[].detections`); GT studies are skipped and matching is unavailable. A `--no-model` export of a recording carries the same block. Absent for Loomy runs (`split` is `null` for scene runs).
 - `task_id`
 - `unsupported_tasks`: `[{"task_id", "reason"}]`
 - `profile`: the name of the capture profile that supplied `notes`
@@ -214,6 +215,7 @@ All additions are **optional** (minor bump). Writers that add sensor points set 
 ### Tensors
 | Name | dtype | Shape | Meaning |
 |---|---|---|---|
+| `s0.radar.debug` | f32 | [K, D] | optional (MI-T-01, `--radar-debug-fields`): the raw radar fields the model does not use, one row per row of `s0.radar.points` (same order); the names are `debug_fields` of the sensor spec (fixed by the first frame; frames with another field set carry no debug tensor and are counted in `debug_frames_dropped`), the tensor name is `debug_tensor`; raw values are cast to f32 |
 | `s0.<sensor>.points` | f32 (or f16) | [K, F] | K real points (loader padding removed), F = `len(fields)`; NaN = missing value (e.g. the Loomy lidar `delta_t`, F-58) |
 | `synthetic.s0.<sensor>.points.tag` | u8 | [K] | synthetic runs only: what produced each point (`manifest.synthetic.point_tags`); for testing hints |
 

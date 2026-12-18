@@ -400,7 +400,10 @@ def real_data_run(run: Any) -> list[dict]:
                      "ego motion present" if ego else f"no ego motion in {seq}/{ix}" + ("" if radar else " (not needed: no radar points)"),
                      None if ego or not radar else "Doppler compensation and static-world curves need ego motion (Loomy ego / odometry)"))
     has_gt = any(run.frame(s, i).get("gt") for s, i in _sample_frames(run)[:6])
-    nogt = "nogt" in rid.lower() or (run.manifest.get("source") or {}).get("has_gt") is False
+    from ..explain.common import declares_no_gt
+
+    nogt = ("nogt" in rid.lower() or (run.manifest.get("source") or {}).get("has_gt") is False
+            or declares_no_gt(run.manifest))
     out.append(check(f"real.{rid}.gt", "real_data", f"{rid}: ground truth", OK if has_gt or nogt else WARN,
                      "GT boxes present" if has_gt else "no GT in the sampled frames" + (" (a GT-less run)" if nogt else ""),
                      None if has_gt or nogt else "TP / FP / FN need GT: export with labels"))

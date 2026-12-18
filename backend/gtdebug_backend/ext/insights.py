@@ -483,8 +483,13 @@ def run_context_text(app, run_key: str) -> dict:
 def summary_text(app, run_key: str, params: Params) -> dict:
     from ..summary import run_summary
     s = run_summary(app.store.get(run_key), params)
-    return {k: s[k] for k in ("params", "per_class", "totals", "fp_hypotheses", "unavailable_hypotheses")} | \
+    out = {k: s[k] for k in ("params", "per_class", "totals", "fp_hypotheses", "unavailable_hypotheses")} | \
         {"worst_frames": s["worst_frames"][:5]}
+    # a run without ground truth (raw recording) has null TP/FP/FN: say so, so the reader does not guess
+    for k in ("has_gt", "no_gt_label"):
+        if k in s:
+            out[k] = s[k]
+    return out
 
 
 def selection_evidence(app, run_key: str, sel: dict, params: Params) -> dict:

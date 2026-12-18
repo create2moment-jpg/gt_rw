@@ -51,7 +51,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import CAPTURE_CODE_VERSION, safety
+from . import CAPTURE_CODE_VERSION, safety, scene_source
 from .bundle_writer import BundleWriter
 from .explain import EXPLAIN_LEVEL, SCHEMA_VERSION_EXPLAIN, effective_level, flags_from_args
 from .hooks import LEVELS, level_rank
@@ -192,10 +192,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     from . import cameras as _cameras
     from . import patches as _patches
     from . import recorder as _recorder
+    from . import scene_source as _scene
 
     _recorder.add_cli(p)
     _patches.add_cli(p)
     _cameras.add_cli(p)
+    _scene.add_cli(p)   # --source scene: raw .scene recordings, no Loomy (decision 0005)
     return p.parse_args(argv)
 
 
@@ -203,6 +205,8 @@ def batch_blockers(args: argparse.Namespace) -> list[str]:
     """Why this capture cannot run several frames per forward (empty = it can). These parts replay or keep state
     for one frame / one sequence at a time; run_parallel runs several processes for them instead."""
     out: list[str] = []
+    if getattr(args, "source", "loomy") == "scene":
+        out.append("--source scene: a scene is one temporal stream (batch size 1)")
     if getattr(args, "no_model", False):
         out.append("--no-model (sensor export, no model)")
     if flags_from_args(args).any():
@@ -323,20 +327,25 @@ def build_config(args: argparse.Namespace, run_dir: Path, reference: Path) -> tu
         config = ov.override(config)
     notes.append(f"run_mode: {run_mode.value} ({'override applied' if ov is not None else 'no override registered'})")
 
-    dotlist = ["loomy_data_config.use_local_dataset=True"]
-    if args.data_root:
+    scene = scene_source.is_scene(args)
+    # a scene run reads no Loomy dataset: no local-dataset switch and no data paths (decision 0005)
+    dotlist = [] if scene else ["loomy_data_config.use_local_dataset=True"]
+    if args.data_root and not scene:
         dotlist.append(f"loomy_data_config.local_dataset_basepath={args.data_root}")
-    if args.dataset_name:
+    if args.dataset_name and not scene:
         dotlist.append(f"loomy_data_config.local_dataset_name={args.dataset_name}")
     dotlist += list(args.overrides)
     config = OmegaConf.merge(config, OmegaConf.from_dotlist(dotlist))
     notes.append("dotlist overrides: " + " ".join(dotlist))
     config = OmegaConf.to_object(config)
     config.finalize()
-    progress(f"config {args.config_name} built; {describe_data_source(config)}")
+    if scene:
+        progress(f"config {args.config_name} built; data: raw recording (scene source, no Loomy dataset)")
+    else:
+        progress(f"config {args.config_name} built; {describe_data_source(config)}")
     shas = split_shas(args)
     shard = shard_arg(args)
-    if shas or shard:
+    if (shas or shard) and not scene:
         from . import split_filter
 
         note = split_filter.install(config, shas, shard)
@@ -349,6 +358,8 @@ def build_config(args: argparse.Namespace, run_dir: Path, reference: Path) -> tu
     ldc = config.loomy_data_config
     global CONFIG_EVAL_BATCH
     CONFIG_EVAL_BATCH = int(getattr(ldc, "batch_size_val", 0) or 0) or None
+    if scene:
+        return _finish_scene_config(config, args, run_dir, notes, ldc)
     bsz = max(1, int(getattr(args, "batch", 1) or 1))
     notes.append(f"config eval batch_size_val: {CONFIG_EVAL_BATCH}; this capture: {bsz} frame(s) per forward"
                  + (" (one sequence per batch slot)" if bsz > 1 else ""))
@@ -374,6 +385,26 @@ def build_config(args: argparse.Namespace, run_dir: Path, reference: Path) -> tu
         raise SystemExit(f"local dataset {data_path} is inside the reference; copy it into the workspace and pass "
                          "--data_root, or pass --allow_data_read_from_reference (read-only, verify integrity after)")
 
+    with open(run_dir / "_env" / "composed_config.yaml", "w", encoding="utf-8") as fh:
+        fh.write(OmegaConf.to_yaml(OmegaConf.structured(config), resolve=True))
+    return config, notes
+
+
+def _finish_scene_config(config: Any, args: argparse.Namespace, run_dir: Path, notes: list[str], ldc: Any) -> tuple[Any, list[str]]:
+    """The scene branch of :func:`build_config`: the eval-path adjustments that do not touch a Loomy dataset.
+
+    ``loomy_data_config.batch_size_val`` stays 1: the temporal training module sizes its state from it and the scene
+    batches have batch size 1 (sequence_runner_helpers.py:70). Debug data logging off, as the runner does (:184)."""
+    from omegaconf import OmegaConf
+
+    if ldc is not None:
+        ldc.batch_size_val = 1
+    config.enable_debug_data_logging = False
+    config.eval_config.eval_onnx_model_file = None
+    config.eval_config.qnn_backend = None
+    config.eval_config.eval_torch_model = True
+    notes.append("data source: raw recording (scene), read by the reference sequence-runner reader; no Loomy dataset, "
+                 "no ground truth; batch 1, one datamodule per scene (decision 0005)")
     with open(run_dir / "_env" / "composed_config.yaml", "w", encoding="utf-8") as fh:
         fh.write(OmegaConf.to_yaml(OmegaConf.structured(config), resolve=True))
     return config, notes
@@ -486,6 +517,10 @@ def setup_determinism(config: Any, deterministic: bool) -> None:
 
 def iterate_batches(config: Any, args: argparse.Namespace):
     """Yield (seq_name, source_frame_idx, batch) in loader order, applying sequence/frame filters."""
+    if scene_source.is_scene(args):   # raw recordings: one datamodule per scene (scene_source.py)
+        yield from scene_source.iterate_scene_batches(config, args,
+                                                      sidecar_sink=getattr(args, "radar_debug_sink", None))
+        return
     from xcontract.data.definitions.inputs import InputDataId
     from xcontract.data.definitions.usage import ValueKey
     from xtorch_usecases.multimodal.modules.data import get_data_module
@@ -943,6 +978,9 @@ def frame_record(raw: dict, gt: list[dict], ego_pose: list | None, level: str, s
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     probe = bool(getattr(args, "print_eval_batch", False))   # run_parallel --parallel auto: config only, then exit
+    scene_problems = scene_source.scene_args_problems(args)
+    if scene_problems:
+        raise SystemExit(("--source scene: " if scene_source.is_scene(args) else "") + "; ".join(scene_problems))
     if args.no_model and not probe:  # sensor export through the data module only (no checkpoint, no hooks)
         from .sensor_export import export_main
         return export_main(args)
@@ -993,6 +1031,13 @@ def main(argv: list[str] | None = None) -> int:
         print("GTDEBUG_EVAL_BATCH " + json.dumps({"batch_size_val": CONFIG_EVAL_BATCH,
                                                   "config_name": args.config_name}), flush=True)
         return 0
+    scene_plan = None
+    if scene_source.is_scene(args):   # validate the scenes now (before the model loads); data_formats errors too
+        scene_plan = scene_source.ensure_plan(config, args, reference)
+        notes.append(f"scene source ({scene_plan.origin} data config): {len(scene_plan.specs)} scene(s): "
+                     f"{[s.scene_id for s in scene_plan.specs][:10]}")
+        if scene_plan.radar_debug is not None:
+            args.radar_debug_sink = scene_source.SidecarHolder()
     notes.append(f"attention capture: {attention_mode(args)}; tracer env: {sorted(extra_env)}")
     setup_determinism(config, args.deterministic)
     module, sd_tasks, backend = build_inference_module(config)
@@ -1079,11 +1124,12 @@ def main(argv: list[str] | None = None) -> int:
                 "reference_baseline_manifest_sha256": (latest_baseline_manifest_sha256(layout.config_root)
                                                         if layout.config_root else None),
                 "capture_level": args.level,
-                "split": args.split,
+                "split": None if scene_plan is not None else args.split,
                 "split_shas": split_shas(args) or None,
                 "shard": getattr(args, "shard", None),
                 "capture_code_version": CAPTURE_CODE_VERSION,
                 "notes": "",
+                **({"data": scene_source.scene_provenance(scene_plan, args)} if scene_plan is not None else {}),
             },
         )
         for n in notes:
@@ -1121,7 +1167,8 @@ def main(argv: list[str] | None = None) -> int:
                                      "config_name": args.config_name, "checkpoint": args.checkpoint,
                                      "checkpoint_sha256": ckpt_sha, "split": args.split,
                                      "overrides": list(args.overrides), "level": args.level,
-                                     "data_root": args.data_root, "dataset_name": args.dataset_name},
+                                     "data_root": args.data_root, "dataset_name": args.dataset_name,
+                                     "data_source": scene_source.source_of(args)},
                                fp16=bool(getattr(args, "head_inputs_fp16", False))).register()
         caps[saver_tid]["writer"].add_note(
             "head inputs saved per frame (head_inputs/): head-only re-runs with commands/27_head_replay.sh")
@@ -1145,6 +1192,7 @@ def main(argv: list[str] | None = None) -> int:
     slot_seq: dict[int, str] = {}   # per batch slot: its current sequence
     ego_missing_noted = False
     sensor_specs: dict[str, Any] = {}
+    debug_holder = getattr(args, "radar_debug_sink", None)
     if bsz > 1:
         for c in caps.values():
             c["writer"].add_note(f"batched capture: {bsz} sequences per forward (one per batch slot); timing lines "
@@ -1199,13 +1247,16 @@ def main(argv: list[str] | None = None) -> int:
                     ego_fields: dict | None = None
                     ego_checks: dict = {}
                     pindex, kinds, clouds = None, {}, {}
+                    debug_out: dict = {}
                     if with_points:
                         from .points import PointIndex
                         from .sensor_export import batch_clouds
 
                         clouds = batch_clouds(batch, config, sensor_specs,
                                               lambda n: [c2["writer"].add_note(n) for c2 in caps.values()],
-                                              args.max_lidar_points, args.lidar_dtype if keep_points else "f32", b=b)
+                                              args.max_lidar_points, args.lidar_dtype if keep_points else "f32", b=b,
+                                              radar_debug=debug_holder.current if debug_holder else None,
+                                              debug_out=debug_out)
                         pindex = {k: PointIndex(v[1]) for k, v in clouds.items()}
                         kinds = {k: sensor_specs[k]["kind"] for k in clouds if sensor_specs.get(k)}
                     sid = seq_ids[seq_name]
@@ -1227,6 +1278,8 @@ def main(argv: list[str] | None = None) -> int:
                             if not ts and ego_fields.get("ego_motion"):
                                 ts = int(ego_fields["ego_motion"]["timestamp_ns"])
                         if n_frames == 0:
+                            for dn in (debug_holder.notes if debug_holder is not None else []):
+                                writer.add_note(dn)
                             c["temporal"] = int(raw.get("num_memory", 0)) > 0
                             writer.update_model(**model_fields(config, args, tid, c["task"], hooks, raw, profile_notes))
                             if rcfg.enabled or pcfg.enabled:
@@ -1263,6 +1316,10 @@ def main(argv: list[str] | None = None) -> int:
                             frame["capture_checks"]["cameras"] = cam_checks
                         if keep_points:  # schema 1.2 sensor tensors next to the model's (Sensor Player)
                             tensors.update(point_tensors(clouds))
+                            if debug_out:   # MI-T-01: raw radar fields next to s0.radar.points (display only)
+                                from .sensor_export import debug_tensors
+
+                                tensors.update(debug_tensors(debug_out))
                             frame["sensor_stats"] = {"points": {k: len(v[1]) for k, v in clouds.items()}}
                         idx = c["counters"].get(sid, 0)
                         c["counters"][sid] = idx + 1
@@ -1316,6 +1373,12 @@ def main(argv: list[str] | None = None) -> int:
                 c["writer"].update_model(sensors=[v for v in sensor_specs.values() if v])
             c["cameras"].finish_notes()
             c["writer"].add_note(f"frames captured: {n_frames} in {time.time() - t0:.1f}s")
+            if debug_holder is not None:
+                c["writer"].add_note(
+                    f"radar debug fields (MI-T-01): {debug_holder.frames_with_fields} of {debug_holder.frames} frames "
+                    "carried raw radar fields beyond the model's"
+                    + ("" if debug_holder.frames_with_fields else " (the raw radar dict has none, or the names asked "
+                       "for are not in it: run commands/18_scene_probe.sh); s0.radar.debug not written"))
             if timer.frames:
                 c["writer"].add_note(timer.summary_text())
                 with contextlib.suppress(OSError):

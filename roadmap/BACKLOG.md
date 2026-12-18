@@ -236,12 +236,17 @@ towards ego and orientation jumps. Analysis, ideas register and protocol:
 [../docs/model_improvement/README.md](../docs/model_improvement/README.md). Every expected effect is a hypothesis.
 
 Work items, in order (IDs from `docs/model_improvement/06_ideas_register.md`):
+0. 🟡 **W37-0 recompute without Loomy** (owner 2026-12-18): `--source scene` / `EVAL_DATA=scene` runs the model on raw
+   `.scene` recordings through the reference's sequence-runner reader, no Loomy dataset, no ground truth (decision
+   0005, `features/model_capture.md`); Run Control has Source = Recording (.scene) and a probe command
+   (`commands/18_scene_probe.sh`). Built and tested with fakes only. A6000 pending: the probe on a real recording,
+   one recording run, and the Loomy-vs-scene parity check in the Compare tab.
 1. ⬜ **Owner check H-VEG-1**: are the MI-04 boxes matched to GT pedestrians? Done when the match share is recorded
    for the owner's clips. If most are unmatched, MI-03 and MI-04 are treated as one issue.
-2. ⬜ **MI-T-01 debug radar fields in model captures**: a sidecar reads the same PCD frame and attaches SNR, the three
-   quality fields, raw `radial_velocity`, the ambiguity interval and the sensor id; the player colours points by them
-   and `box_stats` shows them per box. Done when a test proves bit-identical predictions with and without the
-   sidecar, and the fields show in the Sensor Player on a synthetic run.
+2. 🟡 **MI-T-01 debug radar fields in model captures**: scene path built (`--radar-debug-fields`, tensor
+   `s0.radar.debug`, test proving bit-identical model inputs with and without the sidecar). Still to do: the same
+   for Loomy datasets (a PCD sidecar read), the Sensor Player colouring by these fields and `box_stats` per box, and
+   a check on a real recording. Done when the fields show in the Sensor Player on a synthetic run.
 3. ⬜ **MI-T-02 false-positive miner**: unmatched predictions by class with score, persistence, query origin
    (`slot_type`), radar point count and a tag field (bush / post / spray / unlabelled object ...). Done when about
    50 owner cases are tagged and attributed (camera vs radar via `drop_radar`); results in H-VEG-2 and H-SPRAY-1.
@@ -257,8 +262,10 @@ Work items, in order (IDs from `docs/model_improvement/06_ideas_register.md`):
    first-detection delay for the control set, other false-positive types. Done when it runs on any two runs
    (baseline vs variant) of the same sequences.
 7. ⬜ **MI-T-04 radar filter knobs for a full recompute** (query placement, voxelizer mask; off by default; shipped as
-   an integration change set, not an edit of the reference). Done when a directional result for MI-I-06 / 07 is
-   recorded with the negative-effect report.
+   an integration change set, not an edit of the reference). Hook designed (not built): a `RadarInputFilter` applied
+   in the scene dataset subclass before the model's own point processing, off by default, the chosen variant recorded
+   in `source.data.variant`; it needs the Loomy-vs-scene parity check and MI-T-06 first. Done when a directional
+   result for MI-I-06 / 07 is recorded with the negative-effect report.
 8. ⬜ **New loomy dataset with radar enrichment** (MI-I-09..13) plus hard negatives (MI-I-14), then retrain and
    compare one feature group at a time. Needs the model machine and owner approval; decided after item 5.
 9. ⬜ Model changes (MI-I-15..17) only if items 4-8 leave a gap.

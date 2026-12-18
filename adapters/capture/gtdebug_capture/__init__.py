@@ -10,5 +10,5 @@ EgoMotionData), ``points`` and ``schema14`` (bundle checks), all stdlib except t
 Camera images + calibration from the batch (``cameras``; stdlib list path, torch / torchvision lazily).
 """
 
-CAPTURE_CODE_VERSION = "gtdebug_capture 0.5.0"  # 0.5: camera images + calibration (cameras)
+CAPTURE_CODE_VERSION = "gtdebug_capture 0.6.0"  # 0.6: scene source (decision 0005), radar debug fields; 0.5: camera images + calibration (cameras)
 SCHEMA_VERSION = "1.1.0"

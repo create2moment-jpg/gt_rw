@@ -153,18 +153,31 @@ def _loader_features(config: Any, kind: str) -> list[str] | None:
 
 
 def _to_lists(t: Any) -> list:
-    import torch
-
-    if isinstance(t, torch.Tensor):
+    if hasattr(t, "detach"):   # a torch tensor (duck-typed: the stdlib tests pass nested lists)
         return t.detach().float().cpu().tolist()
     return [list(r) for r in t]
 
 
+def debug_rows(xyz: Iterable[Sequence[float]], debug: Iterable[Sequence[float]]) -> list[list[float]]:
+    """The debug columns of the rows ``real_rows`` keeps (same padding mask, same order)."""
+    return [r[3:] for r in real_rows(xyz, debug)]
+
+
+def debug_tensors(debug_out: dict[str, tuple[list[str], list]]) -> dict[str, tuple]:
+    """``s0.<sensor>.debug`` tensors [K, F] (f32) of one frame from ``batch_clouds(..., debug_out=)``."""
+    return {f"s0.{sid}.debug": ("f32", rows, [len(rows), len(names)]) for sid, (names, rows) in debug_out.items()}
+
+
 def batch_clouds(batch: Any, config: Any, specs: dict, add_note: Any, max_lidar_points: int | None,
-                 lidar_dtype: str = "f32", b: int = 0) -> dict[str, tuple]:
+                 lidar_dtype: str = "f32", b: int = 0, radar_debug: dict | None = None,
+                 debug_out: dict | None = None) -> dict[str, tuple]:
     """{sensor id: (dtype, rows, num_fields)} for every point stream of a batch (padding removed, lidar stride-
     subsampled to ``max_lidar_points``); fills ``specs`` (manifest sensor specs) on first sight. Used by the
-    ``--no-model`` export and by model captures that need points (recorder triggers, feature patches)."""
+    ``--no-model`` export and by model captures that need points (recorder triggers, feature patches).
+
+    ``radar_debug`` (a scene-source sidecar, ``scene_source.split_sidecar``) + ``debug_out``: the radar's raw debug
+    fields, one row per kept radar point (``debug_out[sid] = (field names, rows)``; the spec gets ``debug_fields`` /
+    ``debug_tensor``). The points themselves are not changed."""
     from xcontract.data.definitions.inputs import InputDataId
     from xcontract.data.definitions.usage import ValueKey
 
@@ -188,6 +201,26 @@ def batch_clouds(batch: Any, config: Any, specs: dict, add_note: Any, max_lidar_
                 add_note(note)
             specs[sid] = sensor_spec(sid, kind, names, f"InputDataId.{member}")
         rows = real_rows(xyz, feats)
+        if radar_debug is not None and debug_out is not None and kind == "radar":
+            from .scene_source import sidecar_names
+
+            vals = _to_lists(radar_debug["values"][b])
+            names_d = sidecar_names(radar_debug)
+            if len(vals) != len(xyz) or (vals and len(vals[0]) != len(names_d)):
+                add_note(f"{sid}: radar debug fields do not match the points ({len(vals)} rows vs {len(xyz)}, "
+                         f"{len(names_d)} names); not stored")
+            elif specs[sid].get("debug_fields") not in (None, names_d):
+                # the manifest names the columns once (first frame): a frame with another field set is not stored
+                dropped = specs[sid].get("debug_frames_dropped", 0)
+                if not dropped:
+                    add_note(f"{sid}: the radar debug fields of a frame differ from the first frame's ({len(names_d)} "
+                             f"vs {len(specs[sid]['debug_fields'])} names): such frames are stored without them "
+                             "(count: debug_frames_dropped of the sensor spec)")
+                specs[sid]["debug_frames_dropped"] = dropped + 1
+            else:
+                debug_out[sid] = (names_d, debug_rows(xyz, vals))
+                specs[sid]["debug_fields"] = names_d
+                specs[sid]["debug_tensor"] = f"s0.{sid}.debug"
         mx = max_lidar_points if kind == "lidar" else None
         rows, stride = subsample(rows, mx)
         if stride > 1:
@@ -222,15 +255,24 @@ def export_main(args: Any) -> int:
 
     safety.assert_bytecode_disabled()
     config, notes = build_config(args, run_dir, reference)
+    from .scene_source import ensure_plan, is_scene, scene_provenance
+
+    source: dict[str, Any] = {"kind": "sensor_export", "config_name": args.config_name, "task_id": "sensor_export",
+                              "profile": None, "unsupported_tasks": [], "checkpoint": None,
+                              "checkpoint_sha256": None, "capture_level": "sensors",
+                              "capture_code_version": CAPTURE_CODE_VERSION, "notes": ""}
+    data_block = None
+    if is_scene(args):   # a recording export: say so (source.data.gt false: no precision / recall in the workbench)
+        data_block = scene_provenance(ensure_plan(config, args, reference), args)
+        source["data"] = data_block
+        source["split"] = None
     writer = sensor_writer(run_dir, run_id=run_id, forbidden_roots=[reference, *pythonpath_roots], overwrite=False,
-                          live=bool(getattr(args, "live_progress", False)),
-                          source={"kind": "sensor_export", "config_name": args.config_name, "task_id": "sensor_export",
-                                  "profile": None, "unsupported_tasks": [], "checkpoint": None,
-                                  "checkpoint_sha256": None, "capture_level": "sensors",
-                                  "capture_code_version": CAPTURE_CODE_VERSION, "notes": ""})
+                           live=bool(getattr(args, "live_progress", False)), source=source)
     for n in notes:
         writer.add_note(n)
-    writer.add_note("run_capture --no-model: sensor points as loaded by the config's Loomy data module; no model, "
+    writer.add_note("run_capture --no-model: sensor points as loaded by " +
+                    ("the scene reader (--source scene, no ground truth)" if data_block else "the config's Loomy data module") +
+                    "; no model, "
                     "no detections; ego_pose / ego_motion / rel_ego from the batch EgoMotionData (schema 1.4); "
                     "camera images + calibration from the batch MultiViewFrameData (cameras.py) unless --no-images")
     from . import cameras as cam_mod

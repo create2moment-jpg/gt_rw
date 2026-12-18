@@ -115,10 +115,20 @@ def summary_merge(run: Run, p: Params, partials: list[dict], worst_n: int = 10, 
     per_class = []
     for c in range(nc):
         per_class.append({"cls": c, "name": run.classes[c], "tp": tp[c], "fp": fp[c], "fn": fn[c],
+                          "detections": tp[c] + fp[c],
                           "precision": _ratio(tp[c], tp[c] + fp[c]), "recall": _ratio(tp[c], tp[c] + fn[c])})
     T, F, N = sum(tp), sum(fp), sum(fn)
+    from .explain.common import NO_GT_LABEL, declares_no_gt  # lazy: explain imports this module
+
+    no_gt = declares_no_gt(run.manifest)
+    n_frames = len(frames)
+    if no_gt:   # a recording without labels: every detection would count as an FP; nothing about matching is known
+        for row in per_class:
+            row["tp"] = row["fp"] = row["fn"] = row["precision"] = row["recall"] = None
+        hyp = {}
+        frames = []
     calibration = [{"bin_lo": round(k / NUM_BINS, 2), "bin_hi": round((k + 1) / NUM_BINS, 2), "count": cal_n[k],
-                    "precision": _ratio(cal_tp[k], cal_n[k]),
+                    "precision": None if no_gt else _ratio(cal_tp[k], cal_n[k]),
                     "mean_score": round(cal_sum[k] / cal_n[k], 4) if cal_n[k] else None}
                    for k in range(NUM_BINS)]
     frames.sort(key=lambda f: (-(f["fp"] + f["fn"]), f["seq_id"], f["index"]))
@@ -126,13 +136,16 @@ def summary_merge(run: Run, p: Params, partials: list[dict], worst_n: int = 10, 
         "run_id": run.key,
         "params": {"dist_thr": p.dist_thr, "score_thr": p.score_thr},
         "per_class": per_class,
-        "totals": {"tp": T, "fp": F, "fn": N, "below": below, "ignored": ignored, "gt": n_gt,
-                   "precision": _ratio(T, T + F), "recall": _ratio(T, T + N),
-                   "frames": len(frames), "fp_unexplained": unexplained},
+        "totals": {"tp": None if no_gt else T, "fp": None if no_gt else F, "fn": None if no_gt else N,
+                   "detections": T + F, "below": below, "ignored": ignored, "gt": n_gt,
+                   "precision": None if no_gt else _ratio(T, T + F), "recall": None if no_gt else _ratio(T, T + N),
+                   "frames": n_frames, "fp_unexplained": None if no_gt else unexplained},
+        "has_gt": not no_gt,
+        "no_gt_label": NO_GT_LABEL if no_gt else None,
         "calibration": calibration,
         "calibration_note": "un-thresholded match (score_thr=0) at dist_thr",
         "fp_hypotheses": hyp,
-        "unavailable_hypotheses": unavailable_hypotheses(run),
+        "unavailable_hypotheses": [] if no_gt else unavailable_hypotheses(run),
         "worst_frames": frames[:worst_n],
         "compute_ms": round((time.perf_counter() - t0) * 1000.0, 1),
     }

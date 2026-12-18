@@ -82,7 +82,7 @@ class ApiTests(unittest.TestCase):
         for k in ("per_class", "totals", "calibration", "fp_hypotheses", "worst_frames"):
             self.assertIn(k, s)
         self.assertEqual(len(s["per_class"]), 4)
-        self.assertEqual(set(s["per_class"][0]), {"cls", "name", "tp", "fp", "fn", "precision", "recall"})
+        self.assertEqual(set(s["per_class"][0]), {"cls", "name", "tp", "fp", "fn", "detections", "precision", "recall"})
         self.assertEqual(len(s["calibration"]), 10)
         self.assertEqual(set(s["worst_frames"][0]), {"seq_id", "index", "fp", "fn"})
         s2 = self.get_json("/api/runs/synth_a/summary?score_thr=0.6")

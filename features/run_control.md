@@ -19,6 +19,17 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py`,
   They reach the script as environment variables; values chosen in the form win over `commands/env.local.sh`
   (`GTWB_LAUNCH_VARS` in `commands/_common.sh`), and `env.local.sh` provides the defaults shown in the form.
   "Terminal command" shows the same run as a command to copy.
+- **Source = Recording (.scene)** (W37-0, decision 0005): 'Evaluate a checkpoint' has a fourth Source that runs the
+  model on a raw `.scene` recording (or a YAML list) without a Loomy dataset. Choosing it shows the Recording field
+  (Browse… lists `.scene`, `.yaml`, `.yml` and folders) and, under More options, the reader options (first frame,
+  every n-th frame, syscal JSON, odometry / radar source, mock CalStorage, camera time sync, camera context, raw radar
+  fields); Split and Split SHA are hidden and never sent. Recording is required for this Source (checked in the form and
+  by the backend), and a recording must exist on the model machine. A Recent setup of a recording remembers the
+  Recording path (a missing file greys the row). The What-if model server has no Recording source.
+  **Probe a recording** (Setup and checks) runs `18_scene_probe.sh`: no checkpoint, no GPU, answer line
+  `GTDEBUG_SCENE_PROBE` in the log. A recording run has no ground truth: the Overview shows unmatched detections but no
+  precision / recall (`features/model_capture.md`). Frontend part not run in a browser yet: open
+  `/tests/frontend/index.html?base=/static/`.
 - **Runs survive a workbench restart.** Each run gets its own process group and session; the list is rebuilt from the
   run folders. Stop sends Ctrl-C to the group (a validation still writes its report), SIGTERM after `STOP_GRACE_S`
   (default 20 s), then SIGKILL, and records `exit_code` 143 if the script did not.

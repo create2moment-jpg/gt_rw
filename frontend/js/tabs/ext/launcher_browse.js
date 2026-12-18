@@ -36,7 +36,7 @@ export function openBrowser(o) {
   /** @type {() => void} */ let closeNow = () => {};
   const { api, ctx, param, onPick } = o;
   const mode = browseMode(param.kind) || 'file';
-  const wantsNewest = param.kind === 'file';   // a checkpoint field (not the Python interpreter)
+  const wantsNewest = param.kind === 'file' && !param.browse;   // a checkpoint field (not the Python interpreter, not a recording)
   const dlg = /** @type {HTMLDialogElement} */ (h('dialog', { class: 'lc-dialog lc-browse', 'aria-label': `Choose ${param.label}` }));
   if (typeof dlg.showModal !== 'function') return closeNow;
   const what = String(param.label || param.name).replace(/\s*\(.*\)\s*$/, '');   // "Local data root (empty = ...)" -> "Local data root"
@@ -173,7 +173,7 @@ export function openBrowser(o) {
     if (!opt.more) setNote('loading…');
     /** @type {any} */ let res;
     try {
-      res = await api.browse(path, { sort: 'mtime', dir: 'desc', only: wantsNewest && onlyBox.checked ? 'ckpt' : '', hidden: hiddenBox.checked, offset: opt.more ? nextOffset : 0, limit: PAGE });
+      res = await api.browse(path, { sort: 'mtime', dir: 'desc', only: param.browse ? String(param.browse) : wantsNewest && onlyBox.checked ? 'ckpt' : '', hidden: hiddenBox.checked, offset: opt.more ? nextOffset : 0, limit: PAGE });
     } catch (err) {
       if (my !== seq || closed) return 'stale';
       setNote(/** @type {any} */ (err).message || String(err), true);

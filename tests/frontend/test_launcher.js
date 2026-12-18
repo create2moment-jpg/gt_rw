@@ -315,6 +315,44 @@ export async function register(base) {
     });
   });
 
+  describe('launcher.scene', () => {
+    const sceneCmd = { ...cmd, id: 'eval_capture', params: [P({ name: 'EVAL_CONFIG', kind: 'config' }),
+      P({ name: 'EVAL_DATA', kind: 'choice', choices: ['remote', 'local', 'mirror', 'scene'], default: 'remote' }),
+      P({ name: 'EVAL_SCENE', kind: 'file', when: 'EVAL_DATA=scene', browse: 'scene' }), P({ name: 'EVAL_SCENE_START', kind: 'int', when: 'EVAL_DATA=scene' }),
+      P({ name: 'EVAL_SPLIT', kind: 'split', when: 'EVAL_DATA!=scene' })] };
+    it('a field with when is used only for its Source', () => {
+      const [scene, start, split] = [2, 3, 4].map((i) => sceneCmd.params[i]);
+      expect(L.fieldShown(scene, { EVAL_DATA: 'scene' })).toBe(true);
+      expect(L.fieldShown(scene, { EVAL_DATA: 'remote' })).toBe(false);
+      expect(L.fieldShown(start, {})).toBe(false);
+      expect(L.fieldShown(split, { EVAL_DATA: 'scene' })).toBe(false);
+      expect(L.fieldShown(split, { EVAL_DATA: 'mirror' })).toBe(true);
+      expect(L.fieldShown(P({ name: 'X' }), {})).toBe(true);
+    });
+    it('Recording is required only for Source = Recording; hidden fields are not checked', () => {
+      expect(L.formProblems(sceneCmd, { EVAL_DATA: 'remote', EVAL_SCENE: '', EVAL_SCENE_START: 'abc' }).length).toBe(0);
+      expect(L.formProblems(sceneCmd, { EVAL_DATA: 'scene', EVAL_SCENE: '' }).join()).toContain('Recording is required');
+      expect(L.formProblems(sceneCmd, { EVAL_DATA: 'scene', EVAL_SCENE: '/rec/x.scene', EVAL_SCENE_START: 'abc' }).join()).toContain('whole number');
+      expect(L.formProblems(sceneCmd, { EVAL_DATA: 'scene', EVAL_SCENE: '/rec/x.scene', EVAL_SCENE_START: '10' }).length).toBe(0);
+    });
+    it('a Source change that crosses Recording redraws the form; a malformed rule never hides a field', () => {
+      expect(L.crossesScene('remote', 'scene')).toBe(true);
+      expect(L.crossesScene('scene', 'local')).toBe(true);
+      expect(L.crossesScene('remote', 'local')).toBe(false);
+      expect(L.crossesScene('scene', 'scene')).toBe(false);
+      expect(L.crossesScene(undefined, 'scene')).toBe(true);
+      expect(L.fieldShown(P({ name: 'X', when: 'EVAL_DATA' }), {})).toBe(true);
+      expect(L.fieldShown(P({ name: 'X', when: 'A=b=c' }), {})).toBe(true);
+    });
+    it('the Source panel has a Recording row without a Loomy path', () => {
+      const rows = L.sourceRows(['remote', 'scene'], { state: 'probing' }, 'TEST');
+      const r = rows.find((/** @type {any} */ x) => x.value === 'scene');
+      expect(r.title).toBe('Recording (.scene)');
+      expect(r.detail).toContain('no ground truth');
+      expect(JSON.stringify(L.sourceFields(sceneCmd).choices)).toBe(JSON.stringify(['remote', 'local', 'mirror', 'scene']));
+    });
+  });
+
   describe('launcher.api', () => {
     it('builds urls, sends JSON, maps error envelopes', async () => {
       /** @type {any[]} */ const calls = [];

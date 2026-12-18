@@ -16,7 +16,7 @@ import {
 } from './launcher_setups_logic.js';
 import {
   RUN_FILTERS, filterRuns, fmtSize, progressFrac, relTime, sortRuns, statusCounts,
-  busyGpu, captureChoices, captureMeta, changedParams, configInfo, configOptions, defaultValues, fmtDuration, presetLabel, replacedBy, suggestions, formProblems, groupCommands, initialValues, logLineKind, needsText,
+  busyGpu, captureChoices, captureMeta, changedParams, configInfo, configOptions, crossesScene, defaultValues, fieldShown, fmtDuration, presetLabel, replacedBy, suggestions, formProblems, groupCommands, initialValues, logLineKind, needsText,
   progressText, runElapsed, runOfJob, sourceFields, sourceRows, statusInfo, withJobs,
 } from './launcher_logic.js';
 
@@ -240,10 +240,13 @@ export function mount(root, ctx) {
       v[p.name] = x;
       ts.touched[c.id] = true;
       delete ts.recentNote[c.id];
+      let redraw = false;
       if (sf && p.name === sf.config) {   // a config brings back the Source (and local data root) last used with it (as loomy_browser)
+        const before = v[sf.source];
         const mem = (cat.source_by_config || {})[x];
         if (mem && sf.choices.includes(mem.source)) {
           v[sf.source] = mem.source;
+          redraw = crossesScene(before, mem.source);   // the Recording fields appear / disappear with this Source
           if (mem.source === 'local' && sf.root) {
             v[sf.root] = mem.data_root || '';
             const rootInput = formHost.querySelector(`.lc-field[data-name="${sf.root}"] input`);   // the field is on the page: show it
@@ -253,6 +256,7 @@ export function mount(root, ctx) {
       }
       ts.values[c.id] = { ...v };
       markChanged();
+      if (redraw) { renderForm(); return; }
       if (sf && [sf.config, sf.split, sf.root, sf.sha].includes(p.name)) sourceChanged(c, v, p.name === sf.root || p.name === sf.sha);
     };
     const lockedBy = replacedBy(c, v)[p.name];
@@ -397,12 +401,14 @@ export function mount(root, ctx) {
           h('span', { class: `lc-src-detail tone-${r.tone}` }, r.detail)));
       b.addEventListener('click', () => {
         if (on) return;
+        const redraw = crossesScene(cur, r.value);   // the Recording fields appear / disappear
         v[sf.source] = r.value;
         ts.touched[c.id] = true;
         delete ts.recentNote[c.id];
         ts.values[c.id] = { ...v };
         markChanged();
-        paintSource();
+        if (redraw) renderForm();
+        else paintSource();
       });
       rows.append(b);
     }
@@ -599,6 +605,7 @@ export function mount(root, ctx) {
     if (s.fits === false && s.why) out.push(s.why);
     if (st.checkpoint === 'missing') out.push(`checkpoint no longer exists: ${s.checkpoint}`);
     if (st.data_root === 'missing') out.push(`data folder no longer exists: ${s.data_root}`);
+    if (st.scene === 'missing') out.push(`recording no longer exists: ${s.scene}`);
     if (st.checkpoint === 'unknown' || st.data_root === 'unknown') out.push('could not check (slow disk?)');
     return out;
   };
@@ -622,7 +629,7 @@ export function mount(root, ctx) {
     shown.forEach((s, i) => {
       const lbl = setupLabel(s);
       const why = rowWhy(s);
-      const off = s.fits === false || s.status?.checkpoint === 'missing' || s.status?.data_root === 'missing';
+      const off = s.fits === false || s.status?.checkpoint === 'missing' || s.status?.data_root === 'missing' || s.status?.scene === 'missing';
       const tags = (s.commands || []).map((id) => (cat.commands.find((/** @type {any} */ x) => x.id === id) || { title: id }).title);
       const stop = (/** @type {Event} */ e) => e.stopPropagation();
       const pinBtn = h('button', { type: 'button', class: `lc-rs-pin ${s.pinned ? 'on' : ''}`, tabindex: '-1', 'aria-pressed': s.pinned ? 'true' : 'false',
@@ -693,8 +700,8 @@ export function mount(root, ctx) {
     // (the GT local test data preset reads it)
     const inPanel = (/** @type {any} */ p) => !!sf && !!sf.root && p.name === sf.root && !replacedBy(c, v)[sf.source];
     src = null;
-    const basic = c.params.filter((p) => !p.advanced && !/** @type {any} */ (p).setting && !inPanel(p));
-    const adv = c.params.filter((p) => p.advanced && !inPanel(p));
+    const basic = c.params.filter((p) => !p.advanced && !/** @type {any} */ (p).setting && !inPanel(p) && fieldShown(p, v));
+    const adv = c.params.filter((p) => p.advanced && !inPanel(p) && fieldShown(p, v));
     const dot = c.description.indexOf('. ');
     const lead = dot > 0 ? c.description.slice(0, dot + 1) : c.description;
     const rest = dot > 0 ? c.description.slice(dot + 2) : '';

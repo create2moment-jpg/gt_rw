@@ -10,11 +10,11 @@ import { replacedBy } from './launcher_logic.js';
 /**
  * @typedef {{id: string, config: string, checkpoint: string, checkpoint_role?: boolean, source: string, data_root: string, split: string, split_sha: string,
  *   commands: string[], first_at: number, last_at: number, uses: number, pinned: boolean,
- *   status?: {checkpoint?: string, data_root?: string}, fits?: boolean, why?: string, applies?: string[]}} Setup
+ *   scene?: string, status?: {checkpoint?: string, data_root?: string, scene?: string}, fits?: boolean, why?: string, applies?: string[]}} Setup
  * @typedef {import('./launcher_logic.js').LCommand} LCommand
  */
 
-export const SOURCE_NAMES = /** @type {Record<string, string>} */ ({ remote: 'Azure (remote)', local: 'Local folder', mirror: 'Mirror' });
+export const SOURCE_NAMES = /** @type {Record<string, string>} */ ({ remote: 'Azure (remote)', local: 'Local folder', mirror: 'Mirror', scene: 'Recording (.scene)' });
 const SOURCE_CHOICES = Object.keys(SOURCE_NAMES);
 const CONFIG_RE = /^[A-Za-z0-9_.-]{1,200}$/;
 
@@ -70,6 +70,10 @@ export function applySetup(cmd, values, setup, opts = {}) {
     if (setup.data_root && st.data_root === 'missing') skipped.push({ role: 'data_root', why: 'the folder no longer exists' });
     else put('data_root', setup.data_root);
   }
+  if (r.scene_file && setup.source === 'scene' && setup.scene && effective === 'scene') {
+    if (st.scene === 'missing') skipped.push({ role: 'scene_file', why: 'the recording no longer exists' });
+    else put('scene_file', setup.scene);
+  }
   if (r.split && setup.split) {
     const choices = r.split.choices || [];
     if (!choices.length || choices.includes(setup.split)) put('split', setup.split);
@@ -108,11 +112,13 @@ export function shortenMiddle(path, max = 44) {
 export function setupLabel(s) {
   const src = s.source ? SOURCE_NAMES[s.source] || s.source : '';
   const ck = s.checkpoint ? shortenMiddle(s.checkpoint) : '';
-  const root = s.source === 'local' && s.data_root ? shortenMiddle(s.data_root, 32) : '';
+  const root = s.source === 'local' && s.data_root ? shortenMiddle(s.data_root, 32)
+    : s.source === 'scene' && s.scene ? shortenMiddle(s.scene, 32) : '';
   const text = [s.config, ck, src && root ? `${src}: ${root}` : src].filter(Boolean).join(' · ');
   const full = [`config: ${s.config || '(none)'}`, s.checkpoint ? `checkpoint: ${s.checkpoint}`
     : s.checkpoint_role ? 'checkpoint: (empty: the default of env.local.sh; Load clears the field)' : 'checkpoint: (none: not used by the command)',
     `source: ${src || '(not recorded)'}`, s.source === 'local' ? `data root: ${s.data_root || "(the config's local path)"}` : '',
+    s.source === 'scene' ? `recording: ${s.scene || '(none)'}` : '',
     s.split ? `split: ${s.split}` : '', s.split_sha ? `split SHA: ${s.split_sha}` : ''].filter(Boolean).join('\n');
   return { text: text || '(empty setup)', title: full };
 }

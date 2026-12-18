@@ -18,7 +18,7 @@ Read [PROJECT_RULES.md](PROJECT_RULES.md) before doing anything.
 | `config/` | Workspace config, including the reference project path |
 | `docs/architecture/` | Platform design, operating modes |
 | `docs/research/` | Repository analysis and research reports |
-| `docs/decisions/` | Decision records and proposals to change the reference (need approval) |
+| `docs/decisions/` | Decision records and proposals to change the reference (need approval); 0005: model runs on raw `.scene` recordings without Loomy (`features/model_capture.md`) |
 | `tools/integrity/` | Baseline manifest and verification scripts (stdlib only) |
 | `integrity/manifests/` | Baseline manifests of the reference project |
 | `integrity/reports/` | Verification reports |

@@ -35,7 +35,7 @@ RECENT_MAX = 8                 # recent values per field name
 SETUPS_MAX = 20                # unpinned setups kept (the oldest are dropped)
 SETUPS_PIN_MAX = 10            # pinned setups
 SOURCE_MAX = 200               # configs with a remembered Source
-SOURCES = ("remote", "local", "mirror")
+SOURCES = ("remote", "local", "mirror", "scene")
 MAX_VALUE = 4096               # longest remembered path / value
 MAX_LAST_VALUE = 20000         # longest form value kept under "last" (a JSON list parameter can be long)
 STATUS_BUDGET_S = 1.5          # all existence checks of one setups request together
@@ -57,6 +57,7 @@ class Setup(TypedDict):
     data_root: str        # absolute folder, only for source local ("" = the config's own local path)
     split: str
     split_sha: str
+    scene: str            # absolute path of the recording (.scene / YAML), only for source scene
     commands: list[str]
     first_at: float
     last_at: float
@@ -91,11 +92,14 @@ def empty() -> FormMemory:
     return {"last": {}, "recent": {}, "last_at": {}, "source_by_config": {}, "setups": [], "migrated": {}}
 
 
-def setup_id(config: str, checkpoint: str, source: str, data_root: str, checkpoint_role: bool = True) -> str:
+def setup_id(config: str, checkpoint: str, source: str, data_root: str, checkpoint_role: bool = True,
+             scene: str = "") -> str:
     """The identity of a setup: what it is made of, so using it again finds it again. An empty checkpoint of a
     command with a checkpoint field (the default) is not the same setup as one of a command without."""
     ck = checkpoint or ("default" if checkpoint_role else "none")
     key = "\n".join((config, ck, source, data_root if source == "local" else ""))
+    if source == "scene" and scene:   # appended only here: the ids of the other sources are unchanged
+        key += "\n" + scene
     return hashlib.sha1(key.encode("utf-8"), usedforsecurity=False).hexdigest()[:12]
 
 
@@ -115,7 +119,7 @@ def _clean_setup(raw: object) -> Setup | None:
     if not isinstance(raw, dict):
         return None
     fields: dict[str, str] = {}
-    for k in ("config", "checkpoint", "source", "data_root", "split", "split_sha"):
+    for k in ("config", "checkpoint", "source", "data_root", "split", "split_sha", "scene"):
         s = _str(raw.get(k, ""))
         if s is None:
             return None
@@ -127,12 +131,15 @@ def _clean_setup(raw: object) -> Setup | None:
     uses = raw.get("uses")
     if fields["source"] != "local":
         fields["data_root"] = ""
+    if fields["source"] != "scene":
+        fields["scene"] = ""
     ck_role = True if fields["checkpoint"] else raw.get("checkpoint_role") is True
-    return {"id": setup_id(fields["config"], fields["checkpoint"], fields["source"], fields["data_root"], ck_role),
+    return {"id": setup_id(fields["config"], fields["checkpoint"], fields["source"], fields["data_root"], ck_role,
+                            fields["scene"]),
             "config": fields["config"], "checkpoint": fields["checkpoint"], "checkpoint_role": ck_role,
             "source": fields["source"],
             "data_root": fields["data_root"], "split": fields["split"], "split_sha": fields["split_sha"],
-            "commands": cmds[:SETUPS_MAX], "first_at": _num(raw.get("first_at")), "last_at": _num(raw.get("last_at")),
+            "scene": fields["scene"], "commands": cmds[:SETUPS_MAX], "first_at": _num(raw.get("first_at")), "last_at": _num(raw.get("last_at")),
             "uses": uses if isinstance(uses, int) and not isinstance(uses, bool) and uses >= 1 else 1,
             "pinned": raw.get("pinned") is True}
 
@@ -308,16 +315,18 @@ class MemoryStore:
 
 # ------------------------------------------------------------------ changes (each takes the loaded memory)
 def record_setup(mem: FormMemory, *, config: str, checkpoint: str, source: str, data_root: str, split: str,
-                 split_sha: str | None, command_id: str, now: float, checkpoint_role: bool = True) -> Setup:
+                 split_sha: str | None, command_id: str, now: float, checkpoint_role: bool = True,
+                 scene: str = "") -> Setup:
     """A successful Start used this combination: add it or move it to the top (uses + 1, split updated; the split
     SHAs only when the command has them: ``split_sha`` None keeps the earlier ones)."""
     root = data_root if source == "local" else ""
     ck_role = True if checkpoint else checkpoint_role
-    sid = setup_id(config, checkpoint, source, root, ck_role)
+    scene = scene if source == "scene" else ""
+    sid = setup_id(config, checkpoint, source, root, ck_role, scene)
     found: Setup | None = next((s for s in mem["setups"] if s["id"] == sid), None)
     if found is None:
         found = Setup(id=sid, config=config, checkpoint=checkpoint, checkpoint_role=ck_role, source=source, data_root=root,
-                      split=split, split_sha=split_sha or "", commands=[command_id], first_at=now, last_at=now, uses=1, pinned=False)
+                      split=split, split_sha=split_sha or "", scene=scene, commands=[command_id], first_at=now, last_at=now, uses=1, pinned=False)
     else:
         mem["setups"].remove(found)
         found["uses"] += 1

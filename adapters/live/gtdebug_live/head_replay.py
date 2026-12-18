@@ -151,6 +151,27 @@ def own_args(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
     return p.parse_known_args(argv)
 
 
+def capture_args_from_meta(hm: dict, rest: list[str]) -> list[str]:
+    """The capture arguments for the re-run: the caller's ``rest`` plus what the full run recorded in its
+    ``head_inputs.json`` (config, checkpoint, level, overrides, data source).
+
+    A run of the ``scene`` source (decision 0005) passes ``--source scene`` so ``build_config`` skips the Loomy data
+    path; the saved head inputs already hold everything the data path produced, no scene is read again."""
+    rest = list(rest)
+    if "--config_name" not in rest and hm.get("config_name"):
+        rest += ["--config_name", str(hm["config_name"])]
+    if "--checkpoint" not in rest and hm.get("checkpoint"):
+        rest += ["--checkpoint", str(hm["checkpoint"])]
+    if "--level" not in rest and hm.get("level"):
+        rest += ["--level", str(hm["level"])]
+    if "--source" not in rest and hm.get("data_source") == "scene":
+        rest += ["--source", "scene"]
+    missing = [str(o) for o in hm.get("overrides") or [] if str(o) not in rest]
+    if missing:   # --overrides is an option of run_capture (repeated ones accumulate): bare tokens would not parse
+        rest += ["--overrides", *missing]
+    return rest
+
+
 def main(argv: list[str] | None = None) -> int:
     own, rest = own_args(list(sys.argv[1:] if argv is None else argv))
     from gtdebug_capture import safety
@@ -175,15 +196,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from gtdebug_capture.run_capture import parse_args
 
-    if "--config_name" not in rest and hm.get("config_name"):
-        rest += ["--config_name", str(hm["config_name"])]
-    if "--checkpoint" not in rest and hm.get("checkpoint"):
-        rest += ["--checkpoint", str(hm["checkpoint"])]
-    if "--level" not in rest and hm.get("level"):
-        rest += ["--level", str(hm["level"])]
-    for o in hm.get("overrides") or []:
-        rest += [o] if o not in rest else []
-    args = parse_args(rest)
+    args = parse_args(capture_args_from_meta(hm, rest))
     return run(args, own, src, orig, hm, frames, changes, layout)
 
 

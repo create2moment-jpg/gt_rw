@@ -45,12 +45,37 @@ export function suggestions(p) {
   return [...new Set([...(p.recent || []), ...(p.choices || [])].filter((x) => typeof x === 'string' && x))];
 }
 
+/**
+ * Is a field used with the form's current values? A parameter with ``when`` ("NAME=a|b" or "NAME!=a|b", as the backend's
+ * when_holds) belongs to one Source only (the Recording fields of 'Evaluate a checkpoint'): hidden otherwise, never
+ * sent, never required. @param {any} p @param {Record<string, string>} v
+ */
+export function fieldShown(p, v) {
+  const when = String((p && p.when) || '');
+  if (!when) return true;
+  const neg = when.includes('!=');
+  const parts = when.split(neg ? '!=' : '=');
+  if (parts.length !== 2) return true;   // a malformed rule never hides a field
+  const [name, rest] = parts;
+  const has = rest.split('|').includes(String((v && v[name]) ?? '').trim());
+  return neg ? !has : has;
+}
+
+/**
+ * Does a change of the Source add or remove the Recording fields (the form must be drawn again)?
+ * @param {string | undefined} before @param {string | undefined} after
+ */
+export function crossesScene(before, after) {
+  return (before === 'scene') !== (after === 'scene');
+}
+
 /** Quick checks before asking the backend (which checks everything again). @param {LCommand} cmd @param {Record<string, string>} v */
 export function formProblems(cmd, v) {
   /** @type {string[]} */ const out = [];
   const by = replacedBy(cmd, v);
   for (const p of cmd.params) {
     if (by[p.name]) continue;   // set by the chosen preset: the form value is not used
+    if (!fieldShown(p, v)) continue;   // a field of another Source
     const x = String(v[p.name] ?? '').trim();
     if (p.required && !x) out.push(`${p.label} is required`);
     else if (x && p.kind === 'preset' && !(p.choices || []).includes(x)) out.push(`${p.label}: not a preset`);
@@ -63,6 +88,8 @@ export function formProblems(cmd, v) {
     else if (x && p.kind === 'choice' && p.choices.length && !p.choices.includes(x)) out.push(`${p.label}: one of ${p.choices.join(', ')}`);
     else if (/[\n\r\0]/.test(x)) out.push(`${p.label}: one line only`);
   }
+  const scene = cmd.params.find((p) => p.name === 'EVAL_SCENE');
+  if (scene && v.EVAL_DATA === 'scene' && !String(v.EVAL_SCENE ?? '').trim()) out.push('Recording is required when the Source is Recording (.scene)');
   return out;
 }
 
@@ -392,6 +419,9 @@ export function sourceRows(choices, info, split, rootOverride = '') {
         if (l.from === 'config' && !rootOverride) detail += ' · from the config';
       }
       rows.push({ value, title: 'Local folder', path: l ? l.basepath || '' : rootOverride, detail, tone });
+    } else if (value === 'scene') {
+      rows.push({ value, title: 'Recording (.scene)', path: '',
+        detail: 'a raw recording on the model machine, read without a Loomy dataset; no ground truth (matching, FP / FN numbers unavailable)', tone: 'muted' });
     } else if (value === 'mirror') {
       const ms = ready ? ((ready.mirrors || {})[split] || []) : null;
       let detail = ready ? '' : pendingOnce();

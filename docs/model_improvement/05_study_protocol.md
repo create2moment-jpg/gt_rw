@@ -22,7 +22,7 @@ The **control set** holds real AEB targets: stopped vehicles in lane, crossing p
 
 ## Phase B: attribution and debug visualisation
 
-- **Debug-only radar fields (tool MI-T-01):** a sidecar in the capture reads the same PCD frame and attaches SNR, the three quality fields, raw `radial_velocity`, the ambiguity interval and the sensor id. Model input is untouched.
+- **Debug-only radar fields (tool MI-T-01):** a sidecar in the capture reads the same PCD frame and attaches SNR, the three quality fields, raw `radial_velocity`, the ambiguity interval and the sensor id. Model input is untouched. Built for recordings (`--source scene --radar-debug-fields`, `features/model_capture.md`): the reader's dataset class is subclassed, the raw fields travel beside the model's input and are stored as tensor `s0.radar.debug`.
 - **Proof that this changes nothing:** baseline and debug capture on the same sequences give bit-identical predictions (boxes, scores, checksums).
 - **Attribution per false positive:**
   - `drop_radar` head-only re-run: the box disappears → radar-driven; it stays → camera-driven;
@@ -49,7 +49,7 @@ The **control set** holds real AEB targets: stopped vehicles in lane, crossing p
 
 1. L-POST gates (`03_aeb_information.md`): motion plausibility, Doppler consistency, radar-support veto, yaw smoothing.
 2. L-FILT at radar-query placement only: clusters with the vegetation signature do not seed radar queries.
-3. L-FILT at the voxelizer input (needs a full rerun with a knob; tool MI-T-04).
+3. L-FILT at the voxelizer input (needs a full rerun with a knob; tool MI-T-04). The recompute path without Loomy (scene source) exists; the knob itself is only designed (off by default, recorded in `source.data.variant`) and must first pass the Loomy-vs-scene parity check.
 4. L-ENR + L-DATA: new loomy dataset with the extra fields, hard negatives, retrain.
 
 Inference-only filters (2, 3) are a **directional** test: the model was trained on unfiltered input. Only option 4 gives final numbers.

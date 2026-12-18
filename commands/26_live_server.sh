@@ -49,6 +49,8 @@ case "${EVAL_DATA:-remote}" in
 $_margs
 MIRROR_ARGS
     echo "data: local mirror: $(printf '%s ' "$_margs" | tr '\n' ' ')" ;;
+  scene) echo "$(basename "$0"): EVAL_DATA=scene (raw recordings) is not supported by the What-if model server yet:" \
+           "capture with 25_eval_capture.sh EVAL_HEAD_INPUTS=1, then re-run the head with 27_head_replay.sh" >&2; exit 2 ;;
   *) echo "$(basename "$0"): EVAL_DATA must be remote, local or mirror" >&2; exit 2 ;;
 esac
 if [ -n "${SPLIT_SHA:-}" ]; then set -- "$@" --split_sha "$SPLIT_SHA"; fi

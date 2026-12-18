@@ -63,6 +63,11 @@ def main(argv: list[str] | None = None) -> int:
     root = OutputRoot(out, reference=layout.reference, workspace_root=ws)
     root.root.mkdir(parents=True, exist_ok=True)
     args = parse_args(rest)
+    from gtdebug_capture.scene_source import is_scene
+
+    if is_scene(args):   # decision 0005: the server caches Loomy sessions; scenes are a capture-only source for now
+        raise SystemExit("--source scene is not supported by the What-if model server yet (use a capture with "
+                         "--save-head-inputs and gtdebug_live.head_replay instead)")
     args.output_root_path = root.root
     args.cache_device = la.cache_device
     args.precision_mode = la.precision_mode

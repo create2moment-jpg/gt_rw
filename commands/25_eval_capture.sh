@@ -7,9 +7,13 @@
 #   EVAL_DATA         remote (default, the config's dataset_basepath) | local (local_dataset_basepath or LOCAL_DATA_ROOT)
 #                     | mirror (a local copy made by 16_mirror_split.sh: MIRROR_DIR, else the newest complete mirror
 #                     for this config / split / SPLIT_SHA under MIRROR_ROOT, default artifacts/data_mirror)
-#   EVAL_SPLIT        split (default TEST; local test data: TINY_VAL)
-#   EVAL_SEQUENCES    a number (the first N) or comma-separated names (default 1); EVAL_FRAMES frames each (default 20)
-#   EVAL_LEVEL        explain (default: everything the FP Backtrace needs) | detailed | standard | minimal | full
+#                     | scene (raw Cassandra .scene recordings read by the reference's sequence-runner reader: NO Loomy
+#                     dataset, NO ground truth; decision 0005; settings below)
+#   EVAL_SPLIT        split (default TEST; local test data: TINY_VAL; not used by scene)
+#   EVAL_SEQUENCES    a number (the first N) or comma-separated names (default 1; scene: all scenes of EVAL_SCENE, or
+#                     the first N / the named scene ids); EVAL_FRAMES frames each (default 20)
+#   EVAL_LEVEL        explain (default: everything the FP Backtrace needs; EVAL_DATA=scene: runs as detailed, no GT) | detailed | standard | minimal | full
+#                     (scene: default detailed; explain needs ground truth for its matching / DN replays)
 #   SPLIT_SHA         only recordings of these Loomy split SHAs (comma-separated; full or >= 7-char prefix)
 #   EVAL_WORKERS      DataLoader workers (default 0; frames are kept in sequence order, needs EVAL_FRAMES)
 #   EVAL_PARALLEL     batch size: sequences at once (default auto = the config's eval batch_size_val, e.g. 8; a
@@ -27,6 +31,20 @@
 #                     real points; larger bundle, lidar capped by EVAL_MAX_LIDAR_POINTS, default 120000)
 #   EVAL_PATCHES      1 = feature patches (camera crops, lidar / radar windows, feature-map patches at the sample
 #                     points of the selected slots: FP Backtrace "What it saw", Sampling Microscope)
+# EVAL_DATA=scene (run the model on a raw recording; check what the reader finds first: 18_scene_probe.sh):
+#   EVAL_SCENE        required: ABSOLUTE path of one .scene file, or of a YAML scene list (scene id -> start_frame_id /
+#                     num_frames / every_n_frames, the sequence runner's format)
+#   EVAL_SCENE_ROOT   YAML only: absolute folder the scene ids are resolved in (default: the YAML's parent's parent; our own default, the reference derives it from the configured scene_file)
+#   EVAL_SCENE_START / EVAL_SCENE_EVERY_N   reader window (start_frame_id, every_n_frames)
+#   EVAL_SYSCAL       absolute path of the syscal JSON (camera calibration; without it the recbin calibration is used)
+#   EVAL_ODOM_SOURCE  auto | autobox | imu_gt_trajectory | flexray | getk (CAS recordings: getk)
+#   EVAL_RADAR_SOURCE hdf5 (default, recordings from 2024-12-03) | getk (CAS recordings)
+#   EVAL_MOCK_CALSTORAGE=1  calibration from the syscal JSON instead of CalStorage (CAS recordings)
+#   EVAL_CAMERA_TIMESYNC=1  correct camera timestamps with the radar PTP sync messages (CAS CL061)
+#   EVAL_CAMERA_CONTEXT     A (default) | B | none
+#   EVAL_RADAR_DEBUG  1 | a comma-separated field list = MI-T-01: also store the raw radar fields the model does not use
+#                     (s0.radar.debug; turns EVAL_POINTS on). The model input is unchanged.
+#                   Always one capture at a time (EVAL_PARALLEL=1, EVAL_WORKERS=0: the reference reader needs that).
 . "$(dirname "$0")/_common.sh"
 use_model_python
 CONFIG="${EVAL_CONFIG:-sparse_detection_temporal_1v5r_loomy_trifocal}"
@@ -39,8 +57,14 @@ if [ -z "$CK" ]; then
   exit 2
 fi
 RUN_ID="${EVAL_RUN_ID:-eval_$(date +%Y%m%dT%H%M%S)}"
-set -- --config_name "$CONFIG" --checkpoint "$CK" --level "${EVAL_LEVEL:-explain}" --split "${EVAL_SPLIT:-TEST}" \
-  --sequences "${EVAL_SEQUENCES:-1}" --max_frames "${EVAL_FRAMES:-20}" --run_id "$RUN_ID" "$@"
+if [ "${EVAL_DATA:-remote}" = scene ]; then _seq="${EVAL_SEQUENCES-}"; else _seq="${EVAL_SEQUENCES:-1}"; fi
+_level="${EVAL_LEVEL:-explain}"
+if [ "${EVAL_DATA:-remote}" = scene ] && [ "$_level" = explain ]; then   # explain needs ground truth (matching, DN)
+  echo "$(basename "$0"): level explain needs ground truth; a recording run uses detailed" >&2
+  _level=detailed
+fi
+set -- --config_name "$CONFIG" --checkpoint "$CK" --level "$_level" --split "${EVAL_SPLIT:-TEST}" \
+  ${_seq:+--sequences "$_seq"} --max_frames "${EVAL_FRAMES:-20}" --run_id "$RUN_ID" "$@"
 case "${EVAL_DATA:-remote}" in
   remote) set -- "$@" --overrides loomy_data_config.use_local_dataset=False ;;
   local) if [ -n "${LOCAL_DATA_ROOT:-}" ]; then set -- "$@" --data_root "$LOCAL_DATA_ROOT"; fi ;;
@@ -62,9 +86,42 @@ case "${EVAL_DATA:-remote}" in
 $_margs
 MIRROR_ARGS
     echo "data: local mirror: $(printf '%s ' "$_margs" | tr '\n' ' ')" ;;
-  *) echo "$(basename "$0"): EVAL_DATA must be remote, local or mirror" >&2; exit 2 ;;
+  scene)  # raw recording through the reference's sequence-runner reader (scene_source.py); no Loomy, no GT
+    if [ -z "${EVAL_SCENE:-}" ]; then
+      echo "$(basename "$0"): EVAL_DATA=scene needs EVAL_SCENE (absolute path of a .scene file or a YAML scene list)" >&2
+      exit 2
+    fi
+    set -- "$@" --source scene --scene "$EVAL_SCENE"
+    if [ -n "${EVAL_SCENE_ROOT:-}" ]; then set -- "$@" --scene_root "$EVAL_SCENE_ROOT"; fi
+    if [ -n "${EVAL_SCENE_START:-}" ]; then set -- "$@" --scene_start "$EVAL_SCENE_START"; fi
+    if [ -n "${EVAL_SCENE_EVERY_N:-}" ]; then set -- "$@" --scene_every_n "$EVAL_SCENE_EVERY_N"; fi
+    if [ -n "${EVAL_SYSCAL:-}" ]; then set -- "$@" --syscal "$EVAL_SYSCAL"; fi
+    if [ -n "${EVAL_ODOM_SOURCE:-}" ]; then set -- "$@" --odometry_source "$EVAL_ODOM_SOURCE"; fi
+    if [ -n "${EVAL_RADAR_SOURCE:-}" ]; then set -- "$@" --radar_source "$EVAL_RADAR_SOURCE"; fi
+    if [ "${EVAL_MOCK_CALSTORAGE:-0}" = "1" ]; then set -- "$@" --mock_calstorage; fi
+    if [ "${EVAL_CAMERA_TIMESYNC:-0}" = "1" ]; then set -- "$@" --camera_timesync; fi
+    if [ -n "${EVAL_CAMERA_CONTEXT:-}" ]; then set -- "$@" --camera_context "$EVAL_CAMERA_CONTEXT"; fi
+    case "${EVAL_RADAR_DEBUG:-0}" in
+      0|"") ;;
+      1) EVAL_POINTS=1; set -- "$@" --radar-debug-fields auto ;;
+      *) EVAL_POINTS=1; set -- "$@" --radar-debug-fields "$EVAL_RADAR_DEBUG" ;;
+    esac
+    if [ "${EVAL_PARALLEL:-auto}" != "1" ] || [ "${EVAL_WORKERS:-0}" != "0" ]; then
+      echo "note: EVAL_DATA=scene runs one capture with the reference reader's single worker (EVAL_PARALLEL=1," \
+           "EVAL_WORKERS=0); the settings EVAL_PARALLEL=${EVAL_PARALLEL:-auto} / EVAL_WORKERS=${EVAL_WORKERS:-0} are ignored"
+    fi
+    EVAL_PARALLEL=1
+    EVAL_WORKERS=0
+    echo "data: raw recording (scene source, no Loomy, no ground truth): $EVAL_SCENE" ;;
+  *) echo "$(basename "$0"): EVAL_DATA must be remote, local, mirror or scene" >&2; exit 2 ;;
 esac
-if [ -n "${SPLIT_SHA:-}" ]; then set -- "$@" --split_sha "$SPLIT_SHA"; fi
+if [ -n "${SPLIT_SHA:-}" ]; then
+  if [ "${EVAL_DATA:-remote}" = scene ]; then
+    echo "note: SPLIT_SHA is a Loomy filter and is ignored for EVAL_DATA=scene" >&2
+  else
+    set -- "$@" --split_sha "$SPLIT_SHA"
+  fi
+fi
 if [ "${EVAL_WORKERS:-0}" != "0" ]; then set -- "$@" --num_workers "$EVAL_WORKERS"; fi
 if [ "${EVAL_POINTS:-0}" = "1" ]; then set -- "$@" --sensor-points --max_lidar_points "${EVAL_MAX_LIDAR_POINTS:-120000}"; fi
 if [ "${EVAL_PATCHES:-0}" = "1" ]; then set -- "$@" --patches; fi

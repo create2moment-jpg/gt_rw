@@ -123,6 +123,10 @@ class RunContext:
 
     def has_gt(self) -> bool:
         def probe():
+            from ..explain.common import declares_no_gt
+
+            if declares_no_gt(self.run.manifest):   # a raw-recording run (source.data.gt false, decision 0005)
+                return False
             for s, i in self.frames:
                 fr = self.run.frame(s, i)
                 if any(not g.get("ignore") for g in fr["gt"]):
@@ -194,6 +198,11 @@ class RunContext:
     def check(self, req: str) -> tuple[bool, str]:
         names = self.tensor_names()
         if req == "gt":
+            from ..explain.common import declares_no_gt
+
+            run_b = getattr(self, "run_b", None)
+            if run_b is not None and declares_no_gt(run_b.manifest):   # compare studies read run B's TP / FP / FN too
+                return False, "run B has no ground truth (a raw recording)"
             return self.has_gt(), "no ground truth in this run (gt is empty)"
         if req == "tensors":
             return self.first_tensor_frame() is not None, "no tensors captured"

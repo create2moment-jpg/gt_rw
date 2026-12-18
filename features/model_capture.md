@@ -38,6 +38,61 @@ How do I record a real model run (predictions plus internals: per-layer predicti
 least 7 characters). The filter wraps each task iterator's own recording filter (`gtdebug_capture/split_filter.py`),
 logs the recording counts before and after, and records the SHAs in the manifest (`source.split_shas`).
 
+### Raw recordings without Loomy: `--source scene` (decision 0005, W37-0) 🟡 not yet run on a real recording
+Recompute the model on raw Cassandra `.scene` recordings with no Loomy dataset, through the reference's own sequence
+reader (`CassandraSceneDataModule`, as the sequence runner). It is a debugging source; Loomy stays the evaluation
+reference.
+```bash
+sh commands/18_scene_probe.sh   # EVAL_SCENE=/abs/path/fake_scene_001.scene: what the reader finds (no checkpoint, no GPU)
+EVAL_DATA=scene EVAL_SCENE=/abs/path/fake_scene_001.scene EVAL_FRAMES=40 sh commands/25_eval_capture.sh
+# or: python -m gtdebug_capture.run_capture --source scene --scene /abs/path/list.yaml --config_name <cfg> --checkpoint <ck> ...
+```
+- **Input:** one `.scene` file, or a YAML list (scene id -> `start_frame_id`, `num_frames`, `every_n_frames`; ids are
+  resolved in `--scene_root`, default the YAML's parent's parent: our own default for the layout `<root>/<id>/<id>.scene`; the reference derives its base from the configured scene file, so pass `--scene_root` to be explicit). Absolute paths only. Scenes inside the reference are refused
+  (`--allow_data_read_from_reference` overrides). `--sequences` picks scenes (a number = the first N, or ids);
+  `--max_frames` / `--max_total_frames` / `--max-wall-s` limit the run.
+- **Reader options** (flags of `scene_source.py`, `EVAL_*` variables of the command, fields of Run Control):
+  `--scene_start`, `--scene_every_n`, `--syscal`, `--odometry_source` (auto | autobox | imu_gt_trajectory | flexray | getk),
+  `--radar_source` (hdf5 | getk), `--mock_calstorage`, `--camera_timesync`, `--camera_context` (A | B | none).
+  CAS recordings need `getk` radar and odometry plus the mock CalStorage and a syscal JSON; hdf5 radar data exists in
+  recordings from 2024-12-03.
+- **Temporal state:** one data module per scene; the first frame of each scene resets the model's memory (the reader's
+  first-frame flag). Batch size 1 and one data worker are fixed (the reference's predict loader uses spawn).
+- **No ground truth.** The manifest has `source.data.gt = false`. The workbench shows detections, sensors, sparse
+  internals and the Sensor Player. The summary (`/api/summary`) says `has_gt: false`: per-class and total TP / FP / FN,
+  precision / recall, calibration precision, FP hypotheses and the worst frames are `null` / empty, and only the
+  detection counts (`totals.detections`, `per_class[].detections`) and the score histogram remain; the Overview draws
+  just those (no TP / FP / FN tiles, no calibration, hypothesis or worst-frames cards, no B-vs-A good / bad deltas).
+  Studies that need GT (`requires gt`, including compare studies when run B is a recording) are skipped, and the
+  Diagnostics real-data GT check reports a GT-less run instead of a warning. Matching, FP / FN investigation, the
+  explain matching / DN replays and the FP Backtrace outcome are unavailable (links "missing"). The default level is
+  `detailed`; `explain` is refused (the command lowers it to `detailed`). Ground-truth configs
+  (`*ground_truth*`, GT boxes as model input) are refused too.
+- **Refused with a recording:** `--split_sha`, `--shard`, `--data_root`, `--dataset_name`, batch > 1, more than one
+  worker, side-by-side captures (`run_parallel --parallel` above 1), the what-if model server (`26_live_server.sh`),
+  ground-truth configs. Head-only re-runs: a run saved with head inputs records `data_source: scene` in its meta, and
+  `head_replay` then passes `--source scene` so the Loomy data path is skipped; no scene is read again (the saved head
+  inputs hold everything). Unit-tested with fakes only.
+- **Raw radar fields (MI-T-01):** `--radar-debug-fields auto|a,b` (with `--sensor-points`) stores the raw fields the
+  model does not use (SNR, quality flags, raw `radial_velocity`, ambiguity interval, sensor id ...) as tensor
+  `s0.radar.debug` [K, D], one row per kept radar point, beside `s0.radar.points`. The model input is bit-identical with
+  and without the option (test `tests/capture/test_scene_source.py::BitIdentityTests`). The raw fields are cast to
+  float32 (int64 / uint64 values lose precision above 2^24), the column names are fixed by the first frame (a frame with
+  another field set is stored without them and counted in `debug_frames_dropped` of the sensor spec), and `--no-model`
+  does not support the option yet.
+- **Cost:** the reference's predict loader uses a spawn worker, and every scene gets its own data module, so each scene
+  pays a worker start-up (imports of the reference stack) before its first frame.
+- **Reproducibility:** `manifest.source.data` records the options, the odometry / radar source, a checksum of the syscal
+  file and, per scene, the file, `index_sha256`, window and `every_n_frames` (`schemas/README.md`).
+- **A6000 checklist (open):** 1. `18_scene_probe.sh` on one recording: `data_formats` importable, the raw radar keys
+  listed. 2. A short run (`EVAL_FRAMES=5`). 3. Parity: one recording that is also in a Loomy dataset, run both ways,
+  compare in the Compare tab (preprocessing differences are likely: odometry source, camera size, point filtering).
+  4. CAS: getk + mock CalStorage + syscal, camera context `A`, camera timesync CL061. 5. Check `source.data.origin`: for the current
+  trifocal configs it is `config` (their `seq_runner_data_config` comes from `get_run_config_loomy_trifocal`, which
+  already sets the TV output size and trifocal cameras); `trifocal_builder` / `mono_default` are fallbacks for configs
+  without that field and have not been seen on a real config. 6. `TEMPORAL_STATE` and `RECORDING_META` inputs are listed by the
+  config but not produced by the reader; lidar and GT-dependent configs on recordings are unverified.
+
 ### Local mirror of a remote split (W33 step 4) - NOT YET RUN AGAINST AZURE
 Download the recordings of some split SHAs (or a whole split) once to a local disk, then run every capture and
 validation step on that copy instead of reading Azure again. `gtdebug_capture/mirror.py`, model environment:

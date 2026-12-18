@@ -129,26 +129,36 @@ function render(ctx, manifest, summary, summaryB, runs, server) {
     }
     return h('div', { class: 'stat' }, h('div', { class: 'stat-label' }, label), h('div', { class: 'stat-value' }, f(v)), delta);
   };
-  wrap.append(card(`Totals @ score ≥ ${s.filters.scoreThr}, dist ≤ ${s.filters.distThr} m`, h('div', { class: 'stats' },
+  // a raw recording has no labels (capture source scene): TP / FN / precision / recall are undefined, not zero
+  const noGt = summary.has_gt === false;
+  const tiles = noGt ? h('div', { class: 'stats' },
+    tile('Detections', t.detections, null, (x) => String(x ?? '—'), true),   // no delta: nothing is better or worse without labels
+    tile('Frames', t.frames ?? '—', null, (x) => String(x), true),
+  ) : h('div', { class: 'stats' },
     tile('TP', t.tp, tB && tB.tp, (x) => String(x ?? '—'), true),
     tile('FP', t.fp, tB && tB.fp, (x) => String(x ?? '—'), false),
     tile('FN', t.fn, tB && tB.fn, (x) => String(x ?? '—'), false),
     tile('Precision', t.precision, tB && tB.precision, (x) => fmtPct(x), true),
     tile('Recall', t.recall, tB && tB.recall, (x) => fmtPct(x), true),
     tile('Frames', t.frames ?? '—', null, (x) => String(x), true),
-  ), { subtitle: summaryB ? `B = ${s.runB}` : 'observation', cls: 'span-2' }));
+  );
+  wrap.append(card(`Totals @ score ≥ ${s.filters.scoreThr}, dist ≤ ${s.filters.distThr} m`, noGt
+    ? h('div', null, tiles, h('div', { class: 'hint' }, `${summary.no_gt_label || 'No ground truth'}: detections only; nothing to match them against.`))
+    : tiles, { subtitle: summaryB ? `B = ${s.runB}` : 'observation', cls: 'span-2' }));
 
   const pc = summary.per_class || [];
   const pcCard = h('div');
-  pcCard.append(simpleTable(['class', 'TP', 'FP', 'FN', 'precision', 'recall'], pc.map((/** @type {any} */ r) => [
-    className(m.classes, r.cls), r.tp, r.fp, r.fn, fmtPct(r.precision), fmtPct(r.recall),
-  ]), { cls: 'num-right' }));
+  pcCard.append(noGt
+    ? simpleTable(['class', 'detections'], pc.map((/** @type {any} */ r) => [className(m.classes, r.cls), r.detections ?? 0]), { cls: 'num-right' })
+    : simpleTable(['class', 'TP', 'FP', 'FN', 'precision', 'recall'], pc.map((/** @type {any} */ r) => [
+      className(m.classes, r.cls), r.tp, r.fp, r.fn, fmtPct(r.precision), fmtPct(r.recall),
+    ]), { cls: 'num-right' }));
   const pcChartHost = h('div');
   pcCard.append(pcChartHost);
   wrap.append(card('Per class', pcCard, { kind: 'observation', cls: 'span-1' }));
   createChart(pcChartHost, 'bar', {
     labels: pc.map((/** @type {any} */ r) => className(m.classes, r.cls)),
-    series: [
+    series: noGt ? [{ name: 'detections', values: pc.map((/** @type {any} */ r) => r.detections ?? 0), color: pal.accent }] : [
       { name: 'TP', values: pc.map((/** @type {any} */ r) => r.tp), color: pal.tp },
       { name: 'FP', values: pc.map((/** @type {any} */ r) => r.fp), color: pal.fp },
       { name: 'FN', values: pc.map((/** @type {any} */ r) => r.fn), color: pal.fn },
@@ -156,40 +166,43 @@ function render(ctx, manifest, summary, summaryB, runs, server) {
     fmt: (/** @type {number} */ v) => v.toFixed(0),
   }, { height: 150 });
 
-  const cal = summary.calibration || [];
-  const calHost = h('div');
-  wrap.append(card('Calibration (objectness vs precision)', h('div', null, calHost,
-    h('div', { class: 'hint' }, 'Dashed: ideal (precision = bin centre). Right axis: detections per bin. All decoded top-K detections, no score threshold.')), { kind: 'correlation', cls: 'span-1' }));
-  createChart(calHost, 'line', {
-    xLabels: cal.map((/** @type {any} */ b) => `${fmt(b.bin_lo, 1)}`),
-    series: [
-      { name: 'precision', values: cal.map((/** @type {any} */ b) => b.precision), color: pal.accent },
-      { name: 'ideal', values: cal.map((/** @type {any} */ b) => (b.bin_lo + b.bin_hi) / 2), color: pal.textDim, dash: [4, 3] },
-    ],
-    right: [{ name: 'count', values: cal.map((/** @type {any} */ b) => b.count), color: pal.below }],
-    yMin: 0, yMax: 1, fmtRight: (/** @type {number} */ v) => v.toFixed(0),
-  }, { height: 170 });
+  if (!noGt) {   // calibration, FP hypotheses and the worst frames all need matching: not drawn for a recording
+    const cal = summary.calibration || [];
+    const calHost = h('div');
+    wrap.append(card('Calibration (objectness vs precision)', h('div', null, calHost,
+      h('div', { class: 'hint' }, 'Dashed: ideal (precision = bin centre). Right axis: detections per bin. All decoded top-K detections, no score threshold.')), { kind: 'correlation', cls: 'span-1' }));
+    createChart(calHost, 'line', {
+      xLabels: cal.map((/** @type {any} */ b) => `${fmt(b.bin_lo, 1)}`),
+      series: [
+        { name: 'precision', values: cal.map((/** @type {any} */ b) => b.precision), color: pal.accent },
+        { name: 'ideal', values: cal.map((/** @type {any} */ b) => (b.bin_lo + b.bin_hi) / 2), color: pal.textDim, dash: [4, 3] },
+      ],
+      right: [{ name: 'count', values: cal.map((/** @type {any} */ b) => b.count), color: pal.below }],
+      yMin: 0, yMax: 1, fmtRight: (/** @type {number} */ v) => v.toFixed(0),
+    }, { height: 170 });
 
-  const hyp = Object.entries(summary.fp_hypotheses || {}).sort((a, b) => Number(b[1]) - Number(a[1]));
-  const hypHost = h('div');
-  wrap.append(card('FP hypothesis counts', h('div', null,
-    hyp.length ? hypHost : empty('No FP hypotheses reported'),
-    h('div', { class: 'hint' }, 'Rule-based suggestions, not causes. A detection can carry several hypotheses.')), { kind: 'hypothesis', cls: 'span-1' }));
-  if (hyp.length) {
-    createChart(hypHost, 'bar', {
-      labels: hyp.map((x) => x[0]), series: [{ name: 'FPs', values: hyp.map((x) => Number(x[1])), color: pal.fp }], horizontal: true, fmt: (/** @type {number} */ v) => v.toFixed(0),
-    }, { height: Math.max(90, hyp.length * 22) });
+    const hyp = Object.entries(summary.fp_hypotheses || {}).sort((a, b) => Number(b[1]) - Number(a[1]));
+    const hypHost = h('div');
+    wrap.append(card('FP hypothesis counts', h('div', null,
+      hyp.length ? hypHost : empty('No FP hypotheses reported'),
+      h('div', { class: 'hint' }, 'Rule-based suggestions, not causes. A detection can carry several hypotheses.')), { kind: 'hypothesis', cls: 'span-1' }));
+    if (hyp.length) {
+      createChart(hypHost, 'bar', {
+        labels: hyp.map((x) => x[0]), series: [{ name: 'FPs', values: hyp.map((x) => Number(x[1])), color: pal.fp }], horizontal: true, fmt: (/** @type {number} */ v) => v.toFixed(0),
+      }, { height: Math.max(90, hyp.length * 22) });
+    }
+
+    const worst = summary.worst_frames || [];
+    wrap.append(card('Worst frames', worst.length ? h('table', { class: 'tbl clickable num-right' },
+      h('thead', null, h('tr', null, ['sequence', 'frame', 'FP', 'FN', ''].map((x) => h('th', null, x)))),
+      h('tbody', null, worst.map((/** @type {any} */ w) => h('tr', {
+        tabindex: '0',
+        onclick: () => ctx.navigate('detections', { seq: w.seq_id, frame: w.index, selectedDet: null, selectedQuery: null, selectedTrack: null, selectedGt: null }),
+        onkeydown: (/** @type {KeyboardEvent} */ e) => { if (e.key === 'Enter') ctx.navigate('detections', { seq: w.seq_id, frame: w.index }); },
+      }, h('td', { class: 'mono' }, w.seq_id), h('td', null, w.index), h('td', { class: 'c-fp' }, w.fp), h('td', { class: 'c-fn' }, w.fn), h('td', null, '→'))))) : empty('No frames'),
+    { subtitle: 'click to open', cls: 'span-1' }));
+
   }
-
-  const worst = summary.worst_frames || [];
-  wrap.append(card('Worst frames', worst.length ? h('table', { class: 'tbl clickable num-right' },
-    h('thead', null, h('tr', null, ['sequence', 'frame', 'FP', 'FN', ''].map((x) => h('th', null, x)))),
-    h('tbody', null, worst.map((/** @type {any} */ w) => h('tr', {
-      tabindex: '0',
-      onclick: () => ctx.navigate('detections', { seq: w.seq_id, frame: w.index, selectedDet: null, selectedQuery: null, selectedTrack: null, selectedGt: null }),
-      onkeydown: (/** @type {KeyboardEvent} */ e) => { if (e.key === 'Enter') ctx.navigate('detections', { seq: w.seq_id, frame: w.index }); },
-    }, h('td', { class: 'mono' }, w.seq_id), h('td', null, w.index), h('td', { class: 'c-fp' }, w.fp), h('td', { class: 'c-fn' }, w.fn), h('td', null, '→'))))) : empty('No frames'),
-  { subtitle: 'click to open', cls: 'span-1' }));
 
   return h('div', null, sectionTitle(`Run ${manifest.run_id}`), wrap);
 }

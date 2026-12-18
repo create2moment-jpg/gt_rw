@@ -42,7 +42,8 @@ SCAN_CACHE_MAX = 8
 # lightning_logs is not skipped: Lightning's default layout is lightning_logs/version_N/checkpoints/
 SCAN_SKIP = frozenset({"__pycache__", "node_modules", ".git", ".venv", "venv", "site-packages", "wandb", "_tmp_tests"})
 SORTS = ("name", "mtime", "size")
-ONLY = ("", "ckpt", "dirs")
+ONLY = ("", "ckpt", "dirs", "scene")
+SCENE_EXTS = (".scene", ".yaml", ".yml")   # a raw recording, or a YAML list of scenes (only=scene)
 _PATH_MAX = 4096
 _FILE_ATTRIBUTE_HIDDEN = 2
 
@@ -265,7 +266,7 @@ def list_dir(path: str, roots: list[str], *, sort: str = "mtime", desc: bool = T
     if sort not in SORTS:
         raise BadRequest(f"sort: one of {', '.join(SORTS)}")
     if only not in ONLY:
-        raise BadRequest("only: '', 'ckpt' or 'dirs'")
+        raise BadRequest("only: '', 'ckpt', 'dirs' or 'scene'")
     if not 1 <= limit <= LIST_LIMIT_MAX or offset < 0:
         raise BadRequest(f"limit: 1..{LIST_LIMIT_MAX}; offset: 0 or more")
     allowed = [norm(r) for r in roots]
@@ -310,6 +311,8 @@ def list_dir(path: str, roots: list[str], *, sort: str = "mtime", desc: bool = T
         rows = [r for r in rows if r["kind"] == "dir" or r["target_kind"] == "dir"]
     elif only == "ckpt":
         rows = [r for r in rows if r["ckpt"] or r["kind"] == "dir" or r["target_kind"] == "dir"]
+    elif only == "scene":
+        rows = [r for r in rows if r["name"].lower().endswith(SCENE_EXTS) or r["kind"] == "dir" or r["target_kind"] == "dir"]
     if sort == "name":
         rows.sort(key=lambda r: r["name"].casefold(), reverse=desc)
         rows.sort(key=lambda r: not (r["kind"] == "dir" or r["target_kind"] == "dir"))

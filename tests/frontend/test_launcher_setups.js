@@ -32,6 +32,30 @@ export async function register(base) {
     status: { checkpoint: 'ok', data_root: 'ok' }, ...o });
   const blank = (/** @type {any} */ c) => Object.fromEntries(c.params.map((/** @type {any} */ p) => [p.name, p.default || '']));
 
+  describe('launcher.setups.scene', () => {
+    const sceneCmd = { ...evalCmd, params: [...evalCmd.params.map((/** @type {any} */ p) => (p.name === 'EVAL_DATA' ? { ...p, choices: ['remote', 'local', 'mirror', 'scene'] } : p)),
+      P({ name: 'EVAL_SCENE', kind: 'file', role: 'scene_file' })] };
+    const sceneSetup = (/** @type {any} */ o = {}) => setup({ source: 'scene', data_root: '', scene: '/rec/fake.scene', split: '', split_sha: '', status: { checkpoint: 'ok', data_root: 'n/a', scene: 'ok' }, ...o });
+    it('Load fills the recording of a scene setup', () => {
+      const r = S.applySetup(sceneCmd, blank(sceneCmd), sceneSetup());
+      expect(r.values.EVAL_DATA).toBe('scene');
+      expect(r.values.EVAL_SCENE).toBe('/rec/fake.scene');
+      expect(r.skipped.length).toBe(0);
+    });
+    it('a recording that is gone is skipped with a reason; a command without Recording skips the source', () => {
+      const gone = S.applySetup(sceneCmd, blank(sceneCmd), sceneSetup({ status: { checkpoint: 'ok', data_root: 'n/a', scene: 'missing' } }));
+      expect(gone.skipped.some((/** @type {any} */ x) => x.role === 'scene_file')).toBe(true);
+      expect(gone.values.EVAL_SCENE).toBe('');
+      const plain = S.applySetup(valCmd, blank(valCmd), sceneSetup());
+      expect(plain.skipped.some((/** @type {any} */ x) => x.role === 'source')).toBe(true);
+    });
+    it('the row says Recording and shows the file', () => {
+      const l = S.setupLabel(sceneSetup());
+      expect(l.text).toContain('Recording (.scene)');
+      expect(l.title).toContain('recording: /rec/fake.scene');
+    });
+  });
+
   describe('launcher.setups.apply', () => {
     it('fills every role of an evaluate form and leaves the other fields alone', () => {
       const r = S.applySetup(evalCmd, { ...blank(evalCmd), EVAL_FRAMES: '7' }, setup());

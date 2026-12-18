@@ -132,6 +132,16 @@ unverified until V1-V3 pass there.
    index caches next to the data.
 5. `python -I -B tools/integrity/integrity.py verify` against the reference **before and after** every capture.
 
+## Raw-recording source (`--source scene`, decision 0005)
+`gtdebug_capture/scene_source.py` reads `.scene` recordings through the reference's sequence reader (lazy imports; one
+`CassandraSceneDataModule` per scene, batch 1, one worker). `run_capture` dispatches to it in `build_config` and
+`iterate_batches`; the manifest gets `source.data` (`schemas/README.md`) and `capture_version` 0.6.0. Flags:
+`--source scene --scene <abs .scene|.yaml> [--scene_root --scene_start --scene_every_n --syscal --odometry_source
+--radar_source --mock_calstorage --camera_timesync --camera_context --radar-debug-fields]`. `python -m
+gtdebug_capture.scene_source --probe --scene <path>` lists what the reader finds (`commands/18_scene_probe.sh`). Tests use
+stdlib fakes of the reference classes (`tests/capture/test_scene_source.py`, includes the bit-identity test of the debug
+sidecar). Not yet run on a real recording; see `features/model_capture.md`.
+
 ## Commands
 
 ```

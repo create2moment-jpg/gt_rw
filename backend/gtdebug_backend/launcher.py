@@ -27,7 +27,7 @@ import subprocess
 import threading
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from . import launcher_browse as B
@@ -84,7 +84,10 @@ class Param:
     labels: tuple[str, ...] = ()      # readable text per choice (same order); empty = the choice itself
     replaces: tuple[str, ...] = ()    # kind preset: these parameters are set by a chosen preset (either / or)
     role: str = ""                    # what the value is in a Recent setup: config | checkpoint | source | split |
-                                      # data_root | split_sha (see SETUP_ROLES); empty = not part of a setup
+                                      # data_root | split_sha | scene_file (see SETUP_ROLES); empty = not part of a setup
+    when: str = ""                    # shown / used only when "NAME=a|b" (or "NAME!=a|b") holds for the form's value of
+                                      # NAME (a parameter named earlier); otherwise the value is not sent to the script
+    browse: str = ""                  # file browser filter for a file field (launcher_browse.ONLY, e.g. "scene")
 
 
 @dataclass(frozen=True)
@@ -143,10 +146,10 @@ RECENT_KINDS = ("file", "dir", "path", "sha", "run", "config", "sequences")
 RECENT_MAX = M.RECENT_MAX
 # Recent setups (owner request 2026-12-06: "store recent config / checkpoints / database path (local / azure) .. to load
 # the last one"): a setup is the combination of these roles of a command's parameters, recorded at every Start.
-SETUP_ROLES = ("config", "checkpoint", "source", "split", "data_root", "split_sha")
+SETUP_ROLES = ("config", "checkpoint", "source", "split", "data_root", "split_sha", "scene_file")
 # commands whose script fixes the Source (no Source choice in the form)
 FIXED_SOURCE = {"sensors_remote": "remote", "sensors_local": "local", "data_checks": "remote"}
-SOURCE_NAMES = {"remote": "Azure (remote)", "local": "Local folder", "mirror": "Mirror"}
+SOURCE_NAMES = {"remote": "Azure (remote)", "local": "Local folder", "mirror": "Mirror", "scene": "Recording (.scene)"}
 
 PARAM_SETTINGS = {"EVAL_PARALLEL": "compute.batch", "SENSOR_PARALLEL": "compute.batch", "EVAL_WORKERS": "compute.workers", "VAL_WORKERS": "compute.workers",
                   "SENSOR_WORKERS": "compute.workers", "EVAL_VRAM_PER_CAPTURE_MB": "compute.vram_per_capture_mb",
@@ -215,6 +218,38 @@ _P_SHA = Param("SPLIT_SHA", "Split SHA(s)", "sha", "",
                     "comma-separated, full SHA or a unique prefix of >= 7 characters; empty = the whole split",
                role="split_sha")
 LEVELS = ("explain", "detailed", "standard", "minimal", "full")
+_SCENE = "EVAL_DATA=scene"
+# the fields of Source = Recording (.scene) of 'Evaluate a checkpoint' (commands/25_eval_capture.sh); the same names are
+# read by commands/18_scene_probe.sh. EVAL_SCENE is required for scene: build() checks it (a hidden field is never required).
+_SCENE_PARAMS = (
+    Param("EVAL_SCENE", "Recording", "file", "", when=_SCENE, browse="scene", role="scene_file",
+          help="required: ABSOLUTE path of one .scene file, or of a YAML scene list (scene id -> start_frame_id / "
+               "num_frames / every_n_frames); on the model machine"),
+    Param("EVAL_SCENE_ROOT", "Recording folder (YAML only)", "dir", "", when=_SCENE, advanced=True,
+          help="folder the scene ids of a YAML list are resolved in; empty = the YAML's parent's parent (our default; set it to be explicit)"),
+    Param("EVAL_SCENE_START", "First frame (start_frame_id)", "int", "", when=_SCENE, advanced=True,
+          help="reader window start; empty = the reader's default (a YAML scene's own value wins)"),
+    Param("EVAL_SCENE_EVERY_N", "Every n-th frame", "int", "", when=_SCENE, advanced=True, help="empty = 1"),
+    Param("EVAL_SYSCAL", "Syscal JSON", "file", "", when=_SCENE, advanced=True,
+          help="camera calibration file; empty = the calibration in the recording"),
+    Param("EVAL_ODOM_SOURCE", "Odometry source", "choice", "", when=_SCENE, advanced=True,
+          choices=("", "auto", "autobox", "imu_gt_trajectory", "flexray", "getk"),
+          labels=("(default)", "auto", "autobox", "imu_gt_trajectory", "flexray", "getk"),
+          help="CAS recordings: getk"),
+    Param("EVAL_RADAR_SOURCE", "Radar source", "choice", "", when=_SCENE, advanced=True,
+          choices=("", "hdf5", "getk"), labels=("(default: hdf5)", "hdf5", "getk"),
+          help="hdf5 radar data exists in recordings from 2024-12-03; CAS recordings: getk"),
+    Param("EVAL_MOCK_CALSTORAGE", "Mock CalStorage", "bool", "0", when=_SCENE, advanced=True,
+          help="calibration from the syscal JSON instead of CalStorage (CAS recordings, with radar source getk)"),
+    Param("EVAL_CAMERA_TIMESYNC", "Camera time sync", "bool", "0", when=_SCENE, advanced=True,
+          help="correct camera timestamps with the radar PTP sync messages (CAS CL061)"),
+    Param("EVAL_CAMERA_CONTEXT", "Camera context", "choice", "", when=_SCENE, advanced=True,
+          choices=("", "A", "B", "none"), labels=("(default: A)", "A", "B", "none"),
+          help="the reference's camera context of the trifocal cameras"),
+    Param("EVAL_RADAR_DEBUG", "Raw radar fields (MI-T-01)", "bool", "0", when=_SCENE, advanced=True,
+          help="also store the raw radar fields the model does not use, beside the point cloud (turns on Keep point "
+               "clouds); the Sensor Player shows them. A field list needs the script's EVAL_RADAR_DEBUG=a,b"),
+)
 _P_SPAR = Param("SENSOR_PARALLEL", "Batch size", "parallel", "auto", choices=PARALLEL_CHOICES,
                 help="exports that run side by side, each on its own share of the recordings, merged into one run; "
                      "auto = the config's eval batch size within free RAM / GPU memory and the sequences asked for")
@@ -277,16 +312,21 @@ CATALOG: tuple[Command, ...] = (
                    help="ground-truth configs default to GT_CHECKPOINT_PATH, others to TRIFOCAL_CHECKPOINT_PATH"),
              Param("EVAL_CHECKPOINT_PATH", "Checkpoint", "file", "", role="checkpoint",
                    help="empty = TRIFOCAL_CHECKPOINT_PATH / GT_CHECKPOINT_PATH from env.local.sh, by config"),
-             Param("EVAL_DATA", "Source", "choice", "remote", choices=("remote", "local", "mirror"), role="source",
-                   labels=("Azure (remote)", "Local folder", "Mirror (downloaded copy)"),
+             Param("EVAL_DATA", "Source", "choice", "remote", choices=("remote", "local", "mirror", "scene"), role="source",
+                   labels=("Azure (remote)", "Local folder", "Mirror (downloaded copy)", "Recording (.scene)"),
                    help="remote = the config's dataset_basepath; local = its local_dataset_basepath (or Local data "
                         "root); mirror = the local copy made by 'Mirror a split locally' (same config / split / "
-                        "split SHA)"),
-             Param("EVAL_SPLIT", "Split", "split", "TEST", choices=SPLITS, role="split", help="local test data: TINY_VAL"),
+                        "split SHA); scene = a raw .scene recording read by the reference's sequence reader, no "
+                        "Loomy dataset and no ground truth (ground-truth views and the matching / FP / FN numbers "
+                        "are then unavailable)"),
+             *_SCENE_PARAMS,
+             Param("EVAL_SPLIT", "Split", "split", "TEST", choices=SPLITS, role="split", help="local test data: TINY_VAL",
+                   when="EVAL_DATA!=scene"),
              Param("EVAL_SEQUENCES", "Sequences", "sequences", "1",
-                   help="a number (the first N sequences) or comma-separated names"),
+                   help="a number (the first N sequences) or comma-separated names; with Recording: 1 = the first "
+                        "scene, empty = every scene of a YAML list, or scene ids"),
              Param("EVAL_FRAMES", "Frames per sequence", "int", "20"),
-             _P_SHA,
+             replace(_P_SHA, when="EVAL_DATA!=scene"),
              Param("EVAL_LEVEL", "Capture level", "choice", "explain", choices=LEVELS,
                    help="explain: everything the FP Backtrace and Sparse Internals need; detailed / standard: "
                         "smaller and faster"),
@@ -424,6 +464,15 @@ CATALOG: tuple[Command, ...] = (
             "All stages with the GT model on remote data plus the report zip.",
             (_P_GT, _P_RSPLIT, _P_VSEQ, _P_VFRAMES, _P_SHA, _P_VWORK, _P_PY, _P_HB), _GPU, "~2 h on an A6000",
             hidden=True),
+    Command("scene_probe", "18_scene_probe.sh", "Probe a recording (.scene)", "Setup and checks",
+            "What the reference's sequence reader finds in a raw recording: cameras, radars, lidars, the odometry "
+            "source, the number of frames and the raw radar field names of the first frames. No checkpoint, no GPU, "
+            "no output bundle: run it on a new recording before 'Evaluate a checkpoint' with Source = Recording. "
+            "The answer is the line GTDEBUG_SCENE_PROBE in the log.",
+            (replace(_SCENE_PARAMS[0], when="", required=True),
+             *(replace(q, when="", advanced=True) for q in _SCENE_PARAMS[1:-1]),
+             Param("PROBE_FRAMES", "Frames to list radar fields of", "int", "1", advanced=True), _P_PY, _P_HB),
+            _MODEL, "seconds"),
     Command("dry_run", "00_dry_run.sh", "Dry run", "Setup and checks",
             "Checks the environment and prints what every stage would run (no GPU).", (_P_HB,), (), "~2 min"),
     Command("dry_run_trifocal", "01_dry_run_trifocal.sh", "Dry run, trifocal, remote", "Setup and checks",
@@ -487,9 +536,10 @@ def _record_setup(mem: M.FormMemory, c: Command, env: dict[str, str], now: float
     if source not in M.SOURCES:
         source = ""
     data_root = roles.get("data_root", "") if source == "local" else ""
+    scene = roles.get("scene_file", "") if source == "scene" else ""
     M.record_setup(mem, config=config, checkpoint=checkpoint, source=source, data_root=data_root,
                    split=roles.get("split", ""), split_sha=roles.get("split_sha"),
-                   command_id=c.id, now=now, checkpoint_role="checkpoint" in roles)
+                   command_id=c.id, now=now, checkpoint_role="checkpoint" in roles, scene=scene)
     if config and source:
         M.record_source(mem, config, source, data_root, now)
 
@@ -516,6 +566,8 @@ def setup_fit(c: Command, s: M.Setup) -> tuple[bool, str, list[str]]:
         applies.append("source")
     if "data_root" in roles and src == "local" and not why:
         applies.append("data_root")
+    if "scene_file" in roles and src == "scene" and s["scene"] and not why:
+        applies.append("scene_file")
     if "split" in roles and s["split"]:
         applies.append("split")
     if "split_sha" in roles:
@@ -523,6 +575,16 @@ def setup_fit(c: Command, s: M.Setup) -> tuple[bool, str, list[str]]:
     if not why and not any(r in applies for r in ("config", "checkpoint")):
         why = f"nothing in this setup applies to '{c.title}'"
     return not why, why, applies
+
+
+def when_holds(when: str, env: dict[str, str]) -> bool:
+    """Does a Param's ``when`` ("NAME=a|b" or "NAME!=a|b") hold for the checked values ``env``? An empty ``when`` always."""
+    if not when:
+        return True
+    name, neg, rest = when.partition("!=")
+    if not neg:
+        name, _eq, rest = when.partition("=")
+    return (env.get(name, "").strip() in rest.split("|")) != bool(neg)
 
 
 # ------------------------------------------------------------------ environment / paths
@@ -656,6 +718,8 @@ class Launcher:
                 cands.append(("recent:setup", st["checkpoint"], "file"))
             if st["data_root"]:
                 cands.append(("recent:setup", st["data_root"], "dir"))
+            if st["scene"]:
+                cands.append(("recent:setup", st["scene"], "file"))
         info = B.browse_roots(self.ws, cands, setting_list("model.checkpoint_roots"), os.path.expanduser("~"))
         self._roots_memo = (time.monotonic(), info)
         return info
@@ -723,13 +787,16 @@ class Launcher:
                 checks.append(("file", s["checkpoint"]))
             if s["data_root"]:
                 checks.append(("dir", s["data_root"]))
+            if s["scene"]:
+                checks.append(("file", s["scene"]))
         found = self._path_status.check(checks)
         items: list[dict[str, Any]] = []
         for s in rows:
             fits, why, applies = setup_fit(c, s)
             items.append({**s, "fits": fits, "why": why, "applies": applies, "status": {
                 "checkpoint": found[("file", s["checkpoint"])] if s["checkpoint"] else "default",
-                "data_root": found[("dir", s["data_root"])] if s["data_root"] else "n/a"}})
+                "data_root": found[("dir", s["data_root"])] if s["data_root"] else "n/a",
+                "scene": found[("file", s["scene"])] if s["scene"] else "n/a"}})
         return {"items": items, "max": M.SETUPS_MAX, "pin_max": M.SETUPS_PIN_MAX}
 
     def pin_setup(self, setup_id: str, pinned: bool) -> dict[str, Any]:
@@ -784,7 +851,7 @@ class Launcher:
                            "default_source": "Settings" if from_set is not None else
                            "env.local.sh" if from_env is not None else "script",
                            "setting": PARAM_SETTINGS.get(p.name),
-                           "role": p.role,
+                           "role": p.role, "when": p.when, "browse": p.browse,
                            "last": (mem["last"].get(c.id) or {}).get(p.name),
                            "recent": list(mem["recent"].get(p.name) or [])[:RECENT_MAX] if p.kind in RECENT_KINDS else []})
             cmds.append({"id": c.id, "script": c.script, "title": c.title, "group": c.group,
@@ -892,6 +959,12 @@ class Launcher:
             if p.name in replaced:
                 env[p.name] = ""
                 continue
+            if p.when and not when_holds(p.when, env):   # a field of another Source: not sent, never required
+                if p.name.startswith("ARG:"):
+                    args[int(p.name[4:])] = ""
+                else:
+                    env[p.name] = ""
+                continue
             from_set = setting_default(p.name)
             raw = values.get(p.name, from_set if from_set is not None else env_local.get(p.name, p.default))
             v = self.check_value(p, raw)
@@ -900,6 +973,8 @@ class Launcher:
             else:
                 assert VAR_RE.match(p.name)
                 env[p.name] = v
+        if env.get("EVAL_DATA") == "scene" and "EVAL_SCENE" in env and not env["EVAL_SCENE"]:
+            raise BadRequest("Recording is required when the Source is Recording (.scene)")
         argv = [args[i] for i in sorted(args)]
         while argv and argv[-1] == "":   # an empty optional trailing argument is left out (script default)
             argv.pop()
