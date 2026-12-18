@@ -89,6 +89,36 @@ def per_class_delta(ctx, p):
                     evidence={"classes": rows}, score=-w)]
 
 
+@study("rc.per_sector_delta", "Per FOV sector precision / recall: B vs A", C, requires=("run_b", "gt", "fov_sectors"),
+       how="Per metric FOV sector (manifest fov_metric_ranges_deg, e.g. fc1 and the radar-only rear arc on 1v5r): "
+           "precision and recall deltas of the workbench's matcher (one global matching, each detection / GT box "
+           "bucketed by its azimuth; the reference matches inside each sector, so its per-sector numbers differ). A change that helps the camera sector can hide a regression where only radar "
+           "sees the object.", next="Overview > Per FOV sector; bd.recall.by_fov_sector for intervals.", refs=("F-10",))
+def per_sector_delta(ctx, p):
+    """Per sector."""
+    a = {r["sector"]: r for r in _totals(ctx.run, ctx.p)["per_sector"]}
+    b = {r["sector"]: r for r in _totals(ctx.run_b, ctx.p)["per_sector"]}
+    def delta(x, y):   # None precision / recall (no detections / no GT in the sector) is missing, not 0
+        return None if x is None or y is None else rnd(y - x)
+
+    rows = [{"sector": s, "a": a[s], "b": b[s], "d_precision": delta(a[s]["precision"], b[s]["precision"]),
+             "d_recall": delta(a[s]["recall"], b[s]["recall"])} for s in a if s in b]
+    if not rows:
+        raise Skip("the runs share no FOV sector")
+
+    scored = [(min(v), r) for r in rows if (v := [d for d in (r["d_precision"], r["d_recall"]) if d is not None])]
+    if not scored:
+        raise Skip("no sector has a precision or recall in both runs")
+    w, worst = min(scored, key=lambda t: t[0])
+
+    def pts(d):
+        return "n/a" if d is None else f"{100 * d:+.1f}"
+
+    return [finding(sev_from(-w, 0.1, 0.03, 0.01) if w < 0 else "info", f"Worst sector change: {worst['sector']} "
+                    f"(precision {pts(worst['d_precision'])}, recall {pts(worst['d_recall'])} pts)",
+                    evidence={"sectors": rows}, score=-w)]
+
+
 @study("rc.fp_hypothesis_delta", "FP hypothesis counts: B vs A", C, requires=("run_b", "gt"),
        how="Change in FP hypothesis counts. Tells which error mode an improvement removed.", next="", refs=())
 def hyp_delta(ctx, p):

@@ -64,6 +64,7 @@ class FrameMeta:
     cameras: list[dict] = field(default_factory=list)  # [{"id","model","image_size":[W,H],"sensor"}]
     feature_maps: list[dict] = field(default_factory=list)  # [{"id","sensor","kind","stride"}]
     camera_types: list[str] = field(default_factory=list)  # sensor value per camera backbone output (head order)
+    radar_proposals: dict = field(default_factory=dict)  # {"num_queries", "score_threshold", "heatmap_hw"} (W38 B7)
 
 
 def find_sparse_heads(model: Any) -> list[tuple[str, str, Any]]:
@@ -259,6 +260,10 @@ class CaptureHooks:
         if isinstance(data_hook, MultiModalDataHook):
             self._add(data_hook, "_data_hook", self._on_data_hook, "head.py:704-745", "minimal")
         self._add(fh, "_fusion_head", self._on_fusion_head, "fusion_head.py:879-1166", "minimal")
+        radar_head = getattr(head, "_radar_head", None)
+        if radar_head is not None and getattr(head, "_use_radar_queries", False):
+            # the proposals before the reference parks the weak ones at the origin (radar_proposals.py)
+            self._add(radar_head, "_radar_head", self._on_radar_head, "head.py:241-319,451-473", "standard")
         if fh.memory_manager is not None:
             mm = fh._memory_manager
             assert isinstance(mm, MemoryManager)
@@ -471,6 +476,44 @@ class CaptureHooks:
         self._buf["layer_center"] = self._cpu(torch.stack([t[b] for t in fho.box_position]).float())
         self._buf["layer_size"] = self._cpu(torch.stack([t[b] for t in fho.box_dimension]).float().exp())
         self._buf["layer_yaw"] = self._cpu(torch.atan2(ori[..., 0], ori[..., 1]))
+
+    def _on_radar_head(self, module: Any, args: tuple, output: Any) -> None:
+        """Radar heatmap proposals per radar query slot (radar_proposals.py): score and centre before parking, which
+        slots the reference parks. Reads the decoded peaks only; nothing is replaced."""
+        import torch
+
+        from . import radar_proposals as RP
+
+        dec = RP.decoding_of(output)
+        if dec is None:   # training output: no decoded peaks
+            return
+        head, b = self.head, self.b
+        assert head is not None, "register() resolves the head before any hook runs"
+        num_q = int(head._num_radar_queries)
+        thr = float(head._radar_query_score_threshold)
+        scores = dec.objectness[b].detach().float().reshape(-1).cpu().tolist()
+        centers = dec.center[b].detach().float().cpu().tolist()
+        sel = RP.select(scores, centers, num_q, thr)
+        self._buf["prop_score"] = torch.tensor(sel["score"], dtype=torch.float32)
+        self._buf["prop_center"] = torch.tensor(sel["center"], dtype=torch.float32)
+        self._buf["prop_parked"] = torch.tensor(sel["parked"], dtype=torch.uint8)
+        # the range the rescaler keeps the reference points in: the fusion head's own buffers
+        # (FusionHeadParams.detection_range, fusion_head.py:724-730), else the head's detection range
+        fh = getattr(head, "_fusion_head", None)
+        lo, hi = getattr(fh, "_det_range_min", None), getattr(fh, "_det_range_max", None)
+        rng = getattr(head, "_detection_range", None)
+        if lo is not None and hi is not None:
+            self._buf["ref_bounds"] = [float(v) for v in lo.detach().cpu().tolist()] + \
+                [float(v) for v in hi.detach().cpu().tolist()]
+        elif rng is not None and hasattr(rng, "as_tuple"):
+            self._buf["ref_bounds"] = [float(v) for v in rng.as_tuple()]
+        heat = RP.heatmap_of(output)
+        hw = None
+        if heat is not None and self.rank >= level_rank("full"):
+            hm = heat[b].detach().float()[0]
+            hw = [int(hm.shape[0]), int(hm.shape[1])]
+            self._buf["prop_heatmap"] = self._cpu(hm, torch.float16)
+        self.meta.radar_proposals = {"num_queries": num_q, "score_threshold": thr, "heatmap_hw": hw}
 
     def _on_memory_manager(self, module: Any, args: tuple, kwargs: dict, output: Any) -> None:
         import torch

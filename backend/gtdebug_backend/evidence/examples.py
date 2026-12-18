@@ -106,8 +106,8 @@ EXAMPLES: list[dict] = [
      "sql": "SELECT e.model_id, p.slot_kind, COUNT(*) AS decided, ROUND(AVG(CAST(e.status = 'FP' AS INT)), 3) AS fp_rate\n"
             "FROM evaluation_record e JOIN prediction p ON p.pred_key = e.pred_key\n"
             "WHERE e.status IN ('TP', 'FP') GROUP BY e.model_id, p.slot_kind ORDER BY e.model_id, p.slot_kind"},
-    {"id": "sensor_disagreement", "category": "fp", "title": "FPs where camera and lidar disagree",
-     "sql": "SELECT model_id, seq_id, frame_index, det_id, score, cams_visible, lidar_points_in_pred_box\nFROM fp_forensics\n"
+    {"id": "sensor_disagreement", "category": "fp", "title": "FPs where camera and lidar (radar when there is no lidar) disagree",
+     "sql": "SELECT model_id, seq_id, frame_index, det_id, score, cams_visible, lidar_points_in_pred_box, radar_points_in_pred_box\nFROM fp_forensics\n"
             "WHERE sensor_disagreement = 1 ORDER BY score DESC, eval_key"},
     {"id": "manual_vs_auto", "category": "population", "title": "Manual vs automatic labels: counts and distance",
      "where": "manual = 1",

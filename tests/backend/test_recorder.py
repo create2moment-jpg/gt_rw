@@ -104,8 +104,8 @@ class SyntheticRecorderTests(unittest.TestCase):
     def test_online_profile(self):
         p = self.rn.profile
         self.assertEqual([g["kind"] for g in p["slot_groups"]], ["radar", "learned", "memory"])
-        self.assertEqual(self.rn.camera_ids, ["fc1"])
-        self.assertEqual([f["id"] for f in self.rn.model["feature_maps"]], ["fc1_s8", "radar_bev_s8"])
+        self.assertEqual(self.rn.camera_ids, ["camera_fc1_0"])
+        self.assertEqual([f["id"] for f in self.rn.model["feature_maps"]], ["camera_fc1_0_s8", "radar_bev_s8"])
         self.assertTrue(all(g == [] for g in (self.rn.frame("seq_0001", i)["gt"] for i in (0, 40))))
         ts = [f["timestamp_ns"] for f in self.rn.manifest["sequences"][0]["frames"][:3]]
         self.assertEqual(ts[1] - ts[0], round(1e9 / 15))   # 15 Hz

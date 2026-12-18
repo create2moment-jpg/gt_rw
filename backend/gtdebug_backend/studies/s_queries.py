@@ -5,7 +5,7 @@ import math
 
 from ..matching import FN, FP, TP
 from .core import Skip, finding, sev_from, study
-from .stats import describe, gini, ratio, rnd
+from .stats import describe, gini, pearson, ratio, rnd
 
 C = "query_slots"
 
@@ -211,6 +211,142 @@ def memory_score_floor(ctx, p):
     return [finding(sev_from(band, 0.2, 0.1, 0.05), f"Memory slots: {100 * above:.0f}% above threshold, "
                     f"{100 * band:.1f}% in the coasting band [0.25, 0.35)",
                     metrics={"above": rnd(above), "band": rnd(band)}, evidence={"scores": describe(scores)}, score=band)]
+
+
+@study("qs.emitted_once", "Detections emitted once and never propagated", C, requires=("temporal",),
+       how="Above-threshold detections whose slot is NOT in the frame's memory selection (memory_selected_slots): they "
+           "cannot be carried to the next frame. 1v5r decodes the top-256 but keeps 192 memory tokens (F-61), so up to "
+           "64 boxes per frame can be output once; the study counts them, the share whose track id is not seen in the "
+           "next frame (an ID that lived one frame), and how many rank beyond the memory size among the "
+           "above-threshold detections of the frame (not the decoder's top-k rank; the decoder top-k and the memory "
+           "top-k are two selections that can differ even when the sizes match, so equal sizes do not make the count "
+           "0 by construction).",
+       next="Compare with qs.memory_coasting_band and the tracking tab: one-frame IDs inflate ID switches (F-61).",
+       refs=("F-61", "F-98", "F-32"))
+def emitted_once(ctx, p):
+    """Detections outside the memory selection and their one-frame IDs."""
+    mem = ctx.run.profile.get("memory_group") or {}
+    mem_size = int(mem.get("count") or 0)
+    above_by_frame: dict = {}
+    for r in ctx.above():
+        above_by_frame.setdefault((r["seq"], r["index"]), []).append(r)
+    n_det = n_out = n_once = n_ranked = n_frames = 0
+    examples = []
+    per_frame = []
+    for seq, idxs in ctx.run.seq_frames.items():
+        for k, i in enumerate(idxs):
+            sel = ctx.run.frame(seq, i).get("memory_selected_slots")
+            rows = above_by_frame.get((seq, i), [])
+            if not sel or not rows:
+                continue
+            n_frames += 1
+            selected = set(sel)
+            nxt = above_by_frame.get((seq, idxs[k + 1]), []) if k + 1 < len(idxs) else None
+            nxt_tracks = {r["track_id"] for r in nxt if r["track_id"] >= 0} if nxt is not None else None
+            order = sorted(rows, key=lambda r: -r["score"])
+            out_f = 0
+            for rank, r in enumerate(order):
+                n_det += 1
+                if r["slot"] in selected:
+                    continue
+                n_out += 1
+                out_f += 1
+                if mem_size and rank >= mem_size:
+                    n_ranked += 1
+                if nxt_tracks is not None and r["track_id"] >= 0 and r["track_id"] not in nxt_tracks:
+                    n_once += 1
+                    if len(examples) < 5:
+                        examples.append(ctx.det_example(r, "tracking"))
+            per_frame.append(out_f)
+    if not n_det:
+        raise Skip("no frame with a memory selection and above-threshold detections")
+    share = n_out / n_det
+    return [finding(sev_from(share, 0.2, 0.1, 0.02),
+                    f"{n_out} of {n_det} above-threshold detections ({100 * share:.1f}%) are outside the memory selection; "
+                    f"{n_once} of them carry a track id that is gone in the next frame",
+                    "observation", metrics={"outside": n_out, "detections": n_det, "share": rnd(share),
+                                            "one_frame_ids": n_once, "rank_beyond_memory": n_ranked,
+                                            "memory_size": mem_size, "frames": n_frames},
+                    evidence={"outside_per_frame": describe(per_frame)}, examples=examples, score=share)]
+
+
+@study("qs.radar_proposals", "Radar slots parked and proposal score vs final score", C,
+       requires=("radar_slots", "radar_proposals"),
+       how="The 32 radar query slots start from the radar head's heatmap peaks. A peak below 0.01 is parked at the "
+           "ego origin with zero content (F-112 / 1V-C1, 04_query_lifecycle 3.3). Per radar slot: the proposal score "
+           "before parking (r.prop.score), whether it was parked (r.prop.parked) and the final score of the slot "
+           "(last decoder layer). Reports the parked share, how many parked slots still end up as detections, how many "
+           "unparked proposals become detections, the correlation of proposal and final score, the proposal scores of "
+           "TP vs FP radar detections (with GT) and the capture's own check (r.prop.ref_err: the captured reference "
+           "point equals the origin / the proposal centre, expected 0).",
+       next="A radar FP with a high proposal score is created by the radar head (look at the radar features); one with "
+            "a parked proposal was built by attention only. Compare with qs.radar_slot_yield and head replay radar_off.",
+       refs=("F-112", "F-74", "F-33"))
+def radar_proposals(ctx, p):
+    """Parked radar slots and how the proposal score relates to the final score."""
+    run = ctx.run
+    grp = next((g for g in run.profile["slot_groups"] if g["kind"] == "radar" and g["count"] > 0), None)
+    if grp is None:
+        raise Skip("no radar slot group")
+    thr = ctx.p.score_thr
+    props: dict[tuple, float] = {}
+    n_slots = n_parked = n_parked_det = n_live = n_live_det = frames = 0
+    pairs: list[tuple[float, float]] = []
+    err_max, err_n = 0.0, 0
+    for s, i in ctx.frames:
+        ps, pk = run.tensor(s, i, "r.prop.score"), run.tensor(s, i, "r.prop.parked")
+        sc = run.tensor(s, i, "q.layer.score")
+        if ps is None or pk is None or sc is None:
+            continue
+        frames += 1
+        N = sc.shape[1]
+        base = (sc.shape[0] - 1) * N
+        er = run.tensor(s, i, "r.prop.ref_err")
+        for r in range(min(grp["count"], ps.shape[0])):
+            slot = grp["start"] + r
+            final = float(sc.data[base + slot]) if slot < N else 0.0
+            prop = float(ps.data[r])
+            props[(s, i, slot)] = prop
+            n_slots += 1
+            if pk.data[r]:
+                n_parked += 1
+                n_parked_det += final >= thr
+            else:
+                n_live += 1
+                n_live_det += final >= thr
+                pairs.append((prop, final))
+            if er is not None and r < er.shape[0] and math.isfinite(er.data[r]):
+                err_max, err_n = max(err_max, float(er.data[r])), err_n + 1
+    if not n_slots:
+        raise Skip("no frame with r.prop.* and q.layer.score")
+    rows = [r for r in ctx.above() if r["kind"] == "radar"]
+    by_status: dict = {TP: [], FP: []}
+    if ctx.has_gt():
+        for r in rows:
+            v = props.get((r["seq"], r["index"], r["slot"]))
+            if v is not None and r["status"] in by_status:
+                by_status[r["status"]].append(v)
+    parked_share = n_parked / n_slots
+    det_total = n_parked_det + n_live_det
+    corr = pearson([a for a, _ in pairs], [b for _, b in pairs]) if len(pairs) > 2 else None
+    out = [finding(sev_from(ratio(n_parked_det, det_total) if det_total else 0.0, 0.2, 0.1, 0.02),
+                   f"{100 * parked_share:.0f}% of radar slots are parked ({n_parked} of {n_slots} slot-frames); "
+                   f"{n_parked_det} parked slots still give a detection, {n_live_det} of {n_live} unparked ones do",
+                   "observation",
+                   metrics={"parked_share": rnd(parked_share), "parked": n_parked, "slot_frames": n_slots,
+                            "frames": frames, "parked_with_detection": n_parked_det, "unparked_with_detection": n_live_det,
+                            "unparked": n_live, "corr_proposal_final": rnd(corr)},
+                   evidence={"proposal_score_unparked": describe([a for a, _ in pairs]),
+                             "proposal_score_tp": describe(by_status[TP]), "proposal_score_fp": describe(by_status[FP])},
+                   examples=[ctx.det_example(r, "queries") for r in rows[:4]], score=parked_share)]
+    if err_n:
+        out.append(finding("high" if err_max > 0.05 else "info",
+                           f"Capture check: the radar proposal selection reproduces the model's reference points "
+                           f"(max difference {err_max:.4f} m over {err_n} slots)" if err_max <= 0.05 else
+                           f"Capture check FAILED: radar proposals differ from the model's reference points by up to "
+                           f"{err_max:.3f} m; do not trust r.prop.* until the selection is checked (torch.topk ties?)",
+                           "observation", metrics={"max_ref_err_m": rnd(err_max, 5), "slots": err_n}, score=err_max))
+    return out
 
 
 @study("qs.radar_slot_yield", "Radar query yield", C, requires=("radar_slots",),

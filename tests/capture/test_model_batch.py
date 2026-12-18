@@ -93,6 +93,11 @@ def test_options_that_need_one_frame_per_forward():
     assert any("head-inputs" in w for w in rc.batch_blockers(
         rc.parse_args(["--checkpoint", "x", "--save-head-inputs"])))
     assert any("no-model" in w for w in rc.batch_blockers(rc.parse_args(["--no-model"])))
+    # the reference evaluator is fed the whole forward batch: with several slots it would score frames that are not kept
+    assert any("reference-metrics" in w for w in rc.batch_blockers(
+        rc.parse_args(["--checkpoint", "x", "--reference-metrics"])))
+    with pytest.raises(SystemExit):
+        rc.main(["--checkpoint", "x", "--batch", "4", "--reference-metrics"])
 
 
 def test_hooks_capture_each_slot_into_its_own_frame():

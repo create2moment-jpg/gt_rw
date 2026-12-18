@@ -112,7 +112,7 @@ class _EvidenceSynthetic:
         self.assertEqual([s["status"] for s in self.rep["stages"]], ["computed"] * 5)
         cols = {c["name"] for c in self.q.tables()[[x["name"] for x in self.q.tables()].index("object_state")]["columns"]}
         for c in ("distance_m", "azimuth_deg", "side", "lateral_m", "longitudinal_m", "speed_m_s", "cams_visible",
-                  "in_tv_front_fov", "in_fc1_fov", "in_tv_fov", "lidar_points_in_gt_box", "ego_yaw_rate_deg_s",
+                  "in_tv_front_fov", "in_camera_fc1_0_fov", "in_tv_fov", "lidar_points_in_gt_box", "ego_yaw_rate_deg_s",
                   "track_age_s", "occlusion_fraction", "manual", "ignore"):
             self.assertIn(c, cols)
         # no schema-1.2 point tensors in the fixture -> sensor columns NULL

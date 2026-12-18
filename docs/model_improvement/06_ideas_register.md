@@ -11,8 +11,8 @@ One row per idea from the model-improvement thread. Update the status and eviden
 | ID | Hypothesis | Test | Status | Evidence |
 |---|---|---|---|---|
 | H-VEG-1 | Most MI-04 events (pedestrian velocity towards ego, yaw jumps) are unmatched boxes, i.e. MI-03 | match status of the MI-04 boxes on the owner's clips | ⬜ | |
-| H-VEG-2 | Vegetation-pedestrian false positives are mainly radar-placed (radar query slots) | `drop_radar` re-run + `slot_type` on the tagged cases | ⬜ | |
-| H-SPRAY-1 | Spray false positives are camera-driven (about 0 radar points, survive `drop_radar`) | Phase B attribution | ⬜ | |
+| H-VEG-2 | Vegetation-pedestrian false positives are mainly radar-placed (radar query slots) | `drop_radar` and `radar_off` re-runs side by side + `slot_type` on the tagged cases | ⬜ | |
+| H-SPRAY-1 | Spray false positives are camera-driven (about 0 radar points, survive `drop_radar` and `radar_off`) | Phase B attribution | ⬜ | |
 | H-PED-1 | Many GT pedestrians have `box_motion_mask = False`, so zero velocity is under-taught | share per class in the training labels | ⬜ | |
 
 ## Ideas

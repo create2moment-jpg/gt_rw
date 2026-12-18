@@ -18,6 +18,8 @@ Routes
                                    then SIGKILL (in the background); never the workbench's own group
   GET  processes                   output of commands/95_processes.sh (every process of this workspace)
   POST processes/stop_stale        95_processes.sh stop stale
+  GET  replay_presets?run=<name>   which head-only re-run presets the run's sensors allow: {"groups", "presets":
+                                   {name: {"ok", "reason"}}} (a run without lidar: drop_lidar is not ok)
   GET  size?run=<name>             run folder and produced data with sizes (what a delete would remove)
   POST rerun                       {"run", "force"} -> the run's command again with the same options
   POST delete                      {"runs": [...], "include_data": false, "dry_run": true} -> what is / would be removed
@@ -185,6 +187,8 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
     if route == "file" and read:
         data, ctype = lc.file(str(query.get("run") or ""), str(query.get("path") or ""))
         return ExtResponse(200, data, ctype)
+    if route == "replay_presets" and read:   # which What-if presets the run's sensors allow (reads one manifest)
+        return lc.replay_presets(str(query.get("run") or ""))
     if route == "processes" and read:
         return lc.processes("list")
     if route == "size" and read:

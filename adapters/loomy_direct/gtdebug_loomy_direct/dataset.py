@@ -1,5 +1,8 @@
 """Loomy DYO ground-truth test data, read directly (no Loomy runtime): recordings, streams, samples and GT frames.
 
+GT ONLY: the stream selection below is the lidar GT config's (5 cameras + reference lidar + radar + label_dyo_ground_truth,
+"5v5r1l"). It is not the 1v5r selection (1 camera + 5 radars, no lidar); ``export.check_config_name`` refuses other configs.
+
 Every interpretation below cites the reference (read-only; R = the reference checkout configured in config/reference_project.toml).
 The full list with discussion is features/real_test_data.md.
 

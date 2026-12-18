@@ -41,6 +41,16 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA = "gtdebug.artifact"
+SCHEMA_VERSION_15 = "1.5.0"   # radar-aware optional manifest.model fields (RADAR_MODEL_FIELDS)
+EXTRA_SECTIONS = ("reference_metrics",)   # optional top-level manifest sections (schema 1.5)
+RADAR_MODEL_FIELDS = ("fov_metric_ranges_deg", "fov_sector_cameras", "label_stream", "radar_detection_range", "radar_proposals")
+
+
+def _minor(version: str) -> tuple[int, int]:
+    major, minor, *_ = (version + ".0.0").split(".")
+    return int(major), int(minor)
+
+
 SCHEMA_VERSION = "1.1.0"  # config-agnostic additions (slot groups, capabilities, notes, task ids)
 ALIGNMENT = 8
 
@@ -297,6 +307,7 @@ class BundleWriter:
         src["notes"] = src["notes"] or ""
         self.source = src
         self.model: dict[str, Any] = dict(model or {})
+        self.extra: dict[str, Any] = {}   # optional top-level manifest sections (EXTRA_SECTIONS)
         self.created = _dt.datetime.now(_dt.UTC).isoformat(timespec="seconds")
         self._sequences: dict[str, dict[str, Any]] = {}
         self._finalized = False
@@ -325,6 +336,12 @@ class BundleWriter:
     # -- api -----------------------------------------------------------------------------------------------------
     def update_model(self, **fields: Any) -> None:
         self.model.update(fields)
+
+    def set_extra(self, key: str, value: Any) -> None:
+        """An optional top-level manifest section (only ``EXTRA_SECTIONS``; schema 1.5)."""
+        if key not in EXTRA_SECTIONS:
+            raise BundleError(f"unknown manifest section {key!r}; allowed: {', '.join(EXTRA_SECTIONS)}")
+        self.extra[key] = value
 
     def add_note(self, note: str) -> None:
         self.source["notes"] = (self.source["notes"] + "\n" + note).strip()
@@ -440,6 +457,15 @@ class BundleWriter:
             "frames_written": self.frames_written, "events": self.events_written, "last": self._last,
             "updated": _dt.datetime.now(_dt.UTC).isoformat(timespec="milliseconds"), **self.progress_extra})
 
+    def _schema_for_model(self) -> str:
+        """``schema_version``, raised to 1.5.0 when the model block carries a radar-aware field (minor bump: every
+        addition is optional, older readers ignore it)."""
+        cur = self.schema_version
+        if (any(k in self.model for k in RADAR_MODEL_FIELDS) or any(k in self.extra for k in EXTRA_SECTIONS)) \
+                and _minor(cur) < _minor(SCHEMA_VERSION_15):
+            return SCHEMA_VERSION_15
+        return cur
+
     def manifest(self) -> dict:
         seqs = []
         for seq in self._sequences.values():
@@ -447,11 +473,12 @@ class BundleWriter:
             seqs.append({"id": seq["id"], "name": seq["name"], "frames": frames})
         return {
             "schema": SCHEMA,
-            "schema_version": self.schema_version,
+            "schema_version": self._schema_for_model(),
             "run_id": self.run_id,
             "created": self.created,
             "source": self.source,
             "model": self.model,
+            **self.extra,
             "sequences": seqs,
         }
 

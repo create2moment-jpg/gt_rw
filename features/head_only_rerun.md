@@ -24,6 +24,18 @@ The What-if tab is the interactive, one-window version of the same replay (model
    - `fewer_queries` + "Learned queries kept": the first N learned queries stay, the rest are switched off
      (masked out of self-attention and removed from the output).
    - `drop_camera` / `drop_lidar` / `drop_radar`: that sensor group's features scaled to 0 in cross-attention.
+     `drop_radar` zeroes the sampled **radar features only**; the 32 radar query positions are chosen before the head
+     inputs are saved and stay (labelled "radar queries kept" in the form).
+   - `radar_off` (offered only for runs with radar query slots in `manifest.model.slot_groups`; on a GT/lidar run the
+     radar BEV map exists but there are no radar queries, so use `drop_radar`, which there removes the whole radar
+     path): `drop_radar` **plus** the radar query slots switched off (`disable_slots` group `radar`, keep 0):
+     the radar path is out **approximately**: the switched-off radar slots still exist in the tensors, cross-attend camera
+     features and may enter memory, whereas the reference's dropped-radar path decodes 256 queries and has no radar slots at
+     all, so the result is not the reference's radar-dropout run (see "radar_off is approximate" below). Report both side by side when attributing a false positive to radar vs camera
+     (docs/model_improvement/05_study_protocol.md).
+   - Presets of a sensor the run does not have are not offered: Run Control asks `GET /api/x/launcher/replay_presets`
+     for the chosen run (from its manifest feature maps), greys out e.g. `drop_lidar` on a 1v5r run, and Start refuses
+     it; the command line refuses it before the model is built (`head_replay.preset_problem`).
    - `ego_off`, `ego_no_yaw`, `ego_no_translation`: the relative ego motion used to move the memory is replaced on
      every frame (identity / without rotation / without translation). The model was trained with compensation:
      this measures how much it relies on it.
@@ -33,6 +45,13 @@ The What-if tab is the interactive, one-window version of the same replay (model
 3. The result is a new run `<full run>__hr_<time>`: open it in **Compare** with the full run as run B.
 
 Terminal: `HR_FROM_RUN=<run> HR_PRESET=fewer_queries HR_KEEP_QUERIES=300 sh commands/27_head_replay.sh`.
+
+## radar_off is approximate
+
+The reference's dropped-radar path (1v5r, radar absent) builds 256 queries and has no radar slots. The replay keeps the
+tensor layout of the full run (32 radar | 256 learned | 192 memory): `radar_off` disables the 32 radar slots, but they were
+initialised before the head inputs were saved, still exist as slots, and the memory selection can carry them forward.
+Read `radar_off` as "radar-initialised queries masked", not as a reproduction of the model without radar.
 
 ## How it works
 - **Saving** (`adapters/capture/gtdebug_capture/head_inputs.py`): a forward pre-hook on `_fusion_head` keeps its

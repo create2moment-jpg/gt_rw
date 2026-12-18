@@ -4,6 +4,13 @@ The development workspace for researching and debugging the Ground Truth (GT) mo
 The original GT codebase is a **read-only reference** at the path in `config/reference_project.toml`.
 Read [PROJECT_RULES.md](PROJECT_RULES.md) before doing anything.
 
+## Default setup
+
+The default model setup is the **online 1v5r trifocal config** (`sparse_detection_temporal_1v5r_loomy_trifocal`: 1 camera +
+5 radars, no lidar): `run_capture`, the GPU validation, Run Control and the `commands/` scripts use it when no config is
+given ([decision 0006](docs/decisions/0006-1v5r-default-setup.md)). The lidar GT config
+(`sparse_detection_temporal_ground_truth_loomy`) stays fully supported: select it explicitly.
+
 ## Layout
 
 | Path | Purpose |

@@ -57,6 +57,8 @@ REQUIREMENTS = {
     "xattn": "q.layer.xattn_w is captured (capability cross_attn_weights)",
     "multi_point": "more than one sampling point per query (P > 1)",
     "radar_slots": "the model has a radar slot group",
+    "radar_proposals": "the radar heatmap proposals r.prop.score / r.prop.parked are captured (schema 1.5)",
+    "fov_sectors": "the manifest declares metric FOV sectors (fov_metric_ranges_deg, schema 1.5)",
     "ego_pose": "frames carry ego poses",
     "multi_frame": "some sequence has at least 2 frames",
     "cameras": "the manifest lists cameras",

@@ -27,14 +27,14 @@ from .core import Spec, Unit, _setting
 CHUNK_FRAMES = 120
 RUN_SIG_TTL_S = 10.0
 COMMON_MODULES = ("gtdebug_backend.analysis", "gtdebug_backend.hypotheses", "gtdebug_backend.matching",
-                  "gtdebug_backend.profile", "gtdebug_backend.jobs.kinds")
+                  "gtdebug_backend.profile", "gtdebug_backend.fov", "gtdebug_backend.jobs.kinds")
 P_SUMMARY = PS.producer("jobs.summary", "1", ("gtdebug_backend.summary", *COMMON_MODULES),
                         ram_caches=("jobs.results",), description="run summary (background job result)")
 P_TRACKS = PS.producer("jobs.tracks", "1", ("gtdebug_backend.tracks", "gtdebug_backend.lineage", *COMMON_MODULES),
                        ram_caches=("jobs.results",), description="track list of one sequence (background job result)")
 P_FP_CLUSTERS = PS.producer("jobs.fp_clusters", "1", ("gtdebug_backend.explain.similarity", "gtdebug_backend.jobs.kinds"),
                             ram_caches=("jobs.results",), description="FP clusters + summary (background job result)")
-P_STUDIES_DOC = PS.producer("jobs.studies", "1", ("gtdebug_backend.studies.runner", "gtdebug_backend.jobs.kinds"),
+P_STUDIES_DOC = PS.producer("jobs.studies", "1", ("gtdebug_backend.studies.*", "gtdebug_backend.fov", "gtdebug_backend.jobs.kinds"),
                             ram_caches=("jobs.results",),
                             description="studies result document of one selection (background job result)")
 

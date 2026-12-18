@@ -46,8 +46,11 @@ NOT_RUN_WIDE = {
     "calib_perturb": "calibration changes act before the fusion head (camera features): needs a full run",
 }
 IDENTITY = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
-PRESETS = ("none", "fewer_queries", "drop_camera", "drop_lidar", "drop_radar", "ego_off", "ego_no_yaw",
+PRESETS = ("none", "fewer_queries", "drop_camera", "drop_lidar", "drop_radar", "radar_off", "ego_off", "ego_no_yaw",
            "ego_no_translation", "no_memory")
+# sensor group a preset needs in the model (the feature-map groups of the run); a preset of a missing group is refused
+# before the model is built (Run Control filters its list the same way: gtdebug_backend.replay_presets)
+PRESET_NEEDS = {"drop_camera": "camera", "drop_lidar": "lidar", "drop_radar": "radar", "radar_off": "radar"}
 
 
 def preset_changes(preset: str, keep: int | None = None) -> list[dict]:
@@ -61,6 +64,10 @@ def preset_changes(preset: str, keep: int | None = None) -> list[dict]:
         return [{"op": "disable_slots", "group": "learned", "keep": int(keep)}]
     if p in ("drop_camera", "drop_lidar", "drop_radar"):
         return [{"op": "drop_input", "target": {"drop_camera": "camera_all"}.get(p, p.split("_", 1)[1])}]
+    if p == "radar_off":
+        # the whole radar path: the sampled radar features AND the radar-initialised queries (drop_radar alone keeps
+        # the 32 radar query positions, which are chosen before the head inputs are saved, head_inputs.py)
+        return [{"op": "drop_input", "target": "radar"}, {"op": "disable_slots", "group": "radar", "keep": 0}]
     if p == "ego_off":
         return [{"op": "ego_motion", "mode": "no_compensation"}]
     if p == "ego_no_yaw":
@@ -70,6 +77,54 @@ def preset_changes(preset: str, keep: int | None = None) -> list[dict]:
     if p == "no_memory":
         return [{"op": "clear_memory"}]
     raise ValueError(f"unknown preset {preset!r}; presets: {', '.join(PRESETS)}")
+
+
+def model_groups(model: dict | None) -> set[str] | None:
+    """Sensor groups (camera | lidar | radar) of a manifest ``model`` from its feature maps; None when it lists none
+    (an old run: nothing is known, nothing is refused)."""
+    fms = [f for f in (model or {}).get("feature_maps") or [] if isinstance(f, dict)]
+    if not fms:
+        return None
+    out: set[str] = set()
+    for f in fms:
+        sensor, kind, fid = (str(f.get(k, "")).lower() for k in ("sensor", "kind", "id"))
+        if kind == "camera":
+            out.add("camera")
+        elif "radar" in sensor or "radar" in fid:
+            out.add("radar")
+        elif "lidar" in sensor or kind == "bev":
+            out.add("lidar")
+    return out
+
+
+def has_radar_slots(model: dict | None) -> bool | None:
+    """True when ``manifest.model.slot_groups`` has a radar group (``kind`` or ``id`` radar) with ``count`` > 0; None
+    when the run lists no sensor feature maps (nothing known). The GT config has a radar BEV map but no radar queries."""
+    if model_groups(model) is None:
+        return None
+    for g in (model or {}).get("slot_groups") or []:
+        if isinstance(g, dict) and "radar" in (str(g.get("kind", "")).lower(), str(g.get("id", "")).lower()):
+            try:
+                if int(g.get("count", 0)) > 0:
+                    return True
+            except (TypeError, ValueError):
+                continue
+    return False
+
+
+def preset_problem(preset: str, model: dict | None) -> str | None:
+    """Why ``preset`` cannot run on a run with this manifest ``model`` (None = fine or unknown)."""
+    name = (preset or "none").strip().lower()
+    need = PRESET_NEEDS.get(name)
+    groups = model_groups(model)
+    if need is None or groups is None:
+        return None
+    if need not in groups:
+        return f"preset {preset!r} needs a {need} input, but this run has none (it has: {', '.join(sorted(groups)) or 'none'})"
+    if name == "radar_off" and not has_radar_slots(model):
+        return ("preset 'radar_off' needs radar query slots (manifest slot_groups); this run has a radar input but none, "
+                "so there is nothing to switch off: use drop_radar")
+    return None
 
 
 def check_run_wide(changes: Any) -> list[dict]:
@@ -185,6 +240,9 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"{src} has no head_inputs/ (run the full capture with EVAL_HEAD_INPUTS=1 / --save-head-inputs)")
     with open(src / "manifest.json", encoding="utf-8") as fh:
         orig = json.load(fh)
+    problem = preset_problem(own.preset, orig.get("model"))
+    if problem:
+        raise SystemExit(problem)
     changes = preset_changes(own.preset, own.keep) + (json.loads(own.changes) if own.changes else [])
     check_run_wide(changes)
     frames = saved_frames(src)

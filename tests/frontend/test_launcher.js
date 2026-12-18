@@ -40,6 +40,34 @@ export async function register(base) {
     });
   });
 
+  describe('launcher.by_run', () => {
+    const p = P({ name: 'HR_PRESET', kind: 'choice', choices: ['none', 'drop_lidar', 'radar_off'], labels: ['none (parity)', 'drop_lidar', 'radar_off'], by_run: 'HR_FROM_RUN', default: 'none' });
+    const c = { ...cmd, params: [P({ name: 'HR_FROM_RUN', kind: 'run' }), p] };
+    const info = { groups: ['camera', 'radar'], presets: { none: { ok: true, reason: '' }, drop_lidar: { ok: false, reason: 'needs a lidar input; this run has: camera, radar' }, radar_off: { ok: true, reason: '' } } };
+    it('lists every choice as ok while the run is unknown', () => {
+      expect(L.runChoices(p, null).every((/** @type {any} */ o) => o.ok)).toBe(true);
+    });
+    it('marks the choices the run cannot do, with the reason and the readable label', () => {
+      const o = L.runChoices(p, info);
+      expect(o.map((/** @type {any} */ x) => x.ok).join()).toBe('true,false,true');
+      expect(o[1].reason).toContain('lidar');
+      expect(o[0].label).toBe('none (parity)');
+    });
+    it('a run already in the form is asked for when the form is drawn, once', () => {
+      expect(L.replayRunsToLoad(c, { HR_FROM_RUN: 'r1', HR_PRESET: 'none' }, {}, {}).join()).toBe('r1');
+      expect(L.replayRunsToLoad(c, { HR_FROM_RUN: '', HR_PRESET: 'none' }, {}, {}).length).toBe(0);      // no run yet
+      expect(L.replayRunsToLoad(c, { HR_FROM_RUN: 'r1' }, { r1: info }, {}).length).toBe(0);             // already known
+      expect(L.replayRunsToLoad(c, { HR_FROM_RUN: 'r1' }, {}, { r1: true }).length).toBe(0);             // asked, failed: no retry loop
+      expect(L.replayRunsToLoad({ ...cmd, params: [P({ name: 'X' })] }, { X: 'r1' }, {}, {}).length).toBe(0);   // no by_run field
+    });
+    it('quick checks refuse an unavailable choice of the chosen run, not of another', () => {
+      const replay = { r1: info };
+      expect(L.formProblems(c, { HR_FROM_RUN: 'r1', HR_PRESET: 'drop_lidar' }, replay).length).toBe(1);
+      expect(L.formProblems(c, { HR_FROM_RUN: 'r1', HR_PRESET: 'radar_off' }, replay).length).toBe(0);
+      expect(L.formProblems(c, { HR_FROM_RUN: 'r2', HR_PRESET: 'drop_lidar' }, replay).length).toBe(0);
+    });
+  });
+
   describe('launcher.kinds', () => {
     const c = { ...cmd, params: [P({ name: 'EVAL_PARALLEL', kind: 'parallel' }), P({ name: 'HR_CHANGES', kind: 'json' }), P({ name: 'HR_RUN_ID', kind: 'name' })] };
     it('accepts auto / 1-32, a JSON list and a run name', () => {

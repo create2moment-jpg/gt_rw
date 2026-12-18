@@ -69,8 +69,38 @@ export function crossesScene(before, after) {
   return (before === 'scene') !== (after === 'scene');
 }
 
-/** Quick checks before asking the backend (which checks everything again). @param {LCommand} cmd @param {Record<string, string>} v */
-export function formProblems(cmd, v) {
+/**
+ * The options of a choice that depends on the run chosen in another field (``p.by_run``; head-only re-run presets,
+ * W38): every choice with the readable label and whether the run's sensors allow it. ``info`` is the answer of
+ * ``GET replay_presets`` ({presets: {name: {ok, reason}}}) or null while it is not known (then every choice is ok).
+ * @param {any} p @param {any} info @returns {{value: string, label: string, ok: boolean, reason: string}[]}
+ */
+export function runChoices(p, info) {
+  const known = info && info.presets ? info.presets : {};
+  return (p.choices || []).map((/** @type {string} */ x, /** @type {number} */ i) => {
+    const k = known[x];
+    return { value: x, label: (p.labels && p.labels[i]) || x, ok: !k || k.ok !== false, reason: k && k.ok === false ? String(k.reason || '') : '' };
+  });
+}
+
+/**
+ * Runs whose head-replay presets must be asked for when the form is drawn: the field a ``by_run`` choice depends on
+ * already has a value and nothing was asked for that run yet.
+ * @param {LCommand} c @param {Record<string, string>} v @param {Record<string, any>} [known] answers by run
+ * @param {Record<string, any>} [tried] runs already asked @returns {string[]}
+ */
+export function replayRunsToLoad(c, v, known, tried) {
+  /** @type {string[]} */ const out = [];
+  for (const p of c.params) {
+    const by = /** @type {any} */ (p).by_run;
+    const run = by ? String(v[by] || '').trim() : '';
+    if (run && !(known && known[run]) && !(tried && tried[run]) && !out.includes(run)) out.push(run);
+  }
+  return out;
+}
+
+/** Quick checks before asking the backend (which checks everything again). @param {LCommand} cmd @param {Record<string, string>} v @param {Record<string, any>} [replay] the replay_presets answers by run */
+export function formProblems(cmd, v, replay) {
   /** @type {string[]} */ const out = [];
   const by = replacedBy(cmd, v);
   for (const p of cmd.params) {
@@ -87,6 +117,14 @@ export function formProblems(cmd, v) {
     else if (x && p.kind === 'sha' && !x.split(/[\s,;]+/).filter(Boolean).every((s) => /^[0-9A-Za-z_-]{7,128}$/.test(s))) out.push(`${p.label}: SHAs of 7-128 letters / digits, comma-separated`);
     else if (x && p.kind === 'choice' && p.choices.length && !p.choices.includes(x)) out.push(`${p.label}: one of ${p.choices.join(', ')}`);
     else if (/[\n\r\0]/.test(x)) out.push(`${p.label}: one line only`);
+  }
+  for (const p of cmd.params) {   // a choice the chosen run's sensors do not allow (e.g. drop_lidar on a run without lidar)
+    const by = /** @type {any} */ (p).by_run;
+    const x = String(v[p.name] ?? '').trim();
+    if (!by || !x || !fieldShown(p, v) || !replay) continue;
+    const info = replay[String(v[by] ?? '')];
+    const bad = runChoices(p, info).find((o) => o.value === x && !o.ok);
+    if (bad) out.push(`${p.label} ${x}: ${bad.reason}`);
   }
   const scene = cmd.params.find((p) => p.name === 'EVAL_SCENE');
   if (scene && v.EVAL_DATA === 'scene' && !String(v.EVAL_SCENE ?? '').trim()) out.push('Recording is required when the Source is Recording (.scene)');

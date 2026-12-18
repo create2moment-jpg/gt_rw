@@ -143,18 +143,18 @@ class CraftedHealthTests(unittest.TestCase):
         kinds = {r["kind"] for r in res["rows"]}
         self.assertNotIn("lidar", kinds)
         self.assertIn("radar", kinds)
-        cam = rows_by_id(res)["fc1"]
+        cam = rows_by_id(res)["camera_fc1_0"]
         calib = items(cam)["calibration"]
         self.assertEqual(calib["status"], "ok", calib)
         self.assertIn("radar points", calib["value"])          # no lidar: radar points are the reference
 
     # ---- cameras
     def test_missing_camera_image(self):
-        cam = rows_by_id(SH.frame_health(self.O, SEQ, 6))["fc1"]
+        cam = rows_by_id(SH.frame_health(self.O, SEQ, 6))["camera_fc1_0"]
         img = items(cam)["image"]
         self.assertEqual(img["status"], "fail")
         self.assertEqual(img["value"], "file missing")
-        ok = items(rows_by_id(SH.frame_health(self.O, SEQ, 2))["fc1"])["image"]
+        ok = items(rows_by_id(SH.frame_health(self.O, SEQ, 2))["camera_fc1_0"])["image"]
         self.assertEqual(ok["status"], "ok")
         self.assertIn("png", ok["value"])
 
@@ -166,7 +166,7 @@ class CraftedHealthTests(unittest.TestCase):
         self.assertEqual(img["value"], "no image in the bundle")
 
     def test_broken_calibration(self):
-        cal = items(rows_by_id(SH.frame_health(self.O, SEQ, 7))["fc1"])["calibration"]
+        cal = items(rows_by_id(SH.frame_health(self.O, SEQ, 7))["camera_fc1_0"])["calibration"]
         self.assertEqual(cal["status"], "fail")
         self.assertIn("y axis", cal["value"])
 
@@ -213,7 +213,7 @@ class CraftedHealthTests(unittest.TestCase):
         self.assertEqual(dev[frames.index(4)], 2)
         self.assertEqual(dev[frames.index(3)], 0)
         self.assertIn("4", res["reasons"][f"radar:{self.dropped}"])
-        self.assertEqual(res["cells"][ids.index("fc1")][frames.index(6)], 2)
+        self.assertEqual(res["cells"][ids.index("camera_fc1_0")][frames.index(6)], 2)
         self.assertEqual(res["summary"]["status"], "fail")
         top = {(w["row"], w["item"]) for w in res["summary"]["worst"]}
         self.assertIn((f"radar:{self.dropped}", "points"), top)

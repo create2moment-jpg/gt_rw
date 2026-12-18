@@ -44,6 +44,7 @@ One command validates any config; the fixed trifocal / GT set-ups are presets of
 others are ignored (the log says which). `VAL_CHECK`: quick (S0-S2) | full | stages (`VAL_STAGES`) | dry_run.
 
 ```sh
+# default = the 1v5r trifocal config; a lidar GT config is chosen explicitly (here: lidar-only variant)
 VAL_CONFIG=sparse_detection_temporal_ground_truth_loomy_lidar_only VAL_CHECK=quick sh commands/24_validate.sh
 VAL_PRESET=gt_remote VAL_CHECK=full sh commands/24_validate.sh   # = 31_full_gt_remote.sh
 ```

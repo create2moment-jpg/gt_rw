@@ -131,6 +131,13 @@ class FormatTests(unittest.TestCase):
         self.assertNotEqual(k, PS.content_key(q, ["a", 1], {"q": 1}))    # code version is part of the key
         self.assertRegex(PS._module_digest("gtdebug_backend.explain.*"), "^[0-9a-f]{16}$")
 
+    def test_producers_of_fov_dependent_results_hash_the_fov_module(self):
+        from gtdebug_backend.jobs import kinds
+        from gtdebug_backend.studies import runner
+        for prod in (kinds.P_SUMMARY, kinds.P_TRACKS, kinds.P_STUDIES_DOC, runner.P_STUDIES):
+            self.assertIn("gtdebug_backend.fov", prod.modules, prod.name)
+            self.assertNotIn("?", [PS._module_digest(m) for m in prod.modules], prod.name)   # every listed module resolves
+
     def test_test_processes_default_to_ram_only(self):
         PS.reset()
         try:

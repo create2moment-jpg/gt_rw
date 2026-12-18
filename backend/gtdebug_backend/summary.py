@@ -13,6 +13,7 @@ from __future__ import annotations
 import time
 
 from .analysis import analyze_frame, match_cached, unavailable_hypotheses
+from .fov import azimuth_deg, sector_of
 from .hypotheses import CODES, Params
 from .matching import FN, FP, TP
 from .store import Run
@@ -45,6 +46,11 @@ def summary_partial(run: Run, p: Params, frames: list[tuple[str, int]]) -> dict:
     cal_tp = [0] * NUM_BINS
     cal_sum = [0.0] * NUM_BINS
     rows = []
+    sectors = run.fov_sectors
+    sec: dict[str, list[int]] = {}   # fov sector -> [tp, fp, fn] (the reference's per-sector metrics, fov.py)
+
+    def sector_row(center) -> list[int]:
+        return sec.setdefault(sector_of(azimuth_deg(center[0], center[1]), sectors), [0, 0, 0])
     from .guard import pace
     for seq, index in frames:
         pace(frames=f"{seq}#{index}")   # W31: deadline / cancel / pause between frames
@@ -55,9 +61,13 @@ def summary_partial(run: Run, p: Params, frames: list[tuple[str, int]]) -> dict:
             st = s["status"]
             if st == TP:
                 tp[d["cls"]] += 1
+                if sectors:
+                    sector_row(d["center"])[0] += 1
             elif st == FP:
                 fp[d["cls"]] += 1
                 ffp += 1
+                if sectors:
+                    sector_row(d["center"])[1] += 1
                 if s["hypotheses"]:
                     for h in s["hypotheses"]:
                         hyp[h["code"]] = hyp.get(h["code"], 0) + 1
@@ -69,6 +79,8 @@ def summary_partial(run: Run, p: Params, frames: list[tuple[str, int]]) -> dict:
             if s["status"] == FN:
                 fn[g["cls"]] += 1
                 ffn += 1
+                if sectors:
+                    sector_row(g["center"])[2] += 1
             if s["status"] == "IGNORED":
                 ignored += 1
             else:
@@ -82,7 +94,8 @@ def summary_partial(run: Run, p: Params, frames: list[tuple[str, int]]) -> dict:
             if m0.det_status[di] == TP:
                 cal_tp[b] += 1
     return {"tp": tp, "fp": fp, "fn": fn, "below": below, "ignored": ignored, "n_gt": n_gt, "hyp": hyp,
-            "unexplained": unexplained, "cal_n": cal_n, "cal_tp": cal_tp, "cal_sum": cal_sum, "frames": rows}
+            "unexplained": unexplained, "cal_n": cal_n, "cal_tp": cal_tp, "cal_sum": cal_sum, "frames": rows,
+            "sectors": sec}
 
 
 def summary_merge(run: Run, p: Params, partials: list[dict], worst_n: int = 10, t0: float | None = None) -> dict:
@@ -96,7 +109,12 @@ def summary_merge(run: Run, p: Params, partials: list[dict], worst_n: int = 10, 
     cal_tp = [0] * NUM_BINS
     cal_sum = [0.0] * NUM_BINS
     frames: list[dict] = []
+    sec: dict[str, list[int]] = {}
     for part in partials:
+        for name, v in (part.get("sectors") or {}).items():
+            acc = sec.setdefault(name, [0, 0, 0])
+            for k in range(3):
+                acc[k] += v[k]
         for c in range(nc):
             tp[c] += part["tp"][c]
             fp[c] += part["fp"][c]
@@ -122,11 +140,17 @@ def summary_merge(run: Run, p: Params, partials: list[dict], worst_n: int = 10, 
 
     no_gt = declares_no_gt(run.manifest)
     n_frames = len(frames)
+    # per FOV sector (manifest fov_metric_ranges_deg), declared order then "outside"; the rows add up to the totals
+    order = [*run.fov_sectors, "outside"]
+    per_sector = [{"sector": n, "tp": v[0], "fp": v[1], "fn": v[2], "precision": _ratio(v[0], v[0] + v[1]),
+                   "recall": _ratio(v[0], v[0] + v[2])}
+                  for n in order if (v := sec.get(n)) is not None]
     if no_gt:   # a recording without labels: every detection would count as an FP; nothing about matching is known
         for row in per_class:
             row["tp"] = row["fp"] = row["fn"] = row["precision"] = row["recall"] = None
         hyp = {}
         frames = []
+        per_sector = []
     calibration = [{"bin_lo": round(k / NUM_BINS, 2), "bin_hi": round((k + 1) / NUM_BINS, 2), "count": cal_n[k],
                     "precision": None if no_gt else _ratio(cal_tp[k], cal_n[k]),
                     "mean_score": round(cal_sum[k] / cal_n[k], 4) if cal_n[k] else None}
@@ -136,6 +160,8 @@ def summary_merge(run: Run, p: Params, partials: list[dict], worst_n: int = 10, 
         "run_id": run.key,
         "params": {"dist_thr": p.dist_thr, "score_thr": p.score_thr},
         "per_class": per_class,
+        "per_sector": per_sector,
+        "fov_sectors": {k: list(v) for k, v in run.fov_sectors.items()},
         "totals": {"tp": None if no_gt else T, "fp": None if no_gt else F, "fn": None if no_gt else N,
                    "detections": T + F, "below": below, "ignored": ignored, "gt": n_gt,
                    "precision": None if no_gt else _ratio(T, T + F), "recall": None if no_gt else _ratio(T, T + N),

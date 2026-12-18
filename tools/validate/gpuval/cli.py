@@ -49,8 +49,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     g.add_argument("--budget-minutes", dest="budget_minutes", type=float, default=0.0,
                    help="overall time budget; stages that would start after it are SKIP (0 = per-stage boxes only)")
     m = p.add_argument_group("model and data")
-    m.add_argument("--checkpoint", default=None, help="GT checkpoint (.ckpt)")
-    m.add_argument("--config-name", dest="config_name", default="sparse_detection_temporal_ground_truth_loomy")
+    m.add_argument("--checkpoint", default=None, help="checkpoint (.ckpt) of the main config")
+    m.add_argument("--config-name", dest="config_name", default="sparse_detection_temporal_1v5r_loomy_trifocal",
+                   help="main config (default: the online 1v5r trifocal config; the GT lidar config also works here)")
+    m.add_argument("--config-gt", dest="config_gt", default=None,
+                   help="optional lidar GT config for the lidar-only checks (F-58, GT explain) next to a 1v5r main config")
+    m.add_argument("--checkpoint-gt", dest="checkpoint_gt", default=None, help="checkpoint of --config-gt")
     m.add_argument("--data-root", dest="data_root", default=None, help="local Loomy dataset base path (copied into "
                    "the workspace, adapters/capture/README.md setup step 4)")
     m.add_argument("--dataset-name", dest="dataset_name", default=None)
@@ -59,7 +63,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="evaluate only recordings of these Loomy split SHAs (split_hash; comma-separated, full or a "
                         "unique prefix of >= 7 chars); passed to every capture and data probe")
     m.add_argument("--allow-data-read-from-reference", dest="allow_data_read_from_reference", action="store_true")
-    m.add_argument("--config-1v5r", dest="config_1v5r", default=None, help="a 1v5r config (E4, R3, S6, S1 rate)")
+    m.add_argument("--config-1v5r", dest="config_1v5r", default=None,
+                   help="a 1v5r config (E4, R3, S6, S1 rate); default: the main config when it is a 1v5r one")
     m.add_argument("--checkpoint-1v5r", dest="checkpoint_1v5r", default=None)
     lid = m.add_mutually_exclusive_group()
     lid.add_argument("--has-lidar", dest="has_lidar", action="store_true", default=None,

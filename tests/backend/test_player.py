@@ -9,13 +9,19 @@ import threading
 import unittest
 
 import make_synthetic_run as msr
-from helpers import WS, fixture_run, fixture_runs, tmpdir
-from gtdebug_backend.server import App, make_server
-from gtdebug_backend.store import Store
 from gtdebug_backend.sensors import hints as H
-from gtdebug_backend.sensors.derived import frame_context, point_context, radar_doppler_fit, radar_mounts, static_doppler
+from gtdebug_backend.sensors.derived import (
+    frame_context,
+    point_context,
+    radar_doppler_fit,
+    radar_mounts,
+    static_doppler,
+)
 from gtdebug_backend.sensors.points import sensor_problems
 from gtdebug_backend.sensors.stats import binned2d, box_context, box_stats, histogram, parse_where
+from gtdebug_backend.server import App, make_server
+from gtdebug_backend.store import Store
+from helpers import WS, fixture_run, fixture_runs, tmpdir
 
 SEQ = "seq_0001"
 _runs: dict = {}
@@ -232,6 +238,25 @@ class HintTests(unittest.TestCase):
                 ids[h_["id"]] += 1
                 self.assertEqual(h_["label"], H.LABEL)
         self.assertGreater(ids["R-B-DOPPLER-CONSISTENT"], 0)
+
+    def test_radar_no_lidar_name_and_old_alias(self):
+        """#22: ``radar_only`` is renamed ``radar_no_lidar`` (radar hits, zero lidar hits); the old key is an alias."""
+        fc = frame_context(self.R, SEQ, 6)
+        for g in fc.gts:
+            st = box_stats(fc, g)
+            self.assertIn("radar_no_lidar", st)
+            self.assertEqual(st["radar_only"], st["radar_no_lidar"])
+            ctx = box_context(st)
+            self.assertEqual(ctx["radar_no_lidar"], ctx["radar_only"])
+        import json
+        import os
+
+        from helpers import WS
+        with open(os.path.join(WS, "knowledge", "sensor_hints.json"), encoding="utf-8") as fh:
+            raw = fh.read()
+        self.assertIn('"f": "radar_no_lidar"', raw)
+        self.assertNotIn('"f": "radar_only"', raw)
+        json.loads(raw)
 
 
 class StatsTests(unittest.TestCase):

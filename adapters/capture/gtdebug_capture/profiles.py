@@ -20,6 +20,8 @@ Reference facts used (xtorch_usecases/src/xtorch_usecases/multimodal/tasks/spars
 from __future__ import annotations
 
 import fnmatch
+import math
+import re
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
@@ -182,6 +184,67 @@ def unsupported_tasks(all_heads: Sequence[tuple[str, str]], sparse_task_ids: Ite
     sparse = set(sparse_task_ids)
     return [{"task_id": t, "reason": f"head type {cls} is not supported (detection heads only, decision 0002)"}
             for t, cls in all_heads if t not in sparse]
+
+
+# ---------------------------------------------------------------------------------------------------- radar-aware manifest fields
+def fov_ranges_from_task_config(task_cfg: Any) -> dict[str, list[float]] | None:
+    """``manifest.model.fov_metric_ranges_deg`` from ``task_config.fov_metric_ranges_deg`` (the reference's per-sector
+    metrics, ``SD/task.py:241``, 1v5r ``model.py:400-403``): ``{name: [from_deg, to_deg]}`` of the valid entries
+    (counter-clockwise from..to, finite, in [-180, 180]); None when the config declares none."""
+    raw = getattr(task_cfg, "fov_metric_ranges_deg", None)
+    if not isinstance(raw, dict) or not raw:
+        return None
+    out: dict[str, list[float]] = {}
+    for name, v in raw.items():
+        try:
+            a, b = float(v[0]), float(v[1])
+        except (TypeError, ValueError, IndexError, KeyError):
+            continue
+        if len(v) == 2 and all(math.isfinite(x) and abs(x) <= 180.0 for x in (a, b)):
+            out[str(name)] = [a, b]
+    return out or None
+
+
+def fov_sector_cameras(sectors: Sequence[str], camera_ids: Sequence[str]) -> dict[str, list[str]]:
+    """``manifest.model.fov_sector_cameras`` = ``{sector: [camera ids]}``: the model cameras each metric FOV sector
+    belongs to. The reference names a sector after the camera NAME (``fc1``), the capture ids are ``<sensor>_<index>``
+    (``camera_fc1_0``): a sector matches a camera id when its name is a whole ``_``-token run of the id (``fc10`` does not
+    match ``fc1``). Radar sectors (name starting with ``radar``) and sectors without a camera are left out."""
+    def toks(x: str) -> list[str]:
+        return [t for t in re.split(r"[^a-z0-9]+", str(x).lower()) if t]
+
+    out: dict[str, list[str]] = {}
+    for name in sectors:
+        s = toks(name)
+        if not s or str(name).lower().startswith("radar"):
+            continue
+        cams = [str(c) for c in camera_ids
+                if len(toks(c)) >= len(s) and any(toks(c)[i:i + len(s)] == s for i in range(len(toks(c)) - len(s) + 1))]
+        if cams:
+            out[str(name)] = cams
+    return out
+
+
+def label_stream_from_streams(streams: Any) -> str | None:
+    """The Loomy stream the ground truth boxes are read from: the ``input_stream_name`` of the BEV-box label loader in
+    ``config.loomy_data_config.input_stream_configs`` (``LoomyLoaderConfig.data_loader_config``; the GT config reads
+    ``StreamName.LABEL_DYO``, the 1v5r config the same stream, ``TC/task_config.py:117``). None when not found."""
+    for entry in streams or ():
+        dl = getattr(entry, "data_loader_config", entry)
+        name = getattr(dl, "input_stream_name", None)
+        if name is not None and hasattr(dl, "label_definition"):
+            return str(getattr(name, "value", name))
+    return None
+
+
+def radar_range_from_detection_range(det_range: Sequence[float], radar_input: bool) -> list[list[float]] | None:
+    """``manifest.model.radar_detection_range`` = ``[[x_min, x_max], [y_min, y_max]]``. The radar features are sampled
+    with the HEAD's detection range (``SD/head.py:480-483``: ``DefAttRadarInput(detection_range=self._detection_range)``),
+    the same range as the lidar / BEV one while the F-33 guard holds; recorded explicitly so no reader has to assume it."""
+    if not radar_input:
+        return None
+    d = [float(v) for v in det_range]
+    return [[d[0], d[3]], [d[1], d[4]]]
 
 
 # ---------------------------------------------------------------------------------------------------- geometry

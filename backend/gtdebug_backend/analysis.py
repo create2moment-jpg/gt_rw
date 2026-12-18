@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 
+from .fov import camera_edges
 from .geometry import iou_bev
 from .hypotheses import FrameContext, Params, evaluate
 from .matching import FP, TP, find_duplicates, match_frame
@@ -36,7 +37,10 @@ _EVAL = {  # query param -> (setting key, label, default, lo, hi, unit, descript
     "bg_dist": ("eval.bg_dist", "Background distance", 4.0, 0.0, 1000.0, "m", "FP hypothesis background: no GT "
                 "within this distance."),
     "fov_max_valid": ("eval.fov_max_valid", "FOV border cameras", 1, 0, 64, "cameras", "FP hypothesis fov_border: "
-                      "valid in at most this many cameras."),
+                      "valid in at most this many cameras (runs with several cameras)."),
+    "fov_margin": ("eval.fov_edge_margin_deg", "FOV edge margin", 5.0, 0.0, 90.0, "deg", "FP hypothesis fov_border "
+                   "on a single-camera run: the detection is within this many degrees of the camera FOV edge "
+                   "(0 valid cameras = out of view)."),
 }
 SETTINGS: list[dict] = [
     {"key": key, "type": "int" if isinstance(d, int) else "float", "default": d, "min": lo, "max": hi, "unit": unit,
@@ -61,6 +65,7 @@ def params_from_query(q: dict, run: str | None = None) -> Params:
         loc_max=_float_param(q, "loc_max", dflt("loc_max"), 0.0, 100.0),
         bg_dist=_float_param(q, "bg_dist", dflt("bg_dist"), 0.0, 1000.0),
         fov_max_valid=int(_float_param(q, "fov_max_valid", dflt("fov_max_valid"), 0, 64)),
+        fov_edge_margin_deg=_float_param(q, "fov_margin", dflt("fov_margin"), 0.0, 90.0),
     )
 
 
@@ -142,7 +147,8 @@ def _analyze(run: Run, seq: str, index: int, p: Params) -> dict:
                 "status_by_slot": _status_by_slot(run, seq, pi, p)}
     ctx = FrameContext(fr, m, p, run.num_learned, run.camera_ids,
                        layer_scores_fn(run, seq, index), cam_valid_last_fn(run, seq, index), prev,
-                       memory_start=run.memory_start, memory_size=run.num_memory, temporal=run.temporal)
+                       memory_start=run.memory_start, memory_size=run.num_memory, temporal=run.temporal,
+                       fov_edges_deg=camera_edges(run.fov_sectors, run.camera_ids, run.fov_sector_cameras))
 
     real = [(gi, g["center"][0], g["center"][1]) for gi, g in enumerate(gts) if not g.get("ignore")]
     hypot = math.hypot
@@ -189,7 +195,8 @@ def _analyze(run: Run, seq: str, index: int, p: Params) -> dict:
         })
     return {
         "params": {"dist_thr": p.dist_thr, "score_thr": p.score_thr, "dup_dist": p.dup_dist,
-                   "loc_max": p.loc_max, "bg_dist": p.bg_dist, "fov_max_valid": p.fov_max_valid},
+                   "loc_max": p.loc_max, "bg_dist": p.bg_dist, "fov_max_valid": p.fov_max_valid,
+                   "fov_edge_margin_deg": p.fov_edge_margin_deg},
         "counts": dict(m.counts),
         "det": det_out,
         "gt": gt_out,

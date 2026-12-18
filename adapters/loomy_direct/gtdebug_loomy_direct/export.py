@@ -51,6 +51,22 @@ def _reference_root() -> str:
 
 DEFAULT_DATA_ROOT = str(Path(_reference_root(), *TEST_DATA_RELPATH)) if _reference_root() else ""
 CONFIG_NAME = "sparse_detection_temporal_ground_truth_loomy (5v5r1l stream selection)"
+GT_CONFIG_NAME = "sparse_detection_temporal_ground_truth_loomy"
+
+
+def check_config_name(name: str | None) -> None:
+    """loomy_direct implements the GT (DYO ground truth, 5v5r1l) stream selection only: 5 cameras (TV x4 + FC1), the
+    reference lidar, radar and the ``label_dyo_ground_truth`` boxes (``dataset.py``). A 1v5r config selects 1 camera +
+    5 radars and no lidar (``MM/configs/model/sparse_detection_temporal_1v5r/model.py``), so exporting it with this
+    reader would silently produce GT data under another name: refuse, and point at the readers that do follow the
+    config (capture ``--no-model`` through Loomy or the mirror / scene source). Raises ``SystemExit``."""
+    if name in (None, "", GT_CONFIG_NAME):
+        return
+    raise SystemExit(
+        f"loomy_direct reads only the GT config's streams (5 cameras + lidar + radar + label_dyo_ground_truth), not "
+        f"{name!r}. Use the config-driven readers for 1v5r: commands/51_sensors_local_config.sh, "
+        f"52_sensors_remote_config.sh, 16_mirror_split.sh or the raw-recording (scene) source "
+        f"(commands/17_data_source.sh); loomy_direct stays the offline lidar smoke test (decision 0001).")
 
 LIDAR_FIELD_INFO = {
     "intensity": ("0..255", "PCD uint32 intensity, as loaded (alliance/loader/lidar.py:229-235)"),
@@ -139,6 +155,7 @@ def _field_spec(name: str, info: dict) -> dict:
 
 
 def export(args: argparse.Namespace) -> Path:
+    check_config_name(getattr(args, "config_name", None))
     egomotion, safety, sensor_export = _import_capture()
     layout = safety.resolve_layout(WS)
     out_name = args.run_id or f"real_dyo_gt_{args.split}{'_nogt' if args.no_gt else ''}"
@@ -389,6 +406,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data-root", default=DEFAULT_DATA_ROOT, help="dyo_ground_truth_loomy folder (read-only)")
     ap.add_argument("--split", default="tiny_test")
+    ap.add_argument("--config-name", dest="config_name", default=GT_CONFIG_NAME,
+                    help="only the GT config is supported (this reader implements its 5v5r1l streams); any other "
+                         "name, e.g. a 1v5r config, is refused")
     ap.add_argument("--out", default=None)
     ap.add_argument("--run-id", default=None)
     ap.add_argument("--no-gt", action="store_true", help="do not export labels (no-GT run)")

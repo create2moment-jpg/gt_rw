@@ -138,6 +138,25 @@ def synth_profile_runs() -> dict:
         return dict(_profile_runs)
 
 
+TINY_1V5R_GT = dict(seed=11, variant="c", n_seq=1, n_frames=24, images=False, quiet=True, profile="online_1v5r_gt",
+                    sensors=True, explain=True)
+_tiny_1v5r: dict = {}
+
+
+def tiny_1v5r_gt_runs() -> dict:
+    """tiny_1v5r_gt (B8): a 1v5r run WITH ground truth, explain tensors, sensor points and the metric FOV sectors in the
+    manifest (fixture cache, READ-ONLY): {"runs_dir", "run", "run_id", "gt_runs_dir", "gt_run"}. ``gt_run`` is the
+    lidar GT regression fixture (profile "explain", same size) next to it."""
+    with _synth_lock:
+        if not _tiny_1v5r:
+            gt_args = dict(seed=11, variant="a", n_seq=1, n_frames=24, images=False, quiet=True, profile="explain",
+                           sensors=True, explain=True)
+            runs = fixture_runs({"tiny_1v5r_gt": TINY_1V5R_GT, "tiny_gt_lidar": gt_args})
+            _tiny_1v5r.update({"runs_dir": runs, "run": os.path.join(runs, "tiny_1v5r_gt"), "run_id": "tiny_1v5r_gt",
+                               "gt_runs_dir": runs, "gt_run": os.path.join(runs, "tiny_gt_lidar")})
+        return dict(_tiny_1v5r)
+
+
 def studies_doc(runs_dir: str, key: str) -> dict:
     """Every study on one run of ``runs_dir`` (default params, no run B): the result document. Module level so a
     test can run independent runs on a process pool (spawn re-imports this module by name)."""

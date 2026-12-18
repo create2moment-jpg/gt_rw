@@ -148,7 +148,9 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py`,
   same time: the later piece is then written as its own sequence "R (part 2)". Data workers work with the model
   batch (the loader builds the batches across workers); a slot going back in its recording stops the capture.
 - **Head-only re-run** (`27_head_replay.sh`): re-runs only the fusion head of a full evaluation that saved its head
-  inputs, with fewer queries, a sensor dropped, ego motion off, top-k, … (features/head_only_rerun.md).
+  inputs, with fewer queries, a sensor dropped, ego motion off, top-k, … (features/head_only_rerun.md). The Change
+  list follows the chosen run: presets of a sensor the run does not have (drop_lidar on a 1v5r run) are greyed out and
+  refused at Start; `radar_off` (only runs with radar query slots; approximate, see features/head_only_rerun.md) switches off the radar features and the radar queries, `drop_radar` only the features (on a run without radar queries: the whole radar path).
 - **Split SHA(s)** on every command that reads Loomy data: only the recordings of those split SHAs (`split_hash` of
   the dataset index, as in the Loomy browser); the config's own recording filters still apply first.
 - **Validation captures**: a validation run's **open a capture** menu links a capture into `artifacts/runs` as

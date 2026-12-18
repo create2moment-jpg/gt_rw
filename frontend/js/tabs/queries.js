@@ -16,7 +16,7 @@ import { frameBevItems, queryPoints, queryTrajectory, pickTooltip } from '../com
 import { decoderEvolutionCard, queryOriginCard } from '../components/evidence.js';
 import { watchFrame, stateOverlay, applyPick } from './_shared.js';
 import { groupRangeText } from '../core/profile.js';
-import { SLOT_STATES, buildSlotRows, filterSlots, selectedGroups, slotCounts, toggleGroup } from './queries_logic.js';
+import { SLOT_STATES, buildSlotRows, filterSlots, radarProposal, radarProposalText, selectedGroups, slotCounts, toggleGroup } from './queries_logic.js';
 import { slotColor } from '../core/colors.js';
 
 /** Non-learned slot group ids, e.g. "memory / radar". @param {import('../api/data.js').FrameBundle} b */
@@ -295,6 +295,15 @@ export function mount(root, ctx) {
     if (s.selectedQuery === null) {
       detailHost.append(empty('Select a query slot', 'Click a point in the BEV or a table row.'));
       return;
+    }
+    const rp = radarProposal(bundle, s.selectedQuery);
+    if (rp) {   // radar slot: where the proposal came from (W38 B7)
+      detailHost.append(card('Radar proposal', [
+        h('div', { class: 'hint' }, radarProposalText(rp)),
+        kv([['proposal score', fmt(rp.proposal, 4)], ['final score (last layer)', rp.final === null ? null : fmt(rp.final, 3)],
+          ['proposal centre x / y / z (m)', rp.center.map((v) => fmt(v, 1)).join(' / ')], ['parked', rp.parked ? 'yes' : 'no'],
+          ['capture check (m)', rp.refErr === null ? null : fmt(rp.refErr, 4)]]),
+      ], { kind: rp.parked ? 'observation' : 'correlation', subtitle: `radar slot ${rp.index}` }));
     }
     detailHost.append(
       decoderEvolutionCard(bundle, s.selectedQuery, { gt: null, bag, scoreThr: s.filters.scoreThr, layer: s.layer }),

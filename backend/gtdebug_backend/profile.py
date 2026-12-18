@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
+from .fov import normalize_ranges
+
 SLOT_KINDS = ("learned", "memory", "radar", "other")
 SLOT_KIND_CODES = {"learned": 0, "memory": 1, "radar": 2, "other": 3}   # q.slot_type codes
 CODE_SLOT_KINDS = {v: k for k, v in SLOT_KIND_CODES.items()}
@@ -123,6 +125,23 @@ def profile_problems(model: Any) -> list[str]:
     return p
 
 
+def _range_pair(raw: Any) -> list[list[float]] | None:
+    """``[[x_min, x_max], [y_min, y_max]]`` of a manifest radar_detection_range, else None."""
+    try:
+        (x0, x1), (y0, y1) = raw
+        v = [[float(x0), float(x1)], [float(y0), float(y1)]]
+    except (TypeError, ValueError):
+        return None
+    return v if all(abs(a) < 1e6 for p in v for a in p) else None
+
+
+def _sector_cameras(raw: Any) -> dict[str, list[str]]:
+    """``{sector: [camera ids]}`` of a manifest fov_sector_cameras (the capture's explicit mapping), else ``{}``."""
+    if not isinstance(raw, dict):
+        return {}
+    return {str(k): [str(c) for c in v] for k, v in raw.items() if isinstance(v, (list, tuple))}
+
+
 def model_profile(manifest: dict, self_attention_probe: Callable[[], bool] | None = None) -> dict:
     """Resolved profile of a (validated) manifest; 1.0 bundles get the spec defaults.
 
@@ -196,6 +215,11 @@ def model_profile(manifest: dict, self_attention_probe: Callable[[], bool] | Non
         "feature_map_ids": [f.get("id") for f in model.get("feature_maps") or [] if isinstance(f, dict)],
         "slot_groups": groups,
         "memory_group": memory,
+        # schema 1.5 (optional): the reference's per-sector metrics (fov.py), the GT stream and the radar range
+        "fov_metric_ranges_deg": {k: list(v) for k, v in normalize_ranges(model.get("fov_metric_ranges_deg")).items()},
+        "fov_sector_cameras": _sector_cameras(model.get("fov_sector_cameras")),
+        "label_stream": model.get("label_stream") if isinstance(model.get("label_stream"), str) else None,
+        "radar_detection_range": _range_pair(model.get("radar_detection_range")),
         "capabilities": caps,
         "unavailable": unavailable,
         "notes": notes,

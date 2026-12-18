@@ -22,10 +22,10 @@ from ..store import Run
 from .context import RunContext
 from .core import CATEGORIES, REGISTRY, SEVERITY_RANK, Skip, rank_findings
 
-REGISTRY_VERSION = "studies-1.0.0"
+REGISTRY_VERSION = "studies-1.1.0"
 P_STUDIES = PS.producer("studies.results", REGISTRY_VERSION,
                         ("gtdebug_backend.studies.*", "gtdebug_backend.analysis", "gtdebug_backend.hypotheses",
-                         "gtdebug_backend.matching", "gtdebug_backend.profile", "gtdebug_backend.tracks",
+                         "gtdebug_backend.matching", "gtdebug_backend.profile", "gtdebug_backend.fov", "gtdebug_backend.tracks",
                          "gtdebug_backend.summary"),
                         ram_caches=("studies.results",), description="Insights study results per run and study")
 _lock = threading.Lock()
@@ -209,7 +209,8 @@ def export_document(run, run_b, params, key, results, cached=0, seconds=0.0) -> 
     return {"schema": "gtdebug.studies", "schema_version": "1.0.0", "registry_version": REGISTRY_VERSION,
             "run": run.key, "run_b": run_b.key if run_b else None, "content_key": key,
             "params": {"dist_thr": params.dist_thr, "score_thr": params.score_thr, "dup_dist": params.dup_dist,
-                       "loc_max": params.loc_max, "bg_dist": params.bg_dist, "fov_max_valid": params.fov_max_valid},
+                       "loc_max": params.loc_max, "bg_dist": params.bg_dist, "fov_max_valid": params.fov_max_valid,
+                       "fov_edge_margin_deg": params.fov_edge_margin_deg},
             "summary": summarize(results), "cached": cached, "seconds": round(seconds, 3),
             "results": results, "ranked_findings": rank_findings(results),
             "note": "Findings are observations, correlations or hypotheses from deterministic rules; none is a "

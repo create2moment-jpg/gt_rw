@@ -10,9 +10,12 @@ How do I record a real model run (predictions plus internals: per-layer predicti
    ```
 2. **Capture:**
    ```bash
-   python -B -m gtdebug_capture.run_capture --checkpoint /ckpts/model.ckpt --data_root <copy of the dataset in the workspace> --level detailed --sequences 2 --max_frames 30
+   python -B -m gtdebug_capture.run_capture --checkpoint /ckpts/trifocal.ckpt --overrides loomy_data_config.use_local_dataset=False --split TEST --level detailed --sequences 2 --max_frames 30
    ```
-   `--config_name` selects any registered config (default: the GT config).
+   `--config_name` selects any registered config. The default is the **online 1v5r trifocal config** (1 camera + 5 radars,
+   no lidar; decision 0006). The lidar GT config stays fully supported: `--config_name
+   sparse_detection_temporal_ground_truth_loomy` (with the reference's local test data as the offline lidar smoke test:
+   `--data_root <copy of dyo_ground_truth_loomy in the workspace>`).
 3. **Copy** `artifacts/runs/<run_id>/` to the workstation; it appears in the run selector.
 
 | Capture level | Content | Size per frame |
@@ -142,6 +145,23 @@ value, which the downloader should not read), that the local layout is what the 
 `local_dataset_version.<SPLIT>` dotlist override with an enum key merges into the config, download time and disk
 size (the index has no byte sizes), and the backlog acceptance: a second capture without network reads and bundles
 identical to the remote run.
+
+## 1v5r radar proposals (W38 B7) and the reference evaluator (W38 phase C)
+- **Radar proposals** (automatic at level standard and above when the head uses radar queries): a read-only hook on
+  the head's radar head records, per radar query slot, the proposal score and centre **before** the reference parks weak
+  proposals at the ego origin (below 0.01; finding F-112 / 1V-C1), and whether the slot was parked: tensors `r.prop.*`
+  (`schemas/README.md` "Schema 1.5"; `gtdebug_capture/radar_proposals.py`). `r.prop.ref_err` checks that the capture
+  repeats the model's own selection (0 m expected). The Queries tab shows a "Radar proposal" card for a radar slot and
+  the study `qs.radar_proposals` reports the parked share, parked slots that still give a detection and the proposal
+  score of TP vs FP radar detections. Built and tested with fakes; the hook has not run on the A6000 (check
+  `r.prop.ref_err` is 0 and that the 32 slots match `q.ref_point`).
+- **Reference evaluator** (`--reference-metrics`, `EVAL_REFERENCE_METRICS=1` in `25_eval_capture.sh`, the advanced
+  toggle in Run Control; off by default): the task's own `DetectionMetric` (nuScenes protocol: mAP, NDS and the error
+  terms, one metric for the full circle and one per FOV sector) is fed the same model outputs and batches as the
+  reference's inference module does, and its numbers are written to `manifest.reference_metrics`. The Overview shows
+  them as "Reference evaluator" next to the workbench's own precision / recall (two implementations: compare in trend).
+  Needs ground truth (not for `--source scene`), one capture at a time (a parallel merge drops it), and the evaluator's
+  parquet / plot output is switched off. Built with fakes; the real `DetectionMetric` has not run in the capture.
 
 ## Explain capture (schema 1.3)
 `--level explain` (= `detailed` + all flags) or individual flags add the internals needed to trace an FP backwards:

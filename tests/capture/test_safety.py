@@ -187,7 +187,7 @@ class RealConfigTests(unittest.TestCase):
 class RunCaptureHelperTests(unittest.TestCase):
     def test_defaults_avoid_local_geometry(self):
         a = run_capture.parse_args(["--checkpoint", "x.ckpt"])
-        self.assertEqual(a.config_name, "sparse_detection_temporal_ground_truth_loomy")
+        self.assertEqual(a.config_name, "sparse_detection_temporal_1v5r_loomy_trifocal")
         self.assertEqual(a.environment, "none")
         self.assertEqual(a.run_mode, "long")
         self.assertFalse(a.allow_local_geometry)

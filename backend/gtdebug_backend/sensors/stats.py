@@ -329,7 +329,10 @@ def box_stats(fc: FrameContext, box: dict, kind: str = "gt", with_indices: bool 
     out["lidar_points"] = lidar_total if has_lidar else None
     out["has_radar_sensor"] = has_radar
     out["has_lidar_sensor"] = has_lidar
-    out["radar_only"] = bool(has_radar and has_lidar and radar_total > 0 and lidar_total == 0)
+    # radar hits but no lidar hits in the box; always False on a run without a lidar sensor (1v5r). Not the 1v5r
+    # "radar-only" FOV sector (fov.py). ``radar_only`` is the old name, kept as an alias of the same value.
+    out["radar_no_lidar"] = bool(has_radar and has_lidar and radar_total > 0 and lidar_total == 0)
+    out["radar_only"] = out["radar_no_lidar"]
     out["rcs_sum_dbsm"] = _db_sum(rcs_all)
     return out
 
@@ -338,7 +341,7 @@ def box_context(st: dict) -> dict:
     """Flatten box_stats into the hint-evaluation context (box scope)."""
     ctx = {k: st.get(k) for k in ("kind", "class_name", "range_m", "azimuth_deg", "speed_mps", "length_m", "width_m",
                                   "height_m", "score", "radar_points", "lidar_points", "has_radar_sensor",
-                                  "has_lidar_sensor", "radar_only", "rcs_sum_dbsm", "box_bottom_hag_m")}
+                                  "has_lidar_sensor", "radar_no_lidar", "radar_only", "rcs_sum_dbsm", "box_bottom_hag_m")}
     ctx["source"] = st.get("kind")
     radar = [s for s in st["sensors"].values() if s["kind"] == "radar"]
     lidar = [s for s in st["sensors"].values() if s["kind"] == "lidar"]

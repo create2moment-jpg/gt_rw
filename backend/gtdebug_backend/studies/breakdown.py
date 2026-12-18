@@ -13,6 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Callable
 
+from ..fov import border_zone, camera_edges
 from ..matching import FN, FP, TP
 from .core import Skip, Study, finding, register
 from .stats import mean_ci, rnd, wilson
@@ -74,6 +75,11 @@ def _az_bin(r, ctx):
     if -150 <= a < -90:
         return "rear-right"
     return "front-right"
+
+
+def _fov_sector(r, ctx):
+    """The manifest's metric FOV sector (fov_metric_ranges_deg) of the box centre; None without declared sectors."""
+    return r.get("fov_sector")
 
 
 def _speed_bin(r, ctx):
@@ -180,6 +186,10 @@ DIMS = [
         ("front", "front-left", "rear-left", "rear", "rear-right", "front-right"),
         how="Six azimuth sectors; camera seams and FOV borders (F-10, F-115) show up as sector differences.",
         refs=("F-10", "F-115")),
+    Dim("fov_sector", "metric FOV sector (manifest)", ("gt", "det"), _fov_sector, None, requires=("fov_sectors",),
+        how="The reference's per-sector metric ranges (fov_metric_ranges_deg), e.g. fc1 [-55.8, 55.8] and the "
+            "radar-only rear arc [55.8, -55.8] on 1v5r; precision / recall per sector show where the camera helps "
+            "and where only radar sees the object (F-10).", refs=("F-10",)),
     Dim("side", "left / right side", ("gt", "det"), lambda r, c: "left" if r["y"] >= 0 else "right", ("left", "right"),
         how="Left (y >= 0) vs right. An asymmetry hints at a calibration or sensor-layout issue (inference)."),
     Dim("class", "class", ("gt", "det"), lambda r, c: c.cls_name(r["cls"]),
@@ -226,7 +236,11 @@ def _dt(ctx, r):
 
 def _fov_single(r, ctx):
     n = _dt(ctx, r).get("n_valid_last")
-    return None if n is None else (1 if n <= ctx.p.fov_max_valid else 0)
+    if n is None:
+        return None
+    edges = ctx.cached("fov_edges", lambda: camera_edges(ctx.run.fov_sectors, ctx.run.camera_ids, ctx.run.fov_sector_cameras))
+    zone = border_zone(n, len(ctx.run.camera_ids), r["az"], edges, ctx.p.fov_max_valid, ctx.p.fov_edge_margin_deg)
+    return 0 if zone is None else 1
 
 
 def _leak(r, ctx):

@@ -575,6 +575,9 @@ class Run:
         self._resolved_profile = None
         self.classes = list(self.model["classes"])
         self.camera_ids = [c["id"] for c in self.model.get("cameras", [])]
+        self.fov_sectors: dict[str, tuple[float, float]] = {
+            k: (v[0], v[1]) for k, v in self.profile["fov_metric_ranges_deg"].items()}   # fov.py (schema 1.5)
+        self.fov_sector_cameras: dict[str, list[str]] = dict(self.profile["fov_sector_cameras"])
         self.feature_map_ids = [f["id"] for f in self.model.get("feature_maps", [])]
         self.seq_frames: dict[str, list[int]] = {}
         for s in m["sequences"]:

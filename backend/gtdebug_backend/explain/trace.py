@@ -74,7 +74,7 @@ def _sensor_evidence(xf: XF, box: dict, workspace_root: str) -> dict | None:
             row.update({"expected_upper_bound": r(s.get("expected_upper_bound"), 1), "observed_ratio": r(s.get("observed_ratio"))})
         sensors[sid] = row
     return {"sensors": sensors, "radar_points": st["radar_points"], "lidar_points": st["lidar_points"],
-            "radar_only": st["radar_only"], "range_m": r(st["range_m"], 1),
+            "radar_no_lidar": st["radar_no_lidar"], "radar_only": st["radar_no_lidar"],   # radar_only: old name "range_m": r(st["range_m"], 1),
             "hints": [{"id": h.get("id"), "title": h.get("title"), "text": h.get("hint"),
                        "confidence": h.get("confidence"), "evidence": h.get("evidence")} for h in hints[:6]],
             "hint_label": hints[0]["label"] if hints else None}

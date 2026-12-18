@@ -204,6 +204,9 @@ def merge_parts(parts: list[Path], dest: Path, run_id: str, *, remove_parts: boo
     source = dict(base.get("source") or {}, shard=None, parallel={"parts": shards, "missing": missing},
                   notes="\n".join([f"merged from {len(found)} parallel captures", *free]))
     manifest = dict(base, run_id=run_id, model=model, source=source, sequences=seqs)
+    if manifest.pop("reference_metrics", None) is not None:   # one part's numbers are not the run's (25_eval_capture.sh runs it alone)
+        model["notes"].append({"id": "REFERENCE-METRICS", "level": "warning",
+                               "text": "reference metrics of the parts were dropped: they cover one share of the sequences"})
     _write_json(dest / "manifest.json", manifest)
     state = "failed" if missing or any(s == "failed" for s in states) else "finished"
     frames = sum(len(s.get("frames") or []) for s in seqs)

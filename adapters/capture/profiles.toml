@@ -33,5 +33,59 @@ patterns = ["sparse_detection_temporal_ground_truth*", "*ground_truth*"]
   text = "Active tracks are evicted when they leave the top-256 memory (implicit track death, ID switches)."
   ref = "docs/ground_truth/11_findings.md#f-32"
 
+# Online 1v5r (1 camera FC1 + 5 radars, no lidar; mono and trifocal configs). Every ID below was checked against
+# docs/ground_truth/11_findings.md (F-xx) or docs/online_1v5r/02_configuration_reference.md (CF-R-xx).
+[[profile]]
+name = "online_1v5r"
+patterns = ["*1v5r*"]
+
+  [[profile.notes]]
+  id = "F-10"
+  level = "warning"
+  text = "One camera (FC1): every query outside the +-55.8 deg sector (about 69% of the azimuth) gets the constant ReLU6(calib_embed) instead of camera features; only radar can see there."
+  ref = "docs/online_1v5r/05_feature_extraction_and_sampling.md"
+
+  [[profile.notes]]
+  id = "F-61"
+  level = "warning"
+  text = "Decodes the top-256 boxes but keeps only 192 in memory: up to 64 boxes per frame are output once and never propagated (one-frame IDs)."
+  ref = "docs/ground_truth/11_findings.md#f-61"
+
+  [[profile.notes]]
+  id = "F-56"
+  level = "info"
+  text = "The radar-dropout guard can never fire at batch >= 2 (zeroed radar features still produce radar proposals in training)."
+  ref = "docs/ground_truth/11_findings.md#f-56"
+
+  [[profile.notes]]
+  id = "F-57"
+  level = "info"
+  text = "At batch size 1 modality dropout never drops: a capture (B = 1) shows the model with every sensor present."
+  ref = "docs/ground_truth/11_findings.md#f-57"
+
+  [[profile.notes]]
+  id = "F-114"
+  level = "info"
+  text = "Dropout and invalid sensors zero the encoder OUTPUTS (a learned constant), while a real outage removes points before the encoder: a drop_input what-if is not a real outage."
+  ref = "docs/ground_truth/11_findings.md#f-114"
+
+  [[profile.notes]]
+  id = "F-112"
+  level = "info"
+  text = "Sub-threshold radar proposals are parked at the ego origin with zero content (32 radar slots); stacked low-score boxes near the origin are possible."
+  ref = "docs/ground_truth/11_findings.md#f-112"
+
+  [[profile.notes]]
+  id = "CF-R-9"
+  level = "info"
+  text = "The loader masks GT outside +-60 deg but the fc1 / radar-only metric sectors use +-55.8 deg: boxes at 55.8-60 deg are camera-visible for GT masking and radar-only for the metric."
+  ref = "docs/online_1v5r/02_configuration_reference.md"
+
+  [[profile.notes]]
+  id = "F-74"
+  level = "info"
+  text = "The radar head grid is fed from the 1 m half-resolution radar map (the config comment assumes 2 m), so a Resize runs about 2x down; the grid is 144 x 48."
+  ref = "docs/ground_truth/11_findings.md#f-74"
+
 # Release / other sparse-detection configs: no model-specific notes yet. Add a [[profile]] block here
 # (e.g. patterns = ["release_temporal_*"]) when findings exist for them.

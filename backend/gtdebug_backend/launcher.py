@@ -32,6 +32,7 @@ from typing import Any
 
 from . import launcher_browse as B
 from . import launcher_memory as M
+from . import replay_presets as RP
 from .store import BadRequest, Forbidden, NotFound
 
 log = logging.getLogger(__name__)
@@ -88,6 +89,8 @@ class Param:
     when: str = ""                    # shown / used only when "NAME=a|b" (or "NAME!=a|b") holds for the form's value of
                                       # NAME (a parameter named earlier); otherwise the value is not sent to the script
     browse: str = ""                  # file browser filter for a file field (launcher_browse.ONLY, e.g. "scene")
+    by_run: str = ""                  # kind choice: the choices are filtered by the sensors of the run chosen in this
+                                      # (kind run) parameter (replay_presets); a choice the run cannot do is refused
 
 
 @dataclass(frozen=True)
@@ -105,7 +108,10 @@ class Command:
                                        # its runs keep their title and can be re-run
 
 
-CONFIGS = ("sparse_detection_temporal_1v5r_loomy_trifocal", "sparse_detection_temporal_ground_truth_loomy")
+# The first entry is the default of every form: the online 1v5r trifocal config. The mono 1v5r and the lidar GT
+# configs stay selectable.
+CONFIGS = ("sparse_detection_temporal_1v5r_loomy_trifocal", "sparse_detection_temporal_1v5r_loomy",
+           "sparse_detection_temporal_ground_truth_loomy")
 PARALLEL_CHOICES = ("auto", "1", "2", "3", "4", "5", "6", "8", "10", "12", "16", "24", "32")
 
 # Compute defaults (owner request 2026-12-05): set once in Settings > Compute (or with "Save as my default" in a
@@ -347,6 +353,11 @@ CATALOG: tuple[Command, ...] = (
              Param("EVAL_HEAD_INPUTS", "Save head inputs (for head-only re-runs)", "bool", "0",
                    help="also save the fusion-head inputs of every frame, so 'Head-only re-run' can replay only the "
                         "head with changed settings (minutes instead of a full run). Large: several MB per frame"),
+             Param("EVAL_REFERENCE_METRICS", "Reference evaluator (nuScenes metrics)", "bool", "0", advanced=True,
+                   when="EVAL_DATA!=scene",
+                   help="also run the task's own DetectionMetric on the captured frames (mAP / NDS per class and per FOV "
+                        "sector); the Overview shows them as 'reference evaluator' next to the workbench's own numbers. "
+                        "Needs ground truth; runs one capture at a time (no parallel split); a recording has no labels"),
              Param("EVAL_VRAM_PER_CAPTURE_MB", "GPU memory per capture (MB, for auto)", "int", "", advanced=True,
                    help="empty = 3000; lower it to run more captures at once"),
              Param("EVAL_RAM_PER_CAPTURE_MB", "RAM per capture (MB, for auto)", "int", "", advanced=True,
@@ -397,10 +408,18 @@ CATALOG: tuple[Command, ...] = (
             "reproduce the full run).",
             (Param("HR_FROM_RUN", "Full run (with saved head inputs)", "run", "", required=True),
              Param("HR_PRESET", "Change", "choice", "none", choices=(
-                 "none", "fewer_queries", "drop_camera", "drop_lidar", "drop_radar", "ego_off", "ego_no_yaw",
-                 "ego_no_translation", "no_memory"),
+                 "none", "fewer_queries", "drop_camera", "drop_lidar", "drop_radar", "radar_off", "ego_off",
+                 "ego_no_yaw", "ego_no_translation", "no_memory"), by_run="HR_FROM_RUN",
+                   labels=("none (parity check)", "fewer_queries", "drop_camera", "drop_lidar",
+                           "drop_radar (radar features only, radar queries kept)",
+                           "radar_off (approximate: radar features and the radar queries off)", "ego_off", "ego_no_yaw",
+                           "ego_no_translation", "no_memory"),
                    help="none = parity check; fewer_queries keeps the first N learned queries (N below); ego_off = "
-                        "no ego-motion compensation of the memory; no_memory = memory cleared on every frame"),
+                        "no ego-motion compensation of the memory; no_memory = memory cleared on every frame; drop_radar zeroes "
+                        "the sampled radar features only (the radar query positions stay; on a run without radar queries it is the whole "
+                        "radar path), radar_off also switches the radar queries off (approximate: the slots still cross-attend "
+                        "camera features and may enter memory; the reference's dropped-radar path has 256 queries, see "
+                        "features/head_only_rerun.md); presets of a sensor the run does not have are not offered"),
              Param("HR_KEEP_QUERIES", "Learned queries kept (fewer_queries)", "int", ""),
              Param("HR_CHANGES", "More changes (JSON list of What-if interventions)", "json", "",
                    help='added after the preset, e.g. [{"op":"top_k","value":100}] or '
@@ -851,7 +870,7 @@ class Launcher:
                            "default_source": "Settings" if from_set is not None else
                            "env.local.sh" if from_env is not None else "script",
                            "setting": PARAM_SETTINGS.get(p.name),
-                           "role": p.role, "when": p.when, "browse": p.browse,
+                           "role": p.role, "when": p.when, "browse": p.browse, "by_run": p.by_run,
                            "last": (mem["last"].get(c.id) or {}).get(p.name),
                            "recent": list(mem["recent"].get(p.name) or [])[:RECENT_MAX] if p.kind in RECENT_KINDS else []})
             cmds.append({"id": c.id, "script": c.script, "title": c.title, "group": c.group,
@@ -938,6 +957,25 @@ class Launcher:
             raise BadRequest(f"unknown parameter kind {k!r}")
         return v
 
+    def _export_model(self, run: str) -> dict | None:
+        """``manifest.model`` of an exported run (artifacts/runs/<run>); None when it cannot be read."""
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", run or "") or run.startswith((".", "_")):
+            return None
+        try:
+            with open(os.path.join(self.export_runs_dir(), run, "manifest.json"), encoding="utf-8") as fh:
+                model = json.load(fh).get("model")
+        except (OSError, ValueError, AttributeError):
+            return None
+        return model if isinstance(model, dict) else None
+
+    def replay_presets(self, run: str) -> dict:
+        """Which head-only re-run presets the run's sensors allow ({groups, presets: {name: {ok, reason}}})."""
+        for c in CATALOG:
+            for p in c.params:
+                if p.by_run:
+                    return {"run": run, **RP.for_run(self._export_model(run), p.choices)}
+        raise NotFound("no command filters its choices by run")
+
     def build(self, command_id: str, values: dict) -> tuple[Command, list[str], dict[str, str]]:
         c = _BY_ID.get(command_id)
         if c is None or not os.path.isfile(os.path.join(self.commands_dir, c.script)):
@@ -968,6 +1006,10 @@ class Launcher:
             from_set = setting_default(p.name)
             raw = values.get(p.name, from_set if from_set is not None else env_local.get(p.name, p.default))
             v = self.check_value(p, raw)
+            if p.by_run and v:   # refused at start: the choice needs a sensor the chosen run does not have
+                why = RP.problem(v, self._export_model(str(values.get(p.by_run, env_local.get(p.by_run, "")) or "").strip()))
+                if why:
+                    raise BadRequest(f"{p.label} {v}: {why}")
             if p.name.startswith("ARG:"):
                 args[int(p.name[4:])] = v
             else:

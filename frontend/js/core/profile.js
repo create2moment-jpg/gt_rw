@@ -72,8 +72,44 @@ function normKind(k) {
  * @property {number} memoryStart    start of the (first) memory group; numSlots when there is none
  * @property {Capabilities} capabilities
  * @property {ModelNote[]} notes
+ * @property {FovSector[]} fovSectors  metric FOV sectors (manifest.model.fov_metric_ranges_deg, schema 1.5), [] when none
+ * @property {string | null} labelStream  GT stream the run was evaluated against (manifest.model.label_stream)
+ * @property {number[][] | null} radarDetectionRange  [[xMin, xMax], [yMin, yMax]] of the radar detection range, or null
+ * @property {{numQueries: number, scoreThreshold: number, heatmapHw: number[] | null} | null} radarProposals  manifest.model.radar_proposals (r.prop.* captured), or null
  * @property {string[]} warnings     layout problems found while resolving
  */
+
+/** @typedef {{name: string, from: number, to: number, radarOnly: boolean}} FovSector  counter-clockwise from..to, degrees */
+
+/**
+ * Valid sectors of a fov_metric_ranges_deg object (finite, within [-180, 180], not the full circle).
+ * @param {any} raw @returns {FovSector[]}
+ */
+export function parseFovSectors(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return [];
+  /** @type {FovSector[]} */
+  const out = [];
+  for (const [name, v] of Object.entries(raw)) {
+    if (!Array.isArray(v) || v.length !== 2) continue;
+    const a = num(v[0]);
+    const b = num(v[1]);
+    if (a === null || b === null || Math.abs(a) > 180 || Math.abs(b) > 180) continue;
+    if (Math.abs((((b - a) % 360) + 360) % 360) < 1e-9) continue;
+    out.push({ name, from: a, to: b, radarOnly: name.toLowerCase().startsWith('radar') });
+  }
+  return out;
+}
+
+/**
+ * Sector name of an azimuth (degrees, atan2(y, x)); 'outside' when no declared sector contains it.
+ * @param {FovSector[]} sectors @param {number} azDeg
+ */
+export function fovSectorOf(sectors, azDeg) {
+  for (const s of sectors) {
+    if ((((azDeg - s.from) % 360) + 360) % 360 <= (((s.to - s.from) % 360) + 360) % 360 + 1e-9) return s.name;
+  }
+  return 'outside';
+}
 
 /** @param {string} id */
 function labelOf(id) {
@@ -187,7 +223,22 @@ export function resolveProfile(manifest, opts = {}) {
     memoryStart,
     capabilities,
     notes,
+    fovSectors: parseFovSectors(m.fov_metric_ranges_deg ?? srv.fov_metric_ranges_deg),
+    labelStream: first(m.label_stream, srv.label_stream),
+    radarDetectionRange: Array.isArray(m.radar_detection_range) && m.radar_detection_range.length === 2 ? m.radar_detection_range : null,
+    radarProposals: parseRadarProposals(m.radar_proposals),
     warnings,
+  };
+}
+
+/** manifest.model.radar_proposals ({num_queries, score_threshold, heatmap_hw}) or null. @param {any} v */
+function parseRadarProposals(v) {
+  if (!v || typeof v !== 'object') return null;
+  const n = Number(v.num_queries);
+  const thr = Number(v.score_threshold);
+  return {
+    numQueries: Number.isFinite(n) ? n : 0, scoreThreshold: Number.isFinite(thr) ? thr : 0,
+    heatmapHw: Array.isArray(v.heatmap_hw) && v.heatmap_hw.length === 2 ? v.heatmap_hw.map(Number) : null,
   };
 }
 

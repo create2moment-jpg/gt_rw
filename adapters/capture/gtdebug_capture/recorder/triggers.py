@@ -260,12 +260,24 @@ class UnsupportedBirth(Trigger):
 
     def evaluate(self, ctx):
         born = self.births.births(ctx, self.p("score", ctx))
-        if not ctx.points:
+        # availability is a property of the CAPTURE (which sensors / kinds exist), not of one frame's points
+        known = set(ctx.sensor_kinds) | set(ctx.points or {})
+        if not known:
             if born:
                 self.mark_unavailable("no sensor points in this capture (needs the batch point clouds)")
             return []
         sensors = self.params.get("sensors")
         sensors = [s.strip() for s in str(sensors).split("+")] if sensors else None
+        if sensors is not None:   # tokens are sensor ids or kinds ("lidar", "radar"); several ids can share a kind
+            wanted = [sid for sid in sorted(known) if sid in sensors or ctx.sensor_kinds.get(sid) in sensors]
+            if not wanted:
+                self.mark_unavailable(f"no point sensor of {sensors} in this capture (have {sorted(known)})")
+                return []
+            sensors = [sid for sid in wanted if ctx.points and sid in ctx.points]
+        elif not ctx.points:
+            return []
+        if sensors is not None and not sensors:
+            return []   # the sensor exists, this frame carries none of its points: nothing to judge, not "unavailable"
         out = []
         for d in born:
             counts = count_in_box(ctx.points, d, float(self.params["margin"]), sensors)
@@ -546,17 +558,35 @@ TRIGGERS: dict[str, type[Trigger]] = {t.id: t for t in (UnsupportedBirth, ScoreS
 DEFAULT_TRIGGERS = [t for t in TRIGGERS if t != "custom"]
 
 
-def build_triggers(specs: Sequence[tuple[str, dict]]) -> list[Trigger]:
-    """Instances for ``[(id, params)]``; an empty list means every built-in trigger except ``custom``."""
+# Per capture-profile defaults (profiles.toml names): they replace the built-in default of a parameter, never a value
+# given on the command line / in the trigger config. The lidar GT profile keeps the built-ins (all point sensors).
+# PROVISIONAL (online_1v5r): without lidar the born-track support is counted on radar points only; min_points = 3 is
+# the GT value carried over, NOT calibrated on 1v5r data (radar is sparser than lidar) -> calibrate on the A6000 run
+# (docs/runbooks/GPU_VALIDATION.md, backlog W37) before trusting the event rate.
+PROFILE_TRIGGER_DEFAULTS: dict[str, dict[str, dict[str, Any]]] = {
+    "online_1v5r": {"unsupported_birth": {"sensors": "radar", "min_points": 3}},
+}
+
+
+def profile_defaults(profile: str | None) -> dict[str, dict[str, Any]]:
+    return {t: dict(p) for t, p in PROFILE_TRIGGER_DEFAULTS.get(profile or "", {}).items()}
+
+
+def build_triggers(specs: Sequence[tuple[str, dict]], profile: str | None = None) -> list[Trigger]:
+    """Instances for ``[(id, params)]``; an empty list means every built-in trigger except ``custom``.
+
+    ``profile`` (a capture profile name, e.g. ``online_1v5r``) supplies per-profile parameter defaults
+    (``PROFILE_TRIGGER_DEFAULTS``); explicit parameters always win."""
     specs = list(specs) or [(t, {}) for t in DEFAULT_TRIGGERS]
+    pdef = profile_defaults(profile)
     out = []
     for tid, params in specs:
         cls = TRIGGERS.get(tid)
         if cls is None:
             raise ValueError(f"unknown trigger {tid!r}; known: {sorted(TRIGGERS)}")
-        out.append(cls(params))
+        out.append(cls({**pdef.get(tid, {}), **params}))
     return out
 
 
-__all__ = ["DEFAULT_TRIGGERS", "TRIGGERS", "Trigger", "TriggerContext", "build_triggers", "context_from_capture",
+__all__ = ["DEFAULT_TRIGGERS", "PROFILE_TRIGGER_DEFAULTS", "TRIGGERS", "Trigger", "TriggerContext", "build_triggers", "context_from_capture",
            "map_group", "match_detections"]

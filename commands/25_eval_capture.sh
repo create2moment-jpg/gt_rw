@@ -27,6 +27,11 @@
 #   EVAL_VRAM_PER_CAPTURE_MB / EVAL_RAM_PER_CAPTURE_MB   memory per capture for auto (default 3000 / 6000)
 #   EVAL_HEAD_INPUTS  1 = also save the fusion-head inputs of every frame (artifacts/runs/<run id>/head_inputs/):
 #                     27_head_replay.sh then re-runs only the head with changed settings (large: MBs per frame)
+#   EVAL_REFERENCE_METRICS  1 = also run the reference's own DetectionMetric (nuScenes protocol, per FOV sector) on the
+#                     captured frames: manifest.reference_metrics, shown in the Overview as "reference evaluator" next to
+#                     the workbench's own numbers. Needs ground truth (not for EVAL_DATA=scene); one capture at a time
+#                     and one frame per forward: --reference-metrics is a batch blocker (run_capture.batch_blockers), the
+#                     evaluator is fed the whole forward batch, which with several slots would include frames not kept
 #   EVAL_POINTS       1 = also store the lidar / radar point clouds (Sensor Player: queries and detections on the
 #                     real points; larger bundle, lidar capped by EVAL_MAX_LIDAR_POINTS, default 120000)
 #   EVAL_PATCHES      1 = feature patches (camera crops, lidar / radar windows, feature-map patches at the sample
@@ -126,6 +131,14 @@ if [ "${EVAL_WORKERS:-0}" != "0" ]; then set -- "$@" --num_workers "$EVAL_WORKER
 if [ "${EVAL_POINTS:-0}" = "1" ]; then set -- "$@" --sensor-points --max_lidar_points "${EVAL_MAX_LIDAR_POINTS:-120000}"; fi
 if [ "${EVAL_PATCHES:-0}" = "1" ]; then set -- "$@" --patches; fi
 if [ "${EVAL_HEAD_INPUTS:-0}" = "1" ]; then set -- "$@" --save-head-inputs; fi
+if [ "${EVAL_REFERENCE_METRICS:-0}" = "1" ]; then
+  set -- "$@" --reference-metrics
+  if [ "${EVAL_PARALLEL:-auto}" != "1" ]; then
+    echo "note: EVAL_REFERENCE_METRICS=1 runs one capture at a time (EVAL_PARALLEL=1): the reference evaluator needs every" \
+         "frame in one process, batch 1; EVAL_PARALLEL=${EVAL_PARALLEL:-auto} is ignored"
+    EVAL_PARALLEL=1
+  fi
+fi
 CAPTURE_PARALLEL="${EVAL_PARALLEL:-auto}"
 CAPTURE_BATCH_MODE="${EVAL_BATCH_MODE:-auto}"
 CAPTURE_VRAM_PER_MB="${EVAL_VRAM_PER_CAPTURE_MB:-}"

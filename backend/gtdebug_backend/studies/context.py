@@ -18,6 +18,7 @@ import math
 from urllib.parse import urlencode
 
 from ..analysis import analyze_frame, match_cached
+from ..fov import sector_of
 from ..geometry import make_projector, point_in_box_bev
 from ..guard import pace
 from ..hypotheses import Params
@@ -228,12 +229,16 @@ class RunContext:
         if req == "radar_slots":
             return any(g["kind"] == "radar" and g["count"] > 0 for g in self.run.profile["slot_groups"]), \
                 "no radar slot group"
+        if req == "radar_proposals":
+            return {"r.prop.score", "r.prop.parked"} <= names, "radar proposals r.prop.score / r.prop.parked not captured"
         if req == "ego_pose":
             return self.has_pose(), "frames have no ego pose"
         if req == "multi_frame":
             return any(len(v) >= 2 for v in self.run.seq_frames.values()), "no sequence with 2 or more frames"
         if req == "cameras":
             return bool(self.run.camera_ids), "no cameras in the manifest"
+        if req == "fov_sectors":
+            return bool(self.run.fov_sectors), "no fov_metric_ranges_deg in the manifest (schema 1.5)"
         if req == "sensors":
             return bool(self.sensors()), "no raw sensor tensors s0.<sensor>.points (schema 1.2)"
         if req == "run_b":
@@ -241,6 +246,11 @@ class RunContext:
         if req == "ignore_boxes":
             return self.has_ignore(), "no ignore boxes in this run"
         return False, f"unknown requirement {req}"
+
+    def fov_sector(self, az_deg: float) -> str | None:
+        """Metric FOV sector (manifest ``fov_metric_ranges_deg``) of an azimuth; None when the run declares none."""
+        sectors = self.run.fov_sectors
+        return sector_of(az_deg, sectors) if sectors else None
 
     # ------------------------------------------------------------------ frame table
     def frame_rows(self) -> list[dict]:
@@ -324,6 +334,7 @@ class RunContext:
                 r = {"seq": s, "index": i, "pos": self.pos[(s, i)], "id": d["id"], "slot": slot,
                      "kind": run.slot_kind(slot, st_code), "cls": int(d["cls"]), "score": float(d["score"]),
                      "x": x, "y": y, "z": z, "range": math.hypot(x, y), "az": math.degrees(math.atan2(y, x)),
+                     "fov_sector": self.fov_sector(math.degrees(math.atan2(y, x))),
                      "l": float(d["size"][0]), "w": float(d["size"][1]), "h": float(d["size"][2]),
                      "yaw": float(d["yaw"]), "vx": float(vx), "vy": float(vy), "speed": math.hypot(vx, vy),
                      "track_id": int(d.get("track_id", -1)), "status": ad["status"],
@@ -385,7 +396,8 @@ class RunContext:
                 out.append({
                     "seq": s, "index": i, "pos": self.pos[(s, i)], "id": g["id"], "track_id": int(g.get("track_id", -1)),
                     "cls": int(g["cls"]), "x": x, "y": y, "z": z, "range": math.hypot(x, y),
-                    "az": math.degrees(math.atan2(y, x)), "l": l, "w": w, "h": hh, "yaw": float(g["yaw"]),
+                    "az": math.degrees(math.atan2(y, x)), "fov_sector": self.fov_sector(math.degrees(math.atan2(y, x))),
+                    "l": l, "w": w, "h": hh, "yaw": float(g["yaw"]),
                     "speed": math.hypot(vx, vy), "vx": float(vx), "vy": float(vy),
                     "speed_known": g.get("velocity_known", True) is not False,  # real manual labels: no velocity
                     "ignore": bool(g.get("ignore")), "manual": bool(g.get("manual")),
@@ -416,6 +428,8 @@ class RunContext:
         fm_cam = [cams.index(f.get("sensor")) if f.get("kind") == "camera" and f.get("sensor") in cams else None
                   for f in fm]
         bev_kind = [f.get("kind") or "other" for f in fm]
+        from ..explain.common import map_groups  # lazy: explain imports the studies' dependencies
+        sensor_group = map_groups(run)   # camera | lidar | radar | other per feature map
         by_frame: dict = {}
         for r in self.det_rows():
             by_frame.setdefault((r["seq"], r["index"]), []).append(r)
@@ -488,6 +502,10 @@ class RunContext:
                         for m, k in enumerate(bev_kind):
                             kinds[k] = kinds.get(k, 0.0) + max(0.0, rec["norms_last"][m])
                         rec["kind_share"] = {k: (v / tot if tot > 0 else None) for k, v in kinds.items()}
+                        groups: dict[str, float] = {}
+                        for m, g in enumerate(sensor_group[:len(rec["norms_last"])]):
+                            groups[g] = groups.get(g, 0.0) + max(0.0, rec["norms_last"][m])
+                        rec["group_share"] = {g: (v / tot if tot > 0 else None) for g, v in groups.items()}
                 if xw is not None and n < xw.shape[1]:
                     rec["xattn_last"] = G["xw"][n] if "xw" in G else _points_mean(xw, xw.shape[0] - 1, n, Px)
                 if sp is not None and n < sp.shape[1]:

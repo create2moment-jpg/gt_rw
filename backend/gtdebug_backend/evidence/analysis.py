@@ -22,6 +22,7 @@ import math
 from typing import Any, Sequence
 from urllib.parse import quote
 
+from ..fov import radar_disagreement
 from .domain import EvidenceError, QueryEngine
 
 Z95 = 1.959963984540054
@@ -388,6 +389,7 @@ class EvidenceAnalysis:
                     "distance_m": r.get("distance_m"), "fp_run_frames": r.get("fp_run_frames"),
                     "track_lifetime_frames": r.get("track_lifetime_frames"),
                     "lidar_points_in_pred_box": r.get("lidar_points_in_pred_box"),
+                    "radar_points_in_pred_box": r.get("radar_points_in_pred_box"),
                     "ego_yaw_rate_deg_s": r.get("ego_yaw_rate_deg_s"), "ego_speed_m_s": r.get("ego_speed_m_s"),
                     "link": link(r)}
 
@@ -402,6 +404,10 @@ class EvidenceAnalysis:
         if with_lidar:
             cases += [case("high_sensor_evidence", r, f"{r['lidar_points_in_pred_box']} lidar points in the box")
                       for r in top(with_lidar, lambda r: (-(r["lidar_points_in_pred_box"] or 0), -(r["radar_points_in_pred_box"] or 0), -r["score"]))]
+        elif any(r.get("radar_points_in_pred_box") is not None for r in fps):   # camera + radar run (1v5r): no lidar
+            with_radar = [r for r in fps if r.get("radar_points_in_pred_box") is not None]
+            cases += [case("high_sensor_evidence", r, f"{r['radar_points_in_pred_box']} radar points in the box (no lidar)")
+                      for r in top(with_radar, lambda r: (-(r["radar_points_in_pred_box"] or 0), -r["score"]))]
         else:
             cases += [case("high_sensor_evidence", r, f"visible in {r['cams_visible']} camera(s) (no lidar tensors)")
                       for r in top([r for r in fps if r["cams_visible"]], lambda r: (-(r["cams_visible"] or 0), -r["score"]))]
@@ -481,7 +487,10 @@ class EvidenceAnalysis:
             r["abs_ego_yaw_rate_deg_s"] = None if r["ego_yaw_rate_deg_s"] is None else abs(r["ego_yaw_rate_deg_s"])
             r["abs_ego_accel_m_s2"] = None if r["ego_accel_m_s2"] is None else abs(r["ego_accel_m_s2"])
             lid, cv = r["lidar_points_in_pred_box"], r["cams_visible"]
-            r["sensor_disagreement"] = None if lid is None or cv is None else int((cv > 0) != (lid > 0))
+            if lid is None:   # camera + radar run (1v5r): the radar points, judged only where a camera sees the box
+                r["sensor_disagreement"] = radar_disagreement(cv, r.get("radar_points_in_pred_box"))
+            else:
+                r["sensor_disagreement"] = None if cv is None else int((cv > 0) != (lid > 0))
         n_all = len(rows)
         fp_all = sum(1 for r in rows if r["status"] == "FP")
         base_rate = fp_all / n_all if n_all else 0.0

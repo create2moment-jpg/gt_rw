@@ -371,6 +371,42 @@ recorder run carry no patches.
 - When the frame has no GT timestamp (no-GT runs) `timestamp_ns` is the ego-motion timestamp.
 - The `--no-model` sensor export writes these frame fields but keeps `schema_version: "1.2.0"`.
 
+## Schema 1.5: radar-aware model fields (1v5r)
+
+All additions are **optional** (minor bump), all in `manifest.model`; 1.0-1.4 readers ignore them and every reader
+treats them as absent when missing. A lidar GT capture carries `label_stream` only (no FOV sectors, no radar range), so
+new GT bundles are `1.5.0` as well; the additions are additive and every reader accepts 1.1-1.5. Producer: `run_capture`
+(`model_fields`, helpers in `gtdebug_capture/profiles.py`); the writer sets `schema_version: "1.5.0"` when any is present
+(`BundleWriter._schema_for_model`).
+
+| field | type | meaning | reference |
+|---|---|---|---|
+| `fov_metric_ranges_deg` | `{name: [from_deg, to_deg]}` | the per-sector metrics the reference evaluates: a sector is swept **counter-clockwise from `from` to `to`** over the ego azimuth `atan2(y, x)`, edges inclusive; `[55.8, -55.8]` is the whole rear arc. 1v5r: `fc1: [-55.8, 55.8]`, `radar-only: [55.8, -55.8]`. A sector is a camera sector when the capture lists cameras for it in `fov_sector_cameras` or, absent that, when its name is a whole `_`-token run of a camera id (`fc1` matches `camera_fc1_0`, `fc1_trifocal_cnn_wide`; the capture ids are `<sensor>_<index>`); their edges drive the FOV-border rule. Names starting with `radar` are radar-only sectors. The edge (+-55.8 deg) is the metric sector edge, not the physical FOV (the loader masks at +-60 deg, CF-R-9) | `SD/task.py:241`, `V5 model.py:400-403`, `detection_metric._centers_in_fov` |
+| `fov_sector_cameras` | `{sector: [camera id]}` | optional explicit mapping of the camera sectors to the model's camera ids (written by the capture from `model.cameras`; readers prefer it over name matching) | `gtdebug_capture/profiles.py` |
+| `label_stream` | string | Loomy stream the GT boxes come from (`LABEL_DYO` for GT and 1v5r) | `TC/task_config.py:117` |
+| `radar_detection_range` | `[[x_min, x_max], [y_min, y_max]]` | range the radar features are sampled with (= the head detection range) | `SD/head.py:480-483` |
+| `radar_proposals` | `{num_queries, score_threshold, heatmap_hw}` | the radar head's proposals were captured per radar slot (tensors below): number of radar queries (32), the parking threshold (0.01), shape of the optional heatmap (`null` without it) | `SD/head.py:241-319,451-473` |
+
+Radar proposal tensors (capture level standard, 1v5r with radar queries; slots `0..R-1` are the radar slot group;
+`gtdebug_capture/radar_proposals.py`): `r.prop.score` f32 `[R]` proposal score **before** parking (the reference
+overwrites it with 0), `r.prop.center` f32 `[R,3]` proposal centre before parking (ego, m), `r.prop.parked` u8 `[R]`
+1 = the reference moved the slot to the origin (score below the threshold, or fewer peaks than queries),
+`r.prop.ref_err` f32 `[R]` distance (m) between `q.ref_point` of the slot and where the reference puts it (origin when
+parked, else the centre; a check that the capture repeats the reference's selection, expected 0 within float error),
+and at level full `r.prop.heatmap` f16 `[X,Y]` (the radar head's objectness map of the batch element, **logits** (the decoder applies the sigmoid, `box3d/head.py:94`; `r.prop.score` is a probability), 144 x 48 on the
+1v5r layout; only when the head runs in evaluation mode). Readers tolerate their absence (no radar queries, radar dropped).
+
+Workbench use: study `qs.radar_proposals` and the radar-slot detail of the Queries tab (proposal vs final score, parked slots); `profile.fov_metric_ranges_deg` / `label_stream` / `radar_detection_range` (`GET /profile`), breakdown
+dimension `fov_sector`, `per_sector` rows (TP / FP / FN, precision, recall; they add up to the totals) in the run summary
+and the Overview, study `rc.per_sector_delta` for run B, and the single-camera FOV-border rule (`fov.py`).
+
+### Top-level `reference_metrics` (schema 1.5, optional)
+`run_capture --reference-metrics` writes the reference evaluator's numbers: `{evaluator, forwards, score_threshold,
+sectors: {all | <fov sector>: {<evaluation subset>: {<metric>: number}}}, errors?: {sector: message}, notes}`. `all` is the
+full circle, the other keys are the manifest's `fov_metric_ranges_deg` names. Values are the reference's own metric names
+(mAP, NDS, error terms, per class); NaN becomes null. The workbench shows them labelled "reference evaluator"; they are
+not produced by the workbench's matcher. A parallel merge drops the section (a part covers a share of the sequences).
+
 ## Workbench HTTP API (backend v1)
 
 Base `http://127.0.0.1:8765`. JSON unless noted. Query params in brackets.

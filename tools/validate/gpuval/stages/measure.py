@@ -9,29 +9,44 @@ from pathlib import Path
 from .. import measured as M
 from ..core import FAIL, INFO, PASS, WARN, Runner, StageCtx
 from ..env import WS
-from .common import data_argv, frames, model_1v5r, opt, probe_cmd, probe_out, read_json, work
+from .common import (
+    DEFAULT_CONFIG,
+    data_argv,
+    frames,
+    is_1v5r_config,
+    model_1v5r,
+    opt,
+    probe_cmd,
+    probe_out,
+    read_json,
+    work,
+)
 
 
-def _measure(sc: StageCtx, tag: str, config: str, checkpoint: str) -> dict | None:
+def _measure(sc: StageCtx, tag: str, config: str, checkpoint: str, last: bool = True) -> dict | None:
     r = sc.runner
     js = probe_out(r, f"s6_measure_{tag}")
     batches = "1,4,16" if r.quick else "1,2,4,8,16,32"
     cmd = probe_cmd(r, "measure_probe.py", js, "--run_dir", str(work(r) / f"_s6_{tag}"),
                     "--frames", str(frames(r, cap=8, quick=4)), "--batches", batches,
                     "--reps", "3" if r.quick else "5", *data_argv(r, config=config, checkpoint=checkpoint))
-    sc.run(f"measure_{tag}", cmd, cwd=str(work(r)), timeout_s=sc.remaining() * (0.6 if tag == "gt" else 0.95))
+    sc.run(f"measure_{tag}", cmd, cwd=str(work(r)), timeout_s=sc.remaining() * (0.95 if last else 0.6))
     return read_json(js)
 
 
 def s6_measure(sc: StageCtx) -> None:
     r = sc.runner
     per: dict[str, dict] = {}
-    cfgs = [("gt", opt(r, "config_name"), opt(r, "checkpoint"))]
+    main = str(opt(r, "config_name") or DEFAULT_CONFIG)
+    cfgs: list[tuple[str, str, str]] = [("1v5r" if is_1v5r_config(main) else "gt", main, str(opt(r, "checkpoint")))]
     one = model_1v5r(r)
-    if one:
+    if one and one[0] != main:
         cfgs.append(("1v5r", one[0], one[1]))
-    for tag, cfg, ck in cfgs:
-        doc = _measure(sc, tag, cfg, ck)
+    gt_cfg, gt_ck = opt(r, "config_gt"), opt(r, "checkpoint_gt")
+    if gt_cfg and gt_ck and gt_cfg != main:
+        cfgs.append(("gt", str(gt_cfg), str(gt_ck)))   # the largest config bounds the hardware estimates
+    for i, (tag, cfg, ck) in enumerate(cfgs):
+        doc = _measure(sc, tag, cfg, ck, last=i == len(cfgs) - 1)
         ok = bool(doc and doc.get("ok"))
         sc.ok(f"measure_{tag}", f"measurement probe on {cfg}", ok, value=None if ok else (doc or {}).get("error"),
               detail=((doc or {}).get("traceback") or "")[-1200:])
@@ -115,7 +130,7 @@ def _policy_reads(sc: StageCtx, target: Path, doc: dict) -> None:
 
 
 def plan(r: Runner) -> list[str]:
-    return ["probes/measure_probe.py on the GT config (and the 1v5r config): build_engine as the live server, cache "
+    return ["probes/measure_probe.py on the main config (1v5r trifocal by default; plus --config-1v5r / --config-gt): build_engine as the live server, cache "
             "N frames, bytes/frame fp32/fp16, VRAM/frame, replay rows/s per batch {1..32} x {fp32, fp16, bf16}, "
             "batched == B=1, real CUDA OOM -> oom_retry, VRAM tier with a tiny budget",
             "write <out>/hardware.measured.json and config/hardware.measured.json (unless --no-write-measured); "

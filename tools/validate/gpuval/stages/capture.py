@@ -189,7 +189,7 @@ def s3_explain(sc: StageCtx) -> None:
             sc.check("E4_slot_groups", "E4: slot groups [radar | learned | memory]",
                      PASS if groups[:1] == ["radar"] and "memory" in groups else WARN, groups)
     else:
-        sc.check("E4_capture", "E4: other config (1v5r)", SKIP, None, detail="no --config-1v5r/--checkpoint-1v5r")
+        sc.check("E4_capture", "E4: other config (1v5r)", SKIP, None, detail="main config is not 1v5r and no --config-1v5r/--checkpoint-1v5r")
     # E5: re-implemented pieces
     js = probe_out(r, "E5_rollout")
     sc.run("E5_rollout", probe_cmd(r, "rollout_probe.py", js), timeout_s=300, cwd=str(work(r)))
@@ -402,7 +402,8 @@ def s4_recorder(sc: StageCtx) -> None:
                             config=one[0], checkpoint=one[1])
         sc.ok("R3_1v5r", "R3: 1v5r recorder without GT / 15 Hz (no exception)", res3.ok, value=f"rc={res3.returncode}")
     else:
-        sc.check("R3_1v5r", "R3: 1v5r recorder", SKIP, None, detail="no --config-1v5r/--checkpoint-1v5r")
+        sc.check("R3_1v5r", "R3: 1v5r recorder", SKIP, None,
+                 detail="main config is not 1v5r and no --config-1v5r/--checkpoint-1v5r")
     _patches(sc)
 
 

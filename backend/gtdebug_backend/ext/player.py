@@ -375,7 +375,7 @@ def _boxes(app, fc, q: dict) -> dict:
             "class_name", "range_m", "speed_mps", "radar_points", "radar_points_raw_gate", "lidar_points",
             "lidar_points_expected", "lidar_observed_ratio", "rcs_max", "rcs_sum_dbsm", "snr_max",
             "doppler_consistent_frac", "doppler_residual_median_abs", "vr_og_std", "intensity_max", "score",
-            "radar_only")} | {"id": b["id"], "kind": kind, "track_id": b.get("track_id"),
+            "radar_no_lidar", "radar_only")} | {"id": b["id"], "kind": kind, "track_id": b.get("track_id"),
                               "hints": [h["id"] for h in hs]})
     return {"kind": kind, "has_gt": fc.has_gt, "rows": rows, "sensors": sorted(fc.clouds)}
 

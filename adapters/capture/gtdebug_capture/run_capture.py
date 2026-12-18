@@ -51,12 +51,11 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import CAPTURE_CODE_VERSION, safety, scene_source
+from . import CAPTURE_CODE_VERSION, DEFAULT_CONFIG, safety, scene_source
 from .bundle_writer import BundleWriter
 from .explain import EXPLAIN_LEVEL, SCHEMA_VERSION_EXPLAIN, effective_level, flags_from_args
 from .hooks import LEVELS, level_rank
 
-DEFAULT_CONFIG = "sparse_detection_temporal_ground_truth_loomy"
 ATTENTION_ONLY_TAG = "+gtdebug_no_trace_calls"  # activates the tracer without matching any TRACE() tag
 
 
@@ -103,7 +102,9 @@ def default_run_id(level: str) -> str:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="gtdebug_capture.run_capture", description=__doc__.split("\n")[0])
     p.add_argument("--config_name", default=DEFAULT_CONFIG,
-                   help="any MULTIMODAL_CONFIGS name with a sparse-detection task (GT, release_temporal_*, ...)")
+                   help="any MULTIMODAL_CONFIGS name with a sparse-detection task; default the 1v5r trifocal config "
+                        "(camera + radar). The lidar GT config stays supported: --config_name "
+                        "sparse_detection_temporal_ground_truth_loomy")
     p.add_argument("--task", action="append", default=None,
                    help="sparse-detection task id to capture (repeatable; default: all SparseDetectionHeads). "
                         "With more than one task each gets its own bundle <out>__<task_id>")
@@ -165,6 +166,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--save-head-inputs", dest="save_head_inputs", action="store_true",
                    help="also save the fusion-head input of every frame (<run>/head_inputs/, head_inputs.py) for "
                         "head-only re-runs (gtdebug_live.head_replay); several MB per frame")
+    p.add_argument("--reference-metrics", dest="reference_metrics", action="store_true",
+                   help="also run the task's own DetectionMetric (nuScenes protocol, per FOV sector) on the captured "
+                        "frames and write the numbers to manifest.reference_metrics (reference_metrics.py); needs ground "
+                        "truth (skipped for --source scene); one process (a parallel merge drops it)")
     p.add_argument("--head-inputs-fp16", dest="head_inputs_fp16", action="store_true",
                    help="store the saved head inputs as fp16 (half the size; no bit-exact parity with the full run)")
     p.add_argument("--print-eval-batch", dest="print_eval_batch", action="store_true",
@@ -221,6 +226,8 @@ def batch_blockers(args: argparse.Namespace) -> list[str]:
         out.append("--patches")
     if getattr(args, "save_head_inputs", False):
         out.append("--save-head-inputs: head-only re-runs replay one frame")
+    if getattr(args, "reference_metrics", False):
+        out.append("--reference-metrics: the evaluator is fed the whole forward batch, not the kept slots")
     return out
 
 
@@ -1143,10 +1150,13 @@ def main(argv: list[str] | None = None) -> int:
                      "sink": sink}
         if rcfg.enabled:
             from .recorder.core import FlightRecorder
-            from .recorder.triggers import build_triggers
+            from .recorder.triggers import build_triggers, profile_defaults
 
-            caps[tid]["recorder"] = FlightRecorder(rcfg, build_triggers(rcfg.triggers), sink=sink,
+            caps[tid]["recorder"] = FlightRecorder(rcfg, build_triggers(rcfg.triggers, profile_name), sink=sink,
                                                    event_sink=writer.write_event)
+            for trig_id, trig_params in profile_defaults(profile_name).items():
+                writer.add_note(f"trigger {trig_id}: profile {profile_name} defaults {trig_params} (provisional, not "
+                                f"calibrated on this model's data; explicit --trigger parameters win)")
             writer.add_note(f"flight recorder: {json.dumps(rcfg.manifest_params())}, triggers "
                             f"{[t.id for t in caps[tid]['recorder'].triggers]}")
         if explain is not None:
@@ -1172,6 +1182,16 @@ def main(argv: list[str] | None = None) -> int:
                                fp16=bool(getattr(args, "head_inputs_fp16", False))).register()
         caps[saver_tid]["writer"].add_note(
             "head inputs saved per frame (head_inputs/): head-only re-runs with commands/27_head_replay.sh")
+    refm: dict[str, Any] = {}
+    if getattr(args, "reference_metrics", False):   # phase C: the reference's own evaluator on the same outputs
+        from . import reference_metrics as RM
+
+        def rm_note(text: str) -> None:
+            progress(text)
+            for c2 in caps.values():
+                c2["writer"].add_note(text)
+
+        refm = RM.attach(caps, args, notes=rm_note)
     taken: set[str] = set()
     seq_ids: dict[str, str] = {}
     from xcontract.data.definitions.inputs import InputDataId
@@ -1239,6 +1259,9 @@ def main(argv: list[str] | None = None) -> int:
                 timer.mark("forward")
                 for tid, c in caps.items():  # same call as head.py:636 -> decoder hook (every slot)
                     c["hooks"].head.decoder(preds[backend.name][tid].fusion_head_output)
+                for tid, rm in refm.items():   # the reference evaluator, fed as InferenceMetricContainer.update does
+                    with caps[tid]["hooks"].suspended():
+                        rm.update(preds[backend.name], batch)
                 for b, seq_name, src_idx in slots:
                     ego = egos[b]
                     ego.missing_noted = ego_missing_noted
@@ -1330,7 +1353,8 @@ def main(argv: list[str] | None = None) -> int:
 
                             ctx = context_from_capture(sid, idx, ts, frame, tensors, writer.model,
                                                        prev_memory_selected=c["prev_sel"], points=pindex,
-                                                       sensor_kinds=kinds)
+                                                       sensor_kinds={k: v["kind"] for k, v in sensor_specs.items()
+                                                                     if v} | kinds)   # the capture's sensors
                             c["prev_sel"] = frame.get("memory_selected_slots")
                             c["recorder"].push(ctx, frame, tensors, timestamp_ns=ts)
                         else:
@@ -1350,8 +1374,14 @@ def main(argv: list[str] | None = None) -> int:
             saver.remove()
             saver.flush()
             progress(f"head inputs saved: {saver.frames} frames, {saver.bytes / 1e9:.2f} GB")
-        for c in caps.values():
+        for tid_, c in caps.items():
             c["hooks"].remove()
+            if tid_ in refm and not failed:
+                res = refm[tid_].finish(   # under the grad context the metric states were fed in (inference tensors)
+                    context=lambda: torch.no_grad() if xflags.attrib else torch.inference_mode())
+                c["writer"].set_extra("reference_metrics", res)
+                c["writer"].add_note("reference metrics written to manifest.reference_metrics: sectors "
+                                     f"{sorted(res['sectors'])}" + (f"; errors {sorted(res['errors'])}" if res.get("errors") else ""))
             if c["recorder"] is not None:
                 c["writer"].source["recorder"] = c["recorder"].finish()
             if c["tap"] is not None:
@@ -1416,7 +1446,9 @@ def patch_tensors(pcfg: Any, tap: Any, raw: dict, frame: dict, tensors: dict, mo
     images, fmaps = tap.frame_inputs(frame.get("cameras") or [])
     br = model.get("bev_range") or {}
     bev = (br["x"][0], br["y"][0], br["z"][0], br["x"][1], br["y"][1], br["z"][1]) if br else None
-    ranges = {"lidar": tuple(raw.get("lidar_detection_range") or ()) or bev, "radar": bev}
+    rr = model.get("radar_detection_range")   # recorded from the head (profiles.radar_range_from_detection_range)
+    radar_bev = (rr[0][0], rr[1][0], bev[2], rr[0][1], rr[1][1], bev[5]) if rr and bev else bev
+    ranges = {"lidar": tuple(raw.get("lidar_detection_range") or ()) or bev, "radar": radar_bev}
     lidar_ids, radar_ids = _lidar_radar_sensors(kinds)
     radar_fields = [f["name"] for f in sensor_specs[radar_ids[0]]["fields"]] if radar_ids else []
     pindex = pindex or {}
@@ -1449,7 +1481,14 @@ def model_fields(config: Any, args: argparse.Namespace, task_id: str, task: Any,
                  notes: list[dict]) -> dict:
     """manifest.model for one task: architecture from the instantiated head + the first frame (schema 1.1)."""
     from .convert import classes_from_mapping
-    from .profiles import model_info_from_params, slot_groups
+    from .profiles import (
+        fov_ranges_from_task_config,
+        fov_sector_cameras,
+        label_stream_from_streams,
+        model_info_from_params,
+        radar_range_from_detection_range,
+        slot_groups,
+    )
 
     tc = task_config(config, task_id)
     head = hooks.head
@@ -1470,8 +1509,26 @@ def model_fields(config: Any, args: argparse.Namespace, task_id: str, task: Any,
     info["capabilities"]["num_sampling_points"] = hooks.num_points
     info["capabilities"]["camera_heads"] = len(getattr(head, "_camera_heads", ()) or ()) > 0
     info["embed_dim"] = int(hooks.fusion_head._embed_dim)
+    # schema 1.5 (optional, radar-aware): the reference's metric FOV sectors, the GT stream, the radar sampling range
+    extra: dict = {}
+    fov = fov_ranges_from_task_config(tc)
+    if fov:
+        extra["fov_metric_ranges_deg"] = fov
+        sc = fov_sector_cameras(list(fov), [str(c.get("id")) for c in hooks.meta.cameras or [] if isinstance(c, dict)])
+        if sc:   # explicit sector -> camera ids: the readers prefer it over matching the names (camera_fc1_0 vs fc1)
+            extra["fov_sector_cameras"] = sc
+    stream = label_stream_from_streams(getattr(getattr(config, "loomy_data_config", None), "input_stream_configs", None))
+    if stream:
+        extra["label_stream"] = stream
+    rrange = radar_range_from_detection_range(
+        tc.head_config.fusion_head_params.detection_range.as_tuple(), radar_input)
+    if rrange:
+        extra["radar_detection_range"] = rrange
+    if getattr(hooks.meta, "radar_proposals", None):   # the radar heatmap proposals were captured (r.prop.*)
+        extra["radar_proposals"] = dict(hooks.meta.radar_proposals)
     return {
         **info,
+        **extra,
         "config_name": args.config_name,
         "task_id": task_id,
         "classes": classes_from_mapping(task._build_class_names_to_ids()),

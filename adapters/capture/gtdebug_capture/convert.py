@@ -11,6 +11,7 @@ from typing import Any, Sequence
 from . import geometry
 from .hooks import level_rank
 from .profiles import slot_groups, slot_type_codes
+from .radar_proposals import ref_error
 
 IDENTITY4 = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
 
@@ -239,6 +240,12 @@ def build_tensors(raw: dict, level: str, *, cam_uv: Any = None, cam_valid: Any =
         ):
             if raw.get(key) is not None:
                 t[name] = (dtype, raw[key])
+        if raw.get("prop_score") is not None:   # radar heatmap proposals per radar slot (radar_proposals.py)
+            t["r.prop.score"] = ("f32", raw["prop_score"])
+            t["r.prop.center"] = ("f32", raw["prop_center"])
+            t["r.prop.parked"] = ("u8", raw["prop_parked"])
+            if raw.get("ref_point") is not None:
+                t["r.prop.ref_err"] = ("f32", ref_error(raw["ref_point"], raw["prop_center"], raw["prop_parked"], raw.get("ref_bounds")))
     if r >= level_rank("detailed"):
         if raw.get("sample_point"):
             t["q.layer.sample_point"] = ("f32", _stack(raw["sample_point"]))
@@ -257,6 +264,8 @@ def build_tensors(raw: dict, level: str, *, cam_uv: Any = None, cam_valid: Any =
         emb = raw.get("embedding")
         if emb:
             t["q.layer.embedding"] = ("f16", _stack(emb))
+        if raw.get("prop_heatmap") is not None:
+            t["r.prop.heatmap"] = ("f16", raw["prop_heatmap"])
         for fm_id, arr in (raw.get("fm") or {}).items():
             t[f"fm.{fm_id}"] = ("u8", arr)
         if raw.get("grid_cam_norm"):

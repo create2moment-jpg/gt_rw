@@ -321,7 +321,7 @@ FP_FORENSICS = Table(
         C("distance_m", "REAL", "m"), C("azimuth_deg", "REAL", "deg"), C("side", "TEXT"),
         C("cams_visible", "INTEGER", "count"),
         C("lidar_points_in_pred_box", "INTEGER", "count"), C("radar_points_in_pred_box", "INTEGER", "count"),
-        C("sensor_disagreement", "INTEGER", "0/1", "camera-visible XOR lidar points > 0 (NULL without lidar)"),
+        C("sensor_disagreement", "INTEGER", "0/1", "camera-visible XOR lidar points > 0; without lidar (1v5r) the radar points in the box; NULL without either"),
         C("nearby_gt_count", "INTEGER", "count", "non-ignored GT within the density radius of the FP"),
         C("nearest_gt_dist_m", "REAL", "m"), C("nearest_gt_class", "TEXT"),
         C("in_ignore_region", "INTEGER", "0/1"),

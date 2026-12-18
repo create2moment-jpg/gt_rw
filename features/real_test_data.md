@@ -7,6 +7,14 @@
   calibration, label classes, coordinate frames, units)?
 - Frame-switching stability and latency with ~380k lidar points per frame.
 
+## GT / lidar only
+`loomy_direct` implements the **lidar GT config's** stream selection only (4 TV cameras + FC1, reference lidar, radar,
+`label_dyo_ground_truth`). The default model setup is 1v5r (1 camera + 5 radars, no lidar; decision 0006), which this
+reader cannot represent, so `--config-name` accepts only the GT config and refuses any other one (a 1v5r config would
+silently yield GT data under another name). For 1v5r use the config-driven paths: `commands/51_sensors_local_config.sh`,
+`52_sensors_remote_config.sh`, `16_mirror_split.sh` or the raw-recording source (`17_data_source.sh`). `loomy_direct`
+stays the offline lidar smoke test on the reference's local test data.
+
 ## What it is (and is not)
 `adapters/loomy_direct` reads the Loomy test data shipped in the reference project **directly** with a small stdlib
 reader (Delta log replay, parquet, snappy, LZF, PCD) and writes a normal no-model bundle (schema 1.2 sensor points +

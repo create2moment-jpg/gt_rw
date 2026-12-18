@@ -229,6 +229,27 @@ How to integrate: [../integration_package/README.md](../integration_package/READ
   A6000 box which folders the search should cover (add the experiments folder under Settings > Model configs >
   Checkpoint folders).
 
+### W38. 1v5r as the default setup, done right 🟡 passes 1 and 2 built (2026-12-18); the A6000 verification is pending (decision 0006)
+Owner request: keep 1v5r trifocal as the default, keep the lidar GT config supported, make sure the workbench treats 1v5r
+correctly (plan: audit of 23 findings against the reference).
+Pass 1 (built, tested off-hardware with `tiny_1v5r_gt` and stdlib fakes):
+- defaults: `run_capture`, `tools/validate` (`--config-gt` / `--checkpoint-gt` for the lidar parts), `config/validation.toml`, Run Control (mono 1v5r added); docs lead with 1v5r, GT is the explicit lidar smoke test.
+- `tiny_1v5r_gt` synthetic fixture (`profile online_1v5r_gt`: GT boxes, 32|256|192 slots, FOV sectors, F-61-style memory selection) next to the lidar `explain` fixture.
+- FOV: camera-count aware `fov_border` / `out_of_view` (one camera no longer flags every detection), schema 1.5 `fov_metric_ranges_deg` / `label_stream` / `radar_detection_range`, breakdown dimension `fov_sector`, per-sector P/R in the run summary, Overview and `rc.per_sector_delta`.
+- studies / evidence: `qs.emitted_once` (F-61), `sm.lidar_share` split from `sm.radar_share`, radar fallback for `high_sensor_evidence` / `sensor_disagreement`, `radar_only` renamed `radar_no_lidar` (alias kept).
+- capture: profile `online_1v5r` notes, per-profile recorder defaults (`unsupported_birth` on radar points, provisional), `loomy_direct` refuses non-GT configs.
+Pass 2 (built, tested off-hardware with fakes and `tiny_1v5r_gt`):
+- B4: head-only re-run preset `radar_off` (= `drop_input` radar + `disable_slots` group radar keep 0: the sampled radar features AND the 32 radar queries); `drop_radar` is relabelled "radar features only, radar queries kept"; presets are filtered by the run's sensor groups (`GET /api/x/launcher/replay_presets`, `backend/gtdebug_backend/replay_presets.py`): Run Control greys out `drop_lidar` on a run without lidar, Start refuses it, `head_replay` refuses it before the model is built. W37 attribution reports `drop_radar` and `radar_off` side by side (`docs/model_improvement/05_study_protocol.md`, `06_ideas_register.md`).
+- B6: gpuval live check L2.2 takes its no-op `scale_input` target (and the default sweep groups) from the feature maps of the run (first camera map), so on 1v5r it reports PASS / FAIL, not "not run".
+- B7: radar heatmap proposals: a read-only hook on the head's radar head records per radar slot `r.prop.score` / `r.prop.center` (before parking) / `r.prop.parked` / `r.prop.ref_err` (+ `r.prop.heatmap` at level full, evaluation mode only), manifest `model.radar_proposals`; study `qs.radar_proposals` (parked share, parked slots that still detect, proposal score of TP vs FP radar detections, the capture check); Queries tab "Radar proposal" card; `tiny_1v5r_gt` carries synthetic proposals.
+- Phase C: `run_capture --reference-metrics` (`EVAL_REFERENCE_METRICS=1`, Run Control advanced toggle; off by default) feeds the task's own `DetectionMetric` registries (full circle + one per FOV sector) and writes `manifest.reference_metrics`; the Overview shows "Reference evaluator" next to the workbench's own numbers. Skipped for `--source scene` (no labels); one capture at a time.
+Not run on any real model: the frontend suites of pass 2 (`tests/frontend`: `test_launcher.js`, `test_queries.js`, `test_profile.js`, `test_reference_metrics.js`) were written but not run (no browser here).
+A6000 verification (the checks written from reading the reference have never run): integrity verify before and after;
+1) `VAL_PRESET=trifocal_remote VAL_CHECK=quick sh commands/24_validate.sh`; 2) `tools/validate/run_validation.sh` on the trifocal main config (S1, S3-S6; the tool path now runs E4 / R3 on it);
+3) `EVAL_LEVEL=explain EVAL_POINTS=1 EVAL_PATCHES=1 EVAL_HEAD_INPUTS=1 EVAL_SEQUENCES=2 EVAL_FRAMES=40 EVAL_RUN_ID=v1v5r sh commands/25_eval_capture.sh`, then the explain report: slot groups radar 32 | learned 256 | memory 192, contributions over FC1 + radar, manifest `fov_metric_ranges_deg` / `label_stream` / `radar_detection_range` present, `qs.emitted_once` > 0 in dense scenes;
+4) `27_head_replay` none-parity, `drop_radar` and `radar_off` (radar_off must switch off 32 radar slots; compare both on the same sequences); 5) `52_sensors_remote_config` and the sensor checks C0-C5 by eye; 6) `18_scene_probe`, a scene run and the Compare against the Loomy run; 7) `26_live_server` and `adapters/live/VALIDATION.md` L1-L3; 8) lidar regression `VAL_PRESET=gt_local_testdata`; 9) `EVAL_LEVEL=standard EVAL_SEQUENCES=2 EVAL_FRAMES=40` on a 1v5r config, then in the bundle `r.prop.ref_err` must be 0 (the hook repeats the model's selection; a non-zero value means torch.topk ties or another mode of `_radar_head`), `r.prop.parked` share plausible (1V-C1), and `qs.radar_proposals` runs; at `EVAL_LEVEL=full` check whether `r.prop.heatmap` appears (evaluation mode only); 10) `EVAL_REFERENCE_METRICS=1 EVAL_SEQUENCES=2` with a GT config: `manifest.reference_metrics` has `all` and one entry per FOV sector, no files written outside the bundle, and the numbers stay in the same range as the Loomy evaluation of the checkpoint (the real `DetectionMetric` and its inference-mode tensors have never run in the capture); 11) L2.2 of the live validation on a 1v5r run must report PASS.
+Calibrate on those runs: `unsupported_birth` min_points for radar (provisional 3), the single-camera FOV edge margin (5 deg).
+
 ### W37. Model improvement: false AEB activations of the 1v5r model ⬜ (owner thread 2026-12-18)
 Field issues: MI-01 unstable yaw of large vehicles in the neighbouring lane; MI-02 water spray false positives;
 MI-03 vegetation false positives, mostly classified as Pedestrian; MI-04 pedestrians near the road with velocity
@@ -249,7 +270,7 @@ Work items, in order (IDs from `docs/model_improvement/06_ideas_register.md`):
    a check on a real recording. Done when the fields show in the Sensor Player on a synthetic run.
 3. ⬜ **MI-T-02 false-positive miner**: unmatched predictions by class with score, persistence, query origin
    (`slot_type`), radar point count and a tag field (bush / post / spray / unlabelled object ...). Done when about
-   50 owner cases are tagged and attributed (camera vs radar via `drop_radar`); results in H-VEG-2 and H-SPRAY-1.
+   50 owner cases are tagged and attributed (camera vs radar via `drop_radar` and `radar_off` side by side: radar features only vs radar features plus the 32 radar queries); results in H-VEG-2 and H-SPRAY-1.
 4. ⬜ **MI-T-05 AEB-side gate prototype** (MI-I-01..05: motion plausibility, Doppler consistency, radar-support veto,
    yaw smoothing, persistence), run offline on captured tracks. Done when false AEB-relevant events and the
    acceptance delay for real crossing pedestrians are reported on the owner's clips.

@@ -259,6 +259,68 @@ class Http(unittest.TestCase):
         self.assertTrue(lc.runs()["runs"][0]["is_workbench"])
 
 
+class HeadReplayPresets(unittest.TestCase):
+    """W38 B4: presets are filtered by the sensors of the chosen run (form build time) and refused at Start."""
+
+    def _ws(self) -> str:
+        root = fake_workspace()
+        shutil.copy(os.path.join(WS, "commands", "27_head_replay.sh"), os.path.join(root, "commands"))
+        radar_slots = [{"id": "radar", "kind": "radar", "start": 0, "count": 32},
+                       {"id": "learned", "kind": "learned", "start": 32, "count": 256}]
+        gt_slots = [{"id": "learned", "kind": "learned", "start": 0, "count": 256}]
+        for name, fms, groups in (("no_lidar", [{"id": "CAM_s8", "sensor": "CAM", "kind": "camera"},
+                                                {"id": "radar", "sensor": "radar", "kind": "bev"}], radar_slots),
+                                  ("with_lidar", [{"id": "CAM_s8", "sensor": "CAM", "kind": "camera"},
+                                                  {"id": "lidar_s8", "sensor": "lidar", "kind": "bev"}], gt_slots),
+                                  # GT-like: a radar BEV map (sampled radar features) but use_radar_queries off
+                                  ("gt_like", [{"id": "CAM_s8", "sensor": "CAM", "kind": "camera"},
+                                               {"id": "lidar_s8", "sensor": "lidar", "kind": "bev"},
+                                               {"id": "radar", "sensor": "radar", "kind": "bev"}], gt_slots)):
+            d = os.path.join(root, "artifacts", "runs", name)
+            os.makedirs(d)
+            with open(os.path.join(d, "manifest.json"), "w") as f:
+                json.dump({"model": {"feature_maps": fms, "slot_groups": groups}}, f)
+        return root
+
+    def test_presets_filtered_by_run_sensors(self):
+        lc = L.Launcher(self._ws(), own_pgid=-1)
+        out = lc.replay_presets("no_lidar")
+        self.assertEqual(out["groups"], ["camera", "radar"])
+        self.assertFalse(out["presets"]["drop_lidar"]["ok"])
+        self.assertIn("lidar", out["presets"]["drop_lidar"]["reason"])
+        for ok in ("none", "drop_camera", "drop_radar", "radar_off", "no_memory"):
+            self.assertTrue(out["presets"][ok]["ok"], ok)
+        out = lc.replay_presets("with_lidar")
+        self.assertTrue(out["presets"]["drop_lidar"]["ok"])
+        self.assertFalse(out["presets"]["radar_off"]["ok"])
+        # an unknown run or one without feature maps: nothing is known, nothing is refused
+        self.assertTrue(all(v["ok"] for v in lc.replay_presets("run_a")["presets"].values()))
+        self.assertTrue(all(v["ok"] for v in lc.replay_presets("../x")["presets"].values()))
+
+    def test_radar_off_is_refused_on_a_run_with_a_radar_map_but_no_radar_queries(self):
+        lc = L.Launcher(self._ws(), own_pgid=-1)
+        out = lc.replay_presets("gt_like")
+        self.assertFalse(out["presets"]["radar_off"]["ok"])
+        self.assertIn("radar query", out["presets"]["radar_off"]["reason"])
+        self.assertTrue(out["presets"]["drop_radar"]["ok"])
+        self.assertIn("whole radar path", out["presets"]["drop_radar"]["note"])
+        self.assertNotIn("note", lc.replay_presets("no_lidar")["presets"]["drop_radar"])
+        with self.assertRaises(BadRequest):
+            lc.build("head_replay", {"HR_FROM_RUN": "gt_like", "HR_PRESET": "radar_off"})
+
+    def test_start_refuses_a_preset_the_run_cannot_do(self):
+        lc = L.Launcher(self._ws(), own_pgid=-1)
+        with self.assertRaises(BadRequest) as cm:
+            lc.build("head_replay", {"HR_FROM_RUN": "no_lidar", "HR_PRESET": "drop_lidar"})
+        self.assertIn("lidar", str(cm.exception))
+        _, _, env = lc.build("head_replay", {"HR_FROM_RUN": "no_lidar", "HR_PRESET": "radar_off"})
+        self.assertEqual(env["HR_PRESET"], "radar_off")
+        cat = {p["name"]: p for c in lc.catalog()["commands"] if c["id"] == "head_replay" for p in c["params"]}
+        self.assertEqual(cat["HR_PRESET"]["by_run"], "HR_FROM_RUN")
+        self.assertEqual(len(cat["HR_PRESET"]["labels"]), len(cat["HR_PRESET"]["choices"]))
+        self.assertIn("radar queries kept", cat["HR_PRESET"]["labels"][cat["HR_PRESET"]["choices"].index("drop_radar")])
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -827,3 +889,22 @@ class RecentSetups(unittest.TestCase):
         if r.returncode == 128:
             self.skipTest("not a git work tree")
         self.assertEqual(r.returncode, 0, "form_memory.json holds checkpoint paths: it must stay git-ignored")
+
+
+class DefaultSetupTests(unittest.TestCase):
+    """1v5r trifocal is the default of every form; mono 1v5r and the lidar GT config stay selectable."""
+
+    def test_default_and_choices(self):
+        self.assertEqual(L.CONFIGS[0], "sparse_detection_temporal_1v5r_loomy_trifocal")
+        self.assertIn("sparse_detection_temporal_1v5r_loomy", L.CONFIGS)
+        self.assertIn("sparse_detection_temporal_ground_truth_loomy", L.CONFIGS)
+        for c in L.CATALOG:
+            for p in c.params:
+                if p.kind == "config":
+                    self.assertEqual(p.default, L.CONFIGS[0], f"{c.id}.{p.name}")
+                    self.assertEqual(p.choices, L.CONFIGS)
+
+    def test_gt_presets_stay(self):
+        presets = [p for c in L.CATALOG for p in c.params if p.kind == "preset"]
+        self.assertTrue(any("gt_local_testdata" in p.choices for p in presets))
+        self.assertTrue(any(c.script == "30_quick_gt_local_testdata.sh" for c in L.CATALOG))

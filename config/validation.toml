@@ -5,6 +5,6 @@
 # Copy config/validation.local.toml.example to config/validation.local.toml for machine-specific values
 # (checkpoint path, remote data, model-environment python).
 [defaults]
-config-name = "sparse_detection_temporal_ground_truth_loomy"
+config-name = "sparse_detection_temporal_1v5r_loomy_trifocal"
 split = "TINY_VAL"
 frames = 20

@@ -340,4 +340,34 @@ export async function register(base) {
       expect(c.pairs.length + c.only_a.length).toBeGreaterThan(0);
     });
   });
+
+  describe('metric FOV sectors (1v5r, schema 1.5)', () => {
+    const man = { schema_version: '1.5.0', model: { slot_groups: [{ id: 'radar', kind: 'radar', start: 0, count: 32 }, { id: 'learned', kind: 'learned', start: 32, count: 256 }, { id: 'memory', kind: 'memory', start: 288, count: 192 }],
+      fov_metric_ranges_deg: { fc1: [-55.8, 55.8], 'radar-only': [55.8, -55.8], bad: [0, 400], full: [-180, 180] }, label_stream: 'LABEL_DYO', radar_detection_range: [[-96, 192], [-48, 48]] } };
+    it('resolveProfile reads the sectors, the label stream and the radar range; invalid sectors are dropped', () => {
+      const p = P.resolveProfile(man);
+      expect(p.fovSectors.map((/** @type {any} */ s) => s.name)).toEqual(['fc1', 'radar-only']);
+      expect(p.fovSectors[1].radarOnly).toBe(true);
+      expect(p.labelStream).toBe('LABEL_DYO');
+      expect(p.radarDetectionRange).toEqual([[-96, 192], [-48, 48]]);
+      expect(p.radarProposals).toBe(null);                                                  // none captured
+      const q = P.resolveProfile({ ...man, model: { ...man.model, radar_proposals: { num_queries: 32, score_threshold: 0.01, heatmap_hw: [144, 48] } } });
+      expect(q.radarProposals).toEqual({ numQueries: 32, scoreThreshold: 0.01, heatmapHw: [144, 48] });
+    });
+    it('a sector sweeps counter-clockwise from..to: radar-only is the rear arc through 180 degrees', () => {
+      const s = P.resolveProfile(man).fovSectors;
+      expect(P.fovSectorOf(s, 0)).toBe('fc1');
+      expect(P.fovSectorOf(s, 55.8)).toBe('fc1');
+      expect(P.fovSectorOf(s, 90)).toBe('radar-only');
+      expect(P.fovSectorOf(s, 180)).toBe('radar-only');
+      expect(P.fovSectorOf(s, -120)).toBe('radar-only');
+      expect(P.fovSectorOf([s[0]], 120)).toBe('outside');
+    });
+    it('a GT (lidar) manifest has no sectors and the old behaviour', () => {
+      const p = P.resolveProfile(m11);
+      expect(p.fovSectors).toEqual([]);
+      expect(p.labelStream).toBe(null);
+      expect(p.radarDetectionRange).toBe(null);
+    });
+  });
 }

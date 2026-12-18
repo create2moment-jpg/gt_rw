@@ -79,6 +79,8 @@ export class LauncherApi {
   /** The newest checkpoints under the roots ({state: scanning | ready | error | unavailable, items}).
    * @param {boolean} [refresh] */
   checkpoints(refresh = false) { return this.call('GET', 'checkpoints', undefined, { q: { refresh: refresh ? 1 : undefined } }); }
+  /** Which head-only re-run presets the run's sensors allow. @param {string} run */
+  replayPresets(run) { return this.call('GET', 'replay_presets', undefined, { q: { run } }); }
   /** @param {string} run */
   size(run) { return this.call('GET', 'size', undefined, { q: { run } }); }
   /** @param {string} run @param {boolean} [force] */

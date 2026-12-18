@@ -222,6 +222,11 @@ def _inputs(sc: StageCtx) -> None:
     if any(one):
         ok = bool(one[0] and one[1] and Path(one[1]).is_file())
         sc.check("model_1v5r", "1v5r config + checkpoint (E4, R3, S6 1v5r)", PASS if ok else WARN, f"{one[0]} {one[1]}")
+    gt = (opt(r, "config_gt"), opt(r, "checkpoint_gt"))
+    if any(gt):
+        ok = bool(gt[0] and gt[1] and Path(gt[1]).is_file())
+        sc.check("model_gt", "lidar GT config + checkpoint (F-58, GT explain, S6 largest config)", PASS if ok else WARN,
+                 f"{gt[0]} {gt[1]}")
 
 
 def _caps(r: Runner, me: dict, ref: dict) -> None:

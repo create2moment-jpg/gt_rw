@@ -10,7 +10,10 @@ from typing import Any
 from ..core import FAIL, PASS, SKIP, WARN, Runner, StageCtx
 from ..env import PROBES, WS
 
-DEFAULT_CONFIG = "sparse_detection_temporal_ground_truth_loomy"
+# Default = the online 1v5r trifocal config (camera + radar); the lidar GT config is an explicit extra
+# (--config-gt / --checkpoint-gt) that runs only the lidar parts (F-58, GT explain).
+DEFAULT_CONFIG = "sparse_detection_temporal_1v5r_loomy_trifocal"
+GT_CONFIG = "sparse_detection_temporal_ground_truth_loomy"
 
 
 def opt(r: Runner, name: str, default: Any = None) -> Any:
@@ -64,9 +67,33 @@ def data_argv(r: Runner, *, config: str | None = None, checkpoint: str | bool | 
     return argv
 
 
+def is_1v5r_config(name: object) -> bool:
+    return "1v5r" in str(name or "")
+
+
 def model_1v5r(r: Runner) -> tuple[str, str] | None:
+    """(config, checkpoint) of the 1v5r model for the 1v5r checks (E4, R3, S1 rate, S6): the explicit
+    ``--config-1v5r`` / ``--checkpoint-1v5r`` pair, else the main config when it is a 1v5r config."""
     c, k = opt(r, "config_1v5r"), opt(r, "checkpoint_1v5r")
-    return (c, k) if c and k else None
+    if c and k:
+        return (c, k)
+    main_c, main_k = opt(r, "config_name") or DEFAULT_CONFIG, opt(r, "checkpoint")
+    if is_1v5r_config(main_c) and main_k:
+        return (str(main_c), str(main_k))
+    return None
+
+
+def lidar_model(r: Runner) -> tuple[str, str | None] | None:
+    """(config, checkpoint) the lidar-only checks run on: ``--config-gt`` / ``--checkpoint-gt`` when given, else the
+    main config when it has the reference lidar (``--config-name`` GT), else None (the lidar checks SKIP)."""
+    from .data import config_has_lidar  # local import: data imports this module
+
+    gc = opt(r, "config_gt")
+    if gc:
+        return (str(gc), opt(r, "checkpoint_gt"))
+    if config_has_lidar(r):
+        return (str(opt(r, "config_name") or DEFAULT_CONFIG), opt(r, "checkpoint"))
+    return None
 
 
 def capture_cmd(r: Runner, out: Path, *extra: str, config: str | None = None, checkpoint: Any = True) -> list[str]:

@@ -75,7 +75,7 @@ def capture_argv(a: Any, extra: list[str] | None = None) -> list[str]:
 def add_common(ap: Any) -> None:
     ap.add_argument("--json_out", required=True)
     ap.add_argument("--run_dir", required=True)
-    ap.add_argument("--config_name", default="sparse_detection_temporal_ground_truth_loomy")
+    ap.add_argument("--config_name", default="sparse_detection_temporal_1v5r_loomy_trifocal")
     ap.add_argument("--split", default="TINY_VAL")
     ap.add_argument("--data_root", default=None)
     ap.add_argument("--dataset_name", default=None)

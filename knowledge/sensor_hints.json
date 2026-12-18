@@ -384,8 +384,8 @@
     },
     {
       "id": "R-B-RADAR-ONLY", "sensor": "radar", "scope": "box", "confidence": "medium",
-      "title": "Radar-only evidence",
-      "when": [{"f": "radar_only", "op": "true"}],
+      "title": "Radar hits without lidar hits",
+      "when": [{"f": "radar_no_lidar", "op": "true"}],
       "hint": "Radar returns inside the box but no lidar points: radar ghost candidate, or an object the lidar cannot see (occluded, too far, very dark, outside the lidar volume).",
       "physics": "Per-object sensor evidence is the key link for FP/FN triage: radar without lidar support is the classic ghost signature in the GT model's data.",
       "distinguish": "Ghost: inconsistent Doppler, behind a boundary, no camera support. Real far object: consistent Doppler over frames, camera confirms.",

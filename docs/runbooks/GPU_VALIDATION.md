@@ -29,11 +29,17 @@ Code: `tools/validate/` (`validate_gpu.py`, wrapper `run_validation.sh`, package
 4. **Machine baseline (recommended).** Run `python -I -B tools/integrity/integrity.py manifest` once. The committed
    baseline comes from another checkout, so on a new machine S0 reports it as WARN. The run itself is always guarded
    by its own snapshot (see section 5).
-5. **Checkpoint.** Pass the GT `.ckpt` with `--checkpoint`. A 1v5r config and checkpoint are optional
-   (`--config-1v5r`, `--checkpoint-1v5r`). They enable E4, R3, the 1v5r rate in S1 and the 1v5r numbers in S6.
-6. **Loomy data.** Copy the data into the workspace, for example
-   `cp -r $REF/xtorch_usecases/tests/xtorch_usecases_tests/test_data/multimodal/dyo_ground_truth_loomy artifacts/data/`.
-   Pass that folder with `--data-root`. Reading in place needs `--allow-data-read-from-reference`.
+5. **Checkpoint.** The default setup is the **1v5r trifocal config** (`sparse_detection_temporal_1v5r_loomy_trifocal`):
+   pass its `.ckpt` with `--checkpoint`; E4, R3, the 1v5r rate in S1 and the 1v5r numbers in S6 then run on the main
+   config. The lidar GT config is an explicit extra (`--config-gt`, `--checkpoint-gt`: F-58, GT explain, and the
+   largest config for the S6 hardware estimates); `--config-name <GT config> --checkpoint <GT ckpt>` still makes GT the
+   main config. `--config-1v5r` / `--checkpoint-1v5r` name another 1v5r config next to a GT main config.
+6. **Data.** For 1v5r use remote Loomy data (`--overrides loomy_data_config.use_local_dataset=False`), a mirrored
+   split (`commands/16_mirror_split.sh`) or a raw recording (scene source). The reference's local GT test data is the
+   **offline lidar smoke test**: copy it into the workspace, for example
+   `cp -r $REF/xtorch_usecases/tests/xtorch_usecases_tests/test_data/multimodal/dyo_ground_truth_loomy artifacts/data/`,
+   and pass that folder with `--data-root` together with `--config-name <GT config>`
+   (`VAL_PRESET=gt_local_testdata`). Reading in place needs `--allow-data-read-from-reference`.
 7. **Free disk space.** Expect about 5-15 GB below `artifacts/runs/gpuval_<id>/`, which holds the captures, and a few
    MB for the report.
 
@@ -54,10 +60,17 @@ files. Note: `--frames` is frames *per capture* (default 20); S1 reads its >= 20
 ```bash
 cd ~/GT_Research_Workspace
 source ~/venvs/model/bin/activate            # the model environment (torch)
+# default: the 1v5r trifocal config on remote data
 tools/validate/run_validation.sh \
-    --checkpoint /ckpts/gt.ckpt \
-    --data-root ~/GT_Research_Workspace/artifacts/data/dyo_ground_truth_loomy \
+    --checkpoint /ckpts/trifocal.ckpt \
+    --overrides loomy_data_config.use_local_dataset=False --split TEST \
     --bundle-report
+# plus the lidar parts (F-58, GT explain) on the GT config and its checkpoint
+tools/validate/run_validation.sh --checkpoint /ckpts/trifocal.ckpt --config-gt sparse_detection_temporal_ground_truth_loomy \
+    --checkpoint-gt /ckpts/gt.ckpt --overrides loomy_data_config.use_local_dataset=False --bundle-report
+# the offline lidar smoke test on the reference's local test data (GT config)
+tools/validate/run_validation.sh --config-name sparse_detection_temporal_ground_truth_loomy --checkpoint /ckpts/gt.ckpt \
+    --data-root ~/GT_Research_Workspace/artifacts/data/dyo_ground_truth_loomy --bundle-report
 ```
 
 Useful options:
@@ -71,7 +84,8 @@ Useful options:
 | `--sequences S` | Sequences per data capture (S2 standard/detailed, S3 explain, S5 r0/r1): a number (the first N) or comma-separated names; default 1. Fixed-size checks (recorder, Ctrl-C, patches) keep 1. Each capture prints `plan:` and `frame k/N` lines, which also appear in the main log |
 | `--budget-minutes M` | Overall budget: stages that would start after it are SKIP |
 | `--config-name`, `--split`, `--dataset-name`, `--overrides k=v ...` | As for `run_capture` |
-| `--config-1v5r C --checkpoint-1v5r K` | The 1v5r parts |
+| `--config-gt C --checkpoint-gt K` | The lidar GT parts next to a 1v5r main config (F-58, GT explain, S6 largest config) |
+| `--config-1v5r C --checkpoint-1v5r K` | The 1v5r parts when the main config is not 1v5r (default: the main config) |
 | `--with-train --train-args '<train.py args>'` | T3: 300-step smoke training on 2 GPUs through the change set's launcher |
 | `--t2-metrics A B --t2-ckpt A B` | T2: compare two deterministic training runs you made with the probe off and on |
 | `--out DIR` | Report folder (default `<cache_root>/bundles/_gpu_validation/gpuval_<id>`, the W24 resolver) |

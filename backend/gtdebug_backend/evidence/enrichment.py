@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 
+from ..fov import radar_disagreement
 from ..hypotheses import CODES, FrameContext, Params, evaluate
 from . import ENRICHMENT_VERSION
 from .domain import EnrichmentParams, MatchConfig
@@ -59,7 +60,7 @@ class FpEnricher:
             ctx = FrameContext(fr, m, self.hp, hyp.get("num_learned", 0), hyp.get("camera_ids"),
                                hyp.get("layer_scores"), hyp.get("cam_valid_last"), prev,
                                memory_start=hyp.get("memory_start"), memory_size=hyp.get("memory_size"),
-                               temporal=hyp.get("temporal", False))
+                               temporal=hyp.get("temporal", False), fov_edges_deg=hyp.get("fov_edges_deg"))
             rec_by_pred = {r["pred_key"]: r for r in f["records"] if r["status"] == "FP"}
             real = [g for g in gts if not g["ignore"]]
             spatial_now = []
@@ -82,7 +83,8 @@ class FpEnricher:
                            "slot_kind": p["slot_kind"], "distance_m": p["distance_m"], "azimuth_deg": p["azimuth_deg"],
                            "side": p["side"], "cams_visible": cv, "lidar_points_in_pred_box": lid,
                            "radar_points_in_pred_box": p["radar_points_in_pred_box"],
-                           "sensor_disagreement": None if lid is None or cv is None else int((cv > 0) != (lid > 0)),
+                           "sensor_disagreement": (None if cv is None else int((cv > 0) != (lid > 0))) if lid is not None
+                           else radar_disagreement(cv, p["radar_points_in_pred_box"]),   # 1v5r: radar, camera-visible only
                            "nearby_gt_count": sum(1 for g in real if math.hypot(g["x_m"] - p["x_m"], g["y_m"] - p["y_m"])
                                                   <= self.density_radius_m),
                            "nearest_gt_dist_m": rec.get("nearest_gt_dist_m"), "nearest_gt_class": rec.get("nearest_gt_class"),

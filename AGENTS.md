@@ -30,6 +30,10 @@ This workspace studies and debugs a multimodal sparse 3D detection and tracking 
 Path aliases used in docs: `MM/` = `xtorch_usecases/src/xtorch_usecases/multimodal/`, `SD/` = `MM/tasks/sparse_detection/`, `GT/` = `MM/configs/model/sparse_detection_temporal_ground_truth/`, `TC/` = `MM/configs/model/sparse_detection_temporal/task_config.py`.
 
 ## 3. Two consumers of one head
+**Default setup (decision 0006):** a run without `--config_name` is the **1v5r trifocal** config (1 camera + 5 radars, no
+lidar); the lidar GT config is selected explicitly and stays supported and tested. Never assume lidar or several cameras
+in workbench code: read the run's profile / manifest (slot groups, cameras, feature maps, `fov_metric_ranges_deg`).
+
 The sparse-detection head `SD/` serves:
 - **DYO ground truth (GT):** offline, lidar + cameras, quality-first. The north star is the best possible ground truth.
 - **1v5r online model:** 1 camera + 5 radars, QNN-quantised, latency-bound.

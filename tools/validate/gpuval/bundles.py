@@ -441,3 +441,30 @@ def ablation_rows(run_dir: str | os.PathLike, seq: str, index: int) -> dict:
     for slot, row in zip(t["x.slots"], t["x.ablate_score"], strict=False):
         out[int(slot)] = {(names[k] if k < len(names) else str(k)): float(v) for k, v in enumerate(row)}
     return out
+
+
+def run_feature_maps(run_dir: str | os.PathLike) -> list[dict]:
+    """``manifest.model.feature_maps`` of the run (``[{id, sensor, kind, ...}]``; empty when it lists none)."""
+    fms = (manifest(run_dir).get("model") or {}).get("feature_maps") or []
+    return [f for f in fms if isinstance(f, dict) and isinstance(f.get("id"), str)]
+
+
+def noop_scale_target(run_dir: str | os.PathLike) -> str | None:
+    """A feature-map id of the run for a no-op ``scale_input`` (scale 1): the first camera map, else the first map.
+    The lidar group does not exist on a 1v5r model (the protocol refuses it); None when the run lists no map."""
+    fms = run_feature_maps(run_dir)
+    cams = [f["id"] for f in fms if str(f.get("kind", "")).lower() == "camera"]
+    return cams[0] if cams else (fms[0]["id"] if fms else None)
+
+
+def sweep_targets(run_dir: str | os.PathLike) -> list[str]:
+    """The sensor groups (``camera_all`` / ``lidar`` / ``radar``) the run has, for the default sweep variants."""
+    fms = run_feature_maps(run_dir)
+    out: list[str] = []
+    for f in fms:
+        sensor, kind, fid = (str(f.get(k, "")).lower() for k in ("sensor", "kind", "id"))
+        g = ("camera_all" if kind == "camera" else "radar" if "radar" in sensor or "radar" in fid
+             else "lidar" if "lidar" in sensor or kind == "bev" else "")
+        if g and g not in out:
+            out.append(g)
+    return out

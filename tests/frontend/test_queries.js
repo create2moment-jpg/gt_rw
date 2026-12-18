@@ -71,4 +71,36 @@ export async function register(base) {
       expect(Q.cssRGB('nonsense').join()).toBe('160,160,160');
     });
   });
+
+  describe('queries.radar_proposal', () => {
+    it('reads the proposal of a radar slot: score before parking, centre, parked flag, final score', async () => {
+      const P = await import(base + 'js/core/profile.js');
+      const tensors = await import(base + 'js/core/tensors.js');
+      const man = { schema_version: '1.5.0', model: { num_layers: 2, slot_groups: [{ id: 'radar', kind: 'radar', start: 0, count: 2 }, { id: 'learned', kind: 'learned', start: 2, count: 2 }],
+        radar_proposals: { num_queries: 2, score_threshold: 0.01, heatmap_hw: null } } };
+      const model = /** @type {any} */ (P.resolveProfile(man));
+      const packed = tensors.packTensors([
+        { name: 'r.prop.score', dtype: 'f32', shape: [2], data: [0.5, 0.004] },
+        { name: 'r.prop.center', dtype: 'f32', shape: [2, 3], data: [10, 2, 0.5, 30, -4, 0.5] },
+        { name: 'r.prop.parked', dtype: 'u8', shape: [2], data: [0, 1] },
+        { name: 'r.prop.ref_err', dtype: 'f32', shape: [2], data: [0, 0] },
+        { name: 'q.layer.score', dtype: 'f32', shape: [2, 4], data: [0, 0, 0, 0, 0.7, 0.2, 0.1, 0.1] },
+      ]);
+      const b = { tensors: new tensors.TensorBundle(packed.idx, packed.buffer), model: { ...model, numLayers: 2, numSlots: 4 } };
+      const live = /** @type {any} */ (Q.radarProposal(b, 0));
+      expect(live.parked).toBe(false);
+      expect(live.proposal).toBe(0.5);
+      expect(live.center.join()).toBe('10,2,0.5');
+      expect(live.final).toBeCloseTo(0.7, 5);
+      expect(live.threshold).toBe(0.01);
+      const parked = /** @type {any} */ (Q.radarProposal(b, 1));
+      expect(parked.parked).toBe(true);
+      expect(Q.radarProposalText(parked)).toContain('Parked at the ego origin');
+      expect(Q.radarProposalText(live)).toContain('Starts at the radar peak');
+      expect(Q.radarProposal(b, 2)).toBe(null);                                  // a learned slot
+      expect(Q.radarProposal({ ...b, tensors: null }, 0)).toBe(null);            // no tensors
+      const none = tensors.packTensors([{ name: 'q.layer.score', dtype: 'f32', shape: [2, 4], data: new Array(8).fill(0) }]);
+      expect(Q.radarProposal({ ...b, tensors: new tensors.TensorBundle(none.idx, none.buffer) }, 0)).toBe(null);   // lidar / no-proposal run
+    });
+  });
 }

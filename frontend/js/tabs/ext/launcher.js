@@ -16,7 +16,7 @@ import {
 } from './launcher_setups_logic.js';
 import {
   RUN_FILTERS, filterRuns, fmtSize, progressFrac, relTime, sortRuns, statusCounts,
-  busyGpu, captureChoices, captureMeta, changedParams, configInfo, configOptions, crossesScene, defaultValues, fieldShown, fmtDuration, presetLabel, replacedBy, suggestions, formProblems, groupCommands, initialValues, logLineKind, needsText,
+  busyGpu, captureChoices, captureMeta, changedParams, configInfo, configOptions, crossesScene, defaultValues, fieldShown, fmtDuration, presetLabel, replacedBy, replayRunsToLoad, runChoices, suggestions, formProblems, groupCommands, initialValues, logLineKind, needsText,
   progressText, runElapsed, runOfJob, sourceFields, sourceRows, statusInfo, withJobs,
 } from './launcher_logic.js';
 
@@ -257,6 +257,7 @@ export function mount(root, ctx) {
       ts.values[c.id] = { ...v };
       markChanged();
       if (redraw) { renderForm(); return; }
+      if (c.params.some((q) => /** @type {any} */ (q).by_run === p.name)) loadReplay(c, v, x);
       if (sf && [sf.config, sf.split, sf.root, sf.sha].includes(p.name)) sourceChanged(c, v, p.name === sf.root || p.name === sf.sha);
     };
     const lockedBy = replacedBy(c, v)[p.name];
@@ -288,8 +289,10 @@ export function mount(root, ctx) {
       input = h('input', { id, type: 'checkbox', role: 'switch', class: 'sx-switch', checked: v[p.name] === '1', onchange: (/** @type {Event} */ e) => set(/** @type {HTMLInputElement} */ (e.target).checked ? '1' : '') });
     } else if (p.kind === 'choice') {
       const cur = v[p.name] || p.default || '';
+      const byRun = /** @type {any} */ (p).by_run;
+      const opts = byRun ? runChoices(p, ts.replay[v[byRun] || '']) : (p.choices || []).map((/** @type {string} */ x, /** @type {number} */ i) => ({ value: x, label: (p.labels && p.labels[i]) || x, ok: true, reason: '' }));
       input = h('select', { id, class: 'select', value: cur, onchange: (/** @type {Event} */ e) => set(/** @type {HTMLSelectElement} */ (e.target).value) },
-        (p.choices || []).map((/** @type {string} */ x, /** @type {number} */ i) => h('option', { value: x, selected: x === cur }, (p.labels && p.labels[i]) || x)));
+        opts.map((o) => h('option', { value: o.value, selected: o.value === cur, disabled: !o.ok, title: o.reason || null }, o.ok ? o.label : `${o.label} (not for this run)`)));
     } else if (p.kind === 'config' && cat.configs && Array.isArray(cat.configs.configs) && cat.configs.configs.length) {
       input = configPicker(id, p, v, set);
     } else if (p.kind === 'run') {
@@ -350,6 +353,29 @@ export function mount(root, ctx) {
   // azure / local switch): every source with where its data is for the chosen config and split, read from the config
   // itself (17_data_source.sh); the Local data root sits under Local; each config remembers its Source.
   ts.ds = ts.ds || {};
+  // head-only re-run presets by the sensors of the chosen run (W38): {run: {groups, presets: {name: {ok, reason}}}}
+  ts.replay = ts.replay || {};
+  ts.replayTried = ts.replayTried || {};   // runs asked once (a failed answer is not asked again on every redraw)
+  /** The run of a field that other fields' choices depend on changed: ask which choices its sensors allow, draw again.
+   * @param {LCommand} c @param {Record<string, string>} v @param {string} run */
+  const loadReplay = async (c, v, run) => {
+    if (!run || ts.replay[run]) { fixByRun(c, v); renderForm(); return; }
+    try {
+      ts.replay[run] = await api.replayPresets(run);
+    } catch { return; }   // unknown: every choice stays selectable, the backend refuses at Start
+    if (disposed || v[/** @type {any} */ (c.params.find((p) => /** @type {any} */ (p).by_run) || {}).by_run] !== run) return;
+    fixByRun(c, v);
+    renderForm();
+  };
+  /** A choice the chosen run cannot do goes back to the parameter's default. @param {LCommand} c @param {Record<string, string>} v */
+  const fixByRun = (c, v) => {
+    for (const p of c.params) {
+      const by = /** @type {any} */ (p).by_run;
+      if (!by || !v[p.name]) continue;
+      const bad = runChoices(p, ts.replay[v[by] || '']).find((o) => o.value === v[p.name] && !o.ok);
+      if (bad) { v[p.name] = p.default || (p.choices || [])[0] || ''; ts.values[c.id] = { ...v }; }
+    }
+  };
   /** @type {{c: LCommand, v: Record<string, string>, sf: any, rows: HTMLElement, root: HTMLElement | null} | null} */
   let src = null;
   /** @type {ReturnType<typeof setTimeout> | null} */ let srcTimer = null;
@@ -729,6 +755,9 @@ export function mount(root, ctx) {
       previewHost);
     markChanged();
     if (recentEl) { paintRecent(); fetchSetups(c); }
+    // a run already in the form (remembered values, a link into this form): its sensors decide the presets right away,
+    // not only after the run field is changed by hand
+    for (const run of replayRunsToLoad(c, v, ts.replay, ts.replayTried)) { ts.replayTried[run] = true; loadReplay(c, v, run); }
   };
 
   /** @param {LCommand} c @param {Record<string, string>} v */
@@ -745,7 +774,7 @@ export function mount(root, ctx) {
 
   /** @param {LCommand} c @param {Record<string, string>} v @param {boolean} [force] */
   const start = async (c, v, force = false) => {
-    const probs = formProblems(c, v);
+    const probs = formProblems(c, v, ts.replay);
     if (probs.length) { toast(probs.join('; '), 'warn'); return; }
     if (!force && /h\b/.test(c.duration) && !confirm(`${c.title} takes ${c.duration}. Start it now?`)) return;
     try {

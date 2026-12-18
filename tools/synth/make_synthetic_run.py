@@ -37,6 +37,7 @@ import random
 import shutil
 import sys
 import time
+from typing import Any
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WS = os.path.dirname(os.path.dirname(HERE))
@@ -73,7 +74,7 @@ CAMERAS = [
     {"id": "tv_left", "yaw": math.pi / 2, "pitch": 0.05, "t": [2.0, 1.0, 1.0], "f": 150.0, "stride": 16},
     {"id": "tv_rear", "yaw": math.pi, "pitch": 0.05, "t": [-1.0, 0.0, 1.0], "f": 150.0, "stride": 16},
     {"id": "tv_right", "yaw": -math.pi / 2, "pitch": 0.05, "t": [2.0, -1.0, 1.0], "f": 150.0, "stride": 16},
-    {"id": "fc1", "yaw": 0.0, "pitch": 0.0, "t": [1.8, 0.0, 1.4], "f": 460.0, "stride": 8},
+    {"id": "camera_fc1_0", "yaw": 0.0, "pitch": 0.0, "t": [1.8, 0.0, 1.4], "f": 460.0, "stride": 8},
 ]
 LIDAR_MAPS = [("lidar_s4", 4, 2.0), ("lidar_s32", 32, 4.0)]  # id, model stride, stored cell size (m)
 RADAR_MAP = ("radar_bev_s8", 8)   # only in profiles with radar_map (explain)
@@ -97,7 +98,7 @@ GT_NOTES = [
 # Model profiles (decision 0002). Slot order follows the reference FusionHead: radar queries are prepended
 # (fusion_head.py:842-844), memory tokens appended (:1327-1332) -> [radar | learned | memory].
 # `grid` lays the learned reference points out as nx x ny cells over the BEV range.
-PROFILES = {
+PROFILES: dict[str, dict[str, Any]] = {
     "gt": {"nl": 896, "nr": 0, "nm": 256, "layers": 4, "points": 1, "embed": 512, "grid": (56, 16), "ndet": 256,
            "xattn": False, "camera_heads": False, "subclasses": False, "temporal": True, "attn": True,
            "config_name": "sparse_detection_temporal_ground_truth_loomy", "task_id": "sparse_detection",
@@ -132,7 +133,7 @@ PROFILES["online"] = {"nl": 256, "nr": 48, "nm": 64, "layers": 4, "points": 1, "
                       "notes": [{"id": "SYNTH-O", "level": "info",
                                  "text": "Synthetic 1v5r-like online profile: 1 front camera + 5 radars (radar BEV map, "
                                          "48 radar queries), no lidar, 15 Hz, active-track boost in memory selection."}],
-                      "match_max": 16.0, "cameras": ["fc1"], "lidar": False, "radar_map": True, "dt": 1.0 / 15.0,
+                      "match_max": 16.0, "cameras": ["camera_fc1_0"], "lidar": False, "radar_map": True, "dt": 1.0 / 15.0,
                       "boost": True}
 # The 1v5r slot layout as documented (docs/online_1v5r/04_query_lifecycle.md): radar [0,32) | learned [32,288) |
 # memory [288,480), C = 256, 4 layers, top-256 decode. Used by the scale profiles (config/synth_profiles.toml).
@@ -141,6 +142,16 @@ PROFILES["online_1v5r"] = dict(PROFILES["online"], nr=32, nm=192, ndet=256,
                                notes=[{"id": "SYNTH-O5", "level": "info",
                                        "text": "Synthetic 1v5r profile with the documented slot layout (32 radar | "
                                                "256 learned | 192 memory, C=256, 4 layers): FC1 + 5 radars, 15 Hz."}])
+# tiny_1v5r_gt (B8, test fixture): the documented 1v5r layout WITH ground truth, the reference's metric FOV sectors
+# (V5 model.py:400-403: fc1 [-55.8, 55.8], radar-only [55.8, -55.8], counter-clockwise from..to) and the radar-aware
+# manifest fields (label_stream, radar_detection_range). Everything else is the online_1v5r profile.
+PROFILES["online_1v5r_gt"] = dict(PROFILES["online_1v5r"], radar_prop=True,
+                                  config_name="synthetic_online_1v5r_trifocal_gt_r32_q256_m192",
+                                  fov_metric_ranges_deg={"fc1": [-55.8, 55.8], "radar-only": [55.8, -55.8]},
+                                  label_stream="LABEL_DYO", mem_skip=2, radar_detection_range=[[-96.0, 192.0], [-48.0, 48.0]],
+                                  notes=[{"id": "SYNTH-O5G", "level": "info",
+                                          "text": "Synthetic 1v5r profile with GT (test fixture): 32 radar | 256 learned | 192 memory, "
+                                                  "FC1 + 5 radars, FOV metric sectors fc1 / radar-only."}])
 RECORDER_SCHEMA_VERSION = "1.4.0"
 
 VARIANTS = {
@@ -950,6 +961,13 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
             sel = recorder.select_memory(order, score, tid, NM, N)
         else:
             sel = order[:NM]
+        if prof.get("mem_skip") and TEMPORAL:
+            # F-61 analogue (1v5r decodes more boxes than the memory keeps): the `mem_skip` lowest-scored
+            # above-threshold slots of the selection are replaced by the next unselected ones -> output once, never
+            # propagated (their track ids end here)
+            drop = set([n for n in sel if score[n] >= 0.3][-int(prof["mem_skip"]):])
+            kept = set(sel)
+            sel = [n for n in sel if n not in drop] + [n for n in order if n not in kept][:len(drop)]
         dets = []
         slot_det = {}
         for rank, n in enumerate(order[:NDET]):
@@ -1179,11 +1197,32 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
             frame["ego_motion"] = ego_motion
             frame["sensor_stats"] = {"points": sensor_counts}
         pt = [] if NP == 1 else [NP]   # rank rules: the point axis only exists for P > 1
+        ref_flat = [v for r in ref for v in r]
+        prop_tensors = []
+        if prof.get("radar_prop") and NR:   # radar heatmap proposals (r.prop.*): own stream, other profiles unchanged
+            prng = random.Random(f"prop:{seed}:{variant}:{seq_idx}:{t}")
+            p_score, p_center, p_parked = [], [], []
+            for k in range(NR):
+                if kind[k] == "obj":
+                    ps = clamp(score[k] * prng.uniform(0.5, 1.2), 0.02, 1.0)
+                elif kind[k] == "weak":
+                    ps = prng.uniform(0.005, 0.05)          # a missed object: the proposal was weak, often parked
+                else:
+                    ps = prng.uniform(0.0, 0.03)            # clutter
+                p_score.append(ps)
+                p_center.append(list(ref[k]))
+                p_parked.append(1 if ps < 0.01 else 0)
+                if ps < 0.01:                              # the reference moves a parked slot to the metric origin
+                    ref_flat[3 * k:3 * k + 3] = [0.0, 0.0, 0.0]
+            prop_tensors = [("r.prop.score", "f32", [NR], p_score),
+                            ("r.prop.center", "f32", [NR, 3], [v for c in p_center for v in c]),
+                            ("r.prop.parked", "u8", [NR], p_parked),
+                            ("r.prop.ref_err", "f32", [NR], [0.0] * NR)]
         tensors = [("q.slot_type", "u8", [N], [2] * NR + [0] * NL + [1] * NM)]
         if TEMPORAL:
             tensors += [("q.track_id", "i32", [N], tid), ("q.num_misses", "i32", [N], mis)]
         tensors += [
-            ("q.ref_point", "f32", [N, 3], [v for r in ref for v in r]),
+            ("q.ref_point", "f32", [N, 3], ref_flat),
             ("q.layer.score", "f32", [L, N], L_score),
             ("q.layer.cls", "u8", [L, N], L_cls),
             ("q.layer.center", "f32", [L, N, 3], L_cen),
@@ -1201,7 +1240,7 @@ def simulate_sequence(seed, variant, seq_idx, seq_id, n_frames, scene, cams, ref
                 ("q.layer.attn_topk_idx", "i32", [L, N, K], L_aidx),
                 ("q.layer.attn_topk_w", "f32", [L, N, K], L_aw),
             ]
-        tensors += fm_tensors + sensor_tensors + explain_tensors
+        tensors += fm_tensors + sensor_tensors + explain_tensors + prop_tensors
         if recorder is not None:  # triggers on this frame (may adjust planted sensor norms in place)
             recorder.observe({**locals(), "BEV": BEV, "dt": dt})
         patch_fn = None
@@ -1754,6 +1793,11 @@ def build_manifest(run_id, seed, variant, seqs, created, cams, profile="gt", sen
         "synthetic": {"seed": seed, "variant": variant, "profile": profile},
         "sequences": seqs,
     }
+    for key in ("fov_metric_ranges_deg", "fov_sector_cameras", "label_stream", "radar_detection_range"):   # B2: radar-aware manifest fields
+        if prof.get(key) is not None:
+            m["model"][key] = json.loads(json.dumps(prof[key]))
+    if prof.get("radar_prop") and prof["nr"]:   # B7: the radar proposals r.prop.* are in the tensors
+        m["model"]["radar_proposals"] = {"num_queries": prof["nr"], "score_threshold": 0.01, "heatmap_hw": None}
     if sensors:  # schema 1.2: sensor points (s0.<sensor>.points) described in model.sensors
         m["schema_version"] = SENSOR_SCHEMA_VERSION
         m["model"]["sensors"] = sensor_specs(prof)
@@ -1791,6 +1835,8 @@ def build_manifest(run_id, seed, variant, seqs, created, cams, profile="gt", sen
         m["source"]["notes"] += (f"; flight recorder: {len(recorder.events)} events, {len(recorder.windows)} windows, "
                                  f"background {recorder.background}")
         m["synthetic"]["recorder"] = {"planted": list(recorder.planted)}
+    if any(k in m["model"] for k in ("fov_metric_ranges_deg", "fov_sector_cameras", "label_stream", "radar_detection_range", "radar_proposals")):
+        m["schema_version"] = "1.5.0"   # radar-aware optional fields (schemas/README.md "Schema 1.5")
     return m
 
 
@@ -1872,11 +1918,12 @@ def main(argv=None):
     ap.add_argument("--out", required=True, help="run directory, e.g. artifacts/runs/synthetic_baseline")
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--variant", choices=sorted(VARIANTS), default="a")
-    ap.add_argument("--profile", choices=["gt", "release", "nontemporal", "explain", "online"], default="gt",
+    ap.add_argument("--profile", choices=["gt", "release", "nontemporal", "explain", "online", "online_1v5r", "online_1v5r_gt"], default="gt",
                     help="model profile: gt (896+256 slots, P=1), release (32 radar + 256 learned + 64 memory, "
                          "P=4 with xattn_w, camera heads), nontemporal (300 learned, no memory/tracking, 3 layers), "
                          "explain (gt + 32 radar queries + radar BEV map, for --explain), "
-                         "online (1v5r-like: 1 camera + 5 radars, no lidar, 15 Hz; for --recorder)")
+                         "online (1v5r-like: 1 camera + 5 radars, no lidar, 15 Hz; for --recorder), online_1v5r (documented "
+                         "32|256|192 slots), online_1v5r_gt (the same with GT + metric FOV sectors: the tiny_1v5r_gt fixture)")
     ap.add_argument("--sequences", type=int, default=2)
     ap.add_argument("--frames", type=int, default=40)
     ap.add_argument("--no-images", action="store_true")

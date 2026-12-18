@@ -12,3 +12,9 @@ Camera images + calibration from the batch (``cameras``; stdlib list path, torch
 
 CAPTURE_CODE_VERSION = "gtdebug_capture 0.6.0"  # 0.6: scene source (decision 0005), radar debug fields; 0.5: camera images + calibration (cameras)
 SCHEMA_VERSION = "1.1.0"
+
+# Default model setup of the workbench: the online 1v5r trifocal config (1 camera + 5 radars, no lidar).
+# The lidar / ground-truth (DYO GT) config stays fully supported: pass it explicitly (GT_CONFIG).
+DEFAULT_CONFIG = "sparse_detection_temporal_1v5r_loomy_trifocal"
+MONO_1V5R_CONFIG = "sparse_detection_temporal_1v5r_loomy"
+GT_CONFIG = "sparse_detection_temporal_ground_truth_loomy"

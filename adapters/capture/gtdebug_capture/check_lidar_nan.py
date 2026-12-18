@@ -33,7 +33,7 @@ from typing import Any
 
 from . import safety
 
-DEFAULT_CONFIG = "sparse_detection_temporal_ground_truth_loomy"
+DEFAULT_CONFIG = "sparse_detection_temporal_ground_truth_loomy"   # lidar-only check (F-58): stays on the GT config
 EXIT = {"NOT_REPRODUCED": 0, "CONFIRMED": 2, "LIKELY": 3, "PARTIAL": 3, "INCONCLUSIVE": 4, "ANOMALOUS": 5}
 # |delta_t| above this (seconds) is implausible for a single lidar sweep (PointPillars normalises over +-0.1 s,
 # F-93). The Loomy branch builds delta_t with np.full_like(intensity, nan, dtype=intensity.dtype): if intensity is

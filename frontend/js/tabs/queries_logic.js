@@ -166,3 +166,39 @@ export function cssRGB(css) {
   if (m) return [Math.round(Number(m[1])), Math.round(Number(m[2])), Math.round(Number(m[3]))];
   return [160, 160, 160];
 }
+
+/**
+ * Radar heatmap proposal of a radar query slot (W38 B7; tensors r.prop.*, schema 1.5): the proposal score and centre
+ * BEFORE the reference parks weak ones at the origin, whether the slot was parked, and the slot's final score.
+ * Null when the slot is not a radar slot or the frame has no proposals.
+ * @param {any} b frame bundle with tensors @param {number} slot
+ * @returns {{index: number, proposal: number, center: number[], parked: boolean, refErr: number | null, final: number | null, threshold: number | null} | null}
+ */
+export function radarProposal(b, slot) {
+  const T = b && b.tensors;
+  if (!T || !T.has('r.prop.score') || !T.has('r.prop.parked')) return null;
+  const g = groupOfSlot(b.model, slot);
+  if (!g || g.kind !== 'radar') return null;
+  const index = slot - g.start;
+  const n = T.shape('r.prop.score')[0];
+  if (index < 0 || index >= n) return null;
+  const c = T.sub('r.prop.center', index);
+  const err = T.has('r.prop.ref_err') ? T.at('r.prop.ref_err', index) : null;
+  const L = b.model.numLayers;
+  const N = b.model.numSlots;
+  const sc = T.get('q.layer.score');
+  const rp = b.model.radarProposals || null;
+  return {
+    index, proposal: T.at('r.prop.score', index), center: c ? [c[0], c[1], c[2]] : [NaN, NaN, NaN],
+    parked: T.at('r.prop.parked', index) === 1, refErr: err,
+    final: sc ? sc[(L - 1) * N + slot] : null, threshold: rp && Number.isFinite(rp.scoreThreshold) ? rp.scoreThreshold : null,
+  };
+}
+
+/** One line for the radar-slot card. @param {NonNullable<ReturnType<typeof radarProposal>>} r */
+export function radarProposalText(r) {
+  const thr = r.threshold === null ? '' : ` (parking threshold ${r.threshold})`;
+  return r.parked
+    ? `Parked at the ego origin: proposal score ${r.proposal.toFixed(4)} is below the threshold${thr}; the slot starts with no radar position.`
+    : `Starts at the radar peak: proposal score ${r.proposal.toFixed(3)}${thr}.`;
+}

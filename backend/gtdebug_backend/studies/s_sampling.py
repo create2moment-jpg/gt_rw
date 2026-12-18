@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 
+from ..fov import border_zone, camera_edges
 from ..geometry import point_in_box_bev
 from ..matching import FP, TP
 from .core import Skip, Study, finding, register, sev_from, study
@@ -88,7 +89,8 @@ def leak_fp_tp(ctx, p):
 
 @study("sm.fov_border_share", "Detections at a camera FOV border", C, requires=REQ,
        how="Share of kept detections valid in at most fov_max_valid cameras at the last layer; with GT, their "
-           "precision vs the rest.", next="FP/FN hypothesis fov_border; check F-115 (validity is only z_cam > 0.5).",
+           "precision vs the rest. With one camera: out of view, or near the metric sector edge (+-55.8 deg on 1v5r; "
+           "this is the metric sector, not the physical FOV, the loader masks at +-60 deg, CF-R-9).", next="FP/FN hypothesis fov_border; check F-115 (validity is only z_cam > 0.5).",
        refs=("F-10", "F-115", "FM-Q04"))
 def fov_border(ctx, p):
     """Few-camera detections and their precision."""
@@ -96,13 +98,25 @@ def fov_border(ctx, p):
     if not rows:
         raise Skip("no camera validity")
     k = ctx.p.fov_max_valid
-    border = [(r, t) for r, t in rows if t["n_valid_last"] <= k]
+    n_cams = len(ctx.run.camera_ids)
+    edges = camera_edges(ctx.run.fov_sectors, ctx.run.camera_ids, ctx.run.fov_sector_cameras)
+    zone = {id(r): border_zone(t["n_valid_last"], n_cams, r["az"], edges, k, ctx.p.fov_edge_margin_deg)
+            for r, t in rows}
+    border = [(r, t) for r, t in rows if zone[id(r)] is not None]
     share = len(border) / len(rows)
-    out = [finding("info", f"{100 * share:.0f}% of kept detections are valid in <= {k} cameras",
-                   metrics={"share": rnd(share), "n": len(border)})]
+    if n_cams == 1:   # one camera: "valid in <= 1 camera" is every detection; count out-of-view + near-edge instead
+        n_oov = sum(1 for r, _ in border if zone[id(r)] == "out_of_view")
+        title = (f"{100 * share:.0f}% of kept detections are out of the camera view ({n_oov}) or within "
+                 f"{ctx.p.fov_edge_margin_deg:g} deg of its metric FOV sector edge ({len(border) - n_oov})")
+        if not edges:
+            title += ("; no manifest FOV sector maps to a camera of this run (fov_metric_ranges_deg / "
+                      "fov_sector_cameras), so only out-of-view detections are counted")
+    else:
+        title = f"{100 * share:.0f}% of kept detections are valid in <= {k} cameras"
+    out = [finding("info", title, metrics={"share": rnd(share), "n": len(border), "cameras": n_cams})]
     if ctx.has_gt() and len(border) >= 5:
         pb = ratio(sum(1 for r, _ in border if r["status"] == TP), len(border))
-        rest = [(r, t) for r, t in rows if t["n_valid_last"] > k]
+        rest = [(r, t) for r, t in rows if zone[id(r)] is None]
         pr = ratio(sum(1 for r, _ in rest if r["status"] == TP), len(rest))
         if pb is not None and pr is not None and pr - pb > 0.1:
             out.append(finding(sev_from(pr - pb, 0.35, 0.2, 0.1), f"Precision at the FOV border {100 * pb:.0f}% vs "
@@ -127,23 +141,43 @@ def zero_valid(ctx, p):
                     examples=[ctx.det_example(r, "microscope") for r, _ in rows[:4]])]
 
 
-def _kind_share(ctx, kind, status=None):
-    return [t["kind_share"].get(kind) for _, t in _rows(ctx, status) if t.get("kind_share") and
-            t["kind_share"].get(kind) is not None]
+def _group_share(ctx, group, status=None):
+    """Per kept detection: share of the summed sensor norm carried by the maps of one sensor group (explain
+    ``map_groups``: camera | lidar | radar | other). A 'bev' feature map is lidar OR radar; the sensor decides."""
+    return [t["group_share"].get(group) for _, t in _rows(ctx, status) if t.get("group_share") and
+            t["group_share"].get(group) is not None]
 
 
-@study("sm.lidar_share", "BEV (lidar) share of the sensor sum", C, requires=REQ,
-       how="Share of the summed sensor norm that comes from BEV maps (lidar in GT). If lidar barely contributes, "
-           "check the lidar input first (FM-S01: NaN delta_t invalidates every point).",
+@study("sm.lidar_share", "Lidar share of the sensor sum", C, requires=REQ,
+       how="Share of the summed sensor norm that comes from the lidar BEV maps (GT). If lidar barely contributes, "
+           "check the lidar input first (FM-S01: NaN delta_t invalidates every point). Radar BEV maps are counted by "
+           "sm.radar_share, not here (on 1v5r the only BEV map is radar).",
        next="Sensor player: lidar point counts; DD-08 row 'Everything weak, lidar seems unused'.",
        refs=("FM-S01", "F-58", "F-12"))
 def lidar_share(ctx, p):
-    """BEV map norm share."""
-    v = _kind_share(ctx, "bev")
+    """Lidar map norm share."""
+    v = _group_share(ctx, "lidar")
     if not v:
-        raise Skip("no BEV feature maps in this model")
-    m = mean(v)
-    return [finding(sev_from(m, 0.05, 0.15, 0.25, reverse=True), f"BEV maps carry {100 * m:.0f}% of the sensor sum "
+        raise Skip("no lidar feature maps in this model (camera + radar, e.g. 1v5r)")
+    m = mean(v) or 0.0
+    return [finding(sev_from(m, 0.05, 0.15, 0.25, reverse=True), f"Lidar maps carry {100 * m:.0f}% of the sensor sum "
+                    f"(median over kept detections)", metrics={"mean": rnd(m)}, evidence={"share": describe(v)},
+                    score=1 - m)]
+
+
+@study("sm.radar_share", "Radar share of the sensor sum", C, requires=REQ,
+       how="Share of the summed sensor norm that comes from the radar BEV maps. On 1v5r the radar is the only sensor "
+           "that sees outside the camera sector (69% of the azimuth, F-10): a low share there means the radar "
+           "features hardly shape the box.",
+       next="Compare with sm.fov_border_share and the per-sector precision (bd.precision.by_fov_sector).",
+       refs=("F-10", "F-114"))
+def radar_share(ctx, p):
+    """Radar map norm share."""
+    v = _group_share(ctx, "radar")
+    if not v:
+        raise Skip("no radar feature maps in this model")
+    m = mean(v) or 0.0
+    return [finding(sev_from(m, 0.05, 0.15, 0.25, reverse=True), f"Radar maps carry {100 * m:.0f}% of the sensor sum "
                     f"(median over kept detections)", metrics={"mean": rnd(m)}, evidence={"share": describe(v)},
                     score=1 - m)]
 

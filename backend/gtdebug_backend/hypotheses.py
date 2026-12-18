@@ -10,6 +10,7 @@ import math
 from dataclasses import dataclass
 from typing import Callable
 
+from .fov import DEFAULT_EDGE_MARGIN_DEG, azimuth_deg, border_zone
 from .geometry import point_in_box_bev
 from .matching import TP
 
@@ -35,10 +36,12 @@ class Params:
     dup_dist: float = 1.0       # duplicate: other TP within this distance
     loc_max: float = 4.0        # localization: nearest same-class GT in (dist_thr, loc_max]
     bg_dist: float = 4.0        # background: no GT within this distance
-    fov_max_valid: int = 1      # fov_border: valid in at most this many cameras (last layer)
+    fov_max_valid: int = 1      # fov_border: valid in at most this many cameras (last layer; several cameras)
+    fov_edge_margin_deg: float = DEFAULT_EDGE_MARGIN_DEG   # fov_border with ONE camera: within this of a FOV edge
 
     def key(self) -> tuple:
-        return (self.dist_thr, self.score_thr, self.dup_dist, self.loc_max, self.bg_dist, self.fov_max_valid)
+        return (self.dist_thr, self.score_thr, self.dup_dist, self.loc_max, self.bg_dist, self.fov_max_valid,
+                self.fov_edge_margin_deg)
 
 
 class FrameContext:
@@ -53,7 +56,7 @@ class FrameContext:
                  layer_scores: Callable[[int], list | None] | None = None,
                  cam_valid_last: Callable[[int], list | None] | None = None,
                  prev: dict | None = None, *, memory_start: int | None = None,
-                 memory_size: int | None = None, temporal: bool = True):
+                 memory_size: int | None = None, temporal: bool = True, fov_edges_deg: list[float] | None = None):
         # Memory slots are [memory_start, memory_start + memory_size) from the run's slot groups; the old
         # positional `num_learned` (memory = everything from num_learned on) is used when they are not given.
         self.memory_start = num_learned if memory_start is None else memory_start
@@ -66,6 +69,7 @@ class FrameContext:
         self.p = params
         self.num_learned = num_learned
         self.camera_ids = camera_ids or []
+        self.fov_edges_deg = list(fov_edges_deg or [])   # camera FOV edge azimuths (fov.camera_edges)
         self.layer_scores = layer_scores
         self.cam_valid_last = cam_valid_last
         self.prev = prev
@@ -164,10 +168,15 @@ def h_fov_border(ctx: FrameContext, di: int):
     if valid is None:
         return None
     n = sum(1 for v in valid if v)
-    if n > ctx.p.fov_max_valid:
+    c = ctx.dets[di]["center"]
+    az = azimuth_deg(c[0], c[1])
+    n_cams = len(ctx.camera_ids) or len(valid)
+    zone = border_zone(n, n_cams, az, ctx.fov_edges_deg, ctx.p.fov_max_valid, ctx.p.fov_edge_margin_deg)
+    if zone is None:
         return None
     cams = [ctx.camera_ids[i] if i < len(ctx.camera_ids) else i for i, v in enumerate(valid) if v]
-    return {"num_valid": n, "valid_cameras": cams, "layer": "last"}
+    return {"num_valid": n, "valid_cameras": cams, "layer": "last", "zone": zone, "azimuth_deg": _r(az),
+            "num_cameras": n_cams}
 
 
 def h_late_layer_rise(ctx: FrameContext, di: int):

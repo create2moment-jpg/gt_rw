@@ -11,6 +11,7 @@ import os
 from typing import Sequence
 
 from ..analysis import cam_valid_last_fn, layer_scores_fn
+from ..fov import camera_edges
 from ..store import Run, SchemaError, Store
 from .domain import EvidenceError, NotFoundError, SensorPoints, canonical_json
 
@@ -140,7 +141,8 @@ class RunBundle:
         r = self.run
         return {"layer_scores": layer_scores_fn(r, seq, index), "cam_valid_last": cam_valid_last_fn(r, seq, index),
                 "num_learned": r.num_learned, "memory_start": r.memory_start, "memory_size": r.num_memory,
-                "temporal": r.temporal, "camera_ids": r.camera_ids}
+                "temporal": r.temporal, "camera_ids": r.camera_ids,
+                "fov_edges_deg": camera_edges(r.fov_sectors, r.camera_ids, r.fov_sector_cameras)}
 
     def describe(self) -> dict:
         m = self.run.manifest

@@ -165,6 +165,7 @@ def _l2(sc: StageCtx, srv: LiveServer, sid: str, bundle: Path, seq: str, focus: 
                  detail="the bundle has no x.ablate_score (explain level with attribution)")
         return
     diffs, scale_diffs, n = [], [], 0
+    noop_target = B.noop_scale_target(bundle)   # a map this model has (no lidar on 1v5r: the protocol refuses it)
     for slot, abl in list(rows.items())[:5]:
         name = next((k for k in abl if k.startswith("drop:") and not k.endswith("_global")), None)
         if name is None:
@@ -177,16 +178,22 @@ def _l2(sc: StageCtx, srv: LiveServer, sid: str, bundle: Path, seq: str, focus: 
             continue
         n += 1
         diffs.append(abs(got - abl[name]))
+        if noop_target is None:
+            continue
         st2, _h, res2, ms2 = srv.call("POST", f"/sessions/{sid}/intervene", {
-            "interventions": [drop, {"op": "scale_input", "target": "lidar", "scale": 1}], "watch": [slot]})
+            "interventions": [drop, {"op": "scale_input", "target": noop_target, "scale": 1}], "watch": [slot]})
         times.setdefault("combined_plan_ms", round(ms2))
         g2 = _score(res2, slot)
         if st2 == 200 and g2 is not None:
             scale_diffs.append(abs(g2 - got))
+        else:   # a refused or empty combined request is a failure of the path, not "not run"
+            scale_diffs.append(float("inf"))
     sc.ok("L2_drop_equals_ablation", f"L2.1: drop_input == x.ablate_score (<= {tol:g})", None if not n else
           max(diffs) <= tol, value=f"{n} slots, max |d| {max(diffs) if diffs else None}", blocks=True)
     sc.ok("L2_livehooks_path", "L2.2: the LiveHooks path (drop + no-op scale) == the attribution path",
-          None if not scale_diffs else max(scale_diffs) <= tol, value=max(scale_diffs) if scale_diffs else None)
+          None if not n else bool(scale_diffs) and max(scale_diffs) <= tol,
+          value={"noop_target": noop_target, "max_abs_d": max(scale_diffs) if scale_diffs else None},
+          detail="None only when no slot could be dropped (L2.1 reports that)")
 
 
 def _l3_l4(sc: StageCtx, srv: LiveServer, run_id: str, seq: str, sid: str, focus: int, nfr: int, times: dict) -> None:
@@ -227,7 +234,7 @@ def _batched_oom_timing(sc: StageCtx, srv: LiveServer, sid: str, bundle: Path, s
     rows = B.ablation_rows(bundle, seq, focus)
     slot = next(iter(rows), 0)
     names = [k[5:] for k in (rows.get(slot) or {}) if k.startswith("drop:") and not k.endswith("_global")][:4]
-    names = names or ["camera_all", "lidar", "radar"]
+    names = names or B.sweep_targets(bundle) or ["camera_all"]   # groups of this run: no lidar on a 1v5r model
     variants = [{"label": f"drop {t}", "interventions": [{"op": "drop_input", "target": t, "slots": [slot]}]}
                 for t in names]
     variants.append({"label": "noop", "interventions": [{"op": "score_threshold", "value": 0.3}]})

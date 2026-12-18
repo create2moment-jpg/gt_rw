@@ -5,7 +5,7 @@ from __future__ import annotations
 import statistics
 
 from ..core import FAIL, INFO, PASS, SKIP, WARN, Runner, StageCtx
-from .common import data_argv, frames, model_1v5r, opt, probe_cmd, probe_out, py, read_json, work
+from .common import data_argv, frames, lidar_model, model_1v5r, opt, probe_cmd, probe_out, py, read_json, work
 
 DT_BINS = [(0.0, 0.08, "<0.08 s (>12 Hz)"), (0.08, 0.2, "0.08-0.2 s (5-12 Hz)"), (0.2, 0.4, "0.2-0.4 s"),
            (0.4, 0.6, "0.4-0.6 s (~2 Hz)"), (0.6, 1.5, "0.6-1.5 s"), (1.5, 3.0, "1.5-3 s"),
@@ -56,9 +56,9 @@ def config_has_lidar(r: Runner) -> bool:
     return not any(fnmatch.fnmatchcase(name, p) for p in NO_LIDAR_CONFIG_PATTERNS)
 
 
-def _f58(sc: StageCtx, r: Runner, n: int) -> None:
+def _f58(sc: StageCtx, r: Runner, n: int, config: str | None = None) -> None:
     f58_out = work(r) / "_f58"
-    cmd = [py(r), "-B", "-m", "gtdebug_capture.check_lidar_nan", *data_argv(r, checkpoint=False),
+    cmd = [py(r), "-B", "-m", "gtdebug_capture.check_lidar_nan", *data_argv(r, config=config, checkpoint=False),
            "--frames", str(min(5, n)), "--out", str(f58_out)]
     res = sc.run("f58", cmd, timeout_s=900, cwd=str(work(r)))
     st, label = F58_EXIT.get(res.returncode if res.returncode is not None else -1, (FAIL, "error"))
@@ -113,16 +113,17 @@ def s1_data(sc: StageCtx) -> None:
                  f94.get("training_config_error") or "", data=f94)
     # F-58: the voxelizer drops points with NaN delta_t? Only meaningful for configs with the reference lidar
     # (camera + radar configs such as sparse_detection_temporal_1v5r_loomy_trifocal have none).
-    if config_has_lidar(r):
-        _f58(sc, r, n)
+    lidar = lidar_model(r)
+    if lidar:
+        _f58(sc, r, n, config=lidar[0])
     else:
         sc.check("f58_lidar_delta_t", "F-58: lidar delta_t NaN vs the PointPillars voxelizer", SKIP, None,
                  detail=f"config {opt(r, 'config_name')!r} has no lidar input (camera + radar); "
-                        "pass --has-lidar if it does")
+                        "pass --config-gt (lidar GT config) to run it, or --has-lidar if the main config has lidar")
     # the 1v5r config's data rate (deployment runs at 15 Hz)
     one = model_1v5r(r)
     if one:
-        d1 = _data_probe(sc, "s1_data_1v5r", one[0], min(n, 100))
+        d1 = doc if one[0] == r.s.config_name else _data_probe(sc, "s1_data_1v5r", one[0], min(n, 100))   # main = 1v5r: reuse
         if d1 and d1.get("ok"):
             s1 = summarise_data(d1)
             sc.number("rate_hz_1v5r", s1["rate_hz"])
@@ -131,13 +132,13 @@ def s1_data(sc: StageCtx) -> None:
         else:
             sc.check("frame_spacing_1v5r", f"1v5r data ({one[0]})", FAIL, (d1 or {}).get("error"))
     else:
-        sc.check("frame_spacing_1v5r", "1v5r data rate", SKIP, None, detail="no --config-1v5r/--checkpoint-1v5r")
+        sc.check("frame_spacing_1v5r", "1v5r data rate", SKIP, None, detail="main config is not 1v5r and no --config-1v5r/--checkpoint-1v5r")
 
 
 def plan(r: Runner) -> list[str]:
     n = 30 if r.quick else max(int(getattr(r.s, "frames", 20) or 20), 200)
     return [f"probes/data_probe.py --frames {n} (config build, loader, EgoMotionData, dt histogram, 250-box cap, F-94)",
-            ("python -B -m gtdebug_capture.check_lidar_nan --frames 5 (F-58)" if config_has_lidar(r)
+            ("python -B -m gtdebug_capture.check_lidar_nan --frames 5 (F-58)" if lidar_model(r)
              else "F-58 lidar check: SKIP (camera + radar config)"),
             "(with --config-1v5r) data_probe on the 1v5r config (data rate)"]
 

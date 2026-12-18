@@ -8,6 +8,7 @@ import { modelInfo, className } from '../core/frameIndex.js';
 import { palette } from '../core/colors.js';
 import { card, kv, simpleTable, asyncRegion, empty, badge, noteBadge, slotKindBadge } from '../components/ui.js';
 import { groupRangeText } from '../core/profile.js';
+import { fmtMetric, referenceTable } from '../core/referenceMetrics.js';
 import { createChart } from '../components/charts.js';
 import { sectionTitle } from './_shared.js';
 
@@ -165,6 +166,28 @@ function render(ctx, manifest, summary, summaryB, runs, server) {
     ],
     fmt: (/** @type {number} */ v) => v.toFixed(0),
   }, { height: 150 });
+
+  const ps = summary.per_sector || [];
+  if (!noGt && ps.length) {   // the reference's per-sector metrics (manifest fov_metric_ranges_deg), e.g. fc1 / radar-only
+    const psB = new Map(((summaryB && summaryB.per_sector) || []).map((/** @type {any} */ r) => [r.sector, r]));
+    wrap.append(card('Per FOV sector', h('div', null,
+      simpleTable(['sector', 'TP', 'FP', 'FN', 'precision', 'recall', ...(summaryB ? ['B precision', 'B recall'] : [])], ps.map((/** @type {any} */ r) => {
+        const b = /** @type {any} */ (psB.get(r.sector));
+        return [r.sector, r.tp, r.fp, r.fn, fmtPct(r.precision), fmtPct(r.recall), ...(summaryB ? [b ? fmtPct(b.precision) : '—', b ? fmtPct(b.recall) : '—'] : [])];
+      }), { cls: 'num-right' }),
+      h('div', { class: 'hint' }, 'The workbench\'s own numbers: one global matching, then every detection and GT box is bucketed by its azimuth into the sector (counter-clockwise from..to, x forward), so the rows add up to the totals. This is not the reference\'s per-sector evaluation, which matches and averages inside each sector (see Reference evaluator).')),
+    { kind: 'observation', cls: 'span-1' }));
+  }
+
+  const ref = referenceTable(manifest.reference_metrics);
+  if (ref && ref.rows.length) {   // the reference's own evaluator (run_capture --reference-metrics), clearly not the workbench's matcher
+    const own = summary.totals || {};
+    wrap.append(card('Reference evaluator', h('div', null,
+      simpleTable(['sector', 'subset', ...ref.columns.map((c) => c.label)], ref.rows.map((r) => [r.sector, r.subset, ...ref.columns.map((c) => fmtMetric(r.values[c.key]))]), { cls: 'num-right' }),
+      h('div', { class: 'hint' }, `Numbers of the reference's own DetectionMetric (nuScenes protocol) on the same frames; the workbench's matcher is a separate implementation (precision ${fmtPct(own.precision)}, recall ${fmtPct(own.recall)} at its score threshold${ref.threshold !== null ? `; the reference filters predictions at ${ref.threshold}` : ''}), so the two are compared in trend, not digit by digit.`),
+      ref.errors.length ? h('div', { class: 'lc-warn' }, `Evaluator problems: ${ref.errors.join('; ')}`) : null),
+    { kind: 'observation', cls: 'span-1', subtitle: 'reference evaluator' }));
+  }
 
   if (!noGt) {   // calibration, FP hypotheses and the worst frames all need matching: not drawn for a recording
     const cal = summary.calibration || [];

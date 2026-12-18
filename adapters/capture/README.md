@@ -146,12 +146,23 @@ sidecar). Not yet run on a real recording; see `features/model_capture.md`.
 
 ```
 cd ~/GT_Research_Workspace
-# bundle, standard level, first 20 frames of every tiny_test sequence
-python -B -m gtdebug_capture.run_capture --checkpoint /ckpts/gt.ckpt \
+# DEFAULT SETUP = the online 1v5r trifocal config (1 camera + 5 radars, no lidar): no --config_name needed.
+# 1v5r on remote Loomy data (Azure), standard level, first 20 frames of 2 sequences
+python -B -m gtdebug_capture.run_capture --checkpoint /ckpts/trifocal.ckpt \
+    --overrides loomy_data_config.use_local_dataset=False --split TEST --sequences 2 \
+    --level standard --max_frames 20
+# 1v5r on a mirrored split (commands/16_mirror_split.sh) or a raw recording (--scene, no Loomy: decision 0005)
+python -B -m gtdebug_capture.run_capture --checkpoint /ckpts/trifocal.ckpt --data_root ~/mirror/<split> --level detailed
+# explain level (radar 32 | learned 256 | memory 192 slot groups, contributions over FC1 + radar)
+python -B -m gtdebug_capture.run_capture --checkpoint /ckpts/trifocal.ckpt --level explain --sequences 2 --max_frames 40
+# the lidar GT config stays fully supported (offline lidar smoke test on the reference test data, F-58, GT explain):
+# pass it explicitly
+python -B -m gtdebug_capture.run_capture --config_name sparse_detection_temporal_ground_truth_loomy \
+    --checkpoint /ckpts/gt.ckpt \
     --data_root ~/GT_Research_Workspace/artifacts/data/dyo_ground_truth_loomy --split TINY_VAL \
     --level standard --max_frames 20
 # detailed level incl. self-attention top-8 (tracer activated with a no-op tag), deterministic kernels
-python -B -m gtdebug_capture.run_capture --checkpoint /ckpts/gt.ckpt --data_root ... --level detailed \
+python -B -m gtdebug_capture.run_capture --checkpoint /ckpts/trifocal.ckpt --level detailed \
     --sequences 2 --max_frames 30 --deterministic
 # a release multitask config: both sparse heads, one forward pass
 #   -> artifacts/runs/rel1__sparse_detection and artifacts/runs/rel1__sparse_detection_camera_only
@@ -169,15 +180,32 @@ python -B -m gtdebug_capture.equivalence ... --attention hooks --dump --out arti
 python -B -m gtdebug_capture.equivalence --compare artifacts/runs/eq_off/_env/v1_outputs.pt artifacts/runs/eq_on/_env/v1_outputs.pt
 ```
 
-Main options: `--config_name` (default `sparse_detection_temporal_ground_truth_loomy`; any registry name with a
-sparse-detection task), `--task` (repeatable, default all sparse tasks), `--profiles`, `--checkpoint`,
+Main options: `--config_name` (default `sparse_detection_temporal_1v5r_loomy_trifocal`, the 1v5r trifocal setup;
+`sparse_detection_temporal_1v5r_loomy` is the mono variant and `sparse_detection_temporal_ground_truth_loomy` the lidar
+GT config; any registry name with a sparse-detection task), `--task` (repeatable, default all sparse tasks), `--profiles`, `--checkpoint`,
 `--split` (xtorch `Usage` member; `TINY_VAL` = `tiny_test`), `--sequences` (names or a count), `--max_frames`
 (per sequence, contiguous from the start so the temporal state is correct), `--max_total_frames`, `--level`,
 `--out` (default `<workspace>/artifacts/runs/<run_id>`), `--device`, `--environment` (default `none`),
 `--run_mode` (default `long`), `--overrides k=v ...`, `--attention auto|off|hooks|trace`,
 `--allow-local-geometry`, `--allow-partial-checkpoint`.
 
-## Runtime check for F-58 (lidar `delta_t` NaN)
+## 1v5r specifics (schema 1.5, capture profile `online_1v5r`)
+
+- **Manifest** (`manifest.model`, all optional, `schema_version` 1.5.0 when present; `schemas/README.md` "Schema 1.5"):
+  `fov_metric_ranges_deg` (the reference's per-sector metrics, `fc1` and `radar-only` on 1v5r), `fov_sector_cameras` (which model camera ids belong to each sector: sector `fc1` is the camera `camera_fc1_0`), `label_stream` (the Loomy
+  GT stream, read from the label loader of the config), `radar_detection_range` (the head detection range the radar
+  features are sampled with, `SD/head.py:480-483`). A lidar GT config has no FOV sectors and no radar range, but it does write `label_stream`, so new GT bundles are also `1.5.0` (additive fields only; every reader accepts 1.1-1.5).
+- **Profile notes** (`adapters/capture/profiles.toml`, name `online_1v5r`, pattern `*1v5r*`): F-10 (one camera: 69% of the
+  azimuth only radar sees), F-61 (decode 256, memory 192), F-56 / F-57 (dropout guard, no dropout at B = 1), F-114, F-112
+  (radar proposals parked at the origin), CF-R-9 (60 vs 55.8 deg), F-74. Every ID is checked against
+  `docs/ground_truth/11_findings.md` / `docs/online_1v5r/02_configuration_reference.md` by `tests/capture/test_default_setup.py`.
+- **Recorder trigger defaults per profile:** on `online_1v5r`, `unsupported_birth` counts RADAR points only
+  (`sensors=radar`, `min_points=3`). **Provisional**: the value is the lidar GT one carried over, not calibrated on 1v5r;
+  calibrate it on the A6000 run (backlog W37). Any `--trigger unsupported_birth:sensors=...` wins; GT keeps all sensors.
+- **GT stays supported:** pass `--config_name sparse_detection_temporal_ground_truth_loomy`. The lidar-only checks
+  (`check_lidar_nan`, F-58) always default to the GT config.
+
+## Runtime check for F-58 (lidar `delta_t` NaN; lidar GT config only)
 
 Finding F-58 (`docs/ground_truth/11_findings.md`) says the Loomy lidar loader sets `delta_t = NaN`, and that the PointPillars voxelizer then drops every point with any NaN channel. This check measures whether that actually happens. It needs the model environment, but **no checkpoint and no GPU**:
 
