@@ -229,6 +229,44 @@ How to integrate: [../integration_package/README.md](../integration_package/READ
   A6000 box which folders the search should cover (add the experiments folder under Settings > Model configs >
   Checkpoint folders).
 
+### W37. Model improvement: false AEB activations of the 1v5r model ⬜ (owner thread 2026-12-18)
+Field issues: MI-01 unstable yaw of large vehicles in the neighbouring lane; MI-02 water spray false positives;
+MI-03 vegetation false positives, mostly classified as Pedestrian; MI-04 pedestrians near the road with velocity
+towards ego and orientation jumps. Analysis, ideas register and protocol:
+[../docs/model_improvement/README.md](../docs/model_improvement/README.md). Every expected effect is a hypothesis.
+
+Work items, in order (IDs from `docs/model_improvement/06_ideas_register.md`):
+1. ⬜ **Owner check H-VEG-1**: are the MI-04 boxes matched to GT pedestrians? Done when the match share is recorded
+   for the owner's clips. If most are unmatched, MI-03 and MI-04 are treated as one issue.
+2. ⬜ **MI-T-01 debug radar fields in model captures**: a sidecar reads the same PCD frame and attaches SNR, the three
+   quality fields, raw `radial_velocity`, the ambiguity interval and the sensor id; the player colours points by them
+   and `box_stats` shows them per box. Done when a test proves bit-identical predictions with and without the
+   sidecar, and the fields show in the Sensor Player on a synthetic run.
+3. ⬜ **MI-T-02 false-positive miner**: unmatched predictions by class with score, persistence, query origin
+   (`slot_type`), radar point count and a tag field (bush / post / spray / unlabelled object ...). Done when about
+   50 owner cases are tagged and attributed (camera vs radar via `drop_radar`); results in H-VEG-2 and H-SPRAY-1.
+4. ⬜ **MI-T-05 AEB-side gate prototype** (MI-I-01..05: motion plausibility, Doppler consistency, radar-support veto,
+   yaw smoothing, persistence), run offline on captured tracks. Done when false AEB-relevant events and the
+   acceptance delay for real crossing pedestrians are reported on the owner's clips.
+5. ⬜ **MI-T-03 100-sequence radar statistics**: stratified selection, 60 / 40 split by sequence, per-cluster
+   features (SNR, quality, Doppler spread, persistence, z spread, radars seeing it, distance to road edge, motion
+   over time) for vegetation false positives vs standing / walking pedestrians, cyclists and stationary vehicles;
+   ROC AUC per feature by range bin, bootstrap intervals by sequence. Done when the expectation table of
+   `05_study_protocol.md` Phase C is filled and each feature marked useful / not useful.
+6. ⬜ **MI-T-06 negative-effect report**: recall per class × range × static / moving × FOV sector with intervals,
+   first-detection delay for the control set, other false-positive types. Done when it runs on any two runs
+   (baseline vs variant) of the same sequences.
+7. ⬜ **MI-T-04 radar filter knobs for a full recompute** (query placement, voxelizer mask; off by default; shipped as
+   an integration change set, not an edit of the reference). Done when a directional result for MI-I-06 / 07 is
+   recorded with the negative-effect report.
+8. ⬜ **New loomy dataset with radar enrichment** (MI-I-09..13) plus hard negatives (MI-I-14), then retrain and
+   compare one feature group at a time. Needs the model machine and owner approval; decided after item 5.
+9. ⬜ Model changes (MI-I-15..17) only if items 4-8 leave a gap.
+
+Acceptance for any fix: the issue KPI meets its target on the held-out sequences, no recall cell drops beyond its
+interval, and zero new misses in the AEB-critical control set (stopped vehicles in lane, crossing pedestrians,
+pedestrians in front of hedges, children, cyclists).
+
 ## Done
 
 | Item | Commit |

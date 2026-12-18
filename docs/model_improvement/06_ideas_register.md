@@ -1,0 +1,50 @@
+# 06 Ideas register
+
+One row per idea from the model-improvement thread. Update the status and evidence columns as results come in.
+
+- Next free IDs: **MI-I-19** (ideas), **MI-T-07** (tools), **H-VEG-3** (hypotheses).
+- Status: ⬜ open · 🔵 in progress · 🟡 directional result (inference only) · ✅ confirmed · ❌ rejected.
+- Lever classes: `README.md`.
+
+## Hypotheses to test first
+
+| ID | Hypothesis | Test | Status | Evidence |
+|---|---|---|---|---|
+| H-VEG-1 | Most MI-04 events (pedestrian velocity towards ego, yaw jumps) are unmatched boxes, i.e. MI-03 | match status of the MI-04 boxes on the owner's clips | ⬜ | |
+| H-VEG-2 | Vegetation-pedestrian false positives are mainly radar-placed (radar query slots) | `drop_radar` re-run + `slot_type` on the tagged cases | ⬜ | |
+| H-SPRAY-1 | Spray false positives are camera-driven (about 0 radar points, survive `drop_radar`) | Phase B attribution | ⬜ | |
+| H-PED-1 | Many GT pedestrians have `box_motion_mask = False`, so zero velocity is under-taught | share per class in the training labels | ⬜ | |
+
+## Ideas
+
+| ID | Idea | Issue | Lever | Cost | Status | Evidence / link |
+|---|---|---|---|---|---|---|
+| MI-I-01 | Motion plausibility before AEB: crossing only with consistent heading / speed over 0.5-1 s; < 0.5 m/s → static, no path | MI-03, MI-04 | L-POST | low | ⬜ | `04_vegetation_as_pedestrian.md` |
+| MI-I-02 | Doppler consistency veto on velocity (line of sight; radial motion only) | MI-04 | L-POST | low | ⬜ | `03_aeb_information.md` |
+| MI-I-03 | Radar-support veto for in-corridor objects inside the camera field | MI-02 | L-POST | low | ⬜ | |
+| MI-I-04 | Tracker-level yaw smoothing; yaw tied to velocity heading above about 2 m/s; reject unsupported flips > 30° | MI-01, MI-04 | L-POST | low | ⬜ | |
+| MI-I-05 | Persistence gate: AEB only after N frames in a row | all | L-POST | low | ⬜ | |
+| MI-I-06 | Do not seed radar queries from clusters with the vegetation signature | MI-03 | L-FILT | medium | ⬜ | SCN-06 |
+| MI-I-07 | Range-dependent SNR / quality mask at the voxelizer input | MI-03 | L-FILT | medium | ⬜ | |
+| MI-I-08 | Radial de-smearing of points by v_r_og · delta_t | MI-04 | L-FILT | medium | ⬜ | `../sensors/radar.md` R-3 |
+| MI-I-09 | Load SNR and the three quality fields as features | MI-01, MI-03 | L-ENR | high | ⬜ | `../sensors/radar.md` R-1 |
+| MI-I-10 | Per-point line of sight (sensor id + mounting azimuth) | MI-01, MI-04 | L-ENR | high | ⬜ | `../sensors/radar.md` R-2 |
+| MI-I-11 | Raw `radial_velocity` (per-point ego-compensation check) and the ambiguity interval | MI-04 | L-ENR | high | ⬜ | |
+| MI-I-12 | Ghost / multipath tags (mirror, double range, same range-Doppler at another angle) | MI-03, ghosts | L-ENR | high | ⬜ | `../sensors/radar.md` R-5 |
+| MI-I-13 | Static flag and Doppler spread / scan persistence per point or pillar | MI-03 | L-ENR | high | ⬜ | |
+| MI-I-14 | Hard negatives: vegetation and spray frames mined from false positives (after label review) | MI-02, MI-03 | L-DATA | high | ⬜ | |
+| MI-I-15 | Yaw and size in memory, rotated with ego and target motion | MI-01 | L-MODEL | high | ⬜ | SCN-02 |
+| MI-I-16 | Doppler content in radar queries (ROI pooling exists, off) | MI-03, MI-04 | L-MODEL | high | ⬜ | SCN-06 |
+| MI-I-17 | Train closer to the 15 Hz deployment rate | MI-01, MI-04 | L-MODEL | high | ⬜ | SCN-14 |
+| MI-I-18 | Require radar support in the corridor while keeping radar dropout in training | MI-02 | L-POST / L-DATA | medium | ⬜ | |
+
+## Tools needed in the workbench
+
+| ID | Tool | For | Status |
+|---|---|---|---|
+| MI-T-01 | Debug-only radar fields in model captures (sidecar PCD read; bit-identical predictions test) | Phase B | ⬜ |
+| MI-T-02 | False-positive miner: unmatched predictions by class with tags, persistence and query origin | Phase A | ⬜ |
+| MI-T-03 | Per-cluster radar feature statistics over about 100 sequences, grouped, with bootstrap by sequence and ROC AUC | Phase C | ⬜ |
+| MI-T-04 | Radar filter knobs for a full recompute (query placement, voxelizer mask), off by default | Phase D | ⬜ |
+| MI-T-05 | AEB-side gate prototype (MI-I-01..05) run offline on tracks, with the delay KPI | Phase D / E | ⬜ |
+| MI-T-06 | Negative-effect report: recall table per class × range × static / moving × sector with intervals, first-detection delay | Phase E | ⬜ |
