@@ -62,6 +62,7 @@ class TriggerContext:
     ego_motion: dict | None = None
     rel_ego: dict | None = None
     score_threshold: float | None = None
+    class_names: list = field(default_factory=list)  # class index -> name (manifest.model.classes)
 
     @property
     def has_gt(self) -> bool:
@@ -94,6 +95,7 @@ def context_from_capture(seq_id: str, index: int, timestamp_ns: int, frame: dict
         sensor_norm=_last_layer(val("q.layer.sensor_norm")), feature_maps=list(model.get("feature_maps") or []),
         points=points, sensor_kinds=dict(sensor_kinds or {}), ego_motion=frame.get("ego_motion"),
         rel_ego=frame.get("rel_ego"), score_threshold=model.get("score_threshold"),
+        class_names=[str(c) for c in model.get("classes") or []],
     )
 
 
@@ -185,6 +187,7 @@ class Trigger:
     needs = ""
     defaults: ClassVar[dict[str, Any]] = {}
     default_cooldown = 0
+    retain_frames = 0  # frames the ring buffer must keep for this trigger's windows (beyond --recorder-pre)
 
     def __init__(self, params: dict | None = None) -> None:
         params = dict(params or {})
@@ -556,6 +559,16 @@ class CustomTrigger(Trigger):
 TRIGGERS: dict[str, type[Trigger]] = {t.id: t for t in (UnsupportedBirth, ScoreSpike, SensorDisagreement, KeptByBoostFP,
                                                        EgoYawSpike, TrackFlicker, FPBurst, CustomTrigger)}
 DEFAULT_TRIGGERS = [t for t in TRIGGERS if t != "custom"]
+# Opt-in triggers (never in the default set, imported on first use so that a broken one cannot affect the others).
+OPTIONAL_TRIGGERS: dict[str, str] = {"aeb_activation": "aeb_trigger:AebActivation"}
+
+
+def _trigger_class(tid: str) -> type[Trigger] | None:
+    cls = TRIGGERS.get(tid)
+    if cls is None and tid in OPTIONAL_TRIGGERS:
+        mod, _, name = OPTIONAL_TRIGGERS[tid].partition(":")
+        cls = getattr(importlib.import_module(f".{mod}", __package__), name)
+    return cls
 
 
 # Per capture-profile defaults (profiles.toml names): they replace the built-in default of a parameter, never a value
@@ -581,12 +594,12 @@ def build_triggers(specs: Sequence[tuple[str, dict]], profile: str | None = None
     pdef = profile_defaults(profile)
     out = []
     for tid, params in specs:
-        cls = TRIGGERS.get(tid)
+        cls = _trigger_class(tid)
         if cls is None:
-            raise ValueError(f"unknown trigger {tid!r}; known: {sorted(TRIGGERS)}")
+            raise ValueError(f"unknown trigger {tid!r}; known: {sorted([*TRIGGERS, *OPTIONAL_TRIGGERS])}")
         out.append(cls({**pdef.get(tid, {}), **params}))
     return out
 
 
-__all__ = ["DEFAULT_TRIGGERS", "PROFILE_TRIGGER_DEFAULTS", "TRIGGERS", "Trigger", "TriggerContext", "build_triggers", "context_from_capture",
+__all__ = ["DEFAULT_TRIGGERS", "OPTIONAL_TRIGGERS", "PROFILE_TRIGGER_DEFAULTS", "TRIGGERS", "Trigger", "TriggerContext", "build_triggers", "context_from_capture",
            "map_group", "match_detections"]

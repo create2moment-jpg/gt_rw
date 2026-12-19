@@ -8,7 +8,20 @@
 #   EVAL_SCENE_ROOT, EVAL_SCENE_START, EVAL_SCENE_EVERY_N, EVAL_SYSCAL, EVAL_ODOM_SOURCE, EVAL_RADAR_SOURCE,
 #   EVAL_MOCK_CALSTORAGE, EVAL_CAMERA_TIMESYNC, EVAL_CAMERA_CONTEXT   as in 25_eval_capture.sh
 #   PROBE_FRAMES      frames whose radar keys are listed (default 1)
+#   PROBE_STREAMS=1   (or --streams) also list EVERY stream of the scene: destination, file, size, and for .recbin files the
+#                     CAN / FlexRay message types, ids (hex), counts, rates and payload samples (is there a vehicle-bus
+#                     AEB / brake signal to compare with the surrogate AEB? No decoding: raw ids and bytes only)
+#   PROBE_AROUND=T    (or --around T) with streams: T seconds from the first message; per message id, does the payload change
+#                     within +-1 s of T (what changed when the AEB / the driver braked at T)
 . "$(dirname "$0")/_common.sh"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --streams) PROBE_STREAMS=1 ;;
+    --around) shift; PROBE_AROUND="${1:-}" ;;
+    *) echo "$(basename "$0"): unknown argument $1 (use --streams [--around <seconds>])" >&2; exit 2 ;;
+  esac
+  shift
+done
 use_model_python
 need EVAL_SCENE
 _ref="$(reference_path)"
@@ -29,6 +42,8 @@ if [ -n "${EVAL_SCENE_EVERY_N:-}" ]; then set -- "$@" --scene_every_n "$EVAL_SCE
 if [ -n "${EVAL_SYSCAL:-}" ]; then set -- "$@" --syscal "$EVAL_SYSCAL"; fi
 if [ -n "${EVAL_ODOM_SOURCE:-}" ]; then set -- "$@" --odometry_source "$EVAL_ODOM_SOURCE"; fi
 if [ -n "${EVAL_RADAR_SOURCE:-}" ]; then set -- "$@" --radar_source "$EVAL_RADAR_SOURCE"; fi
+if [ "${PROBE_STREAMS:-0}" = "1" ]; then set -- "$@" --streams; fi
+if [ -n "${PROBE_AROUND:-}" ]; then set -- "$@" --streams --around "$PROBE_AROUND"; fi
 if [ "${EVAL_MOCK_CALSTORAGE:-0}" = "1" ]; then set -- "$@" --mock_calstorage; fi
 if [ "${EVAL_CAMERA_TIMESYNC:-0}" = "1" ]; then set -- "$@" --camera_timesync; fi
 if [ -n "${EVAL_CAMERA_CONTEXT:-}" ]; then set -- "$@" --camera_context "$EVAL_CAMERA_CONTEXT"; fi

@@ -1201,9 +1201,11 @@ def main(argv: list[str] | None = None) -> int:
     first_head = next(iter(caps.values()))["hooks"].head
     em_key_head = getattr(getattr(first_head, "_data_hook", None), "_em_key", None)
 
+    ego_source = scene_source.ego_source_of(args)
+
     def new_ego() -> Any:
         e = FrameEgo(fallback=EgoPoseTracker(),  # schema 1.4: EgoMotionData from the batch, model rel chain fallback
-                     preferred_keys=[getattr(InputDataId, "ODOM", None)])
+                     preferred_keys=[getattr(InputDataId, "ODOM", None)], source=ego_source)
         if em_key_head is not None:
             e.preferred.insert(0, em_key_head)
         return e

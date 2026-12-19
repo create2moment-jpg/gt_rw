@@ -1,0 +1,12 @@
+# The evaluator's fixed driving corridor (evil numpyLoader.py:80-111, unused in_driving_corridor, F-161): straight,
+# |y| <= 1.875 m (3.75 m wide), centre distance <= 100 m, box yaw within 45 deg of the ego heading; only objects in it count.
+extends = "default"
+description = "fixed straight corridor of the evaluator (3.75 m, 45 deg yaw), objects outside it are not relevant"
+
+[corridor]
+path = "straight"
+half_width_m = 1.875
+max_object_yaw_deg = 45.0
+
+[relevance]
+require_in_corridor = true

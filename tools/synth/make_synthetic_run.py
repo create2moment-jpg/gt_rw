@@ -1891,7 +1891,7 @@ def generate(out_dir, seed=7, variant="a", n_seq=2, n_frames=40, images=True, ru
             man = [(a_, a_ + n_, w_), (a_ + n_, a_ + 2 * n_, -w_)]
             scene = make_scene(seed, s, n_frames, dt=dtp, route=True, maneuvers=man)
         else:
-            scene = make_scene(seed, s, n_frames)
+            scene = make_scene(seed, s, n_frames, dt=prof.get("dt", DT))    # scene time base == frame spacing
         ex = explain_synth.ExplainSim(seed, s, seq_id, prof, map_kinds, no_gt=no_gt) if explain else None
         rs = recorder_synth.RecorderSim(rec_run, seed, s, seq_id, n_frames, write_frame_files, no_gt=no_gt) if recorder else None
         fm = simulate_sequence(seed, variant, s, seq_id, n_frames, scene, cams, refs, out_dir, images, prof,

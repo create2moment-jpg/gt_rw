@@ -131,10 +131,10 @@ def ego_values(data: Any, b: int = 0, frame_ts_ns: int | None = None) -> dict:
             "num_measurements": len(ts)}
 
 
-def ego_motion_record(values: dict) -> dict:
+def ego_motion_record(values: dict, source: str = SOURCE_LOOMY) -> dict:
     vel, ang = values["velocity"], values["angular_rates"]
     return {"velocity": vel, "yaw_rate": ang[2] if len(ang) > 2 else None, "angular_rates": ang,
-            "speed": math.sqrt(sum(v * v for v in vel)), "source": SOURCE_LOOMY,
+            "speed": math.sqrt(sum(v * v for v in vel)), "source": source,
             "timestamp_ns": values["timestamp_ns"], "measurement_index": values["index"]}
 
 
@@ -185,7 +185,8 @@ class FrameEgo:
     ``EgoPoseTracker`` used when the batch has no EgoMotionData.
     """
 
-    def __init__(self, fallback: Any = None, preferred_keys: Sequence[Any] = ()) -> None:
+    def __init__(self, fallback: Any = None, preferred_keys: Sequence[Any] = (), source: str = SOURCE_LOOMY) -> None:
+        self.source = source          # ego_motion.source: "loomy_odometry", or "scene_<odometry source>" on a raw recording
         self.abs = AbsoluteEgoTracker()
         self.fallback = fallback
         self.preferred = list(preferred_keys)
@@ -216,15 +217,15 @@ class FrameEgo:
         self.key = key
         vals = ego_values(data, b, frame_ts_ns)   # batch element b (batched capture: one sequence per slot)
         world, derived = self.abs.update(vals["pose"], vals["timestamp_ns"])
-        out = {"ego_pose": world, "ego_motion": ego_motion_record(vals)}
+        out = {"ego_pose": world, "ego_motion": ego_motion_record(vals, self.source)}
         if model_rel is not None:
             out["rel_ego"] = {"curr_T_prev": model_rel, "dt_s": model_dt_s if model_dt_s is not None
                               else derived["dt_s"], "source": "model_input"}
-            checks = {"source": SOURCE_LOOMY, **rel_consistency(derived["curr_T_prev"], model_rel),
+            checks = {"source": self.source, **rel_consistency(derived["curr_T_prev"], model_rel),
                       "dt_err_s": (abs(derived["dt_s"] - model_dt_s) if model_dt_s is not None else None)}
         else:
             out["rel_ego"] = derived
-            checks = {"source": SOURCE_LOOMY}
+            checks = {"source": self.source}
         return out, checks
 
 

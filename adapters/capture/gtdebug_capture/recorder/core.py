@@ -49,6 +49,12 @@ def estimate_nbytes(obj: Any) -> int:
     return PY_ITEM_BYTES
 
 
+def _event_window(ev: dict) -> dict:
+    """The own {"pre", "post"} frame window of an event (aeb_activation), else {}."""
+    w = ev.get("window")
+    return w if isinstance(w, dict) else {}
+
+
 def background_tensors(tensors: dict | None) -> dict:
     return {k: v for k, v in (tensors or {}).items() if k in STANDARD_TENSORS}
 
@@ -86,6 +92,7 @@ class FlightRecorder:
         self.sink = sink
         self.event_sink = event_sink
         self.cap_bytes = int(cfg.max_mb * 2**20)
+        self.keep = max([cfg.pre, *(int(getattr(t, "retain_frames", 0)) for t in self.triggers)])  # ring-buffer frames
         self.buf: deque[_Entry] = deque()
         self.bytes = 0
         self.seq: str | None = None
@@ -119,7 +126,9 @@ class FlightRecorder:
                 self._next_event += 1
                 fired.append(ev)
         if fired:
-            self._window_for(ctx.index, [e["event_id"] for e in fired])
+            wins = [_event_window(e) for e in fired]  # an event may carry its own {"pre", "post"} frames (aeb_activation)
+            self._window_for(ctx.index, [e["event_id"] for e in fired],
+                             max(int(w.get("pre", self.cfg.pre)) for w in wins), max(int(w.get("post", self.cfg.post)) for w in wins))
         entry = _Entry(ctx.seq_id, ctx.index, int(timestamp_ns), frame, tensors,
                        estimate_nbytes(frame) + estimate_nbytes(tensors), [e["event_id"] for e in fired])
         for ev in fired:  # events before the frame: a reader that sees the frame can resolve its event ids
@@ -133,8 +142,7 @@ class FlightRecorder:
         self._drain()
         return fired
 
-    def _window_for(self, index: int, event_ids: list[str]) -> None:
-        pre, post = self.cfg.pre, self.cfg.post
+    def _window_for(self, index: int, event_ids: list[str], pre: int, post: int) -> None:
         start = index - pre
         oldest = self.buf[0].index if self.buf else index
         # merge unless frames between the open window and this one were already emitted as background (memory cap)
@@ -162,7 +170,7 @@ class FlightRecorder:
             f = self.buf[0]
             if self._in_open(f.index):
                 self._emit(self.buf.popleft(), True)
-            elif final or f.index <= self._current - self.cfg.pre:
+            elif final or f.index <= self._current - self.keep:
                 self._emit(self.buf.popleft(), False)
             elif self.bytes > self.cap_bytes:
                 self.counts["pre_truncated"] += 1

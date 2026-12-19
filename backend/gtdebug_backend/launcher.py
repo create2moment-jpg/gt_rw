@@ -310,6 +310,58 @@ CATALOG: tuple[Command, ...] = (
                    help="folder in artifacts/runs: a bundle, or a validation work folder (gpuval_...: all its "
                         "captures); empty = the newest validation"), _P_HB),
             (), "seconds"),
+    Command("aeb_report", "57_aeb_report.sh", "AEB simulation report (surrogate)", "Sensor data (no checkpoint)",
+            "Simulates an AEB function on the model's predictions of an exported run and reports whether it activates "
+            "and why, WITHOUT ground truth (a raw recording or a run without labels). The simulator is a SURROGATE, "
+            "not the production AEB (labelled so in every output). For a normal labelling drive choose Expectation = "
+            "none: every activation is then a false activation, traced to the responsible prediction (evidence card, "
+            "triage category, counterfactuals, minimal suppressor). Reads the run, writes "
+            "artifacts/aeb/<run>/<profile>_<key>/ (report.md, report.json, events.csv). With a Folder of runs it screens all of "
+            "them at once (false activations per hour / km, review queue). Also in the AEB tab of the workbench.",
+            (Param("ARG:1", "Run", "run", "", help="exported run (folder in artifacts/runs); empty with a Folder = "
+                                                   "screening of every run in the folder"),
+             Param("AEB_FOLDER", "Folder of runs (screening)", "dir", "",
+                   help="screen every run in this folder: one aggregate (hours, km, false activations per hour / km with an "
+                        "interval, cause breakdown, review queue as CSV and as a workbench session) in "
+                        "artifacts/aeb/_screen/; the Run field is then optional"),
+             Param("AEB_PROFILE", "Profile", "choice", "default", choices=("default", "gated", "evaluator_corridor"),
+                   labels=("default (gates observed)", "gated (plausibility gates enforced)",
+                           "evaluator corridor (3.75 m, 45 deg)"),
+                   help="config/aeb/<profile>.toml; all thresholds are provisional"),
+             Param("AEB_EXPECT", "Expectation", "choice", "", choices=("", "none", "unknown"),
+                   labels=("unknown (just report)", "none (known-negative drive: every activation is false)",
+                           "unknown (explicit)"),
+                   help="what the sequences are expected to do; a per-sequence sidecar CSV is a terminal option "
+                        "(AEB_SIDECAR in features/aeb_simulator.md)"), _P_HB),
+            (), "seconds to minutes"),
+    Command("aeb_overnight", "58_aeb_overnight.sh", "AEB overnight screening (surrogate)", "Model evaluation (checkpoint)",
+            "Overnight: captures a LIST of recordings (raw recordings at 15 Hz are the primary source; Loomy 2 Hz runs are flagged coarse) (a folder of .scene files, a .scene file, a YAML scene list or a text list "
+            "with Loomy runs) with the AEB flight-recorder trigger, runs the AEB SURROGATE report on each, builds a short review "
+            "clip (camera, boxes, ego path, signals) per activation and collects the events in the review store. Resumable "
+            "(finished recordings are skipped on a second start); one failing recording never stops the others; the run time is "
+            "estimated up front. Morning: workbench, tab AEB, view Review (events across nights, play a clip, set a verdict) and "
+            "the batch report artifacts/aeb/batches/<batch>/batch.html. The simulator is not the production AEB.",
+            (Param("ARG:1", "Recordings (list)", "path", "", required=True,
+                   help="folder of .scene files, one .scene file, a YAML scene list, or a text file with one entry per line "
+                        "(a path, or env:EVAL_DATA=local,EVAL_SPLIT=TEST,EVAL_SEQUENCES=5,name=<label> for a Loomy run); on the model machine"),
+             Param("EVAL_CHECKPOINT_PATH", "Checkpoint", "file", "", role="checkpoint",
+                   help="empty = TRIFOCAL_CHECKPOINT_PATH from env.local.sh"),
+             Param("AEB_BATCH", "Batch name", "name", "", help="empty = night_<date>; the same name resumes a night"),
+             Param("AEB_EXPECT", "Expectation", "choice", "none", choices=("none", "unknown"),
+                   labels=("none (normal drive: every activation is a false-activation candidate)", "unknown (just report)")),
+             Param("AEB_PROFILE", "Profile", "choice", "default", choices=("default", "gated", "evaluator_corridor"),
+                   labels=("default (gates observed)", "gated (plausibility gates enforced)", "evaluator corridor (3.75 m, 45 deg)")),
+             Param("AEB_STAGE", "Camera window opens at", "choice", "fcw", choices=("fcw", "partial", "full"),
+                   labels=("fcw (wide net)", "partial", "full"), help="the lowest stage that keeps the camera images around it"),
+             Param("AEB_PRE_S", "Seconds before", "choice", "4.0", choices=("2.0", "4.0", "6.0", "8.0")),
+             Param("AEB_POST_S", "Seconds after", "choice", "1.5", choices=("1.0", "1.5", "2.0", "3.0")),
+             Param("AEB_FRAMES", "Max frames per recording", "int", "3000", help="also the basis of the run-time estimate"),
+             Param("AEB_TIMEOUT_MIN", "Time limit per recording (min)", "int", "", advanced=True,
+                   help="empty = 3 x the estimate of a recording, at least 30 minutes; 0 = no limit; the whole process tree is killed"),
+             Param("AEB_REDO", "Redo finished recordings", "bool", "0", advanced=True),
+             Param("AEB_DRY_RUN", "Only list and estimate", "bool", "0", help="runs nothing, prints the recordings and the estimated run time"),
+             _P_HB),
+            ("gpu", "model_env", "checkpoint"), "hours"),
     Command("eval_capture", "25_eval_capture.sh", "Evaluate a checkpoint", "Model evaluation (checkpoint)",
             "Run the model with a checkpoint on chosen sequences / frames / split SHAs and open the result in the "
             "workbench (Detections, FP / FN Investigation, FP Backtrace, Sparse Internals, ...). One capture, no "
@@ -490,7 +542,13 @@ CATALOG: tuple[Command, ...] = (
             "The answer is the line GTDEBUG_SCENE_PROBE in the log.",
             (replace(_SCENE_PARAMS[0], when="", required=True),
              *(replace(q, when="", advanced=True) for q in _SCENE_PARAMS[1:-1]),
-             Param("PROBE_FRAMES", "Frames to list radar fields of", "int", "1", advanced=True), _P_PY, _P_HB),
+             Param("PROBE_FRAMES", "Frames to list radar fields of", "int", "1", advanced=True),
+             Param("PROBE_STREAMS", "List every stream (CAN / FlexRay ids)", "bool", "0",
+                   help="also lists every stream of the recording and, for .recbin files, the raw CAN / FlexRay message "
+                        "ids with counts, rates and payload samples: is there a vehicle-bus AEB / brake signal?"),
+             Param("PROBE_AROUND", "Streams: payload changes around t (s)", "int", "", advanced=True,
+                   help="seconds from the first message: which message ids change within +-1 s (the terminal accepts "
+                        "decimals: --around 12.5)"), _P_PY, _P_HB),
             _MODEL, "seconds"),
     Command("dry_run", "00_dry_run.sh", "Dry run", "Setup and checks",
             "Checks the environment and prints what every stage would run (no GPU).", (_P_HB,), (), "~2 min"),

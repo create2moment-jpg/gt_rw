@@ -60,7 +60,7 @@ export const SECTIONS = [
 export const NAV_ORDER = [
   'launcher',
   'overview', 'detections', 'tracking', 'compare', 'recorder',
-  'investigation', 'explain', 'whatif', 'internals', 'insights',
+  'investigation', 'explain', 'whatif', 'internals', 'insights', 'aeb',
   'queries', 'learned-vs-tracked', 'microscope', 'attention', 'featuremaps',
   'player', 'cohorts',
   'training', 'trainprobe',
@@ -86,6 +86,7 @@ export const TABS = [
   { id: 'player', section: 'data', label: 'Sensor Player', short: 'SP', key: '', title: 'Loomy sensor data player: radar/lidar points, properties, 3D labels, interpretation hints', load: () => import('./ext/player.js') },
   { id: 'cohorts', section: 'data', label: 'Query & Cohorts', short: 'QC', key: '', title: 'SQL over object/frame/track state and evaluation records; cohort metrics; FP forensics', load: () => import('./ext/cohorts.js') },
   { id: 'insights', section: 'debug', label: 'Insights & AI', short: 'AI', key: '', title: 'Automated studies with findings and hints; local AI assistant with a prompt library', load: () => import('./ext/insights.js') },
+  { id: 'aeb', section: 'debug', label: 'AEB simulator', short: 'AB', key: '', title: 'AEB SURROGATE simulator (not the production AEB): run an AEB on the model predictions without ground truth, report whether it activates and why; screening of many runs with false activations per hour / km and a review queue', load: () => import('./ext/aeb.js') },
   { id: 'training', section: 'training', label: 'Training & Loss', short: 'TL', key: '', title: 'Loss balancing study: sub-losses, uncertainty weights, effective weights, schedule', load: () => import('./ext/training.js') },
   { id: 'explain', section: 'debug', label: 'FP Backtrace', short: 'FB', key: '', title: 'Explain one detection: evidence chain from outcome back to queries, sensors, matching and memory; ranked contributing factors', load: () => import('./ext/explain.js') },
   { id: 'internals', section: 'debug', label: 'Sparse Internals', short: 'SI', key: '', title: 'Sparse-head internals: Hungarian assignment, top-k funnel, memory keep, DN replay; run aggregates', load: () => import('./ext/internals.js') },

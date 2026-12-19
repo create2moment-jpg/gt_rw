@@ -250,6 +250,27 @@ A6000 verification (the checks written from reading the reference have never run
 4) `27_head_replay` none-parity, `drop_radar` and `radar_off` (radar_off must switch off 32 radar slots; compare both on the same sequences); 5) `52_sensors_remote_config` and the sensor checks C0-C5 by eye; 6) `18_scene_probe`, a scene run and the Compare against the Loomy run; 7) `26_live_server` and `adapters/live/VALIDATION.md` L1-L3; 8) lidar regression `VAL_PRESET=gt_local_testdata`; 9) `EVAL_LEVEL=standard EVAL_SEQUENCES=2 EVAL_FRAMES=40` on a 1v5r config, then in the bundle `r.prop.ref_err` must be 0 (the hook repeats the model's selection; a non-zero value means torch.topk ties or another mode of `_radar_head`), `r.prop.parked` share plausible (1V-C1), and `qs.radar_proposals` runs; at `EVAL_LEVEL=full` check whether `r.prop.heatmap` appears (evaluation mode only); 10) `EVAL_REFERENCE_METRICS=1 EVAL_SEQUENCES=2` with a GT config: `manifest.reference_metrics` has `all` and one entry per FOV sector, no files written outside the bundle, and the numbers stay in the same range as the Loomy evaluation of the checkpoint (the real `DetectionMetric` and its inference-mode tensors have never run in the capture); 11) L2.2 of the live validation on a 1v5r run must report PASS.
 Calibrate on those runs: `unsupported_birth` min_points for radar (provisional 3), the single-camera FOV edge margin (5 deg).
 
+### W39. AEB simulator: screen the model's predictions without GT 🟡 passes A, B and C built (2026-12-19; decision 0007, features/aeb_simulator.md)
+Owner request: run the model without GT (raw recordings or Loomy runs without labels), simulate an AEB on the predictions and report
+whether it activates; a normal labelling drive is a known negative, so every activation points to a wrong prediction.
+The simulator is a **surrogate** (labelled in every output). 1v5r stays the default setup; the lidar GT config is supported.
+- P0 docs, P1 core (`backend/gtdebug_backend/aeb/`, `config/aeb/*.toml`), P2 run input / expectations / triage / report / CLI
+  (`tools/aeb/aeb_report.py`, `commands/57_aeb_report.sh`, Run Control "AEB simulation report"), synthetic scenarios
+  (`tools/synth/aeb_scenarios.py`), P3 stream listing (`18_scene_probe.sh --streams [--around t]`): built, tested with synthetic data only.
+- ✅ P4 screening (pass B): `jobs.aeb` / `jobs.aeb_screen`, extension `/api/x/aeb`, `tools/aeb/aeb_screen.py`, `57_aeb_report.sh` screening
+  mode (several runs / `AEB_FOLDER`), aggregate with per-hour / per-km rates and Poisson intervals, review queue as CSV and session;
+  ✅ P5 frontend tab "AEB simulator" (screening, run, event / frame views, BEV overlay with corridor and predicted paths, tag / note per
+  review item as session bookmarks), browser tests `tests/frontend/test_aeb.js` (passed in a browser, 513/513 of the suite);
+  fixed a time-base bug of the synthetic 1v5r generator that looked like a motion-gate convention mismatch. ⬜ Links from the Detections /
+  Queries / Player tabs into the AEB tab; ⬜ A6000 / real-data checks: ego frame, object velocity convention, thresholds, ego deceleration proxy,
+  which CAN / FlexRay id is the AEB or brake signal (then decode it: `vehicle_signals`); ⬜ camera-vs-radar attribution per event.
+  Done when a real known-negative campaign is screened and every activation is triaged by the owner.
+- ✅ P6 overnight recompute and review (pass C, 2026-12-19): recorder trigger `aeb_activation` (opt-in, path-loaded core), clips post-processed from the bundle
+  (`artifacts/aeb/clips`), `commands/58_aeb_overnight.sh` (+ launcher command; resumable, failure isolated, estimate, batch report), SQLite review store
+  `artifacts/aeb/review.sqlite`, extension `aeb_review` and the "Review" view of the AEB tab (facets, clip player, verdict / note, CSV, charts).
+  Tested with synthetic data and a fake capture command only; the A6000 run (real `.scene`, real images, run time per recording) is pending.
+
+
 ### W37. Model improvement: false AEB activations of the 1v5r model ⬜ (owner thread 2026-12-18)
 Field issues: MI-01 unstable yaw of large vehicles in the neighbouring lane; MI-02 water spray false positives;
 MI-03 vegetation false positives, mostly classified as Pedestrian; MI-04 pedestrians near the road with velocity
@@ -271,7 +292,7 @@ Work items, in order (IDs from `docs/model_improvement/06_ideas_register.md`):
 3. ⬜ **MI-T-02 false-positive miner**: unmatched predictions by class with score, persistence, query origin
    (`slot_type`), radar point count and a tag field (bush / post / spray / unlabelled object ...). Done when about
    50 owner cases are tagged and attributed (camera vs radar via `drop_radar` and `radar_off` side by side: radar features only vs radar features plus the 32 radar queries); results in H-VEG-2 and H-SPRAY-1.
-4. ⬜ **MI-T-05 AEB-side gate prototype** (MI-I-01..05: motion plausibility, Doppler consistency, radar-support veto,
+4. ⬜ **MI-T-05 AEB-side gate prototype** (the surrogate AEB simulator of W39 / MI-T-07 hosts the gates: profile `gated`) (MI-I-01..05: motion plausibility, Doppler consistency, radar-support veto,
    yaw smoothing, persistence), run offline on captured tracks. Done when false AEB-relevant events and the
    acceptance delay for real crossing pedestrians are reported on the owner's clips.
 5. ⬜ **MI-T-03 100-sequence radar statistics**: stratified selection, 60 / 40 split by sequence, per-cluster

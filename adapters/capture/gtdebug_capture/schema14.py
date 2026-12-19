@@ -197,7 +197,7 @@ def check_ego(frame: dict) -> list[str]:
     if em is not None:
         if not isinstance(em.get("velocity"), list) or len(em["velocity"]) not in (2, 3):
             bad.append("ego_motion.velocity must have 2 or 3 components")
-        if em.get("source") == "loomy_odometry":
+        if str(em.get("source")).startswith(("loomy_odometry", "scene_")):
             for k in ("yaw_rate", "angular_rates", "speed", "timestamp_ns"):
                 if k not in em:
                     bad.append(f"ego_motion.{k} missing")

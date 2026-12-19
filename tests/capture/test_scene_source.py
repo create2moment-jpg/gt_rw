@@ -868,5 +868,86 @@ class ProbeTests(Tmp):
         self.assertIsNone(res["radar_frames"][1])
 
 
+class StreamTests(Tmp):
+    """--probe --streams: every stream of the .scene, and the CAN / FlexRay messages of a .recbin (fake loaders)."""
+
+    @staticmethod
+    def entry(mt, mid, t, payload):
+        return SimpleNamespace(msgtype=SimpleNamespace(name=mt), msgid=mid, timestamp=t, payload=payload)
+
+    def recbin(self):
+        e = self.entry
+        ents = [e("can", 0x100, 10.0 + 0.1 * k, bytes([k % 2, 7, 0, 0])) for k in range(50)]     # 10 Hz, byte 0 toggles
+        ents += [e("flexray", 0x2A0, 10.0 + 0.5 * k, b"\x01\x02\x03\x04") for k in range(10)]     # static payload
+        ents += [e("can", 0x200, 12.0, bytes([9, 9])), e("can", 0x200, 12.5, bytes([9, 9])), e("can", 0x200, 14.0, bytes([200, 9]))]
+        return SimpleNamespace(version=11061, header=SimpleNamespace(entries=ents))
+
+    def test_recbin_summary_counts_rates_and_samples(self):
+        r = SS.recbin_summary(self.recbin())
+        json.dumps(r)
+        self.assertEqual((r["messages"], r["msgtype_counts"]), (63, {"can": 53, "flexray": 10}))
+        ids = {(i["msgtype"], i["msgid"]): i for i in r["ids"]}
+        can = ids[("can", 0x100)]
+        self.assertEqual((can["count"], can["msgid_hex"], can["rate_hz"], can["first_s"]), (50, "0x100", 10.0, 0.0))
+        self.assertEqual(can["samples_hex"], ["00070000", "01070000", "00070000"])
+        self.assertEqual(ids[("flexray", 0x2A0)]["rate_hz"], 2.0)
+        self.assertEqual(r["ids"][0]["msgid"], 0x100)            # most frequent first
+        self.assertNotIn("around", can)
+
+    def test_around_lists_the_ids_whose_payload_changes(self):
+        r = SS.recbin_summary(self.recbin(), around_s=2.0, around_window_s=0.5)       # 12.0 s absolute
+        ids = {i["msgid"]: i["around"] for i in r["ids"]}
+        self.assertTrue(ids[0x100]["changes"])
+        self.assertEqual(ids[0x100]["changed_byte_positions"], [0])
+        self.assertFalse(ids[0x2A0]["changes"])
+        self.assertEqual((ids[0x200]["messages_in_window"], ids[0x200]["distinct_payloads"]), (2, 1))
+        self.assertEqual((ids[0x200]["payloads_not_seen_outside"], ids[0x200]["novel_hex"]), (1, ["0909"]))   # the 14 s payload differs
+
+    def test_around_keeps_a_bounded_number_of_distinct_payloads_per_id(self):
+        """A counter-like signal has one distinct payload per message: memory and output stay bounded and the truncation is noted."""
+        e = self.entry
+        n = SS.MAX_PAYLOADS_PER_ID * 3
+        ents = [e("can", 0x300, 10.0 + 0.001 * k, k.to_bytes(4, "little")) for k in range(n)]                # all inside the window
+        ents += [e("can", 0x300, 20.0 + 0.001 * k, (100000 + k).to_bytes(4, "little")) for k in range(n)]    # all outside
+        r = SS.recbin_summary(SimpleNamespace(version=11061, header=SimpleNamespace(entries=ents)), around_s=0.2, around_window_s=0.5)
+        a = r["ids"][0]["around"]
+        json.dumps(r)
+        self.assertEqual(a["distinct_payloads"], SS.MAX_PAYLOADS_PER_ID)
+        self.assertEqual(a["payloads_truncated"], {"inside": n - SS.MAX_PAYLOADS_PER_ID, "outside": n - SS.MAX_PAYLOADS_PER_ID,
+                                                   "cap": SS.MAX_PAYLOADS_PER_ID})
+        self.assertTrue(a["changes"])
+
+    def test_old_format_timestamps_are_nanoseconds(self):
+        e = self.entry
+        rec = SimpleNamespace(version=1, header=SimpleNamespace(entries=[e("can", 1, 1_000_000_000, b"a"), e("can", 1, 3_000_000_000, b"b")]))
+        r = SS.recbin_summary(rec)
+        self.assertEqual((r["ids"][0]["rate_hz"], r["duration_s"]), (0.5, 2.0))
+
+    def test_scene_streams_lists_every_stream_and_survives_a_bad_recbin(self):
+        sc = self.scene("fake_scene_s")
+        (sc.parent / "bus.recbin").write_bytes(b"x" * 10)
+        (sc.parent / "bad.recbin").write_bytes(b"y")
+        doc = [{"params": {"mapping": [{"dest": "flexray_msg"}]}, "filename": "bus.recbin"},
+               {"params": {"mapping": [{"dest": "bad"}]}, "filename": "bad.recbin"},
+               {"params": {"mapping": [{"dest": "cam"}]}, "filename": "cam.mp4"},
+               {"params": {}, "filename": "x.bin"}]
+
+        def load_recbin(p):
+            if p.name == "bad.recbin":
+                raise ValueError("damaged")
+            return self.recbin()
+        out = SS.scene_streams(SS.SceneSpec(str(sc)), load_scene=lambda p: doc, load_recbin=load_recbin)
+        json.dumps(out)
+        self.assertEqual([o["dest"] for o in out], ["flexray_msg", "bad", "cam", "?"])
+        self.assertEqual((out[0]["size_bytes"], out[0]["recbin"]["messages"]), (10, 63))
+        self.assertIn("ValueError: damaged", out[1]["recbin_error"])
+        self.assertEqual((out[2]["exists"], "recbin" in out[2]), (False, False))
+
+    def test_missing_reference_is_a_clear_exit(self):
+        sc = self.scene("fake_scene_t")
+        with self.assertRaises(SystemExit):                          # no reference on this machine: a clear exit, no traceback
+            SS.scene_streams(SS.SceneSpec(str(sc)))
+
+
 if __name__ == "__main__":
     unittest.main()

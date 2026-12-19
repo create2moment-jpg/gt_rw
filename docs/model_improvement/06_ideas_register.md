@@ -2,7 +2,7 @@
 
 One row per idea from the model-improvement thread. Update the status and evidence columns as results come in.
 
-- Next free IDs: **MI-I-19** (ideas), **MI-T-07** (tools), **H-VEG-3** (hypotheses).
+- Next free IDs: **MI-I-19** (ideas), **MI-T-08** (tools), **H-VEG-3** (hypotheses).
 - Status: ⬜ open · 🔵 in progress · 🟡 directional result (inference only) · ✅ confirmed · ❌ rejected.
 - Lever classes: `README.md`.
 
@@ -47,4 +47,5 @@ One row per idea from the model-improvement thread. Update the status and eviden
 | MI-T-03 | Per-cluster radar feature statistics over about 100 sequences, grouped, with bootstrap by sequence and ROC AUC | Phase C | ⬜ |
 | MI-T-04 | Radar filter knobs for a full recompute (query placement, voxelizer mask), off by default | Phase D | ⬜ hook designed: `RadarInputFilter` in the scene dataset subclass, off by default, variant in `source.data.variant`; needs Loomy-vs-scene parity and MI-T-06 first |
 | MI-T-05 | AEB-side gate prototype (MI-I-01..05) run offline on tracks, with the delay KPI | Phase D / E | ⬜ |
+| MI-T-07 | AEB screening: surrogate AEB on predictions without GT, known-negative false-activation report with evidence cards, counterfactuals and MI hints (`features/aeb_simulator.md`, decision 0007) | Phase A / E | 🟡 core + report + CLI built (synthetic); screening job and UI pending (W39) |
 | MI-T-06 | Negative-effect report: recall table per class × range × static / moving × sector with intervals, first-detection delay | Phase E | ⬜ |

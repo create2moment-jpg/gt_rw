@@ -21,7 +21,7 @@ Code aliases as in `../KNOWLEDGE_INDEX.md`: `MM/`, `SD/`, `TC/`, `S1/`; plus `XC
 | [05_study_protocol.md](05_study_protocol.md) | Experiment protocol: case collection, debug visualisation, 100-sequence statistics, negative-effect study, acceptance |
 | [06_ideas_register.md](06_ideas_register.md) | Every idea from the thread with an ID, lever class, cost, status and link. **Keep this up to date.** |
 
-Backlog item: `../../roadmap/BACKLOG.md` **W37**.
+Backlog item: `../../roadmap/BACKLOG.md` **W37**. AEB screening tool (MI-T-07, surrogate AEB on predictions without GT): `../../features/aeb_simulator.md`, **W39**.
 
 ## Issues
 

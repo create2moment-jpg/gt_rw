@@ -1,0 +1,16 @@
+# The default surrogate with the four plausibility gates ENFORCED (a failed gate suppresses the object).
+# "What would have to be true so that this false activation does not happen" (docs/model_improvement/03_aeb_information.md).
+extends = "default"
+description = "default surrogate with the four plausibility gates enforced (L-POST prototype, provisional)"
+
+[gates.doppler]
+mode = "enforce"
+
+[gates.motion]
+mode = "enforce"
+
+[gates.slow_ped_static]
+mode = "enforce"
+
+[gates.radar_support]
+mode = "enforce"

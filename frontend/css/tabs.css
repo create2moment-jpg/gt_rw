@@ -530,3 +530,51 @@ span.rs-crit { color: var(--err); }
 .fm-seq { min-height: 100px; }
 @media (max-width: 1000px) { .fm-main { grid-template-columns: minmax(0, 1fr); } }
 .fm-plain { display: flex; flex-direction: column; gap: 6px; padding: 8px; align-items: flex-start; }
+
+/* AEB surrogate simulator (tabs/ext/aeb.js) */
+.aeb-toolbar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.aeb-field { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-sm); }
+.aeb-banner { background: color-mix(in srgb, var(--warn) 18%, transparent); border: 1px solid var(--warn); border-radius: var(--radius); padding: 4px 8px; margin-bottom: 8px; font-size: var(--fs-sm); }
+.aeb-main > .card, .aeb-main > .aeb-grid { margin-bottom: 8px; }
+.aeb-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; margin-bottom: 6px; }
+.aeb-kpi { border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 8px; background: var(--bg-2); }
+.aeb-kpi-label { color: var(--text-dim); font-size: var(--fs-xs); }
+.aeb-kpi-value { font: var(--fs-md) var(--font-mono); overflow-wrap: anywhere; }
+.aeb-kpi-fp { border-color: var(--fp); } .aeb-kpi-tp { border-color: var(--tp); } .aeb-kpi-warn { border-color: var(--warn); }
+.aeb-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px; }
+.aeb-bars { display: grid; gap: 3px; }
+.aeb-bar { display: grid; grid-template-columns: minmax(80px, 38%) 1fr 36px; gap: 6px; align-items: center; font-size: var(--fs-sm); }
+.aeb-bar-track { background: var(--bg-3); border-radius: 3px; height: 8px; overflow: hidden; }
+.aeb-bar-fill { display: block; height: 100%; background: var(--accent); }
+.aeb-bar-n { text-align: right; font-family: var(--font-mono); }
+.aeb-picker-bar { display: flex; gap: 6px; align-items: center; margin-bottom: 4px; }
+.aeb-runs { max-height: 150px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); padding: 4px; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 1px 8px; font-size: var(--fs-sm); }
+.aeb-run { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aeb-extra { width: 100%; margin: 4px 0; font-family: var(--font-mono); }
+.aeb-queue, .aeb-events { min-height: 120px; }
+.aeb-mark { display: inline-flex; gap: 4px; align-items: center; }
+.aeb-tl { width: 100%; } .aeb-tl .tl { height: 100%; }
+.aeb-ev-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 8px; align-items: start; }
+.aeb-bev { height: 460px; position: relative; } .aeb-bev .bev { height: 100%; }
+.aeb-frame-ctl { display: flex; gap: 4px; align-items: center; margin-bottom: 4px; }
+.aeb-hud { font: var(--fs-sm) var(--font-mono); color: var(--text-dim); margin-left: 8px; }
+.aeb-list { margin: 2px 0 6px; padding-left: 16px; font-size: var(--fs-sm); }
+.aeb-links { flex-wrap: wrap; }
+@media (max-width: 1100px) { .aeb-ev-grid { grid-template-columns: 1fr; } }
+
+/* AEB review view (tabs/ext/aeb_review.js) */
+.aeb-rv-split { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(360px, 1fr); gap: 8px; align-items: start; }
+.aeb-rv-filters { display: grid; gap: 4px; margin: 8px 0; }
+.aeb-rv-facet { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: var(--fs-sm); }
+.aeb-rv-facet-name { color: var(--text-dim); min-width: 84px; }
+.aeb-rv-num { width: 110px; }
+.aeb-rv-table { min-width: 0; overflow-x: auto; }
+.aeb-rv-tbl th.sortable { cursor: pointer; user-select: none; }
+.aeb-rv-row { cursor: pointer; } .aeb-rv-row.sel { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--bg-3); }
+.aeb-rv-thumb { display: block; width: 96px; height: auto; border-radius: 2px; background: var(--bg-3); }
+.aeb-rv-pager { margin-top: 6px; }
+.aeb-rv-panel { position: sticky; top: 0; min-width: 0; }
+.aeb-rv-clip { width: 100%; height: 640px; border: 1px solid var(--border); border-radius: var(--radius); background: #14171c; }
+.aeb-rv-nav, .aeb-rv-verdicts { margin: 6px 0; }
+.aeb-rv-note { width: 100%; margin-top: 4px; }
+@media (max-width: 1100px) { .aeb-rv-split { grid-template-columns: minmax(0, 1fr); } .aeb-rv-panel { position: static; } }

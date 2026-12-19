@@ -131,6 +131,22 @@ class FrameEgoTests(unittest.TestCase):
         self.assertEqual(fe.key, "odometry")
         self.assertEqual(check_ego(f1), [])
 
+    def test_a_scene_capture_records_absolute_ego_motion_named_by_its_odometry_source(self):
+        from types import SimpleNamespace
+
+        from gtdebug_capture import scene_source as SS
+        args = SimpleNamespace(source="scene", odometry_source="getk")
+        self.assertEqual(SS.ego_source_of(args), "scene_getk")
+        self.assertEqual(SS.ego_source_of(SimpleNamespace(source="scene", odometry_source=None)), "scene_auto")
+        self.assertEqual(SS.ego_source_of(SimpleNamespace(source="loomy")), "loomy_odometry")
+        fe = FrameEgo(fallback=EgoPoseTracker(), source=SS.ego_source_of(args))
+        ts = 1_000_000_000
+        f0, c0 = fe.frame_fields({"odometry": {"data": ego_data([pose(5.0, 5.0, 10.0)], [ts])}}, ts, model_rel=pose(0, 0, 0), model_dt_s=0.0)
+        em = f0["ego_motion"]
+        self.assertEqual((em["source"], em["velocity"], c0["source"]), ("scene_getk", [10.0, 0.5, 0.0], "scene_getk"))
+        self.assertIn("yaw_rate", em)
+        self.assertEqual(check_ego(f0), [])
+
     def test_no_model_derives_rel(self):
         fe = FrameEgo()
         f, c = fe.frame_fields({"odometry": {"data": ego_data([pose(0, 0, 0)], [5])}}, 5)

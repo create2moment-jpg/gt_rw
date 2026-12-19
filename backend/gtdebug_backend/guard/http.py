@@ -44,6 +44,8 @@ def classify(method: str, segs: list[str], q: dict) -> tuple[str, int | None, st
             if q.get("scope") in ("sequence", "seq", "run"):
                 return "aggregate", None, label
             return "interactive", None, label
+        if ext == "aeb" and ("frames" in a or "timeline" in a):   # simulates a whole sequence (cached afterwards)
+            return "aggregate", None, label
         if ext == "evidence":
             return ("evidence" if "materialize" in a else "interactive"), None, label
         if ext in ("explain", "trainprobe", "insights") or (ext in HEAVY_EXT and method in ("POST", "PUT")):

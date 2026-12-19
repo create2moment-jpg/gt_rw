@@ -1,0 +1,82 @@
+# AEB SURROGATE simulator, default profile (gtdebug_backend/aeb). All values are PROVISIONAL (owner decision
+# 2026-12-19): calibrate on the A6000 against real recordings before trusting a number. The surrogate is NOT the
+# production AEB. SI units. Reference math: see the docstrings of aeb/predict.py and aeb/params.py.
+description = "default surrogate: arc corridor 2.5 m, constant velocity, plausibility gates observed (never suppress)"
+
+[ego]
+length_m = 4.7
+width_m = 2.0
+rear_axle_to_front_m = 3.65
+
+[corridor]
+path = "arc"
+margin_m = 0.25
+yaw_rate_straight_rad_s = 0.005
+max_range_m = 100.0
+half_width_m = 0.0
+max_object_yaw_deg = 0.0
+
+[predict]
+model = "cv"
+horizon_s = 4.0
+dt_s = 0.05
+safety_margin_m = 0.2
+target_overlap_ratio = 0.3
+min_circles = 3
+max_circles = 12
+
+[relevance]
+min_score = 0.35
+min_closing_m_s = 0.5
+require_in_corridor = false
+vehicle_names = ["car", "truck", "bus", "van", "vehicle", "trailer", "motorcycle"]
+pedestrian_names = ["pedestrian", "person", "ped"]
+cyclist_names = ["cyclist", "bicycle", "bike", "rider"]
+
+[persistence]
+min_confirm_s = 0.2
+min_track_age_s = 0.2
+
+[stages]
+fcw_ttc_s = 2.6
+partial_ttc_s = 1.6
+full_ttc_s = 0.9
+activation_stage = "partial"
+min_hold_s = 0.5
+
+[ego_speed]
+min_m_s = 2.8
+max_m_s = 41.7
+
+[gates.doppler]
+mode = "observe"
+min_radial_m_s = 0.5
+max_residual_m_s = 1.0
+min_points = 2
+
+[gates.motion]
+mode = "observe"
+window_s = 0.75
+max_speed_err_m_s = 1.0
+max_heading_change_deg = 30.0
+
+[gates.slow_ped_static]
+mode = "observe"
+speed_m_s = 0.5
+
+[gates.radar_support]
+mode = "observe"
+min_points = 2
+min_range_m = 15.0
+camera_sector_only = true
+
+[reference]
+decel_hard_m_s2 = -4.0
+hard_min_duration_s = 0.2
+ref_window_s = 1.0
+smooth_window_s = 0.3
+
+[classify]
+match_window_s = 1.0
+assoc_dist_m = 2.5
+late_tol_s = 0.3

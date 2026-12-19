@@ -115,6 +115,14 @@ def source_of(args: Any) -> str:
     return str(getattr(args, "source", SOURCE_LOOMY) or SOURCE_LOOMY)
 
 
+def ego_source_of(args: Any) -> str:
+    """``ego_motion.source`` of a capture: ``loomy_odometry``, or ``scene_<odometry source>`` (``scene_getk``, ``scene_flexray``, ``scene_auto``,
+    ...) for a raw recording, whose velocity / angular rates the reference reader loads from that odometry stream."""
+    if source_of(args) != SOURCE_SCENE:
+        return "loomy_odometry"
+    return f"scene_{getattr(args, 'odometry_source', None) or 'auto'}"
+
+
 def is_scene(args: Any) -> bool:
     return source_of(args) == SOURCE_SCENE
 
@@ -779,11 +787,149 @@ def probe_scene(spec: SceneSpec, args: Any, ref: Any, *, frames: int = 1, scene_
     return out
 
 
+# ----------------------------------------------------------------------------------------------------------------
+# stream listing (--probe --streams [--around T]): what the recording holds beside camera / radar / lidar, in particular
+# the raw CAN / FlexRay messages of a .recbin stream (is there a vehicle-bus AEB / brake signal to compare with the
+# surrogate AEB? The reference decodes only ego velocity / angular rates from "flexray_msg": cassandra_reader.py:268-269,
+# 359-366; no DBC / FIBEX is available, so only raw ids, counts, rates and payload bytes are listed, never a signal name)
+# ----------------------------------------------------------------------------------------------------------------
+
+RECBIN_SUFFIX = ".recbin"
+RECBIN_NEW_FORMAT = 11061           # version whose entries carry a float timestamp in seconds (cassandra_reader.py:241-245)
+PAYLOAD_HEX_BYTES = 16              # bytes of a payload shown in the hex samples
+SAMPLES_PER_ID = 3
+MAX_IDS = 400                       # message ids listed per stream (the most frequent first)
+MAX_MESSAGES = 5_000_000            # entries read per recbin
+MAX_PAYLOADS_PER_ID = 64            # distinct payloads kept per message id, inside and outside the --around window each (a counter would fill memory)
+
+
+def _entry_time_s(version: int, e: Any) -> float:
+    t = float(e.timestamp)
+    return t if version == RECBIN_NEW_FORMAT else t / 1e9
+
+
+def _msgtype_name(e: Any) -> str:
+    mt = getattr(e, "msgtype", None)
+    return str(getattr(mt, "name", mt))
+
+
+def recbin_summary(rec: Any, *, around_s: float | None = None, around_window_s: float = 1.0) -> dict:
+    """Counts, rates and payload samples of the messages of one parsed recbin (``rec.version``, ``rec.header.entries``).
+
+    ``around_s`` (seconds from the first message): per message id, whether the payload changes inside
+    ``[around_s - w, around_s + w]`` (distinct payloads, the byte positions that differ, payloads not seen outside)."""
+    version = int(getattr(rec, "version", 0))
+    entries = rec.header.entries
+    n_total = len(entries)
+    types: dict[str, int] = {}
+    ids: dict[tuple[str, int], dict] = {}
+    t0 = None
+    for k, e in enumerate(entries):
+        if k >= MAX_MESSAGES:
+            break
+        t = _entry_time_s(version, e)
+        t0 = t if t0 is None else t0
+        mt = _msgtype_name(e)
+        types[mt] = types.get(mt, 0) + 1
+        row = ids.setdefault((mt, int(e.msgid)), {"count": 0, "first": t, "last": t, "samples": [], "payloads": {}, "kept": [0, 0],
+                                                    "dropped": [0, 0]})
+        row["count"] += 1
+        row["last"] = t
+        payload = bytes(getattr(e, "payload", b"") or b"")
+        if len(row["samples"]) < SAMPLES_PER_ID:
+            row["samples"].append(payload[:PAYLOAD_HEX_BYTES].hex())
+        if around_s is not None and t0 is not None:
+            inside = abs((t - t0) - around_s) <= around_window_s
+            side = 0 if inside else 1
+            if payload in row["payloads"] or row["kept"][side] < MAX_PAYLOADS_PER_ID:
+                if payload not in row["payloads"]:
+                    row["kept"][side] += 1
+                row["payloads"].setdefault(payload, [0, 0])[side] += 1
+            else:
+                row["dropped"][side] += 1            # a new distinct payload beyond the cap: counted, not kept
+    out_ids = []
+    for (mt, mid), row in sorted(ids.items(), key=lambda kv: (-kv[1]["count"], kv[0]))[:MAX_IDS]:
+        span = row["last"] - row["first"]
+        item: dict[str, Any] = {"msgtype": mt, "msgid": mid, "msgid_hex": hex(mid), "count": row["count"],
+                                "rate_hz": round((row["count"] - 1) / span, 3) if span > 0 and row["count"] > 1 else None,
+                                "first_s": round(row["first"] - (t0 or 0.0), 3), "last_s": round(row["last"] - (t0 or 0.0), 3),
+                                "samples_hex": row["samples"]}
+        if around_s is not None:
+            inside = {p: c[0] for p, c in row["payloads"].items() if c[0]}
+            novel = [p for p, c in row["payloads"].items() if c[0] and not c[1]]
+            diff_pos: list[int] = []
+            if len(inside) > 1:
+                ps = list(inside)
+                width = max(len(p) for p in ps)
+                diff_pos = [i for i in range(width) if len({p[i] if i < len(p) else None for p in ps}) > 1]
+            item["around"] = {"messages_in_window": sum(inside.values()), "distinct_payloads": len(inside),
+                              "changes": len(inside) > 1, "changed_byte_positions": diff_pos,
+                              "payloads_not_seen_outside": len(novel),
+                              "payloads_truncated": {"inside": row["dropped"][0], "outside": row["dropped"][1], "cap": MAX_PAYLOADS_PER_ID},
+                              "novel_hex": [p[:PAYLOAD_HEX_BYTES].hex() for p in novel[:SAMPLES_PER_ID]]}
+        out_ids.append(item)
+    return {"version": version, "messages": n_total, "truncated": n_total > MAX_MESSAGES,
+            "duration_s": round(max((r["last"] for r in ids.values()), default=0.0) - (t0 or 0.0), 3),
+            "msgtype_counts": dict(sorted(types.items())), "ids": out_ids,
+            "ids_listed": len(out_ids), "ids_total": len(ids)}
+
+
+def scene_streams(spec: SceneSpec, *, around_s: float | None = None, around_window_s: float = 1.0,
+                  load_scene: Callable[[Path], list[dict]] | None = None,
+                  load_recbin: Callable[[Path], Any] | None = None) -> list[dict]:
+    """Every stream of a .scene file: destination, file, size on disk, and for .recbin files the message summary.
+
+    ``load_scene`` / ``load_recbin`` are the reference's loaders (injected by the tests)."""
+    if load_scene is None or load_recbin is None:
+        try:
+            from xtorch_common.sequence_reader.cassandra_reader import cmsg_to_dict
+            from xtorch_common.sequence_reader.cassandra_recbin_file import CassandraRecbinFile
+        except ImportError as e:
+            raise _import_problem(e) from e
+
+        def _scene_loader(p: Path) -> list[dict]:
+            doc = cmsg_to_dict(p.read_text())
+            if not isinstance(doc, list):
+                raise TypeError(f"expected a list of streams in {p}, got {type(doc).__name__}")
+            return doc
+        load_scene = load_scene or _scene_loader
+        load_recbin = load_recbin or (lambda p: CassandraRecbinFile.from_file(str(p)))
+    scene_path = Path(spec.path).resolve()
+    out = []
+    for stream in load_scene(scene_path):
+        try:
+            dest = str(stream["params"]["mapping"][0]["dest"])
+        except (KeyError, IndexError, TypeError):
+            dest = "?"
+        fname = str(stream.get("filename", ""))
+        f = scene_path.parent / fname if fname else None
+        size = None
+        if f is not None:
+            with contextlib.suppress(OSError):
+                size = f.stat().st_size
+        row: dict[str, Any] = {"dest": dest, "file": fname, "size_bytes": size, "exists": size is not None}
+        if fname.lower().endswith(RECBIN_SUFFIX) and f is not None and size is not None:
+            try:
+                row["recbin"] = recbin_summary(load_recbin(f), around_s=around_s, around_window_s=around_window_s)
+            except Exception as e:   # a damaged recbin must not hide the other streams
+                row["recbin_error"] = f"{type(e).__name__}: {e}"
+        out.append(row)
+    return out
+
+
+
 def probe_main(argv: list[str] | None = None) -> int:
     """``python -m gtdebug_capture.scene_source --probe --scene FILE``: print what the reader finds (CPU, model env)."""
     p = argparse.ArgumentParser(prog="gtdebug_capture.scene_source", description=(__doc__ or "").split("\n")[0])
     p.add_argument("--probe", action="store_true", help="required: probe the scene(s) and exit")
     p.add_argument("--probe-frames", dest="probe_frames", type=int, default=1, help="frames whose radar keys are listed")
+    p.add_argument("--streams", action="store_true",
+                   help="also list every stream of the scene (destination, file, size) and, for .recbin files, the CAN / "
+                        "FlexRay message types, ids, counts, rates and payload samples (no signal decoding)")
+    p.add_argument("--around", type=float, default=None,
+                   help="with --streams: seconds from the first message; per message id, does the payload change within "
+                        "+-AROUND_WINDOW of it (what changed when the AEB / brake acted)")
+    p.add_argument("--around-window", dest="around_window", type=float, default=1.0, help="half window in seconds (1.0)")
     p.add_argument("--max_frames", type=int, default=None)
     p.add_argument("--sequences", default=None)
     p.add_argument("--allow_data_read_from_reference", action="store_true")
@@ -808,16 +954,24 @@ def probe_main(argv: list[str] | None = None) -> int:
     ref = reference_api()
     results = []
     for spec in specs:
+        res: dict[str, Any]
         try:
             res = probe_scene(spec, args, ref, frames=args.probe_frames)
         except SystemExit:
             raise
         except Exception as e:   # one broken scene must not hide the others
             res = {"scene_id": spec.scene_id, "error": f"{type(e).__name__}: {e}"}
+        if args.streams:
+            try:
+                res["streams"] = scene_streams(spec, around_s=args.around, around_window_s=args.around_window)
+            except SystemExit:
+                raise
+            except Exception as e:
+                res["streams_error"] = f"{type(e).__name__}: {e}"
         results.append(res)
         print(f"scene {spec.scene_id}: " + json.dumps(res, default=str), flush=True)
     print("GTDEBUG_SCENE_PROBE " + json.dumps({"scenes": results}, default=str), flush=True)
-    return 1 if any("error" in r for r in results) else 0
+    return 1 if any("error" in r or "streams_error" in r for r in results) else 0
 
 
 if __name__ == "__main__":

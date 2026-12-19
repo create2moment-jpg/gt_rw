@@ -50,6 +50,14 @@
 #   EVAL_RADAR_DEBUG  1 | a comma-separated field list = MI-T-01: also store the raw radar fields the model does not use
 #                     (s0.radar.debug; turns EVAL_POINTS on). The model input is unchanged.
 #                   Always one capture at a time (EVAL_PARALLEL=1, EVAL_WORKERS=0: the reference reader needs that).
+# AEB review clips (commands/58_aeb_overnight.sh sets these; ADR 0007 addendum, features/aeb_simulator.md):
+#   EVAL_AEB_CLIPS    1 = flight recorder with the aeb_activation trigger: the surrogate AEB runs online on the detections and the ego
+#                     motion; the camera images are kept only around an activation (EVAL_AEB_PRE_S / EVAL_AEB_POST_S seconds before /
+#                     after, default 4.0 / 1.5) at low resolution (EVAL_AEB_IMAGE_PX 480, EVAL_AEB_JPEG_Q 60); detections and ego motion
+#                     of EVERY frame stay (background level standard). The level defaults to standard instead of explain / detailed.
+#   EVAL_AEB_STAGE    fcw (default, a wide net) | partial | full: stage that opens a window
+#   EVAL_AEB_FPS      frame rate for the ring buffer size (default 15)
+#   EVAL_AEB_PROFILE  AEB profile of the trigger (default: default)
 . "$(dirname "$0")/_common.sh"
 use_model_python
 CONFIG="${EVAL_CONFIG:-sparse_detection_temporal_1v5r_loomy_trifocal}"
@@ -64,6 +72,7 @@ fi
 RUN_ID="${EVAL_RUN_ID:-eval_$(date +%Y%m%dT%H%M%S)}"
 if [ "${EVAL_DATA:-remote}" = scene ]; then _seq="${EVAL_SEQUENCES-}"; else _seq="${EVAL_SEQUENCES:-1}"; fi
 _level="${EVAL_LEVEL:-explain}"
+if [ "${EVAL_AEB_CLIPS:-0}" = "1" ] && [ -z "${EVAL_LEVEL:-}" ]; then _level=standard; fi
 if [ "${EVAL_DATA:-remote}" = scene ] && [ "$_level" = explain ]; then   # explain needs ground truth (matching, DN)
   echo "$(basename "$0"): level explain needs ground truth; a recording run uses detailed" >&2
   _level=detailed
@@ -138,6 +147,12 @@ if [ "${EVAL_REFERENCE_METRICS:-0}" = "1" ]; then
          "frame in one process, batch 1; EVAL_PARALLEL=${EVAL_PARALLEL:-auto} is ignored"
     EVAL_PARALLEL=1
   fi
+fi
+if [ "${EVAL_AEB_CLIPS:-0}" = "1" ]; then   # recorder windows decide where the (low-resolution) camera images are kept
+  set -- "$@" --recorder --trigger \
+    "aeb_activation:stage=${EVAL_AEB_STAGE:-fcw},pre_s=${EVAL_AEB_PRE_S:-4.0},post_s=${EVAL_AEB_POST_S:-1.5},fps=${EVAL_AEB_FPS:-15},profile=${EVAL_AEB_PROFILE:-default}" \
+    --image-max-px "${EVAL_AEB_IMAGE_PX:-480}" --image-jpeg-quality "${EVAL_AEB_JPEG_Q:-60}"
+  echo "AEB clips: recorder trigger aeb_activation (stage ${EVAL_AEB_STAGE:-fcw}, ${EVAL_AEB_PRE_S:-4.0} s before / ${EVAL_AEB_POST_S:-1.5} s after), images ${EVAL_AEB_IMAGE_PX:-480} px"
 fi
 CAPTURE_PARALLEL="${EVAL_PARALLEL:-auto}"
 CAPTURE_BATCH_MODE="${EVAL_BATCH_MODE:-auto}"

@@ -1,0 +1,28 @@
+"""Same-origin check for the POST routes of the aeb extensions (server.py calls an extension's ``request_guard`` before ``handle``).
+
+A mutating request from a browser carries an ``Origin`` header: if it is present it must be this server's own origin (the Host the
+request was sent to), so another site open in the same browser cannot post verdicts or start screenings. A request without Origin
+(curl, scripts, the tests) is not refused. On a loopback-bound server the Host must be a loopback name too (DNS rebinding). The
+global server rules are untouched; GET routes are never checked here. Not an extension: a helper of ``aeb.py`` and ``aeb_review.py``.
+"""
+from __future__ import annotations
+
+import re
+
+from ..store import Forbidden
+
+_LOOPBACK_HOST = re.compile(r"^(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$")
+LOOPBACK_BIND = ("127.0.0.1", "localhost", "::1", "[::1]")
+
+
+def same_origin_guard(app, method: str, headers, subject: str) -> None:
+    if method in ("GET", "HEAD", "OPTIONS"):
+        return
+    host = (headers.get("Host") or "").strip().lower()
+    if str(getattr(app, "bind_host", "127.0.0.1")) in LOOPBACK_BIND and host and not _LOOPBACK_HOST.match(host):
+        raise Forbidden(f"{subject} answers only on the loopback address (Host {host!r})")
+    origin = (headers.get("Origin") or "").strip()
+    if origin and origin.split("://", 1)[-1].lower() != host:       # "null" (a sandboxed frame) never matches either
+        raise Forbidden(f"cross-origin request refused (Origin {origin!r}) for {subject}")
+    if (headers.get("Sec-Fetch-Site") or "").strip().lower() == "cross-site":
+        raise Forbidden(f"cross-site request refused for {subject}")
