@@ -40,6 +40,9 @@ import { labelText } from '../../core/labels.js';
 import { toggleMaximize, releaseMaximize } from '../../core/maximize.js';
 import { stageHistory } from '../../core/stages.js';
 import { HealthWidget, HEALTH_CSS } from './player_health.js';
+import { createFp } from './player_fp.js';
+import { selectedKind } from './player_fp_logic.js';
+import { BoxesTable } from './player_fp_table.js';
 
 /** @typedef {import('../registry.js').AppContext} AppContext */
 /** @typedef {import('./player_logic.js').Cloud} Cloud */
@@ -135,11 +138,13 @@ export function mount(root, ctx) {
   /** @type {Map<string, {mask: Uint8Array, colors: Uint32Array, sizes: Uint8Array | null, scale: any, field: string}>} */
   let layers = new Map();
 
+  /** @type {{userMoved: () => void} | null} */
+  let fpHook = null;     // set once createFp ran (the BEV may report a view change before)
   const bev = new BevCanvas(bevHost, {
     onPick: (pick, ev) => onBevPick(pick, ev),
     tooltip: (p) => (bundle ? pickTooltip(bundle, p) : null),
     overlay: (c, bv) => drawBevPoints(c, bv),
-    onViewChange: (v) => { ts.bevView = v; },
+    onViewChange: (v) => { ts.bevView = v; if (fpHook) fpHook.userMoved(); },
     ariaLabel: 'Sensor points, bird’s-eye view',
   });
   if (ts.bevView) bev.setView(ts.bevView, { silent: true });
@@ -156,6 +161,11 @@ export function mount(root, ctx) {
   let bevGl = /** @type {boolean | null} */ (null);
   const health = new HealthWidget({ ctx, ts, chipHost: h('span'), host: healthHost, displayState: () => displayState() });
   const refreshHealth = rafCoalesce(() => health.refreshDisplay());
+  // FP analysis (player_fp.js, player_fp_table.js): focus on the selected box, FP navigation, why-FP, track history, boxes table
+  const fp = createFp({ ctx, ts, bev, orbit, bundle: () => bundle, bevExtent, refreshViews });
+  const boxTable = new BoxesTable({ ctx, ts, host: boxesHost, bundle: () => bundle, sensors: () => pointSensors(), onPick: (kind) => { selPoint = null; ts.lastPick = kind; } });
+  fpHook = fp;
+  body.insertBefore(fp.fpBar, main);
 
   // ------------------------------------------------------------------ loading
   const watcher = watchFrame(ctx, (b, signal) => { onFrame(b, signal); }, { tensors: false, reportsRender: true, onState: (st, err) => { viewState = st; overlay.set(st, err); } });
@@ -194,6 +204,8 @@ export function mount(root, ctx) {
         renderAll();
         drawNow(b);
         renderSideDefault();
+        fp.refreshFp();
+        fp.sync();
         return;
       }
       showNotice(null);
@@ -217,10 +229,12 @@ export function mount(root, ctx) {
         selectPoint(pendingSelect.sensor, pendingSelect.i);
         pendingSelect = null;
       } else if (selPoint) loadPointInspector();
-      else if (ctx.store.getState().selectedGt !== null || ctx.store.getState().selectedDet !== null) loadBoxInspector();
+      else if (ctx.store.getState().selectedGt !== null || ctx.store.getState().selectedDet !== null || ctx.store.getState().selectedTrack !== null) loadBoxInspector();
       else renderSideDefault();
       loadStats();
       loadBoxes();
+      fp.refreshFp();
+      fp.sync();
       prefetch(b);
     } catch (err) {
       if (isAbortError(err)) return;
@@ -750,6 +764,7 @@ export function mount(root, ctx) {
     if (p && p.type === 'point') { selectPoint(p.sensor, p.i); return; }
     selPoint = null;
     if (p && p.type === 'query') { applyPick(ctx, qOverlay ? qOverlay.qb : bundle, p); refreshViews(); bev.requestDraw(); return; }
+    if (p && (p.type === 'gt' || p.type === 'det')) ts.lastPick = p.type;
     applyPick(ctx, bundle, p && (p.type === 'gt' || p.type === 'det') ? p : null);
     if (!p) { renderSideDefault(); refreshViews(); bev.requestDraw(); }
   }
@@ -905,8 +920,9 @@ export function mount(root, ctx) {
       segmented([{ value: 'native', label: 'native' }, { value: 'rectified', label: 'rectified' }], String(settings.get('camera.view', 'native')),
         (v) => { settings.put({ 'camera.view': v }).catch((err) => ctx.bus.emit('toast', { kind: 'error', message: `camera.view: ${err.message}` })); }, 'Camera view: native cylinder image or rectified virtual pinhole'),
       h('span', { class: 'spacer' }),
-      h('button', { class: 'btn btn-ghost', title: 'Fit BEV (range: setting player.bev_range_m)', onclick: () => bev.fit(bevExtent()) }, labelText('fit', 'Fit')),
+      h('button', { class: 'btn btn-ghost', title: 'Fit BEV (range: setting player.bev_range_m); also leaves a focused box', onclick: () => fp.fit() }, labelText('fit', 'Fit')),
       h('button', { class: 'btn btn-ghost', title: 'Reset the 3D camera', onclick: () => orbit.reset() }, 'Reset 3D'),
+      fp.focusBar,
     );
   }
 
@@ -1036,9 +1052,14 @@ export function mount(root, ctx) {
   async function loadBoxInspector() {
     if (!bundle) return;
     const s = ctx.store.getState();
-    const kind = s.selectedGt !== null ? 'gt' : s.selectedDet !== null ? 'det' : null;
+    const kind = selectedKind(s, ts.lastPick);   // a click on a TP sets the det and its GT: the kind the user picked decides
     const id = kind === 'gt' ? s.selectedGt : s.selectedDet;
-    if (!kind || id === null) { renderSideDefault(); return; }
+    if (!kind || id === null) {
+      const tr = s.selectedTrack !== null ? fp.absentTrackCard(s.selectedTrack) : null;
+      if (tr) { if (inspectorCtl) inspectorCtl.abort(); clear(sideHost); sideHost.append(tr); return; }
+      renderSideDefault();
+      return;
+    }
     const signal = newInspectorSignal();
     clear(sideHost);
     sideHost.append(loading('Loading box statistics…'));
@@ -1094,7 +1115,7 @@ export function mount(root, ctx) {
       card('Derived', [rows(r.derived.filter((/** @type {any} */ f) => f.value !== null)), h('div', { class: 'section-title' }, 'Context'), kv(/** @type {any} */ (ctxRows)),
         h('div', { class: 'dim' }, `ground: ${r.ground}; ego: ${r.ego_motion ? `${fmtField(r.ego_motion.vx, 'm/s')} (${r.ego_motion.source})` : 'unknown'}`)], { kind: 'observation' }),
       card('Box', box ? kv([['GT', `gt ${box.id} ${box.class_name} · track ${box.track_id}`], ['velocity', `${fmtField(box.velocity?.[0])}, ${fmtField(box.velocity?.[1])} m/s`],
-        ['', h('button', { class: 'btn btn-ghost', onclick: () => { selPoint = null; applyPick(ctx, bundle, { type: 'gt', id: box.id }); } }, 'inspect box')]])
+        ['', h('button', { class: 'btn btn-ghost', onclick: () => { selPoint = null; ts.lastPick = 'gt'; applyPick(ctx, bundle, { type: 'gt', id: box.id }); } }, 'inspect box')]])
         : h('div', { class: 'dim' }, r.has_gt ? 'not inside any GT box' : 'no GT in this run'), { kind: 'observation', subtitle: r.in_det_box ? `inside a detection (score ${fmtField(r.det_score)})` : '' }),
       card(`Interpretation hints (${r.hints.length})`, hintsBlock(r.hints), { kind: 'hypothesis', subtitle: r.hint_label }),
     );
@@ -1124,7 +1145,8 @@ export function mount(root, ctx) {
         ['size', `${fmtField(st.length_m)} × ${fmtField(st.width_m)} × ${fmtField(st.height_m)} m`], ['bottom above ground', fmtField(st.box_bottom_hag_m, 'm')],
         st.score !== null && st.score !== undefined ? ['score', fmtField(st.score)] : ['track', st.track_id]]), { kind: 'observation' }),
       ...sens,
-      card(`Interpretation hints (${r.hints.length})`, hintsBlock(r.hints), { kind: 'hypothesis', subtitle: r.hint_label }),
+      ...fp.hintCards(r, hintsBlock),
+      fp.trackCard(r),
       st.sensors && Object.values(st.sensors).some((/** @type {any} */ x) => x.radar_attrs) ? h('button', { class: 'btn btn-ghost', title: 'Which radar attributes separate false positives from real objects', onclick: () => ctx.navigate('radar_attrs') }, 'Radar attributes tab →') : null,
       h('div', { class: 'dim' }, st.kind === 'gt' ? 'Radar gate: BEV box + 0.5 m, each point moved by -v_box·delta_t (scan time). Doppler e = v_r_og − v_box·u.' : 'Detection: same gates, detection velocity.'),
     );
@@ -1209,31 +1231,10 @@ export function mount(root, ctx) {
     return g;
   }
 
-  // ------------------------------------------------------------------ boxes table
-  let boxesCtl = /** @type {AbortController | null} */ (null);
+  // ------------------------------------------------------------------ boxes table (player_fp_table.js)
   function loadBoxes() {
-    clear(boxesHost);
-    if (!bundle || !clouds.size) return;
-    const kind = (bundle.frame.gt || []).length ? 'gt' : 'det';
-    if (boxesCtl) boxesCtl.abort();
-    boxesCtl = new AbortController();
-    const b = bundle;
-    apiGet(ctx, `/runs/${enc(b.run)}/frames/${enc(b.seq)}/${b.index}/boxes`, { kind, min_score: ctx.store.getState().filters.scoreThr }, { signal: boxesCtl.signal })
-      .then((r) => {
-        if (bundle !== b) return;
-        const s = ctx.store.getState();
-        const head = ['id', 'class', 'range m', 'speed', 'radar', 'raw gate', 'lidar', 'expected', 'obs/exp', 'RCS max', 'Doppler ok', kind === 'det' ? 'score' : 'track', 'hints'];
-        const rows = r.rows.map((/** @type {any} */ x) => h('tr', {
-          class: `clickable ${(kind === 'gt' ? s.selectedGt : s.selectedDet) === x.id ? 'row-active' : ''}`,
-          onclick: () => { selPoint = null; applyPick(ctx, bundle, { type: kind, id: x.id }); },
-        }, [x.id, x.class_name, fmtField(x.range_m), fmtField(x.speed_mps), x.radar_points ?? '—', x.radar_points_raw_gate ?? '—', x.lidar_points ?? '—',
-          fmtField(x.lidar_points_expected), fmtField(x.lidar_observed_ratio), fmtField(x.rcs_max), x.doppler_consistent_frac === null || x.doppler_consistent_frac === undefined ? '—' : `${Math.round(x.doppler_consistent_frac * 100)}%`,
-          kind === 'det' ? fmtField(x.score) : x.track_id, h('span', { title: x.hints.join('\n') }, x.hints.length ? `${x.hints.length}: ${x.hints.slice(0, 2).join(', ')}${x.hints.length > 2 ? '…' : ''}` : '')].map((c) => h('td', null, c))));
-        boxesHost.append(card(kind === 'gt' ? 'Point statistics per GT box' : 'Point statistics per detection (no GT in this frame)',
-          h('div', { class: 'player-table-wrap' }, h('table', { class: 'tbl compact clickable num-right' }, h('thead', null, h('tr', null, head.map((x) => h('th', null, x)))), h('tbody', null, rows))),
-          { kind: 'observation', subtitle: `${r.rows.length} boxes · hints are hypotheses` }));
-      })
-      .catch((err) => { if (!isAbortError(err)) boxesHost.append(errorBox(err)); });
+    if (!bundle || !clouds.size) { clear(boxesHost); return; }
+    boxTable.refresh();
   }
 
   // ------------------------------------------------------------------ store links
@@ -1241,11 +1242,12 @@ export function mount(root, ctx) {
     if (!bundle) return;
     refreshViews();
     const s = ctx.store.getState();
-    if (s.selectedGt !== null || s.selectedDet !== null) { selPoint = null; loadBoxInspector(); }
+    if (s.selectedGt !== null || s.selectedDet !== null || s.selectedTrack !== null) { selPoint = null; loadBoxInspector(); }
     else if (!selPoint) renderSideDefault();
     loadBoxes();
-  }, (s) => [s.selectedDet, s.selectedGt]));
-  disposers.push(ctx.store.subscribe(() => { if (bundle) { refreshViews(); bev.requestDraw(); } }, (s) => [s.filters.showGt, s.filters.showDet, s.filters.minScore, s.filters.classes, s.filters.statuses]));
+    fp.sync();
+  }, (s) => [s.selectedDet, s.selectedGt, s.selectedTrack]));
+  disposers.push(ctx.store.subscribe(() => { if (bundle) { refreshViews(); bev.requestDraw(); fp.refreshFp(); } }, (s) => [s.filters.showGt, s.filters.showDet, s.filters.minScore, s.filters.classes, s.filters.statuses]));
   disposers.push(ctx.store.subscribe(() => { if (bundle && ts.queries !== 'off') { refreshViews(); bev.requestDraw(); } }, (s) => [s.selectedQuery, s.layer]));
 
   renderToolbar();
@@ -1256,7 +1258,8 @@ export function mount(root, ctx) {
       watcher.dispose();
       disposers.forEach((d) => d());
       if (statsCtl) statsCtl.abort();
-      if (boxesCtl) boxesCtl.abort();
+      boxTable.destroy();
+      fp.destroy();
       if (inspectorCtl) inspectorCtl.abort();
       health.destroy();
       bev.destroy();

@@ -285,6 +285,8 @@ def sensor_health_check(run: Any) -> dict:
                            for w in s["worst"][:4])
     else:
         detail = f"every sensor present and plausible in {s['frames']} sampled frames"
+    if s.get("known"):      # documented findings (e.g. F-58): listed, not counted in the status
+        detail += "; known, not counted: " + ", ".join(f"{w['row']} {w.get('text') or w['title']} [{w['known']}]" for w in s["known"][:3])
     return check(f"real.{rid}.health", "real_data", f"{rid}: sensor health", s["status"],
                  f"{detail} [items: {c['fail']} fail, {c['warn']} warn, {c['ok']} ok]",
                  "Open the Sensor Player: Sensor health card (per-sensor rows, sequence strip)" if s["status"] != OK else None,

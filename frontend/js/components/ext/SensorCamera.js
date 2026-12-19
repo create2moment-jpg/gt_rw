@@ -7,7 +7,7 @@
  */
 import { toggleMaximize, releaseMaximize, isMaximized } from '../../core/maximize.js';
 import { h, rafCoalesce } from '../../core/util.js';
-import { palette } from '../../core/colors.js';
+import { palette, withAlpha } from '../../core/colors.js';
 import { cameraUV, projectBoxEdges, projectCylindrical, Z_MIN } from '../../core/geometry.js';
 import { nearestScreenPoint } from '../../tabs/ext/player_logic.js';
 import { PointSplatter } from './pointSplat.js';
@@ -500,6 +500,14 @@ export class SensorCamera {
       for (const run of runs) {
         ctx.moveTo(run[0][0], run[0][1]);
         for (let i = 1; i < run.length; i++) ctx.lineTo(run[i][0], run[i][1]);
+      }
+      if (b.selected) {          // the selected box stands out: a wide translucent halo under the solid outline
+        ctx.save();
+        ctx.setLineDash([]);
+        ctx.lineWidth = 7 / s;
+        ctx.strokeStyle = withAlpha(pal.select, 0.35);
+        ctx.stroke();
+        ctx.restore();
       }
       ctx.stroke();
       ctx.setLineDash([]);

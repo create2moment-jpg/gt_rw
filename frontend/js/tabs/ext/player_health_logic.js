@@ -29,15 +29,62 @@ export function statusColorVar(st) {
   return st === 'ok' ? '--ok' : st === 'warn' ? '--warn' : st === 'fail' ? '--err' : st === 'skip' ? '--below' : '--bg-2';
 }
 
+/**
+ * A documented finding (docs/ground_truth/11_findings.md, e.g. F-58) reported as its own item by the backend carries
+ * `known: "<id>"` (sensors/health.py). Only that flag counts, never the item's text, and never a `fail`: such items stay
+ * listed but do not light the badge. The backend already leaves them out of row status, counts and the sequence strip.
+ * @param {any} item
+ */
+export function knownFinding(item) {
+  return item && typeof item.known === 'string' && item.known && item.status !== 'fail' ? item.known : null;
+}
+
+/** Status of a row without its known items. @param {any} row */
+export function rowStatus(row) {
+  return worstStatus((row.items || []).filter((/** @type {any} */ i) => !knownFinding(i)).map((/** @type {any} */ i) => i.status));
+}
+
+/**
+ * Frame health without the known findings: {status, counts {ok, warn, fail}, known [{row, title, status, value, finding}]}.
+ * From the rows when the answer has them, else from the summary the backend computed (which already excludes them).
+ * @param {any} frame
+ */
+export function frameStatus(frame) {
+  const s = (frame && frame.summary) || {};
+  const counts = { ok: 0, warn: 0, fail: 0, ...(s.counts || {}) };
+  /** @type {Array<{row: string, title: string, status: string, value: any, finding: string}>} */
+  const known = [];
+  if (Array.isArray(frame && frame.rows)) {
+    counts.ok = counts.warn = counts.fail = 0;
+    const rs = [];
+    for (const r of frame.rows) {
+      const live = [];
+      for (const i of r.items || []) {
+        const f = knownFinding(i);
+        if (f) known.push({ row: r.id, title: i.title, status: i.status, value: i.value, finding: f });
+        else { counts[/** @type {'ok'} */ (i.status)] = (counts[/** @type {'ok'} */ (i.status)] || 0) + 1; live.push(i.status); }
+      }
+      rs.push(worstStatus(live));
+    }
+    return { status: worstStatus(rs), counts, known };
+  }
+  for (const w of s.known || []) known.push({ row: w.row, title: w.title, status: w.status, value: w.value, finding: w.known });
+  return { status: s.status || (counts.fail ? 'fail' : counts.warn ? 'warn' : 'ok'), counts, known };
+}
+
 /** Header chip: {status, text, title} from the frame health (and the sequence summary when loaded). @param {any} frame @param {any} [seq] */
 export function chipState(frame, seq) {
   if (!frame) return { status: 'none', text: 'health …', title: 'Sensor health: loading' };
-  const s = frame.summary || {};
-  const c = s.counts || { ok: 0, warn: 0, fail: 0 };
-  const bad = (s.worst || []).slice(0, 4).map((/** @type {any} */ w) => `${w.status.toUpperCase()} ${w.row} · ${w.title}: ${fmtValue(w.value)}`);
-  const seqLine = seq && seq.summary ? `sequence: ${seq.summary.counts.fail} fail / ${seq.summary.counts.warn} warn cells over ${seq.frames.length} frames` : '';
-  const text = s.status === 'ok' ? 'health ok' : `${c.fail ? c.fail + ' fail' : ''}${c.fail && c.warn ? ' · ' : ''}${c.warn ? c.warn + ' warn' : ''}`;
-  return { status: s.status || 'none', text, title: ['Sensor health of this frame (data, not display)', ...bad, seqLine].filter(Boolean).join('\n') };
+  const s = frameStatus(frame);
+  const c = s.counts;
+  const bad = ((frame.summary || {}).worst || []).slice(0, 4)
+    .map((/** @type {any} */ w) => `${w.status.toUpperCase()} ${w.row} · ${w.title}: ${fmtValue(w.value)}`);
+  const known = s.known.map((k) => `KNOWN ${k.finding} ${k.row} · ${k.title}: ${fmtValue(k.value)} (listed, not counted)`);
+  const kn = seq && seq.summary && Array.isArray(seq.summary.known) ? seq.summary.known : [];
+  const seqLine = seq && seq.summary ? `sequence: ${seq.summary.counts.fail} fail / ${seq.summary.counts.warn} warn cells over ${seq.frames.length} frames${kn.length ? ` (known, not counted: ${kn.map((/** @type {any} */ k) => `${k.known} ${k.row} in ${k.frames} frames`).join(', ')})` : ''}` : '';
+  const nKnown = s.known.length ? ` · ${s.known.length} known` : '';
+  const text = s.status === 'ok' ? `health ok${nKnown}` : `${c.fail ? c.fail + ' fail' : ''}${c.fail && c.warn ? ' · ' : ''}${c.warn ? c.warn + ' warn' : ''}${nKnown}`;
+  return { status: s.status || 'none', text, title: ['Sensor health of this frame (data, not display)', ...bad, ...known, seqLine].filter(Boolean).join('\n') };
 }
 
 /** @param {any} v */

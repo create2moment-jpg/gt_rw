@@ -46,7 +46,8 @@ Hints are **hypotheses** (labelled so everywhere), never classifications.
    - **Click a point** (any view) → inspector: raw fields, derived quantities, context (lidar support, static boundary, blooming neighbours, ...), GT box, hints with physics, how to distinguish, evidence values and the cited doc section. Synthetic runs also show the simulated "truth" of the point.
    - **Click a box** (view or table) → point statistics per sensor, Doppler consistency (e = v_r_og − v_box·u), expected vs observed lidar points, box hints.
    - **Statistics:** histogram of any field and scatter of any two (presets: Doppler vs azimuth with the static-world curve per radar, v_r_og vs azimuth, RCS vs range by class, SNR vs range, ego residual vs sensor azimuth, radar z vs range, lidar intensity / height vs range); group by class, radar id or synthetic tag; scope frame or sequence. Click a scatter point to inspect it (jumps to its frame).
-   - **Boxes table:** per GT box (or per detection when the frame has no GT).
+   - **Boxes table:** per GT box or per detection (toggle on the card; default: detections when a detection is selected or the frame has no GT). Status column (TP / FP / below; GT: TP / FN), sortable, FP first, status filter, a compare row (the selected detection against the median of the TP boxes of its class in the frame; clearly lower values are marked) and a note under the table when a column is empty and why (GT of real runs carries no velocity: speed and Doppler ok need it; the lidar spec has no `resolution` in the manifest: expected and obs/exp need it).
+   - **Analysing a specific false positive** (see below): Focus, FP navigation, "Why might this be FP?", track history.
    - **Queries on the sensor data** (toolbar *queries*: off / decoded / Queries filter / all; model captures): the
      query slots drawn above the points in BEV, in 3D and projected into the camera images, coloured by slot group
      (learned / memory / radar). *decoded* = the slots that became detections; *Queries filter* = exactly the slots the
@@ -55,6 +56,13 @@ Hints are **hypotheses** (labelled so everywhere), never classifications.
      Queries / Sampling Microscope). The camera bar has a *queries* switch for the images.
      A model capture without point clouds still opens here (cameras, boxes, queries); for the real points capture
      with *Keep point clouds* (Evaluate a checkpoint, `EVAL_POINTS=1`, `run_capture --sensor-points`).
+
+## Analysing a specific false positive
+- **Focus** (toolbar; setting `player.focus.auto`, default on): selecting a det / GT box (click, table row, or a link with `det=` / `gt=`) centres and zooms BEV and 3D on it (view = 3x the longer box side, at least 15 m); the camera views outline the selected box with a halo. While focused, stepping frames keeps the box centred. **Fit**, or clearing the selection (Esc), returns to the full view.
+- **FP navigation** (bar above the views): previous / next frame of the sequence with a detection FP (then the following sequences, up to 8 per click), and a strip with FP marks per frame (click to jump). The class chips, minimum score and status chips of the filter bar apply; the score threshold and match distance are the global ones. Needs labelled GT (no FP status without it). Backend: `runs/{run}/fp/{seq}`.
+- **Why might this be FP?** (box card of an FP detection): the detection hypotheses of the frame analysis (localisation, temporal carry-over, ...) and the sensor hints of the knowledge base in one card; no new taxonomy. Hints added for weakly supported detections: `B-DET-WEAK-SUPPORT` (observed / expected lidar below 0.3 with at most 2 radar points, and at least 1 lidar point; with no lidar points `R-B-DET-GHOST-FP` / `L-B-DET-NO-LIDAR` already say it) and `R-B-DOPPLER-INCONSISTENT-FEW` (1-2 radar points whose Doppler disagrees with the box velocity by more than 3 m/s). The older rules stay strict (`B-DET-NO-SUPPORT` needs 0 radar and 0 lidar points, `R-B-DET-GHOST-FP` 0 lidar points, `R-B-DOPPLER-INCONSISTENT` at least 3 radar points). Thresholds live in the knowledge base; the hit rates (see the test for the current numbers) were measured **on the synthetic run only, whose FPs are planted phantoms: this is a regression guard against false hits on TPs, not a validation of the rules on real data**. `tests/backend/test_player_fp.py` keeps the TP false-hit rate below 2 %. Note that `doppler_*` in the box context comes from the **first radar** only, so `R-B-DOPPLER-INCONSISTENT-FEW` (and the existing Doppler box rules) judge that radar
+- **Track history** (box card of a tracked detection): per frame of the sequence for its `track_id`: status, score, lidar and radar points, obs/exp, Doppler ok; click a frame to jump (the selection follows the track); a link opens the radar attributes tab (track view). Backend: `runs/{run}/track/{seq}?track=&frame=&max_frames=60` (window of at most 200 frames around the current one, one cached row per frame, guard pacing).
+- Known findings in the sensor health: an item that cites a known finding (F-58, lidar `delta_t` all-NaN) stays listed with a "known" mark but does not count in the health badge. This applies to every lidar run, not only Loomy-loaded ones: a capture that newly breaks lidar `delta_t` would also show only as "known" (the item stays listed).
 
 ## What it needs
 - Schema 1.2 sensor tensors `s0.<sensor>.points` and `manifest.model.sensors` (`schemas/README.md`, "Schema 1.2: sensor data"). Runs without sensors show an explanation; mock mode (`?mock=1`) has no player routes.
@@ -65,13 +73,13 @@ Hints are **hypotheses** (labelled so everywhere), never classifications.
 ## Pieces
 | Piece | Path |
 |---|---|
-| Backend extension (routes) | `backend/gtdebug_backend/ext/player.py` |
+| Backend extension (routes) | `backend/gtdebug_backend/ext/player.py` (+ `sensors/track_history.py`: track history and FP frames) |
 | Points, derived quantities, statistics, hint engine | `backend/gtdebug_backend/sensors/` |
-| Hint knowledge base (83 cited entries) | `knowledge/sensor_hints.json` (sources: `docs/sensors/radar.md`, `lidar.md`, `camera.md`, `IDEAS.md`, `docs/architecture/SENSOR_EXPLORER_DESIGN.md`) |
-| Frontend tab and components | `frontend/js/tabs/ext/player.js`, `player_logic.js`, `frontend/js/components/ext/` (OrbitView, SensorCamera, ScatterPlot, pointSplat) |
+| Hint knowledge base (85 cited entries) | `knowledge/sensor_hints.json` (sources: `docs/sensors/radar.md`, `lidar.md`, `camera.md`, `IDEAS.md`, `docs/architecture/SENSOR_EXPLORER_DESIGN.md`) |
+| Frontend tab and components | `frontend/js/tabs/ext/player.js`, `player_logic.js`, FP analysis `player_fp.js` / `player_fp_logic.js` / `player_fp_table.js`, `frontend/js/components/ext/` (OrbitView, SensorCamera, ScatterPlot, pointSplat) |
 | Synthetic sensor simulation | `tools/synth/make_synthetic_run.py` (`--sensors`, `--no-gt`, `--lidar-dtype`) |
 | Capture `--no-model` | `adapters/capture/gtdebug_capture/sensor_export.py` (+ flag in `run_capture.py`) |
-| Tests | `tests/backend/test_player.py`, `tests/capture/test_sensor_export.py`, `tests/frontend/test_player.js` |
+| Tests | `tests/backend/test_player.py`, `tests/backend/test_player_fp.py`, `tests/capture/test_sensor_export.py`, `tests/frontend/test_player.js`, `tests/frontend/test_player_fp.js` |
 
 ## Limits
 - **Real data not yet seen.** `export_main` (torch, Loomy batches) is written against the reference code and has not run; batch layout (`InputDataId.RADAR` → `RadarPointCloudData(point_cloud, point_features)`) is from `check_lidar_nan.py` / the loaders. The integration patch (`integration_package/`) has not been rebuilt with the new module.

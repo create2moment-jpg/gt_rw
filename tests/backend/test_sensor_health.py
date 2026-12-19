@@ -188,12 +188,38 @@ class CraftedHealthTests(unittest.TestCase):
         self.assertEqual(items(rows_by_id(SH.frame_health(self.G, SEQ, 2))["lidar"])["points"]["status"], "ok")
 
     def test_lidar_delta_t_all_nan_is_f58(self):
-        f = items(rows_by_id(SH.frame_health(self.G, SEQ, 8))["lidar"])["fields"]
+        res = SH.frame_health(self.G, SEQ, 8)
+        lid = rows_by_id(res)["lidar"]
+        f = items(lid)["fields_f58"]
         self.assertEqual(f["status"], "warn")
+        self.assertEqual(f["known"], "F-58")                       # a structural flag on its own item
         self.assertIn("delta_t all-NaN (F-58)", f["value"])
-        self.assertIn("F-58", f["hint"])
+        self.assertEqual(items(lid)["fields"]["status"], "ok")     # the fields item itself stays clean
+        self.assertEqual(lid["status"], "ok")                      # known: listed, not counted
+        self.assertEqual(res["summary"]["known"][0]["known"], "F-58")
+        self.assertEqual(res["summary"]["counts"]["warn"], 0)
+        self.assertFalse(any(w["row"] == "lidar" for w in res["summary"]["worst"]))
         clean = items(rows_by_id(SH.frame_health(self.G, SEQ, 7))["lidar"])["fields"]
         self.assertEqual(clean["status"], "ok", clean)
+
+    def test_known_finding_never_hides_a_real_failure(self):
+        """x NaN in the same lidar cloud as the F-58 pattern: the failure is its own live item, F-58 stays separate."""
+        e = {"k": 1000, "fields": {
+            "x": {"nan": 50, "inf": 0, "const": False, "min": 0.0}, "delta_t": {"nan": 1000, "inf": 0, "const": False, "min": 0.0}}}
+        its = SH._fields_item("lidar", "lidar", e)
+        by = {i["id"]: i for i in its}
+        self.assertEqual(by["fields"]["status"], "fail")
+        self.assertIn("x 5.0% NaN", by["fields"]["value"])
+        self.assertNotIn("F-58", by["fields"]["value"])
+        self.assertEqual(by["fields_f58"]["known"], "F-58")
+        self.assertIsNone(by["fields"].get("known"))
+        row = {"id": "lidar", "items": its}
+        s = SH.summarize([dict(row, status=SH.worst(i["status"] for i in SH._live(its)))])
+        self.assertEqual(s["status"], "fail")
+        self.assertEqual(s["counts"]["fail"], 1)
+        self.assertEqual(len(s["known"]), 1)
+        # a non-lidar all-NaN model field is NOT a known finding
+        self.assertIsNone(next(i for i in SH._fields_item("radar", "radar", {"k": 10, "fields": {"rcs": {"nan": 10, "inf": 0, "const": False, "min": 0}}}) if i["id"] == "fields").get("known"))
 
     def test_gt_run_rows(self):
         res = SH.frame_health(self.G, SEQ, 2)
@@ -306,9 +332,10 @@ class RealBundleHealthTests(unittest.TestCase):
     def test_frame_items(self):
         res = SH.frame_health(self.R, self.seq, self.R.seq_frames[self.seq][0])
         rows = rows_by_id(res)
-        f = items(rows["lidar"])["fields"]
+        f = items(rows["lidar"])["fields_f58"]
         self.assertEqual(f["status"], "warn")
         self.assertIn("delta_t all-NaN (F-58)", f["value"])        # F-58 as exported
+        self.assertEqual(f["known"], "F-58")
         lid = items(rows["lidar"])
         self.assertEqual(lid["points"]["status"], "ok")
         self.assertEqual(lid["time_offset"]["status"], "ok")
@@ -324,14 +351,16 @@ class RealBundleHealthTests(unittest.TestCase):
             self.assertEqual(r["time_offset"]["status"], "ok")
         self.assertEqual(rows["ego"]["status"], "ok")
         self.assertEqual(rows["gt"]["status"], "ok")
-        self.assertEqual(res["summary"]["status"], "warn")
-        self.assertEqual(res["summary"]["worst"][0]["row"], "lidar")
+        self.assertEqual(res["summary"]["status"], "ok")           # F-58 is known: listed, not counted
+        self.assertEqual(res["summary"]["known"][0]["row"], "lidar")
+        self.assertEqual(rows["lidar"]["status"], "ok")
 
     def test_sequence(self):
         res = SH.sequence_health(self.R, self.seq)
         ids = [r["id"] for r in res["rows"]]
-        self.assertEqual(res["cells"][ids.index("lidar")], [1] * len(res["frames"]))
-        self.assertEqual(res["summary"]["worst"][0]["row"], "lidar")
+        self.assertEqual(res["cells"][ids.index("lidar")], [0] * len(res["frames"]))     # known F-58: strip cell stays ok
+        self.assertEqual(res["summary"]["known"][0]["known"], "F-58")
+        self.assertEqual(res["summary"]["known"][0]["frames"], len(res["frames"]))
         self.assertEqual(res["summary"]["counts"]["fail"], 0)
 
     def test_diagnostics_summary(self):

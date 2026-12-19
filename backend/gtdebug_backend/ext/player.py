@@ -7,6 +7,9 @@ Routes (GET, under /api/x/player/):
   runs/{run}/sensors                            sensor specs (manifest.model.sensors + discovered), counts, has_gt
   runs/{run}/health                             [seq, frame]  sensor health of one frame (rows, items, summary)
   runs/{run}/health/sequence                    [seq, max_frames]  per-frame status strip per sensor + summary
+  runs/{run}/track/{seq}                        track=<id> [frame, max_frames=60, score_thr, dist_thr]  per-frame evidence of
+                                                a detection track (score, TP/FP, points, obs/exp, Doppler ok)
+  runs/{run}/fp/{seq}                           [score_thr, dist_thr]  frames of the sequence with FP detections
   runs/{run}/frames/{seq}/{i}/summary           per-sensor counts, ego motion, ground model, static boundary
   runs/{run}/frames/{seq}/{i}/points            [sensor, format=bin|json, derived=1, fields=a,b, max=N]
         bin:  b"GTPC" + u32 header length + JSON header + float32 columns (column-major [C][K], NaN = missing)
@@ -132,6 +135,8 @@ def _handle(app, method: str, parts: list[str], query: dict, body: bytes | None)
             return _sensors(run)
         if rest[0] == "health" and len(rest) <= 2:
             return _health(run, rest[1:], query)
+        if rest[0] in ("track", "fp") and len(rest) == 2:
+            return _track_or_fp(run, rest[0], rest[1], query)
         if rest[0] == "frames" and len(rest) >= 4:
             seq, index = rest[1], _index(rest[2])
             run.check_frame(seq, index)
@@ -175,6 +180,20 @@ def _health(run, tail: list[str], q: dict) -> dict:
     fr = _q(q, "frame")
     index = _index(str(fr)) if fr not in (None, "") else run.seq_frames[seq][0]
     return SH.frame_health(run, seq, index)
+
+
+def _track_or_fp(run, what: str, seq: str, q: dict) -> dict:
+    """FP analysis (sensors/track_history.py): a detection track over the sequence, or the frames with FPs."""
+    from ..analysis import params_from_query
+    from ..sensors import track_history as TH
+    if seq not in run.seq_frames:
+        raise NotFound(f"run {run.key!r}: unknown sequence {seq!r}")
+    p = params_from_query({k: str(_q(q, k)) for k in ("score_thr", "dist_thr") if _q(q, k) not in (None, "")}, run.key)
+    if what == "fp":
+        return TH.fp_frames(run, seq, p)
+    track = _qi(q, "track", -1, -1)
+    frame = _qi(q, "frame", run.seq_frames[seq][0] if run.seq_frames[seq] else 0, 0)
+    return TH.track_history(run, seq, track, frame, p, _qi(q, "max_frames", TH.DEFAULT_FRAMES, 1, TH.MAX_FRAMES))
 
 
 def _hints(app, q: dict) -> dict:

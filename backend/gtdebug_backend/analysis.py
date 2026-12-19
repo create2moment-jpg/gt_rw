@@ -131,6 +131,11 @@ def _run_labelled(run: Run) -> bool:
     return run_has_gt(run)
 
 
+def run_labelled(run: Run) -> bool:
+    """False for runs without labels (online recordings, no-GT captures): TP / FP status is not evidence there."""
+    return _run_labelled(run)
+
+
 def analyze_frame(run: Run, seq: str, index: int, p: Params) -> dict:
     return run.analysis_cache.get(("analysis", seq, index) + p.key(), lambda: _analyze(run, seq, index, p))
 

@@ -124,8 +124,18 @@ def _r(x: float | None, nd: int = 3) -> float | None:
     return None if x is None or not math.isfinite(x) else round(x, nd)
 
 
-def item(iid: str, title: str, status: str, value: Any, expected: Any = None, hint: str | None = None) -> dict:
-    return {"id": iid, "title": title, "status": status, "value": value, "expected": expected, "hint": hint}
+def item(iid: str, title: str, status: str, value: Any, expected: Any = None, hint: str | None = None,
+         known: str | None = None) -> dict:
+    """``known`` = id of a documented finding (docs/ground_truth/11_findings.md) this item reports on its own: it stays
+    listed but does not count in row status, summaries or the sequence strip (a structural flag, never matched on text)."""
+    out = {"id": iid, "title": title, "status": status, "value": value, "expected": expected, "hint": hint}
+    if known:
+        out["known"] = known
+    return out
+
+
+def _live(items: list[dict]) -> list[dict]:
+    return [i for i in items if not i.get("known")]
 
 
 # ================================================================================================ images
@@ -595,9 +605,12 @@ def _offset_item(off: float | None, src: str | None, cfg: dict) -> dict:
                 (f"{src}; outside the sync window" if st == FAIL else f"{src}; large offset" if st == WARN else src))
 
 
-def _fields_item(sid: str, kind: str, e: dict) -> dict:
+def _fields_item(sid: str, kind: str, e: dict) -> list[dict]:
+    """The fields item, plus a separate ``known`` item for F-58 (lidar delta_t all-NaN) so that a real problem in the
+    same sensor (x NaN, constant intensity, ...) is never hidden together with it."""
     k = e["k"]
     fails, warns, notes = [], [], []
+    known: list[dict] = []
     for name, st in (e.get("fields") or {}).items():
         if not k:
             break
@@ -605,8 +618,12 @@ def _fields_item(sid: str, kind: str, e: dict) -> dict:
             label = f"{name} all-NaN"
             if name in ("x", "y", "z"):
                 fails.append(label)
+            elif name in MODEL_FIELDS and kind == "lidar" and name == "delta_t":
+                known.append(item("fields_f58", "Known finding F-58: lidar delta_t", WARN, f"{label} (F-58)", "finite delta_t",
+                                  "F-58: the Loomy GT loader fills lidar delta_t with NaN (np.full_like(nan) on the uint intensity); "
+                                  "NaN-sensitive consumers drop or mis-normalise it (docs/ground_truth/11_findings.md)", known="F-58"))
             elif name in MODEL_FIELDS:
-                warns.append(label + (" (F-58)" if kind == "lidar" and name == "delta_t" else ""))
+                warns.append(label)
             else:
                 notes.append(label)
             continue
@@ -626,15 +643,12 @@ def _fields_item(sid: str, kind: str, e: dict) -> dict:
     st = FAIL if fails else WARN if warns else OK
     parts = fails + warns + notes
     hint = None
-    if any("F-58" in w for w in warns):
-        hint = ("F-58: the Loomy GT loader fills lidar delta_t with NaN (np.full_like(nan) on the uint intensity); "
-                "NaN-sensitive consumers drop or mis-normalise it (docs/ground_truth/11_findings.md)")
-    elif fails:
+    if fails:
         hint = "positions missing: the points cannot be placed"
     elif notes and not warns:
         hint = "fields the model does not consume are all-NaN / constant (e.g. absent in this radar generation)"
-    return item("fields", "NaN / inf / constant fields", st, "; ".join(parts) if parts else "all finite",
-                "finite, non-constant model fields", hint)
+    return [item("fields", "NaN / inf / constant fields", st, "; ".join(parts) if parts else "all finite",
+                 "finite, non-constant model fields", hint), *known]
 
 
 def _oor_item(kind: str, e: dict) -> dict:
@@ -671,7 +685,7 @@ def evaluate(run: Run, seq: str, index: int, raw: dict, base: dict, cfg: dict) -
         else:
             items.append(_count_item("points", "point count", e["k"], med, cfg))
             items.append(_offset_item(e.get("time_offset_ms"), e.get("time_src"), cfg))
-            items.append(_fields_item(sid, s["kind"], e))
+            items.extend(_fields_item(sid, s["kind"], e))
             items.append(_oor_item(s["kind"], e))
         rows.append({"id": sid, "kind": s["kind"], "label": sid, "items": items, "present": bool(e["present"]),
                      "captured": bool(e["present"] or not raw.get("background"))})
@@ -771,7 +785,7 @@ def evaluate(run: Run, seq: str, index: int, raw: dict, base: dict, cfg: dict) -
         gi = item("present", "GT boxes", OK, "no-GT run", None, "the run carries no labels")
     rows.append({"id": "gt", "kind": "gt", "label": "ground truth", "items": [gi], "present": bool(g["n"])})
     for r in rows:
-        r["status"] = worst(i["status"] for i in r["items"])
+        r["status"] = worst(i["status"] for i in _live(r["items"]))
     return rows
 
 
@@ -838,14 +852,19 @@ def run_has_gt_cached(run: Run) -> bool:
 def summarize(rows: list[dict]) -> dict:
     counts = {OK: 0, WARN: 0, FAIL: 0}
     bad = []
+    known = []
     for r in rows:
         for it in r["items"]:
+            if it.get("known"):         # listed, never counted
+                known.append({"row": r["id"], "item": it["id"], "title": it["title"], "status": it["status"],
+                              "value": it["value"], "hint": it["hint"], "known": it["known"]})
+                continue
             counts[it["status"]] += 1
             if it["status"] != OK:
                 bad.append({"row": r["id"], "item": it["id"], "title": it["title"], "status": it["status"],
                             "value": it["value"], "hint": it["hint"]})
     bad.sort(key=lambda x: -_RANK[x["status"]])
-    return {"status": worst(r["status"] for r in rows), "counts": counts, "worst": bad[:10]}
+    return {"status": worst(r["status"] for r in rows), "counts": counts, "worst": bad[:10], "known": known}
 
 
 # ================================================================================================ routes
@@ -890,6 +909,7 @@ def sequence_health(run: Run, seq: str, max_frames: int | None = None) -> dict:
         cells: list[list[int]] = []
         reasons: dict[str, dict[str, str]] = {}
         agg: dict[tuple, dict] = {}
+        known_agg: dict[tuple, dict] = {}
         for n, i in enumerate(frames):
             pace(frames=f"{seq}#{i}")
             rows = evaluate(run, seq, i, measure_frame(run, seq, i), base, cfg)
@@ -899,8 +919,13 @@ def sequence_health(run: Run, seq: str, max_frames: int | None = None) -> dict:
                     order.append({k: r[k] for k in ("id", "kind", "label") if k in r} | ({"parent": r["parent"]} if "parent" in r else {}))
                     cells.append([-1] * len(frames))
                 cells[pos[r["id"]]][n] = CODE[r["status"]] if r.get("captured", True) else SKIP
+                for it in r["items"]:
+                    if it.get("known"):
+                        a = known_agg.setdefault((r["id"], it["id"]), {"row": r["id"], "item": it["id"], "title": it["title"],
+                                                                      "known": it["known"], "frames": 0, "text": f"{it['title']}: {it['value']}"[:120]})
+                        a["frames"] += 1
                 if r["status"] != OK:
-                    bad = [it for it in r["items"] if it["status"] != OK]
+                    bad = [it for it in _live(r["items"]) if it["status"] != OK]
                     reasons.setdefault(r["id"], {})[str(i)] = "; ".join(_short(it) for it in bad)[:240]
                     for it in bad:
                         a = agg.setdefault((r["id"], it["id"], it["status"]),
@@ -915,7 +940,8 @@ def sequence_health(run: Run, seq: str, max_frames: int | None = None) -> dict:
         st = FAIL if counts[FAIL] else WARN if counts[WARN] else OK
         return {"run": run.key, "seq": seq, "frames": frames, "total_frames": len(idxs), "stride": step,
                 "rows": order, "cells": cells, "reasons": reasons,
-                "summary": {"status": st, "counts": counts, "per_row": per_row, "worst": top[:12]}, "config": cfg}
+                "summary": {"status": st, "counts": counts, "per_row": per_row, "worst": top[:12],
+                            "known": sorted(known_agg.values(), key=lambda a: -a["frames"])}, "config": cfg}
 
     return SEQ_CACHE.get(key, build)
 
@@ -924,6 +950,7 @@ def run_summary(run: Run, max_frames: int = 20, max_seqs: int = 3) -> dict:
     """Compact run-level summary (Diagnostics tab): the sequences' worst items, sampled."""
     seqs = [s for s, i in run.seq_frames.items() if i][:max_seqs]
     worst_items: dict[tuple, dict] = {}
+    known_items: dict[tuple, dict] = {}
     frames = 0
     counts = {OK: 0, WARN: 0, FAIL: 0}
     for s in seqs:
@@ -935,6 +962,9 @@ def run_summary(run: Run, max_frames: int = 20, max_seqs: int = 3) -> dict:
             a = worst_items.setdefault((w["row"], w["item"], w["status"]), dict(w, frames=0, seqs=[]))
             a["frames"] += w["frames"]
             a["seqs"].append(s)
+        for w in r["summary"].get("known", []):
+            a = known_items.setdefault((w["row"], w["item"]), dict(w, frames=0))
+            a["frames"] += w["frames"]
     top = sorted(worst_items.values(), key=lambda a: (-_RANK[a["status"]], -a["frames"]))
     return {"status": FAIL if counts[FAIL] else WARN if counts[WARN] else OK, "counts": counts, "frames": frames,
-            "sequences": len(seqs), "worst": top[:8]}
+            "sequences": len(seqs), "worst": top[:8], "known": sorted(known_items.values(), key=lambda a: -a["frames"])}

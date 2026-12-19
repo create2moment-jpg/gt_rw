@@ -11,7 +11,7 @@
  */
 import { h, clear, isAbortError } from '../../core/util.js';
 import { labelText } from '../../core/labels.js';
-import { chipState, stripModel, cellWidth, colAt, statusColorVar, displayAccounting, stagesLine, fmtValue } from './player_health_logic.js';
+import { chipState, frameStatus, knownFinding, rowStatus, stripModel, cellWidth, colAt, statusColorVar, displayAccounting, stagesLine, fmtValue } from './player_health_logic.js';
 
 const API = '/api/x/player';
 const enc = encodeURIComponent;
@@ -126,11 +126,11 @@ export class HealthWidget {
     const open = !!this.ts.health.open;
     this.head.setAttribute('aria-expanded', String(open));
     clear(this.head);
-    const s = this.frame && this.frame.summary;
+    const s = this.frame && this.frame.summary ? frameStatus(this.frame) : null;
     this.head.append(h('span', { class: 'health-caret' }, open ? '▾' : '▸'),
       h('span', { class: 'diag-dot', 'data-status': this.error ? 'fail' : s ? s.status : 'none' }),
       h('b', null, labelText('sensor-health', 'Sensor health')), h('span', { class: 'dim' }, ' + '), h('b', null, labelText('display-health', 'Display health')),
-      h('span', { class: 'dim health-head-sub' }, s ? ` · ${s.counts.fail} fail · ${s.counts.warn} warn · ${s.counts.ok} ok items in this frame` : this.error ? ' · failed' : ' · loading'));
+      h('span', { class: 'dim health-head-sub' }, s ? ` · ${s.counts.fail} fail · ${s.counts.warn} warn · ${s.counts.ok} ok items in this frame${s.known.length ? ` · ${s.known.length} known (listed, not counted)` : ''}` : this.error ? ' · failed' : ' · loading'));
     clear(this.body);
     this.body.hidden = !open;
     if (!open) return;
@@ -151,11 +151,13 @@ export class HealthWidget {
     for (const r of f.rows) {
       const bad = r.items.filter((/** @type {any} */ i) => i.status !== 'ok');
       const shown = bad.length ? bad : r.items.slice(0, 1);
-      tbody.append(h('tr', { class: `health-row st-${r.status} ${r.parent ? 'health-sub' : ''}` },
-        h('td', null, h('span', { class: 'diag-dot', 'data-status': r.status })),
+      const rst = rowStatus(r);          // known findings (e.g. F-58) stay listed but do not light the row
+      tbody.append(h('tr', { class: `health-row st-${rst} ${r.parent ? 'health-sub' : ''}` },
+        h('td', null, h('span', { class: 'diag-dot', 'data-status': rst })),
         h('td', { class: 'mono' }, labelText(KIND_EMOJI[r.kind] || '', r.parent ? `↳ ${r.label}` : r.label)),
         h('td', null, shown.map((/** @type {any} */ i) => h('div', { title: `${i.title}: ${fmtValue(i.value)}\nexpected: ${fmtValue(i.expected)}${i.hint ? '\n' + i.hint : ''}` },
-          h('span', { class: `health-item st-${i.status}` }, i.title), ': ', fmtValue(i.value),
+          h('span', { class: `health-item st-${knownFinding(i) ? 'known' : i.status}` }, i.title), ': ', fmtValue(i.value),
+          knownFinding(i) ? h('span', { class: 'badge badge-neutral', title: 'a known finding (docs/ground_truth/11_findings.md): listed, not counted in the badge' }, `known ${knownFinding(i)}`) : null,
           i.expected !== null && i.expected !== undefined && i.status !== 'ok' ? h('span', { class: 'dim' }, ` (expected ${fmtValue(i.expected)})`) : null,
           i.hint && i.status !== 'ok' ? h('div', { class: 'dim health-hint' }, i.hint) : null))),
         h('td', { class: 'dim health-okcount' }, `${r.items.length - bad.length}/${r.items.length} ok`)));

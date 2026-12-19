@@ -41,6 +41,8 @@ def classify(method: str, segs: list[str], q: dict) -> tuple[str, int | None, st
             if a[-1] == "points":
                 mx = _int(q.get("max"))
                 return "frame_points", (mx * 16 * 4 if mx else None), label
+            if len(a) >= 5 and a[2] == "runs" and a[4] in ("track", "fp"):   # a window / a whole sequence of frames
+                return "aggregate", None, label
             if q.get("scope") in ("sequence", "seq", "run"):
                 return "aggregate", None, label
             return "interactive", None, label
