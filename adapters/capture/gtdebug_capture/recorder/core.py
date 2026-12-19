@@ -105,6 +105,19 @@ class FlightRecorder:
         self._current = -1
 
     # -- feeding ---------------------------------------------------------------------------------------------------
+    def ring_budget_warning(self, points_per_frame: int, columns: int) -> str | None:
+        """A warning when a ring of ``self.keep`` frames of point clouds held as python lists (``columns`` values per point,
+        ``PY_ITEM_BYTES`` each) would exceed ``max_mb`` (the recorder would then emit undecided frames early: ``pre_truncated``);
+        None when it fits. Called by the capture before the first frame when point clouds go through the recorder."""
+        per_frame = int(points_per_frame) * int(columns) * PY_ITEM_BYTES
+        ring = per_frame * max(1, self.keep)
+        if ring <= self.cap_bytes:
+            return None
+        return (f"recorder ring: {self.keep} frames x about {per_frame / 2**20:.0f} MB of point clouds "
+                f"({points_per_frame} points x {columns} columns as python lists) = about {ring / 2**20:.0f} MB exceeds "
+                f"max_mb {self.cap_bytes / 2**20:.0f}: the oldest frames would be emitted early (pre_truncated) and the pre-window "
+                f"of the clips shortened. Switch the radar debug fields off or raise --recorder-max-mb (packed arrays would fix this).")
+
     def push(self, ctx: TriggerContext, frame: dict, tensors: dict | None, *, timestamp_ns: int = 0) -> list[dict]:
         """Evaluate triggers on ``ctx`` (same seq_id / index as the frame), buffer the payload, emit what is decided.
         Returns the events fired at this frame."""

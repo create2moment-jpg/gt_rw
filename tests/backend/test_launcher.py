@@ -78,7 +78,8 @@ class CatalogAndChecks(unittest.TestCase):
                 if not p.name.startswith("ARG:") and p.name not in ("GTVAL_PYTHON", "HEARTBEAT_S", "FORCE_EXPORT", "VAL_WORKERS"):
                     self.assertIn(p.name, src, f"{c.script} does not use {p.name}")
                 # the form's default is the script's own default (${NAME:-default}) where it has one
-                m = re.search(r"\$\{" + re.escape(p.name) + r":-([^}]*)\}", src)
+                # (${NAME:-x} first; ${NAME-x} = "unset means x, empty means off" where the form sends an empty value)
+                m = re.search(r"\$\{" + re.escape(p.name) + r":-([^}]*)\}", src) or re.search(r"\$\{" + re.escape(p.name) + r"-([^}]*)\}", src)
                 if m and "$" not in m.group(1):   # nested defaults (${A:-${B:-}}) are resolved by the script
                     self.assertEqual(p.default, m.group(1), f"{c.script}: default of {p.name}")
 

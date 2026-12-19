@@ -12,6 +12,7 @@ import threading
 import types
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from bundle_reader import read_json, read_tensors
@@ -380,6 +381,47 @@ class RecorderCoreTests(unittest.TestCase):
         block, w = self._run(10, at=[8], pre=1, post=0, background="none")
         self.assertEqual([i for _, i, _, _ in w], [7, 8])
         self.assertEqual(block["dropped_frames"], 8)
+
+    def test_radar_points_and_debug_tensors_follow_the_windows_like_the_images(self):
+        """W40: s0.radar.points and the capture-only s0.radar.debug are written only inside windows; background frames keep the
+        standard tensors, so the debug fields never cost disk outside an AEB window."""
+        written = []
+        cfg = RecorderConfig(enabled=True, pre=1, post=1, background="standard")
+        rec = FlightRecorder(cfg, [FireAt([4])], lambda seq, idx, **kw: written.append((idx, kw["frame"]["recorder"]["level"], kw["tensors"])))
+        for i in range(9):
+            t: dict[str, Any] = dict(_fake_tensors(i))
+            t["s0.radar.points"] = ("f32", [0.0] * 16, [2, 8])
+            t["s0.radar.debug"] = ("f32", [0.0] * 14, [2, 7])
+            rec.push(ctx(i), _fake_frame(i), t)
+        rec.finish()
+        full = {i: t for i, lvl, t in written if lvl == "full"}
+        bg = {i: t for i, lvl, t in written if lvl == "background"}
+        self.assertEqual(sorted(full), [3, 4, 5])
+        self.assertTrue(all("s0.radar.points" in t and "s0.radar.debug" in t for t in full.values()))
+        self.assertTrue(bg and all("s0.radar.points" not in (t or {}) and "s0.radar.debug" not in (t or {}) for t in bg.values()))
+
+    def test_heavy_point_payload_in_the_aeb_ring_is_warned_about_up_front(self):
+        """B1: radar clouds (100k points x 16 columns as python lists, about 50 MB) in a 61-frame AEB ring exceed the default
+        cap, so the capture warns before the first frame; a light ring and a raised cap do not warn. The heavy payload really
+        does truncate the pre-window (the warning is not decorative)."""
+        class Retain(FireAt):
+            retain_frames = 61
+        cfg = RecorderConfig(enabled=True, pre=1, post=1, background="standard")
+        trig: list[Any] = [Retain([70])]
+        rec = FlightRecorder(cfg, trig, lambda *a, **k: None)
+        warn = rec.ring_budget_warning(100_000, 16)
+        self.assertIsNotNone(warn)
+        self.assertIn("pre_truncated", warn or "")
+        self.assertIsNone(rec.ring_budget_warning(1_000, 8))
+        big = FlightRecorder(RecorderConfig(enabled=True, pre=1, post=1, max_mb=20000.0), trig, lambda *a, **k: None)
+        self.assertIsNone(big.ring_budget_warning(100_000, 16))
+        # measured: 1 MB frames, a 61-frame ring under a 10 MB cap loses pre-window frames
+        written = []
+        cfg2 = RecorderConfig(enabled=True, pre=1, post=1, max_mb=10.0)
+        r2 = FlightRecorder(cfg2, trig, lambda seq, idx, **kw: written.append(idx))
+        for i in range(75):
+            r2.push(ctx(i), _fake_frame(i), _fake_tensors(i, 2**20))
+        self.assertGreater(r2.finish()["stats"]["pre_truncated"], 0)
 
     def test_sequences_are_independent(self):
         block, w = self._run(4, at=[3], pre=1, post=5, seqs=("a", "b"))

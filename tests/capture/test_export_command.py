@@ -125,6 +125,21 @@ def test_eval_data_scene_radar_debug_turns_the_points_on_and_sequences_pass_thro
 
 
 @pytest.mark.skipif(not POSIX, reason="needs a POSIX sh")
+def test_radar_debug_default_is_auto_but_off_for_the_aeb_overnight_clips():
+    """B1: the default auto would put the point clouds as lists into the recorder ring of the AEB overnight capture."""
+    scene = {"EVAL_DATA": "scene", "EVAL_SCENE": "/data/a.scene"}
+    r, args = _run_eval(scene)
+    assert dict(itertools.pairwise(args))["--radar-debug-fields"] == "auto" and "--sensor-points" in args
+    assert "disk estimate" in r.stdout
+    r, args = _run_eval({**scene, "EVAL_RADAR_DEBUG": ""})                   # the Run Control form's "off"
+    assert "--radar-debug-fields" not in args and "radar debug fields: off" in r.stdout
+    r, args = _run_eval({**scene, "EVAL_AEB_CLIPS": "1"})
+    assert "--radar-debug-fields" not in args and "--sensor-points" not in args and "radar debug fields: off" in r.stdout
+    r, args = _run_eval({**scene, "EVAL_AEB_CLIPS": "1", "EVAL_RADAR_DEBUG": "auto"})   # explicit opt-in, with a warning
+    assert dict(itertools.pairwise(args))["--radar-debug-fields"] == "auto" and "WARNING: radar debug fields with AEB clips" in r.stdout
+
+
+@pytest.mark.skipif(not POSIX, reason="needs a POSIX sh")
 def test_eval_data_scene_without_a_scene_says_so_and_loomy_modes_are_unchanged():
     r, args = _run_eval({"EVAL_DATA": "scene"})
     assert r.returncode == 2 and "EVAL_SCENE" in r.stderr and not args

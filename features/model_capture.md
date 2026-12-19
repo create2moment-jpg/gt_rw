@@ -82,7 +82,12 @@ EVAL_DATA=scene EVAL_SCENE=/abs/path/fake_scene_001.scene EVAL_FRAMES=40 sh comm
   and without the option (test `tests/capture/test_scene_source.py::BitIdentityTests`). The raw fields are cast to
   float32 (int64 / uint64 values lose precision above 2^24), the column names are fixed by the first frame (a frame with
   another field set is stored without them and counted in `debug_frames_dropped` of the sensor spec), and `--no-model`
-  does not support the option yet.
+  does not support the option yet. The raw-recording run script (`25_eval_capture.sh`, `EVAL_DATA=scene`) now defaults to
+  `EVAL_RADAR_DEBUG=auto` (`0` turns it off) and prints the disk estimate (about 1.8 MB per frame). In the AEB overnight
+  path (`EVAL_AEB_CLIPS=1`) the default is OFF (the recorder ring would hold the point clouds as lists, about 14-34 MB per
+  frame); an explicit `EVAL_RADAR_DEBUG=1` warns, and then the debug tensor is kept only inside the recorder windows. With `common_transforms`
+  the debug fields are switched off and the manifest notes say so. Reader: the Sensor Player and the Radar attributes tab
+  ([radar_attributes.md](radar_attributes.md)).
 - **Cost:** the reference's predict loader uses a spawn worker, and every scene gets its own data module, so each scene
   pays a worker start-up (imports of the reference stack) before its first frame.
 - **Reproducibility:** `manifest.source.data` records the options, the odometry / radar source, a checksum of the syscal

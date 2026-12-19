@@ -218,6 +218,20 @@ def _stats(vals: list[float]) -> dict:
             "std": math.sqrt(sum((x - m) ** 2 for x in v) / len(v))}
 
 
+def _debug_stats(c, idxs: list[int]) -> dict:
+    """Per capture-only (debug) radar field of a box: n, median, p10, p90, NaN share (no field is special-cased)."""
+    out = {}
+    for name in c.debug_names:
+        col = c.cols[name]
+        raw = [float(col[i]) for i in idxs]
+        v = sorted(x for x in raw if math.isfinite(x))
+        n = len(v)
+        out[name] = {"n": n, "median": v[n // 2] if n else None, "p10": v[int(0.1 * (n - 1))] if n else None,
+                     "p90": v[int(0.9 * (n - 1))] if n else None,
+                     "nan_share": (1.0 - n / len(raw)) if raw else None}
+    return out
+
+
 def _db_sum(vals: list[float]) -> float | None:
     """Sum in linear power, back to dB (radar.md 3.1: rcs_sum in linear power, not dB)."""
     v = [x for x in vals if math.isfinite(x)]
@@ -309,6 +323,8 @@ def box_stats(fc: FrameContext, box: dict, kind: str = "gt", with_indices: bool 
             }
             dts = c.col("delta_t")
             s["scans"] = len({round(float(dts[i]), 3) for i in idxs if math.isfinite(float(dts[i]))}) if dts is not None else None
+            if c.debug_names:
+                s["radar_attrs"] = _debug_stats(c, idxs)
         else:
             has_lidar = True
             lidar_total += len(idxs)

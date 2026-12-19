@@ -252,9 +252,10 @@ _SCENE_PARAMS = (
     Param("EVAL_CAMERA_CONTEXT", "Camera context", "choice", "", when=_SCENE, advanced=True,
           choices=("", "A", "B", "none"), labels=("(default: A)", "A", "B", "none"),
           help="the reference's camera context of the trifocal cameras"),
-    Param("EVAL_RADAR_DEBUG", "Raw radar fields (MI-T-01)", "bool", "0", when=_SCENE, advanced=True,
+    Param("EVAL_RADAR_DEBUG", "Raw radar fields (MI-T-01)", "bool", "1", when=_SCENE, advanced=True,
           help="also store the raw radar fields the model does not use, beside the point cloud (turns on Keep point "
-               "clouds); the Sensor Player shows them. A field list needs the script's EVAL_RADAR_DEBUG=a,b"),
+               "clouds; about 1.8 MB per frame); the Sensor Player and the Radar attributes tab show them. A field list "
+               "needs the script's EVAL_RADAR_DEBUG=a,b"),
 )
 _P_SPAR = Param("SENSOR_PARALLEL", "Batch size", "parallel", "auto", choices=PARALLEL_CHOICES,
                 help="exports that run side by side, each on its own share of the recordings, merged into one run; "

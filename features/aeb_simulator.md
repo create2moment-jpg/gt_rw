@@ -82,6 +82,8 @@ the same mover reported with a relative velocity fails, and the fixture's centre
 convention is still to be confirmed on the A6000 (static objects must show |v| ~ 0).
 
 ## Overnight recompute and morning review (pass C)
+> **Radar debug fields are opt-in here.** `EVAL_RADAR_DEBUG` defaults to off when `EVAL_AEB_CLIPS=1` (`58_aeb_overnight.sh` does not set it): with it on, every frame builds the point clouds and the recorder ring (61 frames for the default 4 s pre-window at 15 Hz) holds them as Python lists, about 14-34 MB per frame, which exceeds the default ring cap (`--recorder-max-mb`, 1024) and truncates the clips' pre-window (`pre_truncated`) at about 1 GB of memory. An explicit `EVAL_RADAR_DEBUG=1` (or a list) still works, prints a warning, and the capture warns up front when the estimated ring exceeds the cap. Packed arrays in the ring would remove the cost (follow-up, BACKLOG W40). For the radar attribute analysis record a separate, short capture without `EVAL_AEB_CLIPS`.
+
 Goal: recompute many recordings overnight (usually raw `.scene` without GT; Loomy runs work too), then in the morning look at every AEB
 event yourself: a table across nights, a short clip per row, a verdict per event. Everything is off by default and each part works alone.
 

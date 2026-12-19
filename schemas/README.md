@@ -215,7 +215,7 @@ All additions are **optional** (minor bump). Writers that add sensor points set 
 ### Tensors
 | Name | dtype | Shape | Meaning |
 |---|---|---|---|
-| `s0.radar.debug` | f32 | [K, D] | optional (MI-T-01, `--radar-debug-fields`): the raw radar fields the model does not use, one row per row of `s0.radar.points` (same order); the names are `debug_fields` of the sensor spec (fixed by the first frame; frames with another field set carry no debug tensor and are counted in `debug_frames_dropped`), the tensor name is `debug_tensor`; raw values are cast to f32 |
+| `s0.radar.debug` | f32 | [K, D] | optional (MI-T-01, `--radar-debug-fields`; readers: the sensor player and the radar attributes analysis merge it into the radar point columns, `sensors/points.py load_cloud`): the raw radar fields the model does not use, one row per row of `s0.radar.points` (same order); the names are `debug_fields` of the sensor spec (fixed by the first frame; frames with another field set carry no debug tensor and are counted in `debug_frames_dropped`), the tensor name is `debug_tensor`; raw values are cast to f32 |
 | `s0.<sensor>.points` | f32 (or f16) | [K, F] | K real points (loader padding removed), F = `len(fields)`; NaN = missing value (e.g. the Loomy lidar `delta_t`, F-58) |
 | `synthetic.s0.<sensor>.points.tag` | u8 | [K] | synthetic runs only: what produced each point (`manifest.synthetic.point_tags`); for testing hints |
 

@@ -3,7 +3,7 @@
 A mutating request from a browser carries an ``Origin`` header: if it is present it must be this server's own origin (the Host the
 request was sent to), so another site open in the same browser cannot post verdicts or start screenings. A request without Origin
 (curl, scripts, the tests) is not refused. On a loopback-bound server the Host must be a loopback name too (DNS rebinding). The
-global server rules are untouched; GET routes are never checked here. Not an extension: a helper of ``aeb.py`` and ``aeb_review.py``.
+global server rules are untouched; GET routes are never checked here. Not an extension: a helper of ``aeb.py``, ``aeb_review.py`` and ``radar_attrs.py``.
 """
 from __future__ import annotations
 

@@ -271,6 +271,17 @@ The simulator is a **surrogate** (labelled in every output). 1v5r stays the defa
   Tested with synthetic data and a fake capture command only; the A6000 run (real `.scene`, real images, run time per recording) is pending.
 
 
+### W40. Radar attributes: spray and vegetation false positives 🟡 built on synthetic data (2026-12-19; features/radar_attributes.md)
+Owner request: in raw-recording (sequence runner) runs use all radar attributes for visualisation and debugging, and find which
+attributes separate water spray and vegetation (mostly a false pedestrian) from real objects (which fields to add to a new Loomy dataset).
+- ✅ P1 seam: capture-only `s0.<sid>.debug` columns join the radar point columns (`sensors/points.py`), Player colour / filter / inspector / box card.
+- ✅ P2 capture: `EVAL_RADAR_DEBUG=auto` is the default for scene runs with a disk estimate; debug fields only inside recorder windows on the AEB path; `common_transforms` note in the manifest.
+- ✅ P3 analysis: `radar_attrs/` package + `ext/radar_attrs.py` (job, groups TP/FP/FN/background, AUROC / KS / sequence bootstrap, presets as hypotheses).
+- ✅ P4 tab "Radar attributes" (ranking, distributions, scatter, hypotheses, track).
+- ✅ P6 docs and tests (`tests/backend/test_radar_attrs*.py`, `tests/frontend/test_radar_attrs.js`).
+- ⬜ Follow-up (not built): packed arrays (numpy / bytes) for point clouds in the flight-recorder ring, so radar debug fields can be on in the AEB overnight run; until then they are off there (`EVAL_RADAR_DEBUG` opt-in warns).
+- ⬜ P5 Loomy dataset enrichment (outside this repo's tooling); ⬜ A6000 / real-data verification (raw field names, quality semantics, real thresholds).
+
 ### W37. Model improvement: false AEB activations of the 1v5r model ⬜ (owner thread 2026-12-18)
 Field issues: MI-01 unstable yaw of large vehicles in the neighbouring lane; MI-02 water spray false positives;
 MI-03 vegetation false positives, mostly classified as Pedestrian; MI-04 pedestrians near the road with velocity

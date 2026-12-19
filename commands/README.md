@@ -191,7 +191,7 @@ EVAL_DATA=scene EVAL_SCENE=/abs/path/fake_scene_001.scene EVAL_FRAMES=40 sh comm
 `EVAL_SCENE` (required, absolute path of one `.scene` or of a YAML scene list), `EVAL_SCENE_ROOT`, `EVAL_SCENE_START`,
 `EVAL_SCENE_EVERY_N`, `EVAL_SYSCAL`, `EVAL_ODOM_SOURCE` (auto | autobox | imu_gt_trajectory | flexray | getk),
 `EVAL_RADAR_SOURCE` (hdf5 | getk), `EVAL_MOCK_CALSTORAGE=1`, `EVAL_CAMERA_TIMESYNC=1`, `EVAL_CAMERA_CONTEXT` (A | B | none),
-`EVAL_RADAR_DEBUG=1` (MI-T-01: raw radar fields beside the points; turns `EVAL_POINTS` on). `EVAL_SEQUENCES` empty = every
+`EVAL_RADAR_DEBUG` (MI-T-01: raw radar fields beside the points, default `auto`; `0` turns it off; about 1.8 MB per frame; turns `EVAL_POINTS` on; default off with `EVAL_AEB_CLIPS=1` (the overnight recorder ring would hold the clouds as lists, 14-34 MB per frame; an explicit value warns). `EVAL_SEQUENCES` empty = every
 scene of the list. `EVAL_SPLIT`, `SPLIT_SHA` and `LOCAL_DATA_ROOT` are not used. The run has one capture and one data
 worker (`EVAL_PARALLEL` and `EVAL_WORKERS` are forced, with a note), and level `explain` runs as `detailed` (there is no
 ground truth for matching). The what-if server (`26_live_server.sh`) refuses `EVAL_DATA=scene`.

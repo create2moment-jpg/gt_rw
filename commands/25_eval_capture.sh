@@ -47,8 +47,12 @@
 #   EVAL_MOCK_CALSTORAGE=1  calibration from the syscal JSON instead of CalStorage (CAS recordings)
 #   EVAL_CAMERA_TIMESYNC=1  correct camera timestamps with the radar PTP sync messages (CAS CL061)
 #   EVAL_CAMERA_CONTEXT     A (default) | B | none
-#   EVAL_RADAR_DEBUG  1 | a comma-separated field list = MI-T-01: also store the raw radar fields the model does not use
-#                     (s0.radar.debug; turns EVAL_POINTS on). The model input is unchanged.
+#   EVAL_RADAR_DEBUG  MI-T-01: store the raw radar fields the model does not use (s0.radar.debug; turns EVAL_POINTS on; the
+#                     model input is unchanged). Default auto (= 1): every numeric radar field; 0 = off; or a comma-separated
+#                     field list. About 1.8 MB per frame (the script prints an estimate). With EVAL_AEB_CLIPS=1 the default
+#                     is OFF (the overnight capture would hold point clouds as Python lists in the recorder ring: about
+#                     14-34 MB per frame); an explicit EVAL_RADAR_DEBUG=1|auto|list turns it on there, with a warning, and the
+#                     recorder then keeps point clouds and debug fields only inside its windows.
 #                   Always one capture at a time (EVAL_PARALLEL=1, EVAL_WORKERS=0: the reference reader needs that).
 # AEB review clips (commands/58_aeb_overnight.sh sets these; ADR 0007 addendum, features/aeb_simulator.md):
 #   EVAL_AEB_CLIPS    1 = flight recorder with the aeb_activation trigger: the surrogate AEB runs online on the detections and the ego
@@ -115,11 +119,29 @@ MIRROR_ARGS
     if [ "${EVAL_MOCK_CALSTORAGE:-0}" = "1" ]; then set -- "$@" --mock_calstorage; fi
     if [ "${EVAL_CAMERA_TIMESYNC:-0}" = "1" ]; then set -- "$@" --camera_timesync; fi
     if [ -n "${EVAL_CAMERA_CONTEXT:-}" ]; then set -- "$@" --camera_context "$EVAL_CAMERA_CONTEXT"; fi
-    case "${EVAL_RADAR_DEBUG:-0}" in
-      0|"") ;;
-      1) EVAL_POINTS=1; set -- "$@" --radar-debug-fields auto ;;
-      *) EVAL_POINTS=1; set -- "$@" --radar-debug-fields "$EVAL_RADAR_DEBUG" ;;
+    # W40: on by default for a raw recording (auto = every numeric radar field the model does not use); 0 switches it off.
+    # AEB overnight clips (EVAL_AEB_CLIPS=1): off unless asked for (the recorder ring would hold the point clouds as lists).
+    # (no colon in ${..-x}: unset = default, but the Run Control form sends an empty value for "off")
+    _rd="${EVAL_RADAR_DEBUG-1}"   # 1 = auto (the form default)
+    if [ "${EVAL_AEB_CLIPS:-0}" = "1" ]; then _rd="${EVAL_RADAR_DEBUG-0}"; fi
+    case "$_rd" in
+      0|"") echo "radar debug fields: off (EVAL_RADAR_DEBUG=0); the Radar attributes tab then has only the model's own fields" ;;
+      1|auto) EVAL_POINTS=1; set -- "$@" --radar-debug-fields auto; _dbg=auto ;;
+      *) EVAL_POINTS=1; set -- "$@" --radar-debug-fields "$_rd"; _dbg="$_rd" ;;
     esac
+    if [ -n "${_dbg:-}" ]; then
+      # disk estimate: accumulated radar clouds have 21k-115k points (cap 100k; the radar is not subsampled); points + debug
+      # columns are f32. With every auto field (about 16 columns incl. the model's 8) ~1.8 MB per frame typical, ~6.4 MB at the cap;
+      # lidar point clouds (EVAL_POINTS with a lidar sensor) come on top. Debug fields are stored with the point clouds only.
+      echo "disk estimate (radar debug fields '$_dbg' + point clouds, all auto fields): ~1.8 MB per frame (up to ~6.4 MB at 100k" \
+           "radar points, not subsampled; lidar points add more), about $(( ${EVAL_FRAMES:-20} * 18 / 10 )) MB per scene for" \
+           "EVAL_FRAMES=${EVAL_FRAMES:-20}; EVAL_RADAR_DEBUG=0 stores none"
+      if [ "${EVAL_AEB_CLIPS:-0}" = "1" ]; then
+        echo "WARNING: radar debug fields with AEB clips: every frame builds the point clouds and the recorder ring holds them as" \
+             "Python lists (about 14-34 MB per frame; the ring can exceed its memory cap and truncate clips). Use it for a short test," \
+             "not for the overnight batch. Kept only inside the recorder windows on disk."
+      fi
+    fi
     if [ "${EVAL_PARALLEL:-auto}" != "1" ] || [ "${EVAL_WORKERS:-0}" != "0" ]; then
       echo "note: EVAL_DATA=scene runs one capture with the reference reader's single worker (EVAL_PARALLEL=1," \
            "EVAL_WORKERS=0); the settings EVAL_PARALLEL=${EVAL_PARALLEL:-auto} / EVAL_WORKERS=${EVAL_WORKERS:-0} are ignored"

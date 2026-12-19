@@ -20,7 +20,7 @@ from dataclasses import dataclass
 
 # Registered extensions (module names). Add a name here when adding a module.
 EXTENSIONS = ("player", "evidence", "insights", "training", "explain", "live", "recorder", "patches",
-              "featuremaps", "resources", "trainprobe", "launcher", "jobs", "update", "aeb", "aeb_review")
+              "featuremaps", "resources", "trainprobe", "launcher", "jobs", "update", "aeb", "aeb_review", "radar_attrs")
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _cache: dict[str, object] = {}
 _errors: dict[str, str] = {}

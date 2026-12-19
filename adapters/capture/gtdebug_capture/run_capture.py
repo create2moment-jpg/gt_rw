@@ -1043,6 +1043,7 @@ def main(argv: list[str] | None = None) -> int:
         scene_plan = scene_source.ensure_plan(config, args, reference)
         notes.append(f"scene source ({scene_plan.origin} data config): {len(scene_plan.specs)} scene(s): "
                      f"{[s.scene_id for s in scene_plan.specs][:10]}")
+        notes.extend(scene_plan.notes)   # e.g. "radar debug fields off: ... common_transforms" (shown in the Radar attributes tab)
         if scene_plan.radar_debug is not None:
             args.radar_debug_sink = scene_source.SidecarHolder()
     notes.append(f"attention capture: {attention_mode(args)}; tracer env: {sorted(extra_env)}")
@@ -1159,6 +1160,11 @@ def main(argv: list[str] | None = None) -> int:
                                 f"calibrated on this model's data; explicit --trigger parameters win)")
             writer.add_note(f"flight recorder: {json.dumps(rcfg.manifest_params())}, triggers "
                             f"{[t.id for t in caps[tid]['recorder'].triggers]}")
+            if with_points and scene_plan is not None and scene_plan.radar_debug is not None:   # radar clouds held as lists in the ring
+                warn = caps[tid]["recorder"].ring_budget_warning(100_000, 16)
+                if warn:
+                    writer.add_note(warn)
+                    print(f"WARNING: {warn}", file=sys.stderr, flush=True)
         if explain is not None:
             writer.add_note(f"explain flags: {json.dumps(xflags.as_dict())}")
             if xflags.dn or xflags.attrib:

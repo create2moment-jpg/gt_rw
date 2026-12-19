@@ -62,7 +62,7 @@ export const NAV_ORDER = [
   'overview', 'detections', 'tracking', 'compare', 'recorder',
   'investigation', 'explain', 'whatif', 'internals', 'insights', 'aeb',
   'queries', 'learned-vs-tracked', 'microscope', 'attention', 'featuremaps',
-  'player', 'cohorts',
+  'player', 'radar_attrs', 'cohorts',
   'training', 'trainprobe',
   'settings', 'resources', 'diagnostics', 'sessions',
 ];
@@ -84,6 +84,7 @@ export const TABS = [
   // Extension tabs (one module per feature in js/tabs/ext/, built independently; backend routes under /api/x/<name>/)
   { id: 'launcher', section: 'run', label: 'Run Control', short: 'RC', key: '', title: 'Start the commands (sensor export, validation, checks) with their options, follow progress and logs, stop runs, see every workspace process - no terminal needed', load: () => import('./ext/launcher.js') },
   { id: 'player', section: 'data', label: 'Sensor Player', short: 'SP', key: '', title: 'Loomy sensor data player: radar/lidar points, properties, 3D labels, interpretation hints', load: () => import('./ext/player.js') },
+  { id: 'radar_attrs', section: 'data', label: 'Radar attributes', short: 'RA', key: '', title: 'Which radar attributes separate water spray and vegetation false positives from real objects: ranking, distributions, scatter, per-track series, hypothesis presets (capture-only debug fields included)', load: () => import('./ext/radar_attrs.js') },
   { id: 'cohorts', section: 'data', label: 'Query & Cohorts', short: 'QC', key: '', title: 'SQL over object/frame/track state and evaluation records; cohort metrics; FP forensics', load: () => import('./ext/cohorts.js') },
   { id: 'insights', section: 'debug', label: 'Insights & AI', short: 'AI', key: '', title: 'Automated studies with findings and hints; local AI assistant with a prompt library', load: () => import('./ext/insights.js') },
   { id: 'aeb', section: 'debug', label: 'AEB simulator', short: 'AB', key: '', title: 'AEB SURROGATE simulator (not the production AEB): run an AEB on the model predictions without ground truth, report whether it activates and why; screening of many runs with false activations per hour / km and a review queue', load: () => import('./ext/aeb.js') },

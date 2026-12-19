@@ -38,6 +38,7 @@ SUITES.push('./test_jobs.js');
 SUITES.push('./test_ego_model.js');
 SUITES.push('./test_aeb.js');
 SUITES.push('./test_aeb_review.js');
+SUITES.push('./test_radar_attrs.js');
 
 (async () => {
   const out = /** @type {HTMLElement} */ (document.getElementById('results'));

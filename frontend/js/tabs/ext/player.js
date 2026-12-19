@@ -285,10 +285,11 @@ export function mount(root, ctx) {
     const raw = ((spec && spec.fields) || []).map((/** @type {any} */ f) => (typeof f === 'string' ? f : f && f.name)).filter(Boolean);
     if (!raw.length) return null;
     const derived = ((meta && meta.derived) || []).filter((/** @type {any} */ d) => (d.kinds || []).includes(kind)).map((/** @type {any} */ d) => d.name);
-    const known = new Set([...raw, ...derived, 'synthetic_tag']);
+    const dbg = (spec && Array.isArray(spec.debug_fields) ? spec.debug_fields : []).map((/** @type {any} */ f) => (typeof f === 'string' ? f : f && f.name)).filter(Boolean);   // capture-only radar fields (W40)
+    const known = new Set([...raw, ...dbg, ...derived, 'synthetic_tag']);
     /** @type {Set<string>} */
     const want = new Set(['x', 'y', 'z']);
-    if (kind === 'radar') raw.forEach((/** @type {string} */ n) => want.add(n));   // radar clouds are small: all raw fields
+    if (kind === 'radar') [...raw, ...dbg].forEach((/** @type {string} */ n) => want.add(n));   // radar: all raw + debug fields (the radar cloud is not subsampled, up to ~100k points; ~16 columns, so this is the full table)
     if (meta && meta.synthetic_point_tags) want.add('synthetic_tag');
     const color = ts.colorBy[sid] && known.has(ts.colorBy[sid]) ? ts.colorBy[sid] : defaultColorField(kind, [...raw, ...derived]);
     for (const f of [color, ts.sizeBy, ...ts.filters.map((/** @type {any} */ x) => x.field)]) if (f && known.has(f)) want.add(f);
@@ -1088,6 +1089,7 @@ export function mount(root, ctx) {
       card(`${r.sensor} point #${r.i}`, [
         r.synthetic_tag ? h('div', { class: 'player-warn', title: 'Only in synthetic runs: the simulated ground truth of what produced this point. Use it to check the hints.' }, `synthetic truth: ${r.synthetic_tag.name ?? r.synthetic_tag.code}`) : null,
         h('div', { class: 'section-title' }, 'Raw fields (as loaded)'), rows(r.raw),
+        r.debug && r.debug.length ? h('div', null, h('div', { class: 'section-title' }, r.debug_label), rows(r.debug)) : null,   // capture-only radar fields (W40)
       ], { kind: 'observation', subtitle: `LoS from ${r.los_origin}` }),
       card('Derived', [rows(r.derived.filter((/** @type {any} */ f) => f.value !== null)), h('div', { class: 'section-title' }, 'Context'), kv(/** @type {any} */ (ctxRows)),
         h('div', { class: 'dim' }, `ground: ${r.ground}; ego: ${r.ego_motion ? `${fmtField(r.ego_motion.vx, 'm/s')} (${r.ego_motion.source})` : 'unknown'}`)], { kind: 'observation' }),
@@ -1114,6 +1116,7 @@ export function mount(root, ctx) {
         rows.push(['expected (upper bound)', fmtField(s.expected_upper_bound)], ['observed / expected', fmtField(s.observed_ratio)],
           ['intensity max / mean', `${fmtField(s.intensity.max)} / ${fmtField(s.intensity.mean)}`], ['≥ 250 fraction', fmtField(s.frac_intensity_ge_250)], ['z span', fmtField(s.z_span_m, 'm')]);
       }
+      for (const [n, q] of Object.entries(s.radar_attrs || {})) rows.push([`${n} (debug)`, `${fmtField(q.median)} (p10 ${fmtField(q.p10)}, p90 ${fmtField(q.p90)})`]);   // capture-only fields (W40)
       return card(`${sid} (${s.kind})`, kv(rows), { kind: 'observation' });
     });
     return h('div', null,
@@ -1122,6 +1125,7 @@ export function mount(root, ctx) {
         st.score !== null && st.score !== undefined ? ['score', fmtField(st.score)] : ['track', st.track_id]]), { kind: 'observation' }),
       ...sens,
       card(`Interpretation hints (${r.hints.length})`, hintsBlock(r.hints), { kind: 'hypothesis', subtitle: r.hint_label }),
+      st.sensors && Object.values(st.sensors).some((/** @type {any} */ x) => x.radar_attrs) ? h('button', { class: 'btn btn-ghost', title: 'Which radar attributes separate false positives from real objects', onclick: () => ctx.navigate('radar_attrs') }, 'Radar attributes tab →') : null,
       h('div', { class: 'dim' }, st.kind === 'gt' ? 'Radar gate: BEV box + 0.5 m, each point moved by -v_box·delta_t (scan time). Doppler e = v_r_og − v_box·u.' : 'Detection: same gates, detection velocity.'),
     );
   }

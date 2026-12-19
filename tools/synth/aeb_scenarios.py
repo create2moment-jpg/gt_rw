@@ -30,7 +30,7 @@ import os
 import shutil
 import sys
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WS = os.path.dirname(os.path.dirname(HERE))
@@ -56,10 +56,11 @@ class Obj:
     def __init__(self, track_id: int, cls: str, pos: Callable[[float], tuple[float, float]],
                  vel: Callable[[float], tuple[float, float]], *, rep_vel: Callable[[float], tuple[float, float]] | None = None,
                  yaw: Callable[[float], float] = lambda t: 0.0, visible: Callable[[float], bool] = lambda t: True,
-                 radar: int = 4, score: float = 0.85) -> None:
+                 radar: int = 4, score: float = 0.85, quality: tuple[int, int, int] = (3, 3, 2)) -> None:
         self.track_id, self.cls, self.pos, self.vel = track_id, cls, pos, vel
         self.rep_vel = rep_vel or vel
         self.yaw, self.visible, self.radar, self.score = yaw, visible, radar, score
+        self.quality = quality      # the three radar angle / distance quality flags of its points (debug tensor, opt-in)
 
 
 def line(x0: float, y0: float, vx: float, vy: float) -> tuple[Callable, Callable]:
@@ -82,7 +83,7 @@ def _vegetation() -> dict:
     p, v = line(50.0, 2.2, 0.0, 0.0)
     return {"ego_v": lambda t: 14.0, "n": 90,
             "objects": [Obj(1, "pedestrian", p, v, rep_vel=lambda t: (0.0, -1.6) if 0.8 <= t <= 4.0 else (0.0, 0.0),
-                            radar=3, score=0.6)]}
+                            radar=3, score=0.6, quality=(0, 1, 1))]}
 
 
 def _yaw_flip() -> dict:
@@ -186,7 +187,12 @@ def render_camera(width: int, height: int, focal: float, dets: list[dict]) -> by
     return M.encode_png_rgb(width, height, rows)
 
 
-def generate(out_dir: str, name: str, created: str = "2026-01-01T00:00:00Z", images: bool = False) -> str:
+DEBUG_FIELDS = ["azimuth_angle_quality", "elevation_angle_quality", "radial_distance_and_velocity_quality"]
+
+
+def generate(out_dir: str, name: str, created: str = "2026-01-01T00:00:00Z", images: bool = False, debug: bool = False) -> str:
+    """One scenario run. ``debug=True`` (opt-in) also writes ``s0.radar.debug`` with the three quality flags per radar point and
+    declares it in the radar sensor spec; the points tensor and every AEB result are unchanged."""
     if name not in SCENARIOS:
         raise SystemExit(f"unknown scenario {name!r}; choose from {', '.join(SCENARIOS)}")
     spec = SCENARIOS[name]["build"]()
@@ -205,7 +211,7 @@ def generate(out_dir: str, name: str, created: str = "2026-01-01T00:00:00Z", ima
             ego_x += 0.5 * (v + spec["ego_v"](t - DT)) * DT
         ax = (spec["ego_v"](t + DT) - spec["ego_v"](t - DT)) / (2 * DT) if k > 0 else 0.0
         ts = round(k * 1e9 / 15.0)
-        dets, pts = [], []
+        dets, pts, dbg = [], [], []
         for oi, o in enumerate(objs):
             if not o.visible(t):
                 continue
@@ -219,7 +225,9 @@ def generate(out_dir: str, name: str, created: str = "2026-01-01T00:00:00Z", ima
                          "yaw": round(o.yaw(t), 4), "velocity": [round(rvx, 3), round(rvy, 3)], "track_id": o.track_id})
             if o.radar:
                 pts += _radar_points(o, x, y, tvx, tvy, v)
+                dbg += [[float(q) for q in o.quality]] * o.radar
         pts += _clutter()
+        dbg += [[2.0, 2.0, 2.0]] * 6
         fid = f"{k:06d}"
         cam_json: list[dict] = []
         if images:                  # the first camera only: low-resolution, procedurally drawn (clip tests)
@@ -242,10 +250,15 @@ def generate(out_dir: str, name: str, created: str = "2026-01-01T00:00:00Z", ima
         write_json(os.path.join(out_dir, "frames", SEQ, fid + ".json"), frame)
         write_tensor_bundle(os.path.join(out_dir, "tensors", SEQ, fid + ".bin"),
                             os.path.join(out_dir, "tensors", SEQ, fid + ".idx.json"),
-                            [("s0.radar.points", "f32", [len(pts), 10], [c for p in pts for c in p])])
+                            [("s0.radar.points", "f32", [len(pts), 10], [c for p in pts for c in p])]
+                            + ([("s0.radar.debug", "f32", [len(dbg), 3], [c for r in dbg for c in r])] if debug else []))
         frames_meta.append({"index": k, "timestamp_ns": ts})
     m = M.build_manifest(run_id, 0, "c", [{"id": SEQ, "name": name, "frames": frames_meta}], created, cams, PROFILE,
                          sensors=True, no_gt=True)
+    if debug:
+        for s in cast("list[dict[str, Any]]", m["model"]["sensors"]):
+            if s["id"] == "radar":
+                s["debug_fields"], s["debug_tensor"] = list(DEBUG_FIELDS), "s0.radar.debug"
     exp = dict(SCENARIOS[name]["expect"])
     m["synthetic"]["aeb_scenario"] = {"name": name, "what": SCENARIOS[name]["what"], "expect": exp,
                                       "expected_triage": SCENARIOS[name]["triage"],
@@ -261,6 +274,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", default=os.path.join(WS, "artifacts", "runs"), help="runs folder (default artifacts/runs)")
     ap.add_argument("--scenario", default="all", help="scenario name or 'all'")
     ap.add_argument("--images", action="store_true", help="also write a procedural low-resolution front camera image per frame")
+    ap.add_argument("--debug-fields", action="store_true", help="also write s0.radar.debug (the radar quality flags, MI-T-01 style)")
     ap.add_argument("--list", action="store_true", help="list the scenarios and their expected behaviour")
     a = ap.parse_args(argv)
     if a.list:
@@ -269,7 +283,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     names = list(SCENARIOS) if a.scenario == "all" else [a.scenario]
     for n in names:
-        print(generate(os.path.join(a.out, f"aeb_{n}"), n, images=a.images))
+        print(generate(os.path.join(a.out, f"aeb_{n}"), n, images=a.images, debug=a.debug_fields))
     return 0
 
 

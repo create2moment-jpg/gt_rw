@@ -32,6 +32,7 @@ import json
 import math
 import struct
 import sys
+from typing import Any
 
 from ..resources import persist as PS
 from ..sensors import fields as F
@@ -214,6 +215,11 @@ def _sensors(run) -> dict:
             except Exception:  # noqa: BLE001 - a frame without tensors is fine here
                 t = None
             e["first_frame"] = {"dtype": t["dtype"], "shape": t["shape"]} if t else None
+            if s.get("debug_tensor"):      # MI-T-01: the debug tensor beside the points (None = absent in the first frame)
+                d = run.idx(*first)["tensors"].get(s["debug_tensor"])
+                e["debug_first_frame"] = {"dtype": d["dtype"], "shape": d["shape"]} if d else None
+                if d and t and d["shape"][0] != t["shape"][0]:
+                    e["debug_note"] = f"debug rows ({d['shape'][0]}) differ from the points ({t['shape'][0]}) in the first frame"
         out.append(e)
     return {"run": run.key, "schema_version": run.manifest.get("schema_version"), "sensors": out,
             "problems": sensor_problems(run.model), "has_gt": has_gt,
@@ -227,6 +233,10 @@ def _summary(fc) -> dict:
     for sid, c in fc.clouds.items():
         sensors[sid] = {"kind": c.kind, "points": c.k, "dtype": c.dtype, "fields": c.names,
                         "has_synthetic_tag": "synthetic_tag" in c.extra}
+        if c.debug_names:
+            sensors[sid]["debug_fields"] = list(c.debug_names)
+        if c.debug_note:
+            sensors[sid]["debug_note"] = c.debug_note
     return {"seq": fc.seq, "index": fc.index, "sensors": sensors, "ego_motion": fc.ego,
             "ground": fc.ground.source, "static_boundary": fc.static_boundary(), "has_gt": fc.has_gt,
             "num_gt": len(fc.gts), "num_detections": len(fc.dets)}
@@ -247,6 +257,7 @@ def _cloud(fc, q: dict):
 def _available(fc, sid: str, c, with_derived: bool) -> list[tuple[str, str]]:
     """[(name, kind raw|synthetic|derived)] the points route can send for this sensor."""
     out = [(n, "raw") for n in c.names]
+    out += [(n, "debug") for n in c.debug_names]      # capture-only radar fields (not model input)
     if "synthetic_tag" in c.extra:
         out.append(("synthetic_tag", "synthetic"))
     if with_derived:
@@ -257,12 +268,12 @@ def _available(fc, sid: str, c, with_derived: bool) -> list[tuple[str, str]]:
 def _column_list(fc, sid: str, c, q: dict) -> tuple[list[tuple[str, str, object]], list[tuple[str, str]]]:
     """([(name, kind, column)] to send, [(name, kind)] available). ``fields=a,b`` selects (raw or derived, aliases
     allowed); derived columns are computed only when sent (lazily per field group on the numpy path)."""
-    want = [w for w in (_q(q, "fields") or "").split(",") if w]
+    want = {F.canonical(w) for w in (_q(q, "fields") or "").split(",") if w}     # aliases (snr, v_r ...) of any column
     avail = _available(fc, sid, c, _q(q, "derived", "1") not in ("0", "false", "no"))
-    chosen = [x for x in avail if x[0] in want or F.canonical(x[0]) in want] if want else avail
+    chosen = [x for x in avail if F.canonical(x[0]) in want] if want else avail
     cols = []
     for name, kind in chosen:
-        col = c.cols[name] if kind == "raw" else c.extra[name] if kind == "synthetic" else fc.derived(sid, name)
+        col = c.cols[name] if kind in ("raw", "debug") else c.extra[name] if kind == "synthetic" else fc.derived(sid, name)
         cols.append((name, kind, col))
     return cols, avail
 
@@ -337,6 +348,7 @@ def _point(app, fc, q: dict) -> dict:
     spec_fields = c.spec.get("fields")
     raw = [{**F.field_info(n, spec_fields), "value": _clean(c.value(n, i))} for n in c.names]
     derived = [{**F.field_info(n), "value": ctx.get(n)} for n in fc.derived_columns(sid)]
+    debug = [{**F.field_info(n, spec_fields), "value": _clean(c.value(n, i))} for n in c.debug_names]
     extra = {k: ctx.get(k) for k in F.POINT_CONTEXT_FIELDS if k in ctx}
     mount, origin = fc.mount_of(sid, i)
     gid = ctx.get("gt_id")
@@ -344,7 +356,8 @@ def _point(app, fc, q: dict) -> dict:
     kb = H.load(app.workspace_root)
     hints = H.evaluate(kb["kb"], ctx, "point", c.kind)
     tags = (fc.run.manifest.get("synthetic") or {}).get("point_tags") or {}
-    return {"sensor": sid, "kind": c.kind, "i": i, "raw": raw, "derived": derived, "context": extra,
+    dbg = {"debug": debug, "debug_label": "debug fields (not model input)"} if debug else {}
+    return {"sensor": sid, "kind": c.kind, "i": i, "raw": raw, "derived": derived, "context": extra, **dbg,
             "gt_box": _box_brief(gt, fc.run.classes) if gt else None,
             "in_det_box": ctx.get("in_det_box"), "det_score": ctx.get("det_score"),
             "los_origin": origin, "mount": {k: mount[k] for k in ("x", "y", "z") if k in mount} | {"id": mount.get("id")},
@@ -436,6 +449,19 @@ def _stats_cached(app, fc, route: str, q: dict, compute):
                                                          desc=f"player {route}")[0])
 
 
+def _column_or_nan(f, sid: str, name: str) -> Any:
+    """The column, or an all-NaN column when this frame lacks a capture-only debug field the run declares (the frame has no
+    debug tensor, or its row count differs): a multi-frame query then counts NaN for it instead of failing as a whole."""
+    col = f.column(sid, name)
+    if col is not None:
+        return col
+    declared = {F.canonical(d) for d in ((f.specs.get(sid) or {}).get("debug_fields") or [])}
+    if F.canonical(name) in declared:
+        k = f.clouds[sid].k
+        return vec.np.full(k, float("nan")) if vec.enabled() else [float("nan")] * k
+    return None
+
+
 def _gather_np(fcs: list, sid: str, names: list[str], group: str | None, where):
     """numpy path of _gather: ([float64 arrays], (codes, labels) | None, (frame indices, point indices))."""
     np = vec.np
@@ -448,7 +474,7 @@ def _gather_np(fcs: list, sid: str, names: list[str], group: str | None, where):
     for f in fcs:
         if sid not in f.clouds:
             continue
-        cs = [f.column(sid, n) for n in names]
+        cs = [_column_or_nan(f, sid, n) for n in names]
         for n, col in zip(names, cs, strict=True):
             if col is None:
                 raise BadRequest(f"unknown field {n!r} for sensor {sid!r} (raw: {f.clouds[sid].names}, "
@@ -489,7 +515,7 @@ def _gather(fcs: list, sid: str, names: list[str], group: str | None, where) -> 
     for f in fcs:
         if sid not in f.clouds:
             continue
-        cs = [f.column(sid, n) for n in names]
+        cs = [_column_or_nan(f, sid, n) for n in names]
         for n, col in zip(names, cs):
             if col is None:
                 raise BadRequest(f"unknown field {n!r} for sensor {sid!r} (raw: {f.clouds[sid].names}, "

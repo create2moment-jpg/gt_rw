@@ -42,9 +42,9 @@ One row per idea from the model-improvement thread. Update the status and eviden
 
 | ID | Tool | For | Status |
 |---|---|---|---|
-| MI-T-01 | Debug-only radar fields in model captures (sidecar PCD read; bit-identical predictions test) | Phase B | 🟡 scene path built (`--source scene --radar-debug-fields`, tensor `s0.radar.debug`, bit-identity test); Loomy path and player colouring open |
+| MI-T-01 | Debug-only radar fields in model captures (sidecar PCD read; bit-identical predictions test) | Phase B | 🟡 scene path built (`--source scene --radar-debug-fields`, tensor `s0.radar.debug`, bit-identity test); Player colouring / inspector done (W40); Loomy path open |
 | MI-T-02 | False-positive miner: unmatched predictions by class with tags, persistence and query origin | Phase A | ⬜ |
-| MI-T-03 | Per-cluster radar feature statistics over about 100 sequences, grouped, with bootstrap by sequence and ROC AUC | Phase C | ⬜ |
+| MI-T-03 | Per-cluster radar feature statistics over about 100 sequences, grouped, with bootstrap by sequence and ROC AUC | Phase C | 🟡 in progress: the Radar attributes tab (W40, `features/radar_attributes.md`) ranks attributes by AUROC with a sequence bootstrap on synthetic data; real runs pending |
 | MI-T-04 | Radar filter knobs for a full recompute (query placement, voxelizer mask), off by default | Phase D | ⬜ hook designed: `RadarInputFilter` in the scene dataset subclass, off by default, variant in `source.data.variant`; needs Loomy-vs-scene parity and MI-T-06 first |
 | MI-T-05 | AEB-side gate prototype (MI-I-01..05) run offline on tracks, with the delay KPI | Phase D / E | ⬜ |
 | MI-T-07 | AEB screening: surrogate AEB on predictions without GT, known-negative false-activation report with evidence cards, counterfactuals and MI hints (`features/aeb_simulator.md`, decision 0007) | Phase A / E | 🟡 core + report + CLI built (synthetic); screening job and UI pending (W39) |

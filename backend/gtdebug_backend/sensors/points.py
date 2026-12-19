@@ -4,9 +4,9 @@ from __future__ import annotations
 import math
 import re
 
-from ..store import NotFound, Run, SchemaError
+from ..store import NotFound, Run, SchemaError, StoreError
 from . import vec
-from .fields import KNOWN_FIELDS, canonical
+from .fields import DERIVED_FIELDS, KNOWN_FIELDS, canonical
 
 SENSOR_KINDS = ("lidar", "radar", "camera")
 _ID_RE = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
@@ -101,11 +101,13 @@ def get_spec(run: Run, sensor_id: str) -> dict:
 class PointCloud:
     """Columnar points of one sensor in one frame. ``cols[name]`` is an indexable sequence of floats (NaN = missing)."""
 
-    __slots__ = ("spec", "names", "k", "cols", "dtype", "extra")
+    __slots__ = ("spec", "names", "k", "cols", "dtype", "extra", "debug_names", "debug_note")
 
     def __init__(self, spec: dict, names: list[str], cols: dict, k: int, dtype: str, extra: dict | None = None):
         self.spec, self.names, self.cols, self.k, self.dtype = spec, names, cols, k, dtype
         self.extra = extra or {}
+        self.debug_names: tuple[str, ...] = ()      # columns of s0.<sensor>.debug merged into ``cols`` (display only)
+        self.debug_note: str | None = None          # why the debug columns are missing in this frame
 
     @property
     def kind(self) -> str:
@@ -166,7 +168,61 @@ def load_cloud(run: Run, seq: str, index: int, sensor_id: str) -> PointCloud | N
 
     Not cached here: the frame context (sensors/derived.py, a registered byte-bounded cache) holds the clouds.
     numpy path: columns are strided views of one read-only [K, F] block; stdlib path: ``array`` slices.
+    A spec with ``debug_tensor`` / ``debug_fields`` (capture MI-T-01) adds those columns (display and statistics only, never
+    model input); a missing or mismatching debug tensor adds none and sets ``debug_note`` (never an error).
+
+    The merged columns are ordinary columns for everything downstream: besides the colour / filter / statistics they feed the
+    derived physics (a debug ``radial_velocity`` enables ``ego_doppler_mps`` / ``ego_comp_residual_mps`` and the Doppler fit
+    fallback, SNR enters ``box_stats`` and the interpretation hints). That is intended (it is what makes the raw Doppler useful on
+    scene runs) and is why the columns are labelled "debug fields (not model input)". A debug name equal to a derived field name
+    is skipped (the derived value would be shadowed) and listed once in ``debug_note``.
     """
+    pc = _load_points(run, seq, index, sensor_id)
+    if pc is not None and pc.spec.get("debug_tensor") and pc.spec.get("debug_fields"):
+        _attach_debug(run, seq, index, pc)
+    return pc
+
+
+def _attach_debug(run: Run, seq: str, index: int, pc: PointCloud) -> None:
+    """Merge the columns of ``s0.<sensor>.debug [K, D]`` (row-aligned with the points) into ``pc.cols``; on a name clash the
+    points column wins. A K mismatch, a missing tensor or a bad manifest entry leaves the cloud as it was."""
+    tensor, want = str(pc.spec["debug_tensor"]), pc.spec["debug_fields"]
+    if not isinstance(want, list) or not all(isinstance(n, str) for n in want):
+        pc.debug_note = f"{tensor}: manifest debug_fields is not a list of names"
+        return
+    try:
+        if vec.enabled():
+            arr, _dt = _decode_np(run, seq, index, tensor)
+            if arr is None:
+                pc.debug_note = f"{tensor} is missing in this frame"
+                return
+            shape, cols_of = tuple(int(x) for x in arr.shape), (lambda j: arr[:, j])
+        else:
+            t = run.tensor(seq, index, tensor)
+            if t is None:
+                pc.debug_note = f"{tensor} is missing in this frame"
+                return
+            shape, cols_of = tuple(int(x) for x in t.shape), (lambda j: t.data[j::shape[1]])
+    except (StoreError, ValueError, OSError) as e:
+        pc.debug_note = f"{tensor} unreadable: {e}"[:300]
+        return
+    if len(shape) != 2 or shape[0] != pc.k or shape[1] != len(want):
+        pc.debug_note = f"{tensor} has shape {list(shape)}, expected [{pc.k}, {len(want)}]: not merged"
+        return
+    added, shadow = [], []
+    for j, n in enumerate(want):
+        key = canonical(n)                      # "snr" is stored as signal_to_noise_ratio: every lookup finds it
+        if key in DERIVED_FIELDS:
+            shadow.append(n)
+        elif key not in pc.cols:
+            pc.cols[key] = cols_of(j)
+            added.append(key)
+    pc.debug_names = tuple(added)
+    if shadow:
+        pc.debug_note = f"debug field(s) {sorted(set(shadow))} not merged: the name is a derived field of the Sensor Player"
+
+
+def _load_points(run: Run, seq: str, index: int, sensor_id: str) -> PointCloud | None:
     spec = get_spec(run, sensor_id)
     if spec["kind"] == "camera":
         raise NotFound(f"sensor {sensor_id!r} is a camera (no points)")
