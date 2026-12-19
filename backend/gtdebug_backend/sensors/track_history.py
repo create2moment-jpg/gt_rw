@@ -25,7 +25,7 @@ from ..hypotheses import Params
 from ..matching import FP, match_frame
 from ..store import LRU, SHARED_RUN_CACHES, BadRequest, Run
 from . import vec
-from .derived import FRAME_CTX_CACHE, FrameContext
+from .derived import FRAME_CTX_CACHE, FrameContext, scans_enabled
 from .stats import box_context, box_stats
 
 DEFAULT_FRAMES = 60
@@ -83,7 +83,8 @@ def _row(run: Run, seq: str, index: int, track_id: int, p: Params, labelled: boo
         return row
     row.update({"range_m": _r(ctx.get("range_m"), 2), "radar_points": ctx.get("radar_points"),
                 "lidar_points": ctx.get("lidar_points"), "obs_ratio": _r(ctx.get("lidar_observed_ratio")),
-                "doppler_ok": _r(ctx.get("doppler_consistent_frac")), "rcs_max": _r(ctx.get("rcs_max"), 2)})
+                "doppler_ok": _r(ctx.get("doppler_consistent_frac")), "rcs_max": _r(ctx.get("rcs_max"), 2),
+                "radar_used_pts": ctx.get("radar_used_points"), "used_share": _r(ctx.get("radar_used_share"))})
     return row
 
 
@@ -101,7 +102,7 @@ def track_history(run: Run, seq: str, track_id: int, center: int, p: Params,
     rows = []
     for i in win:
         guard.pace(frames=f"{seq}#{i}")
-        key = (*run.cache_key, "trk", seq, i, track_id, p.dist_thr, p.score_thr, labelled, vec.enabled())
+        key = (*run.cache_key, "trk", seq, i, track_id, p.dist_thr, p.score_thr, labelled, vec.enabled(), scans_enabled())
 
         def build(i: int = i) -> dict:
             with stages.stage("player.track", f"{seq}#{i} track {track_id}"):

@@ -37,9 +37,12 @@ Not possible head-only (clear error): calibration perturbation (sensor features 
 from __future__ import annotations
 
 import contextlib
+import json
 import math
 import os
+import sys
 from collections.abc import MutableMapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from . import ego as EGO
@@ -471,6 +474,7 @@ class ModelEngine:
         self.batches = batches  # callable(seq_name) -> iterator of (seq_name, idx, batch) (tests / CLI)
         self.cache = FrameCache(self)
         self.seq_names: dict[str, str] = {}
+        self.extra_notes: list[str] = []   # run-specific warnings (e.g. the run was captured with another radar k)
 
     def describe(self) -> dict:
         return {"engine": self.name, "run": self.run_id, "unsupported": MODEL_UNSUPPORTED, "notes": MODEL_NOTES,
@@ -550,7 +554,7 @@ class ModelEngine:
         if missing:
             raise SessionError(f"frames {missing[:5]} of {spec['seq']!r} not available on the model server", 404,
                                "not_found")
-        return _Ctx(spec, self.info, self.unsupported(spec["seq"]), list(MODEL_NOTES),
+        return _Ctx(spec, self.info, self.unsupported(spec["seq"]), [*MODEL_NOTES, *self.extra_notes],
                     session_ego(self.cache.ego, spec["seq"], spec["focus"]))
 
     # ---- caching pass (full model) --------------------------------------------------------------------------
@@ -954,6 +958,16 @@ def build_engine(args: Any) -> tuple[ModelEngine, dict]:
     eng = ModelEngine(run_id=args.run_id or args.config_name, module=module, head=head, hooks=hooks, args=args,
                       config=config, guard=guard, autocast=autocast, device=device, cache_device=args.cache_device,
                       batches=batches, tier=tier, hw=hw, sync=sync)
+    # Limitation: no resolver ties the served run id to a directory here, so the run is looked up under
+    # <output root>/artifacts/runs/<run id> (where captures write); a run kept elsewhere gets no warning.
+    man = Path(layout.output_root) / "artifacts" / "runs" / str(args.run_id or "") / "manifest.json"
+    if args.run_id and man.is_file():   # the model built above runs with the model default k (no radar knob here)
+        from gtdebug_capture import radar_frames as rf
+        with contextlib.suppress(OSError, ValueError):
+            note = rf.what_if_note(json.loads(man.read_text(encoding="utf-8")))
+            if note:
+                eng.extra_notes.append(note)
+                print(f"WARNING: {note}", file=sys.stderr)
     # model info from one warm-up frame (same fields as the capture manifest)
     first_seq = None
     raw: dict = {}

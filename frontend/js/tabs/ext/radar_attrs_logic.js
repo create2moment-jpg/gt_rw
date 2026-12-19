@@ -10,6 +10,15 @@ export const DEBUG_LABEL = 'debug fields (not model input)';
 export const DEFAULT_VIEWS = [{ value: 'ranking', label: 'Ranking' }, { value: 'dist', label: 'Distributions' }, { value: 'scatter', label: 'Scatter' },
   { value: 'presets', label: 'Hypotheses' }, { value: 'track', label: 'Track' }];
 
+/** Per-box features added by the radar scan analysis (backend radar_scans): label for tables and tooltips. */
+export const FEATURE_LABELS = /** @type {Record<string, string>} */ ({
+  used_share: "share of the box's radar points that pass the model's scan / validity filter (grid crop and voxel caps not replicated)",
+  fresh_share: 'share of the box radar points from the newest scans of their sensor (scan_age at most the setting radar_scans.fresh_max_age)',
+});
+
+/** Tooltip of a ranking attribute (empty for fields without a label). @param {string} attr */
+export function featureTitle(attr) { return FEATURE_LABELS[attr] || ''; }
+
 /** @param {any} v @param {number} [d] */
 export function fmt(v, d = 2) {
   if (v === null || v === undefined || (typeof v === 'number' && !Number.isFinite(v))) return '—';

@@ -16,7 +16,7 @@ import { ScatterPlot } from '../../components/ext/ScatterPlot.js';
 import { RadarAttrsApi } from './radar_attrs_api.js';
 import {
   DEBUG_LABEL, DEFAULT_VIEWS, HYPOTHESIS_LABEL, binRows, distAttrs, distSpec, fmt, groupOptions, loomyLines, noteItems, parseSelection, pct,
-  playerPatch, pointsQuery, presetRows, rankingMarkdown, rankingRows, scatterData, summaryBody, summaryKey, trackNames, trackSpec,
+  featureTitle, playerPatch, pointsQuery, presetRows, rankingMarkdown, rankingRows, scatterData, summaryBody, summaryKey, trackNames, trackSpec,
 } from './radar_attrs_logic.js';
 
 /** @typedef {import('../registry.js').AppContext} AppContext */
@@ -102,7 +102,7 @@ export function mount(root, ctx) {
     const table = new DataTable(host, {
       columns: [
         { key: 'rank', label: '#', width: 40, align: 'right' },
-        { key: 'attr', label: 'attribute', width: 'minmax(180px, 2fr)', render: (/** @type {any} */ r) => h('span', null, r.attr, ' ', r.model_input ? badge('model input', 'ok', 'a column of the radar points the model reads') : badge('debug', 'neutral', DEBUG_LABEL)) },
+        { key: 'attr', label: 'attribute', width: 'minmax(180px, 2fr)', render: (/** @type {any} */ r) => h('span', { title: featureTitle(r.attr) }, r.attr, ' ', r.model_input ? badge('model input', 'ok', 'a column of the radar points the model reads') : badge('debug', 'neutral', DEBUG_LABEL)) },
         { key: 'sep', label: 'separation', width: 90, align: 'right', format: (/** @type {any} */ v) => fmt(v) },
         { key: 'auroc', label: 'AUROC', width: 70, align: 'right', format: (/** @type {any} */ v) => fmt(v) },
         { key: 'ci', label: 'CI (sequences)', width: 120, align: 'right', sortable: false },

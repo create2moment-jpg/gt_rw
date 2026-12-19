@@ -242,6 +242,24 @@ export async function register(base) {
       expect(tracking.normalizeTracks({ tracks: [{ track_id: 2 }] }).tracks.length).toBe(1);
       expect(tracking.normalizeTracks(null).unavailable).toBe(false);
     });
+    it('radar scans per sensor: run label, overview text and the compare note', () => {
+      const rec = (/** @type {number} */ k) => ({ source: { radar_accumulation: { voxelizer_frames_per_sensor: k, model_default: 6, overridden: k !== 6 } }, model: { config_name: 'c', task_id: 't' } });
+      const a3 = P.resolveProfile(rec(3));
+      const a6 = P.resolveProfile(rec(6));
+      expect(a3.radarAccumulation).toEqual({ k: 3, modelDefault: 6, overridden: true });
+      expect(P.resolveProfile({ model: {} }).radarAccumulation).toBeNull();
+      expect(P.parseRadarAccumulation({ voxelizer_frames_per_sensor: 'x' })).toBeNull();
+      expect(P.parseRadarAccumulation({ voxelizer_frames_per_sensor: 0 })).toBeNull();
+      expect(P.radarKLabel({ radar_frames_per_sensor: 3, radar_frames_overridden: true })).toBe(' · radar k=3');
+      expect(P.radarKLabel({ radar_frames_per_sensor: 6, radar_frames_overridden: false })).toBe('');
+      expect(P.radarKLabel({})).toBe('');
+      expect(P.radarKText(a6.radarAccumulation)).toBe('6 (model default)');
+      expect(P.radarKText(a3.radarAccumulation)).toBe('3 (overridden; model default 6)');
+      expect(P.radarKText(null)).toBeNull();
+      expect(compare.compareWarning(a3, a6, ['a'], ['a'])).toContain('k=3');
+      expect(compare.compareWarning(a3, a3, ['a'], ['a'])).toBeNull();
+      expect(compare.compareWarning(a3, P.resolveProfile({ model: { config_name: 'c', task_id: 't' } }), ['a'], ['a'])).toBeNull();
+    });
     it('compare warns across configs and class lists only', () => {
       const other = P.resolveProfile({ model: { config_name: 'release_x', task_id: 'sparse_detection', num_learned_queries: 1 } });
       expect(compare.compareWarning(gt, gt, ['a'], ['a'])).toBeNull();

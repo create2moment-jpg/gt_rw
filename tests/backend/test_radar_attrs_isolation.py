@@ -26,7 +26,8 @@ ALLOWED_MENTIONS = {"ext/radar_attrs.py", "ext/__init__.py", "ext/_origin.py", "
                    "sensors/stats.py"}   # stats.py: only the output key box_stats()["radar_attrs"]
 # what the package may import from the rest of the backend (top-level module -> allowed submodules, None = any)
 ALLOWED_REL = {"jobs": {"core"}, "analysis": None, "sensors": None, "studies": {"stats"}, "resources": {"persist"}, "parallel": None,
-               "guard": None, "stages": None, "store": None, "settings": {"registry"}, "matching": None}
+               "guard": None, "stages": None, "store": None, "settings": {"registry"}, "matching": None,
+               "radar_scans": {"kernel", "params"}}
 
 
 def _py_files(root: str):

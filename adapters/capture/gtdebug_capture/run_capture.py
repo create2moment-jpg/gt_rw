@@ -52,6 +52,7 @@ from pathlib import Path
 from typing import Any
 
 from . import CAPTURE_CODE_VERSION, DEFAULT_CONFIG, safety, scene_source
+from . import radar_frames as RF
 from .bundle_writer import BundleWriter
 from .explain import EXPLAIN_LEVEL, SCHEMA_VERSION_EXPLAIN, effective_level, flags_from_args
 from .hooks import LEVELS, level_rank
@@ -97,6 +98,14 @@ def sanitize_seq_id(name: str, taken: set[str]) -> str:
 
 def default_run_id(level: str) -> str:
     return dt.datetime.now().strftime("%Y%m%dT%H%M%S") + f"_capture_{level}"
+
+
+def _radar_guard(fn: Any, *a: Any) -> None:
+    """Run a radar-knob check; its error ends the capture with a clear message."""
+    try:
+        fn(*a)
+    except RF.RadarFramesError as e:
+        raise SystemExit(str(e)) from e
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -172,6 +181,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         "truth (skipped for --source scene); one process (a parallel merge drops it)")
     p.add_argument("--head-inputs-fp16", dest="head_inputs_fp16", action="store_true",
                    help="store the saved head inputs as fp16 (half the size; no bit-exact parity with the full run)")
+    p.add_argument("--radar-frames-per-sensor", dest="radar_frames_per_sensor", type=RF.argparse_k, default=None, metavar="K",
+                   help=f"radar scans per sensor the model's voxelizer keeps (integer {RF.K_MIN}..{RF.K_MAX}; default: the model's "
+                        "own value, 6 = training). Sets the voxelizer instance attribute in process, no reference file is "
+                        "changed (decision 0008). K>6 is outside training; K<6 is a sensitivity probe; a K above the scans "
+                        "left after the latency cut changes nothing. Recorded in manifest source.radar_accumulation")
     p.add_argument("--print-eval-batch", dest="print_eval_batch", action="store_true",
                    help="build the config only, print the config's eval batch_size_val (run_parallel --parallel auto) "
                         "and exit; no model, no data")
@@ -989,6 +1003,8 @@ def main(argv: list[str] | None = None) -> int:
     if scene_problems:
         raise SystemExit(("--source scene: " if scene_source.is_scene(args) else "") + "; ".join(scene_problems))
     if args.no_model and not probe:  # sensor export through the data module only (no checkpoint, no hooks)
+        if getattr(args, "radar_frames_per_sensor", None) is not None:
+            raise SystemExit("--radar-frames-per-sensor needs the model (not --no-model): the knob acts on the model's voxelizer")
         from .sensor_export import export_main
         return export_main(args)
     if not args.checkpoint and not args.random_weights and not probe:
@@ -1058,6 +1074,16 @@ def main(argv: list[str] | None = None) -> int:
     module.to(device)
     module.eval()
     model = backend.model
+    knob = getattr(args, "radar_frames_per_sensor", None)
+    try:   # the radar scans-per-sensor knob (decision 0008): set on the built model, before any frame; recorded always
+        radar_acc = RF.apply(model, knob)
+    except RF.RadarFramesError as e:
+        raise SystemExit(str(e)) from e
+    notes.append(f"radar scans per sensor (voxelizer): {radar_acc['voxelizer_frames_per_sensor']} ({radar_acc['status']}; "
+                 f"model default {radar_acc['model_default']}; instances {radar_acc['instances']})")
+    if radar_acc["overridden"]:
+        print(f"WARNING: radar scans per sensor set to {knob} (model default {radar_acc['model_default']}): "
+              "outside the training setting, the scores are a what-if, not a reproduction", file=sys.stderr)
     autocast, precision = autocast_context(config, args.device, args.no_autocast)
     notes.append(f"precision: {precision} (autocast {'off' if args.no_autocast else 'as trainer'}); "
                  f"deterministic={args.deterministic}; device={args.device}")
@@ -1136,6 +1162,7 @@ def main(argv: list[str] | None = None) -> int:
                 "split_shas": split_shas(args) or None,
                 "shard": getattr(args, "shard", None),
                 "capture_code_version": CAPTURE_CODE_VERSION,
+                "radar_accumulation": dict(radar_acc),
                 "notes": "",
                 **({"data": scene_source.scene_provenance(scene_plan, args)} if scene_plan is not None else {}),
             },
@@ -1184,7 +1211,8 @@ def main(argv: list[str] | None = None) -> int:
                                      "checkpoint_sha256": ckpt_sha, "split": args.split,
                                      "overrides": list(args.overrides), "level": args.level,
                                      "data_root": args.data_root, "dataset_name": args.dataset_name,
-                                     "data_source": scene_source.source_of(args)},
+                                     "data_source": scene_source.source_of(args),
+                                     "radar_accumulation": dict(radar_acc)},
                                fp16=bool(getattr(args, "head_inputs_fp16", False))).register()
         caps[saver_tid]["writer"].add_note(
             "head inputs saved per frame (head_inputs/): head-only re-runs with commands/27_head_replay.sh")
@@ -1238,6 +1266,7 @@ def main(argv: list[str] | None = None) -> int:
     cuda = str(device).startswith("cuda") and torch.cuda.is_available()
     timer = FrameTimer(sync=torch.cuda.synchronize if cuda else None)
     every_t = max(1, int(getattr(args, "progress_every", 1) or 1)) * 5
+    radar_check = RF.install_run_check(RF.find(model)) if knob is not None else None
     try:
         with grad_ctx, autocast:
             for batch_idx, (batch, slots) in enumerate(batches):
@@ -1263,8 +1292,20 @@ def main(argv: list[str] | None = None) -> int:
                         c["explain"].reset_frame()
                     if c["tap"] is not None:
                         c["tap"].reset_frame()
+                present, prevox = RF.radar_batch_state(batch) if radar_check is not None and batch_idx == 0 else (False, False)
+                if radar_check is not None and batch_idx == 0:
+                    _radar_guard(RF.refuse_prevoxelized, True, ["radar"] if prevox else [])
                 preds = module.predict_step(batch, batch_idx)  # one forward; every task's hooks fire
                 timer.mark("forward")
+                if radar_check is not None and batch_idx == 0:
+                    if not present:   # no radar-named input in the batch: the run check proves nothing, say so
+                        msg = ("--radar-frames-per-sensor: no radar input found in the first batch; the voxelizer call count "
+                               "could not be checked, the setting may have no effect")
+                        print(f"WARNING: {msg}", file=sys.stderr)
+                        for c_ in caps.values():
+                            c_["writer"].add_note(msg)
+                    _radar_guard(radar_check.assert_ran, present)
+                    radar_check.close()
                 for tid, c in caps.items():  # same call as head.py:636 -> decoder hook (every slot)
                     c["hooks"].head.decoder(preds[backend.name][tid].fusion_head_output)
                 for tid, rm in refm.items():   # the reference evaluator, fed as InferenceMetricContainer.update does
@@ -1378,6 +1419,8 @@ def main(argv: list[str] | None = None) -> int:
                 timer.t = timer.clock()   # the progress print is not data wait
     finally:
         failed = sys.exc_info()[0] is not None
+        if radar_check is not None:
+            radar_check.close()
         if saver is not None:
             saver.remove()
             saver.flush()

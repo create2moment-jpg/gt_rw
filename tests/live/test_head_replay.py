@@ -146,6 +146,11 @@ class CaptureArgsFromMetaTests(unittest.TestCase):
                                         ["--overrides", "a=1"])
         self.assertEqual(parse_args(out).overrides, ["a=1", "loomy_data_config.use_local_dataset=False"])
 
+    def test_the_radar_knob_is_never_re_applied_from_the_saved_meta(self):
+        meta = {"config_name": "cfg", "radar_accumulation": {"voxelizer_frames_per_sensor": 3, "model_default": 6,
+                                                              "requested": 3, "overridden": True}}
+        self.assertNotIn("--radar-frames-per-sensor", HR.capture_args_from_meta(meta, []))
+
     def test_scene_run_passes_source_scene_so_the_loomy_data_path_is_skipped(self):
         from gtdebug_capture.run_capture import parse_args
 

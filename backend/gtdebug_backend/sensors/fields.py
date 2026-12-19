@@ -61,6 +61,12 @@ DERIVED_FIELDS: dict[str, dict] = {
     "ego_comp_residual_mps": {"unit": "m/s", "kinds": ["radar"],
                               "description": "(v_r_og - v_r) - v_s . u: ego-compensation residual (I-03 audit); "
                                              "structure vs azimuth = mounting yaw / time offset"},
+    "scan_age": {"unit": "scans", "kinds": ["radar"],
+                 "description": "radar scan of the point, 0 = newest scan of its sensor (rank of delta_t among the sensor's distinct "
+                                "delta_t, latency ignored); radar.md 3.10"},
+    "model_used": {"unit": "0/1", "kinds": ["radar"],
+                   "description": "1 = passes the model's radar scan / validity filter (grid crop and voxel caps are not replicated); "
+                                  "radar.md 0"},
     "gt_id": {"unit": "id", "kinds": ["radar", "lidar"],
               "description": "GT box containing the point (-1 none); radar: motion-compensated gate"},
     "box_class": {"unit": "class", "kinds": ["radar", "lidar"], "description": "class index of that GT box (-1 none)"},

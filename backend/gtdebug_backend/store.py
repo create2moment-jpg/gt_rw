@@ -839,7 +839,17 @@ class Run:
                 "capture_level": (m.get("source") or {}).get("capture_level"),
                 "schema_version": m.get("schema_version"),
                 "config_name": pr["config_name"], "task_id": pr["task_id"], "head_type": pr["head_type"],
-                "num_sequences": len(self.seq_frames), "num_frames": self.num_frames()}
+                "num_sequences": len(self.seq_frames), "num_frames": self.num_frames(),
+                **self._radar_k()}
+
+    def _radar_k(self) -> dict:
+        """Radar scans per sensor the capture's voxelizer kept (source.radar_accumulation, decision 0008); None when absent."""
+        rec = (self.manifest.get("source") or {}).get("radar_accumulation")
+        rec = rec if isinstance(rec, dict) else {}
+        k, default = rec.get("voxelizer_frames_per_sensor"), rec.get("model_default")
+        ok = isinstance(k, int) and not isinstance(k, bool)
+        return {"radar_frames_per_sensor": k if ok else None,
+                "radar_frames_overridden": bool(ok and isinstance(default, int) and k != default)}
 
 
 # Base rank (P = 1 layout) of the tensors with an optional point axis at dim 2 (schema 1.1 rank rules).

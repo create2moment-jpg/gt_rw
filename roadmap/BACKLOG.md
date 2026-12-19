@@ -271,6 +271,10 @@ The simulator is a **surrogate** (labelled in every output). 1v5r stays the defa
   Tested with synthetic data and a fake capture command only; the A6000 run (real `.scene`, real images, run time per recording) is pending.
 
 
+### W41. Radar scans per sensor knob 🟡 built, fake-tested only (2026-12-19; decision 0008, features/model_capture.md)
+Owner approval 2026-12-19 ("add the scans-per-radar setting too"). `--radar-frames-per-sensor K` / `EVAL_RADAR_FRAMES` sets the voxelizer's newest-k scans per sensor in process (mode 3), records `manifest.source.radar_accumulation`, and the Sensor Player analysis reads it.
+- ⛔ A6000 follow-up (B1): GPU parity (k=6 with the flag == run without it, bit-identical detections; the `radar_scans` replica at k=3 and 8 against the real voxelizer) and an A/B of k=6 / 3 / 8 on the same sequences in the Compare tab (what the model gains or loses from the older scans).
+
 ### W40. Radar attributes: spray and vegetation false positives 🟡 built on synthetic data (2026-12-19; features/radar_attributes.md)
 Owner request: in raw-recording (sequence runner) runs use all radar attributes for visualisation and debugging, and find which
 attributes separate water spray and vegetation (mostly a false pedestrian) from real objects (which fields to add to a new Loomy dataset).

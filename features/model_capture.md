@@ -36,6 +36,12 @@ How do I record a real model run (predictions plus internals: per-layer predicti
   `python -B -m gtdebug_capture.run_parallel --parallel N -- <options>` starts N captures with shards 0..N-1 (one
   bundle each, `<run id>_p<i>`, a total `--sequences K` split over them, output prefixed `[p<i>]`, Ctrl-C reaches all).
 
+### Radar scans per sensor: `--radar-frames-per-sensor K` (decision 0008) 🟡 not yet run on a real model
+- `K` (1..12, default: the model's own 6 = training) is how many of the newest radar scans per sensor the model's voxelizer keeps. It is set in process on the built model (instance attribute `_accumulation_num_frames` of every `RadarPypillarsVoxelizer`); the reference is not changed. `EVAL_RADAR_FRAMES` in `25_eval_capture.sh`, advanced field "Radar scans per sensor" in Run Control.
+- K>6 is outside training; K<6 is a sensitivity probe; a K above the scans left after the latency cut changes nothing. The run is a what-if, not a reproduction.
+- Fails loudly: no voxelizer found, attribute missing or not an int, instances that disagree, pre-voxelized radar input, `--no-model`, or a first frame with radar data in which the voxelizer never ran.
+- Every capture records `manifest.source.radar_accumulation` (`voxelizer_frames_per_sensor`, `requested`, `model_default`, `overridden`, `instances`, `latency_s`, `window_s`, `status`); the Sensor Player analysis reads it. Parallel parts must agree; a head-only re-run (`27_head_replay.sh`) cannot change it; the What-if server re-runs the encoders with k=6 and warns for a run with another k.
+
 ### Only some Loomy splits
 `--split_sha a1b2c3d[,0f1e2d3]` keeps only recordings whose `split_hash` matches (full SHA or a unique prefix of at
 least 7 characters). The filter wraps each task iterator's own recording filter (`gtdebug_capture/split_filter.py`),
@@ -243,6 +249,7 @@ Expect bit-identical outputs. It also checks shapes (V2) and projections (V3).
 - Camera images + calibration (`gtdebug_capture/cameras.py`) are tested with fakes only; GPU-machine checks in
   `EXPLAIN_VALIDATION.md` section C.
 - Recorder and patches are not yet run on a real model (`EXPLAIN_VALIDATION.md` sections R and P).
+- `--radar-frames-per-sensor` is tested with fake module trees only; check on the model machine that the attribute still exists and that k=6 reproduces the run without the flag.
 - See the "Known limitations" list in `adapters/capture/README.md`.
 
 ## Related

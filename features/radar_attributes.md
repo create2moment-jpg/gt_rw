@@ -20,6 +20,7 @@ meaning of the quality fields and the real thresholds are open (see "Limits").
      `lead_gap_m`) ordered by separation = max(AUROC, 1 - AUROC) between group A and group B, with a sequence-bootstrap interval
      (needs >= 5 sequences; otherwise "n/a"), KS, direction and the best range bin. The "candidates for a new Loomy dataset" card
      lists debug fields with a stable separation.
+   - (Per-box features `used_share` and `fresh_share`, from the radar scan analysis: the share of the box's radar points that pass the model's radar scan / validity filter (grid crop and voxel caps are not replicated) and the share from the newest scans (`scan_age` <= `radar_scans.fresh_max_age`). They appear in the ranking, the distributions and the track view like the other box features; without `delta_t` / device fields, or with `radar_scans.enabled` off, they are unavailable (empty, with a note), never an error.)
    - **Distributions**: CDF or histogram per group, per box or per point; flags (quality, device role) get one bin per value;
      table per range bin (0-20, 20-40, 40-80, 80+ m by default).
    - **Scatter**: any two attributes; a click opens the Sensor Player at that frame.

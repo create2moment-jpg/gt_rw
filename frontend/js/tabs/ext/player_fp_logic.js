@@ -145,6 +145,7 @@ export function median(v) {
 export const COMPARE_FIELDS = /** @type {Array<[string, string]>} */ ([
   ['lidar_points', 'lidar pts'], ['lidar_observed_ratio', 'obs/exp'], ['radar_points', 'radar pts'],
   ['rcs_max', 'RCS max'], ['snr_max', 'SNR max'], ['doppler_consistent_frac', 'Doppler ok'],
+  ['radar_used_pts', 'radar used'], ['used_share', 'used share'],
 ]);
 
 /**
@@ -166,7 +167,7 @@ export function compareRow(rows, selectedId) {
 
 /** @param {string} key @param {number} v @param {number} med */
 function lowerThan(key, v, med) {
-  if (key === 'doppler_consistent_frac') return med - v >= 0.3;
+  if (key === 'doppler_consistent_frac' || key === 'used_share') return med - v >= 0.3;
   if (key === 'rcs_max' || key === 'snr_max') return med - v >= 6;
   return med > 0 && v < 0.5 * med;
 }
@@ -185,6 +186,9 @@ export function emptyColumnNotes(rows, kind, sensors) {
   const notes = [];
   if (allNull('speed_mps')) notes.push(`speed and Doppler ok are empty: ${kind === 'gt' ? 'the GT of this run carries no velocity (manual labels), so v_box · u cannot be formed' : 'the detections carry no velocity'}.`);
   else if (radar && allNull('doppler_consistent_frac')) notes.push('Doppler ok is empty: no radar point with a Doppler value inside any box.');
+  if (radar && rows.some((r) => 'radar_used_pts' in r) && allNull('radar_used_pts')) notes.push('radar used and used share are empty: the radar scan analysis is off (setting radar_scans.enabled), the radar points lack delta_t / device fields, or no box holds a radar point.');
+  const scanStatus = [...new Set(rows.map((r) => r.scan_status).filter(Boolean))];
+  if (radar && scanStatus.length) notes.push(`radar scan filter: ${scanStatus.join(', ')} (model_used / used columns are not meaningful for those boxes).`);
   if (lidar && allNull('lidar_points_expected')) notes.push('expected and obs/exp are empty: the lidar sensor spec in the manifest has no resolution (sensors[].resolution.azimuth_deg / elevation_deg), so the geometric upper bound cannot be computed.');
   else if (!lidar && allNull('lidar_points_expected')) notes.push('expected and obs/exp are empty: this run has no lidar sensor.');
   return notes;

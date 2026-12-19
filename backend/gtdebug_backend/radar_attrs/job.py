@@ -26,7 +26,7 @@ RESULT_VERSION = 1
 # other field is a candidate for the next Loomy dataset.
 MODEL_RADAR_FEATURES = ("radial_velocity_over_ground", "rcs", "delta_t", "device_role", "device_model")
 RECOMMEND_SEP = 0.7
-P_RADAR_ATTRS = PS.producer("radar_attrs.summary", "1", ("gtdebug_backend.radar_attrs.*", "gtdebug_backend.sensors.points",
+P_RADAR_ATTRS = PS.producer("radar_attrs.summary", "1", ("gtdebug_backend.radar_attrs.*", "gtdebug_backend.radar_scans.*", "gtdebug_backend.sensors.points",
                                                          "gtdebug_backend.sensors.derived", "gtdebug_backend.sensors.npkernels",
                                                          "gtdebug_backend.matching", "gtdebug_backend.studies.stats"),
                             ram_caches=("jobs.results",), description="radar attribute analysis of one run (background job "
@@ -58,7 +58,7 @@ def unit_config(run: Any, opts: dict, s: dict) -> dict:
             "pts_per_box": 8, "points_cap": int(s["points_per_group"]), "bg_points_per_frame": int(s["bg_points_per_frame"]),
             "frame_stride_bg": int(s["frame_stride_bg"]), "road_band_m": float(s["road_band_m"]),
             "max_box_rows": int(s["max_box_rows"]), "corridor_half_width_m": float(s["corridor_half_width_m"]),
-            "fov_half_deg": half, "lead_range_m": 40.0, "seed": 0}
+            "fov_half_deg": half, "lead_range_m": 40.0, "seed": 0, **FT.scan_cfg(run)}
 
 
 def unit_fn(run_path: str, run_key: str, seq: str, cfg: dict, selection: list[dict]) -> dict:
@@ -210,6 +210,10 @@ def merge_units(run: Any, opts: dict, s: dict, units_all: list[dict]) -> dict:
     if not fields or not debug_fields:
         notes.append("no capture-only radar debug fields in this run: only the fields in s0.radar.points are analysed "
                      "(capture with EVAL_RADAR_DEBUG=auto on a scene run, features/radar_attributes.md)")
+    for u in units:
+        if u["stats"].get("scan_note"):
+            notes.append(f"radar scan features (used_share, fresh_share) unavailable in {u['seq']}: {u['stats']['scan_note']}")
+            break
     for u in units:
         if u.get("debug_note"):
             notes.append(f"{u['seq']}: {u['debug_note']}")

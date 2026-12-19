@@ -456,6 +456,15 @@
       "source": "docs/sensors/radar.md#310-multi-scan-accumulation-and-smearing", "section": "radar.md 3.10; checklist R1, R6", "tags": ["timing", "observability"]
     },
     {
+      "id": "R-B-OLD-SCAN-SUPPORT", "sensor": "radar", "scope": "box", "confidence": "low",
+      "title": "Hypothesis: radar support is mostly from old scans",
+      "when": [{"f": "radar_points", "op": ">=", "v": 3}, {"f": "radar_old_share", "op": ">=", "v": 0.6}],
+      "hint": "At least 60 % of the in-box radar points have scan age 3 or more (the fourth newest scan of their sensor or older; setting radar_scans.old_min_age, default 3): the evidence may be a trail of an object that has moved or vanished, or a slowly built-up cluster.",
+      "physics": "Points are accumulated over several scans with ego motion compensated but object motion not, so old scans place a moving object behind its current position; the newest scans carry the current position.",
+      "distinguish": "Compare the scan table of the box card (used / unused per scan age and sensor): fresh points present = the object is still observed; only old points = trail or stale evidence. Whether the model uses a point depends on its scan filter, which the table shows as 'passes the model's radar scan / validity filter' (grid crop and voxel caps not replicated).",
+      "source": "docs/sensors/radar.md#310-multi-scan-accumulation-and-smearing", "section": "radar.md 3.10, 0", "tags": ["timing", "smearing", "model_input"]
+    },
+    {
       "id": "R-B-DET-GHOST-FP", "sensor": "radar", "scope": "box", "confidence": "medium",
       "title": "Detection supported by radar only (ghost-FP candidate)",
       "when": [{"f": "source", "op": "==", "v": "det"}, {"f": "radar_points", "op": ">=", "v": 1}, {"f": "lidar_points", "op": "==", "v": 0}, {"f": "has_lidar_sensor", "op": "true"}],

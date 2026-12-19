@@ -406,6 +406,13 @@ CATALOG: tuple[Command, ...] = (
              Param("EVAL_HEAD_INPUTS", "Save head inputs (for head-only re-runs)", "bool", "0",
                    help="also save the fusion-head inputs of every frame, so 'Head-only re-run' can replay only the "
                         "head with changed settings (minutes instead of a full run). Large: several MB per frame"),
+             Param("EVAL_RADAR_FRAMES", "Radar scans per sensor", "choice", "",
+                   choices=("", *(str(n) for n in range(1, 13))),
+                   labels=("model default (6)", *(str(n) for n in range(1, 13))), advanced=True,
+                   help="how many of the newest radar scans per sensor the model's voxelizer keeps (set in process, the "
+                        "reference is not changed). 6 = training. More than 6 is outside training; fewer is a sensitivity "
+                        "probe; more than the scans left after the latency cut changes nothing. The run is a what-if, "
+                        "recorded in the manifest; a head-only re-run cannot change it"),
              Param("EVAL_REFERENCE_METRICS", "Reference evaluator (nuScenes metrics)", "bool", "0", advanced=True,
                    when="EVAL_DATA!=scene",
                    help="also run the task's own DetectionMetric on the captured frames (mAP / NDS per class and per FOV "

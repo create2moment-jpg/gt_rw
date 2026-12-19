@@ -43,6 +43,8 @@ import { HealthWidget, HEALTH_CSS } from './player_health.js';
 import { createFp } from './player_fp.js';
 import { selectedKind } from './player_fp_logic.js';
 import { BoxesTable } from './player_fp_table.js';
+import { hideUnusedWhere, isHidingUnused, scanToggleState, scanSummaryRows, SCAN_LABEL } from './player_scans_logic.js';
+import { scanTable } from './player_scans.js';
 
 /** @typedef {import('../registry.js').AppContext} AppContext */
 /** @typedef {import('./player_logic.js').Cloud} Cloud */
@@ -964,6 +966,12 @@ export function mount(root, ctx) {
       ts.filters = presets[Number(v)].f.map((x) => ({ ...x }));
       applyFilters();
     }));
+    const tog = scanToggleState(Array.from(clouds.values()).map((c) => c.header));
+    if (tog.show) {
+      filterHost.append(h('label', { class: 'field', title: tog.disabled ? `Unavailable: the model scan filter could not be evaluated (${tog.reason})` : `Hide radar points that fail the model's scan filter (filter model_used 1..1). A point kept here ${SCAN_LABEL}.` },
+        h('input', { type: 'checkbox', disabled: tog.disabled, checked: isHidingUnused(ts.filters), onchange: (/** @type {Event} */ e) => { ts.filters = hideUnusedWhere(ts.filters, /** @type {HTMLInputElement} */ (e.target).checked); applyFilters(); } }),
+        h('span', null, 'hide points the model does not use')));
+    }
   }
 
   function applyFilters() {
@@ -1132,13 +1140,13 @@ export function mount(root, ctx) {
           ['RCS sum (linear)', fmtField(s.rcs_sum_dbsm, 'dBsm')], ['SNR max', s.snr ? fmtField(s.snr.max, 'dB') : '—'],
           ['v_r_og median / std', `${fmtField(s.vr_og.median, 'm/s')} / ${fmtField(s.vr_og.std, 'm/s')}`], ['static fraction', fmtField(s.static_frac)],
           ['Doppler consistent', s.doppler.consistent_frac === null ? '—' : `${(s.doppler.consistent_frac * 100).toFixed(0)}% (|e| ≤ ${s.doppler.threshold_mps} m/s, median |e| ${fmtField(s.doppler.residual_median_abs_mps, 'm/s')})`],
-          ['scans', s.scans]);
+          ['scans', s.scans], ...scanSummaryRows(s.scan_support));
       } else {
         rows.push(['expected (upper bound)', fmtField(s.expected_upper_bound)], ['observed / expected', fmtField(s.observed_ratio)],
           ['intensity max / mean', `${fmtField(s.intensity.max)} / ${fmtField(s.intensity.mean)}`], ['≥ 250 fraction', fmtField(s.frac_intensity_ge_250)], ['z span', fmtField(s.z_span_m, 'm')]);
       }
       for (const [n, q] of Object.entries(s.radar_attrs || {})) rows.push([`${n} (debug)`, `${fmtField(q.median)} (p10 ${fmtField(q.p10)}, p90 ${fmtField(q.p90)})`]);   // capture-only fields (W40)
-      return card(`${sid} (${s.kind})`, kv(rows), { kind: 'observation' });
+      return card(`${sid} (${s.kind})`, [kv(rows), s.kind === 'radar' && s.scan_support ? scanTable(s.scan_support) : null], { kind: 'observation' });
     });
     return h('div', null,
       card(`${st.kind} ${st.id} · ${st.class_name ?? '?'}`, kv([['range', fmtField(st.range_m, 'm')], ['azimuth', fmtField(st.azimuth_deg, 'deg')], ['speed', fmtField(st.speed_mps, 'm/s')],

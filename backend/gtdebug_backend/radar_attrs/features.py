@@ -12,6 +12,8 @@ import warnings
 import zlib
 from typing import Any
 
+from ..radar_scans import kernel as scan_kernel
+from ..radar_scans import params as scan_prm
 from ..sensors import vec
 from ..sensors.derived import STATIC_VR_OG, box_points
 from ..sensors.points import load_cloud
@@ -19,9 +21,10 @@ from ..store import StoreError
 from . import groups as G
 
 BOX_FEATURES = ("range_m", "n_pts", "static_share", "doppler_spread", "n_scans", "n_radars", "count_cv", "lead_gap_m",
-                "corridor", "in_fov", "abs_az_deg")
+                "corridor", "in_fov", "abs_az_deg", "used_share", "fresh_share")
 META = ("frame", "track", "id")
-SEPARABLE_FEATURES = ("n_pts", "static_share", "doppler_spread", "n_scans", "n_radars", "count_cv")   # attributes of a box
+SEPARABLE_FEATURES = ("n_pts", "static_share", "doppler_spread", "n_scans", "n_radars", "count_cv", "used_share",
+                       "fresh_share")   # attributes of a box (the last two: radar_scans, None without delta_t)
 BG_MAX_X_M = 150.0            # background points ahead of the ego out to this distance
 MIN_TRACK_OBS = 5             # frames of a track needed for its point-count variation
 LEAD_HALF_LANE_M = 2.0        # a lead detection is within this lateral distance
@@ -32,6 +35,28 @@ def require_numpy():
     if not vec.enabled():
         raise RuntimeError("the radar attribute analysis needs numpy (not installed, or disabled with GTWB_NO_NUMPY)")
     return vec.np
+
+
+def scan_cfg(run: Any) -> dict:
+    """Part of the unit configuration that decides the scan features: switch, fresh age and the accumulation parameters (they are
+    in the content key of the job result)."""
+    from ..sensors.derived import scan_config
+    sc = scan_config()
+    return {"scan_enabled": bool(sc["enabled"]), "scan_fresh_max_age": int(sc["fresh_max_age"]),
+            "scan_params": scan_prm.params_for(run.manifest).key()}
+
+
+def scan_cols(np: Any, run: Any, cloud: Any, cfg: dict) -> tuple[dict, str | None]:
+    """({"scan_age", "model_used"} float64 columns of the cloud, status). Empty when switched off or the kernel failed (the box
+    features are then None: unavailable, never an error)."""
+    if not cfg.get("scan_enabled", True):
+        return {}, None
+    try:
+        res = scan_kernel.compute_np(scan_kernel.model_columns(cloud), scan_prm.params_for(run.manifest))
+    except Exception as e:      # the scan features must not fail the analysis of the other attributes
+        return {}, f"kernel_error: {type(e).__name__}: {e}"[:200]
+    cols = {"scan_age": np.asarray(res.scan_age, dtype=np.float64), "model_used": np.asarray(res.model_used, dtype=np.float64)}
+    return cols, res.status
 
 
 def analysed_fields(cloud: Any, exclude: list[str]) -> list[str]:
@@ -65,8 +90,17 @@ def box_values(np: Any, cloud: Any, idx: Any, box: dict, fmat: Any, cols: dict, 
         r = role[idx]
         radars = float(np.unique(r[np.isfinite(r)]).size)
     med = _medians(np, fmat[idx]) if n and fmat.shape[1] else np.full(fmat.shape[1], np.nan)
+    used_share = fresh_share = None
+    if n and cols.get("model_used") is not None:
+        u = cols["model_used"][idx]
+        u = u[np.isfinite(u)]
+        used_share = float(u.mean()) if u.size else None
+    if n and cols.get("scan_age") is not None:
+        a = cols["scan_age"][idx]
+        a = a[np.isfinite(a)]
+        fresh_share = float((a <= cfg.get("scan_fresh_max_age", 1)).mean()) if a.size else None
     feats = [math.hypot(cx, cy), float(n), static, spread, scans, radars, None, lead_gap,
-             float(abs(cy) <= cfg["corridor_half_width_m"]), float(abs(az) <= cfg["fov_half_deg"]), abs(az)]
+             float(abs(cy) <= cfg["corridor_half_width_m"]), float(abs(az) <= cfg["fov_half_deg"]), abs(az), used_share, fresh_share]
     return [_num(x) if x is not None else None for x in feats], [_num(x) for x in med]
 
 
@@ -144,7 +178,7 @@ def scan_sequence(run: Any, seq: str, cfg: dict, selection: list[dict]) -> dict:
     samples: dict[str, _Samples] = {}
     track_n: dict[tuple, list[int]] = {}
     totals: dict[str, int] = {}
-    stats: dict[str, Any] = {"frames": len(frames), "frames_no_cloud": 0, "frames_unreadable": 0, "debug_notes": 0, "first_error": None}
+    stats: dict[str, Any] = {"frames": len(frames), "frames_no_cloud": 0, "frames_unreadable": 0, "debug_notes": 0, "first_error": None, "scan_note": None}
     debug_note = None
     pts_per_box, cap = int(cfg["pts_per_box"]), int(cfg["points_cap"])
     with warnings.catch_warnings():
@@ -174,6 +208,9 @@ def scan_sequence(run: Any, seq: str, cfg: dict, selection: list[dict]) -> dict:
             xs, ys = np.asarray(cloud.cols["x"], dtype=np.float64), np.asarray(cloud.cols["y"], dtype=np.float64)
             cols = {k: np.asarray(c, dtype=np.float64) for k, n in (("vr", "radial_velocity_over_ground"), ("dt", "delta_t"),
                                                                     ("role", "device_role")) if (c := cloud.col(n)) is not None}
+            sc, sc_status = scan_cols(np, run, cloud, cfg)
+            cols.update(sc)
+            stats["scan_note"] = stats["scan_note"] or sc_status
             grid = NpPointGrid(xs, ys, cloud.k)
             inbox = np.zeros(cloud.k, dtype=bool)
             gaps = _lead_gaps([b["box"] for b in boxes if b["kind"] == "det"], cfg)

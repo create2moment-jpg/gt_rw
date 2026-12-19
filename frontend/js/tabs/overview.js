@@ -7,7 +7,7 @@ import { h, fmt, fmtPct, debounce } from '../core/util.js';
 import { modelInfo, className } from '../core/frameIndex.js';
 import { palette } from '../core/colors.js';
 import { card, kv, simpleTable, asyncRegion, empty, badge, noteBadge, slotKindBadge } from '../components/ui.js';
-import { groupRangeText } from '../core/profile.js';
+import { groupRangeText, radarKText } from '../core/profile.js';
 import { fmtMetric, referenceTable } from '../core/referenceMetrics.js';
 import { createChart } from '../components/charts.js';
 import { sectionTitle } from './_shared.js';
@@ -76,6 +76,7 @@ function render(ctx, manifest, summary, summaryB, runs, server) {
     ['checkpoint sha256', src.checkpoint_sha256 ? h('span', { class: 'mono trunc', title: src.checkpoint_sha256 }, src.checkpoint_sha256.slice(0, 16) + '…') : '—'],
     ['baseline manifest', src.reference_baseline_manifest_sha256 ? h('span', { class: 'mono trunc' }, String(src.reference_baseline_manifest_sha256).slice(0, 16) + '…') : '—'],
     ['capture level', src.capture_level],
+    ['radar scans/sensor', radarKText(m.profile.radarAccumulation) ?? '—'],
     ['capture code', src.capture_code_version],
     ['sequences / frames', `${(manifest.sequences || []).length} / ${runRow.num_frames ?? (manifest.sequences || []).reduce((a, x) => a + (x.frames || []).length, 0)}`],
     ['notes', src.notes || '—'],

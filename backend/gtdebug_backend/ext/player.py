@@ -41,7 +41,18 @@ from ..resources import persist as PS
 from ..sensors import fields as F
 from ..sensors import hints as H
 from ..sensors import vec
-from ..sensors.derived import _CODE, ORIGIN, frame_context, frame_inputs, point_context, radar_mounts, static_curve
+from ..sensors.derived import (
+    _CODE,
+    ORIGIN,
+    RADAR_SCAN_DERIVED,
+    frame_context,
+    frame_inputs,
+    point_context,
+    radar_mounts,
+    scan_config,
+    scans_enabled,
+    static_curve,
+)
 from ..sensors.points import sensor_problems, sensor_specs
 from ..sensors.stats import (
     binned2d,
@@ -244,7 +255,8 @@ def _sensors(run) -> dict:
             "problems": sensor_problems(run.model), "has_gt": has_gt,
             "classes": run.classes, "cameras": run.camera_ids,
             "synthetic_point_tags": (run.manifest.get("synthetic") or {}).get("point_tags"),
-            "derived": [{"name": k, **v} for k, v in F.DERIVED_FIELDS.items()]}
+            "derived": [{"name": k, **v} for k, v in F.DERIVED_FIELDS.items()
+                        if k not in RADAR_SCAN_DERIVED or scans_enabled()]}
 
 
 def _summary(fc) -> dict:
@@ -297,6 +309,13 @@ def _column_list(fc, sid: str, c, q: dict) -> tuple[list[tuple[str, str, object]
     return cols, avail
 
 
+def _scan_status(fc, sid: str, c) -> str | None:
+    """Why the radar scan columns are NaN / empty in this cloud (None = evaluated, or not a radar sensor, or switched off)."""
+    if c.kind != "radar" or "model_used" not in fc.derived_names(sid):
+        return None
+    return fc.scan_result(sid).status
+
+
 def _points(fc, q: dict):
     sid, c = _cloud(fc, q)
     cols, avail = _column_list(fc, sid, c, q)
@@ -307,7 +326,7 @@ def _points(fc, q: dict):
     header = {"sensor": sid, "kind": c.kind, "count": n, "total": c.k, "stride": stride,
               "columns": [name for name, _, _ in cols], "column_kinds": [k for _, k, _ in cols],
               "units": [F.field_info(name, c.spec.get("fields")).get("unit", "") for name, _, _ in cols],
-              "source_dtype": c.dtype, "layout": "column-major float32 [C][count]; NaN = missing",
+              "source_dtype": c.dtype, "scan_status": _scan_status(fc, sid, c), "layout": "column-major float32 [C][count]; NaN = missing",
               "available": [name for name, _ in avail], "available_kinds": [k for _, k in avail],
               "ego_motion": fc.ego}
     if _q(q, "warm", "1") not in ("0", "false", "no"):
@@ -407,7 +426,9 @@ def _boxes(app, fc, q: dict) -> dict:
             "class_name", "range_m", "speed_mps", "radar_points", "radar_points_raw_gate", "lidar_points",
             "lidar_points_expected", "lidar_observed_ratio", "rcs_max", "rcs_sum_dbsm", "snr_max",
             "doppler_consistent_frac", "doppler_residual_median_abs", "vr_og_std", "intensity_max", "score",
-            "radar_no_lidar", "radar_only")} | {"id": b["id"], "kind": kind, "track_id": b.get("track_id"),
+            "radar_no_lidar", "radar_only")} | {"radar_used_pts": _clean(ctx.get("radar_used_points")), "used_share": _clean(ctx.get("radar_used_share")),
+                              "scan_status": ctx.get("radar_scan_status"),
+                              "id": b["id"], "kind": kind, "track_id": b.get("track_id"),
                               "hints": [h["id"] for h in hs]})
     return {"kind": kind, "has_gt": fc.has_gt, "rows": rows, "sensors": sorted(fc.clouds)}
 
@@ -459,7 +480,7 @@ def _stats_cached(app, fc, route: str, q: dict, compute):
     if route == "boxes":
         inputs.append(PS.file_identity([H.kb_path(app.workspace_root)]))
     params = {"route": route, "seq": fc.seq, "index": fc.index, "np": vec.enabled(),
-              "q": sorted((str(k), str(_q(q, k))) for k in q)}
+              "q": sorted((str(k), str(_q(q, k))) for k in q), "scans": [scan_config(), fc.scan_params.key()]}
     key = PS.content_key(P_STATS, inputs, params)
     rk = (fc.run.key, route, key)
     if rk in STATS_CACHE:

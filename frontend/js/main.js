@@ -13,7 +13,7 @@ import { meters as loadMeters, details as loadDetails } from './core/meters.js';
 import { frameList, stepFrame, modelInfo } from './core/frameIndex.js';
 import { SPEEDS, PlayMeter, RENDER_TIMEOUT_MS, playInterval, waitRendered } from './core/playback.js';
 import { carrySelection, linkFromDetection, linkFromQuery } from './core/selection.js';
-import { tabGate, tabLabel, configLabel, sameConfig } from './core/profile.js';
+import { tabGate, tabLabel, configLabel, sameConfig, radarKLabel } from './core/profile.js';
 import { invalidatePalette, palette } from './core/colors.js';
 import { installShortcuts } from './core/keyboard.js';
 import { createClientFromLocation } from './api/client.js';
@@ -282,7 +282,7 @@ async function boot() {
     const s = store.getState();
     const runOpts = runs.map((r) => {
       const cfg = configLabel(r) || configLabel(profiles.get(r.run_id) || {});
-      return { value: r.run_id, label: r.error ? `${r.run_id} (invalid manifest)` : cfg ? `${r.run_id} — ${cfg}` : r.run_id, disabled: !!r.error };
+      return { value: r.run_id, label: r.error ? `${r.run_id} (invalid manifest)` : (cfg ? `${r.run_id} — ${cfg}` : r.run_id) + radarKLabel(r), disabled: !!r.error };
     });
     fillSelect(runSel, runOpts.length ? runOpts : [{ value: '', label: 'no runs' }], s.run);
     fillSelect(runBSel, [{ value: '', label: '—' }, ...runOpts.filter((o) => o.value !== s.run)], s.runB);

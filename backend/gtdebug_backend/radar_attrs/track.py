@@ -50,6 +50,7 @@ def track_series(run: Any, seq: str, track_id: int, cfg: dict, selection: list[d
                 if fields and cloud.k else np.zeros((cloud.k, len(fields)), dtype=np.float32)
             cols = {k: np.asarray(c, dtype=np.float64) for k, n in (("vr", "radial_velocity_over_ground"), ("dt", "delta_t"),
                                                                     ("role", "device_role")) if (c := cloud.col(n)) is not None}
+            cols.update(FT.scan_cols(np, run, cloud, cfg)[0])
             idx = np.asarray(box_points(cloud, b["box"], NpPointGrid(xs, ys, cloud.k)), dtype=np.intp)
             f, m = FT.box_values(np, cloud, idx, b["box"], fmat, cols, cfg, None)
             frames.append(index)

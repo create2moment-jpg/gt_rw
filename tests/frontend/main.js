@@ -30,6 +30,7 @@ SUITES.push('./test_meters.js');
 SUITES.push('./test_diagnostics.js');
 SUITES.push('./test_player_health.js');
 SUITES.push('./test_player_fp.js');
+SUITES.push('./test_player_scans.js');
 SUITES.push('./test_launcher.js');
 SUITES.push('./test_launcher_browse.js');
 SUITES.push('./test_launcher_setups.js');

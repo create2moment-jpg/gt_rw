@@ -17,7 +17,7 @@ Detailed field table: `../sensors/radar.md` §0.1.
 
 - Accumulation: 6 scans per sensor in a 0.6 s window (`XC/.../definitions.py:78-79`); latency cut Gen5 −80 ms, Gen7 −10 ms.
 - Ego-motion compensation upstream in the loomy radar processor (odometry, IMU).
-- Filters: NaN, latency, `|v_r_og| ≤ 50` m/s, `delta_t` window. **No** RCS, SNR, static/dynamic, height or ghost filter.
+- Filters: NaN, latency, `|v_r_og| ≤ 50` m/s, `delta_t` window (the workbench replicates this scan / validity filter per point as `model_used`, with the scan rank as `scan_age`; the used scans are a band set by the latency cut and `k`, see `docs/sensors/radar.md` 3.10; the grid crop and the pillar caps below are not part of it). **No** RCS, SNR, static/dynamic, height or ghost filter.
 - Normalisation min-max: RCS [−41, 35.2] dBsm, v_r_og [−50, 50] m/s, `num_points` [0, 70]; z over ±15 m (flagged as a poor fit in the code, voxelizer :126-128).
 - Caps: 100,000 points (first N kept), 10 points per pillar, 10,000 pillars.
 - Augmentation: fixed radar dropout p = 0.1 (radar only). Noise, RCS-strength and point-dropping augmenters exist in `XC/` but are unused.
@@ -39,6 +39,7 @@ Detailed field table: `../sensors/radar.md` §0.1.
 ## What the workbench already has
 
 - `adapters/loomy_direct` export reads **every** PCD radar field (13 Gen5, 15 Gen7), SNR and quality included.
+- `backend/gtdebug_backend/radar_scans` (scan age, model scan filter replica) feeds the Sensor Player colour / filter fields, the box scan table, the FP table columns and the radar attribute features `used_share` / `fresh_share` (`features/sensor_player.md`). Only analysis exists: the capture does not record the accumulation `k` (default 6, labelled as assumed; the manifest entry `source.radar_accumulation.voxelizer_frames_per_sensor`, the voxelizer's newest-k scans per sensor, overrides it; the loader may accumulate more scans than that).
 - `backend/gtdebug_backend/sensors/stats.py` `box_stats` computes SNR statistics per box when the column exists.
 - The model capture (`commands/25_eval_capture.sh`) stores only the loaded fields, so SNR and quality are missing exactly where predictions are. Closing this is tool **MI-T-01** (`06_ideas_register.md`).
 - Head-only re-run (`commands/27_head_replay.sh`) can drop radar (`drop_radar`) but cannot change encoders, data or radar pre-processing.

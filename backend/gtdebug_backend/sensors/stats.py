@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 
+from ..radar_scans.boxes import box_scan_summary
 from ..store import BadRequest
 from . import vec
 from .derived import (
@@ -16,6 +17,7 @@ from .derived import (
     lidar_mount,
     los,
     radar_mounts,
+    scan_config,
 )
 
 MAX_BINS = 400
@@ -259,6 +261,19 @@ def expected_lidar_points(box: dict, spec: dict) -> float | None:
     return area / (r * r * math.radians(da) * math.radians(de))
 
 
+def _scan_support(fc: FrameContext, sid: str, c, idxs: list[int]) -> dict | None:
+    """Scan table of the box (radar_scans): None when the analysis is switched off; an unavailable summary with the reason when the
+    columns cannot be built. Errors stay here: the rest of the box statistics is unaffected."""
+    cfg = scan_config()
+    if not cfg["enabled"]:
+        return None
+    try:
+        return box_scan_summary(idxs, fc.derived(sid, "scan_age"), fc.derived(sid, "model_used"), c.col("device_role"),
+                                fc.scan_result(sid), fc.scan_params, cfg["fresh_max_age"], cfg["old_min_age"])
+    except Exception as e:      # an unreadable column must not break the box card
+        return {"available": False, "status": f"scan summary failed: {type(e).__name__}: {e}"[:200]}
+
+
 def box_stats(fc: FrameContext, box: dict, kind: str = "gt", with_indices: bool = False) -> dict:
     """Point statistics of one box (GT or detection) across all point sensors of the frame."""
     cls = fc.run.classes
@@ -323,6 +338,7 @@ def box_stats(fc: FrameContext, box: dict, kind: str = "gt", with_indices: bool 
             }
             dts = c.col("delta_t")
             s["scans"] = len({round(float(dts[i]), 3) for i in idxs if math.isfinite(float(dts[i]))}) if dts is not None else None
+            s["scan_support"] = _scan_support(fc, sid, c, idxs)
             if c.debug_names:
                 s["radar_attrs"] = _debug_stats(c, idxs)
         else:
@@ -369,6 +385,10 @@ def box_context(st: dict) -> dict:
                     "doppler_residual_median_abs": r["doppler"]["residual_median_abs_mps"],
                     "doppler_consistent_frac": r["doppler"]["consistent_frac"], "radar_scans": r["scans"],
                     "radar_points_raw_gate": r["points_raw_gate"]})
+        ss = r.get("scan_support") or {}
+        ctx.update({"radar_used_points": ss.get("used"), "radar_used_share": ss.get("used_share"),
+                    "radar_fresh_share": ss.get("fresh_share"), "radar_old_share": ss.get("old_share"),
+                    "radar_scan_status": ss.get("status")})
     if lidar:
         li = lidar[0]
         ctx.update({"intensity_max": li["intensity"]["max"], "intensity_mean": li["intensity"]["mean"],

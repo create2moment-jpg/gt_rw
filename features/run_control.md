@@ -14,6 +14,7 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py`,
 - **The same scripts as the terminal.** Every command is one of `commands/*.sh`. A run started here writes the
   usual run folder `artifacts/command_runs/<date_time>_<script>/` (`log.txt`, `command.txt`, `env.txt`, `pid`,
   `exit_code`, `report/`), and runs started in a terminal appear in the list too.
+- **Radar scans per sensor** (Capture, advanced; `EVAL_RADAR_FRAMES`, empty = model default 6): sets how many of the newest radar scans per sensor the voxelizer keeps (decision 0008). Not 6 = a what-if run; the run picker shows " · radar k=N".
 - **Options are a form, not a command line.** Each command has a fixed set of options (config, split, sequences,
   frames, checkpoint, local data root, …), each checked by kind (number, split name, existing file, stage list, …).
   They reach the script as environment variables; values chosen in the form win over `commands/env.local.sh`

@@ -255,6 +255,10 @@ def main(argv: list[str] | None = None) -> int:
     from gtdebug_capture.run_capture import parse_args
 
     args = parse_args(capture_args_from_meta(hm, rest))
+    if getattr(args, "radar_frames_per_sensor", None) is not None:   # the encoders do not run here: k stays that of the full run
+        print("WARNING: --radar-frames-per-sensor is ignored by a head-only re-run (the radar encoder output comes from "
+              f"the full run, k = {(hm.get('radar_accumulation') or {}).get('voxelizer_frames_per_sensor')})", file=sys.stderr)
+        args.radar_frames_per_sensor = None
     return run(args, own, src, orig, hm, frames, changes, layout)
 
 
@@ -285,7 +289,7 @@ def run(args: Any, own: Any, src: Path, orig: dict, hm: dict, frames: dict, chan
     heads = {tid: (path, head) for tid, path, head in find_sparse_heads(backend.model)}
     tid = hm.get("task_id") or next(iter(heads))
     path, head = heads[tid]
-    fh = head._fusion_head
+    fh = head._fusion_head   # no radar voxelizer knob here: the saved head inputs carry the full run's setting (hm.radar_accumulation)
     level = rc.effective_level(args.level)
     hooks = CaptureHooks(backend.model, level=level, head=head, head_path=path)
     hooks.register()
@@ -324,7 +328,8 @@ def run(args: Any, own: Any, src: Path, orig: dict, hm: dict, frames: dict, chan
     writer = BundleWriter(Path(run_dir), run_id=run_id, forbidden_roots=[layout.reference], overwrite=False, live=True,
                           source={"kind": "head_replay", "from_run": own.from_run, "changes": changes,
                                   "described": desc, "checkpoint": args.checkpoint, "checkpoint_sha256": sha,
-                                  "config_name": args.config_name, "head_inputs": {k: hm.get(k) for k in (
+                                  "config_name": args.config_name, "radar_accumulation": hm.get("radar_accumulation"),
+                                  "head_inputs": {k: hm.get(k) for k in (
                                       "frames", "fp16", "dtypes", "checkpoint_sha256")}})
     model = dict(orig.get("model") or {})
     model["notes"] = [{"id": "HEAD-REPLAY", "level": "info",

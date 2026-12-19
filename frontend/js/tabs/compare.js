@@ -49,6 +49,9 @@ export function changeMaps(cmp) {
 export function compareWarning(pa, pb, classesA, classesB) {
   const parts = [];
   if (!sameConfig(pa, pb)) parts.push(`Runs come from different configs (A: ${configLabel(pa || {}) || '?'}, B: ${configLabel(pb || {}) || '?'}). The comparison is detection-level only: slot ids, layers and tensors are not comparable.`);
+  const ka = pa && pa.radarAccumulation ? pa.radarAccumulation.k : null;
+  const kb = pb && pb.radarAccumulation ? pb.radarAccumulation.k : null;
+  if (ka !== null && kb !== null && ka !== kb) parts.push(`Radar scans per sensor differ (A: k=${ka}, B: k=${kb}): the radar input of the two runs is not the same, so score and box differences can come from that.`);
   if (classesA && classesB && classesA.join('|') !== classesB.join('|')) parts.push('The class lists differ: pairs are matched by class index.');
   return parts.length ? parts.join(' ') : null;
 }

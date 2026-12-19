@@ -101,6 +101,8 @@ export class BoxesTable {
         col('range_m', 'range m', 62),
         col('speed_mps', 'speed', 54, { title: 'needs a velocity on the box (GT of real runs has none)' }),
         col('radar_points', 'radar', 50), col('radar_points_raw_gate', 'raw gate', 70),
+        col('radar_used_pts', 'used', 50, { title: "radar points that pass the model's scan / validity filter (grid crop and voxel caps not replicated)" }),
+        col('used_share', 'used %', 62, { format: (/** @type {any} */ v) => (v === null || v === undefined ? '—' : `${Math.round(v * 100)}%`), title: 'share of the box radar points that pass the model scan filter' }),
         col('lidar_points', 'lidar', 50),
         col('lidar_points_expected', 'expected', 72, { title: 'needs the lidar resolution in the manifest' }),
         col('lidar_observed_ratio', 'obs/exp', 58),
@@ -131,7 +133,7 @@ export class BoxesTable {
     const c = compareRow(rows, id);
     if (!c) return null;
     if (!c.n) return h('div', { class: 'dim player-fp-note' }, `Compare: no TP ${c.class_name ?? ''} box in this frame to compare with.`);
-    const show = (/** @type {any} */ x, /** @type {string} */ k) => (x === null ? '—' : k === 'doppler_consistent_frac' ? `${Math.round(x * 100)}%` : fmtField(x));
+    const show = (/** @type {any} */ x, /** @type {string} */ k) => (x === null ? '—' : k === 'doppler_consistent_frac' || k === 'used_share' ? `${Math.round(x * 100)}%` : fmtField(x));
     return h('table', { class: 'tbl compact num-right player-fp-compare', 'aria-label': 'Selected detection against the TP median' },
       h('thead', null, h('tr', null, h('th', null, `det ${c.id} (${c.status}) vs median of ${c.n} TP ${c.class_name ?? ''}`), ...c.cells.map((x) => h('th', null, x.label)))),
       h('tbody', null,

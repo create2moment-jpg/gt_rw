@@ -21,6 +21,9 @@ import threading
 from typing import TYPE_CHECKING, Any, Iterable
 
 from ..geometry import point_in_box_bev
+from ..radar_scans import kernel as scan_kernel
+from ..radar_scans import params as scan_prm
+from ..radar_scans import settings as scan_settings
 from ..resources import persist as PS
 from ..store import SHARED_RUN_CACHES, CostLRU, Run
 from . import vec
@@ -370,7 +373,7 @@ def box_points(cloud: PointCloud, box: dict, grid: PointGrid | NpPointGrid | Non
 # ---------------------------------------------------------------- persistent tier (W30)
 
 _CODE = ("gtdebug_backend.sensors.derived", "gtdebug_backend.sensors.npkernels", "gtdebug_backend.sensors.points",
-         "gtdebug_backend.sensors.vec", "gtdebug_backend.geometry")
+         "gtdebug_backend.sensors.vec", "gtdebug_backend.geometry", "gtdebug_backend.radar_scans.*")
 P_COLS = PS.producer("sensors.derived_columns", "1", _CODE, ram_caches=("player.frame_contexts",), kind="arrays",
                      description="derived point columns per frame / sensor / field group (+ point -> GT box owner)")
 P_MEMBERS = PS.producer("sensors.box_members", "1", _CODE, ram_caches=("player.frame_contexts",), kind="arrays",
@@ -417,18 +420,38 @@ def _uncsr(cols: dict) -> dict[int, list[int]]:
 
 RADAR_DERIVED = ("sensor_azimuth_deg", "abs_vr_og", "is_static", "static_doppler_expected_mps", "ego_doppler_mps",
                  "ego_comp_residual_mps", "box_doppler_residual_mps")
+RADAR_SCAN_DERIVED = ("scan_age", "model_used")      # package radar_scans; absent when radar_scans.enabled is off
 COMMON_DERIVED = ("range_m", "azimuth_deg", "elevation_deg", "sensor_range_m", "height_above_ground_m", "gt_id",
                   "box_class")
 # numpy path: derived columns are computed per group, only when one of the group's fields is asked for
 _GROUP_OF = {"range_m": "geo", "azimuth_deg": "geo", "elevation_deg": "geo", "sensor_range_m": "geo",
              "sensor_azimuth_deg": "geo", "static_doppler_expected_mps": "geo", "height_above_ground_m": "ground",
              "gt_id": "box", "box_class": "box", "abs_vr_og": "doppler", "is_static": "doppler",
-             "ego_doppler_mps": "doppler", "ego_comp_residual_mps": "doppler", "box_doppler_residual_mps": "doppler"}
+             "ego_doppler_mps": "doppler", "ego_comp_residual_mps": "doppler", "box_doppler_residual_mps": "doppler",
+             "scan_age": "scans", "model_used": "scans"}
+
+
+def scan_config() -> dict:
+    """``radar_scans.*`` settings by short name (the declared defaults when the registry cannot resolve them)."""
+    out = dict(scan_settings.DEFAULTS)
+    try:
+        from ..settings.registry import get as sget
+    except ImportError:
+        return out
+    for k, d in scan_settings.DEFAULTS.items():
+        v = sget(f"radar_scans.{k}", d)
+        out[k] = v if type(v) is type(d) else d
+    return out
+
+
+def scans_enabled() -> bool:
+    return bool(scan_config()["enabled"])
 
 
 def derived_names(kind: str) -> list[str]:
     """Derived column names of a sensor kind, in the order the points route lists them."""
-    return list(COMMON_DERIVED) + (list(RADAR_DERIVED) if kind == "radar" else [])
+    radar = kind == "radar"
+    return list(COMMON_DERIVED) + (list(RADAR_DERIVED) if radar else []) + (list(RADAR_SCAN_DERIVED) if radar and scans_enabled() else [])
 
 
 class FrameContext:
@@ -452,6 +475,8 @@ class FrameContext:
         self._derived: dict = {}
         self._boundary: dict | None = None
         self._geo: dict = {}
+        self._scan: dict[str, scan_kernel.ScanResult] = {}
+        self._scan_params: scan_prm.ScanParams | None = None
         self.cache_key: tuple | None = None
         self._inputs: list | None = None
         self.loaded: dict[str, int] = {"disk": 0, "computed": 0}    # persistent-tier loads vs computations
@@ -471,11 +496,40 @@ class FrameContext:
         else:
             t.put_json(prod, key, value, runs=[self.run.key])
 
+    def _cols_key(self, sid: str, group: str, numpy: bool) -> str:
+        """Persistent key of a derived-column group; the scan columns also depend on k, window, latency table and kernel version."""
+        if group == "scans":
+            return self._pkey(P_COLS, sid, group, numpy, self.scan_params.key())
+        if group == "cols":      # stdlib path: all columns in one entry, with or without the scan columns
+            return self._pkey(P_COLS, sid, group, numpy, scans_enabled(), self.scan_params.key())
+        return self._pkey(P_COLS, sid, group, numpy)
+
+    @property
+    def scan_params(self) -> scan_prm.ScanParams:
+        """Radar accumulation parameters of the run (manifest, else the model default; radar_scans/params.py)."""
+        if self._scan_params is None:
+            self._scan_params = scan_prm.params_for(self.run.manifest)
+        return self._scan_params
+
+    def scan_result(self, sid: str) -> scan_kernel.ScanResult:
+        """scan_age / model_used of a radar sensor plus the facts of the cloud. A kernel failure gives NaN columns and a status
+        (``failed`` set), never an exception: the rest of the frame keeps working."""
+        with self._lock:
+            res = self._scan.get(sid)
+            if res is None:
+                c = self.clouds[sid]
+                try:
+                    res = scan_kernel.compute(scan_kernel.model_columns(c), self.scan_params)
+                except Exception as e:      # the scan analysis must never break the player: NaN columns and a status instead
+                    res = scan_kernel.failed(c.k, self._np(sid), f"kernel_error: {type(e).__name__}: {e}"[:200])
+                self._scan[sid] = res
+            return res
+
     def _load_cols(self, sid: str, group: str, numpy: bool) -> dict | None:
         t = PS.tier()
         if t is None:
             return None
-        got = t.get_arrays(P_COLS, self._pkey(P_COLS, sid, group, numpy), numpy=numpy)
+        got = t.get_arrays(P_COLS, self._cols_key(sid, group, numpy), numpy=numpy)
         if got is None:
             return None
         cols = got[0]
@@ -623,7 +677,7 @@ class FrameContext:
             if self._np(sid):
                 if self._load_group(sid, "box") and key in self._derived:
                     return self._derived[key]
-            elif self._load_stdlib_cols(sid) and key in self._derived:
+            elif self._load_stdlib_cols(sid, scans_enabled()) and key in self._derived:
                 return self._derived[key]
             mem = self.members(sid, "gt")
             with self._lock:
@@ -681,6 +735,9 @@ class FrameContext:
         from . import npkernels as K
         if ("np", sid, group) in self._derived or self._load_group(sid, group):
             return
+        if group == "scans":
+            self._compute_scans(sid)
+            return
         c = self.clouds[sid]
         radar = c.kind == "radar"
         owner = self.point_box(sid) if group in ("box", "doppler") else None
@@ -707,18 +764,33 @@ class FrameContext:
             out = dict(cols)
             if group == "box" and owner is not None:
                 out["__pb"] = owner
-            self._persist(P_COLS, self._pkey(P_COLS, sid, group, True), cols=out)
+            self._persist(P_COLS, self._cols_key(sid, group, True), cols=out)
             groups = {"geo", "ground", "box"} | ({"doppler"} if radar else set())
             if all(("np", sid, gr) in self._derived for gr in groups):
                 self._geo.pop(sid, None)
+        self._grew()
+
+    def _compute_scans(self, sid: str) -> None:
+        with self._lock:
+            key = ("np", sid, "scans")
+            if key in self._derived:
+                return
+            with PS.derive_stage(f"derived {sid}/scans"):
+                res = self.scan_result(sid)
+                cols = {"scan_age": res.scan_age, "model_used": res.model_used}
+            self._derived[key] = cols
+            self.loaded["computed"] += 1
+            if not res.failed:
+                self._persist(P_COLS, self._cols_key(sid, "scans", True), cols=cols)
         self._grew()
 
     def derived_columns(self, sid: str) -> dict:
         """All derived columns of a sensor, {name: float32 column} in derived_names order."""
         if self._np(sid):
             return {n: self.derived(sid, n) for n in self.derived_names(sid)}
-        key = ("cols", sid)
-        if key not in self._derived and not self._load_stdlib_cols(sid):
+        on = scans_enabled()
+        key = ("cols", sid, on)             # the scan switch is part of the RAM key: a toggle never meets a stale column set
+        if key not in self._derived and not self._load_stdlib_cols(sid, on):
             self.point_box(sid)
             _ = self.ground, self.ego
             with self._lock:
@@ -727,14 +799,15 @@ class FrameContext:
                         self._derived[key] = self._derived_stdlib(sid)
                     self.loaded["computed"] += 1
                     pb = self._derived[("pb", sid)]
-                    self._persist(P_COLS, self._pkey(P_COLS, sid, "cols", False),
-                                  cols={**self._derived[key], "__pb": array.array("q", pb)})
+                    if not (on and self.clouds[sid].kind == "radar" and self.scan_result(sid).failed):      # a failed scan kernel is never persisted
+                        self._persist(P_COLS, self._cols_key(sid, "cols", False),
+                                      cols={**self._derived[key], "__pb": array.array("q", pb)})
             self._grew()
         return self._derived[key]
 
-    def _load_stdlib_cols(self, sid: str) -> bool:
+    def _load_stdlib_cols(self, sid: str, on: bool) -> bool:
         """stdlib path: all derived columns (+ owner) of a sensor from the disk tier."""
-        if ("cols", sid) in self._derived:
+        if ("cols", sid, on) in self._derived:
             return True
         cols = self._load_cols(sid, "cols", False)
         if cols is None:
@@ -743,7 +816,7 @@ class FrameContext:
         with self._lock:
             if pb is not None and ("pb", sid) not in self._derived:
                 self._derived[("pb", sid)] = list(pb)
-            self._derived.setdefault(("cols", sid), cols)
+            self._derived.setdefault(("cols", sid, on), cols)
         self._grew()
         return True
 
@@ -759,6 +832,9 @@ class FrameContext:
             for n in ("sensor_azimuth_deg", "abs_vr_og", "is_static", "static_doppler_expected_mps", "ego_doppler_mps",
                       "ego_comp_residual_mps", "box_doppler_residual_mps"):
                 out[n] = [NAN] * k
+            if scans_enabled():
+                res = self.scan_result(sid)
+                out["scan_age"], out["model_used"] = list(res.scan_age), list(res.model_used)
         og = c.col("radial_velocity_over_ground") if radar else None
         raw = c.col("radial_velocity") if radar else None
         owner = self._derived[("pb", sid)]

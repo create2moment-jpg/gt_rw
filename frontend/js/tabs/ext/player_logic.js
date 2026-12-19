@@ -55,7 +55,7 @@ export function parseCloud(buf) {
 }
 
 /** Fields that are categories (ids, classes, flags), coloured with distinct swatches. */
-export const CATEGORICAL = new Set(['device_role', 'device_model', 'box_class', 'gt_id', 'synthetic_tag', 'is_static']);
+export const CATEGORICAL = new Set(['device_role', 'device_model', 'box_class', 'gt_id', 'synthetic_tag', 'is_static', 'scan_age', 'model_used']);
 
 /** @param {string} name */
 export function isCategorical(name) {
@@ -377,6 +377,8 @@ export function categoryLabel(field, v, ctx) {
     return d ? `${v} ${d.id}` : String(v);
   }
   if (field === 'is_static') return v ? 'static' : 'moving';
+  if (field === 'model_used') return v ? 'used by the model' : 'not used';
+  if (field === 'scan_age') return v === 0 ? 'scan 0 (newest)' : `scan ${v}`;
   if (field === 'gt_id') return v < 0 ? 'none' : `gt ${v}`;
   return String(v);
 }

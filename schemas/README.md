@@ -171,6 +171,7 @@ All additions are **optional**. Writers set `schema_version: "1.1.0"`. Readers a
 
 ### `manifest.source` additions
 - `data` (capture 0.6.0, runs on raw recordings, decision 0005): `{"kind": "scene", "gt": false, "origin": "config|trifocal_builder|mono_default", "odometry_source", "radar_source", "camera_context", "camera_timesync", "mock_calstorage", "syscal_sha256", "radar_debug_fields": null|"auto"|[names], "scenes": [{"id", "file", "index_sha256", "start_frame_id", "num_frames", "every_n_frames"}]}`. `gt: false` means the run has no labels at all: the backend summary returns `has_gt: false` with `null` TP / FP / FN, precision / recall and calibration precision, empty FP hypotheses and worst frames, and only the detection counts (`totals.detections`, `per_class[].detections`); GT studies are skipped and matching is unavailable. A `--no-model` export of a recording carries the same block. Absent for Loomy runs (`split` is `null` for scene runs).
+- `radar_accumulation` (capture, decision 0008, additive; absent in older runs): `{"voxelizer_frames_per_sensor": int|null, "requested": int|null, "model_default": int|null, "overridden": bool, "instances": [module names], "latency_s": {"<generation>": s}, "window_s": [min, max]|null, "status"}`. `voxelizer_frames_per_sensor` is the number of newest scans per sensor the model's radar voxelizer kept (the voxelizer's `k`, not what the loader accumulated); null when the model has no radar voxelizer. `requested` is the `--radar-frames-per-sensor` value (null = not set).
 - `task_id`
 - `unsupported_tasks`: `[{"task_id", "reason"}]`
 - `profile`: the name of the capture profile that supplied `notes`
@@ -414,7 +415,7 @@ Base `http://127.0.0.1:8765`. JSON unless noted. Query params in brackets.
 | Method & path | Returns |
 |---|---|
 | `GET /api/health` | `{"ok": true, "version": ...}` |
-| `GET /api/runs` | `[{run_id, created, source_kind, num_sequences, num_frames}]` |
+| `GET /api/runs` | `[{run_id, created, source_kind, num_sequences, num_frames, radar_frames_per_sensor, radar_frames_overridden}]` |
 | `GET /api/runs/{run}/manifest` | manifest.json |
 | `GET /api/runs/{run}/summary [dist_thr=2.0, score_thr=0.3]` | `{per_class: [{cls, tp, fp, fn, precision, recall}], totals, calibration: [{bin_lo, bin_hi, count, precision}], fp_hypotheses: {code: count}, worst_frames: [{seq_id, index, fp, fn}]}` |
 | `GET /api/runs/{run}/frames/{seq}/{index} [dist_thr, score_thr]` | frame JSON plus `analysis`: `{det: [{id, status: TP/FP/BELOW, gt_id, dist, iou_bev, hypotheses: [{code, label, evidence}]}], gt: [{id, status: TP/FN/IGNORED, det_id, nearest_det_dist}], duplicates: [[det_a, det_b, dist]]}` |

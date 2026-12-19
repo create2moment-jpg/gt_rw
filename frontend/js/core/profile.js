@@ -76,8 +76,11 @@ function normKind(k) {
  * @property {string | null} labelStream  GT stream the run was evaluated against (manifest.model.label_stream)
  * @property {number[][] | null} radarDetectionRange  [[xMin, xMax], [yMin, yMax]] of the radar detection range, or null
  * @property {{numQueries: number, scoreThreshold: number, heatmapHw: number[] | null} | null} radarProposals  manifest.model.radar_proposals (r.prop.* captured), or null
+ * @property {RadarAccumulation | null} radarAccumulation  manifest.source.radar_accumulation (radar scans per sensor the voxelizer kept), or null
  * @property {string[]} warnings     layout problems found while resolving
  */
+
+/** @typedef {{k: number, modelDefault: number | null, overridden: boolean}} RadarAccumulation */
 
 /** @typedef {{name: string, from: number, to: number, radarOnly: boolean}} FovSector  counter-clockwise from..to, degrees */
 
@@ -227,8 +230,38 @@ export function resolveProfile(manifest, opts = {}) {
     labelStream: first(m.label_stream, srv.label_stream),
     radarDetectionRange: Array.isArray(m.radar_detection_range) && m.radar_detection_range.length === 2 ? m.radar_detection_range : null,
     radarProposals: parseRadarProposals(m.radar_proposals),
+    radarAccumulation: parseRadarAccumulation(src.radar_accumulation),
     warnings,
   };
+}
+
+/**
+ * manifest.source.radar_accumulation (decision 0008): k = newest scans per sensor kept by the model's radar voxelizer.
+ * null when absent or k is not a positive integer (older runs, a model without radar voxelizer).
+ * @param {any} v @returns {RadarAccumulation | null}
+ */
+export function parseRadarAccumulation(v) {
+  const k = v && v.voxelizer_frames_per_sensor;
+  if (!Number.isInteger(k) || k < 1) return null;
+  const d = Number.isInteger(v.model_default) ? v.model_default : null;
+  return { k, modelDefault: d, overridden: v.overridden === true || (d !== null && k !== d) };
+}
+
+/**
+ * Run selector suffix: " · radar k=3" when the run was captured with another scans-per-sensor value than the model default.
+ * @param {{radar_frames_per_sensor?: number | null, radar_frames_overridden?: boolean | null}} r run list row
+ */
+export function radarKLabel(r) {
+  return r && r.radar_frames_overridden && Number.isInteger(r.radar_frames_per_sensor) ? ` · radar k=${r.radar_frames_per_sensor}` : '';
+}
+
+/**
+ * Overview row text: "6 (model default)" / "3 (overridden; model default 6)"; null when unknown.
+ * @param {RadarAccumulation | null} a
+ */
+export function radarKText(a) {
+  if (!a) return null;
+  return a.overridden ? `${a.k} (overridden; model default ${a.modelDefault ?? '?'})` : `${a.k} (model default)`;
 }
 
 /** manifest.model.radar_proposals ({num_queries, score_threshold, heatmap_hw}) or null. @param {any} v */

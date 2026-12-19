@@ -352,6 +352,25 @@ class Progress(unittest.TestCase):
 
 
 class EvalAndSplits(unittest.TestCase):
+    def test_radar_frames_knob_is_an_advanced_choice_passed_to_the_script(self):
+        lc = L.Launcher(WS, own_pgid=-1)
+        p = next(x for x in L._BY_ID["eval_capture"].params if x.name == "EVAL_RADAR_FRAMES")
+        self.assertEqual((p.kind, p.default, p.advanced, p.choices[0], p.choices[-1], p.labels[0]),
+                         ("choice", "", True, "", "12", "model default (6)"))
+        self.assertEqual(len(p.choices), 13)
+        ckpt = os.path.join(WS, "commands", "_common.sh")
+        _c, _a, env = lc.build("eval_capture", {"EVAL_CHECKPOINT_PATH": ckpt, "EVAL_RADAR_FRAMES": "8"})
+        self.assertEqual(env["EVAL_RADAR_FRAMES"], "8")
+        _c, _a, env = lc.build("eval_capture", {"EVAL_CHECKPOINT_PATH": ckpt})
+        self.assertEqual(env["EVAL_RADAR_FRAMES"], "")                       # empty = the model default (script: -n check)
+        for bad in ("13", "0", "6.5", "x"):
+            with self.assertRaises(BadRequest):
+                lc.check_value(p, bad)
+        with open(os.path.join(WS, "commands", "25_eval_capture.sh"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("--radar-frames-per-sensor", text)
+        self.assertGreaterEqual(text.count("EVAL_RADAR_FRAMES"), 4)         # header documents it, the body passes it on
+
     def test_new_kinds_and_eval_command(self):
         lc = L.Launcher(WS, own_pgid=-1)
         P = L.Param

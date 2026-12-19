@@ -32,6 +32,12 @@
 #                     the workbench's own numbers. Needs ground truth (not for EVAL_DATA=scene); one capture at a time
 #                     and one frame per forward: --reference-metrics is a batch blocker (run_capture.batch_blockers), the
 #                     evaluator is fed the whole forward batch, which with several slots would include frames not kept
+#   EVAL_RADAR_FRAMES radar scans per sensor the model's voxelizer keeps, an integer 1..12 (default: empty = the model's
+#                     own value, 6 = training). Passes --radar-frames-per-sensor (decision 0008: the voxelizer's instance
+#                     attribute is set in process, the reference is not changed). K>6 is outside training; K<6 is a
+#                     sensitivity probe; a K above the scans left after the latency cut changes nothing. The run is a
+#                     what-if, not a reproduction: the value is recorded in manifest source.radar_accumulation. Not for
+#                     a head-only re-run (27_head_replay.sh: the encoders do not run there)
 #   EVAL_POINTS       1 = also store the lidar / radar point clouds (Sensor Player: queries and detections on the
 #                     real points; larger bundle, lidar capped by EVAL_MAX_LIDAR_POINTS, default 120000)
 #   EVAL_PATCHES      1 = feature patches (camera crops, lidar / radar windows, feature-map patches at the sample
@@ -162,6 +168,18 @@ if [ "${EVAL_WORKERS:-0}" != "0" ]; then set -- "$@" --num_workers "$EVAL_WORKER
 if [ "${EVAL_POINTS:-0}" = "1" ]; then set -- "$@" --sensor-points --max_lidar_points "${EVAL_MAX_LIDAR_POINTS:-120000}"; fi
 if [ "${EVAL_PATCHES:-0}" = "1" ]; then set -- "$@" --patches; fi
 if [ "${EVAL_HEAD_INPUTS:-0}" = "1" ]; then set -- "$@" --save-head-inputs; fi
+if [ -n "${EVAL_RADAR_FRAMES:-}" ]; then
+  case "$EVAL_RADAR_FRAMES" in
+    [1-9]|1[0-2]) ;;
+    *) echo "$(basename "$0"): EVAL_RADAR_FRAMES must be an integer 1..12 (got '$EVAL_RADAR_FRAMES')" >&2; exit 2 ;;
+  esac
+  set -- "$@" --radar-frames-per-sensor "$EVAL_RADAR_FRAMES"
+  if [ "$EVAL_RADAR_FRAMES" != "6" ]; then
+    echo "WARNING: EVAL_RADAR_FRAMES=$EVAL_RADAR_FRAMES: the radar voxelizer keeps the $EVAL_RADAR_FRAMES newest scans per sensor" \
+         "(the model default and the training value is 6). K>6 is outside training, K<6 is a sensitivity probe; a K above the" \
+         "scans left after the latency cut changes nothing. The scores are a what-if, not a reproduction."
+  fi
+fi
 if [ "${EVAL_REFERENCE_METRICS:-0}" = "1" ]; then
   set -- "$@" --reference-metrics
   if [ "${EVAL_PARALLEL:-auto}" != "1" ]; then

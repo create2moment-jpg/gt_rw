@@ -315,7 +315,8 @@ class ProfileApiTests(unittest.TestCase):
                          ("release_temporal_loomy_trifocal", "sparse_detection", "sparse_fusion", "1.1.0"))
         self.assertEqual(set(rel), {"run_id", "manifest_run_id", "created", "source_kind", "capture_level",
                                     "schema_version", "config_name", "task_id", "head_type", "num_sequences",
-                                    "num_frames"})
+                                    "num_frames", "radar_frames_per_sensor", "radar_frames_overridden"})
+        self.assertEqual((rel["radar_frames_per_sensor"], rel["radar_frames_overridden"]), (None, False))
         self.assertEqual(self.get("/api/health")["schema_version"], "1.1.0")
 
     def test_profile_route(self):

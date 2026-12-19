@@ -24,6 +24,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from . import radar_frames
+
 MAX_PARALLEL = 16
 MIN_SEQ_PER_CAPTURE = 4   # fewer sequences per process: sharding gains little and a shard may hold none
 VRAM_PER_CAPTURE_MB = 3000
@@ -139,6 +141,10 @@ def merge_parts(parts: list[Path], dest: Path, run_id: str, *, remove_parts: boo
     missing = [str(p) for p in parts if not (p / "manifest.json").is_file()]
     if not found:
         raise FileNotFoundError("no part has a manifest.json")
+    why = radar_frames.meta_problem([(_read_json(p / "manifest.json").get("source") or {}).get("radar_accumulation")
+                                     for _i, p in found])
+    if why:   # parts of one run must have run the same model setting; a mixed run would be labelled wrongly
+        raise ValueError(f"not merging: {why}")
     dest.mkdir(parents=True)
     base = _read_json(found[0][1] / "manifest.json")
     seqs: list[dict] = []

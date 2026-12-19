@@ -253,6 +253,9 @@ For a stationary world, v_r = -v_s·u traces a cosine over sensor azimuth θ: v_
 - `delta_t` per point lets the network relate trail position to time.
 - The Gen5 latency cut removes the newest ~80 ms, so even the "head" of the trail lags by v·0.08 s (1.6 m at 20 m/s).
 - Points are sorted by delta_t within pillars (newest first).
+- The number of newest scans per sensor the voxelizer keeps (k, default 6 = training) can be changed for a capture with `--radar-frames-per-sensor` (decision 0008, `features/model_capture.md`); the run records it in `manifest.source.radar_accumulation`. This k is the voxelizer's, not the loader's accumulation (a 0.6 s window can hold about 12 Gen7 scans, only the newest 6 per sensor reach the pillars).
+
+**Scan age vs the latency band (workbench).** The Sensor Player derives, per radar point, `scan_age` (0 = newest scan of its sensor; rank of `delta_t` among that sensor's distinct values, latency ignored) and `model_used` (the point passes the voxelizer's scan / validity filter: the `k` newest scans per sensor that are not newer than the generation latency, inside the window [-0.6, 0] s, |v_r_og| <= 50 m/s). The used set is therefore a band of scan ages, not "the newest k": a Gen7 sensor never uses a scan at `delta_t` = 0 (cut at -10 ms, so its band starts at scan age 1 when the newest scan sits at 0), a Gen5 sensor drops its newest one or two scans (cut at -80 ms: about 1-2 scans at the usual scan spacing) and uses the next `k`. Whether that band is what the model should see is open; the workbench only shows it (`features/sensor_player.md`, "Radar scans"). The grid crop and the per-voxel point caps are not replicated.
 
 **Check.**
 - delta_t histogram per sensor: number of distinct scans kept (expected 6), scan period, and missing scans.
