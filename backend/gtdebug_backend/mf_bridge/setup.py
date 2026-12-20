@@ -348,7 +348,7 @@ def locations(workspace_root: str, local: Mapping[str, Any], environ: Mapping[st
     for i, (what, value) in enumerate(rows):
         special = value.replace("/", "\\").startswith("\\\\")
         valid = bool(value) and not special and is_mf_folder(os.path.abspath(os.path.expanduser(os.path.expandvars(value))))
-        state = "not set" if not value else "refused (network path)" if special else "ok" if valid else ("missing" if i == 3 else "not an MF folder")
+        state = "not set" if not value else "refused (network path)" if special else "ok" if valid else ("missing" if i == 3 and not os.path.isdir(value) else "not an MF folder")
         out.append({"what": what, "value": value, "state": state, "used": bool(bridge.found and i == winner and valid),
                     "overridden": bool(value) and i != winner})
     return out
