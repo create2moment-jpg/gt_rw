@@ -690,3 +690,17 @@ span.rs-crit { color: var(--err); }
 .st-row { display: flex; gap: 8px; justify-content: flex-end; }
 .st-dialog { border: 1px solid var(--border); border-radius: 10px; background: var(--bg-1); color: var(--text); width: min(560px, 92vw); padding: 14px 16px; }
 .st-dialog::backdrop { background: rgba(0, 0, 0, .45); }
+
+/* MF "Get files": 1 fetch, 2 choose, 3 download */
+.mfb-step { display: flex; gap: 12px; padding: 10px 0; border-top: 1px solid var(--border); }
+.mfb-step:first-of-type { border-top: 0; }
+.mfb-step-n { flex: 0 0 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-weight: 600; font-size: 12px;
+  background: var(--accent); color: var(--bg); }
+.mfb-step-off .mfb-step-n { background: var(--border); color: var(--text-dim, var(--text)); }
+.mfb-step-off .mfb-step-body { opacity: .6; }
+.mfb-step-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.mfb-step-title { font-weight: 600; }
+.mfb-step-body.mfb-picker { border: 0; padding: 0; background: none; }
+.mfb-ckpt-pick { max-width: 100%; }
+.mfb-allfiles > summary { cursor: pointer; color: var(--text-dim, var(--text)); }
+.mfb-allfiles[open] { display: flex; flex-direction: column; gap: 8px; }

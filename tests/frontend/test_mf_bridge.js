@@ -184,7 +184,7 @@ export async function register(base) {
         await wait(() => (root.textContent || '').includes('not found'));
         expect(root.textContent).toContain('Model Forensic not found.');
         expect(root.textContent).toContain('set mf.path or GTDEBUG_MF_PATH');
-        expect(button(root, 'Download…')).toBe(undefined);
+        expect(role(root, 'fetch')).toBeNull();
         expect(role(root, 'search')).toBeNull();
         expect(root.querySelector('[data-role="setup"]') !== null).toBe(true);         // the Setup card is the fix
       });
@@ -292,8 +292,8 @@ export async function register(base) {
         expect(root.textContent).toContain('GTWB_ALLOW_LAUNCH=1');
         expect(role(root, 'search').disabled).toBe(true);
         openRun(root, 'ws1:r');
-        await wait(() => !!button(root, 'Download…'));
-        expect(button(root, 'Download…').disabled).toBe(true);
+        await wait(() => !!role(root, 'fetch'));
+        expect(role(root, 'fetch').disabled).toBe(true);
       });
     });
 
@@ -479,7 +479,7 @@ export async function register(base) {
         keen.click();
         await wait(() => (root.querySelector('[data-role="run-title"]')?.textContent || '') === 'ws1:keen_2');
         expect(root.textContent).toContain('Nothing of this run is downloaded yet.');
-        expect(!!button(root, 'Download…')).toBe(true);
+        expect(!!role(root, 'fetch')).toBe(true);
         const input = /** @type {HTMLInputElement} */ (root.querySelector('.mfb-run'));
         input.value = 'sparse';
         role(root, 'search').click();
@@ -512,7 +512,7 @@ export async function register(base) {
       F('stage_output/summaries/train/composed_config.yaml', 'train', 500), F(`${CKP}last.ckpt`, 'evaluate', 4.1e7), F('stage_output/summaries/eval/composed_config.yaml', 'evaluate', 500)];
     const listJob = (/** @type {any} */ x = {}) => ({ id: 'mf-l1', run: 'ws1:r', profile: 'list', state: 'done', finished: true, step: 1, steps: ['list'], elapsed_s: 1, summary: {}, log: [], log_total: 0, result: { listed: FILES.length, total: FILES.length, truncated: false }, ...x });
 
-    it('"Download…" only lists the run: last.ckpt and the training config are preselected; nothing is downloaded until Download is pressed, which sends exactly the ticked files', async () => {
+    it('"Fetch file list" only lists the run: last.ckpt and the training config are preselected; nothing is downloaded until Download is pressed, which sends exactly the ticked files', async () => {
       /** @type {string[]} */ const posts = [];
       await withTab((u, o) => {
         if (u.endsWith('/status')) return jsonRes({ ...STATUS, single_file: true });
@@ -527,9 +527,10 @@ export async function register(base) {
       }, async (root) => {
         await wait(() => !!root.querySelector('.mfb-run'));
         openRun(root, 'ws1:r');
-        await wait(() => !!button(root, 'Download…'));
-        button(root, 'Download…').click();
-        await wait(() => !!role(root, 'download-selected'));
+        await wait(() => !!role(root, 'fetch'));
+        expect(role(root, 'download-selected').disabled).toBe(true);                       // step 3 is off until the list is fetched
+        role(root, 'fetch').click();
+        await wait(() => !!role(root, 'ckpt-pick'));
         expect(posts).toEqual(['list {"run_id":"ws1:r"}']);                               // listed only: nothing downloaded yet
         await new Promise((r) => setTimeout(r, 150));
         expect(posts.length).toBe(1);
@@ -543,13 +544,19 @@ export async function register(base) {
         expect(labels[1]).toContain('already downloaded');
         expect(labels[2]).toContain('epoch 0 · step 100');
         expect((train.textContent || '').includes('std_log')).toBe(false);                       // other files only via the filter
-        const boxes = Array.from(root.querySelectorAll('.mfb-file input')).map((b) => /** @type {HTMLInputElement} */ (b).checked);
+        const pick = /** @type {HTMLSelectElement} */ (/** @type {any} */ (role(root, 'ckpt-pick')));
+        expect(pick.options[pick.selectedIndex].textContent || '').toContain('train · last.ckpt (latest save)');
+        expect(Array.from(pick.options).length).toBe(1 + 4);                          // "no checkpoint" + 3 train + 1 evaluate
+        const boxes = Array.from(root.querySelectorAll('[data-role="all-files"] .mfb-file input')).map((b) => /** @type {HTMLInputElement} */ (b).checked);
         expect(boxes.filter(Boolean).length).toBe(2);
         expect(role(root, 'picked').textContent).toContain('2 file(s)');
         expect(role(root, 'download-selected').textContent).toBe('Download');
+        pick.value = 'ws1:r-train::stage_output/checkpoints/epoch=2-step=300.ckpt';          // choose another epoch instead of last.ckpt
+        pick.dispatchEvent(new Event('change'));
+        await wait(() => (role(root, 'picked').textContent || '').startsWith('2 file(s)') && /** @type {any} */ (role(root, 'ckpt-pick')).value.includes('epoch=2'));
         role(root, 'download-selected').click();
         await wait(() => posts.length === 2);
-        expect(posts[1]).toBe('get {"run_id":"ws1:r","paths":["ws1:r-train::stage_output/checkpoints/last.ckpt","ws1:r-train::stage_output/summaries/train/composed_config.yaml"]}');
+        expect(posts[1]).toBe('get {"run_id":"ws1:r","paths":["ws1:r-train::stage_output/summaries/train/composed_config.yaml","ws1:r-train::stage_output/checkpoints/epoch=2-step=300.ckpt"]}');
       }, (ctx) => { ctx.tabState('mf_bridge').pollMs = 30; });
     });
 
@@ -569,8 +576,8 @@ export async function register(base) {
       }, async (root) => {
         await wait(() => !!root.querySelector('.mfb-run'));
         openRun(root, 'ws1:r');
-        await wait(() => !!button(root, 'Download…'));
-        button(root, 'Download…').click();
+        await wait(() => !!role(root, 'fetch'));
+        role(root, 'fetch').click();
         await wait(() => !!role(root, 'select-all'));
         role(root, 'select-all').click();
         await wait(() => (role(root, 'picked').textContent || '').startsWith('6 file(s)'));
@@ -579,8 +586,8 @@ export async function register(base) {
         expect(posts[0]).toBe('get 6');
         // a run with 60 checkpoints: more than one single-file request may carry
         files = Array.from({ length: 60 }, (_, k) => F(`${CKP}epoch=${k}-step=${k * 10}.ckpt`, 'train', 1e6));
-        await wait(() => !!button(root, 'Download…') && !button(root, 'Download…').disabled);
-        button(root, 'Download…').click();
+        await wait(() => !!role(root, 'fetch') && !role(root, 'fetch').disabled);
+        role(root, 'fetch').click();
         await wait(() => !!role(root, 'select-all'));
         role(root, 'select-all').click();
         await wait(() => (role(root, 'picked').textContent || '').startsWith('60 file(s)'));
@@ -598,8 +605,8 @@ export async function register(base) {
         if (u.endsWith('/runs')) return jsonRes({ cache_dir: '', runs: [] });
         return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
       }, async (root) => {
-        await wait(() => !!button(root, 'Download…'));
-        expect(button(root, 'Download…').disabled).toBe(true);
+        await wait(() => !!role(root, 'fetch'));
+        expect(role(root, 'fetch').disabled).toBe(true);
         expect(role(root, 'old-mf').textContent).toContain('needs `mf download --path`');
       }, (ctx) => { ctx.tabState('mf_bridge').sel = 'ws1:r'; });
     });
@@ -670,7 +677,7 @@ export async function register(base) {
         await wait(() => !!button(root, 'Use for recompute'));
         expect(role(root, 'export')).toBeNull();
         expect(role(root, 'place-after')).toBeNull();
-        expect(!!button(root, 'Download…')).toBe(true);
+        expect(!!role(root, 'fetch')).toBe(true);
       });
     });
 
@@ -695,8 +702,8 @@ export async function register(base) {
       }, async (root) => {
         await wait(() => !!root.querySelector('.mfb-run'));
         openRun(root, 'ws1:keen_1');
-        await wait(() => !!button(root, 'Download…'));
-        button(root, 'Download…').click();
+        await wait(() => !!role(root, 'fetch'));
+        role(root, 'fetch').click();
         await wait(() => !!role(root, 'place-after'));
         expect(/** @type {HTMLInputElement} */ (/** @type {any} */ (role(root, 'place-after'))).checked).toBe(true);
         role(root, 'download-selected').click();
@@ -762,11 +769,11 @@ export async function register(base) {
         if (u.endsWith('/runs')) return jsonRes({ cache_dir: '', runs: [] });
         return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
       }, async (root) => {
-        await wait(() => !!button(root, 'Download…'));
-        button(root, 'Download…').click();
+        await wait(() => !!role(root, 'fetch'));
+        role(root, 'fetch').click();
         await wait(() => (root.querySelector('.mfb-problem')?.textContent || '') !== '');
         expect(root.querySelector('.mfb-problem')?.textContent).toContain('a download is already running');
-        expect(button(root, 'Download…').disabled).toBe(false);
+        expect(role(root, 'fetch').disabled).toBe(false);
       }, (ctx) => { ctx.tabState('mf_bridge').sel = 'abc'; });
     });
 
@@ -781,7 +788,7 @@ export async function register(base) {
         await wait(() => (root.textContent || '').includes('ws1:busy: downloading'));
         expect(root.textContent).toContain('1 min 10 s');
         expect(root.textContent).toContain('starting');
-        expect(button(root, 'Download…').disabled).toBe(true);
+        expect(role(root, 'fetch').disabled).toBe(true);
         expect(button(root, 'Cancel').disabled).toBe(false);
       }, (ctx) => { ctx.tabState('mf_bridge').sel = 'ws1:other'; });
     });
@@ -842,6 +849,15 @@ export async function register(base) {
         expect(killed).toBe(1);
         expect((root.textContent || '').includes('process 4242')).toBe(false);
       });
+    });
+
+    it('a stage checkpoint is shown under the run name (run id first), not under the stage uuid folder', () => {
+      const c = (/** @type {string} */ n) => ({ rel_path: `stages/train/stage_output/checkpoints/${n}`, path: `/m/runs/ws/8d3b-uuid/stage_output/checkpoints/${n}`, run_path: `/m/runs/ws/funny/stages/train/stage_output/checkpoints/${n}`, size: 1, mtime: 1 });
+      for (const ckpts of [[c('last.ckpt')], [c('last.ckpt'), c('epoch=1-step=10.ckpt')]]) {
+        const row = L.runRows({ runs: [{ run: 'ws:funny', checkpoint: ckpts[0], checkpoints: ckpts, configs: [] }] })[0];
+        expect(row.checkpointShown).toBe('/m/runs/ws/funny/stages/train/stage_output/checkpoints/last.ckpt');
+        expect(row.checkpointPath).toBe('/m/runs/ws/8d3b-uuid/stage_output/checkpoints/last.ckpt');             // the real file, used for export
+      }
     });
 
     it('run list logic: a bare id picks the downloaded run, sameRun matches bare and full ids, a typed unknown id is offered', () => {

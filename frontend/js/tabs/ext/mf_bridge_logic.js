@@ -124,7 +124,7 @@ export function ckptList(run) {
   const raw = run && Array.isArray(run.checkpoints) && run.checkpoints.length ? run.checkpoints : run && run.checkpoint ? [run.checkpoint] : [];
   const rows = raw.map((/** @type {any} */ c) => {
     const p = parseCkptName(String(c.rel_path || c.path || ''));
-    return { path: String(c.path), rel: String(c.rel_path || ''), name: p.name, epoch: Number.isInteger(c.epoch) ? c.epoch : p.epoch, step: Number.isInteger(c.step) ? c.step : p.step,
+    return { path: String(c.path), run_path: c.run_path ? String(c.run_path) : '', rel: String(c.rel_path || ''), name: p.name, epoch: Number.isInteger(c.epoch) ? c.epoch : p.epoch, step: Number.isInteger(c.step) ? c.step : p.step,
       stage: typeof c.stage === 'string' ? c.stage : p.stage, size: Number(c.size) || 0, mtime: Number(c.mtime) || 0 };
   });
   const key = (/** @type {any} */ c) => [c.name === 'last.ckpt' ? 0 : 1, String(c.stage || '').toLowerCase() === 'train' ? 0 : 1, -(c.step ?? -1), -(c.epoch ?? -1), -c.mtime, c.rel];
