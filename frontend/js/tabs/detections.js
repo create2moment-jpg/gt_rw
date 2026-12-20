@@ -13,6 +13,8 @@ import { DataTable } from '../components/DataTable.js';
 import { legend, segmented } from '../components/ui.js';
 import { frameBevItems, frameCameraBoxes, pickTooltip, visibleObjects, bevFeatureMaps, featureMapUnderlay, auxDetections, auxBevItems, auxCameraItems } from '../components/scene.js';
 import { watchFrame, stateOverlay, applyPick, filterBar } from './_shared.js';
+import { surroundLayout, hasSurround, LAYOUT_OPTIONS, gridStyle, cellStyle, missingText } from './surround_logic.js';
+import { labelText } from '../core/labels.js';
 
 /** @typedef {import('./registry.js').AppContext} AppContext */
 /** @typedef {import('../api/data.js').FrameBundle} FrameBundle */
@@ -27,6 +29,7 @@ export function mount(root, ctx) {
   ts.labels = ts.labels ?? false;
   ts.follow = ts.follow ?? true;
   ts.aux = ts.aux ?? true;
+  ts.layout = ts.layout ?? 'list';   // camera layout: list (normal) | ring | strip (surround_logic.js; only with tv_* cameras)
   const pal = palette();
   /** @type {FrameBundle | null} */
   let bundle = null;
@@ -59,22 +62,38 @@ export function mount(root, ctx) {
 
   /** @type {CameraView[]} */
   let cams = [];
+  /** Identifies what buildCams made: the camera count, and with a surround layout also the layout and the ids. @param {FrameBundle} b */
+  const camKey = (b) => {
+    const frameCams = b.frame.cameras || [];
+    const sl = surroundLayout(frameCams, ts.layout);
+    return sl.layout === 'list' ? String(frameCams.length) : `${sl.layout}|${frameCams.map((/** @type {any} */ c) => c.id).join(',')}`;
+  };
+  let builtKey = '';
   const buildCams = () => {
     cams.forEach((c) => c.destroy());
     cams = [];
     clear(camHost);
     if (!bundle) return;
-    for (const cam of bundle.frame.cameras || []) {
+    const frameCams = bundle.frame.cameras || [];
+    const sl = surroundLayout(frameCams, ts.layout);   // 'list' (no cells) unless the frame has tv_* cameras and a surround layout is chosen
+    builtKey = camKey(bundle);
+    const surround = sl.layout !== 'list';
+    camHost.classList.toggle('cam-grid-surround', surround);
+    main.classList.toggle('det-surround', surround);
+    if (surround) camHost.setAttribute('style', gridStyle(sl)); else camHost.removeAttribute('style');
+    for (const cam of frameCams) {
+      const cell = sl.cells.find((c) => c.id === cam.id);
       const cv = new CameraView(camHost, {
-        compact: ts.focusCam && ts.focusCam !== cam.id,
+        compact: !surround && ts.focusCam && ts.focusCam !== cam.id,
         onPick: (p) => applyPick(ctx, bundle, p),
-        onClickTitle: () => {
+        onClickTitle: surround ? undefined : () => {
           ts.focusCam = ts.focusCam === cam.id ? null : cam.id;
           buildCams();
           refresh();
         },
       });
-      if (ts.focusCam === cam.id) cv.root.classList.add('cam-focus');
+      if (cell) cv.root.setAttribute('style', cellStyle(cell));
+      if (!surround && ts.focusCam === cam.id) cv.root.classList.add('cam-focus');
       cams.push(cv);
     }
   };
@@ -116,8 +135,18 @@ export function mount(root, ctx) {
       h('label', { class: 'field', title: 'Centre the BEV on the selected object' }, h('input', { type: 'checkbox', checked: ts.follow, onchange: (/** @type {Event} */ e) => { ts.follow = /** @type {HTMLInputElement} */ (e.target).checked; } }), h('span', null, 'follow')),
       fmNames.length ? h('span', { class: 'field' }, h('span', { class: 'fb-label' }, 'BEV map'),
         segmented([{ value: 'off', label: 'off' }, ...fmNames.map((n) => ({ value: n, label: n.slice(3), title: 'channel-L2-norm map (rows = x, cols = y, per manifest fm_layout)' }))], ts.fm, (v) => { ts.fm = v; renderToolbar(); refresh(); ensureTensors(); }, 'Feature map underlay')) : null,
+      bundle && hasSurround(bundle.frame.cameras) ? surroundToggle(bundle) : null,
       h('button', { class: 'btn btn-ghost', title: 'Fit BEV (double-click / 0)', onclick: () => bev.fit() }, 'Fit'),
     );
+  };
+
+  /** Camera layout switch; only for frames with tv_* cameras (a run without them gets no control and no change). @param {FrameBundle} b */
+  const surroundToggle = (b) => {
+    const miss = missingText(surroundLayout(b.frame.cameras, ts.layout === 'list' ? 'ring' : ts.layout));
+    return h('span', { class: 'field', title: miss || null },
+      h('span', { class: 'fb-label' }, labelText('surround', 'cameras')),
+      segmented(LAYOUT_OPTIONS, ts.layout, (v) => { ts.layout = v; renderToolbar(); buildCams(); refresh(); }, 'Camera layout'),
+      miss ? h('span', { class: 'dim' }, miss) : null);
   };
 
   let lastTableKey = '';
@@ -176,7 +205,7 @@ export function mount(root, ctx) {
     }).catch(() => { fmLoading = null; });
   };
   const watcher = watchFrame(ctx, (b) => {
-    const needCams = !bundle || (bundle.frame.cameras || []).length !== (b.frame.cameras || []).length;
+    const needCams = !bundle || builtKey !== camKey(b);
     bundle = b;
     fb.setClasses(b.model.classes);
     fb.setProfile(b.model.profile);

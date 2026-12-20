@@ -45,6 +45,7 @@ SUITES.push('./test_negative_effects.js');
 SUITES.push('./test_mf_bridge.js');
 SUITES.push('./test_storage.js');
 SUITES.push('./test_camera_dock.js');
+SUITES.push('./test_surround.js');
 SUITES.push('./test_refpoints.js');
 
 (async () => {

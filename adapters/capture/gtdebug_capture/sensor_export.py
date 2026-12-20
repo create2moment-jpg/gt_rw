@@ -251,8 +251,17 @@ def export_main(args: Any) -> int:
     import torch  # noqa: F401  (after isolation)
     from xcontract.data.definitions.inputs import InputDataId
 
-    from .run_capture import build_config, extract_gt, iterate_batches, sanitize_seq_id
+    from . import surround
+    from .run_capture import build_config, extract_gt, has_label_key, iterate_batches, sanitize_seq_id
+    from .scene_source import is_scene as is_scene_args
 
+    surround_on = surround.enabled(args)
+    if surround_on:   # --surround-cameras: the TV cameras are views like any other here (no model input to protect)
+        try:
+            surround.check_args(args, scene=is_scene_args(args))
+        except surround.SurroundError as e:
+            raise SystemExit(f"--surround-cameras: {e}") from e
+        args.surround_stats = surround.SurroundStats()
     safety.assert_bytecode_disabled()
     config, notes = build_config(args, run_dir, reference)
     from .scene_source import ensure_plan, is_scene, scene_provenance
@@ -261,6 +270,8 @@ def export_main(args: Any) -> int:
                               "profile": None, "unsupported_tasks": [], "checkpoint": None,
                               "checkpoint_sha256": None, "capture_level": "sensors",
                               "capture_code_version": CAPTURE_CODE_VERSION, "notes": ""}
+    if getattr(args, "loomy_sampling", None):   # --loomy-shuffle / --loomy-seed: say how the frames were sampled
+        source["sampling"] = args.loomy_sampling
     data_block = None
     if is_scene(args):   # a recording export: say so (source.data.gt false: no precision / recall in the workbench)
         data_block = scene_provenance(ensure_plan(config, args, reference), args)
@@ -328,6 +339,12 @@ def export_main(args: Any) -> int:
             idx = counters.get(sid_seq, 0)
             counters[sid_seq] = idx + 1
             views = cam_exp.extract(batch)
+            if surround_on:
+                for warn in (args.surround_stats.observe([v.id for v in views]),
+                             args.surround_stats.observe_label(has_label_key(batch))):
+                    if warn:
+                        progress(warn)
+                        writer.add_note(warn)
             radar_pts = {k: v[1] for k, v in clouds.items() if (specs.get(k) or {}).get("kind") == "radar"}
             cams, pending, cam_checks = cam_exp.frame(views, gt, radar_pts)
             extra = {"source_frame_idx": src_idx, **{k: v for k, v in ego_fields.items() if k != "ego_pose"}}
@@ -356,6 +373,9 @@ def export_main(args: Any) -> int:
             writer.add_note(f"classes not resolved: {type(e).__name__}: {e}")
         writer.update_model(**model_block(cover_classes(classes, max_cls)))
         cam_exp.finish_notes()
+        if surround_on:
+            writer.add_note(args.surround_stats.text())
+            progress(args.surround_stats.text())
         writer.add_note(f"frames exported: {n}")
         if timer.frames:
             writer.add_note(timer.summary_text())

@@ -24,6 +24,7 @@ The backend serves this folder read-only at `/tests/frontend/`. The page title s
 | `test_ui_logic.js` | charts, colours, evidence text, sessions, compare, tracking filters |
 | `test_ego_model.js` | ego car model: dimensions, rear-axle reference, proportions, winding, levels of detail, depth occluder (incl. the splat pre-pass), drawers, settings keys |
 | `test_camera_dock.js` | camera dock: camera choice (fc1 / trifocal wide / none), visibility per tab, throttle, stale-load gate, settings |
+| `test_surround.js` | Detections surround camera layout (tabs/surround_logic.js): normal list unless tv_* cameras and a surround layout, ring / 360 strip cells, trifocal crops and extras, missing views, TV deformed-cylinder projection |
 | `test_profile.js` | config-agnostic profile: 1.0 defaults / 1.1 resolution, radar slot groups, rank rules (P points), capability gating, note mapping, mock profiles (gt / legacy / release / nontemporal), cross-config compare |
 
 Last run: 85/85 passed (2026-11-29, mock mode via a static server).

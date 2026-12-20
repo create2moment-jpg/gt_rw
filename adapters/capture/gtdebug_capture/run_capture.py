@@ -55,7 +55,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import CAPTURE_CODE_VERSION, DEFAULT_CONFIG, perf_gate, safety, scene_source
+from . import CAPTURE_CODE_VERSION, DEFAULT_CONFIG, loomy_sampling, perf_gate, ref_lidar, safety, scene_source, surround
 from . import radar_frames as RF
 from .bundle_writer import BundleWriter
 from .explain import EXPLAIN_LEVEL, SCHEMA_VERSION_EXPLAIN, effective_level, flags_from_args
@@ -235,15 +235,26 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         "as --no-model), so the Sensor Player shows queries and detections on the real points "
                         "(--max_lidar_points caps lidar)")
     from . import cameras as _cameras
+    from . import loomy_sampling as _sampling
     from . import patches as _patches
     from . import recorder as _recorder
+    from . import ref_lidar as _ref_lidar
     from . import scene_source as _scene
+    from . import surround as _surround
 
     _recorder.add_cli(p)
     _patches.add_cli(p)
     _cameras.add_cli(p)
+    _sampling.add_cli(p)   # --loomy-shuffle / --loomy-seed: random recordings for the player (loomy_sampling.py)
+    _ref_lidar.add_cli(p)   # --with-lidar: reference lidar in a --no-model export is opt-in (ref_lidar.py)
+    _surround.add_cli(p)   # --surround-cameras: the 4 TV cameras as display-only views (surround.py)
     _scene.add_cli(p)   # --source scene: raw .scene recordings, no Loomy (decision 0005)
-    return p.parse_args(argv)
+    a = p.parse_args(argv)
+    if a.max_frames is not None and a.max_frames < 0:   # only -1 = no limit per sequence (0 stays 0 frames, as before)
+        if a.max_frames != -1:
+            p.error("--max_frames: only -1 (no limit: every selected recording is read to its end) or a number >= 0")
+        a.max_frames = None
+    return a
 
 
 def batch_blockers(args: argparse.Namespace) -> list[str]:
@@ -350,6 +361,10 @@ def build_config(args: argparse.Namespace, run_dir: Path, reference: Path) -> tu
     from xtorch_common.pipeline import PipelineStep
     from xtorch_usecases.multimodal.configs.config_collection import MULTIMODAL_CONFIGS
 
+    try:   # --loomy-shuffle / --loomy-seed conflicts (seed range, scene source): stop before the heavy work
+        loomy_sampling.check_args(args, scene=scene_source.is_scene(args))
+    except loomy_sampling.SamplingError as e:
+        raise SystemExit(f"--loomy-shuffle / --loomy-seed: {e}") from e
     notes: list[str] = []
     io = IOSettings(input_folder=run_dir / "_env" / "input", output_folder=run_dir / "_env" / "outputs",
                     gather_folders=[])
@@ -390,6 +405,27 @@ def build_config(args: argparse.Namespace, run_dir: Path, reference: Path) -> tu
         progress(f"config {args.config_name} built; data: raw recording (scene source, no Loomy dataset)")
     else:
         progress(f"config {args.config_name} built; {describe_data_source(config)}")
+    if loomy_sampling.requested(args):   # off by default: the config's shuffle level and seed are untouched
+        try:
+            sampling_notes, args.loomy_sampling = loomy_sampling.apply(config, args)
+        except (loomy_sampling.SamplingError, ImportError, AttributeError, KeyError) as e:
+            raise SystemExit(f"--loomy-shuffle / --loomy-seed: {type(e).__name__}: {e}") from e
+        for n in sampling_notes:
+            notes.append(n)
+            progress(n)
+    if ref_lidar.drops(args) and not scene:   # sensor export: the reference lidar is not loaded unless --with-lidar
+        for n in ref_lidar.drop_lidar(config):
+            notes.append(n)
+            progress(n)
+    if surround.enabled(args):   # display only: re-adds the TV loader, TV optional (surround.py); not for a scene source
+        try:
+            if scene:
+                raise surround.SurroundError("needs a Loomy dataset (the scene source has no TV loader)")
+            for n in surround.apply(config):
+                notes.append(n)
+                progress(n)
+        except (surround.SurroundError, ImportError, AttributeError, KeyError, NotImplementedError) as e:
+            raise SystemExit(f"--surround-cameras: {type(e).__name__}: {e}") from e
     shas = split_shas(args)
     shard = shard_arg(args)
     if (shas or shard) and not scene:
@@ -670,7 +706,8 @@ def stall_why(all_seen: bool, running: bool, idle_k: int) -> str:
     return "waiting for the next wanted recording to come up in the loader order"
 
 
-STOP_REASONS = ("max_frames reached", "total frame cap", "idle stop", "wall cap", "end of data", "stopped by user",
+NO_LIMIT_DONE = "all frames of the selected sequences"   # no --max_frames: every selected recording was read to its end
+STOP_REASONS = ("max_frames reached", NO_LIMIT_DONE, "total frame cap", "idle stop", "wall cap", "end of data", "stopped by user",
                 "failed")
 
 
@@ -687,7 +724,7 @@ def stop_reason(args: Any, exc_type: Any = None) -> str:
     if getattr(args, "total_capped", False):
         return "total frame cap"
     if getattr(args, "finished_early", False):
-        return "max_frames reached"
+        return "max_frames reached" if getattr(args, "max_frames", None) is not None else NO_LIMIT_DONE
     return "end of data"
 
 
@@ -937,8 +974,10 @@ def end_text(args: Any, exc_type: Any = None) -> str:
     if run_diag is None:
         return ""
     short = "" if getattr(args, "total_capped", False) else run_diag[2]()
-    return summary_line(run_diag[0](), stop_reason(args, exc_type), time.monotonic() - run_diag[1].t0, short,
+    text = summary_line(run_diag[0](), stop_reason(args, exc_type), time.monotonic() - run_diag[1].t0, short,
                         drops_total(args), NO_DROP_COUNT if getattr(args, "drops_unavailable", False) else "")
+    sstats = getattr(args, "surround_stats", None)   # --surround-cameras only
+    return text + (f" | {sstats.text()}" if sstats is not None else "")
 
 
 def end_summary(args: Any, exc_type: Any = None) -> None:
@@ -971,6 +1010,42 @@ def disable_idle_on_shuffle(config: Any, args: Any) -> int:
         progress(args.idle_disabled_note)
         return 0
     return k
+
+
+def active_iterators(config: Any) -> int:
+    """Number of Loomy task iterators the capture runs (``sanitize_iterators``: those with an enabled task; all of them when the
+    enabled tasks cannot be matched to the iterators). Read defensively; -1 when unknown."""
+    try:
+        its = dict(config.loomy_data_config.iterator_configs)
+    except Exception:   # not a Loomy config / no iterators: unknown
+        return -1
+
+    def ids(c: Any) -> set[str]:
+        return {str(x) for x in (c.get("task_identifiers", ()) if isinstance(c, dict) else c.task_identifiers)}
+    try:
+        enabled = {str(t) for t in config.multi_task_collection().enabled_task_to_config}
+        hit = [n for n, c in its.items() if enabled & ids(c)]
+    except Exception:   # enabled tasks cannot be matched: count them all
+        hit = []
+    return len(hit) if hit else len(its)
+
+
+def no_limit_stop_ok(config: Any, args: Any = None) -> bool:
+    """Without --max_frames a selected recording is over once the loader moved on to another one. That holds with exactly ONE
+    iterator config: several (e.g. an occupancy task next to the detection task) go through RoundRobinBalancingIterator
+    (iterator.py:436-490) which interleaves their pieces, so a recording can come back later (then the data is read to its end and
+    the idle stop ends the run). With FRAME shuffling recordings interleave too."""
+    if frame_shuffled(config):
+        return False
+    n = active_iterators(config)
+    if n != 1:
+        if args is not None and not getattr(args, "no_limit_note_done", False):
+            args.no_limit_note_done = True
+            progress(f"no frame limit: {n if n >= 0 else 'an unknown number of'} Loomy iterator configs are active, so a recording "
+                     "can come back after another one started (pieces are interleaved): the data is read to its end and the "
+                     "idle stop (--idle-stop-batches) ends the run, not 'all frames of the selected sequences'")
+        return False
+    return True
 
 
 def names_finished(keep_names: set[str] | None, per_seq: dict[str, int], max_frames: int | None) -> bool:
@@ -1025,6 +1100,7 @@ def iterate_batches(config: Any, args: argparse.Namespace):
 
     args.run_diag = (functools.partial(dict, cnt), diag, short_text)
     idle_k = disable_idle_on_shuffle(config, args)
+    to_end = args.max_frames is None and no_limit_stop_ok(config, args)   # no limit: a recording is over when the loader leaves it
     drops_now = functools.partial(drops_total, args)
     t_mark = time.monotonic()
     first_batch = True
@@ -1062,11 +1138,15 @@ def iterate_batches(config: Any, args: argparse.Namespace):
             if seq_name not in seen:
                 seen.append(seq_name)
             if keep_names is not None and seq_name not in keep_names:
+                if to_end and keep_names <= set(seen):   # every selected recording was read and the loader left the last one
+                    args.finished_early = True
+                    break
                 prof.count("frames.discarded.sequence_not_selected")
                 cnt["not_selected"] += 1
                 wanted_here = False
             elif keep_count is not None and seen.index(seq_name) >= keep_count:
-                if len(seen) > keep_count and all(per_seq.get(s, 0) >= (args.max_frames or 1 << 62)
+                if len(seen) > keep_count and all(per_seq.get(s, 0) >= (args.max_frames if args.max_frames is not None
+                                                                         else (0 if to_end else 1 << 62))
                                                   for s in seen[:keep_count]):
                     prof.count("frames.discarded.after_last_selected_sequence")
                     args.finished_early = True
@@ -1085,7 +1165,8 @@ def iterate_batches(config: Any, args: argparse.Namespace):
                 keep_count is not None and len(seen) >= keep_count)
             here = f"{short_id(seq_name)}/1"
             n_done = sum(1 for q in (keep_names if keep_names is not None else seen[:keep_count or 0])
-                         if per_seq.get(q, 0) >= (args.max_frames or 1 << 62))
+                         if (per_seq.get(q, 0) >= args.max_frames if args.max_frames is not None
+                             else (to_end and q in seen and q != seq_name)))
             running = wanted_here is True
             for line in diag.tick(total, functools.partial(status_now, cnt, here, n_done, wanted_n, diag.t0,
                                                   functools.partial(short_text, frozenset({seq_name})), drops_now),
@@ -1248,6 +1329,9 @@ def recording_done(state: dict, args: Any, rec: str) -> bool:
     if rec in state["done"]:
         return True
     mf = getattr(args, "max_frames", None)
+    if mf is None:   # no limit: over once it was read and no slot holds it any more (frame shuffling: never, read to the end)
+        return bool(getattr(args, "no_limit_stop", True)) and rec in state["seen"] \
+            and all(r != rec for r in state["slot_rec"].values())
     return (mf is not None and state["rec_kept"].get(rec, 0) >= mf
             and all(r != rec for r in state["slot_rec"].values()))
 
@@ -1362,6 +1446,7 @@ def iterate_slots(config: Any, args: argparse.Namespace):
     skip_hb = SkipHeartbeat()
     diag = Diag()
     disable_idle_on_shuffle(config, args)
+    args.no_limit_stop = args.max_frames is not None or no_limit_stop_ok(config, args)
     wanted_n = len(keep_names) if keep_names is not None else keep_count
     args.run_diag = (functools.partial(slot_counts, state), diag,
                      functools.partial(slots_shortfall_text, state, keep_names, keep_count, planned, args.max_frames,
@@ -1573,6 +1658,13 @@ def transfer(module: Any, batch: Any, device: Any, datamodule: Any = None) -> An
     return hook_owner(dm, module, "on_after_batch_transfer").on_after_batch_transfer(batch, 0)
 
 
+def has_label_key(batch: Any) -> bool:
+    """Does the batch carry the box label task entry (a frame whose labels were lost has none, see surround.py)?"""
+    from xtorch_common.datasets.alliance.factory import BOX_3D_RELEASE_TASK_ID
+
+    return BOX_3D_RELEASE_TASK_ID in batch
+
+
 def extract_gt(batch: Any, b: int = 0) -> tuple[list[dict], int]:
     from xcontract.data.definitions.usage import ValueKey
     from xtorch_common.datasets.alliance.factory import BOX_3D_RELEASE_TASK_ID
@@ -1676,6 +1768,14 @@ def main(argv: list[str] | None = None) -> int:
         cam_opts = cam_mod.options_from_args(args, default_on=level_rank(hook_level) >= level_rank("standard"))
     except cam_mod.CameraExportError as e:
         raise SystemExit(f"invalid camera image options: {e}") from e
+    surround_on = surround.enabled(args)
+    if surround_on:   # off by default; the TV entries never reach the model (split_tv in the batch loop)
+        try:
+            surround.check_args(args, scene=scene_source.is_scene(args))
+        except surround.SurroundError as e:
+            raise SystemExit(f"--surround-cameras: {e}") from e
+        cam_opts = surround.camera_options(args, cam_opts)
+        args.surround_stats = surround.SurroundStats()
 
     # --- isolation (before any torch / reference import) ---------------------------------------------------------
     layout = safety.resolve_layout()  # workspace or integrated (gt_workbench/gtdebug.toml)
@@ -1829,6 +1929,7 @@ def main(argv: list[str] | None = None) -> int:
                 "notes": "",
                 **({"profile": {"mode": prof_mode, "origin": prof_origin}} if prof_mode != "off" else {}),
                 **({"data": scene_source.scene_provenance(scene_plan, args)} if scene_plan is not None else {}),
+                **({"sampling": args.loomy_sampling} if getattr(args, "loomy_sampling", None) else {}),
             },
         )
         for n in notes:
@@ -1960,6 +2061,7 @@ def main(argv: list[str] | None = None) -> int:
                         for c in caps.values():
                             c["prev_sel"] = None
                 prof.mark("other")   # sequence bookkeeping
+                tv_held = surround.split_tv(batch) if surround_on else {}   # TV stays on the host, not in the forward
                 batch = transfer(module, batch, device)
                 timer.mark("h2d")
                 prof.mark("transfer")
@@ -2062,7 +2164,14 @@ def main(argv: list[str] | None = None) -> int:
                         prof.mark("explain")
                         if cam_opts.enabled:  # after explain / patches: they index the model cameras (C axis)
                             if cam_views is None:
-                                cam_views = c["cameras"].extract(batch, b)
+                                cam_views = c["cameras"].extract(surround.merge_tv(batch, tv_held), b)
+                                if surround_on:
+                                    for warn in (args.surround_stats.observe([v.id for v in cam_views]),
+                                                 args.surround_stats.observe_label(has_label_key(batch))):
+                                        if warn:
+                                            safe_print(warn, file=sys.stderr)
+                                            for c2 in caps.values():
+                                                c2["writer"].add_note(warn)
                             else:
                                 c["cameras"].adopt(cam_views)
                             cams, pending, cam_checks = c["cameras"].frame(cam_views, gt, radar_pts,
@@ -2148,6 +2257,8 @@ def main(argv: list[str] | None = None) -> int:
                 if keep_points and sensor_specs:
                     c["writer"].update_model(sensors=[v for v in sensor_specs.values() if v])
                 c["cameras"].finish_notes()
+                if surround_on:
+                    c["writer"].add_note(args.surround_stats.text())
                 c["writer"].add_note(f"frames captured: {n_frames} in {time.time() - t0:.1f}s")
                 if debug_holder is not None:
                     c["writer"].add_note(

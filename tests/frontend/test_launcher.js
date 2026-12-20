@@ -27,6 +27,21 @@ export async function register(base) {
       expect(v.TRIFOCAL_CHECKPOINT_PATH).toBe('');
       expect(L.changedParams(cmd, v).join()).toBe('SENSOR_FRAMES');
     });
+    it('int params: -1, seeds above 6 digits, bounds (mirror of the backend)', () => {
+      const mk = (/** @type {any} */ extra) => ({ ...cmd, params: [P({ name: 'N', kind: 'int', ...extra })] });
+      const n = (/** @type {any} */ extra, /** @type {string} */ x) => L.formProblems(mk(extra), { N: x }).length;
+      expect(n({}, '-1')).toBe(1);                       // plain int: no -1
+      expect(n({ minus_one: true }, '-1')).toBe(0);
+      expect(n({ minus_one: true }, '-2')).toBe(1);
+      expect(n({ minus_one: true }, '0')).toBe(0);
+      expect(n({}, '1234567')).toBe(1);                  // 7 digits
+      expect(n({ max_value: 4294967295 }, '4294967295')).toBe(0);
+      expect(n({ max_value: 4294967295 }, '4294967296')).toBe(1);
+      expect(n({ max_value: 4294967295 }, '12345678901')).toBe(1);
+      expect(n({ max_value: 4294967295 }, '-1')).toBe(1);
+      expect(n({ min_value: 1 }, '0')).toBe(1);
+      expect(n({ min_value: 1 }, '5')).toBe(0);
+    });
     it('quick checks', () => {
       const ok = { SENSOR_FRAMES: '20', SENSOR_SEQUENCES: '', TRIFOCAL_CHECKPOINT_PATH: '/x.ckpt', 'ARG:1': 's3, S5' };
       expect(L.formProblems(cmd, ok).length).toBe(0);

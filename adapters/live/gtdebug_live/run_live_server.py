@@ -63,6 +63,9 @@ def main(argv: list[str] | None = None) -> int:
     root = OutputRoot(out, reference=layout.reference, workspace_root=ws)
     root.root.mkdir(parents=True, exist_ok=True)
     args = parse_args(rest)
+    if "--max_frames" in rest and not (args.max_frames and args.max_frames > 0):   # -1 = all frames is a capture option only
+        raise SystemExit("--max_frames must be a positive number here (the server caches that many frames; -1 = all frames is "
+                         "an eval-capture option)")
     from gtdebug_capture.scene_source import is_scene
 
     if is_scene(args):   # decision 0005: the server caches Loomy sessions; scenes are a capture-only source for now

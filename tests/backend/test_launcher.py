@@ -371,6 +371,102 @@ class EvalAndSplits(unittest.TestCase):
         self.assertIn("--radar-frames-per-sensor", text)
         self.assertGreaterEqual(text.count("EVAL_RADAR_FRAMES"), 4)         # header documents it, the body passes it on
 
+    def test_surround_cameras_param_is_additive_off_by_default_and_passed_to_the_scripts(self):
+        lc = L.Launcher(WS, own_pgid=-1)
+        ckpt = os.path.join(WS, "commands", "_common.sh")
+        p = next(x for x in L._BY_ID["eval_capture"].params if x.name == "EVAL_SURROUND")
+        self.assertEqual((p.kind, p.default, p.when), ("bool", "0", "EVAL_DATA!=scene"))
+        _c, _a, env = lc.build("eval_capture", {"EVAL_CHECKPOINT_PATH": ckpt})
+        self.assertEqual(env["EVAL_SURROUND"], "")                          # off unless asked for (a bool off is empty; the script tests = 1)
+        _c, _a, env = lc.build("eval_capture", {"EVAL_CHECKPOINT_PATH": ckpt, "EVAL_SURROUND": "1"})
+        self.assertEqual(env["EVAL_SURROUND"], "1")
+        for cid, script in (("sensors_remote", "52_sensors_remote_config.sh"), ("sensors_local", "51_sensors_local_config.sh")):
+            sp = next(x for x in L._BY_ID[cid].params if x.name == "SENSOR_SURROUND")
+            self.assertEqual((sp.kind, sp.default, sp.advanced), ("bool", "0", True))
+            _c, _a, env = lc.build(cid, {})
+            self.assertEqual(env["SENSOR_SURROUND"], "")
+            with open(os.path.join(WS, "commands", script), encoding="utf-8") as f:
+                self.assertIn("--surround-cameras", f.read())
+        for cid, script, name, flag in (("sensors_remote", "52_sensors_remote_config.sh", "SENSOR_LIDAR", "--with-lidar"),
+                                        ("sensors_local", "51_sensors_local_config.sh", "SENSOR_LIDAR", "--with-lidar"),
+                                        ("sensors_stdlib", "50_sensors_local_stdlib.sh", "STDLIB_LIDAR", "--with-lidar")):
+            lp = next(x for x in L._BY_ID[cid].params if x.name == name)
+            self.assertEqual((lp.kind, lp.default, lp.label), ("bool", "0", "Load reference lidar"))   # off by default
+            _c, _a, env = lc.build(cid, {})
+            self.assertEqual(env[name], "")
+            _c, _a, env = lc.build(cid, {name: "1"})
+            self.assertEqual(env[name], "1")
+            with open(os.path.join(WS, "commands", script), encoding="utf-8") as f:
+                body = f.read()
+            self.assertIn(flag, body)
+            self.assertIn(f'"${{{name}:-0}}" = "1"', body)
+        with open(os.path.join(WS, "commands", "25_eval_capture.sh"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("--surround-cameras", text)
+        self.assertGreaterEqual(text.count("EVAL_SURROUND"), 2)             # header documents it, the body passes it on
+
+    def test_frames_minus_one_and_the_aeb_report_param(self):
+        lc = L.Launcher(WS, own_pgid=-1)
+        ckpt = os.path.join(WS, "commands", "_common.sh")
+        _c, _a, env = lc.build("eval_capture", {"EVAL_CHECKPOINT_PATH": ckpt, "EVAL_FRAMES": "-1"})
+        self.assertEqual(env["EVAL_FRAMES"], "-1")                          # -1 = all frames is accepted for the frame count
+        for bad in ("-2", "1.5", "abc", "-"):
+            with self.assertRaises(BadRequest):
+                lc.build("eval_capture", {"EVAL_CHECKPOINT_PATH": ckpt, "EVAL_FRAMES": bad})
+        with self.assertRaises(BadRequest):                                 # only EVAL_FRAMES takes -1
+            lc.build("eval_capture", {"EVAL_CHECKPOINT_PATH": ckpt, "EVAL_WORKERS": "-1"})
+        live_cmds = [c for c in L.CATALOG if c.id != "eval_capture" and any(p.name == "EVAL_FRAMES" for p in c.params)]
+        self.assertTrue(live_cmds)                                               # the live server form has the same param
+        live = live_cmds[0]
+        with self.assertRaises(BadRequest):                                      # ... but -1 (all frames) is for the eval capture only
+            lc.build(live.id, {"EVAL_FRAMES": "-1", **({"EVAL_CHECKPOINT_PATH": ckpt} if any(p.name == "EVAL_CHECKPOINT_PATH" for p in live.params) else {})})
+        with self.assertRaises(BadRequest):                                      # 0 frames: the live script refuses it too
+            lc.build(live.id, {"EVAL_FRAMES": "0", **({"EVAL_CHECKPOINT_PATH": ckpt} if any(p.name == "EVAL_CHECKPOINT_PATH" for p in live.params) else {})})
+        _c, _a, env = lc.build("eval_capture", {"EVAL_CHECKPOINT_PATH": ckpt, "EVAL_FRAMES": "0"})
+        self.assertEqual(env["EVAL_FRAMES"], "0")                                # 0 stays 0 frames, as before
+        fp = next(x for x in L._BY_ID["eval_capture"].params if x.name == "EVAL_FRAMES")
+        self.assertIn("-1 = all frames", fp.help)
+        a = next(x for x in L._BY_ID["eval_capture"].params if x.name == "EVAL_AEB_REPORT")
+        self.assertEqual((a.kind, a.default, a.label), ("bool", "1", "AEB report after the capture"))   # on by default
+        _c, _a, env = lc.build("eval_capture", {"EVAL_CHECKPOINT_PATH": ckpt})
+        self.assertEqual(env["EVAL_AEB_REPORT"], "1")
+        _c, _a, env = lc.build("eval_capture", {"EVAL_CHECKPOINT_PATH": ckpt, "EVAL_AEB_REPORT": ""})
+        self.assertEqual(env["EVAL_AEB_REPORT"], "")                         # off: empty, the script tests = 1 with unset = on
+        with open(os.path.join(WS, "commands", "25_eval_capture.sh"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn('"${EVAL_AEB_REPORT-1}" = "1"', text)
+        self.assertIn("-1) _frames_all=1", text)
+        self.assertIn('${_mf:+--max_frames "$_mf"} --run_id', text)    # before "$@": a --max_frames of your own wins
+
+    def test_loomy_shuffle_and_seed_params_and_script_mapping(self):
+        lc = L.Launcher(WS, own_pgid=-1)
+        ckpt = os.path.join(WS, "commands", "_common.sh")
+        for cid, shuf, seed, script in (("eval_capture", "EVAL_SHUFFLE", "EVAL_SEED", "25_eval_capture.sh"),
+                                        ("sensors_remote", "SENSOR_SHUFFLE", "SENSOR_SEED", "52_sensors_remote_config.sh"),
+                                        ("sensors_local", "SENSOR_SHUFFLE", "SENSOR_SEED", "51_sensors_local_config.sh")):
+            ps = next(x for x in L._BY_ID[cid].params if x.name == shuf)
+            pd = next(x for x in L._BY_ID[cid].params if x.name == seed)
+            self.assertEqual((ps.kind, ps.default, ps.label), ("choice", "none", "Loomy shuffle"))
+            self.assertEqual((pd.kind, pd.default, pd.label), ("int", "", "Loomy seed"))
+            self.assertIn("recording", ps.choices)
+            base = {"EVAL_CHECKPOINT_PATH": ckpt} if cid == "eval_capture" else {}
+            _c, _a, env = lc.build(cid, base)
+            self.assertEqual((env[shuf], env[seed]), ("none", ""))                   # off by default
+            _c, _a, env = lc.build(cid, {**base, shuf: "recording", seed: "4294967295"})
+            self.assertEqual((env[shuf], env[seed]), ("recording", "4294967295"))
+            for bad_shuffle in ("random", "frame", "partition"):                 # only none | recording are offered
+                with self.assertRaises(BadRequest):
+                    lc.build(cid, {**base, shuf: bad_shuffle})
+            with self.assertRaises(BadRequest):                                  # numeric maximum 2**32 - 1, not just digits
+                lc.build(cid, {**base, seed: "4294967296"})
+            with self.assertRaises(BadRequest):
+                lc.build(cid, {**base, seed: "-3"})
+            with open(os.path.join(WS, "commands", script), encoding="utf-8") as f:
+                body = f.read()
+            self.assertIn("--loomy-shuffle", body)
+            self.assertIn("--loomy-seed", body)
+        self.assertEqual(next(x for x in L._BY_ID["eval_capture"].params if x.name == "EVAL_SHUFFLE").choices, ("none", "recording"))
+
     def test_new_kinds_and_eval_command(self):
         lc = L.Launcher(WS, own_pgid=-1)
         P = L.Param

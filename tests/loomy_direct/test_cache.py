@@ -144,7 +144,7 @@ class RealDataCacheTests(unittest.TestCase):
         os.environ["GTWB_CACHE_ROOT"] = self.root
         try:
             export.main(["--split", "tiny_test", "--cache", "--to-cache", "--max-frames", "1", "--run-id", "t_cache",
-                         "--max-lidar-points", "2000", "--data-root", DATA_ROOT])
+                         "--max-lidar-points", "2000", "--with-lidar", "--data-root", DATA_ROOT])
         finally:
             if old is None:
                 os.environ.pop("GTWB_CACHE_ROOT", None)
@@ -165,6 +165,36 @@ class RealDataCacheTests(unittest.TestCase):
         dc = disk.DiskCache(self.root, max_bytes=10**12, min_free_bytes=0)
         self.assertIsNotNone(dc.entry("bundle:t_cache"))
         self.assertEqual(paths.get_io().__class__.__name__, "LocalIO", "export restores the default I/O")
+
+    def test_04_lidar_is_opt_in(self):
+        """Without --with-lidar the same frames are exported, with no lidar points, sensor or datum."""
+        old = os.environ.get("GTWB_CACHE_ROOT")
+        os.environ["GTWB_CACHE_ROOT"] = self.root
+        try:
+            export.main(["--split", "tiny_test", "--cache", "--to-cache", "--max-frames", "1", "--run-id", "t_nolidar",
+                         "--data-root", DATA_ROOT])
+        finally:
+            if old is None:
+                os.environ.pop("GTWB_CACHE_ROOT", None)
+            else:
+                os.environ["GTWB_CACHE_ROOT"] = old
+        run = os.path.join(self.root, "bundles", "t_nolidar")
+        with open(os.path.join(run, "manifest.json"), encoding="utf-8") as f:
+            m = json.load(f)
+        self.assertEqual([s["id"] for s in m["model"]["sensors"] if s["kind"] != "camera"], ["radar"])
+        self.assertIn("reference lidar not loaded (opt-in: --with-lidar", m["source"]["notes"])
+        seq = m["sequences"][0]["id"]
+        with open(os.path.join(run, "frames", seq, "000000.json"), encoding="utf-8") as f:
+            fr = json.load(f)
+        self.assertEqual(len(fr["loomy"]["datums"]), 7)   # 5 images + radar + label
+        self.assertNotIn("lidar_sample", fr["loomy"])
+        self.assertEqual(list(fr["sensor_stats"]["points"]), ["radar"])
+        from pathlib import Path
+
+        from gtdebug_loomy_direct import checks
+        res = checks.check_bundle(Path(run))
+        self.assertIsNone(res["boxes_with_lidar"])   # n/a, not 0
+        self.assertIn("no lidar exported", res["lidar_note"])
 
 
 if __name__ == "__main__":

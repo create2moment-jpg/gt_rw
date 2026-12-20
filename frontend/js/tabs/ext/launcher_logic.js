@@ -99,6 +99,16 @@ export function replayRunsToLoad(c, v, known, tried) {
   return out;
 }
 
+/** Mirror of the backend's int check: -1 only with minus_one, up to 10 digits and <= max_value with max_value, else 6 digits, >= min_value. @param {{minus_one?: boolean, min_value?: number, max_value?: number}} p @param {string} x @returns {string} */
+function intProblem(p, x) {
+  const re = p.minus_one ? /^(-1|\d{1,6})$/ : p.max_value ? /^\d{1,10}$/ : /^\d{1,6}$/;
+  if (!re.test(x)) return p.minus_one ? 'a whole number (or -1 = all)' : 'a whole number';
+  const n = Number(x);
+  if (p.max_value && n > p.max_value) return `at most ${p.max_value}`;
+  if (p.min_value && n >= 0 && n < p.min_value) return `at least ${p.min_value}`;
+  return '';
+}
+
 /** Quick checks before asking the backend (which checks everything again). @param {LCommand} cmd @param {Record<string, string>} v @param {Record<string, any>} [replay] the replay_presets answers by run */
 export function formProblems(cmd, v, replay) {
   /** @type {string[]} */ const out = [];
@@ -109,7 +119,7 @@ export function formProblems(cmd, v, replay) {
     const x = String(v[p.name] ?? '').trim();
     if (p.required && !x) out.push(`${p.label} is required`);
     else if (x && p.kind === 'preset' && !(p.choices || []).includes(x)) out.push(`${p.label}: not a preset`);
-    else if (x && p.kind === 'int' && !/^\d{1,6}$/.test(x)) out.push(`${p.label}: a whole number`);
+    else if (x && p.kind === 'int') { const m = intProblem(/** @type {any} */ (p), x); if (m) out.push(`${p.label}: ${m}`); }
     else if (x && p.kind === 'json' && !isJsonList(x)) out.push(`${p.label}: a JSON list, e.g. [{"op":"top_k","value":100}]`);
     else if (x && p.kind === 'name' && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(x)) out.push(`${p.label}: letters, digits, _ . - only`);
     else if (x && p.kind === 'parallel' && !/^(auto|([1-9]|[12]\d|3[0-2]))$/i.test(x)) out.push(`${p.label}: auto or a number 1-32`);

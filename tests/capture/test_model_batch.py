@@ -45,9 +45,12 @@ def test_named_sequences_and_dummies():
     keep = {"B"}
     assert rc.select_slots(st, ["A", "B"], [0, 0], [True, True], a, keep, None) == [(1, "B", 0)]
     assert not rc.slots_finished(st, a, keep, None)
-    # the loader pads the last batches with dummy frames: the slot ended, but without --max_frames the data is
-    # read to the end (another piece of B may still come), as with one frame per forward
+    # the loader pads the last batches with dummy frames: B's slot ended. Without --max_frames (EVAL_FRAMES=-1) a selected
+    # recording is over once it was read and no slot holds it any more (a late piece of B is not expected, as for the idle
+    # stop): the run ends instead of reading the rest of the split. Frame shuffling keeps reading (no_limit_stop False).
     assert rc.select_slots(st, ["A", "B"], [1, 9], [True, False], a, keep, None) == []
+    assert rc.slots_finished(st, a, keep, None)
+    a.no_limit_stop = False
     assert not rc.slots_finished(st, a, keep, None)
 
 

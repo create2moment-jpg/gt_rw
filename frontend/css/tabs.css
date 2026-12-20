@@ -5,6 +5,7 @@
 .detections .tab-body { grid-template-rows: minmax(0, 1.7fr) minmax(140px, 1fr); }
 .det-main { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(260px, 0.75fr); gap: 8px; min-height: 0; }
 .det-bev, .det-cams { min-height: 0; }
+.det-main.det-surround { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }   /* surround camera layout (tabs/surround_logic.js) */
 .det-cams { overflow: hidden; }
 .det-table { min-height: 0; }
 

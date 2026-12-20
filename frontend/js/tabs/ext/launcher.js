@@ -307,7 +307,7 @@ export function mount(root, ctx) {
       input = h('input', {
         id, class: 'input', type: 'text', value: v[p.name] ?? '', spellcheck: 'false', list: listId,
         placeholder: p.required ? 'required' : (p.kind === 'sequences' ? 'empty = all sequences' : ''),
-        inputmode: p.kind === 'int' ? 'numeric' : null,
+        inputmode: p.kind === 'int' && !(/** @type {any} */ (p).minus_one) ? 'numeric' : null,   // -1 needs the minus key
         oninput: (/** @type {Event} */ e) => set(/** @type {HTMLInputElement} */ (e.target).value),
       });
       const textInput = /** @type {HTMLInputElement} */ (input);

@@ -161,7 +161,7 @@ def test_stall_why_texts():
 
 def test_stop_reasons_and_summary():
     assert rc.stop_reason(_a()) == "end of data"
-    assert rc.stop_reason(_a(finished_early=True)) == "max_frames reached"
+    assert rc.stop_reason(_a(finished_early=True, max_frames=5)) == "max_frames reached"
     assert rc.stop_reason(_a(wall_capped_s=3.0)) == "wall cap"
     assert rc.stop_reason(_a(idle_stopped={"k": 4, "skipped": 9})) == "idle stop"
     assert rc.stop_reason(_a(user_stopped=True)) == "stopped by user"
@@ -401,7 +401,7 @@ def _owner_lengths():
 
 
 def _cfg():
-    return types_ns(loomy_data_config=types_ns(shuffle_level="None"))
+    return types_ns(loomy_data_config=types_ns(shuffle_level="None", iterator_configs={"detection": {"task_identifiers": ["t"]}}))
 
 
 def types_ns(**kw):
@@ -637,3 +637,97 @@ def test_drop_watch_does_not_duplicate_when_root_logging_is_configured_after_att
         w.detach()
         root.handlers[:] = saved
         lg.handlers[:] = saved_lg
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# --max_frames -1: no limit per sequence (EVAL_FRAMES=-1): selected recordings are read to their end, the rest is not
+# ---------------------------------------------------------------------------------------------------------------
+
+def test_max_frames_minus_one_means_no_limit_zero_stays_zero_other_negatives_are_refused(capsys):
+    assert rc.parse_args(["--max_frames", "-1"]).max_frames is None
+    assert rc.parse_args(["--max_frames", "0"]).max_frames == 0
+    for bad in ("-2", "-100"):
+        with pytest.raises(SystemExit) as e:
+            rc.parse_args(["--max_frames", bad])
+        assert e.value.code == 2
+    assert "only -1" in capsys.readouterr().err
+    assert rc.parse_args(["--max_frames", "7"]).max_frames == 7
+    assert rc.parse_args([]).max_frames is None
+
+
+def test_no_limit_pure_helpers():
+    assert rc.plan_total(3, None, None) is None and rc.plan_text(3, None, None) == "plan: 3 sequence(s), all their frames"
+    assert "frame 5 of it" in rc.frame_text(5, None, "R", 4, 1, 3, 5, None, 2.0)
+    assert rc.shortfalls({"R": 3}, ["R"], None) == [] and rc.names_finished({"R"}, {"R": 99}, None) is False
+    assert rc.stop_reason(_a(finished_early=True)) == rc.NO_LIMIT_DONE == "all frames of the selected sequences"
+    assert rc.stop_reason(_a(finished_early=True, max_frames=5)) == "max_frames reached"
+
+
+@pytest.mark.parametrize("sel", ["names", "count"])
+def test_batch1_no_limit_reads_selected_recordings_fully_and_stops(monkeypatch, sel):
+    counter = [0]
+    lengths = {"rec00": 50, "rec01": 70, "rec02": 40} | {f"zz{n}": 120 for n in range(30)}
+    K = _install_fakes(monkeypatch, None)
+    _install_fakes(monkeypatch, _single_batches(K, lengths, list(lengths), counter))
+    pick = "rec00,rec01" if sel == "names" else "2"
+    a = rc.parse_args(["--random_weights", "--sequences", pick, "--max_frames", "-1"])
+    kept = sum(1 for _ in rc.iterate_batches(_cfg(), a))
+    assert kept == 120 and a.finished_early and not getattr(a, "idle_stopped", None)   # 50 + 70: every frame
+    assert counter[0] <= 120 + 1 and rc.stop_reason(a) == "all frames of the selected sequences"   # +1: first frame of the next
+    assert "stop reason: all frames of the selected sequences" in rc.end_text(a)
+
+
+def test_batch1_no_limit_names_selected_later_in_the_data(monkeypatch):
+    counter = [0]
+    lengths = {"aa": 30, "rec00": 50, "bb": 30, "rec01": 20} | {f"zz{n}": 120 for n in range(30)}
+    K = _install_fakes(monkeypatch, None)
+    _install_fakes(monkeypatch, _single_batches(K, lengths, list(lengths), counter))
+    a = rc.parse_args(["--random_weights", "--sequences", "rec00,rec01", "--max_frames", "-1"])
+    kept = sum(1 for _ in rc.iterate_batches(_cfg(), a))
+    assert kept == 70 and a.finished_early and counter[0] <= 30 + 50 + 30 + 20 + 1   # the zz recordings are never read
+
+
+def test_batched_no_limit_stops_when_the_selected_recordings_left_their_slots(monkeypatch):
+    counter = [0]
+    lengths = {f"rec{n:02d}": 40 for n in range(4)} | {f"zz{n:02d}": 120 for n in range(40)}
+    K = _install_fakes(monkeypatch, None)
+    _install_fakes(monkeypatch, _slot_batches(K, lengths, list(lengths), 4, counter))
+    a = rc.parse_args(["--random_weights", "--sequences", "4", "--max_frames", "-1", "--batch", "4"])
+    kept = sum(len(slots) for _b, slots in rc.iterate_slots(_cfg(), a))
+    assert kept == 160 and a.finished_early and not getattr(a, "idle_stopped", None)
+    assert counter[0] < (160 + 3 * 4 * 4) // 4 + 8   # a few batches past the end, not the 40 other recordings
+    assert rc.stop_reason(a) == rc.NO_LIMIT_DONE and rc.slots_shortfall_text(rc.new_slot_state(), None, 4, None, None, True, a) == ""
+
+
+def test_no_limit_with_frame_shuffle_does_not_conclude_early(monkeypatch):
+    counter = [0]
+    lengths = {"rec00": 30, "rec01": 30, "zz0": 30}
+    K = _install_fakes(monkeypatch, None)
+    _install_fakes(monkeypatch, _single_batches(K, lengths, list(lengths), counter))
+    cfg = types_ns(loomy_data_config=types_ns(shuffle_level="FRAME"))
+    a = rc.parse_args(["--random_weights", "--sequences", "rec00", "--max_frames", "-1"])
+    kept = sum(1 for _ in rc.iterate_batches(cfg, a))
+    assert kept == 30 and not getattr(a, "finished_early", False) and counter[0] == 90   # read to the end of the data
+
+
+def test_no_limit_early_stop_needs_exactly_one_active_iterator(monkeypatch, capsys):
+    """Several iterator configs go through RoundRobinBalancingIterator (pieces interleave): read to the end, say so once."""
+    two = types_ns(loomy_data_config=types_ns(shuffle_level="None", iterator_configs={
+        "detection": {"task_identifiers": ["det"]}, "occupancy": {"task_identifiers": ["occ"]}}),
+        multi_task_collection=lambda: types_ns(enabled_task_to_config={"det": 1, "occ": 1}))
+    one_active = types_ns(loomy_data_config=two.loomy_data_config,
+                          multi_task_collection=lambda: types_ns(enabled_task_to_config={"det": 1}))   # occupancy not enabled
+    assert rc.active_iterators(two) == 2 and rc.active_iterators(one_active) == 1 and rc.active_iterators(_cfg()) == 1
+    assert rc.active_iterators(types_ns()) == -1
+    a = rc.parse_args(["--random_weights", "--max_frames", "-1"])
+    assert rc.no_limit_stop_ok(two, a) is False and rc.no_limit_stop_ok(two, a) is False
+    assert capsys.readouterr().out.count("Loomy iterator configs are active") == 1       # one line, not per call
+    assert rc.no_limit_stop_ok(one_active, rc.parse_args(["--random_weights"])) is True
+    counter = [0]
+    lengths = {"rec00": 30, "rec01": 30} | {f"zz{n}": 30 for n in range(6)}
+    K = _install_fakes(monkeypatch, None)
+    _install_fakes(monkeypatch, _single_batches(K, lengths, list(lengths), counter))
+    b = rc.parse_args(["--random_weights", "--sequences", "rec00", "--max_frames", "-1"])
+    kept = sum(1 for _ in rc.iterate_batches(two, b))
+    assert kept == 30 and not getattr(b, "finished_early", False)   # no early "left the recording" conclusion
+    assert b.idle_stopped and rc.stop_reason(b) == "idle stop" and counter[0] > 30 + 8   # the idle stop ends it, after more reads

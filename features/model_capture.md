@@ -224,6 +224,159 @@ draws them with GT boxes and points; nothing changes in the backend or frontend.
   GT config (4 TV 1536² + fc1) ≈ 2.5–4 MB/frame; PNG ≈ 5–8× more. The exact mean / max go to
   `manifest.model.camera_export.bytes_per_frame_mean|max`.
 
+## All frames per sequence (`EVAL_FRAMES=-1`) 🟡 fake-tested only
+`EVAL_FRAMES=-1` (Run Control "Frames per sequence": -1 = all frames; `--max_frames -1` on the command line; `0` stays 0 frames, other negatives are refused with exit 2) means no limit per
+sequence: the script does not pass `--max_frames`, the capture reads every selected recording to its end. The progress lines say
+"all their frames" and have no planned total (the plan line cannot know the recording lengths), shortfalls are not computed (nothing
+is short of "all"), the disk estimate prints "1.8 MB x the number of frames". **Stop rule** (a selective run must not read the
+rest of the split): without a limit a selected recording is over once the loader has left it. With batch 1 that is the first
+frame of another recording after all selected ones were reached (`--sequences N`: the (N+1)th recording; names: any other
+recording after all names were seen); with batches (`--parallel` / `--batch`) a recording is done when it was read and no batch slot
+holds it any more, and the run ends when every selected recording is done (`recording_done`, `slots_finished`). One frame of the
+next recording is read and discarded. `[summary]` then says `stop reason: all frames of the selected sequences`. The idle stop
+(`--idle-stop-batches`) stays as the safety net. **The early stop needs exactly one active Loomy iterator config** (after
+`sanitize_iterators`): several (e.g. an occupancy task next to the detection task, `release_temporal_1v5r`) go through
+`RoundRobinBalancingIterator` (`iterator.py:436-490`), which interleaves their pieces, so a recording can come back after another one
+started; then the data is read to its end, the idle stop ends the run (stop reason `idle stop`) and one line says so. The same
+holds when the config itself shuffles at FRAME level. Not with `EVAL_WORKERS>0` (the re-ordering buffer needs a limit: the script
+refuses). `26_live_server.sh` and the live server's Run Control form do not accept -1 (the server caches that many frames).
+A `--max_frames` of your own in the arguments of `25_eval_capture.sh` still wins over `EVAL_FRAMES`. `29_target_eval.sh` and
+`28_capture_bench.sh` keep their own frame counts. Time and size grow with the recording length: try a number first.
+
+## AEB report after a normal eval (`EVAL_AEB_REPORT`, default on) 🟡 fake-tested only
+After a successful `sh commands/25_eval_capture.sh` (and `29_target_eval.sh`) the surrogate AEB report of the new run is produced
+and its path printed: `tools/aeb/aeb_after_capture.py` does what `sh commands/57_aeb_report.sh <run id>` does with its defaults
+(`AEB_PROFILE`, `AEB_EXPECT`, `AEB_GT`, `AEB_SIDECAR` are honoured), in the workspace Python (no torch, no GPU, no server).
+- Output: `artifacts/aeb/<run>/<profile>_<key8>/report.md|json|html`, `events.csv`, `sequences.csv`. Never inside the run bundle
+  (the report writer refuses that; a test checks that the bundle is byte-identical). The step prints the verdict counts, the report
+  path, **its cost in seconds** and how to open it: workbench AEB tab, the run (the tab does NOT read the files above: it computes the
+  same deterministic report from the run on demand, in the background; the files are the command-line copy).
+- It never fails the eval: any error prints `AEB report: failed (...); the eval is unaffected` and the script exits with the
+  capture's code (also a capture that failed skips the step). Skipped, with one line saying why, for a run without detections
+  (a `--no-model` export) and for a run without ego motion.
+- `EVAL_AEB_REPORT=0` switches it off (Run Control "AEB report after the capture"). It is not the review-clip recorder: `EVAL_AEB_CLIPS=1`
+  stays separate and opt-in (a recorder trigger during the capture that keeps low-resolution camera images around activations;
+  `commands/58_aeb_overnight.sh`). The report needs the detections and ego motion that every model capture has.
+- Cost: grows with the number of frames (about 11 s per 60 frames, measured on the synthetic scenarios); every run prints it.
+  The report is stopped after `EVAL_AEB_TIMEOUT_S` seconds (default 300): the line says so and the eval is unaffected (run
+  `sh commands/57_aeb_report.sh <run id>` alone for a long run).
+- Output also goes into the run's `log.txt` (Run Control shows it). Run Control's row says "ok" as soon as the capture's exit code
+  is written, i.e. before the report line appears (it follows within seconds in the log); the row is not held "running" for
+  the report on purpose, because that would block the next GPU command while it computes.
+
+## Random recordings (`EVAL_SHUFFLE=recording`, `SENSOR_SHUFFLE=recording`, `EVAL_SEED` / `SENSOR_SEED`) 🟡 fake-tested only
+Owner 2026-12-20: shuffle / seed of Loomy for the Sensor Player and Detections. Off by default (`none` = the config's own level,
+nothing recorded, bytes unchanged). `--loomy-shuffle recording` / `--loomy-seed N` set `loomy_data_config.shuffle_level` and `.seed`
+after the config is built (`loomy_sampling.py`; the reference's `ShuffleLevel`, `xtorch_extensions/datasets/loomy/utilities.py:47-53`).
+- Only `none` and `recording` are offered. `recording` shuffles the partition order and the recording order within partitions
+  (`iterator.py:333-363`); every recording is still read in order, so `EVAL_SEQUENCES=5` / `SENSOR_SEQUENCES=5` = 5 random
+  recordings of the seed (temporal state and parts work as usual). `partition` behaves like `none` at evaluation (the iterator keeps the
+  sorted order for it) and `frame` at evaluation is recording order plus out-of-order pieces, which the model memory and the relative
+  odometry (`data_module.py:84-86`) cannot use; both are not offered.
+- Seed: `EVAL_SEED` / `SENSOR_SEED` (0 .. 4294967295, checked numerically). The same seed gives the same selection (evaluation reseeds
+  on every pass: `SeedingMode.RESET_ON_ITER`, `data_module.py:266-268`). With a shuffle and no seed the scripts (25, 51, 52) draw one
+  from the clock, print it and pass it, so every shard of a parallel capture has the same seed. The config's own seed is a random
+  number per process (`config/data_module.py:66`). Nothing forces `None` for validation or test: the override is honoured (the eval
+  configs just default to `None`, `release_temporal/model.py:1040`). Not for `EVAL_DATA=scene`.
+- With `EVAL_PARALLEL` / `SENSOR_PARALLEL` the N recordings are split across the shards (each shard reads its share of the shuffled
+  order); the shard is recorded next to the seed.
+- Record: `manifest.source.sampling = {shuffle, seed (effective), shuffle_requested, seed_requested, config_shuffle, shard}` and a
+  bundle note; only when an option was given. Run Control: "Loomy shuffle" and "Loomy seed" (advanced) in the eval and sensor-export forms.
+- Unverified until the target: that the shuffled order really gives N random recordings with this reference version, and the
+  interplay with `--split_sha` and with parallel shards.
+
+## Reference lidar is opt-in 🟡 fake-tested only
+Owner 2026-12-20: "Ref lidar can make the system too slow, enable only if it is explicitly requested." Loading the reference
+lidar (up to 460k points per frame) is the slowest step of a config that has it; it is therefore loaded only when asked for.
+- **Sensor-only exports** (`--no-model`, `sensor_export.py`, `51_` / `52_sensors_*_config.sh`): the lidar loader streams
+  (`REF_LIDAR`, `FRONT_LIDAR`, any `batch_key` with "lidar") are removed from `loomy_data_config.input_stream_configs` after the
+  config is built (`ref_lidar.py`). `--with-lidar` / `SENSOR_LIDAR=1` / Run Control "Load reference lidar" keeps them. The
+  bundle notes say "reference lidar not loaded (opt-in ...)" (only when something was dropped or kept on purpose: a config
+  without lidar, e.g. 1v5r, gets no note and its bundles are byte-identical). **Changes existing sensor exports of a
+  `*ground_truth*` config** (it sets no `required_input_data_ids`): they now skip the lidar by default, so they have no lidar
+  sensor, and the frame set may differ (frames without a lidar sample are no longer excluded, the sync policy no longer lists the
+  lidar streams: `multimodal_dataset.py:1069-1083`, `1233-1281`, `1292`); compare the frame counts with a `--with-lidar` run.
+  The loader is kept, with a note, when a task lists it in an explicit `required_input_data_ids` (the lidar-only FRONT_LIDAR
+  config, `sparse_detection_temporal/model.py:447`: removing it would change that task's frames) and when no real sync-target
+  candidate would remain: a radar or an FC1 image loader (`LIDAR_ONLY_INPUT_MODALITIES`, `ground_truth/definitions.py:73-76`: the
+  target would fall back to the label stream or assert, `multimodal_dataset.py:1361-1373`). Other cameras, e.g. TV, are not
+  candidates (`:1325-1330`), so camera + lidar without radar keeps the lidar.
+  **Sync target changes**: for a GT config the target without `--with-lidar` is the radar instead of the lidar (the policy tries the
+  FC1 camera streams first, then lidar, then radar streams: `:1325-1360`). Frames are then timed at radar timestamps and the box
+  timing can shift; do not compare `stream_dt_ms` of such an export with one made before without checking (BACKLOG W45). `CAPTURE_CODE_VERSION` is 0.7.0, so exports made with lidar are not
+  reused under the new default (the reuse key includes the code version).
+- **Model captures**: never touched. A model that uses lidar (`*ground_truth*`, 5v5r1l) keeps it in its input. Its point clouds
+  are stored only with `--sensor-points` / `EVAL_POINTS=1` (capped by `--max_lidar_points`); explain / patch lidar windows only
+  exist when `--patches` / explain are on and the model has the lidar input. Nothing else stores lidar by default.
+- **`--surround-cameras`** adds only the TV camera loader; it never adds lidar.
+- **Stdlib reader** (`50_sensors_local_stdlib.sh`, `STDLIB_LIDAR=1` / `--with-lidar`): a frame still needs a lidar sample (the GT
+  loader selects frames with it, `dataset.py`), so the frame set is unchanged; only the point decoding and writing is skipped
+  (no lidar sensor, no `s0.lidar.points`, no lidar datum to prefetch). `run_checks.py` reports the lidar-in-box numbers as n/a
+  (`boxes_with_lidar` null, not 0). `--max-lidar-points` without `--with-lidar` prints a warning (it has no effect).
+- Sensor Player: lidar is drawn only if the bundle has a lidar sensor, so an export without it shows none; no frontend change.
+
+## Surround cameras (360 degrees, 1v5r) 🟡 fake-tested only
+`--surround-cameras` (script `EVAL_SURROUND=1`, sensor exports `SENSOR_SURROUND=1`, Run Control "Surround cameras (360)"),
+**off by default**, display only. The 1v5r configs drop the TV streams from the Loomy loader (`sparse_detection_temporal_1v5r/
+model.py:215-219`, `_remove_topview_input_streams` `:406-413`; `num_cams` / `enabled_input_modalities` `:315-325`), so a
+normal capture has only FC1. With the option the capture
+1. re-adds the reference's own TV loader config after the config is built (`get_input_loader_configs` of `xtorch_common/
+   datasets/loomy/config/input.py:553`: `CAMERA_TV_REDUCED_RES`, 1152 px, for a trifocal config as `release_temporal/
+   model.py:561-570` does, else `CAMERA_TV`, 1536 px; 4 views front / left / right / rear). Nothing is hand-written;
+2. makes the TV streams **optional** (below);
+   The added loader gets a PRIVATE batch key (`gtdebug_surround_tv`, not `InputDataId.CAMERA_TV`): the data module's collate
+   runs `ada_data_to_sparse_detection_converter`, which builds camera models, camera GT and the camera visibility mask for every
+   id of `CameraOrder.camera_ordered_ids` in the batch (`sparse_detection/data_converter.py:119`; `modules/data.py:57-63`), so
+   with the reference key the TV cameras would leak into `batch["sparse_detection"]` (explain matching, loss, snapshots). The
+   converter and the model never see the private key; a test checks that a converter-like function gives the same task entry
+   with and without it. Its loader tolerates corrupt samples (`ignore_loading_errors_threshold_num` very high instead of 5):
+   `multimodal_processor` runs all loaders in one try (`multimodal_dataset.py:180-189`), so a TV loader that raised would also
+   skip the label loader and lose the frame's GT. A kept frame without the label entry after labelled frames gives a warning
+   and a count in the notes / `[summary]`;
+3. takes the TV entries out of the batch right after the loader yields it, **before the host-to-device transfer and the
+   forward** (`surround.split_tv`), so the model receives the batch it receives without the option (same keys, shapes,
+   values; tested), and the 4 x 1536 x 1536 images stay on the host; they are put back only for the camera export
+   (`surround.merge_tv` -> `cameras.py`, which writes `tv_front|tv_left|tv_right|tv_rear` with the deformed-cylinder
+   model and `cut_angle`, as for a ground-truth config).
+A config that already loads TV (a `*ground_truth*` config) is left alone (a note; its TV is a model input and is never taken
+out of the batch). Not for `--source scene` (refused), not
+with `--no-images` (refused); `--level minimal` turns the images on. It adds no batch blocker: the seam works per batch, any
+`--batch`; `--recorder` keeps the TV images in its windows like the other cameras.
+
+**Does adding TV streams change the frames the loader keeps?** By default it would, so the option prevents it. Findings
+(reference code, read not run): the synchronisation policy lists all loadable sensor streams
+(`multimodal_dataset.py:1292-1330`) but its target stream and time windows do not depend on the TV streams, and
+`allow_incomplete_frames` is True (`loomy/core/basic_elements/synchronization.py:93`), so the sync keeps every frame. The
+frame acceptor (`multimodal_dataset.py:1233-1281`) however requires every loader of the task unless the task lists
+`required_input_data_ids` (`configs/task.py:35`: None = all inputs required; None for the 1v5r sparse-detection task): with
+the TV loader added and nothing else, frames without all four TV images would be **dropped** and the evaluation would be on
+a different frame set. So `apply` first writes the existing loader keys into `required_input_data_ids` (only for tasks that
+have `task_stream_configs`: the data module raises ValueError for a required list on any other task, `data_module.py:383-393`)
+and then adds the TV loader: TV is optional, a frame without TV images is kept, the missing views arrive as the loader's ignore data
+(invalid, dummy calibration; `cameras.py` skips them with a note). The bundle notes say so; **check `kept` in `[summary]`
+against a run without the option** (the `[summary]` line of a surround run ends with `surround: TV images in X of Y frames
+(all 4 views in Z)`). A non-None `required_input_data_ids` also switches on the recording-level filter
+(`multimodal_dataset.py:418`), so the Loomy drop counter in `[summary]` may differ with surround on (whole recordings are
+dropped early); compare `kept`, not the drop counter. Not verified on real data until the target check (BACKLOG W45).
+- Trifocal: the 1v5r trifocal config replaces the loader stream list in its own builder (`sparse_detection_temporal_1v5r/
+  model.py:296-305`); the option works on the final list, so it needs no special handling beyond picking the reduced-
+  resolution TV loader.
+- No TV streams in the data (e.g. a dataset without `image_tv_*`): the run does not crash. Frames come with ignore data,
+  no `tv_*` view is written, and after 5 frames without any TV image one `WARNING surround: ... probably has no TV streams`
+  is printed and noted; the last note and `[summary]` say `NO TV image in any of N frames`.
+- Cost per frame (estimate, to be measured): 4 images 1536 x 1536 (trifocal 1152 x 1152) decoded on the host and encoded as
+  JPEG q90 about +1.5-2.5 MB per frame in the bundle (PNG 5-8x), plus host RAM for the TV batch (RGB8 4 x 7 MB = about 28 MB
+  per frame, times `--batch`; more when the loader keeps 10/16-bit YUV). With `--recorder` the encoded TV images are part of
+  the buffered frame payload and count toward `--recorder-max-mb` (raise it, or the oldest frames are emitted early) and 4 YUV-to-RGB conversions on the CPU. `--image-max-px N` downscales the stored images (the
+  intrinsics follow); use a small `EVAL_FRAMES` first.
+- Workbench: Detections tab, camera panel: layout **normal** (default, unchanged) | **surround** (front above, rear below,
+  left and right at the sides, FC1 or the wide trifocal crop in the middle; the other crops below) | **360 strip** (left,
+  front, right, rear in one row, FC1 below). The switch shows only for frames with `tv_*` cameras. GT and detections are
+  projected by the same code as every camera (`core/geometry.js cameraUV`, deformed cylinder with `cut_angle`, tested against
+  the backend). The Sensor Player already lists every camera of a run individually, `tv_*` included. Logic and tests:
+  `frontend/js/tabs/surround_logic.js`, `tests/frontend/test_surround.js`; capture side: `adapters/capture/gtdebug_capture/
+  surround.py`, `tests/capture/test_surround.py`.
+
 ## Ego motion
 Ego pose, velocity and yaw rate come from the batch's `EgoMotionData` (Loomy odometry) for model captures and
 `--no-model` exports (`frame.ego_motion`, `frame.rel_ego`); model captures check it against the model's relative

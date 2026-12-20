@@ -202,11 +202,12 @@ def export(args: argparse.Namespace) -> Path:
     return out
 
 
-def _datums(cat: Any, fr: Any, data_root: str) -> list[dict]:
+def _datums(cat: Any, fr: Any, data_root: str, with_lidar: bool = True) -> list[dict]:
     """Source-relative paths of the frame's data_lake files (prefetch L0 -> L1 by the workbench)."""
     out = []
     picks = [(f"image:{cid}", fr.images[cid]["image"]) for cid, _ in dataset.CAMERAS]
-    picks += [("lidar", fr.lidar["point_cloud"]), ("radar", fr.radar["point_cloud"]), ("label", fr.label["annotation"])]
+    picks += ([("lidar", fr.lidar["point_cloud"])] if with_lidar else [])
+    picks += [("radar", fr.radar["point_cloud"]), ("label", fr.label["annotation"])]
     for kind, datum in picks:
         p = cat.datum_path(datum)
         try:
@@ -251,6 +252,11 @@ def _export(args: argparse.Namespace, run_dir: Path, out_name: str, layout: Any,
     stats = {"frames": 0, "gt": 0, "ignore": 0, "dropped_outside_bev": 0, "dropped_unknown": 0, "lidar_points": 0,
              "radar_points": 0, "lidar_cut": 0, "images": 0}
     t0 = time.time()
+    with_lidar = bool(getattr(args, "with_lidar", False))
+    if args.max_lidar_points and not with_lidar:
+        print("WARNING: --max-lidar-points has no effect without --with-lidar (no lidar points are read)", flush=True)
+    writer.add_note("reference lidar " + ("stored (--with-lidar)" if with_lidar else
+                    "not loaded (opt-in: --with-lidar / STDLIB_LIDAR=1); frames are still those with a lidar sample"))
     # first pass: radar field union (gen5 13 fields, gen7 15)
     plans = []
     for rec in recs:
@@ -283,27 +289,30 @@ def _export(args: argparse.Namespace, run_dir: Path, out_name: str, layout: Any,
         devices = None
         for fr in rf.frames:
             ts = fr.timestamp_ns
-            # --- points
-            lid = dataset.load_points(cat, fr.lidar)
-            xs, ys = lid.columns["x"], lid.columns["y"]
-            keep = [i for i in range(lid.num_points)
-                    if abs(xs[i]) < dataset.LIDAR_XY_LIMIT and abs(ys[i]) < dataset.LIDAR_XY_LIMIT
-                    and math.isfinite(xs[i]) and math.isfinite(ys[i])][:dataset.LIDAR_MAX_POINTS]
-            stats["lidar_cut"] += lid.num_points - len(keep)
-            keep_idx = None if len(keep) == lid.num_points else keep
-            nan_col = [math.nan] * lid.num_points
-            ptime = ([(int(t) - ts) / 1e9 for t in lid.columns["timestamp"]] if "timestamp" in lid.columns
-                     else nan_col)
+            # --- points (the lidar sample still selects the frame, as in the GT loader; its points are only read with
+            # --with-lidar: decoding up to 460k points per frame is the slowest step of this export)
             lidar_names = ["x", "y", "z", "intensity", "delta_t", "point_time_offset"]
-            cols = [lid.columns["x"], lid.columns["y"], lid.columns["z"],
-                    [float(v) for v in lid.columns.get("intensity", nan_col)], nan_col, ptime]
-            base = keep_idx if keep_idx is not None else range(lid.num_points)
-            if args.max_lidar_points and len(base) > args.max_lidar_points:
-                stride = math.ceil(len(base) / args.max_lidar_points)
-                keep_idx = list(base[::stride])
-                ls = sensors.setdefault("lidar", {})
-                ls["subsampled_stride_max"] = max(stride, ls.get("subsampled_stride_max", 1))
-            lid_bytes, lk = rows_bytes(cols, keep_idx)
+            lid_bytes, lk = b"", 0
+            if with_lidar:
+                lid = dataset.load_points(cat, fr.lidar)
+                xs, ys = lid.columns["x"], lid.columns["y"]
+                keep = [i for i in range(lid.num_points)
+                        if abs(xs[i]) < dataset.LIDAR_XY_LIMIT and abs(ys[i]) < dataset.LIDAR_XY_LIMIT
+                        and math.isfinite(xs[i]) and math.isfinite(ys[i])][:dataset.LIDAR_MAX_POINTS]
+                stats["lidar_cut"] += lid.num_points - len(keep)
+                keep_idx = None if len(keep) == lid.num_points else keep
+                nan_col = [math.nan] * lid.num_points
+                ptime = ([(int(t) - ts) / 1e9 for t in lid.columns["timestamp"]] if "timestamp" in lid.columns
+                         else nan_col)
+                cols = [lid.columns["x"], lid.columns["y"], lid.columns["z"],
+                        [float(v) for v in lid.columns.get("intensity", nan_col)], nan_col, ptime]
+                base = keep_idx if keep_idx is not None else range(lid.num_points)
+                if args.max_lidar_points and len(base) > args.max_lidar_points:
+                    stride = math.ceil(len(base) / args.max_lidar_points)
+                    keep_idx = list(base[::stride])
+                    ls = sensors.setdefault("lidar", {})
+                    ls["subsampled_stride_max"] = max(stride, ls.get("subsampled_stride_max", 1))
+                lid_bytes, lk = rows_bytes(cols, keep_idx)
             rad = dataset.load_points(cat, fr.radar)
             rcols = [rad.columns.get(f, [math.nan] * rad.num_points) for f in radar_fields]
             ridx = list(range(min(rad.num_points, dataset.RADAR_MAX_POINTS))) if rad.num_points > dataset.RADAR_MAX_POINTS else None
@@ -317,9 +326,10 @@ def _export(args: argparse.Namespace, run_dir: Path, out_name: str, layout: Any,
                 sensors.setdefault("radar", {}).setdefault("devices", []).extend(devices)
             stats["lidar_points"] += lk
             stats["radar_points"] += rk
-            tensors = {"s0.lidar.points": ("f32", lid_bytes, [lk, len(lidar_names)]),
-                       "s0.radar.points": ("f32", rad_bytes, [rk, len(radar_fields)])}
-            sensors.setdefault("lidar", {})["names"] = lidar_names
+            tensors = {"s0.radar.points": ("f32", rad_bytes, [rk, len(radar_fields)])}
+            if with_lidar:
+                tensors = {"s0.lidar.points": ("f32", lid_bytes, [lk, len(lidar_names)]), **tensors}
+                sensors.setdefault("lidar", {})["names"] = lidar_names
             # --- ego (schema 1.4 fields, same conventions as adapters/capture egomotion: world = first frame)
             vals = dataset.odometry_values(fr.odometry)
             world, rel = tracker.update(vals["pose"], vals["timestamp_ns"])
@@ -359,29 +369,31 @@ def _export(args: argparse.Namespace, run_dir: Path, out_name: str, layout: Any,
                                 "extrinsics_source": c["extrinsics_source"], "image_timestamp_ns": int(s["timestamp"])})
             frame = {"gt": gt, "detections": [], "memory_selected_slots": None, "cameras": cameras,
                      "ego_pose": world, "ego_motion": ego_motion, "rel_ego": rel,
-                     "sensor_stats": {"points": {"lidar": lk, "radar": rk}},
+                     "sensor_stats": {"points": ({"lidar": lk, "radar": rk} if with_lidar else {"radar": rk})},
                      "source_frame_idx": fr.index,
                      "loomy": {"recording": rec["name"], "label_type": dataset.recording_label_type(rec),
                                "target_stream": rf.target_stream, "radar_stream": rf.radar_stream,
                                "stream_dt_ms": {k: round(v / 1e6, 3) for k, v in fr.dt_ns.items()},
-                               "lidar_sample": fr.lidar["point_cloud"]["digest"][:16],
+                               **({"lidar_sample": fr.lidar["point_cloud"]["digest"][:16]} if with_lidar else {}),
                                "radar_sample": fr.radar["point_cloud"]["digest"][:16],
                                "label_sample": fr.label["annotation"]["digest"][:16],
-                               "datums": _datums(cat, fr, args.data_root), **label_info}}
+                               "datums": _datums(cat, fr, args.data_root, with_lidar), **label_info}}
             writer.write_frame(seq_id, fr.index, timestamp_ns=ts, frame=frame, tensors=tensors)
             stats["frames"] += 1
-            print(f"  {seq_id}/{fr.index:06d}: lidar {lk}, radar {rk}, gt {len(gt)}  ({time.time() - t0:.1f}s)",
+            print(f"  {seq_id}/{fr.index:06d}: lidar {lk if with_lidar else 'not loaded'}, radar {rk}, gt {len(gt)}  "
+                  f"({time.time() - t0:.1f}s)",
                   flush=True)
 
     specs = []
     lidar_names = (sensors.get("lidar") or {}).get("names") or ["x", "y", "z", "intensity", "delta_t", "point_time_offset"]
-    lspec = sensor_export.sensor_spec("lidar", "lidar", lidar_names, "lidar_motion_compensated_ref_center (PCD)",
-                                      {"mount": [1.3, 0.0, 1.9], "notes": "Velodyne reference lidar, ego-motion "
-                                       "compensated, undistorted; points in the vehicle frame; loader cut |x|,|y| < 304 m"})
-    lspec["fields"] = [_field_spec(n, LIDAR_FIELD_INFO) for n in lidar_names]
-    if (sensors.get("lidar") or {}).get("subsampled_stride_max"):
-        lspec["subsampled_stride_max"] = sensors["lidar"]["subsampled_stride_max"]
-    specs.append(lspec)
+    if with_lidar:
+        lspec = sensor_export.sensor_spec("lidar", "lidar", lidar_names, "lidar_motion_compensated_ref_center (PCD)",
+                                          {"mount": [1.3, 0.0, 1.9], "notes": "Velodyne reference lidar, ego-motion "
+                                           "compensated, undistorted; points in the vehicle frame; loader cut |x|,|y| < 304 m"})
+        lspec["fields"] = [_field_spec(n, LIDAR_FIELD_INFO) for n in lidar_names]
+        if (sensors.get("lidar") or {}).get("subsampled_stride_max"):
+            lspec["subsampled_stride_max"] = sensors["lidar"]["subsampled_stride_max"]
+        specs.append(lspec)
     rspec = sensor_export.sensor_spec("radar", "radar", radar_fields, "radar_combined_gen5 / _gen7 (PCD)",
                                       {"devices": (sensors.get("radar") or {}).get("devices", []),
                                        "notes": "all radars of the recording accumulated in one cloud (as loaded); "
@@ -417,6 +429,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--all-recordings", action="store_true", help="ignore the per-split label-type filter")
     ap.add_argument("--max-frames", type=int, default=0)
     ap.add_argument("--max-lidar-points", type=int, default=0, help="stride-subsample lidar (0 = all)")
+    ap.add_argument("--with-lidar", dest="with_lidar", action="store_true",
+                    help="also read and store the reference lidar points (slow; default: not read, the frames are still "
+                         "those that have a lidar sample, as the GT loader selects them)")
     ap.add_argument("--overwrite", action="store_true")
     ap.add_argument("--cache", action="store_true",
                     help="read the dataset through the workbench disk cache (config/cache.toml; W24)")

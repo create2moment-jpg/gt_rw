@@ -91,6 +91,9 @@ class Param:
     browse: str = ""                  # file browser filter for a file field (launcher_browse.ONLY, e.g. "scene")
     by_run: str = ""                  # kind choice: the choices are filtered by the sensors of the run chosen in this
                                       # (kind run) parameter (replay_presets); a choice the run cannot do is refused
+    minus_one: bool = False           # kind int: -1 is accepted too (meaning "no limit": EVAL_FRAMES of the eval capture only)
+    min_value: int = 0                # kind int: numeric lower bound (the live server's EVAL_FRAMES: 1, it caches that many frames)
+    max_value: int = 0                # kind int: numeric upper bound (0 = up to 6 digits; the seeds: 2**32 - 1)
 
 
 @dataclass(frozen=True)
@@ -157,6 +160,7 @@ SETUP_ROLES = ("config", "checkpoint", "source", "split", "data_root", "split_sh
 FIXED_SOURCE = {"sensors_remote": "remote", "sensors_local": "local", "data_checks": "remote"}
 SOURCE_NAMES = {"remote": "Azure (remote)", "local": "Local folder", "mirror": "Mirror", "scene": "Recording (.scene)"}
 
+MAX_SEED = 2 ** 32 - 1
 PARAM_SETTINGS = {"EVAL_PARALLEL": "compute.batch", "SENSOR_PARALLEL": "compute.batch", "EVAL_WORKERS": "compute.workers", "VAL_WORKERS": "compute.workers",
                   "SENSOR_WORKERS": "compute.workers", "EVAL_VRAM_PER_CAPTURE_MB": "compute.vram_per_capture_mb",
                   "EVAL_RAM_PER_CAPTURE_MB": "compute.ram_per_capture_mb"}
@@ -215,6 +219,20 @@ _P_LSPLIT = Param("LOCAL_SPLIT", "Split", "split", "TINY_VAL", choices=SPLITS, r
 _P_SEQ = Param("SENSOR_SEQUENCES", "Sequences", "sequences", "",
                help="a number (the first N sequences) or comma-separated names; empty = all sequences of the split")
 _P_FRAMES = Param("SENSOR_FRAMES", "Frames per sequence", "int", "20")
+_P_SURR = Param("SENSOR_SURROUND", "Surround cameras (360)", "bool", "0", advanced=True,
+                help="1v5r: also load the 4 surround (TV) cameras and save them as views tv_front / tv_left / tv_right / "
+                     "tv_rear (4 more images per frame; a dataset without TV streams gives none and a warning)")
+_P_LIDAR = Param("SENSOR_LIDAR", "Load reference lidar", "bool", "0",
+                 help="off (default): the lidar is not loaded, which is much faster and has no effect on 1v5r (it has none); "
+                      "a ground-truth config's export then has no lidar points and its frame set can differ. On: load and "
+                      "store the lidar (up to 460k points per frame)")
+_SHUFFLE_CHOICES = ("none", "recording")
+_P_SHUF = Param("SENSOR_SHUFFLE", "Loomy shuffle", "choice", "none", choices=_SHUFFLE_CHOICES, advanced=True,
+                help="none (default): the config's order. recording: random recordings (Sequences = N gives N random "
+                     "recordings of the seed, each in order)")
+_P_SEED = Param("SENSOR_SEED", "Loomy seed", "int", "", advanced=True, max_value=MAX_SEED,
+                help="whole number: the same seed gives the same selection. Empty = a new seed each time when a shuffle is "
+                     "chosen (it is printed and stored in the run's manifest)")
 _P_FORCE = Param("FORCE_EXPORT", "Export again (ignore an identical earlier export)", "bool", "")
 _P_LROOT = Param("LOCAL_DATA_ROOT", "Local data root", "dir", "",
                  help="optional: replaces the config's local_dataset_basepath", role="data_root")
@@ -284,18 +302,20 @@ CATALOG: tuple[Command, ...] = (
     Command("sensors_remote", "52_sensors_remote_config.sh", "Sensor data, remote", "Sensor data (no checkpoint)",
             "Export real sensor data (cameras, lidar, radar, labels, ego motion) through the config's data pipeline "
             "from the remote dataset (use_local_dataset=False). An identical earlier export is reused.",
-            (_P_CONFIG, _P_RSPLIT, _P_SEQ, _P_FRAMES, _P_SHA, _P_FORCE, _P_SPAR, _P_SWORK, _P_PY, _P_HB), _MODEL, "minutes",
-            "player"),
+            (_P_CONFIG, _P_RSPLIT, _P_SEQ, _P_FRAMES, _P_SHA, _P_LIDAR, _P_SURR, _P_SHUF, _P_SEED, _P_FORCE, _P_SPAR, _P_SWORK, _P_PY, _P_HB),
+            _MODEL, "minutes", "player"),
     Command("sensors_local", "51_sensors_local_config.sh", "Sensor data, local", "Sensor data (no checkpoint)",
             "The same from the config's local dataset (use_local_dataset=True) or another local root.",
-            (_P_CONFIG, _P_LSPLIT, _P_LROOT, _P_SEQ, _P_FRAMES, _P_SHA, _P_FORCE, _P_SPAR, _P_SWORK, _P_PY, _P_HB), _MODEL,
-            "minutes",
-            "player"),
+            (_P_CONFIG, _P_LSPLIT, _P_LROOT, _P_SEQ, _P_FRAMES, _P_SHA, _P_LIDAR, _P_SURR, _P_SHUF, _P_SEED, _P_FORCE, _P_SPAR, _P_SWORK, _P_PY,
+             _P_HB), _MODEL, "minutes", "player"),
     Command("sensors_stdlib", "50_sensors_local_stdlib.sh", "Sensor data, test data (no torch)",
             "Sensor data (no checkpoint)",
             "Export the reference's local Loomy test data with the stdlib reader; works on any machine.",
             (Param("STDLIB_SPLIT", "Split", "split", "tiny_test", choices=("tiny_test", "test", "val", "train"),
-                   help="folder name in the local test data (lower case)"), _P_LROOT, _P_HB), (), "seconds",
+                   help="folder name in the local test data (lower case)"), _P_LROOT,
+             Param("STDLIB_LIDAR", "Load reference lidar", "bool", "0",
+                   help="off (default): the lidar points are not read (the frames are the same, a frame still needs a lidar "
+                        "sample); on: read and store them (slow)"), _P_HB), (), "seconds",
             "player"),
     Command("mirror_split", "16_mirror_split.sh", "Mirror a split locally", "Sensor data (no checkpoint)",
             "Copy a remote split, or only its split SHAs, to a local folder once (catalog + raw data, Loomy's own "
@@ -397,7 +417,9 @@ CATALOG: tuple[Command, ...] = (
              Param("EVAL_SEQUENCES", "Sequences", "sequences", "1",
                    help="a number (the first N sequences) or comma-separated names; with Recording: 1 = the first "
                         "scene, empty = every scene of a YAML list, or scene ids"),
-             Param("EVAL_FRAMES", "Frames per sequence", "int", "20"),
+             Param("EVAL_FRAMES", "Frames per sequence", "int", "20", minus_one=True,
+                   help="-1 = all frames (no limit per sequence): every selected sequence is read to its end, then the "
+                        "run stops; bigger and slower, so try a number first; needs data workers 0"),
              replace(_P_SHA, when="EVAL_DATA!=scene"),
              Param("EVAL_LEVEL", "Capture level", "choice", "explain", choices=LEVELS,
                    help="explain: everything the FP Backtrace and Sparse Internals need; detailed / standard: "
@@ -442,6 +464,22 @@ CATALOG: tuple[Command, ...] = (
              Param("EVAL_POINTS", "Keep point clouds", "bool", "0",
                    help="also store the lidar / radar points of every frame: the Sensor Player then shows queries "
                         "and detections on the real points (bundle grows by the clouds)"),
+             Param("EVAL_SURROUND", "Surround cameras (360)", "bool", "0", when="EVAL_DATA!=scene",
+                   help="1v5r: also save the 4 surround (TV) cameras as views next to FC1 (Detections tab: layout "
+                        "'surround'). Display only: the model input is unchanged and the kept frames are those of a run "
+                        "without it. 4 more images per frame (use few frames first); a dataset without TV streams gives "
+                        "none and a warning"),
+             Param("EVAL_SHUFFLE", "Loomy shuffle", "choice", "none", choices=_SHUFFLE_CHOICES,
+                   when="EVAL_DATA!=scene", advanced=True,
+                   help="none (default): the config's order. recording: random recordings (Sequences = N gives N random "
+                        "recordings of the seed, each in order)"),
+             Param("EVAL_SEED", "Loomy seed", "int", "", when="EVAL_DATA!=scene", advanced=True, max_value=MAX_SEED,
+                   help="whole number: the same seed gives the same recordings. Empty with a shuffle = a new seed each time "
+                        "(printed, stored in the run's manifest)"),
+             Param("EVAL_AEB_REPORT", "AEB report after the capture", "bool", "1",
+                   help="on (default): after a successful capture print the surrogate AEB report of the run (no GPU, "
+                        "about 11 s per 60 frames, stopped after 5 minutes; written to artifacts/aeb/, never into the run; a failure never fails the eval; skipped "
+                        "without detections or ego motion). Not the review clips (EVAL_AEB_CLIPS)"),
              Param("EVAL_PATCHES", "Feature patches", "bool", "0",
                    help="camera crops, lidar / radar windows and feature-map patches at the sample points of the "
                         "selected slots (FP Backtrace 'What it saw', Sampling Microscope)"),
@@ -465,7 +503,7 @@ CATALOG: tuple[Command, ...] = (
              Param("EVAL_SPLIT", "Split", "split", "TEST", choices=SPLITS, role="split", help="local test data: TINY_VAL"),
              Param("EVAL_SEQUENCES", "Sequences", "sequences", "1",
                    help="a number (the first N sequences) or comma-separated names; the same as the eval run"),
-             Param("EVAL_FRAMES", "Frames per sequence", "int", "20",
+             Param("EVAL_FRAMES", "Frames per sequence", "int", "20", min_value=1,
                    help="frames whose head inputs are cached (the encoders run once per frame on first use)"),
              _P_SHA,
              Param("LIVE_PORT", "Port", "int", "8790", advanced=True,
@@ -989,6 +1027,7 @@ class Launcher:
                            "env.local.sh" if from_env is not None else "script",
                            "setting": PARAM_SETTINGS.get(p.name),
                            "role": p.role, "when": p.when, "browse": p.browse, "by_run": p.by_run,
+                           "minus_one": p.minus_one, "min_value": p.min_value, "max_value": p.max_value,
                            "last": (mem["last"].get(c.id) or {}).get(p.name),
                            "recent": list(mem["recent"].get(p.name) or [])[:RECENT_MAX] if p.kind in RECENT_KINDS else []})
             cmds.append({"id": c.id, "script": c.script, "title": c.title, "group": c.group,
@@ -1019,8 +1058,12 @@ class Launcher:
             if not re.fullmatch(r"[A-Za-z0-9_]{1,40}", v):
                 raise BadRequest(f"{p.label}: letters, digits and _ only")
         elif k == "int":
-            if not re.fullmatch(r"\d{1,6}", v):
-                raise BadRequest(f"{p.label}: a whole number")
+            if not re.fullmatch(r"-1|\d{1,6}" if p.minus_one else r"\d{1,10}" if p.max_value else r"\d{1,6}", v):
+                raise BadRequest(f"{p.label}: a whole number" + (" (or -1 = all)" if p.minus_one else ""))
+            if p.max_value and int(v) > p.max_value:
+                raise BadRequest(f"{p.label}: at most {p.max_value}")
+            if p.min_value and 0 <= int(v) < p.min_value:
+                raise BadRequest(f"{p.label}: at least {p.min_value}")
         elif k == "sequences":
             if not re.fullmatch(r"[A-Za-z0-9_.,:-]{1,2000}", v):
                 raise BadRequest(f"{p.label}: a number or comma-separated sequence names")

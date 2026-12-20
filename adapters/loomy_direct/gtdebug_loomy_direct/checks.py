@@ -71,12 +71,17 @@ def check_bundle(run: Path, max_frames: int = 0) -> dict[str, Any]:
                            "radar_comp_residual_median": None, "lidar_time_offset_s": None,
                            "box_centres_in_some_camera": 0, "box_centres_total": 0, "per_camera_valid": {}}
     static, moving, resid, toff = [], [], [], [float("inf"), float("-inf")]
+    no_lidar_frames = 0
     for seq in m["sequences"]:
         for fi in seq["frames"][: max_frames or None]:
             fr = json.loads((run / f"frames/{seq['id']}/{fi['index']:06d}.json").read_text(encoding="utf-8"))
             out["frames"] += 1
             gts = [g for g in fr["gt"] if not g.get("ignore")]
-            L, _ = load_points(run, fr, "s0.lidar.points")
+            try:
+                L, _ = load_points(run, fr, "s0.lidar.points")
+            except KeyError:   # exported without --with-lidar (lidar is opt-in): lidar numbers are n/a, the rest runs
+                L = [[], [], []]
+                no_lidar_frames += 1
             lx, ly, lz = L[0], L[1], L[2]
             to = [v for v in L[5] if not math.isnan(v)] if len(L) > 5 else []
             if to:
@@ -132,6 +137,11 @@ def check_bundle(run: Path, max_frames: int = 0) -> dict[str, Any]:
     for b in out["by_range"].values():
         pts = b.pop("points")
         b["median_points"] = statistics.median(pts) if pts else 0
+        if no_lidar_frames and no_lidar_frames == out["frames"]:
+            b["with_points"] = b["median_points"] = None   # n/a: no lidar was exported
+    if no_lidar_frames and no_lidar_frames == out["frames"]:
+        out["boxes_with_lidar"] = None   # n/a, not 0: there was no lidar to count
+        out["lidar_note"] = "no lidar exported (opt-in: --with-lidar); lidar-in-box numbers are n/a"
     out["radar_static_abs_vog_median"] = statistics.median(static) if static else None
     out["radar_static_n"] = len(static)
     out["radar_moving_abs_vog_median"] = statistics.median(moving) if moving else None

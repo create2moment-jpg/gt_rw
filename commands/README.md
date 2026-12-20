@@ -182,6 +182,25 @@ GPU ... · forward ... · capture + write ...`) and a summary at the end, also i
 The same works for the sensor exports (`SENSOR_WORKERS`) and the validations (`VAL_WORKERS`, which also checks
 that 0 and N workers give identical bundles in S2).
 
+360 degree view of a 1v5r run (display only, off by default): `EVAL_SURROUND=1 sh commands/25_eval_capture.sh` (sensor
+exports: `SENSOR_SURROUND=1 sh commands/52_sensors_remote_config.sh`, same for `51_`) also saves the 4 surround (TV)
+cameras as the views `tv_front|tv_left|tv_right|tv_rear`; the Detections tab then offers the camera layouts "surround" and
+"360° strip". The model input is unchanged (the TV entries leave the batch before the forward) and the TV streams are
+optional, so the kept frames are those of a run without it; a dataset without TV streams gives a `WARNING surround` after 5
+frames and no `tv_*` views. Costs 4 more images per frame: start with a small `EVAL_FRAMES`.
+
+`EVAL_FRAMES=-1` = all frames of each selected sequence (the run ends when the loader has left the last selected one; not with
+`EVAL_WORKERS>0`). After a successful `25_eval_capture.sh` / `29_target_eval.sh` the surrogate AEB report of the run is printed
+(`EVAL_AEB_REPORT`, default on, 0 = off; `AEB_PROFILE` / `AEB_EXPECT` apply; written to `artifacts/aeb/`, never fails the eval; the
+review clips stay `EVAL_AEB_CLIPS=1`). `EVAL_SHUFFLE=recording` / `SENSOR_SHUFFLE=recording|partition|frame` with `EVAL_SEED` /
+`SENSOR_SEED` give random recordings (or, for sensor exports, random frames) for the player; frame is refused for a model capture.
+
+Reference lidar is opt-in (slow, up to 460k points per frame): sensor exports (`51_` / `52_`) do not load it unless
+`SENSOR_LIDAR=1` (Run Control "Load reference lidar"); `50_sensors_local_stdlib.sh` reads no lidar points unless
+`STDLIB_LIDAR=1`; model captures are unchanged (a lidar model keeps its input, `EVAL_POINTS=1` stores the points);
+`--surround-cameras` never adds lidar. A task that lists the lidar as required keeps the loader (note in the bundle).
+features/model_capture.md "Surround cameras".
+
 ```sh
 EVAL_SEQUENCES=3 EVAL_FRAMES=40 SPLIT_SHA=a1b2c3d sh commands/25_eval_capture.sh
 ```

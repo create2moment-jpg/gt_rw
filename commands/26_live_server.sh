@@ -26,6 +26,10 @@ if [ -z "$_ref" ]; then
   echo "$(basename "$0"): set the reference path (config/reference_project.local.toml or GTDEBUG_REFERENCE_PATH)" >&2
   exit 2
 fi
+case "${EVAL_FRAMES:-20}" in   # -1 = all frames belongs to 25_eval_capture.sh only: the server caches this many frames
+  ''|*[!0-9]*|0) echo "$(basename "$0"): EVAL_FRAMES must be a positive number here (got '${EVAL_FRAMES:-}'; -1 = all frames is for" \
+                      "25_eval_capture.sh)" >&2; exit 2 ;;
+esac
 set -- --config_name "$CONFIG" --checkpoint "$CK" --split "${EVAL_SPLIT:-TEST}" \
   --sequences "${EVAL_SEQUENCES:-1}" --max_frames "${EVAL_FRAMES:-20}" \
   --port "${LIVE_PORT:-8790}" --cache-device "${LIVE_CACHE_DEVICE:-auto}" --live-precision "${LIVE_PRECISION:-auto}" "$@"

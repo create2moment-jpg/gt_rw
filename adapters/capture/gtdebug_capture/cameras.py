@@ -51,6 +51,10 @@ from typing import Any
 
 CAMERA_MODEL_TYPES = {0: "pinhole", 1: "cylindrical", 2: "deformed_cylinder"}  # CameraModelType, definitions.py:19-25
 SUPPORTED_MODELS = ("cylindrical", "deformed_cylinder")  # backend/gtdebug_backend/store.py model.cameras check
+#: Batch key of the display-only TV loader of ``--surround-cameras`` (surround.py). It is NOT an ``InputDataId``: the data
+#: module's converter (``create_camera_models(sample, CameraOrder.camera_ordered_ids)``) and the model only look at the
+#: ids they know, so the TV images never become camera models / GT camera fields of the task.
+SURROUND_TV_KEY = "gtdebug_surround_tv"
 TV_VIEW_NAMES = ("tv_front", "tv_left", "tv_right", "tv_rear")  # loomy/config/input.py:76-79
 DEFAULT_MAX_PX = 1920
 DEFAULT_JPEG_QUALITY = 90
@@ -125,7 +129,7 @@ def view_id(input_id: str, view: int, num_views: int) -> str:
     name = str(input_id)
     if name.startswith("camera_"):
         name = name[len("camera_"):]
-    if name in ("tv", "tv_reduced_res") and num_views == len(TV_VIEW_NAMES):
+    if name in ("tv", "tv_reduced_res", SURROUND_TV_KEY) and num_views == len(TV_VIEW_NAMES):
         return TV_VIEW_NAMES[view]
     name = _SAFE.sub("_", name) or "camera"
     return name if num_views == 1 else f"{name}_{view}"

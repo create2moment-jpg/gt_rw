@@ -11,10 +11,21 @@
 #                     dataset, NO ground truth; decision 0005; settings below)
 #   EVAL_SPLIT        split (default TEST; local test data: TINY_VAL; not used by scene)
 #   EVAL_SEQUENCES    a number (the first N) or comma-separated names (default 1; scene: all scenes of EVAL_SCENE, or
-#                     the first N / the named scene ids); EVAL_FRAMES frames each (default 20)
+#                     the first N / the named scene ids); EVAL_FRAMES frames each (default 20; -1 = no limit: every frame of
+#                     each selected sequence, the run ends when the loader has left the last selected one; sizes and times
+#                     grow with the recording length, so try a number first; not with EVAL_WORKERS>0)
 #   EVAL_LEVEL        explain (default: everything the FP Backtrace needs; EVAL_DATA=scene: runs as detailed, no GT) | detailed | standard | minimal | full
 #                     (scene: default detailed; explain needs ground truth for its matching / DN replays)
 #   SPLIT_SHA         only recordings of these Loomy split SHAs (comma-separated; full or >= 7-char prefix)
+#   EVAL_AEB_REPORT   1 (default) = after a successful capture print the surrogate AEB report of the run (same as
+#                     `sh commands/57_aeb_report.sh <run id>`: AEB_PROFILE / AEB_EXPECT / AEB_GT / AEB_SIDECAR apply). No GPU, a
+#                     seconds per run (about 11 s per 60 frames; EVAL_AEB_TIMEOUT_S, default 300, stops it); written to artifacts/aeb/, never into the run; a failure only prints one line (the exit code is
+#                     the capture's); skipped without detections / ego motion. 0 = off. Not the review clips (EVAL_AEB_CLIPS below)
+#   EVAL_SHUFFLE      none (default: the config's own order, today's behaviour) | recording (random recordings: EVAL_SEQUENCES=5
+#                     = 5 random recordings of the seed, each read in order; with EVAL_PARALLEL the recordings are split across the
+#                     shards, all with the same seed). Not for EVAL_DATA=scene
+#   EVAL_SEED         whole number (0 .. 4294967295): the same seed gives the same recordings. With a shuffle and no seed one is
+#                     drawn from the clock, printed and passed; both are written to manifest.source.sampling (with the shard)
 #   EVAL_WORKERS      DataLoader workers (default 0; frames are kept in sequence order, needs EVAL_FRAMES)
 #   EVAL_PARALLEL     batch size: sequences at once (default auto = the config's eval batch_size_val, e.g. 8; a
 #                     number sets it; never more than the sequences asked for). Levels minimal..full run them in
@@ -47,6 +58,12 @@
 #                     a head-only re-run (27_head_replay.sh: the encoders do not run there)
 #   EVAL_POINTS       1 = also store the lidar / radar point clouds (Sensor Player: queries and detections on the
 #                     real points; larger bundle, lidar capped by EVAL_MAX_LIDAR_POINTS, default 120000)
+#   EVAL_SURROUND     1 = 360 degree view (1v5r): also load the 4 surround (TV) cameras and save them as camera views tv_front /
+#                     tv_left / tv_right / tv_rear next to FC1 (Detections tab: layout "surround"). Display only: the TV entries
+#                     are taken out of the batch before the forward, the model input is unchanged; the TV streams are optional,
+#                     so the kept frames are those of a run without it (compare 'kept' in [summary]). Costs 4 more images per
+#                     frame (1536 px, trifocal 1152 px; more host RAM and time; EVAL_FRAMES small first); a dataset without TV
+#                     streams gives no tv_* cameras and a WARNING after 5 frames. Not for EVAL_DATA=scene. features/model_capture.md
 #   EVAL_PATCHES      1 = feature patches (camera crops, lidar / radar windows, feature-map patches at the sample
 #                     points of the selected slots: FP Backtrace "What it saw", Sampling Microscope)
 # EVAL_DATA=scene (run the model on a raw recording; check what the reader finds first: 18_scene_probe.sh):
@@ -94,8 +111,22 @@ if [ "${EVAL_DATA:-remote}" = scene ] && [ "$_level" = explain ]; then   # expla
   echo "$(basename "$0"): level explain needs ground truth; a recording run uses detailed" >&2
   _level=detailed
 fi
+# EVAL_FRAMES=-1: no per-sequence frame limit: --max_frames is not passed (the capture reads each selected recording to its end);
+# 0 stays 0 frames, other negatives are refused. The flag goes before "$@" so that a --max_frames of your own wins.
+_mf=""
+case "${EVAL_FRAMES:-20}" in
+  -1) _frames_all=1
+    if [ "${EVAL_WORKERS:-0}" != "0" ] && [ "${EVAL_DATA:-remote}" != scene ]; then
+      echo "$(basename "$0"): EVAL_FRAMES=-1 (all frames) needs EVAL_WORKERS=0: with data workers a sequence only ends with" \
+           "the loader, so the re-ordering buffer would overflow; set a frame number or EVAL_WORKERS=0" >&2
+      exit 2
+    fi
+    echo "frames: no limit per sequence (EVAL_FRAMES=${EVAL_FRAMES}): all frames of each selected sequence" ;;
+  -*|*[!0-9]*) echo "$(basename "$0"): EVAL_FRAMES must be a number >= 0 or -1 (all frames); got '${EVAL_FRAMES:-}'" >&2; exit 2 ;;
+  *) _frames_all=0; _mf="${EVAL_FRAMES:-20}" ;;
+esac
 set -- --config_name "$CONFIG" --checkpoint "$CK" --level "$_level" --split "${EVAL_SPLIT:-TEST}" \
-  ${_seq:+--sequences "$_seq"} --max_frames "${EVAL_FRAMES:-20}" --run_id "$RUN_ID" "$@"
+  ${_seq:+--sequences "$_seq"} ${_mf:+--max_frames "$_mf"} --run_id "$RUN_ID" "$@"
 case "${EVAL_DATA:-remote}" in
   remote) set -- "$@" --overrides loomy_data_config.use_local_dataset=False ;;
   local) if [ -n "${LOCAL_DATA_ROOT:-}" ]; then set -- "$@" --data_root "$LOCAL_DATA_ROOT"; fi ;;
@@ -147,8 +178,10 @@ MIRROR_ARGS
       # columns are f32. With every auto field (about 16 columns incl. the model's 8) ~1.8 MB per frame typical, ~6.4 MB at the cap;
       # lidar point clouds (EVAL_POINTS with a lidar sensor) come on top. Debug fields are stored with the point clouds only.
       echo "disk estimate (radar debug fields '$_dbg' + point clouds, all auto fields): ~1.8 MB per frame (up to ~6.4 MB at 100k" \
-           "radar points, not subsampled; lidar points add more), about $(( ${EVAL_FRAMES:-20} * 18 / 10 )) MB per scene for" \
-           "EVAL_FRAMES=${EVAL_FRAMES:-20}; EVAL_RADAR_DEBUG=0 stores none"
+           "radar points, not subsampled; lidar points add more), about" \
+           "$( [ "${_frames_all:-0}" = 1 ] && echo "1.8 MB x the number of frames (all frames: unknown up front)" \
+               || echo "$(( ${EVAL_FRAMES:-20} * 18 / 10 )) MB per scene for EVAL_FRAMES=${EVAL_FRAMES:-20}" );" \
+           "EVAL_RADAR_DEBUG=0 stores none"
       if [ "${EVAL_AEB_CLIPS:-0}" = "1" ]; then
         echo "WARNING: radar debug fields with AEB clips: every frame builds the point clouds and the recorder ring holds them as" \
              "Python lists (about 14-34 MB per frame; the ring can exceed its memory cap and truncate clips). Use it for a short test," \
@@ -172,8 +205,24 @@ if [ -n "${SPLIT_SHA:-}" ]; then
   fi
 fi
 if [ "${EVAL_WORKERS:-0}" != "0" ]; then set -- "$@" --num_workers "$EVAL_WORKERS"; fi
+# Loomy shuffle / seed (off = the config's own, today's behaviour): see the header (none | recording)
+if [ "${EVAL_DATA:-remote}" != scene ]; then
+  if [ "${EVAL_SHUFFLE:-none}" != none ]; then
+    # with a shuffle and no seed one is drawn here and passed: every shard of a parallel capture shares it, and it is printed
+    if [ -z "${EVAL_SEED:-}" ]; then EVAL_SEED=$(( $(date +%s) % 4294967296 )); echo "EVAL_SEED not set: using $EVAL_SEED"; fi
+    set -- "$@" --loomy-shuffle "$EVAL_SHUFFLE"
+  fi
+  if [ -n "${EVAL_SEED:-}" ]; then set -- "$@" --loomy-seed "$EVAL_SEED"; fi
+elif [ "${EVAL_SHUFFLE:-none}" != none ]; then
+  echo "note: EVAL_SHUFFLE / EVAL_SEED are Loomy options and are ignored for EVAL_DATA=scene (recordings are read in order)" >&2
+fi
 if [ "${EVAL_POINTS:-0}" = "1" ]; then set -- "$@" --sensor-points --max_lidar_points "${EVAL_MAX_LIDAR_POINTS:-120000}"; fi
 if [ "${EVAL_PATCHES:-0}" = "1" ]; then set -- "$@" --patches; fi
+if [ "${EVAL_SURROUND:-0}" = "1" ]; then
+  set -- "$@" --surround-cameras
+  echo "surround cameras: the 4 TV cameras are saved as views (display only, model input unchanged); 4 extra images per frame," \
+       "use a small EVAL_FRAMES first; watch for 'WARNING surround' (dataset without TV streams)"
+fi
 if [ "${EVAL_HEAD_INPUTS:-0}" = "1" ]; then set -- "$@" --save-head-inputs; fi
 case "${EVAL_IDLE_STOP_BATCHES:-}" in
   "") ;;
@@ -213,5 +262,22 @@ CAPTURE_PARALLEL="${EVAL_PARALLEL:-auto}"
 CAPTURE_BATCH_MODE="${EVAL_BATCH_MODE:-auto}"
 CAPTURE_VRAM_PER_MB="${EVAL_VRAM_PER_CAPTURE_MB:-}"
 CAPTURE_RAM_PER_MB="${EVAL_RAM_PER_CAPTURE_MB:-}"
-capture "$@"
-echo "open it: sh commands/60_workbench.sh   then the Detections tab, run $RUN_ID"
+# set -e: a failed capture must still reach the end of the script with ITS exit code (the AEB report never changes it)
+if capture "$@"; then _crc=0; else _crc=$?; fi
+if [ "$_crc" = 0 ]; then
+  echo "open it: sh commands/60_workbench.sh   then the Detections tab, run $RUN_ID"
+  # EVAL_AEB_REPORT (default 1): the surrogate AEB report of the new run, as `sh commands/57_aeb_report.sh $RUN_ID` (honours
+  # AEB_PROFILE / AEB_EXPECT / AEB_GT / AEB_SIDECAR); stdlib only, written to artifacts/aeb/, never inside the bundle and never
+  # able to fail the eval (one line says so). Skipped for runs without detections or ego motion.
+  # unset = on; Run Control sends an empty value for "off", so the test is `-`, not `:-`
+  if [ "${EVAL_AEB_REPORT-1}" = "1" ]; then
+    # the output goes to the terminal AND into the run's log (Run Control shows it); a time limit of EVAL_AEB_TIMEOUT_S (300 s)
+    # applies to the report; nothing here can change the exit code or abort the script (set -e)
+    _wpy="$(workspace_python)" || _wpy=""
+    {
+      if [ -n "$_wpy" ] && EVAL_AEB_TIMEOUT_S="${EVAL_AEB_TIMEOUT_S:-300}" "$_wpy" -I -B "$WS/tools/aeb/aeb_after_capture.py" "$RUN_ID"; then :
+      else echo "AEB report: could not run (${_wpy:-no workspace python}); the eval is unaffected"; fi
+    } 2>&1 | tee -a "${LOG:-/dev/null}" || true
+  fi
+fi
+exit "$_crc"
