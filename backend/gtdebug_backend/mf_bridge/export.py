@@ -70,8 +70,15 @@ def inspect_target(src: str, target: str, cancel: Callable[[], bool] | None = No
     kind = _kind_of_target(target)
     if kind == "none":
         return {"state": "new"}
+    if kind == "link":
+        with contextlib.suppress(OSError):                     # our own earlier link to this very checkpoint
+            link = os.readlink(target)                         # read, never resolved: a planted link to a share is not touched
+            link = link[4:] if link.startswith("\\\\?\\") else link
+            if os.path.normcase(link) == os.path.normcase(os.path.realpath(src)):
+                return {"state": "same", "existing_size": os.path.getsize(src)}
+        return {"state": "clash", "why": "a link", "existing_size": None}
     if kind != "file":
-        return {"state": "clash", "why": "a link" if kind == "link" else "not a file", "existing_size": None}
+        return {"state": "clash", "why": "not a file", "existing_size": None}
     size = os.path.getsize(target)
     with contextlib.suppress(OSError):
         if os.path.samefile(src, target):
@@ -119,8 +126,9 @@ def _open_src(src: str, root: str | None) -> Any:
 
 def place(src: str, folder: str, name: str, on_conflict: str = "ask", progress: Callable[[int, int], None] | None = None,
           cancel: Callable[[], bool] | None = None, root: str | None = None) -> dict[str, Any]:
-    """Copy ``src`` into ``folder`` as ``name`` (always an independent file). Returns ``{state: placed | same | clash, target, name, how, size, ...}``:
-    ``placed`` (``how`` = ``copy``); ``same`` = already there, nothing written; ``clash`` = a different file is there, nothing written (``ask``, or
+    """Place ``src`` into ``folder`` as ``name``: a symbolic link to Model Forensic's cached file (no second copy), or an independent copy
+    where symlinks are not allowed. Returns ``{state: placed | same | clash, target, name, how, size, ...}``:
+    ``placed`` (``how`` = ``link`` or ``copy``); ``same`` = already there, nothing written; ``clash`` = a different file is there, nothing written (``ask``, or
     a file that appeared while copying). ``root``: when given, the source's real path must be inside it. Raises OSError or Cancelled."""
     if on_conflict not in ON_CONFLICT:
         raise ValueError(f"on_conflict: one of {', '.join(ON_CONFLICT)}")
@@ -140,6 +148,9 @@ def place(src: str, folder: str, name: str, on_conflict: str = "ask", progress: 
         if on_conflict == "keep":
             name = _free_name(folder, name)
             target = os.path.join(folder, name)
+    linked = _symlink(src, folder, target, name, size, on_conflict, cancel, root)
+    if linked is not None:
+        return linked
     tmp = os.path.join(folder, f".mfexport-{os.getpid()}-{uuid.uuid4().hex[:12]}.part")
     try:
         _copy(src, tmp, size, progress, cancel, root)
@@ -164,6 +175,40 @@ def place(src: str, folder: str, name: str, on_conflict: str = "ask", progress: 
     finally:
         with contextlib.suppress(OSError):
             os.remove(tmp)
+
+
+def _symlink(src: str, folder: str, target: str, name: str, size: int, on_conflict: str, cancel: Callable[[], bool] | None,
+             root: str | None) -> dict[str, Any] | None:
+    """Place a symbolic link to the checkpoint in Model Forensic's download folder (no second copy on disk). None when the file system or
+    the platform refuses symlinks (Windows without the privilege): the caller copies then. ``os.symlink`` fails when the name exists, so a
+    file that appeared meanwhile is never overwritten; ``replace`` swaps a temporary link into place."""
+    _check_source(src, root)
+    real = os.path.realpath(src)
+    try:
+        if on_conflict == "replace":
+            if os.path.isdir(target) and not os.path.islink(target):
+                raise OSError(f"{target} is a folder: not overwritten")
+            tmp = os.path.join(folder, f".mflink-{os.getpid()}-{uuid.uuid4().hex[:12]}")
+            os.symlink(real, tmp)
+            try:
+                os.replace(tmp, target)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    os.remove(tmp)
+                raise
+        else:
+            os.symlink(real, target)
+    except FileExistsError:
+        again = inspect_target(src, target, cancel, root)
+        if again["state"] == "same":
+            return {"state": "same", "target": target, "name": name, "how": "", "size": size}
+        return {"state": "clash", "target": target, "name": name, "size": size, "existing_size": again["existing_size"],
+                "why": again.get("why", "another file with this name")}
+    except (OSError, NotImplementedError) as e:
+        if isinstance(e, OSError) and "is a folder" in str(e):
+            raise
+        return None
+    return {"state": "placed", "target": target, "name": name, "how": "link", "size": size}
 
 
 def _copy(src: str, tmp: str, size: int, progress: Callable[[int, int], None] | None, cancel: Callable[[], bool] | None, root: str | None = None) -> None:

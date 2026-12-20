@@ -56,6 +56,56 @@ def _dest(tmp_path):
     return str(d)
 
 
+@pytest.fixture(autouse=True)
+def _copy_unless_linking(request, monkeypatch):
+    """The copy path is tested everywhere except in the test_link_* tests: those exercise the default link."""
+    if not request.node.name.startswith("test_link_"):
+        monkeypatch.setattr(X, "_symlink", lambda *a, **k: None)
+
+
+def _can_symlink(tmp_path) -> bool:
+    try:
+        os.symlink(str(tmp_path), str(tmp_path / "probe_link"))
+        os.remove(str(tmp_path / "probe_link"))
+        return True
+    except (OSError, NotImplementedError):
+        return False
+
+
+def test_link_placing_makes_a_symlink_to_the_cached_file_and_again_is_same(tmp_path):
+    if not _can_symlink(tmp_path):
+        pytest.skip("no symlinks here")
+    src, dest = _src(tmp_path), _dest(tmp_path)
+    res = X.place(src, dest, "run_last.ckpt")
+    assert res["state"] == "placed" and res["how"] == "link"
+    assert os.path.islink(res["target"]) and os.path.realpath(res["target"]) == os.path.realpath(src) and _rb(res["target"]) == _rb(src)
+    assert X.place(src, dest, "run_last.ckpt")["state"] == "same" and os.listdir(dest) == ["run_last.ckpt"]
+
+
+def test_link_never_overwrites_a_different_file_and_replace_swaps_it(tmp_path):
+    if not _can_symlink(tmp_path):
+        pytest.skip("no symlinks here")
+    src, dest = _src(tmp_path), _dest(tmp_path)
+    other = os.path.join(dest, "run_last.ckpt")
+    with open(other, "wb") as fh:
+        fh.write(b"mine")
+    assert X.place(src, dest, "run_last.ckpt")["state"] == "clash" and _rb(other) == b"mine"
+    kept = X.place(src, dest, "run_last.ckpt", on_conflict="keep")
+    assert kept["how"] == "link" and kept["name"] == "run_last_2.ckpt" and _rb(other) == b"mine"
+    rep = X.place(src, dest, "run_last.ckpt", on_conflict="replace")
+    assert rep["how"] == "link" and os.path.islink(other) and _rb(other) == _rb(src)
+    assert not [n for n in os.listdir(dest) if n.startswith(".mflink-")]
+
+
+def test_link_refusal_falls_back_to_a_copy(tmp_path, monkeypatch):
+    src, dest = _src(tmp_path), _dest(tmp_path)
+    def no(*a, **k):
+        raise OSError("symlink not permitted")
+    monkeypatch.setattr(X.os, "symlink", no)
+    res = X.place(src, dest, "run_last.ckpt")
+    assert res["how"] == "copy" and not os.path.islink(res["target"]) and _rb(res["target"]) == _rb(src)
+
+
 def test_placing_is_an_independent_copy_with_progress_and_leaves_no_temp_file(tmp_path, monkeypatch):
     src, dest = _src(tmp_path), _dest(tmp_path)
     monkeypatch.setattr(X, "CHUNK", 64)

@@ -200,7 +200,7 @@ export function setupCard(o) {
     const kin = /** @type {HTMLInputElement} */ (h('input', { class: 'input mfb-pathin', value: ckptText || setup.local.checkpoint_dir || '', placeholder: 'existing, writable folder for recompute checkpoints (e.g. .../checkpoints/dev/...)', 'aria-label': 'checkpoint folder', spellcheck: 'false' }));
     kin.addEventListener('input', () => { ckptText = kin.value; ts.setupCkpt = kin.value; });
     add(h('h4', null, '3b. Checkpoint folder (optional)'),
-      h('div', { class: 'hint' }, 'A downloaded checkpoint can be placed here as <run name>_last.ckpt (an independent copy: it uses disk space once more and can be edited or moved freely). Model Forensic\'s own download folder above is not changed by it: evaluations, logs and configs stay there.'),
+      h('div', { class: 'hint' }, 'A downloaded checkpoint can be placed here as <run name>_last.ckpt (a symbolic link to Model Forensic\'s downloaded file, so no extra disk space; a copy where links are not allowed). Clearing Model Forensic\'s cache breaks the link. Model Forensic\'s own download folder above is not changed by it: evaluations, logs and configs stay there.'),
       st.checkpoint_dir ? h('div', null, h('span', { class: 'fb-label' }, 'exports go to '), h('span', { class: 'mono' }, st.checkpoint_dir)) : null,
       h('div', { class: 'mfb-form' }, kin,
         btn('Use this folder', () => save({ checkpoint_dir: kin.value.trim() }), { primary: true }),

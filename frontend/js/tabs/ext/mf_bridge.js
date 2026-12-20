@@ -352,7 +352,7 @@ export function mount(root, ctx) {
       const ex = job.result.export;
       if (ex.state === 'placed' || ex.state === 'same') {
         ts.exported[`${ts.exportReq.run}|${ts.exportReq.path}`] = ex.target;
-        note = ex.state === 'same' ? `${ex.name} is already in the checkpoint folder: ${ex.target}` : `Placed ${ex.target} (an independent copy).`;
+        note = ex.state === 'same' ? `${ex.name} is already in the checkpoint folder: ${ex.target}` : `Placed ${ex.target} (${ex.how === 'link' ? 'a link to Model Forensic\'s copy: no extra disk space' : 'a copy'}).`;
         drawJob();
         drawRuns();
       }
