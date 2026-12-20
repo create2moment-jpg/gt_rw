@@ -75,7 +75,7 @@ export function mount(root, ctx) {
   /** A run that looks live: only after an explicit warning. @param {any} r @param {boolean} [doSlim] */
   function forceAct(r, doSlim = false) {
     const warn = `${r.id} looks like a capture that is still writing (${r.protected.join('; ')}). Only continue if you know that capture has stopped; removing a running capture breaks it.`;
-    if (doSlim) { confirmDialog('Force: slim this run?', warn, 'Continue to the slim confirmation', async () => { setTimeout(() => { slim(r, true); }, 0); }   // next tick: confirmDialog's finally closes this dialog first); return; }
+    if (doSlim) { confirmDialog('Force: slim this run?', warn, 'Continue to the slim confirmation', async () => { setTimeout(() => { slim(r, true); }, 0); }); return; }   // next tick: confirmDialog's finally closes this dialog first
     confirmDialog('Force: move to the trash?', warn, 'Move to trash anyway', () => act(() => api.trash(r.id, true), `${r.id} moved to the trash`));
   }
 
