@@ -41,6 +41,21 @@ export class DataService {
     this.tensorErrors = new Map();
     /** @type {Map<string, Promise<any | null>>} */
     this.profileCache = new Map();
+    /** The last manifest of each run that was loaded, readable without waiting (state normalisation, see core/frameIndex.js normalizeNav). @type {Map<string, any>} */
+    this.manifests = new Map();
+  }
+
+  /** The manifest of a run when it has been loaded already, else null. @param {string | null} run */
+  peekManifest(run) {
+    return (run && this.manifests.get(run)) || null;
+  }
+
+  /** Forget everything cached here (manifests, tensor bundles, profiles): the next request asks the backend. */
+  clearCaches() {
+    this.manifests.clear();
+    this.tensorCache.clear();
+    this.tensorErrors.clear();
+    this.profileCache.clear();
   }
 
   thresholds() {
@@ -50,7 +65,10 @@ export class DataService {
 
   /** @param {string} run @param {AbortSignal} [signal] */
   manifest(run, signal) {
-    return this.client.manifest(run, { signal });
+    return Promise.resolve(this.client.manifest(run, { signal })).then((m) => {
+      if (m && typeof m === 'object') this.manifests.set(run, m);
+      return m;
+    });
   }
 
   /**

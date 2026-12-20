@@ -24,6 +24,10 @@ this list only makes sure nothing asked for gets lost. Status: ✅ on main · �
 | 16 | 2026-12-20 | Set up Model Forensic from the GUI (no env vars, no terminal) | ✅ 🎯 | f2b71ff, MF tab Setup card: folder picker + detected folders, command from detected candidates only, Test / doctor, env shown read-only |
 | 17 | 2026-12-20 | Height dividers + "Panel sizes" in Settings → Layouts | ✅ | Detections views | table; Settings → Layouts → Panel sizes |
 | 18 | 2026-12-20 | What is missing to sell it, in priority order; value in euros | 📐 | BACKLOG "Product readiness" PR1-PR11 (PR1 ownership first) |
+| 19 | 2026-12-20 | MF: choose the uv / venv folder (MF installed in the monorepo root .venv); explain exit 127 | ✅ 🎯 | Setup "Python environment folder" |
+| 20 | 2026-12-20 | Reload button (data) | ✅ | top bar "Reload data" |
+| 21 | 2026-12-20 | Inspector 404 "has no frame 0" | ✅ | snap to the nearest existing frame |
+| 22 | 2026-12-20 | Gadgets: add views (e.g. camera) to any tab | 🔨 | right-side gadget rail stored in the layout; P0/P1 built, wiring next |
 
 Open owner questions (defaults are used until answered):
 - Decision 0009 (profiling hooks / CUDA events / torch.profiler, operating mode 3): not approved, not used.

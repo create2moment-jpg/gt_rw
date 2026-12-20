@@ -446,7 +446,7 @@ def test_values_from_the_sibling_or_the_environment_need_no_confirmation(env, se
     b = D.discover(D.Config(), env["ws"], {})
     assert S.confirm_state({}, b) == (False, False)
     b2 = D.Bridge(enabled=True, found=True, source="config/mf.local.toml", argv=("/x/mf",))
-    assert S.confirm_state({}, b2) == (True, False) and S.confirm_state({"confirmed_command": "/x/mf"}, b2) == (True, True)
+    assert S.confirm_state({}, b2) == (True, False) and S.confirm_state({"confirmed_command": sys.executable, "confirmed_identity": S.program_identity(sys.executable)}, D.Bridge(enabled=True, found=True, source="config/mf.local.toml", argv=(sys.executable,))) == (True, True)
 
 
 def test_changing_the_folder_clears_the_command_unless_one_is_chosen_with_it(env, server, tmp_path, monkeypatch):

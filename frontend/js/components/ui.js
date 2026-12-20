@@ -15,6 +15,11 @@ export function empty(msg, hint) {
   return h('div', { class: 'state state-empty' }, h('div', null, msg), hint ? h('div', { class: 'state-hint' }, hint) : null);
 }
 
+/** The backend said that a sequence has no such frame (a 404 "... has no frame N"). @param {any} err */
+export function isMissingFrame(err) {
+  return !!err && err.status === 404 && /\bhas no frame\b/.test(String(err.message || ''));
+}
+
 /**
  * @param {any} err
  * @param {(() => void)} [retry]
@@ -25,7 +30,8 @@ export function errorBox(err, retry) {
   return h('div', { class: 'state state-error', role: 'alert' },
     h('div', { class: 'state-title' }, `Failed to load${status}`),
     h('div', { class: 'state-hint mono' }, msg),
-    retry ? h('button', { class: 'btn', onclick: retry }, 'Retry') : null);
+    retry ? h('button', { class: 'btn', onclick: retry }, 'Retry') : null,
+    isMissingFrame(err) ? h('button', { class: 'btn', 'data-role': 'first-frame', title: 'Show the first frame this sequence has', onclick: () => bus.emit('goto-first-frame', {}) }, 'Go to first frame') : null);
 }
 
 /**

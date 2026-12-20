@@ -1,8 +1,8 @@
 """Where Model Forensic (MF) is and how to start it (decision 0010). Reads files and the environment only; starts nothing.
 
 Folder precedence (a value that is set but wrong is reported, never skipped): setting ``mf.path``, environment ``GTDEBUG_MF_PATH``,
-the sibling folder ``<workspace>/../model_forensic_pipeline_v2``, else off. Command: setting ``mf.command``, else the ``mf`` program of
-MF's own ``.venv``, else ``mf`` on the PATH. Download folder: setting ``mf.cache_dir``, else what MF itself would use (config/storage.local.yaml
+the sibling folder ``<workspace>/../model_forensic_pipeline_v2``, else off. Command: setting ``mf.command``, else the first ``mf`` that can
+start of: MF's own ``.venv``, its backend's ``.venv``, the ``.venv`` of a parent folder (up to HOME), $VIRTUAL_ENV, the PATH (venv.py). Download folder: setting ``mf.cache_dir``, else what MF itself would use (config/storage.local.yaml
 ``artifacts_dir``, MF_DATA_DIR, model-forensic.yaml ``data_dir``, else ``.mf``), the artifacts folder of it.
 """
 from __future__ import annotations
@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from . import venv as V
 from .mask import mask
 
 SIBLING = "model_forensic_pipeline_v2"
@@ -49,6 +50,7 @@ class Bridge:
     version: str = ""
     argv: tuple[str, ...] | None = None
     command_source: str = ""
+    auto_confirm: bool = False  # the automatic choice took an environment outside the MF folder (a parent .venv, $VIRTUAL_ENV): confirm it like a GUI choice
     cache_dir: str = ""
     cache_source: str = ""
     timeout_s: int = 7200
@@ -167,26 +169,27 @@ def _program(first: str, folder: str) -> str | None:
     return shutil.which(first)
 
 
-def _command(cfg: Config, folder: str) -> tuple[tuple[str, ...] | None, str, str]:
-    """(argv prefix, where it came from, problem)."""
+_AUTO_SOURCE = {"folder_venv": "the .venv of the Model Forensic folder", "backend_venv": "the .venv of the backend folder of Model Forensic", "path": "mf on the PATH"}
+
+
+def _command(cfg: Config, folder: str, environ: Mapping[str, str] | None = None) -> tuple[tuple[str, ...] | None, str, str, bool]:
+    """(argv prefix, where it came from, problem, needs confirmation). The last one is true when the automatic choice took a program outside
+    the MF folder and outside the PATH: the .venv of a parent folder or $VIRTUAL_ENV."""
     if cfg.command:
         try:
             items = parse_command(cfg.command)
         except ValueError as e:
-            return None, cfg.command_src, str(e)
+            return None, cfg.command_src, str(e), False
         prog = _program(items[0], folder)
         if prog is None:
-            return None, cfg.command_src, f"mf.command: program {items[0]!r} not found"
-        return (prog, *items[1:]), cfg.command_src, ""
-    for base, what in (("", "the .venv of the Model Forensic folder"), ("backend/", "the .venv of the backend folder of Model Forensic")):
-        for rel in (".venv/bin/mf", ".venv/Scripts/mf.exe", ".venv/Scripts/mf"):
-            p = os.path.join(folder, *(base + rel).split("/"))
-            if os.path.isfile(p):
-                return (p,), what, ""
-    found = shutil.which("mf")
-    if found:
-        return (found,), "mf on the PATH", ""
-    return None, "", "no 'mf' program: create the Model Forensic .venv (see its README) or choose a program in the Model Forensic tab (Setup)"
+            return None, cfg.command_src, f"mf.command: program {items[0]!r} not found", False
+        bad = V.shebang_problem(prog)
+        return (prog, *items[1:]), cfg.command_src, f"{prog} cannot start: {bad} (choose another environment in Setup)" if bad else "", False
+    chosen, warn = V.auto_choice(V.command_candidates(folder, shutil.which, environ))      # the first one that can start, not just the first that exists
+    if chosen:
+        outside = chosen["id"].startswith(("parent_venv_", "virtual_env_"))
+        return (chosen["program"],), _AUTO_SOURCE.get(chosen["id"], chosen["label"]), warn, outside
+    return None, "", "no 'mf' program: create the Model Forensic .venv (see its README) or choose a program or Python environment in the Model Forensic tab (Setup)", False
 
 
 def _text(path: Path) -> str:
@@ -258,7 +261,7 @@ def discover(cfg: Config, workspace_root: str, environ: Mapping[str, str] | None
     folder, source, problem = _folder(cfg, workspace_root, env)
     if not folder:
         return Bridge(enabled=True, found=False, source=source, reason=problem, timeout_s=cfg.timeout_s)
-    argv, csrc, cproblem = _command(cfg, folder)
+    argv, csrc, cproblem, outside = _command(cfg, folder, env)
     cdir, dsrc = cache_dir(cfg, folder, env)
     return Bridge(enabled=True, found=True, path=folder, source=source, reason=cproblem, version=_version(Path(folder)), argv=argv,
-                  command_source=csrc, cache_dir=cdir, cache_source=dsrc, timeout_s=cfg.timeout_s)
+                  command_source=csrc, auto_confirm=outside, cache_dir=cdir, cache_source=dsrc, timeout_s=cfg.timeout_s)

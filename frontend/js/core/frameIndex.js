@@ -142,6 +142,40 @@ export function stepFrame(frames, current, delta) {
 }
 
 /**
+ * The frame of `frames` to show for a requested index: the index itself when the sequence has it, the first frame when the request is before
+ * the range (a capture that starts mid-sequence), else the nearest one. `frame` is returned unchanged when the list is empty.
+ * @param {number[]} frames @param {number} frame
+ */
+export function snapFrame(frames, frame) {
+  return frames.length ? stepFrame(frames, frame, 0) : frame;
+}
+
+/**
+ * What a navigation state (run, seq, frame) must be corrected to so that it names a frame that exists in the run's manifest: an unknown or
+ * missing sequence becomes the first one, a frame that is not in the sequence becomes the nearest one. null when nothing has to change or
+ * there is no manifest to check against.
+ * @param {any} manifest @param {{run?: string | null, seq: string | null, frame: number}} nav
+ * @returns {{seq?: string | null, frame?: number} | null}
+ */
+export function normalizeNav(manifest, nav) {
+  if (!manifest || !nav || !nav.run) return null;
+  const ids = (manifest.sequences || []).map((/** @type {any} */ x) => x.id);
+  /** @type {{seq?: string | null, frame?: number}} */
+  const patch = {};
+  let seq = nav.seq;
+  if (ids.length && (!seq || !ids.includes(seq))) {
+    seq = ids[0];
+    patch.seq = seq;
+  }
+  const fl = frameList(manifest, seq);
+  if (fl.length) {
+    const f = snapFrame(fl, nav.frame);
+    if (f !== nav.frame) patch.frame = f;
+  }
+  return Object.keys(patch).length ? patch : null;
+}
+
+/**
  * Kind of a slot. `layout` is a Profile or a legacy `numLearned` number.
  * @param {number} slot @param {import('./profile.js').LayoutLike} layout
  */

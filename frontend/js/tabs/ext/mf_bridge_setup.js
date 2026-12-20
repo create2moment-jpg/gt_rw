@@ -16,13 +16,14 @@ export function setupCard(o) {
   const { api, ts } = o;
   /** @type {any} */ let setup = null;
   /** @type {any} */ let detected = null;
-  /** @type {any} */ let picker = null;          // {mode: 'folder' | 'cache', data}
+  /** @type {any} */ let picker = null;          // {mode: 'folder' | 'cache' | 'venv', data}
   /** @type {any} */ let testOut = null;
   /** @type {string} */ let msg = ts.setupMsg || '';
   /** @type {string} */ let msgKind = ts.setupMsgKind || '';
   let busy = false;
   let folderText = ts.setupFolder ?? '';
   let cacheText = o.prefillCache || ts.setupCache || '';
+  let venvText = ts.setupVenv ?? '';
   const body = h('div', { class: 'mfb-setup' });
   const wrap = card('Setup', [body], { subtitle: 'choose the Model Forensic folder, its program and download folder: no terminal, no environment variables' });
   wrap.dataset.role = 'setup';
@@ -70,7 +71,9 @@ export function setupCard(o) {
   const pickerView = () => {
     if (!picker) return null;
     const d = picker.data;
-    const choose = picker.mode === 'folder'
+    const choose = picker.mode === 'venv'
+      ? btn('Use as Python environment', () => { venvText = d.path; ts.setupVenv = d.path; save({ venv: d.path }); }, { primary: true, title: 'The folder is checked on the server: it needs pyvenv.cfg and bin/mf' })
+      : picker.mode === 'folder'
       ? btn('Use this folder', () => { folderText = d.path; ts.setupFolder = d.path; save({ path: d.path }); }, { primary: true, disabled: !d.is_mf, title: d.is_mf ? '' : 'This is not a Model Forensic folder' })
       : btn('Use as download folder', () => { cacheText = d.path; ts.setupCache = d.path; save({ cache_dir: d.path }); }, { primary: true });
     return h('div', { class: 'mfb-picker' },
@@ -150,12 +153,24 @@ export function setupCard(o) {
         btn('Confirm and allow', () => act(() => api.confirm(), 'Confirmed.'), { primary: true })));
       add(st.runnable ? h('div', null, badge('in use', 'tp'), ' ', h('span', { class: 'mono' }, (st.command || []).join(' ')), h('span', { class: 'hint' }, ` (${st.command_source})`))
         : h('div', { class: 'mfb-error', role: 'alert' }, `Cannot be started: ${st.reason}`));
+      if (st.reason && st.runnable) add(h('div', { class: 'mfb-error', role: 'alert' }, st.reason));
       add(h('div', { class: 'mfb-cands' }, ...rows.map((r) => h('div', { class: 'mfb-cand' },
-        h('span', null, r.label, ' ', r.exists ? badge('found', 'tp') : badge('not found', 'neutral'), r.selected ? [' ', badge('in use', 'tp')] : null),
+        h('span', null, r.label, ' ', r.exists ? badge('found', 'tp') : badge('not found', 'neutral'), r.broken ? [' ', badge(`broken (${r.broken})`, 'fp')] : null, r.selected ? [' ', badge('in use', 'tp')] : null),
         h('div', { class: 'mono hint' }, r.program),
-        h('div', { class: 'mfb-actions' }, btn('Use', () => save({ command_id: r.id }), { disabled: !r.exists || r.selected, primary: r.exists && !r.selected }), ' ',
-          st.needs_confirm ? btn('Confirm and test', () => confirmAndTest(r.id), { disabled: !r.exists, title: `Allows ${r.program} to be run, then starts it with --help` })
-            : btn('Test', () => runTest(r.id), { disabled: !r.exists }))))));
+        h('div', { class: 'mfb-actions' }, btn('Use', () => save({ command_id: r.id }), { disabled: !r.exists || !!r.broken || r.selected, primary: r.exists && !r.broken && !r.selected, title: r.broken ? `Cannot start: ${r.broken}` : '' }), ' ',
+          st.needs_confirm ? btn('Confirm and test', () => confirmAndTest(r.id), { disabled: !r.exists || !!r.broken, title: `Allows ${r.program} to be run, then starts it with --help` })
+            : btn('Test', () => runTest(r.id), { disabled: !r.exists || !!r.broken }))))));
+      const vin = /** @type {HTMLInputElement} */ (h('input', { class: 'input mfb-pathin', value: venvText || setup.local.venv || '', placeholder: 'Python environment folder (uv / venv): the folder with pyvenv.cfg, e.g. <repo>/.venv', 'aria-label': 'Python environment folder', spellcheck: 'false' }));
+      vin.addEventListener('input', () => { venvText = vin.value; ts.setupVenv = vin.value; });
+      vin.addEventListener('keydown', (e) => { if (e.key === 'Enter') save({ venv: vin.value.trim() }); });
+      add(h('h5', null, 'Python environment folder (uv / venv)'),
+        h('div', { class: 'hint' }, 'Where Model Forensic is installed, when it is not the .venv of its own folder (for example the .venv at the root of a monorepo). The program used is that folder\'s own mf; it is checked on the server and confirmed once.'),
+        setup.local.venv ? h('div', null, badge('chosen here', 'tp'), ' ', h('span', { class: 'mono' }, setup.local.venv), setup.venv_problem ? [' ', badge(setup.venv_problem, 'fp')] : null) : null,
+        h('div', { class: 'mfb-form' }, vin,
+          btn('Use this environment', () => save({ venv: vin.value.trim() }), { primary: true }),
+          btn('Browse...', () => browse(vin.value.trim() || st.path || '', 'venv')),
+          btn('Forget it', () => save({ venv: '' }), { disabled: !setup.local.venv })));
+      if (picker && picker.mode === 'venv') add(pickerView());
       const none = rows.every((r) => !r.exists);
       if (none) add(h('div', { class: 'hint' }, 'No mf program found. This needs the shell once: create the Model Forensic environment in its folder (see its README: "uv venv" and "uv pip install -e backend[dev]"), then press "Check again" above.'));
       add(h('div', { class: 'mfb-actions' }, btn('Use automatic choice', () => save({ command_id: 'auto' }), { disabled: !setup.local.command }), ' ', btn('Test current program', () => runTest(), { disabled: !st.runnable })));
@@ -182,7 +197,7 @@ export function setupCard(o) {
     add(h('h4', null, '4. Check and reset'),
       h('div', { class: 'mfb-actions' },
         btn('Check Azure sign-in (mf doctor --live)', () => o.onDoctor(), { disabled: !st.runnable, title: 'Runs "mf doctor --live": calls Azure with the login Model Forensic uses. The output appears in the log of the download card.' }), ' ',
-        btn('Clear values written here', () => act(() => api.clear(), 'Cleared: back to automatic detection.'), { disabled: !Object.values(setup.local).some(Boolean), title: `Removes path, command and download folder from ${setup.local_file}` })),
+        btn('Clear values written here', () => act(() => api.clear(), 'Cleared: back to automatic detection.'), { disabled: !Object.values(setup.local).some(Boolean), title: `Removes path, command, Python environment and download folder from ${setup.local_file}` })),
       h('div', { class: 'hint' }, 'Azure sign-in itself needs a shell: "az login" in the environment of Model Forensic. The doctor button only checks it.'),
       setup.local_error ? h('div', { class: 'mfb-error', role: 'alert' }, `${setup.local_error} (saving is refused while it cannot be read)`, ' ',
         btn('Move the unreadable file aside', () => act(() => api.repair(), 'The unreadable file was renamed to mf.local.toml.broken-<time>; nothing was deleted.'))) : null,

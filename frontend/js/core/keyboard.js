@@ -10,6 +10,7 @@
  *   Esc                clear selection (or leave the focused input)
  *   1..9, 0            switch tab
  *   b                  bookmark current selection
+ *   Shift+R            reload data (re-scan the runs, reload the current view)
  *   t                  toggle theme
  *   c                  show / hide the camera dock
  *   ?                  shortcut help
@@ -26,6 +27,7 @@
  * @property {(key: string) => void} tabKey
  * @property {() => void} bookmark
  * @property {() => void} toggleTheme
+ * @property {() => void} [reload]
  * @property {() => void} [cameraDock]
  * @property {() => void} help
  */
@@ -61,6 +63,7 @@ export function actionForKey(e) {
     case '/': return 'search';
     case 'Escape': return 'escape';
     case 'b': return 'bookmark';
+    case 'R': return e.shiftKey ? 'reload' : null;
     case 't': return 'theme';
     case 'c': return 'camera';
     case '?': return 'help';
@@ -98,6 +101,7 @@ export function installShortcuts(hd) {
       case 'tab': hd.tabKey(arg); break;
       case 'bookmark': hd.bookmark(); break;
       case 'theme': hd.toggleTheme(); break;
+      case 'reload': if (!hd.reload) return; hd.reload(); break;
       case 'camera': if (!hd.cameraDock) return; hd.cameraDock(); break;
       case 'help': hd.help(); break;
       default: return;

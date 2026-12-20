@@ -12,8 +12,10 @@ Routes (/api/x/mf_bridge/...):
   GET   setup[?folder=]           what discovery looked at, the environment, the command candidates (of the folder), where config/mf.local.toml is
   GET   setup/detect              bounded search for Model Forensic folders (time budget, no symlinks, no deep walk)
   GET   setup/browse?path=        the sub-folders of a folder (names only), MF folders marked: the folder picker
-  POST  setup                     {path?, command_id?, cache_dir?}: write config/mf.local.toml (folder checked as an MF folder, command only from
-                                  the detected candidates by id - a command string is refused - download folder must exist); "" / "auto" clears a key
+  POST  setup                     {path?, command_id?, venv?, cache_dir?}: write config/mf.local.toml (folder checked as an MF folder, command only from
+                                  the detected candidates by id - a command string is refused - download folder must exist); "" / "auto" clears a key.
+                                  venv = a Python environment folder (uv / venv): needs pyvenv.cfg and bin/mf, its real path inside the folder,
+                                  not broken (the interpreter exists); the program written is that folder's own mf, never typed text
   POST  setup/clear               {keys?: [path|command|cache_dir]}: remove the GUI-written values (all when no keys)
   POST  setup/confirm             {command_id?}: the owner confirms the full program path (needed before a program chosen here is run: 409 otherwise)
   POST  setup/repair              move an unreadable config/mf.local.toml aside (mf.local.toml.broken-<time>)
@@ -37,6 +39,7 @@ from ..mf_bridge import discovery as D
 from ..mf_bridge import runner as RN
 from ..mf_bridge import runs as R
 from ..mf_bridge import setup as S
+from ..mf_bridge import venv as V
 from ..store import BadRequest, NotFound, StoreError
 from ._origin import LOOPBACK_BIND, launch_gate, require_json, same_origin_guard, strict_guard
 
@@ -118,12 +121,15 @@ def _confirm_info(app, b: D.Bridge) -> dict:
     return {"needs_confirm": needs, "confirmed": ok, "program": b.argv[0] if b.argv else ""}
 
 
-def _require_confirmed(app, b: D.Bridge, program: str) -> None:
+def _require_confirmed(app, b: D.Bridge, program: str, force: bool = False) -> None:
     """A program chosen in the Setup card (folder or command in config/mf.local.toml) runs only after the owner confirmed its full path."""
     local = S.read_local(S.local_file(app.workspace_root))[0]
     needs, _ok = S.confirm_state(local, b)
+    needs = needs or force
     if needs and os.path.normcase(str(local.get(S.CONFIRMED) or "")) != os.path.normcase(program):
         raise Conflict(f"confirm the program first (Setup card, \"Confirm and allow\"): {program}")
+    if needs and S.confirm_changed(local, program):
+        raise Conflict(f"the program changed since it was confirmed: confirm again (Setup card, \"Confirm and allow\"): {program}")
 
 
 def _launch_info(app) -> dict:
@@ -146,29 +152,33 @@ def _setup_doc(app, folder_q: str = "") -> dict:
     cur = b.argv[0] if b.argv else ""
     for c in cands:
         c["selected"] = bool(cur) and c["program"] == cur
+    chosen_venv = local.get("venv") if isinstance(local.get("venv"), str) else ""      # venv_problem refuses network paths before touching them
     auto_cache = D.cache_dir(D.Config(), b.path, os.environ) if b.found else ("", "")
     return {"workspace": app.workspace_root, "sibling": os.path.abspath(os.path.join(app.workspace_root, os.pardir, D.SIBLING)),
             "local_file": path, "local": {k: local.get(k, "") for k in S.KEYS if isinstance(local.get(k, ""), str)}, "local_error": lerr,
             "locations": S.locations(app.workspace_root, local, os.environ, b), "shadowed": S.shadowed(local, os.environ),
             "env": S.env_report(os.environ), "candidates": cands, "candidates_for": folder, "preview_problem": preview_problem,
             "cache_auto": {"path": auto_cache[0], "source": auto_cache[1], "exists": bool(auto_cache[0]) and os.path.isdir(auto_cache[0])},
+            "venv_problem": V.venv_problem(chosen_venv) if chosen_venv else "",
             "cache_dir_exists": bool(b.cache_dir) and os.path.isdir(b.cache_dir), "status": {**b.public(), **_confirm_info(app, b)}, **_launch_info(app)}
 
 
 def _setup_write(app, body: dict) -> dict:
-    unknown = sorted(set(body) - {"path", "command_id", "cache_dir"})
+    unknown = sorted(set(body) - {"path", "command_id", "cache_dir", "venv"})
     if "command" in unknown:
         raise BadRequest("a command cannot be typed here: choose one of the detected candidates (command_id)")
     if unknown:
         raise BadRequest(f"unknown field(s): {', '.join(unknown)}")
     if not body:
-        raise BadRequest("nothing to change: send path, command_id and/or cache_dir")
+        raise BadRequest("nothing to change: send path, command_id, venv and/or cache_dir")
+    if "venv" in body and "command_id" in body:
+        raise BadRequest("send either venv or command_id, not both")
     for k, v in body.items():
         if not isinstance(v, str):
             raise BadRequest(f"{k} must be a string")
     f = S.local_file(app.workspace_root)
     before, _err = S.read_local(f)
-    prev = {k: (before[k] if isinstance(before.get(k), str) else None) for k in (*S.KEYS, S.CONFIRMED)}
+    prev = {k: (before[k] if isinstance(before.get(k), str) else None) for k in (*S.KEYS, S.CONFIRMED, S.CONFIRMED_ID)}
     wrote = False
     try:
         updates: dict[str, str | None] = {}
@@ -176,25 +186,36 @@ def _setup_write(app, body: dict) -> dict:
             new = S.check_folder(body["path"]) if body["path"].strip() else None
             updates["path"] = new
             if new != prev["path"]:                        # another folder: the old program and its confirmation do not carry over
-                updates[S.CONFIRMED] = None
-                if "command_id" not in body:
+                updates.update(S.UNCONFIRM)
+                if "command_id" not in body and "venv" not in body:
                     updates["command"] = None
+                    updates["venv"] = None
         if "cache_dir" in body:
             updates["cache_dir"] = S.check_dir(body["cache_dir"]) if body["cache_dir"].strip() else None
         if updates:
             S.write_local(f, updates)
             wrote = True
-        if "command_id" in body:
-            cid = body["command_id"].strip()
-            if cid in ("", "auto"):
-                cmd = None
+        if "command_id" in body or "venv" in body:
+            venv: str | None = None
+            if "venv" in body:
+                if body["venv"].strip():
+                    venv, program = S.check_venv(body["venv"])
+                    cmd = json.dumps([program])
+                else:
+                    cmd = None
             else:
-                S.refresh_registry()
-                b = D.discover(D.load_config(), app.workspace_root)      # the folder actually in use (an environment override included)
-                if not b.found:
-                    raise S.SetupError("no Model Forensic folder to take a command from: choose the folder first")
-                cmd = json.dumps(S.pick_candidate(b.path, cid))
-            S.write_local(f, {"command": cmd, **({S.CONFIRMED: None} if cmd != prev["command"] else {})})
+                cid = body["command_id"].strip()
+                if cid in ("", "auto"):
+                    cmd = None
+                else:
+                    S.refresh_registry()
+                    b = D.discover(D.load_config(), app.workspace_root)      # the folder actually in use (an environment override included)
+                    if not b.found:
+                        raise S.SetupError("no Model Forensic folder to take a command from: choose the folder first")
+                    cand = S.pick(b.path, cid)
+                    cmd = json.dumps(list(cand["argv"]))
+                    venv = cand.get("venv") or None
+            S.write_local(f, {"command": cmd, "venv": venv, **(S.UNCONFIRM if cmd != prev["command"] else {})})
             wrote = True
     except S.SetupError as e:
         if wrote:                                          # all or nothing
@@ -214,7 +235,9 @@ def _setup_clear(app, body: dict) -> dict:
         keys = list(S.KEYS)
     if not isinstance(keys, list) or not all(k in S.KEYS for k in keys):
         raise BadRequest(f"keys: a list of {', '.join(S.KEYS)}")
-    drop = [*keys, *([S.CONFIRMED] if "path" in keys or "command" in keys else [])]
+    drop = [*keys, *(["venv"] if "command" in keys else []), *([S.CONFIRMED, S.CONFIRMED_ID] if "path" in keys or "command" in keys or "venv" in keys else [])]
+    if "venv" in keys and "command" not in keys:
+        drop.append("command")                                 # the command was this environment's program
     try:
         S.write_local(S.local_file(app.workspace_root), {k: None for k in drop})
     except S.SetupError as e:
@@ -252,7 +275,7 @@ def _setup_confirm(app, body: dict) -> dict:
     b = _need(app)
     prog = _program_of(b, str(body.get("command_id") or "").strip())[0]
     try:
-        S.write_local(S.local_file(app.workspace_root), {S.CONFIRMED: prog})
+        S.write_local(S.local_file(app.workspace_root), {S.CONFIRMED: prog, S.CONFIRMED_ID: S.program_identity(prog)})
     except S.SetupError as e:
         raise BadRequest(str(e)) from None
     S.refresh_registry()
@@ -261,8 +284,10 @@ def _setup_confirm(app, body: dict) -> dict:
 
 def _setup_test(app, body: dict) -> dict:
     b = _need(app)
-    argv = _program_of(b, str(body.get("command_id") or "").strip())
-    _require_confirmed(app, b, argv[0])
+    cid = str(body.get("command_id") or "").strip()
+    argv = _program_of(b, cid)
+    # a candidate outside the MF folder (a parent .venv, $VIRTUAL_ENV) is confirmed before even --help runs
+    _require_confirmed(app, b, argv[0], force=cid.startswith(("parent_venv_", "virtual_env_")))
     try:
         res = RN.run_once([*argv, "--help"], b.path, runner=_runner(app))
     except RN.Busy as e:

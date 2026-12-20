@@ -107,11 +107,13 @@ export function mount(root, ctx) {
         cache: [`Use ${fh.path} as download folder`, async () => { try { await api.save({ cache_dir: fh.path }); note = `Download folder set to ${fh.path}. Press Download again (it resumes).`; await refreshStatus(); } catch (e) { note = e instanceof Error ? e.message : String(e); } drawJob(); }],
         files: ['Open Setup', () => { ts.setupOpen = true; render(); }],
         start: ['Open Setup', () => { ts.setupOpen = true; render(); }],
+        env: ['Choose environment', () => { ts.setupOpen = true; renderMain(); const s = body.querySelector('[data-role="setup"]'); if (s && s.scrollIntoView) s.scrollIntoView({ block: 'start' }); }],
         auth: ['Check Azure sign-in', () => { startDoctor(); }],
         timeout: ['Open Settings', () => { ctx.navigate('settings'); }],
       };
       const fx = fixes[fh.kind];
       box.append(h('div', { class: 'hint', role: 'status' }, fh.text, ' ', fx ? h('button', { class: 'btn btn-sm', onclick: fx[1] }, fx[0]) : null));
+      if (fh.tail) box.append(h('pre', { class: 'mfb-log mono', 'data-role': 'fail-tail', tabindex: '0', 'aria-label': 'last lines of the output' }, fh.tail));
     }
     if (note) box.append(h('div', { class: 'hint' }, note));
     box.append(h('pre', { class: 'mfb-log mono', tabindex: '0', 'aria-label': 'Model Forensic output' }, logText(job) || '(no output yet)'));

@@ -239,6 +239,36 @@ export async function register(base) {
       });
     });
 
+    it('the Python environment folder: a broken candidate is marked and cannot be used, a typed folder is sent as venv, never as a command', async () => {
+      /** @type {any[]} */ const saves = [];
+      const cands = [
+        { id: 'folder_venv', label: 'the .venv of the MF folder', program: '/data/mf/.venv/bin/mf', exists: true, broken: 'interpreter /old/.venv/bin/python missing', venv: '/data/mf/.venv', selected: false },
+        { id: 'parent_venv_1a2b3c4d', label: 'the .venv of /data', program: '/data/.venv/bin/mf', exists: true, broken: '', venv: '/data/.venv', selected: true }];
+      await withTab((u, o) => {
+        if (u.endsWith('/status')) return jsonRes({ ...STATUS, command: ['/data/.venv/bin/mf'] });
+        if (u.endsWith('/setup') && o && o.method === 'POST') { saves.push(o.body); return jsonRes({ workspace: '/w', sibling: '/s', local_file: '/w/config/mf.local.toml', local: { path: '', command: '', cache_dir: '', venv: '/data/.venv' }, local_error: '', locations: [], shadowed: {}, env: [], candidates: cands, venv_problem: '', status: STATUS }); }
+        if (u.endsWith('/setup')) return jsonRes({ workspace: '/w', sibling: '/s', local_file: '/w/config/mf.local.toml', local: { path: '', command: '', cache_dir: '', venv: '' }, local_error: '', locations: [], shadowed: {}, env: [], candidates: cands, venv_problem: '', status: STATUS });
+        if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
+        if (u.endsWith('/runs')) return jsonRes({ cache_dir: '', runs: [] });
+        return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
+      }, async (root) => {
+        await wait(() => !!button(root, 'Open setup'));
+        button(root, 'Open setup').click();
+        await wait(() => (root.textContent || '').includes('broken (interpreter /old/.venv/bin/python missing)'));
+        expect(root.textContent).toContain('broken (interpreter /old/.venv/bin/python missing)');
+        const uses = Array.from(root.querySelectorAll('.mfb-cand')).map((c) => /** @type {HTMLButtonElement} */ (Array.from(c.querySelectorAll('button')).find((b) => b.textContent === 'Use')));
+        expect(uses[0].disabled).toBe(true);                       // broken: cannot be chosen
+        const input = /** @type {HTMLInputElement} */ (root.querySelector('input[aria-label="Python environment folder"]'));
+        expect(!!input).toBe(true);
+        input.value = '/data/.venv';
+        button(root, 'Use this environment').click();
+        await wait(() => saves.length === 1);
+        expect(saves).toEqual(['{"venv":"/data/.venv"}']);
+        await wait(() => (root.textContent || '').includes('chosen here'));
+        expect(root.textContent).toContain('chosen here');
+      });
+    });
+
     it('a LAN-bound backend: the reason and the exact shell step are shown and the actions are off', async () => {
       await withTab((u) => {
         if (u.endsWith('/status')) return jsonRes({ ...STATUS, launch_allowed: false, bind_host: '0.0.0.0' });
@@ -313,6 +343,30 @@ export async function register(base) {
       }, (ctx) => { ctx.tabState('mf_bridge').job = job; });
       expect(L.cacheFixFromError(job.error)).toBe('/other/art');
       expect(L.failureHint(job).kind).toBe('cache');
+    });
+
+    it('exit code 127 / 126 are explained, with the first log line and the last lines, and a button that opens Setup', async () => {
+      const job = { id: 'mf-4', run: 'doctor', state: 'failed', finished: true, step: 1, steps: ['doctor_live'], elapsed_s: 0, summary: {}, exit_code: 127,
+        log: ['/home/u/dev/mf/.venv/bin/mf: line 2: /old/place/.venv/bin/python: No such file or directory', 'second', 'third'], log_total: 3,
+        error: 'Model Forensic exited with code 127 (see the log)' };
+      await withTab((u) => {
+        if (u.endsWith('/status')) return jsonRes(STATUS);
+        if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
+        if (u.includes('/downloads/mf-4')) return jsonRes(job);
+        if (u.endsWith('/runs')) return jsonRes({ cache_dir: '', runs: [] });
+        if (u.endsWith('/setup')) return jsonRes({ workspace: '/w', sibling: '/s', local_file: '/w/config/mf.local.toml', local: { path: '', command: '', cache_dir: '', venv: '' }, local_error: '', locations: [], shadowed: {}, env: [], candidates: [], status: STATUS });
+        return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
+      }, async (root) => {
+        await wait(() => !!button(root, 'Choose environment'));
+        expect(root.textContent).toContain('could not be started: /home/u/dev/mf/.venv/bin/mf: line 2');
+        expect(root.textContent).toContain('pick another environment above');
+        const tail = root.querySelector('[data-role="fail-tail"]');
+        expect(!!tail).toBe(true);
+        expect((tail && tail.textContent) || '').toContain('third');
+        button(root, 'Choose environment').click();
+        await wait(() => !!root.querySelector('[data-role="setup"]'));
+        expect(!!root.querySelector('[data-role="setup"]')).toBe(true);
+      }, (ctx) => { ctx.tabState('mf_bridge').job = job; });
     });
 
     it('lists downloaded runs as text, and "Use for recompute" fills the launcher checkpoint and switches to Run Control', async () => {
@@ -488,6 +542,32 @@ export async function register(base) {
       expect(L.failureHint({ finished: true, state: 'cancelled', error: 'cancelled' }).kind).toBe('');
       expect(L.failureHint(null).kind).toBe('');
     });
+    it('exit codes: 127 and 126 are explained (also from the error text), others are not; the tail keeps the last lines', () => {
+      const f = (/** @type {any} */ x) => L.failureHint({ finished: true, state: 'failed', log: [], ...x });
+      const h127 = f({ exit_code: 127, log: ['sh: 1: /x/python: not found'], error: 'Model Forensic exited with code 127 (see the log)' });
+      expect(h127.kind).toBe('env');
+      expect(h127.text).toBe('The program or its Python interpreter could not be started: sh: 1: /x/python: not found; pick another environment above.');
+      expect(f({ error: 'Model Forensic exited with code 127 (see the log)' }).text).toBe('The program or its Python interpreter could not be started; pick another environment above.');
+      expect(f({ exit_code: 126 }).text).toContain('not executable');
+      // the line that says why, not simply the first one
+      const noisy = f({ exit_code: 127, log: ['starting', 'INFO loading', '/m/.venv/bin/mf: line 2: /gone/python: No such file or directory', 'trailing'] });
+      expect(noisy.text).toContain('/gone/python: No such file or directory');
+      expect(f({ exit_code: 127, log: ['a', 'b', 'last words'] }).text).toContain(': last words;');
+      expect(L.relevantLine({ log: [] })).toBe('');
+      expect(f({ exit_code: 2, error: 'Model Forensic exited with code 2' }).kind).toBe('');
+      expect(L.exitCodeOf({ exit_code: 0 })).toBe(0);
+      expect(L.exitCodeOf({ error: 'Model Forensic exited with code 126 (see the log)' })).toBe(126);
+      expect(L.exitCodeOf({})).toBeNull();
+      const log = Array.from({ length: 30 }, (_, i) => `line ${i}`);
+      expect(L.logTail({ log }, 3)).toBe('line 27\nline 28\nline 29');
+      expect(L.logTail({ log: ['', '  ', 'a'] })).toBe('a');
+      expect(L.logTail(null)).toBe('');
+    });
+    it('command rows carry the broken reason and the environment folder', () => {
+      const rows = L.commandRows({ candidates: [{ id: 'folder_venv', label: 'x', program: '/m/.venv/bin/mf', exists: true, broken: 'interpreter /old/python missing', venv: '/m/.venv' }] });
+      expect(rows[0].broken).toBe('interpreter /old/python missing');
+      expect(rows[0].venv).toBe('/m/.venv');
+    });
     it('the LAN message appears only when the backend says launch is not allowed', () => {
       expect(L.lanView({ launch_allowed: true })).toBe('');
       expect(L.lanView({})).toBe('');
@@ -501,7 +581,7 @@ export async function register(base) {
       expect(ll[1].text).toContain('(not set)');
       expect(L.shadowText(setup)[0]).toContain('GTWB_MF_PATH overrides the path');
       expect(L.shadowText(setup)[1]).toContain('cache dir');
-      expect(L.commandRows(setup)).toEqual([{ id: 'path', label: 'mf on PATH', program: 'mf', exists: false, selected: false }]);
+      expect(L.commandRows(setup)).toEqual([{ id: 'path', label: 'mf on PATH', program: 'mf', exists: false, selected: false, broken: '', venv: '' }]);
       expect(L.testView({ ok: true, elapsed_s: 1 }).kind).toBe('tp');
       expect(L.testView({ ok: false, exit_code: 1 }).text).toContain('exit code 1');
       expect(L.testView({ timed_out: true, elapsed_s: 30 }).text).toContain('30 s');

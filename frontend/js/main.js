@@ -10,7 +10,8 @@ import { startRouter } from './core/router.js';
 import { bus } from './core/events.js';
 import { badgeState } from './tabs/update_logic.js';
 import { meters as loadMeters, details as loadDetails } from './core/meters.js';
-import { frameList, stepFrame, modelInfo } from './core/frameIndex.js';
+import { frameList, stepFrame, modelInfo, normalizeNav } from './core/frameIndex.js';
+import { reloadData, firstFrameOf, createRunPicker } from './core/reload.js';
 import { SPEEDS, PlayMeter, RENDER_TIMEOUT_MS, playInterval, waitRendered } from './core/playback.js';
 import { carrySelection, linkFromDetection, linkFromQuery } from './core/selection.js';
 import { tabGate, tabLabel, configLabel, sameConfig, radarKLabel } from './core/profile.js';
@@ -96,6 +97,9 @@ async function boot() {
   const store = createStore({ theme: /** @type {'dark' | 'light'} */ (loadTheme()) });
   applyTheme(store.getState().theme);
   const data = new DataService(client, store);
+  // A run / sequence / frame that does not exist is corrected before any view sees it (a capture may start at frame 37 while the URL says
+  // frame=0; switching to a run whose sequence has other frames): only when the run's manifest is already known, ensureValid covers the rest.
+  store.setNormalizer((next, prev) => (next.run === prev.run && next.seq === prev.seq && next.frame === prev.frame ? null : normalizeNav(data.peekManifest(next.run), next)));
   /** @type {Map<string, Record<string, any>>} */
   const tabStates = new Map();
   /** @type {AppContext} */
@@ -181,6 +185,7 @@ async function boot() {
   const modeBadge = client.mode === 'mock' ? badge('MOCK', 'warn', 'Synthetic data generated in the browser') : badge('API', 'tp', `Backend ${client.base || location.origin} ${client.health && client.health.version ? 'v' + client.health.version : ''}`);
   const themeBtn = h('button', { class: 'btn btn-icon', title: 'Toggle theme (t)', 'aria-label': 'Toggle theme' }, '◐');
   const camDockBtn = h('button', { class: 'btn btn-icon', title: 'Camera dock: FC1 image of the current frame on every tab (c)', 'aria-label': 'Toggle camera dock' }, '📷');
+  const reloadBtn = h('button', { class: 'btn btn-icon', title: 'Reload data: scan the runs again and reload the current view (Shift+R). The backend keeps running; the selected run, sequence and frame stay.', 'aria-label': 'Reload data', 'data-role': 'reload-data', onclick: () => { reloadAll(); } }, '⟳');
   const helpBtn = h('button', { class: 'btn btn-icon', title: 'Keyboard shortcuts (?)', 'aria-label': 'Keyboard shortcuts' }, '?');
   const healthSlot = h('span', { class: 'health-slot' });
   // machine load (hardware/live.py): CPU %, GPU %, GPU memory % in every tab; click: Resources
@@ -217,7 +222,7 @@ async function boot() {
   );
   if (layoutMgr) { try { topbar.append(layoutMgr.switcher()); } catch (err) { console.error('layout switcher failed', err); } }
   topbar.append(
-    meterBox, updateBtn, modeBadge, camDockBtn, themeBtn, helpBtn,
+    meterBox, updateBtn, modeBadge, camDockBtn, reloadBtn, themeBtn, helpBtn,
   );
   const progressBar = new ProgressBar(topbar, { bus, store, before: modeBadge, enabled: () => settings.get('appearance.progress_bar', true) !== false });
   void progressBar;
@@ -243,7 +248,8 @@ async function boot() {
     if (fl.length) store.set({ frame: where === 'first' ? fl[0] : fl[fl.length - 1] });
   };
 
-  runSel.addEventListener('change', () => store.set({ run: runSel.value || null }));
+  const pickRun = createRunPicker({ data, store });      // known manifest: the frame is corrected in the same update; the latest pick wins
+  runSel.addEventListener('change', () => { pickRun(runSel.value || null); });
   runBSel.addEventListener('change', () => store.set({ runB: runBSel.value || null }));
   seqSel.addEventListener('change', () => store.set({ seq: seqSel.value || null }));
   /** Sequence by position: -1 / +1 = previous / next (wraps), 0 = a random other one. @param {number} d */
@@ -829,8 +835,50 @@ async function boot() {
     else if (e && e.run) bus.emit('toast', { kind: 'warn', message: `Run ${e.run} does not exist (yet): the export probably failed or is still running. Its log in Run Control says why.` });
   });
 
+  // "Reload data" (top bar, Shift+R): new runs appear, the current run's manifest is read again, every cache of the browser is dropped and the
+  // open tab is rebuilt. The URL state (run, sequence, frame, selection) is kept where it is still valid (ensureValid / the store normalizer).
+  let reloading = false;
+  const reloadAll = async () => {
+    if (reloading) return;
+    reloading = true;
+    reloadBtn.setAttribute('disabled', '');
+    try {
+      runs = await reloadData({ client, data, frameBuffer });
+      profiles.clear();
+      await ensureValid();
+      updateTopbar();
+      refreshNav();
+      learnProfile(store.getState().run);
+      learnProfile(store.getState().runB);
+      showTab(store.getState().tab);
+      inspector.refresh();
+      requestMarkers();
+      bus.emit('data-reloaded', {});            // the camera dock (and anything else outside the tab) loads again
+      bus.emit('toast', { message: `Reloaded: ${runs.length} run(s).` });
+    } catch (err) {
+      bus.emit('toast', { kind: 'error', message: `Reload failed: ${/** @type {any} */ (err).message || err}` });
+    } finally {
+      reloading = false;
+      reloadBtn.removeAttribute('disabled');
+    }
+  };
+  bus.on('reload-data', () => { reloadAll(); });
+  // errorBox "Go to first frame": the first frame this sequence has
+  bus.on('goto-first-frame', async () => {
+    const s = store.getState();
+    if (!s.run) return;
+    try {
+      const target = firstFrameOf(await data.manifest(s.run), s.seq);
+      if (target) store.set(target);
+      else bus.emit('toast', { kind: 'warn', message: 'This run has no frames.' });
+    } catch (err) {
+      bus.emit('toast', { kind: 'error', message: `Cannot read the frames of ${s.run}: ${/** @type {any} */ (err).message || err}` });
+    }
+  });
+
   // ---------------- keyboard ----------------
   installShortcuts({
+    reload: () => { reloadAll(); },
     step,
     jump: stepTo,
     togglePlay: () => store.set({ playing: !store.getState().playing }),

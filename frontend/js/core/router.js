@@ -127,6 +127,10 @@ export function startRouter(store, opts) {
     /** @type {any} */
     const sel = { selectedDet: null, selectedQuery: null, selectedTrack: null, selectedGt: null };
     store.set({ ...sel, ...patch, filters: { ...cur.filters, ...filters } });
+    // The store may have corrected the URL's state (a frame the sequence lacks) without changing its own state, so no subscriber fires: the
+    // address bar is rewritten here, or it would keep naming the invalid frame.
+    const t = buildHash(store.getState());
+    if (t !== location.hash) history.replaceState(null, '', location.pathname + location.search + t);
   };
   apply();
   const onHash = () => {

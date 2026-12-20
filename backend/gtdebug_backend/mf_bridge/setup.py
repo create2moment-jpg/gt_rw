@@ -3,7 +3,8 @@
 What the GUI may write, and nothing else: ``path`` (an MF folder, checked with ``is_mf_folder``), ``command`` (one of the *candidates* detected
 here, chosen by id; the server never accepts a command string) and ``cache_dir`` (an existing directory) into the git-ignored
 ``config/mf.local.toml``, written atomically. Everything else here only reads: where discovery looked, the MF-related environment variables
-(secret-like ones masked), a bounded search for MF folders and the detected command candidates.
+(secret-like ones masked), a bounded search for MF folders and the detected command candidates. ``venv`` (a Python environment folder, checked
+with ``check_venv``) is written together with the ``command`` that is its own ``mf`` program.
 """
 from __future__ import annotations
 
@@ -20,15 +21,18 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from . import venv as V
 from .discovery import ENV_PATH, SIBLING, Bridge, is_mf_folder
 from .mask import mask
 
 LOCAL_NAME = "mf.local.toml"
-KEYS = ("path", "command", "cache_dir")
+KEYS = ("path", "command", "cache_dir", "venv")
 CONFIRMED = "confirmed_command"       # written by the tab: the program the owner confirmed (full path); not a setting
+CONFIRMED_ID = "confirmed_identity"   # realpath | size | mtime of that program when it was confirmed: a swapped or rewritten file is unconfirmed
+UNCONFIRM: dict[str, None] = {CONFIRMED: None, CONFIRMED_ID: None}
 _WRITE_LOCK = threading.Lock()
 _BARE_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
-SETTING_ENV = {"path": "GTWB_MF_PATH", "command": "GTWB_MF_COMMAND", "cache_dir": "GTWB_MF_CACHE_DIR"}
+SETTING_ENV = {"path": "GTWB_MF_PATH", "command": "GTWB_MF_COMMAND", "cache_dir": "GTWB_MF_CACHE_DIR", "venv": "GTWB_MF_COMMAND"}
 MAX_PATH = 1024
 SEARCH_BUDGET_S = 2.5
 SEARCH_MAX_RESULTS = 20
@@ -36,7 +40,7 @@ BROWSE_BUDGET_S = 2.0
 BROWSE_SCAN_MAX = 3000
 BROWSE_SHOW_MAX = 300
 HOME_CHILDREN_MAX = 80
-SCRIPTS = (".venv/bin/mf", ".venv/Scripts/mf.exe", ".venv/Scripts/mf")
+SCRIPTS = V.SCRIPTS
 
 # MF-related environment variables and what each one does to the result.
 ENV_NOTES = {
@@ -131,7 +135,8 @@ def repair_local(path: str) -> str:
 def refuse_special(value: str) -> None:
     """UNC and device paths (``\\\\host\\share``, ``//host/share``, ``\\\\?\\``, ``\\\\.\\``) are refused before any filesystem call: touching one makes
     Windows authenticate to that host (an NTLM hash leaves the machine)."""
-    if value.replace("/", "\\").startswith("\\\\"):
+    v = value.replace("/", "\\")
+    if v.startswith("\\\\") or v.startswith("\\??\\"):  # \??\UNC\host\share is the NT form of a UNC path
         raise SetupError("network (UNC) and device paths are not accepted: use a local folder")
 
 
@@ -145,15 +150,7 @@ def _clean_path(value: str, what: str) -> str:
     return p
 
 
-def owned_by_me(p: str) -> bool:
-    """POSIX: the folder belongs to the current user (a planted program in somebody else's folder is not offered). Always true elsewhere."""
-    getuid = getattr(os, "getuid", None)
-    if getuid is None:
-        return True
-    try:
-        return os.stat(p).st_uid == getuid()
-    except OSError:
-        return False
+owned_by_me = V.owned_by_me
 
 
 def check_folder(value: str) -> str:
@@ -176,31 +173,43 @@ def check_dir(value: str) -> str:
 
 
 # ------------------------------------------------------------------------------------------------ command candidates
+def check_venv(value: str) -> tuple[str, str]:
+    """(the environment folder, its ``mf`` program) for a typed or picked Python environment folder (uv / venv), or SetupError. Needs pyvenv.cfg and
+    bin/mf (Scripts/mf.exe); the program's real path stays inside the folder; UNC paths are refused; on POSIX it is yours; a program whose
+    interpreter is missing is refused ("broken"). A risky place is allowed here: the owner named it."""
+    p = _clean_path(value, "environment folder")
+    problem = V.venv_problem(p) if os.path.isdir(p) else f"{p} is not a folder"
+    if problem:
+        raise SetupError(problem)
+    return p, V.script_in(p)
+
+
 def command_candidates(folder: str, which: Callable[[str], str | None] = shutil.which) -> list[dict[str, Any]]:
-    """The ``mf`` programs that could start MF for ``folder``: ``{id, label, program, exists, argv}`` (argv is internal, see ``public_candidate``)."""
-    out: list[dict[str, Any]] = []
-    for cid, label, base in (("folder_venv", "the .venv of the MF folder", ""), ("backend_venv", "the .venv of MF's backend folder", "backend")):
-        parts = [folder, *([base] if base else [])]
-        shown = os.path.join(*parts, *SCRIPTS[1 if os.name == "nt" else 0].split("/"))      # where it would be, when none exists
-        found = next((p for p in (os.path.join(*parts, *rel.split("/")) for rel in SCRIPTS) if os.path.isfile(p)), "")
-        out.append({"id": cid, "label": label, "program": found or shown, "exists": bool(found), "argv": [found] if found else []})
-    w = which("mf")
-    out.append({"id": "path", "label": "mf on the PATH of the backend", "program": w or "mf", "exists": bool(w), "argv": [w] if w else []})
-    return out
+    """The ``mf`` programs that could start MF for ``folder``: ``{id, label, program, exists, broken, venv, argv}`` (argv is internal, see
+    ``public_candidate``): its .venv, its backend's .venv, the .venv of every parent folder up to HOME (the monorepo root), $VIRTUAL_ENV, the PATH."""
+    return V.command_candidates(folder, which, risky=is_risky_place)
 
 
 def public_candidate(c: Mapping[str, Any]) -> dict[str, Any]:
-    return {k: c[k] for k in ("id", "label", "program", "exists")}
+    return {**{k: c[k] for k in ("id", "label", "program", "exists")}, "broken": c.get("broken", ""), "venv": c.get("venv", "")}
 
 
-def pick_candidate(folder: str, cid: str) -> list[str]:
-    """The argv of the candidate ``cid`` for ``folder``. A string that is not the id of an existing candidate is refused."""
-    for c in command_candidates(folder):
+def pick(folder: str, cid: str) -> dict[str, Any]:
+    """The candidate ``cid`` for ``folder``. A string that is not the id of an existing, working candidate is refused."""
+    cands = command_candidates(folder)
+    for c in cands:
         if c["id"] == cid:
             if not c["exists"]:
                 raise SetupError(f"command candidate {cid!r} does not exist here ({c['program']})")
-            return list(c["argv"])
-    raise SetupError("command_id: one of " + ", ".join(c["id"] for c in command_candidates(folder)) + ", or 'auto'")
+            if c.get("broken"):
+                raise SetupError(f"command candidate {cid!r} is broken: {c['broken']} ({c['program']})")
+            return c
+    raise SetupError("command_id: one of " + ", ".join(c["id"] for c in cands) + ", or 'auto'")
+
+
+def pick_candidate(folder: str, cid: str) -> list[str]:
+    """The argv of the candidate ``cid`` for ``folder`` (see ``pick``)."""
+    return list(pick(folder, cid)["argv"])
 
 
 # ------------------------------------------------------------------------------------------------ bounded search for MF folders
@@ -236,18 +245,7 @@ def _children(p: str, expired: Callable[[], bool] | None = None, cap: int = BROW
     return out, False
 
 
-_RISKY_NAMES = ("downloads", "desktop", "temp", "tmp", "dropbox", "google drive", "googledrive", "icloud drive", "iclouddrive", "box", "box sync", "pcloud")
-
-
-def is_risky_place(path: str) -> bool:
-    """A place where a planted folder is likely to come from (browser downloads, the desktop, temp folders, cloud-sync folders): MF folders
-    there are not offered by "Detect folders" (they can still be chosen by typing or browsing)."""
-    p = os.path.normcase(os.path.abspath(path))
-    for t in {os.path.normcase(os.path.abspath(tempfile.gettempdir())), os.path.normcase("/tmp"), os.path.normcase("/var/tmp")}:
-        if p == t or p.startswith(t.rstrip(os.sep) + os.sep):
-            return True
-    parts = [x.lower() for x in re.split(r"[\\/]+", p) if x]
-    return any(x in _RISKY_NAMES or x.startswith("onedrive") or x.startswith("dropbox") for x in parts)
+is_risky_place = V.is_risky_place
 
 
 def find_folders(workspace_root: str, extra_roots: list[str], home: str, budget_s: float = SEARCH_BUDGET_S, max_results: int = SEARCH_MAX_RESULTS,
@@ -378,11 +376,35 @@ def refresh_registry() -> None:
         pass
 
 
+def program_identity(prog: str) -> str:
+    """``realpath|size|mtime_ns`` of a program, '' when it cannot be read. What was confirmed is this file, not just its name."""
+    try:
+        real = os.path.realpath(prog)
+        st = os.stat(real)
+    except OSError:
+        return ""
+    return f"{os.path.normcase(real)}|{st.st_size}|{st.st_mtime_ns}"
+
+
+def confirm_changed(local: Mapping[str, Any], prog: str) -> bool:
+    """True when ``prog`` is the confirmed path but no longer the confirmed file (replaced, rewritten, a symlink pointing elsewhere, or - for a
+    program of an environment chosen here - no longer inside that environment)."""
+    if os.path.normcase(str(local.get(CONFIRMED) or "")) != os.path.normcase(prog):
+        return False
+    if str(local.get(CONFIRMED_ID) or "") != program_identity(prog):
+        return True
+    venv = local.get("venv")
+    if not isinstance(venv, str) or not venv:
+        return False
+    return V.is_special(venv) or not V._inside(prog, venv)       # a stored network path is never opened: it counts as changed
+
+
 def confirm_state(local: Mapping[str, Any], bridge: Bridge) -> tuple[bool, bool]:
-    """(needs, confirmed): a program that comes from a folder or command chosen in this tab (config/mf.local.toml) must be confirmed once, by
-    its full path, before it is run (Test, doctor, download). Values from the environment, the sibling folder or the settings need no confirmation:
-    the owner set them where the backend runs."""
-    needs = bool(bridge.argv) and "config/mf.local.toml" in (bridge.source, bridge.command_source)
+    """(needs, confirmed): a program that comes from a folder or command chosen in this tab (config/mf.local.toml), or that the automatic choice took
+    from outside the MF folder (a parent .venv, $VIRTUAL_ENV), must be confirmed once, by its full path, before it is run (Test, doctor, download).
+    The confirmation holds for that file only (``program_identity``). Values from the environment, the sibling folder or the settings need no
+    confirmation: the owner set them where the backend runs."""
+    needs = bool(bridge.argv) and ("config/mf.local.toml" in (bridge.source, bridge.command_source) or bridge.auto_confirm)
     prog = bridge.argv[0] if bridge.argv else ""
-    ok = bool(prog) and os.path.normcase(str(local.get(CONFIRMED) or "")) == os.path.normcase(prog)
+    ok = bool(prog) and os.path.normcase(str(local.get(CONFIRMED) or "")) == os.path.normcase(prog) and not confirm_changed(local, prog)
     return needs, ok

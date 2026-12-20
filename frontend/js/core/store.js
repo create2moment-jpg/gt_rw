@@ -90,6 +90,7 @@ export function initialState() {
  * @property {(patch: Partial<Filters>) => void} setFilters
  * @property {<T>(fn: (state: AppState, prev: AppState) => void, selector?: (s: AppState) => T, opts?: {immediate?: boolean}) => () => void} subscribe
  * @property {(patch: Partial<SessionMeta>) => void} setSession
+ * @property {(fn: ((next: AppState, prev: AppState) => Partial<AppState> | null | undefined) | null) => void} setNormalizer
  */
 
 /**
@@ -101,6 +102,8 @@ export function createStore(initial) {
   let state = { ...initialState(), ...(initial || {}) };
   /** @type {Set<Subscription<any>>} */
   const subs = new Set();
+  /** Corrects a new state before it is committed (e.g. a frame that the sequence does not have), so no listener ever sees the invalid one. @type {((next: AppState, prev: AppState) => Partial<AppState> | null | undefined) | null} */
+  let normalizer = null;
 
   /** @param {AppState} prev */
   function emit(prev) {
@@ -122,7 +125,15 @@ export function createStore(initial) {
   function set(patch) {
     const p = typeof patch === 'function' ? patch(state) : patch;
     if (!p) return;
-    const next = { ...state, ...p };
+    let next = { ...state, ...p };
+    if (normalizer) {
+      try {
+        const fix = normalizer(next, state);
+        if (fix) next = { ...next, ...fix };
+      } catch (e) {
+        console.error('store normalizer failed', e);
+      }
+    }
     if (shallowEqual(next, state)) return;
     const prev = state;
     state = next;
@@ -149,6 +160,7 @@ export function createStore(initial) {
     clearSelection: () => set({ selectedDet: null, selectedQuery: null, selectedTrack: null, selectedGt: null }),
     setFilters: (p) => set({ filters: { ...state.filters, ...p } }),
     setSession: (p) => set({ session: { ...state.session, ...p } }),
+    setNormalizer: (fn) => { normalizer = fn; },
     subscribe(fn, selector, opts = {}) {
       const sel = selector || ((/** @type {AppState} */ s) => s);
       /** @type {Subscription<any>} */

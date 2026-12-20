@@ -238,6 +238,8 @@ export function mountCameraDock(parent, ctx) {
     applyVisibility();
     if (k === `${PREFIX}collapsed`) { shownKey = ''; schedule(); }
   });
+  // "Reload data" (main.js): forget what is shown and load the current frame's image again
+  const offReload = bus.on('data-reloaded', () => { stopLoading(); shownKey = ''; applyVisibility(); schedule(); });
   const mo = new MutationObserver(() => applyVisibility());
   mo.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
 
@@ -258,6 +260,7 @@ export function mountCameraDock(parent, ctx) {
       disposed = true;
       unsubStore();
       offSettings();
+      offReload();
       mo.disconnect();
       stopLoading();
       el.remove();

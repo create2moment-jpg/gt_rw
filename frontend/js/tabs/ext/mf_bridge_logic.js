@@ -146,14 +146,47 @@ export function cacheFixFromError(error) {
   return m ? m[1] : '';
 }
 
+/** The exit code of a finished job: its own field, else the one named in "exited with code N". @param {any} job */
+export function exitCodeOf(job) {
+  if (job && Number.isInteger(job.exit_code)) return job.exit_code;
+  const m = /exited with code (\d+)/.exec(String(job && job.error || ''));
+  return m ? Number(m[1]) : null;
+}
+
+/** The last non-empty lines of a job's log, for showing under a failure. @param {any} job @param {number} [n] */
+export function logTail(job, n = 8) {
+  const lines = job && Array.isArray(job.log) ? job.log.map((/** @type {any} */ x) => String(x)).filter((/** @type {string} */ x) => x.trim()) : [];
+  return lines.slice(-n).join('\n');
+}
+
+/** The log line that says why a program did not start: the first one naming a missing file / interpreter or a permission problem, else the last line. @param {any} job */
+export function relevantLine(job) {
+  const lines = logTail(job, 400).split('\n').filter(Boolean);
+  const hit = lines.find((l) => /No such file|not found|Permission denied|bad interpreter|cannot execute|not executable/i.test(l));
+  return (hit || lines[lines.length - 1] || '').slice(0, 200);
+}
+
+/**
+ * What an exit code of the shell means: 127 = the program or its interpreter was not found, 126 = found but not executable. '' for others.
+ * @param {number | null} code @param {string} firstLine the first log line
+ */
+export function exitCodeText(code, firstLine) {
+  if (code === 127) return `The program or its Python interpreter could not be started${firstLine ? `: ${firstLine}` : ''}; pick another environment above.`;
+  if (code === 126) return 'The program is not executable (permissions, or a script whose interpreter cannot be run); pick another environment above.';
+  return '';
+}
+
 /**
  * What to do about a failed job, with the button that fixes it from the GUI where there is one.
  * @param {any} job
- * @returns {{kind: string, text: string, path: string}} kind: '' | cache | files | auth | timeout | start
+ * @returns {{kind: string, text: string, path: string, tail?: string}} kind: '' | cache | files | auth | timeout | start | env
  */
 export function failureHint(job) {
   if (!job || !job.finished || job.state === 'done' || job.state === 'cancelled') return { kind: '', text: '', path: '' };
   const err = String(job.error || '');
+  const code = exitCodeOf(job);
+  const envText = exitCodeText(code, relevantLine(job));
+  if (envText) return { kind: 'env', text: envText, path: '', tail: logTail(job) };
   const path = cacheFixFromError(err);
   if (path) return { kind: 'cache', text: `Model Forensic saved the files in ${path}, not where the bridge looks.`, path };
   if (/files cannot be found|no checkpoint in Model Forensic|no composed_config/.test(err)) {
@@ -187,7 +220,8 @@ export function shadowText(setup) {
 /** Candidate rows for the command list. @param {any} setup */
 export function commandRows(setup) {
   const c = setup && Array.isArray(setup.candidates) ? setup.candidates : [];
-  return c.map((/** @type {any} */ x) => ({ id: String(x.id), label: String(x.label), program: String(x.program), exists: !!x.exists, selected: !!x.selected }));
+  return c.map((/** @type {any} */ x) => ({ id: String(x.id), label: String(x.label), program: String(x.program), exists: !!x.exists, selected: !!x.selected,
+    broken: String(x.broken || ''), venv: String(x.venv || '') }));
 }
 
 /** @param {any} t the setup/test answer */
