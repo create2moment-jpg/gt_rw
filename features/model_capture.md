@@ -281,7 +281,8 @@ after the config is built (`loomy_sampling.py`; the reference's `ShuffleLevel`, 
 - With `EVAL_PARALLEL` / `SENSOR_PARALLEL` the N recordings are split across the shards (each shard reads its share of the shuffled
   order); the shard is recorded next to the seed.
 - Record: `manifest.source.sampling = {shuffle, seed (effective), shuffle_requested, seed_requested, config_shuffle, shard}` and a
-  bundle note; only when an option was given. Run Control: "Loomy shuffle" and "Loomy seed" (advanced) in the eval and sensor-export forms.
+  bundle note; only when an option was given. Run Control: *Evaluate a checkpoint* (recompute) shows "Shuffle recordings (variety)" and "Seed" in the main form (default none: the same recordings every time); the sensor-export forms keep "Loomy shuffle" / "Loomy seed" under advanced.
+- **`.scene` YAML lists** (`EVAL_DATA=scene`): `EVAL_SHUFFLE=recording` passes `--scene-shuffle-seed <EVAL_SEED>`: the scenes of the list are shuffled with the seed before `EVAL_SEQUENCES=N` takes the first N (each scene read in order; `random.Random(seed)`, the same seed gives the same scenes). The seed is in `manifest.source.data.scene_shuffle_seed`. One `.scene` file has nothing to shuffle.
 - Unverified until the target: that the shuffled order really gives N random recordings with this reference version, and the
   interplay with `--split_sha` and with parallel shards.
 

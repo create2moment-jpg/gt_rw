@@ -24,6 +24,7 @@
 #   EVAL_SHUFFLE      none (default: the config's own order, today's behaviour) | recording (random recordings: EVAL_SEQUENCES=5
 #                     = 5 random recordings of the seed, each read in order; with EVAL_PARALLEL the recordings are split across the
 #                     shards, all with the same seed). Not for EVAL_DATA=scene
+#                     With EVAL_DATA=scene and a YAML scene list: recording = random scenes of the list (--scene-shuffle-seed).
 #   EVAL_SEED         whole number (0 .. 4294967295): the same seed gives the same recordings. With a shuffle and no seed one is
 #                     drawn from the clock, printed and passed; both are written to manifest.source.sampling (with the shard)
 #   EVAL_WORKERS      DataLoader workers (default 0; frames are kept in sequence order, needs EVAL_FRAMES)
@@ -214,7 +215,9 @@ if [ "${EVAL_DATA:-remote}" != scene ]; then
   fi
   if [ -n "${EVAL_SEED:-}" ]; then set -- "$@" --loomy-seed "$EVAL_SEED"; fi
 elif [ "${EVAL_SHUFFLE:-none}" != none ]; then
-  echo "note: EVAL_SHUFFLE / EVAL_SEED are Loomy options and are ignored for EVAL_DATA=scene (recordings are read in order)" >&2
+  # a scene list: random scenes of the seed (EVAL_SEQUENCES=N = N random scenes, each read in order); one .scene file has nothing to shuffle
+  if [ -z "${EVAL_SEED:-}" ]; then EVAL_SEED=$(( $(date +%s) % 4294967296 )); echo "EVAL_SEED not set: using $EVAL_SEED"; fi
+  set -- "$@" --scene-shuffle-seed "$EVAL_SEED"
 fi
 if [ "${EVAL_POINTS:-0}" = "1" ]; then set -- "$@" --sensor-points --max_lidar_points "${EVAL_MAX_LIDAR_POINTS:-120000}"; fi
 if [ "${EVAL_PATCHES:-0}" = "1" ]; then set -- "$@" --patches; fi

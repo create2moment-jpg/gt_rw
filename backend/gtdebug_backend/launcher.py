@@ -485,13 +485,14 @@ CATALOG: tuple[Command, ...] = (
                         "'surround'). Display only: the model input is unchanged and the kept frames are those of a run "
                         "without it. 4 more images per frame (use few frames first); a dataset without TV streams gives "
                         "none and a warning"),
-             Param("EVAL_SHUFFLE", "Loomy shuffle", "choice", "none", choices=_SHUFFLE_CHOICES,
-                   when="EVAL_DATA!=scene", advanced=True,
-                   help="none (default): the config's order. recording: random recordings (Sequences = N gives N random "
-                        "recordings of the seed, each in order)"),
-             Param("EVAL_SEED", "Loomy seed", "int", "", when="EVAL_DATA!=scene", advanced=True, max_value=MAX_SEED,
-                   help="whole number: the same seed gives the same recordings. Empty with a shuffle = a new seed each time "
-                        "(printed, stored in the run's manifest)"),
+             Param("EVAL_SHUFFLE", "Shuffle recordings (variety)", "choice", "none", choices=_SHUFFLE_CHOICES,
+                   labels=("none: the same recordings every time (default)", "recording: random recordings of the seed"),
+                   help="none (default): the config's / scene list's order, so a recompute repeats the same scenes. recording: "
+                        "random recordings (Sequences = N gives N random recordings of the seed, each read in order). Loomy data "
+                        "and .scene YAML lists; one .scene file has nothing to shuffle"),
+             Param("EVAL_SEED", "Seed", "int", "", max_value=MAX_SEED,
+                   help="whole number: the same seed gives the same recordings again. Empty with a shuffle = a new seed each "
+                        "time (printed, stored in the run's manifest)"),
              Param("EVAL_AEB_REPORT", "AEB report after the capture", "bool", "1",
                    help="on (default): after a successful capture print the surrogate AEB report of the run (no GPU, "
                         "about 11 s per 60 frames, stopped after 5 minutes; written to artifacts/aeb/, never into the run; a failure never fails the eval; skipped "

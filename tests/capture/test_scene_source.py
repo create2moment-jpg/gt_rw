@@ -295,6 +295,18 @@ class SceneSpecTests(Tmp):
         SS.scene_specs(self.args("--scene_root", str(root), scene=y), reference=self.tmp / "r", load_yaml=load)
         self.assertEqual(seen["call"][1], root)
 
+    def test_scene_shuffle_seed_picks_random_scenes_repeatably_and_default_keeps_the_order(self):
+        specs = [SS.SceneSpec(f"/d/s{i}.scene", -1, -1, 1) for i in range(20)]
+        self.assertEqual(SS.select_specs(specs, "3"), specs[:3])                          # default: the same first scenes every time
+        a, b = SS.select_specs(specs, "3", 7), SS.select_specs(specs, "3", 7)
+        self.assertEqual(a, b)                                                             # same seed, same scenes
+        self.assertNotEqual(SS.select_specs(specs, "5", 7), SS.select_specs(specs, "5", 8))
+        self.assertEqual(sorted(x.path for x in SS.select_specs(specs, None, 7)), sorted(x.path for x in specs))
+        self.assertNotEqual(SS.select_specs(specs, None, 7), specs)
+        with self.assertRaises(SS.SceneSourceError):
+            SS.select_specs(specs, "3", -1)
+        self.assertEqual(self.args("--scene-shuffle-seed", "5", scene=self.scene()).scene_shuffle_seed, 5)
+
     def test_refusals(self):
         p = self.scene()
         ref = self.tmp / "ref"

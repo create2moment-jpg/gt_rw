@@ -446,8 +446,10 @@ class EvalAndSplits(unittest.TestCase):
                                         ("sensors_local", "SENSOR_SHUFFLE", "SENSOR_SEED", "51_sensors_local_config.sh")):
             ps = next(x for x in L._BY_ID[cid].params if x.name == shuf)
             pd = next(x for x in L._BY_ID[cid].params if x.name == seed)
-            self.assertEqual((ps.kind, ps.default, ps.label), ("choice", "none", "Loomy shuffle"))
-            self.assertEqual((pd.kind, pd.default, pd.label), ("int", "", "Loomy seed"))
+            want = ("Shuffle recordings (variety)", "Seed") if cid == "eval_capture" else ("Loomy shuffle", "Loomy seed")
+            self.assertEqual((ps.kind, ps.default, ps.label), ("choice", "none", want[0]))
+            self.assertEqual((pd.kind, pd.default, pd.label), ("int", "", want[1]))
+            self.assertEqual((ps.advanced, pd.advanced, ps.when), (False, False, "") if cid == "eval_capture" else (True, True, ps.when))
             self.assertIn("recording", ps.choices)
             base = {"EVAL_CHECKPOINT_PATH": ckpt} if cid == "eval_capture" else {}
             _c, _a, env = lc.build(cid, base)
@@ -466,6 +468,8 @@ class EvalAndSplits(unittest.TestCase):
             self.assertIn("--loomy-shuffle", body)
             self.assertIn("--loomy-seed", body)
         self.assertEqual(next(x for x in L._BY_ID["eval_capture"].params if x.name == "EVAL_SHUFFLE").choices, ("none", "recording"))
+        with open(os.path.join(WS, "commands", "25_eval_capture.sh"), encoding="utf-8") as f:
+            self.assertIn('--scene-shuffle-seed "$EVAL_SEED"', f.read())        # a .scene YAML list shuffles too
 
     def test_new_kinds_and_eval_command(self):
         lc = L.Launcher(WS, own_pgid=-1)

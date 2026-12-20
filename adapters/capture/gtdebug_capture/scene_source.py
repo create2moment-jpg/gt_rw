@@ -38,6 +38,7 @@ import copy
 import functools
 import hashlib
 import json
+import random
 import re
 import sys
 import time
@@ -89,6 +90,9 @@ def add_cli(p: argparse.ArgumentParser) -> None:
                    help="start_frame_id of the reader (default -1 = from the start)")
     g.add_argument("--scene_every_n", "--scene-every-n", dest="scene_every_n", type=int, default=None,
                    help="every_n_frames of the reader (default 1)")
+    g.add_argument("--scene_shuffle_seed", "--scene-shuffle-seed", dest="scene_shuffle_seed", type=int, default=None,
+                   help="--scene YAML list: shuffle the scenes with this seed before --sequences N takes the first N (variety; the "
+                        "same seed gives the same scenes). Default: the list's order (the same scenes every time)")
     g.add_argument("--syscal", default=None, help="--source scene: absolute path of the syscal JSON (camera calibration)")
     g.add_argument("--odometry_source", "--odometry-source", dest="odometry_source", choices=ODOMETRY_SOURCES,
                    default=None, help="reference OdometrySource (default: the config's / auto)")
@@ -107,7 +111,8 @@ def add_cli(p: argparse.ArgumentParser) -> None:
 
 
 SCENE_ONLY_FLAGS = ("scene", "scene_root", "scene_start", "scene_every_n", "syscal", "odometry_source", "radar_source",
-                    "camera_context")
+                    "camera_context", "scene_shuffle_seed")
+MAX_SCENE_SEED = 4294967295
 SCENE_ONLY_SWITCHES = ("mock_calstorage", "camera_timesync")
 
 
@@ -324,11 +329,24 @@ def scene_specs(args: Any, *, reference: str | Path | None = None,
             raise SceneSourceError(f"scene file(s) inside the reference checkout (read-only): {inside[:3]}; copy "
                                    "the recording into the workspace data folder or pass "
                                    "--allow_data_read_from_reference")
-    return select_specs(specs, getattr(args, "sequences", None))
+    return select_specs(specs, getattr(args, "sequences", None), getattr(args, "scene_shuffle_seed", None))
 
 
-def select_specs(specs: list[SceneSpec], sequences: str | None) -> list[SceneSpec]:
-    """``--sequences``: an integer = the first N scenes, else comma-separated scene ids (all must exist)."""
+def shuffled(specs: list[SceneSpec], seed: int | None) -> list[SceneSpec]:
+    """The scenes in a random order of ``seed`` (None = unchanged). Independent of the process: ``random.Random(seed)``."""
+    if seed is None:
+        return list(specs)
+    if not 0 <= seed <= MAX_SCENE_SEED:
+        raise SceneSourceError(f"--scene-shuffle-seed must be between 0 and {MAX_SCENE_SEED}")
+    out = list(specs)
+    random.Random(seed).shuffle(out)
+    return out
+
+
+def select_specs(specs: list[SceneSpec], sequences: str | None, shuffle_seed: int | None = None) -> list[SceneSpec]:
+    """``--sequences``: an integer = the first N scenes (of the shuffled order with ``shuffle_seed``), else comma-separated scene
+    ids (all must exist; the seed then only changes their order)."""
+    specs = shuffled(specs, shuffle_seed)
     if not sequences:
         return specs
     if str(sequences).isdigit():
@@ -494,6 +512,7 @@ def scene_provenance(plan: ScenePlan, args: Any) -> dict:
         "syscal_sha256": _hash_file(syscal),
         "radar_debug_fields": (list(plan.radar_debug.fields) if plan.radar_debug and plan.radar_debug.fields
                                else ("auto" if plan.radar_debug else None)),
+        "scene_shuffle_seed": getattr(args, "scene_shuffle_seed", None),
         "scenes": [{"id": s.scene_id, "file": s.path, "index_sha256": _hash_file(s.path),
                     "start_frame_id": s.start_frame_id, "num_frames": s.num_frames,
                     "every_n_frames": s.every_n_frames} for s in plan.specs],
