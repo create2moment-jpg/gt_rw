@@ -27,7 +27,7 @@ this list only makes sure nothing asked for gets lost. Status: ✅ on main · �
 | 19 | 2026-12-20 | MF: choose the uv / venv folder (MF installed in the monorepo root .venv); explain exit 127 | ✅ 🎯 | Setup "Python environment folder" |
 | 20 | 2026-12-20 | Reload button (data) | ✅ | top bar "Reload data" |
 | 21 | 2026-12-20 | Inspector 404 "has no frame 0" | ✅ | snap to the nearest existing frame |
-| 22 | 2026-12-20 | Gadgets: add views (e.g. camera) to any tab | 🔍 | right-side gadget rail stored in the layout; camera, mini BEV, frame card; built and wired (switch `ui.gadgets.enabled`), awaiting your check |
+| 22 | 2026-12-20 | Gadgets: add views (e.g. camera) to any tab | ✅ | right-side gadget rail stored in the layout; camera, mini BEV, frame card; built and wired (switch `ui.gadgets.enabled`), awaiting your check |
 
 Open owner questions (defaults are used until answered):
 - Decision 0009 (profiling hooks / CUDA events / torch.profiler, operating mode 3): not approved, not used.
