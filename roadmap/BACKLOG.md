@@ -320,9 +320,12 @@ Work items, in order (IDs from `docs/model_improvement/06_ideas_register.md`):
    over time) for vegetation false positives vs standing / walking pedestrians, cyclists and stationary vehicles;
    ROC AUC per feature by range bin, bootstrap intervals by sequence. Done when the expectation table of
    `05_study_protocol.md` Phase C is filled and each feature marked useful / not useful.
-6. ⬜ **MI-T-06 negative-effect report**: recall per class × range × static / moving × FOV sector with intervals,
+6. 🟡 **MI-T-06 negative-effect report** (built 2026-12-20, synthetic only): recall per class × range × static / moving × FOV sector with intervals,
    first-detection delay for the control set, other false-positive types. Done when it runs on any two runs
-   (baseline vs variant) of the same sequences.
+   (baseline vs variant) of the same sequences. Built as the Regression check tab (`features/negative_effects.md`,
+   `backend/gtdebug_backend/negative_effects/`, setting `negative_effects.enabled`): recall table with paired sequence bootstrap,
+   new misses with the control-set rule, first detection per GT track, FP per class, verdict. Still to do: a run on two real
+   runs of the owner's sequences; mATE / mAVE, ID switches, the L-POST gates' acceptance delay and point-level filter statistics.
 7. ⬜ **MI-T-04 radar filter knobs for a full recompute** (query placement, voxelizer mask; off by default; shipped as
    an integration change set, not an edit of the reference). Hook designed (not built): a `RadarInputFilter` applied
    in the scene dataset subclass before the model's own point processing, off by default, the chosen variant recorded

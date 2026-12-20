@@ -116,6 +116,11 @@ class Spec:
     def persist_chunk(self, value: Any) -> bool:
         return True
 
+    def persist_result(self, value: Any) -> bool:
+        """False keeps the merged result out of the persistent tier (it stays in RAM for this process): a result that
+        contains per-unit errors must be recomputed later, not served from disk for ever."""
+        return True
+
     # ---------------------------------------------------------------- compute
     def workers(self) -> int:
         """Units per batch (= process-pool workers for CPU-bound kinds; 1 = serial in the job thread)."""
@@ -446,7 +451,7 @@ class JobManager:
                     result = spec.merge(values, sources)
                 finally:
                     j.token = None
-            if tier is not None:
+            if tier is not None and spec.persist_result(result):
                 tier.write_now(spec.producer.name, spec.key, "json", result, runs=spec.runs)
             self._remember(spec.key, result)
             with contextlib.suppress(Exception):   # seeding a RAM cache is an optimisation

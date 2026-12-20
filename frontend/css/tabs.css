@@ -578,3 +578,15 @@ span.rs-crit { color: var(--err); }
 .aeb-rv-nav, .aeb-rv-verdicts { margin: 6px 0; }
 .aeb-rv-note { width: 100%; margin-top: 4px; }
 @media (max-width: 1100px) { .aeb-rv-split { grid-template-columns: minmax(0, 1fr); } .aeb-rv-panel { position: static; } }
+
+/* Regression check (negative effects) tab */
+.ne-toolbar { gap: 8px; flex-wrap: wrap; align-items: center; }
+.ne-control { min-width: 240px; }
+.ne-verdict { padding: 6px 8px; border-radius: var(--radius-sm); border-left: 4px solid var(--text-dim); background: var(--bg-2); }
+.ne-verdict-tp { border-left-color: var(--tp); } .ne-verdict-fp { border-left-color: var(--fp); } .ne-verdict-warn { border-left-color: var(--warn); }
+.ne-control-line { margin-bottom: 6px; padding: 4px 8px; border-radius: var(--radius-sm); border-left: 4px solid var(--text-dim); background: var(--bg-2); }
+.ne-reasons { margin: 6px 0; padding-left: 18px; }
+.ne-neg { color: var(--fp); font-weight: 600; } .ne-pos { color: var(--tp); font-weight: 600; } .ne-dim { color: var(--text-dim); }
+.ne-row-worse { background: color-mix(in srgb, var(--fp) 10%, transparent); }
+.ne-table { height: 280px; }
+.ne-review { color: var(--warn); font-weight: 600; }

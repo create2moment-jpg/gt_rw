@@ -59,7 +59,7 @@ export const SECTIONS = [
  */
 export const NAV_ORDER = [
   'launcher',
-  'overview', 'detections', 'tracking', 'compare', 'recorder',
+  'overview', 'detections', 'tracking', 'compare', 'negative_effects', 'recorder',
   'investigation', 'explain', 'whatif', 'internals', 'insights', 'aeb',
   'queries', 'learned-vs-tracked', 'microscope', 'attention', 'featuremaps',
   'player', 'radar_attrs', 'cohorts',
@@ -92,6 +92,7 @@ export const TABS = [
   { id: 'explain', section: 'debug', label: 'FP Backtrace', short: 'FB', key: '', title: 'Explain one detection: evidence chain from outcome back to queries, sensors, matching and memory; ranked contributing factors', load: () => import('./ext/explain.js') },
   { id: 'internals', section: 'debug', label: 'Sparse Internals', short: 'SI', key: '', title: 'Sparse-head internals: Hungarian assignment, top-k funnel, memory keep, DN replay; run aggregates', load: () => import('./ext/internals.js') },
   { id: 'whatif', section: 'debug', label: 'What-if', short: 'WI', key: '', title: 'Live what-if replay: drop sensors, clear memory, move/inject queries, thresholds, stride, pose/calibration, attention blocks; result + diff vs baseline', load: () => import('./ext/whatif.js') },
+  { id: 'negative_effects', section: 'results', label: 'Regression check', short: 'RG', key: '', title: 'Regression check (negative effects): does variant run B hurt anything baseline run A got right? Recall per class x range x static / moving x sector with intervals, new misses with a control-set rule, first-detection delay, false positives and a pass / fail verdict', load: () => import('./ext/negative_effects.js') },
   { id: 'recorder', section: 'results', label: 'Flight Recorder', short: 'FR', key: '', title: 'Flight recorder: trigger events across a long or GT-less run, windows, per-trigger stats; follow a run that is still being written', load: () => import('./ext/recorder.js') },
   { id: 'trainprobe', section: 'training', label: 'Training timeline', short: 'TT', key: '', title: 'Training probe: probe bundles over training steps with the loss curves, metric-over-steps, per-object evolution, when learned / when an FP appeared, step A vs B trace diff', load: () => import('./ext/trainprobe.js') },
   { id: 'resources', section: 'workbench', label: 'Resources', short: 'RS', key: '', title: 'Data cache and resource management: disk / RAM / browser usage per layer and run, prefetch, limits, clear with dry run, pins', load: () => import('./ext/resources.js') },
