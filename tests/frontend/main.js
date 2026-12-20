@@ -44,6 +44,7 @@ SUITES.push('./test_radar_attrs.js');
 SUITES.push('./test_negative_effects.js');
 SUITES.push('./test_mf_bridge.js');
 SUITES.push('./test_storage.js');
+SUITES.push('./test_camera_dock.js');
 
 (async () => {
   const out = /** @type {HTMLElement} */ (document.getElementById('results'));

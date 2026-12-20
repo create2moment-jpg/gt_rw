@@ -11,6 +11,7 @@ const PLAYER = 'frontend/js/tabs/ext/player.js';
 const SCAM = 'frontend/js/components/ext/SensorCamera.js';
 const MAIN = 'frontend/js/main.js';
 const EGO = 'frontend/js/components/egoModel.js';
+const DOCK = 'frontend/js/components/cameraDock.js';
 
 /** @type {Array<Record<string, any>>} */
 export const FRONTEND_SETTINGS = [
@@ -51,6 +52,11 @@ export const FRONTEND_SETTINGS = [
   { key: 'camera.overlay.lidar', type: 'bool', default: true, group: 'camera', label: 'Project lidar points', description: 'Lidar points on the camera images (with Project points on); also in the Sensor Player camera bar.', owner: SCAM },
   { key: 'camera.overlay.radar', type: 'bool', default: true, group: 'camera', label: 'Project radar points', description: 'Radar points on the camera images (with Project points on); also in the Sensor Player camera bar.', owner: SCAM },
   { key: 'camera.overlay.queries', type: 'bool', default: true, group: 'camera', label: 'Project queries', description: 'Query slots (Sensor Player toolbar "queries") on the camera images.', owner: SCAM },
+  { key: 'ui.camera_dock.enabled', type: 'bool', default: true, group: 'camera', label: 'Camera dock', description: 'Small FC1 camera image of the current frame in a corner of every tab (key c, or the camera button in the top bar). Hidden on Detections and Sensor Player (they show the images themselves), on tabs without a frame, and while a view is maximised. No requests while hidden.', owner: DOCK },
+  { key: 'ui.camera_dock.size', type: 'enum', default: 'm', choices: ['s', 'm', 'l'], group: 'camera', label: 'Camera dock size', description: 's / m / l = 200 / 320 / 480 px wide.', owner: DOCK },
+  { key: 'ui.camera_dock.corner', type: 'enum', default: 'br', choices: ['br', 'bl', 'tr', 'tl'], group: 'camera', label: 'Camera dock corner', description: 'bottom-right, bottom-left, top-right, top-left of the workspace.', owner: DOCK },
+  { key: 'ui.camera_dock.collapsed', type: 'bool', default: false, group: 'camera', label: 'Camera dock collapsed', description: 'Only the thin title bar (no image requests).', owner: DOCK },
+  { key: 'ui.camera_dock.camera', type: 'str', default: '', group: 'camera', label: 'Camera dock camera', description: 'Remembered camera id; empty = automatic (fc1, else the fc1 wide crop of trifocal runs, else the first camera with an image). Used only when the frame has that camera.', owner: DOCK },
   // ---- evaluation (frontend part; thresholds are backend settings)
   { key: 'eval.classes', type: 'list', items: 'int', default: [], scope: 'run', group: 'eval', label: 'Classes shown', description: 'Class indices shown by default (empty = all). URL cls= overrides.', owner: 'frontend/js/core/filters.js' },
   { key: 'eval.ignore_handling', type: 'enum', default: 'show', choices: ['show', 'hide'], scope: 'run', group: 'eval', label: 'Ignored GT', description: 'show: ignored GT boxes are drawn (status IGNORED); hide: filtered out by default. URL st= overrides.', owner: 'frontend/js/core/filters.js' },

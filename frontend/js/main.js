@@ -33,6 +33,7 @@ import { netEvents } from './api/client.js';
 import { ProgressBar } from './components/ProgressBar.js';
 import { mountJobsTray } from './components/JobsTray.js';
 import { mountHealth } from './components/AdvisoryTray.js';
+import { mountCameraDock } from './components/cameraDock.js';
 
 /** @typedef {import('./tabs/registry.js').AppContext} AppContext */
 /** @typedef {import('./core/store.js').AppState} AppState */
@@ -160,6 +161,7 @@ async function boot() {
   const cfgChip = h('span', { class: 'cfg-chip', title: 'config_name · task_id of run A' }, '');
   const modeBadge = client.mode === 'mock' ? badge('MOCK', 'warn', 'Synthetic data generated in the browser') : badge('API', 'tp', `Backend ${client.base || location.origin} ${client.health && client.health.version ? 'v' + client.health.version : ''}`);
   const themeBtn = h('button', { class: 'btn btn-icon', title: 'Toggle theme (t)', 'aria-label': 'Toggle theme' }, '◐');
+  const camDockBtn = h('button', { class: 'btn btn-icon', title: 'Camera dock: FC1 image of the current frame on every tab (c)', 'aria-label': 'Toggle camera dock' }, '📷');
   const helpBtn = h('button', { class: 'btn btn-icon', title: 'Keyboard shortcuts (?)', 'aria-label': 'Keyboard shortcuts' }, '?');
   const healthSlot = h('span', { class: 'health-slot' });
   // machine load (hardware/live.py): CPU %, GPU %, GPU memory % in every tab; click: Resources
@@ -193,7 +195,7 @@ async function boot() {
     h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'score≥'), scoreInput),
     h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'dist<'), distInput),
     h('span', { class: 'spacer' }),
-    meterBox, updateBtn, modeBadge, themeBtn, helpBtn,
+    meterBox, updateBtn, modeBadge, camDockBtn, themeBtn, helpBtn,
   );
   const progressBar = new ProgressBar(topbar, { bus, store, before: modeBadge, enabled: () => settings.get('appearance.progress_bar', true) !== false });
   void progressBar;
@@ -501,6 +503,19 @@ async function boot() {
   updateNav();
   showTab(store.getState().tab);
 
+  // ---------------- camera dock (isolated: a failure here never stops the app) ----------------
+  /** @type {{toggle: () => void, isShown: () => boolean} | null} */
+  let camDock = null;
+  try {
+    const appEl = document.querySelector('.app');
+    if (appEl) camDock = mountCameraDock(/** @type {HTMLElement} */ (appEl), ctx);
+  } catch (err) { console.error('camera dock failed to start', err); }
+  // lit only while the dock is on screen (it is hidden on some tabs even when enabled)
+  const syncCamBtn = (/** @type {boolean} */ shown) => { camDockBtn.classList.toggle('on', shown); camDockBtn.setAttribute('aria-pressed', String(shown)); };
+  syncCamBtn(!!camDock && camDock.isShown());
+  bus.on('camera-dock-visible', (/** @type {any} */ v) => syncCamBtn(!!v));
+  camDockBtn.addEventListener('click', () => { if (camDock) camDock.toggle(); });
+
   // ---------------- inspector ----------------
   const inspector = mountInspector($('inspector'), ctx);
 
@@ -641,7 +656,8 @@ async function boot() {
       const wait = slotStart + interval - performance.now();
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
       const cur = store.getState();
-      if (!cur.playing || cur.run !== run || cur.seq !== seq) break;
+      if (!cur.playing) break;
+      if (cur.run !== run || cur.seq !== seq) { store.set({ playing: false }); break; }   // nothing plays the new sequence: show it as paused
       const late = interval > 0 && wait < -Math.max(30, interval * 0.1);   // 'max' has no slot to miss
       slotStart = performance.now();
       store.set({ frame: next });
@@ -811,6 +827,7 @@ async function boot() {
       m.addBookmark(ctx);
     },
     toggleTheme,
+    cameraDock: () => { if (camDock) camDock.toggle(); },
     help: () => (help.open ? help.close() : help.showModal()),
   });
 }

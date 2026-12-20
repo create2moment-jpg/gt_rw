@@ -11,6 +11,7 @@
  *   1..9, 0            switch tab
  *   b                  bookmark current selection
  *   t                  toggle theme
+ *   c                  show / hide the camera dock
  *   ?                  shortcut help
  */
 
@@ -25,6 +26,7 @@
  * @property {(key: string) => void} tabKey
  * @property {() => void} bookmark
  * @property {() => void} toggleTheme
+ * @property {() => void} [cameraDock]
  * @property {() => void} help
  */
 
@@ -60,6 +62,7 @@ export function actionForKey(e) {
     case 'Escape': return 'escape';
     case 'b': return 'bookmark';
     case 't': return 'theme';
+    case 'c': return 'camera';
     case '?': return 'help';
     default:
       if (/^[0-9]$/.test(e.key)) return `tab:${e.key}`;
@@ -95,6 +98,7 @@ export function installShortcuts(hd) {
       case 'tab': hd.tabKey(arg); break;
       case 'bookmark': hd.bookmark(); break;
       case 'theme': hd.toggleTheme(); break;
+      case 'camera': if (!hd.cameraDock) return; hd.cameraDock(); break;
       case 'help': hd.help(); break;
       default: return;
     }
