@@ -14,6 +14,7 @@ import { segmented, toast, empty } from '../../components/ui.js';
 import { EvidenceApi } from './cohorts_api.js';
 import { cohortId, cohortSql, groupExamples, insertAt, toCsv, whereFromSql } from './cohorts_logic.js';
 import { ensureStyle, errorText, forensicsView, metricsView, resultTable, schemaBrowser } from './cohorts_views.js';
+import { createSplit } from '../../components/SplitPane.js';
 
 /** @typedef {import('../registry.js').AppContext} AppContext */
 
@@ -178,10 +179,9 @@ export function mount(root, ctx) {
       h('div', { class: 'coh-cat' }, g.category),
       g.items.map((ex) => h('button', { title: ex.sql, onclick: () => { ta.value = ex.sql; st.sql = ex.sql; if (ex.where) st.where = ex.where; run(); } }, ex.title)),
     ]));
-    return h('div', { class: 'coh-grid' },
-      h('div', { class: 'coh-side' }, h('div', { class: 'coh-meta' }, 'Schema (click a column to insert)'), schemaBrowser(data.schema, insert),
-        h('div', { class: 'coh-meta', style: 'margin-top:8px' }, `Examples (${data.examples.length})`), examples),
-      h('div', { class: 'coh' },
+    const side = h('div', { class: 'coh-side' }, h('div', { class: 'coh-meta' }, 'Schema (click a column to insert)'), schemaBrowser(data.schema, insert),
+      h('div', { class: 'coh-meta', style: 'margin-top:8px' }, `Examples (${data.examples.length})`), examples);
+    const main = h('div', { class: 'coh' },
         ta,
         h('div', { class: 'coh-bar' },
           h('button', { class: 'btn btn-primary btn-sm', onclick: run, title: 'Ctrl+Enter' }, 'Run'),
@@ -193,7 +193,15 @@ export function mount(root, ctx) {
           } }, 'Use as cohort →'),
           h('button', { class: 'btn btn-sm', onclick: () => { if (last) downloadBlob(`evidence_${st.dv}_query.csv`, toCsv(last.columns, last.rows), 'text/csv'); } }, 'CSV'),
           h('span', { class: 'hint' }, 'Read-only: SELECT / WITH only; writes, ATTACH and PRAGMA writes are rejected; row limit and timeout apply.')),
-        out));
+        out);
+    // Layouts add-on: with layouts on, the schema column and the editor sit in a split saved in the layout (ctx.layout('cohorts')); off: the old grid
+    const lay = ctx.layout ? ctx.layout('cohorts') : null;
+    if (lay && lay.enabled) {
+      const sp = createSplit({ first: side, second: main, direction: 'row', fraction: lay.split('sql', 0.2), defaultFraction: 0.2, min: 0.1, max: 0.5,
+        label: 'Schema and editor: resize', onCommit: (f) => lay.setSplit('sql', f) });
+      return h('div', { class: 'coh-split' }, sp.el);
+    }
+    return h('div', { class: 'coh-grid' }, side, main);
   }
 
   // ---------------------------------------------------------------- cohort metrics

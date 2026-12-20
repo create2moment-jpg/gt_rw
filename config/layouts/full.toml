@@ -1,0 +1,6 @@
+# Layout "full": every tab, in the usual order. This is what the workbench shows without a layout.
+schema = "gtwb.layout/1"
+id = "full"
+title = "Full"
+description = "Every tab, today's navigation: the view to test everything."
+start_tab = "overview"

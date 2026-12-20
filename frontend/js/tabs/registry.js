@@ -14,6 +14,22 @@
  * @property {import('../core/events.js').Emitter} bus
  * @property {(tab: string, patch?: Partial<import('../core/store.js').AppState>) => void} navigate
  * @property {(tabId: string) => Record<string, any>} tabState  per-tab view state that survives tab switches
+ * @property {(tabId: string) => LayoutApi} layout  panel / split state of a tab in the active layout (js/layouts; inert while layouts are off: enabled false, defaults returned, nothing saved)
+ * @property {import('../layouts/manager.js').LayoutManager} [layoutManager]  only while layouts are on
+ */
+
+/**
+ * What a tab gets from `ctx.layout(tabId)` (layouts add-on). With layouts off `enabled` is false, `panel` / `split` return their
+ * defaults and the setters do nothing, so a tab can call it unconditionally and only build a split when `enabled`.
+ * @typedef {Object} LayoutApi
+ * @property {boolean} enabled
+ * @property {Record<string, boolean>} panels  saved panel visibility
+ * @property {Record<string, number>} splits  saved split fractions
+ * @property {(name: string, dflt?: boolean) => boolean} panel
+ * @property {(name: string, dflt: number) => number} split
+ * @property {(name: string, shown: boolean) => void} setPanel
+ * @property {(name: string, fraction: number) => void} setSplit
+ * @property {(patch: {panels?: Record<string, boolean>, splits?: Record<string, number>}) => void} set
  */
 
 /**
@@ -36,6 +52,7 @@
  * @property {string} section id of the sidebar section (SECTIONS)
  * @property {() => Promise<TabModule>} load
  * @property {string} [probeKey]  which flag of the probe answer must be true (default 'available')
+ * @property {{panels?: string[], splits?: string[]}} [layout]  panel and split names this tab saves through ctx.layout (documentation for the Layouts section; the tab decides what it draws)
  * @property {string} [probe]  optional add-on: a GET url answering {available: boolean}; the nav entry stays hidden until it says true (main.js)
  */
 

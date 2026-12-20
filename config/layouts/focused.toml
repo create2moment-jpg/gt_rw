@@ -1,0 +1,8 @@
+# Layout "focused": run control and recompute with a checkpoint, plus a few result views for focused analysis, to test or to share.
+# Hidden tabs stay reachable by URL (a banner offers to show them); Settings is always shown. Features are switched in Settings, not here.
+schema = "gtwb.layout/1"
+id = "focused"
+title = "Focused analysis"
+description = "Run Control, Model Forensic, Overview, Detections, Ref points and Settings only."
+tabs = ["launcher", "mf_bridge", "overview", "detections", "refpoints", "settings"]
+start_tab = "launcher"

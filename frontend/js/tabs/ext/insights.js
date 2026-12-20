@@ -20,6 +20,7 @@ import {
 } from './insights_logic.js';
 import { InsightsApi } from './insights_api.js';
 import { jobProgressText } from '../../api/jobs.js';
+import { createSplit } from '../../components/SplitPane.js';
 
 /** @typedef {import('../registry.js').AppContext} AppContext */
 
@@ -29,6 +30,9 @@ const CSS = `
 .insights .ins-bar { display:flex; gap:8px; align-items:center; padding:6px 10px; border-bottom:1px solid var(--border); flex-wrap:wrap; }
 .insights .ins-body { flex:1; min-height:0; overflow:auto; padding:10px; }
 .insights .ins-split { display:grid; grid-template-columns: minmax(320px, 1.2fr) minmax(300px, 1fr); gap:10px; align-items:start; }
+.insights .ins-split.ins-split-on { display:block; }
+.insights .ins-split-on .split-a { padding-right:5px; }
+.insights .ins-split-on .split-b { padding-left:5px; }
 .insights .ins-list { max-height: calc(100vh - 220px); overflow:auto; border:1px solid var(--border); border-radius:var(--radius); }
 .insights .ins-row { display:grid; grid-template-columns: 22px 1fr auto; gap:6px; padding:4px 6px; border-bottom:1px solid var(--border); cursor:pointer; align-items:center; }
 .insights .ins-row:hover, .insights .ins-row.on { background: var(--bg-3); }
@@ -95,6 +99,16 @@ export function mount(root, ctx) {
   /** @type {any} */ let selPrompt = null;
 
   const mock = ctx.client.mode === 'mock';
+
+  // Layouts add-on: with layouts on, the list / detail panes sit in a split whose divider is saved in the layout (ctx.layout('insights')); off: the old grid
+  const lay = ctx.layout ? ctx.layout('insights') : null;
+  /** @param {string} name @param {number} dflt @param {HTMLElement} a @param {HTMLElement} b */
+  const splitView = (name, dflt, a, b) => {
+    if (!lay || !lay.enabled) return h('div', { class: 'ins-split' }, a, b);
+    const sp = createSplit({ first: a, second: b, direction: 'row', fraction: lay.split(name, dflt), defaultFraction: dflt, min: 0.2, max: 0.8,
+      label: 'List and detail: resize', onCommit: (f) => lay.setSplit(name, f) });
+    return h('div', { class: 'ins-split ins-split-on' }, sp.el);
+  };
 
   const renderBar = () => {
     clear(bar);
@@ -248,7 +262,7 @@ export function mount(root, ctx) {
     void list;
     return h('div', null,
       h('div', { class: 'hint', style: 'margin:0 0 6px 0' }, `${catalogue.count} studies (${catalogue.hand_written} hand-written, ${catalogue.templated} from templates) in ${catalogue.categories.length} categories. Unsupported studies are skipped with a reason. No AI involved.`),
-      toolbar, h('div', { class: 'ins-split' }, listHost, detailHost));
+      toolbar, splitView('studies', 0.55, listHost, detailHost));
   };
 
   // ------------------------------------------------------------------ findings view
@@ -482,7 +496,7 @@ export function mount(root, ctx) {
       h('div', { class: 'ins-bar', style: 'border:0; padding:0 0 8px 0' },
         selectEl(cats, f.category, (v) => { f.category = v; renderList(); }, { 'aria-label': 'prompt category' }), search,
         h('span', { class: 'hint', style: 'margin:0' }, 'Templates reference workspace docs; the chat context adds matching doc excerpts.')),
-      h('div', { class: 'ins-split' }, listHost, detailHost));
+      splitView('prompts', 0.5, listHost, detailHost));
   };
 
   // ------------------------------------------------------------------ chat view
@@ -556,7 +570,7 @@ export function mount(root, ctx) {
         h('div', { class: 'ins-answer' }, m.a),
         h('details', null, h('summary', null, `context used (${(m.context || '').length} chars)`), h('pre', { class: 'ins-json' }, m.context || ''))));
     }
-    return h('div', { class: 'ins-split' },
+    return splitView('chat', 0.5,
       h('div', null,
         card('Question', h('div', null, q,
           h('div', { class: 'ins-bar', style: 'border:0; padding:6px 0 0 0' },

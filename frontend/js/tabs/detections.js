@@ -15,6 +15,7 @@ import { frameBevItems, frameCameraBoxes, pickTooltip, visibleObjects, bevFeatur
 import { watchFrame, stateOverlay, applyPick, filterBar } from './_shared.js';
 import { surroundLayout, hasSurround, LAYOUT_OPTIONS, gridStyle, cellStyle, missingText } from './surround_logic.js';
 import { labelText } from '../core/labels.js';
+import { createSplit } from '../components/SplitPane.js';
 
 /** @typedef {import('./registry.js').AppContext} AppContext */
 /** @typedef {import('../api/data.js').FrameBundle} FrameBundle */
@@ -43,8 +44,25 @@ export function mount(root, ctx) {
     { label: 'TP', color: pal.tp }, { label: 'FP', color: pal.fp }, { label: 'below thr', color: pal.below },
     { label: 'GT', color: pal.gt, shape: 'outline' }, { label: 'FN (GT)', color: pal.fn, shape: 'outline' }, { label: 'duplicate pair', color: pal.warn, shape: 'outline' },
   ]);
-  const main = h('div', { class: 'det-main' }, h('div', { class: 'det-bev panel' }, bevHost), h('div', { class: 'det-cams panel' }, camHost));
-  const body = h('div', { class: 'tab-body' }, main, h('div', { class: 'det-table panel' }, tableHost));
+  const main = h('div', { class: 'det-main' });
+  const detBev = h('div', { class: 'det-bev panel' }, bevHost);
+  const detCams = h('div', { class: 'det-cams panel' }, camHost);
+  // Layouts add-on: with layouts on, the BEV and the camera column sit in a split saved in the layout (ctx.layout('detections')); off: the old grid
+  const lay = ctx.layout ? ctx.layout('detections') : null;
+  if (lay && lay.enabled) {
+    const split = createSplit({ first: detBev, second: detCams, direction: 'row', fraction: lay.split('main', 0.625), defaultFraction: 0.625, min: 0.25, max: 0.85,
+      label: 'BEV and cameras: resize', onCommit: (f) => lay.setSplit('main', f) });
+    main.classList.add('det-split');
+    main.append(split.el);
+  } else main.append(detBev, detCams);
+  const tableBox = h('div', { class: 'det-table panel' }, tableHost);
+  const body = h('div', { class: 'tab-body' });
+  if (lay && lay.enabled) {   // views (BEV + cameras) above, the table below: a height split ``rows``
+    const rows = createSplit({ first: main, second: tableBox, direction: 'vertical', fraction: lay.split('rows', 0.63), defaultFraction: 0.63, min: 0.2, max: 0.85,
+      label: 'Views and table: resize height', onCommit: (f) => lay.setSplit('rows', f) });
+    body.classList.add('det-rows');
+    body.append(rows.el);
+  } else body.append(main, tableBox);
   const tab = h('div', { class: 'tab detections' }, h('div', { class: 'tab-head' }, fb.root), toolbarHost, body);
   root.append(tab);
   const overlay = stateOverlay(body, () => watcher.reload());

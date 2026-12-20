@@ -47,6 +47,7 @@ SUITES.push('./test_storage.js');
 SUITES.push('./test_camera_dock.js');
 SUITES.push('./test_surround.js');
 SUITES.push('./test_refpoints.js');
+SUITES.push('./test_layouts.js');
 
 (async () => {
   const out = /** @type {HTMLElement} */ (document.getElementById('results'));

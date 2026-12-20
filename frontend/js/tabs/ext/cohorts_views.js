@@ -13,6 +13,8 @@ const STYLE_ID = 'cohorts-ext-style';
 const CSS = `
 .coh { display:flex; flex-direction:column; gap:var(--gap); padding:var(--gap); min-height:0; }
 .coh-bar { display:flex; flex-wrap:wrap; gap:var(--gap); align-items:center; }
+.coh-split .split-a { padding-right:6px; overflow:auto; }
+.coh-split .split-b { padding-left:6px; }
 .coh-grid { display:grid; grid-template-columns: 260px minmax(0,1fr); gap:var(--gap); min-height:0; }
 .coh-side { max-height: 70vh; overflow:auto; border:1px solid var(--border); border-radius:var(--radius); padding:4px; background:var(--bg-1); }
 .coh-side details { margin:2px 0; }

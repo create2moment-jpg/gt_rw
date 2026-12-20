@@ -108,6 +108,11 @@ async function boot() {
       return s;
     },
   };
+  // Layouts add-on (js/layouts, off by default): tabs ask ctx.layout(tabId) for their panel / split state; inert until the add-on is loaded below.
+  const INERT_LAYOUT = Object.freeze({ enabled: false, panels: {}, splits: {}, panel: (/** @type {string} */ _n, d = true) => d, split: (/** @type {string} */ _n, /** @type {number} */ d) => d, set() {}, setPanel() {}, setSplit() {} });
+  ctx.layout = () => INERT_LAYOUT;
+  /** @type {import('./layouts/manager.js').LayoutManager | null} */
+  let layoutMgr = null;
   /** @type {any} */ (window).gtwb = ctx; // debugging handle
 
   const workspace = $('workspace');
@@ -138,7 +143,21 @@ async function boot() {
       : 'Backend unreachable at /api/health: showing synthetic MOCK data generated in the browser. Start backend/run_backend.py and reload.';
   }
 
-  startRouter(store, { validTabs: TAB_IDS, defaultTab: DEFAULT_TAB });
+  // Layouts (setting layouts.enabled, default off): loaded lazily; any failure leaves the workbench exactly as without layouts.
+  if (settings.get('layouts.enabled', false) === true && client.mode === 'api') {
+    try {
+      layoutMgr = await (await import('./layouts/manager.js')).createManager(ctx);
+      ctx.layout = (tabId) => /** @type {any} */ (layoutMgr).forTab(tabId);
+      ctx.layoutManager = layoutMgr;
+    } catch (err) {
+      console.error('layouts failed to start; the workbench runs without them', err);
+      layoutMgr = null;
+      settings.setOverlay({});
+    }
+  }
+
+  const explicitTab = /^#\/[a-z]/.test(location.hash);   // the URL names a tab: the layout start tab is not used
+  startRouter(store, { validTabs: TAB_IDS, defaultTab: layoutMgr ? layoutMgr.startTab(DEFAULT_TAB) : DEFAULT_TAB });
 
   // ---------------- top bar ----------------
   const topbar = $('topbar');
@@ -195,6 +214,9 @@ async function boot() {
     h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'score≥'), scoreInput),
     h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'dist<'), distInput),
     h('span', { class: 'spacer' }),
+  );
+  if (layoutMgr) { try { topbar.append(layoutMgr.switcher()); } catch (err) { console.error('layout switcher failed', err); } }
+  topbar.append(
     meterBox, updateBtn, modeBadge, camDockBtn, themeBtn, helpBtn,
   );
   const progressBar = new ProgressBar(topbar, { bus, store, before: modeBadge, enabled: () => settings.get('appearance.progress_bar', true) !== false });
@@ -435,7 +457,15 @@ async function boot() {
     nav.append(box);
   }
   // Optional add-ons (TabDef.probe): hidden until the backend says they are available (tabs/probe.js)
-  probeTabs(nav, TABS, client).catch(() => {});
+  probeTabs(nav, TABS, client).then((shown) => {
+    // a layout's start tab that an add-on probe found unavailable: open the first usable tab of the layout instead
+    if (!layoutMgr || explicitTab) return;
+    const off = TABS.filter((t) => t.probe && !shown.includes(t.id)).map((t) => t.id);
+    if (off.includes(store.getState().tab)) store.set({ tab: layoutMgr.startTab(DEFAULT_TAB, off) });
+  }).catch(() => {});
+  if (layoutMgr) {   // layouts: hide / order the tabs of the active layout (class nav-off-layout), banner for a hidden tab
+    try { layoutMgr.attachNav(nav); layoutMgr.mountBanner($('banner')); } catch (err) { console.error('layouts: sidebar not adapted', err); }
+  }
   const updateNav = () => {
     const s = store.getState();
     const p = s.run ? profiles.get(s.run) || null : null;
@@ -500,6 +530,7 @@ async function boot() {
     updateNav();
   };
   store.subscribe(() => showTab(store.getState().tab), (s) => [s.tab]);
+  if (layoutMgr) layoutMgr.onSwitch(() => showTab(store.getState().tab));   // open tabs rebuild their panels and splits from the new layout
   updateNav();
   showTab(store.getState().tab);
 
@@ -820,6 +851,7 @@ async function boot() {
     },
     tabKey: (k) => {
       const t = TABS.find((x) => x.key === k);
+      if (t && layoutMgr && layoutMgr.isHidden(t.id)) return;   // a tab the layout hides has no number shortcut
       if (t) store.set({ tab: t.id });
     },
     bookmark: async () => {

@@ -14,6 +14,35 @@ import { sectionTitle } from './_shared.js';
 
 /** @typedef {import('./registry.js').AppContext} AppContext */
 
+/** Cards the layout can hide (layouts add-on): [panel name, start of the card title]. Longest title first so "Model notes" is not read as "Model". */
+const PANELS = /** @type {Array<[string, string]>} */ ([
+  ['run', 'Run'], ['model', 'Model'], ['notes', 'Model notes'], ['totals', 'Totals'], ['per_class', 'Per class'], ['per_sector', 'Per FOV sector'],
+  ['reference', 'Reference evaluator'], ['calibration', 'Calibration'], ['fp_hypotheses', 'FP hypothesis counts'], ['worst_frames', 'Worst frames'],
+]);
+
+/**
+ * Layouts add-on: drop the cards the active layout hides and return a toggle bar (null while layouts are off).
+ * @param {AppContext} ctx @param {HTMLElement} wrap @param {() => void} again
+ */
+function applyPanels(ctx, wrap, again) {
+  const lay = ctx.layout ? ctx.layout('overview') : null;
+  if (!lay || !lay.enabled) return null;
+  const present = /** @type {Array<[string, string, boolean]>} */ ([]);
+  for (const el of Array.from(wrap.children)) {
+    const name = /** @type {HTMLElement} */ (el).dataset.panel;
+    if (!name) continue;
+    const label = PANELS.find((p) => p[0] === name)?.[1] || name;
+    const on = lay.panel(name, true);
+    present.push([name, label, on]);
+    if (!on) el.remove();
+  }
+  return h('div', { class: 'ov-panels', role: 'group', 'aria-label': 'Panels shown (saved in the layout)', style: 'display:flex;flex-wrap:wrap;gap:4px 10px;margin:0 0 8px;font-size:12px' },
+    h('span', { class: 'dim' }, 'Panels:'),
+    present.map(([name, label, on]) => h('label', { style: 'display:inline-flex;gap:3px;align-items:center' },
+      h('input', { type: 'checkbox', checked: on, onchange: (/** @type {Event} */ e) => { lay.setPanel(name, /** @type {HTMLInputElement} */ (e.target).checked); again(); } }), label)));
+}
+
+
 /**
  * @param {HTMLElement} root
  * @param {AppContext} ctx
@@ -40,7 +69,7 @@ export function mount(root, ctx) {
         summaryB = null;
       }
     }
-    return render(ctx, manifest, summary, summaryB, runs, server);
+    return render(ctx, manifest, summary, summaryB, runs, server, () => reload());
   });
   const reload = debounce(load, 50);
   const unsub = ctx.store.subscribe(() => reload(), (s) => [s.run, s.runB, s.filters.scoreThr, s.filters.distThr]);
@@ -55,9 +84,9 @@ export function mount(root, ctx) {
 }
 
 /**
- * @param {AppContext} ctx @param {any} manifest @param {any} summary @param {any} summaryB @param {any[]} runs @param {any} server optional /profile response
+ * @param {AppContext} ctx @param {any} manifest @param {any} summary @param {any} summaryB @param {any[]} runs @param {any} server optional /profile response @param {() => void} [again] redraw after a panel toggle
  */
-function render(ctx, manifest, summary, summaryB, runs, server) {
+function render(ctx, manifest, summary, summaryB, runs, server, again = () => {}) {
   const s = ctx.store.getState();
   const m = modelInfo(manifest, { server });
   const pal = palette();
@@ -65,8 +94,10 @@ function render(ctx, manifest, summary, summaryB, runs, server) {
   const unsupported = Array.isArray(src.unsupported_tasks) ? src.unsupported_tasks : [];
   const runRow = (runs || []).find((r) => r.run_id === manifest.run_id) || {};
   const wrap = h('div', { class: 'grid-cards' });
+  /** @param {string} name @param {HTMLElement} el */
+  const put = (name, el) => { el.dataset.panel = name; wrap.append(el); };
 
-  wrap.append(card('Run', kv([
+  put('run', card('Run', kv([
     ['run_id', h('span', { class: 'mono' }, manifest.run_id)],
     ['created', manifest.created],
     ['schema', `${manifest.schema} ${manifest.schema_version}`],
@@ -85,7 +116,7 @@ function render(ctx, manifest, summary, summaryB, runs, server) {
   const p = m.profile;
   const caps = p.capabilities;
   const yes = (/** @type {boolean | null} */ v) => (v === null ? badge('unknown', 'neutral', 'Not in the manifest; decided from the first frame with tensors') : v ? badge('yes', 'tp') : badge('no', 'neutral'));
-  wrap.append(card('Model', h('div', null,
+  put('model', card('Model', h('div', null,
     kv([
       ['config', p.configName ?? '—'],
       ['task / head', `${p.taskId ?? '—'} · ${p.headType ?? '—'}`],
@@ -112,7 +143,7 @@ function render(ctx, manifest, summary, summaryB, runs, server) {
     unsupported.length ? h('div', { class: 'hint' }, `Skipped tasks: ${unsupported.map((/** @type {any} */ t) => `${t.task_id} (${t.reason})`).join(', ')}`) : null,
   ), { cls: 'span-1' }));
 
-  wrap.append(card('Model notes', p.notes.length
+  put('notes', card('Model notes', p.notes.length
     ? h('div', null,
       h('ul', { class: 'notes-list' }, ...p.notes.map((n) => h('li', null, noteBadge(n), h('span', null, n.text), n.ref ? h('span', { class: 'note-ref' }, n.ref) : null))),
       h('div', { class: 'hint' }, `From the capture profile${p.profileName ? ` "${p.profileName}"` : ''} (manifest.model.notes). Model knowledge travels with the data; views show a note badge where it applies.`))
@@ -144,7 +175,7 @@ function render(ctx, manifest, summary, summaryB, runs, server) {
     tile('Recall', t.recall, tB && tB.recall, (x) => fmtPct(x), true),
     tile('Frames', t.frames ?? '—', null, (x) => String(x), true),
   );
-  wrap.append(card(`Totals @ score ≥ ${s.filters.scoreThr}, dist ≤ ${s.filters.distThr} m`, noGt
+  put('totals', card(`Totals @ score ≥ ${s.filters.scoreThr}, dist ≤ ${s.filters.distThr} m`, noGt
     ? h('div', null, tiles, h('div', { class: 'hint' }, `${summary.no_gt_label || 'No ground truth'}: detections only; nothing to match them against.`))
     : tiles, { subtitle: summaryB ? `B = ${s.runB}` : 'observation', cls: 'span-2' }));
 
@@ -157,7 +188,7 @@ function render(ctx, manifest, summary, summaryB, runs, server) {
     ]), { cls: 'num-right' }));
   const pcChartHost = h('div');
   pcCard.append(pcChartHost);
-  wrap.append(card('Per class', pcCard, { kind: 'observation', cls: 'span-1' }));
+  put('per_class', card('Per class', pcCard, { kind: 'observation', cls: 'span-1' }));
   createChart(pcChartHost, 'bar', {
     labels: pc.map((/** @type {any} */ r) => className(m.classes, r.cls)),
     series: noGt ? [{ name: 'detections', values: pc.map((/** @type {any} */ r) => r.detections ?? 0), color: pal.accent }] : [
@@ -171,7 +202,7 @@ function render(ctx, manifest, summary, summaryB, runs, server) {
   const ps = summary.per_sector || [];
   if (!noGt && ps.length) {   // the reference's per-sector metrics (manifest fov_metric_ranges_deg), e.g. fc1 / radar-only
     const psB = new Map(((summaryB && summaryB.per_sector) || []).map((/** @type {any} */ r) => [r.sector, r]));
-    wrap.append(card('Per FOV sector', h('div', null,
+    put('per_sector', card('Per FOV sector', h('div', null,
       simpleTable(['sector', 'TP', 'FP', 'FN', 'precision', 'recall', ...(summaryB ? ['B precision', 'B recall'] : [])], ps.map((/** @type {any} */ r) => {
         const b = /** @type {any} */ (psB.get(r.sector));
         return [r.sector, r.tp, r.fp, r.fn, fmtPct(r.precision), fmtPct(r.recall), ...(summaryB ? [b ? fmtPct(b.precision) : '—', b ? fmtPct(b.recall) : '—'] : [])];
@@ -183,7 +214,7 @@ function render(ctx, manifest, summary, summaryB, runs, server) {
   const ref = referenceTable(manifest.reference_metrics);
   if (ref && ref.rows.length) {   // the reference's own evaluator (run_capture --reference-metrics), clearly not the workbench's matcher
     const own = summary.totals || {};
-    wrap.append(card('Reference evaluator', h('div', null,
+    put('reference', card('Reference evaluator', h('div', null,
       simpleTable(['sector', 'subset', ...ref.columns.map((c) => c.label)], ref.rows.map((r) => [r.sector, r.subset, ...ref.columns.map((c) => fmtMetric(r.values[c.key]))]), { cls: 'num-right' }),
       h('div', { class: 'hint' }, `Numbers of the reference's own DetectionMetric (nuScenes protocol) on the same frames; the workbench's matcher is a separate implementation (precision ${fmtPct(own.precision)}, recall ${fmtPct(own.recall)} at its score threshold${ref.threshold !== null ? `; the reference filters predictions at ${ref.threshold}` : ''}), so the two are compared in trend, not digit by digit.`),
       ref.errors.length ? h('div', { class: 'lc-warn' }, `Evaluator problems: ${ref.errors.join('; ')}`) : null),
@@ -193,7 +224,7 @@ function render(ctx, manifest, summary, summaryB, runs, server) {
   if (!noGt) {   // calibration, FP hypotheses and the worst frames all need matching: not drawn for a recording
     const cal = summary.calibration || [];
     const calHost = h('div');
-    wrap.append(card('Calibration (objectness vs precision)', h('div', null, calHost,
+    put('calibration', card('Calibration (objectness vs precision)', h('div', null, calHost,
       h('div', { class: 'hint' }, 'Dashed: ideal (precision = bin centre). Right axis: detections per bin. All decoded top-K detections, no score threshold.')), { kind: 'correlation', cls: 'span-1' }));
     createChart(calHost, 'line', {
       xLabels: cal.map((/** @type {any} */ b) => `${fmt(b.bin_lo, 1)}`),
@@ -207,7 +238,7 @@ function render(ctx, manifest, summary, summaryB, runs, server) {
 
     const hyp = Object.entries(summary.fp_hypotheses || {}).sort((a, b) => Number(b[1]) - Number(a[1]));
     const hypHost = h('div');
-    wrap.append(card('FP hypothesis counts', h('div', null,
+    put('fp_hypotheses', card('FP hypothesis counts', h('div', null,
       hyp.length ? hypHost : empty('No FP hypotheses reported'),
       h('div', { class: 'hint' }, 'Rule-based suggestions, not causes. A detection can carry several hypotheses.')), { kind: 'hypothesis', cls: 'span-1' }));
     if (hyp.length) {
@@ -217,7 +248,7 @@ function render(ctx, manifest, summary, summaryB, runs, server) {
     }
 
     const worst = summary.worst_frames || [];
-    wrap.append(card('Worst frames', worst.length ? h('table', { class: 'tbl clickable num-right' },
+    put('worst_frames', card('Worst frames', worst.length ? h('table', { class: 'tbl clickable num-right' },
       h('thead', null, h('tr', null, ['sequence', 'frame', 'FP', 'FN', ''].map((x) => h('th', null, x)))),
       h('tbody', null, worst.map((/** @type {any} */ w) => h('tr', {
         tabindex: '0',
@@ -228,5 +259,5 @@ function render(ctx, manifest, summary, summaryB, runs, server) {
 
   }
 
-  return h('div', null, sectionTitle(`Run ${manifest.run_id}`), wrap);
+  return h('div', null, sectionTitle(`Run ${manifest.run_id}`), applyPanels(ctx, wrap, again), wrap);
 }

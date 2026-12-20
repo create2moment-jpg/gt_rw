@@ -45,6 +45,7 @@ import { selectedKind } from './player_fp_logic.js';
 import { BoxesTable } from './player_fp_table.js';
 import { hideUnusedWhere, isHidingUnused, scanToggleState, scanSummaryRows, SCAN_LABEL } from './player_scans_logic.js';
 import { scanTable } from './player_scans.js';
+import { createSplit } from '../../components/SplitPane.js';
 
 /** @typedef {import('../registry.js').AppContext} AppContext */
 /** @typedef {import('./player_logic.js').Cloud} Cloud */
@@ -106,7 +107,16 @@ export function mount(root, ctx) {
   const bevHost = h('div', { class: 'player-view panel' });
   const orbitHost = h('div', { class: 'player-view panel' });
   const sideHost = h('div', { class: 'player-side' });
-  const main = h('div', { class: 'player-main' }, bevHost, orbitHost, sideHost);
+  // Layouts add-on: with layouts on, the views and the inspector sit in a split whose divider is saved in the layout (ctx.layout); off: the old grid
+  const lay = ctx.layout ? ctx.layout('player') : null;
+  const main = h('div', { class: 'player-main' });
+  if (lay && lay.enabled) {
+    const views = h('div', { class: 'player-views' }, bevHost, orbitHost);
+    const split = createSplit({ first: views, second: sideHost, direction: 'row', fraction: lay.split('main', 0.72), defaultFraction: 0.72, min: 0.3, max: 0.9,
+      label: 'Views and inspector: resize', onCommit: (f) => lay.setSplit('main', f) });
+    main.classList.add('player-split');
+    main.append(split.el);
+  } else main.append(bevHost, orbitHost, sideHost);
   const camHost = h('div', { class: 'player-cams' });
   const camBar = h('div', { class: 'player-cambar' });
   const camRest = h('div', { class: 'player-cams player-cams-rest', hidden: true });   // cameras beyond the 2 x 2 block
@@ -1292,6 +1302,10 @@ function injectStyles() {
 .player-body { padding: 8px; display: flex; flex-direction: column; gap: 8px; position: relative; }
 .player-main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(300px, 380px); gap: 8px; height: 520px; }
 .player-main.one-view { grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); }
+.player-main.player-split { display: block; }
+.player-views { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; height: 100%; padding-right: 4px; box-sizing: border-box; }
+.player-main.player-split.one-view .player-views { grid-template-columns: minmax(0, 1fr); }
+.player-main.player-split .player-side { padding-left: 4px; }
 .player-view { position: relative; min-width: 0; min-height: 0; }
 .player-view[hidden] { display: none; }
 .player-view > .bev { height: 100%; }

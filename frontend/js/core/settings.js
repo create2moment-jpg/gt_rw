@@ -24,6 +24,10 @@ export class SettingsClient {
     this.local = false;
     /** @type {Array<{prefix: string, fn: (key: string, value: any) => void}>} */
     this.subs = [];
+    /** @type {Record<string, any>} values a layout (layouts/manager.js) puts over the user's settings; never saved */
+    this.overlay = {};
+    /** @type {Record<string, any>} effective values without the overlay */
+    this.base = frontendDefaults();
   }
 
   /** @param {any} client ApiClient @param {{run?: string | null}} [o] */
@@ -44,6 +48,12 @@ export class SettingsClient {
       this._apply(this._localDoc(), false);
     }
     return this;
+  }
+
+  /** Tell the backend the browser-only settings again (after a reconnect or a backend restart it forgets them). */
+  async registerSchema() {
+    if (this.local || !this.client) return;
+    await this.client._send('POST', '/api/settings/schema', undefined, { settings: FRONTEND_SETTINGS }, 'json');
   }
 
   _localDoc() {
@@ -79,14 +89,27 @@ export class SettingsClient {
     const next = { ...frontendDefaults() };
     for (const r of (doc && doc.settings) || []) next[r.key] = r.value;
     this.doc = doc;
-    this.values = next;
-    if (!notify) return;
+    this.base = next;
+    this.values = { ...next, ...this.overlay };
+    if (notify) this._notify(prev, this.values);
+  }
+
+  /** @param {Record<string, any>} prev @param {Record<string, any>} next */
+  _notify(prev, next) {
     for (const k of Object.keys(next)) {
       if (JSON.stringify(prev[k]) === JSON.stringify(next[k])) continue;
       for (const s of this.subs.slice()) if (k.startsWith(s.prefix)) {
         try { s.fn(k, next[k]); } catch (e) { console.error('settings listener', e); }
       }
     }
+  }
+
+  /** Values a layout puts over the user's settings (live, not saved). Listeners hear every key that changes. @param {Record<string, any>} values */
+  setOverlay(values) {
+    const prev = this.values;
+    this.overlay = { ...values };
+    this.values = { ...this.base, ...this.overlay };
+    this._notify(prev, this.values);
   }
 
   /** @param {string} key @param {any} [fallback] */

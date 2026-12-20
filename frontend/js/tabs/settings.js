@@ -157,6 +157,15 @@ export function mount(root, ctx) {
 
   // ------------------------------------------------------------------ rows and cards
   /** @param {any} r @param {any} [problems] */
+  let layoutsTok = 0;   // a render that starts while the Layouts section loads makes the late result stale
+  /** Layouts add-on: a row whose value the active layout overlays says so (the overlay beats the saved value while the layout is active). @param {string} key */
+  const overlaidBy = (key) => {
+    const lm = /** @type {any} */ (ctx).layoutManager;
+    const lay = lm && lm.active();
+    if (!lay || !Object.prototype.hasOwnProperty.call(settings.overlay || {}, key)) return null;
+    return h('div', { class: 'sx-note warn', 'data-layout-overlay': key }, `Set by layout "${lay.title}" while it is active; a value saved here applies after you switch layout. `,
+      h('button', { type: 'button', class: 'sx-link sm', onclick: () => { ts.cat = 'layouts'; ts.q = ''; searchIn.value = ''; render(); } }, 'Open Layouts'));
+  };
   const row = (r, problems) => {
     const err = (problems && problems.problems && problems.problems[r.key]) || (r.problems ? Object.values(r.problems).join('; ') : '');
     const note = SL.applyNote(r);
@@ -171,6 +180,7 @@ export function mount(root, ctx) {
           r.auto ? h('span', { class: 'sx-cap', title: r.auto_reason || 'set for this machine' }, 'Auto') : null),
         r.description ? h('div', { class: 'sx-desc' }, r.description) : null,
         note ? h('div', { class: 'sx-note' }, note) : null,
+        overlaidBy(r.key),
         r.action && r.action.tab && TAB_IDS.includes(r.action.tab) ? h('div', null, h('button', { type: 'button', class: 'btn btn-sm btn-primary', 'data-action': r.action.tab, onclick: () => {
           if (r.action.state) for (const [k, v] of Object.entries(r.action.state)) if (!['__proto__', 'constructor', 'prototype'].includes(k)) ctx.tabState(r.action.tab)[k] = v;
           ctx.navigate(r.action.tab);
@@ -194,6 +204,7 @@ export function mount(root, ctx) {
   // ------------------------------------------------------------------ render
   /** @param {any} [problems] */
   function render(problems) {
+    layoutsTok++;
     const doc = settings.doc;
     clear(nav);
     clear(pane);
@@ -202,12 +213,19 @@ export function mount(root, ctx) {
     const curRun = ctx.store.getState().run;
     if (ts.scope === 'run' && !curRun) ts.scope = 'all';
     const side = SL.sidebar(rows);
-    if (ts.cat !== 'update' && !side.some((c) => c.id === ts.cat) && side.length) ts.cat = side[0].id;
+    const lm = /** @type {any} */ (ctx).layoutManager || null;   // the Layouts add-on (js/layouts), only while layouts.enabled is on
+    if (ts.cat === 'layouts' && !lm) ts.cat = 'appearance';
+    if (ts.cat !== 'update' && ts.cat !== 'layouts' && !side.some((c) => c.id === ts.cat) && side.length) ts.cat = side[0].id;
     const ub = badgeState(updateSt);
     nav.append(h('button', { type: 'button', class: `sx-item ${!ts.q && ts.cat === 'update' ? 'on' : ''}`, 'aria-current': !ts.q && ts.cat === 'update' ? 'page' : null,
       onclick: () => { ts.cat = 'update'; ts.q = ''; searchIn.value = ''; render(); pane.scrollTop = 0; } },
     h('span', { class: 'sx-ico', style: 'background:#0a84ff' }, '↓'), h('span', { class: 'sx-item-t' }, 'Software Update'),
     ub.show ? h('span', { class: 'sx-badge up-dot', title: ub.title }, ub.kind === 'restart' ? '↻' : String(updateSt.behind)) : null));
+    if (lm) {   // Layouts add-on
+      nav.append(h('button', { type: 'button', class: `sx-item ${!ts.q && ts.cat === 'layouts' ? 'on' : ''}`, 'aria-current': !ts.q && ts.cat === 'layouts' ? 'page' : null,
+        onclick: () => { ts.cat = 'layouts'; ts.q = ''; searchIn.value = ''; render(); pane.scrollTop = 0; } },
+      h('span', { class: 'sx-ico', style: 'background:#ff9f0a' }, '▦'), h('span', { class: 'sx-item-t' }, 'Layouts')));
+    }
     nav.append(h('div', { class: 'sx-sep' }));
     const changed = rows.filter((r) => r.modified).length;
     if (changed) {
@@ -224,6 +242,12 @@ export function mount(root, ctx) {
     if (doc.user_file_error) pane.append(errorBox(new Error(doc.user_file_error)));
     if ((doc.declaration_errors || []).length) pane.append(h('div', { class: 'note warn' }, `declaration errors: ${doc.declaration_errors.map((/** @type {any} */ e) => `${e.module}: ${e.error}`).join('; ')}`));
 
+    if (!ts.q && ts.cat === 'layouts' && lm) {
+      const tok = layoutsTok;
+      import('../layouts/settings_section.js').then((m) => { if (tok === layoutsTok && ts.cat === 'layouts' && !ts.q) m.renderLayouts(pane, lm, () => render()); })
+        .catch((e) => pane.append(errorBox(e)));
+      return;
+    }
     if (!ts.q && ts.cat === 'update') {
       renderUpdate(pane, ctx, () => render());
       return;
