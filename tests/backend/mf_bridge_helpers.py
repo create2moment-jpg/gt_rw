@@ -36,6 +36,22 @@ if args[:1] == ["download"] and "--plan" in args:
     print("  checkpoint_only      21 files       2012.3 MB  cached 3")
     print("  configs               2 files          0.1 MB (+1 unknown size)  cached 0")
     sys.exit(1 if mode == "badplan" else 0)
+if args[:1] == ["sync"]:
+    print("indexed 3 runs")
+    sys.exit(1 if mode == "badsync" else 0)
+if args[:1] == ["search"]:
+    if mode == "badsearch":
+        print("error [auth]: not signed in", file=sys.stderr)
+        sys.exit(2)
+    if mode == "hangsearch":
+        time.sleep(120)
+    q = args[args.index("--") + 1] if "--" in args else ""
+    print("note: searched the local index")
+    print(json.dumps([{"ref": {"backend": "ws1", "run_id": "r1"}, "name": "r1", "display_name": "sleepy bread", "experiment": "sparse", "status": "completed",
+                       "user": "me", "created_at": "2026-12-01T10:00:00", "summary_metrics": {"NDS": 0.61, "mAP": 0.5}, "properties": {"secret": "x"}},
+                      {"ref": {"backend": "ws1", "run_id": "-rf"}, "name": "bad"},
+                      {"ref": {"backend": "ws1", "run_id": "r2"}, "name": q or "r2", "status": "failed", "summary_metrics": {"NDS": "nan"}}], indent=1))
+    sys.exit(0)
 if args[:1] != ["download"]:
     print("error [usage]: only download is expected here", file=sys.stderr)
     sys.exit(2)

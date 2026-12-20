@@ -74,6 +74,8 @@ export function orphanView(st) {
 
 /** @type {Record<string, string>} */
 const STATE_TEXT = { queued: 'queued', running: 'downloading', done: 'finished', failed: 'failed', cancelled: 'cancelled', timeout: 'stopped: time limit' };
+/** @type {Record<string, string>} what a running job of each kind is doing */
+const RUNNING_TEXT = { export: 'exporting', list: 'listing files', plan: 'measuring the download', sync: 'updating the run index from Azure ML', doctor: 'checking', doctor_live: 'checking the Azure sign-in' };
 
 /**
  * One line for a job and what the buttons may do.
@@ -86,7 +88,8 @@ export function jobView(job) {
   const step = job.steps && job.steps.length > 1 ? ` (step ${Math.max(1, job.step || 1)} of ${job.steps.length}: ${job.steps[Math.max(0, (job.step || 1) - 1)]})` : '';
   const kind = job.state === 'done' ? 'tp' : job.state === 'running' || job.state === 'queued' ? 'neutral' : job.state === 'cancelled' ? 'warn' : 'fp';
   const sum = job.summary && job.summary.files !== undefined ? `, ${job.summary.files} file(s), ${job.summary.cached || 0} already cached` : '';
-  const what = job.steps && job.steps[0] === 'export' && job.state === 'running' ? 'exporting' : job.steps && job.steps[0] === 'list' && job.state === 'running' ? 'listing files' : STATE_TEXT[job.state] || job.state;
+  const first = job.steps && job.steps[0];
+  const what = job.state === 'running' && RUNNING_TEXT[first] ? RUNNING_TEXT[first] : STATE_TEXT[job.state] || job.state;
   return { kind, text: `${job.run}: ${what}${active ? step : ''}, ${elapsedText(job.elapsed_s)}${sum}`, active, error: job.error || '' };
 }
 
@@ -453,3 +456,46 @@ export function testView(t) {
   if (t.timed_out) return { kind: 'fp', text: `No answer within ${t.elapsed_s} s: the program hangs or is very slow to start.` };
   return t.ok ? { kind: 'tp', text: `Starts fine (${t.elapsed_s} s).` } : { kind: 'fp', text: `Failed (exit code ${t.exit_code === null || t.exit_code === undefined ? 'none' : t.exit_code}). Read the output below; "model_forensic" import errors mean its environment is not installed (create it once in a terminal, see its README).` };
 }
+
+/** The run key a typed or picked id stands for: a downloaded run with that run id (bare id typed) wins, so its files are found. @param {string} id @param {any} runsDoc */
+export function runKey(id, runsDoc) {
+  const v = String(id || '').trim();
+  if (!v || v.includes(':')) return v;
+  const runs = runsDoc && Array.isArray(runsDoc.runs) ? runsDoc.runs : [];
+  const hits = runs.filter((/** @type {any} */ r) => String(r.run_id) === v);
+  return hits.length === 1 ? String(hits[0].run) : v;
+}
+
+/** Two keys name the same run: equal, or one is the bare run id of the other. @param {string} a @param {string} b */
+export function sameRun(a, b) {
+  const x = String(a || '');
+  const y = String(b || '');
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const bare = (/** @type {string} */ k) => (k.includes(':') ? k.slice(k.indexOf(':') + 1) : k);
+  return (!x.includes(':') || !y.includes(':')) && bare(x) === bare(y);
+}
+
+/**
+ * The run list of the tab: the downloaded runs (filtered by the text) and the runs of Model Forensic's index, one row per run, a downloaded run
+ * marked in both. A typed run id that is in neither list is offered as its own row ("open"), so any run can be reached.
+ * @param {any} runsDoc the runs route's answer @param {any} searchDoc the search route's answer @param {string} text
+ * @returns {{local: any[], remote: any[], open: string}}
+ */
+export function runList(runsDoc, searchDoc, text) {
+  const q = String(text || '').trim().toLowerCase();
+  const localRows = runRows(runsDoc).map((r) => ({ key: r.run, title: r.run.split(':').pop() || r.run, sub: r.run.includes(':') ? r.run.split(':')[0] : '', updated: r.updated,
+    hasCkpt: r.canUse, hasCfg: r.configs.length > 0, ckpts: r.total, local: true }));
+  const local = q ? localRows.filter((r) => r.key.toLowerCase().includes(q)) : localRows;
+  const remoteRuns = searchDoc && Array.isArray(searchDoc.runs) ? searchDoc.runs : [];
+  const remote = remoteRuns.map((/** @type {any} */ r) => {
+    const here = localRows.find((l) => sameRun(l.key, String(r.run)));
+    return { key: String(r.run), title: String(r.name || r.run_id), id: String(r.run_id), sub: [r.backend, r.experiment].filter(Boolean).join(' · '), status: String(r.status || ''),
+      user: String(r.user || ''), created: String(r.created_at || '').slice(0, 10), metric: r.metric && Number.isFinite(r.metric.value) ? `${r.metric.name} ${Number(r.metric.value).toFixed(3)}` : '',
+      local: !!here, hasCkpt: here ? here.hasCkpt : false, hasCfg: here ? here.hasCfg : false };
+  });
+  const typed = String(text || '').trim();
+  const known = [...localRows, ...remote].some((r) => sameRun(r.key, typed));
+  return { local, remote, open: typed && !runIdProblem(typed) && !known ? typed : '' };
+}
+

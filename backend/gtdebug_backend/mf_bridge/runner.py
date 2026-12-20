@@ -27,6 +27,7 @@ from typing import Any
 
 from . import export as X
 from . import runs as R
+from . import search as SR
 from .discovery import Bridge
 from .mask import mask, secret_values
 
@@ -45,6 +46,8 @@ PLAN_STEP = "plan"                            # job step that runs ``mf download
 PLAN_TIMEOUT_S = 300
 LIST_STEP = "list"                            # ``mf download RUN --list --json``: the run's remote files (nothing is downloaded)
 PATHS_STEP = "paths"                          # ``mf download RUN --path P ... --yes``: exactly these files, taken from the last list of that run
+SYNC_STEP = "sync"                            # ``mf sync``: fill Model Forensic's run index from Azure ML (the run search reads it)
+SYNC_TIMEOUT_S = 1800
 EXPORT_STEP = "export"                        # no process: a checkpoint of the download folder is linked / copied into the checkpoint folder (export.py)
 LIST_TIMEOUT_S = 600
 MAX_PATHS = 50
@@ -236,6 +239,8 @@ class Runner:
         self._unverified: dict | None = None
         self._testing = False                      # a "Test" (``run_once``) is running: it takes the same single slot as a job
         self._test_proc: subprocess.Popen | None = None
+        self._search_lock = threading.Lock()       # one run search at a time; it does not take the job slot (a search during a download is fine)
+        self._search_proc: subprocess.Popen | None = None
         self._listings: dict[str, dict] = {}       # run id -> {"files": [...], "refs": set, "total", "truncated"}: what "Download selected" may ask for
         self._caps: dict[str, tuple[str, bool]] = {}   # program -> (its identity, does its ``download`` take --list / --path): forgotten when the file changes
         self.last_folder = ""                      # the artifacts folder MF last reported writing to (<it>/runs/<workspace>/<run>)
@@ -410,6 +415,44 @@ class Runner:
         threading.Thread(target=self._run, args=(job, bridge), name=f"mf-{job.id}", daemon=True).start()
         return job
 
+    def start_sync(self, bridge: Bridge) -> Job:
+        """``mf sync`` as a job: Model Forensic indexes the runs of its configured Azure ML workspaces (the run search reads that index)."""
+        if not bridge.runnable or bridge.argv is None:
+            raise ValueError(bridge.reason or "Model Forensic cannot be started")
+        return self._launch(bridge, Job("index", SYNC_STEP, (SYNC_STEP,), min(bridge.timeout_s, SYNC_TIMEOUT_S)))
+
+    def search(self, bridge: Bridge, query: Any, limit: Any = None) -> dict[str, Any]:
+        """Run ``mf search`` and return ``{runs, query, elapsed_s}``. Busy while another search runs; ValueError on a bad query or answer."""
+        q, n = SR.check_query(query), SR.check_limit(limit)
+        if not bridge.runnable or bridge.argv is None:
+            raise ValueError(bridge.reason or "Model Forensic cannot be started")
+        if not self._search_lock.acquire(blocking=False):
+            raise Busy("a run search is already running: wait a moment")
+        t0 = time.monotonic()
+        try:
+            try:
+                proc = _popen(SR.argv_for(bridge.argv, q, n), bridge.path)
+            except OSError as e:
+                raise ValueError(f"could not start Model Forensic: {e.strerror or type(e).__name__}") from None
+            self._search_proc = proc
+            try:
+                out, _ = proc.communicate(timeout=SR.SEARCH_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                kill_tree(proc)
+                with contextlib.suppress(Exception):
+                    proc.communicate(timeout=5)
+                raise ValueError(f"the run search took longer than {SR.SEARCH_TIMEOUT_S} s") from None
+            finally:
+                self._search_proc = None
+            text = (out or b"")[:SR.MAX_OUTPUT].decode("utf-8", errors="replace")
+            if proc.returncode != 0:
+                lines = [mask(x.strip())[:MAX_LINE] for x in text.splitlines() if x.strip()]
+                err = next((f"{m.group(2)} [{m.group(1)}]" for x in lines if (m := _MF_ERROR.match(x))), "")
+                raise ValueError(err or f"Model Forensic's search exited with code {proc.returncode}: {' / '.join(lines[-3:])[:600]}")
+            return {"runs": SR.parse(text), "query": q, "limit": n, "elapsed_s": round(time.monotonic() - t0, 2)}
+        finally:
+            self._search_lock.release()
+
     def start_list(self, bridge: Bridge, run: str) -> Job:
         """``mf download RUN --list --json`` as a short job: the run's remote files, kept here for ``start_paths``. Nothing is downloaded."""
         run = R.validate_run_id(run)
@@ -539,9 +582,9 @@ class Runner:
             proc = j.proc
             if proc is not None and proc.poll() is None:
                 kill_tree(proc)
-        t = self._test_proc
-        if t is not None and t.poll() is None:
-            kill_tree(t)
+        for t in (self._test_proc, self._search_proc):
+            if t is not None and t.poll() is None:
+                kill_tree(t)
         self._clear_pid()
 
     # ------------------------------------------------------------------ the thread
@@ -562,7 +605,7 @@ class Runner:
             elif outcome == "done" and job.steps[0] == PLAN_STEP:
                 job.result = {"plan": parse_plan(list(job.lines))}
                 job.state = "done"
-            elif outcome == "done" and job.steps[0] in DOCTOR_STEPS:
+            elif outcome == "done" and job.steps[0] in (*DOCTOR_STEPS, SYNC_STEP):
                 job.state = "done"
             elif outcome == "done":
                 self._verify(job, bridge)
@@ -628,7 +671,9 @@ class Runner:
         if profile == EXPORT_STEP:
             return self._export(job)
         assert bridge.argv is not None
-        if profile in DOCTOR_STEPS:
+        if profile == SYNC_STEP:
+            argv = [*bridge.argv, "sync"]
+        elif profile in DOCTOR_STEPS:
             argv = [*bridge.argv, "doctor", *(["--live"] if profile == "doctor_live" else [])]
         elif profile == PLAN_STEP:
             argv = [*bridge.argv, "download", job.run, "--profile", R.PROFILES[job.profile][0], "--plan"]
@@ -737,7 +782,7 @@ class Runner:
 
 def job_kind(job: Job) -> str:
     """``plan``, ``list``, ``doctor`` or ``download``: how an orphaned process is named to the user."""
-    return "plan" if job.steps[0] == PLAN_STEP else "export" if job.steps[0] == EXPORT_STEP else "list" if job.steps[0] == LIST_STEP else "doctor" if job.steps[0] in DOCTOR_STEPS else "download"
+    return "plan" if job.steps[0] == PLAN_STEP else "index update" if job.steps[0] == SYNC_STEP else "export" if job.steps[0] == EXPORT_STEP else "list" if job.steps[0] == LIST_STEP else "doctor" if job.steps[0] in DOCTOR_STEPS else "download"
 
 
 def orphan_text(orphan: dict) -> str:

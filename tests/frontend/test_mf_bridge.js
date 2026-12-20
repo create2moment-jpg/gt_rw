@@ -143,7 +143,10 @@ export async function register(base) {
     /** @param {(u: string, o: any) => any} responder @param {(root: HTMLElement, ctx: any) => Promise<void>} body @param {(ctx: any) => void} [pre] */
     async function withTab(responder, body, pre) {
       const orig = globalThis.fetch;
-      globalThis.fetch = /** @type {any} */ (async (/** @type {string} */ u, /** @type {any} */ o) => responder(u, o));
+      globalThis.fetch = /** @type {any} */ (async (/** @type {string} */ u, /** @type {any} */ o) => {
+        if (u.endsWith('/search') && o && o.method === 'POST') { const r = responder(u, o); return r && r.status !== 404 ? r : jsonRes({ runs: [], query: '', elapsed_s: 0.1 }); }
+        return responder(u, o);
+      });
       const root = document.createElement('div');
       document.body.append(root);
       /** @type {any} */ const states = {};
@@ -163,6 +166,15 @@ export async function register(base) {
     }
     const wait = async (/** @type {() => boolean} */ cond) => { for (let k = 0; k < 80 && !cond(); k++) await new Promise((r) => setTimeout(r, 40)); };
     const button = (/** @type {HTMLElement} */ root, /** @type {string} */ text) => /** @type {HTMLButtonElement} */ (Array.from(root.querySelectorAll('button')).find((b) => b.textContent === text));
+    const role = (/** @type {HTMLElement} */ root, /** @type {string} */ r) => /** @type {HTMLButtonElement} */ (root.querySelector(`[data-role="${r}"]`));
+    /** Type a run id into the search box and press Enter: it becomes the selected run. @param {HTMLElement} root @param {string} id */
+    const openRun = (root, id) => {
+      const input = /** @type {HTMLInputElement} */ (root.querySelector('.mfb-run'));
+      input.value = id;
+      input.dispatchEvent(new Event('input'));
+      const again = /** @type {HTMLInputElement} */ (root.querySelector('.mfb-run'));
+      again.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    };
 
     it('without Model Forensic it says why and offers no download', async () => {
       await withTab((u) => {
@@ -172,7 +184,8 @@ export async function register(base) {
         await wait(() => (root.textContent || '').includes('not found'));
         expect(root.textContent).toContain('Model Forensic not found.');
         expect(root.textContent).toContain('set mf.path or GTDEBUG_MF_PATH');
-        expect(button(root, 'Download')).toBe(undefined);
+        expect(button(root, 'Download…')).toBe(undefined);
+        expect(role(root, 'search')).toBeNull();
         expect(root.querySelector('[data-role="setup"]') !== null).toBe(true);         // the Setup card is the fix
       });
     });
@@ -208,10 +221,9 @@ export async function register(base) {
         const input = /** @type {HTMLInputElement} */ (root.querySelector('.mfb-pathin'));
         input.value = '/data/mf_x';
         button(root, 'Use this folder').click();
-        await wait(() => rec.saves.length === 1 && !!button(root, 'Download'));
+        await wait(() => rec.saves.length === 1 && !!role(root, 'search'));
         expect(rec.saves).toEqual(['{"path":"/data/mf_x"}']);
         expect(root.textContent).toContain('Model Forensic 1.0.0rc2 found.');
-        await wait(() => (root.textContent || '').includes('the .venv of the MF folder'));
         button(root, 'Open setup')?.click();
         await wait(() => !!root.querySelector('[data-role="setup"]'));
         await wait(() => !!button(root, 'Test'));
@@ -228,9 +240,8 @@ export async function register(base) {
         await wait(() => !!root.querySelector('.mfb-pathin'));
         /** @type {HTMLInputElement} */ (root.querySelector('.mfb-pathin')).value = '/data/mf_x';
         button(root, 'Use this folder').click();
-        await wait(() => rec.saves.length === 1);
-        await wait(() => (root.textContent || '').includes('the .venv of the MF folder'));
-        button(root, 'Open setup')?.click();
+        await wait(() => rec.saves.length === 1 && !!button(root, 'Open setup'));
+        button(root, 'Open setup').click();
         await wait(() => Array.from(root.querySelectorAll('button')).some((b) => b.textContent === 'Use' && !b.disabled));
         Array.from(root.querySelectorAll('button')).find((b) => b.textContent === 'Use' && !b.disabled)?.click();
         await wait(() => rec.saves.length === 2);
@@ -279,11 +290,14 @@ export async function register(base) {
         await wait(() => !!root.querySelector('[data-role="lan"]'));
         expect(root.textContent).toContain('listens on 0.0.0.0');
         expect(root.textContent).toContain('GTWB_ALLOW_LAUNCH=1');
-        expect(button(root, 'Download').disabled).toBe(true);
+        expect(role(root, 'search').disabled).toBe(true);
+        openRun(root, 'ws1:r');
+        await wait(() => !!button(root, 'Download…'));
+        expect(button(root, 'Download…').disabled).toBe(true);
       });
     });
 
-    it('a program chosen in Setup must be confirmed: the full path is shown, Download is off until Confirm and allow', async () => {
+    it('a program chosen in Setup must be confirmed: the full path is shown, the actions are off until Confirm and allow', async () => {
       /** @type {any[]} */ const confirms = [];
       let confirmed = false;
       await withTab((u, o) => {
@@ -295,12 +309,13 @@ export async function register(base) {
       }, async (root) => {
         await wait(() => !!root.querySelector('[data-role="confirm"]'));
         expect(root.textContent).toContain('/data/mf_x/.venv/bin/mf');
-        expect(button(root, 'Download').disabled).toBe(true);
+        expect(role(root, 'search').disabled).toBe(true);
         expect(button(root, 'Check Azure sign-in').disabled).toBe(true);
         button(root, 'Confirm and allow').click();
         await wait(() => confirms.length === 1 && !root.querySelector('[data-role="confirm"]'));
         expect(confirms).toEqual(['{}']);
-        expect(button(root, 'Download').disabled).toBe(false);
+        await wait(() => !role(root, 'search').disabled);
+        expect(role(root, 'search').disabled).toBe(false);
       });
       expect(L.confirmNeeded({ needs_confirm: true, confirmed: false, program: '/x' })).toBe('/x');
       expect(L.confirmNeeded({ needs_confirm: true, confirmed: true, program: '/x' })).toBe('');
@@ -369,24 +384,24 @@ export async function register(base) {
       }, (ctx) => { ctx.tabState('mf_bridge').job = job; });
     });
 
-    it('lists downloaded runs as text, and "Use for recompute" fills the launcher checkpoint and switches to Run Control', async () => {
+    it('lists downloaded runs as text in the run list; picking one shows its files and "Use for recompute" fills the launcher checkpoint', async () => {
       await withTab((u) => {
         if (u.endsWith('/status')) return jsonRes(STATUS);
         if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
-        if (u.endsWith('/runs')) return jsonRes({ cache_dir: STATUS.cache_dir, runs: [{ ...RUN, run: 'ws1:<img src=x onerror=alert(1)>' }, RUN] });
+        if (u.endsWith('/runs')) return jsonRes({ cache_dir: STATUS.cache_dir, runs: [{ ...RUN, run: 'ws1:<img src=x onerror=alert(1)>', run_id: '<img src=x onerror=alert(1)>' }, RUN] });
         if (u.includes('/resolve?run=ws1%3Asleepy_1')) return jsonRes({ run: 'ws1:sleepy_1', ...RUN });
         return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
       }, async (root, ctx) => {
-        await wait(() => !!root.querySelector('.mfb-run-row'));
-        expect(root.querySelectorAll('.mfb-run-row').length).toBe(2);
+        await wait(() => root.querySelectorAll('.mfb-item').length === 2);
         expect(root.textContent).toContain('<img src=x onerror=alert(1)>');       // shown as text, never parsed as markup
         expect(root.querySelector('img')).toBeNull();
+        /** @type {HTMLButtonElement} */ (root.querySelector('.mfb-item[data-run="ws1:sleepy_1"]')).click();
+        await wait(() => (root.querySelector('[data-role="run-title"]')?.textContent || '') === 'ws1:sleepy_1');
         expect(root.textContent).toContain('last.ckpt');
         expect(root.textContent).toContain('config evaluate_torch_offline');
-        const use = Array.from(root.querySelectorAll('button')).filter((b) => b.textContent === 'Use for recompute')[1];
-        use.click();
+        expect(root.querySelector('.mfb-item.on')?.getAttribute('data-run')).toBe('ws1:sleepy_1');
+        button(root, 'Use for recompute').click();
         await wait(() => ctx.nav === 'launcher');
-        expect(ctx.nav).toBe('launcher');
         const ls = ctx.tabState('launcher');
         expect(ls.command).toBe('eval_capture');
         expect(ls.values.eval_capture.EVAL_CHECKPOINT_PATH).toBe(RUN.checkpoint.path);
@@ -400,16 +415,15 @@ export async function register(base) {
       checkpoints: [CK('stages/train/stage_output/checkpoints/epoch=0-step=100.ckpt', 9e7), CK('stages/train/stage_output/checkpoints/epoch=2-step=300.ckpt', 9.2e7),
         CK('stages/train/stage_output/checkpoints/last.ckpt', 9.39e7), CK('stages/train/stage_output/checkpoints/epoch=1-step=200.ckpt', 9.1e7)] };
 
-    it('the checkpoint picker lists every epoch with last.ckpt preselected, remembers the choice and "Use for recompute" / "Copy path" act on it', async () => {
-      /** @type {string[]} */ const resolved = [];
+    it('the checkpoint picker lists every epoch with last.ckpt preselected, remembers the choice and "Use for recompute" acts on it', async () => {
       await withTab((u) => {
         if (u.endsWith('/status')) return jsonRes(STATUS);
         if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
         if (u.endsWith('/runs')) return jsonRes({ cache_dir: STATUS.cache_dir, runs: [PIPE] });
-        if (u.includes('/resolve?run=')) { resolved.push(u); return jsonRes(PIPE); }
+        if (u.includes('/resolve?run=')) return jsonRes(PIPE);
         return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
       }, async (root, ctx) => {
-        await wait(() => !!root.querySelector('select.mfb-ckpt'));
+        await wait(() => !!root.querySelector('select.mfb-ckpt'));                   // the only downloaded run is selected at once
         const sel = /** @type {HTMLSelectElement} */ (root.querySelector('select.mfb-ckpt'));
         const opts = Array.from(sel.options).map((o) => o.textContent || '');
         expect(opts.length).toBe(4);
@@ -418,11 +432,12 @@ export async function register(base) {
         expect(sel.value.endsWith('/last.ckpt')).toBe(true);
         expect(root.querySelector('[data-role="ckpt-path"]')?.textContent || '').toContain('last.ckpt');
         expect(root.textContent).toContain('train = 8d3b3a73-aaaa');
+        expect(root.textContent).toContain('✓ checkpoints 4');
         sel.value = Array.from(sel.options)[1].value;
         sel.dispatchEvent(new Event('change'));
         await wait(() => (root.querySelector('[data-role="ckpt-path"]')?.textContent || '').includes('epoch=2-step=300'));
         expect(ctx.tabState('mf_bridge').ckptChoice['ws1:funny'].endsWith('epoch=2-step=300.ckpt')).toBe(true);
-        Array.from(root.querySelectorAll('button')).find((b) => b.textContent === 'Use for recompute')?.click();
+        button(root, 'Use for recompute').click();
         await wait(() => ctx.nav === 'launcher');
         expect(ctx.tabState('launcher').values.eval_capture.EVAL_CHECKPOINT_PATH.endsWith('epoch=2-step=300.ckpt')).toBe(true);
       });
@@ -440,13 +455,64 @@ export async function register(base) {
       });
     });
 
+    it('the run search: index runs are listed with status and metric, a downloaded one is marked, picking one shows it, "Update from Azure" runs mf sync', async () => {
+      /** @type {string[]} */ const posts = [];
+      const found = { runs: [{ run: 'ws1:sleepy_1', backend: 'ws1', run_id: 'sleepy_1', name: 'sleepy bread', experiment: 'sparse', status: 'Completed', user: 'me', created_at: '2026-12-01T10:00:00', metric: { name: 'NDS', value: 0.6123 } },
+        { run: 'ws1:keen_2', backend: 'ws1', run_id: 'keen_2', name: 'keen_2', experiment: 'sparse', status: 'Failed', user: 'you', created_at: '2026-12-02T10:00:00', metric: null }], query: 'sparse', elapsed_s: 0.4 };
+      await withTab((u, o) => {
+        if (u.endsWith('/status')) return jsonRes(STATUS);
+        if (u.endsWith('/search') && o && o.method === 'POST') { posts.push(`search ${o.body}`); return jsonRes(found); }
+        if (u.endsWith('/sync') && o && o.method === 'POST') { posts.push('sync'); return jsonRes({ id: 'mf-s1', run: 'index', profile: 'sync', state: 'running', finished: false, step: 1, steps: ['sync'], elapsed_s: 1, summary: {}, log: [], log_total: 0 }); }
+        if (u.includes('/downloads/mf-s1')) return jsonRes({ id: 'mf-s1', run: 'index', profile: 'sync', state: 'done', finished: true, step: 1, steps: ['sync'], elapsed_s: 2, summary: {}, log: ['indexed 2 runs'], log_total: 1 });
+        if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
+        if (u.endsWith('/runs')) return jsonRes({ cache_dir: STATUS.cache_dir, runs: [RUN] });
+        return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
+      }, async (root) => {
+        await wait(() => posts.length === 1 && root.querySelectorAll('.mfb-item').length === 3);
+        expect(posts[0]).toBe('search {"query":""}');                                    // the newest runs when the tab opens
+        const keen = /** @type {HTMLElement} */ (root.querySelector('.mfb-item[data-run="ws1:keen_2"]'));
+        expect(keen.textContent).toContain('failed');
+        const sleepy = Array.from(root.querySelectorAll('.mfb-item[data-run="ws1:sleepy_1"]'));
+        expect(sleepy.length).toBe(2);                                                   // on this machine, and in the index marked as downloaded
+        expect(sleepy[1].textContent).toContain('NDS 0.612');
+        expect(sleepy[1].textContent).toContain('✓ checkpoint');
+        keen.click();
+        await wait(() => (root.querySelector('[data-role="run-title"]')?.textContent || '') === 'ws1:keen_2');
+        expect(root.textContent).toContain('Nothing of this run is downloaded yet.');
+        expect(!!button(root, 'Download…')).toBe(true);
+        const input = /** @type {HTMLInputElement} */ (root.querySelector('.mfb-run'));
+        input.value = 'sparse';
+        role(root, 'search').click();
+        await wait(() => posts.length === 2);
+        expect(posts[1]).toBe('search {"query":"sparse"}');
+        await wait(() => !role(root, 'sync').disabled);
+        role(root, 'sync').click();
+        await wait(() => posts.length === 4);
+        expect(posts[2]).toBe('sync');
+        expect(posts[3]).toBe('search {"query":"sparse"}');                             // a finished index update searches again
+      }, (ctx) => { ctx.tabState('mf_bridge').pollMs = 20; });
+    });
+
+    it('a failed search says why in the list', async () => {
+      await withTab((u, o) => {
+        if (u.endsWith('/status')) return jsonRes(STATUS);
+        if (u.endsWith('/search') && o && o.method === 'POST') return jsonRes({ error: { code: 'bad_request', message: 'not signed in [auth]' } }, 400);
+        if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
+        if (u.endsWith('/runs')) return jsonRes({ cache_dir: '', runs: [] });
+        return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
+      }, async (root) => {
+        await wait(() => !!root.querySelector('[data-role="search-error"]'));
+        expect(root.querySelector('[data-role="search-error"]')?.textContent).toContain('not signed in [auth]');
+      });
+    });
+
     const F = (/** @type {string} */ path, /** @type {string} */ stage, /** @type {number} */ size, /** @type {any} */ x = {}) => ({ path, ref: `ws1:r-${stage}::${path}`, stage, size, kind: 'x', cached: false, ...x });
     const CKP = 'stage_output/checkpoints/';
     const FILES = [F('user_logs/std_log.txt', 'train', 9), F(`${CKP}epoch=0-step=100.ckpt`, 'train', 4e7), F(`${CKP}epoch=2-step=300.ckpt`, 'train', 4e7, { cached: true }), F(`${CKP}last.ckpt`, 'train', 4.1e7),
       F('stage_output/summaries/train/composed_config.yaml', 'train', 500), F(`${CKP}last.ckpt`, 'evaluate', 4.1e7), F('stage_output/summaries/eval/composed_config.yaml', 'evaluate', 500)];
     const listJob = (/** @type {any} */ x = {}) => ({ id: 'mf-l1', run: 'ws1:r', profile: 'list', state: 'done', finished: true, step: 1, steps: ['list'], elapsed_s: 1, summary: {}, log: [], log_total: 0, result: { listed: FILES.length, total: FILES.length, truncated: false }, ...x });
 
-    it('"Choose files" lists the run, preselects last.ckpt and the training config, and "Download selected" sends exactly the ticked addresses', async () => {
+    it('"Download…" only lists the run: last.ckpt and the training config are preselected; nothing is downloaded until Download is pressed, which sends exactly the ticked files', async () => {
       /** @type {string[]} */ const posts = [];
       await withTab((u, o) => {
         if (u.endsWith('/status')) return jsonRes({ ...STATUS, single_file: true });
@@ -454,15 +520,19 @@ export async function register(base) {
         if (u.includes('/downloads/mf-l1')) return jsonRes(listJob());
         if (u.includes('/files?run=')) return jsonRes({ run: 'ws1:r', files: FILES, total: FILES.length, truncated: false });
         if (u.endsWith('/download_files') && o && o.method === 'POST') { posts.push(`get ${o.body}`); return jsonRes({ ...listJob(), id: 'mf-d1', profile: 'paths', steps: ['paths'], state: 'running', finished: false, paths: JSON.parse(o.body).paths }); }
+        if (u.endsWith('/downloads') && o && o.method === 'POST') { posts.push(`profile ${o.body}`); return jsonRes({}); }
         if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
         if (u.endsWith('/runs')) return jsonRes({ cache_dir: '', runs: [] });
         return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
       }, async (root) => {
-        await wait(() => !!button(root, 'Choose files…'));
-        /** @type {HTMLInputElement} */ (root.querySelector('.mfb-run')).value = 'ws1:r';
-        button(root, 'Choose files…').click();
-        await wait(() => !!root.querySelector('[data-role="download-selected"]'));
-        expect(posts).toEqual(['list {"run_id":"ws1:r"}']);
+        await wait(() => !!root.querySelector('.mfb-run'));
+        openRun(root, 'ws1:r');
+        await wait(() => !!button(root, 'Download…'));
+        button(root, 'Download…').click();
+        await wait(() => !!role(root, 'download-selected'));
+        expect(posts).toEqual(['list {"run_id":"ws1:r"}']);                               // listed only: nothing downloaded yet
+        await new Promise((r) => setTimeout(r, 150));
+        expect(posts.length).toBe(1);
         expect(root.querySelector('[data-role="preselect-note"]')?.textContent).toContain('last.ckpt and the training composed_config.yaml');
         const stages = Array.from(root.querySelectorAll('.mfb-stage')).map((el) => /** @type {HTMLElement} */ (el).dataset.stage);
         expect(stages).toEqual(['train', 'evaluate']);
@@ -475,50 +545,66 @@ export async function register(base) {
         expect((train.textContent || '').includes('std_log')).toBe(false);                       // other files only via the filter
         const boxes = Array.from(root.querySelectorAll('.mfb-file input')).map((b) => /** @type {HTMLInputElement} */ (b).checked);
         expect(boxes.filter(Boolean).length).toBe(2);
-        expect(root.querySelector('[data-role="picked"]')?.textContent).toContain('2 file(s)');
-        button(root, 'Download selected').click();
+        expect(role(root, 'picked').textContent).toContain('2 file(s)');
+        expect(role(root, 'download-selected').textContent).toBe('Download');
+        role(root, 'download-selected').click();
         await wait(() => posts.length === 2);
         expect(posts[1]).toBe('get {"run_id":"ws1:r","paths":["ws1:r-train::stage_output/checkpoints/last.ckpt","ws1:r-train::stage_output/summaries/train/composed_config.yaml"]}');
       }, (ctx) => { ctx.tabState('mf_bridge').pollMs = 30; });
     });
 
-    it('"Download last.ckpt + configs" lists, then downloads the preselection without asking again', async () => {
+    it('"All checkpoints + configs" ticks every checkpoint and config; up to 50 files they go as single files, beyond that as the whole-run download', async () => {
       /** @type {string[]} */ const posts = [];
+      let files = FILES;
       await withTab((u, o) => {
         if (u.endsWith('/status')) return jsonRes(STATUS);
         if (u.endsWith('/list') && o && o.method === 'POST') return jsonRes(listJob({ state: 'running', finished: false }));
         if (u.includes('/downloads/mf-l1')) return jsonRes(listJob());
-        if (u.includes('/files?run=')) return jsonRes({ run: 'ws1:r', files: FILES, total: FILES.length, truncated: false });
-        if (u.endsWith('/download_files') && o && o.method === 'POST') { posts.push(o.body); return jsonRes({ ...listJob(), id: 'mf-d1', steps: ['paths'], state: 'running', finished: false, paths: [] }); }
+        if (u.includes('/files?run=')) return jsonRes({ run: 'ws1:r', files, total: files.length, truncated: false });
+        if (u.endsWith('/download_files') && o && o.method === 'POST') { posts.push(`get ${JSON.parse(o.body).paths.length}`); return jsonRes({ ...listJob(), id: 'mf-d1', steps: ['paths'], state: 'done', finished: true, paths: [] }); }
+        if (u.endsWith('/downloads') && o && o.method === 'POST') { posts.push(`profile ${o.body}`); return jsonRes({ ...listJob(), id: 'mf-d2', profile: 'both', steps: ['checkpoint_only', 'configs'], state: 'running', finished: false }); }
         if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
         if (u.endsWith('/runs')) return jsonRes({ cache_dir: '', runs: [] });
         return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
       }, async (root) => {
-        await wait(() => !!button(root, 'Download last.ckpt + configs'));
-        /** @type {HTMLInputElement} */ (root.querySelector('.mfb-run')).value = 'ws1:r';
-        button(root, 'Download last.ckpt + configs').click();
+        await wait(() => !!root.querySelector('.mfb-run'));
+        openRun(root, 'ws1:r');
+        await wait(() => !!button(root, 'Download…'));
+        button(root, 'Download…').click();
+        await wait(() => !!role(root, 'select-all'));
+        role(root, 'select-all').click();
+        await wait(() => (role(root, 'picked').textContent || '').startsWith('6 file(s)'));
+        role(root, 'download-selected').click();
         await wait(() => posts.length === 1);
-        expect(JSON.parse(posts[0]).paths.length).toBe(2);
-        expect(JSON.parse(posts[0]).paths[0].endsWith('last.ckpt')).toBe(true);
+        expect(posts[0]).toBe('get 6');
+        // a run with 60 checkpoints: more than one single-file request may carry
+        files = Array.from({ length: 60 }, (_, k) => F(`${CKP}epoch=${k}-step=${k * 10}.ckpt`, 'train', 1e6));
+        await wait(() => !!button(root, 'Download…') && !button(root, 'Download…').disabled);
+        button(root, 'Download…').click();
+        await wait(() => !!role(root, 'select-all'));
+        role(root, 'select-all').click();
+        await wait(() => (role(root, 'picked').textContent || '').startsWith('60 file(s)'));
+        expect(role(root, 'download-selected').disabled).toBe(false);
+        role(root, 'download-selected').click();
+        await wait(() => posts.length === 2);
+        expect(posts[1]).toBe('profile {"run_id":"ws1:r","profile":"both"}');
       }, (ctx) => { ctx.tabState('mf_bridge').pollMs = 30; });
     });
 
-    it('with a Model Forensic that has no single-file download the file buttons are off and say what to do; profiles stay on', async () => {
+    it('with a Model Forensic that has no single-file download the Download… button is off and says what to do', async () => {
       await withTab((u) => {
         if (u.endsWith('/status')) return jsonRes({ ...STATUS, single_file: false });
         if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
         if (u.endsWith('/runs')) return jsonRes({ cache_dir: '', runs: [] });
         return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
       }, async (root) => {
-        await wait(() => !!button(root, 'Choose files…'));
-        expect(button(root, 'Choose files…').disabled).toBe(true);
-        expect(button(root, 'Download last.ckpt + configs').disabled).toBe(true);
-        expect(button(root, 'Download').disabled).toBe(false);
-        expect(root.querySelector('[data-role="old-mf"]')?.textContent).toContain('needs `mf download --path`');
-      });
+        await wait(() => !!button(root, 'Download…'));
+        expect(button(root, 'Download…').disabled).toBe(true);
+        expect(role(root, 'old-mf').textContent).toContain('needs `mf download --path`');
+      }, (ctx) => { ctx.tabState('mf_bridge').sel = 'ws1:r'; });
     });
 
-    it('an empty "Downloaded runs" offers the folder Model Forensic last wrote to, and "Use this folder" saves it as the download folder', async () => {
+    it('an empty download folder offers the folder Model Forensic last wrote to, and "Use MF\'s folder" saves it as the download folder', async () => {
       /** @type {string[]} */ const saved = [];
       await withTab((u, o) => {
         if (u.endsWith('/status')) return jsonRes({ ...STATUS, mf_wrote_to: '/data/mf/.mf/other/artifacts' });
@@ -540,7 +626,7 @@ export async function register(base) {
     EXP_RUN.checkpoint = EXP_RUN.checkpoints[0];
     const expJob = (/** @type {any} */ ex, /** @type {any} */ x = {}) => ({ id: 'mf-x1', run: 'ws1:keen_1', profile: 'export', state: 'done', finished: true, step: 1, steps: ['export'], elapsed_s: 1, summary: {}, log: [], log_total: 0, paths: [], result: { export: ex }, ...x });
 
-    it('"Export to checkpoint folder" places the selected checkpoint; a clash asks Replace / Keep both; the exported path is offered for recompute', async () => {
+    it('"Place in checkpoint folder" places the selected checkpoint; a clash asks Replace / Keep both; the placed path is offered for recompute', async () => {
       /** @type {string[]} */ const posts = [];
       let n = 0;
       await withTab((u, o) => {
@@ -550,30 +636,31 @@ export async function register(base) {
           n++;
           const how = JSON.parse(o.body).on_conflict;
           return jsonRes(how === 'ask' ? expJob({ state: 'clash', name: 'keen_1_last.ckpt', target: '/home/u/ckpts/keen_1_last.ckpt', size: 9e7, existing_size: 5, why: 'another file with this name' })
-            : expJob({ state: 'placed', name: 'keen_1_last.ckpt', target: '/home/u/ckpts/keen_1_last.ckpt', how: 'copy', size: 9e7 }));
+            : expJob({ state: 'placed', name: 'keen_1_last.ckpt', target: '/home/u/ckpts/keen_1_last.ckpt', how: 'link', size: 9e7 }));
         }
         if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
         if (u.endsWith('/runs')) return jsonRes({ cache_dir: STATUS.cache_dir, runs: [EXP_RUN] });
         if (u.includes('/resolve?run=')) return jsonRes(EXP_RUN);
         return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
       }, async (root, ctx) => {
-        await wait(() => !!root.querySelector('[data-role="export"]'));
-        /** @type {HTMLButtonElement} */ (root.querySelector('[data-role="export"]')).click();
-        await wait(() => !!root.querySelector('[data-role="clash"]'));
+        await wait(() => !!role(root, 'export'));
+        role(root, 'export').click();
+        await wait(() => !!role(root, 'clash'));
         expect(posts[0]).toBe('{"run_id":"ws1:keen_1","path":"/mf/art/runs/ws1/keen_1/stages/train/stage_output/checkpoints/last.ckpt","on_conflict":"ask"}');
-        expect(root.querySelector('[data-role="clash"]')?.textContent).toContain('keen_1_last.ckpt');
+        expect(role(root, 'clash').textContent).toContain('keen_1_last.ckpt');
         button(root, 'Replace').click();
-        await wait(() => !!root.querySelector('[data-role="exported"]'));
+        await wait(() => !!role(root, 'exported'));
         expect(JSON.parse(posts[1]).on_conflict).toBe('replace');
-        expect(root.querySelector('[data-role="exported"]')?.textContent).toContain('/home/u/ckpts/keen_1_last.ckpt');
-        /** @type {HTMLButtonElement} */ (root.querySelector('[data-role="use-exported"]')).click();
+        expect(role(root, 'exported').textContent).toContain('/home/u/ckpts/keen_1_last.ckpt');
+        expect(root.textContent).toContain('a link to Model Forensic\'s copy');
+        role(root, 'use-exported').click();
         await wait(() => ctx.nav === 'launcher');
         expect(ctx.tabState('launcher').values.eval_capture.EVAL_CHECKPOINT_PATH).toBe('/home/u/ckpts/keen_1_last.ckpt');
         expect(n).toBe(2);
       }, (ctx) => { ctx.tabState('mf_bridge').pollMs = 30; });
     });
 
-    it('without a checkpoint folder there is no export button and the quick button keeps its old name', async () => {
+    it('without a checkpoint folder there is no place button and no place option', async () => {
       await withTab((u) => {
         if (u.endsWith('/status')) return jsonRes(STATUS);
         if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
@@ -581,12 +668,13 @@ export async function register(base) {
         return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
       }, async (root) => {
         await wait(() => !!button(root, 'Use for recompute'));
-        expect(root.querySelector('[data-role="export"]')).toBeNull();
-        expect(!!button(root, 'Download last.ckpt + configs')).toBe(true);
+        expect(role(root, 'export')).toBeNull();
+        expect(role(root, 'place-after')).toBeNull();
+        expect(!!button(root, 'Download…')).toBe(true);
       });
     });
 
-    it('"Download last.ckpt → checkpoint folder" lists, downloads the two files, then exports the checkpoint of that name and stage', async () => {
+    it('with a checkpoint folder, Download then places the downloaded checkpoint of that name and stage there', async () => {
       /** @type {string[]} */ const posts = [];
       const files = [F(`${CKP}last.ckpt`, 'train', 9e7), F(`${CKP}last.ckpt`, 'evaluate', 9e7), F('stage_output/summaries/train/composed_config.yaml', 'train', 500)];
       const dl = { id: 'mf-d1', run: 'ws1:keen_1', profile: 'paths', state: 'done', finished: true, step: 1, steps: ['paths'], elapsed_s: 1, summary: { files: 2 }, log: [], log_total: 0,
@@ -600,44 +688,23 @@ export async function register(base) {
         if (u.includes('/files?run=')) return jsonRes({ run: 'ws1:keen_1', files, total: 3, truncated: false });
         if (u.endsWith('/download_files') && o && o.method === 'POST') { posts.push(`dl ${o.body}`); return jsonRes({ ...dl, state: 'running', finished: false }); }
         if (u.includes('/downloads/mf-d1')) return jsonRes(dl);
-        if (u.endsWith('/export') && o && o.method === 'POST') { posts.push(`ex ${o.body}`); return jsonRes(expJob({ state: 'placed', name: 'keen_1_last.ckpt', target: '/home/u/ckpts/keen_1_last.ckpt', how: 'copy', size: 9e7 })); }
+        if (u.endsWith('/export') && o && o.method === 'POST') { posts.push(`ex ${o.body}`); return jsonRes(expJob({ state: 'placed', name: 'keen_1_last.ckpt', target: '/home/u/ckpts/keen_1_last.ckpt', how: 'link', size: 9e7 })); }
         if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
         if (u.endsWith('/runs')) return jsonRes({ cache_dir: '', runs: [] });
         return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
       }, async (root) => {
-        await wait(() => !!button(root, 'Download last.ckpt → checkpoint folder'));
-        /** @type {HTMLInputElement} */ (root.querySelector('.mfb-run')).value = 'ws1:keen_1';
-        button(root, 'Download last.ckpt → checkpoint folder').click();
+        await wait(() => !!root.querySelector('.mfb-run'));
+        openRun(root, 'ws1:keen_1');
+        await wait(() => !!button(root, 'Download…'));
+        button(root, 'Download…').click();
+        await wait(() => !!role(root, 'place-after'));
+        expect(/** @type {HTMLInputElement} */ (/** @type {any} */ (role(root, 'place-after'))).checked).toBe(true);
+        role(root, 'download-selected').click();
         await wait(() => posts.length === 2);
         expect(posts[0].startsWith('dl ')).toBe(true);
         expect(JSON.parse(posts[0].slice(3)).paths.length).toBe(2);
         expect(posts[1]).toBe('ex {"run_id":"ws1:keen_1","path":"/mf/art/runs/ws1/keen_1/train/last.ckpt","on_conflict":"ask"}');
       }, (ctx) => { ctx.tabState('mf_bridge').pollMs = 30; });
-    });
-
-    it('"What will it fetch?" runs the plan job and shows files and size per profile; Download stays a separate action', async () => {
-      /** @type {string[]} */ const posts = [];
-      const done = { id: 'mf-9', run: 'ws1:r1', profile: 'both', state: 'done', finished: true, step: 1, steps: ['plan'], elapsed_s: 2, summary: {}, log: ['  checkpoint_only 21 files 2012.3 MB cached 3'], log_total: 1,
-        result: { plan: [{ profile: 'checkpoint_only', files: 21, bytes: 2012300000, unknown_size: 0, cached: 3 }, { profile: 'configs', files: 2, bytes: 100000, unknown_size: 1, cached: 0 }, { profile: 'logs', files: 9, bytes: 5, unknown_size: 0, cached: 0 }] } };
-      await withTab((u, o) => {
-        if (u.endsWith('/status')) return jsonRes(STATUS);
-        if (u.endsWith('/plan') && o && o.method === 'POST') { posts.push(`plan ${o.body}`); return jsonRes({ ...done, state: 'running', finished: false }); }
-        if (u.endsWith('/downloads') && o && o.method === 'POST') { posts.push('download'); return jsonRes(done); }
-        if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
-        if (u.includes('/downloads/mf-9')) return jsonRes(done);
-        if (u.endsWith('/runs')) return jsonRes({ cache_dir: '', runs: [] });
-        return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
-      }, async (root) => {
-        await wait(() => !!button(root, 'What will it fetch?'));
-        /** @type {HTMLInputElement} */ (root.querySelector('.mfb-run')).value = 'ws1:r1';
-        button(root, 'What will it fetch?').click();
-        await wait(() => !!root.querySelector('[data-role="plan-result"]'));
-        const txt = root.querySelector('[data-role="plan-result"]')?.textContent || '';
-        expect(txt).toContain('checkpoint_only: 21 file(s), 2.0 GB, 3 already cached');
-        expect(txt).toContain('configs: 2 file(s), 100 kB (+1 of unknown size)');
-        expect(txt.includes('logs')).toBe(false);                        // only the profiles of this choice
-        expect(posts).toEqual(['plan {"run_id":"ws1:r1","profile":"both"}']);
-      });
     });
 
     it('a download that ends with failed files offers "Retry failed files", which starts the same download again', async () => {
@@ -662,55 +729,45 @@ export async function register(base) {
       }, (ctx) => { ctx.tabState('mf_bridge').job = job; });
     });
 
-    it('rejects a bad run id before any request, then starts a job, follows it and refreshes the list when it ends', async () => {
-      /** @type {string[]} */ const posts = [];
-      let polls = 0;
+    it('a bad run id is never offered as a run; a finished download refreshes the downloaded runs', async () => {
       let runsCalls = 0;
-      await withTab((u, o) => {
+      await withTab((u) => {
         if (u.endsWith('/status')) return jsonRes(STATUS);
-        if (u.endsWith('/downloads') && o && o.method === 'POST') { posts.push(o.body); return jsonRes({ id: 'mf-1', run: 'ws1:r1', state: 'running', finished: false, step: 1, steps: ['checkpoint_only', 'configs'], elapsed_s: 1, log: [], log_total: 0, summary: {} }); }
         if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
-        if (u.includes('/downloads/mf-1')) {
-          polls++;
-          return jsonRes({ id: 'mf-1', run: 'ws1:r1', state: 'done', finished: true, step: 2, steps: ['checkpoint_only', 'configs'], elapsed_s: 4, summary: { files: 3, cached: 0 }, log: ['3 files (0 already cached, 0 failed)'], log_total: 1 });
-        }
+        if (u.includes('/downloads/mf-1')) return jsonRes({ id: 'mf-1', run: 'ws1:r1', state: 'done', finished: true, step: 2, steps: ['checkpoint_only', 'configs'], elapsed_s: 4, summary: { files: 3, cached: 0 }, log: ['3 files (0 already cached, 0 failed)'], log_total: 1 });
         if (u.endsWith('/runs')) { runsCalls++; return jsonRes({ cache_dir: STATUS.cache_dir, runs: runsCalls > 1 ? [RUN] : [] }); }
         return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
       }, async (root) => {
-        await wait(() => !!button(root, 'Download'));
+        await wait(() => !!root.querySelector('.mfb-run'));
         const input = /** @type {HTMLInputElement} */ (root.querySelector('.mfb-run'));
         input.value = '-rf';
-        button(root, 'Download').click();
-        await wait(() => (root.querySelector('.mfb-problem')?.textContent || '') !== '');
-        expect(root.querySelector('.mfb-problem')?.textContent).toContain('letters, digits');
-        expect(posts.length).toBe(0);
-        input.value = 'ws1:r1';
-        button(root, 'Download').click();
-        await wait(() => (root.textContent || '').includes('3 files (0 already cached'));
-        expect(posts).toEqual(['{"run_id":"ws1:r1","profile":"both"}']);
-        expect(polls).toBeGreaterThan(0);
-        expect(root.textContent).toContain('ws1:r1: finished');
+        input.dispatchEvent(new Event('input'));
+        expect(root.querySelector('.mfb-item-open')).toBeNull();
+        const again = /** @type {HTMLInputElement} */ (root.querySelector('.mfb-run'));
+        again.value = 'ws1:r1';
+        again.dispatchEvent(new Event('input'));
+        expect(root.querySelector('.mfb-item-open')?.getAttribute('data-run')).toBe('ws1:r1');
+        await wait(() => (root.textContent || '').includes('ws1:r1: finished'));
+        await wait(() => runsCalls > 1 && !!root.querySelector('.mfb-item[data-run="ws1:sleepy_1"]'));
         expect((root.textContent || '').includes('null')).toBe(false);          // an empty slot never shows as the text "null"
-        await wait(() => !!root.querySelector('.mfb-run-row'));
-        expect(root.querySelectorAll('.mfb-run-row').length).toBe(1);
-      });
+        expect(runsCalls).toBeGreaterThan(1);
+      }, (ctx) => { ctx.tabState('mf_bridge').job = { id: 'mf-1', run: 'ws1:r1', state: 'running', finished: false, step: 1, steps: ['checkpoint_only', 'configs'], elapsed_s: 1, log: [], log_total: 0, summary: {} }; ctx.tabState('mf_bridge').pollMs = 20; });
     });
 
-    it('shows the backend message of a refused or failed download', async () => {
+    it('shows the backend message of a refused download', async () => {
       await withTab((u, o) => {
         if (u.endsWith('/status')) return jsonRes(STATUS);
-        if (u.endsWith('/downloads') && o && o.method === 'POST') return jsonRes({ error: { code: 'bad_request', message: 'a download is already running (ws1:x, job mf-9)' } }, 400);
+        if (u.endsWith('/list') && o && o.method === 'POST') return jsonRes({ error: { code: 'conflict', message: 'a download is already running (ws1:x, job mf-9)' } }, 409);
         if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
         if (u.endsWith('/runs')) return jsonRes({ cache_dir: '', runs: [] });
         return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
       }, async (root) => {
-        await wait(() => !!button(root, 'Download'));
-        /** @type {HTMLInputElement} */ (root.querySelector('.mfb-run')).value = 'abc';
-        button(root, 'Download').click();
+        await wait(() => !!button(root, 'Download…'));
+        button(root, 'Download…').click();
         await wait(() => (root.querySelector('.mfb-problem')?.textContent || '') !== '');
         expect(root.querySelector('.mfb-problem')?.textContent).toContain('a download is already running');
-        expect(button(root, 'Download').disabled).toBe(false);
-      });
+        expect(button(root, 'Download…').disabled).toBe(false);
+      }, (ctx) => { ctx.tabState('mf_bridge').sel = 'abc'; });
     });
 
     it('follows a download that is already running when the tab opens', async () => {
@@ -724,50 +781,42 @@ export async function register(base) {
         await wait(() => (root.textContent || '').includes('ws1:busy: downloading'));
         expect(root.textContent).toContain('1 min 10 s');
         expect(root.textContent).toContain('starting');
-        expect(button(root, 'Download').disabled).toBe(true);
+        expect(button(root, 'Download…').disabled).toBe(true);
         expect(button(root, 'Cancel').disabled).toBe(false);
-      });
+      }, (ctx) => { ctx.tabState('mf_bridge').sel = 'ws1:other'; });
     });
 
-    it('a failed poll is retried and never marks the job finished; after the retries it says contact was lost and offers "Check again"', async () => {
+    it('a failed poll is retried and never marks the job finished; after the retries it says contact was lost', async () => {
       let polls = 0;
-      await withTab((u, o) => {
+      await withTab((u) => {
         if (u.endsWith('/status')) return jsonRes(STATUS);
-        if (u.endsWith('/downloads') && o && o.method === 'POST') return jsonRes({ id: 'mf-2', run: 'ws1:r2', state: 'running', finished: false, step: 1, steps: ['configs'], elapsed_s: 1, log: [], log_total: 0, summary: {} });
         if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
         if (u.includes('/downloads/mf-2')) {
           polls++;
           if (polls <= 2) return jsonRes({ error: { code: 'internal_error', message: 'hiccup' } }, 500);
-          if (polls === 3) return jsonRes({ id: 'mf-2', run: 'ws1:r2', state: 'done', finished: true, step: 1, steps: ['configs'], elapsed_s: 5, summary: { files: 1, cached: 0 }, log: ['ok'], log_total: 1 });
+          return jsonRes({ id: 'mf-2', run: 'ws1:r2', state: 'done', finished: true, step: 1, steps: ['configs'], elapsed_s: 5, summary: { files: 1, cached: 0 }, log: ['ok'], log_total: 1 });
         }
         if (u.endsWith('/runs')) return jsonRes({ cache_dir: '', runs: [] });
         return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
       }, async (root) => {
-        await wait(() => !!button(root, 'Download'));
-        /** @type {HTMLInputElement} */ (root.querySelector('.mfb-run')).value = 'ws1:r2';
-        button(root, 'Download').click();
         await wait(() => (root.textContent || '').includes('ws1:r2: finished'));
         expect(root.textContent).toContain('ws1:r2: finished');
         expect(polls).toBe(3);
-      }, (ctx) => { ctx.tabState('mf_bridge').pollMs = 15; });
+      }, (ctx) => { ctx.tabState('mf_bridge').job = { id: 'mf-2', run: 'ws1:r2', state: 'running', finished: false, step: 1, steps: ['configs'], elapsed_s: 1, log: [], log_total: 0, summary: {} }; ctx.tabState('mf_bridge').pollMs = 15; });
       let calls = 0;
-      await withTab((u, o) => {
+      await withTab((u) => {
         if (u.endsWith('/status')) return jsonRes(STATUS);
-        if (u.endsWith('/downloads') && o && o.method === 'POST') return jsonRes({ id: 'mf-3', run: 'ws1:r3', state: 'running', finished: false, step: 1, steps: ['configs'], elapsed_s: 1, log: [], log_total: 0, summary: {} });
         if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
         if (u.includes('/downloads/mf-3')) { calls++; return jsonRes({ error: { code: 'internal_error', message: 'backend down' } }, 500); }
         if (u.endsWith('/runs')) return jsonRes({ cache_dir: '', runs: [] });
         return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
       }, async (root) => {
-        await wait(() => !!button(root, 'Download'));
-        /** @type {HTMLInputElement} */ (root.querySelector('.mfb-run')).value = 'ws1:r3';
-        button(root, 'Download').click();
         await wait(() => (root.textContent || '').includes('Lost contact'));
         expect(root.textContent).toContain('Lost contact with the backend (backend down)');
         expect(root.textContent).toContain('ws1:r3: downloading');          // still shown as running: only the backend can say it ended
         expect(button(root, 'Cancel').disabled).toBe(false);
-        expect(calls).toBe(5);
-      }, (ctx) => { ctx.tabState('mf_bridge').pollMs = 15; });
+        expect(calls).toBe(6);                                              // the first look when the tab opens, then 5 polls
+      }, (ctx) => { ctx.tabState('mf_bridge').job = { id: 'mf-3', run: 'ws1:r3', state: 'running', finished: false, step: 1, steps: ['configs'], elapsed_s: 1, log: [], log_total: 0, summary: {} }; ctx.tabState('mf_bridge').pollMs = 15; });
     });
 
     it('an unverifiable process is a note without a Kill button', () => {
@@ -793,6 +842,21 @@ export async function register(base) {
         expect(killed).toBe(1);
         expect((root.textContent || '').includes('process 4242')).toBe(false);
       });
+    });
+
+    it('run list logic: a bare id picks the downloaded run, sameRun matches bare and full ids, a typed unknown id is offered', () => {
+      const doc = { runs: [RUN] };
+      expect(L.runKey('sleepy_1', doc)).toBe('ws1:sleepy_1');
+      expect(L.runKey('other', doc)).toBe('other');
+      expect(L.sameRun('ws1:a', 'a')).toBe(true);
+      expect(L.sameRun('ws1:a', 'ws2:a')).toBe(false);
+      expect(L.sameRun('', 'a')).toBe(false);
+      const l = L.runList(doc, { runs: [{ run: 'ws1:sleepy_1', run_id: 'sleepy_1', backend: 'ws1', status: 'Completed' }] }, '');
+      expect(l.local.length).toBe(1);
+      expect(l.remote[0].local).toBe(true);
+      expect(L.runList(doc, null, 'ws9:new_run').open).toBe('ws9:new_run');
+      expect(L.runList(doc, null, 'sleepy_1').open).toBe('');
+      expect(L.runList(doc, null, 'a b').open).toBe('');
     });
   });
 

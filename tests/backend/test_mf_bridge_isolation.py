@@ -24,7 +24,7 @@ FRONT = os.path.join(WS, "frontend", "js", "tabs", "ext")
 ALLOWED_IMPORTERS = {os.path.join(BACKEND, "ext", "mf_bridge.py"), os.path.join(BACKEND, "ext", "storage.py")}   # storage: lazy, optional, read-only (decision 0011)
 # files outside the package that may MENTION mf_bridge (the extension registry, the settings registry)
 ALLOWED_MENTIONS = {"ext/mf_bridge.py", "ext/storage.py", "ext/__init__.py", "ext/_origin.py", "settings/registry.py"}   # _origin.py: a docstring
-SIBLINGS = {"", "discovery", "runs", "runner", "settings", "mask", "venv", "export"}
+SIBLINGS = {"", "discovery", "runs", "runner", "settings", "mask", "venv", "export", "search"}
 MF_ROOTS = ("model_forensic", "model_forensic_pipeline_v2", "mf")
 FRONT_FILES = ("mf_bridge.js", "mf_bridge_logic.js", "mf_bridge_api.js")
 
@@ -140,8 +140,13 @@ def test_no_shell_no_system_call_and_no_other_subcommand():
     assert runner.count('*bridge.argv, "download"') == 4 and 'shell=False' in runner and runner.count("subprocess.Popen(") == 1      # the download, its --plan, --list and --path
     # setup addendum: besides "download", only "doctor [--live]" (a job) and "--help" (the Test button) are ever run
     assert runner.count('*bridge.argv, "doctor"') == 1 and runner.count("subprocess.Popen(") == 1
-    for sub in ("serve", "cache-clear", "sync", "init"):
-        assert f'"{sub}"' not in runner
+    # the run index: "sync" (a job) and "search" (search.py, its query always after "--", so it can never be an option)
+    assert runner.count('[*bridge.argv, "sync"]') == 1 and runner.count('"sync"') == 2       # SYNC_STEP and the argv
+    with open(os.path.join(PKG, "search.py"), encoding="utf-8") as fh:
+        search = fh.read()
+    assert '[*program, "search", "--limit", str(limit), "--json", "--", query]' in search and "subprocess" not in search
+    for sub in ("serve", "cache-clear", "init"):
+        assert f'"{sub}"' not in runner and f'"{sub}"' not in search
 
 
 def test_process_starts_are_pinned_to_two_call_sites_and_three_argument_shapes():
@@ -149,7 +154,8 @@ def test_process_starts_are_pinned_to_two_call_sites_and_three_argument_shapes()
     ``--help``, ``--live`` only in the doctor argv; setup.py, discovery.py and the extension never import subprocess."""
     with open(os.path.join(PKG, "runner.py"), encoding="utf-8") as fh:
         runner = fh.read()
-    assert runner.count("_popen(") - runner.count("def _popen(") == 2
+    assert runner.count("_popen(") - runner.count("def _popen(") == 3                        # a job step, the one-shot Test, the run search
+    assert "_popen(SR.argv_for(bridge.argv, q, n), bridge.path)" in runner
     # "What will it fetch?": exactly this argv, and it can never download (no --yes, no profile written into it that is not validated)
     assert runner.count('"--plan"') == 1
     assert '[*bridge.argv, "download", job.run, "--profile", R.PROFILES[job.profile][0], "--plan"]' in runner

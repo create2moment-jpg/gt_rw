@@ -99,6 +99,12 @@ export class MfBridgeApi {
   /** "What will it fetch?": mf download --plan as a short job (nothing is downloaded). @param {string} runId @param {string} profile */
   plan(runId, profile) { return this.req('POST', 'plan', { run_id: runId, profile }); }
 
+  /** Find runs in Model Forensic's index (mf search; no job). @param {string} query @param {number} [limit] @param {AbortSignal} [signal] */
+  search(query, limit, signal) { return this.req('POST', 'search', limit ? { query, limit } : { query }, signal); }
+
+  /** mf sync as a job: update Model Forensic's run index from Azure ML. */
+  sync() { return this.req('POST', 'sync', {}); }
+
   /** mf doctor (--live) as a job. @param {boolean} [live] */
   doctor(live = true) { return this.req('POST', 'doctor', { live }); }
 }

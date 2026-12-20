@@ -31,6 +31,9 @@ Routes (/api/x/mf_bridge/...):
                                   nothing is downloaded); same gate, confirmation and single slot as a download
   POST  doctor                    {live?: bool}: run 'mf doctor [--live]' as a job (log in the tab); same single slot as a download
                                   (every setup route needs the launch gate, GET ones too; they are JSON-only like the other POSTs)
+  POST  search                    {query?, limit?}: run 'mf search --limit N --json -- QUERY' (Model Forensic's run index; no job slot, one search at
+                                  a time, 60 s limit) -> {runs: [{run, backend, run_id, name, experiment, status, user, created_at, metric}], ...}
+  POST  sync                      {}: run 'mf sync' as a job (fills Model Forensic's run index from Azure ML); same single slot as a download
   POST  downloads/kill_orphan     kill a download left behind by an earlier, killed backend (pid file in artifacts/mf_bridge; only a process
                                   whose recorded start time matches is ever killed)
   GET   runs                      the runs with a download manifest in MF's folder, with their checkpoint and composed configs
@@ -446,8 +449,37 @@ def _doctor(app, body: dict) -> dict:
         raise BadRequest(str(e)) from None
 
 
+def _search(app, body: dict) -> dict:
+    b = _need(app)
+    if b.argv:
+        _require_confirmed(app, b, b.argv[0])
+    try:
+        return _runner(app).search(b, body.get("query", ""), body.get("limit"))
+    except RN.Busy as e:
+        raise Conflict(str(e)) from None
+    except ValueError as e:
+        raise BadRequest(str(e)) from None
+
+
+def _sync(app) -> dict:
+    b = _need(app)
+    if b.argv:
+        _require_confirmed(app, b, b.argv[0])
+    try:
+        return _runner(app).start_sync(b).public()
+    except RN.Busy as e:
+        raise Conflict(str(e)) from None
+    except ValueError as e:
+        raise BadRequest(str(e)) from None
+
+
 def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
     read = method in ("GET", "HEAD")
+    if parts == ["search"] and method == "POST":
+        return _search(app, _body(body))
+    if parts == ["sync"] and method == "POST":
+        _body(body)
+        return _sync(app)
     if parts[:1] == ["setup"]:
         return _setup_route(app, method, parts, query, body)
     if parts == ["export"] and method == "POST":
@@ -471,7 +503,7 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
         return _doctor(app, _body(body))
     if not parts and read:
         return {"name": NAME, "description": DESCRIPTION,
-                "routes": ["status", "setup", "setup/detect", "setup/browse", "setup (POST)", "setup/clear (POST)", "setup/confirm (POST)", "setup/repair (POST)", "setup/test (POST)", "doctor (POST)", "plan (POST)", "list (POST)", "download_files (POST)", "export (POST)", "files?run=", "downloads (POST)", "downloads", "downloads/{id}", "downloads/{id}/cancel (POST)", "downloads/kill_orphan (POST)",
+                "routes": ["status", "setup", "setup/detect", "setup/browse", "setup (POST)", "setup/clear (POST)", "setup/confirm (POST)", "setup/repair (POST)", "setup/test (POST)", "doctor (POST)", "plan (POST)", "search (POST)", "sync (POST)", "list (POST)", "download_files (POST)", "export (POST)", "files?run=", "downloads (POST)", "downloads", "downloads/{id}", "downloads/{id}/cancel (POST)", "downloads/kill_orphan (POST)",
                            "runs", "resolve?run="]}
     if parts == ["status"] and read:
         r = _runner(app)
