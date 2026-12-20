@@ -278,6 +278,14 @@ Owner request 2026-12-20: "visualise all cameras (TV x4) for the 1v5r config, a 
 - 🟡 Owner 2026-12-20 (features/model_capture.md): `EVAL_FRAMES=-1` (all frames, stop rule "all frames of the selected sequences"); AEB surrogate report after every eval (`EVAL_AEB_REPORT`, default on, `tools/aeb/aeb_after_capture.py`); Loomy shuffle / seed (`EVAL_SHUFFLE`, `SENSOR_SHUFFLE`, `--loomy-seed`; frame refused for model captures). Fake-tested. Target: `EVAL_SEQUENCES=2 EVAL_FRAMES=-1` stops after the 2nd recording; the AEB tab opens the run; `SENSOR_SHUFFLE=recording SENSOR_SEQUENCES=5` gives 5 other recordings per seed and the same 5 for the same seed.
 - ⬜ Later: an up-front check of the dataset index (`streams_info` of the recordings) instead of the 5-frame warning; the Sensor Player ring layout (it already lists `tv_*` cameras one by one); a setting that remembers the layout.
 
+### W46. Layouts: focused and full views, saved sizes 🟡 built, browser-checked (2026-12-20; features/layouts.md)
+Owner request 2026-12-20: change the layout of tabs, save it locally so a pull does not reset it, load other configs (also from the repo), and a minimal config (Run Control, recompute with a checkpoint, some plots) to test or share. Built: setting `layouts.enabled` (off), extension `layouts` + package `backend/gtdebug_backend/layouts/`, repo layouts `config/layouts/full.toml` / `focused.toml`, local layouts next to the settings file, tab hiding / order / start tab, settings overlay (appearance / camera / plot), copy-on-write with re-base / keep mine, `ctx.layout(tabId)`, `SplitPane` in Sensor Player, Detections, Insights, Query & Cohorts, panel toggles in Overview, Settings > Layouts, top-bar switcher.
+- ⬜ **P6 (owner: not now):** drag-to-rearrange panels inside a tab (a free grid of panels, not only dividers), and a "publish to the repo" button (today: Export, then commit the file to `config/layouts/` by hand).
+- ⬜ Later: a split in Investigation, Queries, Tracking and Compare (grids sized by content or virtualised tables need their sizing rewritten); panel toggles in more tabs; edit a layout's `[values]` in the Layouts section (today: by file).
+- ⬜ Later: a value edited in Settings while a layout overlay covers the same key shows the overlay value; mark such rows "set by layout X".
+- ⛔ Target follow-up: try `focused` on the model machine (Run Control and Model Forensic with a real checkpoint).
+
+
 ### W44. Storage: what uses space, trash-first cleanup, slim 🟡 built, tested on temp folders only (2026-12-20; decision 0011, features/storage.md)
 Owner request 2026-12-20: evaluations can get big and checkpoints live in several places; show what uses space and let old evals go later. Built: tab "Storage" (Workbench), extension `storage`, package `backend/gtdebug_backend/storage/`: background size scan (time-bounded, cached) with the size of every run by part, per-checkpoint totals, read-only caches / checkpoint folders / Model Forensic folder, free space with a warning threshold; pins (a JSON in `artifacts/storage/`, never in a bundle); auto-protection of runs named in a session or being written; remove = atomic move to `<runs>/_trash/` with restore; "Empty trash" is the only permanent delete and needs the exact `<count>:<bytes>` echo; slim removes `tensors/` + `images/` and notes `manifest.source.slimmed`.
 - ⛔ Target follow-up: a scan of the real runs folder (many GB, network share?) and one trash / restore / slim of a real captured run; check the time limit `storage.scan_timeout_s` is enough.
@@ -361,6 +369,103 @@ Work items, in order (IDs from `docs/model_improvement/06_ideas_register.md`):
 Acceptance for any fix: the issue KPI meets its target on the held-out sequences, no recall cell drops beyond its
 interval, and zero new misses in the AEB-critical control set (stopped vehicles in lane, crossing pedestrians,
 pedestrians in front of hedges, children, cyclists).
+
+## Product readiness: what is missing to sell the workbench (owner request 2026-12-20)
+
+State on 2026-12-20: about 140k lines of Python, 48k lines of JavaScript and 51k lines of tests; 52 feature pages, 11 decision records.
+Built and tested on synthetic and fake data; most real-data checks on the A6000 are still open (marked 🎯 in REQUESTS.md).
+There is no licence file, no CI pipeline, no installer and no user guide.
+The workbench is loopback-only, single-user, and reaches the model only through adapters written for one internal reference codebase.
+Ordered by priority: an item lower down is not worth much until the ones above it are done.
+
+### PR1. Ownership and licence ⬜ (blocks everything below)
+- **Why:** the workbench was built against an internal reference codebase, on internal data and internal hardware. Who owns it, and whether it may be sold, depends on the owner's employment contract and the company's rules, not on the code.
+- **Acceptance:**
+  - A written answer from the employer (legal or IP office) on ownership and on permission to sell or spin off.
+  - A chosen licence model (commercial, open core, or internal-only), with a `LICENSE` file.
+  - A dependency licence audit: every runtime dependency's licence listed, and an SBOM.
+- **Not legal advice:** get the employer's answer before anything is shown to an outside party.
+
+### PR2. Free of internal names and code ⬜
+- **Acceptance:**
+  - No internal product, project or company names, internal paths, bookmarks, recording names or vehicle identifiers anywhere in code, docs, tests, screenshots or git history. This needs a scrubbed history, or a fresh repository.
+  - The reference-specific adapters (capture hooks, the Loomy loaders, 1v5r configs, the Model Forensic bridge) move to a private plug-in that is not part of the product.
+
+### PR3. Model and dataset adapter SDK ⬜
+- **Why:** today the workbench only works with one internal model family and one internal data stack. A customer must be able to plug in their own.
+- **Acceptance:**
+  - A documented, versioned adapter API for query-based detectors, using PyTorch forward hooks, with no edits to the customer's model code:
+    - a DETR / sparse-query example on a public model, e.g. from mmdet3d or an open detector;
+    - an example on a public dataset (nuScenes and one of Waymo, Argoverse 2 or KITTI).
+  - A public demo project that runs end to end on a laptop with that public data.
+  - The bundle schema (`schemas/`) is frozen as v1, with a compatibility test.
+
+### PR4. Install and release ⬜
+- **Acceptance:**
+  - Install in one command on Linux and Windows: a pip/uv package and a Docker image.
+  - Versioned releases with a changelog and signed artifacts.
+  - The existing Software Update reads the release channel.
+  - Offline install for air-gapped customers.
+
+### PR5. CI and quality gates ⬜
+- **Acceptance:**
+  - CI on every push:
+    - ruff, pyrefly, the full pytest suite on Linux and Windows;
+    - the frontend suite in headless Chrome and Firefox;
+    - the integrity check.
+  - Coverage reported. Flaky tests fixed: `test_hardware_guard` hang watchdog under load, and the `test_aeb_isolation` one-second argv race.
+  - A release is blocked on red.
+
+### PR6. Real-data validation 🎯 ⬜
+- **Acceptance:** every 🎯 item in REQUESTS.md is checked on the A6000 and recorded:
+  - capture and eval;
+  - surround (same `kept` count);
+  - `-1` frames;
+  - AEB report;
+  - shuffle;
+  - MF download;
+  - profiling;
+  - storage on real runs.
+
+  Plus a 24 h soak run with no leak, and a measured performance on 1000+ frame runs (backlog #3).
+
+### PR7. Multi-user server mode ⬜
+- **Why:** today a team shares results by SSH tunnel to one person's workbench.
+- **Acceptance:**
+  - An opt-in server mode with login: OIDC/SSO, plus a local admin.
+  - Roles: viewer, analyst, admin. Launches, downloads and deletes are admin or analyst only.
+  - HTTPS.
+  - An audit log of who launched, deleted or changed what.
+  - Per-user settings and layouts.
+  - Loopback single-user stays the default.
+- **Security review and an external penetration test before release.**
+
+### PR8. User guide and onboarding ⬜ (backlog #2)
+- **Acceptance:**
+  - User guide with screenshots: install, first run on the demo data, an FP investigation, Run Control, layouts.
+  - Admin guide: server mode, storage, GPU.
+  - API and adapter docs.
+  - A 10-minute "first insight" tutorial.
+
+### PR9. Sharing and reports ⬜
+- **Acceptance:**
+  - A shareable link to a run, frame and selection (server mode).
+  - Export of an investigation or session as a PDF or HTML report.
+  - A "Publish layout" action (W46 P6).
+  - Comments on findings.
+
+### PR10. Commercial plumbing ⬜ (only after PR1 says yes)
+- **Acceptance:**
+  - Licence keys or seat counting that also work offline.
+  - A trial mode.
+  - A support channel and an SLA.
+  - Opt-in crash reporting, never on by default and never with customer data.
+
+### PR11. Automotive customer requirements ⬜
+- **Acceptance:**
+  - A data-handling statement: all data stays on the customer's machines, and no telemetry by default.
+  - Answers ready for TISAX-style questionnaires.
+  - A tool-classification note for ISO 26262 / SOTIF users. The workbench is an analysis tool, not in the vehicle; state its intended use and limits.
 
 ## Done
 
