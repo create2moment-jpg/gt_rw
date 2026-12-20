@@ -94,6 +94,8 @@ export function mount(root, ctx) {
   const control = (r) => {
     const kind = SL.controlKind(r);
     const v = r.value;
+    // read-only over HTTP (the backend refuses a write): shown, not editable
+    if (r.readonly) return h('code', { class: 'sx-text sx-ro', title: 'Read-only here: set it where the backend runs (environment variable or config file)' }, v === null || v === undefined || v === '' ? '(not set)' : String(v));
     if (kind === 'switch') {
       const el = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', role: 'switch', class: 'sx-switch', checked: !!v, 'aria-label': r.label || r.key }));
       el.addEventListener('change', () => save(r, el.checked, el));
@@ -160,7 +162,7 @@ export function mount(root, ctx) {
     const open = !!ts.info[r.key];
     const infoBtn = h('button', { type: 'button', class: `sx-i ${open ? 'on' : ''}`, 'aria-expanded': open ? 'true' : 'false', 'aria-label': `Details of ${r.label || r.key}`, title: 'Details' }, 'ⓘ');
     infoBtn.addEventListener('click', () => { ts.info[r.key] = !open; render(); });
-    const reset = r.modified || (ts.scope === 'run' && r.source === 'run')
+    const reset = !r.readonly && (r.modified || (ts.scope === 'run' && r.source === 'run'))
       ? h('button', { type: 'button', class: 'sx-link sm', title: 'Back to the default', onclick: () => act(() => settings.reset({ keys: [r.key], run: runId() })) }, 'Reset') : null;
     return h('div', { class: `sx-row ${r.modified ? 'changed' : ''}`, dataset: { key: r.key } },
       h('div', { class: 'sx-text-col' },

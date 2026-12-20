@@ -556,6 +556,10 @@ def main(argv=None) -> int:
     job_resume.configure(app.workspace_root)
     job_resume.resume_soon(args.host, port, log=lambda m: print(m, flush=True))   # jobs running at the last stop
     port_file = write_port_file(args.host, port)
+    import signal
+    import threading as _threading
+    if hasattr(signal, "SIGTERM") and _threading.current_thread() is _threading.main_thread():
+        signal.signal(signal.SIGTERM, lambda _sig, _frm: sys.exit(0))   # a normal exit: the finally below and atexit hooks (running downloads) run
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

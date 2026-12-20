@@ -19,6 +19,7 @@ import { installShortcuts } from './core/keyboard.js';
 import { createClientFromLocation } from './api/client.js';
 import { DataService } from './api/data.js';
 import { TABS, TAB_IDS, DEFAULT_TAB, tabDef, navSections } from './tabs/registry.js';
+import { probeTabs } from './tabs/probe.js';
 import { mountInspector } from './components/Inspector.js';
 import { Timeline } from './components/Timeline.js';
 import { loading, errorBox, badge } from './components/ui.js';
@@ -431,6 +432,8 @@ async function boot() {
     box.append(head, items);
     nav.append(box);
   }
+  // Optional add-ons (TabDef.probe): hidden until the backend says they are available (tabs/probe.js)
+  probeTabs(nav, TABS, client).catch(() => {});
   const updateNav = () => {
     const s = store.getState();
     const p = s.run ? profiles.get(s.run) || null : null;

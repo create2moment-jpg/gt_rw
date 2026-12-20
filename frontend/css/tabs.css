@@ -590,3 +590,15 @@ span.rs-crit { color: var(--err); }
 .ne-row-worse { background: color-mix(in srgb, var(--fp) 10%, transparent); }
 .ne-table { height: 280px; }
 .ne-review { color: var(--warn); font-weight: 600; }
+/* Model Forensic bridge tab (js/tabs/ext/mf_bridge.js) */
+.mfb-form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 4px; }
+.mfb-run { min-width: 320px; flex: 1 1 320px; }
+.mfb-status { padding: 6px 8px; border-radius: var(--radius-sm); border-left: 4px solid var(--text-dim); background: var(--bg-2); }
+.mfb-status-tp { border-left-color: var(--tp); } .mfb-status-warn { border-left-color: var(--warn); }
+.mfb-jobline { margin-top: 8px; padding: 4px 8px; border-radius: var(--radius-sm); border-left: 4px solid var(--text-dim); background: var(--bg-2); }
+.mfb-job-tp { border-left-color: var(--tp); } .mfb-job-fp { border-left-color: var(--fp); } .mfb-job-warn { border-left-color: var(--warn); }
+.mfb-error { color: var(--fp); margin-top: 4px; }
+.mfb-log { max-height: 260px; overflow: auto; margin: 6px 0 0; padding: 6px 8px; background: var(--bg-2); border-radius: var(--radius-sm); white-space: pre-wrap; word-break: break-all; }
+.mfb-run-row { padding: 8px 0; border-bottom: 1px solid var(--border, var(--bg-2)); }
+.mfb-path { word-break: break-all; }
+.mfb-actions { margin-top: 4px; }

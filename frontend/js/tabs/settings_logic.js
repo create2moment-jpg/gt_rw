@@ -138,6 +138,7 @@ export function search(rows, q) {
 
 /** When the change takes effect, in words ('' = immediately). @param {any} r */
 export function applyNote(r) {
+  if (r.readonly) return `Read-only here. Set it with the environment variable ${r.env_var || ''} or in config/${r.repo ? String(r.repo.file).replace(/^config\//, '') : 'a repo file'} where the backend runs.`;
   if (r.apply === 'restart') return 'Takes effect after the workbench restarts';
   if (r.apply === 'reload') return 'Takes effect after reloading the page';
   return '';

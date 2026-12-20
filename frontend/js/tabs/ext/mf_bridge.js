@@ -1,0 +1,237 @@
+// @ts-check
+/**
+ * Model Forensic tab (backend ext/mf_bridge.py, features/mf_bridge.md): download an Azure ML run's checkpoint and composed config with the user's
+ * Model Forensic tool, then put the checkpoint into Run Control ("Use for recompute"). An optional add-on: the nav entry is hidden until the
+ * backend reports Model Forensic as found (registry.js `probe`). Built with DOM nodes and text nodes only (no markup strings). Pure logic:
+ * mf_bridge_logic.js; client: mf_bridge_api.js.
+ */
+import { h, clear, isAbortError } from '../../core/util.js';
+import { card, empty, errorBox, loading, badge, toast } from '../../components/ui.js';
+import { MfBridgeApi } from './mf_bridge_api.js';
+import { PROFILES, applyToLauncher, jobView, logText, orphanView, runIdProblem, runRows, statusView } from './mf_bridge_logic.js';
+
+/** @typedef {import('../registry.js').AppContext} AppContext */
+
+const POLL_MS = 1500;
+const POLL_RETRIES = 5;
+
+/** @param {HTMLElement} root @param {AppContext} ctx */
+export function mount(root, ctx) {
+  const ts = ctx.tabState('mf_bridge');
+  ts.runId = ts.runId ?? '';
+  ts.profile = ts.profile || 'both';
+  const api = new MfBridgeApi(ctx.client.base || '');
+  /** @type {any} */ let status = null;
+  /** @type {any} */ let job = ts.job || null;
+  /** @type {any} */ let runsDoc = null;
+  /** @type {any} */ let failure = null;
+  /** @type {string} */ let note = '';
+  /** @type {ReturnType<typeof setTimeout> | null} */ let timer = null;
+  /** @type {AbortController | null} */ let ctl = null;
+  let disposed = false;
+  let failures = 0;
+
+  const body = h('div', { class: 'mfb-main' });
+  root.append(h('div', { class: 'tab mfb-tab' }, h('div', { class: 'tab-body tab-scroll' }, body)));
+
+  const stopTimer = () => { if (timer) { clearTimeout(timer); timer = null; } };
+
+  const statusCard = () => {
+    const v = statusView(status);
+    return card('Model Forensic', [
+      h('div', { class: `mfb-status mfb-status-${v.kind}`, role: 'status' }, badge(v.usable ? 'ready' : 'not available', v.usable ? 'tp' : 'warn'), ' ', h('b', null, v.headline)),
+      ...v.lines.map((l) => h('div', { class: 'hint' }, l)),
+      orphanView(status) ? h('div', { class: 'mfb-error', role: 'alert' }, orphanView(status), ...(status && status.orphan ? [' ', h('button', { class: 'btn btn-sm', onclick: async () => { try { await api.killOrphan(); } catch (e) { note = e instanceof Error ? e.message : String(e); } start(); } }, 'Kill it')] : [])) : null,
+      h('div', null, h('button', { class: 'btn btn-sm', onclick: () => { start(); } }, 'Check again')),
+    ], { kind: 'measured', subtitle: 'optional add-on: runs "mf download" as a separate process' });
+  };
+
+  const downloadCard = () => {
+    const jv = jobView(job);
+    const input = /** @type {HTMLInputElement} */ (h('input', { class: 'input mfb-run', value: ts.runId, placeholder: 'run id, e.g. sleepy_bread_4kz9 or workspace:run_id', 'aria-label': 'run id', spellcheck: 'false', autocomplete: 'off' }));
+    const sel = /** @type {HTMLSelectElement} */ (h('select', { class: 'input mfb-profile', 'aria-label': 'what to download' },
+      PROFILES.map((p) => h('option', { value: p.value, title: p.title, selected: p.value === ts.profile }, p.label))));
+    const problem = h('div', { class: 'hint mfb-problem', role: 'alert' });
+    const go = h('button', { class: 'btn btn-sm btn-primary', disabled: jv.active, title: 'Start mf download in the Model Forensic folder' }, 'Download');
+    const doStart = async () => {
+      ts.runId = input.value.trim();
+      ts.profile = sel.value;
+      const p = runIdProblem(ts.runId);
+      problem.textContent = p;
+      if (p) return;
+      try {
+        job = await api.start(ts.runId, ts.profile);
+        ts.job = job;
+        note = '';
+        drawJob();
+        follow();
+      } catch (e) {
+        problem.textContent = e instanceof Error ? e.message : String(e);
+      }
+    };
+    go.addEventListener('click', doStart);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') doStart(); });
+    input.addEventListener('input', () => { ts.runId = input.value; });
+    const jobBox = h('div', { class: 'mfb-job' });
+    const wrap = card('Download', [
+      h('div', { class: 'mfb-form' }, input, sel, go),
+      problem,
+      h('div', { class: 'hint' }, 'Model Forensic prints no progress while it downloads: the line below shows the step and the elapsed time. A checkpoint can take many minutes.'),
+      jobBox,
+    ], { subtitle: 'checkpoint + composed configs of a run' });
+    wrap.dataset.role = 'download';
+    drawJobInto(jobBox);
+    return wrap;
+  };
+
+  /** @param {HTMLElement} box */
+  function drawJobInto(box) {
+    clear(box);
+    if (!job) return;
+    const jv = jobView(job);
+    const cancel = h('button', { class: 'btn btn-sm', disabled: !jv.active, onclick: async () => { try { job = await api.cancel(job.id); ts.job = job; drawJob(); } catch (e) { note = e instanceof Error ? e.message : String(e); drawJob(); } } }, 'Cancel');
+    box.append(h('div', { class: `mfb-jobline mfb-job-${jv.kind}`, role: 'status' }, badge(jv.active ? 'running' : job.state, jv.kind), ' ', jv.text, ' ', cancel));
+    if (jv.error) box.append(h('div', { class: 'mfb-error', role: 'alert' }, jv.error));
+    if (note) box.append(h('div', { class: 'hint' }, note));
+    box.append(h('pre', { class: 'mfb-log mono', tabindex: '0', 'aria-label': 'Model Forensic output' }, logText(job) || '(no output yet)'));
+  }
+
+  function drawJob() {
+    const box = body.querySelector('.mfb-job');
+    if (box) drawJobInto(/** @type {HTMLElement} */ (box));
+    const go = /** @type {HTMLButtonElement | null} */ (body.querySelector('[data-role="download"] .btn-primary'));
+    if (go) go.disabled = jobView(job).active;
+  }
+
+  /** @param {any} r a runRows() row */
+  async function useForRecompute(r) {
+    note = '';
+    try {
+      const res = await api.resolve(r.run);
+      const done = applyToLauncher(ctx.tabState('launcher'), res);
+      if (!done.ok) { note = done.message; drawRuns(); return; }
+      toast(done.message);
+      ctx.navigate('launcher');
+    } catch (e) {
+      note = `${r.run}: ${e instanceof Error ? e.message : String(e)}`;
+      drawRuns();
+    }
+  }
+
+  /** @param {string} text */
+  async function copy(text) {
+    try { await navigator.clipboard.writeText(text); toast('Path copied'); } catch { toast('Copy is not available here: select the path text instead', 'warn'); }
+  }
+
+  const runsCard = () => {
+    const rows = runRows(runsDoc);
+    const box = h('div', { class: 'mfb-runs' });
+    if (!rows.length) box.append(empty('Nothing downloaded yet.', runsDoc && runsDoc.cache_dir ? `Looking in ${runsDoc.cache_dir}` : undefined));
+    for (const r of rows) {
+      box.append(h('div', { class: 'mfb-run-row' },
+        h('div', { class: 'mfb-run-head' }, h('b', { class: 'mono' }, r.run), h('span', { class: 'hint' }, ` ${r.updated}`)),
+        h('div', null, h('span', { class: 'fb-label' }, 'checkpoint '), h('span', { class: 'mono mfb-path' }, r.checkpointPath || r.checkpoint),
+          r.checkpointPath ? h('span', { class: 'hint' }, ` (${r.checkpoint})`) : null),
+        ...r.configs.map((/** @type {any} */ c) => h('div', null, h('span', { class: 'fb-label' }, `config ${c.name} `), h('span', { class: 'mono mfb-path' }, c.path),
+          ' ', h('button', { class: 'btn btn-ghost btn-sm', onclick: () => { copy(c.path); } }, 'Copy path'))),
+        !r.configs.length ? h('div', { class: 'hint' }, 'no composed config downloaded (choose "Checkpoint and composed configs")') : null,
+        h('div', { class: 'mfb-actions' },
+          h('button', { class: 'btn btn-sm btn-primary', disabled: !r.canUse, title: 'Put this checkpoint into Run Control ("Evaluate a checkpoint") and open it', onclick: () => { useForRecompute(r); } }, 'Use for recompute'),
+          ' ', h('button', { class: 'btn btn-sm', disabled: !r.canUse, onclick: () => { copy(r.checkpointPath); } }, 'Copy checkpoint path'))));
+    }
+    return card('Downloaded runs', [box, note ? h('div', { class: 'hint', role: 'alert' }, note) : null],
+      { subtitle: 'from the Model Forensic download folder', actions: [h('button', { class: 'btn btn-ghost btn-sm', onclick: () => { loadRuns(); } }, 'Refresh')] });
+  };
+
+  function drawRuns() {
+    const old = body.querySelector('[data-role="runs"]');
+    const fresh = runsCard();
+    fresh.dataset.role = 'runs';
+    if (old) old.replaceWith(fresh); else body.append(fresh);
+  }
+
+  function render() {
+    clear(body);
+    if (failure) { body.append(errorBox(failure, () => { start(); })); return; }
+    if (!status) { body.append(loading('Looking for Model Forensic')); return; }
+    body.append(statusCard());
+    if (!status.available) return;
+    body.append(downloadCard());
+    const rc = runsCard();
+    rc.dataset.role = 'runs';
+    body.append(rc);
+  }
+
+  async function loadRuns() {
+    try {
+      runsDoc = await api.runs(ctl ? ctl.signal : undefined);
+    } catch (e) {
+      if (isAbortError(e) || disposed) return;
+      runsDoc = null;
+      note = e instanceof Error ? e.message : String(e);
+    }
+    if (!disposed) drawRuns();
+  }
+
+  /** Poll the job until it ends, then refresh the list. A failed poll is retried; the job is never marked finished here (only the backend says so). */
+  function follow() {
+    stopTimer();
+    if (!job || job.finished || disposed) return;
+    timer = setTimeout(async () => {
+      try {
+        job = await api.job(job.id);
+        ts.job = job;
+        failures = 0;
+        note = '';
+      } catch (e) {
+        if (disposed) return;
+        failures++;
+        const msg = e instanceof Error ? e.message : String(e);
+        if (/** @type {any} */ (e).status === 404) note = 'The backend no longer knows this download (restarted?). Press "Check again".';
+        else if (failures >= POLL_RETRIES) note = `Lost contact with the backend (${msg}). The download may still be running: press "Check again".`;
+        else { follow(); return; }
+        drawJob();
+        return;
+      }
+      drawJob();
+      if (job.finished) loadRuns(); else follow();
+    }, ts.pollMs || POLL_MS);
+  }
+
+  async function start() {
+    if (ctl) ctl.abort();
+    ctl = new AbortController();
+    failure = null;
+    status = null;
+    render();
+    try {
+      status = await api.status(ctl.signal);
+    } catch (e) {
+      if (isAbortError(e) || disposed) return;
+      failure = e;
+    }
+    if (disposed) return;
+    render();
+    if (status && status.available) {
+      loadRuns();
+      try {                                              // a download started earlier (another tab visit, a reload) is followed again
+        const all = await api.jobs();
+        const live = all && Array.isArray(all.jobs) ? all.jobs.find((/** @type {any} */ j) => !j.finished) : null;
+        if (live && !disposed) { job = await api.job(live.id); ts.job = job; drawJob(); follow(); }
+        else if (job && !job.finished) { job = await api.job(job.id).catch(() => job); drawJob(); }
+      } catch (e) {
+        if (!isAbortError(e) && !disposed) note = e instanceof Error ? e.message : String(e);
+      }
+    }
+  }
+
+  start();
+  return {
+    unmount() {
+      disposed = true;
+      stopTimer();
+      if (ctl) ctl.abort();
+      clear(root);
+    },
+  };
+}

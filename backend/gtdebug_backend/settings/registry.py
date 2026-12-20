@@ -23,6 +23,9 @@ Fields of a declaration:
                with the cache they govern; ``limit`` names the limit key there)
   validate     callable(value, get) -> error string or None (``get(key)`` = prospective effective value)
   depends      keys whose change re-runs this key's validator
+  readonly     True: never written over HTTP (PUT / import refuse it) and the user settings file is ignored for it; it can only
+               come from the default, config/*.toml (``repo``) or the environment. For values that decide which program or
+               folder the backend runs or reads (mf.command, mf.path).
 
 Precedence (later wins): default < repo (config/*.toml) < user (settings file) < env GTWB_<KEY> < run (per-run
 override, scope=run only). ``resolve()`` reports the winning layer of every key.
@@ -62,6 +65,7 @@ DECLARING_MODULES = (
     "gtdebug_backend.launcher",
     "gtdebug_backend.radar_attrs.settings",
     "gtdebug_backend.negative_effects.settings",
+    "gtdebug_backend.mf_bridge.settings",
     "gtdebug_backend.radar_scans.settings",
     "gtdebug_backend.perf.settings",
 )
@@ -120,6 +124,7 @@ class Setting:
     limit: str | None = None
     validate: Callable | None = None
     depends: tuple = ()
+    readonly: bool = False
     origin: str = "backend"
     extra: dict = field(default_factory=dict)
 
@@ -131,7 +136,7 @@ class Setting:
         out = {"key": self.key, "type": self.type, "default": self.default, "label": self.label or self.key,
                "description": self.description, "group": self.group, "unit": self.unit, "scope": self.scope,
                "apply": self.apply, "owner": self.owner, "origin": self.origin, "nullable": self.nullable,
-               "env_var": self.env_var, "env_aliases": list(self.env), "store": self.store}
+               "env_var": self.env_var, "env_aliases": list(self.env), "store": self.store, "readonly": self.readonly}
         for k in ("min", "max", "choices", "items", "lengths"):
             v = getattr(self, k)
             if v is not None:
@@ -175,7 +180,7 @@ def make_setting(d: Mapping[str, Any], owner: str = "", origin: str = "backend")
                 owner=str(d.get("owner") or owner), repo=tuple(repo) if repo else None,
                 env=tuple(d.get("env") or ()), store=d.get("store", "user"), limit=d.get("limit"),
                 validate=d.get("validate") if callable(d.get("validate")) else None,
-                depends=tuple(d.get("depends") or ()), origin=origin)
+                depends=tuple(d.get("depends") or ()), readonly=bool(d.get("readonly", False)), origin=origin)
     if s.store not in ("user", "cache_root") or (s.store == "cache_root" and not s.limit):
         raise ValueError(f"{key}: store must be user | cache_root (with limit)")
     s.default = coerce(s, s.default)   # the default itself must be valid
@@ -518,7 +523,7 @@ class SettingsRegistry:
                         problems["user"] = f"settings.json {s.limit}: {e}"
                 if limits_err:
                     problems["user"] = limits_err
-            elif key in uvals:
+            elif key in uvals and not s.readonly:      # a read-only key never takes the user file's value (decision 0010)
                 try:
                     layers["user"] = coerce(s, uvals[key])
                 except ValueError as e:
@@ -601,6 +606,9 @@ class SettingsRegistry:
             s = schema.get(k)
             if s is None:
                 problems[k] = "unknown setting"
+                continue
+            if s.readonly:
+                problems[k] = f"read-only over HTTP: set the environment variable {s.env_var} or config/{s.repo[0] if s.repo else '<file>.toml'} on the machine"
                 continue
             if run and s.scope != "run":
                 problems[k] = "not a per-run setting (scope user)"
@@ -767,7 +775,7 @@ class SettingsRegistry:
         if mode not in ("merge", "replace"):
             raise SettingError({"mode": "merge | replace"})
         schema = self.schema()
-        known = {k: v for k, v in (doc.get("values") or {}).items() if k in schema}
+        known = {k: v for k, v in (doc.get("values") or {}).items() if k in schema and not schema[k].readonly}
         unknown = sorted(k for k in (doc.get("values") or {}) if k not in schema)
         if mode == "replace":
             self.reset(everything=True)

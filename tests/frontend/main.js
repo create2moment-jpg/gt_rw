@@ -42,6 +42,7 @@ SUITES.push('./test_aeb.js');
 SUITES.push('./test_aeb_review.js');
 SUITES.push('./test_radar_attrs.js');
 SUITES.push('./test_negative_effects.js');
+SUITES.push('./test_mf_bridge.js');
 
 (async () => {
   const out = /** @type {HTMLElement} */ (document.getElementById('results'));

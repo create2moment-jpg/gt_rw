@@ -3,10 +3,11 @@
 A mutating request from a browser carries an ``Origin`` header: if it is present it must be this server's own origin (the Host the
 request was sent to), so another site open in the same browser cannot post verdicts or start screenings. A request without Origin
 (curl, scripts, the tests) is not refused. On a loopback-bound server the Host must be a loopback name too (DNS rebinding). The
-global server rules are untouched; GET routes are never checked here. Not an extension: a helper of ``aeb.py``, ``aeb_review.py`` and ``radar_attrs.py``.
+global server rules are untouched; GET routes are never checked here. Not an extension: a helper of ``aeb.py``, ``aeb_review.py``, ``radar_attrs.py`` and ``mf_bridge.py`` (which also uses ``launch_gate`` and ``require_json``).
 """
 from __future__ import annotations
 
+import os
 import re
 
 from ..store import Forbidden
@@ -26,3 +27,18 @@ def same_origin_guard(app, method: str, headers, subject: str) -> None:
         raise Forbidden(f"cross-origin request refused (Origin {origin!r}) for {subject}")
     if (headers.get("Sec-Fetch-Site") or "").strip().lower() == "cross-site":
         raise Forbidden(f"cross-site request refused for {subject}")
+
+
+def launch_gate(app, subject: str) -> None:
+    """Starting a process is allowed only on a loopback-bound server, or where the owner set GTWB_ALLOW_LAUNCH=1 (the rule of Run Control,
+    ext/launcher.py): on a LAN-bound backend any machine that can reach the port could otherwise start commands."""
+    if str(getattr(app, "bind_host", "127.0.0.1")) not in LOOPBACK_BIND and os.environ.get("GTWB_ALLOW_LAUNCH") != "1":
+        raise Forbidden(f"{subject}: starting commands is off while the workbench listens on {getattr(app, 'bind_host', '?')} (not loopback). "
+                        "Bind 127.0.0.1 and use an SSH tunnel, or set GTWB_ALLOW_LAUNCH=1 where the backend runs")
+
+
+def require_json(headers, subject: str) -> None:
+    """A POST must say it is JSON: a cross-site HTML form cannot send application/json without a CORS preflight."""
+    ctype = (headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+    if ctype != "application/json":
+        raise Forbidden(f"{subject}: POST needs Content-Type: application/json")
