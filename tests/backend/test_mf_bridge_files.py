@@ -99,7 +99,7 @@ def test_download_files_takes_only_addresses_of_the_last_list_and_runs_the_path_
     job = _wait(server, started)
     assert job["state"] == "done", job.get("error")
     argv = MH.argv_log(mf)[-1]["argv"]
-    assert argv == ["download", run, "--path", last, "--path", cfg, "--yes"]
+    assert argv == ["download", run, "--path", last, "--path", cfg, "--yes", "--json"]
     assert job["paths"] == [last, cfg] and job["result"]["checkpoint"]["name"] == "last.ckpt"
     assert job["summary"]["files"] == 2
 

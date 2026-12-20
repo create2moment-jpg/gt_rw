@@ -49,6 +49,7 @@ The tab has a run list on the left, the selected run on the right and an activit
    - *What will it fetch?* (`--plan`) and the profile downloads stay in the backend (`POST plan`, `POST downloads`) for the retry and the >50-file case.
 
 ## Single files and the checkpoint folder
+- **Machine-readable answers.** With Model Forensic `a8106a1` or newer the bridge reads `mf download ... --json` (one JSON result: files, cached, failed, run folder, failures) and `--plan --json` instead of the text. `--json` is sent with `--path` always and with profile downloads / plans once the program is known to have `--list` (an older MF would refuse it); an MF that ignores `--json` (d35c1e8) prints text, which is still read.
 Needs the Model Forensic repository at commit `45ed1ae` or newer (`mf download RUN --list [--json]`, `--path P` repeatable; nothing else of Model Forensic changed). Press **Test current program** once in Setup: it also runs `mf download --help` and keeps whether `--path` / `--list` exist (a failed list with "No such option" teaches the same). Unknown is not blocked and starts nothing on page load.
 - **Checkpoint folder** (Setup "3b"; setting `mf.checkpoint_dir`, env `GTWB_MF_CHECKPOINT_DIR`): a folder you choose (local, existing, writable; UNC and device paths refused). It is also a quick place in Run Control's file browser.
 - **Single files**: `--path` takes at most 50 files per job; the backend keeps the last list of a run and accepts only addresses that were in it.

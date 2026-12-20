@@ -158,11 +158,12 @@ def test_process_starts_are_pinned_to_two_call_sites_and_three_argument_shapes()
     assert "_popen(SR.argv_for(bridge.argv, q, n), bridge.path)" in runner
     # "What will it fetch?": exactly this argv, and it can never download (no --yes, no profile written into it that is not validated)
     assert runner.count('"--plan"') == 1
-    assert '[*bridge.argv, "download", job.run, "--profile", R.PROFILES[job.profile][0], "--plan"]' in runner
+    assert '[*bridge.argv, "download", job.run, "--profile", R.PROFILES[job.profile][0], "--plan", *self._json_flag(bridge)]' in runner
+    assert 'return ["--json"] if bridge.argv and self.single_file_support(bridge.argv[0]) is True else []' in runner
     assert [ln for ln in runner.splitlines() if '"--plan"' in ln and '"--yes"' in ln] == []
     # single files: the list shape and the path shape (addresses only from the last list of that run, each after its own --path, never an option)
     assert runner.count('"--list"') == 1 and '[*bridge.argv, "download", job.run, "--list", "--json"]' in runner
-    assert runner.count('"--path"') == 1 and '[*bridge.argv, "download", job.run, *_path_args(job.paths), "--yes"]' in runner
+    assert runner.count('"--path"') == 1 and '[*bridge.argv, "download", job.run, *_path_args(job.paths), "--yes", "--json"]' in runner
     assert 'for x in ("--path", p)' in runner and "p.startswith(\"-\")" in runner and "p not in lst[\"refs\"]" in runner
     assert "MF_ARTIFACTS_DIR" not in runner and "--artifacts-dir" not in runner      # the bridge never repoints MF's download folder
     assert runner.count('"--live"') == 1 and '"doctor", *(["--live"] if profile == "doctor_live" else [])' in runner

@@ -57,6 +57,7 @@ MAX_CAPTURE = 8_000_000
 KEEP_LISTINGS = 8
 TEST_TIMEOUT_S = 30
 TEST_OUTPUT_MAX = 6000
+MAX_JSON_LINE = 2_000_000                     # MF's ``--json`` result is one line; longer is not read as JSON
 
 _SUMMARY = re.compile(r"(\d+) files \((\d+) already cached, (\d+) failed\)")
 _FOLDER = re.compile(r"^run folder:\s*(.+?)(?:\s{2,}\(.*)?$")
@@ -191,6 +192,8 @@ class Job:
         self.capture: list[str] | None = None              # LIST_STEP: the raw output (the JSON answer is one long line, longer than the kept log)
         self.capture_bytes = 0
         self.export: dict[str, Any] | None = None          # EXPORT_STEP: {src, folder, name, on_conflict}
+        self.plan_rows: list[dict[str, Any]] | None = None  # PLAN_STEP: the rows of ``--plan --json`` (None = read the text)
+        self.json_result = False                            # MF answered with its ``--json`` result (the text summary is then not used)
 
     @property
     def finished(self) -> bool:
@@ -201,11 +204,11 @@ class Job:
         if not text:
             return
         with self.lock:
-            m = _SUMMARY.search(text)
+            m = None if self.json_result else _SUMMARY.search(text)
             if m:
                 for k, v in zip(("files", "cached", "failed"), m.groups(), strict=True):
                     self.summary[k] = self.summary.get(k, 0) + int(v)
-            f = _FOLDER.match(text)
+            f = None if self.json_result else _FOLDER.match(text)
             if f:
                 self.run_folder = f.group(1)
             e = _MF_ERROR.match(text)
@@ -218,6 +221,40 @@ class Job:
                 return
             self.log_bytes += n
             self.lines.append(text)
+
+    def take_json(self, raw: str, secrets: list[str] | None = None) -> bool:
+        """MF's ``--json`` result (``mf download ... --json``, ``--plan --json``): one JSON object on one line. True = it was one and is taken
+        (the log gets the same short lines the text output had); False = not a result, the caller logs the line as text. Never trusts the shape."""
+        try:
+            doc = json.loads(raw)
+        except ValueError:
+            return False
+        if not isinstance(doc, dict):
+            return False
+        if isinstance(doc.get("plan"), list):
+            rows = []
+            for r in doc["plan"][:64]:
+                if isinstance(r, dict) and isinstance(r.get("profile"), str) and r["profile"] and not r["profile"].startswith("-"):
+                    rows.append({"profile": r["profile"][:64], **{k: _count(r.get(k)) for k in ("files", "bytes", "unknown_size", "cached")}})
+            with self.lock:
+                self.plan_rows = rows
+            for r in rows:
+                self.add_line(f"{r['profile']}: {r['files']} files, {int(r['bytes']) / 1e6:.1f} MB, cached {r['cached']}", secrets)
+            return True
+        if isinstance(doc.get("run_folder"), str) and isinstance(doc.get("files"), int):
+            with self.lock:
+                for k in ("files", "cached", "failed"):
+                    self.summary[k] = self.summary.get(k, 0) + _count(doc.get(k))
+                self.run_folder = doc["run_folder"][:4096]
+                self.json_result = True
+            c = {k: _count(doc.get(k)) for k in ("files", "cached", "failed")}
+            self.add_line(f"{c['files']} files ({c['cached']} already cached, {c['failed']} failed) in {doc['run_folder']}", secrets)
+            fails = doc.get("failures") if isinstance(doc.get("failures"), list) else []
+            for f in fails[:20]:
+                if isinstance(f, dict):
+                    self.add_line(f"failed: {str(f.get('path', ''))[:300]}: {str(f.get('error', ''))[:300]}", secrets)
+            return True
+        return False
 
     def public(self, tail: int = TAIL_DEFAULT) -> dict[str, Any]:
         with self.lock:
@@ -603,7 +640,7 @@ class Runner:
             elif outcome == "done" and job.steps[0] == LIST_STEP:
                 self._finish_list(job, bridge)
             elif outcome == "done" and job.steps[0] == PLAN_STEP:
-                job.result = {"plan": parse_plan(list(job.lines))}
+                job.result = {"plan": job.plan_rows if job.plan_rows is not None else parse_plan(list(job.lines))}
                 job.state = "done"
             elif outcome == "done" and job.steps[0] in (*DOCTOR_STEPS, SYNC_STEP):
                 job.state = "done"
@@ -666,6 +703,11 @@ class Runner:
         job.result = {"listed": len(kept), "total": total, "truncated": truncated}
         job.state = "done"
 
+    def _json_flag(self, bridge: Bridge) -> list[str]:
+        """``--json`` when this MF is known to have it (``--json`` came with ``--list`` / ``--path``); an MF from before that would refuse it.
+        An MF that has ``--json`` only for ``--list`` ignores it here and prints text, which is still read (the text fallback)."""
+        return ["--json"] if bridge.argv and self.single_file_support(bridge.argv[0]) is True else []
+
     def _step(self, job: Job, bridge: Bridge, profile: str, deadline: float) -> str:
         """One ``download`` process. Returns done | failed | cancelled | timeout (job.error says why)."""
         if profile == EXPORT_STEP:
@@ -676,13 +718,13 @@ class Runner:
         elif profile in DOCTOR_STEPS:
             argv = [*bridge.argv, "doctor", *(["--live"] if profile == "doctor_live" else [])]
         elif profile == PLAN_STEP:
-            argv = [*bridge.argv, "download", job.run, "--profile", R.PROFILES[job.profile][0], "--plan"]
+            argv = [*bridge.argv, "download", job.run, "--profile", R.PROFILES[job.profile][0], "--plan", *self._json_flag(bridge)]
         elif profile == LIST_STEP:
             argv = [*bridge.argv, "download", job.run, "--list", "--json"]
         elif profile == PATHS_STEP:
-            argv = [*bridge.argv, "download", job.run, *_path_args(job.paths), "--yes"]
+            argv = [*bridge.argv, "download", job.run, *_path_args(job.paths), "--yes", "--json"]
         else:
-            argv = [*bridge.argv, "download", job.run, "--profile", profile, "--yes"]
+            argv = [*bridge.argv, "download", job.run, "--profile", profile, "--yes", *self._json_flag(bridge)]
         try:
             proc = _popen(argv, bridge.path)
         except OSError as e:
@@ -733,13 +775,28 @@ class Runner:
         if stream is None:
             return
         secrets = secret_values()
+        pending = b""                                   # a line that starts with "{" (MF's --json result) is read whole, up to MAX_JSON_LINE
+
+        def take(data: bytes) -> None:
+            text = data.decode("utf-8", errors="replace")
+            if text.startswith("{") and job.capture is None and job.take_json(text.strip(), secrets):
+                return
+            for part in text.replace("\r", "\n").split("\n"):
+                job.add_line(part, secrets)
+
         try:
             for raw in iter(lambda: stream.readline(4096), b""):
                 if job.capture is not None and job.capture_bytes < MAX_CAPTURE:
                     job.capture_bytes += len(raw)
                     job.capture.append(raw.decode("utf-8", errors="replace"))
-                for part in raw.decode("utf-8", errors="replace").replace("\r", "\n").split("\n"):
-                    job.add_line(part, secrets)
+                if pending or raw.startswith(b"{"):
+                    pending += raw
+                    if not pending.endswith(b"\n") and len(pending) < MAX_JSON_LINE:
+                        continue
+                    raw, pending = pending, b""
+                take(raw)
+            if pending:
+                take(pending)
         except (OSError, ValueError):
             pass
 
@@ -800,6 +857,11 @@ def _program_id(program: str) -> str:
     except OSError:
         return ""
     return f"{os.path.normcase(real)}|{st.st_size}|{st.st_mtime_ns}"
+
+
+def _count(v: Any) -> int:
+    """A count from MF's JSON: a non-negative int, else 0 (bools, floats, strings and negatives are not counts)."""
+    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
 
 
 def _path_args(paths: list[str]) -> list[str]:

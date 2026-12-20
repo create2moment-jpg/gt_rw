@@ -19,6 +19,8 @@ here = os.getcwd()
 with open(os.path.join(here, "argv.log"), "a", encoding="utf-8") as fh:
     fh.write(json.dumps({"argv": args, "cwd": here, "bytecode": os.environ.get("PYTHONDONTWRITEBYTECODE")}) + "\n")
 old = os.environ.get("FAKE_MF_OLD") == "1"                      # an MF before --list / --path
+textonly = os.environ.get("FAKE_MF_TEXT") == "1"                # an MF with --json only for --list (d35c1e8): prints text for the rest
+as_json = "--json" in args and not textonly
 if args[:1] == ["download"] and args[1:2] == ["--help"] or args == ["download", "--help"]:
     print("Usage: mf download [OPTIONS] RUN")
     print("  --profile TEXT  --stage TEXT  --plan" + ("" if old else "  --path TEXT  --list  --json") + "  --yes")
@@ -32,6 +34,10 @@ if args[:1] == ["--help"]:
 if args[:1] == ["doctor"]:
     print("doctor ok", " ".join(args[1:]))
     sys.exit(1 if mode == "baddoctor" else 0)
+if args[:1] == ["download"] and "--plan" in args and as_json:
+    print(json.dumps({"run": args[1], "plan": [{"profile": "checkpoint_only", "files": 21, "bytes": 2012300000, "unknown_size": 0, "cached": 3},
+                                               {"profile": "configs", "files": 2, "bytes": 100000, "unknown_size": 1, "cached": 0}]}))
+    sys.exit(1 if mode == "badplan" else 0)
 if args[:1] == ["download"] and "--plan" in args:
     print("  checkpoint_only      21 files       2012.3 MB  cached 3")
     print("  configs               2 files          0.1 MB (+1 unknown size)  cached 0")
@@ -125,7 +131,13 @@ for rel, data in files:
                          "rel_path": rel, "sha256": "0" * 64, "size_bytes": len(data), "kind": "x", "from_cache": False})
 with open(mpath, "w", encoding="utf-8") as fh:
     json.dump(doc, fh)
-print(str(len(files)) + " files (0 already cached, " + ("1" if mode == "partial" else "0") + " failed)")
+nfail = 1 if mode == "partial" else 0
+if as_json:
+    print("some text before the result")
+    print(json.dumps({"run": run, "run_folder": root, "files": len(files), "cached": 0, "failed": nfail, "paths": [r for r, _d in files] + ["p" * 300] * 40,
+                      "paths_truncated": False, "failures": [{"path": "x.ckpt", "error": "403"}] * nfail, "manifest": mpath}))
+    sys.exit(0)
+print(str(len(files)) + " files (0 already cached, " + str(nfail) + " failed)")
 print("run folder: " + root + "   (paths below are relative to it)")
 sys.exit(0)
 '''
