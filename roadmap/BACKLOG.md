@@ -61,6 +61,10 @@ How to integrate: [../integration_package/README.md](../integration_package/READ
   - Frame switching takes under 100 ms warm.
   - Backend memory stays bounded (LRU caches capped).
 
+### 4. Overview leaks ResizeObservers ⬜ (found 2026-12-20 in the Gadgets review)
+- **Where:** `components/charts.js:423` via `tabs/overview.js:192/229/245`: 3 observers per visit are never disconnected (live 5 → 29 → 41 after ~40 tab switches).
+- **Acceptance:** observer count stays flat over 50 Overview visits; chart `destroy` disconnects; a frontend test pins it.
+
 ## Next (needs the model machine: blocker B1)
 
 ### 4. First real capture ⛔

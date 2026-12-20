@@ -8,7 +8,7 @@
 import { h, clear, isAbortError } from '../../core/util.js';
 import { card, empty, errorBox, loading, badge, toast } from '../../components/ui.js';
 import { MfBridgeApi } from './mf_bridge_api.js';
-import { PROFILES, applyToLauncher, confirmNeeded, failureHint, jobView, lanView, logText, orphanView, runIdProblem, runRows, statusView } from './mf_bridge_logic.js';
+import { PROFILES, applyToLauncher, chosenPath, ckptLabel, confirmNeeded, failureHint, jobView, lanView, logText, orphanView, planLines, retryTarget, runIdProblem, runRows, statusView } from './mf_bridge_logic.js';
 import { setupCard } from './mf_bridge_setup.js';
 
 /** @typedef {import('../registry.js').AppContext} AppContext */
@@ -21,6 +21,8 @@ export function mount(root, ctx) {
   const ts = ctx.tabState('mf_bridge');
   ts.runId = ts.runId ?? '';
   ts.profile = ts.profile || 'both';
+  /** run -> checkpoint path chosen in "Downloaded runs" (kept while the tab state lives) @type {Record<string, string>} */
+  ts.ckptChoice = ts.ckptChoice || {};
   const api = new MfBridgeApi(ctx.client.base || '');
   /** @type {any} */ let status = null;
   /** @type {any} */ let job = ts.job || null;
@@ -84,7 +86,9 @@ export function mount(root, ctx) {
       h('div', { class: 'mfb-form' }, input, sel, go),
       problem,
       h('div', { class: 'hint' }, 'Model Forensic prints no progress while it downloads: the line below shows the step and the elapsed time. A checkpoint can take many minutes.'),
-      h('div', null, h('button', { class: 'btn btn-sm', disabled: jv.active || !!lanView(status) || !status.runnable || !!confirmNeeded(status), title: 'Runs "mf doctor --live": checks the Azure sign-in and access; the output appears below', onclick: () => { startDoctor(); } }, 'Check Azure sign-in')),
+      h('div', { class: 'mfb-actions' },
+        h('button', { class: 'btn btn-sm', 'data-role': 'plan', disabled: jv.active || !!lanView(status) || !status.runnable || !!confirmNeeded(status), title: 'Runs "mf download --plan": lists the files and the size per profile, downloads nothing', onclick: () => { startPlan(input, sel, problem); } }, 'What will it fetch?'), ' ',
+        h('button', { class: 'btn btn-sm', disabled: jv.active || !!lanView(status) || !status.runnable || !!confirmNeeded(status), title: 'Runs "mf doctor --live": checks the Azure sign-in and access; the output appears below', onclick: () => { startDoctor(); } }, 'Check Azure sign-in')),
       jobBox,
     ], { subtitle: 'checkpoint + composed configs of a run' });
     wrap.dataset.role = 'download';
@@ -100,6 +104,15 @@ export function mount(root, ctx) {
     const cancel = h('button', { class: 'btn btn-sm', disabled: !jv.active, onclick: async () => { try { job = await api.cancel(job.id); ts.job = job; drawJob(); } catch (e) { note = e instanceof Error ? e.message : String(e); drawJob(); } } }, 'Cancel');
     box.append(h('div', { class: `mfb-jobline mfb-job-${jv.kind}`, role: 'status' }, badge(jv.active ? 'running' : job.state, jv.kind), ' ', jv.text, ' ', cancel));
     if (jv.error) box.append(h('div', { class: 'mfb-error', role: 'alert' }, jv.error));
+    const plan = planLines(job);
+    if (plan.length) box.append(h('div', { class: 'mfb-plan', 'data-role': 'plan-result', role: 'status' }, h('b', null, 'It would fetch:'), ...plan.map((l) => h('div', { class: 'mono' }, l))));
+    const rt = retryTarget(job);
+    if (rt) {
+      box.append(h('div', { class: 'hint', role: 'status' }, 'Some files did not arrive. Model Forensic skips what is already cached, so running it again fetches only those. ',
+        h('button', { class: 'btn btn-sm btn-primary', 'data-role': 'retry', onclick: async () => {
+          try { job = await api.start(rt.run, rt.profile); ts.job = job; note = ''; drawJob(); follow(); } catch (e) { note = e instanceof Error ? e.message : String(e); drawJob(); }
+        } }, 'Retry failed files')));
+    }
     const fh = failureHint(job);
     if (fh.kind) {
       /** @type {Record<string, [string, () => void] | undefined>} */
@@ -124,6 +137,24 @@ export function mount(root, ctx) {
     if (box) drawJobInto(/** @type {HTMLElement} */ (box));
     const go = /** @type {HTMLButtonElement | null} */ (body.querySelector('[data-role="download"] .btn-primary'));
     if (go) go.disabled = jobView(job).active;
+  }
+
+  /** @param {HTMLInputElement} input @param {HTMLSelectElement} sel @param {HTMLElement} problem */
+  async function startPlan(input, sel, problem) {
+    ts.runId = input.value.trim();
+    ts.profile = sel.value;
+    const p = runIdProblem(ts.runId);
+    problem.textContent = p;
+    if (p) return;
+    try {
+      job = await api.plan(ts.runId, ts.profile);
+      ts.job = job;
+      note = 'mf download --plan started: nothing is downloaded.';
+      drawJob();
+      follow();
+    } catch (e) {
+      problem.textContent = e instanceof Error ? e.message : String(e);
+    }
   }
 
   async function startDoctor() {
@@ -156,7 +187,7 @@ export function mount(root, ctx) {
     note = '';
     try {
       const res = await api.resolve(r.run);
-      const done = applyToLauncher(ctx.tabState('launcher'), res);
+      const done = applyToLauncher(ctx.tabState('launcher'), res, chosenPath(ts.ckptChoice, r.run));
       if (!done.ok) { note = done.message; drawRuns(); return; }
       toast(done.message);
       ctx.navigate('launcher');
@@ -172,13 +203,18 @@ export function mount(root, ctx) {
   }
 
   const runsCard = () => {
-    const rows = runRows(runsDoc);
+    const rows = runRows(runsDoc, ts.ckptChoice);
     const box = h('div', { class: 'mfb-runs' });
     if (!rows.length) box.append(empty('Nothing downloaded yet.', runsDoc && runsDoc.cache_dir ? `Looking in ${runsDoc.cache_dir}` : undefined));
     for (const r of rows) {
       box.append(h('div', { class: 'mfb-run-row' },
         h('div', { class: 'mfb-run-head' }, h('b', { class: 'mono' }, r.run), h('span', { class: 'hint' }, ` ${r.updated}`)),
-        h('div', null, h('span', { class: 'fb-label' }, 'checkpoint '), h('span', { class: 'mono mfb-path' }, r.checkpointPath || r.checkpoint),
+        r.stages.length ? h('div', { class: 'hint' }, `stage folders: ${r.stages.map((/** @type {any} */ s) => `${s.stage} = ${s.folder}`).join(', ')}`) : null,
+        r.checkpoints.length > 1 ? h('div', { class: 'mfb-pick' }, h('label', { class: 'fb-label' }, `checkpoint (${r.total} downloaded) `,
+          h('select', { class: 'input mfb-ckpt', 'aria-label': `checkpoint of ${r.run}`, onchange: (/** @type {Event} */ e) => { ts.ckptChoice[r.run] = /** @type {HTMLSelectElement} */ (e.target).value; drawRuns(); } },
+            ...r.checkpoints.map((/** @type {any} */ c) => h('option', { value: c.path, selected: c.path === r.selected }, ckptLabel(c))))),
+          r.total > r.checkpoints.length ? h('span', { class: 'hint' }, ` (the first ${r.checkpoints.length} are listed)`) : null) : null,
+        h('div', null, h('span', { class: 'fb-label' }, 'checkpoint '), h('span', { class: 'mono mfb-path', 'data-role': 'ckpt-path' }, r.checkpointPath || r.checkpoint),
           r.checkpointPath ? h('span', { class: 'hint' }, ` (${r.checkpoint})`) : null),
         ...r.configs.map((/** @type {any} */ c) => h('div', null, h('span', { class: 'fb-label' }, `config ${c.name} `), h('span', { class: 'mono mfb-path' }, c.path),
           ' ', h('button', { class: 'btn btn-ghost btn-sm', onclick: () => { copy(c.path); } }, 'Copy path'))),
@@ -187,7 +223,7 @@ export function mount(root, ctx) {
           h('button', { class: 'btn btn-sm btn-primary', disabled: !r.canUse, title: 'Put this checkpoint into Run Control ("Evaluate a checkpoint") and open it', onclick: () => { useForRecompute(r); } }, 'Use for recompute'),
           ' ', h('button', { class: 'btn btn-sm', disabled: !r.canUse, onclick: () => { copy(r.checkpointPath); } }, 'Copy checkpoint path'))));
     }
-    return card('Downloaded runs', [box, note ? h('div', { class: 'hint', role: 'alert' }, note) : null],
+    return card('Downloaded runs', [box, runsDoc && runsDoc.truncated ? h('div', { class: 'hint', role: 'status', 'data-role': 'truncated' }, 'List truncated (time or size limit): not every run or checkpoint is shown. "Use for recompute" without a choice uses the run\'s default.') : null, note ? h('div', { class: 'hint', role: 'alert' }, note) : null],
       { subtitle: 'from the Model Forensic download folder', actions: [h('button', { class: 'btn btn-ghost btn-sm', onclick: () => { loadRuns(); } }, 'Refresh')] });
   };
 

@@ -24,6 +24,10 @@ if args[:1] == ["--help"]:
 if args[:1] == ["doctor"]:
     print("doctor ok", " ".join(args[1:]))
     sys.exit(1 if mode == "baddoctor" else 0)
+if args[:1] == ["download"] and "--plan" in args:
+    print("  checkpoint_only      21 files       2012.3 MB  cached 3")
+    print("  configs               2 files          0.1 MB (+1 unknown size)  cached 0")
+    sys.exit(1 if mode == "badplan" else 0)
 if args[:1] != ["download"]:
     print("error [usage]: only download is expected here", file=sys.stderr)
     sys.exit(2)
@@ -57,6 +61,8 @@ files = []
 if mode != "noop":
     if profile == "checkpoint_only":
         files = [("stage_output/checkpoints/last.ckpt", b"CKPT")]
+        for i in range(int(os.environ.get("FAKE_MF_EPOCHS", "0"))):      # a pipeline run: every epoch, under its stage
+            files.append(("stages/train/stage_output/checkpoints/epoch=%d-step=%d.ckpt" % (i, (i + 1) * 100), b"CKPT" * (i + 1)))
     elif profile == "configs":
         files = [("summaries/train/composed_config.yaml", b"a: 1\n"), ("summaries/evaluate_torch_offline/composed_config.yaml", b"b: 2\n")]
 mpath = os.path.join(root, "download_manifest.json")

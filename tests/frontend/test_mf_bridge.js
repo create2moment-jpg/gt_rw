@@ -393,6 +393,100 @@ export async function register(base) {
       });
     });
 
+    const CK = (/** @type {string} */ rel, /** @type {number} */ size, /** @type {any} */ extra = {}) => ({ rel_path: rel, path: `/data/mf/art/runs/ws1/funny/${rel}`, size, mtime: 1766224800, ...extra });
+    const PIPE = { run: 'ws1:funny', backend: 'ws1', run_id: 'funny', updated_at: '2026-12-20T10:00:00+00:00', configs: [], checkpoints_total: 4,
+      stages: [{ stage: 'train', folder: '8d3b3a73-aaaa', backend: 'ws1' }],
+      checkpoint: CK('stages/train/stage_output/checkpoints/last.ckpt', 9.39e7),
+      checkpoints: [CK('stages/train/stage_output/checkpoints/epoch=0-step=100.ckpt', 9e7), CK('stages/train/stage_output/checkpoints/epoch=2-step=300.ckpt', 9.2e7),
+        CK('stages/train/stage_output/checkpoints/last.ckpt', 9.39e7), CK('stages/train/stage_output/checkpoints/epoch=1-step=200.ckpt', 9.1e7)] };
+
+    it('the checkpoint picker lists every epoch with last.ckpt preselected, remembers the choice and "Use for recompute" / "Copy path" act on it', async () => {
+      /** @type {string[]} */ const resolved = [];
+      await withTab((u) => {
+        if (u.endsWith('/status')) return jsonRes(STATUS);
+        if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
+        if (u.endsWith('/runs')) return jsonRes({ cache_dir: STATUS.cache_dir, runs: [PIPE] });
+        if (u.includes('/resolve?run=')) { resolved.push(u); return jsonRes(PIPE); }
+        return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
+      }, async (root, ctx) => {
+        await wait(() => !!root.querySelector('select.mfb-ckpt'));
+        const sel = /** @type {HTMLSelectElement} */ (root.querySelector('select.mfb-ckpt'));
+        const opts = Array.from(sel.options).map((o) => o.textContent || '');
+        expect(opts.length).toBe(4);
+        expect(opts[0]).toContain('last.ckpt');
+        expect(opts[1]).toContain('epoch 2 · step 300');
+        expect(sel.value.endsWith('/last.ckpt')).toBe(true);
+        expect(root.querySelector('[data-role="ckpt-path"]')?.textContent || '').toContain('last.ckpt');
+        expect(root.textContent).toContain('train = 8d3b3a73-aaaa');
+        sel.value = Array.from(sel.options)[1].value;
+        sel.dispatchEvent(new Event('change'));
+        await wait(() => (root.querySelector('[data-role="ckpt-path"]')?.textContent || '').includes('epoch=2-step=300'));
+        expect(ctx.tabState('mf_bridge').ckptChoice['ws1:funny'].endsWith('epoch=2-step=300.ckpt')).toBe(true);
+        Array.from(root.querySelectorAll('button')).find((b) => b.textContent === 'Use for recompute')?.click();
+        await wait(() => ctx.nav === 'launcher');
+        expect(ctx.tabState('launcher').values.eval_capture.EVAL_CHECKPOINT_PATH.endsWith('epoch=2-step=300.ckpt')).toBe(true);
+      });
+    });
+
+    it('a truncated listing is announced in the tab', async () => {
+      await withTab((u) => {
+        if (u.endsWith('/status')) return jsonRes(STATUS);
+        if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
+        if (u.endsWith('/runs')) return jsonRes({ cache_dir: STATUS.cache_dir, runs: [PIPE], truncated: true });
+        return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
+      }, async (root) => {
+        await wait(() => !!root.querySelector('[data-role="truncated"]'));
+        expect(root.querySelector('[data-role="truncated"]')?.textContent).toContain('List truncated');
+      });
+    });
+
+    it('"What will it fetch?" runs the plan job and shows files and size per profile; Download stays a separate action', async () => {
+      /** @type {string[]} */ const posts = [];
+      const done = { id: 'mf-9', run: 'ws1:r1', profile: 'both', state: 'done', finished: true, step: 1, steps: ['plan'], elapsed_s: 2, summary: {}, log: ['  checkpoint_only 21 files 2012.3 MB cached 3'], log_total: 1,
+        result: { plan: [{ profile: 'checkpoint_only', files: 21, bytes: 2012300000, unknown_size: 0, cached: 3 }, { profile: 'configs', files: 2, bytes: 100000, unknown_size: 1, cached: 0 }, { profile: 'logs', files: 9, bytes: 5, unknown_size: 0, cached: 0 }] } };
+      await withTab((u, o) => {
+        if (u.endsWith('/status')) return jsonRes(STATUS);
+        if (u.endsWith('/plan') && o && o.method === 'POST') { posts.push(`plan ${o.body}`); return jsonRes({ ...done, state: 'running', finished: false }); }
+        if (u.endsWith('/downloads') && o && o.method === 'POST') { posts.push('download'); return jsonRes(done); }
+        if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
+        if (u.includes('/downloads/mf-9')) return jsonRes(done);
+        if (u.endsWith('/runs')) return jsonRes({ cache_dir: '', runs: [] });
+        return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
+      }, async (root) => {
+        await wait(() => !!button(root, 'What will it fetch?'));
+        /** @type {HTMLInputElement} */ (root.querySelector('.mfb-run')).value = 'ws1:r1';
+        button(root, 'What will it fetch?').click();
+        await wait(() => !!root.querySelector('[data-role="plan-result"]'));
+        const txt = root.querySelector('[data-role="plan-result"]')?.textContent || '';
+        expect(txt).toContain('checkpoint_only: 21 file(s), 2.0 GB, 3 already cached');
+        expect(txt).toContain('configs: 2 file(s), 100 kB (+1 of unknown size)');
+        expect(txt.includes('logs')).toBe(false);                        // only the profiles of this choice
+        expect(posts).toEqual(['plan {"run_id":"ws1:r1","profile":"both"}']);
+      });
+    });
+
+    it('a download that ends with failed files offers "Retry failed files", which starts the same download again', async () => {
+      /** @type {string[]} */ const posts = [];
+      const job = { id: 'mf-3', run: 'ws1:r', profile: 'checkpoint_only', state: 'failed', finished: true, step: 1, steps: ['checkpoint_only'], elapsed_s: 3, summary: { files: 21, cached: 0, failed: 1 }, log: ['21 files (0 already cached, 1 failed)'], log_total: 1,
+        error: '1 file(s) failed to download (see the log); run it again to retry them' };
+      await withTab((u, o) => {
+        if (u.endsWith('/status')) return jsonRes(STATUS);
+        if (u.endsWith('/downloads') && o && o.method === 'POST') { posts.push(o.body); return jsonRes({ ...job, id: 'mf-4', state: 'running', finished: false }); }
+        if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
+        if (u.includes('/downloads/mf-3')) return jsonRes(job);
+        if (u.includes('/downloads/mf-4')) return jsonRes({ ...job, id: 'mf-4', state: 'done', finished: true, summary: { files: 21, cached: 20, failed: 0 } });
+        if (u.endsWith('/runs')) return jsonRes({ cache_dir: '', runs: [] });
+        return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
+      }, async (root) => {
+        await wait(() => !!button(root, 'Retry failed files'));
+        button(root, 'Retry failed files').click();
+        await wait(() => posts.length === 1);
+        expect(posts).toEqual(['{"run_id":"ws1:r","profile":"checkpoint_only"}']);
+        await wait(() => !button(root, 'Retry failed files'));
+        expect(button(root, 'Retry failed files')).toBe(undefined);
+      }, (ctx) => { ctx.tabState('mf_bridge').job = job; });
+    });
+
     it('rejects a bad run id before any request, then starts a job, follows it and refreshes the list when it ends', async () => {
       /** @type {string[]} */ const posts = [];
       let polls = 0;
@@ -541,6 +635,56 @@ export async function register(base) {
       expect(L.failureHint({ finished: true, state: 'done' }).kind).toBe('');
       expect(L.failureHint({ finished: true, state: 'cancelled', error: 'cancelled' }).kind).toBe('');
       expect(L.failureHint(null).kind).toBe('');
+    });
+    it('checkpoint names: epoch, step and stage are read from the path; last.ckpt first, then the highest step; the default is last.ckpt, else the highest step', () => {
+      expect(L.parseCkptName('stages/train/stage_output/checkpoints/epoch=3-step=1200.ckpt')).toEqual({ name: 'epoch=3-step=1200.ckpt', epoch: 3, step: 1200, stage: 'train' });
+      expect(L.parseCkptName('stage_output/checkpoints/last.ckpt')).toEqual({ name: 'last.ckpt', epoch: null, step: null, stage: '' });
+      expect(L.parseCkptName('stages\\eval\\epoch=12-step=7-v1.ckpt').step).toBe(7);
+      const mk = (/** @type {string} */ rel, /** @type {any} */ x = {}) => ({ rel_path: rel, path: `/p/${rel}`, size: 1, ...x });
+      const run = { checkpoints: [mk('c/epoch=0-step=100.ckpt'), mk('c/epoch=9-step=900.ckpt'), mk('c/other.ckpt', { mtime: 5 }), mk('c/last.ckpt'), mk('c/epoch=4-step=400.ckpt')] };
+      expect(L.ckptList(run).map((/** @type {any} */ c) => c.name)).toEqual(['last.ckpt', 'epoch=9-step=900.ckpt', 'epoch=4-step=400.ckpt', 'epoch=0-step=100.ckpt', 'other.ckpt']);
+      expect(L.pickCheckpoint(L.ckptList(run), undefined).name).toBe('last.ckpt');
+      expect(L.pickCheckpoint(L.ckptList(run), '/p/c/epoch=4-step=400.ckpt').step).toBe(400);
+      expect(L.pickCheckpoint(L.ckptList(run), '/p/gone.ckpt').name).toBe('last.ckpt');                 // a choice that is no longer listed
+      const noLast = { checkpoints: [mk('c/epoch=0-step=100.ckpt'), mk('c/epoch=9-step=900.ckpt')] };
+      expect(L.pickCheckpoint(L.ckptList(noLast)).step).toBe(900);
+      expect(L.pickCheckpoint([])).toBeNull();
+      expect(L.ckptList({ checkpoint: mk('x/last.ckpt') }).length).toBe(1);                              // an older backend: just the one
+      expect(L.ckptLabel(L.ckptList(run)[1])).toContain('epoch 9 · step 900');
+    });
+    it('a choice made before is kept in the rows; "use" hands the chosen checkpoint to Run Control', () => {
+      const mk = (/** @type {string} */ rel) => ({ rel_path: rel, path: `/p/${rel}`, size: 1 });
+      const r = { run: 'w:r', checkpoint: mk('last.ckpt'), checkpoints: [mk('last.ckpt'), mk('epoch=1-step=10.ckpt')], configs: [], checkpoints_total: 30 };
+      const rows = L.runRows({ runs: [r] }, { 'w:r': '/p/epoch=1-step=10.ckpt' });
+      expect(rows[0].selected).toBe('/p/epoch=1-step=10.ckpt');
+      expect(rows[0].total).toBe(30);
+      expect(L.runRows({ runs: [r] })[0].selected).toBe('/p/last.ckpt');
+      const st = /** @type {any} */ ({});
+      expect(L.applyToLauncher(st, r, '/p/epoch=1-step=10.ckpt').message).toContain('epoch=1-step=10.ckpt');
+      expect(st.values.eval_capture.EVAL_CHECKPOINT_PATH).toBe('/p/epoch=1-step=10.ckpt');
+      const st2 = /** @type {any} */ ({});
+      L.applyToLauncher(st2, r, '/elsewhere/evil.ckpt');                                                  // not one of the run's checkpoints: the default
+      expect(st2.values.eval_capture.EVAL_CHECKPOINT_PATH).toBe('/p/last.ckpt');
+    });
+    it('"use" without an explicit choice passes no path, and an orphaned plan is named a plan', () => {
+      expect(L.chosenPath({}, 'w:r')).toBe('');
+      expect(L.chosenPath({ 'w:r': '/p/x.ckpt' }, 'w:r')).toBe('/p/x.ckpt');
+      expect(L.orphanView({ orphan: { run: 'w:r', pid: 7, kind: 'plan' } })).toContain('A plan of w:r (process 7)');
+      expect(L.orphanView({ orphan: { run: 'w:r', pid: 7 } })).toContain('A download of w:r');
+    });
+    it('retry is offered only for a failed download with failed files; the plan answer reads as one line per profile', () => {
+      const base = { finished: true, state: 'failed', run: 'w:r', profile: 'both', steps: ['checkpoint_only', 'configs'], summary: { failed: 2 } };
+      expect(L.retryTarget(base)).toEqual({ run: 'w:r', profile: 'both' });
+      expect(L.retryTarget({ ...base, summary: { failed: 0 } })).toBeNull();
+      expect(L.retryTarget({ ...base, state: 'done' })).toBeNull();
+      expect(L.retryTarget({ ...base, steps: ['plan'] })).toBeNull();
+      expect(L.retryTarget({ ...base, steps: ['doctor_live'], profile: 'doctor_live' })).toBeNull();
+      expect(L.retryTarget({ ...base, profile: 'logs' })).toBeNull();
+      expect(L.retryTarget(null)).toBeNull();
+      const plan = { profile: 'checkpoint_only', result: { plan: [{ profile: 'checkpoint_only', files: 21, bytes: 2012300000, unknown_size: 0, cached: 3 }, { profile: 'configs', files: 2, bytes: 1, unknown_size: 0, cached: 0 }] } };
+      expect(L.planLines(plan)).toEqual(['checkpoint_only: 21 file(s), 2.0 GB, 3 already cached']);
+      expect(L.planLines({ profile: 'both', result: plan.result }).length).toBe(2);
+      expect(L.planLines(null)).toEqual([]);
     });
     it('exit codes: 127 and 126 are explained (also from the error text), others are not; the tail keeps the last lines', () => {
       const f = (/** @type {any} */ x) => L.failureHint({ finished: true, state: 'failed', log: [], ...x });

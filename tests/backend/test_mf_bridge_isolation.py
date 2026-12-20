@@ -137,7 +137,7 @@ def test_no_shell_no_system_call_and_no_other_subcommand():
         assert "shell=True" not in src and "os.system" not in src and "os.popen" not in src and "eval(" not in src, p
     with open(os.path.join(PKG, "runner.py"), encoding="utf-8") as fh:
         runner = fh.read()
-    assert runner.count('*bridge.argv, "download"') == 1 and 'shell=False' in runner and runner.count("subprocess.Popen(") == 1
+    assert runner.count('*bridge.argv, "download"') == 2 and 'shell=False' in runner and runner.count("subprocess.Popen(") == 1      # the download and its --plan
     # setup addendum: besides "download", only "doctor [--live]" (a job) and "--help" (the Test button) are ever run
     assert runner.count('*bridge.argv, "doctor"') == 1 and runner.count("subprocess.Popen(") == 1
     for sub in ("serve", "cache-clear", "sync", "init"):
@@ -150,6 +150,10 @@ def test_process_starts_are_pinned_to_two_call_sites_and_three_argument_shapes()
     with open(os.path.join(PKG, "runner.py"), encoding="utf-8") as fh:
         runner = fh.read()
     assert runner.count("_popen(") - runner.count("def _popen(") == 2
+    # "What will it fetch?": exactly this argv, and it can never download (no --yes, no profile written into it that is not validated)
+    assert runner.count('"--plan"') == 1
+    assert '[*bridge.argv, "download", job.run, "--profile", R.PROFILES[job.profile][0], "--plan"]' in runner
+    assert [ln for ln in runner.splitlines() if '"--plan"' in ln and '"--yes"' in ln] == []
     assert runner.count('"--live"') == 1 and '"doctor", *(["--live"] if profile == "doctor_live" else [])' in runner
     with open(os.path.join(BACKEND, "ext", "mf_bridge.py"), encoding="utf-8") as fh:
         ext = fh.read()

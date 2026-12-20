@@ -768,7 +768,7 @@ def test_a_live_pid_without_a_verifiable_identity_neither_blocks_nor_is_killed(t
     try:
         runner, pidfile = _pidfile(tmp_path, pid=sleeper.pid)               # an old pid file: no identity recorded
         assert runner.orphan() is None and not pidfile.exists()
-        assert runner.unverified == {"pid": sleeper.pid, "run": "ws1:r"}
+        assert runner.unverified == {"pid": sleeper.pid, "run": "ws1:r", "kind": "download"}
         with pytest.raises(LookupError):
             runner.kill_orphan()
         assert sleeper.poll() is None

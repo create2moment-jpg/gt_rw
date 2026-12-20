@@ -40,11 +40,15 @@ FINAL = ("done", "failed", "cancelled", "timeout")
 PID_FILE = "active_download.json"
 DOCTOR_STEPS = ("doctor", "doctor_live")      # job steps that run ``mf doctor [--live]`` instead of a download
 DOCTOR_TIMEOUT_S = 600
+PLAN_STEP = "plan"                            # job step that runs ``mf download RUN --profile P --plan`` (lists files and bytes, downloads nothing)
+PLAN_TIMEOUT_S = 300
 TEST_TIMEOUT_S = 30
 TEST_OUTPUT_MAX = 6000
 
 _SUMMARY = re.compile(r"(\d+) files \((\d+) already cached, (\d+) failed\)")
 _FOLDER = re.compile(r"^run folder:\s*(.+?)(?:\s{2,}\(.*)?$")
+# ``mf download --plan`` prints "  <profile>  <n> files  <x> MB[ (+k unknown size)]  cached <c>" per profile (cli/runs.py)
+_PLAN_LINE = re.compile(r"^(\S+)\s+(\d+) files\s+([\d.]+) MB(?: \(\+(\d+) unknown size\))?\s+cached (\d+)\s*$")
 _MF_ERROR = re.compile(r"^error \[([\w.-]+)\]: (.*)$")
 
 __all__ = ["Busy", "Job", "Runner", "child_env", "kill_pid", "kill_tree", "mask", "pid_alive", "process_identity", "run_once", "secret_values"]
@@ -244,7 +248,7 @@ class Runner:
             os.makedirs(os.path.dirname(p), exist_ok=True)
             tmp = f"{p}.{os.getpid()}.tmp"
             with open(tmp, "w", encoding="utf-8") as fh:
-                json.dump({"pid": pid, "run": job.run, "job": job.id, "server_pid": os.getpid(), "started": time.time(), "identity": process_identity(pid)}, fh)
+                json.dump({"pid": pid, "run": job.run, "kind": job_kind(job), "job": job.id, "server_pid": os.getpid(), "started": time.time(), "identity": process_identity(pid)}, fh)
             os.replace(tmp, p)
 
     def _clear_pid(self) -> None:
@@ -263,7 +267,7 @@ class Runner:
         try:
             with open(p, encoding="utf-8") as fh:
                 rec = json.load(fh)
-            pid, run = int(rec["pid"]), str(rec.get("run", ""))
+            pid, run, kind = int(rec["pid"]), str(rec.get("run", "")), str(rec.get("kind") or "download")
         except (OSError, ValueError, KeyError, TypeError):
             return None
         if rec.get("server_pid") == os.getpid() and self.running():
@@ -273,11 +277,11 @@ class Runner:
             return None
         want, now = rec.get("identity"), process_identity(pid)
         if want and now and want == now:
-            return {"pid": pid, "run": run, "started": rec.get("started")}
+            return {"pid": pid, "run": run, "kind": kind, "started": rec.get("started")}
         if want and now:                                   # a different process has the pid now
             self._clear_pid()
             return None
-        self._unverified = {"pid": pid, "run": run}        # cannot tell: do not block, do not kill
+        self._unverified = {"pid": pid, "run": run, "kind": kind}        # cannot tell: do not block, do not kill
         self._clear_pid()
         return None
 
@@ -312,7 +316,7 @@ class Runner:
             raise ValueError(bridge.reason or "Model Forensic cannot be started")
         orphan = self.orphan()
         if orphan:
-            raise Busy(f"a download of {orphan['run']!r} (process {orphan['pid']}) from an earlier backend is still running: wait for it or kill it first")
+            raise Busy(f"{orphan_text(orphan)} from an earlier backend is still running: wait for it or kill it first")
         job = Job(run, profile, R.PROFILES[profile], bridge.timeout_s)
         with self._lock:
             running = [j for j in self._jobs.values() if not j.finished]
@@ -332,9 +336,33 @@ class Runner:
             raise ValueError(bridge.reason or "Model Forensic cannot be started")
         orphan = self.orphan()
         if orphan:
-            raise Busy(f"a download of {orphan['run']!r} (process {orphan['pid']}) from an earlier backend is still running, so no other program is started: "
+            raise Busy(f"{orphan_text(orphan)} from an earlier backend is still running, so no other program is started: "
                        "wait for it to end or press \"Kill it\" in the status card")
         job = Job("doctor", "doctor_live" if live else "doctor", ("doctor_live" if live else "doctor",), min(bridge.timeout_s, DOCTOR_TIMEOUT_S))
+        with self._lock:
+            running = [j for j in self._jobs.values() if not j.finished]
+            if running:
+                raise Busy(f"a job is already running ({running[0].run}, job {running[0].id}): wait for it or cancel it")
+            if self._testing:
+                raise Busy("a program test is running: wait a few seconds")
+            self._jobs[job.id] = job
+            for old in [j for j in sorted(self._jobs.values(), key=lambda x: x.t_start) if j.finished][:-KEEP_JOBS]:
+                del self._jobs[old.id]
+        threading.Thread(target=self._run, args=(job, bridge), name=f"mf-{job.id}", daemon=True).start()
+        return job
+
+    def start_plan(self, bridge: Bridge, run: str, profile: str) -> Job:
+        """``mf download RUN --profile P --plan`` as a short job: what each profile would fetch (files, bytes), nothing is downloaded. Same single slot."""
+        run = R.validate_run_id(run)
+        if profile not in R.PROFILES:
+            raise ValueError(f"profile: one of {', '.join(R.PROFILES)}")
+        if not bridge.runnable or bridge.argv is None:
+            raise ValueError(bridge.reason or "Model Forensic cannot be started")
+        orphan = self.orphan()
+        if orphan:
+            raise Busy(f"{orphan_text(orphan)} from an earlier backend is still running, so no other program is started: "
+                       "wait for it to end or press \"Kill it\" in the status card")
+        job = Job(run, profile, (PLAN_STEP,), min(bridge.timeout_s, PLAN_TIMEOUT_S))
         with self._lock:
             running = [j for j in self._jobs.values() if not j.finished]
             if running:
@@ -395,7 +423,10 @@ class Runner:
                 outcome = self._step(job, bridge, profile, deadline)
                 if outcome != "done":
                     break
-            if outcome == "done" and job.steps[0] in DOCTOR_STEPS:
+            if outcome == "done" and job.steps[0] == PLAN_STEP:
+                job.result = {"plan": parse_plan(list(job.lines))}
+                job.state = "done"
+            elif outcome == "done" and job.steps[0] in DOCTOR_STEPS:
                 job.state = "done"
             elif outcome == "done":
                 self._verify(job, bridge)
@@ -412,6 +443,8 @@ class Runner:
         assert bridge.argv is not None
         if profile in DOCTOR_STEPS:
             argv = [*bridge.argv, "doctor", *(["--live"] if profile == "doctor_live" else [])]
+        elif profile == PLAN_STEP:
+            argv = [*bridge.argv, "download", job.run, "--profile", R.PROFILES[job.profile][0], "--plan"]
         else:
             argv = [*bridge.argv, "download", job.run, "--profile", profile, "--yes"]
         try:
@@ -503,6 +536,26 @@ class Runner:
             job.state = "failed"
         else:
             job.state = "done"
+
+
+def job_kind(job: Job) -> str:
+    """``plan``, ``doctor`` or ``download``: how an orphaned process is named to the user."""
+    return "plan" if job.steps[0] == PLAN_STEP else "doctor" if job.steps[0] in DOCTOR_STEPS else "download"
+
+
+def orphan_text(orphan: dict) -> str:
+    return f"a {orphan.get('kind') or 'download'} of {orphan['run']!r} (process {orphan['pid']})"
+
+
+def parse_plan(lines: list[str]) -> list[dict[str, Any]]:
+    """The rows of ``mf download --plan``: ``{profile, files, bytes, unknown_size, cached}`` (bytes = MB shown by MF x 1e6, rounded)."""
+    out = []
+    for ln in lines:
+        m = _PLAN_LINE.match(ln.strip())
+        if m:
+            out.append({"profile": m.group(1), "files": int(m.group(2)), "bytes": int(float(m.group(3)) * 1e6), "unknown_size": int(m.group(4) or 0),
+                        "cached": int(m.group(5))})
+    return out
 
 
 def run_once(argv: list[str], cwd: str, timeout_s: float = TEST_TIMEOUT_S, runner: Runner | None = None) -> dict[str, Any]:

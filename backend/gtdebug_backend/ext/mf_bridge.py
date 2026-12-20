@@ -20,6 +20,8 @@ Routes (/api/x/mf_bridge/...):
   POST  setup/confirm             {command_id?}: the owner confirms the full program path (needed before a program chosen here is run: 409 otherwise)
   POST  setup/repair              move an unreadable config/mf.local.toml aside (mf.local.toml.broken-<time>)
   POST  setup/test                {command_id?}: run '<mf> --help' (30 s limit) with the current or a candidate command; output returned
+  POST  plan                      {run_id, profile}: run 'mf download RUN --profile P --plan' as a short job (files and bytes per profile in result.plan;
+                                  nothing is downloaded); same gate, confirmation and single slot as a download
   POST  doctor                    {live?: bool}: run 'mf doctor [--live]' as a job (log in the tab); same single slot as a download
                                   (every setup route needs the launch gate, GET ones too; they are JSON-only like the other POSTs)
   POST  downloads/kill_orphan     kill a download left behind by an earlier, killed backend (pid file in artifacts/mf_bridge; only a process
@@ -314,7 +316,7 @@ def _start(app, body: dict) -> dict:
     if b.argv:
         _require_confirmed(app, b, b.argv[0])
     try:
-        return _runner(app).start(b, str(body.get("run_id", "")), str(body.get("profile", "both"))).public()
+        return _runner(app).start(b, *_run_profile(body)).public()
     except RN.Busy as e:
         raise Conflict(str(e)) from None
     except ValueError as e:
@@ -352,6 +354,26 @@ def _setup_route(app, method: str, parts: list[str], query: dict, body: bytes | 
     raise NotFound(f"no mf_bridge route {method} /{'/'.join(parts)}")
 
 
+def _run_profile(body: dict) -> tuple[str, str]:
+    """``run_id`` and ``profile`` of a body: strings only (a number or list is a 400, never turned into text)."""
+    run, profile = body.get("run_id", ""), body.get("profile", "both")
+    if not isinstance(run, str) or not isinstance(profile, str):
+        raise BadRequest("run_id and profile must be text")
+    return run, profile
+
+
+def _plan(app, body: dict) -> dict:
+    b = _need(app)
+    if b.argv:
+        _require_confirmed(app, b, b.argv[0])
+    try:
+        return _runner(app).start_plan(b, *_run_profile(body)).public()
+    except RN.Busy as e:
+        raise Conflict(str(e)) from None
+    except ValueError as e:
+        raise BadRequest(str(e)) from None
+
+
 def _doctor(app, body: dict) -> dict:
     b = _need(app)
     if b.argv:
@@ -368,11 +390,13 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
     read = method in ("GET", "HEAD")
     if parts[:1] == ["setup"]:
         return _setup_route(app, method, parts, query, body)
+    if parts == ["plan"] and method == "POST":
+        return _plan(app, _body(body))
     if parts == ["doctor"] and method == "POST":
         return _doctor(app, _body(body))
     if not parts and read:
         return {"name": NAME, "description": DESCRIPTION,
-                "routes": ["status", "setup", "setup/detect", "setup/browse", "setup (POST)", "setup/clear (POST)", "setup/confirm (POST)", "setup/repair (POST)", "setup/test (POST)", "doctor (POST)", "downloads (POST)", "downloads", "downloads/{id}", "downloads/{id}/cancel (POST)", "downloads/kill_orphan (POST)",
+                "routes": ["status", "setup", "setup/detect", "setup/browse", "setup (POST)", "setup/clear (POST)", "setup/confirm (POST)", "setup/repair (POST)", "setup/test (POST)", "doctor (POST)", "plan (POST)", "downloads (POST)", "downloads", "downloads/{id}", "downloads/{id}/cancel (POST)", "downloads/kill_orphan (POST)",
                            "runs", "resolve?run="]}
     if parts == ["status"] and read:
         r = _runner(app)
@@ -400,7 +424,7 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
         return job.public(_tail(query)) if job else {}
     elif parts == ["runs"] and read:
         b = _need(app)
-        return {"cache_dir": b.cache_dir, "runs": R.list_runs(b.cache_dir)}
+        return {"cache_dir": b.cache_dir, **R.list_runs_doc(b.cache_dir)}
     elif parts == ["resolve"] and read:
         b = _need(app)
         try:

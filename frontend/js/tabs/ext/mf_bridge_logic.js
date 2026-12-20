@@ -67,9 +67,9 @@ export function statusView(st) {
 export function orphanView(st) {
   const o = st && st.orphan;
   const u = st && st.orphan_unverified;
-  if (!o && u) return `A download may still be running (process ${u.pid}${u.run ? `, ${u.run}` : ''}); it could not be verified, so check it yourself (Windows: Task Manager or "taskkill /F /T /PID ${u.pid}"; Linux: "kill ${u.pid}"). It does not block a new download.`;
+  if (!o && u) return `A ${u.kind || 'download'} may still be running (process ${u.pid}${u.run ? `, ${u.run}` : ''}); it could not be verified, so check it yourself (Windows: Task Manager or "taskkill /F /T /PID ${u.pid}"; Linux: "kill ${u.pid}"). It does not block a new download.`;
   if (!o) return '';
-  return `A download of ${o.run || 'a run'} (process ${o.pid}) from an earlier backend is still running. A new download waits until it ends or you kill it.`;
+  return `A ${o.kind || 'download'} of ${o.run || 'a run'} (process ${o.pid}) from an earlier backend is still running. A new download waits until it ends or you kill it.`;
 }
 
 /** @type {Record<string, string>} */
@@ -96,27 +96,109 @@ export function logText(job) {
   return more + job.log.join('\n');
 }
 
-/** Table rows of the downloaded runs. @param {any} doc the runs route's answer */
-export function runRows(doc) {
+/**
+ * epoch, step, stage and file name of a checkpoint path (``epoch=N-step=M.ckpt``; ``stages/<stage>/...``): the same reading as the backend (runs.py).
+ * @param {string} relPath
+ * @returns {{name: string, epoch: number | null, step: number | null, stage: string}}
+ */
+export function parseCkptName(relPath) {
+  const parts = String(relPath || '').replace(/\\/g, '/').split('/');
+  const name = parts[parts.length - 1] || '';
+  const e = /epoch=(\d+)/.exec(name);
+  const s = /step=(\d+)/.exec(name);
+  return { name, epoch: e ? Number(e[1]) : null, step: s ? Number(s[1]) : null, stage: parts.length > 2 && parts[0] === 'stages' ? parts[1] : '' };
+}
+
+/**
+ * The checkpoints of a downloaded run as picker rows, ``last.ckpt`` first, then the highest step, then the highest epoch, then the newest file.
+ * Uses the backend's list (``checkpoints``), else the single ``checkpoint``.
+ * @param {any} run one entry of the runs route / the resolve answer
+ */
+export function ckptList(run) {
+  const raw = run && Array.isArray(run.checkpoints) && run.checkpoints.length ? run.checkpoints : run && run.checkpoint ? [run.checkpoint] : [];
+  const rows = raw.map((/** @type {any} */ c) => {
+    const p = parseCkptName(String(c.rel_path || c.path || ''));
+    return { path: String(c.path), rel: String(c.rel_path || ''), name: p.name, epoch: Number.isInteger(c.epoch) ? c.epoch : p.epoch, step: Number.isInteger(c.step) ? c.step : p.step,
+      stage: typeof c.stage === 'string' ? c.stage : p.stage, size: Number(c.size) || 0, mtime: Number(c.mtime) || 0 };
+  });
+  const key = (/** @type {any} */ c) => [c.name === 'last.ckpt' ? 0 : 1, -(c.step ?? -1), -(c.epoch ?? -1), -c.mtime, c.rel];
+  return rows.sort((/** @type {any} */ a, /** @type {any} */ b) => {
+    const x = key(a);
+    const y = key(b);
+    for (let i = 0; i < x.length; i++) { if (x[i] < y[i]) return -1; if (x[i] > y[i]) return 1; }
+    return 0;
+  });
+}
+
+/** The checkpoint to use: the one chosen before when it is still listed, else ``last.ckpt``, else the highest step (the first of ckptList). @param {any[]} list @param {string} [saved] */
+export function pickCheckpoint(list, saved) {
+  return list.find((c) => c.path === saved) || list[0] || null;
+}
+
+/** One line for a picker option: "epoch 2 · step 300 (1.2 GB, 2026-12-20 10:00)" or "last.ckpt (...)". @param {any} c a ckptList row */
+export function ckptLabel(c) {
+  const what = c.name === 'last.ckpt' ? 'last.ckpt (latest save)' : c.epoch !== null || c.step !== null ? [c.epoch !== null ? `epoch ${c.epoch}` : '', c.step !== null ? `step ${c.step}` : ''].filter(Boolean).join(' · ') : c.name;
+  const when = c.mtime ? `, ${new Date(c.mtime * 1000).toISOString().slice(0, 16).replace('T', ' ')}` : '';
+  return `${what}${c.stage ? ` [${c.stage}]` : ''} (${sizeText(c.size)}${when})`;
+}
+
+/**
+ * A failed download with files that did not arrive: what to run again (MF skips the files already cached). null otherwise.
+ * @param {any} job @returns {{run: string, profile: string} | null}
+ */
+export function retryTarget(job) {
+  if (!job || !job.finished || job.state !== 'failed') return null;
+  const steps = Array.isArray(job.steps) ? job.steps : [];
+  if (steps.some((/** @type {string} */ s) => s === 'plan' || s.startsWith('doctor'))) return null;
+  if (!(job.summary && Number(job.summary.failed) > 0)) return null;
+  return PROFILES.some((p) => p.value === job.profile) ? { run: String(job.run), profile: String(job.profile) } : null;
+}
+
+/** The "What will it fetch?" answer as one line per profile: "checkpoint_only: 21 files, 2.0 GB (3 already cached)". @param {any} job a finished plan job */
+export function planLines(job) {
+  const rows = job && job.result && Array.isArray(job.result.plan) ? job.result.plan : [];
+  const want = job && job.profile === 'both' ? ['checkpoint_only', 'configs'] : job ? [job.profile] : [];
+  const shown = rows.filter((/** @type {any} */ r) => want.includes(r.profile));
+  return (shown.length ? shown : rows).map((/** @type {any} */ r) => `${r.profile}: ${r.files} file(s), ${sizeText(r.bytes)}${r.unknown_size ? ` (+${r.unknown_size} of unknown size)` : ''}${r.cached ? `, ${r.cached} already cached` : ''}`);
+}
+
+/** One run is cut when "Use for recompute" has no explicit choice: pass no path, so the default of resolve (the full scan) is used. @param {Record<string, string>} choices @param {string} run */
+export function chosenPath(choices, run) { return choices && choices[run] ? choices[run] : ''; }
+
+/** Table rows of the downloaded runs. @param {any} doc the runs route's answer @param {Record<string, string>} [choices] run -> checkpoint path chosen before */
+export function runRows(doc, choices = {}) {
   const runs = doc && Array.isArray(doc.runs) ? doc.runs : [];
-  return runs.map((/** @type {any} */ r) => ({
+  return runs.map((/** @type {any} */ r) => {
+    const list = ckptList(r);
+    const sel = pickCheckpoint(list, choices[String(r.run)]);
+    return { ...rowOf(r), checkpoints: list, selected: sel ? sel.path : '', total: Math.max(list.length, Number(r.checkpoints_total) || 0),
+      stages: (Array.isArray(r.stages) ? r.stages : []).map((/** @type {any} */ s) => ({ stage: String(s.stage), folder: String(s.folder) })),
+      checkpoint: sel ? `${sel.name} (${sizeText(sel.size)})` : 'none', checkpointPath: sel ? sel.path : '' };
+  });
+}
+
+/** @param {any} r */
+function rowOf(r) {
+  return {
     run: String(r.run),
     checkpoint: r.checkpoint ? `${String(r.checkpoint.rel_path).split('/').pop()} (${sizeText(r.checkpoint.size)})` : 'none',
     checkpointPath: r.checkpoint ? String(r.checkpoint.path) : '',
     configs: (r.configs || []).map((/** @type {any} */ c) => ({ name: String(c.name), path: String(c.path) })),
     updated: String(r.updated_at || '').slice(0, 16).replace('T', ' '),
     canUse: !!r.checkpoint,
-  }));
+  };
 }
 
 /**
  * Put a resolved run into Run Control's form (the launcher tab's remembered state: the command and its values; "touched" keeps the automatic
  * Recent setup from overwriting it). Returns what was done, in words.
  * @param {Record<string, any>} launcherState ctx.tabState('launcher') @param {any} resolved the resolve route's answer
+ * @param {string} [chosen] the checkpoint picked in the tab (must be one of the run's listed checkpoints; else the run's default)
  * @returns {{ok: boolean, message: string}}
  */
-export function applyToLauncher(launcherState, resolved) {
-  const ck = resolved && resolved.checkpoint;
+export function applyToLauncher(launcherState, resolved, chosen) {
+  const listed = ckptList(resolved);
+  const ck = chosen && listed.find((c) => c.path === chosen) ? { path: chosen } : resolved && resolved.checkpoint;
   if (!ck || typeof ck.path !== 'string' || !ck.path) return { ok: false, message: 'This run has no checkpoint to use.' };
   launcherState.command = LAUNCHER_COMMAND;
   launcherState.values = launcherState.values || {};
@@ -124,7 +206,7 @@ export function applyToLauncher(launcherState, resolved) {
   launcherState.values[LAUNCHER_COMMAND] = { ...(launcherState.values[LAUNCHER_COMMAND] || {}), [LAUNCHER_CHECKPOINT_PARAM]: ck.path };
   launcherState.touched[LAUNCHER_COMMAND] = true;
   const cfg = (resolved.configs || []).length ? ` Its composed config (${resolved.configs.map((/** @type {any} */ c) => c.name).join(', ')}) is shown in the Model Forensic tab: pick the matching config name in Run Control.` : '';
-  return { ok: true, message: `Checkpoint of ${resolved.run} put into "Evaluate a checkpoint".${cfg}` };
+  return { ok: true, message: `Checkpoint ${String(ck.path).split(/[\\/]/).pop()} of ${resolved.run} put into "Evaluate a checkpoint".${cfg}` };
 }
 
 

@@ -84,6 +84,9 @@ export class MfBridgeApi {
   /** Move an unreadable config/mf.local.toml aside. */
   repair() { return this.req('POST', 'setup/repair', {}); }
 
+  /** "What will it fetch?": mf download --plan as a short job (nothing is downloaded). @param {string} runId @param {string} profile */
+  plan(runId, profile) { return this.req('POST', 'plan', { run_id: runId, profile }); }
+
   /** mf doctor (--live) as a job. @param {boolean} [live] */
   doctor(live = true) { return this.req('POST', 'doctor', { live }); }
 }

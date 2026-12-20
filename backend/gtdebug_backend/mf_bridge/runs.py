@@ -10,8 +10,11 @@ from __future__ import annotations
 import json
 import os
 import re
-from pathlib import Path
+import time
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
+
+from .venv import is_special
 
 RUN_ID_RE = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}:)?[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,191}")
@@ -25,6 +28,11 @@ MAX_RUNS = 300
 CONFIG_NAME = "composed_config.yaml"
 CONFIG_ORDER = ("train", "evaluate_torch_offline")
 CKPT_SUFFIX = ".ckpt"
+MAX_CKPTS = 500               # checkpoints listed per run (MF's checkpoint_only fetches every epoch)
+SCAN_BUDGET_S = 5.0           # time for the whole listing; a cut listing says ``truncated``
+MAX_STAGES = 50
+_EPOCH = re.compile(r"epoch=(\d+)")
+_STEP = re.compile(r"step=(\d+)")
 
 
 class NotDownloaded(LookupError):
@@ -75,18 +83,46 @@ def _file(entry: Any, run_dir: Path, root: Path) -> dict | None:
     rel = entry.get("rel_path") if isinstance(entry, dict) else None
     if not isinstance(rel, str) or not rel or len(rel) > 1024 or "\0" in rel:
         return None
-    full = contained(root, run_dir / rel)           # an absolute rel_path replaces run_dir: still has to be inside the cache
+    if _not_relative(rel):                          # before any filesystem call: resolving a network path contacts that host
+        return None
+    full = contained(root, run_dir / rel)
     if full is None or not full.is_file():
         return None
     try:
         size = full.stat().st_size
     except OSError:
         return None
-    return {"rel_path": rel.replace("\\", "/"), "path": str(full), "size": size}
+    return {"rel_path": rel.replace("\\", "/"), "path": str(full), "size": size, "mtime": _mtime(full)}
 
 
-def _ckpt_rank(f: dict) -> tuple[int, str]:
-    return (0 if os.path.basename(f["rel_path"]) == "last.ckpt" else 1, f["rel_path"])
+def _not_relative(rel: str) -> bool:
+    """Absolute, drive-qualified, rooted, UNC or device paths (``\\\\host\\share``, ``//host``, ``\\??\\``): never a manifest ``rel_path``."""
+    w = PureWindowsPath(rel)
+    return is_special(rel) or PurePosixPath(rel).is_absolute() or w.is_absolute() or bool(w.drive) or bool(w.root)
+
+
+def _mtime(p: Path) -> float:
+    try:
+        return round(p.stat().st_mtime, 3)
+    except OSError:
+        return 0.0
+
+
+def parse_ckpt_name(rel_path: str) -> dict[str, Any]:
+    """``{name, epoch, step, stage}`` of a checkpoint path: ``epoch=N-step=M.ckpt`` gives N and M (None when absent), the stage comes from
+    ``stages/<stage>/...``."""
+    parts = rel_path.replace("\\", "/").split("/")
+    name = parts[-1]
+    e, st = _EPOCH.search(name), _STEP.search(name)
+    stage = parts[1] if len(parts) > 2 and parts[0] == "stages" else ""
+    return {"name": name, "epoch": int(e.group(1)) if e else None, "step": int(st.group(1)) if st else None, "stage": stage}
+
+
+def _ckpt_rank(f: dict) -> tuple:
+    """``last.ckpt`` first, then the highest step, then the highest epoch, then the newest file, then the path."""
+    last = os.path.basename(f["rel_path"]) == "last.ckpt"
+    step = f.get("step")
+    return (0 if last else 1, -(step if step is not None else -1), -(f.get("epoch") if f.get("epoch") is not None else -1), -float(f.get("mtime") or 0), f["rel_path"])
 
 
 def _config_rank(f: dict) -> tuple[int, str]:
@@ -94,15 +130,20 @@ def _config_rank(f: dict) -> tuple[int, str]:
     return (CONFIG_ORDER.index(name) if name in CONFIG_ORDER else len(CONFIG_ORDER), f["rel_path"])
 
 
-def files_of(run_dir: Path, root: Path) -> dict | None:
-    """The checkpoints and composed configs of a downloaded run (None without a readable manifest), best first."""
+def files_of(run_dir: Path, root: Path, deadline: float | None = None) -> dict | None:
+    """The checkpoints (all of them, at most MAX_CKPTS) and composed configs of a downloaded run (None without a readable manifest), best first.
+    ``checkpoint`` is the default pick: ``last.ckpt``, else the highest step. ``deadline`` (time.monotonic) cuts the scan: ``truncated``."""
     doc = _read_manifest(run_dir, root)
     if doc is None:
         return None
     ckpts: list[dict] = []
     configs: list[dict] = []
     seen: set[str] = set()
+    truncated = len(doc["files"]) > MAX_ENTRIES
     for entry in doc["files"][:MAX_ENTRIES]:
+        if deadline is not None and time.monotonic() > deadline:
+            truncated = True
+            break
         rel = entry.get("rel_path") if isinstance(entry, dict) else None
         if not isinstance(rel, str) or rel in seen:
             continue
@@ -117,11 +158,33 @@ def files_of(run_dir: Path, root: Path) -> dict | None:
             parts = f["rel_path"].split("/")
             configs.append({**f, "name": parts[-2] if len(parts) > 1 else "run"})
         else:
-            ckpts.append(f)
+            ckpts.append({**f, **parse_ckpt_name(f["rel_path"])})
     ckpts.sort(key=_ckpt_rank)
     configs.sort(key=_config_rank)
-    return {"checkpoint": ckpts[0] if ckpts else None, "checkpoints": ckpts[:20], "configs": configs[:20],
-            "updated_at": doc.get("updated_at") if isinstance(doc.get("updated_at"), str) else "", "entries": len(doc["files"])}
+    return {"checkpoint": ckpts[0] if ckpts else None, "checkpoints": ckpts[:MAX_CKPTS], "checkpoints_total": len(ckpts), "configs": configs[:20],
+            "updated_at": doc.get("updated_at") if isinstance(doc.get("updated_at"), str) else "", "entries": len(doc["files"]), "truncated": truncated,
+            "stages": stages_of(run_dir, root)}
+
+
+def stages_of(run_dir: Path, root: Path) -> list[dict]:
+    """The stage run folders a pipeline run links to (``stages/<stage>`` is a link into the stage's own run folder, often a uuid):
+    ``{stage, folder, backend}`` for those that resolve to another run folder inside the cache."""
+    out: list[dict] = []
+    try:
+        kids = sorted(d for d in (run_dir / "stages").iterdir() if _NAME_RE.fullmatch(d.name))[:MAX_STAGES]
+    except OSError:
+        return out
+    for d in kids:
+        try:
+            link = os.readlink(d)
+        except OSError:
+            link = None                                  # not a link (or not readable): a plain folder
+        if link is not None and is_special(link):
+            continue                                     # a link to a network path: resolving it would contact the host
+        target = contained(root, d)
+        if target is not None and target.is_dir() and target.parent.parent == root.resolve() and target != run_dir.resolve():
+            out.append({"stage": d.name, "folder": target.name, "backend": target.parent.name})
+    return out
 
 
 def _dirs(p: Path) -> list[Path]:
@@ -131,19 +194,43 @@ def _dirs(p: Path) -> list[Path]:
         return []
 
 
-def list_runs(cache_dir: str) -> list[dict]:
-    """The runs that have a download manifest in MF's cache, newest first."""
+def _inside(path: str, folder: Path) -> bool:
+    try:
+        return folder in Path(path).parents
+    except (OSError, ValueError):
+        return False
+
+
+def list_runs_doc(cache_dir: str) -> dict:
+    """``{runs, truncated}``: the runs that have a download manifest in MF's cache, newest first. ``truncated`` when the time budget, MAX_RUNS or a
+    run's own limits cut the listing."""
     root = runs_root(cache_dir)
+    deadline = time.monotonic() + SCAN_BUDGET_S
     out: list[dict] = []
+    truncated = False
     for b in _dirs(root):
+        if truncated:
+            break
         for r in _dirs(b):
-            got = files_of(r, root)
-            if got is not None:
-                out.append({"run": f"{b.name}:{r.name}", "backend": b.name, "run_id": r.name, **got})
-            if len(out) >= MAX_RUNS:
+            if time.monotonic() > deadline or len(out) >= MAX_RUNS:
+                truncated = True
                 break
+            got = files_of(r, root, deadline)
+            if got is not None:
+                truncated = truncated or got["truncated"]
+                out.append({"run": f"{b.name}:{r.name}", "backend": b.name, "run_id": r.name, **got})
+    # A pipeline run's stage folders (uuid names) hold the files its manifest links to: show them under the run's name, the uuid as a detail.
+    # Only when one of the run's listed checkpoints really lies in that folder (a stray link must not hide an unrelated run).
+    base = root.resolve()
+    folded = {(st["backend"], st["folder"]) for row in out for st in row["stages"]
+              if any(_inside(c["path"], base / st["backend"] / st["folder"]) for c in row["checkpoints"])}
+    out = [row for row in out if (row["backend"], row["run_id"]) not in folded]
     out.sort(key=lambda x: x["updated_at"], reverse=True)
-    return out
+    return {"runs": out, "truncated": truncated}
+
+
+def list_runs(cache_dir: str) -> list[dict]:
+    return list_runs_doc(cache_dir)["runs"]
 
 
 def run_dir(cache_dir: str, run: str) -> Path:
@@ -164,7 +251,7 @@ def resolve(cache_dir: str, run: str) -> dict:
     """``{run, checkpoint, checkpoints, configs}`` of a downloaded run, every path checked to exist inside the cache."""
     root = runs_root(cache_dir)
     d = run_dir(cache_dir, run)
-    got = files_of(d, root)
+    got = files_of(d, root, time.monotonic() + SCAN_BUDGET_S)
     if got is None:
         raise NotDownloaded(f"run {run!r} has no readable download manifest in the Model Forensic download folder")
     return {"run": f"{d.parent.name}:{d.name}", "backend": d.parent.name, "run_id": d.name, **got}
