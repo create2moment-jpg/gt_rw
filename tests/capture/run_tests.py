@@ -13,6 +13,7 @@ if Path.cwd().resolve() != WS:
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(WS / "adapters" / "capture"))
+sys.path.insert(0, str(WS / "adapters" / "perfkit"))
 sys.path.insert(0, str(HERE))
 
 

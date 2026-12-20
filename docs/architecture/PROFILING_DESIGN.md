@@ -1,6 +1,15 @@
 # Profiling design: the model recompute pipeline (`perf`)
 
-Status: **proposal, revision 2** (2026-12-20). Nothing in this document is implemented. Phase P1a needs decision record 0009 (section 13) first.
+Status: **proposal, revision 2** (2026-12-20). **P0 / P1a implemented** (2026-12-20, 80/20 scope: see below); P1b and later are not built and need decision 0009 (section 13, still a proposal).
+
+**Implemented in P0 / P1a (owner: apply 80/20, find the few big bottlenecks):** `--profile` / `GTDEBUG_PROFILE` / `perf.mode`; L0 wall spans (setup phases, per-forward stages, generator phases), discard counters, one coarse
+bundle-write bucket, the automatic report (`report.md`, `report.html`, `summary.json`, console lines), the parallel merge, the fault injector, error isolation. Code: `adapters/perfkit/`,
+`adapters/capture/gtdebug_capture/perf_gate.py` and `perf/`, `backend/gtdebug_backend/perf/`. Docs: `features/profiling.md`, `schemas/profile.md`, `docs/decisions/0009-profiling-instrumentation.md`.
+**Deviations:** (a) `resolve_mode` and `NullProfiler` live in `gtdebug_capture/perf_gate.py`, outside `perf/`, because the `perf` package must not be imported when the mode is off; (b) stage marks (`prof.mark`)
+replace span context managers in the capture loop (no re-indentation); (c) the stage vocabulary is `data, transfer, forward, decode, extract, frame_record, explain, cameras, sink, manifest_flush, other`;
+(d) `report.py` is added to perfkit (one call: summarise, classify, rank actions, write the files); (e) `compare` is deferred to P5.
+**Deferred, only if measurements show a need:** per-stage `thread_time`, allocator / `memory_stats`, `gc_ms` and dynamo counters, the `ordering.py` `on_depth` callback, per-kind IO detail and path relativisation, `compare()`, the
+`tracemalloc` no-allocation test.
 
 **Naming.** The feature is called `perf`. The name `profile` is already taken: `backend/gtdebug_backend/profile.py` and `frontend/js/core/profile.js` both mean the model profile, and Python has a stdlib `profile` module.
 
@@ -297,7 +306,7 @@ Validation: `run` is resolved through the run registry, `name` must be listed in
 
 **Console.** The run prints a 5-10 line summary and the report path.
 
-**Errors** become a bundle note and never fail the run. `strict` re-raises, for tests only.
+**Errors** become a stderr line (and, for a merged parallel run, a `PERF` manifest note; the single-run report is built after `finalize`, so its notes cannot enter the bundle) and never fail the run. `strict` re-raises, for tests only.
 
 ## 4. Data schema (`schemas/profile.md`, raw v1.0.0)
 

@@ -36,7 +36,7 @@ import shutil
 import struct
 import sys
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -193,7 +193,11 @@ def _json_safe(obj: Any) -> Any:
     return obj
 
 
-def _atomic_write_bytes(path: Path, data: bytes, retries: int = 20) -> None:
+IOObserver = Callable[[int, float, int], None]   # (bytes, seconds, replace retries); see BundleWriter(io_observer=)
+
+
+def _atomic_write_bytes(path: Path, data: bytes, retries: int = 20, observe: IOObserver | None = None) -> None:
+    t0 = time.perf_counter() if observe else 0.0
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".part")
     with open(tmp, "wb") as fh:
@@ -201,19 +205,22 @@ def _atomic_write_bytes(path: Path, data: bytes, retries: int = 20) -> None:
     for attempt in range(retries):
         try:
             os.replace(tmp, path)
-            return
+            break
         except PermissionError:  # Windows: a reader (live workbench) has the target open; retry briefly
             if attempt == retries - 1:
                 raise
             time.sleep(0.01 * (attempt + 1))
+    if observe:
+        observe(len(data), time.perf_counter() - t0, attempt)
 
 
-def _atomic_write_json(path: Path, obj: Any) -> None:
+def _atomic_write_json(path: Path, obj: Any, observe: IOObserver | None = None) -> None:
     text = json.dumps(_json_safe(obj), indent=None, separators=(",", ":"), allow_nan=False)
-    _atomic_write_bytes(path, text.encode("utf-8"))
+    _atomic_write_bytes(path, text.encode("utf-8"), observe=observe)
 
 
-def write_tensor_blob(bin_path: Path, idx_path: Path, tensors: Mapping[str, tuple]) -> dict:
+def write_tensor_blob(bin_path: Path, idx_path: Path, tensors: Mapping[str, tuple],
+                      observe: IOObserver | None = None) -> dict:
     """Write one ``.bin`` + ``.idx.json`` pair.
 
     ``tensors`` maps name -> (dtype, value) or (dtype, value, shape). Returns the index dict.
@@ -242,8 +249,8 @@ def write_tensor_blob(bin_path: Path, idx_path: Path, tensors: Mapping[str, tupl
     tail = align_up(offset) - offset
     if tail:
         chunks.append(b"\x00" * tail)
-    _atomic_write_bytes(bin_path, b"".join(chunks))
-    _atomic_write_json(idx_path, index)
+    _atomic_write_bytes(bin_path, b"".join(chunks), observe=observe)
+    _atomic_write_json(idx_path, index, observe=observe)
     return index
 
 
@@ -288,6 +295,7 @@ class BundleWriter:
         overwrite: bool = False,
         schema_version: str | None = None,
         live: bool = False,
+        io_observer: IOObserver | None = None,
     ) -> None:
         from .safety import is_inside  # local import keeps this module usable standalone
 
@@ -312,6 +320,7 @@ class BundleWriter:
         self._sequences: dict[str, dict[str, Any]] = {}
         self._finalized = False
         self.live = bool(live)
+        self._obs = io_observer   # profiling (perf, L0): called once per file written; None = no cost
         self.frames_written = 0
         self.events_written = 0
         self.progress_extra: dict[str, Any] = {}
@@ -359,7 +368,7 @@ class BundleWriter:
         if isinstance(png, (bytes, bytearray)):
             if not bytes(png[:8]) == _PNG_SIG:
                 raise BundleError("image bytes are not a PNG")
-            _atomic_write_bytes(dst, bytes(png))
+            _atomic_write_bytes(dst, bytes(png), observe=self._obs)
         else:
             src = Path(png)
             with open(src, "rb") as fh:
@@ -380,7 +389,7 @@ class BundleWriter:
         if bytes(data[:len(sig)]) != sig:
             raise BundleError(f"image bytes are not a {ext.upper()}")
         rel = f"images/{seq_id}/{int(index):06d}/{camera_id}.{ext}"
-        _atomic_write_bytes(self.run_dir / rel, bytes(data))
+        _atomic_write_bytes(self.run_dir / rel, bytes(data), observe=self._obs)
         return rel
 
     def write_frame(
@@ -423,10 +432,10 @@ class BundleWriter:
         if tensors:
             bin_rel = self.tensor_relpath(seq_id, index)
             write_tensor_blob(
-                self.run_dir / bin_rel, self.run_dir / bin_rel.replace(".bin", ".idx.json"), tensors
-            )
+                self.run_dir / bin_rel, self.run_dir / bin_rel.replace(".bin", ".idx.json"), tensors,
+                observe=self._obs)
             record["tensors"] = bin_rel
-        _atomic_write_json(self.run_dir / self.frame_relpath(seq_id, index), record)
+        _atomic_write_json(self.run_dir / self.frame_relpath(seq_id, index), record, observe=self._obs)
         seq["frames"].append({"index": index, "timestamp_ns": int(timestamp_ns)})
         if self.live:
             level = (record.get("recorder") or {}).get("level")
@@ -442,9 +451,12 @@ class BundleWriter:
     def append_jsonl(self, name: str, obj: Any) -> None:
         """Append one complete JSON line (single write + flush) to ``<run_dir>/<name>``."""
         line = json.dumps(_json_safe(obj), separators=(",", ":"), allow_nan=False) + "\n"
+        t0 = time.perf_counter() if self._obs else 0.0
         with open(self.run_dir / name, "a", encoding="utf-8") as fh:
             fh.write(line)
             fh.flush()
+        if self._obs:
+            self._obs(len(line), time.perf_counter() - t0, 0)
 
     def write_event(self, event: Mapping[str, Any]) -> None:
         """Flight-recorder event -> ``events.jsonl``."""
@@ -452,7 +464,7 @@ class BundleWriter:
         self.events_written += 1
 
     def write_progress(self, state: str) -> None:
-        _atomic_write_json(self.run_dir / "progress.json", {
+        _atomic_write_json(self.run_dir / "progress.json", observe=self._obs, obj={
             "schema": "gtdebug.progress", "run_id": self.run_id, "state": state, "schema_version": self.schema_version,
             "frames_written": self.frames_written, "events": self.events_written, "last": self._last,
             "updated": _dt.datetime.now(_dt.UTC).isoformat(timespec="milliseconds"), **self.progress_extra})
@@ -484,7 +496,7 @@ class BundleWriter:
 
     def flush_manifest(self) -> None:
         """Write the manifest as it is now (safe to call periodically so a crashed run stays readable)."""
-        _atomic_write_json(self.run_dir / "manifest.json", self.manifest())
+        _atomic_write_json(self.run_dir / "manifest.json", self.manifest(), observe=self._obs)
 
     def finalize(self, state: str = "finished") -> Path:
         self.flush_manifest()

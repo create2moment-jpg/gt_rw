@@ -129,12 +129,30 @@ def _rename_in_frames(frames_dir: Path, old: str, new: str) -> None:
         _write_json(f, rec)
 
 
-def merge_parts(parts: list[Path], dest: Path, run_id: str, *, remove_parts: bool = True) -> dict:
+def take_profile(part: Path, dest: Path, label: int, state: str | None = None) -> None:
+    """Move a part's ``profile/`` (raw perf records, if the part profiled) to ``dest/profile/parts/p<label>``. With
+    ``state`` (a failed part) and no ``profile/``, a stub ``meta.json`` records that the part is missing."""
+    src = part / "profile"
+    if not src.is_dir() and state is None:
+        return
+    target = dest / "profile" / "parts" / f"p{label}"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if src.is_dir():
+        os.replace(src, target)
+    elif state is not None:
+        target.mkdir(exist_ok=True)
+        _write_json(target / "meta.json", {"schema": "gtdebug.perf.raw", "schema_version": "1.0.0", "part": f"p{label}",
+                                           "state": state, "notes": [f"part {part.name} left no profile"]})
+
+
+def merge_parts(parts: list[Path], dest: Path, run_id: str, *, remove_parts: bool = True,
+                labels: list[int] | None = None) -> dict:
     """Join part bundles into ``dest`` (one manifest, sequences of all parts). Returns a summary.
 
     Sequence ids are unique per part (shards split by recording); a clash gets the suffix ``_p<i>``. Notes are
     prefixed ``[p<i>]``. A part without manifest.json (a process that failed before writing) is skipped and named
-    in the summary. ``dest`` must not exist yet."""
+    in the summary. ``dest`` must not exist yet. A part's ``profile/`` (perf raw records) moves to
+    ``dest/profile/parts/p<label>``; ``labels`` (default the positions in ``parts``) are the parts' shard numbers."""
     if dest.exists():
         raise FileExistsError(f"{dest} exists; not merging into it")
     found = [(i, p) for i, p in enumerate(parts) if (p / "manifest.json").is_file()]
@@ -154,7 +172,8 @@ def merge_parts(parts: list[Path], dest: Path, run_id: str, *, remove_parts: boo
     taken: set[str] = set()
     states = []
     shards = []
-    for i, p in found:
+    for pos, p in found:
+        i = labels[pos] if labels else pos   # one label per part everywhere: its shard number (p<i>)
         m = _read_json(p / "manifest.json")
         src = m.get("source") or {}
         shards.append({"part": i, "run_id": m.get("run_id"), "shard": src.get("shard"),
@@ -197,6 +216,7 @@ def merge_parts(parts: list[Path], dest: Path, run_id: str, *, remove_parts: boo
         if env.is_dir():
             (dest / "_env").mkdir(exist_ok=True)
             os.replace(env, dest / "_env" / f"p{i}")
+        take_profile(p, dest, i)
         ev = p / "events.jsonl"
         if ev.is_file():
             with open(ev, "rb") as fi, open(dest / "events.jsonl", "ab") as fo:

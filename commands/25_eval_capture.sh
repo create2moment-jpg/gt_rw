@@ -32,6 +32,8 @@
 #                     the workbench's own numbers. Needs ground truth (not for EVAL_DATA=scene); one capture at a time
 #                     and one frame per forward: --reference-metrics is a batch blocker (run_capture.batch_blockers), the
 #                     evaluator is fed the whole forward batch, which with several slots would include frames not kept
+#   EVAL_PROFILE      off | L0 (| L1 | L2, measured as L0 for now): host-side timing + an automatic report in <bundle>/profile/
+#                     (report.html, report.md, summary.json). Empty (default) = env GTDEBUG_PROFILE / the setting perf.mode / off
 #   EVAL_RADAR_FRAMES radar scans per sensor the model's voxelizer keeps, an integer 1..12 (default: empty = the model's
 #                     own value, 6 = training). Passes --radar-frames-per-sensor (decision 0008: the voxelizer's instance
 #                     attribute is set in process, the reference is not changed). K>6 is outside training; K<6 is a
@@ -180,6 +182,9 @@ if [ -n "${EVAL_RADAR_FRAMES:-}" ]; then
          "scans left after the latency cut changes nothing. The scores are a what-if, not a reproduction."
   fi
 fi
+# profiling (decision 0009, features/profiling.md): EVAL_PROFILE=off|L0 passes --profile; empty = GTDEBUG_PROFILE from the
+# environment / the workbench setting perf.mode (exported by the launcher) / off. L0 writes <bundle>/profile/report.html
+if [ -n "${EVAL_PROFILE:-}" ]; then set -- "$@" --profile "$EVAL_PROFILE"; fi
 if [ "${EVAL_REFERENCE_METRICS:-0}" = "1" ]; then
   set -- "$@" --reference-metrics
   if [ "${EVAL_PARALLEL:-auto}" != "1" ]; then

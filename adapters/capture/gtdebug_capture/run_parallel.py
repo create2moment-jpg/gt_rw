@@ -33,7 +33,15 @@ import threading
 import time
 from pathlib import Path
 
-from .parallel_plan import RAM_PER_CAPTURE_MB, VRAM_PER_CAPTURE_MB, auto_parallel, machine_free, merge_parts
+from . import perf_gate
+from .parallel_plan import (
+    RAM_PER_CAPTURE_MB,
+    VRAM_PER_CAPTURE_MB,
+    auto_parallel,
+    machine_free,
+    merge_parts,
+    take_profile,
+)
 
 PROBE_TAG = "GTDEBUG_EVAL_BATCH "
 
@@ -182,6 +190,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--mode", choices=("auto", "model", "processes"), default="auto",
                     help="auto = the model batch when the capture allows it, else processes; model / processes force")
     a = ap.parse_args(own)
+    t_par0 = time.monotonic()
+    try:   # profiling mode (decision 0009): children inherit it through the environment; the parent reports after the merge
+        prof_mode, prof_origin = perf_gate.resolve_mode(option(cap, "--profile"), os.environ)
+    except perf_gate.PerfModeError as e:
+        raise SystemExit(str(e)) from e
+    if prof_mode != "off":
+        os.environ[perf_gate.ENV_MODE] = prof_mode
     value = str(a.parallel).strip().lower()
     if option(cap, "--source") == "scene" and value != "1":
         raise SystemExit("--source scene runs one capture (one temporal stream, one reader worker): use --parallel 1")
@@ -267,12 +282,23 @@ def main(argv: list[str] | None = None) -> int:
         print("[parallel] nothing to merge: no capture finished", flush=True)
         return max(bad) if bad else 1
     try:   # what finished is merged into one run (marked failed when a part failed)
-        res = merge_parts(ok_parts, root / run_id, run_id)
+        ok_idx = [i for i, c in enumerate(codes) if c == 0]
+        res = merge_parts(ok_parts, root / run_id, run_id, labels=ok_idx)
     except (OSError, ValueError) as e:
         print(f"[parallel] merge failed ({type(e).__name__}: {e}); the part bundles stay as they are", flush=True)
         return 1
     if failed:
         _mark_failed(root / run_id, [p.name for p in failed])
+    if prof_mode != "off":
+        from .perf.merged import build_merged
+
+        with contextlib.suppress(OSError):   # a failed part's profile (or a stub saying it left none) joins the merged run
+            for i, (p, c) in enumerate(zip(parts, codes, strict=True)):
+                if c != 0:
+                    take_profile(p, root / run_id, i, "failed")
+
+        build_merged(root / run_id, run_id=run_id, mode=prof_mode, origin=prof_origin,
+                     elapsed_s=time.monotonic() - t_par0)
     print(f"[parallel] merged {res['parts']} parts into artifacts/runs/{run_id}: {res['sequences']} sequences, "
           f"{res['frames']} frames" + (" (incomplete: a capture failed)" if failed else ""), flush=True)
     return max(bad) if bad else 0

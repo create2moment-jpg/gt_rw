@@ -164,6 +164,51 @@ def test_run_parallel_merges_what_finished_when_a_capture_fails(tmp_path):
     assert json.loads((root / "ev" / "progress.json").read_text())["state"] == "failed"
 
 
+def _failing_part_run(tmp_path, extra_env):
+    root = tmp_path / "artifacts" / "runs"
+    root.mkdir(parents=True)
+    (tmp_path / "fake_capture.py").write_text(
+        "import json, os, sys\nfrom pathlib import Path\nargs = sys.argv[1:]\n"
+        "shard = args[args.index('--shard') + 1]; rid = args[args.index('--run_id') + 1]\n"
+        "if shard.startswith('0/'):\n    print('no recordings in this shard'); sys.exit(3)\n"
+        "d = Path(os.environ['GTDEBUG_RUNS_ROOT']) / rid; sid = 'seq' + shard[0]\n"
+        "(d / 'frames' / sid).mkdir(parents=True)\n"
+        "(d / 'manifest.json').write_text(json.dumps({'run_id': rid, 'source': {'shard': shard}, 'model': {'notes': []},"
+        " 'sequences': [{'id': sid, 'frames': [{'index': 0}]}]}))\n", encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GTDEBUG_PROFILE")}
+    env.update(GTDEBUG_PARALLEL_CHILD="fake_capture", GTDEBUG_RUNS_ROOT=str(root),
+               PYTHONPATH=os.pathsep.join([str(tmp_path), ADAPTERS, os.path.join(ADAPTERS, "..", "perfkit")]), **extra_env)
+    r = subprocess.run([sys.executable, "-B", "-m", "gtdebug_capture.run_parallel", "--parallel", "2", "--mode",
+                        "processes", "--", "--run_id", "ev", "--sequences", "8"], capture_output=True, text=True, env=env, timeout=120)
+    return root, r
+
+
+def test_off_mode_merge_with_a_failed_part_creates_no_profile_folder(tmp_path):
+    root, r = _failing_part_run(tmp_path, {})
+    assert r.returncode == 3, r.stdout + r.stderr
+    assert "merge failed" not in r.stdout and "(incomplete: a capture failed)" in r.stdout
+    assert not (root / "ev" / "profile").exists() and not (root / "ev_p0" / "profile").exists()
+    assert json.loads((root / "ev" / "progress.json").read_text())["state"] == "failed"
+
+
+def test_profiled_merge_keeps_a_stub_for_the_failed_part_under_its_shard_label(tmp_path):
+    root, r = _failing_part_run(tmp_path, {"GTDEBUG_PROFILE": "L0"})
+    assert r.returncode == 3, r.stdout + r.stderr
+    stub = json.loads((root / "ev" / "profile" / "parts" / "p0" / "meta.json").read_text())
+    assert stub["state"] == "failed" and stub["part"] == "p0"
+    assert (root / "ev" / "profile" / "report.html").is_file()
+    m = json.loads((root / "ev" / "manifest.json").read_text())
+    assert any(n.get("id") == "PERF" for n in m["model"]["notes"])
+
+
+def test_one_part_label_everywhere_is_the_shard_number(tmp_path):
+    p1 = _part(tmp_path, "r_p1", {"s1": 1}, "1/3")   # parts 0 and 2 failed: only the ok part is merged, label 1
+    PP.merge_parts([p1], tmp_path / "r", "r", labels=[1])
+    assert (tmp_path / "r" / "_env" / "p1" / "timing.json").is_file()
+    m = json.loads((tmp_path / "r" / "manifest.json").read_text())
+    assert "[p1] note 1/3" in m["source"]["notes"] and m["source"]["parallel"]["parts"][0]["part"] == 1
+
+
 def _echo_child(tmp_path):
     (tmp_path / "fake_capture.py").write_text(
         "import json, sys\nargs = sys.argv[1:]\n"

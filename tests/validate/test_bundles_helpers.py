@@ -120,7 +120,7 @@ def test_child_pythonpath_adds_reference_src_dirs_once(tmp_path):
         (ref / s).mkdir(parents=True)
     pp = E.child_pythonpath(str(ref), str(ref / "xtorch" / "src")).split(__import__("os").pathsep)
     assert pp[0] == str(ref / "xtorch" / "src") and pp.count(str(ref / "xtorch" / "src")) == 1
-    assert str(ref / "loomy" / "src") in pp and pp[-2].endswith("capture") and pp[-1].endswith("live")
+    assert str(ref / "loomy" / "src") in pp and pp[-3].endswith("capture") and pp[-2].endswith("live") and pp[-1].endswith("perfkit")
     env = E.child_env(str(ref), base={"PATH": "x"})
     assert env["PYTHONDONTWRITEBYTECODE"] == "1" and env["GTDEBUG_REFERENCE_PATH"] == str(ref)
 

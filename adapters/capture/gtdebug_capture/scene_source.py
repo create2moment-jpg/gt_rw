@@ -681,7 +681,8 @@ def iterate_scene_batches(config: Any, args: Any, sidecar_sink: SidecarHolder | 
         dm = api.DataModule(cfg, enabled_input_modalities=modalities, dataset_factory=factory)
         rc.progress(f"scene {si + 1}/{len(plan.specs)}: {spec.scene_id} (opening the recording)")
         t_setup = time.monotonic()
-        dm.setup("predict")
+        with rc.prof_of(args).phase("scene_setup", scene=spec.scene_id):
+            dm.setup("predict")
         rc.progress(f"scene setup done in {time.monotonic() - t_setup:.1f} s; waiting for the first batch")
         sidecars: deque[dict | None] = deque()
 
@@ -704,6 +705,7 @@ def iterate_scene_batches(config: Any, args: Any, sidecar_sink: SidecarHolder | 
                 frame_idx = int(meta.frame_idx[0])
                 in_scene += 1
                 total += 1
+                rc.prof_of(args).count("frames.read")
                 if total == 1 or (every > 0 and total % every == 0):
                     rc.progress(rc.frame_text(total, planned, seq_name, frame_idx, si + 1, len(plan.specs), in_scene,
                                               max_frames, time.monotonic() - t_start))

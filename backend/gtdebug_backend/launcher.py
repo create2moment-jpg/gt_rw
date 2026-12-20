@@ -179,6 +179,19 @@ def setting_default(name: str) -> str | None:
     return None if v is None else str(v)
 
 
+def perf_launch_env(environ: dict[str, str]) -> dict[str, str]:
+    """GTDEBUG_PROFILE (+ origin) for a started command when the setting perf.mode is not off (perf package); never
+    fails a start: settings not available (scripts, tests) = nothing exported."""
+    try:
+        from . import perf
+        from .settings.registry import registry
+
+        row = registry().resolve(None).get("perf.mode")
+        return perf.launch_env(row.get("value") if row else None, environ)
+    except Exception:
+        return {}
+
+
 def setting_list(key: str) -> list[str]:
     """A list setting (strings), empty when settings are not available (scripts, tests)."""
     try:
@@ -1112,6 +1125,7 @@ class Launcher:
         out_path = os.path.join(out_dir, jid + ".out")
         full_env = {k: v for k, v in os.environ.items() if k not in _INHERITED_RUN_VARS}
         full_env.update(env)
+        full_env.update(perf_launch_env(full_env))   # perf.mode -> GTDEBUG_PROFILE (the environment wins)
         full_env["GTWB_LAUNCH_VARS"] = " ".join(sorted(env))
         full_env["GTWB_LAUNCHED_BY"] = "workbench"
         full_env["GTWB_LAUNCH_JOB"] = jid

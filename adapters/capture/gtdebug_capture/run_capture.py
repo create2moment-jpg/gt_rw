@@ -51,11 +51,12 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import CAPTURE_CODE_VERSION, DEFAULT_CONFIG, safety, scene_source
+from . import CAPTURE_CODE_VERSION, DEFAULT_CONFIG, perf_gate, safety, scene_source
 from . import radar_frames as RF
 from .bundle_writer import BundleWriter
 from .explain import EXPLAIN_LEVEL, SCHEMA_VERSION_EXPLAIN, effective_level, flags_from_args
 from .hooks import LEVELS, level_rank
+from .perf_gate import prof_of
 
 ATTENTION_ONLY_TAG = "+gtdebug_no_trace_calls"  # activates the tracer without matching any TRACE() tag
 
@@ -197,6 +198,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--no_autocast", action="store_true", help="ignore config.trainer.precision (debug only)")
     p.add_argument("--allow-partial-checkpoint", "--allow_partial_checkpoint", dest="allow_partial_checkpoint",
                    action="store_true", help="load despite missing/unexpected/mismatched keys (reported in notes)")
+    p.add_argument("--profile", default=None, metavar="MODE",
+                   help="performance profiling: off (default) | L0 (host-side timing + an automatic report in "
+                        "<bundle>/profile/, docs/architecture/PROFILING_DESIGN.md). Overrides env GTDEBUG_PROFILE and "
+                        "the workbench setting perf.mode. L1 / L2 are accepted but measured as L0 for now")
     p.add_argument("--no-model", "--no_model", dest="no_model", action="store_true",
                    help="sensor export (schema 1.2): points as loaded by the Loomy data module + GT, no checkpoint, "
                         "no model (gtdebug_capture.sensor_export)")
@@ -546,12 +551,15 @@ def iterate_batches(config: Any, args: argparse.Namespace):
     from xcontract.data.definitions.usage import ValueKey
     from xtorch_usecases.multimodal.modules.data import get_data_module
 
+    prof = prof_of(args)
     progress("creating the data module")
-    dm = get_data_module(config)
+    with prof.phase("data_module_create"):
+        dm = get_data_module(config)
     progress(f"Loomy data setup (split {args.split}): opening the dataset index (remote data can take minutes "
              "before the first frame)")
     t_setup = time.monotonic()
-    dm.setup("predict")
+    with prof.phase("dm_setup"):
+        dm.setup("predict")
     progress(f"data setup done in {time.monotonic() - t_setup:.1f} s; waiting for the first batch")
     keep_names: set[str] | None = None
     keep_count: int | None = None
@@ -590,17 +598,22 @@ def iterate_batches(config: Any, args: argparse.Namespace):
             meta = batch[InputDataId.FRAME_META][ValueKey.DATA]
             seq_name = str(meta.sequence_name[0])
             frame_idx = int(meta.frame_idx[0])
+            prof.count("frames.read")
             if seq_name not in seen:
                 seen.append(seq_name)
             if keep_names is not None and seq_name not in keep_names:
+                prof.count("frames.discarded.sequence_not_selected")
                 continue
             if keep_count is not None and seen.index(seq_name) >= keep_count:
                 if len(seen) > keep_count and all(per_seq.get(s, 0) >= (args.max_frames or 1 << 62)
                                                   for s in seen[:keep_count]):
+                    prof.count("frames.discarded.after_last_selected_sequence")
                     break
+                prof.count("frames.discarded.sequence_not_selected")
                 continue
             # frames must stay contiguous from the sequence start (temporal state); stop a sequence after N frames
             if args.max_frames is not None and per_seq.get(seq_name, 0) >= args.max_frames:
+                prof.count("frames.discarded.over_max_frames")
                 continue
             per_seq[seq_name] = per_seq.get(seq_name, 0) + 1
             total += 1
@@ -741,12 +754,15 @@ def iterate_slots(config: Any, args: argparse.Namespace):
     from xtorch_usecases.multimodal.modules.data import get_data_module
 
     bsz = int(args.batch)
+    prof = prof_of(args)
     progress("creating the data module")
-    dm = get_data_module(config)
+    with prof.phase("data_module_create"):
+        dm = get_data_module(config)
     progress(f"Loomy data setup (split {args.split}): opening the dataset index (remote data can take minutes "
              "before the first frame)")
     t_setup = time.monotonic()
-    dm.setup("predict")
+    with prof.phase("dm_setup"):
+        dm.setup("predict")
     progress(f"data setup done in {time.monotonic() - t_setup:.1f} s; waiting for the first batch "
              f"({bsz} sequences side by side in one forward)")
     keep_names: set[str] | None = None
@@ -775,11 +791,14 @@ def iterate_slots(config: Any, args: argparse.Namespace):
             names = [str(x) for x in meta.sequence_name][:bsz]
             fi = meta.frame_idx
             idxs = [int(x) for x in (fi.reshape(-1).tolist() if hasattr(fi, "reshape") else list(fi))][:bsz]
+            valid = frame_valid(batch, len(names))
             try:
-                slots = select_slots(state, names, idxs, frame_valid(batch, len(names)), args, keep_names,
-                                     keep_count)
+                slots = select_slots(state, names, idxs, valid, args, keep_names, keep_count)
             except SlotOrderError as e:
                 raise SystemExit(f"batched capture: {e}; run with --batch 1") from e
+            prof.count("frames.read", len(valid))
+            prof.count("frames.discarded.padded_dummy", len(valid) - sum(valid))
+            prof.count("frames.discarded.not_kept", max(0, sum(valid) - len(slots)))
             while state["new_parts"]:
                 progress(f"{state['new_parts'].pop(0)}: a piece of a recording cut by a frame gap runs in another "
                          "batch slot at the same time; written as its own sequence")
@@ -1003,10 +1022,18 @@ def main(argv: list[str] | None = None) -> int:
     if scene_problems:
         raise SystemExit(("--source scene: " if scene_source.is_scene(args) else "") + "; ".join(scene_problems))
     if args.no_model and not probe:  # sensor export through the data module only (no checkpoint, no hooks)
+        with contextlib.suppress(perf_gate.PerfModeError):   # a bad mode value only matters where profiling applies
+            if perf_gate.resolve_mode(args.profile, os.environ)[0] != "off":
+                print("note: --profile does not apply to --no-model sensor exports (they keep their own timing line)",
+                      file=sys.stderr)
         if getattr(args, "radar_frames_per_sensor", None) is not None:
             raise SystemExit("--radar-frames-per-sensor needs the model (not --no-model): the knob acts on the model's voxelizer")
         from .sensor_export import export_main
         return export_main(args)
+    try:   # profiling mode: --profile > GTDEBUG_PROFILE (the workbench setting perf.mode) > off; invalid -> stop now
+        prof_mode, prof_origin = perf_gate.resolve_mode(args.profile, os.environ)
+    except perf_gate.PerfModeError as e:
+        raise SystemExit(str(e)) from e
     if not args.checkpoint and not args.random_weights and not probe:
         raise SystemExit("--checkpoint is required (or --random_weights for plumbing tests)")
     bsz = max(1, int(getattr(args, "batch", 1) or 1))
@@ -1042,6 +1069,11 @@ def main(argv: list[str] | None = None) -> int:
     cwd = run_dir / "_env" / "cwd"
     cwd.mkdir(parents=True, exist_ok=True)
     os.chdir(cwd)  # anything the stack writes relative to cwd (e.g. "outputs/") lands in the run dir
+    prof = perf_gate.NULL if probe else perf_gate.make_profiler(
+        prof_mode, prof_origin, os.environ, run_id=run_id, shard=getattr(args, "shard", None), batch=bsz,
+        workers=getattr(args, "num_workers", None), level=args.level, config_name=args.config_name,
+        data_source=scene_source.source_of(args))
+    args.perf = prof   # the data generators read it (prof_of)
 
     import torch
 
@@ -1049,7 +1081,9 @@ def main(argv: list[str] | None = None) -> int:
     from .hooks import CaptureHooks
 
     safety.assert_bytecode_disabled()
+    prof.lap("import_torch")
     config, notes = build_config(args, run_dir, reference)
+    prof.lap("config")
     if getattr(args, "print_eval_batch", False):   # run_parallel --parallel auto: the config's eval batch only
         print("GTDEBUG_EVAL_BATCH " + json.dumps({"batch_size_val": CONFIG_EVAL_BATCH,
                                                   "config_name": args.config_name}), flush=True)
@@ -1062,17 +1096,22 @@ def main(argv: list[str] | None = None) -> int:
         notes.extend(scene_plan.notes)   # e.g. "radar debug fields off: ... common_transforms" (shown in the Radar attributes tab)
         if scene_plan.radar_debug is not None:
             args.radar_debug_sink = scene_source.SidecarHolder()
+    prof.lap("scene_plan")
     notes.append(f"attention capture: {attention_mode(args)}; tracer env: {sorted(extra_env)}")
     setup_determinism(config, args.deterministic)
     module, sd_tasks, backend = build_inference_module(config)
+    prof.lap("model_build")
     ckpt_sha = None
     if args.checkpoint:
         notes.append("checkpoint load report: " + json.dumps(load_weights(module, args.checkpoint,
                                                                             args.allow_partial_checkpoint)))
+        prof.lap("checkpoint_load")
         ckpt_sha = sha256_file(args.checkpoint)
+        prof.lap("checkpoint_hash")
     device = torch.device(args.device)
     module.to(device)
     module.eval()
+    prof.lap("to_device")
     model = backend.model
     knob = getattr(args, "radar_frames_per_sensor", None)
     try:   # the radar scans-per-sensor knob (decision 0008): set on the built model, before any frame; recorded always
@@ -1147,6 +1186,7 @@ def main(argv: list[str] | None = None) -> int:
             out_dir, run_id=f"{run_id}__{tid}" if multi else run_id,
             forbidden_roots=[reference, *pythonpath_roots], overwrite=False,
             schema_version=schema, live=rcfg.enabled or bool(getattr(args, "live_progress", False)),
+            io_observer=prof.io_observer(),
             source={
                 "kind": "capture",
                 "config_name": args.config_name,
@@ -1164,11 +1204,14 @@ def main(argv: list[str] | None = None) -> int:
                 "capture_code_version": CAPTURE_CODE_VERSION,
                 "radar_accumulation": dict(radar_acc),
                 "notes": "",
+                **({"profile": {"mode": prof_mode, "origin": prof_origin}} if prof_mode != "off" else {}),
                 **({"data": scene_source.scene_provenance(scene_plan, args)} if scene_plan is not None else {}),
             },
         )
         for n in notes:
             writer.add_note(n)
+        if not caps:
+            prof.attach(Path(writer.run_dir) / "profile")   # raw files + report go next to the first bundle
         with open(run_dir / "_env" / f"hook_points__{tid}.json", "w", encoding="utf-8") as fh:
             json.dump([p.__dict__ for p in points], fh, indent=1)
         cam_exp = cam_mod.CameraExporter(cam_opts, writer.add_note, hint=image_hint)
@@ -1197,6 +1240,7 @@ def main(argv: list[str] | None = None) -> int:
             if xflags.dn or xflags.attrib:
                 caps[tid]["param_sha256_start"] = param_sha256(hooks.head)
 
+    prof.lap("hooks_setup")
     saver = None
     saver_tid = next(iter(caps))
     if getattr(args, "save_head_inputs", False):   # W28: head-only re-runs (head_inputs.py, gtdebug_live.head_replay)
@@ -1253,8 +1297,9 @@ def main(argv: list[str] | None = None) -> int:
         for c in caps.values():
             c["writer"].add_note(f"batched capture: {bsz} sequences per forward (one per batch slot); timing lines "
                                  "are per forward")
-    batches = (iterate_slots(config, args) if bsz > 1
-               else ((b_, [(0, s_, i_)]) for s_, i_, b_ in iterate_batches(config, args)))
+    prof.lap("extras_setup")
+    batches = prof.instrument_iter(iterate_slots(config, args) if bsz > 1
+                                   else ((b_, [(0, s_, i_)]) for s_, i_, b_ in iterate_batches(config, args)))
     t0 = time.time()
     n_frames = 0
     max_gt_cls = -1  # largest GT / detection class id seen; model.classes is extended to cover it (subclass ids)
@@ -1270,6 +1315,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         with grad_ctx, autocast:
             for batch_idx, (batch, slots) in enumerate(batches):
+                prof.begin_forward(batch_idx, len(slots))
                 timer.start_frame()
                 for b, seq_name, _src in slots:
                     if seq_name not in seq_ids:
@@ -1282,8 +1328,10 @@ def main(argv: list[str] | None = None) -> int:
                         slot_seq[b] = seq_name
                         for c in caps.values():
                             c["prev_sel"] = None
+                prof.mark("other")   # sequence bookkeeping
                 batch = transfer(module, batch, device)
                 timer.mark("h2d")
+                prof.mark("transfer")
                 for c in caps.values():
                     c["hooks"].reset_frame()
                     if bsz > 1:
@@ -1297,6 +1345,7 @@ def main(argv: list[str] | None = None) -> int:
                     _radar_guard(RF.refuse_prevoxelized, True, ["radar"] if prevox else [])
                 preds = module.predict_step(batch, batch_idx)  # one forward; every task's hooks fire
                 timer.mark("forward")
+                prof.mark("forward")
                 if radar_check is not None and batch_idx == 0:
                     if not present:   # no radar-named input in the batch: the run check proves nothing, say so
                         msg = ("--radar-frames-per-sensor: no radar input found in the first batch; the voxelizer call count "
@@ -1311,6 +1360,7 @@ def main(argv: list[str] | None = None) -> int:
                 for tid, rm in refm.items():   # the reference evaluator, fed as InferenceMetricContainer.update does
                     with caps[tid]["hooks"].suspended():
                         rm.update(preds[backend.name], batch)
+                prof.mark("decode")
                 for b, seq_name, src_idx in slots:
                     ego = egos[b]
                     ego.missing_noted = ego_missing_noted
@@ -1334,6 +1384,7 @@ def main(argv: list[str] | None = None) -> int:
                     sid = seq_ids[seq_name]
                     cam_views = None  # decoded + encoded once per frame, shared by the tasks
                     radar_pts = {k: v[1] for k, v in clouds.items() if kinds.get(k) == "radar"} or None
+                    prof.mark("extract")
                     for tid, c in caps.items():
                         hooks, writer = c["hooks"], c["writer"]
                         raw = hooks.pop_frame(b if bsz > 1 else None)
@@ -1369,6 +1420,7 @@ def main(argv: list[str] | None = None) -> int:
                             if ego_fields.get(k) is not None:
                                 frame[k] = ego_fields[k]
                         frame["capture_checks"]["ego"] = ego_checks
+                        prof.mark("frame_record")
                         if c["explain"] is not None:  # schema 1.3 (after the decoder call: hooks have all fired)
                             x_tensors, x_checks = c["explain"].finish_frame(raw, frame)
                             tensors.update(x_tensors)
@@ -1376,6 +1428,7 @@ def main(argv: list[str] | None = None) -> int:
                         if c["tap"] is not None:  # schema 1.4 feature patches
                             tensors.update(patch_tensors(pcfg, c["tap"], raw, frame, tensors, writer.model, pindex,
                                                          kinds, sensor_specs))
+                        prof.mark("explain")
                         if cam_opts.enabled:  # after explain / patches: they index the model cameras (C axis)
                             if cam_views is None:
                                 cam_views = c["cameras"].extract(batch, b)
@@ -1386,6 +1439,7 @@ def main(argv: list[str] | None = None) -> int:
                             frame["cameras"] = cams
                             frame[cam_mod.PENDING_KEY] = pending
                             frame["capture_checks"]["cameras"] = cam_checks
+                        prof.mark("cameras")
                         if keep_points:  # schema 1.2 sensor tensors next to the model's (Sensor Player)
                             tensors.update(point_tensors(clouds))
                             if debug_out:   # MI-T-01: raw radar fields next to s0.radar.points (display only)
@@ -1408,12 +1462,15 @@ def main(argv: list[str] | None = None) -> int:
                             c["recorder"].push(ctx, frame, tensors, timestamp_ns=ts)
                         else:
                             c["sink"](sid, idx, timestamp_ns=ts, frame=frame, tensors=tensors)
+                        prof.mark("sink")
                         if (n_frames + 1) % 10 == 0:
                             writer.flush_manifest()
+                        prof.mark("manifest_flush")
                         del raw, frame, tensors
                     n_frames += 1
                 del preds, batch
                 timer.end_frame()
+                prof.end_forward()
                 if batch_idx + 1 in (1, 3) or (batch_idx + 1) % every_t == 0:   # per forward
                     progress(timer.line())
                 timer.t = timer.clock()   # the progress print is not data wait
@@ -1425,6 +1482,7 @@ def main(argv: list[str] | None = None) -> int:
             saver.remove()
             saver.flush()
             progress(f"head inputs saved: {saver.frames} frames, {saver.bytes / 1e9:.2f} GB")
+        prof.lap_start()   # what follows is the teardown phase (final drains, manifest fields, finalize)
         for tid_, c in caps.items():
             c["hooks"].remove()
             if tid_ in refm and not failed:
@@ -1469,6 +1527,8 @@ def main(argv: list[str] | None = None) -> int:
                 c["writer"].add_note(cap_note)
             c["writer"].model["classes"] = cover_classes(c["writer"].model.get("classes") or [], max_gt_cls)
             c["writer"].finalize("failed" if failed else "finished")
+        prof.lap("teardown")
+        prof.finish(failed)   # report + console summary after the teardown; notes go to stderr / the profile, not the bundle
     if timer.frames:
         progress(timer.summary_text())
     for tid, c in caps.items():

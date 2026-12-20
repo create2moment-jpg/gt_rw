@@ -275,7 +275,7 @@ capture() {
             loomy/src loomy_usecases/src evil/src; do
     if [ -d "$_ref/$_s" ]; then _pp="${_pp:+$_pp:}$_ref/$_s"; fi
   done
-  _pp="$_pp:$WS/adapters/capture:$WS/adapters/live"
+  _pp="$_pp:$WS/adapters/capture:$WS/adapters/live:$WS/adapters/perfkit"
   start_run
   # the bundle stays in artifacts/runs/<run id> (the workbench lists it there); the run folder links to it
   _rid=""

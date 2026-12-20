@@ -271,6 +271,11 @@ The simulator is a **surrogate** (labelled in every output). 1v5r stays the defa
   Tested with synthetic data and a fake capture command only; the A6000 run (real `.scene`, real images, run time per recording) is pending.
 
 
+### W42. Profiling the capture (`perf`) 🟡 P0 / P1a built, fake-tested only (2026-12-20; decision 0009 proposed, features/profiling.md, docs/architecture/PROFILING_DESIGN.md)
+80/20 scope: `--profile` / `GTDEBUG_PROFILE` / `perf.mode` (off by default), L0 host-side spans, an automatic report per run, parallel merge. P1b+ (CUDA events, hooks, samplers, CUPTI) wait for the approval of decision 0009.
+- ⛔ A6000 follow-up: (1) closure of a real run (the report's closure % >= 95 %); (2) L0 overhead inside the noise band of off-vs-off runs on local data (>= 5 repeats; the report's own overhead estimate as a cross-check); (3) off-mode byte identity on the real model (`timing.json` and `manifest.json` of an off run equal those of a build without the feature); (4) an injected `GTDEBUG_PERF_INJECT=write=50` and `data=200` run names the class on real data; (5) a first real report: which of data / write / cpu_postproc / forward dominates the 11 s per frame.
+- Note: when a parallel part fails, merged runs now name parts by shard number (`_env/p<shard>`, `[p<shard>]` notes, `_p<shard>` sequence suffixes, `source.parallel.parts[].part`), matching the `[parallel] pN` log lines. Before, they used the position among the parts that succeeded. Runs where all parts succeed are unchanged.
+
 ### W41. Radar scans per sensor knob 🟡 built, fake-tested only (2026-12-19; decision 0008, features/model_capture.md)
 Owner approval 2026-12-19 ("add the scans-per-radar setting too"). `--radar-frames-per-sensor K` / `EVAL_RADAR_FRAMES` sets the voxelizer's newest-k scans per sensor in process (mode 3), records `manifest.source.radar_accumulation`, and the Sensor Player analysis reads it.
 - ⛔ A6000 follow-up (B1): GPU parity (k=6 with the flag == run without it, bit-identical detections; the `radar_scans` replica at k=3 and 8 against the real voxelizer) and an A/B of k=6 / 3 / 8 on the same sequences in the Compare tab (what the model gains or loses from the older scans).

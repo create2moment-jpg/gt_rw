@@ -73,7 +73,7 @@ def child_pythonpath(reference: str | None, existing: str | None, ws: Path = WS)
     add = []
     if reference:
         add += [str(Path(reference) / s) for s in REFERENCE_SRC if (Path(reference) / s).is_dir()]
-    add += [str(ws / "adapters" / "capture"), str(ws / "adapters" / "live")]
+    add += [str(ws / "adapters" / "capture"), str(ws / "adapters" / "live"), str(ws / "adapters" / "perfkit")]
     seen = {os.path.normcase(os.path.abspath(p)) for p in parts}
     for p in add:
         k = os.path.normcase(os.path.abspath(p))

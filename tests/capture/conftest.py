@@ -8,6 +8,6 @@ HERE = Path(__file__).resolve().parent
 WS = HERE.parents[1]
 sys.dont_write_bytecode = True
 os.environ.setdefault("PYTHONDONTWRITEBYTECODE", "1")
-for p in (WS / "adapters" / "capture", HERE,):
+for p in (WS / "adapters" / "capture", WS / "adapters" / "perfkit", HERE,):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
