@@ -43,6 +43,7 @@ const KIND_LABEL = /** @type {Record<string, string>} */ ({
   summary: 'Run summary', tracks: 'Tracks', signatures: 'FP signatures', fp_clusters: 'FP clusters', studies: 'Studies',
   aeb: 'AEB surrogate report', aeb_screen: 'AEB surrogate screening', radar_attrs: 'Radar attribute analysis',
   negative_effects: 'Regression check',
+  refpoints: 'Reference points',
 });
 
 /** Short label of a job ("FP signatures · run_x"). @param {any} job */
