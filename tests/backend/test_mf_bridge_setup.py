@@ -280,7 +280,8 @@ def test_setup_test_runs_help_and_reports_failure(env, server, tmp_path, monkeyp
     assert server.req("POST", f"{P}/setup/confirm", {})[0] == 200
     st, t = server.req("POST", f"{P}/setup/test", {})
     assert st == 200 and t["ok"] and "Usage: mf" in t["output"] and t["exit_code"] == 0
-    assert MH.argv_log(mf)[-1]["argv"] == ["--help"] and MH.argv_log(mf)[-1]["cwd"].lower() == os.path.abspath(mf).lower()
+    assert [x["argv"] for x in MH.argv_log(mf)[-2:]] == [["--help"], ["download", "--help"]]          # the second start asks what `download` can do
+    assert MH.argv_log(mf)[-2]["cwd"].lower() == os.path.abspath(mf).lower()
     st, t = server.req("POST", f"{P}/setup/test", {"command_id": "folder_venv"})
     assert st == 200 and t["ok"]
     assert server.req("POST", f"{P}/setup/test", {"command_id": "rm -rf /"})[0] == 400

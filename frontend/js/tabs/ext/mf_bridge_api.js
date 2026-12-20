@@ -69,7 +69,7 @@ export class MfBridgeApi {
   /** Sub-folders of a folder for the picker. @param {string} [path] */
   browse(path) { return this.req('GET', `setup/browse${path ? `?path=${encodeURIComponent(path)}` : ''}`); }
 
-  /** Save: {path?, command_id?, cache_dir?} ('' / 'auto' clears). A command string is never sent. @param {{path?: string, command_id?: string, cache_dir?: string}} body */
+  /** Save: {path?, command_id?, cache_dir?} ('' / 'auto' clears). A command string is never sent. @param {{path?: string, command_id?: string, cache_dir?: string, checkpoint_dir?: string}} body */
   save(body) { return this.req('POST', 'setup', body); }
 
   /** Remove the values written here. @param {string[]} [keys] */
@@ -83,6 +83,18 @@ export class MfBridgeApi {
 
   /** Move an unreadable config/mf.local.toml aside. */
   repair() { return this.req('POST', 'setup/repair', {}); }
+
+  /** "Choose files": mf download --list as a short job. @param {string} runId */
+  list(runId) { return this.req('POST', 'list', { run_id: runId }); }
+
+  /** The remote files of the last list of a run. @param {string} runId */
+  files(runId) { return this.req('GET', `files?run=${encodeURIComponent(runId)}`); }
+
+  /** Download exactly these files (addresses from the last list of the run, at most 50). @param {string} runId @param {string[]} paths */
+  downloadFiles(runId, paths) { return this.req('POST', 'download_files', { run_id: runId, paths }); }
+
+  /** Put a downloaded checkpoint into the checkpoint folder as <run name>_<file>. @param {string} runId @param {string} path a path of the run's checkpoint list @param {'ask' | 'replace' | 'keep'} [onConflict] */
+  exportCkpt(runId, path, onConflict = 'ask') { return this.req('POST', 'export', { run_id: runId, path, on_conflict: onConflict }); }
 
   /** "What will it fetch?": mf download --plan as a short job (nothing is downloaded). @param {string} runId @param {string} profile */
   plan(runId, profile) { return this.req('POST', 'plan', { run_id: runId, profile }); }

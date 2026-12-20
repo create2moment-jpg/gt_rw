@@ -31,6 +31,8 @@ CKPT_SUFFIX = ".ckpt"
 MAX_CKPTS = 500               # checkpoints listed per run (MF's checkpoint_only fetches every epoch)
 SCAN_BUDGET_S = 5.0           # time for the whole listing; a cut listing says ``truncated``
 MAX_STAGES = 50
+# the first folders inside a stage's own files; a path "<x>/stage_output/..." is stage x of the layout <run>/<stage>/... (the old layout is stages/<stage>/...)
+STAGE_CONTENT = ("stage_output", "user_logs", "outputs", "summaries")
 _EPOCH = re.compile(r"epoch=(\d+)")
 _STEP = re.compile(r"step=(\d+)")
 
@@ -114,15 +116,15 @@ def parse_ckpt_name(rel_path: str) -> dict[str, Any]:
     parts = rel_path.replace("\\", "/").split("/")
     name = parts[-1]
     e, st = _EPOCH.search(name), _STEP.search(name)
-    stage = parts[1] if len(parts) > 2 and parts[0] == "stages" else ""
+    stage = parts[1] if len(parts) > 2 and parts[0] == "stages" else parts[0] if len(parts) > 2 and parts[0] not in STAGE_CONTENT and parts[1] in STAGE_CONTENT else ""
     return {"name": name, "epoch": int(e.group(1)) if e else None, "step": int(st.group(1)) if st else None, "stage": stage}
 
 
 def _ckpt_rank(f: dict) -> tuple:
-    """``last.ckpt`` first, then the highest step, then the highest epoch, then the newest file, then the path."""
+    """``last.ckpt`` first (the training stage's before another stage's), then the highest step, then the highest epoch, then the newest file, then the path."""
     last = os.path.basename(f["rel_path"]) == "last.ckpt"
     step = f.get("step")
-    return (0 if last else 1, -(step if step is not None else -1), -(f.get("epoch") if f.get("epoch") is not None else -1), -float(f.get("mtime") or 0), f["rel_path"])
+    return (0 if last else 1, 0 if str(f.get("stage") or "").lower() == "train" else 1, -(step if step is not None else -1), -(f.get("epoch") if f.get("epoch") is not None else -1), -float(f.get("mtime") or 0), f["rel_path"])
 
 
 def _config_rank(f: dict) -> tuple[int, str]:

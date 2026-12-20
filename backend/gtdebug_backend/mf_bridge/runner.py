@@ -25,6 +25,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
+from . import export as X
 from . import runs as R
 from .discovery import Bridge
 from .mask import mask, secret_values
@@ -42,6 +43,15 @@ DOCTOR_STEPS = ("doctor", "doctor_live")      # job steps that run ``mf doctor [
 DOCTOR_TIMEOUT_S = 600
 PLAN_STEP = "plan"                            # job step that runs ``mf download RUN --profile P --plan`` (lists files and bytes, downloads nothing)
 PLAN_TIMEOUT_S = 300
+LIST_STEP = "list"                            # ``mf download RUN --list --json``: the run's remote files (nothing is downloaded)
+PATHS_STEP = "paths"                          # ``mf download RUN --path P ... --yes``: exactly these files, taken from the last list of that run
+EXPORT_STEP = "export"                        # no process: a checkpoint of the download folder is linked / copied into the checkpoint folder (export.py)
+LIST_TIMEOUT_S = 600
+MAX_PATHS = 50
+MAX_PATH_LEN = 512
+MAX_LISTED = 5000                             # files kept of one list (MF caps its answer at the same number)
+MAX_CAPTURE = 8_000_000
+KEEP_LISTINGS = 8
 TEST_TIMEOUT_S = 30
 TEST_OUTPUT_MAX = 6000
 
@@ -59,8 +69,8 @@ class Busy(ValueError):
 
 
 def child_env() -> dict[str, str]:
-    """The environment of the process: ours (the Azure login lives in it or in the user's az / MF config), plus quiet-output settings. The
-    standard traceback keeps a crash from printing local variables (which could hold secrets)."""
+    """The environment of the process: ours (the Azure login lives in it or in the user's az / MF config), plus quiet-output settings and, when
+    nothing else. The standard traceback keeps a crash from printing local variables (which could hold secrets)."""
     env = dict(os.environ)
     env.update({"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8", "NO_COLOR": "1", "TERM": "dumb",
                 "_TYPER_STANDARD_TRACEBACK": "1"})
@@ -174,6 +184,10 @@ class Job:
         self.lock = threading.Lock()
         self.mf_error = ""
         self.proc: subprocess.Popen | None = None
+        self.paths: list[str] = []                         # PATHS_STEP: the ``<run>::<path>`` addresses (already checked against the listing)
+        self.capture: list[str] | None = None              # LIST_STEP: the raw output (the JSON answer is one long line, longer than the kept log)
+        self.capture_bytes = 0
+        self.export: dict[str, Any] | None = None          # EXPORT_STEP: {src, folder, name, on_conflict}
 
     @property
     def finished(self) -> bool:
@@ -207,7 +221,7 @@ class Job:
             end = self.t_end if self.t_end is not None else time.time()
             return {"id": self.id, "run": self.run, "profile": self.profile, "steps": list(self.steps), "step": self.step, "state": self.state,
                     "finished": self.finished, "elapsed_s": round(end - self.t_start, 1), "timeout_s": self.timeout_s,
-                    "exit_code": self.exit_code, "error": self.error, "summary": dict(self.summary), "result": self.result,
+                    "exit_code": self.exit_code, "error": self.error, "paths": list(self.paths), "summary": dict(self.summary), "result": self.result,
                     "log": list(self.lines)[-max(0, tail):], "log_total": self.line_total, "log_truncated": self.truncated,
                     "started_at": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(self.t_start))}
 
@@ -222,6 +236,9 @@ class Runner:
         self._unverified: dict | None = None
         self._testing = False                      # a "Test" (``run_once``) is running: it takes the same single slot as a job
         self._test_proc: subprocess.Popen | None = None
+        self._listings: dict[str, dict] = {}       # run id -> {"files": [...], "refs": set, "total", "truncated"}: what "Download selected" may ask for
+        self._caps: dict[str, tuple[str, bool]] = {}   # program -> (its identity, does its ``download`` take --list / --path): forgotten when the file changes
+        self.last_folder = ""                      # the artifacts folder MF last reported writing to (<it>/runs/<workspace>/<run>)
 
     def get(self, job_id: str) -> Job | None:
         with self._lock:
@@ -375,6 +392,121 @@ class Runner:
         threading.Thread(target=self._run, args=(job, bridge), name=f"mf-{job.id}", daemon=True).start()
         return job
 
+    # ------------------------------------------------------------------ single files: list, then download the chosen ones
+    def _launch(self, bridge: Bridge, job: Job) -> Job:
+        orphan = self.orphan()
+        if orphan:
+            raise Busy(f"{orphan_text(orphan)} from an earlier backend is still running, so no other program is started: "
+                       "wait for it to end or press \"Kill it\" in the status card")
+        with self._lock:
+            running = [j for j in self._jobs.values() if not j.finished]
+            if running:
+                raise Busy(f"a job is already running ({running[0].run}, job {running[0].id}): wait for it or cancel it")
+            if self._testing:
+                raise Busy("a program test is running: wait a few seconds")
+            self._jobs[job.id] = job
+            for old in [j for j in sorted(self._jobs.values(), key=lambda x: x.t_start) if j.finished][:-KEEP_JOBS]:
+                del self._jobs[old.id]
+        threading.Thread(target=self._run, args=(job, bridge), name=f"mf-{job.id}", daemon=True).start()
+        return job
+
+    def start_list(self, bridge: Bridge, run: str) -> Job:
+        """``mf download RUN --list --json`` as a short job: the run's remote files, kept here for ``start_paths``. Nothing is downloaded."""
+        run = R.validate_run_id(run)
+        if not bridge.runnable or bridge.argv is None:
+            raise ValueError(bridge.reason or "Model Forensic cannot be started")
+        if self.single_file_support(bridge.argv[0]) is False:
+            raise ValueError(NO_SINGLE_FILE)
+        job = Job(run, LIST_STEP, (LIST_STEP,), min(bridge.timeout_s, LIST_TIMEOUT_S))
+        job.capture = []
+        return self._launch(bridge, job)
+
+    def start_paths(self, bridge: Bridge, run: str, paths: Any) -> Job:
+        """``mf download RUN --path P ... --yes``: only addresses that the last list of this run contained (at most MAX_PATHS)."""
+        run = R.validate_run_id(run)
+        if not bridge.runnable or bridge.argv is None:
+            raise ValueError(bridge.reason or "Model Forensic cannot be started")
+        if self.single_file_support(bridge.argv[0]) is False:
+            raise ValueError(NO_SINGLE_FILE)
+        job = Job(run, PATHS_STEP, (PATHS_STEP,), bridge.timeout_s)
+        job.paths = self.check_paths(run, paths)
+        return self._launch(bridge, job)
+
+    def start_export(self, bridge: Bridge, run: str, src: str, folder: str, name: str, on_conflict: str, root: str | None = None) -> Job:
+        """Place ``src`` (a checkpoint the caller proved to be inside the download folder) in ``folder`` as ``name``. Same single slot, cancellable;
+        it starts no program. ``result.export`` says what happened (``placed`` / ``same`` / ``clash``)."""
+        run = R.validate_run_id(run)
+        if on_conflict not in X.ON_CONFLICT:
+            raise ValueError(f"on_conflict: one of {', '.join(X.ON_CONFLICT)}")
+        job = Job(run, EXPORT_STEP, (EXPORT_STEP,), bridge.timeout_s)
+        job.export = {"src": src, "folder": folder, "name": name, "on_conflict": on_conflict, "root": root}
+        return self._launch(bridge, job)
+
+    def _export(self, job: Job) -> str:
+        req = job.export or {}
+        marks = {"next": 10}
+
+        def progress(done: int, total: int) -> None:
+            pct = 100 * done // max(1, total)
+            if pct >= marks["next"]:
+                marks["next"] = pct + 10
+                job.add_line(f"copied {done / 1e6:.0f} of {total / 1e6:.0f} MB")
+
+        try:
+            res = X.place(req["src"], req["folder"], req["name"], req["on_conflict"], progress, job.cancel.is_set, req.get("root"))
+        except X.Cancelled:
+            job.error = "cancelled"
+            return "cancelled"
+        except (OSError, ValueError) as e:
+            job.error = f"could not place the checkpoint: {e.strerror if isinstance(e, OSError) and e.strerror else e}"
+            return "failed"
+        job.result = {"export": res}
+        job.add_line({"placed": f"placed {res.get('name')} ({res.get('how')})", "same": f"{res.get('name')} is already there", "clash": f"{res.get('name')} exists and differs"}[res["state"]])
+        return "done"
+
+    def check_paths(self, run: str, paths: Any) -> list[str]:
+        """The addresses to download: a non-empty list of at most MAX_PATHS distinct texts (each at most MAX_PATH_LEN characters, no control
+        characters, none starting with ``-``), every one of them in the last list of ``run``. ValueError otherwise."""
+        if not isinstance(paths, list) or not paths:
+            raise ValueError("paths: a list of the files to download")
+        if len(paths) > MAX_PATHS:
+            raise ValueError(f"paths: at most {MAX_PATHS} files at once")
+        out: list[str] = []
+        for p in paths:
+            if not isinstance(p, str) or not p or len(p) > MAX_PATH_LEN or p.startswith("-") or any(ord(c) < 32 or ord(c) == 127 for c in p):
+                raise ValueError("paths: each is text of at most 512 characters, without control characters, not starting with '-'")
+            if p not in out:
+                out.append(p)
+        with self._lock:
+            lst = self._listings.pop(run, None)
+            if lst is not None:
+                self._listings[run] = lst                   # used: the newest again (LRU)
+        if lst is None:
+            raise ValueError(f"list the files of {run} first (Choose files): only files from that list can be downloaded")
+        bad = [p for p in out if p not in lst["refs"]]
+        if bad:
+            raise ValueError(f"not in the list of {run}: {bad[0][:120]}")
+        return out
+
+    def listing(self, run: str) -> dict | None:
+        """The last list of ``run`` as ``{run, files, total, truncated}`` (the files as MF reported them, trimmed to known fields), or None."""
+        with self._lock:
+            lst = self._listings.get(run)
+        return None if lst is None else {"run": run, "files": lst["files"], "total": lst["total"], "truncated": lst["truncated"]}
+
+    def single_file_support(self, program: str) -> bool | None:
+        """True / False once known for this program (the Test button's ``download --help``, or a list that failed with "No such option"), else None."""
+        got = self._caps.get(program)
+        if got is None:
+            return None
+        if got[0] != _program_id(program):                  # replaced / updated since: ask again
+            self._caps.pop(program, None)
+            return None
+        return got[1]
+
+    def set_single_file_support(self, program: str, ok: bool) -> None:
+        self._caps[program] = (_program_id(program), ok)
+
     def cancel(self, job_id: str) -> Job | None:
         job = self.get(job_id)
         if job is not None and not job.finished:
@@ -423,7 +555,11 @@ class Runner:
                 outcome = self._step(job, bridge, profile, deadline)
                 if outcome != "done":
                     break
-            if outcome == "done" and job.steps[0] == PLAN_STEP:
+            if outcome == "done" and job.steps[0] == EXPORT_STEP:
+                job.state = "done"
+            elif outcome == "done" and job.steps[0] == LIST_STEP:
+                self._finish_list(job, bridge)
+            elif outcome == "done" and job.steps[0] == PLAN_STEP:
                 job.result = {"plan": parse_plan(list(job.lines))}
                 job.state = "done"
             elif outcome == "done" and job.steps[0] in DOCTOR_STEPS:
@@ -432,19 +568,74 @@ class Runner:
                 self._verify(job, bridge)
             else:
                 job.state = outcome
+            if outcome == "failed" and bridge.argv and any("No such option" in x for x in job.lines) and job.steps[0] in (LIST_STEP, PATHS_STEP):
+                self.set_single_file_support(bridge.argv[0], False)
+                job.error = NO_SINGLE_FILE
         except Exception as e:      # a bug here must end the job, never the server
             job.error = f"internal error: {type(e).__name__}: {e!s:.200}"
             job.state = "failed"
         finally:
             job.t_end = time.time()
+            self._note_folder(job)
+
+    def _note_folder(self, job: Job) -> None:
+        p = Path(job.run_folder) if job.run_folder else None
+        if p is not None and len(p.parts) >= 4 and p.parent.parent.name == "runs":
+            self.last_folder = str(p.parent.parent.parent)
+
+    def _finish_list(self, job: Job, bridge: Bridge) -> None:
+        """Parse the JSON answer of ``--list --json`` (the last line that starts with ``{``), keep it for the next download, never trust its shape."""
+        text = "".join(job.capture or [])
+        job.capture = None                          # the raw answer can be megabytes: nothing keeps it after this parse
+        doc: Any = None
+        for ln in reversed(text.splitlines()):
+            if ln.startswith("{"):
+                try:
+                    doc = json.loads(ln)
+                except ValueError:
+                    doc = None
+                break
+        files = doc.get("files") if isinstance(doc, dict) else None
+        if not isinstance(files, list):
+            job.error = "Model Forensic's file list could not be read (see the log): is this Model Forensic new enough for \"download --list\"?"
+            job.state = "failed"
+            return
+        kept: list[dict] = []
+        for f in files[:MAX_LISTED]:
+            if not isinstance(f, dict):
+                continue
+            path, ref = f.get("path"), f.get("ref")
+            if not (isinstance(path, str) and isinstance(ref, str) and path and 0 < len(ref) <= MAX_PATH_LEN and not ref.startswith("-")
+                    and not any(ord(c) < 32 or ord(c) == 127 for c in ref + path)):
+                continue
+            size = f.get("size")
+            kept.append({"path": path[:1024], "ref": ref, "stage": f.get("stage") if isinstance(f.get("stage"), str) else "",
+                         "size": size if isinstance(size, int) and not isinstance(size, bool) and size >= 0 else None,
+                         "kind": f.get("kind") if isinstance(f.get("kind"), str) else "other", "cached": f.get("cached") is True})
+        total = doc.get("total") if isinstance(doc.get("total"), int) else len(kept)
+        truncated = bool(doc.get("truncated")) or len(files) > MAX_LISTED
+        with self._lock:
+            self._listings[job.run] = {"files": kept, "refs": {f["ref"] for f in kept}, "total": total, "truncated": truncated}
+            for old in list(self._listings)[:-KEEP_LISTINGS]:
+                del self._listings[old]
+        if bridge.argv:
+            self.set_single_file_support(bridge.argv[0], True)
+        job.result = {"listed": len(kept), "total": total, "truncated": truncated}
+        job.state = "done"
 
     def _step(self, job: Job, bridge: Bridge, profile: str, deadline: float) -> str:
         """One ``download`` process. Returns done | failed | cancelled | timeout (job.error says why)."""
+        if profile == EXPORT_STEP:
+            return self._export(job)
         assert bridge.argv is not None
         if profile in DOCTOR_STEPS:
             argv = [*bridge.argv, "doctor", *(["--live"] if profile == "doctor_live" else [])]
         elif profile == PLAN_STEP:
             argv = [*bridge.argv, "download", job.run, "--profile", R.PROFILES[job.profile][0], "--plan"]
+        elif profile == LIST_STEP:
+            argv = [*bridge.argv, "download", job.run, "--list", "--json"]
+        elif profile == PATHS_STEP:
+            argv = [*bridge.argv, "download", job.run, *_path_args(job.paths), "--yes"]
         else:
             argv = [*bridge.argv, "download", job.run, "--profile", profile, "--yes"]
         try:
@@ -499,6 +690,9 @@ class Runner:
         secrets = secret_values()
         try:
             for raw in iter(lambda: stream.readline(4096), b""):
+                if job.capture is not None and job.capture_bytes < MAX_CAPTURE:
+                    job.capture_bytes += len(raw)
+                    job.capture.append(raw.decode("utf-8", errors="replace"))
                 for part in raw.decode("utf-8", errors="replace").replace("\r", "\n").split("\n"):
                     job.add_line(part, secrets)
         except (OSError, ValueError):
@@ -513,8 +707,10 @@ class Runner:
             p = Path(folder)
             # <artifacts>/runs/<workspace>/<run id>: the folder MF really used, when it is not where the bridge looks
             if len(p.parts) >= 4 and p.parent.parent.name == "runs" and R.contained(R.runs_root(cache), p) is None:
-                job.error = (f"Model Forensic downloaded to {p.parent.parent.parent}, but the bridge looks in {cache}: "
-                             f"set mf.cache_dir to {p.parent.parent.parent}")
+                where = str(p.parent.parent.parent)
+                job.error = (f"Model Forensic wrote to {where}, but the download folder here is {cache}. "
+                             + f"Use the button below to list that folder, or set mf.cache_dir to {where}")
+                job.result = {"wrote_to": where}
                 job.state = "failed"
                 return
         key = job.run
@@ -527,7 +723,8 @@ class Runner:
             job.state = "failed"
             return
         job.result = res
-        want_ckpt, want_cfg = "checkpoint_only" in job.steps, "configs" in job.steps
+        want_ckpt = "checkpoint_only" in job.steps or any(p.endswith(R.CKPT_SUFFIX) for p in job.paths)
+        want_cfg = "configs" in job.steps or any(p.endswith(R.CONFIG_NAME) for p in job.paths)
         if want_ckpt and res["checkpoint"] is None:
             job.error = "the run has no checkpoint in Model Forensic's download (stage_output/checkpoints/*.ckpt): is the run finished and does it save one?"
             job.state = "failed"
@@ -539,12 +736,29 @@ class Runner:
 
 
 def job_kind(job: Job) -> str:
-    """``plan``, ``doctor`` or ``download``: how an orphaned process is named to the user."""
-    return "plan" if job.steps[0] == PLAN_STEP else "doctor" if job.steps[0] in DOCTOR_STEPS else "download"
+    """``plan``, ``list``, ``doctor`` or ``download``: how an orphaned process is named to the user."""
+    return "plan" if job.steps[0] == PLAN_STEP else "export" if job.steps[0] == EXPORT_STEP else "list" if job.steps[0] == LIST_STEP else "doctor" if job.steps[0] in DOCTOR_STEPS else "download"
 
 
 def orphan_text(orphan: dict) -> str:
     return f"a {orphan.get('kind') or 'download'} of {orphan['run']!r} (process {orphan['pid']})"
+
+
+NO_SINGLE_FILE = "This Model Forensic has no single-file download; update it (needs `mf download --path` and `--list`). Profiles keep working."
+
+
+def _program_id(program: str) -> str:
+    """``realpath|size|mtime_ns`` of the program file ('' when unreadable): a changed file is a different program."""
+    try:
+        real = os.path.realpath(program)
+        st = os.stat(real)
+    except OSError:
+        return ""
+    return f"{os.path.normcase(real)}|{st.st_size}|{st.st_mtime_ns}"
+
+
+def _path_args(paths: list[str]) -> list[str]:
+    return [x for p in paths for x in ("--path", p)]
 
 
 def parse_plan(lines: list[str]) -> list[dict[str, Any]]:

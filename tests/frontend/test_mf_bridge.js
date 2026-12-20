@@ -440,6 +440,181 @@ export async function register(base) {
       });
     });
 
+    const F = (/** @type {string} */ path, /** @type {string} */ stage, /** @type {number} */ size, /** @type {any} */ x = {}) => ({ path, ref: `ws1:r-${stage}::${path}`, stage, size, kind: 'x', cached: false, ...x });
+    const CKP = 'stage_output/checkpoints/';
+    const FILES = [F('user_logs/std_log.txt', 'train', 9), F(`${CKP}epoch=0-step=100.ckpt`, 'train', 4e7), F(`${CKP}epoch=2-step=300.ckpt`, 'train', 4e7, { cached: true }), F(`${CKP}last.ckpt`, 'train', 4.1e7),
+      F('stage_output/summaries/train/composed_config.yaml', 'train', 500), F(`${CKP}last.ckpt`, 'evaluate', 4.1e7), F('stage_output/summaries/eval/composed_config.yaml', 'evaluate', 500)];
+    const listJob = (/** @type {any} */ x = {}) => ({ id: 'mf-l1', run: 'ws1:r', profile: 'list', state: 'done', finished: true, step: 1, steps: ['list'], elapsed_s: 1, summary: {}, log: [], log_total: 0, result: { listed: FILES.length, total: FILES.length, truncated: false }, ...x });
+
+    it('"Choose files" lists the run, preselects last.ckpt and the training config, and "Download selected" sends exactly the ticked addresses', async () => {
+      /** @type {string[]} */ const posts = [];
+      await withTab((u, o) => {
+        if (u.endsWith('/status')) return jsonRes({ ...STATUS, single_file: true });
+        if (u.endsWith('/list') && o && o.method === 'POST') { posts.push(`list ${o.body}`); return jsonRes(listJob({ state: 'running', finished: false })); }
+        if (u.includes('/downloads/mf-l1')) return jsonRes(listJob());
+        if (u.includes('/files?run=')) return jsonRes({ run: 'ws1:r', files: FILES, total: FILES.length, truncated: false });
+        if (u.endsWith('/download_files') && o && o.method === 'POST') { posts.push(`get ${o.body}`); return jsonRes({ ...listJob(), id: 'mf-d1', profile: 'paths', steps: ['paths'], state: 'running', finished: false, paths: JSON.parse(o.body).paths }); }
+        if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
+        if (u.endsWith('/runs')) return jsonRes({ cache_dir: '', runs: [] });
+        return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
+      }, async (root) => {
+        await wait(() => !!button(root, 'Choose files…'));
+        /** @type {HTMLInputElement} */ (root.querySelector('.mfb-run')).value = 'ws1:r';
+        button(root, 'Choose files…').click();
+        await wait(() => !!root.querySelector('[data-role="download-selected"]'));
+        expect(posts).toEqual(['list {"run_id":"ws1:r"}']);
+        expect(root.querySelector('[data-role="preselect-note"]')?.textContent).toContain('last.ckpt and the training composed_config.yaml');
+        const stages = Array.from(root.querySelectorAll('.mfb-stage')).map((el) => /** @type {HTMLElement} */ (el).dataset.stage);
+        expect(stages).toEqual(['train', 'evaluate']);
+        const train = /** @type {HTMLElement} */ (root.querySelector('.mfb-stage[data-stage="train"]'));
+        const labels = Array.from(train.querySelectorAll('.mfb-file')).map((el) => el.textContent || '');
+        expect(labels[0]).toContain('last.ckpt (latest save)');
+        expect(labels[1]).toContain('epoch 2 · step 300');
+        expect(labels[1]).toContain('already downloaded');
+        expect(labels[2]).toContain('epoch 0 · step 100');
+        expect((train.textContent || '').includes('std_log')).toBe(false);                       // other files only via the filter
+        const boxes = Array.from(root.querySelectorAll('.mfb-file input')).map((b) => /** @type {HTMLInputElement} */ (b).checked);
+        expect(boxes.filter(Boolean).length).toBe(2);
+        expect(root.querySelector('[data-role="picked"]')?.textContent).toContain('2 file(s)');
+        button(root, 'Download selected').click();
+        await wait(() => posts.length === 2);
+        expect(posts[1]).toBe('get {"run_id":"ws1:r","paths":["ws1:r-train::stage_output/checkpoints/last.ckpt","ws1:r-train::stage_output/summaries/train/composed_config.yaml"]}');
+      }, (ctx) => { ctx.tabState('mf_bridge').pollMs = 30; });
+    });
+
+    it('"Download last.ckpt + configs" lists, then downloads the preselection without asking again', async () => {
+      /** @type {string[]} */ const posts = [];
+      await withTab((u, o) => {
+        if (u.endsWith('/status')) return jsonRes(STATUS);
+        if (u.endsWith('/list') && o && o.method === 'POST') return jsonRes(listJob({ state: 'running', finished: false }));
+        if (u.includes('/downloads/mf-l1')) return jsonRes(listJob());
+        if (u.includes('/files?run=')) return jsonRes({ run: 'ws1:r', files: FILES, total: FILES.length, truncated: false });
+        if (u.endsWith('/download_files') && o && o.method === 'POST') { posts.push(o.body); return jsonRes({ ...listJob(), id: 'mf-d1', steps: ['paths'], state: 'running', finished: false, paths: [] }); }
+        if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
+        if (u.endsWith('/runs')) return jsonRes({ cache_dir: '', runs: [] });
+        return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
+      }, async (root) => {
+        await wait(() => !!button(root, 'Download last.ckpt + configs'));
+        /** @type {HTMLInputElement} */ (root.querySelector('.mfb-run')).value = 'ws1:r';
+        button(root, 'Download last.ckpt + configs').click();
+        await wait(() => posts.length === 1);
+        expect(JSON.parse(posts[0]).paths.length).toBe(2);
+        expect(JSON.parse(posts[0]).paths[0].endsWith('last.ckpt')).toBe(true);
+      }, (ctx) => { ctx.tabState('mf_bridge').pollMs = 30; });
+    });
+
+    it('with a Model Forensic that has no single-file download the file buttons are off and say what to do; profiles stay on', async () => {
+      await withTab((u) => {
+        if (u.endsWith('/status')) return jsonRes({ ...STATUS, single_file: false });
+        if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
+        if (u.endsWith('/runs')) return jsonRes({ cache_dir: '', runs: [] });
+        return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
+      }, async (root) => {
+        await wait(() => !!button(root, 'Choose files…'));
+        expect(button(root, 'Choose files…').disabled).toBe(true);
+        expect(button(root, 'Download last.ckpt + configs').disabled).toBe(true);
+        expect(button(root, 'Download').disabled).toBe(false);
+        expect(root.querySelector('[data-role="old-mf"]')?.textContent).toContain('needs `mf download --path`');
+      });
+    });
+
+    it('an empty "Downloaded runs" offers the folder Model Forensic last wrote to, and "Use this folder" saves it as the download folder', async () => {
+      /** @type {string[]} */ const saved = [];
+      await withTab((u, o) => {
+        if (u.endsWith('/status')) return jsonRes({ ...STATUS, mf_wrote_to: '/data/mf/.mf/other/artifacts' });
+        if (u.endsWith('/setup') && o && o.method === 'POST') { saved.push(o.body); return jsonRes({ status: STATUS }); }
+        if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
+        if (u.endsWith('/runs')) return jsonRes({ cache_dir: '/data/workbench/dl', runs: [] });
+        return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
+      }, async (root) => {
+        await wait(() => !!root.querySelector('[data-role="other-folder"]'));
+        expect(root.querySelector('[data-role="other-folder"]')?.textContent).toContain('/data/mf/.mf/other/artifacts');
+        button(root, "Use MF's folder").click();
+        await wait(() => saved.length === 1);
+        expect(saved[0]).toBe('{"cache_dir":"/data/mf/.mf/other/artifacts"}');
+      });
+    });
+
+    const EXP_RUN = { ...RUN, run: 'ws1:keen_1', run_id: 'keen_1', checkpoints: [{ rel_path: 'stages/train/stage_output/checkpoints/last.ckpt', path: '/mf/art/runs/ws1/keen_1/stages/train/stage_output/checkpoints/last.ckpt', size: 9e7, mtime: 1766224800, stage: 'train', name: 'last.ckpt' }],
+      checkpoints_total: 1, stages: [] };
+    EXP_RUN.checkpoint = EXP_RUN.checkpoints[0];
+    const expJob = (/** @type {any} */ ex, /** @type {any} */ x = {}) => ({ id: 'mf-x1', run: 'ws1:keen_1', profile: 'export', state: 'done', finished: true, step: 1, steps: ['export'], elapsed_s: 1, summary: {}, log: [], log_total: 0, paths: [], result: { export: ex }, ...x });
+
+    it('"Export to checkpoint folder" places the selected checkpoint; a clash asks Replace / Keep both; the exported path is offered for recompute', async () => {
+      /** @type {string[]} */ const posts = [];
+      let n = 0;
+      await withTab((u, o) => {
+        if (u.endsWith('/status')) return jsonRes({ ...STATUS, checkpoint_dir: '/home/u/ckpts' });
+        if (u.endsWith('/export') && o && o.method === 'POST') {
+          posts.push(o.body);
+          n++;
+          const how = JSON.parse(o.body).on_conflict;
+          return jsonRes(how === 'ask' ? expJob({ state: 'clash', name: 'keen_1_last.ckpt', target: '/home/u/ckpts/keen_1_last.ckpt', size: 9e7, existing_size: 5, why: 'another file with this name' })
+            : expJob({ state: 'placed', name: 'keen_1_last.ckpt', target: '/home/u/ckpts/keen_1_last.ckpt', how: 'copy', size: 9e7 }));
+        }
+        if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
+        if (u.endsWith('/runs')) return jsonRes({ cache_dir: STATUS.cache_dir, runs: [EXP_RUN] });
+        if (u.includes('/resolve?run=')) return jsonRes(EXP_RUN);
+        return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
+      }, async (root, ctx) => {
+        await wait(() => !!root.querySelector('[data-role="export"]'));
+        /** @type {HTMLButtonElement} */ (root.querySelector('[data-role="export"]')).click();
+        await wait(() => !!root.querySelector('[data-role="clash"]'));
+        expect(posts[0]).toBe('{"run_id":"ws1:keen_1","path":"/mf/art/runs/ws1/keen_1/stages/train/stage_output/checkpoints/last.ckpt","on_conflict":"ask"}');
+        expect(root.querySelector('[data-role="clash"]')?.textContent).toContain('keen_1_last.ckpt');
+        button(root, 'Replace').click();
+        await wait(() => !!root.querySelector('[data-role="exported"]'));
+        expect(JSON.parse(posts[1]).on_conflict).toBe('replace');
+        expect(root.querySelector('[data-role="exported"]')?.textContent).toContain('/home/u/ckpts/keen_1_last.ckpt');
+        /** @type {HTMLButtonElement} */ (root.querySelector('[data-role="use-exported"]')).click();
+        await wait(() => ctx.nav === 'launcher');
+        expect(ctx.tabState('launcher').values.eval_capture.EVAL_CHECKPOINT_PATH).toBe('/home/u/ckpts/keen_1_last.ckpt');
+        expect(n).toBe(2);
+      }, (ctx) => { ctx.tabState('mf_bridge').pollMs = 30; });
+    });
+
+    it('without a checkpoint folder there is no export button and the quick button keeps its old name', async () => {
+      await withTab((u) => {
+        if (u.endsWith('/status')) return jsonRes(STATUS);
+        if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
+        if (u.endsWith('/runs')) return jsonRes({ cache_dir: STATUS.cache_dir, runs: [EXP_RUN] });
+        return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
+      }, async (root) => {
+        await wait(() => !!button(root, 'Use for recompute'));
+        expect(root.querySelector('[data-role="export"]')).toBeNull();
+        expect(!!button(root, 'Download last.ckpt + configs')).toBe(true);
+      });
+    });
+
+    it('"Download last.ckpt → checkpoint folder" lists, downloads the two files, then exports the checkpoint of that name and stage', async () => {
+      /** @type {string[]} */ const posts = [];
+      const files = [F(`${CKP}last.ckpt`, 'train', 9e7), F(`${CKP}last.ckpt`, 'evaluate', 9e7), F('stage_output/summaries/train/composed_config.yaml', 'train', 500)];
+      const dl = { id: 'mf-d1', run: 'ws1:keen_1', profile: 'paths', state: 'done', finished: true, step: 1, steps: ['paths'], elapsed_s: 1, summary: { files: 2 }, log: [], log_total: 0,
+        paths: [], result: { run: 'ws1:keen_1', checkpoint: null, configs: [], checkpoints: [
+          { rel_path: 'evaluate/stage_output/checkpoints/last.ckpt', path: '/mf/art/runs/ws1/keen_1/evaluate/last.ckpt', size: 9e7, stage: 'evaluate', name: 'last.ckpt' },
+          { rel_path: 'train/stage_output/checkpoints/last.ckpt', path: '/mf/art/runs/ws1/keen_1/train/last.ckpt', size: 9e7, stage: 'train', name: 'last.ckpt' }] } };
+      await withTab((u, o) => {
+        if (u.endsWith('/status')) return jsonRes({ ...STATUS, checkpoint_dir: '/home/u/ckpts' });
+        if (u.endsWith('/list') && o && o.method === 'POST') return jsonRes(listJob({ run: 'ws1:keen_1', state: 'running', finished: false }));
+        if (u.includes('/downloads/mf-l1')) return jsonRes(listJob({ run: 'ws1:keen_1' }));
+        if (u.includes('/files?run=')) return jsonRes({ run: 'ws1:keen_1', files, total: 3, truncated: false });
+        if (u.endsWith('/download_files') && o && o.method === 'POST') { posts.push(`dl ${o.body}`); return jsonRes({ ...dl, state: 'running', finished: false }); }
+        if (u.includes('/downloads/mf-d1')) return jsonRes(dl);
+        if (u.endsWith('/export') && o && o.method === 'POST') { posts.push(`ex ${o.body}`); return jsonRes(expJob({ state: 'placed', name: 'keen_1_last.ckpt', target: '/home/u/ckpts/keen_1_last.ckpt', how: 'copy', size: 9e7 })); }
+        if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
+        if (u.endsWith('/runs')) return jsonRes({ cache_dir: '', runs: [] });
+        return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
+      }, async (root) => {
+        await wait(() => !!button(root, 'Download last.ckpt → checkpoint folder'));
+        /** @type {HTMLInputElement} */ (root.querySelector('.mfb-run')).value = 'ws1:keen_1';
+        button(root, 'Download last.ckpt → checkpoint folder').click();
+        await wait(() => posts.length === 2);
+        expect(posts[0].startsWith('dl ')).toBe(true);
+        expect(JSON.parse(posts[0].slice(3)).paths.length).toBe(2);
+        expect(posts[1]).toBe('ex {"run_id":"ws1:keen_1","path":"/mf/art/runs/ws1/keen_1/train/last.ckpt","on_conflict":"ask"}');
+      }, (ctx) => { ctx.tabState('mf_bridge').pollMs = 30; });
+    });
+
     it('"What will it fetch?" runs the plan job and shows files and size per profile; Download stays a separate action', async () => {
       /** @type {string[]} */ const posts = [];
       const done = { id: 'mf-9', run: 'ws1:r1', profile: 'both', state: 'done', finished: true, step: 1, steps: ['plan'], elapsed_s: 2, summary: {}, log: ['  checkpoint_only 21 files 2012.3 MB cached 3'], log_total: 1,
@@ -671,6 +846,67 @@ export async function register(base) {
       expect(L.chosenPath({ 'w:r': '/p/x.ckpt' }, 'w:r')).toBe('/p/x.ckpt');
       expect(L.orphanView({ orphan: { run: 'w:r', pid: 7, kind: 'plan' } })).toContain('A plan of w:r (process 7)');
       expect(L.orphanView({ orphan: { run: 'w:r', pid: 7 } })).toContain('A download of w:r');
+    });
+    it('files of a run are grouped by stage, checkpoints best first; the preselection is last.ckpt and the training config; picks are summed', () => {
+      const f = (/** @type {string} */ path, /** @type {string} */ stage, /** @type {any} */ size = 10, /** @type {any} */ x = {}) => ({ path, ref: `r-${stage}::${path}`, stage, size, cached: false, ...x });
+      const C = 'stage_output/checkpoints/';
+      const files = [f(`${C}epoch=1-step=200.ckpt`, 'train'), f(`${C}last.ckpt`, 'train'), f(`${C}epoch=9-step=900.ckpt`, 'train'), f('stage_output/summaries/train/composed_config.yaml', 'train'),
+        f('user_logs/a.txt', 'train'), f(`${C}last.ckpt`, 'evaluate'), f('stage_output/summaries/eval/composed_config.yaml', 'evaluate')];
+      const g = L.fileGroups(files);
+      expect(g.map((x) => x.stage)).toEqual(['train', 'evaluate']);
+      expect(g[0].checkpoints.map((x) => x.path.split('/').pop())).toEqual(['last.ckpt', 'epoch=9-step=900.ckpt', 'epoch=1-step=200.ckpt']);
+      expect(g[0].configs.length).toBe(1);
+      expect(g[0].others.length).toBe(1);
+      const d = L.defaultFileSelection(files);
+      expect(d.refs).toEqual([`r-train::${C}last.ckpt`, 'r-train::stage_output/summaries/train/composed_config.yaml']);
+      expect(d.note).toContain('last.ckpt and the training composed_config.yaml');
+      const noLast = [f(`${C}epoch=1-step=200.ckpt`, 'train'), f(`${C}epoch=9-step=900.ckpt`, 'train')];
+      expect(L.defaultFileSelection(noLast).refs).toEqual([`r-train::${C}epoch=9-step=900.ckpt`]);
+      expect(L.defaultFileSelection(noLast).note).toContain('no last.ckpt');
+      expect(L.defaultFileSelection([]).refs).toEqual([]);
+      expect(L.pickedSummary(files, [`r-train::${C}last.ckpt`, 'nope'])).toBe('1 file(s), 10 B');
+      expect(L.pickedSummary([f('a.ckpt', 's', null)], ['r-s::a.ckpt'])).toContain('unknown size');
+      expect(L.fileLabel(f(`${C}epoch=2-step=300.ckpt`, 'train', 1.5e9, { cached: true }))).toBe('epoch 2 · step 300 (1.5 GB) - already downloaded');
+    });
+    it('the checkpoint to export is the one that was asked for (name and stage); a stage is read from <run>/<stage>/... too', () => {
+      const files = [{ ref: 'a', path: 'stage_output/checkpoints/last.ckpt', stage: 'train' }, { ref: 'b', path: 'x/epoch=1-step=2.ckpt', stage: 'evaluate' }, { ref: 'c', path: 'cfg.yaml', stage: 'train' }];
+      expect(L.wantedCkpt(files, ['c', 'b'])).toEqual({ name: 'epoch=1-step=2.ckpt', stage: 'evaluate' });
+      expect(L.wantedCkpt(files, ['c'])).toBeNull();
+      const result = { checkpoints: [{ rel_path: 'evaluate/stage_output/checkpoints/last.ckpt', path: '/e/last.ckpt', stage: 'evaluate', size: 1 }, { rel_path: 'train/stage_output/checkpoints/last.ckpt', path: '/t/last.ckpt', stage: 'train', size: 1 }] };
+      expect(L.ckptToExport(result, { name: 'last.ckpt', stage: 'train' })).toBe('/t/last.ckpt');
+      expect(L.ckptToExport(result, { name: 'last.ckpt', stage: 'nope' })).toBe('/t/last.ckpt');                 // same name: the training stage first
+      expect(L.ckptToExport({ checkpoints: [] }, { name: 'last.ckpt', stage: '' })).toBe('');
+      expect(L.parseCkptName('train/stage_output/checkpoints/last.ckpt').stage).toBe('train');
+      expect(L.parseCkptName('stage_output/checkpoints/last.ckpt').stage).toBe('');
+      expect(L.parseCkptName('stages/eval/stage_output/checkpoints/last.ckpt').stage).toBe('eval');
+      expect(L.parseCkptName('outputs/summaries/x.ckpt').stage).toBe('');
+      expect(L.parseCkptName('summaries/stage_output/x.ckpt').stage).toBe('');
+      const st = /** @type {any} */ ({});
+      expect(L.applyPathToLauncher(st, '/home/u/ckpts/r_last.ckpt', { run: 'ws:r', configs: [] }).ok).toBe(true);
+      expect(st.values.eval_capture.EVAL_CHECKPOINT_PATH).toBe('/home/u/ckpts/r_last.ckpt');
+      expect(L.applyPathToLauncher({}, '', { run: 'x' }).ok).toBe(false);
+    });
+    it('single-file support, the other-folder hint and the retry of chosen files', () => {
+      expect(L.singleFileBlocked({ single_file: false })).toContain('mf download --path');
+      expect(L.singleFileBlocked({ single_file: true })).toBe('');
+      expect(L.singleFileBlocked({})).toBe('');                                         // not known yet: not blocked
+      const wrote = L.otherFolderHint({ mf_wrote_to: '/a/art' }, { cache_dir: '/b/art' });
+      expect(wrote?.folder).toBe('/a/art');
+      expect(wrote?.clear).toBe(false);
+      expect(wrote?.text).toContain('/b/art');
+      expect(L.otherFolderHint({ mf_wrote_to: '/a/art/' }, { cache_dir: '/a/art' })).toBeNull();
+      expect(L.otherFolderHint({ mf_wrote_to: 'C:\\Art' }, { cache_dir: 'c:/art' })).toBeNull();
+      expect(L.otherFolderHint({ mf_wrote_to: '' }, { cache_dir: '/b' })).toBeNull();
+      // a hand-set folder without a runs/ tree (the checkpoint folder) while MF's own folder has one: offer to go back to MF's own
+      const ck = { cache_explicit: true, cache_has_runs: false, mf_default_has_runs: true, mf_default_dir: '/mf/.mf/artifacts', cache_dir: '/home/u/checkpoints' };
+      expect(L.otherFolderHint(ck, null)?.clear).toBe(true);
+      expect(L.otherFolderHint(ck, null)?.folder).toBe('/mf/.mf/artifacts');
+      expect(L.otherFolderHint({ ...ck, cache_has_runs: true }, null)).toBeNull();
+      expect(L.otherFolderHint({ ...ck, cache_explicit: false }, null)).toBeNull();
+      const job = { finished: true, state: 'failed', run: 'w:r', profile: 'paths', steps: ['paths'], paths: ['x::a.ckpt'], summary: { failed: 1 } };
+      expect(L.retryTarget(job)).toEqual({ run: 'w:r', profile: 'paths', paths: ['x::a.ckpt'] });
+      expect(L.retryTarget({ ...job, paths: [] })).toBeNull();
+      expect(L.retryTarget({ ...job, steps: ['list'] })).toBeNull();
     });
     it('retry is offered only for a failed download with failed files; the plan answer reads as one line per profile', () => {
       const base = { finished: true, state: 'failed', run: 'w:r', profile: 'both', steps: ['checkpoint_only', 'configs'], summary: { failed: 2 } };

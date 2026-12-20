@@ -313,7 +313,8 @@ def test_exit_zero_without_the_files_is_a_failure(env, monkeypatch):
     assert doc["state"] == "failed" and "no composed_config.yaml" in doc["error"]
 
 
-def test_a_wrong_cache_dir_is_explained(env):
+def test_a_wrong_cache_dir_is_explained(env, monkeypatch):
+    monkeypatch.setenv("FAKE_MF_ARTIFACTS", os.path.join(env["tmp"], "mf_own"))      # an MF whose own configuration puts the files elsewhere
     doc = _wait(RN.Runner().start(_bridge(env, cache_dir=os.path.join(env["tmp"], "elsewhere")), "run_g", "checkpoint_only"))
     assert doc["state"] == "failed" and "set mf.cache_dir" in doc["error"]
 

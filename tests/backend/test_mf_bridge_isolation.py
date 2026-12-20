@@ -24,7 +24,7 @@ FRONT = os.path.join(WS, "frontend", "js", "tabs", "ext")
 ALLOWED_IMPORTERS = {os.path.join(BACKEND, "ext", "mf_bridge.py"), os.path.join(BACKEND, "ext", "storage.py")}   # storage: lazy, optional, read-only (decision 0011)
 # files outside the package that may MENTION mf_bridge (the extension registry, the settings registry)
 ALLOWED_MENTIONS = {"ext/mf_bridge.py", "ext/storage.py", "ext/__init__.py", "ext/_origin.py", "settings/registry.py"}   # _origin.py: a docstring
-SIBLINGS = {"", "discovery", "runs", "runner", "settings", "mask", "venv"}
+SIBLINGS = {"", "discovery", "runs", "runner", "settings", "mask", "venv", "export"}
 MF_ROOTS = ("model_forensic", "model_forensic_pipeline_v2", "mf")
 FRONT_FILES = ("mf_bridge.js", "mf_bridge_logic.js", "mf_bridge_api.js")
 
@@ -137,7 +137,7 @@ def test_no_shell_no_system_call_and_no_other_subcommand():
         assert "shell=True" not in src and "os.system" not in src and "os.popen" not in src and "eval(" not in src, p
     with open(os.path.join(PKG, "runner.py"), encoding="utf-8") as fh:
         runner = fh.read()
-    assert runner.count('*bridge.argv, "download"') == 2 and 'shell=False' in runner and runner.count("subprocess.Popen(") == 1      # the download and its --plan
+    assert runner.count('*bridge.argv, "download"') == 4 and 'shell=False' in runner and runner.count("subprocess.Popen(") == 1      # the download, its --plan, --list and --path
     # setup addendum: besides "download", only "doctor [--live]" (a job) and "--help" (the Test button) are ever run
     assert runner.count('*bridge.argv, "doctor"') == 1 and runner.count("subprocess.Popen(") == 1
     for sub in ("serve", "cache-clear", "sync", "init"):
@@ -154,10 +154,15 @@ def test_process_starts_are_pinned_to_two_call_sites_and_three_argument_shapes()
     assert runner.count('"--plan"') == 1
     assert '[*bridge.argv, "download", job.run, "--profile", R.PROFILES[job.profile][0], "--plan"]' in runner
     assert [ln for ln in runner.splitlines() if '"--plan"' in ln and '"--yes"' in ln] == []
+    # single files: the list shape and the path shape (addresses only from the last list of that run, each after its own --path, never an option)
+    assert runner.count('"--list"') == 1 and '[*bridge.argv, "download", job.run, "--list", "--json"]' in runner
+    assert runner.count('"--path"') == 1 and '[*bridge.argv, "download", job.run, *_path_args(job.paths), "--yes"]' in runner
+    assert 'for x in ("--path", p)' in runner and "p.startswith(\"-\")" in runner and "p not in lst[\"refs\"]" in runner
+    assert "MF_ARTIFACTS_DIR" not in runner and "--artifacts-dir" not in runner      # the bridge never repoints MF's download folder
     assert runner.count('"--live"') == 1 and '"doctor", *(["--live"] if profile == "doctor_live" else [])' in runner
     with open(os.path.join(BACKEND, "ext", "mf_bridge.py"), encoding="utf-8") as fh:
         ext = fh.read()
-    assert ext.count("run_once(") == 1 and 'run_once([*argv, "--help"]' in ext
+    assert ext.count("run_once(") == 2 and 'run_once([*argv, "--help"]' in ext and 'run_once([*argv, "download", "--help"]' in ext
     for path in (os.path.join(PKG, "setup.py"), os.path.join(PKG, "discovery.py"), os.path.join(BACKEND, "ext", "mf_bridge.py")):
         assert not [m for _lvl, m, _n in _imports(path) if m.split(".")[0] == "subprocess"], path
         with open(path, encoding="utf-8") as fh:

@@ -33,6 +33,7 @@ class Config:
     path: str = ""
     command: str = ""
     cache_dir: str = ""
+    checkpoint_dir: str = ""
     timeout_s: int = 7200
     path_src: str = "setting"          # which layer gave each value: "setting" | "config/mf.local.toml" | "env GTWB_MF_PATH" ... (see load_config)
     command_src: str = "setting"
@@ -53,6 +54,8 @@ class Bridge:
     auto_confirm: bool = False  # the automatic choice took an environment outside the MF folder (a parent .venv, $VIRTUAL_ENV): confirm it like a GUI choice
     cache_dir: str = ""
     cache_source: str = ""
+    checkpoint_dir: str = ""     # mf.checkpoint_dir as set (checked again when it is used: setup.check_writable_dir)
+    cache_explicit: bool = False  # mf.cache_dir was set by hand (Setup card, settings, env), not discovered
     timeout_s: int = 7200
 
     @property
@@ -67,7 +70,7 @@ class Bridge:
         return {"enabled": self.enabled, "found": self.found, "available": self.available, "runnable": self.runnable,
                 "path": self.path, "source": self.source, "reason": self.reason, "version": self.version,
                 "command": [mask(x) for x in self.argv] if self.argv else None, "command_source": self.command_source,
-                "cache_dir": self.cache_dir, "cache_source": self.cache_source, "timeout_s": self.timeout_s}
+                "cache_dir": self.cache_dir, "cache_source": self.cache_source, "cache_explicit": self.cache_explicit, "checkpoint_dir": self.checkpoint_dir, "timeout_s": self.timeout_s}
 
 
 _LAYER_NAMES = {"repo": "config/mf.local.toml", "user": "setting", "run": "setting"}
@@ -106,7 +109,7 @@ def load_config(getter: Callable[[str, Any], Any] | None = None, resolve: Callab
     except (TypeError, ValueError):
         timeout = d.timeout_s
     return Config(enabled=bool(val("mf.enabled", d.enabled)), path=str(val("mf.path", "")).strip(),
-                  command=str(val("mf.command", "")).strip(), cache_dir=str(val("mf.cache_dir", "")).strip(),
+                  command=str(val("mf.command", "")).strip(), cache_dir=str(val("mf.cache_dir", "")).strip(), checkpoint_dir=str(val("mf.checkpoint_dir", "")).strip(),
                   timeout_s=max(30, min(86400, timeout)), path_src=_src(resolve, "mf.path"), command_src=_src(resolve, "mf.command"),
                   cache_src=_src(resolve, "mf.cache_dir"))
 
@@ -264,4 +267,4 @@ def discover(cfg: Config, workspace_root: str, environ: Mapping[str, str] | None
     argv, csrc, cproblem, outside = _command(cfg, folder, env)
     cdir, dsrc = cache_dir(cfg, folder, env)
     return Bridge(enabled=True, found=True, path=folder, source=source, reason=cproblem, version=_version(Path(folder)), argv=argv,
-                  command_source=csrc, auto_confirm=outside, cache_dir=cdir, cache_source=dsrc, timeout_s=cfg.timeout_s)
+                  command_source=csrc, auto_confirm=outside, cache_dir=cdir, cache_source=dsrc, cache_explicit=bool(cfg.cache_dir), checkpoint_dir=cfg.checkpoint_dir, timeout_s=cfg.timeout_s)

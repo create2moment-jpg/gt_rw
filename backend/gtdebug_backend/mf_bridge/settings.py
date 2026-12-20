@@ -26,6 +26,10 @@ SETTINGS: list[dict] = [
     _s("mf.cache_dir", "str", "", "Model Forensic download folder", "Where Model Forensic keeps downloaded files (its artifacts folder, with "
        "runs/<workspace>/<run id>/ inside). Empty: read from its config/storage.local.yaml, MF_DATA_DIR or model-forensic.yaml, else <folder>/.mf/artifacts. Set it in the Model Forensic tab (Setup); or, where the backend runs: GTWB_MF_CACHE_DIR.", readonly=True,
        repo=("mf.local.toml", "cache_dir"), action=_ACTION),
+    _s("mf.checkpoint_dir", "str", "", "Checkpoint folder", "Where \"Export to checkpoint folder\" puts a downloaded checkpoint as <run name>_<file name> "
+       "(for example keen_chaconia_19q243r203_last.ckpt), flat, for recompute. Empty: nothing is exported. Model Forensic's own download folder is not "
+       "changed by it. Set it in the Model Forensic tab (Setup); or, where the backend runs: GTWB_MF_CHECKPOINT_DIR.", readonly=True,
+       repo=("mf.local.toml", "checkpoint_dir"), action=_ACTION),
     _s("mf.timeout_s", "int", 7200, "Download time limit", "A download is stopped after this many seconds (checkpoints are large).",
        min=30, max=86400, unit="s"),
 ]

@@ -8,7 +8,7 @@
 import { h, clear, isAbortError } from '../../core/util.js';
 import { card, empty, errorBox, loading, badge, toast } from '../../components/ui.js';
 import { MfBridgeApi } from './mf_bridge_api.js';
-import { PROFILES, applyToLauncher, chosenPath, ckptLabel, confirmNeeded, failureHint, jobView, lanView, logText, orphanView, planLines, retryTarget, runIdProblem, runRows, statusView } from './mf_bridge_logic.js';
+import { MAX_FILE_PICKS, sizeOf, PROFILES, applyPathToLauncher, applyToLauncher, chosenPath, ckptLabel, confirmNeeded, defaultFileSelection, failureHint, fileGroups, fileLabel, jobView, lanView, logText, orphanView, otherFolderHint, pickedSummary, planLines, retryTarget, runIdProblem, runRows, singleFileBlocked, statusView, wantedCkpt, ckptToExport } from './mf_bridge_logic.js';
 import { setupCard } from './mf_bridge_setup.js';
 
 /** @typedef {import('../registry.js').AppContext} AppContext */
@@ -23,9 +23,17 @@ export function mount(root, ctx) {
   ts.profile = ts.profile || 'both';
   /** run -> checkpoint path chosen in "Downloaded runs" (kept while the tab state lives) @type {Record<string, string>} */
   ts.ckptChoice = ts.ckptChoice || {};
+  /** "<run>|<checkpoint path>" -> the exported copy in the checkpoint folder @type {Record<string, string>} */
+  ts.exported = ts.exported || {};
   const api = new MfBridgeApi(ctx.client.base || '');
   /** @type {any} */ let status = null;
   /** @type {any} */ let job = ts.job || null;
+  /** The remote files of the run being chosen from (the list job's answer) and what is ticked. @type {{run: string, files: any[], sel: Set<string>, note: string, filter: string, total: number, truncated: boolean, exportAfter?: boolean} | null} */
+  let picker = null;
+  /** After the download that is running: put this checkpoint (name, stage) into the checkpoint folder. @type {{name: string, stage: string} | null} */
+  let exportAfter = null;
+  /** What to do when the running list job ends: show the files ('choose') or download the preselection at once ('quick'). @type {'' | 'choose' | 'quick'} */
+  let afterList = '';
   /** @type {any} */ let runsDoc = null;
   /** @type {any} */ let failure = null;
   /** @type {string} */ let note = '';
@@ -82,17 +90,24 @@ export function mount(root, ctx) {
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') doStart(); });
     input.addEventListener('input', () => { ts.runId = input.value; });
     const jobBox = h('div', { class: 'mfb-job' });
+    const blocked = singleFileBlocked(status);
+    const filesOff = jv.active || !!lanView(status) || !status.runnable || !!confirmNeeded(status) || !!blocked;
     const wrap = card('Download', [
       h('div', { class: 'mfb-form' }, input, sel, go),
       problem,
+      blocked ? h('div', { class: 'hint', role: 'status', 'data-role': 'old-mf' }, blocked) : null,
       h('div', { class: 'hint' }, 'Model Forensic prints no progress while it downloads: the line below shows the step and the elapsed time. A checkpoint can take many minutes.'),
       h('div', { class: 'mfb-actions' },
+        h('button', { class: 'btn btn-sm', 'data-role': 'choose', disabled: filesOff, title: 'Lists the run\'s files (mf download --list); nothing is downloaded yet. Pick single files, for example only last.ckpt', onclick: () => { startList(input, problem, 'choose'); } }, 'Choose files…'), ' ',
+        h('button', { class: 'btn btn-sm', 'data-role': 'quick', disabled: filesOff, title: status.checkpoint_dir ? `Lists the run's files, downloads last.ckpt and the training composed_config.yaml only, then places last.ckpt in ${status.checkpoint_dir}` : 'Lists the run\'s files, then downloads last.ckpt and the training composed_config.yaml only', onclick: () => { startList(input, problem, 'quick'); } }, status.checkpoint_dir ? 'Download last.ckpt → checkpoint folder' : 'Download last.ckpt + configs'), ' ',
         h('button', { class: 'btn btn-sm', 'data-role': 'plan', disabled: jv.active || !!lanView(status) || !status.runnable || !!confirmNeeded(status), title: 'Runs "mf download --plan": lists the files and the size per profile, downloads nothing', onclick: () => { startPlan(input, sel, problem); } }, 'What will it fetch?'), ' ',
         h('button', { class: 'btn btn-sm', disabled: jv.active || !!lanView(status) || !status.runnable || !!confirmNeeded(status), title: 'Runs "mf doctor --live": checks the Azure sign-in and access; the output appears below', onclick: () => { startDoctor(); } }, 'Check Azure sign-in')),
+      h('div', { class: 'mfb-files', 'data-role': 'files' }),
       jobBox,
-    ], { subtitle: 'checkpoint + composed configs of a run' });
+    ], { subtitle: 'checkpoint + composed configs of a run, or single files' });
     wrap.dataset.role = 'download';
     drawJobInto(jobBox);
+    drawFiles(wrap);
     return wrap;
   };
 
@@ -104,13 +119,21 @@ export function mount(root, ctx) {
     const cancel = h('button', { class: 'btn btn-sm', disabled: !jv.active, onclick: async () => { try { job = await api.cancel(job.id); ts.job = job; drawJob(); } catch (e) { note = e instanceof Error ? e.message : String(e); drawJob(); } } }, 'Cancel');
     box.append(h('div', { class: `mfb-jobline mfb-job-${jv.kind}`, role: 'status' }, badge(jv.active ? 'running' : job.state, jv.kind), ' ', jv.text, ' ', cancel));
     if (jv.error) box.append(h('div', { class: 'mfb-error', role: 'alert' }, jv.error));
+    const ex = job.steps && job.steps[0] === 'export' && job.result && job.result.export;
+    if (ex && ex.state === 'clash' && ts.exportReq) {
+      const rq = ts.exportReq;
+      box.append(h('div', { class: 'mfb-error', role: 'alert', 'data-role': 'clash' }, `A different file named ${ex.name} is already in the checkpoint folder (${ex.why}; ${sizeOf(ex.existing_size)} there, ${sizeOf(ex.size)} here). `,
+        h('button', { class: 'btn btn-sm btn-primary', onclick: () => { startExport(rq.run, rq.path, 'replace'); } }, 'Replace'), ' ',
+        h('button', { class: 'btn btn-sm', onclick: () => { startExport(rq.run, rq.path, 'keep'); } }, 'Keep both (suffix)'), ' ',
+        h('button', { class: 'btn btn-ghost btn-sm', onclick: () => { ts.exportReq = null; job = null; ts.job = null; drawJob(); } }, 'Cancel')));
+    }
     const plan = planLines(job);
     if (plan.length) box.append(h('div', { class: 'mfb-plan', 'data-role': 'plan-result', role: 'status' }, h('b', null, 'It would fetch:'), ...plan.map((l) => h('div', { class: 'mono' }, l))));
     const rt = retryTarget(job);
     if (rt) {
       box.append(h('div', { class: 'hint', role: 'status' }, 'Some files did not arrive. Model Forensic skips what is already cached, so running it again fetches only those. ',
         h('button', { class: 'btn btn-sm btn-primary', 'data-role': 'retry', onclick: async () => {
-          try { job = await api.start(rt.run, rt.profile); ts.job = job; note = ''; drawJob(); follow(); } catch (e) { note = e instanceof Error ? e.message : String(e); drawJob(); }
+          try { job = rt.paths ? await api.downloadFiles(rt.run, rt.paths) : await api.start(rt.run, rt.profile); ts.job = job; note = ''; drawJob(); follow(); } catch (e) { note = e instanceof Error ? e.message : String(e); drawJob(); }
         } }, 'Retry failed files')));
     }
     const fh = failureHint(job);
@@ -137,6 +160,91 @@ export function mount(root, ctx) {
     if (box) drawJobInto(/** @type {HTMLElement} */ (box));
     const go = /** @type {HTMLButtonElement | null} */ (body.querySelector('[data-role="download"] .btn-primary'));
     if (go) go.disabled = jobView(job).active;
+  }
+
+  /** "Choose files" / "Download last.ckpt + configs": list the run's files first. @param {HTMLInputElement} input @param {HTMLElement} problem @param {'choose' | 'quick'} how */
+  async function startList(input, problem, how) {
+    ts.runId = input.value.trim();
+    const p = runIdProblem(ts.runId);
+    problem.textContent = p;
+    if (p) return;
+    try {
+      job = await api.list(ts.runId);
+      ts.job = job;
+      afterList = how;
+      picker = null;
+      note = `mf download --list started: it lists ${ts.runId}'s files, nothing is downloaded yet.`;
+      drawJob();
+      drawFiles();
+      follow();
+    } catch (e) {
+      problem.textContent = e instanceof Error ? e.message : String(e);
+    }
+  }
+
+  /** The list job ended: show the files, or download the preselection ("quick"). */
+  async function listDone() {
+    const how = afterList;
+    afterList = '';
+    if (!job || job.steps[0] !== 'list' || job.state !== 'done') return;
+    try {
+      const doc = await api.files(job.run);
+      const def = defaultFileSelection(doc.files);
+      picker = { run: job.run, files: doc.files, sel: new Set(def.refs), note: def.note, filter: '', total: Number(doc.total) || doc.files.length, truncated: !!doc.truncated };
+      if (how === 'quick') {
+        if (!def.refs.length) { note = def.note; drawJob(); drawFiles(); return; }
+        exportAfter = status.checkpoint_dir ? wantedCkpt(picker.files, def.refs) : null;
+        job = await api.downloadFiles(job.run, def.refs);
+        ts.job = job;
+        note = '';
+        drawJob();
+        follow();
+      }
+      drawFiles();
+    } catch (e) {
+      note = e instanceof Error ? e.message : String(e);
+      drawJob();
+    }
+  }
+
+  /** The file picker under the download form. @param {HTMLElement} [scope] */
+  function drawFiles(scope) {
+    const box = /** @type {HTMLElement | null} */ ((scope || body).querySelector('[data-role="files"]'));
+    if (!box) return;
+    clear(box);
+    if (!picker) return;
+    const pk = picker;
+    const jv = jobView(job);
+    const groups = fileGroups(pk.files);
+    const redraw = () => drawFiles();
+    const tick = (/** @type {any} */ f) => h('label', { class: 'mfb-file' },
+      h('input', { type: 'checkbox', checked: pk.sel.has(f.ref), 'aria-label': String(f.path), onchange: (/** @type {Event} */ e) => { if (/** @type {HTMLInputElement} */ (e.target).checked) pk.sel.add(f.ref); else pk.sel.delete(f.ref); redraw(); } }),
+      ' ', h('span', { class: 'mono' }, fileLabel(f)));
+    const q = pk.filter.trim().toLowerCase();
+    const filter = /** @type {HTMLInputElement} */ (h('input', { class: 'input', value: pk.filter, placeholder: 'filter by name', 'aria-label': 'filter the files', onchange: (/** @type {Event} */ e) => { pk.filter = /** @type {HTMLInputElement} */ (e.target).value; redraw(); } }));
+    const parts = groups.map((g) => {
+      const others = g.others.filter((/** @type {any} */ f) => q && String(f.path).toLowerCase().includes(q)).slice(0, 100);
+      const ck = g.checkpoints.filter((/** @type {any} */ f) => !q || String(f.path).toLowerCase().includes(q));
+      return h('div', { class: 'mfb-stage', 'data-stage': g.stage },
+        h('div', null, h('b', null, g.stage ? `stage ${g.stage}` : 'run files'), g.others.length ? h('span', { class: 'hint' }, ` (${g.others.length} other files: type in the filter to list them)`) : null),
+        ...ck.map(tick), ...g.configs.map(tick), ...others.map(tick));
+    });
+    const n = pk.sel.size;
+    const off = jv.active || n === 0 || n > MAX_FILE_PICKS || !!lanView(status) || !!confirmNeeded(status);
+    box.append(h('div', { class: 'mfb-picker', role: 'group', 'aria-label': 'choose files to download' },
+      h('div', null, h('b', null, `Files of ${pk.run}`), ` (${pk.total}${pk.truncated ? ', list truncated' : ''})`),
+      h('div', { class: 'hint', 'data-role': 'preselect-note' }, pk.note),
+      filter, ...parts,
+      status.checkpoint_dir ? h('label', { class: 'hint' }, h('input', { type: 'checkbox', 'data-role': 'export-after', checked: pk.exportAfter !== false, onchange: (/** @type {Event} */ e) => { pk.exportAfter = /** @type {HTMLInputElement} */ (e.target).checked; } }),
+        ` also place the checkpoint in ${status.checkpoint_dir} as <run name>_<file>`) : null,
+      h('div', { class: 'mfb-actions' },
+        h('button', { class: 'btn btn-sm btn-primary', 'data-role': 'download-selected', disabled: off, title: 'mf download RUN --path ... for exactly the ticked files', onclick: async () => {
+          exportAfter = status.checkpoint_dir && pk.exportAfter !== false ? wantedCkpt(pk.files, [...pk.sel]) : null;
+          try { job = await api.downloadFiles(pk.run, [...pk.sel]); ts.job = job; note = ''; drawJob(); drawFiles(); follow(); } catch (e) { note = e instanceof Error ? e.message : String(e); drawJob(); }
+        } }, 'Download selected'), ' ',
+        h('button', { class: 'btn btn-sm', onclick: () => { const d = defaultFileSelection(pk.files); pk.sel = new Set(d.refs); pk.note = d.note; redraw(); } }, 'Select last.ckpt + configs'), ' ',
+        h('button', { class: 'btn btn-sm', onclick: () => { pk.sel.clear(); redraw(); } }, 'Clear'), ' ',
+        h('span', { class: 'hint', 'data-role': 'picked' }, `${pickedSummary(pk.files, pk.sel)}${n > MAX_FILE_PICKS ? ` - at most ${MAX_FILE_PICKS} files at once` : ''}`))));
   }
 
   /** @param {HTMLInputElement} input @param {HTMLSelectElement} sel @param {HTMLElement} problem */
@@ -197,6 +305,60 @@ export function mount(root, ctx) {
     }
   }
 
+  /** @param {any} r a runRows() row @returns {string} the exported copy of its selected checkpoint, or '' */
+  const exportedOf = (r) => ts.exported[`${r.run}|${r.checkpointPath}`] || '';
+
+  /** @param {any} r */
+  async function useExported(r) {
+    try {
+      const res = await api.resolve(r.run);
+      const done = applyPathToLauncher(ctx.tabState('launcher'), exportedOf(r), res);
+      if (!done.ok) { note = done.message; drawRuns(); return; }
+      toast(done.message);
+      ctx.navigate('launcher');
+    } catch (e) {
+      note = `${r.run}: ${e instanceof Error ? e.message : String(e)}`;
+      drawRuns();
+    }
+  }
+
+  /** Place a downloaded checkpoint in the checkpoint folder. @param {string} run @param {string} path @param {'ask' | 'replace' | 'keep'} how */
+  async function startExport(run, path, how) {
+    try {
+      job = await api.exportCkpt(run, path, how);
+      ts.job = job;
+      ts.exportReq = { run, path };
+      note = '';
+      drawJob();
+      if (job.finished) { loadRuns(); await jobEnded(); } else follow();
+    } catch (e) {
+      note = e instanceof Error ? e.message : String(e);
+      drawJob();
+      drawRuns();
+    }
+  }
+
+  /** A job ended that is neither a list: the download before an export goes on to the export, an export is remembered. */
+  async function jobEnded() {
+    if (!job) return;
+    if (job.steps[0] === 'paths' && exportAfter) {
+      const want = exportAfter;
+      exportAfter = null;
+      if (job.state !== 'done') return;
+      const target = ckptToExport(job.result, want);
+      if (!target) { note = 'The download has no checkpoint to place in the checkpoint folder.'; drawJob(); return; }
+      await startExport(job.run, target, 'ask');
+    } else if (job.steps[0] === 'export' && job.state === 'done' && job.result && job.result.export && ts.exportReq) {
+      const ex = job.result.export;
+      if (ex.state === 'placed' || ex.state === 'same') {
+        ts.exported[`${ts.exportReq.run}|${ts.exportReq.path}`] = ex.target;
+        note = ex.state === 'same' ? `${ex.name} is already in the checkpoint folder: ${ex.target}` : `Placed ${ex.target} (an independent copy).`;
+        drawJob();
+        drawRuns();
+      }
+    }
+  }
+
   /** @param {string} text */
   async function copy(text) {
     try { await navigator.clipboard.writeText(text); toast('Path copied'); } catch { toast('Copy is not available here: select the path text instead', 'warn'); }
@@ -205,7 +367,14 @@ export function mount(root, ctx) {
   const runsCard = () => {
     const rows = runRows(runsDoc, ts.ckptChoice);
     const box = h('div', { class: 'mfb-runs' });
-    if (!rows.length) box.append(empty('Nothing downloaded yet.', runsDoc && runsDoc.cache_dir ? `Looking in ${runsDoc.cache_dir}` : undefined));
+    if (!rows.length) {
+      box.append(empty('Nothing downloaded yet.', runsDoc && runsDoc.cache_dir ? `Looking in ${runsDoc.cache_dir}` : undefined));
+      const other = otherFolderHint(status, runsDoc);
+      if (other) {
+        box.append(h('div', { class: 'mfb-error', role: 'alert', 'data-role': 'other-folder' }, `${other.text} `,
+          h('button', { class: 'btn btn-sm btn-primary', onclick: async () => { try { await api.save({ cache_dir: other.clear ? '' : other.folder }); note = ''; await refreshStatus(); } catch (e) { note = e instanceof Error ? e.message : String(e); } loadRuns(); } }, "Use MF's folder")));
+      }
+    }
     for (const r of rows) {
       box.append(h('div', { class: 'mfb-run-row' },
         h('div', { class: 'mfb-run-head' }, h('b', { class: 'mono' }, r.run), h('span', { class: 'hint' }, ` ${r.updated}`)),
@@ -219,7 +388,11 @@ export function mount(root, ctx) {
         ...r.configs.map((/** @type {any} */ c) => h('div', null, h('span', { class: 'fb-label' }, `config ${c.name} `), h('span', { class: 'mono mfb-path' }, c.path),
           ' ', h('button', { class: 'btn btn-ghost btn-sm', onclick: () => { copy(c.path); } }, 'Copy path'))),
         !r.configs.length ? h('div', { class: 'hint' }, 'no composed config downloaded (choose "Checkpoint and composed configs")') : null,
+        exportedOf(r) ? h('div', { 'data-role': 'exported' }, h('span', { class: 'fb-label' }, 'exported '), h('span', { class: 'mono mfb-path' }, exportedOf(r)),
+          ' ', h('button', { class: 'btn btn-ghost btn-sm', onclick: () => { copy(exportedOf(r)); } }, 'Copy path'), ' ',
+          h('button', { class: 'btn btn-sm', 'data-role': 'use-exported', title: 'Put the exported checkpoint into Run Control ("Evaluate a checkpoint") and open it', onclick: () => { useExported(r); } }, 'Use exported path for recompute')) : null,
         h('div', { class: 'mfb-actions' },
+          status.checkpoint_dir ? h('button', { class: 'btn btn-sm', 'data-role': 'export', disabled: !r.canUse || jobView(job).active || !!lanView(status), title: `Place the selected checkpoint in ${status.checkpoint_dir} as <run name>_<file>`, onclick: () => { startExport(r.run, r.checkpointPath, 'ask'); } }, 'Export to checkpoint folder') : null, ' ',
           h('button', { class: 'btn btn-sm btn-primary', disabled: !r.canUse, title: 'Put this checkpoint into Run Control ("Evaluate a checkpoint") and open it', onclick: () => { useForRecompute(r); } }, 'Use for recompute'),
           ' ', h('button', { class: 'btn btn-sm', disabled: !r.canUse, onclick: () => { copy(r.checkpointPath); } }, 'Copy checkpoint path'))));
     }
@@ -296,7 +469,7 @@ export function mount(root, ctx) {
         return;
       }
       drawJob();
-      if (job.finished) loadRuns(); else follow();
+      if (job.finished) { loadRuns(); refreshStatus().then(() => drawRuns()); if (afterList) listDone(); else jobEnded(); } else follow();
     }, ts.pollMs || POLL_MS);
   }
 

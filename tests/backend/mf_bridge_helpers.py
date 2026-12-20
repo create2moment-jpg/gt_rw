@@ -18,6 +18,14 @@ mode = os.environ.get("FAKE_MF_MODE", "ok")
 here = os.getcwd()
 with open(os.path.join(here, "argv.log"), "a", encoding="utf-8") as fh:
     fh.write(json.dumps({"argv": args, "cwd": here, "bytecode": os.environ.get("PYTHONDONTWRITEBYTECODE")}) + "\n")
+old = os.environ.get("FAKE_MF_OLD") == "1"                      # an MF before --list / --path
+if args[:1] == ["download"] and args[1:2] == ["--help"] or args == ["download", "--help"]:
+    print("Usage: mf download [OPTIONS] RUN")
+    print("  --profile TEXT  --stage TEXT  --plan" + ("" if old else "  --path TEXT  --list  --json") + "  --yes")
+    sys.exit(0)
+if old and ("--list" in args or "--path" in args):
+    print("Usage: mf download [OPTIONS] RUN\n\n Error: No such option: " + next(o for o in ("--list", "--path") if o in args), file=sys.stderr)
+    sys.exit(2)
 if args[:1] == ["--help"]:
     print("Usage: mf [OPTIONS] COMMAND [ARGS]...")
     sys.exit(1 if mode == "badhelp" else 0)
@@ -31,10 +39,23 @@ if args[:1] == ["download"] and "--plan" in args:
 if args[:1] != ["download"]:
     print("error [usage]: only download is expected here", file=sys.stderr)
     sys.exit(2)
-run, profile = args[1], args[args.index("--profile") + 1]
+run = args[1]
+profile = args[args.index("--profile") + 1] if "--profile" in args else ""
 backend, _, rid = run.rpartition(":")
 backend = backend or "ws1"
 art = os.environ.get("FAKE_MF_ARTIFACTS") or os.path.join(here, ".mf", "artifacts")
+CK = "stage_output/checkpoints/"
+listing = [(CK + "last.ckpt", "checkpoint", 4), (CK + "epoch=0-step=100.ckpt", "checkpoint", 4), (CK + "epoch=1-step=200.ckpt", "checkpoint", 8),
+           ("stage_output/summaries/train/composed_config.yaml", "config", 5), ("user_logs/std_log.txt", "log", 9)]
+if "--list" in args:
+    if mode == "badlist":
+        print("not json")
+        sys.exit(0)
+    print("warning: noise before the answer")
+    print(json.dumps({"run": run, "total": len(listing), "truncated": False, "files": [
+        {"path": p, "ref": backend + ":" + rid + "-train::" + p, "run": backend + ":" + rid + "-train", "stage": "train", "size": n, "kind": k, "cached": False}
+        for p, k, n in listing]}))
+    sys.exit(0)
 root = os.path.join(art, "runs", backend, rid)
 if mode == "hangchild":
     import subprocess
@@ -58,7 +79,15 @@ if mode == "flood":
     for i in range(30000):
         print("x" * 100 + str(i))
 files = []
-if mode != "noop":
+if "--path" in args:
+    known = {backend + ":" + rid + "-train::" + p: p for p, _k, _n in listing}
+    for i, a in enumerate(args):
+        if a == "--path":
+            if args[i + 1] not in known:
+                print("no such file in " + run + ": " + args[i + 1], file=sys.stderr)
+                sys.exit(2)
+            files.append(("stages/train/" + known[args[i + 1]], b"CKPT" if known[args[i + 1]].endswith(".ckpt") else b"a: 1\n"))
+elif mode != "noop":
     if profile == "checkpoint_only":
         files = [("stage_output/checkpoints/last.ckpt", b"CKPT")]
         for i in range(int(os.environ.get("FAKE_MF_EPOCHS", "0"))):      # a pipeline run: every epoch, under its stage

@@ -86,7 +86,8 @@ export function jobView(job) {
   const step = job.steps && job.steps.length > 1 ? ` (step ${Math.max(1, job.step || 1)} of ${job.steps.length}: ${job.steps[Math.max(0, (job.step || 1) - 1)]})` : '';
   const kind = job.state === 'done' ? 'tp' : job.state === 'running' || job.state === 'queued' ? 'neutral' : job.state === 'cancelled' ? 'warn' : 'fp';
   const sum = job.summary && job.summary.files !== undefined ? `, ${job.summary.files} file(s), ${job.summary.cached || 0} already cached` : '';
-  return { kind, text: `${job.run}: ${STATE_TEXT[job.state] || job.state}${active ? step : ''}, ${elapsedText(job.elapsed_s)}${sum}`, active, error: job.error || '' };
+  const what = job.steps && job.steps[0] === 'export' && job.state === 'running' ? 'exporting' : job.steps && job.steps[0] === 'list' && job.state === 'running' ? 'listing files' : STATE_TEXT[job.state] || job.state;
+  return { kind, text: `${job.run}: ${what}${active ? step : ''}, ${elapsedText(job.elapsed_s)}${sum}`, active, error: job.error || '' };
 }
 
 /** The log as one text (the last lines). @param {any} job */
@@ -95,6 +96,8 @@ export function logText(job) {
   const more = job.log_total > job.log.length ? `... ${job.log_total - job.log.length} earlier line(s) not shown\n` : '';
   return more + job.log.join('\n');
 }
+
+const STAGE_CONTENT = ['stage_output', 'user_logs', 'outputs', 'summaries'];
 
 /**
  * epoch, step, stage and file name of a checkpoint path (``epoch=N-step=M.ckpt``; ``stages/<stage>/...``): the same reading as the backend (runs.py).
@@ -106,7 +109,7 @@ export function parseCkptName(relPath) {
   const name = parts[parts.length - 1] || '';
   const e = /epoch=(\d+)/.exec(name);
   const s = /step=(\d+)/.exec(name);
-  return { name, epoch: e ? Number(e[1]) : null, step: s ? Number(s[1]) : null, stage: parts.length > 2 && parts[0] === 'stages' ? parts[1] : '' };
+  return { name, epoch: e ? Number(e[1]) : null, step: s ? Number(s[1]) : null, stage: parts.length > 2 && parts[0] === 'stages' ? parts[1] : parts.length > 2 && !STAGE_CONTENT.includes(parts[0]) && STAGE_CONTENT.includes(parts[1]) ? parts[0] : '' };
 }
 
 /**
@@ -121,7 +124,7 @@ export function ckptList(run) {
     return { path: String(c.path), rel: String(c.rel_path || ''), name: p.name, epoch: Number.isInteger(c.epoch) ? c.epoch : p.epoch, step: Number.isInteger(c.step) ? c.step : p.step,
       stage: typeof c.stage === 'string' ? c.stage : p.stage, size: Number(c.size) || 0, mtime: Number(c.mtime) || 0 };
   });
-  const key = (/** @type {any} */ c) => [c.name === 'last.ckpt' ? 0 : 1, -(c.step ?? -1), -(c.epoch ?? -1), -c.mtime, c.rel];
+  const key = (/** @type {any} */ c) => [c.name === 'last.ckpt' ? 0 : 1, String(c.stage || '').toLowerCase() === 'train' ? 0 : 1, -(c.step ?? -1), -(c.epoch ?? -1), -c.mtime, c.rel];
   return rows.sort((/** @type {any} */ a, /** @type {any} */ b) => {
     const x = key(a);
     const y = key(b);
@@ -143,15 +146,137 @@ export function ckptLabel(c) {
 }
 
 /**
- * A failed download with files that did not arrive: what to run again (MF skips the files already cached). null otherwise.
- * @param {any} job @returns {{run: string, profile: string} | null}
+ * A failed download with files that did not arrive: what to run again (MF skips the files already cached). null otherwise. A download of chosen
+ * files comes back with its ``paths`` (the backend still holds the list they came from).
+ * @param {any} job @returns {{run: string, profile: string, paths?: string[]} | null}
  */
 export function retryTarget(job) {
   if (!job || !job.finished || job.state !== 'failed') return null;
   const steps = Array.isArray(job.steps) ? job.steps : [];
-  if (steps.some((/** @type {string} */ s) => s === 'plan' || s.startsWith('doctor'))) return null;
+  if (steps.some((/** @type {string} */ s) => s === 'plan' || s === 'list' || s.startsWith('doctor'))) return null;
   if (!(job.summary && Number(job.summary.failed) > 0)) return null;
+  if (steps[0] === 'paths') return Array.isArray(job.paths) && job.paths.length ? { run: String(job.run), profile: 'paths', paths: job.paths.map(String) } : null;
   return PROFILES.some((p) => p.value === job.profile) ? { run: String(job.run), profile: String(job.profile) } : null;
+}
+
+/** The most files one "Download selected" may ask for (the backend enforces the same). */
+export const MAX_FILE_PICKS = 50;
+
+/** @param {any} a @param {any} b ``last.ckpt`` first, then the highest step, then the highest epoch, then the path */
+function ckptOrder(a, b) {
+  const key = (/** @type {any} */ f) => { const p = parseCkptName(f.path); return [p.name === 'last.ckpt' ? 0 : 1, -(p.step ?? -1), -(p.epoch ?? -1), f.path]; };
+  const x = key(a);
+  const y = key(b);
+  for (let i = 0; i < x.length; i++) { if (x[i] < y[i]) return -1; if (x[i] > y[i]) return 1; }
+  return 0;
+}
+
+/**
+ * The remote files of a run (the list route's ``files``) grouped by stage, in the order the stages came: checkpoints (``last.ckpt`` first, then the
+ * highest step), composed configs and everything else.
+ * @param {any[]} files @returns {{stage: string, checkpoints: any[], configs: any[], others: any[]}[]}
+ */
+export function fileGroups(files) {
+  /** @type {Map<string, {stage: string, checkpoints: any[], configs: any[], others: any[]}>} */
+  const by = new Map();
+  for (const f of Array.isArray(files) ? files : []) {
+    const stage = String(f.stage || '');
+    let g = by.get(stage);
+    if (!g) { g = { stage, checkpoints: [], configs: [], others: [] }; by.set(stage, g); }
+    const name = parseCkptName(String(f.path)).name;
+    (name.endsWith('.ckpt') ? g.checkpoints : name === 'composed_config.yaml' ? g.configs : g.others).push(f);
+  }
+  const groups = [...by.values()];
+  for (const g of groups) g.checkpoints.sort(ckptOrder);
+  return groups;
+}
+
+/**
+ * What a recompute needs, preselected: ``last.ckpt`` (else the highest step) of the training stage and that stage's ``composed_config.yaml``.
+ * @param {any[]} files @returns {{refs: string[], note: string}}
+ */
+export function defaultFileSelection(files) {
+  const groups = fileGroups(files);
+  const train = (/** @type {any} */ g) => /train/i.test(g.stage);
+  const withCk = groups.filter((g) => g.checkpoints.length);
+  const g = withCk.find(train) || withCk[0];
+  /** @type {string[]} */ const refs = [];
+  /** @type {string[]} */ const said = [];
+  if (g) {
+    const ck = g.checkpoints[0];
+    refs.push(String(ck.ref));
+    said.push(parseCkptName(ck.path).name === 'last.ckpt' ? 'last.ckpt' : `${parseCkptName(ck.path).name} (no last.ckpt)`);
+  }
+  const cg = groups.find((x) => x.configs.length && train(x)) || (g && g.configs.length ? g : null);
+  const cfg = cg ? cg.configs.find((/** @type {any} */ f) => /\/train\//.test(`/${f.path}`)) || cg.configs[0] : null;
+  if (cfg) { refs.push(String(cfg.ref)); said.push('the training composed_config.yaml'); }
+  return { refs, note: refs.length ? `Preselected: ${said.join(' and ')} (a recompute needs both).` : 'No checkpoint or composed config in this run: tick what you want.' };
+}
+
+/**
+ * The checkpoint (file name and stage) among the ticked refs of a list, to place in the checkpoint folder after the download: the first ``.ckpt``.
+ * @param {any[]} files the list's files @param {string[]} refs @returns {{name: string, stage: string} | null}
+ */
+export function wantedCkpt(files, refs) {
+  const f = (Array.isArray(files) ? files : []).find((x) => refs.includes(x.ref) && String(x.path).endsWith('.ckpt'));
+  return f ? { name: parseCkptName(f.path).name, stage: String(f.stage || '') } : null;
+}
+
+/**
+ * Which downloaded checkpoint of a finished download job to export: the listed one with that name and stage, else the best one.
+ * @param {any} result the job's result (the run's resolve answer) @param {{name: string, stage: string}} want @returns {string} its path, or ''
+ */
+export function ckptToExport(result, want) {
+  const list = ckptList(result);
+  const hit = list.find((c) => c.name === want.name && c.stage === want.stage) || list.find((c) => c.name === want.name) || list[0];
+  return hit ? hit.path : '';
+}
+
+/** @param {any} n bytes or null @returns {string} */
+export function sizeOf(n) { return n === null || n === undefined ? 'size unknown' : sizeText(n); }
+
+/** One line for a file row: name, stage detail, size and a cached mark. @param {any} f */
+export function fileLabel(f) {
+  const p = parseCkptName(String(f.path));
+  const what = p.name === 'last.ckpt' ? 'last.ckpt (latest save)' : p.epoch !== null || p.step !== null ? [p.epoch !== null ? `epoch ${p.epoch}` : '', p.step !== null ? `step ${p.step}` : ''].filter(Boolean).join(' · ') : String(f.path);
+  return `${what} (${f.size === null || f.size === undefined ? 'size unknown' : sizeText(f.size)})${f.cached ? ' - already downloaded' : ''}`;
+}
+
+/** "3 files, 94 MB" for the ticked files. @param {any[]} files @param {Iterable<string>} refs */
+export function pickedSummary(files, refs) {
+  const want = new Set(refs);
+  const hit = (Array.isArray(files) ? files : []).filter((f) => want.has(f.ref));
+  const known = hit.filter((f) => f.size !== null && f.size !== undefined);
+  const bytes = known.reduce((s, f) => s + Number(f.size), 0);
+  return `${hit.length} file(s)${known.length ? `, ${sizeText(bytes)}` : ''}${known.length < hit.length ? ' (+ unknown size)' : ''}${hit.length && hit.every((f) => f.cached) ? ', all already downloaded' : ''}`;
+}
+
+/** Why the single-file buttons are off ('' when they work or it is not known yet). @param {any} st the status route's answer */
+export function singleFileBlocked(st) {
+  return st && st.single_file === false ? 'This Model Forensic has no single-file download; update it (needs `mf download --path`). Profiles keep working.' : '';
+}
+
+/** @param {string} a @param {string} b the same folder, ignoring slash direction, a trailing slash and (on Windows paths) case */
+function sameFolder(a, b) {
+  const n = (/** @type {string} */ x) => x.replace(/[\\/]+$/, '').replace(/\\/g, '/');
+  const win = /^[A-Za-z]:/.test(a);
+  return win ? n(a).toLowerCase() === n(b).toLowerCase() : n(a) === n(b);
+}
+
+/**
+ * Empty "Downloaded runs": where Model Forensic last reported writing, when that is not the folder the tab lists.
+ * @param {any} status @param {any} runsDoc @returns {{folder: string, text: string, clear: boolean} | null} the folder to offer (clear: drop the setting so MF's own is used)
+ */
+export function otherFolderHint(status, runsDoc) {
+  const wrote = status && typeof status.mf_wrote_to === 'string' ? status.mf_wrote_to : '';
+  const listed = runsDoc && typeof runsDoc.cache_dir === 'string' ? runsDoc.cache_dir : (status && status.cache_dir) || '';
+  if (wrote && listed && !sameFolder(wrote, listed)) return { folder: wrote, text: `Model Forensic last reported writing to ${wrote}, but this tab lists ${listed}.`, clear: false };
+  // a download folder was set by hand (often the checkpoint folder) and holds no runs/ tree, while MF's own folder does
+  const own = status && typeof status.mf_default_dir === 'string' ? status.mf_default_dir : '';
+  if (status && status.cache_explicit && status.cache_has_runs === false && status.mf_default_has_runs && own && listed && !sameFolder(own, listed)) {
+    return { folder: own, text: `${listed} holds no Model Forensic runs/ folder, but Model Forensic's own folder ${own} does.`, clear: true };
+  }
+  return null;
 }
 
 /** The "What will it fetch?" answer as one line per profile: "checkpoint_only: 21 files, 2.0 GB (3 already cached)". @param {any} job a finished plan job */
@@ -200,6 +325,21 @@ export function applyToLauncher(launcherState, resolved, chosen) {
   const listed = ckptList(resolved);
   const ck = chosen && listed.find((c) => c.path === chosen) ? { path: chosen } : resolved && resolved.checkpoint;
   if (!ck || typeof ck.path !== 'string' || !ck.path) return { ok: false, message: 'This run has no checkpoint to use.' };
+  return putCheckpoint(launcherState, ck.path, resolved);
+}
+
+/**
+ * The same hand-over for a path that is not in the run's list: the exported copy in the checkpoint folder.
+ * @param {Record<string, any>} launcherState @param {string} path @param {any} resolved the run (name, configs) it belongs to
+ */
+export function applyPathToLauncher(launcherState, path, resolved) {
+  if (typeof path !== 'string' || !path) return { ok: false, message: 'No exported checkpoint.' };
+  return putCheckpoint(launcherState, path, resolved);
+}
+
+/** @param {Record<string, any>} launcherState @param {string} path @param {any} resolved */
+function putCheckpoint(launcherState, path, resolved) {
+  const ck = { path };
   launcherState.command = LAUNCHER_COMMAND;
   launcherState.values = launcherState.values || {};
   launcherState.touched = launcherState.touched || {};

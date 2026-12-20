@@ -26,13 +26,14 @@ from .discovery import ENV_PATH, SIBLING, Bridge, is_mf_folder
 from .mask import mask
 
 LOCAL_NAME = "mf.local.toml"
-KEYS = ("path", "command", "cache_dir", "venv")
+KEYS = ("path", "command", "cache_dir", "venv", "checkpoint_dir")
 CONFIRMED = "confirmed_command"       # written by the tab: the program the owner confirmed (full path); not a setting
 CONFIRMED_ID = "confirmed_identity"   # realpath | size | mtime of that program when it was confirmed: a swapped or rewritten file is unconfirmed
 UNCONFIRM: dict[str, None] = {CONFIRMED: None, CONFIRMED_ID: None}
 _WRITE_LOCK = threading.Lock()
 _BARE_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
-SETTING_ENV = {"path": "GTWB_MF_PATH", "command": "GTWB_MF_COMMAND", "cache_dir": "GTWB_MF_CACHE_DIR", "venv": "GTWB_MF_COMMAND"}
+SETTING_ENV = {"path": "GTWB_MF_PATH", "command": "GTWB_MF_COMMAND", "cache_dir": "GTWB_MF_CACHE_DIR", "venv": "GTWB_MF_COMMAND",
+               "checkpoint_dir": "GTWB_MF_CHECKPOINT_DIR"}
 MAX_PATH = 1024
 SEARCH_BUDGET_S = 2.5
 SEARCH_MAX_RESULTS = 20
@@ -47,6 +48,7 @@ ENV_NOTES = {
     "GTWB_MF_PATH": "Wins over everything else for the MF folder (also over what you choose here).",
     "GTWB_MF_COMMAND": "Wins over the command chosen here.",
     "GTWB_MF_CACHE_DIR": "Wins over the download folder chosen here.",
+    "GTWB_MF_CHECKPOINT_DIR": "Wins over the checkpoint folder chosen here (where exported checkpoints are placed).",
     "GTWB_MF_ENABLED": "Switches the bridge on / off (the setting mf.enabled).",
     "GTWB_MF_TIMEOUT_S": "Time limit of one download (the setting mf.timeout_s).",
     ENV_PATH: "MF folder, used only when no folder is chosen here and GTWB_MF_PATH is not set.",
@@ -169,6 +171,21 @@ def check_dir(value: str) -> str:
     p = _clean_path(value, "download folder")
     if not os.path.isdir(p):
         raise SetupError(f"{p} is not an existing folder")
+    return p
+
+
+def check_writable_dir(value: str) -> str:
+    """The absolute checkpoint folder for ``value``: local (no UNC / device path), existing, a real folder and writable (a probe file is created and
+    removed), or SetupError."""
+    p = check_dir(value)
+    if os.path.islink(p) and not os.path.isdir(os.path.realpath(p)):
+        raise SetupError(f"{p} is a broken link")
+    try:
+        fd, probe = tempfile.mkstemp(prefix=".mfprobe-", dir=p)
+        os.close(fd)
+        os.remove(probe)
+    except OSError as e:
+        raise SetupError(f"{p} is not writable ({e.strerror or type(e).__name__})") from None
     return p
 
 

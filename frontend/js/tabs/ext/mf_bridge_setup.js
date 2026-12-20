@@ -23,6 +23,7 @@ export function setupCard(o) {
   let busy = false;
   let folderText = ts.setupFolder ?? '';
   let cacheText = o.prefillCache || ts.setupCache || '';
+  let ckptText = ts.setupCkpt || '';
   let venvText = ts.setupVenv ?? '';
   const body = h('div', { class: 'mfb-setup' });
   const wrap = card('Setup', [body], { subtitle: 'choose the Model Forensic folder, its program and download folder: no terminal, no environment variables' });
@@ -75,6 +76,8 @@ export function setupCard(o) {
       ? btn('Use as Python environment', () => { venvText = d.path; ts.setupVenv = d.path; save({ venv: d.path }); }, { primary: true, title: 'The folder is checked on the server: it needs pyvenv.cfg and bin/mf' })
       : picker.mode === 'folder'
       ? btn('Use this folder', () => { folderText = d.path; ts.setupFolder = d.path; save({ path: d.path }); }, { primary: true, disabled: !d.is_mf, title: d.is_mf ? '' : 'This is not a Model Forensic folder' })
+      : picker.mode === 'ckpt'
+      ? btn('Use as checkpoint folder', () => { ckptText = d.path; ts.setupCkpt = d.path; save({ checkpoint_dir: d.path }); }, { primary: true, title: 'The folder is checked on the server: local, existing and writable' })
       : btn('Use as download folder', () => { cacheText = d.path; ts.setupCache = d.path; save({ cache_dir: d.path }); }, { primary: true });
     return h('div', { class: 'mfb-picker' },
       h('div', null, h('b', { class: 'mono' }, d.path), ' ', d.is_mf ? badge('Model Forensic folder', 'tp') : null),
@@ -184,7 +187,7 @@ export function setupCard(o) {
     // 3. download folder
     const cin = /** @type {HTMLInputElement} */ (h('input', { class: 'input mfb-pathin', value: cacheText || setup.local.cache_dir || '', placeholder: 'existing folder where Model Forensic keeps downloads (its artifacts folder)', 'aria-label': 'download folder', spellcheck: 'false' }));
     cin.addEventListener('input', () => { cacheText = cin.value; ts.setupCache = cin.value; });
-    add(h('h4', null, '3. Download folder'),
+    add(h('h4', null, '3. Where this tab looks for downloads (advanced)'),
       st.found ? h('div', null, h('span', { class: 'fb-label' }, 'the bridge reads '), h('span', { class: 'mono' }, st.cache_dir), h('span', { class: 'hint' }, ` (${st.cache_source})`), ' ', setup.cache_dir_exists ? badge('exists', 'tp') : badge('does not exist yet', 'warn')) : null,
       setup.cache_auto && setup.cache_auto.path ? h('div', { class: 'hint' }, `What Model Forensic itself would use: ${setup.cache_auto.path} (${setup.cache_auto.source})${setup.cache_auto.exists ? '' : ', not created yet'}`) : null,
       h('div', { class: 'mfb-form' }, cin,
@@ -192,6 +195,18 @@ export function setupCard(o) {
         btn('Browse...', () => browse(cin.value.trim(), 'cache')),
         btn('Use what MF uses', () => save({ cache_dir: '' }), { disabled: !setup.local.cache_dir })));
     if (picker && picker.mode === 'cache') add(pickerView());
+
+    // 3b. checkpoint folder (where "Export to checkpoint folder" puts <run name>_last.ckpt)
+    const kin = /** @type {HTMLInputElement} */ (h('input', { class: 'input mfb-pathin', value: ckptText || setup.local.checkpoint_dir || '', placeholder: 'existing, writable folder for recompute checkpoints (e.g. .../checkpoints/dev/...)', 'aria-label': 'checkpoint folder', spellcheck: 'false' }));
+    kin.addEventListener('input', () => { ckptText = kin.value; ts.setupCkpt = kin.value; });
+    add(h('h4', null, '3b. Checkpoint folder (optional)'),
+      h('div', { class: 'hint' }, 'A downloaded checkpoint can be placed here as <run name>_last.ckpt (an independent copy: it uses disk space once more and can be edited or moved freely). Model Forensic\'s own download folder above is not changed by it: evaluations, logs and configs stay there.'),
+      st.checkpoint_dir ? h('div', null, h('span', { class: 'fb-label' }, 'exports go to '), h('span', { class: 'mono' }, st.checkpoint_dir)) : null,
+      h('div', { class: 'mfb-form' }, kin,
+        btn('Use this folder', () => save({ checkpoint_dir: kin.value.trim() }), { primary: true }),
+        btn('Browse...', () => browse(kin.value.trim(), 'ckpt')),
+        btn('Forget it', () => save({ checkpoint_dir: '' }), { disabled: !setup.local.checkpoint_dir })));
+    if (picker && picker.mode === 'ckpt') add(pickerView());
 
     // 4. checks, reset, environment
     add(h('h4', null, '4. Check and reset'),

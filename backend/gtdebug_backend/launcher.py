@@ -208,6 +208,18 @@ def setting_list(key: str) -> list[str]:
     return [str(x) for x in v] if isinstance(v, list) else []
 
 
+def setting_text(key: str) -> str:
+    """A text setting, '' when it is empty or settings are not available."""
+    try:
+        from .settings.registry import registry
+
+        row = registry().resolve(None).get(key)
+    except Exception:
+        return ""
+    v = row.get("value") if row else None
+    return v.strip() if isinstance(v, str) else ""
+
+
 SPLITS = ("TEST", "VAL", "TRAIN", "TINY_VAL", "TINY_TEST")
 BROWSE_ROOTS_TTL_S = 5.0
 BROWSE_KINDS = ("file", "python", "dir", "path")   # Param kinds the file browser can fill
@@ -895,7 +907,11 @@ class Launcher:
                 cands.append(("recent:setup", st["data_root"], "dir"))
             if st["scene"]:
                 cands.append(("recent:setup", st["scene"], "file"))
-        info = B.browse_roots(self.ws, cands, setting_list("model.checkpoint_roots"), os.path.expanduser("~"))
+        extra = setting_list("model.checkpoint_roots")
+        ckpt_dir = setting_text("mf.checkpoint_dir")      # the Model Forensic tab's checkpoint folder is a quick place of the file browser too
+        if ckpt_dir and ckpt_dir not in extra:
+            extra = [*extra, ckpt_dir]
+        info = B.browse_roots(self.ws, cands, extra, os.path.expanduser("~"))
         self._roots_memo = (time.monotonic(), info)
         return info
 

@@ -20,6 +20,13 @@ Routes (/api/x/mf_bridge/...):
   POST  setup/confirm             {command_id?}: the owner confirms the full program path (needed before a program chosen here is run: 409 otherwise)
   POST  setup/repair              move an unreadable config/mf.local.toml aside (mf.local.toml.broken-<time>)
   POST  setup/test                {command_id?}: run '<mf> --help' (30 s limit) with the current or a candidate command; output returned
+  POST  export                    {run_id, path, on_conflict?: ask|replace|keep}: link / copy a downloaded checkpoint of the run into mf.checkpoint_dir as
+                                  <run name>_<file name> (a job; result.export = {state: placed|same|clash, target, how}); no program is started
+  POST  list                      {run_id}: run 'mf download RUN --list --json' as a short job (the run's remote files; nothing is downloaded); the list is kept
+                                  here for download_files
+  POST  download_files            {run_id, paths: [<run>::<path>, ...]}: run 'mf download RUN --path P ... --yes' for at most 50 files that the last
+                                  list of that run contained
+  GET   files?run=                the last list of that run (404 before a list job ended)
   POST  plan                      {run_id, profile}: run 'mf download RUN --profile P --plan' as a short job (files and bytes per profile in result.plan;
                                   nothing is downloaded); same gate, confirmation and single slot as a download
   POST  doctor                    {live?: bool}: run 'mf doctor [--live]' as a job (log in the tab); same single slot as a download
@@ -38,6 +45,7 @@ import json
 import os
 
 from ..mf_bridge import discovery as D
+from ..mf_bridge import export as X
 from ..mf_bridge import runner as RN
 from ..mf_bridge import runs as R
 from ..mf_bridge import setup as S
@@ -166,13 +174,13 @@ def _setup_doc(app, folder_q: str = "") -> dict:
 
 
 def _setup_write(app, body: dict) -> dict:
-    unknown = sorted(set(body) - {"path", "command_id", "cache_dir", "venv"})
+    unknown = sorted(set(body) - {"path", "command_id", "cache_dir", "venv", "checkpoint_dir"})
     if "command" in unknown:
         raise BadRequest("a command cannot be typed here: choose one of the detected candidates (command_id)")
     if unknown:
         raise BadRequest(f"unknown field(s): {', '.join(unknown)}")
     if not body:
-        raise BadRequest("nothing to change: send path, command_id, venv and/or cache_dir")
+        raise BadRequest("nothing to change: send path, command_id, venv, cache_dir and/or checkpoint_dir")
     if "venv" in body and "command_id" in body:
         raise BadRequest("send either venv or command_id, not both")
     for k, v in body.items():
@@ -194,6 +202,8 @@ def _setup_write(app, body: dict) -> dict:
                     updates["venv"] = None
         if "cache_dir" in body:
             updates["cache_dir"] = S.check_dir(body["cache_dir"]) if body["cache_dir"].strip() else None
+        if "checkpoint_dir" in body:
+            updates["checkpoint_dir"] = S.check_writable_dir(body["checkpoint_dir"]) if body["checkpoint_dir"].strip() else None
         if updates:
             S.write_local(f, updates)
             wrote = True
@@ -292,6 +302,10 @@ def _setup_test(app, body: dict) -> dict:
     _require_confirmed(app, b, argv[0], force=cid.startswith(("parent_venv_", "virtual_env_")))
     try:
         res = RN.run_once([*argv, "--help"], b.path, runner=_runner(app))
+        if res["ok"]:                                     # the second short start: does ``download`` take --list / --path? (kept in the status)
+            sub = RN.run_once([*argv, "download", "--help"], b.path, runner=_runner(app))
+            if sub["ok"]:
+                _runner(app).set_single_file_support(argv[0], "--path" in sub["output"] and "--list" in sub["output"])
     except RN.Busy as e:
         raise Conflict(str(e)) from None
     return {**res, "command": [D.mask(x) for x in argv], "check": "<mf> --help (starts the program and loads Model Forensic without touching Azure)"}
@@ -362,6 +376,52 @@ def _run_profile(body: dict) -> tuple[str, str]:
     return run, profile
 
 
+def _files_job(app, body: dict, what: str) -> dict:
+    b = _need(app)
+    if b.argv:
+        _require_confirmed(app, b, b.argv[0])
+    try:
+        if what == "list":
+            return _runner(app).start_list(b, _run_profile({**body, "profile": "both"})[0]).public()
+        return _runner(app).start_paths(b, _run_profile({**body, "profile": "both"})[0], body.get("paths")).public()
+    except RN.Busy as e:
+        raise Conflict(str(e)) from None
+    except ValueError as e:
+        raise BadRequest(str(e)) from None
+
+
+def _export(app, body: dict) -> dict:
+    """Place a downloaded checkpoint of ``run_id`` in the checkpoint folder as ``<run name>_<file>``. ``path`` must be one of the run's listed
+    checkpoints (inside Model Forensic's download folder); the folder is checked again here."""
+    b = _need(app)
+    run, _p = _run_profile({**body, "profile": "both"})
+    path, how = body.get("path"), body.get("on_conflict", "ask")
+    if not isinstance(path, str) or not isinstance(how, str):
+        raise BadRequest("path and on_conflict must be text")
+    if not b.checkpoint_dir:
+        raise BadRequest("no checkpoint folder: choose one in Setup (Checkpoint folder)")
+    try:
+        folder = S.check_writable_dir(b.checkpoint_dir)
+        res = R.resolve(b.cache_dir, run)
+    except S.SetupError as e:
+        raise BadRequest(f"checkpoint folder: {e}") from None
+    except R.NotDownloaded as e:
+        raise NotFound(str(e)) from None
+    except ValueError as e:
+        raise BadRequest(str(e)) from None
+    hit = next((c for c in res["checkpoints"] if c["path"] == path), None)
+    if hit is None:
+        raise BadRequest("path: not one of the checkpoints of this run in Model Forensic's download folder")
+    same_name = sum(1 for c in res["checkpoints"] if c["name"] == hit["name"])
+    name = X.export_name(res["run_id"], hit["name"], hit.get("stage", ""), with_stage=same_name > 1)      # two stages with a last.ckpt: both names carry the stage
+    try:
+        return _runner(app).start_export(b, run, hit["path"], folder, name, how, str(R.runs_root(b.cache_dir))).public()
+    except RN.Busy as e:
+        raise Conflict(str(e)) from None
+    except ValueError as e:
+        raise BadRequest(str(e)) from None
+
+
 def _plan(app, body: dict) -> dict:
     b = _need(app)
     if b.argv:
@@ -390,18 +450,37 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
     read = method in ("GET", "HEAD")
     if parts[:1] == ["setup"]:
         return _setup_route(app, method, parts, query, body)
+    if parts == ["export"] and method == "POST":
+        return _export(app, _body(body))
+    if parts == ["list"] and method == "POST":
+        return _files_job(app, _body(body), "list")
+    if parts == ["download_files"] and method == "POST":
+        return _files_job(app, _body(body), "paths")
+    if parts == ["files"] and read:
+        _bridge(app)
+        try:
+            doc = _runner(app).listing(R.validate_run_id(_q1(query, "run")))
+        except ValueError as e:
+            raise BadRequest(str(e)) from None
+        if doc is None:
+            raise NotFound("no file list for this run yet: press \"Choose files\"")
+        return doc
     if parts == ["plan"] and method == "POST":
         return _plan(app, _body(body))
     if parts == ["doctor"] and method == "POST":
         return _doctor(app, _body(body))
     if not parts and read:
         return {"name": NAME, "description": DESCRIPTION,
-                "routes": ["status", "setup", "setup/detect", "setup/browse", "setup (POST)", "setup/clear (POST)", "setup/confirm (POST)", "setup/repair (POST)", "setup/test (POST)", "doctor (POST)", "plan (POST)", "downloads (POST)", "downloads", "downloads/{id}", "downloads/{id}/cancel (POST)", "downloads/kill_orphan (POST)",
+                "routes": ["status", "setup", "setup/detect", "setup/browse", "setup (POST)", "setup/clear (POST)", "setup/confirm (POST)", "setup/repair (POST)", "setup/test (POST)", "doctor (POST)", "plan (POST)", "list (POST)", "download_files (POST)", "export (POST)", "files?run=", "downloads (POST)", "downloads", "downloads/{id}", "downloads/{id}/cancel (POST)", "downloads/kill_orphan (POST)",
                            "runs", "resolve?run="]}
     if parts == ["status"] and read:
         r = _runner(app)
         b = _bridge(app)
-        return {**b.public(), "orphan": r.orphan(), "orphan_unverified": r.unverified, **_launch_info(app), **_confirm_info(app, b)}
+        default = D.cache_dir(D.Config(), b.path, os.environ)[0] if b.found else ""
+        return {**b.public(), "orphan": r.orphan(), "orphan_unverified": r.unverified, "mf_wrote_to": r.last_folder,
+                "cache_has_runs": bool(b.cache_dir) and os.path.isdir(os.path.join(b.cache_dir, "runs")),
+                "mf_default_dir": default, "mf_default_has_runs": bool(default) and os.path.isdir(os.path.join(default, "runs")),
+                "single_file": r.single_file_support(b.argv[0]) if b.argv else None, **_launch_info(app), **_confirm_info(app, b)}
     if parts == ["downloads"]:
         if method == "POST":
             return _start(app, _body(body))
