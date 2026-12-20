@@ -65,7 +65,7 @@ below).
   - layouts / gadgets with real images.
 - **Agent instructions:** `AGENTS.md` and `.github/copilot-instructions.md` exist (last updated 2026-12-18). They don't yet name the feature packages added after that date, and they don't list the danger zones below.
 
-**Hardening pass before the move (best done with Opus, in this order)**
+**Hardening pass before the move (best done with Opus; step-by-step plan: [HANDOVER_PLAN.md](HANDOVER_PLAN.md))**
 
 **H1. Overview ResizeObserver leak (Now #4) ⬜**
 - A real leak in a tab used every day.
