@@ -138,8 +138,26 @@ def test_no_shell_no_system_call_and_no_other_subcommand():
     with open(os.path.join(PKG, "runner.py"), encoding="utf-8") as fh:
         runner = fh.read()
     assert runner.count('*bridge.argv, "download"') == 1 and 'shell=False' in runner and runner.count("subprocess.Popen(") == 1
-    for sub in ("serve", "doctor", "cache-clear", "sync", "init"):
+    # setup addendum: besides "download", only "doctor [--live]" (a job) and "--help" (the Test button) are ever run
+    assert runner.count('*bridge.argv, "doctor"') == 1 and runner.count("subprocess.Popen(") == 1
+    for sub in ("serve", "cache-clear", "sync", "init"):
         assert f'"{sub}"' not in runner
+
+
+def test_process_starts_are_pinned_to_two_call_sites_and_three_argument_shapes():
+    """Setup addendum: processes start only through ``_popen`` (a download / doctor job step, and the one-shot Test), the Test only with
+    ``--help``, ``--live`` only in the doctor argv; setup.py, discovery.py and the extension never import subprocess."""
+    with open(os.path.join(PKG, "runner.py"), encoding="utf-8") as fh:
+        runner = fh.read()
+    assert runner.count("_popen(") - runner.count("def _popen(") == 2
+    assert runner.count('"--live"') == 1 and '"doctor", *(["--live"] if profile == "doctor_live" else [])' in runner
+    with open(os.path.join(BACKEND, "ext", "mf_bridge.py"), encoding="utf-8") as fh:
+        ext = fh.read()
+    assert ext.count("run_once(") == 1 and 'run_once([*argv, "--help"]' in ext
+    for path in (os.path.join(PKG, "setup.py"), os.path.join(PKG, "discovery.py"), os.path.join(BACKEND, "ext", "mf_bridge.py")):
+        assert not [m for _lvl, m, _n in _imports(path) if m.split(".")[0] == "subprocess"], path
+        with open(path, encoding="utf-8") as fh:
+            assert "subprocess" not in fh.read().replace("subprocess)", ""), path
 
 
 def test_the_declarations_are_stdlib_only_and_importing_loads_no_model_forensic_and_no_numpy():

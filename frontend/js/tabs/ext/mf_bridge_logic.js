@@ -52,9 +52,10 @@ export function sizeText(n) {
  */
 export function statusView(st) {
   if (!st || typeof st !== 'object') return { kind: 'warn', headline: 'Model Forensic: no answer from the backend.', lines: [], usable: false };
+  if (st.enabled === false) return { kind: 'warn', headline: 'Model Forensic is switched off.', lines: ['Switch it on in Settings (Model Forensic bridge, group Advanced), then reload the page.'], usable: false };
   if (!st.available) {
     return { kind: 'warn', headline: 'Model Forensic not found.', lines: [String(st.reason || 'no reason given'),
-      'Set mf.path (Settings), the environment variable GTDEBUG_MF_PATH, or put model_forensic_pipeline_v2 next to this workspace.'], usable: false };
+      'Choose the Model Forensic folder in Setup below (no terminal or environment variable needed).'], usable: false };
   }
   /** @type {string[]} */ const lines = [`Folder: ${st.path} (${st.source})`, `Download folder: ${st.cache_dir} (${st.cache_source})`];
   lines.push(st.runnable ? `Command: ${(st.command || []).join(' ')} (${st.command_source})` : `Cannot be started: ${st.reason}`);
@@ -66,7 +67,7 @@ export function statusView(st) {
 export function orphanView(st) {
   const o = st && st.orphan;
   const u = st && st.orphan_unverified;
-  if (!o && u) return `A download may still be running (process ${u.pid}${u.run ? `, ${u.run}` : ''}); it could not be verified, so check it yourself. It does not block a new download.`;
+  if (!o && u) return `A download may still be running (process ${u.pid}${u.run ? `, ${u.run}` : ''}); it could not be verified, so check it yourself (Windows: Task Manager or "taskkill /F /T /PID ${u.pid}"; Linux: "kill ${u.pid}"). It does not block a new download.`;
   if (!o) return '';
   return `A download of ${o.run || 'a run'} (process ${o.pid}) from an earlier backend is still running. A new download waits until it ends or you kill it.`;
 }
@@ -124,4 +125,74 @@ export function applyToLauncher(launcherState, resolved) {
   launcherState.touched[LAUNCHER_COMMAND] = true;
   const cfg = (resolved.configs || []).length ? ` Its composed config (${resolved.configs.map((/** @type {any} */ c) => c.name).join(', ')}) is shown in the Model Forensic tab: pick the matching config name in Run Control.` : '';
   return { ok: true, message: `Checkpoint of ${resolved.run} put into "Evaluate a checkpoint".${cfg}` };
+}
+
+
+/** The launch gate: setup and downloads are off while the backend listens on a non-loopback address. '' when allowed. @param {any} st the status answer */
+export function lanView(st) {
+  if (!st || st.launch_allowed !== false) return '';
+  return `Setup and downloads are switched off: the workbench listens on ${st.bind_host || 'a non-loopback address'}, so any machine that can reach it could start programs. `
+    + 'This needs the shell once: restart the backend bound to 127.0.0.1 and reach it through an SSH tunnel, or start it with GTWB_ALLOW_LAUNCH=1 if you trust the network.';
+}
+
+/** The program the owner has to confirm before anything is run, '' when nothing is pending. @param {any} st the status answer */
+export function confirmNeeded(st) {
+  return st && st.needs_confirm === true && st.confirmed !== true && st.program ? String(st.program) : '';
+}
+
+/** The download folder named in a "set mf.cache_dir to <folder>" error of a finished download, else ''. @param {any} error */
+export function cacheFixFromError(error) {
+  const m = /set mf\.cache_dir to (.+?)\s*$/.exec(typeof error === 'string' ? error : '');
+  return m ? m[1] : '';
+}
+
+/**
+ * What to do about a failed job, with the button that fixes it from the GUI where there is one.
+ * @param {any} job
+ * @returns {{kind: string, text: string, path: string}} kind: '' | cache | files | auth | timeout | start
+ */
+export function failureHint(job) {
+  if (!job || !job.finished || job.state === 'done' || job.state === 'cancelled') return { kind: '', text: '', path: '' };
+  const err = String(job.error || '');
+  const path = cacheFixFromError(err);
+  if (path) return { kind: 'cache', text: `Model Forensic saved the files in ${path}, not where the bridge looks.`, path };
+  if (/files cannot be found|no checkpoint in Model Forensic|no composed_config/.test(err)) {
+    return { kind: 'files', text: 'The bridge may be looking in another download folder than Model Forensic writes to. Check the download folder in Setup.', path: '' };
+  }
+  if (job.state === 'timeout') return { kind: 'timeout', text: 'The time limit was reached. Raise "Download time limit" in Settings and download again: it resumes.', path: '' };
+  if (/could not start Model Forensic/.test(err)) return { kind: 'start', text: 'The program cannot be started. Pick another command in Setup and press Test.', path: '' };
+  const log = Array.isArray(job.log) ? job.log.join('\n') : '';
+  if (/(authenticat|credential|az login|not logged in|unauthori[sz]ed|\b401\b|\b403\b|AADSTS)/i.test(`${err}\n${log}`)) {
+    return { kind: 'auth', text: 'Azure sign-in looks missing or expired. This one needs a shell: run "az login" in the terminal where the Model Forensic environment is active, then press "Check Azure sign-in".', path: '' };
+  }
+  return { kind: '', text: '', path: '' };
+}
+
+/** One line per place the folder was looked up. @param {any} setup the setup answer */
+export function locationLines(setup) {
+  const rows = setup && Array.isArray(setup.locations) ? setup.locations : [];
+  return rows.map((/** @type {any} */ r) => ({
+    text: `${r.what}: ${r.value ? r.value : '(not set)'}`,
+    state: r.used ? 'used' : r.overridden ? 'ignored (a higher one is set)' : r.state,
+    kind: r.used ? 'tp' : r.state === 'not an MF folder' ? 'fp' : 'neutral',
+  }));
+}
+
+/** A note when an environment variable overrides what the GUI wrote. @param {any} setup */
+export function shadowText(setup) {
+  const sh = setup && setup.shadowed ? Object.entries(setup.shadowed) : [];
+  return sh.map(([k, v]) => `The environment variable ${v} overrides the ${k.replace('_', ' ')} chosen here: unset it where the backend runs for this choice to take effect.`);
+}
+
+/** Candidate rows for the command list. @param {any} setup */
+export function commandRows(setup) {
+  const c = setup && Array.isArray(setup.candidates) ? setup.candidates : [];
+  return c.map((/** @type {any} */ x) => ({ id: String(x.id), label: String(x.label), program: String(x.program), exists: !!x.exists, selected: !!x.selected }));
+}
+
+/** @param {any} t the setup/test answer */
+export function testView(t) {
+  if (!t) return { kind: 'neutral', text: '' };
+  if (t.timed_out) return { kind: 'fp', text: `No answer within ${t.elapsed_s} s: the program hangs or is very slow to start.` };
+  return t.ok ? { kind: 'tp', text: `Starts fine (${t.elapsed_s} s).` } : { kind: 'fp', text: `Failed (exit code ${t.exit_code === null || t.exit_code === undefined ? 'none' : t.exit_code}). Read the output below; "model_forensic" import errors mean its environment is not installed (create it once in a terminal, see its README).` };
 }

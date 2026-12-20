@@ -38,12 +38,16 @@ KILL_GRACE_S = 5.0
 POLL_S = 0.25
 FINAL = ("done", "failed", "cancelled", "timeout")
 PID_FILE = "active_download.json"
+DOCTOR_STEPS = ("doctor", "doctor_live")      # job steps that run ``mf doctor [--live]`` instead of a download
+DOCTOR_TIMEOUT_S = 600
+TEST_TIMEOUT_S = 30
+TEST_OUTPUT_MAX = 6000
 
 _SUMMARY = re.compile(r"(\d+) files \((\d+) already cached, (\d+) failed\)")
 _FOLDER = re.compile(r"^run folder:\s*(.+?)(?:\s{2,}\(.*)?$")
 _MF_ERROR = re.compile(r"^error \[([\w.-]+)\]: (.*)$")
 
-__all__ = ["Busy", "Job", "Runner", "child_env", "kill_pid", "kill_tree", "mask", "pid_alive", "process_identity", "secret_values"]
+__all__ = ["Busy", "Job", "Runner", "child_env", "kill_pid", "kill_tree", "mask", "pid_alive", "process_identity", "run_once", "secret_values"]
 
 
 class Busy(ValueError):
@@ -57,6 +61,12 @@ def child_env() -> dict[str, str]:
     env.update({"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8", "NO_COLOR": "1", "TERM": "dumb",
                 "_TYPER_STANDARD_TRACEBACK": "1"})
     return env
+
+
+def _popen(argv: list[str], cwd: str) -> subprocess.Popen:
+    """The one place a process is started: argument list, no shell, stdin closed, output merged, its own session / process group (killable as a tree)."""
+    kw: dict[str, Any] = {"start_new_session": True} if sys.platform != "win32" else {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    return subprocess.Popen(argv, cwd=cwd, env=child_env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, shell=False, **kw)
 
 
 def pid_alive(pid: int) -> bool:
@@ -206,6 +216,8 @@ class Runner:
         self._lock = threading.Lock()
         self.state_dir = state_dir
         self._unverified: dict | None = None
+        self._testing = False                      # a "Test" (``run_once``) is running: it takes the same single slot as a job
+        self._test_proc: subprocess.Popen | None = None
 
     def get(self, job_id: str) -> Job | None:
         with self._lock:
@@ -306,6 +318,29 @@ class Runner:
             running = [j for j in self._jobs.values() if not j.finished]
             if running:
                 raise Busy(f"a download is already running ({running[0].run}, job {running[0].id}): wait for it or cancel it")
+            if self._testing:
+                raise Busy("a program test is running: wait a few seconds")
+            self._jobs[job.id] = job
+            for old in [j for j in sorted(self._jobs.values(), key=lambda x: x.t_start) if j.finished][:-KEEP_JOBS]:
+                del self._jobs[old.id]
+        threading.Thread(target=self._run, args=(job, bridge), name=f"mf-{job.id}", daemon=True).start()
+        return job
+
+    def start_doctor(self, bridge: Bridge, live: bool = True) -> Job:
+        """``mf doctor [--live]`` as a job (log in the tab; ``--live`` calls Azure: it checks the sign-in). Same single slot as a download."""
+        if not bridge.runnable or bridge.argv is None:
+            raise ValueError(bridge.reason or "Model Forensic cannot be started")
+        orphan = self.orphan()
+        if orphan:
+            raise Busy(f"a download of {orphan['run']!r} (process {orphan['pid']}) from an earlier backend is still running, so no other program is started: "
+                       "wait for it to end or press \"Kill it\" in the status card")
+        job = Job("doctor", "doctor_live" if live else "doctor", ("doctor_live" if live else "doctor",), min(bridge.timeout_s, DOCTOR_TIMEOUT_S))
+        with self._lock:
+            running = [j for j in self._jobs.values() if not j.finished]
+            if running:
+                raise Busy(f"a job is already running ({running[0].run}, job {running[0].id}): wait for it or cancel it")
+            if self._testing:
+                raise Busy("a program test is running: wait a few seconds")
             self._jobs[job.id] = job
             for old in [j for j in sorted(self._jobs.values(), key=lambda x: x.t_start) if j.finished][:-KEEP_JOBS]:
                 del self._jobs[old.id]
@@ -317,6 +352,18 @@ class Runner:
         if job is not None and not job.finished:
             job.cancel.set()
         return job
+
+    def begin_test(self) -> None:
+        """Take the single slot for a Test: refused while a job or another test runs."""
+        with self._lock:
+            if self._testing or any(not j.finished for j in self._jobs.values()):
+                raise Busy("a download, doctor run or test is already running: wait for it")
+            self._testing = True
+
+    def end_test(self) -> None:
+        with self._lock:
+            self._testing = False
+            self._test_proc = None
 
     def cancel_all(self) -> int:
         """Ask every unfinished job to stop (its thread kills the process within a fraction of a second)."""
@@ -332,6 +379,9 @@ class Runner:
             proc = j.proc
             if proc is not None and proc.poll() is None:
                 kill_tree(proc)
+        t = self._test_proc
+        if t is not None and t.poll() is None:
+            kill_tree(t)
         self._clear_pid()
 
     # ------------------------------------------------------------------ the thread
@@ -345,7 +395,9 @@ class Runner:
                 outcome = self._step(job, bridge, profile, deadline)
                 if outcome != "done":
                     break
-            if outcome == "done":
+            if outcome == "done" and job.steps[0] in DOCTOR_STEPS:
+                job.state = "done"
+            elif outcome == "done":
                 self._verify(job, bridge)
             else:
                 job.state = outcome
@@ -358,11 +410,12 @@ class Runner:
     def _step(self, job: Job, bridge: Bridge, profile: str, deadline: float) -> str:
         """One ``download`` process. Returns done | failed | cancelled | timeout (job.error says why)."""
         assert bridge.argv is not None
-        argv = [*bridge.argv, "download", job.run, "--profile", profile, "--yes"]
-        kw: dict[str, Any] = {"start_new_session": True} if sys.platform != "win32" else {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+        if profile in DOCTOR_STEPS:
+            argv = [*bridge.argv, "doctor", *(["--live"] if profile == "doctor_live" else [])]
+        else:
+            argv = [*bridge.argv, "download", job.run, "--profile", profile, "--yes"]
         try:
-            proc = subprocess.Popen(argv, cwd=bridge.path, env=child_env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT, shell=False, **kw)
+            proc = _popen(argv, bridge.path)
         except OSError as e:
             job.error = f"could not start Model Forensic: {e.strerror or type(e).__name__}"
             return "failed"
@@ -450,3 +503,39 @@ class Runner:
             job.state = "failed"
         else:
             job.state = "done"
+
+
+def run_once(argv: list[str], cwd: str, timeout_s: float = TEST_TIMEOUT_S, runner: Runner | None = None) -> dict[str, Any]:
+    """One short check (``<mf> --help``): argument list, no shell, stdin closed, output masked and capped, the process tree killed on the timeout.
+    With a ``runner`` it takes the runner's single slot (Busy while a job runs) and is killed at shutdown like a download."""
+    if runner is not None:
+        runner.begin_test()
+    try:
+        return _once(argv, cwd, timeout_s, runner)
+    finally:
+        if runner is not None:
+            runner.end_test()
+
+
+def _once(argv: list[str], cwd: str, timeout_s: float, runner: Runner | None) -> dict[str, Any]:
+    t0 = time.monotonic()
+    try:
+        proc = _popen(argv, cwd)
+    except OSError as e:
+        return {"ok": False, "exit_code": None, "timed_out": False, "elapsed_s": 0.0, "output": f"could not start: {e.strerror or type(e).__name__}"}
+    if runner is not None:
+        runner._test_proc = proc
+    timed_out = False
+    out: bytes | None = b""
+    try:
+        out, _ = proc.communicate(timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        kill_tree(proc)
+        with contextlib.suppress(Exception):
+            out, _ = proc.communicate(timeout=5)
+    text = mask((out or b"").decode("utf-8", errors="replace").replace("\r", "\n"))
+    lines = [x.rstrip() for x in text.split("\n") if x.strip()]
+    shown = "\n".join(lines)[:TEST_OUTPUT_MAX]
+    return {"ok": proc.returncode == 0 and not timed_out, "exit_code": proc.returncode, "timed_out": timed_out,
+            "elapsed_s": round(time.monotonic() - t0, 1), "output": shown}

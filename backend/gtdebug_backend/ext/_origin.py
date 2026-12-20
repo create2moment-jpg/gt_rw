@@ -42,3 +42,18 @@ def require_json(headers, subject: str) -> None:
     ctype = (headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
     if ctype != "application/json":
         raise Forbidden(f"{subject}: POST needs Content-Type: application/json")
+
+
+def strict_guard(app, headers, subject: str) -> None:
+    """For routes that list folders of this machine (also on GET, which ``same_origin_guard`` skips): on a loopback-bound server the Host must be
+    a loopback name (DNS rebinding); a foreign Origin and ``Sec-Fetch-Site`` cross-site / same-site are refused, so no other web page can read the
+    answer or make this server touch a path (an <img> or fetch to /setup/browse). Same rules as Run Control's file browser (ext/launcher.py)."""
+    host = (headers.get("Host") or "").strip().lower()
+    if str(getattr(app, "bind_host", "127.0.0.1")) in LOOPBACK_BIND and host and not _LOOPBACK_HOST.match(host):
+        raise Forbidden(f"{subject} answers only on the loopback address (Host {host!r})")
+    origin = (headers.get("Origin") or "").strip()
+    if origin and origin.split("://", 1)[-1].lower() != host:
+        raise Forbidden(f"cross-origin request refused (Origin {origin!r}) for {subject}")
+    site = (headers.get("Sec-Fetch-Site") or "").strip().lower()
+    if site in ("cross-site", "same-site"):
+        raise Forbidden(f"cross-site request refused (Sec-Fetch-Site {site!r}) for {subject}")

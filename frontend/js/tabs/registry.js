@@ -35,6 +35,7 @@
  * @property {string} title   tooltip
  * @property {string} section id of the sidebar section (SECTIONS)
  * @property {() => Promise<TabModule>} load
+ * @property {string} [probeKey]  which flag of the probe answer must be true (default 'available')
  * @property {string} [probe]  optional add-on: a GET url answering {available: boolean}; the nav entry stays hidden until it says true (main.js)
  */
 
@@ -83,7 +84,7 @@ export const TABS = [
   { id: 'compare', section: 'results', label: 'Compare', short: 'CP', key: '9', title: 'Run A vs run B on the same frame', load: () => import('./compare.js') },
   { id: 'sessions', section: 'workbench', label: 'Sessions', short: 'SS', key: '0', title: 'Save / load / export investigations', load: () => import('./sessions.js') },
   // Extension tabs (one module per feature in js/tabs/ext/, built independently; backend routes under /api/x/<name>/)
-  { id: 'mf_bridge', section: 'training', label: 'Model Forensic', short: 'MF', key: '', probe: '/api/x/mf_bridge/status', title: 'Optional add-on: download an Azure ML run\'s checkpoint and composed config with your Model Forensic tool and use them for a recompute (hidden when Model Forensic is not found)', load: () => import('./ext/mf_bridge.js') },
+  { id: 'mf_bridge', section: 'training', label: 'Model Forensic', short: 'MF', key: '', probe: '/api/x/mf_bridge/status', probeKey: 'enabled', title: 'Optional add-on: download an Azure ML run\'s checkpoint and composed config with your Model Forensic tool and use them for a recompute; when Model Forensic is not found the tab is its Setup (hidden only when switched off in Settings)', load: () => import('./ext/mf_bridge.js') },
   { id: 'storage', section: 'workbench', label: 'Storage', short: 'ST', key: '', probe: '/api/x/storage', title: 'What uses disk space: runs by part, caches and checkpoint folders (read-only); pin, move to trash, restore, slim a run, empty the trash', load: () => import('./ext/storage.js') },
   { id: 'launcher', section: 'run', label: 'Run Control', short: 'RC', key: '', title: 'Start the commands (sensor export, validation, checks) with their options, follow progress and logs, stop runs, see every workspace process - no terminal needed', load: () => import('./ext/launcher.js') },
   { id: 'player', section: 'data', label: 'Sensor Player', short: 'SP', key: '', title: 'Loomy sensor data player: radar/lidar points, properties, 3D labels, interpretation hints', load: () => import('./ext/player.js') },

@@ -33,6 +33,9 @@ class Config:
     command: str = ""
     cache_dir: str = ""
     timeout_s: int = 7200
+    path_src: str = "setting"          # which layer gave each value: "setting" | "config/mf.local.toml" | "env GTWB_MF_PATH" ... (see load_config)
+    command_src: str = "setting"
+    cache_src: str = "setting"
 
 
 @dataclass(frozen=True)
@@ -41,7 +44,7 @@ class Bridge:
     enabled: bool
     found: bool
     path: str = ""
-    source: str = ""            # where the folder came from: setting mf.path | env GTDEBUG_MF_PATH | sibling folder
+    source: str = ""            # which source won: env GTWB_MF_PATH | config/mf.local.toml | setting | env GTDEBUG_MF_PATH | sibling folder
     reason: str = ""            # why it is not found / not runnable (shown in the tab)
     version: str = ""
     argv: tuple[str, ...] | None = None
@@ -65,11 +68,29 @@ class Bridge:
                 "cache_dir": self.cache_dir, "cache_source": self.cache_source, "timeout_s": self.timeout_s}
 
 
-def load_config(getter: Callable[[str, Any], Any] | None = None) -> Config:
-    """The settings through the registry (the declared defaults when it is not available)."""
+_LAYER_NAMES = {"repo": "config/mf.local.toml", "user": "setting", "run": "setting"}
+
+
+def _src(resolve: Callable[[], Mapping[str, Any]] | None, key: str) -> str:
+    """Which layer gave a setting its value, in words: ``env GTWB_MF_PATH``, ``config/mf.local.toml`` or ``setting``."""
+    if resolve is None:
+        return "setting"
+    try:
+        row = resolve()[key]
+    except (KeyError, TypeError, ValueError):
+        return "setting"
+    if row.get("source") == "env":
+        return f"env {row.get('layers', {}).get('env_var', 'GTWB_MF_*')}"
+    return _LAYER_NAMES.get(str(row.get("source")), "setting")
+
+
+def load_config(getter: Callable[[str, Any], Any] | None = None, resolve: Callable[[], Mapping[str, Any]] | None = None) -> Config:
+    """The settings through the registry (the declared defaults when it is not available); ``resolve`` gives the layer of each value."""
     if getter is None:
         try:
             from ..settings.registry import get as getter
+            from ..settings.registry import registry as _registry
+            resolve = _registry().resolve
         except ImportError:
             getter = None
     d = Config()
@@ -84,7 +105,8 @@ def load_config(getter: Callable[[str, Any], Any] | None = None) -> Config:
         timeout = d.timeout_s
     return Config(enabled=bool(val("mf.enabled", d.enabled)), path=str(val("mf.path", "")).strip(),
                   command=str(val("mf.command", "")).strip(), cache_dir=str(val("mf.cache_dir", "")).strip(),
-                  timeout_s=max(30, min(86400, timeout)))
+                  timeout_s=max(30, min(86400, timeout)), path_src=_src(resolve, "mf.path"), command_src=_src(resolve, "mf.command"),
+                  cache_src=_src(resolve, "mf.cache_dir"))
 
 
 def is_mf_folder(p: str | Path) -> bool:
@@ -104,7 +126,7 @@ def _version(folder: Path) -> str:
 def _folder(cfg: Config, workspace_root: str, environ: Mapping[str, str]) -> tuple[str, str, str]:
     """(folder, source, problem). A configured value that is not an MF folder gives a problem, not the next candidate."""
     env = (environ.get(ENV_PATH) or "").strip()
-    for value, source in ((cfg.path, "setting mf.path"), (env, f"environment {ENV_PATH}")):
+    for value, source in ((cfg.path, cfg.path_src), (env, f"env {ENV_PATH}")):
         if value:
             p = os.path.abspath(os.path.expanduser(os.path.expandvars(value)))
             if is_mf_folder(p):
@@ -113,7 +135,7 @@ def _folder(cfg: Config, workspace_root: str, environ: Mapping[str, str]) -> tup
     sib = os.path.abspath(os.path.join(workspace_root, os.pardir, SIBLING))
     if is_mf_folder(sib):
         return sib, "sibling folder", ""
-    return "", "", f"no Model Forensic folder: set mf.path or {ENV_PATH}, or put {SIBLING} next to this workspace"
+    return "", "", f"no Model Forensic folder: choose the folder in the Model Forensic tab (Setup), or set {ENV_PATH}, or put {SIBLING} next to this workspace"
 
 
 def parse_command(text: str) -> list[str]:
@@ -151,19 +173,20 @@ def _command(cfg: Config, folder: str) -> tuple[tuple[str, ...] | None, str, str
         try:
             items = parse_command(cfg.command)
         except ValueError as e:
-            return None, "setting mf.command", str(e)
+            return None, cfg.command_src, str(e)
         prog = _program(items[0], folder)
         if prog is None:
-            return None, "setting mf.command", f"mf.command: program {items[0]!r} not found"
-        return (prog, *items[1:]), "setting mf.command", ""
-    for rel in (".venv/bin/mf", ".venv/Scripts/mf.exe", ".venv/Scripts/mf"):
-        p = os.path.join(folder, *rel.split("/"))
-        if os.path.isfile(p):
-            return (p,), "the .venv of the Model Forensic folder", ""
+            return None, cfg.command_src, f"mf.command: program {items[0]!r} not found"
+        return (prog, *items[1:]), cfg.command_src, ""
+    for base, what in (("", "the .venv of the Model Forensic folder"), ("backend/", "the .venv of the backend folder of Model Forensic")):
+        for rel in (".venv/bin/mf", ".venv/Scripts/mf.exe", ".venv/Scripts/mf"):
+            p = os.path.join(folder, *(base + rel).split("/"))
+            if os.path.isfile(p):
+                return (p,), what, ""
     found = shutil.which("mf")
     if found:
         return (found,), "mf on the PATH", ""
-    return None, "", "no 'mf' program: create the Model Forensic .venv (see its README) or set mf.command"
+    return None, "", "no 'mf' program: create the Model Forensic .venv (see its README) or choose a program in the Model Forensic tab (Setup)"
 
 
 def _text(path: Path) -> str:
@@ -212,7 +235,7 @@ def cache_dir(cfg: Config, folder: str, environ: Mapping[str, str]) -> tuple[str
     edits of a running MF server that are not in the file."""
     home = _under(folder, environ["MF_HOME"]) if (environ.get("MF_HOME") or "").strip() else folder
     if cfg.cache_dir:
-        return _under(home, cfg.cache_dir), "setting mf.cache_dir"
+        return _under(home, cfg.cache_dir), cfg.cache_src
     cfg_file = _under(home, (environ.get("MF_CONFIG") or "").strip() or "model-forensic.yaml")
     main = _text(Path(cfg_file))
     for text, src in ((_text(Path(home) / "config" / "storage.local.yaml"), "config/storage.local.yaml"), (main, os.path.basename(cfg_file))):

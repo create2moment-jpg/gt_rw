@@ -54,15 +54,15 @@ def test_discovery_precedence_setting_then_env_then_sibling(env, tmp_path):
     b = D.discover(D.Config(), env["ws"], {})
     assert b.found and b.path == os.path.abspath(sib) and b.source == "sibling folder" and b.version == "9.9.9"
     b = D.discover(D.Config(), env["ws"], {D.ENV_PATH: other_env})
-    assert b.path == os.path.abspath(other_env) and "environment" in b.source
+    assert b.path == os.path.abspath(other_env) and b.source == "env GTDEBUG_MF_PATH"
     b = D.discover(D.Config(path=other_set), env["ws"], {D.ENV_PATH: other_env})
-    assert b.path == os.path.abspath(other_set) and b.source == "setting mf.path"
+    assert b.path == os.path.abspath(other_set) and b.source == "setting"
 
 
 def test_a_wrong_configured_path_is_reported_not_skipped(env, tmp_path):
     (tmp_path / "nothing").mkdir()
     b = D.discover(D.Config(path=str(tmp_path / "nothing")), env["ws"], {})     # the sibling exists but must not be used
-    assert not b.found and not b.available and "mf.path" in b.reason and "not a Model Forensic folder" in b.reason
+    assert not b.found and not b.available and "not a Model Forensic folder" in b.reason
     b = D.discover(D.Config(), env["ws"], {D.ENV_PATH: str(tmp_path / "nothing")})
     assert not b.found and D.ENV_PATH in b.reason
 
@@ -110,7 +110,7 @@ def test_cache_dir_follows_what_mf_itself_would_use(env):
     b = D.discover(D.Config(), env["ws"], {"MF_DATA_DIR": "/mnt/d"})
     assert b.cache_dir == os.path.join(mf, "bulk", "arts") and "storage.local.yaml" in b.cache_source
     b = D.discover(D.Config(cache_dir="rel/cache"), env["ws"], {})
-    assert b.cache_dir == os.path.join(mf, "rel", "cache") and b.cache_source == "setting mf.cache_dir"
+    assert b.cache_dir == os.path.join(mf, "rel", "cache") and b.cache_source == "setting"
 
 
 def test_cache_dir_matches_mf_settings_load_in_detail(env):

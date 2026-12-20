@@ -8,7 +8,8 @@
 import { h, clear, isAbortError } from '../../core/util.js';
 import { card, empty, errorBox, loading, badge, toast } from '../../components/ui.js';
 import { MfBridgeApi } from './mf_bridge_api.js';
-import { PROFILES, applyToLauncher, jobView, logText, orphanView, runIdProblem, runRows, statusView } from './mf_bridge_logic.js';
+import { PROFILES, applyToLauncher, confirmNeeded, failureHint, jobView, lanView, logText, orphanView, runIdProblem, runRows, statusView } from './mf_bridge_logic.js';
+import { setupCard } from './mf_bridge_setup.js';
 
 /** @typedef {import('../registry.js').AppContext} AppContext */
 
@@ -38,12 +39,18 @@ export function mount(root, ctx) {
 
   const statusCard = () => {
     const v = statusView(status);
-    return card('Model Forensic', [
+    const lan = lanView(status);
+    const el = card('Model Forensic', [
+      lan ? h('div', { class: 'mfb-error', role: 'alert', 'data-role': 'lan' }, lan) : null,
+      confirmNeeded(status) && !lan ? h('div', { class: 'mfb-error', role: 'alert', 'data-role': 'confirm' }, `The program chosen in Setup has not been confirmed yet. It would run as you, from this full path: `, h('b', { class: 'mono' }, confirmNeeded(status)), ' ',
+        h('button', { class: 'btn btn-sm btn-primary', onclick: async () => { try { await api.confirm(); note = ''; } catch (e) { note = e instanceof Error ? e.message : String(e); } await refreshStatus(); renderMain(); } }, 'Confirm and allow')) : null,
       h('div', { class: `mfb-status mfb-status-${v.kind}`, role: 'status' }, badge(v.usable ? 'ready' : 'not available', v.usable ? 'tp' : 'warn'), ' ', h('b', null, v.headline)),
       ...v.lines.map((l) => h('div', { class: 'hint' }, l)),
       orphanView(status) ? h('div', { class: 'mfb-error', role: 'alert' }, orphanView(status), ...(status && status.orphan ? [' ', h('button', { class: 'btn btn-sm', onclick: async () => { try { await api.killOrphan(); } catch (e) { note = e instanceof Error ? e.message : String(e); } start(); } }, 'Kill it')] : [])) : null,
       h('div', null, h('button', { class: 'btn btn-sm', onclick: () => { start(); } }, 'Check again')),
     ], { kind: 'measured', subtitle: 'optional add-on: runs "mf download" as a separate process' });
+    el.dataset.role = 'status';
+    return el;
   };
 
   const downloadCard = () => {
@@ -52,7 +59,7 @@ export function mount(root, ctx) {
     const sel = /** @type {HTMLSelectElement} */ (h('select', { class: 'input mfb-profile', 'aria-label': 'what to download' },
       PROFILES.map((p) => h('option', { value: p.value, title: p.title, selected: p.value === ts.profile }, p.label))));
     const problem = h('div', { class: 'hint mfb-problem', role: 'alert' });
-    const go = h('button', { class: 'btn btn-sm btn-primary', disabled: jv.active, title: 'Start mf download in the Model Forensic folder' }, 'Download');
+    const go = h('button', { class: 'btn btn-sm btn-primary', disabled: jv.active || !!lanView(status) || !!confirmNeeded(status), title: 'Start mf download in the Model Forensic folder' }, 'Download');
     const doStart = async () => {
       ts.runId = input.value.trim();
       ts.profile = sel.value;
@@ -77,6 +84,7 @@ export function mount(root, ctx) {
       h('div', { class: 'mfb-form' }, input, sel, go),
       problem,
       h('div', { class: 'hint' }, 'Model Forensic prints no progress while it downloads: the line below shows the step and the elapsed time. A checkpoint can take many minutes.'),
+      h('div', null, h('button', { class: 'btn btn-sm', disabled: jv.active || !!lanView(status) || !status.runnable || !!confirmNeeded(status), title: 'Runs "mf doctor --live": checks the Azure sign-in and access; the output appears below', onclick: () => { startDoctor(); } }, 'Check Azure sign-in')),
       jobBox,
     ], { subtitle: 'checkpoint + composed configs of a run' });
     wrap.dataset.role = 'download';
@@ -92,6 +100,19 @@ export function mount(root, ctx) {
     const cancel = h('button', { class: 'btn btn-sm', disabled: !jv.active, onclick: async () => { try { job = await api.cancel(job.id); ts.job = job; drawJob(); } catch (e) { note = e instanceof Error ? e.message : String(e); drawJob(); } } }, 'Cancel');
     box.append(h('div', { class: `mfb-jobline mfb-job-${jv.kind}`, role: 'status' }, badge(jv.active ? 'running' : job.state, jv.kind), ' ', jv.text, ' ', cancel));
     if (jv.error) box.append(h('div', { class: 'mfb-error', role: 'alert' }, jv.error));
+    const fh = failureHint(job);
+    if (fh.kind) {
+      /** @type {Record<string, [string, () => void] | undefined>} */
+      const fixes = {
+        cache: [`Use ${fh.path} as download folder`, async () => { try { await api.save({ cache_dir: fh.path }); note = `Download folder set to ${fh.path}. Press Download again (it resumes).`; await refreshStatus(); } catch (e) { note = e instanceof Error ? e.message : String(e); } drawJob(); }],
+        files: ['Open Setup', () => { ts.setupOpen = true; render(); }],
+        start: ['Open Setup', () => { ts.setupOpen = true; render(); }],
+        auth: ['Check Azure sign-in', () => { startDoctor(); }],
+        timeout: ['Open Settings', () => { ctx.navigate('settings'); }],
+      };
+      const fx = fixes[fh.kind];
+      box.append(h('div', { class: 'hint', role: 'status' }, fh.text, ' ', fx ? h('button', { class: 'btn btn-sm', onclick: fx[1] }, fx[0]) : null));
+    }
     if (note) box.append(h('div', { class: 'hint' }, note));
     box.append(h('pre', { class: 'mfb-log mono', tabindex: '0', 'aria-label': 'Model Forensic output' }, logText(job) || '(no output yet)'));
   }
@@ -101,6 +122,31 @@ export function mount(root, ctx) {
     if (box) drawJobInto(/** @type {HTMLElement} */ (box));
     const go = /** @type {HTMLButtonElement | null} */ (body.querySelector('[data-role="download"] .btn-primary'));
     if (go) go.disabled = jobView(job).active;
+  }
+
+  async function startDoctor() {
+    try {
+      job = await api.doctor(true);
+      ts.job = job;
+      note = 'mf doctor --live started: its output is in the log below.';
+      drawJob();
+      follow();
+    } catch (e) {
+      note = e instanceof Error ? e.message : String(e);
+      drawJob();
+    }
+  }
+
+  /** The status again, without the loading state; the whole tab is drawn again only when availability changed. */
+  async function refreshStatus() {
+    const before = status ? `${status.available}|${status.runnable}|${status.path}|${status.cache_dir}` : '';
+    try { status = await api.status(); } catch { return; }
+    if (disposed) return;
+    if (setupOpts) setupOpts.status = status;
+    const old = body.querySelector('[data-role="status"]');
+    if (old) old.replaceWith(statusCard());
+    const after = `${status.available}|${status.runnable}|${status.path}|${status.cache_dir}`;
+    if (before !== after) { renderMain(); loadRuns(); }
   }
 
   /** @param {any} r a runRows() row */
@@ -150,16 +196,34 @@ export function mount(root, ctx) {
     if (old) old.replaceWith(fresh); else body.append(fresh);
   }
 
+  /** @type {any} */ let setupOpts = null;
+
+  function setupSection() {
+    setupOpts = { api, status, ts, onChanged: () => refreshStatus(), onDoctor: () => { startDoctor(); } };
+    const sc = setupCard(setupOpts);
+    return sc.el;
+  }
+
   function render() {
     clear(body);
     if (failure) { body.append(errorBox(failure, () => { start(); })); return; }
     if (!status) { body.append(loading('Looking for Model Forensic')); return; }
     body.append(statusCard());
-    if (!status.available) return;
+    renderMain();
+  }
+
+  /** Everything below the status card. */
+  function renderMain() {
+    for (const el of Array.from(body.children)) if (/** @type {HTMLElement} */ (el).dataset.role !== 'status') el.remove();
+    if (status.enabled === false) return;
+    if (!status.available) { body.append(setupSection()); return; }
     body.append(downloadCard());
     const rc = runsCard();
     rc.dataset.role = 'runs';
     body.append(rc);
+    if (ts.setupOpen) body.append(setupSection());
+    else body.append(card('Setup', [h('div', { class: 'hint' }, 'Change the Model Forensic folder, program or download folder; test it; check the Azure sign-in.'),
+      h('div', null, h('button', { class: 'btn btn-sm', onclick: () => { ts.setupOpen = true; renderMain(); } }, 'Open setup'))], { subtitle: 'folder, program, download folder' }));
   }
 
   async function loadRuns() {

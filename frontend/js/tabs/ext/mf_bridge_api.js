@@ -59,4 +59,31 @@ export class MfBridgeApi {
 
   /** Checkpoint and configs of one downloaded run, verified to exist. @param {string} run */
   resolve(run) { return this.req('GET', `resolve?run=${encodeURIComponent(run)}`); }
+
+  /** Setup facts: places looked at, environment, command candidates. @param {string} [folder] preview candidates of this folder @param {AbortSignal} [signal] */
+  setup(folder, signal) { return this.req('GET', `setup${folder ? `?folder=${encodeURIComponent(folder)}` : ''}`, undefined, signal); }
+
+  /** Bounded search for Model Forensic folders (can take a couple of seconds). */
+  detect() { return this.req('GET', 'setup/detect'); }
+
+  /** Sub-folders of a folder for the picker. @param {string} [path] */
+  browse(path) { return this.req('GET', `setup/browse${path ? `?path=${encodeURIComponent(path)}` : ''}`); }
+
+  /** Save: {path?, command_id?, cache_dir?} ('' / 'auto' clears). A command string is never sent. @param {{path?: string, command_id?: string, cache_dir?: string}} body */
+  save(body) { return this.req('POST', 'setup', body); }
+
+  /** Remove the values written here. @param {string[]} [keys] */
+  clear(keys) { return this.req('POST', 'setup/clear', keys ? { keys } : {}); }
+
+  /** Start the program with --help. @param {string} [commandId] a candidate id; none = the current command */
+  test(commandId) { return this.req('POST', 'setup/test', commandId ? { command_id: commandId } : {}); }
+
+  /** The owner allows this program (full path shown in the tab) to be run. @param {string} [commandId] a candidate id; none = the current program */
+  confirm(commandId) { return this.req('POST', 'setup/confirm', commandId ? { command_id: commandId } : {}); }
+
+  /** Move an unreadable config/mf.local.toml aside. */
+  repair() { return this.req('POST', 'setup/repair', {}); }
+
+  /** mf doctor (--live) as a job. @param {boolean} [live] */
+  doctor(live = true) { return this.req('POST', 'doctor', { live }); }
 }

@@ -18,6 +18,12 @@ mode = os.environ.get("FAKE_MF_MODE", "ok")
 here = os.getcwd()
 with open(os.path.join(here, "argv.log"), "a", encoding="utf-8") as fh:
     fh.write(json.dumps({"argv": args, "cwd": here, "bytecode": os.environ.get("PYTHONDONTWRITEBYTECODE")}) + "\n")
+if args[:1] == ["--help"]:
+    print("Usage: mf [OPTIONS] COMMAND [ARGS]...")
+    sys.exit(1 if mode == "badhelp" else 0)
+if args[:1] == ["doctor"]:
+    print("doctor ok", " ".join(args[1:]))
+    sys.exit(1 if mode == "baddoctor" else 0)
 if args[:1] != ["download"]:
     print("error [usage]: only download is expected here", file=sys.stderr)
     sys.exit(2)

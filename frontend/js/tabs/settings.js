@@ -13,6 +13,7 @@
 import { h, clear, debounce, downloadBlob } from '../core/util.js';
 import { settings, parseInput, sourceText } from '../core/settings.js';
 import { empty, errorBox } from '../components/ui.js';
+import { TAB_IDS } from './registry.js';
 import * as SL from './settings_logic.js';
 import { bus } from '../core/events.js';
 import { renderUpdate } from './settings_update.js';
@@ -170,6 +171,10 @@ export function mount(root, ctx) {
           r.auto ? h('span', { class: 'sx-cap', title: r.auto_reason || 'set for this machine' }, 'Auto') : null),
         r.description ? h('div', { class: 'sx-desc' }, r.description) : null,
         note ? h('div', { class: 'sx-note' }, note) : null,
+        r.action && r.action.tab && TAB_IDS.includes(r.action.tab) ? h('div', null, h('button', { type: 'button', class: 'btn btn-sm btn-primary', 'data-action': r.action.tab, onclick: () => {
+          if (r.action.state) for (const [k, v] of Object.entries(r.action.state)) if (!['__proto__', 'constructor', 'prototype'].includes(k)) ctx.tabState(r.action.tab)[k] = v;
+          ctx.navigate(r.action.tab);
+        } }, r.action.label || 'Open')) : null,
         r.pending_restart ? h('div', { class: 'sx-note warn' }, `Restart pending (running: ${JSON.stringify(r.runtime)})`) : null,
         err ? h('div', { class: 'sx-err' }, err) : null,
         open ? h('div', { class: 'sx-details' },

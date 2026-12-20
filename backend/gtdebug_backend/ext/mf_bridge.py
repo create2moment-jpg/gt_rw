@@ -9,6 +9,17 @@ Routes (/api/x/mf_bridge/...):
   GET   downloads                 the jobs, newest first                       (works while a job exists, also when MF is no longer found)
   GET   downloads/{id}?tail=N     one job: state queued | running | done | failed | cancelled | timeout, step, elapsed_s, summary, result, log tail
   POST  downloads/{id}/cancel     stop the process tree                        (same)
+  GET   setup[?folder=]           what discovery looked at, the environment, the command candidates (of the folder), where config/mf.local.toml is
+  GET   setup/detect              bounded search for Model Forensic folders (time budget, no symlinks, no deep walk)
+  GET   setup/browse?path=        the sub-folders of a folder (names only), MF folders marked: the folder picker
+  POST  setup                     {path?, command_id?, cache_dir?}: write config/mf.local.toml (folder checked as an MF folder, command only from
+                                  the detected candidates by id - a command string is refused - download folder must exist); "" / "auto" clears a key
+  POST  setup/clear               {keys?: [path|command|cache_dir]}: remove the GUI-written values (all when no keys)
+  POST  setup/confirm             {command_id?}: the owner confirms the full program path (needed before a program chosen here is run: 409 otherwise)
+  POST  setup/repair              move an unreadable config/mf.local.toml aside (mf.local.toml.broken-<time>)
+  POST  setup/test                {command_id?}: run '<mf> --help' (30 s limit) with the current or a candidate command; output returned
+  POST  doctor                    {live?: bool}: run 'mf doctor [--live]' as a job (log in the tab); same single slot as a download
+                                  (every setup route needs the launch gate, GET ones too; they are JSON-only like the other POSTs)
   POST  downloads/kill_orphan     kill a download left behind by an earlier, killed backend (pid file in artifacts/mf_bridge; only a process
                                   whose recorded start time matches is ever killed)
   GET   runs                      the runs with a download manifest in MF's folder, with their checkpoint and composed configs
@@ -18,14 +29,16 @@ When MF becomes unavailable (switched off, folder gone) every running download i
 from __future__ import annotations
 
 import atexit
+import contextlib
 import json
 import os
 
 from ..mf_bridge import discovery as D
 from ..mf_bridge import runner as RN
 from ..mf_bridge import runs as R
+from ..mf_bridge import setup as S
 from ..store import BadRequest, NotFound, StoreError
-from ._origin import launch_gate, require_json, same_origin_guard
+from ._origin import LOOPBACK_BIND, launch_gate, require_json, same_origin_guard, strict_guard
 
 NAME = "mf_bridge"
 DESCRIPTION = "Model Forensic bridge: download a run's checkpoint and composed config with the user's Model Forensic tool, use them for a recompute (optional add-on)"
@@ -91,9 +104,170 @@ def request_guard(app, method: str, headers) -> None:
 
 
 def route_guard(app, method: str, parts: list[str], headers) -> None:
-    """Every POST of this extension (start, cancel, kill_orphan) needs the launch gate: loopback bind or GTWB_ALLOW_LAUNCH=1."""
-    if method == "POST":
+    """Every POST of this extension (start, cancel, kill_orphan, setup, doctor) and every setup GET (it lists folders of the machine) needs the
+    launch gate: loopback bind or GTWB_ALLOW_LAUNCH=1."""
+    if parts[:1] == ["setup"]:
+        strict_guard(app, headers, SUBJECT)           # every method: Host, Origin and Sec-Fetch-Site (a GET lists folders / touches paths)
         launch_gate(app, SUBJECT)
+    elif method == "POST":
+        launch_gate(app, SUBJECT)
+
+
+def _confirm_info(app, b: D.Bridge) -> dict:
+    needs, ok = S.confirm_state(S.read_local(S.local_file(app.workspace_root))[0], b)
+    return {"needs_confirm": needs, "confirmed": ok, "program": b.argv[0] if b.argv else ""}
+
+
+def _require_confirmed(app, b: D.Bridge, program: str) -> None:
+    """A program chosen in the Setup card (folder or command in config/mf.local.toml) runs only after the owner confirmed its full path."""
+    local = S.read_local(S.local_file(app.workspace_root))[0]
+    needs, _ok = S.confirm_state(local, b)
+    if needs and os.path.normcase(str(local.get(S.CONFIRMED) or "")) != os.path.normcase(program):
+        raise Conflict(f"confirm the program first (Setup card, \"Confirm and allow\"): {program}")
+
+
+def _launch_info(app) -> dict:
+    host = str(getattr(app, "bind_host", "127.0.0.1"))
+    return {"bind_host": host, "launch_allowed": host in LOOPBACK_BIND or os.environ.get("GTWB_ALLOW_LAUNCH") == "1",
+            "local_file": S.local_file(app.workspace_root)}
+
+
+def _setup_doc(app, folder_q: str = "") -> dict:
+    b = D.discover(D.load_config(), app.workspace_root)
+    path = S.local_file(app.workspace_root)
+    local, lerr = S.read_local(path)
+    folder, preview_problem = b.path, ""
+    if folder_q:
+        try:
+            folder = S.check_folder(folder_q)
+        except S.SetupError as e:
+            folder, preview_problem = "", str(e)
+    cands = [S.public_candidate(c) for c in S.command_candidates(folder)] if folder else []
+    cur = b.argv[0] if b.argv else ""
+    for c in cands:
+        c["selected"] = bool(cur) and c["program"] == cur
+    auto_cache = D.cache_dir(D.Config(), b.path, os.environ) if b.found else ("", "")
+    return {"workspace": app.workspace_root, "sibling": os.path.abspath(os.path.join(app.workspace_root, os.pardir, D.SIBLING)),
+            "local_file": path, "local": {k: local.get(k, "") for k in S.KEYS if isinstance(local.get(k, ""), str)}, "local_error": lerr,
+            "locations": S.locations(app.workspace_root, local, os.environ, b), "shadowed": S.shadowed(local, os.environ),
+            "env": S.env_report(os.environ), "candidates": cands, "candidates_for": folder, "preview_problem": preview_problem,
+            "cache_auto": {"path": auto_cache[0], "source": auto_cache[1], "exists": bool(auto_cache[0]) and os.path.isdir(auto_cache[0])},
+            "cache_dir_exists": bool(b.cache_dir) and os.path.isdir(b.cache_dir), "status": {**b.public(), **_confirm_info(app, b)}, **_launch_info(app)}
+
+
+def _setup_write(app, body: dict) -> dict:
+    unknown = sorted(set(body) - {"path", "command_id", "cache_dir"})
+    if "command" in unknown:
+        raise BadRequest("a command cannot be typed here: choose one of the detected candidates (command_id)")
+    if unknown:
+        raise BadRequest(f"unknown field(s): {', '.join(unknown)}")
+    if not body:
+        raise BadRequest("nothing to change: send path, command_id and/or cache_dir")
+    for k, v in body.items():
+        if not isinstance(v, str):
+            raise BadRequest(f"{k} must be a string")
+    f = S.local_file(app.workspace_root)
+    before, _err = S.read_local(f)
+    prev = {k: (before[k] if isinstance(before.get(k), str) else None) for k in (*S.KEYS, S.CONFIRMED)}
+    wrote = False
+    try:
+        updates: dict[str, str | None] = {}
+        if "path" in body:
+            new = S.check_folder(body["path"]) if body["path"].strip() else None
+            updates["path"] = new
+            if new != prev["path"]:                        # another folder: the old program and its confirmation do not carry over
+                updates[S.CONFIRMED] = None
+                if "command_id" not in body:
+                    updates["command"] = None
+        if "cache_dir" in body:
+            updates["cache_dir"] = S.check_dir(body["cache_dir"]) if body["cache_dir"].strip() else None
+        if updates:
+            S.write_local(f, updates)
+            wrote = True
+        if "command_id" in body:
+            cid = body["command_id"].strip()
+            if cid in ("", "auto"):
+                cmd = None
+            else:
+                S.refresh_registry()
+                b = D.discover(D.load_config(), app.workspace_root)      # the folder actually in use (an environment override included)
+                if not b.found:
+                    raise S.SetupError("no Model Forensic folder to take a command from: choose the folder first")
+                cmd = json.dumps(S.pick_candidate(b.path, cid))
+            S.write_local(f, {"command": cmd, **({S.CONFIRMED: None} if cmd != prev["command"] else {})})
+            wrote = True
+    except S.SetupError as e:
+        if wrote:                                          # all or nothing
+            with contextlib.suppress(S.SetupError, OSError):
+                S.write_local(f, prev)
+        raise BadRequest(str(e)) from None
+    except OSError as e:
+        raise BadRequest(f"cannot write config/{S.LOCAL_NAME}: {e.strerror or type(e).__name__}") from None
+    S.refresh_registry()
+    _bridge(app)
+    return _setup_doc(app)
+
+
+def _setup_clear(app, body: dict) -> dict:
+    keys = body.get("keys")
+    if keys is None:
+        keys = list(S.KEYS)
+    if not isinstance(keys, list) or not all(k in S.KEYS for k in keys):
+        raise BadRequest(f"keys: a list of {', '.join(S.KEYS)}")
+    drop = [*keys, *([S.CONFIRMED] if "path" in keys or "command" in keys else [])]
+    try:
+        S.write_local(S.local_file(app.workspace_root), {k: None for k in drop})
+    except S.SetupError as e:
+        raise BadRequest(str(e)) from None
+    except OSError as e:
+        raise BadRequest(f"cannot write config/{S.LOCAL_NAME}: {e.strerror or type(e).__name__}") from None
+    S.refresh_registry()
+    _bridge(app)
+    return _setup_doc(app)
+
+
+def _setup_repair(app) -> dict:
+    try:
+        moved = S.repair_local(S.local_file(app.workspace_root))
+    except S.SetupError as e:
+        raise BadRequest(str(e)) from None
+    S.refresh_registry()
+    _bridge(app)
+    return {**_setup_doc(app), "moved_to": moved}
+
+
+def _program_of(b: D.Bridge, cid: str) -> list[str]:
+    if cid:
+        try:
+            return S.pick_candidate(b.path, cid)
+        except S.SetupError as e:
+            raise BadRequest(str(e)) from None
+    if not b.argv:
+        raise BadRequest(b.reason or "no program: pick a candidate")
+    return list(b.argv)
+
+
+def _setup_confirm(app, body: dict) -> dict:
+    """The owner saw the full program path in the tab and allows it: stored as ``confirmed_command`` (a run of any other program is a 409)."""
+    b = _need(app)
+    prog = _program_of(b, str(body.get("command_id") or "").strip())[0]
+    try:
+        S.write_local(S.local_file(app.workspace_root), {S.CONFIRMED: prog})
+    except S.SetupError as e:
+        raise BadRequest(str(e)) from None
+    S.refresh_registry()
+    return _setup_doc(app)
+
+
+def _setup_test(app, body: dict) -> dict:
+    b = _need(app)
+    argv = _program_of(b, str(body.get("command_id") or "").strip())
+    _require_confirmed(app, b, argv[0])
+    try:
+        res = RN.run_once([*argv, "--help"], b.path, runner=_runner(app))
+    except RN.Busy as e:
+        raise Conflict(str(e)) from None
+    return {**res, "command": [D.mask(x) for x in argv], "check": "<mf> --help (starts the program and loads Model Forensic without touching Azure)"}
 
 
 def _job(app, job_id: str):
@@ -112,6 +286,8 @@ def _tail(q: dict) -> int:
 
 def _start(app, body: dict) -> dict:
     b = _need(app)
+    if b.argv:
+        _require_confirmed(app, b, b.argv[0])
     try:
         return _runner(app).start(b, str(body.get("run_id", "")), str(body.get("profile", "both"))).public()
     except RN.Busy as e:
@@ -120,15 +296,63 @@ def _start(app, body: dict) -> dict:
         raise BadRequest(str(e)) from None
 
 
+def _setup_route(app, method: str, parts: list[str], query: dict, body: bytes | None):
+    read = method in ("GET", "HEAD")
+    if not D.load_config().enabled:                       # contract 0010: switched off = every route answers "not found"
+        raise NotFound("Model Forensic bridge is switched off (setting mf.enabled)")
+    if parts == ["setup"]:
+        if read:
+            return _setup_doc(app, _q1(query, "folder"))
+        if method == "POST":
+            return _setup_write(app, _body(body))
+    elif parts == ["setup", "detect"] and read:
+        b = D.discover(D.load_config(), app.workspace_root)
+        res = S.find_folders(app.workspace_root, S.checkpoint_roots(), os.path.expanduser("~"))
+        for f in res["folders"]:
+            f["current"] = bool(b.found) and os.path.normcase(f["path"]) == os.path.normcase(b.path)
+        return res
+    elif parts == ["setup", "browse"] and read:
+        try:
+            return S.browse(_q1(query, "path"), app.workspace_root)
+        except S.SetupError as e:
+            raise BadRequest(str(e)) from None
+    elif parts == ["setup", "clear"] and method == "POST":
+        return _setup_clear(app, _body(body))
+    elif parts == ["setup", "confirm"] and method == "POST":
+        return _setup_confirm(app, _body(body))
+    elif parts == ["setup", "repair"] and method == "POST":
+        return _setup_repair(app)
+    elif parts == ["setup", "test"] and method == "POST":
+        return _setup_test(app, _body(body))
+    raise NotFound(f"no mf_bridge route {method} /{'/'.join(parts)}")
+
+
+def _doctor(app, body: dict) -> dict:
+    b = _need(app)
+    if b.argv:
+        _require_confirmed(app, b, b.argv[0])
+    try:
+        return _runner(app).start_doctor(b, body.get("live", True) is True).public()
+    except RN.Busy as e:
+        raise Conflict(str(e)) from None
+    except ValueError as e:
+        raise BadRequest(str(e)) from None
+
+
 def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
     read = method in ("GET", "HEAD")
+    if parts[:1] == ["setup"]:
+        return _setup_route(app, method, parts, query, body)
+    if parts == ["doctor"] and method == "POST":
+        return _doctor(app, _body(body))
     if not parts and read:
         return {"name": NAME, "description": DESCRIPTION,
-                "routes": ["status", "downloads (POST)", "downloads", "downloads/{id}", "downloads/{id}/cancel (POST)", "downloads/kill_orphan (POST)",
+                "routes": ["status", "setup", "setup/detect", "setup/browse", "setup (POST)", "setup/clear (POST)", "setup/confirm (POST)", "setup/repair (POST)", "setup/test (POST)", "doctor (POST)", "downloads (POST)", "downloads", "downloads/{id}", "downloads/{id}/cancel (POST)", "downloads/kill_orphan (POST)",
                            "runs", "resolve?run="]}
     if parts == ["status"] and read:
         r = _runner(app)
-        return {**_bridge(app).public(), "orphan": r.orphan(), "orphan_unverified": r.unverified}
+        b = _bridge(app)
+        return {**b.public(), "orphan": r.orphan(), "orphan_unverified": r.unverified, **_launch_info(app), **_confirm_info(app, b)}
     if parts == ["downloads"]:
         if method == "POST":
             return _start(app, _body(body))

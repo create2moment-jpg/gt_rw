@@ -39,3 +39,24 @@ Set `mf.enabled` to false (Settings, or `GTWB_MF_ENABLED=0`): the routes answer 
 - **`mf serve` and its HTTP API (`POST /api/v1/runs/{run}/download`):** a second long-running server with its own state; its default port 8765 is the workbench's; rejected. The CLI is one process per download with an exit code.
 - **Re-implementing the Azure download here:** duplicates credentials handling and resumable downloads; rejected.
 - **Reading MF's cache only (no subprocess):** needs no approval and is the fallback: with `mf.command` unset and no `mf` found, the tab still lists what MF has already downloaded and "Use for recompute" works, only Download is disabled.
+
+## Addendum (2026-12-20): setup from the tab
+
+**Why.** The owner wants to control everything from the tool, without a terminal or environment variables. `mf.path`, `mf.command` and `mf.cache_dir` stay read-only in the Settings API (a settable command plus an ungated POST was a LAN remote-code-execution path), so the tab gets its own, narrower write path.
+
+**What the GUI may write**, and only into the git-ignored `config/mf.local.toml` (the "repo" layer of those settings), atomically (temp file and replace):
+- `path`: a folder that passes `is_mf_folder` (`backend/pyproject.toml` and `backend/src/model_forensic`).
+- `command`: never typed. The backend detects candidates for the chosen folder (`<folder>/.venv`, `<folder>/backend/.venv`, `mf` on the PATH); the client sends a candidate **id**; the server resolves it to an existing program and stores it as a JSON list. A request with a `command` string, an unknown id or a candidate that does not exist is a 400.
+- `cache_dir`: an existing directory (it is only read by the bridge, but it is gated like the rest).
+Nothing else is written; a file that does not parse, or has tables, is never overwritten.
+
+**Gates.** Every setup route, the GET ones too (they list folders of the machine), needs the launch gate (loopback bind or `GTWB_ALLOW_LAUNCH=1`); POSTs also need same-origin and `Content-Type: application/json`, exactly like the download routes. A LAN-bound backend answers 403 and the tab says which shell step lifts it.
+
+**Programs that may now be started**: `<mf> download ...` (unchanged), `<mf> doctor [--live]` (the "Check Azure sign-in" job) and `<mf> --help` (the Test button), always as an argument list through the single `_popen` helper (no shell, stdin closed, output masked and capped, own process group). The isolation test pins that list.
+
+**Precedence** is unchanged and now shown in the tab: `GTWB_MF_*` environment, then `config/mf.local.toml`, then `GTDEBUG_MF_PATH`, then the sibling folder. A `GTWB_MF_*` variable that shadows a GUI value is reported. Environment variables are shown read-only (secret-like names masked); editing them from the GUI is not built: it would let a page of the workbench change what the backend starts, so the GUI writes specific, validated settings instead.
+
+**Settings.** A setting declaration may carry `action {tab, label, state?}`; the Settings row shows a button that opens that tab (the MF rows use it to reach the Setup card). It is a navigation hint only and writes nothing.
+
+**Review fixes (same day).** (1) The setup routes list folders and touch paths, so on every method they check the Host (loopback), refuse a foreign Origin and `Sec-Fetch-Site` cross-site / same-site (`ext/_origin.py strict_guard`, the same rules as Run Control's file browser), then the launch gate; UNC and device paths are refused with 400 before any filesystem call (a UNC path makes Windows send an NTLM hash). (2) Setup routes answer 404 when `mf.enabled` is off. (3) A folder or command chosen in the tab must be confirmed once by its full program path (`confirmed_command` in the same file) before Test, doctor or a download runs it (409 otherwise); "Detect folders" skips Downloads, Desktop, Temp and cloud-sync folders and (POSIX) folders of other users. (4) Changing the folder clears the command and the confirmation; a command chosen with it is resolved against the folder actually in use. (5) `source` / `command_source` / `cache_source` name the winning layer (`env GTWB_MF_PATH`, `config/mf.local.toml`, `setting`, `env GTDEBUG_MF_PATH`, `sibling folder`). (6) The isolation test pins two `_popen` call sites (job step, one-shot Test), `--help` only in the Test, `--live` only in the doctor argv, and no `subprocess` import in `setup.py`, `discovery.py` or the extension.
+

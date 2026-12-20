@@ -127,6 +127,7 @@ class Setting:
     validate: Callable | None = None
     depends: tuple = ()
     readonly: bool = False
+    action: dict | None = None      # {"tab", "label", "state"?}: a button in the Settings row that opens the tab that edits this key
     origin: str = "backend"
     extra: dict = field(default_factory=dict)
 
@@ -139,6 +140,8 @@ class Setting:
                "description": self.description, "group": self.group, "unit": self.unit, "scope": self.scope,
                "apply": self.apply, "owner": self.owner, "origin": self.origin, "nullable": self.nullable,
                "env_var": self.env_var, "env_aliases": list(self.env), "store": self.store, "readonly": self.readonly}
+        if self.action:
+            out["action"] = dict(self.action)
         for k in ("min", "max", "choices", "items", "lengths"):
             v = getattr(self, k)
             if v is not None:
@@ -150,6 +153,17 @@ class Setting:
 
 def env_name(key: str) -> str:
     return "GTWB_" + "".join(ch if ch.isalnum() else "_" for ch in key.upper())
+
+
+def _action(a: Any, key: str) -> dict | None:
+    if a is None:
+        return None
+    if not (isinstance(a, Mapping) and isinstance(a.get("tab"), str) and a["tab"] and isinstance(a.get("label"), str) and a["label"]):
+        raise ValueError(f"{key}: action must be {{tab, label[, state]}}")
+    st = a.get("state")
+    if st is not None and not isinstance(st, Mapping):
+        raise ValueError(f"{key}: action.state must be an object")
+    return {"tab": a["tab"], "label": a["label"], **({"state": dict(st)} if st else {})}
 
 
 def make_setting(d: Mapping[str, Any], owner: str = "", origin: str = "backend") -> Setting:
@@ -182,7 +196,8 @@ def make_setting(d: Mapping[str, Any], owner: str = "", origin: str = "backend")
                 owner=str(d.get("owner") or owner), repo=tuple(repo) if repo else None,
                 env=tuple(d.get("env") or ()), store=d.get("store", "user"), limit=d.get("limit"),
                 validate=d.get("validate") if callable(d.get("validate")) else None,
-                depends=tuple(d.get("depends") or ()), readonly=bool(d.get("readonly", False)), origin=origin)
+                depends=tuple(d.get("depends") or ()), readonly=bool(d.get("readonly", False)), origin=origin,
+                action=_action(d.get("action"), key))
     if s.store not in ("user", "cache_root") or (s.store == "cache_root" and not s.limit):
         raise ValueError(f"{key}: store must be user | cache_root (with limit)")
     s.default = coerce(s, s.default)   # the default itself must be valid
@@ -388,7 +403,7 @@ class SettingsRegistry:
         for d in decls:
             key = d.get("key") if isinstance(d, dict) else None
             try:
-                clean = {k: v for k, v in d.items() if k not in ("validate", "store", "limit", "repo")}
+                clean = {k: v for k, v in d.items() if k not in ("validate", "store", "limit", "repo", "action")}
                 s = make_setting(clean, owner=str(d.get("owner") or "frontend"), origin="frontend")
             except (ValueError, TypeError, AttributeError) as e:
                 bad[str(key)] = str(e)
@@ -433,7 +448,7 @@ class SettingsRegistry:
         try:
             with open(path, "rb") as fh:
                 doc, err = tomllib.load(fh), None
-        except (OSError, tomllib.TOMLDecodeError) as e:
+        except (OSError, ValueError) as e:        # TOMLDecodeError and UnicodeDecodeError (a file that is not UTF-8) are ValueErrors
             doc, err = {}, f"{path}: {e}"
         self._repo_docs[name] = (stamp, doc, err)
         return doc, err

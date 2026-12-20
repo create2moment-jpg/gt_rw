@@ -30,8 +30,10 @@ export async function register(base) {
       const def = R.tabDef('mf_bridge');
       expect(def.section).toBe('training');
       expect(def.probe).toBe('/api/x/mf_bridge/status');
+      expect(def.probeKey).toBe('enabled');          // shown while switched on, also when Model Forensic is not found (the Setup card)
       const tr = R.navSections().find((/** @type {any} */ g) => g.section.id === 'training').tabs.map((/** @type {any} */ t) => t.id);
       expect(tr.indexOf('mf_bridge')).toBe(tr.indexOf('trainprobe') + 1);
+      expect(R.TAB_IDS.includes('mf_bridge')).toBe(true);                // Settings only renders an action whose tab is registered
       expect(R.TABS.filter((/** @type {any} */ t) => t.probe).map((/** @type {any} */ t) => t.id)).toEqual(['mf_bridge', 'storage']);
     });
   });
@@ -63,6 +65,8 @@ export async function register(base) {
       const none = L.statusView({ available: false, found: false, reason: 'no Model Forensic folder: set mf.path' });
       expect(none.usable).toBe(false);
       expect(none.lines[0]).toContain('set mf.path');
+      expect(none.lines.join('\n')).toContain('Choose the Model Forensic folder in Setup');
+      expect(L.statusView({ enabled: false, available: false }).headline).toContain('switched off');
       expect(L.statusView(null).usable).toBe(false);
     });
     it('job view: running with a step, finished, failed with the error, cancel only while active', () => {
@@ -169,8 +173,146 @@ export async function register(base) {
         expect(root.textContent).toContain('Model Forensic not found.');
         expect(root.textContent).toContain('set mf.path or GTDEBUG_MF_PATH');
         expect(button(root, 'Download')).toBe(undefined);
-        expect(root.querySelector('input')).toBeNull();
+        expect(root.querySelector('[data-role="setup"]') !== null).toBe(true);         // the Setup card is the fix
       });
+    });
+
+    /** A not-found status and a setup answer that follows what was saved. @param {{saves: any[], tests?: any[]}} rec */
+    function setupResponder(rec) {
+      let found = false;
+      const status = () => (found ? { ...STATUS, path: '/data/mf_x', source: 'setting mf.path' } : { enabled: true, found: false, available: false, runnable: false, reason: 'no Model Forensic folder: x', launch_allowed: true, bind_host: '127.0.0.1' });
+      const doc = () => ({ workspace: '/w/gt_rw', sibling: '/w/model_forensic_pipeline_v2', local_file: '/w/gt_rw/config/mf.local.toml', local: { path: found ? '/data/mf_x' : '', command: '', cache_dir: '' }, local_error: '',
+        locations: [{ what: 'sibling folder model_forensic_pipeline_v2', value: '/w/model_forensic_pipeline_v2', state: 'missing', used: false, overridden: false }], shadowed: {}, env: [{ name: 'MF_HOME', set: false, value: '', note: 'n' }],
+        candidates: found ? [{ id: 'folder_venv', label: 'the .venv of the MF folder', program: '/data/mf_x/.venv/bin/mf', exists: true, selected: false }] : [], candidates_for: '', cache_auto: { path: '/data/mf_x/.mf/artifacts', source: 'default .mf', exists: false },
+        cache_dir_exists: false, status: status(), launch_allowed: true, bind_host: '127.0.0.1' });
+      return (/** @type {string} */ u, /** @type {any} */ o) => {
+        if (u.endsWith('/status')) return jsonRes(status());
+        if (u.endsWith('/setup') && o && o.method === 'POST') { rec.saves.push(o.body); found = true; return jsonRes(doc()); }
+        if (u.endsWith('/setup')) return jsonRes(doc());
+        if (u.endsWith('/setup/test') && o && o.method === 'POST') { (rec.tests || []).push(o.body); return jsonRes({ ok: true, exit_code: 0, timed_out: false, elapsed_s: 1.2, output: 'Usage: mf [OPTIONS]', command: ['/data/mf_x/.venv/bin/mf'] }); }
+        if (u.endsWith('/setup/detect')) return jsonRes({ folders: [{ path: '/home/me/model_forensic_x', version: '1.0', current: false }], searched: ['/home/me'], timed_out: false, truncated: false });
+        if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
+        if (u.endsWith('/runs')) return jsonRes({ cache_dir: '', runs: [] });
+        return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
+      };
+    }
+
+    it('not found: the Setup card shows every place looked at, detects folders, saves a folder, then the tab is ready without a reload', async () => {
+      /** @type {{saves: any[], tests: any[]}} */ const rec = { saves: [], tests: [] };
+      await withTab(setupResponder(rec), async (root) => {
+        await wait(() => (root.textContent || '').includes('/w/model_forensic_pipeline_v2'));
+        expect(root.textContent).toContain('sibling folder model_forensic_pipeline_v2');
+        expect(root.textContent).toContain('missing');
+        button(root, 'Detect folders').click();
+        await wait(() => (root.textContent || '').includes('/home/me/model_forensic_x'));
+        const input = /** @type {HTMLInputElement} */ (root.querySelector('.mfb-pathin'));
+        input.value = '/data/mf_x';
+        button(root, 'Use this folder').click();
+        await wait(() => rec.saves.length === 1 && !!button(root, 'Download'));
+        expect(rec.saves).toEqual(['{"path":"/data/mf_x"}']);
+        expect(root.textContent).toContain('Model Forensic 1.0.0rc2 found.');
+        await wait(() => (root.textContent || '').includes('the .venv of the MF folder'));
+        button(root, 'Open setup')?.click();
+        await wait(() => !!root.querySelector('[data-role="setup"]'));
+        await wait(() => !!button(root, 'Test'));
+        button(root, 'Test').click();
+        await wait(() => (root.textContent || '').includes('Usage: mf [OPTIONS]'));
+        expect(rec.tests).toEqual(['{"command_id":"folder_venv"}']);
+        expect(root.textContent).toContain('Starts fine');
+      });
+    });
+
+    it('the command is only ever sent as a candidate id, never as text', async () => {
+      /** @type {{saves: any[]}} */ const rec = { saves: [] };
+      await withTab(setupResponder(rec), async (root) => {
+        await wait(() => !!root.querySelector('.mfb-pathin'));
+        /** @type {HTMLInputElement} */ (root.querySelector('.mfb-pathin')).value = '/data/mf_x';
+        button(root, 'Use this folder').click();
+        await wait(() => rec.saves.length === 1);
+        await wait(() => (root.textContent || '').includes('the .venv of the MF folder'));
+        button(root, 'Open setup')?.click();
+        await wait(() => Array.from(root.querySelectorAll('button')).some((b) => b.textContent === 'Use' && !b.disabled));
+        Array.from(root.querySelectorAll('button')).find((b) => b.textContent === 'Use' && !b.disabled)?.click();
+        await wait(() => rec.saves.length === 2);
+        expect(rec.saves[1]).toBe('{"command_id":"folder_venv"}');
+        expect(root.querySelector('input[aria-label="command"]')).toBeNull();
+      });
+    });
+
+    it('a LAN-bound backend: the reason and the exact shell step are shown and the actions are off', async () => {
+      await withTab((u) => {
+        if (u.endsWith('/status')) return jsonRes({ ...STATUS, launch_allowed: false, bind_host: '0.0.0.0' });
+        if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
+        if (u.endsWith('/runs')) return jsonRes({ cache_dir: '', runs: [] });
+        return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
+      }, async (root) => {
+        await wait(() => !!root.querySelector('[data-role="lan"]'));
+        expect(root.textContent).toContain('listens on 0.0.0.0');
+        expect(root.textContent).toContain('GTWB_ALLOW_LAUNCH=1');
+        expect(button(root, 'Download').disabled).toBe(true);
+      });
+    });
+
+    it('a program chosen in Setup must be confirmed: the full path is shown, Download is off until Confirm and allow', async () => {
+      /** @type {any[]} */ const confirms = [];
+      let confirmed = false;
+      await withTab((u, o) => {
+        if (u.endsWith('/status')) return jsonRes({ ...STATUS, needs_confirm: true, confirmed, program: '/data/mf_x/.venv/bin/mf' });
+        if (u.endsWith('/setup/confirm') && o && o.method === 'POST') { confirms.push(o.body); confirmed = true; return jsonRes({ local: {}, status: STATUS }); }
+        if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
+        if (u.endsWith('/runs')) return jsonRes({ cache_dir: '', runs: [] });
+        return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
+      }, async (root) => {
+        await wait(() => !!root.querySelector('[data-role="confirm"]'));
+        expect(root.textContent).toContain('/data/mf_x/.venv/bin/mf');
+        expect(button(root, 'Download').disabled).toBe(true);
+        expect(button(root, 'Check Azure sign-in').disabled).toBe(true);
+        button(root, 'Confirm and allow').click();
+        await wait(() => confirms.length === 1 && !root.querySelector('[data-role="confirm"]'));
+        expect(confirms).toEqual(['{}']);
+        expect(button(root, 'Download').disabled).toBe(false);
+      });
+      expect(L.confirmNeeded({ needs_confirm: true, confirmed: false, program: '/x' })).toBe('/x');
+      expect(L.confirmNeeded({ needs_confirm: true, confirmed: true, program: '/x' })).toBe('');
+      expect(L.confirmNeeded({ needs_confirm: false, program: '/x' })).toBe('');
+      expect(L.confirmNeeded(null)).toBe('');
+    });
+
+    it('an unreadable mf.local.toml offers to move it aside', async () => {
+      /** @type {string[]} */ const posts = [];
+      await withTab((u, o) => {
+        if (u.endsWith('/status')) return jsonRes({ enabled: true, found: false, available: false, reason: 'x', launch_allowed: true });
+        if (u.endsWith('/setup/repair') && o && o.method === 'POST') { posts.push(u); return jsonRes({ workspace: '/w', sibling: '/s', local_file: '/w/config/mf.local.toml', local: { path: '', command: '', cache_dir: '' }, local_error: '', locations: [], shadowed: {}, env: [], candidates: [], status: {} }); }
+        if (u.endsWith('/setup')) return jsonRes({ workspace: '/w', sibling: '/s', local_file: '/w/config/mf.local.toml', local: { path: '', command: '', cache_dir: '' }, local_error: '/w/config/mf.local.toml: UnicodeDecodeError: x', locations: [], shadowed: {}, env: [], candidates: [], status: {} });
+        return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
+      }, async (root) => {
+        await wait(() => !!button(root, 'Move the unreadable file aside'));
+        button(root, 'Move the unreadable file aside').click();
+        await wait(() => posts.length === 1);
+        expect(posts[0].endsWith('/setup/repair')).toBe(true);
+      });
+    });
+
+    it('a cache mismatch error offers one button that sets the download folder', async () => {
+      /** @type {any[]} */ const saves = [];
+      const job = { id: 'mf-3', run: 'ws1:r', state: 'failed', finished: true, step: 1, steps: ['configs'], elapsed_s: 3, summary: {}, log: [], log_total: 0,
+        error: 'Model Forensic downloaded to /other/art, but the bridge looks in /data/mf/.mf/artifacts: set mf.cache_dir to /other/art' };
+      await withTab((u, o) => {
+        if (u.endsWith('/status')) return jsonRes(STATUS);
+        if (u.endsWith('/setup') && o && o.method === 'POST') { saves.push(o.body); return jsonRes({ local: {}, status: STATUS }); }
+        if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
+        if (u.includes('/downloads/mf-3')) return jsonRes(job);
+        if (u.endsWith('/runs')) return jsonRes({ cache_dir: '', runs: [] });
+        return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
+      }, async (root) => {
+        await wait(() => !!button(root, 'Use /other/art as download folder'));
+        button(root, 'Use /other/art as download folder').click();
+        await wait(() => saves.length === 1);
+        expect(saves).toEqual(['{"cache_dir":"/other/art"}']);
+        await wait(() => (root.textContent || '').includes('Download folder set to /other/art'));
+      }, (ctx) => { ctx.tabState('mf_bridge').job = job; });
+      expect(L.cacheFixFromError(job.error)).toBe('/other/art');
+      expect(L.failureHint(job).kind).toBe('cache');
     });
 
     it('lists downloaded runs as text, and "Use for recompute" fills the launcher checkpoint and switches to Run Control', async () => {
@@ -331,7 +473,63 @@ export async function register(base) {
     });
   });
 
+  describe('model forensic failure hints and setup logic', () => {
+    it('each failure maps to a fix: cache, files, timeout, start, auth; nothing for success or cancel', () => {
+      const f = (/** @type {any} */ x) => L.failureHint({ finished: true, state: 'failed', log: [], ...x });
+      expect(f({ error: 'x: set mf.cache_dir to C:\\art\\mf' }).path).toBe('C:\\art\\mf');
+      expect(f({ error: 'the download finished but its files cannot be found: x' }).kind).toBe('files');
+      expect(f({ state: 'timeout', error: 'stopped after the time limit' }).kind).toBe('timeout');
+      expect(f({ error: 'could not start Model Forensic: No such file' }).kind).toBe('start');
+      const auth = f({ error: 'Model Forensic exited with code 2', log: ['error: DefaultAzureCredential failed to retrieve a token: please run az login'] });
+      expect(auth.kind).toBe('auth');
+      expect(auth.text).toContain('az login');
+      expect(f({ error: 'weird' }).kind).toBe('');
+      expect(L.failureHint({ finished: true, state: 'done' }).kind).toBe('');
+      expect(L.failureHint({ finished: true, state: 'cancelled', error: 'cancelled' }).kind).toBe('');
+      expect(L.failureHint(null).kind).toBe('');
+    });
+    it('the LAN message appears only when the backend says launch is not allowed', () => {
+      expect(L.lanView({ launch_allowed: true })).toBe('');
+      expect(L.lanView({})).toBe('');
+      expect(L.lanView({ launch_allowed: false, bind_host: '0.0.0.0' })).toContain('127.0.0.1');
+    });
+    it('location lines, shadow notes, command rows and test view', () => {
+      const setup = { locations: [{ what: 'a', value: '/x', state: 'ok', used: true }, { what: 'b', value: '', state: 'not set' }, { what: 'c', value: '/y', state: 'not an MF folder' }, { what: 'd', value: '/z', state: 'ok', overridden: true }],
+        shadowed: { path: 'GTWB_MF_PATH', cache_dir: 'GTWB_MF_CACHE_DIR' }, candidates: [{ id: 'path', label: 'mf on PATH', program: 'mf', exists: false }] };
+      const ll = L.locationLines(setup);
+      expect(ll.map((/** @type {any} */ x) => x.state)).toEqual(['used', 'not set', 'not an MF folder', 'ignored (a higher one is set)']);
+      expect(ll[1].text).toContain('(not set)');
+      expect(L.shadowText(setup)[0]).toContain('GTWB_MF_PATH overrides the path');
+      expect(L.shadowText(setup)[1]).toContain('cache dir');
+      expect(L.commandRows(setup)).toEqual([{ id: 'path', label: 'mf on PATH', program: 'mf', exists: false, selected: false }]);
+      expect(L.testView({ ok: true, elapsed_s: 1 }).kind).toBe('tp');
+      expect(L.testView({ ok: false, exit_code: 1 }).text).toContain('exit code 1');
+      expect(L.testView({ timed_out: true, elapsed_s: 30 }).text).toContain('30 s');
+    });
+    it('the API client posts only JSON bodies with ids and folders', async () => {
+      /** @type {any[]} */ const seen = [];
+      const api = new A.MfBridgeApi('', async (/** @type {string} */ u, /** @type {any} */ o) => { seen.push([u, o.method, o.body]); return jsonRes({}); });
+      await api.save({ path: '/p' });
+      await api.test('folder_venv');
+      await api.clear(['path']);
+      await api.doctor(true);
+      await api.setup('/f x');
+      expect(seen.map((x) => `${x[1]} ${x[0]} ${x[2] || ''}`)).toEqual(['POST /api/x/mf_bridge/setup {"path":"/p"}', 'POST /api/x/mf_bridge/setup/test {"command_id":"folder_venv"}',
+        'POST /api/x/mf_bridge/setup/clear {"keys":["path"]}', 'POST /api/x/mf_bridge/doctor {"live":true}', 'GET /api/x/mf_bridge/setup?folder=%2Ff%20x ']);
+    });
+  });
+
   describe('optional tab probe', () => {
+    it('a tab with probeKey enabled is shown when the add-on is on but not found, hidden when off', async () => {
+      const tabs = [{ id: 'mf_bridge', probe: '/p', probeKey: 'enabled' }];
+      const a = { style: { display: '' } };
+      const nav = { querySelector: () => a };
+      expect(await P.probeTabs(nav, tabs, { mode: 'api', _send: async () => ({ enabled: true, available: false, found: false }) })).toEqual(['mf_bridge']);
+      expect(a.style.display).toBe('');
+      expect(await P.probeTabs(nav, tabs, { mode: 'api', _send: async () => ({ enabled: false, available: false }) })).toEqual([]);
+      expect(a.style.display).toBe('none');
+      expect(await P.probeTabs(nav, tabs, { mode: 'api', _send: async () => ({ available: true }) })).toEqual([]);    // the named flag decides
+    });
     /** A nav with one probed button. @param {string} display */
     function fakeNav(display = '') {
       const btn = { style: { display } };
@@ -369,6 +567,11 @@ export async function register(base) {
   });
 
   describe('read-only settings', () => {
+    it('a row with an action says so and points to the button instead of the environment variable first', () => {
+      const note = SL.applyNote({ readonly: true, env_var: 'GTWB_MF_PATH', repo: { file: 'config/mf.local.toml', path: 'path' }, action: { tab: 'mf_bridge', label: 'Open Model Forensic setup' } });
+      expect(note).toContain('Open Model Forensic setup');
+      expect(note.indexOf('Open Model Forensic setup')).toBeLessThan(note.indexOf('GTWB_MF_PATH'));
+    });
     it('a read-only row says where to set it', () => {
       const note = SL.applyNote({ readonly: true, env_var: 'GTWB_MF_COMMAND', repo: { file: 'config/mf.local.toml', path: 'command' }, apply: 'live' });
       expect(note).toContain('Read-only here');
