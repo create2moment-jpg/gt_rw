@@ -383,7 +383,7 @@ export function mount(root, ctx) {
           h('select', { class: 'input mfb-ckpt', 'aria-label': `checkpoint of ${r.run}`, onchange: (/** @type {Event} */ e) => { ts.ckptChoice[r.run] = /** @type {HTMLSelectElement} */ (e.target).value; drawRuns(); } },
             ...r.checkpoints.map((/** @type {any} */ c) => h('option', { value: c.path, selected: c.path === r.selected }, ckptLabel(c))))),
           r.total > r.checkpoints.length ? h('span', { class: 'hint' }, ` (the first ${r.checkpoints.length} are listed)`) : null) : null,
-        h('div', null, h('span', { class: 'fb-label' }, 'checkpoint '), h('span', { class: 'mono mfb-path', 'data-role': 'ckpt-path' }, r.checkpointPath || r.checkpoint),
+        h('div', null, h('span', { class: 'fb-label' }, 'checkpoint '), h('span', { class: 'mono mfb-path', 'data-role': 'ckpt-path' }, r.checkpointShown || r.checkpoint),
           r.checkpointPath ? h('span', { class: 'hint' }, ` (${r.checkpoint})`) : null),
         ...r.configs.map((/** @type {any} */ c) => h('div', null, h('span', { class: 'fb-label' }, `config ${c.name} `), h('span', { class: 'mono mfb-path' }, c.path),
           ' ', h('button', { class: 'btn btn-ghost btn-sm', onclick: () => { copy(c.path); } }, 'Copy path'))),
@@ -394,7 +394,7 @@ export function mount(root, ctx) {
         h('div', { class: 'mfb-actions' },
           status.checkpoint_dir ? h('button', { class: 'btn btn-sm', 'data-role': 'export', disabled: !r.canUse || jobView(job).active || !!lanView(status), title: `Place the selected checkpoint in ${status.checkpoint_dir} as <run name>_<file>`, onclick: () => { startExport(r.run, r.checkpointPath, 'ask'); } }, 'Export to checkpoint folder') : null, ' ',
           h('button', { class: 'btn btn-sm btn-primary', disabled: !r.canUse, title: 'Put this checkpoint into Run Control ("Evaluate a checkpoint") and open it', onclick: () => { useForRecompute(r); } }, 'Use for recompute'),
-          ' ', h('button', { class: 'btn btn-sm', disabled: !r.canUse, onclick: () => { copy(r.checkpointPath); } }, 'Copy checkpoint path'))));
+          ' ', h('button', { class: 'btn btn-sm', disabled: !r.canUse, onclick: () => { copy(r.checkpointShown); } }, 'Copy checkpoint path'))));
     }
     return card('Downloaded runs', [box, runsDoc && runsDoc.truncated ? h('div', { class: 'hint', role: 'status', 'data-role': 'truncated' }, 'List truncated (time or size limit): not every run or checkpoint is shown. "Use for recompute" without a choice uses the run\'s default.') : null, note ? h('div', { class: 'hint', role: 'alert' }, note) : null],
       { subtitle: 'from the Model Forensic download folder', actions: [h('button', { class: 'btn btn-ghost btn-sm', onclick: () => { loadRuns(); } }, 'Refresh')] });

@@ -81,7 +81,9 @@ def _read_manifest(run_dir: Path, root: Path) -> dict | None:
 
 
 def _file(entry: Any, run_dir: Path, root: Path) -> dict | None:
-    """``{rel_path, path, size}`` of an existing file inside the cache, else None. Only ``rel_path`` is used."""
+    """``{rel_path, path, run_path, size}`` of an existing file inside the cache, else None. Only ``rel_path`` is used. ``path`` is resolved
+    (a stage file lies in the stage's uuid folder); ``run_path`` is the same file under the run's name (``<run>/stages/<stage>/...``), as
+    Model Forensic's download prints it: the one shown to the user."""
     rel = entry.get("rel_path") if isinstance(entry, dict) else None
     if not isinstance(rel, str) or not rel or len(rel) > 1024 or "\0" in rel:
         return None
@@ -94,7 +96,8 @@ def _file(entry: Any, run_dir: Path, root: Path) -> dict | None:
         size = full.stat().st_size
     except OSError:
         return None
-    return {"rel_path": rel.replace("\\", "/"), "path": str(full), "size": size, "mtime": _mtime(full)}
+    rel = rel.replace("\\", "/")
+    return {"rel_path": rel, "path": str(full), "run_path": os.path.normpath(run_dir / rel), "size": size, "mtime": _mtime(full)}
 
 
 def _not_relative(rel: str) -> bool:

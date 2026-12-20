@@ -132,6 +132,9 @@ def test_a_pipeline_runs_stage_folder_is_shown_under_the_run_name_with_the_uuid_
     r = rows[0]
     assert r["stages"] == [{"stage": "train", "folder": uuid, "backend": "viper"}]
     assert [c["name"] for c in r["checkpoints"]] == ["last.ckpt", "epoch=1-step=10.ckpt"] and r["checkpoints"][0]["stage"] == "train"
+    # shown as Model Forensic's download prints it: under the run's name, not the uuid folder (the resolved path stays for the actions)
+    assert r["checkpoints"][0]["run_path"] == os.path.normpath(named / "stages/train/stage_output/checkpoints/last.ckpt")
+    assert uuid in r["checkpoints"][0]["path"] and r["configs"][0]["run_path"] == os.path.normpath(named / "summaries/train/composed_config.yaml")
     # without the run that links to it, the uuid folder is listed on its own
     import shutil
     shutil.rmtree(named)

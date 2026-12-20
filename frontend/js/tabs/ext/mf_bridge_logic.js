@@ -298,7 +298,7 @@ export function runRows(doc, choices = {}) {
     const sel = pickCheckpoint(list, choices[String(r.run)]);
     return { ...rowOf(r), checkpoints: list, selected: sel ? sel.path : '', total: Math.max(list.length, Number(r.checkpoints_total) || 0),
       stages: (Array.isArray(r.stages) ? r.stages : []).map((/** @type {any} */ s) => ({ stage: String(s.stage), folder: String(s.folder) })),
-      checkpoint: sel ? `${sel.name} (${sizeText(sel.size)})` : 'none', checkpointPath: sel ? sel.path : '' };
+      checkpoint: sel ? `${sel.name} (${sizeText(sel.size)})` : 'none', checkpointPath: sel ? sel.path : '', checkpointShown: sel ? String(sel.run_path || sel.path) : '' };
   });
 }
 
@@ -308,7 +308,8 @@ function rowOf(r) {
     run: String(r.run),
     checkpoint: r.checkpoint ? `${String(r.checkpoint.rel_path).split('/').pop()} (${sizeText(r.checkpoint.size)})` : 'none',
     checkpointPath: r.checkpoint ? String(r.checkpoint.path) : '',
-    configs: (r.configs || []).map((/** @type {any} */ c) => ({ name: String(c.name), path: String(c.path) })),
+    checkpointShown: r.checkpoint ? String(r.checkpoint.run_path || r.checkpoint.path) : '',
+    configs: (r.configs || []).map((/** @type {any} */ c) => ({ name: String(c.name), path: String(c.run_path || c.path) })),
     updated: String(r.updated_at || '').slice(0, 16).replace('T', ' '),
     canUse: !!r.checkpoint,
   };
