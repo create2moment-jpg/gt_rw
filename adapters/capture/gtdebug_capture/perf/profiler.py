@@ -7,6 +7,7 @@ stderr line, and never reaches the capture (``strict=True`` re-raises, for tests
 """
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import functools
 import os
@@ -81,6 +82,8 @@ class Profiler:
         self._data_ms = 0.0
         self._in_iter = False
         self._iter_phase_s = 0.0
+        self._iter_skip_s = 0.0   # time of reading that kept nothing, reported by the data generators (skip())
+        self._skip_ms = 0.0
         self._io: list[float] = [0, 0, 0.0, 0]   # files, bytes, seconds, retries (cumulative)
         self._io_snap: list[float] = list(self._io)
         self._data_for_wall = 0.0
@@ -170,13 +173,20 @@ class Profiler:
     def count(self, key: str, n: float = 1) -> None:
         self._counters[key] = self._counters.get(key, 0.0) + n
 
+    @_safe
+    def skip(self, seconds: float) -> None:
+        """Time the data generator spent reading batches / frames that keep nothing (tails beyond --max_frames,
+        recordings not selected) inside the current ``next()``: recorded as the stage ``skip``, not as ``data``."""
+        if self._in_iter and seconds > 0:
+            self._iter_skip_s += seconds
+
     def instrument_iter(self, it: Iterable[Any]) -> Iterator[Any]:
         """Times each ``next()`` of the data generators as the data wait of the coming forward (phases the generator
         reports meanwhile are subtracted). The wait for the end of the data is the phase ``data_tail``."""
         iterator = iter(it)
         while True:
             t0 = self._clock()
-            self._in_iter, self._iter_phase_s = True, 0.0
+            self._in_iter, self._iter_phase_s, self._iter_skip_s = True, 0.0, 0.0
             try:
                 item = next(iterator)
             except StopIteration:
@@ -199,14 +209,18 @@ class Profiler:
         if last:
             self._rec({"t": "p", "name": "data_tail", "ms": wait_ms, "tags": {}})
         else:
-            self._data_ms = wait_ms
+            skip_ms = min(self._iter_skip_s * 1000.0, wait_ms)
+            self._skip_ms = skip_ms
+            self._data_ms = wait_ms - skip_ms
 
     # ------------------------------------------------------------------ per forward
     @_safe
     def begin_forward(self, idx: int, slots: int) -> None:
         self._cur = {"t": "f", "i": int(idx), "slots": int(slots), "ms": {"data": self._data_ms}}
-        self._data_for_wall = self._data_ms
-        self._data_ms = 0.0
+        if self._skip_ms > 0:
+            self._cur["ms"]["skip"] = self._skip_ms
+        self._data_for_wall = self._data_ms + self._skip_ms
+        self._data_ms = self._skip_ms = 0.0
         self._io_snap = list(self._io)
         self._t = self._t_begin = self._clock()
 
@@ -294,7 +308,8 @@ class Profiler:
 
             s = report.build(self._sink.dir)
             for line in s["console"]:
-                print(line, flush=True)
+                with contextlib.suppress(OSError):   # a dead log pipe must not lose the report
+                    print(line, flush=True)
             self._notes.append(f"performance report ({self.cfg.mode}): {self._sink.dir / 'report.html'}; verdict "
                                f"{s['verdict']['class']}")
         except Exception as e:

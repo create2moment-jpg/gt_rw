@@ -7,7 +7,7 @@ from typing import Any
 
 # stage -> class group. "other" (unattributed time inside a forward) belongs to no group.
 GROUPS: dict[str, tuple[str, ...]] = {
-    "data": ("data", "transfer"),
+    "data": ("data", "transfer", "skip"),   # skip = reading that kept nothing; its own item in the report
     "write": ("sink", "manifest_flush"),
     "cpu_postproc": ("extract", "frame_record", "explain", "cameras"),
     "forward": ("forward", "decode"),

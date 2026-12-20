@@ -9,6 +9,8 @@ CAP = "adapters/capture/gtdebug_capture/"
 STAGE_ACTIONS: dict[str, tuple[str, str]] = {
     "data": (CAP + "run_capture.py:iterate_batches / ordering.py:ordered_by_sequence",
              "loader wait: more --num_workers, the local mirror instead of remote data, check the ordering buffer"),
+    "skip": (CAP + "run_capture.py:iterate_slots / iterate_batches",
+             "reading frames that are not kept: lower --max_frames tails / select sequences / idle stop"),
     "transfer": (CAP + "run_capture.py:transfer", "host-to-GPU copy and the datamodule's batch hook"),
     "forward": ("reference model predict_step (not ours)",
                 "undetermined at L0: try --batch, a larger eval batch, or the L1 level once it exists"),

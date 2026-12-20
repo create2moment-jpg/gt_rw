@@ -406,6 +406,8 @@ Shares of steady-state wall time:
 
 ## 7. Benchmark harness
 
+> **Status (2026-12-20):** the 80/20 subset is built (P4a, fake-tested): `tools/bench/capture_bench.py` (axes `--batch`, `--workers`, `--level`, `--profile off|L0`; `--repeats`, `--warmup`, per-cell timeout, `--matrix` TOML, batch-blocker skips, bundle cleanup), aggregation and reports in `perfkit/bench.py` + `bench_render.py`, `commands/28_capture_bench.sh`, `features/profiling.md` "Batch-size bench". Not built from the sketch below: `--parallel`, `--data`, `--profile none|L1`, `--inject` (the `GTDEBUG_PERF_INJECT` environment variable passes through), `--py-spy`, `--nsys`. The tool has no remote-vs-local verdict rule: it records the settings and the docs say remote results are informational.
+
 ```
 python -B tools/bench/capture_bench.py --matrix tools/bench/capture_matrix.toml --config C --checkpoint X|--random_weights \
   --sequences A,B --max_frames 40 --warmup 3 --repeats 5 --profile none,off,L0,L1 --workers 0,6,12 --batch 1,8 \
@@ -521,7 +523,7 @@ A few lines each:
 | P1b | Lazy CUDA events; `FrameTimer` fed from events behind `--profile-events` | Within X % of `--profile-sync`; zero added syncs |
 | P2 | L1: hook brackets and wait split, ModuleTimer with the compiled-module rule, sampler, NVML; gpu and sync classes; head-only replay reports | Overhead ≤5 %; bit-identity with control; no recompiles; gpu and sync correct on injected cases |
 | P3 | L2: CUPTI window, auto-shrink, memory history, NVTX | Trace opens offline; bit-identity holds; trace stays under its size cap |
-| P4 | Bench matrix on local and mirrored data | At least 5 repeats; reproducible within the noise band |
+| P4 | Bench matrix on local and mirrored data | At least 5 repeats; reproducible within the noise band. **Status: 🟡 P4a built (batch x workers x level x profile, fake-tested, 2026-12-20); the A6000 run is W42** |
 | P5 | `ext/perf`, Profile tab (list, report, compare), What-if session reports | Frontend tests on a synthetic fixture; path validation |
 | P6 | MF bridge acquisition timing (`acquire.json` in the report) | **Blocked until the bridge exists** |
 

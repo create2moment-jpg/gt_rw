@@ -426,6 +426,10 @@ CATALOG: tuple[Command, ...] = (
                         "reference is not changed). 6 = training. More than 6 is outside training; fewer is a sensitivity "
                         "probe; more than the scans left after the latency cut changes nothing. The run is a what-if, "
                         "recorded in the manifest; a head-only re-run cannot change it"),
+             Param("EVAL_IDLE_STOP_BATCHES", "Idle stop (batches)", "int", "", advanced=True,
+                   help="stop reading data after this many batches in a row without a kept frame, once every selected "
+                        "recording was read and none is running (empty = 64, 0 = off). Ends a run whose selected "
+                        "recording is shorter than the frames asked for, instead of reading the rest of the split"),
              Param("EVAL_REFERENCE_METRICS", "Reference evaluator (nuScenes metrics)", "bool", "0", advanced=True,
                    when="EVAL_DATA!=scene",
                    help="also run the task's own DetectionMetric on the captured frames (mAP / NDS per class and per FOV "
@@ -504,6 +508,41 @@ CATALOG: tuple[Command, ...] = (
              Param("EVAL_CHECKPOINT_PATH", "Checkpoint", "file", "", advanced=True, role="checkpoint",
                    help="empty = the checkpoint of the full run (its sha256 must match)"),
              _P_PY, _P_HB), _GPU, "minutes", "detections"),
+    Command("capture_bench", "28_capture_bench.sh", "Batch-size bench", "Model evaluation (checkpoint)",
+            "Runs the capture at several batch sizes and data-worker counts (a few repeats each), reads the L0 profile of "
+            "every run and writes one table: frames per second, time per frame and per forward, the cost per frame by "
+            "stage, and a recommendation (artifacts/bench/<tag>/bench.md and bench.html). Use local data on a quiet GPU. "
+            "Cells the capture cannot batch are skipped with the reason.",
+            (Param("BENCH_CONFIG", "Config", "config", CONFIGS[0], choices=CONFIGS, role="config",
+                   help="ground-truth configs default to GT_CHECKPOINT_PATH, others to TRIFOCAL_CHECKPOINT_PATH"),
+             Param("BENCH_CHECKPOINT_PATH", "Checkpoint", "file", "", role="checkpoint",
+                   help="empty = TRIFOCAL_CHECKPOINT_PATH / GT_CHECKPOINT_PATH from env.local.sh, by config"),
+             Param("BENCH_BATCH", "Batch sizes", "sequences", "1,2,4,8", help="frames per model forward, comma-separated"),
+             Param("BENCH_WORKERS", "Data workers", "sequences", "0,6", help="DataLoader workers, comma-separated"),
+             Param("BENCH_FRAMES", "Frames per sequence", "int", "40",
+                   help="per sequence: a run reads sequences x frames. Too few leave too few steady forwards (cells with "
+                        "fewer than 5 are not recommended)"),
+             Param("BENCH_REPEATS", "Repeats per cell", "int", "3", help="3 or more: the spread and the noise band need them"),
+             Param("BENCH_SEQUENCES", "Sequences", "sequences", "",
+                   help="a number (the first N) or comma-separated names; each batch slot is one sequence, so use at least "
+                        "the largest batch. Empty = as many as the largest batch"),
+             Param("BENCH_SPLIT", "Split", "split", "TEST", choices=SPLITS, help="local test data: TINY_VAL"),
+             Param("BENCH_LEVEL", "Capture level", "choice", "minimal", choices=("minimal", "standard", "detailed"),
+                   advanced=True, help="explain, recorder and patches cannot batch"),
+             Param("BENCH_PROFILE", "Profile", "choice", "L0", choices=("L0", "off", "off,L0"), advanced=True,
+                   help="off,L0 also measures the profiler's own cost (process time)"),
+             Param("BENCH_RANDOM_WEIGHTS", "Random weights (no checkpoint)", "bool", "0", advanced=True,
+                   help="plumbing only"),
+             Param("BENCH_DEVICE", "Device", "choice", "cuda", choices=("cuda", "cpu"), advanced=True),
+             Param("BENCH_TIMEOUT_S", "Timeout per run (seconds)", "int", "", advanced=True,
+                   help="a run that takes longer is killed and the cell is recorded as failed; empty = 60 + 15 x "
+                        "sequences x frames (at least 1800)"),
+             Param("BENCH_TAG", "Name of the bench", "name", "", advanced=True, help="empty = bench_<time>"),
+             Param("BENCH_KEEP_BUNDLES", "Keep the bundles' data", "bool", "0", advanced=True,
+                   help="default: only profile/ and manifest.json of each run stay"),
+             Param("LOCAL_DATA_ROOT", "Local data root", "dir", "", advanced=True, role="data_root",
+                   help="replaces the config's local_dataset_basepath"),
+             _P_PY, _P_HB), _GPU, "cells x repeats x (sequences x frames x seconds per frame)"),
     Command("validate", "24_validate.sh", "Validate a checkpoint", "Model validation (checkpoint)",
             "Validation stages with EITHER a config (any config of config_collection.py, its data and split) OR a "
             "preset (a fixed set-up: trifocal / GT, remote / local). A preset sets config, data and split itself, "

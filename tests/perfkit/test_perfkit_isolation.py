@@ -19,3 +19,8 @@ def test_perfkit_imports_only_the_stdlib_and_itself():
                 mods = [(n.module or "").split(".")[0]]
             for m in mods:
                 assert m in std or m == "perfkit", f"{f.name}: imports {m}"
+
+
+def test_the_bench_modules_are_part_of_the_checked_package():
+    names = {f.name for f in PKG.glob("*.py")}
+    assert {"bench.py", "bench_render.py"} <= names      # scanned by the test above: stdlib + perfkit only

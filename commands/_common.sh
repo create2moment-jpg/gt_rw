@@ -263,6 +263,17 @@ export_or_reuse() {
   fi
 }
 
+# capture_pythonpath REF: PYTHONPATH of a capture: the environment's, the reference's source folders and the adapters
+# (used by capture() and by the commands that start captures themselves, e.g. 28_capture_bench.sh)
+capture_pythonpath() {
+  _cp="${PYTHONPATH:-}"
+  for _s in xtorch_usecases/src xtorch/src xtorch_common/src xtorch_extensions/src xcontract/src xusecases/src \
+            loomy/src loomy_usecases/src evil/src; do
+    if [ -d "$1/$_s" ]; then _cp="${_cp:+$_cp:}$1/$_s"; fi
+  done
+  printf '%s\n' "$_cp:$WS/adapters/capture:$WS/adapters/live:$WS/adapters/perfkit"
+}
+
 # same PYTHONPATH the validator gives its children: the reference */src packages + the workspace adapters
 capture() {
   _ref="$(reference_path)"
@@ -270,12 +281,7 @@ capture() {
     echo "$(basename "$0"): set the reference path (config/reference_project.local.toml or GTDEBUG_REFERENCE_PATH)" >&2
     exit 2
   fi
-  _pp="${PYTHONPATH:-}"
-  for _s in xtorch_usecases/src xtorch/src xtorch_common/src xtorch_extensions/src xcontract/src xusecases/src \
-            loomy/src loomy_usecases/src evil/src; do
-    if [ -d "$_ref/$_s" ]; then _pp="${_pp:+$_pp:}$_ref/$_s"; fi
-  done
-  _pp="$_pp:$WS/adapters/capture:$WS/adapters/live:$WS/adapters/perfkit"
+  _pp="$(capture_pythonpath "$_ref")"
   start_run
   # the bundle stays in artifacts/runs/<run id> (the workbench lists it there); the run folder links to it
   _rid=""

@@ -42,11 +42,15 @@ from __future__ import annotations
 import argparse
 import contextlib
 import datetime as dt
+import functools
 import hashlib
 import json
+import logging
 import os
 import re
+import signal
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -109,6 +113,17 @@ def _radar_guard(fn: Any, *a: Any) -> None:
         raise SystemExit(str(e)) from e
 
 
+def non_negative_int(text: str) -> int:
+    """argparse type: a whole number >= 0."""
+    try:
+        v = int(text)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number") from e
+    if v < 0:
+        raise argparse.ArgumentTypeError(f"{v} is negative (0 = off)")
+    return v
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="gtdebug_capture.run_capture", description=__doc__.split("\n")[0])
     p.add_argument("--config_name", default=DEFAULT_CONFIG,
@@ -141,6 +156,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--max-wall-s", "--max_wall_s", dest="max_wall_s", type=float, default=None,
                    help="wall-clock cap in seconds: stop cleanly before the next frame once exceeded; the bundle "
                         "is finalized with the frames so far and a note (W31 guard)")
+    p.add_argument("--idle-stop-batches", "--idle_stop_batches", dest="idle_stop_batches", type=non_negative_int,
+                   default=DEFAULT_IDLE_STOP_BATCHES,
+                   help="stop reading data when every wanted recording was seen, none is running in a batch slot and no "
+                        "frame was kept for this many batches in a row (frames with --batch 1; 0 = never). Needed "
+                        "when a wanted recording is shorter than --max_frames: the loader would otherwise read the "
+                        "whole rest of the split for nothing. The bundle gets a note when this stops the run")
     p.add_argument("--level", choices=(*LEVELS, EXPLAIN_LEVEL), default="standard",
                    help="explain = detailed + every --explain-* flag (schema 1.3)")
     g = p.add_argument_group("explain (schema 1.3, docs/architecture/EXPLAIN_DESIGN.md §2)")
@@ -541,6 +562,422 @@ def setup_determinism(config: Any, deterministic: bool) -> None:
         torch.backends.cudnn.benchmark = bool(getattr(config.trainer, "benchmark", False))
 
 
+STATUS_EVERY_S = 30.0
+STALL_S = 60.0
+STALL_BATCHES = 32
+
+
+def short_id(name: str) -> str:
+    """Last 14 characters of a recording name (the distinguishing end of a long path-like id)."""
+    return name if len(name) <= 14 else "~" + name[-13:]
+
+
+def slots_text(state: dict) -> str:
+    """Per batch slot: <recording short id>/<piece> (piece 1 = the main sequence), '-' when the slot is empty."""
+    cells = []
+    for b in sorted(state["slot_part"]):
+        part = state["slot_part"][b]
+        if part is None:
+            cells.append("-")
+            continue
+        m = PART_RE.match(part)
+        cells.append(f"{short_id(m.group(1) if m else part)}/{m.group(2) if m else 1}")
+    return " ".join(cells) or "-"
+
+
+def vram_text() -> str:
+    """'VRAM alloc/reserved' when CUDA is already initialised (never initialises it), else ''."""
+    torch = sys.modules.get("torch")
+    try:
+        if torch is not None and torch.cuda.is_initialized() and torch.cuda.is_available():
+            return (f" | VRAM {torch.cuda.memory_allocated() / 2**30:.1f}/"
+                    f"{torch.cuda.memory_reserved() / 2**30:.1f} GB")
+    except Exception:   # a diagnostics line must never end the run
+        return ""
+    return ""
+
+
+def shortfalls(rec_kept: dict, wanted: list[str], max_frames: int | None,
+               running: set[str] | frozenset[str] = frozenset()) -> list[tuple[str, int]]:
+    """(recording, frames kept) of the wanted recordings that did not reach --max_frames (pure). Recordings that
+    still run in a batch slot are left out: they are not over yet."""
+    if max_frames is None:
+        return []
+    return [(r, rec_kept.get(r, 0)) for r in wanted if r not in running and rec_kept.get(r, 0) < max_frames]
+
+
+def drops_of(drops: dict[str, int] | None, rec: str) -> int:
+    """Frames Loomy reported dropped from recording ``rec`` (exact name; else a prefix match either way)."""
+    if not drops:
+        return 0
+    if rec in drops:
+        return drops[rec]
+    return sum(n for d, n in drops.items() if d.startswith(rec) or rec.startswith(d))
+
+
+def shortfall_text(kept: int, planned: int | None, shorts: list[tuple[str, int]], max_frames: int | None,
+                   limit: int = 5, drops: dict[str, int] | None = None) -> str:
+    """'292/300 frames: recording X had only 22 frames (short by 8 of --max_frames 30); ...' ('' without any)."""
+    if not shorts or max_frames is None:
+        return ""
+    head = f"{kept}/{planned} frames: " if planned is not None else f"{kept} frames: "
+    def one(r: str, n: int) -> str:
+        d = drops_of(drops, r)
+        extra = f"; Loomy reported {d} dropped frames of this recording" if d else ""
+        if n:
+            return f"recording {short_id(r)} had only {n} frames (short by {max_frames - n} of --max_frames {max_frames}{extra})"
+        return f"recording {short_id(r)} gave no frame (short by {max_frames}{extra})"
+
+    parts = [one(r, n) for r, n in shorts[:limit]]
+    more = f"; and {len(shorts) - limit} more" if len(shorts) > limit else ""
+    return head + "; ".join(parts) + more
+
+
+def status_line(c: dict, slots: str, done: int, wanted: int | None, elapsed_s: float, vram: str = "",
+                short: str = "", dropped: int = 0) -> str:
+    """The periodic [status] line (c: read / kept / not_selected / padded / beyond counters)."""
+    fps = c["kept"] / elapsed_s if elapsed_s > 0 else 0.0
+    w = f"{done}/{wanted}" if wanted is not None else "-"
+    return (f"[status] read {c['read']} frames (kept {c['kept']}, not selected {c['not_selected']}, "
+            f"padded {c['padded']}, beyond max_frames {c['beyond']}) | slots: {slots} | wanted recordings: "
+            f"done {w} | fps (kept) {fps:.2f}{vram}" + (f" | Loomy reported {dropped} dropped frames" if dropped else "")
+            + (f" | short: {short}" if short else ""))
+
+
+def status_now(c: dict, slots: str, done: int, wanted: int | None, t0: float, short: Any = None,
+               dropped: Any = None) -> str:
+    """status_line with the elapsed time, VRAM, shortfalls and loader drops read now (called only when due)."""
+    return status_line(c, slots, done, wanted, time.monotonic() - t0, vram_text(), short() if short else "",
+                       dropped() if dropped else 0)
+
+
+def slots_status(state: dict, args: Any, keep_names: set[str] | None, keep_count: int | None, wanted: int | None,
+                 t0: float, short: Any = None, dropped: Any = None) -> str:
+    chosen = set(state["seen"][:keep_count]) if keep_count is not None else set(keep_names or ())
+    n_done = len({r for r in chosen if recording_done(state, args, r)})
+    return status_now(slot_counts(state), slots_text(state), n_done, wanted, t0, short, dropped)
+
+
+def stall_why(all_seen: bool, running: bool, idle_k: int) -> str:
+    """Why nothing is kept right now (pure)."""
+    if all_seen and not running:
+        stop = (f"the idle stop triggers after {idle_k} batches" if idle_k > 0
+                else "the idle stop is off (--idle-stop-batches 0)")
+        return f"all wanted recordings seen, none in a slot: reading the rest of the split; {stop}"
+    if running:
+        return ("a wanted recording is running in a slot but its frames are not kept (beyond --max_frames, or "
+                "--max_total_frames reached)")
+    return "waiting for the next wanted recording to come up in the loader order"
+
+
+STOP_REASONS = ("max_frames reached", "total frame cap", "idle stop", "wall cap", "end of data", "stopped by user",
+                "failed")
+
+
+def stop_reason(args: Any, exc_type: Any = None) -> str:
+    """Why the run ended (one of STOP_REASONS)."""
+    if getattr(args, "user_stopped", False) or (exc_type is not None and issubclass(exc_type, KeyboardInterrupt)):
+        return "stopped by user"
+    if exc_type is not None:
+        return "failed"
+    if getattr(args, "idle_stopped", None):
+        return "idle stop"
+    if getattr(args, "wall_capped_s", None) is not None:
+        return "wall cap"
+    if getattr(args, "total_capped", False):
+        return "total frame cap"
+    if getattr(args, "finished_early", False):
+        return "max_frames reached"
+    return "end of data"
+
+
+NO_DROP_COUNT = "loader drop count not available with data workers (the warning is logged in the worker processes)"
+
+
+def summary_line(c: dict, reason: str, wall_s: float, short: str = "", dropped: int = 0,
+                 drops_note_text: str = "") -> str:
+    return (f"[summary] read {c['read']} frames: kept {c['kept']}, not selected {c['not_selected']}, padded "
+            f"{c['padded']}, beyond max_frames {c['beyond']} | stop reason: {reason} | wall {wall_s:.1f} s"
+            + (f" | Loomy reported {dropped} dropped frames" if dropped else "")
+            + (f" | {drops_note_text}" if drops_note_text else "") + (f" | {short}" if short else ""))
+
+
+def slots_shortfall_text(state: dict, keep_names: set[str] | None, keep_count: int | None, planned: int | None,
+                         max_frames: int | None, final: bool, args: Any = None) -> str:
+    """Shortfall text of the batched read; while running only recordings no slot holds are listed. Empty when the
+    run ended on --max_total_frames (the missing frames are then by design)."""
+    if getattr(args, "total_capped", False):
+        return ""
+    wanted = list(state["seen"][:keep_count]) if keep_count is not None else sorted(keep_names or ())
+    running = set() if final else {r for r in state["slot_rec"].values() if r}
+    drops = getattr(getattr(args, "loomy_drops", None), "counts", None)
+    return shortfall_text(state["total"], planned, shortfalls(state["rec_kept"], wanted, max_frames, running),
+                          max_frames, drops=drops)
+
+
+class Diag:
+    """Minimal built-in diagnostics of the data read (stdout lines only, independent of --profile; injectable clock).
+
+    ``tick`` returns the lines due now: a [status] line every ``every_s``, and ONE ``WARNING [stall]`` per stall
+    episode (no frame kept for ``stall_s`` s or ``stall_batches`` batches; the episode ends with the next kept frame)
+    or per batch that came after a loader gap of ``stall_s`` s."""
+
+    def __init__(self, every_s: float = STATUS_EVERY_S, stall_s: float = STALL_S,
+                 stall_batches: int = STALL_BATCHES, now: float | None = None) -> None:
+        t = time.monotonic() if now is None else now
+        self.every_s, self.stall_s, self.stall_batches = every_s, stall_s, stall_batches
+        self.t0 = self.last_status = self.last_kept_t = self.resumed_t = t
+        self.started = False   # the stall clocks start at the first batch, not at the data setup
+        self.kept = 0
+        self.idle_batches = 0
+        self.stalled = False
+        self.counts: dict = {"read": 0, "kept": 0, "not_selected": 0, "padded": 0, "beyond": 0}
+
+    def resumed(self, now: float | None = None) -> None:
+        """Call when the loop asks the loader for the next batch (so model time is not counted as loader time)."""
+        self.resumed_t = time.monotonic() if now is None else now
+
+    def tick(self, kept_total: int, status_fn: Any, why_fn: Any, now: float | None = None,
+             busy: bool = False) -> list[str]:
+        """``busy``: a wanted recording is running (its frames beyond the budget are expected): not a stall."""
+        t = time.monotonic() if now is None else now
+        lines: list[str] = []
+        if not self.started:
+            self.started = True
+            self.last_kept_t = self.last_status = self.resumed_t = t
+        gap = t - self.resumed_t
+        if gap >= self.stall_s:
+            lines.append(f"WARNING [stall] the loader produced no batch for {gap:.0f} s")
+        if kept_total != self.kept:
+            self.kept, self.last_kept_t, self.idle_batches, self.stalled = kept_total, t, 0, False
+        elif busy:
+            self.last_kept_t, self.idle_batches = t, 0
+        else:
+            self.idle_batches += 1
+        if not self.stalled and (t - self.last_kept_t >= self.stall_s or self.idle_batches >= self.stall_batches):
+            self.stalled = True
+            lines.append(f"WARNING [stall] no frame kept for {t - self.last_kept_t:.0f} s / {self.idle_batches} "
+                         f"batches: {why_fn()}")
+        if t - self.last_status >= self.every_s:
+            self.last_status = t
+            lines.append(status_fn())
+        return lines
+
+
+DEFAULT_IDLE_STOP_BATCHES = 64
+SKIP_REPORT_S = 30.0
+
+
+def skip_line(skipped: int) -> str:
+    """The progress line while data is read and nothing is kept."""
+    return (f"reading data, nothing to keep for the selected sequences: {skipped} frames skipped since the last "
+            "kept frame")
+
+
+class SkipHeartbeat:
+    """Throttle for skip_line: ``due(now)`` is True at most once per ``every_s`` seconds (injectable clock)."""
+
+    def __init__(self, every_s: float = SKIP_REPORT_S, now: float | None = None) -> None:
+        self.every_s = every_s
+        self.last = time.monotonic() if now is None else now
+
+    def due(self, now: float | None = None) -> bool:
+        t = time.monotonic() if now is None else now
+        if t - self.last >= self.every_s:
+            self.last = t
+            return True
+        return False
+
+    def reset(self, now: float | None = None) -> None:
+        self.last = time.monotonic() if now is None else now
+
+
+def idle_stop_ready(idle: int, k: int, all_wanted_seen: bool, wanted_running: bool) -> bool:
+    """Idle stop (pure): K > 0, K batches in a row without a kept frame, every wanted recording seen and none of
+    them running in a batch slot. Conservative: a late piece of a wanted recording after K idle batches is not
+    expected (the loader streams a recording's pieces together)."""
+    return k > 0 and idle >= k and all_wanted_seen and not wanted_running
+
+
+def idle_stop_note(args: Any) -> str | None:
+    """Bundle note when the capture stopped by idleness (None otherwise)."""
+    info = getattr(args, "idle_stopped", None)
+    if not info:
+        return None
+    return (f"stopped by idleness (--idle-stop-batches {info['k']}): every selected recording had been read, none "
+            f"was running and no frame was kept for {info['k']} consecutive batches ({info['skipped']} frames "
+            f"skipped); the bundle holds all frames kept until then. A selected recording shorter than --max_frames "
+            "or with frames dropped from the recording ends the run this way; raise --idle-stop-batches (0 = off) "
+            "when pieces of a selected recording are expected later in the data")
+
+
+def shortfall_note(args: Any) -> str | None:
+    """Information-only bundle note: selected recordings that gave fewer frames than --max_frames (frames can be
+    dropped from a recording or skipped in inference; not an error, the exit code is unchanged)."""
+    diag = getattr(args, "run_diag", None)
+    if getattr(args, "total_capped", False):
+        return None
+    text = diag[2]() if diag is not None else ""
+    return f"info: {text}" if text else None
+
+
+def stopped_note(args: Any) -> str | None:
+    """Bundle note when the capture was stopped by the user (SIGINT / SIGTERM; None otherwise)."""
+    if not getattr(args, "user_stopped", False):
+        return None
+    return ("stopped by the user (Stop in Run Control / SIGTERM / Ctrl-C): the bundle holds the frames captured "
+            "until then")
+
+
+def install_stop_handler(args: Any, signal_mod: Any = signal) -> dict[int, Any]:
+    """SIGTERM -> KeyboardInterrupt in the main thread, so the capture's ``finally`` finalizes the bundle (Run
+    Control's Stop sends SIGINT, then SIGTERM, to the group). Idempotent: a second signal only sets the flag.
+    Returns the previous handlers {signum: handler} to restore (empty when not in the main thread)."""
+    if threading.current_thread() is not threading.main_thread():
+        return {}
+
+    def _on_term(_sig: int, _frame: Any) -> None:
+        already = bool(getattr(args, "user_stopped", False))
+        args.user_stopped = True
+        if not already:
+            raise KeyboardInterrupt
+
+    return {signal_mod.SIGTERM: signal_mod.signal(signal_mod.SIGTERM, _on_term),
+            signal_mod.SIGINT: signal_mod.getsignal(signal_mod.SIGINT)}
+
+
+def flag_only_handlers(args: Any, signal_mod: Any = signal) -> None:
+    """While the capture finalizes, SIGINT / SIGTERM only set the stop flag (they must not cut the finalize)."""
+    if threading.current_thread() is not threading.main_thread():
+        return
+
+    def _flag(_sig: int, _frame: Any) -> None:
+        args.user_stopped = True
+
+    for sig in (signal_mod.SIGINT, signal_mod.SIGTERM):
+        signal_mod.signal(sig, _flag)
+
+
+def restore_handlers(old: dict[int, Any], signal_mod: Any = signal) -> None:
+    for sig, h in old.items():
+        if h is not None:
+            signal_mod.signal(sig, h)
+
+
+def safe_print(*a: Any, **k: Any) -> None:
+    """print that never raises (a dead log pipe after Stop must not cut the finalize)."""
+    with contextlib.suppress(OSError, ValueError):
+        print(*a, **k)
+
+
+def safe_progress(msg: str) -> None:
+    with contextlib.suppress(OSError, ValueError):
+        progress(msg)
+
+
+DROP_LOGGER = "xtorch_extensions.datasets.loomy.iterator"
+DROP_RE = re.compile(r"^(\d+) frames were dropped out of the recording \((.*)\)$", re.S)
+
+
+class LoomyDropWatch(logging.Handler):
+    """Read-only listener on the Loomy iterator's logger: counts the frames it reports as dropped per recording
+    (message format of the reference iterator.py: "<N> frames were dropped out of the recording (<name>)"; it warns
+    only when the drops are at least half of the grabber's frames). It must not change what the console shows: when
+    the logger had no handler before (the warning reached stderr through logging.lastResort), each record is handed
+    to lastResort again."""
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.WARNING)
+        self.counts: dict[str, int] = {}
+        self.passthrough = False
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            m = DROP_RE.match(record.getMessage())
+            if m:
+                self.counts[m.group(2)] = self.counts.get(m.group(2), 0) + int(m.group(1))
+            if self.passthrough and logging.lastResort is not None and not self._others(record):
+                logging.lastResort.handle(record)
+        except Exception:   # a diagnostics listener never disturbs the logging call
+            return
+
+    def _others(self, record: logging.LogRecord) -> bool:
+        """Another handler would show this record now (e.g. root logging configured after attach): then lastResort
+        must stay silent, as without this listener. Decided per record."""
+        c: logging.Logger | None = logging.getLogger(record.name)
+        while c is not None:
+            if any(h is not self and record.levelno >= h.level for h in c.handlers):
+                return True
+            if not c.propagate:
+                return False
+            c = c.parent
+        return False
+
+    @property
+    def total(self) -> int:
+        return sum(self.counts.values())
+
+    def attach(self) -> None:
+        logger = logging.getLogger(DROP_LOGGER)
+        self.passthrough = not logger.hasHandlers()
+        logger.addHandler(self)
+
+    def detach(self) -> None:
+        logging.getLogger(DROP_LOGGER).removeHandler(self)
+
+
+def drops_total(args: Any) -> int:
+    w = getattr(args, "loomy_drops", None)
+    return int(w.total) if w is not None else 0
+
+
+def end_text(args: Any, exc_type: Any = None) -> str:
+    """The [summary] line text ('' without a data read)."""
+    run_diag = getattr(args, "run_diag", None)
+    if run_diag is None:
+        return ""
+    short = "" if getattr(args, "total_capped", False) else run_diag[2]()
+    return summary_line(run_diag[0](), stop_reason(args, exc_type), time.monotonic() - run_diag[1].t0, short,
+                        drops_total(args), NO_DROP_COUNT if getattr(args, "drops_unavailable", False) else "")
+
+
+def end_summary(args: Any, exc_type: Any = None) -> None:
+    """Print the [summary] line (never raises)."""
+    with contextlib.suppress(Exception):
+        text = end_text(args, exc_type)
+        if text:
+            safe_progress(text)
+
+
+def frame_shuffled(config: Any) -> bool:
+    """True when the Loomy data config shuffles at FRAME level (read defensively; recordings are then interleaved)."""
+    with contextlib.suppress(Exception):
+        v = getattr(getattr(config, "loomy_data_config", None), "shuffle_level", None)
+        return v is not None and str(getattr(v, "value", v)).lower() == "frame"
+    return False
+
+
+def idle_disabled_note(args: Any) -> str | None:
+    return getattr(args, "idle_disabled_note", None)
+
+
+def disable_idle_on_shuffle(config: Any, args: Any) -> int:
+    """The idle stop assumes recordings arrive one after the other: off for FRAME shuffling. Returns K in force."""
+    k = int(getattr(args, "idle_stop_batches", 0) or 0)
+    if k > 0 and frame_shuffled(config):
+        args.idle_disabled_note = ("idle stop disabled: the Loomy data config shuffles at FRAME level, frames of "
+                                   "a selected recording can come at any time")
+        args.idle_stop_batches = 0
+        progress(args.idle_disabled_note)
+        return 0
+    return k
+
+
+def names_finished(keep_names: set[str] | None, per_seq: dict[str, int], max_frames: int | None) -> bool:
+    """Batch 1: every selected sequence (given by name) has its --max_frames frames."""
+    return bool(keep_names) and max_frames is not None and all(per_seq.get(n, 0) >= max_frames for n in keep_names)
+
+
 def iterate_batches(config: Any, args: argparse.Namespace):
     """Yield (seq_name, source_frame_idx, batch) in loader order, applying sequence/frame filters."""
     if scene_source.is_scene(args):   # raw recordings: one datamodule per scene (scene_source.py)
@@ -571,6 +1008,26 @@ def iterate_batches(config: Any, args: argparse.Namespace):
     seen: list[str] = []
     per_seq: dict[str, int] = {}
     total = 0
+    idle = 0
+    skipped = 0
+    skip_hb = SkipHeartbeat()
+    diag = Diag()
+    cnt = {"read": 0, "kept": 0, "not_selected": 0, "padded": 0, "beyond": 0}
+    wanted_n = len(keep_names) if keep_names is not None else keep_count
+    planned_b1 = plan_total(wanted_n, args.max_frames, getattr(args, "max_total_frames", None))
+
+    def short_text(running: frozenset[str] = frozenset()) -> str:
+        wanted = sorted(keep_names) if keep_names is not None else seen[:keep_count or 0]
+        if getattr(args, "total_capped", False):
+            return ""
+        return shortfall_text(cnt["kept"], planned_b1, shortfalls(per_seq, wanted, args.max_frames, running),
+                              args.max_frames, drops=getattr(getattr(args, "loomy_drops", None), "counts", None))
+
+    args.run_diag = (functools.partial(dict, cnt), diag, short_text)
+    idle_k = disable_idle_on_shuffle(config, args)
+    drops_now = functools.partial(drops_total, args)
+    t_mark = time.monotonic()
+    first_batch = True
     cap = getattr(args, "max_wall_s", None)
     t_start = time.monotonic()
     n_seq = keep_count if keep_count is not None else (len(keep_names) if keep_names is not None else None)
@@ -591,6 +1048,8 @@ def iterate_batches(config: Any, args: argparse.Namespace):
                                      on_note=progress)
     try:
         for batch in prepare_batches(dm, loader):
+            if first_batch:   # worker start-up and the first read are data wait, not skip
+                t_mark, first_batch = time.monotonic(), False
             if wall_cap_reached(t_start, cap):
                 args.wall_capped_s = round(time.monotonic() - t_start, 1)
                 print(f"--max-wall-s {cap:g}: stopping after {total} frames ({args.wall_capped_s} s)", flush=True)
@@ -599,24 +1058,62 @@ def iterate_batches(config: Any, args: argparse.Namespace):
             seq_name = str(meta.sequence_name[0])
             frame_idx = int(meta.frame_idx[0])
             prof.count("frames.read")
+            cnt["read"] += 1
             if seq_name not in seen:
                 seen.append(seq_name)
             if keep_names is not None and seq_name not in keep_names:
                 prof.count("frames.discarded.sequence_not_selected")
-                continue
-            if keep_count is not None and seen.index(seq_name) >= keep_count:
+                cnt["not_selected"] += 1
+                wanted_here = False
+            elif keep_count is not None and seen.index(seq_name) >= keep_count:
                 if len(seen) > keep_count and all(per_seq.get(s, 0) >= (args.max_frames or 1 << 62)
                                                   for s in seen[:keep_count]):
                     prof.count("frames.discarded.after_last_selected_sequence")
+                    args.finished_early = True
                     break
                 prof.count("frames.discarded.sequence_not_selected")
-                continue
-            # frames must stay contiguous from the sequence start (temporal state); stop a sequence after N frames
-            if args.max_frames is not None and per_seq.get(seq_name, 0) >= args.max_frames:
+                cnt["not_selected"] += 1
+                wanted_here = False
+            elif args.max_frames is not None and per_seq.get(seq_name, 0) >= args.max_frames:
+                # frames must stay contiguous from the sequence start (temporal state); stop a sequence after N frames
                 prof.count("frames.discarded.over_max_frames")
+                cnt["beyond"] += 1
+                wanted_here = True
+            else:
+                wanted_here = None   # kept
+            all_seen = (keep_names <= set(seen)) if keep_names is not None else (
+                keep_count is not None and len(seen) >= keep_count)
+            here = f"{short_id(seq_name)}/1"
+            n_done = sum(1 for q in (keep_names if keep_names is not None else seen[:keep_count or 0])
+                         if per_seq.get(q, 0) >= (args.max_frames or 1 << 62))
+            running = wanted_here is True
+            for line in diag.tick(total, functools.partial(status_now, cnt, here, n_done, wanted_n, diag.t0,
+                                                  functools.partial(short_text, frozenset({seq_name})), drops_now),
+                                  functools.partial(stall_why, all_seen, running, idle_k), busy=running):
+                print(line, flush=True)
+            if wanted_here is not None:
+                idle += 1
+                skipped += 1
+                now_m = time.monotonic()
+                prof.skip(now_m - t_mark)   # reading that kept nothing: the profiler's own stage "skip"
+                t_mark = now_m
+                if skip_hb.due():
+                    progress(skip_line(skipped))
+                if names_finished(keep_names, per_seq, args.max_frames):
+                    args.finished_early = True
+                    break
+                if idle_stop_ready(idle, idle_k, all_seen, wanted_here):
+                    args.idle_stopped = {"k": idle_k, "skipped": skipped}
+                    progress(f"stopping: every selected recording was read and no frame was kept for {idle} "
+                             f"consecutive frames ({skipped} skipped); --idle-stop-batches {idle_k}")
+                    break
                 continue
+            idle = 0
+            skipped = 0
+            skip_hb.reset()
             per_seq[seq_name] = per_seq.get(seq_name, 0) + 1
             total += 1
+            cnt["kept"] = total
             every = int(getattr(args, "progress_every", 1) or 0)
             if total == 1 or (every > 0 and total % every == 0):
                 el = time.monotonic() - t_start
@@ -624,7 +1121,13 @@ def iterate_batches(config: Any, args: argparse.Namespace):
                 progress(frame_text(total, planned, seq_name, frame_idx, k, n_seq, per_seq[seq_name], args.max_frames,
                                     el))
             yield seq_name, frame_idx, batch
+            t_mark = time.monotonic()
+            diag.resumed()
             if args.max_total_frames is not None and total >= args.max_total_frames:
+                args.total_capped = True
+                break
+            if names_finished(keep_names, per_seq, args.max_frames):
+                args.finished_early = True
                 break
         if total == 0 and split_shas(args):
             progress(f"no frames: no recording of split {args.split} matches split SHA(s) "
@@ -680,13 +1183,16 @@ def select_slots(state: dict, names: list[str], idxs: list[int], valid: list[boo
     the recording's sequence, as with one frame per forward.
 
     ``state``: seen (recordings in the order first reached), per_seq (kept frames per bundle sequence), done
-    (recordings whose main sequence reached --max_frames), slot_rec / slot_part / slot_last (per slot), parts
+    (recordings whose main sequence reached --max_frames; see recording_done for the pieces rule), rec_kept
+    (kept frames per recording, all pieces), idle / skipped (batches / frames since the last kept frame), slot_rec /
+    slot_part / slot_last (per slot), parts
     (pieces per recording), last_src (last source frame per bundle sequence), new_parts (names created), total.
     Frames that are not kept still went through the model (the batch runs as a whole); they are not written."""
     out: list[tuple[int, str, int]] = []
     for b, (s, i, ok) in enumerate(zip(names, idxs, valid, strict=False)):
         prev = state["slot_rec"].get(b)
         if not ok:   # a dummy frame: the slot's stream ended
+            state["padded"] += 1
             state["slot_rec"][b] = None
             state["slot_part"][b] = None
             continue
@@ -704,18 +1210,24 @@ def select_slots(state: dict, names: list[str], idxs: list[int], valid: list[boo
             else:
                 part = s
         state["slot_rec"][b], state["slot_part"][b], state["slot_last"][b] = s, part, i
+        state["read"] += 1
         if s not in state["seen"]:
             state["seen"].append(s)
         if keep_names is not None and s not in keep_names:
+            state["not_selected"] += 1
             continue
         if keep_count is not None and state["seen"].index(s) >= keep_count:
+            state["not_selected"] += 1
             continue
         if args.max_frames is not None and state["per_seq"].get(part, 0) >= args.max_frames:
+            state["beyond"] += 1
             continue
         mt = getattr(args, "max_total_frames", None)
         if mt is not None and state["total"] >= mt:
+            state["beyond"] += 1
             continue
         state["per_seq"][part] = state["per_seq"].get(part, 0) + 1
+        state["rec_kept"][s] = state["rec_kept"].get(s, 0) + 1
         state["last_src"][part] = i
         state["total"] += 1
         if args.max_frames is not None and part == s and state["per_seq"][part] >= args.max_frames:
@@ -726,14 +1238,26 @@ def select_slots(state: dict, names: list[str], idxs: list[int], valid: list[boo
 
 def new_slot_state() -> dict:
     return {"seen": [], "per_seq": {}, "done": set(), "slot_rec": {}, "slot_part": {}, "slot_last": {},
-            "parts": {}, "last_src": {}, "new_parts": [], "total": 0}
+            "parts": {}, "last_src": {}, "new_parts": [], "total": 0, "rec_kept": {}, "idle": 0, "skipped": 0,
+            "read": 0, "padded": 0, "not_selected": 0, "beyond": 0}
+
+
+def recording_done(state: dict, args: Any, rec: str) -> bool:
+    """A recording is done when its main sequence reached --max_frames, or when the frames kept over its main
+    sequence and all "(part k)" pieces reach --max_frames and no slot holds it any more (no piece is running)."""
+    if rec in state["done"]:
+        return True
+    mf = getattr(args, "max_frames", None)
+    return (mf is not None and state["rec_kept"].get(rec, 0) >= mf
+            and all(r != rec for r in state["slot_rec"].values()))
 
 
 def slots_finished(state: dict, args: argparse.Namespace, keep_names: set[str] | None,
                    keep_count: int | None) -> bool:
-    """Nothing more can be kept: stop reading data. A recording counts as finished when its sequence reached
-    --max_frames (never because a slot moved on: another piece of it may still come); without --max_frames
-    the data is read to the end, as with one frame per forward."""
+    """Nothing more can be kept: stop reading data. A recording counts as finished when its main sequence reached
+    --max_frames, or the frames over its pieces reached it and no slot holds it (recording_done; never because a slot
+    merely moved on: another piece may still come; a recording that never gets there ends by idle_stop_reached);
+    without --max_frames the data is read to the end, as with one frame per forward."""
     mt = getattr(args, "max_total_frames", None)
     if mt is not None and state["total"] >= mt:
         return True
@@ -742,7 +1266,62 @@ def slots_finished(state: dict, args: argparse.Namespace, keep_names: set[str] |
         wanted = set(keep_names)
     elif keep_count is not None and len(state["seen"]) >= keep_count:
         wanted = set(state["seen"][:keep_count])
-    return wanted is not None and wanted <= state["done"]
+    return wanted is not None and all(recording_done(state, args, r) for r in wanted)
+
+
+def wanted_recording(state: dict, rec: str, keep_names: set[str] | None, keep_count: int | None) -> bool:
+    """Whether the selection (--sequences) wants this recording (everything when there is no selection)."""
+    if keep_names is not None:
+        return rec in keep_names
+    if keep_count is not None:
+        return rec in state["seen"][:keep_count]
+    return True
+
+
+def wanted_status(state: dict, keep_names: set[str] | None, keep_count: int | None,
+                  args: Any = None) -> tuple[bool, bool]:
+    """(every wanted recording seen, a wanted recording that is not done runs in a slot)."""
+    if keep_names is not None:
+        all_seen = keep_names <= set(state["seen"])
+    else:
+        all_seen = keep_count is not None and len(state["seen"]) >= keep_count
+    running = any(r is not None and wanted_recording(state, r, keep_names, keep_count)
+                  and not recording_done(state, args, r) for r in state["slot_rec"].values())
+    return all_seen, running
+
+
+def wanted_running(state: dict, keep_names: set[str] | None, keep_count: int | None) -> bool:
+    """A wanted recording runs in a slot (done or not): its frames beyond the budget are expected, not a stall."""
+    return any(r is not None and wanted_recording(state, r, keep_names, keep_count)
+               for r in state["slot_rec"].values())
+
+
+def slot_counts(state: dict) -> dict:
+    return {"read": state["read"] + state["padded"], "kept": state["total"], "not_selected": state["not_selected"],
+            "padded": state["padded"], "beyond": state["beyond"]}
+
+
+def slots_why(state: dict, args: Any, keep_names: set[str] | None, keep_count: int | None, idle_k: int) -> str:
+    return stall_why(*wanted_status(state, keep_names, keep_count, args), idle_k)
+
+
+def idle_stop_reached(state: dict, args: argparse.Namespace, keep_names: set[str] | None,
+                      keep_count: int | None) -> bool:
+    """Pure: the batched read has nothing left to keep. Needs a selection; see idle_stop_ready."""
+    if keep_names is None and keep_count is None:
+        return False
+    all_seen, running = wanted_status(state, keep_names, keep_count, args)
+    return idle_stop_ready(state["idle"], int(getattr(args, "idle_stop_batches", 0) or 0), all_seen, running)
+
+
+def note_batch(state: dict, n_valid: int, n_kept: int) -> None:
+    """Track consecutive batches without a kept frame (and the frames skipped meanwhile)."""
+    if n_kept:
+        state["idle"] = 0
+        state["skipped"] = 0
+    else:
+        state["idle"] += 1
+        state["skipped"] += n_valid
 
 
 def iterate_slots(config: Any, args: argparse.Namespace):
@@ -780,8 +1359,22 @@ def iterate_slots(config: Any, args: argparse.Namespace):
     progress(plan_text(n_seq, args.max_frames, planned))
     every = int(getattr(args, "progress_every", 1) or 0)
     last_report = 0
+    skip_hb = SkipHeartbeat()
+    diag = Diag()
+    disable_idle_on_shuffle(config, args)
+    wanted_n = len(keep_names) if keep_names is not None else keep_count
+    args.run_diag = (functools.partial(slot_counts, state), diag,
+                     functools.partial(slots_shortfall_text, state, keep_names, keep_count, planned, args.max_frames,
+                                       True, args))
+    short_now = functools.partial(slots_shortfall_text, state, keep_names, keep_count, planned, args.max_frames,
+                                  False, args)
+    drops_now = functools.partial(drops_total, args)
+    t_mark = time.monotonic()
+    first_batch = True
     try:
         for batch in prepare_batches(dm, dm.predict_dataloader()):
+            if first_batch:   # worker start-up and the first read are data wait, not skip
+                t_mark, first_batch = time.monotonic(), False
             if wall_cap_reached(t_start, cap):
                 args.wall_capped_s = round(time.monotonic() - t_start, 1)
                 print(f"--max-wall-s {cap:g}: stopping after {state['total']} frames ({args.wall_capped_s} s)",
@@ -799,6 +1392,22 @@ def iterate_slots(config: Any, args: argparse.Namespace):
             prof.count("frames.read", len(valid))
             prof.count("frames.discarded.padded_dummy", len(valid) - sum(valid))
             prof.count("frames.discarded.not_kept", max(0, sum(valid) - len(slots)))
+            note_batch(state, sum(valid), len(slots))
+            for line in diag.tick(state["total"],
+                                  functools.partial(slots_status, state, args, keep_names, keep_count, wanted_n,
+                                                    diag.t0, short_now, drops_now),
+                                  functools.partial(slots_why, state, args, keep_names, keep_count,
+                                                    int(getattr(args, "idle_stop_batches", 0) or 0)),
+                                  busy=wanted_running(state, keep_names, keep_count)):
+                print(line, flush=True)
+            if slots:
+                skip_hb.reset()
+            else:
+                now_m = time.monotonic()
+                prof.skip(now_m - t_mark)   # reading that kept nothing: the profiler's own stage "skip"
+                t_mark = now_m
+                if skip_hb.due():
+                    progress(skip_line(state["skipped"]))
             while state["new_parts"]:
                 progress(f"{state['new_parts'].pop(0)}: a piece of a recording cut by a frame gap runs in another "
                          "batch slot at the same time; written as its own sequence")
@@ -811,7 +1420,21 @@ def iterate_slots(config: Any, args: argparse.Namespace):
                                         time.monotonic() - t_start) + f" [{len(slots)}/{bsz} slots]")
                     last_report = total
                 yield batch, slots
+                t_mark = time.monotonic()
+            diag.resumed()
             if slots_finished(state, args, keep_names, keep_count):
+                mt = getattr(args, "max_total_frames", None)
+                if mt is not None and state["total"] >= mt:
+                    args.total_capped = True
+                else:
+                    args.finished_early = True
+                break
+            if idle_stop_reached(state, args, keep_names, keep_count):
+                k = int(args.idle_stop_batches)
+                args.idle_stopped = {"k": k, "skipped": state["skipped"]}
+                progress(f"stopping: every selected recording was read, none is running and no frame was kept for "
+                         f"{state['idle']} consecutive batches ({state['skipped']} frames skipped); "
+                         f"--idle-stop-batches {k}")
                 break
         if state["total"] == 0 and split_shas(args):
             progress(f"no frames: no recording of split {args.split} matches split SHA(s) "
@@ -1298,6 +1921,8 @@ def main(argv: list[str] | None = None) -> int:
             c["writer"].add_note(f"batched capture: {bsz} sequences per forward (one per batch slot); timing lines "
                                  "are per forward")
     prof.lap("extras_setup")
+    old_handlers: dict[int, Any] = {}
+    drop_watch = LoomyDropWatch()
     batches = prof.instrument_iter(iterate_slots(config, args) if bsz > 1
                                    else ((b_, [(0, s_, i_)]) for s_, i_, b_ in iterate_batches(config, args)))
     t0 = time.time()
@@ -1313,6 +1938,12 @@ def main(argv: list[str] | None = None) -> int:
     every_t = max(1, int(getattr(args, "progress_every", 1) or 1)) * 5
     radar_check = RF.install_run_check(RF.find(model)) if knob is not None else None
     try:
+        old_handlers.update(install_stop_handler(args))
+        if int(getattr(args, "num_workers", 0) or 0) == 0:
+            args.loomy_drops = drop_watch
+            drop_watch.attach()
+        else:   # the warning is logged in the worker processes: nothing to count here
+            args.drops_unavailable = True
         with grad_ctx, autocast:
             for batch_idx, (batch, slots) in enumerate(batches):
                 prof.begin_forward(batch_idx, len(slots))
@@ -1475,66 +2106,81 @@ def main(argv: list[str] | None = None) -> int:
                     progress(timer.line())
                 timer.t = timer.clock()   # the progress print is not data wait
     finally:
-        failed = sys.exc_info()[0] is not None
-        if radar_check is not None:
-            radar_check.close()
-        if saver is not None:
-            saver.remove()
-            saver.flush()
-            progress(f"head inputs saved: {saver.frames} frames, {saver.bytes / 1e9:.2f} GB")
-        prof.lap_start()   # what follows is the teardown phase (final drains, manifest fields, finalize)
-        for tid_, c in caps.items():
-            c["hooks"].remove()
-            if tid_ in refm and not failed:
-                res = refm[tid_].finish(   # under the grad context the metric states were fed in (inference tensors)
-                    context=lambda: torch.no_grad() if xflags.attrib else torch.inference_mode())
-                c["writer"].set_extra("reference_metrics", res)
-                c["writer"].add_note("reference metrics written to manifest.reference_metrics: sectors "
-                                     f"{sorted(res['sectors'])}" + (f"; errors {sorted(res['errors'])}" if res.get("errors") else ""))
-            if c["recorder"] is not None:
-                c["writer"].source["recorder"] = c["recorder"].finish()
-            if c["tap"] is not None:
-                c["tap"].remove()
-                c["writer"].update_model(**patch_manifest_fields(pcfg, c["tap"], c["writer"].model, sensor_specs))
-            ex = c["explain"]
-            if ex is not None:
-                c["writer"].update_model(**ex.manifest_fields(c["writer"].model.get("capabilities", {})))
-                if "param_sha256_start" in c:
-                    from .explain.attrib import param_sha256
+        exc_type = sys.exc_info()[0]
+        failed = exc_type is not None
+        flag_only_handlers(args)   # a second Stop must not cut the finalize
+        drop_watch.detach()
+        try:
+            if exc_type is not None and issubclass(exc_type, KeyboardInterrupt):
+                args.user_stopped = True
+            if radar_check is not None:
+                radar_check.close()
+            if saver is not None:
+                saver.remove()
+                saver.flush()
+                safe_progress(f"head inputs saved: {saver.frames} frames, {saver.bytes / 1e9:.2f} GB")
+            prof.lap_start()   # what follows is the teardown phase (final drains, manifest fields, finalize)
+            for tid_, c in caps.items():
+                c["hooks"].remove()
+                if tid_ in refm and not failed:
+                    res = refm[tid_].finish(   # under the grad context the metric states were fed in (inference tensors)
+                        context=lambda: torch.no_grad() if xflags.attrib else torch.inference_mode())
+                    c["writer"].set_extra("reference_metrics", res)
+                    c["writer"].add_note("reference metrics written to manifest.reference_metrics: sectors "
+                                         f"{sorted(res['sectors'])}" + (f"; errors {sorted(res['errors'])}" if res.get("errors") else ""))
+                if c["recorder"] is not None:
+                    c["writer"].source["recorder"] = c["recorder"].finish()
+                if c["tap"] is not None:
+                    c["tap"].remove()
+                    c["writer"].update_model(**patch_manifest_fields(pcfg, c["tap"], c["writer"].model, sensor_specs))
+                ex = c["explain"]
+                if ex is not None:
+                    c["writer"].update_model(**ex.manifest_fields(c["writer"].model.get("capabilities", {})))
+                    if "param_sha256_start" in c:
+                        from .explain.attrib import param_sha256
 
-                    end = param_sha256(c["hooks"].head)
-                    same = end == c["param_sha256_start"]
-                    c["writer"].add_note(f"explain parameter guard: sha256 start == end: {same} ({end[:16]})")
-                    if not same:
-                        print("ERROR: head parameters changed during the explain capture", file=sys.stderr)
-            c["writer"].update_model(camera_export=c["cameras"].manifest())
-            if keep_points and sensor_specs:
-                c["writer"].update_model(sensors=[v for v in sensor_specs.values() if v])
-            c["cameras"].finish_notes()
-            c["writer"].add_note(f"frames captured: {n_frames} in {time.time() - t0:.1f}s")
-            if debug_holder is not None:
-                c["writer"].add_note(
-                    f"radar debug fields (MI-T-01): {debug_holder.frames_with_fields} of {debug_holder.frames} frames "
-                    "carried raw radar fields beyond the model's"
-                    + ("" if debug_holder.frames_with_fields else " (the raw radar dict has none, or the names asked "
-                       "for are not in it: run commands/18_scene_probe.sh); s0.radar.debug not written"))
-            if timer.frames:
-                c["writer"].add_note(timer.summary_text())
-                with contextlib.suppress(OSError):
-                    timer.write(Path(c["writer"].run_dir) / "_env" / "timing.json")
-            cap_note = wall_cap_note(args)
-            if cap_note:
-                c["writer"].add_note(cap_note)
-            c["writer"].model["classes"] = cover_classes(c["writer"].model.get("classes") or [], max_gt_cls)
-            c["writer"].finalize("failed" if failed else "finished")
-        prof.lap("teardown")
-        prof.finish(failed)   # report + console summary after the teardown; notes go to stderr / the profile, not the bundle
+                        end = param_sha256(c["hooks"].head)
+                        same = end == c["param_sha256_start"]
+                        c["writer"].add_note(f"explain parameter guard: sha256 start == end: {same} ({end[:16]})")
+                        if not same:
+                            safe_print("ERROR: head parameters changed during the explain capture", file=sys.stderr)
+                c["writer"].update_model(camera_export=c["cameras"].manifest())
+                if keep_points and sensor_specs:
+                    c["writer"].update_model(sensors=[v for v in sensor_specs.values() if v])
+                c["cameras"].finish_notes()
+                c["writer"].add_note(f"frames captured: {n_frames} in {time.time() - t0:.1f}s")
+                if debug_holder is not None:
+                    c["writer"].add_note(
+                        f"radar debug fields (MI-T-01): {debug_holder.frames_with_fields} of {debug_holder.frames} frames "
+                        "carried raw radar fields beyond the model's"
+                        + ("" if debug_holder.frames_with_fields else " (the raw radar dict has none, or the names asked "
+                           "for are not in it: run commands/18_scene_probe.sh); s0.radar.debug not written"))
+                if timer.frames:
+                    c["writer"].add_note(timer.summary_text())
+                    with contextlib.suppress(OSError):
+                        timer.write(Path(c["writer"].run_dir) / "_env" / "timing.json")
+                cap_note = wall_cap_note(args)
+                if cap_note:
+                    c["writer"].add_note(cap_note)
+                short_note = shortfall_note(args)   # lists the loader drops per recording; none = no extra note
+                for extra_note in (idle_stop_note(args), idle_disabled_note(args) if short_note else None,
+                                   stopped_note(args), short_note):
+                    if extra_note:
+                        c["writer"].add_note(extra_note)
+                c["writer"].model["classes"] = cover_classes(c["writer"].model.get("classes") or [], max_gt_cls)
+                c["writer"].finalize("failed" if failed else "finished")
+            end_summary(args, exc_type)   # after the finalize: a dead log pipe cannot skip it
+            prof.lap("teardown")
+            prof.finish(failed)   # report + console summary after the teardown; notes go to stderr / the profile, not the bundle
+        finally:
+            drop_watch.detach()
+            restore_handlers(old_handlers)
     if timer.frames:
-        progress(timer.summary_text())
+        safe_progress(timer.summary_text())
     for tid, c in caps.items():
-        print(f"bundle written: {c['writer'].run_dir} (task {tid}, {n_frames} frames)")
-    print(f"env redirected: {sorted(env)}")
-    print("NEXT: run `py -I -B tools/integrity/integrity.py verify` against the reference checkout.")
+        safe_print(f"bundle written: {c['writer'].run_dir} (task {tid}, {n_frames} frames)")
+    safe_print(f"env redirected: {sorted(env)}")
+    safe_print("NEXT: run `py -I -B tools/integrity/integrity.py verify` against the reference checkout.")
     return 0
 
 

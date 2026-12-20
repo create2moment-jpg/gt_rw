@@ -34,6 +34,11 @@
 #                     evaluator is fed the whole forward batch, which with several slots would include frames not kept
 #   EVAL_PROFILE      off | L0 (| L1 | L2, measured as L0 for now): host-side timing + an automatic report in <bundle>/profile/
 #                     (report.html, report.md, summary.json). Empty (default) = env GTDEBUG_PROFILE / the setting perf.mode / off
+#   EVAL_IDLE_STOP_BATCHES  stop reading data after this many batches in a row without a kept frame, once every selected
+#                     recording was read and none is running in a batch slot (default 64; 0 = off; frames with batch 1). Ends the
+#                     run when a selected recording is shorter than EVAL_FRAMES (frames dropped from it) instead of reading the
+#                     rest of the split for nothing; a bundle note says so. Pieces of a selected recording that come later in the
+#                     loader order than this window are not read: raise it, or use 0
 #   EVAL_RADAR_FRAMES radar scans per sensor the model's voxelizer keeps, an integer 1..12 (default: empty = the model's
 #                     own value, 6 = training). Passes --radar-frames-per-sensor (decision 0008: the voxelizer's instance
 #                     attribute is set in process, the reference is not changed). K>6 is outside training; K<6 is a
@@ -170,6 +175,11 @@ if [ "${EVAL_WORKERS:-0}" != "0" ]; then set -- "$@" --num_workers "$EVAL_WORKER
 if [ "${EVAL_POINTS:-0}" = "1" ]; then set -- "$@" --sensor-points --max_lidar_points "${EVAL_MAX_LIDAR_POINTS:-120000}"; fi
 if [ "${EVAL_PATCHES:-0}" = "1" ]; then set -- "$@" --patches; fi
 if [ "${EVAL_HEAD_INPUTS:-0}" = "1" ]; then set -- "$@" --save-head-inputs; fi
+case "${EVAL_IDLE_STOP_BATCHES:-}" in
+  "") ;;
+  *[!0-9]*) echo "$(basename "$0"): EVAL_IDLE_STOP_BATCHES must be a whole number (0 = off; got '$EVAL_IDLE_STOP_BATCHES')" >&2; exit 2 ;;
+  *) set -- "$@" --idle-stop-batches "$EVAL_IDLE_STOP_BATCHES" ;;
+esac
 if [ -n "${EVAL_RADAR_FRAMES:-}" ]; then
   case "$EVAL_RADAR_FRAMES" in
     [1-9]|1[0-2]) ;;

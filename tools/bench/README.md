@@ -16,6 +16,7 @@ it read-only in a child process. The `proto_*.py` files are prototypes of altern
 | `proto_hot_loops.py` | product's pure-Python study loops (`_fp_box_counts`, `_sensor_frame_partial`, `TensorArray` decode) vs numpy (stand-in for numba). Results are checked to be identical |
 | `proto_http.py` | stdlib threaded HTTP/1.1 server vs a minimal asyncio server, GIL contention (CPU job in a server thread vs in a process), wire sizes of points (zlib, byte-shuffle, int16) |
 | `proto_columnar_evidence.py` | evidence store: SQLite vs Parquet + pyarrow (Acero) for four Query & Cohorts queries at 2^k-times replicated scale |
+| `capture_bench.py` | the batch-size bench of the model capture (`commands/28_capture_bench.sh`, `features/profiling.md`); aggregation in `adapters/perfkit/perfkit/bench.py`; output in `artifacts/bench/<tag>/` |
 | `summarize.py` | prints the result JSONs as the Markdown tables used in the doc |
 | `results/` | the JSON outputs that `docs/research/scale_benchmark.md` quotes |
 

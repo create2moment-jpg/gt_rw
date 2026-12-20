@@ -85,6 +85,9 @@ class NullProfiler:
     def instrument_iter(self, it: Any) -> Any:
         return it
 
+    def skip(self, seconds: float) -> None:
+        return None
+
     def io_observer(self) -> None:
         return None
 
