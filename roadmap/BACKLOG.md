@@ -271,6 +271,14 @@ The simulator is a **surrogate** (labelled in every output). 1v5r stays the defa
   Tested with synthetic data and a fake capture command only; the A6000 run (real `.scene`, real images, run time per recording) is pending.
 
 
+### W44. Storage: what uses space, trash-first cleanup, slim 🟡 built, tested on temp folders only (2026-12-20; decision 0011, features/storage.md)
+Owner request 2026-12-20: evaluations can get big and checkpoints live in several places; show what uses space and let old evals go later. Built: tab "Storage" (Workbench), extension `storage`, package `backend/gtdebug_backend/storage/`: background size scan (time-bounded, cached) with the size of every run by part, per-checkpoint totals, read-only caches / checkpoint folders / Model Forensic folder, free space with a warning threshold; pins (a JSON in `artifacts/storage/`, never in a bundle); auto-protection of runs named in a session or being written; remove = atomic move to `<runs>/_trash/` with restore; "Empty trash" is the only permanent delete and needs the exact `<count>:<bytes>` echo; slim removes `tensors/` + `images/` and notes `manifest.source.slimmed`.
+- ⛔ Target follow-up: a scan of the real runs folder (many GB, network share?) and one trash / restore / slim of a real captured run; check the time limit `storage.scan_timeout_s` is enough.
+- ⬜ Later: a `.writing` pid file written by `BundleWriter` (capture), so Storage can tell a live capture exactly instead of by recent changes.
+- ⬜ Later (review 2026-12-20): the root check compares path text; an aliased root such as `\\localhost\C$\...` into the reference project is not caught. Compare file identity (`st_dev`, `st_ino`) of the root and its parents instead.
+- ⬜ Later: show "free: N GB" in Run Control's disk estimate (`launcher.py`, `commands/25_eval_capture.sh`; left alone while the capture fix is in flight).
+- ⬜ Later: runs of the data cache's bundle folder (attached read-only runs) and the launcher's `COMMAND_RUNS_ROOT` logs are listed only as sizes, not managed; "last opened" is "seen loaded at a scan" (the Store does not track opens).
+
 ### W43. Model Forensic bridge: checkpoint + config download for a recompute 🟡 built, fake-tested only (2026-12-20; decision 0010, features/mf_bridge.md)
 Owner request 2026-12-20: reuse the Model Forensic (MF) tool kept next to this checkout, as a plug-in with no hard dependency. Built: tab "Model Forensic" (hidden without MF), `mf download` as a separate process (mode 2, this plugin only), downloaded-runs list from MF's manifests, "Use for recompute" fills Run Control's checkpoint.
 - ⛔ Target follow-up: one real Azure download (a composed config, then a checkpoint) on the Linux machine; confirm `mf.command` auto-detection (`.venv/bin/mf`) and the download folder (`mf.cache_dir`) there.

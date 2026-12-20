@@ -32,7 +32,7 @@ export async function register(base) {
       expect(def.probe).toBe('/api/x/mf_bridge/status');
       const tr = R.navSections().find((/** @type {any} */ g) => g.section.id === 'training').tabs.map((/** @type {any} */ t) => t.id);
       expect(tr.indexOf('mf_bridge')).toBe(tr.indexOf('trainprobe') + 1);
-      expect(R.TABS.filter((/** @type {any} */ t) => t.probe).map((/** @type {any} */ t) => t.id)).toEqual(['mf_bridge']);
+      expect(R.TABS.filter((/** @type {any} */ t) => t.probe).map((/** @type {any} */ t) => t.id)).toEqual(['mf_bridge', 'storage']);
     });
   });
 

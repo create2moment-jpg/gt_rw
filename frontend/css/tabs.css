@@ -602,3 +602,22 @@ span.rs-crit { color: var(--err); }
 .mfb-run-row { padding: 8px 0; border-bottom: 1px solid var(--border, var(--bg-2)); }
 .mfb-path { word-break: break-all; }
 .mfb-actions { margin-top: 4px; }
+/* Storage tab (js/tabs/ext/storage.js) */
+.st-status { padding: 6px 8px; border-radius: var(--radius-sm); border-left: 4px solid var(--tp); background: var(--bg-2); margin-bottom: 4px; }
+.st-low { border-left-color: var(--warn); font-weight: 600; }
+.st-sortrow { margin-bottom: 6px; }
+.st-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 4px 0; font-size: 12px; }
+.st-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+.st-run { padding: 6px 0; border-bottom: 1px solid var(--border); }
+.st-run-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.st-size { font-weight: 600; }
+.st-bar { display: flex; height: 8px; margin: 4px 0; border-radius: 4px; overflow: hidden; background: var(--bg-2); }
+.st-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.st-seg-tensors { background: #4c78a8; } .st-seg-sensor_points { background: #f58518; } .st-seg-patches { background: #b279a2; }
+.st-seg-images { background: #54a24b; } .st-seg-frames { background: #e45756; } .st-seg-manifest { background: #9d755d; }
+.st-seg-recorder { background: #72b7b2; } .st-seg-other { background: #888; }
+.st-trash-row, .st-loc, .st-cp { padding: 3px 0; }
+.st-path { word-break: break-all; }
+.st-row { display: flex; gap: 8px; justify-content: flex-end; }
+.st-dialog { border: 1px solid var(--border); border-radius: 10px; background: var(--bg-1); color: var(--text); width: min(560px, 92vw); padding: 14px 16px; }
+.st-dialog::backdrop { background: rgba(0, 0, 0, .45); }

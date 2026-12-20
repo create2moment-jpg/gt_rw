@@ -21,9 +21,9 @@ WS = helpers.WS
 BACKEND = os.path.join(WS, "backend", "gtdebug_backend")
 PKG = os.path.join(BACKEND, "mf_bridge")
 FRONT = os.path.join(WS, "frontend", "js", "tabs", "ext")
-ALLOWED_IMPORTERS = {os.path.join(BACKEND, "ext", "mf_bridge.py")}
+ALLOWED_IMPORTERS = {os.path.join(BACKEND, "ext", "mf_bridge.py"), os.path.join(BACKEND, "ext", "storage.py")}   # storage: lazy, optional, read-only (decision 0011)
 # files outside the package that may MENTION mf_bridge (the extension registry, the settings registry)
-ALLOWED_MENTIONS = {"ext/mf_bridge.py", "ext/__init__.py", "ext/_origin.py", "settings/registry.py"}   # _origin.py: a docstring
+ALLOWED_MENTIONS = {"ext/mf_bridge.py", "ext/storage.py", "ext/__init__.py", "ext/_origin.py", "settings/registry.py"}   # _origin.py: a docstring
 SIBLINGS = {"", "discovery", "runs", "runner", "settings", "mask"}
 MF_ROOTS = ("model_forensic", "model_forensic_pipeline_v2", "mf")
 FRONT_FILES = ("mf_bridge.js", "mf_bridge_logic.js", "mf_bridge_api.js")

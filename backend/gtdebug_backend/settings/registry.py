@@ -66,6 +66,7 @@ DECLARING_MODULES = (
     "gtdebug_backend.radar_attrs.settings",
     "gtdebug_backend.negative_effects.settings",
     "gtdebug_backend.mf_bridge.settings",
+    "gtdebug_backend.storage.settings",
     "gtdebug_backend.radar_scans.settings",
     "gtdebug_backend.perf.settings",
 )
