@@ -39,6 +39,76 @@ What this means in practice:
 
 How to integrate: [../integration_package/README.md](../integration_package/README.md).
 
+## Handover: move to the target and continue with Copilot? (assessment 2026-12-20)
+
+**Short answer:** yes, it can move now. The code is on `main`, the tests pass and nothing is half-built. Almost everything that remains open
+is real-data checking, and that can only happen on the target. Before the move, a short hardening pass (H1-H5, about one session)
+would make Copilot-driven work safer. After the move, a few areas should still go to a stronger model or a careful human review (list
+below).
+
+**State at handover**
+- Every owner request of this period is built. Each is marked ✅, or 🟡 "built, fake-tested", in REQUESTS.md. 15 items wait for the A6000 (🎯).
+- **Tests:** the backend suites pass and the frontend runner passes 846/846. The pre-commit hook runs integrity, ruff (ratchet at 508) and pyrefly (0).
+- **Still missing:**
+  - no CI;
+  - a few flaky tests (see H2);
+  - some files are large: `run_capture.py` 2.4k lines, `launcher.py` 1.9k, `player.js` / `launcher.js` 1.3k.
+- **Built but never run on the real model / data:**
+  - 1v5r passes 1-2 (W38);
+  - surround (W45);
+  - AEB report / overnight (W39);
+  - profiling and the bench (W42);
+  - radar scans (W41);
+  - storage on real runs (W44);
+  - Model Forensic on real Azure (W43);
+  - `-1` frames and shuffle;
+  - layouts / gadgets with real images.
+- **Agent instructions:** `AGENTS.md` and `.github/copilot-instructions.md` exist (last updated 2026-12-18). They don't yet name the feature packages added after that date, and they don't list the danger zones below.
+
+**Hardening pass before the move (best done with Opus, in this order)**
+
+**H1. Overview ResizeObserver leak (Now #4) ⬜**
+- A real leak in a tab used every day.
+- It is small, but a subtle lifecycle fix.
+
+**H2. Flaky tests ⬜**
+- The three tests:
+  - `test_hardware_guard` (hang watchdog under load);
+  - `test_aeb_isolation` (a one-second argv race);
+  - `test_mf_bridge_setup::test_setup_posts_are_gated` (failed once in the full run on 2026-12-20, then passed alone).
+- **Why it matters for Copilot:** a weaker agent "fixes" flaky tests by loosening them.
+
+**H3. Agent instructions for the target ⬜**
+- Bring `AGENTS.md` / `copilot-instructions.md` up to date with:
+  - a module map, one line per feature package with its `features/*.md` page;
+  - the Linux commands: run the backend, the test suites, and the frontend runner URL;
+  - the danger-zone list below, with "ask before changing" rules;
+  - the rule that a feature is a switchable package, off by default (`keep-workbench-modular`).
+
+**H4. One local quality gate ⬜**
+- `tools/dev/check.py` (or a `make check`) runs ruff, pyrefly, all pytest suites one by one, and the frontend runner in headless Chrome.
+- One command that Copilot must run green before a commit: this stands in for the missing CI (PR5).
+
+**H5. Optional: split the two largest files ⬜**
+- `run_capture.py` and `launcher.py`, so that Copilot edits touch smaller units.
+- Only with the existing tests as the safety net; skip if time is short.
+
+**After the move: what Copilot can own, and what needs a stronger review**
+- **Copilot is fine for:**
+  - fixing what the A6000 checks find in the UI, docs and settings;
+  - new plots and panels inside an existing tab;
+  - layouts and gadgets presets;
+  - the commands scripts' defaults;
+  - adding studies to the registry;
+  - small backend routes that follow an existing extension.
+- **Stronger model or careful review for (the danger zones):**
+  1. **Capture adapter and model hooks** (`adapters/capture`, `adapters/live`, head replay, surround, radar scans). A wrong hook silently changes the model's input or output. Every change needs the bit-identity check: run with and without it, and compare `kept` and the detections.
+  2. **Security-gated bridges:** `launcher.py`, the `mf_bridge` package, the storage trash / slim / empty, and the AEB jobs. Path containment, the `is_special` screen, confirmation of the program identity, and same-origin checks. A "simplification" here opens a hole.
+  3. **Jobs, caches and concurrency:** `jobs/`, `resources/`, `parallel.py`, the guard. Deadlocks and leaks only show under load.
+  4. **Schema and evidence store:** `schemas/` and the evidence materialisation. A schema bump breaks old bundles.
+  5. **Integration change sets** for the reference (PROJECT_RULES §4).
+- **Decision rule:** if a target check fails in zone 1 or 2, or a fix needs more than about 50 lines across several packages, bring in Opus (or review the diff line by line yourself) before merging.
+
 ## Now (next work items)
 
 ### 1. Finish and verify the frontend MVP ✅ (done 2026-11-29 on synthetic runs; save/export to be exercised once in the browser)
