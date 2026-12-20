@@ -100,6 +100,70 @@ def test_layout_and_ui_layout_settings_can_never_be_set_by_a_layout():
     assert doc["values"] == {"appearance.density": "compact"} and len(warns) == 2
 
 
+def _gad(value):
+    doc, warns = M.validate({"id": "a", "tab": {"player": {"gadgets": value}}}, ok_value)
+    return doc["tab"].get("player", {}).get("gadgets", []), "\n".join(warns)
+
+
+@pytest.mark.parametrize("bad", ["camera\n", "camera:m\n", "cam\n:m", "\ncamera", "camera ", "camera\r"])
+def test_a_gadget_entry_with_a_trailing_newline_is_refused(bad):
+    got, text = _gad(["ok:s", bad])
+    assert got == ["ok:s"] and "gadgets" in text
+
+
+@pytest.mark.parametrize("raw", [
+    {"id": "a\n"}, {"id": "a", "tabs": ["x\n"], "start_tab": "x\n"}, {"id": "a", "based_on": "x\n"},
+    {"id": "a", "based_on": "x", "based_on_sha": "0" * 64 + "\n"}, {"id": "a", "tab": {"t\n": {"panels": {"p": True}}}},
+    {"id": "a", "tab": {"t": {"panels": {"p\n": True}}}},
+])
+def test_every_name_check_refuses_a_trailing_newline(raw):
+    """``$`` matches before a final newline; the layout names, ids and hashes are checked with fullmatch."""
+    if raw["id"] == "a\n":
+        with pytest.raises(M.LayoutError):
+            M.validate(raw, ok_value)
+        return
+    doc, warns = M.validate(raw, ok_value)
+    assert warns, raw
+    assert "\\n" not in json.dumps(doc), doc          # no value with a newline got through
+
+
+def test_valid_gadgets_are_kept_in_order_and_round_trip_through_toml():
+    raw = {"id": "a", "tab": {"player": {"splits": {"gadgets": 0.8}, "gadgets": ["camera:m", "bev_mini:s", "plain", "x1:l"]}}}
+    doc, warns = M.validate(raw, ok_value)
+    assert warns == [] and doc["tab"]["player"]["gadgets"] == ["camera:m", "bev_mini:s", "plain", "x1:l"]
+    assert doc["tab"]["player"]["splits"] == {"gadgets": 0.8}
+    again, w2 = M.loads(M.dumps(doc), ok_value)
+    assert w2 == [] and again == doc
+    # no gadgets: the key is not written and a tab table is not created for nothing
+    assert "gadgets =" not in M.dumps(M.validate({"id": "a", "tab": {"p": {"panels": {"s": True}}}}, ok_value)[0])
+    # an explicit empty list is kept (and written): it says "none here" to a later re-base
+    empty = M.validate({"id": "a", "tab": {"p": {"gadgets": []}}}, ok_value)[0]
+    assert empty["tab"] == {"p": {"panels": {}, "splits": {}, "gadgets": []}}
+    assert "gadgets = []" in M.dumps(empty) and M.loads(M.dumps(empty), ok_value)[0] == empty
+
+
+@pytest.mark.parametrize("bad", ["Camera", "1cam", "cam-era", "cam:x", "cam:M", "cam:", ":m", "", "a" * 33, "cam:m:s", "../x", 5, None, ["x"], {"a": 1}])
+def test_a_bad_gadget_entry_is_dropped_with_a_warning(bad):
+    got, text = _gad(["ok:s", bad])
+    assert got == ["ok:s"] and "gadgets" in text
+
+
+def test_more_than_four_gadgets_keep_the_first_four():
+    got, text = _gad([f"g{i}:s" for i in range(7)])
+    assert got == ["g0:s", "g1:s", "g2:s", "g3:s"] and "more than 4" in text
+
+
+def test_a_duplicate_gadget_id_is_dropped_even_with_another_size():
+    got, text = _gad(["cam:s", "cam:l", "bev"])
+    assert got == ["cam:s", "bev"] and "listed twice" in text
+
+
+@pytest.mark.parametrize("bad", ["camera:m", 5, {"a": 1}, True])
+def test_gadgets_that_is_not_a_list_is_ignored(bad):
+    got, text = _gad(bad)
+    assert got == [] and "must be a list" in text
+
+
 def test_the_toml_text_escapes_hostile_strings():
     doc, _ = M.validate({"id": "a", "title": 'x"\nid = "evil', "description": "\\ \"q\" \u2028"}, ok_value)
     back, _ = M.loads(M.dumps(doc), ok_value)

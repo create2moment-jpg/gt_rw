@@ -16,6 +16,7 @@
  * @property {(tabId: string) => Record<string, any>} tabState  per-tab view state that survives tab switches
  * @property {(tabId: string) => LayoutApi} layout  panel / split state of a tab in the active layout (js/layouts; inert while layouts are off: enabled false, defaults returned, nothing saved)
  * @property {import('../layouts/manager.js').LayoutManager} [layoutManager]  only while layouts are on
+ * @property {ReturnType<typeof import('../gadgets/host.js').createGadgetHost>} [gadgets]  only while ui.gadgets.enabled and layouts are on (js/gadgets)
  */
 
 /**
@@ -29,6 +30,8 @@
  * @property {(name: string, dflt: number) => number} split
  * @property {(name: string, shown: boolean) => void} setPanel
  * @property {(name: string, fraction: number) => void} setSplit
+ * @property {() => string[]} [gadgets]  gadgets docked on this tab in the active layout ("<id>[:s|m|l]", js/gadgets; absent while layouts are off)
+ * @property {(list: string[]) => void} [setGadgets]  replace that list (copy-on-write fork on the first change; no change = no edit)
  * @property {(patch: {panels?: Record<string, boolean>, splits?: Record<string, number>}) => void} set
  */
 

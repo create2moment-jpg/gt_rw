@@ -583,6 +583,75 @@ export async function register(/** @type {string} */ base) {
     });
   });
 
+  describe('layouts: gadget placement', () => {
+    it('withGadgets sets, copies, caps at four, removes the key when empty and returns the same layout when nothing changes', () => {
+      const a = lay();
+      const b = L.withGadgets(a, 'player', ['camera:m', 'bev_mini:s']);
+      expect(b.tab.player).toEqual({ panels: {}, splits: {}, gadgets: ['camera:m', 'bev_mini:s'] });
+      expect(a.tab).toEqual({});
+      expect(L.withGadgets(b, 'player', ['camera:m', 'bev_mini:s'])).toBe(b);
+      expect(L.withGadgets(a, 'player', [])).toBe(a);
+      expect(L.gadgetsOf(L.withGadgets(a, 'player', ['a', 'b', 'c', 'd', 'e']), 'player')).toEqual(['a', 'b', 'c', 'd']);
+      expect(L.withGadgets(b, 'player', []).tab.player).toEqual({ panels: {}, splits: {}, gadgets: [] });   // explicit: none here
+      expect(L.gadgetsOf(null, 'player')).toEqual([]);
+    });
+    it('panel, split and split-reset edits keep the gadgets; a tab reset keeps them too', () => {
+      let l = L.withGadgets(lay(), 'player', ['camera:m']);
+      l = L.withSplit(L.withPanel(l, 'player', 'side', false), 'player', 'main', 0.4);
+      expect(l.tab.player.gadgets).toEqual(['camera:m']);
+      expect(L.withSplitReset(l, 'player', 'main').tab.player.gadgets).toEqual(['camera:m']);
+      expect(L.withPanelsReset(l, 'player').tab.player).toEqual({ panels: {}, splits: {}, gadgets: ['camera:m'] });
+      expect(L.withPanelsReset(l).tab.player.splits).toEqual({});
+      expect(L.withPanelsReset(L.withPanel(lay(), 'player', 'x', true), 'player').tab).toEqual({});
+    });
+    it('re-base keeps the local gadgets and takes the repo ones where the user has none', () => {
+      const repo = lay({ id: 'r', source: 'repo', sha: 'new', tab: { player: { panels: {}, splits: {}, gadgets: ['bev_mini:s'] }, detections: { panels: {}, splits: {}, gadgets: ['camera:l'] } } });
+      const mine = lay({ id: 'm', based_on: 'r', tab: { player: { panels: {}, splits: {}, gadgets: ['camera:m'] }, detections: { panels: { a: true }, splits: {} } } });
+      const rb = L.rebase(mine, repo);
+      expect(rb.tab.player.gadgets).toEqual(['camera:m']);
+      expect(rb.tab.detections.gadgets).toEqual(['camera:l']);
+    });
+    it('gadgets removed in a fork stay removed after a re-base, also after a tab reset; a tab that never had any gets no key', () => {
+      const repo = lay({ id: 'r', source: 'repo', sha: 'new', tab: { player: { panels: {}, splits: {}, gadgets: ['camera:m'] } } });
+      let mine = lay({ id: 'm', based_on: 'r', tab: { player: { panels: {}, splits: {}, gadgets: ['camera:m'] } } });   // the fork copied them
+      mine = L.withGadgets(mine, 'player', []);                       // the user removes them all
+      expect(mine.tab.player.gadgets).toEqual([]);
+      expect(L.rebase(mine, repo).tab.player.gadgets).toEqual([]);
+      expect(L.rebase(L.withPanelsReset(mine, 'player'), repo).tab.player.gadgets).toEqual([]);
+      expect(L.rebase(L.withPanelsReset(mine), repo).tab.player.gadgets).toEqual([]);
+      expect(L.gadgetsOf(L.rebase(mine, repo), 'player')).toEqual([]);
+      expect(L.withGadgets(lay(), 'queries', []).tab).toEqual({});
+    });
+    it('the rail width is a generic split listed in Panel sizes only for a tab that has gadgets', () => {
+      expect(L.splitsFor(lay(), 'queries')).toEqual([]);
+      const l = L.withGadgets(lay(), 'queries', ['camera']);
+      expect(L.splitsFor(l, 'queries').map((s) => s.name)).toEqual(['gadgets']);
+      expect(L.splitsFor(l, 'player').map((s) => s.name)).toEqual(['main']);
+      for (const sp of L.GENERIC_SPLITS) expect(sp.min < sp.dflt && sp.dflt < sp.max).toBe(true);
+    });
+    it('forTab().setGadgets forks a repo layout on the first change, saves the list, and an unchanged list edits nothing', async () => {
+      const { mgr, calls, toasts, off } = makeMgr([lay({ id: 'focused', title: 'Focused', source: 'repo', sha: 'h', tabs: ['overview'] })], 'focused');
+      await mgr.load();
+      const t = mgr.forTab('player');
+      expect(t.gadgets()).toEqual([]);
+      t.setGadgets([]);
+      expect(mgr.activeId).toBe('focused');                                 // no change: no fork, no toast
+      expect(toasts.length).toBe(0);
+      t.setGadgets(['camera:m']);
+      expect(mgr.activeId).toBe('focused-mine');
+      expect(toasts.length).toBe(1);
+      expect(mgr.forTab('player').gadgets()).toEqual(['camera:m']);
+      expect(mgr.byId('focused')?.tab).toEqual({});
+      t.setGadgets(['camera:m']);
+      expect(mgr.dirty.size).toBe(1);
+      await mgr.flush();
+      const puts = calls.filter((c) => c.method === 'PUT');
+      expect(puts.length).toBe(1);
+      expect(puts[0].body.tab.player).toEqual({ panels: {}, splits: {}, gadgets: ['camera:m'] });
+      off();
+    });
+  });
+
   describe('layouts: settings overlay and registration', () => {
     it('the settings client puts an overlay over the stored values, tells the listeners and drops it again', () => {
       const s = new SC.SettingsClient();

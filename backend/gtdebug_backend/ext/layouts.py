@@ -75,7 +75,7 @@ def check_value(key: str, value: Any) -> tuple[Any, str | None]:
         if s is None:
             # the browser registers its own (frontend-only) settings after it connects: until then keep a plausible value as it is, so a
             # restart of the backend never strips the stored values of a layout; it is validated at the next read once the schema is known
-            if reg.client_registered_at is None and _CLIENT_KEY.match(key) and M.key_allowed(key) and _plain(value):
+            if reg.client_registered_at is None and _CLIENT_KEY.fullmatch(key) and M.key_allowed(key) and _plain(value):
                 return value, None
             return None, "unknown setting"
         if not M.allowed_group(s.group) or s.scope == "run" or s.readonly or not M.key_allowed(key):

@@ -4,7 +4,7 @@
  * copy-on-write forks, re-base. The backend (backend/gtdebug_backend/layouts) validates and stores; this module only reads a validated
  * document and returns new documents (never mutates its input).
  *
- * @typedef {{panels: Record<string, boolean>, splits: Record<string, number>}} TabLayout
+ * @typedef {{panels: Record<string, boolean>, splits: Record<string, number>, gadgets?: string[]}} TabLayout  gadgets: "<id>[:s|m|l]" strings (js/gadgets), at most MAX_GADGETS
  * @typedef {Object} Layout
  * @property {string} id
  * @property {string} title
@@ -26,6 +26,8 @@ export const PINNED_TAB = 'settings';
 export const SPLIT_MIN = 0.05;
 export const SPLIT_MAX = 0.95;
 export const ID_RE = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+/** Same limit as the backend (layouts/model.py MAX_GADGETS); the gadget syntax itself is checked by js/gadgets/host_logic.js. */
+export const MAX_GADGETS = 4;
 
 /** @param {number} f @param {number} [lo] @param {number} [hi] */
 export function clampFraction(f, lo = SPLIT_MIN, hi = SPLIT_MAX) {
@@ -119,21 +121,47 @@ export function withStartTab(l, tab) {
 export function withPanel(l, tab, name, shown) {
   if (l.tab && l.tab[tab] && l.tab[tab].panels[name] === !!shown) return l;
   const cur = (l.tab && l.tab[tab]) || { panels: {}, splits: {} };
-  return { ...l, tab: { ...(l.tab || {}), [tab]: { panels: { ...cur.panels, [name]: !!shown }, splits: { ...cur.splits } } } };
+  return { ...l, tab: { ...(l.tab || {}), [tab]: { ...cur, panels: { ...cur.panels, [name]: !!shown }, splits: { ...cur.splits } } } };
 }
 
 /** @param {Layout} l @param {string} tab @param {string} name @param {number} fraction @returns {Layout} */
 export function withSplit(l, tab, name, fraction) {
   if (l.tab && l.tab[tab] && l.tab[tab].splits[name] === clampFraction(fraction)) return l;
   const cur = (l.tab && l.tab[tab]) || { panels: {}, splits: {} };
-  return { ...l, tab: { ...(l.tab || {}), [tab]: { panels: { ...cur.panels }, splits: { ...cur.splits, [name]: clampFraction(fraction) } } } };
+  return { ...l, tab: { ...(l.tab || {}), [tab]: { ...cur, panels: { ...cur.panels }, splits: { ...cur.splits, [name]: clampFraction(fraction) } } } };
+}
+
+/** Gadgets docked on a tab (strings "<id>[:s|m|l]"). Emptying a list that had gadgets keeps an explicit ``gadgets = []`` ("none here"), so a later
+ * re-base does not bring back the gadgets of a repo layout; a tab that never had any stays without the key. The list is copied; no change returns ``l`` itself.
+ * @param {Layout} l @param {string} tab @param {string[]} list @returns {Layout} */
+export function withGadgets(l, tab, list) {
+  const next = Array.isArray(list) ? list.slice(0, MAX_GADGETS) : [];
+  const cur = l.tab && l.tab[tab];
+  const old = (cur && cur.gadgets) || [];
+  if (old.length === next.length && old.every((g, i) => g === next[i])) return l;
+  const base = cur || { panels: {}, splits: {} };
+  const { gadgets: _g, ...rest } = base;
+  void _g;
+  return { ...l, tab: { ...(l.tab || {}), [tab]: next.length || old.length ? { ...rest, gadgets: next } : rest } };
+}
+
+/** @param {Layout | null | undefined} l @param {string} tab @returns {string[]} */
+export function gadgetsOf(l, tab) {
+  const g = l && l.tab && l.tab[tab] && l.tab[tab].gadgets;
+  return Array.isArray(g) ? g.slice() : [];
 }
 
 /** Forget every panel and split of the layout (or of one tab). @param {Layout} l @param {string} [tab] @returns {Layout} */
 export function withPanelsReset(l, tab) {
-  if (!tab) return { ...l, tab: {} };
+  const keep = (/** @type {TabLayout | undefined} */ x) => (x && Array.isArray(x.gadgets) ? { panels: {}, splits: {}, gadgets: x.gadgets.slice() } : null);   // placement (also an explicit "none") is not a size
+  if (!tab) {
+    /** @type {Record<string, TabLayout>} */ const t = {};
+    for (const [k, v] of Object.entries(l.tab || {})) { const kept = keep(v); if (kept) t[k] = kept; }
+    return { ...l, tab: t };
+  }
   const t = { ...(l.tab || {}) };
-  delete t[tab];
+  const kept = keep(t[tab]);
+  if (kept) t[tab] = kept; else delete t[tab];
   return { ...l, tab: t };
 }
 
@@ -172,13 +200,23 @@ export const SPLIT_CATALOG = {
   cohorts: [{ name: 'sql', label: 'Schema | editor (schema share)', axis: 'width', dflt: 0.2, min: 0.1, max: 0.5 }],
 };
 
+/** Splits every tab can have (not listed per tab above): the gadget rail (js/gadgets/host.js, ``splits.gadgets``). Settings shows them for
+ * the tabs that have gadgets placed. Default and limits are the ones host.js passes to createSplit. */
+export const GENERIC_SPLITS = [{ name: 'gadgets', label: 'Tab | gadget rail (tab share)', axis: /** @type {'width'} */ ('width'), dflt: 0.7, min: 0.4, max: 0.92 }];
+
+/** Resizable splits of one tab: its catalogue entries plus the generic ones that apply (gadget rail only while the tab has gadgets).
+ * @param {Layout | null | undefined} l @param {string} tab */
+export function splitsFor(l, tab) {
+  return [...(SPLIT_CATALOG[tab] || []), ...(gadgetsOf(l, tab).length ? GENERIC_SPLITS : [])];
+}
+
 /** Forget one saved split of a tab (the tab falls back to its default). @param {Layout} l @param {string} tab @param {string} name @returns {Layout} */
 export function withSplitReset(l, tab, name) {
   const cur = l.tab && l.tab[tab];
   if (!cur || !(name in cur.splits)) return l;
   const splits = { ...cur.splits };
   delete splits[name];
-  return { ...l, tab: { ...l.tab, [tab]: { panels: { ...cur.panels }, splits } } };
+  return { ...l, tab: { ...l.tab, [tab]: { ...cur, panels: { ...cur.panels }, splits } } };
 }
 
 /** @param {Layout | null | undefined} l @param {string} tab @param {string} name @param {number} dflt */
@@ -228,7 +266,10 @@ export function saveAs(cur, title, taken) {
 export function rebase(local, repo) {
   /** @type {Record<string, TabLayout>} */
   const tab = { ...(repo.tab || {}) };
-  for (const [k, v] of Object.entries(local.tab || {})) tab[k] = { panels: { ...(tab[k] ? tab[k].panels : {}), ...v.panels }, splits: { ...(tab[k] ? tab[k].splits : {}), ...v.splits } };
+  for (const [k, v] of Object.entries(local.tab || {})) {
+    const gadgets = Array.isArray(v.gadgets) ? v.gadgets.slice() : tab[k] && tab[k].gadgets;      // the user's own gadget placement wins over the repo one
+    tab[k] = { panels: { ...(tab[k] ? tab[k].panels : {}), ...v.panels }, splits: { ...(tab[k] ? tab[k].splits : {}), ...v.splits }, ...(gadgets ? { gadgets } : {}) };   // an explicit [] stays: removed means removed
+  }
   return { ...local, tabs: repo.tabs ? repo.tabs.slice() : null, start_tab: repo.start_tab || '', values: { ...(repo.values || {}) }, tab, based_on_sha: repo.sha || '' };
 }
 

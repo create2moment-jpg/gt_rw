@@ -75,10 +75,11 @@ export function mountCameraDock(parent, ctx) {
 
   const enabled = () => get('enabled', true) !== false;
   const maximized = () => document.documentElement.classList.contains('has-maximized');
+  let covered = false;   // a camera gadget on the tab's rail shows the image (bus 'gadgets-shown'); the dock steps aside, key c still toggles the setting
 
   function visible() {
     const s = store.getState();
-    return dockVisibility({ enabled: enabled(), tab: s.tab, run: s.run, seq: s.seq, maximized: maximized() }).show;
+    return dockVisibility({ enabled: enabled(), tab: s.tab, run: s.run, seq: s.seq, maximized: maximized(), covered }).show;
   }
 
   /** @param {string} text */
@@ -240,6 +241,7 @@ export function mountCameraDock(parent, ctx) {
   });
   // "Reload data" (main.js): forget what is shown and load the current frame's image again
   const offReload = bus.on('data-reloaded', () => { stopLoading(); shownKey = ''; applyVisibility(); schedule(); });
+  const offCovered = bus.on('gadgets-shown', (/** @type {any} */ e) => { covered = !!(e && e.camera); applyVisibility(); });
   const mo = new MutationObserver(() => applyVisibility());
   mo.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
 
@@ -253,7 +255,7 @@ export function mountCameraDock(parent, ctx) {
       const on = !enabled();
       void put('enabled', on);
       const s = store.getState();
-      const v = dockVisibility({ enabled: on, tab: s.tab, run: s.run, seq: s.seq, maximized: maximized() });
+      const v = dockVisibility({ enabled: on, tab: s.tab, run: s.run, seq: s.seq, maximized: maximized(), covered });
       bus.emit('toast', { kind: 'info', message: !on ? 'camera dock off' : v.show ? 'camera dock on' : 'camera dock on (shown on frame tabs; hidden here)' });
     },
     dispose: () => {
@@ -261,6 +263,7 @@ export function mountCameraDock(parent, ctx) {
       unsubStore();
       offSettings();
       offReload();
+      offCovered();
       mo.disconnect();
       stopLoading();
       el.remove();

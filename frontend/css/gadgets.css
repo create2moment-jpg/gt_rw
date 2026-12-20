@@ -1,0 +1,43 @@
+/* Gadgets (js/gadgets): the right-hand rail of a tab. Added by js/gadgets/host.js as a <link>; absent while gadgets are off. */
+.gad-split { background: var(--bg); }
+.gad-tab { overflow: hidden; display: flex; flex-direction: column; }
+.gad-tab > .tab-host { flex: 1 1 auto; min-height: 0; }
+.gad-rail { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg-1); border-left: 1px solid var(--border); overflow: hidden; }
+.gad-rail-head { display: flex; align-items: center; gap: 4px; padding: 2px 6px; background: var(--bg-2); font-size: var(--fs-sm); color: var(--text-dim); flex: 0 0 auto; }
+.gad-rail-head .spacer { flex: 1; }
+.gad-list { flex: 1 1 auto; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: 6px; padding: 6px; min-height: 0; }
+.gad { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); min-width: 0; }
+.gad-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 1px 4px; background: var(--bg-2); font-size: var(--fs-sm); min-width: 0; }
+.gad-head .spacer { flex: 0 0 0; }
+.gad-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 5em; }
+.gad-ico { color: var(--text-dim); margin-right: 4px; }
+.gad-size { padding: 0 4px; min-width: 18px; }
+.gad-size[aria-pressed="true"], .gad-set-item .btn[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+.gad-body { overflow: auto; min-height: 0; }
+.gad-msg { padding: 14px 8px; text-align: center; color: var(--text-dim); font-size: var(--fs-sm); }
+.gad-msg[hidden], .gad-cam[hidden] { display: none; }
+.gad-cam-bar { display: flex; padding: 2px 4px; }
+.gad-cam-bar .select { max-width: 100%; font-size: var(--fs-sm); }
+.gad-err { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 8px; font-size: var(--fs-sm); color: var(--text); background: color-mix(in srgb, var(--bad, #c33) 18%, var(--bg-2)); border-bottom: 1px solid var(--border); }
+.gad-err[hidden] { display: none; }
+.gad-err-text { flex: 1 1 10em; min-width: 0; overflow-wrap: anywhere; }
+/* collapsed: only a thin strip stays (the tab gets the width) */
+.gad-strip { display: none; flex: 1 1 auto; border: 0; background: var(--bg-1); color: var(--text-dim); cursor: pointer; writing-mode: vertical-rl; padding: 8px 2px; font-size: var(--fs-sm); }
+.gad-strip:hover, .gad-strip:focus-visible { color: var(--text); background: var(--bg-3); }
+.gad-split.gad-collapsed > .split-a { flex: 1 1 0 !important; }
+.gad-split.gad-collapsed > .split-b { flex: 0 0 28px !important; }
+.gad-split.gad-collapsed > .split-handle { display: none; }
+.gad-split.gad-collapsed .gad-rail-head, .gad-split.gad-collapsed .gad-list { display: none; }
+.gad-split.gad-collapsed .gad-strip { display: block; }
+/* "+ gadget" menu */
+.gad-menu { display: flex; flex-direction: column; min-width: 14em; padding: 4px; background: var(--bg-1); border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); }
+.gad-menu-item { display: flex; align-items: center; gap: 6px; text-align: left; padding: 4px 8px; border: 0; background: transparent; color: var(--text); cursor: pointer; border-radius: var(--radius-sm); font-size: var(--fs-sm); }
+.gad-menu-item:hover:not(:disabled), .gad-menu-item:focus-visible { background: var(--bg-3); outline: none; }
+.gad-menu-item:disabled { color: var(--text-dim); cursor: default; }
+.gad-menu-empty { padding: 6px 8px; color: var(--text-dim); font-size: var(--fs-sm); }
+.gad-bev { height: 100%; min-height: 0; }
+.gad-bev[hidden] { display: none; }
+.gad-bev > .bev { height: 100%; }
+.gad-frame { display: flex; flex-direction: column; gap: 3px; padding: 6px 8px; font-size: var(--fs-sm); }
+.gad-frame-row { display: flex; justify-content: space-between; gap: 8px; }
+.gad-frame-sel { color: var(--text-dim); overflow-wrap: anywhere; padding: 4px 0; }

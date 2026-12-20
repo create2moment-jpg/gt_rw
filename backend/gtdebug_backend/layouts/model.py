@@ -15,6 +15,7 @@ A layout (TOML on disk, a plain dict in memory)::
     [tab.player]
     panels = { side = false }            # panel name -> shown
     splits = { main = 0.7 }              # split name -> fraction of the first pane (0.05 .. 0.95)
+    gadgets = ["camera:m", "bev_mini:s"]  # gadgets docked on the tab's right rail: "<id>[:s|m|l]", at most 4, no duplicates
 
 ``validate`` never trusts its input: unknown keys, bad names and out-of-range values are dropped with a warning; only a bad id or a
 non-table document is an error.
@@ -39,6 +40,8 @@ MAX_TABS = 64
 MAX_VALUES = 64
 MAX_TAB_TABLES = 64
 MAX_NAMES = 32
+GADGET_RE = re.compile(r"^([a-z][a-z0-9_]{0,31})(?::([sml]))?$")
+MAX_GADGETS = 4
 SPLIT_MIN = 0.05
 SPLIT_MAX = 0.95
 ALLOWED_GROUPS = ("appearance", "camera", "plot")
@@ -58,7 +61,7 @@ def sha256_hex(data: bytes) -> str:
 
 
 def valid_id(v: Any) -> bool:
-    return isinstance(v, str) and bool(ID_RE.match(v))
+    return isinstance(v, str) and bool(ID_RE.fullmatch(v))
 
 
 def allowed_group(group: str) -> bool:
@@ -94,7 +97,7 @@ def validate(raw: Any, check_value: ValueCheck) -> tuple[dict, list[str]]:
         else:
             tabs = []
             for t in src[:MAX_TABS + 1]:
-                if not isinstance(t, str) or not TAB_RE.match(t):
+                if not isinstance(t, str) or not TAB_RE.fullmatch(t):
                     warns.append(f"tabs: {str(t)[:40]!r} is not a tab id, ignored")
                 elif t in tabs:
                     warns.append(f"tabs: {t} listed twice, ignored")
@@ -107,7 +110,7 @@ def validate(raw: Any, check_value: ValueCheck) -> tuple[dict, list[str]]:
     start = raw.get("start_tab", "")
     if start in (None, ""):
         start = ""
-    elif not isinstance(start, str) or not TAB_RE.match(start):
+    elif not isinstance(start, str) or not TAB_RE.fullmatch(start):
         warns.append(f"start_tab {str(start)[:40]!r} is not a tab id, ignored")
         start = ""
     elif tabs is not None and start not in tabs and start != "settings":
@@ -119,7 +122,7 @@ def validate(raw: Any, check_value: ValueCheck) -> tuple[dict, list[str]]:
         warns.append("based_on is not a layout id, ignored")
         based = ""
     sha = raw.get("based_on_sha", "")
-    if sha and (not isinstance(sha, str) or not SHA_RE.match(sha)):
+    if sha and (not isinstance(sha, str) or not SHA_RE.fullmatch(sha)):
         warns.append("based_on_sha is not a sha256, ignored")
         sha = ""
     doc["based_on"] = based or ""
@@ -159,7 +162,7 @@ def _tab_tables(src: Any, warns: list[str]) -> dict[str, dict]:
         warns.append("tab must be a table, ignored")
         return out
     for tid, body in list(src.items())[:MAX_TAB_TABLES + 1]:
-        if not isinstance(tid, str) or not TAB_RE.match(tid) or not isinstance(body, dict):
+        if not isinstance(tid, str) or not TAB_RE.fullmatch(tid) or not isinstance(body, dict):
             warns.append(f"tab.{str(tid)[:40]}: not a tab table, ignored")
             continue
         if len(out) >= MAX_TAB_TABLES:
@@ -168,7 +171,7 @@ def _tab_tables(src: Any, warns: list[str]) -> dict[str, dict]:
         panels: dict[str, bool] = {}
         splits: dict[str, float] = {}
         for k in body:
-            if k not in ("panels", "splits"):
+            if k not in ("panels", "splits", "gadgets"):
                 warns.append(f"tab.{tid}.{str(k)[:40]}: unknown key ignored")
         for name, v in _names(body.get("panels"), tid, "panels", warns):
             if isinstance(v, bool):
@@ -180,8 +183,37 @@ def _tab_tables(src: Any, warns: list[str]) -> dict[str, dict]:
                 warns.append(f"tab.{tid}.splits.{name}: must be a number from {SPLIT_MIN} to {SPLIT_MAX}, ignored")
             else:
                 splits[name] = round(float(v), 4)
-        if panels or splits:
-            out[tid] = {"panels": panels, "splits": splits}
+        gadgets = _gadgets(body.get("gadgets"), tid, warns)
+        if panels or splits or gadgets is not None:
+            entry: dict[str, Any] = {"panels": panels, "splits": splits}
+            if gadgets is not None:       # an empty list is kept: "no gadgets here", so a re-base does not bring back a repo layout's gadgets
+                entry["gadgets"] = gadgets
+            out[tid] = entry
+    return out
+
+
+def _gadgets(src: Any, tid: str, warns: list[str]) -> list[str] | None:
+    """Clean list of ``"<id>[:s|m|l]"`` strings: bad entries, duplicate ids and more than MAX_GADGETS are dropped with a warning.
+    None = no (usable) ``gadgets`` key; [] = an explicit empty list."""
+    if src is None:
+        return None
+    if not isinstance(src, list):
+        warns.append(f"tab.{tid}.gadgets must be a list, ignored")
+        return None
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in src[:MAX_GADGETS * 4]:
+        m = GADGET_RE.fullmatch(item) if isinstance(item, str) else None
+        if m is None:
+            warns.append(f"tab.{tid}.gadgets: {str(item)[:40]!r} is not a gadget (id[:s|m|l]), ignored")
+        elif m.group(1) in seen:
+            warns.append(f"tab.{tid}.gadgets: {m.group(1)} listed twice, ignored")
+        elif len(out) >= MAX_GADGETS:
+            warns.append(f"tab.{tid}.gadgets: more than {MAX_GADGETS}, the rest ignored")
+            break
+        else:
+            seen.add(m.group(1))
+            out.append(item)
     return out
 
 
@@ -193,7 +225,7 @@ def _names(src: Any, tid: str, what: str, warns: list[str]) -> list[tuple[str, A
         return []
     out: list[tuple[str, Any]] = []
     for name, v in src.items():
-        if not isinstance(name, str) or not NAME_RE.match(name):
+        if not isinstance(name, str) or not NAME_RE.fullmatch(name):
             warns.append(f"tab.{tid}.{what}: {str(name)[:40]!r} is not a name, ignored")
         elif len(out) >= MAX_NAMES:
             warns.append(f"tab.{tid}.{what}: more than {MAX_NAMES} entries, the rest ignored")
@@ -250,6 +282,8 @@ def dumps(doc: dict) -> str:
             lines.append(f"panels = {_inline(t['panels'])}")
         if t.get("splits"):
             lines.append(f"splits = {_inline(t['splits'])}")
+        if t.get("gadgets") is not None:
+            lines.append(f"gadgets = {_val(list(t['gadgets']))}")
     text = "\n".join(lines) + "\n"
     tomllib.loads(text)               # never produce text that does not read back
     return text

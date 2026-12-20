@@ -125,7 +125,8 @@ export function renderLayouts(pane, mgr, rerender) {
       act('Reset', `Back to the default (${Math.round(sp.dflt * 100)} %)`, async () => { mgr.edit((l) => L.withSplitReset(l, tab, sp.name)); }, !isSet));
   };
   blocks.push(card('Panel sizes', [h('p', { class: 'lay-note' }, 'The same sizes as the dividers, typed in: the share of the first pane in percent (width for side by side, height for stacked). A change goes to your own copy of a repo layout.'),
-    ...Object.entries(L.SPLIT_CATALOG).flatMap(([tab, sps]) => [h('h4', { class: 'lay-sub' }, mgr.tabLabel(tab)), ...sps.map((sp) => sizeRow(tab, sp))])]));
+    ...[...new Set([...Object.keys(L.SPLIT_CATALOG), ...Object.keys((lay && lay.tab) || {})])].map((tab) => [tab, L.splitsFor(lay, tab)]).filter(([, sps]) => sps.length)
+      .flatMap(([tab, sps]) => [h('h4', { class: 'lay-sub' }, mgr.tabLabel(String(tab))), ...sps.map((sp) => sizeRow(String(tab), sp))])]));
 
   // ---- import
   const ta = /** @type {HTMLTextAreaElement} */ (h('textarea', { class: 'input', rows: '5', style: 'width:100%;max-width:560px;font-family:monospace', placeholder: 'paste the TOML of a layout, or choose a .toml file', 'aria-label': 'Layout TOML' }));

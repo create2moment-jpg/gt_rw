@@ -159,6 +159,16 @@ async function boot() {
       settings.setOverlay({});
     }
   }
+  // Gadgets (setting ui.gadgets.enabled, default off; they live in the active layout, so they need Layouts): a rail of small views next to a tab.
+  // Loaded lazily; any failure leaves the tabs exactly as without gadgets.
+  if (layoutMgr && settings.get('ui.gadgets.enabled', false) === true) {
+    try {
+      ctx.gadgets = (await import('./gadgets/host.js')).createGadgetHost(ctx);
+    } catch (err) {
+      console.error('gadgets failed to start; the tabs run without them', err);
+      ctx.gadgets = undefined;
+    }
+  }
 
   const explicitTab = /^#\/[a-z]/.test(location.hash);   // the URL names a tab: the layout start tab is not used
   startRouter(store, { validTabs: TAB_IDS, defaultTab: layoutMgr ? layoutMgr.startTab(DEFAULT_TAB) : DEFAULT_TAB });
@@ -221,6 +231,11 @@ async function boot() {
     h('span', { class: 'spacer' }),
   );
   if (layoutMgr) { try { topbar.append(layoutMgr.switcher()); } catch (err) { console.error('layout switcher failed', err); } }
+  if (ctx.gadgets) {   // "+ gadget": the menu of the open tab (a tab without a rail, such as Settings, says so)
+    const gadgets = ctx.gadgets;
+    topbar.append(h('button', { class: 'btn btn-icon', type: 'button', title: 'Add a gadget to this tab (small views on a right-hand rail; Settings > Gadgets)', 'aria-label': 'Add a gadget', 'aria-haspopup': 'menu',
+      onclick: (/** @type {Event} */ ev) => { if (gadgets.hasRail()) gadgets.openMenu(/** @type {HTMLElement} */ (ev.currentTarget)); else bus.emit('toast', { message: 'This tab has no gadget rail.' }); } }, '▤+'));
+  }
   topbar.append(
     meterBox, updateBtn, modeBadge, camDockBtn, reloadBtn, themeBtn, helpBtn,
   );
@@ -518,18 +533,21 @@ async function boot() {
       try { current.inst.unmount(); } catch (e) { console.error(e); }
       current = null;
     }
+    if (ctx.gadgets) { try { ctx.gadgets.release(); } catch (e) { console.error(e); } }
     clear(workspace);
     workspace.append(loading(`Loading ${tabDef(id).label}…`));
     try {
       const mod = await tabDef(id).load();
       if (my !== token) return;
       clear(workspace);
-      const host = h('div', { class: 'tab-host' });
-      workspace.append(host);
+      /** @type {HTMLElement | null} */ let host = null;
+      if (ctx.gadgets) { try { host = ctx.gadgets.wrap(workspace, id); } catch (e) { console.error('gadgets: no rail on this tab', e); } }   // wrap appends the host itself
+      if (!host) { clear(workspace); host = h('div', { class: 'tab-host' }); workspace.append(host); }
       current = { id, inst: mod.mount(host, ctx) };
     } catch (err) {
       if (my !== token || isAbortError(err)) return;
       console.error(err);
+      if (ctx.gadgets) { try { ctx.gadgets.release(); } catch (e) { console.error(e); } }
       clear(workspace);
       workspace.append(errorBox(err, () => showTab(id)));
     }

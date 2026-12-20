@@ -214,8 +214,11 @@ export function mount(root, ctx) {
     if (ts.scope === 'run' && !curRun) ts.scope = 'all';
     const side = SL.sidebar(rows);
     const lm = /** @type {any} */ (ctx).layoutManager || null;   // the Layouts add-on (js/layouts), only while layouts.enabled is on
+    const gd = /** @type {any} */ (ctx).gadgets || null;                   // the Gadgets add-on (js/gadgets), only while ui.gadgets.enabled and layouts are on
+    const gdWanted = !gd && settings.get('ui.gadgets.enabled', false) === true;   // switched on, but Layouts is off: say what is missing
     if (ts.cat === 'layouts' && !lm) ts.cat = 'appearance';
-    if (ts.cat !== 'update' && ts.cat !== 'layouts' && !side.some((c) => c.id === ts.cat) && side.length) ts.cat = side[0].id;
+    if (ts.cat === 'gadgets' && !gd && !gdWanted) ts.cat = 'appearance';
+    if (ts.cat !== 'update' && ts.cat !== 'layouts' && ts.cat !== 'gadgets' && !side.some((c) => c.id === ts.cat) && side.length) ts.cat = side[0].id;
     const ub = badgeState(updateSt);
     nav.append(h('button', { type: 'button', class: `sx-item ${!ts.q && ts.cat === 'update' ? 'on' : ''}`, 'aria-current': !ts.q && ts.cat === 'update' ? 'page' : null,
       onclick: () => { ts.cat = 'update'; ts.q = ''; searchIn.value = ''; render(); pane.scrollTop = 0; } },
@@ -225,6 +228,11 @@ export function mount(root, ctx) {
       nav.append(h('button', { type: 'button', class: `sx-item ${!ts.q && ts.cat === 'layouts' ? 'on' : ''}`, 'aria-current': !ts.q && ts.cat === 'layouts' ? 'page' : null,
         onclick: () => { ts.cat = 'layouts'; ts.q = ''; searchIn.value = ''; render(); pane.scrollTop = 0; } },
       h('span', { class: 'sx-ico', style: 'background:#ff9f0a' }, '▦'), h('span', { class: 'sx-item-t' }, 'Layouts')));
+    }
+    if (gd || gdWanted) {   // Gadgets add-on
+      nav.append(h('button', { type: 'button', class: `sx-item ${!ts.q && ts.cat === 'gadgets' ? 'on' : ''}`, 'aria-current': !ts.q && ts.cat === 'gadgets' ? 'page' : null,
+        onclick: () => { ts.cat = 'gadgets'; ts.q = ''; searchIn.value = ''; render(); pane.scrollTop = 0; } },
+      h('span', { class: 'sx-ico', style: 'background:#30b0c7' }, '▤'), h('span', { class: 'sx-item-t' }, 'Gadgets')));
     }
     nav.append(h('div', { class: 'sx-sep' }));
     const changed = rows.filter((r) => r.modified).length;
@@ -246,6 +254,23 @@ export function mount(root, ctx) {
       const tok = layoutsTok;
       import('../layouts/settings_section.js').then((m) => { if (tok === layoutsTok && ts.cat === 'layouts' && !ts.q) m.renderLayouts(pane, lm, () => render()); })
         .catch((e) => pane.append(errorBox(e)));
+      return;
+    }
+    if (!ts.q && ts.cat === 'gadgets' && (gd || gdWanted)) {
+      if (gd) {
+        const tok = layoutsTok;
+        // the same guard as the Layouts section: a render that started meanwhile (another category, a search) makes this late result stale
+        const stale = () => tok !== layoutsTok || ts.cat !== 'gadgets' || !!ts.q;
+        gd.settingsSection(pane, () => render(), stale).catch((/** @type {any} */ e) => { if (!stale()) pane.append(errorBox(e)); });
+      } else {   // Gadgets are on, Layouts is off: one click turns Layouts on too (both apply after a reload)
+        pane.append(h('header', { class: 'sx-head' }, h('div', { class: 'sx-head-row' }, h('h2', null, 'Gadgets')),
+          h('p', null, 'Gadgets are switched on, but they are placed in the active layout, so Layouts must be on too.')),
+        h('div', { class: 'sx-card-wrap' }, h('div', { class: 'sx-card', style: 'padding:12px' },
+          h('button', { class: 'btn', type: 'button', onclick: () => {
+            settings.put({ 'layouts.enabled': true }).then(() => bus.emit('toast', { message: 'Layouts switched on: reload the page to apply.' }))
+              .catch((/** @type {any} */ e) => bus.emit('toast', { kind: 'error', message: `layouts.enabled: ${e && e.message ? e.message : e}` }));
+          } }, 'Turn on Layouts too'))));
+      }
       return;
     }
     if (!ts.q && ts.cat === 'update') {

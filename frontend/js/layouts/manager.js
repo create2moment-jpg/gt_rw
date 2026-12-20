@@ -289,6 +289,10 @@ export class LayoutManager {
       setPanel(name, shown) { self.edit((l) => L.withPanel(l, tabId, name, shown), { quiet: true }); },
       /** @param {string} name @param {number} fraction */
       setSplit(name, fraction) { self.edit((l) => L.withSplit(l, tabId, name, fraction), { quiet: true }); },
+      /** Gadgets docked on this tab ("<id>[:s|m|l]" strings, js/gadgets). */
+      gadgets: () => L.gadgetsOf(self.active(), tabId),
+      /** @param {string[]} list */
+      setGadgets(list) { self.edit((l) => L.withGadgets(l, tabId, list), { quiet: true }); },
       /** @param {{panels?: Record<string, boolean>, splits?: Record<string, number>}} patch */
       set(patch) {
         self.edit((l) => {

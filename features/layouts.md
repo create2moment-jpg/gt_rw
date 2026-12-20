@@ -67,10 +67,22 @@ based_on_sha = "<sha256 of the repo file when copied>"
 [tab.player]
 panels = { side = false }      # panel name -> shown
 splits = { main = 0.7 }        # divider name -> share of the first pane, 0.05 .. 0.95
+gadgets = ["camera:m"]         # gadgets docked on the tab's right rail (see below)
 ```
 Panel and split names in this release: Sensor Player `splits.main`; Detections `splits.main` (width) and `splits.rows` (height); Insights `splits.studies|prompts|chat`; Cohorts
 `splits.sql`; Overview `panels.run|model|notes|totals|per_class|per_sector|reference|calibration|fp_hypotheses|worst_frames`. Unknown entries are
 kept out with a warning; a bad id is an error.
+
+### `gadgets` (per tab)
+
+`[tab.<id>] gadgets = ["camera:m", "bev_mini:s"]` places small views on the tab's right-hand rail (package `frontend/js/gadgets/`, off until the
+`ui.gadgets.enabled` switch is declared and on; Gadgets need Layouts). Each entry is `"<id>[:s|m|l]"`: the id matches `^[a-z][a-z0-9_]{0,31}$` and is looked up
+in a fixed table in the frontend (an id the app does not know is not shown and not loaded), the optional size is the body height (s 180, m 280, l 420 px;
+absent = the gadget's default). At most 4 per tab, no id twice; the backend (`layouts/model.py`) drops bad entries, repeats and the fifth with a warning, and a
+`gadgets` value that is not a list is ignored. An empty list is not written. The rail width is `splits.gadgets` (default 0.7, shown in Settings > Layouts >
+Panel sizes for tabs that have gadgets) and its collapse is `panels.gadgets`. *Re-base* keeps the gadgets you placed; *Reset* of a tab's sizes keeps them too.
+The frontend edits the list through `ctx.layout(tabId).gadgets()` / `.setGadgets(list)` (copy-on-write fork on the first change, no edit when the list
+is unchanged).
 
 ## Backend (`ext/layouts.py`, package `backend/gtdebug_backend/layouts/`)
 `GET /api/x/layouts/` (state: layouts, problems, folders), `list`, `get?id=`, `PUT local` (validate, atomic save, 64 KiB cap, 50 local layouts),
