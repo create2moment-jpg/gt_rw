@@ -378,7 +378,11 @@ CATALOG: tuple[Command, ...] = (
                    labels=("unknown (just report)", "none (known-negative drive: every activation is false)",
                            "unknown (explicit)"),
                    help="what the sequences are expected to do; a per-sequence sidecar CSV is a terminal option "
-                        "(AEB_SIDECAR in features/aeb_simulator.md)"), _P_HB),
+                        "(AEB_SIDECAR in features/aeb_simulator.md)"),
+             Param("AEB_SANITY_CLIPS", "Sanity clips of sequences without activation", "bool", "0",
+                   help="sanity check, off by default (one run, not a folder): also a clip (BEV, TTC / stage plot, camera where "
+                        "the capture kept images) of every sequence the surrogate did NOT activate on, around its lowest TTC, in "
+                        "artifacts/aeb/clips/<run>/<profile key>_sanity_<sequence>/clip.html"), _P_HB),
             (), "seconds to minutes"),
     Command("aeb_overnight", "58_aeb_overnight.sh", "AEB overnight screening (surrogate)", "Model evaluation (checkpoint)",
             "Overnight: captures a LIST of recordings (raw recordings at 15 Hz are the primary source; Loomy 2 Hz runs are flagged coarse) (a folder of .scene files, a .scene file, a YAML scene list or a text list "

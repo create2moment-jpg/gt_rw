@@ -4,7 +4,7 @@
                                    [--sidecar expectations.csv] [--gt auto|on|off] [--sequences seq_0001,...]
                                    [--runs-dir artifacts/runs] [--out artifacts/aeb]
                                    [--review [--batch NAME] [--night YYYY-MM-DD] [--recording NAME] [--no-clips]
-                                    [--clip-pre 4.0] [--clip-post 1.5] [--clip-fps 10]]
+                                    [--clip-pre 4.0] [--clip-post 1.5] [--clip-fps 10]] [--sanity-clips [all]]
 
 For a known-negative drive (a normal labelling run) use ``--expect none``: every activation is then a false activation and the
 report traces it to the responsible prediction (evidence card, triage category, counterfactuals, minimal suppressor, MI hint).
@@ -69,6 +69,10 @@ def main(argv: list[str] | None = None) -> int:
     rv.add_argument("--clip-pre", type=float, default=4.0, help="seconds before the event start (default 4.0)")
     rv.add_argument("--clip-post", type=float, default=1.5, help="seconds after the event start (default 1.5)")
     rv.add_argument("--clip-fps", type=float, default=10.0, help="frames per second of the clip (default 10)")
+    rv.add_argument("--sanity-clips", nargs="?", const="quiet", default="", choices=("quiet", "all"),
+                    help="sanity check (opt-in, works without --review): also a clip of every sequence WITHOUT an activation, around its "
+                         "closest call (lowest TTC), in <out>/clips/<run>/<key8>_sanity_<seq>/; 'all' = every sequence. Not events: "
+                         "never in the review store")
     a = ap.parse_args(argv)
     if a.review and len(a.runs) > 1 and a.recording:
         print("aeb_report: --recording names one recording: use --review with one run", file=sys.stderr)
@@ -115,6 +119,14 @@ def main(argv: list[str] | None = None) -> int:
                   + (f", {ing['removed_stale']} stale event(s) removed" if ing["removed_stale"] else "")
                   + (f", {ing['marked_stale']} reviewed event(s) marked stale" if ing["marked_stale"] else "")
                   + (", partial report: exposure kept" if ing["partial"] else ""))
+        if a.sanity_clips:
+            san = CP.write_sanity_clips(run, params, rep, os.path.join(a.out, "clips"),
+                                        CP.ClipOptions(pre_s=a.clip_pre, post_s=a.clip_post, fps=a.clip_fps), every=a.sanity_clips == "all")
+            line["sanity_clips"] = san
+            for c in san["clips"]:
+                print(f"  sanity clip {c['seq']} ({c['why']}): {c['clip']}")
+            for e in san["errors"]:
+                print(f"  sanity clip {e['seq']}: not built: {e['error']}", file=sys.stderr)
         print(f"AEB surrogate report {line['run']}: verdicts {s['verdicts']}, {s['events']} activation(s) -> {line['dir']}")
         print("GTDEBUG_AEB_REPORT " + json.dumps(line), flush=True)
         if a.fail_on_false and s["known_negative"]["false_activations"]:

@@ -113,6 +113,7 @@ slot origin, so it is a wider net than the offline report: that is intended (it 
 A failing trigger is caught (3 errors disable it, noted as `unavailable` in the manifest); the capture continues.
 
 ### Clips
+- **Sanity clips (opt-in, off by default).** `--sanity-clips` on `tools/aeb/aeb_report.py` (Run Control: "Sanity clips of sequences without activation", `AEB_SANITY_CLIPS=1` for `57_aeb_report.sh`, one run) also builds a clip of every sequence the surrogate did NOT activate on, centred on its closest call (lowest TTC; else the highest raw stage; else the middle of the sequence), in `artifacts/aeb/clips/<run>/<key8>_sanity_<seq>/clip.html`, to see what the surrogate saw there. `--sanity-clips all` does every sequence. They are not events: never in the review store, never counted. Camera images exist only where the capture kept them (trigger windows), so a quiet sequence is usually BEV + the TTC / stage plot only.
 `artifacts/aeb/clips/<run>/<key8>_<event>/clip.html` (+ `clip.json`, `thumb.jpg|png`): front camera (FC1 where present, else the first
 camera) at low resolution, boxes in a top view and a 3D view, ego past and predicted path, corridor, highlighted target, and a signal strip
 (ego speed / acceleration / yaw rate, target range / closing speed / TTC). One self-contained HTML file: data is JSON in a

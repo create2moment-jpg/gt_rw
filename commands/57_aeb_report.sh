@@ -16,6 +16,8 @@
 #   AEB_EXPECT    none | unknown | activation | activation:<t0_s>-<t1_s> for every sequence (default: unknown)
 #   AEB_SIDECAR   optional CSV path: sequence,expect,t0_s,t1_s,note (wins over AEB_EXPECT)
 #   AEB_GT        auto | on | off: also run the surrogate on GT boxes (default auto = when the run has GT)
+#   AEB_SANITY_CLIPS=1  sanity check (one run only): also a clip of every sequence WITHOUT an activation, around its lowest TTC
+#                 (artifacts/aeb/clips/<run>/<key8>_sanity_<seq>/clip.html). Off by default.
 . "$(dirname "$0")/_common.sh"
 use_workspace_python
 RUNS="$WS/artifacts/runs"
@@ -40,6 +42,7 @@ set -- "$@" --profile "${AEB_PROFILE:-default}" --gt "${AEB_GT:-auto}"
 if [ -n "${AEB_EXPECT:-}" ]; then set -- "$@" --expect "$AEB_EXPECT"; fi
 if [ -n "${AEB_SIDECAR:-}" ]; then set -- "$@" --sidecar "$AEB_SIDECAR"; fi
 if [ -n "${AEB_FOLDER:-}" ]; then set -- "$@" --folder "$AEB_FOLDER"; fi
+if [ "${AEB_SANITY_CLIPS:-0}" = "1" ] && [ -z "${AEB_FOLDER:-}" ] && [ $_n -le 1 ]; then set -- "$@" --sanity-clips; fi
 start_run
 if [ -n "${AEB_FOLDER:-}" ] || [ $_n -gt 1 ]; then
   echo "+ python -B tools/aeb/aeb_screen.py $*" | tee -a "$LOG"

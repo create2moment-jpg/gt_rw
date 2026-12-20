@@ -174,6 +174,51 @@ def build_clip_data(run, sim: OV.Simulated, params: Params, event: dict, opts: C
     return data, images
 
 
+_STAGE_RANK = {"none": 0, "fcw": 1, "partial": 2, "full": 3}
+SANITY_PREFIX = "sanity:"
+
+
+def sanity_event(sim: OV.Simulated) -> dict | None:
+    """A stand-in event for a sequence the surrogate did NOT activate on (opt-in sanity check, ``--sanity-clips``): centred on the
+    closest call, the frame with the lowest TTC; else the frame with the highest raw stage; else the middle frame. It is not an
+    activation: its id starts with ``sanity:`` and it never goes into the review store. None when the sequence has no frame."""
+    decs = sim.res.decisions
+    if not decs:
+        return None
+    ttc = [d for d in decs if d.ttc_s is not None]
+    if ttc:
+        d, why = min(ttc, key=lambda x: x.ttc_s if x.ttc_s is not None else math.inf), "lowest TTC"
+    elif any(_STAGE_RANK.get(x.raw_stage, 0) for x in decs):
+        d, why = max(decs, key=lambda x: _STAGE_RANK.get(x.raw_stage, 0)), "highest stage"
+    else:
+        d, why = decs[len(decs) // 2], "no target in any frame: middle of the sequence"
+    return {"event_id": SANITY_PREFIX + sim.seq, "seq": sim.seq, "start_index": d.index, "end_index": d.index, "t_start_s": d.t_s,
+            "t_end_s": d.t_s, "peak_stage": d.stage, "target_id": d.target_id, "target_track_id": d.target_track_id, "min_ttc_s": d.ttc_s,
+            "peak_index": d.index, "triage": f"sanity check, no activation ({why})"}
+
+
+def write_sanity_clips(run, params: Params, report: dict, root: str, opts: ClipOptions | None = None, every: bool = False) -> dict:
+    """Opt-in sanity clips: one clip per sequence WITHOUT an activation (``every``: also the activated ones), around its closest call,
+    under ``root/<run>/<key8>_sanity_<seq>/``. Returns {"clips": [{seq, clip, why, frames, notes}], "errors": [{seq, error}]}. Never
+    raises for one sequence. Camera images exist only where the capture kept them (trigger windows): elsewhere the clip is BEV + plot."""
+    out: list[dict] = []
+    errors: list[dict] = []
+    for q in report["sequences"]:
+        if q["events"] and not every:
+            continue
+        try:
+            sim = OV.simulate(run, q["seq"], params)
+            ev = sanity_event(sim)
+            if ev is None:
+                errors.append({"seq": q["seq"], "error": "no frame"})
+                continue
+            got = write_clip(run, sim, params, ev, root, opts)
+            out.append({"seq": q["seq"], "clip": got["clip"], "why": ev["triage"], "frames": got["frames"], "notes": got["notes"]})
+        except Exception as e:      # one sequence must not stop the others
+            errors.append({"seq": q["seq"], "error": f"{type(e).__name__}: {e}"})
+    return {"clips": out, "errors": errors}
+
+
 def clip_props(data: dict) -> dict:
     """The row values of the review table taken from the clip's peak frame (ego and target properties)."""
     fr = next((f for f in data["frames"] if f["i"] == data["peak_index"]), data["frames"][-1])

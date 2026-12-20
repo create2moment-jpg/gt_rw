@@ -207,3 +207,31 @@ def test_a_re_report_with_fewer_events_removes_the_stale_one_and_keeps_the_verdi
         rows = st.query()["rows"]
         assert [r["event_id"] for r in rows] == [next(e["event_id"] for e in rep["sequences"][0]["events"])]
         assert rows[0]["verdict"] == "real" and rows[0]["note"] == "mine"
+
+
+# ------------------------------------------------------------------ opt-in sanity clips (sequences without an activation)
+def test_sanity_clips_cover_only_quiet_sequences_unless_all_and_stay_out_of_the_store(runs, tmp_path):
+    AS.generate(os.path.join(runs, "aeb_clean"), "known_negative_clean", images=True)
+    run = Store(runs).get("aeb_clean")
+    rep = RP.run_report(run, DEF, run_setting=EX.Expectation("none", None, None, source="run"))
+    assert not any(q["events"] for q in rep["sequences"])                     # a clean drive: the surrogate never activates
+    root = str(tmp_path / "clips")
+    got = CP.write_sanity_clips(run, DEF, rep, root)
+    assert got["errors"] == [] and len(got["clips"]) == len(rep["sequences"])
+    c = got["clips"][0]
+    assert os.path.basename(os.path.dirname(c["clip"])) == f"{DEF.key8()}_sanity_{c['seq']}" and c["frames"] > 0
+    data = _data(_rt(c["clip"]))
+    assert data["event_id"] == "sanity:" + c["seq"] and data["triage"].startswith("sanity check, no activation")
+    assert not os.path.exists(os.path.join(str(tmp_path), "review.sqlite"))
+    lead, rep2, _ev, _sim = _setup(runs, "aeb_lead")                            # an activated sequence: skipped unless every=True
+    assert CP.write_sanity_clips(lead, DEF, rep2, root)["clips"] == []
+    assert len(CP.write_sanity_clips(lead, DEF, rep2, root, every=True)["clips"]) == len(rep2["sequences"])
+
+
+def test_sanity_event_picks_the_lowest_ttc_else_the_middle(runs):
+    _run, _rep, _ev, sim = _setup(runs, "aeb_lead")
+    ev = CP.sanity_event(sim)
+    ttcs = [d.ttc_s for d in sim.res.decisions if d.ttc_s is not None]
+    assert ev is not None and ev["min_ttc_s"] == min(ttcs) and "lowest TTC" in ev["triage"]
+    empty = OV.Simulated("s", sim.si, type(sim.res)("s"), {})
+    assert CP.sanity_event(empty) is None
