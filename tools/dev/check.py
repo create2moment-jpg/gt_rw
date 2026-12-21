@@ -264,6 +264,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--supplier-report", action="store_true",
                     help="also print the supplier denylist scan summary (report only, never fails; tools/dev/supplier_scan.py)")
     args = ap.parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):  # test output may hold characters the Windows console encoding lacks
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     py = sys.executable
     browser = find_browser(args.browser)
     explicit = bool(args.browser)

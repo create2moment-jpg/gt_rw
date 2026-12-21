@@ -32,6 +32,7 @@ from gtdebug_backend.aeb import expectations as EX  # noqa: E402
 from gtdebug_backend.aeb import params as PM  # noqa: E402
 from gtdebug_backend.aeb import report as RP  # noqa: E402
 from gtdebug_backend.aeb import screen as SC  # noqa: E402
+from gtdebug_backend.aeb import settings as AS  # noqa: E402
 from gtdebug_backend.store import Run, Store  # noqa: E402
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
@@ -76,7 +77,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--fail-on-false", action="store_true", help="exit 1 when a known-negative sequence activated")
     a = ap.parse_args(argv)
     try:
-        params = PM.load_profile(a.profile)
+        profile = PM.load_profile(a.profile)
+        params = AS.apply_settings(profile)      # the class groups of the Settings page, as in the AEB tab
+        if params != profile:
+            print(f"aeb_screen: class groups from Settings: {AS.describe_overrides(profile, params)}", file=sys.stderr)
         setting = EX.parse_setting(a.expect)
         rules = EX.load_campaign_rules(a.campaign_dir or None)
         sidecar = EX.load_sidecar(a.sidecar or None)

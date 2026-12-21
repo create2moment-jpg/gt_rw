@@ -6,7 +6,7 @@
 import { describe, it, expect } from './runner.js';
 
 /** Minimal analysis payload in the shape of /api/x/training/logs/<name>/analysis. */
-function fixture() {
+export function fixture() {
   const T = 'multiviewbox3d_embd';
   const row = (/** @type {string} */ name, /** @type {number} */ layer, /** @type {string} */ kind, /** @type {number} */ q) => ({
     id: `${T}/${name}`, task: T, name, layer, kind, type: 'classification', c: 1, W: 0.04, W_source: 'profile', c_source: 'SD',

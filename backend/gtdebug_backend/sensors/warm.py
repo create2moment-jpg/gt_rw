@@ -13,10 +13,14 @@ from __future__ import annotations
 
 import contextlib
 import os
+import sys
 import threading
 import time
 from collections import deque
-from typing import Any
+from typing import Any, cast
+
+from ..api.protocols import Warmer
+from ..resources import hooks
 
 IDLE_WAIT_S = 3.0
 _lock = threading.Condition()
@@ -167,3 +171,7 @@ def status() -> dict:
     with _lock:
         return {**stats, "pending": len(_pending), "foreground_in_flight": _busy, "enabled": enabled(),
                 "depth": depth(), "guard": dict(_PRESSURE)}
+
+
+# the module itself is the Warmer (its functions satisfy the Protocol); the kernel dispatches pressure / foreground here
+hooks.register_warmer("sensors.warm", cast("Warmer", sys.modules[__name__]))

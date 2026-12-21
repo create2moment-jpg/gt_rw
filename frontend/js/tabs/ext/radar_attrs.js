@@ -40,17 +40,21 @@ export function mount(root, ctx) {
   let live = [];
   let disposed = false;
   let gen = 0;
+  let trackGen = 0;   // newest track request; bumped by every re-render too, so a late answer never draws
 
   const toolbar = h('div', { class: 'tab-toolbar radar-attrs-toolbar' });
   const main = h('div', { class: 'radar-attrs-main' });
   root.append(h('div', { class: 'tab radar-attrs' }, toolbar, h('div', { class: 'tab-body tab-scroll' }, main)));
 
   const abortAll = () => { if (ctl) ctl.abort(); ctl = new AbortController(); return ctl.signal; };
-  const destroyLive = () => { for (const l of live) if (l.destroy) l.destroy(); live = []; };
+  const destroyLive = () => { trackGen++; for (const l of live) if (l.destroy) l.destroy(); live = []; trackChart = null; };
+  /** @type {{destroy?: () => void} | null} the Track-view series chart (also in `live`); replaced on every track load */
+  let trackChart = null;
+  const dropTrackChart = () => { if (trackChart && trackChart.destroy) trackChart.destroy(); live = live.filter((l) => l !== trackChart); trackChart = null; };
   /** @param {string} msg */
-  const busy = (msg) => { clear(main); main.append(h('div', null, loading(msg), h('div', { class: 'hint radar-attrs-progress' }))); };
+  const busy = (msg) => { destroyLive(); clear(main); main.append(h('div', null, loading(msg), h('div', { class: 'hint radar-attrs-progress' }))); };
   /** @param {any} err */
-  const fail = (err) => { clear(main); main.append(errorBox(err, load)); };
+  const fail = (err) => { destroyLive(); clear(main); main.append(errorBox(err, load)); };
   const run = () => ctx.store.getState().run;
 
   // ------------------------------------------------------------------ toolbar
@@ -215,11 +219,13 @@ export function mount(root, ctx) {
 
   /** @param {HTMLElement} host */
   const loadTrack = (host) => {
+    dropTrackChart();
     clear(host); host.append(loading('Loading track…'));
-    const my = gen;
+    const my = ++trackGen;
     api.track(/** @type {string} */ (run()), { sensor: doc.sensor, seq: ts.trSeq, track: ts.trId, kind: ts.trKind || 'det', dist_thr: doc.params.dist_thr, score_thr: doc.params.score_thr }, { signal: ctl ? ctl.signal : undefined })
       .then((tr) => {
-        if (disposed || my !== gen) return;
+        if (disposed || my !== trackGen) return;
+        dropTrackChart();
         clear(host);
         const names = trackNames(tr);
         const pick = names.includes(ts.trName) ? ts.trName : (doc.snr_field && names.includes(doc.snr_field) ? doc.snr_field : names[0]);
@@ -228,8 +234,8 @@ export function mount(root, ctx) {
           h('span', { class: 'hint' }, `groups: ${Array.from(new Set(tr.groups || [])).join(', ') || '—'}`),
           h('button', { class: 'btn btn-sm', onclick: () => ctx.navigate('player', playerPatch(ts.trSeq, (tr.frames || [0])[0])) }, 'Open in Sensor Player')));
         const spec = trackSpec(tr, pick);
-        if (spec) live.push(createChart(host, 'line', /** @type {any} */ (spec), { height: 220, title: `${pick} per frame (${ts.trSeq}, track ${ts.trId})` }));
-      }).catch((e) => { if (!isAbortError(e) && !disposed) { clear(host); host.append(errorBox(e)); } });
+        if (spec) { trackChart = createChart(host, 'line', /** @type {any} */ (spec), { height: 220, title: `${pick} per frame (${ts.trSeq}, track ${ts.trId})` }); live.push(trackChart); }
+      }).catch((e) => { if (!isAbortError(e) && !disposed && my === trackGen) { clear(host); host.append(errorBox(e)); } });
   };
 
   // ------------------------------------------------------------------ load / render

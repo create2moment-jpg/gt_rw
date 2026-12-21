@@ -6,10 +6,10 @@ import os
 import threading
 import unittest
 
+from gtdebug_backend import det3d_track_history as TH
 from gtdebug_backend.analysis import analyze_frame, params_from_query
 from gtdebug_backend.guard.http import classify
 from gtdebug_backend.sensors import hints as H
-from gtdebug_backend.sensors import track_history as TH
 from gtdebug_backend.sensors.derived import FRAME_CTX_CACHE, frame_context
 from gtdebug_backend.sensors.stats import box_context, box_stats
 from gtdebug_backend.server import App, make_server

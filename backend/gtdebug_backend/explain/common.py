@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 
 from ..analysis import analyze_frame
+from ..det3d_common import NO_GT_LABEL, declares_no_gt, run_has_gt  # noqa: F401 (re-export, P1.1)
 from ..hypotheses import Params
 from ..store import NotFound, Run, SchemaError
 
@@ -86,37 +87,6 @@ def explain_meta(run: Run) -> dict:
             "memory_boost": blk.get("memory_boost"), "prioritise_tracks": blk.get("prioritise_tracks"),
             "tracker": blk.get("tracker"), "score_threshold": model.get("score_threshold"),
             "max_detections": model.get("max_detections"), "sparse_r": mblk.get("sparse_r"), "block": blk}
-
-
-NO_GT_LABEL = "no ground truth (recording)"
-
-
-def declares_no_gt(manifest: dict) -> bool:
-    """True when the manifest says the run has no labels at all: a synthetic ``no_gt`` run or a raw-recording run
-    (``source.data.gt == false``, the capture's scene source, decision 0005)."""
-    if (manifest.get("synthetic") or {}).get("no_gt"):
-        return True
-    data = (manifest.get("source") or {}).get("data")
-    return isinstance(data, dict) and data.get("gt") is False
-
-
-def run_has_gt(run: Run) -> bool:
-    v = getattr(run, "_explain_has_gt", None)
-    if v is None:
-        v = False
-        if not declares_no_gt(run.manifest):
-            for seq, idxs in run.seq_frames.items():
-                for i in idxs[: min(len(idxs), 12)]:
-                    try:
-                        if run.frame(seq, i)["gt"]:
-                            v = True
-                            break
-                    except (NotFound, SchemaError):
-                        continue
-                if v:
-                    break
-        run._explain_has_gt = v
-    return v
 
 
 def map_groups(run: Run) -> list[str]:

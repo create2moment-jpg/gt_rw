@@ -9,13 +9,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import threading
 import time
 import traceback
 from collections import OrderedDict
 
 from ..hypotheses import Params
+from ..jobs.core import walk_run_signature
 from ..resources import persist as PS
 from ..resources.registry import MappingCache
 from ..store import Run
@@ -26,34 +26,12 @@ REGISTRY_VERSION = "studies-1.1.0"
 P_STUDIES = PS.producer("studies.results", REGISTRY_VERSION,
                         ("gtdebug_backend.studies.*", "gtdebug_backend.analysis", "gtdebug_backend.hypotheses",
                          "gtdebug_backend.matching", "gtdebug_backend.profile", "gtdebug_backend.fov", "gtdebug_backend.tracks",
-                         "gtdebug_backend.summary"),
+                         "gtdebug_backend.summary", "gtdebug_backend.det3d_common"),
                         ram_caches=("studies.results",), description="Insights study results per run and study")
 _lock = threading.Lock()
 
 
-def _dir_signature(path: str) -> list:
-    """(file count, total size, max mtime) over a directory tree (cheap content proxy)."""
-    n = size = 0
-    mt = 0.0
-    if not os.path.isdir(path):
-        return [0, 0, 0]
-    for root, _dirs, files in os.walk(path):
-        for f in files:
-            try:
-                st = os.stat(os.path.join(root, f))
-            except OSError:
-                continue
-            n += 1
-            size += st.st_size
-            mt = max(mt, st.st_mtime)
-    return [n, size, round(mt, 3)]
-
-
-def run_signature(run: Run) -> dict:
-    with open(os.path.join(run.path, "manifest.json"), "rb") as f:
-        msha = hashlib.sha256(f.read()).hexdigest()
-    return {"run": run.key, "manifest_sha256": msha, "frames": _dir_signature(os.path.join(run.path, "frames")),
-            "tensors": _dir_signature(os.path.join(run.path, "tensors"))}
+run_signature = walk_run_signature      # the bundle signature lives in jobs/core.py (kernel); job kinds and studies share it
 
 
 def content_key(run: Run, params: Params, run_b: Run | None = None, study_params: dict | None = None) -> str:

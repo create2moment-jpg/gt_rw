@@ -23,6 +23,8 @@ The backend serves this folder read-only at `/tests/frontend/`. The page title s
 | `test_data.js` | tensors, frame index, selection, API client, mock contract |
 | `test_ui_logic.js` | charts, colours, evidence text, sessions, compare, tracking filters |
 | `test_chart_lifecycle.js` | chart `destroy()`, disconnected-root safety net and Overview re-renders keeping at most 3 live ResizeObservers (counting fake) |
+| `test_chart_lifecycle_tabs.js` | chart observers of the Attention, Queries, Microscope, Learned-vs-tracked, Investigation and Tracking tabs on the mock backend: no live ResizeObserver for a chart that left the page after re-renders, 0 after unmount (counting fake) |
+| `test_chart_lifecycle_ext.js` | the same for Training & Loss, Radar attributes (error view, repeated track loads), Reference points and the Tracking error path |
 | `test_ego_model.js` | ego car model: dimensions, rear-axle reference, proportions, winding, levels of detail, depth occluder (incl. the splat pre-pass), drawers, settings keys |
 | `test_camera_dock.js` | camera dock: camera choice (fc1 / trifocal wide / none), visibility per tab, throttle, stale-load gate, settings |
 | `test_surround.js` | Detections surround camera layout (tabs/surround_logic.js): normal list unless tv_* cameras and a surround layout, ring / 360 strip cells, trifocal crops and extras, missing views, TV deformed-cylinder projection |

@@ -8,7 +8,7 @@ own layer and the layers below it, never a layer above:
 Inside the feature layer every package belongs to a *group* (the future plugin it becomes: ``det3d``, ``sensors``,
 ``camera``, ``aeb``, ``diagnostics``, ``integ``). A group may import itself and the groups it declares in
 ``GROUP_REQUIRES``, nothing sideways. (Edges inside ``det3d``, e.g. ``analysis`` -> ``explain.common``, are split when
-that group splits into task / model family / analyses: P1.1, Phase 2.)
+that group splits into task / model family / analyses in Phase 2.)
 
 Known violations are listed in ``ALLOWED`` with the migration card that removes them
 (roadmap/PLUGIN_MIGRATION_PLAN.md). A new violation fails; a fixed one fails too until its entry is deleted, so the
@@ -50,26 +50,28 @@ LAYER: dict[str, str] = {
     "jobs": "kernel", "codeversion": "kernel", "writer": "kernel", "startup": "kernel", "perf": "kernel",
     "recorder": "kernel", "layouts": "kernel",
     # data: the bundle store and what builds directly on it
-    "store": "data", "storage": "data", "sessions": "data", "lineage": "data", "patches": "data",
+    "store": "data", "multiroot_store": "data", "storage": "data", "sessions": "data", "lineage": "data", "patches": "data",
     "parallel": "data",
     # feature: domain analyses, sensors, model family, integration-specific features
     "profile": "feature", "fov": "feature", "geometry": "feature", "matching": "feature", "hypotheses": "feature",
     "analysis": "feature", "summary": "feature", "compare": "feature", "tracks": "feature", "explain": "feature",
     "evidence": "feature", "studies": "feature", "sensors": "feature", "diagnostics": "feature",
     "radar_scans": "feature", "radar_attrs": "feature", "featuremaps": "feature", "negative_effects": "feature",
+    "det3d_common": "feature", "det3d_jobs": "feature", "det3d_track_history": "feature",
     "aeb": "feature", "refpoints": "feature", "trainprobe": "feature", "training_logs": "feature",
     "live": "feature", "configs": "feature", "launcher": "feature", "launcher_browse": "feature",
     "launcher_memory": "feature", "replay_presets": "feature", "mf_bridge": "feature",
     # app: composition roots that wire everything together
-    "server": "app", "__main__": "app", "ext": "app", "jobs.kinds": "app", "jobs.http": "app",
+    "server": "app", "__main__": "app", "ext": "app", "jobs.kinds": "app", "jobs.http": "app", "jobs.registry": "app",
 }
 
 # Feature packages -> group (the plugin they become, PRODUCT_ARCHITECTURE §4).
 GROUP: dict[str, str] = {
     **dict.fromkeys(("fov", "geometry"), "camera"),
-    **dict.fromkeys(("sensors", "radar_scans", "radar_attrs"), "sensors"),
+    **dict.fromkeys(("sensors", "radar_scans"), "sensors"),
     **dict.fromkeys(("profile", "matching", "hypotheses", "analysis", "summary", "compare", "tracks", "explain",
-                     "evidence", "studies", "trainprobe", "featuremaps", "refpoints", "negative_effects"), "det3d"),
+                     "evidence", "studies", "trainprobe", "featuremaps", "refpoints", "negative_effects",
+                     "radar_attrs", "det3d_common", "det3d_jobs", "det3d_track_history"), "det3d"),
     "aeb": "aeb",
     "diagnostics": "diagnostics",
     **dict.fromkeys(("configs", "launcher", "launcher_browse", "launcher_memory", "replay_presets", "mf_bridge",
@@ -86,24 +88,16 @@ GROUP_REQUIRES: dict[str, set[str]] = {
 }
 
 # Modules that import other modules by name from a module-level tuple of strings: {module: variable}.
-STRING_IMPORTS: dict[str, str] = {"settings.registry": "DECLARING_MODULES"}
+STRING_IMPORTS: dict[str, str] = {"settings.registry": "DECLARING_MODULES", "jobs.registry": "PROVIDERS"}
 
 # (importer module, imported module prefix) -> card that removes it.
 ALLOWED: dict[tuple[str, str], str] = {
-    ("guard", "sensors"): "P1.2 warmer registry",
-    ("resources.persist", "sensors"): "P1.2 warmer registry",
-    ("resources.api", "store"): "P1.7 multi-root store into the data layer",
     ("store", "profile"): "P4.1 schema namespaces (sparse-query fields leave the store)",
     ("diagnostics.api", "ext"): "P2.2 extension registry in the kernel",
     ("diagnostics.checks", "ext"): "P2.2 extension registry in the kernel",
-    ("refpoints.job", "jobs.kinds"): "P1.4 job helpers into jobs.core, kinds by contribution",
-    ("sensors.health", "diagnostics"): "P1.3 sensors <-> diagnostics cycle",
-    ("sensors.track_history", "analysis"): "P1.8 track history and radar groups into det3d",
-    ("sensors.track_history", "hypotheses"): "P1.8 track history and radar groups into det3d",
-    ("sensors.track_history", "matching"): "P1.8 track history and radar groups into det3d",
-    ("radar_attrs.groups", "analysis"): "P1.8 track history and radar groups into det3d",
     ("launcher", "radar_scans"): "P6.2 launcher command catalogue into integ.ref",
     ("live.synthetic", "explain"): "P5.4 live server on the plugin interfaces",
+    ("settings.registry", "aeb"): "P2.2 settings declarations from plugin manifests",
     ("settings.registry", "analysis"): "P2.2 settings declarations from plugin manifests",
     ("settings.registry", "configs"): "P2.2 settings declarations from plugin manifests",
     ("settings.registry", "diagnostics"): "P2.2 settings declarations from plugin manifests",

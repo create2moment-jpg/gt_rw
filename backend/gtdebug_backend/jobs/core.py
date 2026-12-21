@@ -17,6 +17,8 @@ value, or the running job (the HTTP layer answers 202 with :meth:`Job.public`).
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import os
 import threading
 import time
 import traceback
@@ -69,6 +71,65 @@ def _setting(key: str, default: Any) -> Any:
         return default
 
 
+CHUNK_FRAMES = 120
+RUN_SIG_TTL_S = 10.0
+
+
+def dir_signature(path: str) -> list:
+    """(file count, total size, max mtime) over a directory tree (cheap content proxy)."""
+    n = size = 0
+    mt = 0.0
+    if not os.path.isdir(path):
+        return [0, 0, 0]
+    for root, _dirs, files in os.walk(path):
+        for f in files:
+            try:
+                st = os.stat(os.path.join(root, f))
+            except OSError:
+                continue
+            n += 1
+            size += st.st_size
+            mt = max(mt, st.st_mtime)
+    return [n, size, round(mt, 3)]
+
+
+def walk_run_signature(run: Any) -> dict:
+    """The content signature of a run bundle (manifest hash + frame / tensor tree proxies); a walk over the bundle files.
+    ``studies.runner.run_signature`` is this function. Kinds use the memoised :func:`run_signature`."""
+    with open(os.path.join(run.path, "manifest.json"), "rb") as f:
+        msha = hashlib.sha256(f.read()).hexdigest()
+    return {"run": run.key, "manifest_sha256": msha, "frames": dir_signature(os.path.join(run.path, "frames")),
+            "tensors": dir_signature(os.path.join(run.path, "tensors"))}
+
+
+_sig_memo: dict[str, tuple[float, dict]] = {}
+_sig_lock = threading.Lock()
+
+
+def run_signature(run: Any) -> dict:
+    """:func:`walk_run_signature`, memoised RUN_SIG_TTL_S per bundle: one request computes it once even when several
+    kinds need it, and status polls never walk the bundle."""
+    now = time.monotonic()
+    with _sig_lock:
+        hit = _sig_memo.get(run.path)
+        if hit is not None and now - hit[0] < RUN_SIG_TTL_S:
+            return hit[1]
+    sig = walk_run_signature(run)
+    with _sig_lock:
+        if len(_sig_memo) > 64:
+            _sig_memo.clear()
+        _sig_memo[run.path] = (now, sig)
+    return sig
+
+
+def chunk_frames() -> int:
+    """Frames per chunk of the frame-based kinds (setting ``jobs.chunk_frames``)."""
+    try:
+        return max(1, int(_setting("jobs.chunk_frames", CHUNK_FRAMES)))
+    except (TypeError, ValueError):
+        return CHUNK_FRAMES
+
+
 class JobFailed(StoreError):
     status = 500
     code = "job_failed"
@@ -83,8 +144,19 @@ class Unit:
     frames: tuple[int, ...] | None = None
 
 
+def frame_units(run: Any, size: int | None = None) -> list[Unit]:
+    """Every sequence of the run in chunks of at most ``size`` frames (run order); unit id ``<seq>#<first frame>``."""
+    n = size or chunk_frames()
+    out = []
+    for seq, idxs in run.seq_frames.items():
+        for i in range(0, len(idxs), n):
+            fr = tuple(int(x) for x in idxs[i:i + n])
+            out.append(Unit(f"{seq}#{fr[0]}", seq, fr))
+    return out
+
+
 class Spec:
-    """What one job computes. Kinds (jobs/kinds.py) set the fields and override ``compute`` / ``merge``.
+    """What one job computes. Kinds (jobs/registry.py collects them) set the fields and override ``compute`` / ``merge``.
 
     ``key`` is the content key of the result under ``producer``; jobs with the same key are the same job."""
 

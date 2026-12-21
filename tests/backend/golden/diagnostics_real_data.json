@@ -1,0 +1,180 @@
+[
+ {
+  "detail": "cam_a: R is not orthonormal",
+  "group": "real_data",
+  "hint": "Check the R convention (row-major camera-to-vehicle, columns = camera axes)",
+  "id": "real.broken.calibration",
+  "status": "fail",
+  "title": "broken: calibration"
+ },
+ {
+  "detail": "no ego motion in s1/0 (not needed: no radar points)",
+  "group": "real_data",
+  "id": "real.broken.ego",
+  "status": "ok",
+  "title": "broken: ego motion"
+ },
+ {
+  "detail": "GT boxes present",
+  "group": "real_data",
+  "id": "real.broken.gt",
+  "status": "ok",
+  "title": "broken: ground truth"
+ },
+ {
+  "detail": "5 cameras: R orthonormal, intrinsics valid, optical axis projects to the principal point",
+  "group": "real_data",
+  "id": "real.sens.calibration",
+  "status": "ok",
+  "title": "sens: calibration"
+ },
+ {
+  "data": {
+   "lidar": {
+    "kind": "lidar",
+    "points": 14002
+   },
+   "radar": {
+    "kind": "radar",
+    "points": 805
+   }
+  },
+  "detail": "radar: constant device_model",
+  "group": "real_data",
+  "id": "real.sens.points",
+  "status": "ok",
+  "title": "sens: point fields"
+ },
+ {
+  "detail": "lidar points land in every camera (tv_front 1742, tv_left 2526, tv_rear 2194, tv_right 1826, camera_fc1_0 624 of 4668 sampled)",
+  "group": "real_data",
+  "id": "real.sens.projection",
+  "status": "ok",
+  "title": "sens: lidar projection"
+ },
+ {
+  "detail": "ego motion present",
+  "group": "real_data",
+  "id": "real.sens.ego",
+  "status": "ok",
+  "title": "sens: ego motion"
+ },
+ {
+  "detail": "GT boxes present",
+  "group": "real_data",
+  "id": "real.sens.gt",
+  "status": "ok",
+  "title": "sens: ground truth"
+ },
+ {
+  "data": {
+   "counts": {
+    "fail": 0,
+    "ok": 168,
+    "warn": 0
+   },
+   "frames": 12,
+   "sequences": 1,
+   "worst": []
+  },
+  "detail": "every sensor present and plausible in 12 sampled frames [items: 0 fail, 0 warn, 168 ok]",
+  "group": "real_data",
+  "id": "real.sens.health",
+  "status": "ok",
+  "title": "sens: sensor health"
+ },
+ {
+  "detail": "5 cameras: R orthonormal, intrinsics valid, optical axis projects to the principal point",
+  "group": "real_data",
+  "id": "real.sens_nogt.calibration",
+  "status": "ok",
+  "title": "sens_nogt: calibration"
+ },
+ {
+  "data": {
+   "lidar": {
+    "kind": "lidar",
+    "points": 13765
+   },
+   "radar": {
+    "kind": "radar",
+    "points": 640
+   }
+  },
+  "detail": "radar: constant device_model",
+  "group": "real_data",
+  "id": "real.sens_nogt.points",
+  "status": "ok",
+  "title": "sens_nogt: point fields"
+ },
+ {
+  "detail": "lidar points land in every camera (tv_front 1536, tv_left 2353, tv_rear 2116, tv_right 1912, camera_fc1_0 602 of 4589 sampled)",
+  "group": "real_data",
+  "id": "real.sens_nogt.projection",
+  "status": "ok",
+  "title": "sens_nogt: lidar projection"
+ },
+ {
+  "detail": "ego motion present",
+  "group": "real_data",
+  "id": "real.sens_nogt.ego",
+  "status": "ok",
+  "title": "sens_nogt: ego motion"
+ },
+ {
+  "detail": "no GT in the sampled frames (a GT-less run)",
+  "group": "real_data",
+  "id": "real.sens_nogt.gt",
+  "status": "ok",
+  "title": "sens_nogt: ground truth"
+ },
+ {
+  "data": {
+   "counts": {
+    "fail": 0,
+    "ok": 108,
+    "warn": 60
+   },
+   "frames": 12,
+   "sequences": 1,
+   "worst": [
+    {
+     "frames": 12,
+     "item": "image",
+     "row": "tv_front",
+     "status": "warn"
+    },
+    {
+     "frames": 12,
+     "item": "image",
+     "row": "tv_left",
+     "status": "warn"
+    },
+    {
+     "frames": 12,
+     "item": "image",
+     "row": "tv_rear",
+     "status": "warn"
+    },
+    {
+     "frames": 12,
+     "item": "image",
+     "row": "tv_right",
+     "status": "warn"
+    },
+    {
+     "frames": 12,
+     "item": "image",
+     "row": "camera_fc1_0",
+     "status": "warn"
+    }
+   ]
+  },
+  "detail": "tv_front image: no image in the bundle (12 frames); tv_left image: no image in the bundle (12 frames); tv_rear image: no image in the bundle (12 frames); tv_right image: no image in the bundle (12 frames) [items: 0 fail, 60 warn, 108 ok]",
+  "group": "real_data",
+  "hint": "Open the Sensor Player: Sensor health card (per-sensor rows, sequence strip)",
+  "id": "real.sens_nogt.health",
+  "status": "warn",
+  "title": "sens_nogt: sensor health"
+ }
+]

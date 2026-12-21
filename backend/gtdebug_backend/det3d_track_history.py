@@ -1,4 +1,5 @@
-"""Sensor player, FP analysis: per-frame evidence of one detection track, and the frames of a sequence with FPs.
+"""Sensor player, FP analysis: per-frame evidence of one detection track, and the frames of a sequence with FPs
+(det3d group, reads the sensors group: P1.8).
 
 Two read-only questions asked by the Player's FP panel (``ext/player.py`` routes ``track`` and ``fp``); both are
 classified "aggregate" by the guard (guard/http.py) because they walk several frames.
@@ -19,14 +20,14 @@ from __future__ import annotations
 
 import math
 
-from .. import guard, stages
-from ..analysis import match_cached, run_labelled
-from ..hypotheses import Params
-from ..matching import FP, match_frame
-from ..store import LRU, SHARED_RUN_CACHES, BadRequest, Run
-from . import vec
-from .derived import FRAME_CTX_CACHE, FrameContext, scans_enabled
-from .stats import box_context, box_stats
+from . import guard, stages
+from .analysis import match_cached, run_labelled
+from .hypotheses import Params
+from .matching import FP, match_frame
+from .sensors import vec
+from .sensors.derived import FRAME_CTX_CACHE, FrameContext, scans_enabled
+from .sensors.stats import box_context, box_stats
+from .store import LRU, SHARED_RUN_CACHES, BadRequest, Run
 
 DEFAULT_FRAMES = 60
 MAX_FRAMES = 60

@@ -18,6 +18,7 @@ from typing import Any
 from gtdebug_backend.diagnostics import checks as K
 from gtdebug_backend.diagnostics import tier as T
 from gtdebug_backend.diagnostics.timing import RequestTimings, percentile, route_template
+from gtdebug_backend.sensors.calibration import calibration_problems, principal_ray
 from gtdebug_backend.server import App, make_server
 from helpers import WS, BundleBuilder, det, fixture_runs, gt, tmpdir
 
@@ -77,17 +78,17 @@ class TimingTests(unittest.TestCase):
 class CalibrationTests(unittest.TestCase):
     def test_good_and_bad(self):
         cam = good_cam()
-        self.assertEqual(K.calibration_problems(cam), [])
-        u, v, valid = K.principal_ray(cam)
+        self.assertEqual(calibration_problems(cam), [])
+        u, v, valid = principal_ray(cam)
         self.assertTrue(valid)
         self.assertAlmostEqual(u, 200.0, places=3)
         self.assertAlmostEqual(v, 100.0, places=3)
         bad = dict(cam, R=[[2, 0, 0], [0, 1, 0], [0, 0, 1]])
-        self.assertIn("R is not orthonormal", K.calibration_problems(bad))
+        self.assertIn("R is not orthonormal", calibration_problems(bad))
         refl = dict(cam, R=[[0, 0, 1], [1, 0, 0], [0, -1, 0]])
-        self.assertIn("R is a reflection (det < 0)", K.calibration_problems(refl))
-        self.assertTrue(K.calibration_problems(dict(cam, intrinsics={"fu": -1, "fv": 1, "u0": 0, "v0": 0})))
-        self.assertEqual(K.calibration_problems({"R": None}), ["R is not a finite 3x3 matrix"])
+        self.assertIn("R is a reflection (det < 0)", calibration_problems(refl))
+        self.assertTrue(calibration_problems(dict(cam, intrinsics={"fu": -1, "fv": 1, "u0": 0, "v0": 0})))
+        self.assertEqual(calibration_problems({"R": None}), ["R is not a finite 3x3 matrix"])
 
     def test_overall(self):
         mk = lambda s: K.check("a", "g", "t", s, "")  # noqa: E731
@@ -124,12 +125,13 @@ class ServiceTests(unittest.TestCase):
         """F-58: an all-NaN column is a warning, NaN coordinates a failure."""
         nan = float("nan")
         spec = {"kind": "lidar"}
+        from gtdebug_backend.sensors.checks import _nan_stats
         from gtdebug_backend.sensors.points import PointCloud
         c = PointCloud(spec, ["x", "y", "z", "delta_t"], {"x": [1.0] * 20, "y": [float(i) for i in range(20)],
                                                          "z": [0.5 + i for i in range(20)], "delta_t": [nan] * 20}, 20, "f32")
-        n, lo, hi = K._nan_stats(c.cols["delta_t"], c.k)
+        n, lo, hi = _nan_stats(c.cols["delta_t"], c.k)
         self.assertEqual((n, lo, hi), (20, None, None))
-        self.assertEqual(K._nan_stats(c.cols["y"], c.k), (0, 0.0, 19.0))
+        self.assertEqual(_nan_stats(c.cols["y"], c.k), (0, 0.0, 19.0))
 
     def test_client_report_and_frontend_checks(self):
         self.svc.report_client({"client_id": "t1", "errors": [{"message": "boom", "source": "x.js:1"}],

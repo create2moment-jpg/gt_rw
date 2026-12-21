@@ -10,7 +10,6 @@ import collections
 import contextlib
 import glob
 import json
-import math
 import os
 import platform
 import subprocess
@@ -20,22 +19,11 @@ import threading
 import time
 from typing import Any
 
-OK, WARN, FAIL = "ok", "warn", "fail"
+from ..api.diagnostics import FAIL, OK, WARN, DiagnosticCheck, RunSample, check
+
 REAL_BUDGET_S = 30.0
 CLIENT_MAX = 8
 STALE_CAPTURE_H = 6.0
-
-
-def check(cid: str, group: str, title: str, status: str, detail: str, hint: str | None = None,
-          data: Any = None, ms: float | None = None) -> dict:
-    out: dict[str, Any] = {"id": cid, "group": group, "title": title, "status": status, "detail": detail}
-    if hint:
-        out["hint"] = hint
-    if data is not None:
-        out["data"] = data
-    if ms is not None:
-        out["ms"] = round(ms, 1)
-    return out
 
 
 def overall(checks: list[dict]) -> str:
@@ -201,97 +189,24 @@ def run_checks(app: Any) -> tuple[list[dict], list[Any]]:
 # ================================================================================================ real data
 
 
-def _finite(*xs: Any) -> bool:
-    return all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) for x in xs)
+def _gt_check(smp: RunSample) -> list[dict]:
+    run, rid = smp.run, smp.rid
+    has_gt = any(run.frame(s, i).get("gt") for s, i in _sample_frames(run)[:6])
+    from ..explain.common import declares_no_gt
+
+    nogt = ("nogt" in rid.lower() or (run.manifest.get("source") or {}).get("has_gt") is False
+            or declares_no_gt(run.manifest))
+    return [check(f"real.{rid}.gt", "real_data", f"{rid}: ground truth", OK if has_gt or nogt else WARN,
+                  "GT boxes present" if has_gt else "no GT in the sampled frames" + (" (a GT-less run)" if nogt else ""),
+                  None if has_gt or nogt else "TP / FP / FN need GT: export with labels")]
 
 
-def calibration_problems(cam: dict) -> list[str]:
-    p = []
-    R, t, intr, size = cam.get("R"), cam.get("t"), cam.get("intrinsics") or {}, cam.get("image_size")
-    if not (isinstance(R, list) and len(R) == 3 and all(isinstance(row, list) and len(row) == 3 and _finite(*row) for row in R)):
-        return ["R is not a finite 3x3 matrix"]
-    if not (isinstance(t, list) and len(t) == 3 and _finite(*t)):
-        p.append("t is not a finite 3-vector")
-    for i in range(3):
-        for j in range(3):
-            dot = sum(R[k][i] * R[k][j] for k in range(3))
-            if abs(dot - (1.0 if i == j else 0.0)) > 1e-3:
-                p.append("R is not orthonormal")
-                break
-        else:
-            continue
-        break
-    det = (R[0][0] * (R[1][1] * R[2][2] - R[1][2] * R[2][1]) - R[0][1] * (R[1][0] * R[2][2] - R[1][2] * R[2][0])
-           + R[0][2] * (R[1][0] * R[2][1] - R[1][1] * R[2][0]))
-    if det < 0:
-        p.append("R is a reflection (det < 0)")
-    if not (_finite(intr.get("fu"), intr.get("fv"), intr.get("u0"), intr.get("v0")) and intr["fu"] > 0 and intr["fv"] > 0):
-        p.append("intrinsics fu / fv / u0 / v0 missing or not positive")
-    if not (isinstance(size, list) and len(size) == 2 and _finite(*size) and size[0] > 0 and size[1] > 0):
-        p.append("image_size missing")
-    return p
-
-
-def principal_ray(cam: dict) -> tuple[float, float, bool]:
-    """Project the point 10 m along the camera's optical axis (column 2 of R): must land at (u0, v0)."""
-    from ..geometry import project_cylindrical
-    R, t = cam["R"], cam["t"]
-    p = [t[0] + 10 * R[0][2], t[1] + 10 * R[1][2], t[2] + 10 * R[2][2]]
-    return project_cylindrical(p, cam)
-
-
-def _nan_stats(col: Any, k: int) -> tuple[int, float | None, float | None]:
-    """(nan count, min, max) of a column (numpy or a python sequence)."""
-    try:
-        import numpy as np
-        a = np.asarray(col, dtype=np.float64)[:k]
-        fin = np.isfinite(a)
-        n_nan = int(a.size - int(fin.sum()))
-        if fin.any():
-            return n_nan, float(a[fin].min()), float(a[fin].max())
-        return n_nan, None, None
-    except Exception:
-        n_nan, lo, hi = 0, None, None
-        for i in range(k):
-            v = float(col[i])
-            if not math.isfinite(v):
-                n_nan += 1
-                continue
-            lo = v if lo is None or v < lo else lo
-            hi = v if hi is None or v > hi else hi
-        return n_nan, lo, hi
-
-
-HEALTH_FRAMES = 12     # frames per sequence sampled for the sensor-health summary (sensors/health.py)
-
-
-def sensor_health_check(run: Any) -> dict:
-    from ..guard import GuardError
-    """Compact sensor-health summary of a run (features/sensor_health.md): worst items over sampled frames."""
-    rid = run.key
-    try:
-        from ..sensors.health import run_summary
-        s = run_summary(run, max_frames=HEALTH_FRAMES, max_seqs=2)
-    except GuardError:
-        # the diagnostics request ran out of time: report, do not cache (Diagnostics.real_data skips partial results)
-        return check(f"real.{rid}.health", "real_data", f"{rid}: sensor health", OK,
-                     "skipped (time budget; run the diagnostics again: measured frames are kept)", data={"partial": True})
-    except Exception as e:  # a summary failure is a finding, not a crash
-        return check(f"real.{rid}.health", "real_data", f"{rid}: sensor health", FAIL,
-                     f"sensor health failed: {type(e).__name__}: {e}")
-    c = s["counts"]
-    if s["worst"]:
-        detail = "; ".join(f"{w['row']} {w.get('text') or w['title']} ({w['frames']} frames)"
-                           for w in s["worst"][:4])
-    else:
-        detail = f"every sensor present and plausible in {s['frames']} sampled frames"
-    if s.get("known"):      # documented findings (e.g. F-58): listed, not counted in the status
-        detail += "; known, not counted: " + ", ".join(f"{w['row']} {w.get('text') or w['title']} [{w['known']}]" for w in s["known"][:3])
-    return check(f"real.{rid}.health", "real_data", f"{rid}: sensor health", s["status"],
-                 f"{detail} [items: {c['fail']} fail, {c['warn']} warn, {c['ok']} ok]",
-                 "Open the Sensor Player: Sensor health card (per-sensor rows, sequence strip)" if s["status"] != OK else None,
-                 data={"counts": c, "frames": s["frames"], "sequences": s["sequences"],
-                       "worst": [{k: w[k] for k in ("row", "item", "status", "frames")} for w in s["worst"]]})
+def run_check_providers() -> list[DiagnosticCheck]:
+    """Real-data checks in run order: the diagnostics' own plus the contributions of other packages (static list for
+    now; sensors' ``DIAGNOSTIC_CHECKS``). Stable sort on ``order``."""
+    from ..sensors.checks import DIAGNOSTIC_CHECKS as SENSOR_CHECKS
+    own = [DiagnosticCheck("diagnostics.gt", 40, _gt_check)]
+    return sorted([*SENSOR_CHECKS, *own], key=lambda c: c.order)
 
 
 def real_data_run(run: Any) -> list[dict]:
@@ -300,117 +215,13 @@ def real_data_run(run: Any) -> list[dict]:
     seq, idxs = next(((s, i) for s, i in run.seq_frames.items() if i), (None, []))
     if seq is None:
         return [check(f"real.{rid}", "real_data", f"Real data {rid}", WARN, "no frames")]
-    ix = idxs[0]
-    out = []
+    out: list[dict] = []
     t0 = time.perf_counter()
+    ix = idxs[0]
     fr = run.frame(seq, ix)
-    cams = fr.get("cameras") or []
-    model_cams = run.camera_ids
-    # ---- calibration + projection
-    if not cams:
-        st = WARN if model_cams else OK
-        out.append(check(f"real.{rid}.calibration", "real_data", f"{rid}: calibration", st,
-                         f"frame {seq}/{ix} has no cameras" + (f" (model lists {len(model_cams)})" if model_cams else ""),
-                         "The capture did not write camera calibration for this frame" if model_cams else None))
-    else:
-        probs, proj = [], []
-        for cam in cams:
-            cp = calibration_problems(cam)
-            if cp:
-                probs.append(f"{cam.get('id')}: {', '.join(cp)}")
-                continue
-            u, v, valid = principal_ray(cam)
-            i = cam["intrinsics"]
-            if not valid or abs(u - i["u0"]) > 2 or abs(v - i["v0"]) > 2:
-                probs.append(f"{cam.get('id')}: optical axis projects to ({u:.0f}, {v:.0f}), expected (u0, v0)")
-            proj.append(cam.get("id"))
-        out.append(check(f"real.{rid}.calibration", "real_data", f"{rid}: calibration", FAIL if probs else OK,
-                         "; ".join(probs[:4]) if probs else f"{len(cams)} cameras: R orthonormal, intrinsics valid, "
-                         "optical axis projects to the principal point",
-                         "Check the R convention (row-major camera-to-vehicle, columns = camera axes)" if probs else None))
-    # ---- point clouds (NaN / degenerate fields, lidar projection)
-    clouds: dict = {}
-    try:
-        from ..sensors.points import frame_clouds, sensor_specs
-        if any(s.get("kind") != "camera" for s in sensor_specs(run)):
-            clouds = frame_clouds(run, seq, ix)
-    except Exception as e:
-        out.append(check(f"real.{rid}.points", "real_data", f"{rid}: point fields", FAIL,
-                         f"reading the sample frame's points failed: {type(e).__name__}: {e}"))
-    if clouds:
-        notes, worst = [], OK
-        for sid, c in clouds.items():
-            allnan, const = [], []
-            for name in c.names:
-                col = c.cols.get(name)
-                if col is None or not c.k:
-                    continue
-                n_nan, lo, hi = _nan_stats(col, c.k)
-                if n_nan == c.k:
-                    allnan.append(name)
-                elif name in ("x", "y", "z") and n_nan > 0.01 * c.k:
-                    worst = FAIL
-                    notes.append(f"{sid}.{name}: {100 * n_nan / c.k:.1f} % NaN")
-                elif lo is not None and lo == hi and c.k > 10:
-                    const.append(name)
-            if allnan:
-                worst = WARN if worst == OK else worst
-                f58 = " (F-58: Loomy loader sets delta_t = NaN)" if "delta_t" in allnan else ""
-                notes.append(f"{sid}: all-NaN {', '.join(allnan)}{f58}")
-            if const:
-                notes.append(f"{sid}: constant {', '.join(const[:5])}")
-                if any(n in ("x", "y", "z") for n in const):
-                    worst = FAIL
-        out.append(check(f"real.{rid}.points", "real_data", f"{rid}: point fields", worst,
-                         "; ".join(notes) if notes else f"{len(clouds)} sensors, no NaN or degenerate fields",
-                         "All-NaN fields are dropped by NaN-sensitive consumers (PointPillars voxelizer); see "
-                         "adapters/capture/gtdebug_capture/check_lidar_nan.py" if worst != OK else None,
-                         data={sid: {"kind": c.kind, "points": c.k} for sid, c in clouds.items()}))
-        lidar = next((c for c in clouds.values() if c.kind == "lidar" and c.k), None)
-        good = [c for c in cams if not calibration_problems(c)]
-        if lidar is not None and good:
-            from ..geometry import make_projector
-            step = max(1, lidar.k // 4000)
-            xs: Any = lidar.cols.get("x")
-            ys: Any = lidar.cols.get("y")
-            zs: Any = lidar.cols.get("z")
-            hits = {}
-            for cam in good:
-                f = make_projector(cam)
-                n = 0
-                for i in range(0, lidar.k, step):
-                    x, y, z = float(xs[i]), float(ys[i]), float(zs[i])
-                    if math.isfinite(x) and math.isfinite(y) and math.isfinite(z) and f(x, y, z)[2]:
-                        n += 1
-                hits[cam.get("id")] = n
-            none_in = [k for k, v in hits.items() if v == 0]
-            st = FAIL if len(none_in) == len(hits) else WARN if none_in else OK
-            out.append(check(f"real.{rid}.projection", "real_data", f"{rid}: lidar projection", st,
-                             ("lidar projects into no camera" if st == FAIL else
-                              f"no lidar points in {', '.join(map(str, none_in))}" if none_in else
-                              "lidar points land in every camera ("
-                              + ", ".join(f"{k} {v}" for k, v in hits.items()) + f" of {math.ceil(lidar.k / step)} sampled)"),
-                             "Extrinsics or the lidar frame are wrong (vehicle frame x forward, y left, z up)" if st != OK else None))
-    # ---- ego motion, GT
-    ego = fr.get("ego_motion") or fr.get("ego")
-    if ego is None and clouds:
-        with contextlib.suppress(Exception):
-            from ..sensors.derived import frame_context
-            ego = frame_context(run, seq, ix).ego
-    radar = any(c.kind == "radar" for c in clouds.values())
-    out.append(check(f"real.{rid}.ego", "real_data", f"{rid}: ego motion", OK if ego or not radar else WARN,
-                     "ego motion present" if ego else f"no ego motion in {seq}/{ix}" + ("" if radar else " (not needed: no radar points)"),
-                     None if ego or not radar else "Doppler compensation and static-world curves need ego motion (Loomy ego / odometry)"))
-    has_gt = any(run.frame(s, i).get("gt") for s, i in _sample_frames(run)[:6])
-    from ..explain.common import declares_no_gt
-
-    nogt = ("nogt" in rid.lower() or (run.manifest.get("source") or {}).get("has_gt") is False
-            or declares_no_gt(run.manifest))
-    out.append(check(f"real.{rid}.gt", "real_data", f"{rid}: ground truth", OK if has_gt or nogt else WARN,
-                     "GT boxes present" if has_gt else "no GT in the sampled frames" + (" (a GT-less run)" if nogt else ""),
-                     None if has_gt or nogt else "TP / FP / FN need GT: export with labels"))
-    if clouds:
-        out.append(sensor_health_check(run))
+    sample = RunSample(run, rid, seq, ix, fr, fr.get("cameras") or [], run.camera_ids)
+    for provider in run_check_providers():
+        out += provider.run(sample)
     ms = (time.perf_counter() - t0) * 1000
     for c in out:
         c.setdefault("ms", round(ms / max(1, len(out)), 1))

@@ -31,9 +31,11 @@ from __future__ import annotations
 import collections
 import contextlib
 import functools
+import logging
 import os
 import threading
 import time
+from collections.abc import Callable
 from typing import Any
 
 from . import config as C
@@ -41,6 +43,8 @@ from . import persist as PS
 from .disk import CacheError, DiskCache, disk_usage
 from .prefetch import Prefetcher
 from .sources import CachedSource, LocalSource, make_source
+
+log = logging.getLogger("gtdebug.resources")
 
 GB, MB = C.GB, C.MB
 WARN_FRACTION = 0.9
@@ -117,81 +121,14 @@ class RamLayer:
 # ================================================================================================ runs search path
 
 
-def make_multi_root_store(primary: Any, extra_dirs: list[str]) -> Any:
-    """A Store subclass instance listing runs from the primary runs dir plus ``extra_dirs`` (first root wins)."""
-    from ..store import NotFound, Run, SchemaError, Store
+_store_factory: Callable[[Any, list[str]], Any] | None = None
 
-    class MultiRootStore(Store):
-        def __init__(self) -> None:
-            super().__init__(primary.runs_dir)
-            self.extra_dirs = [os.path.realpath(d) for d in extra_dirs
-                               if os.path.normcase(os.path.realpath(d)) != os.path.normcase(self.runs_dir)]
-            self._extra_runs: dict[str, Any] = {}
-            self._xlock = threading.Lock()
-            self.shadowed: list[dict] = []
 
-        def _extra_keys(self, d: str) -> list[str]:
-            if not os.path.isdir(d):
-                return []
-            return [n for n in sorted(os.listdir(d)) if not n.startswith(("_", ".")) and C.RUN_ID_RE.match(n)
-                    and os.path.isfile(os.path.join(d, n, "manifest.json"))]
-
-        def run_keys(self) -> list[str]:
-            keys = list(super().run_keys())
-            seen = set(keys)
-            shadowed = []
-            for d in self.extra_dirs:
-                for k in self._extra_keys(d):
-                    if k in seen:
-                        shadowed.append({"run_id": k, "dir": d})
-                        continue
-                    seen.add(k)
-                    keys.append(k)
-            self.shadowed = shadowed
-            return keys
-
-        def location(self, run_key: str) -> str | None:
-            if os.path.isfile(os.path.join(self.runs_dir, run_key, "manifest.json")):
-                return self.runs_dir
-            for d in self.extra_dirs:
-                if os.path.isfile(os.path.join(d, run_key, "manifest.json")):
-                    return d
-            return None
-
-        def list_runs(self) -> list[dict]:
-            rows = []
-            for k in self.run_keys():
-                loc = self.location(k)
-                try:
-                    row = dict(self.get(k).summary_row())
-                except SchemaError as e:
-                    row = {"run_id": k, "error": e.message}
-                row["storage"] = "runs" if loc == self.runs_dir else "cache"
-                rows.append(row)
-            return rows
-
-        def get(self, run_key: str) -> Any:
-            if not isinstance(run_key, str) or not C.RUN_ID_RE.match(run_key) or run_key.startswith(("_", ".")):
-                raise NotFound(f"unknown run {run_key!r}")
-            loc = self.location(run_key)
-            if loc is None or loc == self.runs_dir:
-                return super().get(run_key)
-            path = os.path.join(loc, run_key)
-            mtime = os.path.getmtime(os.path.join(path, "manifest.json"))
-            with self._xlock:
-                r = self._extra_runs.get(run_key)
-                if r is not None and r.mtime == mtime and r.path == os.path.realpath(path):
-                    return r
-            r = Run(path, run_key)
-            with self._xlock:
-                prev = self._extra_runs.get(run_key)
-                self._extra_runs[run_key] = r
-            if prev is not None and prev is not r and hasattr(prev, "release"):
-                with contextlib.suppress(Exception):
-                    prev.release()
-            return r
-
-    return MultiRootStore()
+def set_store_factory(factory: Callable[[Any, list[str]], Any] | None) -> None:
+    """Register the builder of the multi-root run store ``factory(primary_store, extra_dirs)``. The data layer owns
+    the store class and the resource kernel must not import it, so the server registers it at start-up (P1.7)."""
+    global _store_factory
+    _store_factory = factory
 
 
 def attach_runs(app: Any, mgr: ResourceManager | None = None) -> dict:
@@ -199,12 +136,15 @@ def attach_runs(app: Any, mgr: ResourceManager | None = None) -> dict:
     mgr = mgr or manager(app)
     dirs = mgr.run_search_dirs()
     st = app.store
+    if _store_factory is None:
+        log.warning("extra run folders not attached: no run store factory registered (server not imported)")
+        return {"attached": False, "reason": "no run store factory registered", "dirs": []}
     if not dirs:
         return {"attached": False, "reason": "no search dirs (cache refused or attach disabled)", "dirs": []}
     if getattr(st, "extra_dirs", None) is not None:
         return {"attached": True, "dirs": st.extra_dirs, "shadowed": getattr(st, "shadowed", [])}
     try:
-        app.store = make_multi_root_store(st, dirs)
+        app.store = _store_factory(st, dirs)
     except Exception as e:  # store.py changed incompatibly: keep the primary store
         return {"attached": False, "reason": f"{type(e).__name__}: {e}", "dirs": dirs}
     return {"attached": True, "dirs": app.store.extra_dirs, "shadowed": []}

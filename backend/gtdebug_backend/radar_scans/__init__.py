@@ -1,7 +1,7 @@
 """Radar scan analysis: which accumulated radar scan does a point come from, and does the model's input filter keep it?
 
 Leaf package, stdlib only (numpy through ``sensors.vec``, lazily). One-way dependencies: ``sensors/derived.py``,
-``sensors/stats.py``, ``sensors/track_history.py``, the box features of the radar attribute analysis and
+``sensors/stats.py``, ``det3d_track_history.py``, the box features of the radar attribute analysis and
 ``settings/registry.py`` import it; it
 imports nothing from the backend except ``sensors.vec``. tests/backend/test_radar_scans_isolation.py enforces this.
 

@@ -37,6 +37,7 @@ from gtdebug_backend.aeb import params as PM  # noqa: E402
 from gtdebug_backend.aeb import report as RP  # noqa: E402
 from gtdebug_backend.aeb import review as RV  # noqa: E402
 from gtdebug_backend.aeb import review_store as RS  # noqa: E402
+from gtdebug_backend.aeb import settings as AS  # noqa: E402
 from gtdebug_backend.store import Run, Store  # noqa: E402
 
 
@@ -78,7 +79,10 @@ def main(argv: list[str] | None = None) -> int:
         print("aeb_report: --recording names one recording: use --review with one run", file=sys.stderr)
         return 2
     try:
-        params = PM.load_profile(a.profile)
+        profile = PM.load_profile(a.profile)
+        params = AS.apply_settings(profile)      # the class groups of the Settings page, as in the AEB tab
+        if params != profile:
+            print(f"aeb_report: class groups from Settings: {AS.describe_overrides(profile, params)}", file=sys.stderr)
         setting = EX.parse_setting(a.expect)
         rules = EX.load_campaign_rules(a.campaign_dir or None)
         sidecar = EX.load_sidecar(a.sidecar or None)

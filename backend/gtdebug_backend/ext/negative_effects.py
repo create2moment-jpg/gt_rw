@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import json
 
+from ..jobs.core import run_signature
 from ..jobs.http import Pending, run_job
-from ..jobs.kinds import run_signature
 from ..negative_effects import job as JOB
 from ..negative_effects import report as RP
 from ..store import BadRequest, NotFound

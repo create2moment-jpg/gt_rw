@@ -30,6 +30,8 @@ from typing import Any
 from ..resources import persist as PS
 from ..store import LRU, SHARED_RUN_CACHES, NotFound, Run, SchemaError, safe_join
 from . import vec
+from .calibration import calibration_problems as basic_calibration_problems
+from .calibration import principal_ray
 from .points import load_cloud, sensor_specs
 
 OK, WARN, FAIL = "ok", "warn", "fail"
@@ -79,7 +81,8 @@ SETTINGS: list[dict] = [
 ]
 DEFAULTS = {s["key"].rsplit(".", 1)[1]: s["default"] for s in SETTINGS}
 
-_MODS = ("gtdebug_backend.sensors.health", "gtdebug_backend.sensors.points", "gtdebug_backend.geometry")
+_MODS = ("gtdebug_backend.sensors.health", "gtdebug_backend.sensors.points", "gtdebug_backend.sensors.calibration",
+         "gtdebug_backend.geometry")
 P_HEALTH = PS.producer("player.health", "1", _MODS, ram_caches=("player.health",), kind="json",
                        description="sensor health raw measurements per frame (counts, NaN fields, ranges, images, "
                        "calibration, ego)")
@@ -195,11 +198,9 @@ def image_info(path: str) -> dict:
 
 
 def calibration_problems(cam: dict) -> list[str]:
-    """Hard problems: matrix / intrinsics validity (diagnostics), principal ray, camera y axis down, optical axis near
-    horizontal, mount position on the vehicle."""
-    from ..diagnostics.checks import calibration_problems as basic
-    from ..diagnostics.checks import principal_ray
-    p = basic(cam)
+    """Hard problems: matrix / intrinsics validity (sensors.calibration), principal ray, camera y axis down, optical axis
+    near horizontal, mount position on the vehicle."""
+    p = basic_calibration_problems(cam)
     if p:
         return p
     R, t, intr = cam["R"], cam["t"], cam["intrinsics"]

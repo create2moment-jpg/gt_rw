@@ -81,10 +81,10 @@ def _cache(app) -> InternalsCache:
 
 
 def _sigs(app, run, p, q: dict | None = None) -> dict:
-    """W32: the run's FP signatures through the background job layer (jobs/kinds.SignaturesSpec): RAM -> disk ->
+    """W32: the run's FP signatures through the background job layer (det3d_jobs.SignaturesSpec): RAM -> disk ->
     job; raises jobs.http.Pending (-> 202 + job status) while the job runs longer than the request's wait."""
+    from ..det3d_jobs import SignaturesSpec
     from ..jobs.http import run_job
-    from ..jobs.kinds import SignaturesSpec
     st = app.ext_state.setdefault(NAME, {})
     if "signatures" not in st:
         st["signatures"] = signature_cache()
@@ -108,9 +108,9 @@ def _thr(q) -> float:
 
 
 def _clusters(app, run, p, w, thr, q: dict | None = None) -> tuple:
-    """(clusters, summary): signatures first (job), then the clustering as its own job (jobs/kinds.ClustersSpec)."""
+    """(clusters, summary): signatures first (job), then the clustering as its own job (det3d_jobs.ClustersSpec)."""
+    from ..det3d_jobs import ClustersSpec
     from ..jobs.http import run_job
-    from ..jobs.kinds import ClustersSpec
     S = _sigs(app, run, p, q)
     root = app.ext_state.setdefault(NAME, {})
     st = root.setdefault("clusters", {})

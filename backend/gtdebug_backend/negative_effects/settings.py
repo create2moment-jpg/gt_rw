@@ -15,6 +15,11 @@ SETTINGS: list[dict] = [
        "nothing else changes.", apply="reload"),
     _s("negative_effects.range_bins", "list", [0.0, 30.0, 50.0, 80.0, 120.0], "Range bins", "Lower edges of the range bins of the "
        "recall table (the last bin is open).", items="float", min=0.0, max=1000.0, unit="m"),
+    _s("negative_effects.vehicle_classes", "list", ["car", "truck", "bus", "van", "trailer", "vehicle", "suv", "lorry"],
+       "Vehicle classes", "Class names (exact, lower-case) counted as vehicles in the detection priority group 'stopped in-lane "
+       "vehicle'. At least one name. Separate from the AEB simulator's vehicle classes (aeb.vehicle_classes).", items="str",
+       validate=lambda v, _get=None: None if isinstance(v, (list, tuple)) and v and all(isinstance(x, str) and x.strip() for x in v)
+       else "give at least one class name"),
     _s("negative_effects.moving_speed_mps", "float", 0.5, "Moving threshold", "A GT object is moving when its speed is at least "
        "this; boxes without a velocity label are 'unknown'.", min=0.0, max=50.0, unit="m/s"),
     _s("negative_effects.sector_mode", "enum", "manifest", "Sector definition", "manifest = the run's metric FOV sectors "

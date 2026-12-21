@@ -14,6 +14,7 @@ from typing import Any
 
 import helpers
 import pytest
+from gtdebug_backend import det3d_track_history as TH
 from gtdebug_backend.analysis import params_from_query
 from gtdebug_backend.ext import player
 from gtdebug_backend.radar_attrs import features as FT
@@ -21,7 +22,6 @@ from gtdebug_backend.radar_scans import kernel as K
 from gtdebug_backend.radar_scans import params as P
 from gtdebug_backend.sensors import hints as H
 from gtdebug_backend.sensors import stats as ST
-from gtdebug_backend.sensors import track_history as TH
 from gtdebug_backend.sensors import vec
 from gtdebug_backend.sensors.derived import FRAME_CTX_CACHE, FrameContext, derived_names, scan_config
 from gtdebug_backend.sensors.points import load_cloud

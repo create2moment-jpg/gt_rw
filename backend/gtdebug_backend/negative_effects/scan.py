@@ -22,7 +22,9 @@ GT_TOL_M = 0.01
 UNKNOWN = "unknown"
 MOVING, STATIC = "moving", "static"
 PRIORITY_PED, PRIORITY_VEH, OTHER = "moving pedestrian", "stopped in-lane vehicle", "other"
-VEHICLES = frozenset({"car", "truck", "bus", "van", "trailer", "vehicle", "suv", "lorry"})
+# Default of the ``negative_effects.vehicle_classes`` setting (exact lower-cased class names of the "stopped in-lane vehicle" group).
+DEFAULT_VEHICLES = ("car", "truck", "bus", "van", "trailer", "vehicle", "suv", "lorry")
+VEHICLES = frozenset(DEFAULT_VEHICLES)
 WINDOW_S = 1.0              # derived speed: positions about this far apart in time, medians of such differences
 MIN_WINDOW_S, MAX_WINDOW_S = 0.5, 2.0
 
@@ -61,14 +63,14 @@ def motion_label(speed: float | None, thr: float) -> str:
     return MOVING if speed >= thr else STATIC
 
 
-def group_of(cname: str, lane: bool, speed: float | None, thr: float) -> str:
-    """Priority group of a GT track: moving pedestrian, stopped in-lane vehicle, else other."""
+def group_of(cname: str, lane: bool, speed: float | None, thr: float, vehicles: frozenset[str] | None = None) -> str:
+    """Priority group of a GT track: moving pedestrian, stopped in-lane vehicle (class in ``vehicles``, default VEHICLES), else other."""
     if speed is None:
         return OTHER
     low = cname.lower()
     if "ped" in low and speed >= thr:
         return PRIORITY_PED
-    if low in VEHICLES and lane and speed < thr:
+    if low in (VEHICLES if vehicles is None else vehicles) and lane and speed < thr:
         return PRIORITY_VEH
     return OTHER
 
@@ -146,6 +148,7 @@ def scan_sequence(ra: Any, rb: Any, seq: str, cfg: dict) -> dict:
     fa_idx, fb_idx = set(ra.seq_frames[seq]), set(rb.seq_frames[seq])
     frames = sorted(fa_idx & fb_idx)
     edges, thr, classes = cfg["range_bins"], cfg["moving_speed_mps"], cfg["classes"]
+    veh = frozenset(cfg["vehicle_classes"]) if "vehicle_classes" in cfg else VEHICLES
     dist, score, cap, cap_m = cfg["dist_thr"], cfg["score_thr"], int(cfg["max_list"]), float(cfg["control_max_range_m"])
     manifest_ts: dict[int, int] = {}
     for s in ra.manifest.get("sequences", []):
@@ -210,7 +213,7 @@ def scan_sequence(ra: Any, rb: Any, seq: str, cfg: dict) -> dict:
                              "range": round(math.hypot(r0[5], r0[6]), 2), "lane": lane, "n": len(ks),
                              "speed_p80": None if p80 is None else round(p80, 3), "a": None, "b": None,
                              "cap": {"a_n": 0, "b_n": 0, "a_pos": None, "b_pos": None},
-                             "group": group_of(classes[r0[3]] if 0 <= r0[3] < len(classes) else "", lane, p80, thr)}
+                             "group": group_of(classes[r0[3]] if 0 <= r0[3] < len(classes) else "", lane, p80, thr, veh)}
         for k in ks:
             r = rows[k]
             rng = math.hypot(r[5], r[6])

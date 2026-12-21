@@ -194,9 +194,9 @@ def _health(run, tail: list[str], q: dict) -> dict:
 
 
 def _track_or_fp(run, what: str, seq: str, q: dict) -> dict:
-    """FP analysis (sensors/track_history.py): a detection track over the sequence, or the frames with FPs."""
+    """FP analysis (det3d_track_history.py): a detection track over the sequence, or the frames with FPs."""
+    from .. import det3d_track_history as TH
     from ..analysis import params_from_query
-    from ..sensors import track_history as TH
     if seq not in run.seq_frames:
         raise NotFound(f"run {run.key!r}: unknown sequence {seq!r}")
     p = params_from_query({k: str(_q(q, k)) for k in ("score_thr", "dist_thr") if _q(q, k) not in (None, "")}, run.key)

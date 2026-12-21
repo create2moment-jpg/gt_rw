@@ -34,7 +34,8 @@ WAIT_S = 300.0              # bounded wait for another request's computation of 
 P_SIGNATURES = PS.producer("explain.signatures", SIGNATURE_VERSION,
                            ("gtdebug_backend.explain.*", "gtdebug_backend.analysis", "gtdebug_backend.hypotheses",
                             "gtdebug_backend.matching", "gtdebug_backend.lineage", "gtdebug_backend.profile",
-                            "gtdebug_backend.studies.runner", "gtdebug_backend.sensors.derived"),
+                            "gtdebug_backend.studies.runner", "gtdebug_backend.sensors.derived",
+                            "gtdebug_backend.det3d_common"),
                            ram_caches=("explain.signatures",),
                            description="FP signatures of a run (batch traces with sensor evidence)")
 SENSOR_GROUPS = ("camera", "lidar", "radar")
@@ -297,7 +298,7 @@ class ContentCache:
         return val
 
     def put(self, key: str, value) -> None:
-        """Seed the RAM tier with a value computed elsewhere (the W32 background job layer, jobs/kinds.py)."""
+        """Seed the RAM tier with a value computed elsewhere (the W32 background job layer, det3d_jobs.py)."""
         with self.lock:
             self.d[key] = value
             self.d.move_to_end(key)

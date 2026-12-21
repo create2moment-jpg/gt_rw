@@ -17,7 +17,7 @@ import pytest
 import refpoints_helpers as H
 from gtdebug_backend import ext
 from gtdebug_backend.jobs import JobManager
-from gtdebug_backend.jobs import kinds as K
+from gtdebug_backend.jobs import core as JC
 from gtdebug_backend.refpoints import aggregate as AG
 from gtdebug_backend.refpoints import job as JOB
 from gtdebug_backend.server import App, make_server
@@ -218,7 +218,7 @@ def _manager() -> JobManager:
 
 def test_job_result_equals_the_direct_document_and_is_cached(store, monkeypatch):
     run = store.get("rp")
-    monkeypatch.setattr(K, "chunk_frames", lambda: 4)
+    monkeypatch.setattr(JC, "chunk_frames", lambda: 4)
     calls: list[str] = []
     real = JOB.scan_chunk
     monkeypatch.setattr(JOB, "scan_chunk", lambda r, s, f, c: (calls.append(f"{s}{f[0]}"), real(r, s, f, c))[1])
@@ -242,7 +242,7 @@ def test_content_key_depends_on_every_parameter(store):
 
 def test_progress_and_cancel(store, monkeypatch):
     run = store.get("rp_long")
-    monkeypatch.setattr(K, "chunk_frames", lambda: 3)
+    monkeypatch.setattr(JC, "chunk_frames", lambda: 3)
     gate, entered = threading.Event(), threading.Event()
     real = JOB.scan_chunk
     seen = {"n": 0}

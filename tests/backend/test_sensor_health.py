@@ -364,7 +364,7 @@ class RealBundleHealthTests(unittest.TestCase):
         self.assertEqual(res["summary"]["counts"]["fail"], 0)
 
     def test_diagnostics_summary(self):
-        from gtdebug_backend.diagnostics.checks import sensor_health_check
+        from gtdebug_backend.sensors.checks import sensor_health_check
         c = sensor_health_check(self.R)
         self.assertIn("F-58", c["detail"])
         # r1 (gen7, 9 devices): side_left_188 is stored last and cut by the loader's 100 000-point cap in frames 0-2

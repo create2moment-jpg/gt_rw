@@ -38,7 +38,8 @@ Two inventories of the code base (read-only, grep-based) found:
 | Schema 1.5 carries 1v5r semantics (`LABEL_DYO`, radar-proposal parking) | `schemas/README.md:376-404` | supplier in the contract |
 | Static central lists | `ext/__init__.py EXTENSIONS`, `settings/registry.py DECLARING_MODULES`, `tabs/registry.js TABS`, `gadgets/registry.js`, `profile.js tabGate` switch, `jobs/kinds.py` | no discovery |
 
-**Dependency-direction violations** (infra → domain): `analysis.py`/`summary.py` → `explain.common`;
+**Dependency-direction violations** at the time of the inventory (infra → domain; most were removed in Phase 1, the
+current list is `ALLOWED` in `tests/backend/test_layers.py`): `analysis.py`/`summary.py` → `explain.common`;
 `guard/__init__.py:70` and `resources/persist.py:862` → `sensors.warm`; `resources/api`, `settings/api`, `guard/*`,
 `jobs/core` → `store` (only for error types); `sensors ↔ diagnostics` cycle; `sensors/track_history` → `analysis`;
 `evidence` → `explain`; `explain` → `studies`; `launcher` → `radar_scans`; `server.py:450-453` hard-wires query routes.
@@ -161,7 +162,7 @@ All are `typing.Protocol`s in `gtwb.api` (L0), versioned with the plugin API. Mo
 | `RouteProvider` | `handle(app, method, parts, query, body) -> ExtResponse` under `/api/x/<plugin>` | `ext/*.py` |
 | `SettingsProvider` | `SETTINGS: list[SettingDecl]` | per-module `SETTINGS` + `DECLARING_MODULES` |
 | `StudyProvider` | `STUDIES: list[Study]` with `requires` tokens | `studies/core.REGISTRY` |
-| `JobKindProvider` | `JOB_KINDS: list[JobSpec]` (content key, runner, version) | `jobs/kinds.py` |
+| `JobKindProvider` | `JOB_KINDS: list[JobSpec]` (content key, runner, version) | `jobs/registry.py` `PROVIDERS` (P1.4) |
 | `CacheProducer` | persistent-tier producer with a versioned key | `resources.persist.producer` |
 | `DatasetAdapter`, `StateExtractor`, `MatchingEngine`, `EvaluationEngine` | as in `evidence/domain.py` | exists |
 | `FieldCatalog` (sensor) | `fields() -> list[FieldSpec]`; `derived() -> list[DerivedSpec]` (needs, fn numpy/py) | `sensors/fields.py`, `radar_scans/point_filter.DERIVED` |

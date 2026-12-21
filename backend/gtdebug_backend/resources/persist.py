@@ -858,12 +858,9 @@ class DerivedTier:
 
 def _yield_to_foreground(max_s: float) -> None:
     """Let foreground player requests finish first (bounded)."""
-    try:
-        from ..sensors import warm as W
-    except Exception:
-        return
+    from . import hooks
     end = time.monotonic() + max_s
-    while W.foreground_count() > 0 and time.monotonic() < end:
+    while hooks.foreground_count() > 0 and time.monotonic() < end:
         time.sleep(0.01)
 
 

@@ -53,6 +53,8 @@ SUITES.push('./test_gadgets.js');
 SUITES.push('./test_gadgets_host.js');
 SUITES.push('./test_gadgets_modules.js');
 SUITES.push('./test_chart_lifecycle.js');
+SUITES.push('./test_chart_lifecycle_tabs.js');
+SUITES.push('./test_chart_lifecycle_ext.js');
 
 (async () => {
   const out = /** @type {HTMLElement} */ (document.getElementById('results'));

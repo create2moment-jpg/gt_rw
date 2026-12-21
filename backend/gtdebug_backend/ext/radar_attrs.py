@@ -19,9 +19,8 @@ from __future__ import annotations
 import json
 import math
 
-from ..jobs.core import manager
+from ..jobs.core import manager, run_signature
 from ..jobs.http import Pending, run_job
-from ..jobs.kinds import run_signature
 from ..radar_attrs import groups as G
 from ..radar_attrs import job as JOB
 from ..radar_attrs import presets as PR
