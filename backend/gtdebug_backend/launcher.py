@@ -594,6 +594,8 @@ class Launcher:
                          "opens": c.opens, "hidden": c.hidden, "last_at": mem["last_at"].get(c.id), "params": ps})
         if not data.CATALOG:
             ok, why = False, "the integration that brings the commands did not load; the Solution tab shows the error"
+        elif not cmds:
+            ok, why = False, f"no command scripts in {self.commands_dir} (they come with the integration's checkout)"
         runs = []
         with contextlib.suppress(OSError):
             runs = sorted(n for n in os.listdir(self.export_runs_dir())

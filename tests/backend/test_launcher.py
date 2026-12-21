@@ -74,6 +74,16 @@ class CatalogAndChecks(unittest.TestCase):
         self.assertEqual((cat["commands"], cat["can_launch"]), ([], False))
         self.assertIn("did not load", cat["reason"])
 
+    def test_the_catalog_route_keeps_the_reason_when_nothing_can_start(self):
+        s = Server(fake_workspace())
+        try:
+            with mock.patch.object(L, "commands_data", return_value=L._NO_COMMANDS):
+                st, cat = s.req("GET", "/api/x/launcher/catalog")
+            self.assertEqual((st, cat["can_launch"]), (200, False))
+            self.assertTrue(cat["reason"])
+        finally:
+            s.close()
+
     def test_real_catalog_matches_scripts(self):
         lc = L.Launcher(WS, own_pgid=-1)
         ids = {c["id"] for c in lc.catalog()["commands"]}

@@ -182,6 +182,8 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
     if route in ("", "catalog") and read:
         out = lc.catalog()
         ok, why = launch_allowed(app)
+        if ok and not out["can_launch"]:     # the gate allows it, but there is nothing to start (no commands, not POSIX)
+            ok, why = False, out["reason"]
         out["can_launch"], out["reason"] = ok, why
         return with_configs(app, out)
     if route == "configs" and read:
