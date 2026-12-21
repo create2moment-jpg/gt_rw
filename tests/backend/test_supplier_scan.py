@@ -186,8 +186,8 @@ def test_path_kind(repo: Path):
 
 @pytest.mark.parametrize("arg", ["./backend/k", "backend\\k", "BACKEND/K"])
 def test_enforce_path_forms(repo: Path, arg: str):
-    if arg == "BACKEND/K" and scan.os.name != "nt":
-        pytest.skip("case-insensitive only on Windows")
+    if arg != "./backend/k" and scan.os.name != "nt":
+        pytest.skip("backslashes and other letter case name the same folder only on Windows")
     assert scan.main(["--root", str(repo), "--enforce", arg]) == 1
 
 
