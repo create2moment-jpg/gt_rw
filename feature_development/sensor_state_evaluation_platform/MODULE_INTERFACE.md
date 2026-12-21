@@ -1,6 +1,6 @@
 # Interface of the sensor_state module, version 1 (draft)
 
-**Status:** draft for review (2026-12-21), no code. Requirements: [MODULE_REQUIREMENTS.md](MODULE_REQUIREMENTS.md), signed off by the owner on 2026-12-21.
+**Status:** draft 2 (2026-12-21), changed by the design decisions [DR-01 to DR-21](../../modules/sensor_state/docs/DECISIONS.md); where they differ, the decisions win. Requirements: [MODULE_REQUIREMENTS.md](MODULE_REQUIREMENTS.md), signed off by the owner on 2026-12-21.
 The tables are the main interface. Everything else (command line, Python, plugins) reads or writes them.
 
 ## 1. Conventions
@@ -21,34 +21,38 @@ Tested on the real sample: 248 boxes (237 objects, 11 ignore regions), **no dupl
 
 | Key | Made from | Note |
 |---|---|---|
-| `recording_key` | `split_hash` | must be unique in a dataset version, otherwise the build stops |
-| `frame_key` | `recording_key` + label time (camera time if the frame has no label) | |
-| `track_key` | `recording_key` + `per_sequence_track_id` | |
-| `object_key` | `frame_key` + kind + `per_sequence_track_id` | without track id: instance id; the way is stored in `key_source` |
-| `prediction_key` | `run_id` + `frame_key` + number in the frame | numbered by falling score |
+| `recording_key` | `split_hash` | must be unique in a dataset version, otherwise the build stops. Treated as internal (O-3) |
+| `label_set` | label stream + its version, given by the reader | e.g. the GT labels and the 1v5r labels of one recording are two label sets |
+| `frame_key` | `recording_key` + `frame_clock` + frame time | one clock per frame table, declared by the reader (default: the label stream). Camera times without a label are **not** frames |
+| `track_key` | `recording_key` + `label_set` + `per_sequence_track_id` | |
+| `object_key` | `frame_key` + `label_set` + kind + `per_sequence_track_id` | without track id: instance id; the way is stored in `key_source` |
+| `prediction_key` | `run_id` + `recording_key` + prediction time + number | numbered by score, then x, then y. **Independent of labels** (DR-08) |
 
-Combined keys are stored as the first 16 characters of a SHA-256 value, so they are equal on every machine. Labels in two different datasets (1v5r and GT task) can have different
-ids; their objects are **not** assumed to be the same.
+Combined keys are the first **32** hex characters (128 bit) of a SHA-256 value, equal on every machine. The parts of each key are also stored as columns
+(`frame_time_ns`, `label_set`, `track_id`, ...). Objects of two label sets are never joined by key; they can be compared by time and position only.
 
-**Linking predictions to labels.** Predictions carry the camera time, labels their own time (12.5 and 8.2 ms apart in the two sample recordings). The nearest frame within
-50 ms is taken; the difference is stored in `run_frame`. The project's sequence name is `<split_hash>_<recording_id>`; the reader takes the first part. If it is not a
-64-character hash, the project fell back to the recording name: the reader refuses it and never writes it to a log.
+**Linking predictions to labels.** Predictions carry the camera time, labels their own time (12.5 and 8.2 ms apart in the two sample recordings). For each
+(run, dataset version) the nearest frame within `link.max_offset_ms` (default 50 ms) is taken; the difference is stored in `run_frame`. The project's sequence name is
+`<split_hash>_<recording_id>`; the reader takes the first part. If it is not a 64-character hash, the project fell back to the recording name: the reader refuses it and never
+writes it to a log.
 
-## 3. Folder of one dataset version
+## 3. Store layout (DR-01 to DR-03)
 
 ```
 <store>/
-  manifest.json             written last; without it the store counts as unfinished
-  facts/recording.parquet  frame.parquet  object.parquet  track.parquet
-        object_motion.parquet  object_radar.parquet  object_lidar.parquet  object_camera.parquet  object_history.parquet
-  runs/<run_id>/run.json  run_frame.parquet  prediction.parquet  match/<rule_id>.parquet
-  answers/<answer_id>/answer.parquet  answer_scene.parquet  question.toml
+  catalog/                  one small file per finished unit, never rewritten: dataset versions, runs, match sets, answer sets
+  objects/                  files written once, named by their fingerprint; shared by all versions that use them
+  datasets/<dataset_version_id>/manifest.json   lists the file of every (fact group, recording); written last
+  runs/<run_id>/manifest.json                   imported predictions (primary data) and run entry
+  matches/<match_set_id>/manifest.json          run x rule x dataset version: run_frame and match
+  answers/<answer_set_id>/manifest.json         answers, example scenes, the question file as used
 ```
 
-A new fact group is a new file `facts/object_<group>.parquet` with `object_key`; no existing file changes. Large tables may be split by `recording_key`.
-
-`manifest.json`: `schema_version`, `dataset_name`, `dataset_version`, `reader` + version, creation time, one entry per file (rows, SHA-256, fact group version, share of unknown
-per column), problems, skipped recordings.
+- **Unit of work:** one fact group of one recording. A stopped build continues; recordings can be computed in parallel; a new recording costs only itself.
+- **Every unit is finished by its own manifest**, written last; then a catalog entry is added. Nothing is visible before that. Builds, `add-run` and `ask` never block each other.
+- **Nobody reads by path pattern.** Use the manifest, `sensor_state list`, or `sensor_state views --dialect duckdb|spark`, which writes the views for each table.
+- **Manifest of a dataset version:** layout version, core table version, `dataset_name`, `label_set`, `frame_clock`, reader + version + settings, effective config + hash, per fact
+  group: version, fingerprint, and per recording: file, rows, SHA-256, unknown share per column; problems and skipped recordings.
 
 ## 4. Fact tables
 
@@ -77,6 +81,7 @@ per column), problems, skipped recordings.
 |---|---|---|
 | frame_key | text | key |
 | recording_key | text | |
+| frame_clock | text | stream whose times define the frames |
 | frame_index | int | from 0 |
 | frame_time_ns | int | label time, or camera time without label |
 | labelled | bool | only labelled frames count for scores |
@@ -101,6 +106,8 @@ per column), problems, skipped recordings.
 | frame_key | text | |
 | recording_key | text | |
 | track_key | text | unknown without track id |
+| label_set | text | label stream + version |
+| track_id | text | `per_sequence_track_id` or instance id, as text |
 | key_source | text | track, instance |
 | kind | text | object, ignore |
 | class | text | class of the label set |
@@ -127,6 +134,8 @@ per column), problems, skipped recordings.
 |---|---|---|
 | track_key | text | key |
 | recording_key | text | |
+| label_set | text | |
+| track_id | text | |
 | track_class | text | most frequent class |
 | track_frames | int | |
 | track_first_ns | int | |
@@ -197,12 +206,13 @@ per column), problems, skipped recordings.
 ### run
 | Column | Type | Meaning |
 |---|---|---|
-| run_id | text | key |
-| run_name | text | |
+| run_id | text | key: fingerprint of source files, reader, settings and limits |
+| parent_run_id | text | run it was derived from (Change slot) |
+| change_fp | text | fingerprint of the change |
+| run_name | text | only a label, not unique |
 | model_family | text | e.g. 1v5r, gt |
 | config_name | text | |
 | checkpoint_sha256 | text | |
-| parent_run | text | run it was derived from |
 | change_note | text | what was changed |
 | score_min | real | lowest score stored |
 | max_boxes | int | most boxes per frame |
@@ -217,9 +227,11 @@ Every limit that the source does not tell stays unknown, is shown in every answe
 ### run_frame
 | Column | Type | Meaning |
 |---|---|---|
+| match_set_id | text | run x rule x dataset version |
 | run_id | text | |
-| frame_key | text | empty if no frame was found |
+| recording_key | text | |
 | prediction_time_ns | int | |
+| frame_key | text | empty if no frame was found |
 | link_offset_ms | real | |
 | link_status | text | ok, no_frame, not_labelled |
 
@@ -230,7 +242,9 @@ A labelled frame without entry here was not evaluated by the model: its objects 
 |---|---|---|
 | prediction_key | text | key |
 | run_id | text | |
-| frame_key | text | |
+| recording_key | text | |
+| prediction_time_ns | int | as given by the model output (camera time) |
+| pred_index | int | number in its frame, by score, then x, then y |
 | score | real | |
 | pred_class | text | |
 | pred_x_m | real | |
@@ -263,7 +277,8 @@ A labelled frame without entry here was not evaluated by the model: its objects 
 | frame_key | text | |
 | object_key | text | empty for false objects |
 | prediction_key | text | empty for misses |
-| result | text | hit, miss, false, ignored, not_supported |
+| match_set_id | text | |
+| result | text | hit, miss, false, below_score, ignored, not_supported |
 | match_distance_m | real | |
 | x_error_m | real | prediction minus label |
 | y_error_m | real | same |
@@ -272,7 +287,8 @@ A labelled frame without entry here was not evaluated by the model: its objects 
 | yaw_error_deg | real | 0-180 |
 | length_error_m | real | |
 
-`not_supported` = object outside the supported range of the run. `ignored` = object or prediction in an ignore region.
+`not_supported` = object outside the supported range of the run. `ignored` = object or prediction in an ignore region. `below_score` = a box was there but its score was under the
+rule's limit. Mapping from gt_rw `evidence/`: HIT -> hit, MISS -> miss, FP -> false, BELOW -> below_score; written in full when its statuses are compared (DR-21).
 
 ## 6. Question file
 
@@ -280,7 +296,7 @@ A labelled frame without entry here was not evaluated by the model: its objects 
 |---|---|---|
 | `name`, `version`, `text` | yes | text = the question in plain words |
 | `about` | yes | `objects` or `predictions` |
-| `who` | yes | condition on the columns above; all object tables plus frame, recording and track are already joined |
+| `who` | yes | condition on the columns above; all object tables plus frame, recording and track are already joined on all key columns they share |
 | `rule` | yes | one or more `rule_id` |
 | `measure` | yes | from the list below |
 | `split` | no | columns or named groups |
@@ -318,6 +334,11 @@ reported objects with missing facts as unknown). This tests the design, not real
 | Column | Type | Meaning |
 |---|---|---|
 | answer_id | text | |
+| answer_key | text | question + version, measure versions, object hash, rule fingerprint, run, dataset version, module version, seed (DR-12) |
+| dataset_version_id | text | |
+| rule_fp | text | |
+| measure_version | text | |
+| seed | int | of the bootstrap |
 | question_name | text | |
 | question_version | text | |
 | answer_run_id | text | |
@@ -352,11 +373,14 @@ reported objects with missing facts as unknown). This tests the design, not real
 
 | Interface | Must deliver |
 |---|---|
-| **Dataset reader** | `describe()` name, version, sensors · `recordings()` · `frames(recording)` with all time stamps · `labels(frame)` boxes and ignore regions, **nothing removed** · `ego(frame)` · `points(frame, sensor)` with named columns and units, or "sensor missing" · `calibration(recording)` · `metadata(recording)` without personal data |
+| **Dataset reader** | `describe()` name, version, sensors, `label_set`, `frame_clock` · `fingerprint(recording)` content fingerprint · `recordings()` · `frames(recording)` with all time stamps · `labels(frame)` boxes and ignore regions, **nothing removed** · `ego(frame)` · `points(frame, sensor)` with named columns and units, or "sensor missing" · `calibration(recording)` · `metadata(recording)` without personal data |
 | **Prediction reader** | `describe()` run entry with all known limits · `frames()` sequence and time of every evaluated frame, **also empty ones** · `boxes(frame)` |
-| **Fact** | one Python file: description + one function (design: `modules/sensor_state/docs/DESIGN.md`, section 4): one recording in, one row per object out. A row that is missing counts as `not_computed` |
+| **Fact** | one Python file: spec with `key`, `level`, `scope` and `needs`, plus `compute(ctx)` (DR-05; design section 4). One recording in, one row per key out; inputs are lined up by key by the engine. A row that is missing counts as `not_computed` |
+| **Level** | registry entry: name, key columns, parent level (DR-07) |
+| **Measure** | statistics per recording + `combine` (DR-12) |
+| **Matching strategy** | code with a version; the rule is TOML values (DR-10) |
 
-Readers in version 1: `loomy`, `synthetic`, `project_parquet`, `gt_rw_bundle`.
+Readers in version 1: `loomy` (own plug-in package; label stream, task and dataset name are settings), `synthetic`, `project_parquet`, `gt_rw_bundle`. Every plug-in declares the plug-in API range it supports (DR-16).
 
 **Known points for `project_parquet`:** `prediction_id` is the track number, not unique; `frame_id` is the camera time; orientation is a quaternion; ignore regions are missing (they come from the
 dataset instead); files `frames.parquet` lists empty frames too. The labels in these files are used only to check the link, not as facts.
@@ -367,7 +391,7 @@ dataset instead); files `frames.parquet` lists empty frames too. The labels in t
 All commands: `--json` prints exactly one JSON object to standard output; messages go to standard error.
 
 ```json
-{"tool": "sensor_state", "version": "1.0.0", "schema_version": "1.0", "command": "build",
+{"tool": "sensor_state", "version": "1.0.0", "contract_version": "1.0", "command": "build",
  "ok": true, "exit_code": 0, "result": {}, "problems": [{"code": "NO_RADAR", "where": "recording 3f2a...", "text": "..."}]}
 ```
 
@@ -377,7 +401,12 @@ All commands: `--json` prints exactly one JSON object to standard output; messag
 | 1 | done, but with problems (see list) |
 | 2 | wrong use or input; nothing written |
 | 3 | versions do not fit; nothing changed |
-| 4 | stopped or failed; can be continued |
+| 4 | stopped or failed; run the same command again to continue |
+
+- `capabilities` lists commands, contract version, plug-in API version, installed plug-ins and table versions. Hosts call it first.
+- `--result-file PATH` writes the same JSON object to a file (the gt_rw runner merges error output into standard output).
+- Each command's `result` has a JSON Schema file in the package; contract tests run in this module and in each host (DR-17).
+- `views --dialect duckdb|spark` writes view definitions for all tables of a dataset version or match set.
 
 Progress: one JSON line per recording on standard error with `--progress`. Stopping is safe at any time.
 
@@ -389,15 +418,21 @@ Progress: one JSON line per recording on standard error with `--progress`. Stopp
 |---|---|---|
 | **gt_rw plugin** | `doctor`, `list`, `ask`, `add-run`, reads `answers/`; opens a scene by `recording_key` + time | no import of the module, no own calculation, no typed program path (as decided for MF) |
 | **Project** | start script or one call after the evaluation, with the paths of dataset and predictions | no change in an existing file for version 1 |
-| **Databricks / notebook** | reads the Parquet files | no writing into `facts/` |
+| **Databricks / notebook** | reads through the manifests or `views` | no writing into the store |
 
-## 11. Versions
+## 11. Versions (DR-14, DR-15)
 
-| Change | Step | Reader behaviour |
+| Version of | Changes when | Who checks |
 |---|---|---|
-| new column, table, measure, command | 1.0 -> 1.1 | older readers ignore it |
-| renamed, removed, new meaning or unit | 1.x -> 2.0 | older readers stop with exit code 3 |
-| new calculation of one fact | version of that fact group | only that group is computed again; answers name the version |
+| store layout | folders, manifests, catalog | every command; unknown major: exit code 3 |
+| core tables | spine, run, match, answer columns | readers and hosts |
+| each fact group | its calculation or columns | planner: only that group is computed again |
+| CLI contract | envelope, commands, result schemas | hosts (`capabilities`) |
+| plug-in API | what plug-ins see (ports, spec, ctx) | plug-in loading |
+| package | any release | for information |
+
+Minor step = something added, older readers ignore it. Major step = renamed, removed, new meaning or unit. Only imported predictions and question, rule and annotation files are
+primary data; everything else is rebuilt after a major step, never migrated.
 
 ## 12. Open points
 

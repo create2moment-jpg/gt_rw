@@ -3,6 +3,8 @@
 **For:** everyone who wants to understand or extend the module. **Goal of the design:** we do not know all future questions, so adding something must be easy and must not
 break anything that exists.
 
+**Binding decisions:** [DECISIONS.md](DECISIONS.md) (DR-01 to DR-21). Where this page and a decision differ, the decision wins.
+
 **Status words:** **v1 part 1** = being built now (2026-12-21) · **next** = decided, not built · **open** = only the place is prepared
 
 ## 1. The one idea
@@ -104,19 +106,22 @@ class Params:
     margin_m: float = 0.3            # can be changed in the config
 
 SPEC = FactGroup(
-    name="object_radar", version="1", level="object",
-    needs=("labels", "radar_points", "object_motion"),
+    name="object_radar", version="2", level="object", key="object_key", scope="recording",
+    needs=("radar_points", "object_motion"),        # sensors and other facts
     params=Params,
     columns=(Column("radar_points_moved", "int", meaning="old points shifted with the object",
                     unknown_when="no radar data or no track speed", trust="A"),),
 )
 
-def compute(recording, inputs, params) -> dict[str, np.ndarray]:
-    ...                              # only calculation: no files, no global state
+def compute(ctx) -> dict[str, ArrayLike]:
+    motion = ctx.input("object_motion")      # already lined up with this group's keys by the engine
+    points = ctx.input("radar_points")       # decoded once per recording by the engine
+    ...                                      # only calculation: no files, no global state; ctx.problem(...) to report
 ```
 
-**When is something computed again?** Its fingerprint is: version of the fact + its settings + fingerprints of what it needs + reader version. If one of these changes, only this
-fact and those that need it are computed again.
+**When is something computed again?** Per recording (DR-01). The fingerprint is: version of the fact + its settings + fingerprints of what it needs + the recording's content fingerprint from the reader. If one of these changes, only this fact, only for that recording, and the facts that need it are computed again. A stopped build continues where it stopped.
+
+**Scope (DR-05):** `recording` facts see one recording; `dataset` facts are SQL across recordings; `run` facts may use model output and belong to a run, never to the facts.
 
 ## 5. Config files
 
@@ -184,7 +189,7 @@ row_group_rows = 131072
 | **No secrets in config files** | login comes from the environment or the machine identity; a key that looks like a password or token is refused |
 | Reading also goes through the port | `list` and `validate` work on every location, not only on local folders |
 
-Planned, not yet built: one file per recording (`partition_by`), so that recordings can be computed in parallel on several machines. A setting is only added when it works.
+**Layout (DR-01 to DR-03):** one file per fact group and recording, named by its fingerprint and written once. Dataset versions, runs, match sets and answer sets each have their own manifest, written last, and are listed in an append-only catalog. Nobody reads files by path pattern: use the manifest or `sensor_state views`.
 
 ## 6. Design patterns, and why
 
@@ -194,6 +199,7 @@ Planned, not yet built: one file per recording (`partition_by`), so that recordi
 | **Registry** | facts and readers are found by name | adding a file is enough |
 | **Strategy** | facts; later matching rules and measures | exchange a calculation without touching the rest |
 | **Pipeline with declared needs** | planner | right order, only the missing work |
+| **Unit of work = (fact group, recording)** | engine, store | continue after a stop, parallel workers, new recordings cost only themselves |
 | **Repository** | `store/` | the rest does not know that it is Parquet, or where it is |
 | **Strategy** (storage) | commit and format of the store | local folder and cloud storage with the same code |
 | **Composition root** | `app.py` | one place shows how everything is connected |

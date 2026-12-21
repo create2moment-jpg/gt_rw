@@ -82,16 +82,16 @@ A result computed in one host can be opened in the others without conversion.
 
 | ID | Requirement | Level | Check |
 |---|---|---|---|
-| M-20 | Stable keys: recording (`split_hash`) + time + track, equal in all hosts and runs | MUST | two builds, same keys |
+| M-20 | Stable keys: recording (`split_hash`) + label set + clock + time + track, 128 bit, parts also stored as columns (DR-04) | MUST | two builds, same keys; two label sets never share a key |
 | M-21 | Label, camera and prediction times are linked by a frame table, never by equal numbers. *Real sample: camera and label are up to 13 ms apart* | MUST | all 20 sample frames linked |
 | M-22 | "Unknown" is stored as unknown, never as 0 or "no"; every answer shows the unknown share | MUST | test with a missing sensor |
 | M-23 | All labels are kept, also outside the model range; the range belongs to the run (`not_supported`), other filters to the question. *Sample: 52 of 237 are outside* | MUST | 237 objects in the table |
 | M-24 | Every fact has unit, level, source, version, trust level and unknown rule | MUST | schema test |
-| M-25 | Facts are stored once per dataset version; a new model or fact recomputes only itself | MUST | second build does nothing |
+| M-25 | Facts are stored once per (fact group, recording) and shared by dataset versions; a new model, fact or recording recomputes only itself (DR-01) | MUST | second build does nothing; one added recording computes only that recording |
 | M-26 | Every run records its limits: score limit, maximum boxes, range, settings, parent run | MUST | manifest; unknown limits are shown |
 | M-27 | No location, street or vehicle number in any table, log or answer | MUST | schema test |
 | M-28 | Facts about the world never use a model's output | MUST | source column |
-| M-29 | Shapes other than boxes can be added later without changing the keys | SHOULD | design review |
+| M-29 | Shapes other than boxes and new levels (second, event, pair) can be added later without changing the keys: level registry (DR-07) | MUST (registry) / SHOULD (new levels) | a test level added without core change |
 
 ### 4.4 Function (version 1)
 
@@ -110,7 +110,8 @@ A result computed in one host can be opened in the others without conversion.
 
 | ID | Requirement | Level | Check |
 |---|---|---|---|
-| M-40 | Full test set (350 recordings, about 21,000 frames; W36 also named the ~48k-frame Loomy test set) builds in one night on one machine; can be continued after a stop. *The trial in plain Python took 2.5 s per frame, about 14 hours* | MUST | measured |
+| M-40 | Full test set (350 recordings, about 21,000 frames; W36 also named the ~48k-frame Loomy test set) builds in one night on one machine; can be continued after a stop, per (fact group, recording). *Trial: 2.5 s per frame; part 1: 1.15 s per frame, about 6.7 hours on one core* | MUST | measured |
+| M-40a | Recordings are computed in parallel by workers on one machine; the layout allows many machines (DR-01, DR-18) | MUST (layout) / SHOULD (workers) | same result with 1 and 4 workers |
 | M-41 | A typical question answers within 5 seconds on that set | SHOULD | measured |
 | M-42 | A run that was interrupted never looks complete | MUST | stop test |
 | M-43 | Inputs are opened read-only; output goes only to a chosen folder, never into the project's source tree | MUST | test |
@@ -122,7 +123,7 @@ A result computed in one host can be opened in the others without conversion.
 | M-50 | **Metric definitions** (from W36 G-03): name, version, meaning, unit, which direction is better, interval method (Wilson for shares, bootstrap by recording otherwise); written as SQL, or as Python reviewed in code and never uploaded. A changed definition is a new version; old answers stay reproducible | MUST | a new SQL measure works without code change; version test |
 | M-51 | Before `evidence/` is replaced: the built-in measures give exactly today's `cohort-eval` numbers on the same data | MUST before takeover | regression test |
 | M-52 | Comparison shows paired significance (McNemar for found/missed per object, as `cohort-eval` today) next to the intervals | MUST | test with a known example |
-| M-53 | Matches and answers are kept by key (question and measure version, object hash, rule, run, module version); asking again starts no new matching | MUST | second ask takes no matching time |
+| M-53 | Matches and answers are kept by key (question and measure versions, object hash, rule fingerprint, run, dataset version, module version, seed); asking again starts no new matching (DR-02, DR-12) | MUST | second ask takes no matching time |
 | M-54 | More matching methods (Hungarian, overlap of boxes); track association separate from frame matching | SHOULD | same objects through two methods |
 | M-55 | Track measures: survival, fragmentation, id switch, recovery | SHOULD | hand-counted example |
 | M-56 | False positive forensics as today in `evidence/`: kinds, clusters, example scenes with Player links | MUST before takeover | same cases found as today |
@@ -134,6 +135,8 @@ A result computed in one host can be opened in the others without conversion.
 | M-62 | **Into the standard evaluation** (W36 R-08): a measure stable on 2 or more dataset versions and agreed by the owner becomes an additive change set in `integration_package/changesets/`; parity test within an agreed tolerance; the definition records where it was promoted | SHOULD | one measure promoted |
 | M-63 | **No loss when taking over `evidence/`**: each of its functions (materialize, query, cohort-eval, forensics, validate, schema, list, web routes, tab "Query & Cohorts") is switched off only after an equal replacement passes the same examples | MUST before takeover | list with test per function |
 | M-64 | Camera facts: blur, exposure, saturation | SHOULD | catalogue entry checked by eye |
+| M-66 | Plug-ins declare the plug-in API range they support; nothing is enabled implicitly; a failing plug-in is reported and does not stop others (DR-16) | MUST | test with a too new and a broken plug-in |
+| M-67 | CLI contract: `contract_version`, `capabilities`, `--result-file`, JSON Schema per result, contract tests in host and module (DR-17) | MUST | contract test |
 | M-65 | Documentation: purpose, inputs and outputs with units, errors and an example for each public function; the table documentation is generated from the schema in code | MUST | test compares documentation and schema |
 
 ## 5. Interfaces in short
