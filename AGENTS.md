@@ -93,8 +93,9 @@ Every recommendation must state its effect on **both**: "good for GT, not export
 Target architecture (plugins, configurator, supplier separation): `docs/architecture/PRODUCT_ARCHITECTURE.md`,
 steps with owners (Copilot / review / Opus): `roadmap/PLUGIN_MIGRATION_PLAN.md`. New code follows its layer rules.
 
-Each feature is its own package behind one extension name in `backend/gtdebug_backend/ext/__init__.py` (`EXTENSIONS`).
-A missing or broken extension leaves the rest of the workbench unchanged and its routes answer 404; the tab hides. One
+Each feature is its own package with a plugin manifest in `backend/gtdebug_backend/builtin_plugins/<id>.toml` (routes, settings,
+job kinds, tabs; `plugins/` loads them). How to add one, or a private plugin: `docs/runbooks/WRITE_A_PLUGIN.md`. Users switch
+plugins off with the setting `plugins.disabled`. A missing or broken extension leaves the rest of the workbench unchanged and its routes answer 404; the tab hides. One
 page per feature in `features/` (`features/README.md` is the catalogue).
 
 | Extension | Backend package | Feature page |

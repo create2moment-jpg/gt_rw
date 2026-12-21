@@ -1,0 +1,15 @@
+[plugin]
+id = "family.featuremaps"
+kind = "model_family"
+version = "1.0.0"
+api = ">=1,<2"
+description = "Encoder feature maps"
+
+[requires]
+plugins = ["task.det3d"]
+
+[provides]
+tabs = [{ id = "featuremaps" }]
+
+[provides.routes]
+featuremaps = "gtdebug_backend.ext.featuremaps"

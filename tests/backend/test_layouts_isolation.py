@@ -89,7 +89,7 @@ def test_the_switch_is_off_by_default_and_declared_once():
     sys.path.insert(0, os.path.join(WS, "backend"))
     from gtdebug_backend.layouts import settings as S
     assert [(s["key"], s["default"]) for s in S.SETTINGS] == [("layouts.enabled", False)]
-    assert "gtdebug_backend.layouts.settings" in _read(os.path.join(BACKEND, "settings", "registry.py"))
+    assert "gtdebug_backend.layouts.settings:SETTINGS" in _read(os.path.join(BACKEND, "builtin_plugins", "kernel.layouts.toml"))
 
 
 def test_writes_stay_inside_the_local_folder_helper():

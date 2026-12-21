@@ -1,0 +1,17 @@
+[plugin]
+id = "app.aeb"
+kind = "application"
+version = "1.0.0"
+api = ">=1,<2"
+description = "AEB surrogate simulator on the model predictions"
+
+[requires]
+plugins = ["task.det3d"]
+
+[provides]
+settings = ["gtdebug_backend.aeb.settings:SETTINGS"]
+jobs = ["gtdebug_backend.aeb.job:JOB_KINDS"]
+tabs = [{ id = "aeb" }]
+
+[provides.routes]
+aeb = "gtdebug_backend.ext.aeb"

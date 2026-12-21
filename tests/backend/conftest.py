@@ -4,6 +4,8 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 HERE = Path(__file__).resolve().parent
 WS = HERE.parents[1]
 sys.dont_write_bytecode = True
@@ -11,6 +13,26 @@ os.environ.setdefault("PYTHONDONTWRITEBYTECODE", "1")
 for p in (WS / "backend", WS / "tools" / "synth", HERE,):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
+
+
+def _no_local_plugins() -> None:
+    """The tests see the built-in plugins only, whatever a developer has in <workspace>/plugins."""
+    from gtdebug_backend.plugins import loader
+
+    loader.LOCAL_DIR = HERE / "no_local_plugins"
+
+
+_no_local_plugins()
+
+
+@pytest.fixture
+def clean_ext():
+    """A fresh plugin registry for one test, so a simulated failure never leaks into another."""
+    from gtdebug_backend import plugins
+
+    prev = plugins.set_registry(None)
+    yield
+    plugins.set_registry(prev)
 
 
 def pytest_sessionfinish(session, exitstatus):

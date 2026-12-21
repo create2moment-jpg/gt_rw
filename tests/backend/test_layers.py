@@ -48,7 +48,7 @@ LAYER: dict[str, str] = {
     # kernel: guard, resources, settings, jobs, hardware, process plumbing
     "guard": "kernel", "hardware": "kernel", "stages": "kernel", "resources": "kernel", "settings": "kernel",
     "jobs": "kernel", "codeversion": "kernel", "writer": "kernel", "startup": "kernel", "perf": "kernel",
-    "recorder": "kernel", "layouts": "kernel",
+    "recorder": "kernel", "layouts": "kernel", "plugins": "kernel",
     # data: the bundle store and what builds directly on it
     "store": "data", "multiroot_store": "data", "storage": "data", "sessions": "data", "lineage": "data", "patches": "data",
     "parallel": "data",
@@ -62,7 +62,7 @@ LAYER: dict[str, str] = {
     "live": "feature", "configs": "feature", "launcher": "feature", "launcher_browse": "feature",
     "launcher_memory": "feature", "replay_presets": "feature", "mf_bridge": "feature",
     # app: composition roots that wire everything together
-    "server": "app", "__main__": "app", "ext": "app", "jobs.kinds": "app", "jobs.http": "app", "jobs.registry": "app",
+    "server": "app", "__main__": "app", "ext": "app", "jobs.http": "app",
 }
 
 # Feature packages -> group (the plugin they become, PRODUCT_ARCHITECTURE §4).
@@ -88,28 +88,13 @@ GROUP_REQUIRES: dict[str, set[str]] = {
 }
 
 # Modules that import other modules by name from a module-level tuple of strings: {module: variable}.
-STRING_IMPORTS: dict[str, str] = {"settings.registry": "DECLARING_MODULES", "jobs.registry": "PROVIDERS"}
+STRING_IMPORTS: dict[str, str] = {"settings.registry": "DECLARING_MODULES"}
 
 # (importer module, imported module prefix) -> card that removes it.
 ALLOWED: dict[tuple[str, str], str] = {
     ("store", "profile"): "P4.1 schema namespaces (sparse-query fields leave the store)",
-    ("diagnostics.api", "ext"): "P2.2 extension registry in the kernel",
-    ("diagnostics.checks", "ext"): "P2.2 extension registry in the kernel",
     ("launcher", "radar_scans"): "P6.2 launcher command catalogue into integ.ref",
     ("live.synthetic", "explain"): "P5.4 live server on the plugin interfaces",
-    ("settings.registry", "aeb"): "P2.2 settings declarations from plugin manifests",
-    ("settings.registry", "analysis"): "P2.2 settings declarations from plugin manifests",
-    ("settings.registry", "configs"): "P2.2 settings declarations from plugin manifests",
-    ("settings.registry", "diagnostics"): "P2.2 settings declarations from plugin manifests",
-    ("settings.registry", "ext"): "P2.2 settings declarations from plugin manifests",
-    ("settings.registry", "launcher"): "P2.2 settings declarations from plugin manifests",
-    ("settings.registry", "radar_attrs"): "P2.2 settings declarations from plugin manifests",
-    ("settings.registry", "sensors"): "P2.2 settings declarations from plugin manifests",
-    ("settings.registry", "mf_bridge"): "P2.2 settings declarations from plugin manifests",
-    ("settings.registry", "negative_effects"): "P2.2 settings declarations from plugin manifests",
-    ("settings.registry", "radar_scans"): "P2.2 settings declarations from plugin manifests",
-    ("settings.registry", "refpoints"): "P2.2 settings declarations from plugin manifests",
-    ("settings.registry", "storage"): "P2.2 settings declarations from plugin manifests",
 }
 
 # Adapter files that import gtdebug_backend -> card / reason.

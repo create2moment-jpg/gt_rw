@@ -41,7 +41,7 @@ meaning of the quality fields and the real thresholds are open (see "Limits").
 - Attributes that are indices or identifiers are excluded (`radar_attrs.exclude_fields`); integer-valued fields are compared per value.
 
 ## Failure behaviour
-- The extension is switchable (`ext/__init__.py` EXTENSIONS); without it the workbench is unchanged and the tab's routes answer 404.
+- The extension is switchable (plugin `sensor.radar_attrs`, setting `plugins.disabled`); without it the workbench is unchanged and the tab's routes answer 404.
 - A sequence that cannot be read is an entry under `errors` (shown in the tab), the others are analysed.
 - A debug tensor whose row count differs from the points, or that is missing in a frame, adds no columns for that frame and a note
   (`debug_note`); the points load as before. Runs without debug data behave exactly as before.

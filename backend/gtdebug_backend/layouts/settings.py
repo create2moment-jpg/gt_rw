@@ -1,4 +1,4 @@
-"""Setting declarations of the Layouts add-on (named in settings/registry.py DECLARING_MODULES). Stdlib only."""
+"""Setting declarations of the Layouts add-on (named in a manifest, builtin_plugins/*.toml). Stdlib only."""
 from __future__ import annotations
 
 OWNER = "backend/gtdebug_backend/layouts (Layouts add-on)"

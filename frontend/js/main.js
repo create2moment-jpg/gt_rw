@@ -14,13 +14,14 @@ import { frameList, stepFrame, modelInfo, normalizeNav } from './core/frameIndex
 import { reloadData, firstFrameOf, createRunPicker } from './core/reload.js';
 import { SPEEDS, PlayMeter, RENDER_TIMEOUT_MS, playInterval, waitRendered } from './core/playback.js';
 import { carrySelection, linkFromDetection, linkFromQuery } from './core/selection.js';
-import { tabGate, tabLabel, configLabel, sameConfig, radarKLabel } from './core/profile.js';
+import { tabLabel, configLabel, sameConfig, radarKLabel } from './core/profile.js';
 import { invalidatePalette, palette } from './core/colors.js';
 import { installShortcuts } from './core/keyboard.js';
 import { createClientFromLocation } from './api/client.js';
 import { DataService } from './api/data.js';
-import { TABS, TAB_IDS, DEFAULT_TAB, tabDef, navSections } from './tabs/registry.js';
+import { TABS, TAB_IDS, DEFAULT_TAB, tabDef, navSections, tabGate } from './tabs/registry.js';
 import { probeTabs } from './tabs/probe.js';
+import { CTX_API_VERSION, applyPlugins, offCard, offPlugin, routableTabs } from './tabs/plugins.js';
 import { mountInspector } from './components/Inspector.js';
 import { Timeline } from './components/Timeline.js';
 import { loading, errorBox, badge } from './components/ui.js';
@@ -104,6 +105,7 @@ async function boot() {
   const tabStates = new Map();
   /** @type {AppContext} */
   const ctx = {
+    api_version: CTX_API_VERSION,
     store, data, client, bus,
     navigate: (tab, patch = {}) => store.set({ ...patch, tab }),
     tabState: (id) => {
@@ -147,6 +149,16 @@ async function boot() {
       : 'Backend unreachable at /api/health: showing synthetic MOCK data generated in the browser. Start backend/run_backend.py and reload.';
   }
 
+  // Plugins: tabs of switched-off plugins leave the tab table, tabs of installed ones join it. No answer = the built-in tabs.
+  if (client.mode === 'api') {
+    try {
+      const sameOrigin = new URL(client.base || '/', location.href).origin === location.origin;
+      applyPlugins(await client._send('GET', '/api/plugins', undefined, undefined, 'json'), { external: sameOrigin });
+    } catch (err) {
+      console.warn('plugin list not available; showing the built-in tabs', err);
+    }
+  }
+
   // Layouts (setting layouts.enabled, default off): loaded lazily; any failure leaves the workbench exactly as without layouts.
   if (settings.get('layouts.enabled', false) === true && client.mode === 'api') {
     try {
@@ -171,7 +183,7 @@ async function boot() {
   }
 
   const explicitTab = /^#\/[a-z]/.test(location.hash);   // the URL names a tab: the layout start tab is not used
-  startRouter(store, { validTabs: TAB_IDS, defaultTab: layoutMgr ? layoutMgr.startTab(DEFAULT_TAB) : DEFAULT_TAB });
+  startRouter(store, { validTabs: routableTabs(), defaultTab: layoutMgr ? layoutMgr.startTab(DEFAULT_TAB) : DEFAULT_TAB });
 
   // ---------------- top bar ----------------
   const topbar = $('topbar');
@@ -534,7 +546,7 @@ async function boot() {
       el.classList.toggle('closed', closed);
       el.querySelector('.nav-sec-head')?.setAttribute('aria-expanded', closed ? 'false' : 'true');
     }
-    document.title = `${tabLabel(p, s.tab, tabDef(s.tab).label)} · Workbench`;
+    document.title = `${offPlugin(s.tab) ? 'Switched off' : tabLabel(p, s.tab, tabDef(s.tab).label)} · Workbench`;
   };
   refreshNav = updateNav;
   store.subscribe(() => updateNav(), (s) => [s.run]);
@@ -550,6 +562,12 @@ async function boot() {
     }
     if (ctx.gadgets) { try { ctx.gadgets.release(); } catch (e) { console.error(e); } }
     clear(workspace);
+    const off = offPlugin(id);
+    if (off) {   // a link into a switched-off plugin
+      workspace.append(offCard(off, () => store.set({ tab: 'settings' })));
+      updateNav();
+      return;
+    }
     workspace.append(loading(`Loading ${tabDef(id).label}…`));
     try {
       const mod = await tabDef(id).load();

@@ -1,0 +1,16 @@
+[plugin]
+id = "kernel.workbench"
+kind = "kernel"
+version = "1.0.0"
+api = ">=1,<2"
+description = "Settings, diagnostics, sessions, jobs, resources and update"
+required = true
+
+[provides]
+settings = ["gtdebug_backend.diagnostics.timing:SETTINGS"]
+tabs = [{ id = "sessions" }, { id = "resources" }, { id = "settings" }, { id = "diagnostics" }]
+
+[provides.routes]
+jobs = "gtdebug_backend.ext.jobs"
+resources = "gtdebug_backend.ext.resources"
+update = "gtdebug_backend.ext.update"

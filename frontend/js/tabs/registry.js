@@ -3,11 +3,14 @@
  * Tab registry. Each tab is a lazily imported ES module exporting
  *   mount(root: HTMLElement, ctx: AppContext) => { unmount(): void }
  * To add a tab: create js/tabs/<name>.js with `export function mount(root, ctx)` and add an entry
- * here. The id becomes the hash route (#/<id>), `key` the number shortcut.
+ * here, and its id to the plugin it belongs to (backend/gtdebug_backend/builtin_plugins/*.toml). The id becomes the hash route
+ * (#/<id>), `key` the number shortcut. Tabs of installed plugins are added at start (tabs/plugins.js), which changes TABS and
+ * TAB_IDS in place: read them when needed, do not copy them at import time.
  */
 
 /**
  * @typedef {Object} AppContext
+ * @property {string} api_version  version of this object (tabs/plugins.js CTX_API_VERSION)
  * @property {import('../core/store.js').Store} store
  * @property {import('../api/data.js').DataService} data
  * @property {import('../api/client.js').ApiClient} client
@@ -45,6 +48,8 @@
  * @property {(root: HTMLElement, ctx: AppContext) => TabInstance} mount
  */
 
+import { gate } from '../core/profile.js';
+
 /**
  * @typedef {Object} TabDef
  * @property {string} id
@@ -56,6 +61,7 @@
  * @property {() => Promise<TabModule>} load
  * @property {string} [probeKey]  which flag of the probe answer must be true (default 'available')
  * @property {{panels?: string[], splits?: string[]}} [layout]  panel and split names this tab saves through ctx.layout (documentation for the Layouts section; the tab decides what it draws)
+ * @property {string[]} [needs]  capability tokens the run's profile must provide (core/profile.js CAPABILITY_REASONS); missing ones dim the nav entry and the tab shows why
  * @property {string} [probe]  optional add-on: a GET url answering {available: boolean}; the nav entry stays hidden until it says true (main.js)
  */
 
@@ -96,11 +102,11 @@ export const TABS = [
   { id: 'investigation', section: 'debug', label: 'FP / FN Investigation', short: 'FX', key: '3', title: 'Ranked errors with evidence cards', load: () => import('./investigation.js') },
   { id: 'queries', section: 'model', label: 'Queries', short: 'QY', key: '4', title: 'All query slots by slot group, coverage of learned reference points', load: () => import('./queries.js') },
   // The id stays 'learned-vs-tracked' for URL compatibility; the nav label comes from the run's slot groups (profile.tabLabel).
-  { id: 'learned-vs-tracked', section: 'model', label: 'Slot groups', short: 'SG', key: '5', title: 'Two slot groups side by side (e.g. learned vs memory)', load: () => import('./learnedVsTracked.js') },
+  { id: 'learned-vs-tracked', needs: ['slot_groups'], section: 'model', label: 'Slot groups', short: 'SG', key: '5', title: 'Two slot groups side by side (e.g. learned vs memory)', load: () => import('./learnedVsTracked.js') },
   { id: 'microscope', section: 'model', label: 'Sampling Microscope', short: 'SM', key: '6', title: 'One query x layer: sample points in BEV and cameras, sensor contributions', load: () => import('./microscope.js') },
-  { id: 'attention', section: 'model', label: 'Self-attention', short: 'SA', key: '7', title: 'Top-K self-attention partners per layer (head-averaged)', load: () => import('./attention.js') },
+  { id: 'attention', needs: ['self_attention'], section: 'model', label: 'Self-attention', short: 'SA', key: '7', title: 'Top-K self-attention partners per layer (head-averaged)', load: () => import('./attention.js') },
   { id: 'featuremaps', section: 'model', label: 'Feature maps', short: 'FM', key: '', title: 'Encoder feature-map norms (fm.*) per sensor: camera overlays, BEV maps, multiscale, change vs previous frame, sequence statistics', load: () => import('./ext/featuremaps.js') },
-  { id: 'tracking', section: 'results', label: 'Tracking', short: 'TR', key: '8', title: 'Tracks x frames: births, deaths, evictions, ID switches', load: () => import('./tracking.js') },
+  { id: 'tracking', needs: ['temporal_memory'], section: 'results', label: 'Tracking', short: 'TR', key: '8', title: 'Tracks x frames: births, deaths, evictions, ID switches', load: () => import('./tracking.js') },
   { id: 'compare', section: 'results', label: 'Compare', short: 'CP', key: '9', title: 'Run A vs run B on the same frame', load: () => import('./compare.js') },
   { id: 'sessions', section: 'workbench', label: 'Sessions', short: 'SS', key: '0', title: 'Save / load / export investigations', load: () => import('./sessions.js') },
   // Extension tabs (one module per feature in js/tabs/ext/, built independently; backend routes under /api/x/<name>/)
@@ -134,6 +140,16 @@ export function navSections() {
     .filter((g) => g.tabs.length);
 }
 export const DEFAULT_TAB = 'overview';
+
+/**
+ * Whether a tab can show content for this model, with the explanation shown otherwise.
+ * Unavailable tabs stay reachable (URL compatibility) and render the reason as an empty state.
+ * @param {import('../core/profile.js').Profile | null} p @param {string} tabId
+ * @returns {import('../core/profile.js').Gate}
+ */
+export function tabGate(p, tabId) {
+  return gate(p, TABS.find((t) => t.id === tabId)?.needs);
+}
 
 /** @param {string} id */
 export function tabDef(id) {

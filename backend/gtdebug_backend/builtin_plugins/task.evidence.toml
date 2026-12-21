@@ -1,0 +1,15 @@
+[plugin]
+id = "task.evidence"
+kind = "task"
+version = "1.0.0"
+api = ">=1,<2"
+description = "Object state datasets: SQL queries and cohorts"
+
+[requires]
+plugins = ["task.det3d"]
+
+[provides]
+tabs = [{ id = "cohorts" }]
+
+[provides.routes]
+evidence = "gtdebug_backend.ext.evidence"

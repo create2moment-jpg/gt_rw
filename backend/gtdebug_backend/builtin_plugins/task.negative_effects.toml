@@ -1,0 +1,16 @@
+[plugin]
+id = "task.negative_effects"
+kind = "task"
+version = "1.0.0"
+api = ">=1,<2"
+description = "Regression check of a variant run against a baseline"
+
+[requires]
+plugins = ["task.det3d"]
+
+[provides]
+settings = ["gtdebug_backend.negative_effects.settings:SETTINGS"]
+tabs = [{ id = "negative_effects" }]
+
+[provides.routes]
+negative_effects = "gtdebug_backend.ext.negative_effects"

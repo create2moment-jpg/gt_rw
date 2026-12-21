@@ -1,0 +1,15 @@
+[plugin]
+id = "family.explain"
+kind = "model_family"
+version = "1.0.0"
+api = ">=1,<2"
+description = "FP backtrace and sparse-head internals"
+
+[requires]
+plugins = ["family.sparse_query"]
+
+[provides]
+tabs = [{ id = "explain" }, { id = "internals" }]
+
+[provides.routes]
+explain = "gtdebug_backend.ext.explain"

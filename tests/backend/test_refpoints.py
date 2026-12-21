@@ -354,7 +354,7 @@ def test_the_switch_turns_the_routes_off(srv, monkeypatch):
 
 def test_settings_are_declared_with_defaults(reg):
     assert reg.get("refpoints.enabled") is True and reg.get("refpoints.bin_m") == 1.0 and reg.get("refpoints.max_frames") == 4000
-    assert "refpoints" in ext.EXTENSIONS and ext.get("refpoints") is not None
+    assert ext.get("refpoints") is not None
 
 
 # ------------------------------------------------------------------------------------------------ review fixes

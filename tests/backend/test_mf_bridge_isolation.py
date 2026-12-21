@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 import http.client
+import importlib
 import json
 import os
 import re
@@ -12,8 +13,6 @@ import threading
 from typing import Any
 
 import helpers
-import pytest
-from gtdebug_backend import ext
 from gtdebug_backend.mf_bridge import discovery as D
 from gtdebug_backend.server import App, make_server
 
@@ -190,7 +189,6 @@ def test_the_declarations_are_stdlib_only_and_importing_loads_no_model_forensic_
 
 def test_settings_are_declared_in_the_registry():
     from gtdebug_backend.settings import registry
-    assert "gtdebug_backend.mf_bridge.settings" in registry.DECLARING_MODULES
     rows = registry.registry().resolve()
     for key in ("mf.enabled", "mf.path", "mf.command", "mf.cache_dir", "mf.timeout_s"):
         assert key in rows, key
@@ -234,15 +232,8 @@ class _Server:
         self.srv.server_close()
 
 
-@pytest.fixture()
-def clean_ext(monkeypatch):
-    monkeypatch.setattr(ext, "_cache", dict(ext._cache))
-    monkeypatch.setattr(ext, "_errors", {})
-
-
 def test_the_workbench_works_with_the_extension_switched_off(monkeypatch, clean_ext, tmp_path):
-    monkeypatch.setattr(ext, "EXTENSIONS", tuple(n for n in ext.EXTENSIONS if n != "mf_bridge"))
-    ext._cache.pop("mf_bridge", None)
+    helpers.switch_off_plugins(monkeypatch, "integ.mf_bridge")
     s = _Server(tmp_path)
     try:
         st, doc = s.get("/api/x")
@@ -255,15 +246,14 @@ def test_the_workbench_works_with_the_extension_switched_off(monkeypatch, clean_
 
 
 def test_a_failing_extension_breaks_nothing_else(monkeypatch, clean_ext, tmp_path):
-    real = ext.importlib.import_module
+    real = importlib.import_module
 
     def boom(name, *a, **k):
         if name.endswith(".mf_bridge"):
             raise RuntimeError("simulated broken mf_bridge module")
         return real(name, *a, **k)
 
-    monkeypatch.setattr(ext.importlib, "import_module", boom)
-    ext._cache.pop("mf_bridge", None)
+    monkeypatch.setattr(importlib, "import_module", boom)
     s = _Server(tmp_path)
     try:
         st, doc = s.get("/api/x")

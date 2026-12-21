@@ -1,0 +1,16 @@
+[plugin]
+id = "task.insights"
+kind = "task"
+version = "1.0.0"
+api = ">=1,<2"
+description = "Automated studies and the local AI assistant"
+
+[requires]
+plugins = ["task.det3d"]
+
+[provides]
+settings = ["gtdebug_backend.ext.insights:SETTINGS"]
+tabs = [{ id = "insights" }]
+
+[provides.routes]
+insights = "gtdebug_backend.ext.insights"

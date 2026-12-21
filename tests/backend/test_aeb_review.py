@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import http.client
+import importlib
 import io
 import json
 import os
@@ -13,7 +14,6 @@ from typing import Any
 
 import helpers
 import pytest
-from gtdebug_backend import ext
 from gtdebug_backend.aeb import batch_report as BR
 from gtdebug_backend.aeb import review_store as RS
 from gtdebug_backend.server import App, make_server
@@ -433,15 +433,8 @@ def test_clip_files_are_served_only_from_the_clip_folder(srv):
     assert srv.call("GET", "/api/x/aeb_review/clips/run0/abcd1234_ev0/clip.json")[0] == 404     # allowed name, no such file
 
 
-@pytest.fixture()
-def clean_ext(monkeypatch):
-    monkeypatch.setattr(ext, "_cache", dict(ext._cache))
-    monkeypatch.setattr(ext, "_errors", {})
-
-
 def test_the_workbench_works_with_aeb_review_off_or_broken(monkeypatch, clean_ext, tmp_path):
-    monkeypatch.setattr(ext, "EXTENSIONS", tuple(n for n in ext.EXTENSIONS if n != "aeb_review"))
-    ext._cache.pop("aeb_review", None)
+    helpers.switch_off_plugins(monkeypatch, "app.aeb_review")
     s = Srv(tmp_path)
     try:
         st, doc, _ = s.call("GET", "/api/x")
@@ -453,15 +446,14 @@ def test_the_workbench_works_with_aeb_review_off_or_broken(monkeypatch, clean_ex
 
 
 def test_a_broken_aeb_review_module_breaks_nothing_else(monkeypatch, clean_ext, tmp_path):
-    real = ext.importlib.import_module
+    real = importlib.import_module
 
     def boom(name, *a, **k):
         if name.endswith(".aeb_review"):
             raise RuntimeError("simulated broken review module")
         return real(name, *a, **k)
 
-    monkeypatch.setattr(ext.importlib, "import_module", boom)
-    ext._cache.pop("aeb_review", None)
+    monkeypatch.setattr(importlib, "import_module", boom)
     s = Srv(tmp_path)
     try:
         _st, doc, _ = s.call("GET", "/api/x")

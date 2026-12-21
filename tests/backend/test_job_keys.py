@@ -16,6 +16,7 @@ from gtdebug_backend.hypotheses import Params
 from gtdebug_backend.jobs import core as JC
 from gtdebug_backend.jobs import kinds as K
 from gtdebug_backend.jobs import registry
+from gtdebug_backend.plugins import PluginRegistry
 from gtdebug_backend.resources import persist as PS
 from gtdebug_backend.store import Store
 from gtdebug_backend.studies import ResultCache, select
@@ -97,22 +98,32 @@ def test_the_old_kinds_names_still_resolve():
         K.NoSuchThing  # noqa: B018
 
 
-def test_a_duplicate_kind_leaves_no_partial_state(monkeypatch):
-    monkeypatch.setattr(registry, "PROVIDERS", ("gtdebug_backend.aeb.job", "gtdebug_backend.aeb.job"))
-    monkeypatch.setattr(registry, "_loaded", False)
-    monkeypatch.setattr(registry, "_kinds", {})
-    monkeypatch.setattr(registry, "_modules", [])
-    for _ in range(2):          # the second load reports the same cause, not leftovers of the first
-        with pytest.raises(ValueError, match="provided twice"):
-            registry.load()
-        assert registry._kinds == {} and registry._modules == []
+def _reload(monkeypatch, tmp_path, *targets: str) -> None:
+    """The job registry, unloaded, over one test plugin per target."""
+    for i, t in enumerate(targets):
+        (tmp_path / f"p{i}.toml").write_text(f'[plugin]\nid = "app.p{i}"\nkind = "application"\nversion = "1.0.0"\napi = ">=1"\n'
+                                             f'description = "x"\n[provides]\njobs = ["{t}"]\n')
+    reg = PluginRegistry(tmp_path, tmp_path / "none", list)
+    monkeypatch.setattr(registry, "plugin_registry", lambda: reg)
+    for name, empty in (("_loaded", False), ("_kinds", {}), ("_modules", []), ("_errors", {})):
+        monkeypatch.setattr(registry, name, empty)
 
 
-def test_a_broken_provider_is_skipped_and_reported(monkeypatch):
-    monkeypatch.setattr(registry, "PROVIDERS", ("gtdebug_backend.no_such_provider", "gtdebug_backend.aeb.job"))
-    monkeypatch.setattr(registry, "_loaded", False)
-    monkeypatch.setattr(registry, "_kinds", {})
-    monkeypatch.setattr(registry, "_modules", [])
-    monkeypatch.setattr(registry, "_errors", {})
+def test_a_repeated_kind_is_reported_and_the_first_provider_wins(monkeypatch, tmp_path):
+    _reload(monkeypatch, tmp_path, "gtdebug_backend.aeb.job:JOB_KINDS", "gtdebug_backend.jobs.registry:kinds", "gtdebug_backend.aeb.job:JOB_KINDS")
     assert sorted(registry.kinds()) == ["aeb", "aeb_screen"]
-    assert list(registry.errors()) == ["gtdebug_backend.no_such_provider"]
+    assert "already provided" in registry.errors()["gtdebug_backend.aeb.job"]
+    assert "not a list" in registry.errors()["gtdebug_backend.jobs.registry"]
+
+
+def test_a_kind_listed_twice_by_one_provider_is_reported(monkeypatch, tmp_path):
+    from gtdebug_backend.aeb import job
+    monkeypatch.setattr(job, "JOB_KINDS", [*job.JOB_KINDS, job.JOB_KINDS[0]])
+    _reload(monkeypatch, tmp_path, "gtdebug_backend.aeb.job:JOB_KINDS")
+    assert registry.kinds() == {} and "twice" in registry.errors()["gtdebug_backend.aeb.job"]
+
+
+def test_a_broken_provider_is_skipped_and_reported(monkeypatch, tmp_path):
+    _reload(monkeypatch, tmp_path, "gtdebug_backend.aeb.report:NO_SUCH", "gtdebug_backend.aeb.job:JOB_KINDS")
+    assert sorted(registry.kinds()) == ["aeb", "aeb_screen"]
+    assert list(registry.errors()) == ["gtdebug_backend.aeb.report"]

@@ -484,7 +484,7 @@ def test_switched_off_by_the_setting_the_routes_are_absent_and_nothing_else_chan
 
 
 def test_the_extension_is_registered_and_declares_its_settings():
-    assert "negative_effects" in ext.EXTENSIONS and ext.get("negative_effects") is not None
+    assert ext.get("negative_effects") is not None
     from gtdebug_backend.negative_effects.settings import SETTINGS as DECLARED
     resolved = R.registry().resolve(None)
     assert {d["key"] for d in DECLARED} <= set(resolved)

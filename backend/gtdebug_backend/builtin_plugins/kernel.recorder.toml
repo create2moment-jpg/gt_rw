@@ -1,0 +1,12 @@
+[plugin]
+id = "kernel.recorder"
+kind = "kernel"
+version = "1.0.0"
+api = ">=1,<2"
+description = "Flight recorder: trigger events and windows of long runs"
+
+[provides]
+tabs = [{ id = "recorder" }]
+
+[provides.routes]
+recorder = "gtdebug_backend.ext.recorder"

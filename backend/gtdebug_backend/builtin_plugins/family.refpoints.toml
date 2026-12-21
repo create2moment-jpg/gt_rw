@@ -1,0 +1,16 @@
+[plugin]
+id = "family.refpoints"
+kind = "model_family"
+version = "1.0.0"
+api = ">=1,<2"
+description = "Distribution of the query reference points"
+
+[requires]
+plugins = ["family.sparse_query"]
+
+[provides]
+settings = ["gtdebug_backend.refpoints.settings:SETTINGS"]
+tabs = [{ id = "refpoints" }]
+
+[provides.routes]
+refpoints = "gtdebug_backend.ext.refpoints"

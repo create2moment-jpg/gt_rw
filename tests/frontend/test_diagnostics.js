@@ -27,6 +27,7 @@ export async function register(base) {
     it('route classes', () => {
       expect(C.routeClass('/api/health')).toBe('light');
       expect(C.routeClass('/api/settings')).toBe('light');
+      expect(C.routeClass('/api/plugins')).toBe('light');
       expect(C.routeClass('/api/diagnostics/status')).toBe('light');
       expect(C.routeClass('/api/runs/r/frames/s/1')).toBe('data');
       expect(C.routeClass('/api/x/insights/run', 'POST')).toBe('job');

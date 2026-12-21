@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 import http.client
+import importlib
 import json
 import os
 import re
@@ -12,8 +13,6 @@ import threading
 from typing import Any
 
 import helpers
-import pytest
-from gtdebug_backend import ext
 from gtdebug_backend.server import App, make_server
 
 WS = helpers.WS
@@ -182,15 +181,8 @@ class _Server:
         self.srv.server_close()
 
 
-@pytest.fixture()
-def clean_ext(monkeypatch):
-    monkeypatch.setattr(ext, "_cache", dict(ext._cache))
-    monkeypatch.setattr(ext, "_errors", {})
-
-
 def test_the_workbench_works_with_the_extension_unregistered(monkeypatch, clean_ext, tmp_path):
-    monkeypatch.setattr(ext, "EXTENSIONS", tuple(n for n in ext.EXTENSIONS if n != "negative_effects"))
-    ext._cache.pop("negative_effects", None)
+    helpers.switch_off_plugins(monkeypatch, "task.negative_effects")
     s = _Server(tmp_path)
     try:
         st, doc = s.get("/api/x")
@@ -204,15 +196,14 @@ def test_the_workbench_works_with_the_extension_unregistered(monkeypatch, clean_
 
 
 def test_a_failing_extension_breaks_nothing_else(monkeypatch, clean_ext, tmp_path):
-    real = ext.importlib.import_module
+    real = importlib.import_module
 
     def boom(name, *a, **k):
         if name.endswith(".negative_effects"):
             raise RuntimeError("simulated broken negative_effects module")
         return real(name, *a, **k)
 
-    monkeypatch.setattr(ext.importlib, "import_module", boom)
-    ext._cache.pop("negative_effects", None)
+    monkeypatch.setattr(importlib, "import_module", boom)
     s = _Server(tmp_path)
     try:
         st, doc = s.get("/api/x")

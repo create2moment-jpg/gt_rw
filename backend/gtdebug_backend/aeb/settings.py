@@ -1,4 +1,4 @@
-"""Setting declarations of the AEB class groups (named in settings/registry.py DECLARING_MODULES) and the one place that applies them.
+"""Setting declarations of the AEB class groups (named in a manifest, builtin_plugins/*.toml) and the one place that applies them.
 The AEB core (params, model, ...) stays free of the registry: it only holds the default constants; this module is read by the
 backend callers (ext/aeb.py) and the CLIs (tools/aeb). The capture's recording trigger loads the core by path and uses the profile file.
 

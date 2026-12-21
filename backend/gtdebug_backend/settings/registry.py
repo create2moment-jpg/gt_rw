@@ -2,7 +2,7 @@
 declared once, next to the module that uses it, and resolved through one precedence chain.
 
 Declaration: a module lists ``SETTINGS = [dict(key=..., type=..., default=..., ...)]`` (plain data, no import of this
-module) and is named in ``DECLARING_MODULES``. Frontend-only settings are declared in
+module) and is named in ``[provides].settings`` of a plugin manifest (kernel modules: ``DECLARING_MODULES``). Frontend-only settings are declared in
 frontend/js/core/settingsSchema.js and registered at run time (``register_client``, POST /api/settings/schema).
 
 Fields of a declaration:
@@ -52,26 +52,14 @@ TYPES = ("bool", "int", "float", "str", "enum", "list")
 SCOPES = ("user", "run")
 APPLY = ("live", "reload", "restart")
 LAYERS = ("default", "hardware", "repo", "user", "env", "run")
+# Kernel modules only; every other declaration comes from [provides].settings of a plugin manifest (declarations()).
 DECLARING_MODULES = (
     "gtdebug_backend.resources.config",
-    "gtdebug_backend.ext.insights",
-    "gtdebug_backend.analysis",
     "gtdebug_backend.startup",
-    "gtdebug_backend.diagnostics.timing",
     "gtdebug_backend.settings.catalog",
-    "gtdebug_backend.sensors.health",
     "gtdebug_backend.jobs.core",
-    "gtdebug_backend.configs",
-    "gtdebug_backend.launcher",
-    "gtdebug_backend.radar_attrs.settings",
-    "gtdebug_backend.negative_effects.settings",
-    "gtdebug_backend.mf_bridge.settings",
-    "gtdebug_backend.storage.settings",
-    "gtdebug_backend.radar_scans.settings",
     "gtdebug_backend.perf.settings",
-    "gtdebug_backend.refpoints.settings",
-    "gtdebug_backend.layouts.settings",
-    "gtdebug_backend.aeb.settings",
+    "gtdebug_backend.plugins.settings",
 )
 # hardware (auto) layer: gtdebug_backend.hardware.recommendations() -> {key: {"value", "reason"}} (owned by the
 # hardware module; imported lazily, absent = no layer). Some recommendation keys name a setting differently:
@@ -313,7 +301,7 @@ def _dig(d: Any, dotted: str) -> tuple[bool, Any]:
 
 class SettingsRegistry:
     def __init__(self, workspace_root: str | os.PathLike = WS, env: Mapping[str, str] | None = None,
-                 user_file: str | None = None, modules: tuple[str, ...] = DECLARING_MODULES):
+                 user_file: str | None = None, modules: tuple[str, ...] | None = None):
         self.ws = Path(workspace_root)
         self._env = env
         self._user_file = user_file
@@ -370,13 +358,8 @@ class SettingsRegistry:
                 if self._decl is None:
                     decl: dict[str, Setting] = {}
                     errors: list[dict] = []
-                    for name in self.modules:
-                        try:
-                            mod = importlib.import_module(name)
-                        except Exception as e:  # a broken module must not take the settings down
-                            errors.append({"module": name, "error": f"{type(e).__name__}: {e}"})
-                            continue
-                        for d in getattr(mod, "SETTINGS", None) or []:
+                    for name, found in self._declared(errors):
+                        for d in found:
                             try:
                                 s = make_setting(d, owner=name.replace("gtdebug_backend.", "backend/").replace(".", "/") + ".py")
                             except (ValueError, TypeError) as e:
@@ -389,6 +372,28 @@ class SettingsRegistry:
                     self.errors = errors
                     self._decl = decl
         return self._decl
+
+    def _declared(self, errors: list[dict]) -> list[tuple[str, list]]:
+        """(module, its SETTINGS): the kernel modules, then the plugins (unless ``modules`` was given). A module that
+        fails is reported in ``errors`` and must not take the settings down."""
+        out: list[tuple[str, list]] = []
+        for name in DECLARING_MODULES if self.modules is None else self.modules:
+            try:
+                out.append((name, list(getattr(importlib.import_module(name), "SETTINGS", None) or [])))
+            except Exception as e:
+                errors.append({"module": name, "error": f"{type(e).__name__}: {e}"})
+        if self.modules is None:
+            from ..plugins import registry as plugin_registry
+            reg = plugin_registry()
+            for p, m in reg.valid():
+                for target in m.settings:
+                    found = reg.load(p, target)
+                    if isinstance(found, (list, tuple)):
+                        out.append((target.partition(":")[0], list(found)))
+                    else:
+                        why = p.runtime.get(target) or p.runtime.get(target.partition(":")[0]) or "not a list"
+                        errors.append({"module": target, "error": f"plugin {p.id}: {why}"})
+        return out
 
     def schema(self) -> dict[str, Setting]:
         out = dict(self.declarations())

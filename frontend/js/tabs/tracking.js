@@ -10,7 +10,8 @@ import { palette, slotColor } from '../core/colors.js';
 import { Timeline } from '../components/Timeline.js';
 import { createChart } from '../components/charts.js';
 import { card, kv, empty, segmented, asyncRegion, noteBadge } from '../components/ui.js';
-import { noteFor, slotKind, tabGate } from '../core/profile.js';
+import { noteFor, slotKind } from '../core/profile.js';
+import { tabGate } from './registry.js';
 import { sectionTitle } from './_shared.js';
 
 /** @typedef {import('./registry.js').AppContext} AppContext */

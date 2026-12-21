@@ -37,3 +37,6 @@ config/supplier_terms.local.txt
 
 # per-machine command settings
 commands/env.local.sh
+
+# local plugins (development, private integrations): never part of this repository
+/plugins/

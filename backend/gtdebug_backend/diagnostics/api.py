@@ -128,8 +128,8 @@ def selftest(app: Any, only: list[str] | None = None) -> dict:
         results.append({"run": rid, "steps": steps})
 
     def evidence():
-        from ..ext import get as ext_get
-        mod: Any = ext_get("evidence")
+        from ..plugins import registry
+        mod: Any = registry().route_module("evidence")
         if mod is None:
             return None
         ds = mod.handle(app, "GET", ["datasets"], {}, None)

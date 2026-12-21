@@ -2,6 +2,7 @@
 
 Routes (GET unless noted):
   /api/health
+  /api/plugins           every plugin with its state, routes and tabs
   /api/runs
   /api/runs/{run}/manifest
   /api/runs/{run}/profile                    resolved model profile (slot groups, capabilities, notes)
@@ -16,6 +17,7 @@ Routes (GET unless noted):
   /artifacts/{run}/...   static files from the run dir (Range)
   /  and /index.html     frontend/index.html
   /static/...            files under frontend/
+  /plugins/{id}/static/... browser files of an enabled plugin (its static/ folder)
   /tests/frontend/...    browser unit tests (tests/frontend/), read-only
 Errors are JSON: {"error": {"status", "code", "message", "details"}}.
 """
@@ -58,8 +60,21 @@ CONTENT_TYPES = {".js": "text/javascript; charset=utf-8", ".mjs": "text/javascri
                  ".md": "text/markdown; charset=utf-8", ".txt": "text/plain; charset=utf-8",
                  ".ico": "image/x-icon", ".wasm": "application/wasm", ".map": "application/json"}
 ARTIFACT_CACHE_CONTROL = "private, max-age=600"
+PLUGIN_ASSET_TYPES = {e: CONTENT_TYPES[e] for e in (".js", ".css", ".json", ".svg", ".png")}
 PLACEHOLDER = (b"<!doctype html><meta charset=utf-8><title>GT Workbench</title>"
                b"<p>frontend/index.html not found. The API is at <a href='/api/health'>/api/health</a>.</p>")
+
+
+def plugin_asset(plugin_id: str, rel: str) -> tuple[str, str]:
+    """(path, content type) of a browser file of an enabled plugin: only below its ``static/`` folder and only the types
+    of PLUGIN_ASSET_TYPES. NotFound / Forbidden otherwise (a link that leaves the folder is Forbidden)."""
+    from .plugins import registry
+
+    plugin = next((p for p in registry().enabled() if p.id == plugin_id), None)
+    ctype = PLUGIN_ASSET_TYPES.get(os.path.splitext(rel)[1].lower())
+    if plugin is None or ctype is None:
+        raise NotFound("not found")
+    return safe_join(safe_join(str(plugin.root), "static"), rel), ctype
 
 
 class RangeNotSatisfiable(StoreError):
@@ -230,7 +245,7 @@ def make_handler(app: App):
             self._send_bytes(e.status, body, "application/json; charset=utf-8", extra,
                              head=self.command == "HEAD")
 
-        def _file(self, path: str, ctype: str | None = None, cache: str = "no-cache"):
+        def _file(self, path: str, ctype: str | None = None, cache: str = "no-cache", nosniff: bool = False):
             """Static file with Range, a weak ETag (size + mtime) and 304 on If-None-Match. ``cache`` is the
             Cache-Control value: run artifacts (camera JPEGs) may be reused for a few minutes without revalidation."""
             try:
@@ -264,6 +279,8 @@ def make_handler(app: App):
             self.send_header("ETag", etag)
             self.send_header("X-Source-Tier", "disk")
             self.send_header("X-Disk-Class", tier.disk_class(path))
+            if nosniff:
+                self.send_header("X-Content-Type-Options", "nosniff")
             if rng:
                 self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
             self._timing()
@@ -361,7 +378,7 @@ def make_handler(app: App):
                 return self._json({"extensions": ext.available()}, t0=t0)
             mod = ext.get(parts[0])
             if mod is None:
-                raise NotFound(f"no extension {parts[0]!r} (available: {ext.available()})")
+                raise NotFound(ext.why_not(parts[0]))
             guard = getattr(mod, "request_guard", None)   # optional per-extension header checks (e.g. launcher)
             if guard is not None:
                 guard(app, method, self.headers)
@@ -388,6 +405,11 @@ def make_handler(app: App):
                 if not read or len(s) < 2:
                     raise NotFound("not found")
                 return self._file(safe_join(app.frontend_dir, "/".join(s[1:])))
+            if s[0] == "plugins":
+                if not read or len(s) < 4 or s[2] != "static":
+                    raise NotFound("not found")
+                path, ctype = plugin_asset(s[1], "/".join(s[3:]))
+                return self._file(path, ctype, nosniff=True)
             if s[:2] == ["tests", "frontend"]:
                 if not read or not os.path.isdir(app.frontend_tests_dir):
                     raise NotFound("not found")
@@ -418,6 +440,12 @@ def make_handler(app: App):
                 return self._json(mod.handle(app, method, a[1:], q, body), t0=t0)
             if not read:
                 raise BadRequest(f"{method} not allowed on /api/{'/'.join(a)}")
+            if a == ["plugins"]:
+                from .api import PLUGIN_API_VERSION
+                from .plugins import registry as plugin_registry
+
+                return self._json({"api_version": ".".join(map(str, PLUGIN_API_VERSION)),
+                                   "plugins": plugin_registry().available()}, t0=t0)
             if a == ["health"]:
                 return self._json({"ok": True, "version": __version__, "schema_version": SCHEMA_VERSION,
                                    "supported_schema_versions": ["1.0", "1.1"],

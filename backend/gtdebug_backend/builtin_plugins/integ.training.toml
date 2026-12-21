@@ -1,0 +1,12 @@
+[plugin]
+id = "integ.training"
+kind = "integration"
+version = "1.0.0"
+api = ">=1,<2"
+description = "Training curves and loss balancing"
+
+[provides]
+tabs = [{ id = "training" }]
+
+[provides.routes]
+training = "gtdebug_backend.ext.training"

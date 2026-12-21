@@ -1,0 +1,14 @@
+[plugin]
+id = "integ.launcher"
+kind = "integration"
+version = "1.0.0"
+api = ">=1,<2"
+description = "Run Control: start and follow commands, file browser"
+required = true
+
+[provides]
+settings = ["gtdebug_backend.configs:SETTINGS", "gtdebug_backend.launcher:SETTINGS"]
+tabs = [{ id = "launcher" }]
+
+[provides.routes]
+launcher = "gtdebug_backend.ext.launcher"

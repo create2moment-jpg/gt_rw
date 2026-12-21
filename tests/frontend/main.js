@@ -48,6 +48,7 @@ SUITES.push('./test_storage.js');
 SUITES.push('./test_camera_dock.js');
 SUITES.push('./test_surround.js');
 SUITES.push('./test_refpoints.js');
+SUITES.push('./test_plugins.js');
 SUITES.push('./test_layouts.js');
 SUITES.push('./test_gadgets.js');
 SUITES.push('./test_gadgets_host.js');

@@ -1,0 +1,12 @@
+[plugin]
+id = "app.aeb_review"
+kind = "application"
+version = "1.0.0"
+api = ">=1,<2"
+description = "Review queue of AEB activations"
+
+[requires]
+plugins = ["app.aeb"]
+
+[provides.routes]
+aeb_review = "gtdebug_backend.ext.aeb_review"

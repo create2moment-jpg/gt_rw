@@ -9,6 +9,7 @@ import { describe, it, expect } from './runner.js';
 /** @param {string} base */
 export async function register(base) {
   const P = await import(base + 'js/core/profile.js');
+  const REG = await import(base + 'js/tabs/registry.js');
   const fidx = await import(base + 'js/core/frameIndex.js');
   const sel = await import(base + 'js/core/selection.js');
   const filters = await import(base + 'js/core/filters.js');
@@ -206,15 +207,57 @@ export async function register(base) {
   describe('capability gating', () => {
     const gt = P.resolveProfile(m11);
     const nonTemporal = P.resolveProfile({ model: { slot_groups: [{ id: 'learned', kind: 'learned', start: 0, count: 600 }], capabilities: { self_attention: false } } });
+    it('gating is data: tabs declare needs, tabGate equals the former switch for every tab id and profile', async () => {
+      /** The pre-P2.3 switch, kept verbatim as the reference. */
+      const legacy = (/** @type {any} */ p, /** @type {string} */ tabId) => {
+        const ok = { available: true, reason: null };
+        if (!p) return ok;
+        switch (tabId) {
+          case 'tracking':
+            return p.capabilities.temporal_memory ? ok : { available: false, reason: 'This model has no temporal memory (capabilities.temporal_memory is false): there are no tracks, births, evictions or query lineage to show.' };
+          case 'attention':
+            return p.capabilities.self_attention === false ? { available: false, reason: 'Self-attention was not captured for this model (capabilities.self_attention is false).' } : ok;
+          case 'learned-vs-tracked':
+            return p.slotGroups.length >= 2 ? ok : { available: false, reason: 'This model has a single slot group, so there is nothing to compare side by side.' };
+          default:
+            return ok;
+        }
+      };
+      const profiles = [null, gt, nonTemporal, P.resolveProfile(m10)];
+      for (const run of ['mock_baseline', 'mock_release_a', 'mock_nontemporal_a']) {
+        const mb = new MockBackend({ profile: 'all' });
+        mb.latencyMs = 0;
+        const man = await mb.handle('GET', `/api/runs/${run}/manifest`, new URLSearchParams(''));
+        profiles.push(P.resolveProfile(man));
+      }
+      for (const p of profiles) for (const id of REG.TAB_IDS) expect(REG.tabGate(p, id)).toEqual(legacy(p, id));
+      expect(REG.tabDef('tracking').needs).toEqual(['temporal_memory']);
+      expect(REG.tabDef('attention').needs).toEqual(['self_attention']);
+      expect(REG.tabDef('learned-vs-tracked').needs).toEqual(['slot_groups']);
+    });
+    it('gate: unknown token is unavailable with its name in the reason, null profile and empty needs are available, reasons combine', () => {
+      const g = P.gate(gt, ['no_such_capability']);
+      expect(g.available).toBe(false);
+      expect(g.reason).toContain('no_such_capability');
+      expect(P.gate(null, ['no_such_capability'])).toEqual({ available: true, reason: null });
+      expect(P.gate(gt, [])).toEqual({ available: true, reason: null });
+      expect(P.gate(gt, undefined)).toEqual({ available: true, reason: null });
+      const both = P.gate(nonTemporal, ['temporal_memory', 'slot_groups']);
+      expect(both.reason).toContain('temporal memory');
+      expect(both.reason).toContain('single slot group');
+      expect(REG.tabGate(gt, 'not_a_tab').available).toBe(true);
+      expect(P.capabilityState(P.resolveProfile(m10), 'self_attention')).toBe('unknown');
+      expect(P.capabilityState(nonTemporal, 'self_attention')).toBe('missing');
+    });
     it('tabGate: tracking needs temporal memory, attention needs captured attention, slot groups need two groups', () => {
-      expect(P.tabGate(gt, 'tracking').available).toBe(true);
-      expect(P.tabGate(nonTemporal, 'tracking').available).toBe(false);
-      expect(P.tabGate(nonTemporal, 'tracking').reason).toContain('temporal');
-      expect(P.tabGate(nonTemporal, 'attention').available).toBe(false);
-      expect(P.tabGate(P.resolveProfile(m10), 'attention').available).toBe(true); // unknown -> show, tab explains if tensors lack it
-      expect(P.tabGate(nonTemporal, 'learned-vs-tracked').available).toBe(false);
-      expect(P.tabGate(gt, 'overview').available).toBe(true);
-      expect(P.tabGate(null, 'tracking').available).toBe(true);
+      expect(REG.tabGate(gt, 'tracking').available).toBe(true);
+      expect(REG.tabGate(nonTemporal, 'tracking').available).toBe(false);
+      expect(REG.tabGate(nonTemporal, 'tracking').reason).toContain('temporal');
+      expect(REG.tabGate(nonTemporal, 'attention').available).toBe(false);
+      expect(REG.tabGate(P.resolveProfile(m10), 'attention').available).toBe(true); // unknown -> show, tab explains if tensors lack it
+      expect(REG.tabGate(nonTemporal, 'learned-vs-tracked').available).toBe(false);
+      expect(REG.tabGate(gt, 'overview').available).toBe(true);
+      expect(REG.tabGate(null, 'tracking').available).toBe(true);
       expect(P.hasLineage(nonTemporal)).toBe(false);
       expect(P.hasLineage(gt)).toBe(true);
     });
@@ -337,7 +380,7 @@ export async function register(base) {
       const man = await get('/api/runs/mock_nontemporal_a/manifest');
       const p = P.resolveProfile(man);
       expect(p.capabilities.temporal_memory).toBe(false);
-      expect(P.tabGate(p, 'tracking').available).toBe(false);
+      expect(REG.tabGate(p, 'tracking').available).toBe(false);
       const idx = await get('/api/runs/mock_nontemporal_a/frames/seq_0002/1/tensors');
       expect('q.layer.attn_topk_idx' in idx.tensors).toBe(false);
       const tr = tracking.normalizeTracks(await get('/api/runs/mock_nontemporal_a/tracks/seq_0002'));

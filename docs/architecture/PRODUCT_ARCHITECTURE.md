@@ -36,7 +36,7 @@ Two inventories of the code base (read-only, grep-based) found:
 | Class lists | `aeb/params.py:65-66`, `negative_effects/scan.py:25` | task / dataset |
 | Sparse-query fields required by the store | `store.py:298-305` → `profile.py` | model family |
 | Schema 1.5 carries 1v5r semantics (`LABEL_DYO`, radar-proposal parking) | `schemas/README.md:376-404` | supplier in the contract |
-| Static central lists | `ext/__init__.py EXTENSIONS`, `settings/registry.py DECLARING_MODULES`, `tabs/registry.js TABS`, `gadgets/registry.js`, `profile.js tabGate` switch, `jobs/kinds.py` | no discovery |
+| Static central lists | routes, setting modules, job kinds and the `tabGate` switch: replaced by plugin manifests and data in Phase 2. Left: text and module of the built-in tabs (`tabs/registry.js TABS`), `gadgets/registry.js` | no discovery |
 
 **Dependency-direction violations** at the time of the inventory (infra → domain; most were removed in Phase 1, the
 current list is `ALLOWED` in `tests/backend/test_layers.py`): `analysis.py`/`summary.py` → `explain.common`;
@@ -122,7 +122,7 @@ capabilities and other plugins, and ships **defaults**. One plugin may contribut
 ### 4.1 Plugin manifest
 
 `plugin.toml` inside the package, discovered through the Python entry-point group `gtwb.plugins` (installed packages)
-and a configured local `plugins/` directory (development). No other discovery (no network, no arbitrary paths).
+and the fixed, git-ignored `plugins/` directory of the workspace (development, private plugins). No other discovery (no network, no arbitrary paths).
 
 ```toml
 [plugin]
@@ -160,9 +160,9 @@ All are `typing.Protocol`s in `gtwb.api` (L0), versioned with the plugin API. Mo
 | Extension point | Contract | Today |
 |---|---|---|
 | `RouteProvider` | `handle(app, method, parts, query, body) -> ExtResponse` under `/api/x/<plugin>` | `ext/*.py` |
-| `SettingsProvider` | `SETTINGS: list[SettingDecl]` | per-module `SETTINGS` + `DECLARING_MODULES` |
+| `SettingsProvider` | `SETTINGS: list[SettingDecl]` | per-module `SETTINGS`, named by a manifest |
 | `StudyProvider` | `STUDIES: list[Study]` with `requires` tokens | `studies/core.REGISTRY` |
-| `JobKindProvider` | `JOB_KINDS: list[JobSpec]` (content key, runner, version) | `jobs/registry.py` `PROVIDERS` (P1.4) |
+| `JobKindProvider` | `JOB_KINDS: list[JobSpec]` (content key, runner, version) | `JOB_KINDS`, named by a manifest |
 | `CacheProducer` | persistent-tier producer with a versioned key | `resources.persist.producer` |
 | `DatasetAdapter`, `StateExtractor`, `MatchingEngine`, `EvaluationEngine` | as in `evidence/domain.py` | exists |
 | `FieldCatalog` (sensor) | `fields() -> list[FieldSpec]`; `derived() -> list[DerivedSpec]` (needs, fn numpy/py) | `sensors/fields.py`, `radar_scans/point_filter.DERIVED` |
@@ -239,8 +239,8 @@ the contract kit checks that after `detach` / `uninstall` the outputs are bit-id
 - A plugin's browser code lives in its package under `static/` (build-free ES modules, as today). The HTTP shell
   serves it at `/plugins/<id>/static/<path>`: `<id>` must be an enabled plugin, the path is resolved inside that
   plugin's `static/` root (containment check, no symlinks out), only `.js .css .json .svg .png` with fixed MIME types
-  and `X-Content-Type-Options: nosniff`, same-origin and loopback rules of the shell, cache-busted by the plugin
-  version + code version. No path ever comes from a manifest field that names something outside the package.
+  and `X-Content-Type-Options: nosniff`, same-origin and loopback rules of the shell; revalidated on every
+  load (`no-cache` + ETag, like the shell's own files), so no version is needed in the URL. No path ever comes from a manifest field that names something outside the package.
 - Tab and gadget definitions come from `/api/plugins` (manifest data), loaded with `import()` from that route.
 - The `ctx` handed to `mount(root, ctx)` is a versioned API (`ctx.api_version`); additions are minor, removals major.
 

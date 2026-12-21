@@ -31,7 +31,7 @@ def route_template(path: str) -> str:
     segs = [s for s in path.split("?")[0].split("/") if s]
     if not segs:
         return "/"
-    if segs[0] in ("static", "tests"):
+    if segs[0] in ("static", "tests", "plugins"):
         return f"/{segs[0]}/*"
     if segs[0] == "artifacts":
         return "/artifacts/{run}/*"

@@ -444,25 +444,52 @@ export function samplingPoints(T, p) {
 
 /** @typedef {{available: boolean, reason: string | null}} Gate */
 
+/** @typedef {'available' | 'missing' | 'unknown'} CapabilityState */
+
 /**
- * Whether a tab can show content for this model, with the explanation shown otherwise.
- * Unavailable tabs stay reachable (URL compatibility) and render the reason as an empty state.
- * @param {Profile | null} p @param {string} tabId
+ * Why each capability token ("needs" of a tab) is missing: one table, one text per token. A token
+ * without an entry here is not a capability this workbench knows (see capabilityState).
+ * @type {Record<string, string>}
+ */
+export const CAPABILITY_REASONS = {
+  temporal_memory: 'This model has no temporal memory (capabilities.temporal_memory is false): there are no tracks, births, evictions or query lineage to show.',
+  self_attention: 'Self-attention was not captured for this model (capabilities.self_attention is false).',
+  slot_groups: 'This model has a single slot group, so there is nothing to compare side by side.',
+};
+
+/**
+ * State of one capability token for a profile. 'unknown' = not resolved yet (self_attention null):
+ * treated as available, the tab explains if the tensors lack it. An unrecognised token is 'missing'
+ * (fail closed, the reason names the token) so a typo or a future plugin token never crashes.
+ * @param {Profile} p @param {string} token
+ * @returns {CapabilityState}
+ */
+export function capabilityState(p, token) {
+  switch (token) {
+    case 'temporal_memory': return p.capabilities.temporal_memory ? 'available' : 'missing';
+    case 'self_attention': {
+      const v = p.capabilities.self_attention;
+      return v === false ? 'missing' : v === true ? 'available' : 'unknown';
+    }
+    case 'slot_groups': return p.slotGroups.length >= 2 ? 'available' : 'missing';
+    default: return 'missing';
+  }
+}
+
+/**
+ * Whether content that needs these capabilities can be shown for the profile, with the explanation
+ * otherwise (all missing reasons, joined). No profile = everything available.
+ * @param {Profile | null} p @param {readonly string[]} [needs]
  * @returns {Gate}
  */
-export function tabGate(p, tabId) {
-  const ok = { available: true, reason: null };
-  if (!p) return ok;
-  switch (tabId) {
-    case 'tracking':
-      return p.capabilities.temporal_memory ? ok : { available: false, reason: 'This model has no temporal memory (capabilities.temporal_memory is false): there are no tracks, births, evictions or query lineage to show.' };
-    case 'attention':
-      return p.capabilities.self_attention === false ? { available: false, reason: 'Self-attention was not captured for this model (capabilities.self_attention is false).' } : ok;
-    case 'learned-vs-tracked':
-      return p.slotGroups.length >= 2 ? ok : { available: false, reason: 'This model has a single slot group, so there is nothing to compare side by side.' };
-    default:
-      return ok;
+export function gate(p, needs = []) {
+  if (!p) return { available: true, reason: null };
+  const reasons = [];
+  for (const token of needs) {
+    if (capabilityState(p, token) !== 'missing') continue;
+    reasons.push(CAPABILITY_REASONS[token] || `Unknown capability "${token}" is required, so it cannot be provided.`);
   }
+  return reasons.length ? { available: false, reason: reasons.join(' ') } : { available: true, reason: null };
 }
 
 /**

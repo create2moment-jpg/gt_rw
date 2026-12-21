@@ -1,0 +1,13 @@
+[plugin]
+id = "sensor.player"
+kind = "sensor"
+version = "1.0.0"
+api = ">=1,<2"
+description = "Sensor player: radar, lidar and camera data with health checks"
+
+[provides]
+settings = ["gtdebug_backend.sensors.health:SETTINGS", "gtdebug_backend.radar_scans.settings:SETTINGS"]
+tabs = [{ id = "player" }]
+
+[provides.routes]
+player = "gtdebug_backend.ext.player"

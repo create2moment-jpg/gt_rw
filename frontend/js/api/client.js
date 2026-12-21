@@ -42,7 +42,7 @@ export const MAX_503_RETRIES = 2;
  */
 export function routeClass(path, method = 'GET') {
   const p = path.split('?')[0];
-  if (/^\/api\/(health|settings|guard|hardware)(\/|$)|^\/api\/diagnostics\/(status|client)$|^\/api\/x\/resources\/status$|^\/api\/x\/jobs(\/|$)/.test(p)) return 'light';
+  if (/^\/api\/(health|settings|guard|hardware|plugins)(\/|$)|^\/api\/diagnostics\/(status|client)$|^\/api\/x\/resources\/status$|^\/api\/x\/jobs(\/|$)/.test(p)) return 'light';
   if (/\/(run|materialize|export|selftest|cohort-eval|forensics|replay)(\/|$)/.test(p) || /^\/api\/diagnostics$/.test(p)) return 'job';
   return method === 'GET' ? 'data' : 'data';
 }

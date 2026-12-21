@@ -122,7 +122,7 @@ PARALLEL_CHOICES = ("auto", "1", "2", "3", "4", "5", "6", "8", "10", "12", "16",
 # Run Control form) and used by every form from then on. Precedence for a form's default:
 # Settings (when you changed it) > commands/env.local.sh > the script's own default.
 _OWNER = "backend/gtdebug_backend/launcher.py (Run Control form defaults)"
-SETTINGS: list[dict] = [   # W25 declarations (settings/registry.py DECLARING_MODULES)
+SETTINGS: list[dict] = [   # W25 declarations (named in builtin_plugins/integ.launcher.toml)
     {"key": "compute.batch", "type": "enum", "default": "auto", "choices": list(PARALLEL_CHOICES), "group": "compute",
      "label": "Batch size (sequences at once)",
      "description": "Sequences processed at once: in one model forward, one sequence per batch slot (the reference's "

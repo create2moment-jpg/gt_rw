@@ -1,0 +1,13 @@
+[plugin]
+id = "kernel.storage"
+kind = "kernel"
+version = "1.0.0"
+api = ">=1,<2"
+description = "Disk usage: runs, caches, trash"
+
+[provides]
+settings = ["gtdebug_backend.storage.settings:SETTINGS"]
+tabs = [{ id = "storage" }]
+
+[provides.routes]
+storage = "gtdebug_backend.ext.storage"

@@ -1,0 +1,16 @@
+[plugin]
+id = "family.sparse_query"
+kind = "model_family"
+version = "1.0.0"
+api = ">=1,<2"
+description = "Sparse-query detectors: slots, layers, memory, sampling, attention"
+
+[requires]
+plugins = ["task.det3d"]
+
+[provides]
+capabilities = ["queries", "layers"]
+tabs = [{ id = "queries" }, { id = "learned-vs-tracked" }, { id = "microscope" }, { id = "attention" }, { id = "tracking" }]
+
+[provides.routes]
+patches = "gtdebug_backend.ext.patches"

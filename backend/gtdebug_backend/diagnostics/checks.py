@@ -66,17 +66,27 @@ def backend_checks(app: Any) -> list[dict]:
 
 
 def extension_checks() -> list[dict]:
-    from .. import ext
+    from ..plugins import registry
     out = []
-    for e in ext.available():
+    for e in registry().routes():
         if e["loaded"]:
             out.append(check(f"ext.{e['name']}", "extensions", f"Extension {e['name']}", OK, "loaded"))
-        elif e.get("error") == "not installed":
-            out.append(check(f"ext.{e['name']}", "extensions", f"Extension {e['name']}", WARN, "not installed",
-                             f"backend/gtdebug_backend/ext/{e['name']}.py is missing"))
         else:
             out.append(check(f"ext.{e['name']}", "extensions", f"Extension {e['name']}", FAIL,
                              f"import error: {e.get('error')}", "Fix the module; the rest of the server keeps working"))
+    for p in registry().available():
+        if p["state"] == "active":
+            continue
+        off = p["state"] == "disabled"
+        out.append(check(f"plugin.{p['id']}", "extensions", f"Plugin {p['id']}", OK if off else FAIL,
+                         f"{p['state']}: {p['reason']}",
+                         "Remove its id from 'Switched-off plugins' (plugins.disabled) in Settings to use it again" if off else
+                         "Fix the plugin; the rest of the workbench keeps working" if p.get("required") else
+                         f"Fix the plugin, or switch it off: add {p['id']} to 'Switched-off plugins' in Settings"))
+    ignored = registry().ignored_ids()
+    if ignored:
+        out.append(check("plugins.disabled", "extensions", "Switched-off plugins", WARN, "no effect: " + ", ".join(ignored),
+                         "Remove these ids from 'Switched-off plugins' in Settings: they are unknown or always on"))
     return out
 
 
@@ -322,11 +332,16 @@ def performance_checks(app: Any, clients: list[dict]) -> list[dict]:
 
 
 def _ai_check(app: Any) -> dict:
+    from ..plugins import registry
+    if registry().states().get("task.insights", ("", None))[0] == "disabled":
+        return check("integ.ai", "integrations", "Local AI", OK, "not used: the plugin task.insights is switched off")
     res: dict = {}
 
     def run() -> None:
         try:
-            from ..ext import insights
+            insights: Any = registry().route_module("insights")
+            if insights is None:
+                raise RuntimeError("the insights extension is not usable")
             res["h"] = insights.ai_health(app)
         except Exception as e:
             res["e"] = f"{type(e).__name__}: {e}"

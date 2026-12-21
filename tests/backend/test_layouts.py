@@ -419,7 +419,7 @@ def test_off_by_default_every_route_but_the_root_is_404(tmp_path, monkeypatch):
 
 
 def test_the_extension_is_registered_and_loads():
-    assert "layouts" in ext.EXTENSIONS and ext.get("layouts") is not None
+    assert ext.get("layouts") is not None
 
 
 # ------------------------------------------------------------------------------------------------ review fixes

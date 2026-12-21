@@ -1,4 +1,4 @@
-"""Setting declarations of the Model Forensic bridge (named in settings/registry.py DECLARING_MODULES). Stdlib only."""
+"""Setting declarations of the Model Forensic bridge (named in a manifest, builtin_plugins/*.toml). Stdlib only."""
 from __future__ import annotations
 
 OWNER = "backend/gtdebug_backend/mf_bridge (Model Forensic bridge, decision 0010)"

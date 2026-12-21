@@ -12,7 +12,8 @@ import { BevCanvas } from '../components/BevCanvas.js';
 import { createChart, histogram } from '../components/charts.js';
 import { card, kv, empty, selectEl } from '../components/ui.js';
 import { frameBevItems, queryPoints, pickTooltip } from '../components/scene.js';
-import { defaultGroupPair, groupRangeText, perPoint, reducePoints, sensorView, tabGate } from '../core/profile.js';
+import { defaultGroupPair, groupRangeText, perPoint, reducePoints, sensorView } from '../core/profile.js';
+import { tabGate } from './registry.js';
 import { watchFrame, stateOverlay, applyPick } from './_shared.js';
 
 /** @typedef {import('./registry.js').AppContext} AppContext */

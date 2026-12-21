@@ -116,28 +116,35 @@ unless the card says so.
 
 ## Phase 2: plugin registry and discovery
 
-### P2.1 Manifest loader · Opus
+### P2.1 Manifest loader · Opus · ✅ done
 - `kernel/plugins.py`: parse `plugin.toml` (tomllib), validate (id pattern, kind, API range, `module:attr` targets
   inside the package), dependency graph (cycles, missing), lazy import with fault isolation, `available()` with errors.
   Sources: entry points `gtwb.plugins` + `plugins.local_dir` setting.
 - Acceptance: unit tests for every validation error; a broken plugin is listed with its error and the others load.
+- Done: `backend/gtdebug_backend/plugins/` (manifest, loader, settings). Local plugins come from the fixed, git-ignored
+  `plugins/` folder: no `plugins.local_dir` setting (whoever can write there can also edit the backend).
 
-### P2.1b Frontend plugin assets · Opus (zone 2: HTTP shell)
+### P2.1b Frontend plugin assets · Opus (zone 2: HTTP shell) · ✅ done
 - `/plugins/<id>/static/<path>` route per PRODUCT_ARCHITECTURE §4.4 (enabled plugin only, containment, no symlinks
   out, fixed MIME types, nosniff, cache-busting); `ctx.api_version`. Tests for traversal, unknown plugin, disabled
   plugin, wrong extension. Before P2.2.
+- Done: `plugin_asset` in `server.py`, `ctx.api_version` = 1.0. Revalidation (ETag) instead of a version in the URL.
 
-### P2.2 Built-in plugins as manifests · Copilot + review
+### P2.2 Built-in plugins as manifests · Copilot + review · ✅ done
 - One `plugin.toml` per existing extension package (22), mapping today's `NAME/handle/SETTINGS/...`. `EXTENSIONS`,
   `DECLARING_MODULES`, the static `TABS` and gadget lists are generated from the registry (keep them as a fallback for
   one release behind a setting `plugins.discovery = true`).
 - Acceptance: `/api/ext` and the tab bar list the same items as before (snapshot test); disabling a plugin in settings
   hides its tab and routes (404) without errors elsewhere.
+- Done: 21 manifests in `builtin_plugins/`; `GET /api/plugins`; setting `plugins.disabled`. No `plugins.discovery` fallback:
+  a test pins the manifests to the old lists. Built-in tabs keep text and module in `tabs/registry.js` (the manifest names the
+  id). Open: gadgets from manifests, a plugin list with switches in the GUI (P3 Solution page).
 
-### P2.3 Capability gating as data · Copilot
+### P2.3 Capability gating as data · Copilot · ✅ done
 - Tabs and studies declare `needs`; `profile.tabGate` switch replaced by `needs ⊆ run.capabilities`; hidden items
   show the missing capability.
 - Acceptance: same visibility on the synthetic GT / 1v5r / no-GT runs (frontend tests).
+- Done: `needs` in `tabs/registry.js`, `gate()` / `CAPABILITY_REASONS` in `core/profile.js`. Studies already had `requires`.
 
 ## Phase 3: configurator
 

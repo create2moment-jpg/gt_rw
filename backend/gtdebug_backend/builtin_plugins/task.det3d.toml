@@ -1,0 +1,13 @@
+[plugin]
+id = "task.det3d"
+kind = "task"
+version = "1.0.0"
+api = ">=1,<2"
+description = "3D object detection: matching, errors, comparison"
+required = true
+
+[provides]
+capabilities = ["det3d"]
+settings = ["gtdebug_backend.analysis:SETTINGS"]
+jobs = ["gtdebug_backend.det3d_jobs:JOB_KINDS"]
+tabs = [{ id = "overview" }, { id = "detections" }, { id = "investigation" }, { id = "compare" }]

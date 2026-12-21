@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 import http.client
+import importlib
 import json
 import os
 import re
@@ -14,7 +15,6 @@ from typing import Any
 
 import helpers
 import pytest
-from gtdebug_backend import ext
 from gtdebug_backend import launcher as L
 from gtdebug_backend.server import App, make_server
 
@@ -188,16 +188,8 @@ class _Server:
         self.srv.server_close()
 
 
-@pytest.fixture()
-def clean_ext(monkeypatch):
-    """A private copy of the extension caches so a test never leaks a failure into another."""
-    monkeypatch.setattr(ext, "_cache", dict(ext._cache))
-    monkeypatch.setattr(ext, "_errors", {})
-
-
 def test_the_workbench_works_with_the_aeb_extension_switched_off(monkeypatch, clean_ext, tmp_path):
-    monkeypatch.setattr(ext, "EXTENSIONS", tuple(n for n in ext.EXTENSIONS if n != "aeb"))
-    ext._cache.pop("aeb", None)
+    helpers.switch_off_plugins(monkeypatch, "app.aeb")
     s = _Server(tmp_path)
     try:
         st, doc = s.get("/api/x")
@@ -214,15 +206,14 @@ def test_the_workbench_works_with_the_aeb_extension_switched_off(monkeypatch, cl
 
 
 def test_a_failing_aeb_extension_breaks_nothing_else(monkeypatch, clean_ext, tmp_path):
-    real = ext.importlib.import_module
+    real = importlib.import_module
 
     def boom(name, *a, **k):
         if name.endswith(".aeb"):
             raise RuntimeError("simulated broken aeb module")
         return real(name, *a, **k)
 
-    monkeypatch.setattr(ext.importlib, "import_module", boom)
-    ext._cache.pop("aeb", None)
+    monkeypatch.setattr(importlib, "import_module", boom)
     s = _Server(tmp_path)
     try:
         st, doc = s.get("/api/x")

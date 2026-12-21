@@ -12,7 +12,7 @@ import { card, empty, segmented } from '../components/ui.js';
 import { frameBevItems, pickTooltip } from '../components/scene.js';
 import { attentionCard } from '../components/evidence.js';
 import { watchFrame, stateOverlay, applyPick } from './_shared.js';
-import { tabGate } from '../core/profile.js';
+import { tabGate } from './registry.js';
 
 /** @typedef {import('./registry.js').AppContext} AppContext */
 /** @typedef {import('../api/data.js').FrameBundle} FrameBundle */

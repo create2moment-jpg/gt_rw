@@ -1,0 +1,85 @@
+# Write a plugin
+
+A plugin adds routes, settings, job kinds and tabs to the workbench without changing it. Design:
+[PRODUCT_ARCHITECTURE §4](../architecture/PRODUCT_ARCHITECTURE.md). Rules of the manifest: the docstring of
+`backend/gtdebug_backend/plugins/manifest.py`.
+
+**A plugin is trusted code.** It runs with the rights of the workbench. Install only code you trust.
+
+## Smallest example
+```
+plugins/                    <- in the workspace root, git-ignored
+  my_plugin/
+    __init__.py             <- may be empty
+    plugin.toml
+    http.py
+    static/tab.js
+```
+
+`plugin.toml`
+```toml
+[plugin]
+id = "app.my_plugin"
+kind = "application"
+version = "1.0.0"
+api = ">=1,<2"
+description = "Counts the runs"
+
+[provides.routes]
+my_plugin = "my_plugin.http"
+
+[[provides.tabs]]
+id = "my-plugin"
+label = "My plugin"
+section = "debug"
+module = "tab.js"
+```
+
+`http.py` (served at `/api/x/my_plugin/...`)
+```python
+NAME = "my_plugin"
+DESCRIPTION = "Counts the runs"
+
+
+def handle(app, method, parts, query, body):
+    return {"runs": len(app.store.list_runs())}
+```
+
+`static/tab.js`
+```js
+export function mount(root, ctx) {
+  const p = document.createElement('p');
+  root.append(p);
+  fetch('/api/x/my_plugin').then((r) => r.json()).then((d) => { p.textContent = `${d.runs} runs`; });
+  return { unmount() { p.remove(); } };
+}
+```
+
+Restart the workbench. The tab appears under *Investigate*.
+
+Optional: `needs = [...]` on a tab dims it for runs that lack something. Values: `temporal_memory`, `self_attention`,
+`slot_groups`. The tab still opens, so it should handle such a run itself.
+
+## Where plugins come from
+| Source | How | Use |
+|---|---|---|
+| `builtin` | `backend/gtdebug_backend/builtin_plugins/<id>.toml` | the features of this repository |
+| `installed` | Python package with an entry point in group `gtwb.plugins`; its value is the package name | sharing a plugin |
+| `local` | folder `plugins/<package>/` in the workspace | development, private plugins |
+
+The first one to claim an id, a route or a tab keeps it; the later plugin is listed as broken and does not load.
+
+## Switch off, find errors
+- *Settings > Switched-off plugins* (`plugins.disabled`): add the id. Routes answer 404 at once; the tab goes after a page
+  reload. `kernel.workbench`, `task.det3d` and `integ.launcher` always stay on.
+- *Diagnostics > extensions* lists every plugin that is switched off or broken, with the reason. The same data:
+  `GET /api/plugins`.
+- Settings and job kinds of a switched-off plugin stay declared, so stored values survive. Its code can therefore still
+  be imported; to keep a plugin from running at all, remove its folder or uninstall its package.
+
+## A new feature in this repository
+1. Package `backend/gtdebug_backend/<name>/` and route module `ext/<name>.py`.
+2. Manifest `builtin_plugins/<id>.toml` (file name = id). A tab needs only its id here; its text and module are in
+   `frontend/js/tabs/registry.js`.
+3. Update the pinned lists: routes, plugin count and setting modules in `tests/backend/test_plugins_builtin.py`, the layer of
+   the package in `tests/backend/test_layers.py`. Both fail until manifest, route module, tab and layer agree.

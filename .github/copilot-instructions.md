@@ -14,7 +14,7 @@ Follow `AGENTS.md` at the repository root; read §5 and §6 before changing code
 - **Danger zones** (`AGENTS.md` §5 "Danger zones"): capture hooks, the security-gated bridges (Run Control launcher,
   Model Forensic bridge, storage, AEB jobs, Software Update), jobs / caches, schema, reference change sets. Ask before
   changing them; never loosen a security check; a capture change needs the bit-identity check.
-- **Product rules.** A new feature is a switchable package (`ext/__init__.py` `EXTENSIONS`, one `features/*.md` page).
+- **Product rules.** A new feature is a switchable package (a manifest in `builtin_plugins/`, `docs/runbooks/WRITE_A_PLUGIN.md`; one `features/*.md` page).
   Every user-facing error names an in-GUI fix. Keep each file's line endings.
 - **Flaky tests:** find the race. Never loosen a timeout or an assertion, never add a retry or a skip.
 - **Tests and commits.** Run `tools/dev/check.py` green before every commit (it includes the frontend suite in a headless browser; there is no CI yet). The pre-commit hook

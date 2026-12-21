@@ -1,0 +1,16 @@
+[plugin]
+id = "sensor.radar_attrs"
+kind = "sensor"
+version = "1.0.0"
+api = ">=1,<2"
+description = "Radar attributes of false positives and real objects"
+
+[requires]
+plugins = ["task.det3d"]
+
+[provides]
+settings = ["gtdebug_backend.radar_attrs.settings:SETTINGS"]
+tabs = [{ id = "radar_attrs" }]
+
+[provides.routes]
+radar_attrs = "gtdebug_backend.ext.radar_attrs"

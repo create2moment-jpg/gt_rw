@@ -9,7 +9,7 @@
 import { h, clear } from '../core/util.js';
 import { bus } from '../core/events.js';
 import { settings } from '../core/settings.js';
-import { TABS } from '../tabs/registry.js';
+import { TABS, TAB_IDS } from '../tabs/registry.js';
 import * as L from './layouts_logic.js';
 import * as API from './layouts_api.js';
 
@@ -17,7 +17,6 @@ import * as API from './layouts_api.js';
 
 const ACTIVE_KEY = 'ui.layout.active';
 const SAVE_DELAY_MS = 500;
-const ALL_TABS = TABS.map((t) => t.id);
 
 /**
  * @param {any} ctx AppContext
@@ -79,15 +78,15 @@ export class LayoutManager {
   }
 
   /** @param {string} tab */
-  isHidden(tab) { return L.isHidden(this.active(), tab, ALL_TABS); }
+  isHidden(tab) { return L.isHidden(this.active(), tab, TAB_IDS); }
 
   /** @param {string} fallback @param {string[]} [unavailable] */
-  startTab(fallback, unavailable = []) { return L.startTab(this.active(), ALL_TABS, fallback, unavailable); }
+  startTab(fallback, unavailable = []) { return L.startTab(this.active(), TAB_IDS, fallback, unavailable); }
 
   /** Called after the active layout was switched (open tabs rebuild their panels and splits from the new layout). @param {() => void} fn */
   onSwitch(fn) { this.switchSubs.add(fn); return () => { this.switchSubs.delete(fn); }; }
 
-  get allTabs() { return ALL_TABS; }
+  get allTabs() { return TAB_IDS; }
 
   /** @param {string} id */
   tabLabel(id) { return (TABS.find((t) => t.id === id) || { label: id }).label; }
@@ -104,7 +103,7 @@ export class LayoutManager {
     const nav = this.nav;
     if (!nav) return;
     const lay = this.active();
-    const ranks = L.tabRanks(lay, ALL_TABS);
+    const ranks = L.tabRanks(lay, TAB_IDS);
     for (const items of Array.from(nav.querySelectorAll('.nav-sec-items'))) {
       const btns = /** @type {HTMLElement[]} */ (Array.from(items.querySelectorAll('.nav-btn')));
       const key = (/** @type {HTMLElement} */ b) => {
@@ -113,7 +112,7 @@ export class LayoutManager {
       };
       const sorted = btns.slice().sort((a, b) => key(a) - key(b));
       if (sorted.some((b, i) => b !== btns[i])) for (const b of sorted) items.appendChild(b);
-      for (const b of btns) b.classList.toggle('nav-off-layout', L.isHidden(lay, b.dataset.tab || '', ALL_TABS));
+      for (const b of btns) b.classList.toggle('nav-off-layout', L.isHidden(lay, b.dataset.tab || '', TAB_IDS));
     }
     for (const sec of Array.from(nav.querySelectorAll('.nav-sec'))) {
       const any = Array.from(sec.querySelectorAll('.nav-btn')).some((b) => !b.classList.contains('nav-off-layout'));
@@ -326,7 +325,7 @@ export class LayoutManager {
       const full = this.byId('full');
       b.append(h('span', null, L.hiddenText(lay, this.tabLabel(tab))), h('span', { class: 'spacer' }),
         h('button', { class: 'btn', type: 'button', title: 'Add this tab to the layout (your own copy if it is a repo layout)',
-          onclick: () => this.edit((l) => L.withTabShown(l, tab, true, ALL_TABS)) }, 'Show this tab'),
+          onclick: () => this.edit((l) => L.withTabShown(l, tab, true, TAB_IDS)) }, 'Show this tab'),
         h('button', { class: 'btn', type: 'button', onclick: () => { this.activate(full && full.id !== lay.id ? 'full' : '').catch(() => {}); } }, full && full.id !== lay.id ? 'Switch to full' : 'Switch off layout'));
     }
     if (lay && lay.source === 'local' && lay.repo_changed) {

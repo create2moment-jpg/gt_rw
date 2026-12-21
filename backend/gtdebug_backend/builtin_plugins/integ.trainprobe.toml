@@ -1,0 +1,15 @@
+[plugin]
+id = "integ.trainprobe"
+kind = "integration"
+version = "1.0.0"
+api = ">=1,<2"
+description = "Probe bundles over the training steps"
+
+[requires]
+plugins = ["task.det3d"]
+
+[provides]
+tabs = [{ id = "trainprobe" }]
+
+[provides.routes]
+trainprobe = "gtdebug_backend.ext.trainprobe"

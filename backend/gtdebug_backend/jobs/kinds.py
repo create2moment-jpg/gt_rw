@@ -6,7 +6,7 @@ The kernel keeps the generic helpers (``jobs.core``: ``Spec``, ``Unit``, ``chunk
     det3d_jobs.py  summary, tracks, signatures, fp_clusters, studies
     aeb/job.py     aeb, aeb_screen
 
-``jobs/registry.py`` collects them from its static provider list. This module is the compatibility surface of the old
+``jobs/registry.py`` collects them from the plugin manifests. This module is the compatibility surface of the old
 single file: the helpers are re-exported and the kind classes (``SummarySpec``, ``AebSpec`` ...) resolve through the
 registry on first access. New code imports from the owning module. There are no kernel kinds yet (:data:`JOB_KINDS`).
 """

@@ -1,0 +1,15 @@
+[plugin]
+id = "integ.live"
+kind = "integration"
+version = "1.0.0"
+api = ">=1,<2"
+description = "Live model server: what-if replay"
+
+[requires]
+plugins = ["task.det3d"]
+
+[provides]
+tabs = [{ id = "whatif" }]
+
+[provides.routes]
+live = "gtdebug_backend.ext.live"

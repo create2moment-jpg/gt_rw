@@ -29,6 +29,7 @@ The backend serves this folder read-only at `/tests/frontend/`. The page title s
 | `test_camera_dock.js` | camera dock: camera choice (fc1 / trifocal wide / none), visibility per tab, throttle, stale-load gate, settings |
 | `test_surround.js` | Detections surround camera layout (tabs/surround_logic.js): normal list unless tv_* cameras and a surround layout, ring / 360 strip cells, trifocal crops and extras, missing views, TV deformed-cylinder projection |
 | `test_layouts.js` | layouts add-on: tab visibility / order / start tab, panels and splits, copy-on-write fork, re-base, SplitPane (keyboard, pointer drag, bounds, reset), nav hiding, banner, debounced save with a stubbed backend, settings overlay |
+| `test_plugins.js` | plugins and the tab table: switched-off built-ins, plugin tabs, refused rows, card of a switched-off tab |
 | `test_profile.js` | config-agnostic profile: 1.0 defaults / 1.1 resolution, radar slot groups, rank rules (P points), capability gating, note mapping, mock profiles (gt / legacy / release / nontemporal), cross-config compare |
 
 Last run: 85/85 passed (2026-11-29, mock mode via a static server).

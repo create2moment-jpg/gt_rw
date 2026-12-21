@@ -24,6 +24,12 @@ TMP_ROOT = os.path.join(WS, "artifacts", "runs", "_tmp_tests")
 _tmps: list[tempfile.TemporaryDirectory] = []
 
 
+def switch_off_plugins(monkeypatch, *ids: str) -> None:
+    """The shared plugin registry with these plugins switched off (as the setting plugins.disabled does)."""
+    from gtdebug_backend import plugins
+    monkeypatch.setattr(plugins.registry(), "_get", lambda key, default: list(ids) if key == "plugins.disabled" else default)
+
+
 def tmpdir() -> str:
     os.makedirs(TMP_ROOT, exist_ok=True)
     t = tempfile.TemporaryDirectory(dir=TMP_ROOT)

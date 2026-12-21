@@ -1,0 +1,12 @@
+[plugin]
+id = "kernel.layouts"
+kind = "kernel"
+version = "1.0.0"
+api = ">=1,<2"
+description = "Named layouts of the workbench"
+
+[provides]
+settings = ["gtdebug_backend.layouts.settings:SETTINGS"]
+
+[provides.routes]
+layouts = "gtdebug_backend.ext.layouts"
