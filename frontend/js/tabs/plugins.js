@@ -56,7 +56,7 @@ export function applyPlugins(doc, { tabs = TABS, ids = TAB_IDS, off = offTabs, e
   for (const p of doc && Array.isArray(doc.plugins) ? doc.plugins : []) {
     for (const t of p && Array.isArray(p.tabs) ? p.tabs : []) {
       if (!t) continue;
-      if (p.origin === 'builtin') {
+      if (p.origin === 'builtin' || !t.module) {      // a tab the page already has (a plugin of the repository owns its switch only)
         const i = p.state === 'disabled' ? tabs.findIndex((x) => x.id === t.id) : -1;
         if (i < 0) continue;
         tabs.splice(i, 1);

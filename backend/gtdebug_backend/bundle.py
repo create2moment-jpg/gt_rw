@@ -33,7 +33,7 @@ class Bound:
 
     def __init__(self, ns: Namespace, plugin: Any = None, target: str = ""):
         self.ns, self._plugin, self._target = ns, plugin, target
-        self._trusted = plugin is None or plugin.origin == "builtin"
+        self._trusted = plugin is None or plugin.shipped
 
     def call(self, name: str, *args: Any) -> Any:
         """The result of one optional function of the namespace; None when it has none or (a plugin's own) crashed."""
@@ -73,7 +73,7 @@ def namespaces() -> list[Bound]:
         ns = reg.load(plugin, target)
         if ns is None:
             continue                    # the plugin shows the error
-        why = _shape(ns) or _clash(ns, [b.ns for b in out], builtin=plugin.origin == "builtin")
+        why = _shape(ns) or _clash(ns, [b.ns for b in out], builtin=plugin.shipped)
         if why:
             reg.report(plugin, f"{target} (fields)", why)
             continue

@@ -87,7 +87,7 @@ def test_the_extension_reaches_model_forensic_resources_and_settings_only_lazily
     with open(os.path.join(BACKEND, "ext", "storage.py"), encoding="utf-8") as fh:
         tree = ast.parse(fh.read())
     top = {("." * n.level) + (n.module or "") for n in tree.body if isinstance(n, ast.ImportFrom)}
-    assert not any(t.startswith("..integ_ref") for t in top)
+    assert not any("integ_ref" in t for t in top)
     assert not top & {"..plugins", "..resources", "..settings.registry", "..resources.api", "..resources.config"}
     text = _read(os.path.join(BACKEND, "ext", "storage.py"))
     assert re.search(r'try:\n\s+from \.\.plugins import registry\n\s+D = registry\(\)\.data_module\("mf_discovery"\)', text)   # no import: the add-on is read through the plugin registry

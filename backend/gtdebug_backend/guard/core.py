@@ -28,6 +28,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from .. import workspace
 from . import deadline as DL
 from .admission import Admission
 from .advisor import Advisories, Trend, advisory, p95
@@ -35,7 +36,7 @@ from .control import LEVELS, RANK, Controller, Knob
 
 MB = 1024 ** 2
 GB = 1024 ** 3
-WS = Path(__file__).resolve().parents[3]
+WS = workspace.root()
 
 DEFAULTS: dict[str, Any] = {
     "enabled": True, "mode": "auto", "interval_s": 1.5, "os_reserve_gb": 2.0, "os_reserve_fraction": 0.10,

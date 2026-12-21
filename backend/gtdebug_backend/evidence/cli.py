@@ -26,16 +26,17 @@ import json
 import os
 import sys
 
+from .. import workspace
+from ..explain.similarity import DEFAULT_THRESHOLD
 from . import versions
 from .analysis import EvidenceAnalysis
 from .cohorts import CohortRepository
 from .domain import ConflictError, EnrichmentParams, EvidenceError, ExtractionParams, MatchConfig, QueryEngine
 from .materialize import MaterializeRequest, dataset_dir, list_datasets, materialize, read_manifest
 from .schema import OPTIONAL_TABLES, DatasetSchema
-from ..explain.similarity import DEFAULT_THRESHOLD
 from .stores import has_store, open_query_engine
 
-WS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+WS = str(workspace.root())
 
 
 def default_dirs() -> dict:

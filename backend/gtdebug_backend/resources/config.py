@@ -34,7 +34,9 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-WS = Path(__file__).resolve().parents[3]
+from .. import workspace
+
+WS = workspace.root()
 DEFAULT_CONFIG_FILE = WS / "config" / "cache.toml"
 SETTINGS_FILE = "settings.json"
 NAMESPACES = ("raw", "bundles", "derived", "thumbs")

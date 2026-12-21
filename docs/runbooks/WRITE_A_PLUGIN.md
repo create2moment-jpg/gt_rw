@@ -72,8 +72,21 @@ Optional: `needs = [...]` on a tab dims it for runs that lack something. Values:
 | Source | How | Use |
 |---|---|---|
 | `builtin` | `backend/gtdebug_backend/builtin_plugins/<id>.toml` | the features of this repository |
+| `workspace` | folder `integrations/<package>/` in the workspace (tracked in git) | the integrations of this repository (`gtwb_integ_ref`) |
 | `installed` | Python package with an entry point in group `gtwb.plugins`; its value is the package name | sharing a plugin |
-| `local` | folder `plugins/<package>/` in the workspace | development, private plugins |
+| `local` | folder `plugins/<package>/` in the workspace (not in git) | development, private plugins |
+
+`workspace` and `local` folders are read by the same code (same link, name and shadow checks); `integrations/` comes first.
+**One package, several plugins:** `plugin.toml` is the first manifest; every `plugin.d/*.toml` next to it is another
+plugin of the same package (file name = plugin id, same rules, same package). `gtwb_integ_ref` has `plugin.toml`
+(`integ.ref`) and `plugin.d/integ.mf_bridge.toml`. A package that is found both ways (the folder and its entry point,
+e.g. an editable install) loads once, as `workspace`. A tab may be only an `id` when the frontend already has it.
+
+**Packages:** `backend/pyproject.toml` builds `gtwb` (core, browser files, built-in manifests, console script `gtwb`),
+`integrations/pyproject.toml` builds `gtwb-integ-ref` (depends on `gtwb`, declares the entry point). The core works
+without the integration (synthetic runs; Run Control offers no commands, no MF tab, Training says no profile provider
+exists): `tests/backend/test_core_alone.py`. The workspace root is `GTWB_WORKSPACE` (an existing absolute folder, read once at
+start), else the checkout, else the current folder (`gtdebug_backend/workspace.py`).
 
 A plugin package may also bring solutions: `solutions/<id>.toml` (`features/solutions.md`). Declare a setting that names a folder,
 a program or a limit of the machine with `"locked": True`: then no solution can set it and it is not recorded with runs.

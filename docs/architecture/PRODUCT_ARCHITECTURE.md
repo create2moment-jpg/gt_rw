@@ -28,10 +28,10 @@ Two inventories of the code base (read-only, grep-based) found:
 
 | Leak | Where | Kind |
 |---|---|---|
-| Supplier config registry parsed by AST, fallback config names | `integ_ref/configs.py`, `integ_ref/launch_commands.py`, `config/validation.toml` | supplier |
+| Supplier config registry parsed by AST, fallback config names | `integrations/gtwb_integ_ref/configs.py`, `integrations/gtwb_integ_ref/launch_commands.py`, `config/validation.toml` | supplier |
 | Radar constants mirrored from the supplier (window, frames, gen7, latency table, column order) | `radar_scans/params.py:19-30`, `sensors/fields.py`, `sensors/health.py:49` | supplier |
 | Camera model port (deformed cylinder), 1v5r camera names | `geometry.py:11,55`, `fov.py:4,68`, `core/geometry.js`, `cameraDock_logic.js` | supplier + sensor |
-| Loss-weight profiles `gt` / `1v5r` | `integ_ref/training_profiles.py` | supplier |
+| Loss-weight profiles `gt` / `1v5r` | `integrations/gtwb_integ_ref/training_profiles.py` | supplier |
 | Loomy / Azure source kinds | `resources/sources.py:182,208`, `resources/disk.py:564` | supplier |
 | Class lists | `aeb/params.py:65-66`, `negative_effects/scan.py:25` | task / dataset |
 | Sparse-query fields required by the store | `store.py:298-305` â†’ `profile.py` | model family |
@@ -358,7 +358,8 @@ table (`L1 may import L0`; `L2 may import L0, L1, and its declared requires`; â€
 | `gtwb` (product) | L0, L1, L2 plugins, frontend shell and domain tabs, public demo integration (`integ.demo`: synthetic + nuScenes reader + an open sparse-query detector), docs for the product | product (licence per PR1) |
 | `gtwb-integ-<supplier>` (private) | `integ.ref`: runtime, data sources (Loomy, sequence runner, mirror), hook bindings, batch adapters, launch commands (`commands/*.sh` today), MF bridge, constants, the reference solution profile, supplier-specific docs (`docs/ground_truth`, `docs/online_1v5r`, design studies), validation runbooks, change sets | employer-internal |
 
-Both are pip/uv packages; the private one depends on the product (`gtwb>=X,<Y` on the plugin API). The product never
+Both are pip/uv packages (P7.1 built the two package files, `backend/pyproject.toml` = `gtwb` and
+`integrations/pyproject.toml` = `gtwb-integ-ref`, in this repository; the split into two repositories is P7.2). The private one depends on the product (`gtwb>=X,<Y` on the plugin API). The product never
 depends on the private one. A **fresh repository** for the product is needed anyway (PR2: history contains internal
 names).
 
@@ -370,7 +371,7 @@ names).
   containment. Integration plugins declare commands as data and use that runner. Plugins are trusted code, so this is
   a **review and lint rule** (AST test: no `subprocess` import outside an allowlist), not a sandbox; `os.system`,
   `ctypes` and the like are caught in review. Built (P6.4): `procrun.py`; `tests/backend/test_procrun.py` lists the files
-  that may still import `subprocess` (the runner and `integ_ref/mf_bridge/runner.py`; capture `run_parallel.py` /
+  that may still import `subprocess` (the runner and `integrations/gtwb_integ_ref/mf_bridge/runner.py`; capture `run_parallel.py` /
   `parallel_plan.py` are capture kernel, outside the backend).
 - Same-origin and loopback defaults stay in the HTTP shell; plugin routes cannot opt out.
 - Config files are data (TOML), never executed; plugin references in manifests are `module:attr` resolved only inside

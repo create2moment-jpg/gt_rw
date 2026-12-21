@@ -33,8 +33,10 @@ the file. Unknown keys are problems too (a typo must not silently drop a contrib
     module = "tab.js"              # inside the package's static/ folder
     needs = ["temporal_memory"]    # what the open run must have (optional): TAB_NEEDS
 
-Every target lies inside the plugin's own package. A built-in plugin may give only the ``id`` of a tab: its module and
-texts are in ``frontend/js/tabs/registry.js``.
+Every target lies inside the plugin's own package. A tab may be only an ``id`` when the workbench's frontend already has
+it (``frontend/js/tabs/registry.js``): the plugin then owns its switch, not its code. ``required`` is for built-in plugins.
+
+One package may hold several manifests: ``plugin.toml`` and ``plugin.d/*.toml`` (plugins/loader.py).
 """
 from __future__ import annotations
 
@@ -72,7 +74,7 @@ class Tab:
     id: str
     label: str = ""
     section: str = ""
-    module: str | None = None         # path below static/; None = a tab the frontend already has (built-in only)
+    module: str | None = None         # path below static/; None = a tab the frontend already has
     title: str = ""
     needs: tuple[str, ...] = ()
 
@@ -192,7 +194,7 @@ class _Reader:
             where = f"tab {x.get('id')!r}"
             self.unknown(x, {"id", "label", "section", "module", "title", "needs"}, where)
             tid = self.text(x, "id", where, TAB_ID_RE)
-            if self.builtin and set(x) == {"id"}:
+            if set(x) == {"id"}:
                 out.append(Tab(tid))
                 continue
             section = self.text(x, "section", where)

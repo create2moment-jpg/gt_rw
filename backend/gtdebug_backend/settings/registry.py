@@ -49,6 +49,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .. import workspace
 from . import userfile as U
 
 if TYPE_CHECKING:
@@ -56,7 +57,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("gtdebug.settings")
 
-WS = Path(__file__).resolve().parents[3]
+WS = workspace.root()
 TYPES = ("bool", "int", "float", "str", "enum", "list")
 SCOPES = ("user", "run")
 APPLY = ("live", "reload", "restart")

@@ -264,6 +264,24 @@ unless the card says so.
 - `gtwb` (kernel + domain plugins + frontend) and `gtwb-integ-ref` as uv workspace members with entry points; the
   workbench starts with only `gtwb` installed (synthetic data and a synthetic solution profile; the public demo
   solution follows in P8.1).
+- Built (worktree phase7-packages, not committed): `integ_ref` is now `integrations/gtwb_integ_ref/` (absolute imports of
+  `gtdebug_backend`; manifests `plugin.toml` = `integ.ref`, `plugin.d/integ.mf_bridge.toml` = `integ.mf_bridge`; ids, routes,
+  settings keys, tabs unchanged). Discovery: `integrations/` (origin `workspace`) is read like `plugins/`, before it; the
+  entry point `gtwb.plugins` -> `gtwb_integ_ref` finds the same package, which loads once. One function decides the workspace
+  root (`workspace.py`: `GTWB_WORKSPACE` > checkout > current folder; the frontend also from the packaged copy).
+  `backend/pyproject.toml` (`gtwb`) and `integrations/pyproject.toml` (`gtwb-integ-ref`), hatchling.
+  `test_core_alone.py` starts the core from a copy without `integrations/`.
+- `integ.ref` stays required and cannot be switched off: the core names it (`loader.CORE_REQUIRED`, id + package), no manifest key
+  does; a workspace or installed plugin of that id from that package is required, and keeps its claimed names (routes, data
+  `launch`, ...) even with problems. Its bundle namespace is read as the core's own for any `workspace` plugin
+  (`Plugin.shipped`).
+- Open: (1) root `pyproject.toml` has no uv workspace and `uv.lock` is not refreshed (needs `uv` with network): add
+  `[tool.uv.workspace] members = ["backend", "integrations"]` and run `uv lock`; wheels were never built (hatchling not
+  available here), the `force-include` paths in `backend/pyproject.toml` are unverified. (2) An installed copy of
+  `gtwb-integ-ref` without the `integrations/` folder gets origin `installed`: its namespace is read with the strict plugin
+  rules (`integ.ref` splits a field of the `model` object and is refused with a visible error); P7.2 decides how an installed
+  product package is trusted. (3) `adapters/capture` and `adapters/loomy_direct` ship with the integration (they need the
+  reference model); moving them in is part of P7.2. (4) The Model Forensic tab code stays in `frontend/js/tabs/ext/`.
 ### P7.2 Product repository · owner + Opus
 - Fresh repository from the product packages only (no history), supplier scan enforced for the whole repo, licence
   per PR1. Private repository for `integ.ref` and the supplier docs.

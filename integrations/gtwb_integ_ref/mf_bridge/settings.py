@@ -1,7 +1,7 @@
 """Setting declarations of the Model Forensic bridge (named in a manifest, builtin_plugins/*.toml). Stdlib only."""
 from __future__ import annotations
 
-OWNER = "backend/gtdebug_backend/mf_bridge (Model Forensic bridge, decision 0010)"
+OWNER = "integrations/gtwb_integ_ref/mf_bridge (Model Forensic bridge, decision 0010)"
 _G = "advanced"
 _ACTION = {"tab": "mf_bridge", "label": "Open Model Forensic setup", "state": {"setupOpen": True}}
 

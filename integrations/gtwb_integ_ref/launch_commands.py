@@ -12,8 +12,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from ..launcher import PARALLEL_CHOICES, Command, Param
-from ..radar_scans import point_filter as PF
+from gtdebug_backend.launcher import PARALLEL_CHOICES, Command, Param
+from gtdebug_backend.radar_scans import point_filter as PF
 
 # The bundles a validation (24_validate.sh) writes while it tests the capture tool on a few frames, in words (owner
 # 2026-12-05: "don't know what multiple captures mean"): name -> (label, what it is, the tab it opens in). They are

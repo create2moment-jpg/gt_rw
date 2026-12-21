@@ -18,9 +18,9 @@ from unittest import mock
 from gtdebug_backend import launcher as L
 from gtdebug_backend import launcher_memory as M
 from gtdebug_backend.ext import launcher as XL
-from gtdebug_backend.integ_ref import launch_commands as LC
 from gtdebug_backend.server import App, make_server
 from gtdebug_backend.store import BadRequest, Forbidden, NotFound
+from gtwb_integ_ref import launch_commands as LC
 from helpers import WS, tmpdir
 
 POSIX = os.name == "posix" and shutil.which("sh") is not None

@@ -23,22 +23,31 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable
 
-from . import MANIFEST_SCHEMA, SIGNATURE_STAGE_VERSION, versions
+from .. import workspace
 from ..explain.signature import SIGNATURE_VERSION, batch_signatures
 from ..explain.similarity import DEFAULT_THRESHOLD, DEFAULT_WEIGHTS, cluster, summarize_clusters
 from ..hypotheses import Params
+from . import MANIFEST_SCHEMA, SIGNATURE_STAGE_VERSION, stores, versions
 from .dataset import BundleDatasetAdapter, RunBundle
-from .domain import (ConflictError, EnrichmentParams, EvidenceError, ExtractionParams, MatchConfig, NotFoundError,
-                     check_dataset_version, fingerprint, sha256_text)
+from .domain import (
+    ConflictError,
+    EnrichmentParams,
+    EvidenceError,
+    ExtractionParams,
+    MatchConfig,
+    NotFoundError,
+    check_dataset_version,
+    fingerprint,
+    sha256_text,
+)
 from .enrichment import FpEnricher
 from .evaluation import RecordEvaluationEngine
 from .extraction import BundleStateExtractor
 from .matching import FrameMatchingEngine
 from .schema import DatasetSchema
-from . import stores
 from .stores import DB_NAME, EvidenceWriter, utcnow
 
-WS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+WS = str(workspace.root())
 _locks: dict[str, threading.Lock] = {}
 _locks_guard = threading.Lock()
 

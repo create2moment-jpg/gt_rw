@@ -81,7 +81,7 @@ Every recommendation must state its effect on **both**: "good for GT, not export
 | Run store and caches | `store.py`, `resources/{registry,persist,disk,config,api}.py` |
 | Hardware profile, guard (memory, hangs, advisor) | `hardware/**`, `guard/**` |
 | Settings, diagnostics, stage timing | `settings/**`, `diagnostics/**`, `stages.py` |
-| Run Control: start / follow / stop the `commands/` scripts from the UI | `launcher.py`, `integ_ref/launch_commands.py`, `ext/launcher.py` (`features/run_control.md`) |
+| Run Control: start / follow / stop the `commands/` scripts from the UI | `launcher.py`, `integrations/gtwb_integ_ref/launch_commands.py`, `ext/launcher.py` (`features/run_control.md`) |
 | Sensor player, explain / FP backtrace, evidence, studies, What-if, recorder, patches, training probe | `sensors/`, `explain/`, `evidence/`, `studies/`, `live/` + `adapters/live/`, `recorder/`, `patches/`, `trainprobe/` |
 | Capture on the model machine | `adapters/capture/gtdebug_capture/**` (runs in the model environment; torch imported lazily) |
 | Real Loomy test-data reader | `adapters/loomy_direct/**` |
@@ -92,6 +92,10 @@ Every recommendation must state its effect on **both**: "good for GT, not export
 ### Feature packages (switchable extensions)
 Target architecture (plugins, configurator, supplier separation): `docs/architecture/PRODUCT_ARCHITECTURE.md`,
 steps with owners (Copilot / review / Opus): `roadmap/PLUGIN_MIGRATION_PLAN.md`. New code follows its layer rules.
+
+The reference integration is its own package, `integrations/gtwb_integ_ref/` (manifests `plugin.toml` and `plugin.d/*.toml`, installable
+as `gtwb-integ-ref`); the core never imports it and starts without it (`tests/backend/test_core_alone.py`). Workspace root:
+`gtdebug_backend/workspace.py` (`GTWB_WORKSPACE`, else the checkout).
 
 Each feature is its own package with a plugin manifest in `backend/gtdebug_backend/builtin_plugins/<id>.toml` (routes, settings,
 job kinds, tabs; `plugins/` loads them). How to add one, or a private plugin: `docs/runbooks/WRITE_A_PLUGIN.md`. Users switch
@@ -113,7 +117,7 @@ page per feature in `features/` (`features/README.md` is the catalogue).
 | `aeb`, `aeb_review` | `aeb/` | `aeb_simulator.md` |
 | `radar_attrs` (+ `radar_scans/`, the radar point filter) | `radar_attrs/`, `radar_scans/` | `radar_attributes.md`, `model_capture.md` |
 | `negative_effects` | `negative_effects/` | `negative_effects.md` |
-| `mf_bridge` | `integ_ref/mf_bridge/`, `integ_ref/mf_bridge_ext.py` | `mf_bridge.md` |
+| `mf_bridge` | `integrations/gtwb_integ_ref/mf_bridge/`, `integrations/gtwb_integ_ref/mf_bridge_ext.py` | `mf_bridge.md` |
 | `storage` | `storage/` | `storage.md` |
 | `refpoints` | `refpoints/` | `refpoints.md` |
 | `layouts` (+ gadgets) | `layouts/` | `layouts.md`, `gadgets.md` |
@@ -133,7 +137,7 @@ Terminal sessions that survive an SSH drop: `commands/70_session.sh` (the tool's
 | Zone | Where | Rule |
 |---|---|---|
 | 1. Capture adapter and model hooks | `adapters/capture/**`, `adapters/live/**`, head replay, surround, `radar_scans/`, the radar point filter | A wrong hook silently changes the model's input or output. Every change needs the bit-identity check: the same CPU synthetic capture before and after must give identical frame JSON and tensors (`python tools/dev/bundle_diff.py <before> <after>`: exit 0 = identical, 1 = differences listed; only the allowlisted `VOLATILE` timing/id fields are ignored); on the A6000 the same `kept` count and detections (`compare_bundles`). |
-| 2. Security-gated bridges | `launcher.py`, `ext/launcher.py`, `procrun.py`, `integ_ref/mf_bridge/`, `integ_ref/mf_bridge_ext.py`, `storage/` (trash, slim, empty), `aeb/` jobs, `ext/update.py` | Never loosen path containment, the `is_special` screen, program-identity confirmation (`_require_confirmed`), the launch gate, same-origin checks, the single job slot, or argv handling (never through a shell; user text after `--`). Add a test for every new path or text input. |
+| 2. Security-gated bridges | `launcher.py`, `ext/launcher.py`, `procrun.py`, `integrations/gtwb_integ_ref/mf_bridge/`, `integrations/gtwb_integ_ref/mf_bridge_ext.py`, `storage/` (trash, slim, empty), `aeb/` jobs, `ext/update.py` | Never loosen path containment, the `is_special` screen, program-identity confirmation (`_require_confirmed`), the launch gate, same-origin checks, the single job slot, or argv handling (never through a shell; user text after `--`). Add a test for every new path or text input. |
 | 3. Jobs, caches, concurrency | `jobs/`, `resources/`, `parallel.py`, `guard/` | Bounded waits only; every cache registered. Deadlocks and leaks only show under load. |
 | 4. Schema and evidence store | `schemas/`, `evidence/` materialisation | A change needs a schema version bump and a compatibility test with an old bundle. |
 | 5. Reference changes | `integration_package/` | Change sets only (PROJECT_RULES §4); never edit the reference. |

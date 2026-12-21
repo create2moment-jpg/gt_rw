@@ -39,6 +39,7 @@ from . import (
     SUPPORTED_SCHEMA_VERSIONS,
     __version__,
     codeversion,  # imported at start-up: the snapshot behind /api/health 'code.stale'
+    workspace,
 )
 from .analysis import frame_with_analysis, params_from_query
 from .compare import check_same_frames, compare_frame
@@ -124,15 +125,17 @@ def dumps(obj) -> bytes:
 
 
 class App:
-    def __init__(self, runs_dir: str, sessions_dir: str, frontend_dir: str, verbose: bool = False):
+    def __init__(self, runs_dir: str, sessions_dir: str, frontend_dir: str, verbose: bool = False,
+                 workspace_root: str | None = None):
         self.store = Store(runs_dir)
         self.sessions = SessionStore(sessions_dir)
         self.frontend_dir = os.path.realpath(frontend_dir)
         # Browser unit tests of the frontend (tests/frontend next to frontend/), read-only.
         self.frontend_tests_dir = os.path.realpath(os.path.join(os.path.dirname(self.frontend_dir), "tests", "frontend"))
         self.verbose = verbose
-        # Workspace root (parent of frontend/): extension modules keep their data under it (e.g. artifacts/evidence).
-        self.workspace_root = os.path.dirname(self.frontend_dir)
+        # Workspace root: extension modules keep their data under it (e.g. artifacts/evidence). Without one, the
+        # parent of frontend/ (tests build an App around a temporary folder).
+        self.workspace_root = os.path.realpath(workspace_root) if workspace_root else os.path.dirname(self.frontend_dir)
         self.ext_state: dict = {}  # per-extension caches, keyed by extension name
         # RAM budget for all registered caches: config/cache.toml [ram] max_mb, env GTWB_RAM_MAX_MB (W24)
         from .resources.registry import registry
@@ -537,10 +540,10 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8765) -> Threadin
 
 
 def default_paths() -> dict:
-    """Workspace-relative defaults (backend/ is one level below the workspace root)."""
-    ws = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    """Defaults from the workspace root (workspace.py) and the browser files that go with it."""
+    ws = str(workspace.root())
     return {"runs_dir": os.path.join(ws, "artifacts", "runs"), "sessions_dir": os.path.join(ws, "sessions"),
-            "frontend_dir": os.path.join(ws, "frontend")}
+            "frontend_dir": str(workspace.frontend_dir())}
 
 
 def _attach_cache_runs_soon(app: App) -> None:
@@ -592,7 +595,7 @@ def main(argv=None) -> int:
                     help="throwaway instance: no job resume, cache-run attach, watchdog or port file (for test gates)")
     args = ap.parse_args(argv)
     from .startup import access_hint, bind_first_free, configured_port, remove_port_file
-    app = App(args.runs_dir, args.sessions_dir, args.frontend_dir, args.verbose)
+    app = App(args.runs_dir, args.sessions_dir, args.frontend_dir, args.verbose, str(workspace.root()))
     want, source = configured_port(args.port, app.workspace_root)
     srv, port, skipped = bind_first_free(lambda p: make_server(app, args.host, p), want,
                                          auto=args.port_auto, tries=args.port_tries)

@@ -1,0 +1,29 @@
+# gtwb: the workbench core (backend package, browser files, built-in plugin manifests). Installed on its own it starts
+# and works on synthetic data; integrations (gtwb-integ-ref, ...) are separate packages that register through the
+# entry point group "gtwb.plugins" (docs/runbooks/WRITE_A_PLUGIN.md). Card P7.1.
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "gtwb"
+version = "0.1.0"
+description = "GT Research Workspace: debugging workbench core"
+requires-python = ">=3.12"
+dependencies = [
+    "deltalake==1.7.0",
+    "duckdb==2.0.1",
+    "numpy>=2.5.5",
+    "pyarrow==26.0.1",
+]
+
+[project.scripts]
+gtwb = "gtdebug_backend.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["gtdebug_backend"]          # includes builtin_plugins/*.toml (data files next to the code)
+
+# the browser files go next to the package (workspace.py: PACKAGED_FRONTEND), the live protocol is imported by gtdebug_backend.live
+[tool.hatch.build.targets.wheel.force-include]
+"../frontend" = "gtwb_frontend"
+"../adapters/live/gtdebug_live" = "gtdebug_live"

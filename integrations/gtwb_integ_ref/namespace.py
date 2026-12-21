@@ -1,7 +1,7 @@
 """``integ.ref``: fields only the reference integration writes (plugin ``integ.ref``). Declared, never required or rejected."""
 from __future__ import annotations
 
-from ..api.bundle import Namespace
+from gtdebug_backend.api.bundle import Namespace
 
 NAMESPACE = Namespace(
     id="integ.ref", version="1.0.0",

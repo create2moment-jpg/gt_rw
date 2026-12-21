@@ -11,8 +11,8 @@ import unittest
 from gtdebug_backend import launcher as L
 from gtdebug_backend import launcher_browse as B
 from gtdebug_backend import launcher_memory as M
-from gtdebug_backend.integ_ref import launch_commands as LC
 from gtdebug_backend.store import BadRequest
+from gtwb_integ_ref import launch_commands as LC
 from helpers import WS, tmpdir
 from test_launcher import fake_workspace
 

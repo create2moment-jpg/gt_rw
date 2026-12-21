@@ -9,9 +9,9 @@ import time
 import mf_bridge_helpers as MH
 import pytest
 import test_mf_bridge_setup as T
-from gtdebug_backend.integ_ref.mf_bridge import runner as RN
-from gtdebug_backend.integ_ref.mf_bridge import runs as R
-from gtdebug_backend.integ_ref.mf_bridge import setup as S
+from gtwb_integ_ref.mf_bridge import runner as RN
+from gtwb_integ_ref.mf_bridge import runs as R
+from gtwb_integ_ref.mf_bridge import setup as S
 
 P = T.P
 env = T.env

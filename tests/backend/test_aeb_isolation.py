@@ -132,6 +132,8 @@ def test_core_modules_import_only_their_siblings_and_the_stdlib(name):
     assert _absolute_roots(p) <= set(sys.stdlib_module_names), _absolute_roots(p) - set(sys.stdlib_module_names)
     for n in ast.walk(tree):
         if isinstance(n, ast.ImportFrom) and n.level:
+            if (n.level, n.module, [a.name for a in n.names]) == (2, None, ["workspace"]):
+                continue      # P7.1: the stdlib-only kernel leaf that says where config/aeb is (workspace.py)
             assert n.level == 1, f"{name}: import leaves the aeb package (level {n.level})"
             head = (n.module or "").split(".")[0]
             assert head in siblings or (head == "" and all(a.name in siblings for a in n.names)), f"{name}: {n.module}"

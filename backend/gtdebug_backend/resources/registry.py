@@ -49,6 +49,8 @@ import time
 import weakref
 from typing import Any, Protocol
 
+from .. import workspace
+
 DEFAULT_MAX_MB = 4096
 DEFAULT_MIN_FREE_MB = 512          # shed when the machine has less free RAM than this
 PRESSURE_CHECK_S = 1.0             # system-memory probe at most once per second
@@ -252,8 +254,7 @@ def _read_ram_config(workspace_root: str | None) -> dict:
 
 
 def _default_workspace() -> str:
-    # backend/gtdebug_backend/resources/registry.py -> workspace root
-    return os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+    return str(workspace.root())
 
 
 # ---------------------------------------------------------------- registry

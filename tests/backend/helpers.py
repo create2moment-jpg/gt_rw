@@ -11,8 +11,9 @@ import threading
 
 WS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BACKEND = os.path.join(WS, "backend")
+INTEGRATIONS = os.path.join(WS, "integrations")      # the package gtwb_integ_ref (the plugin loader adds it too)
 SYNTH = os.path.join(WS, "tools", "synth")
-for p in (BACKEND, SYNTH):
+for p in (BACKEND, INTEGRATIONS, SYNTH):
     if p not in sys.path:
         sys.path.insert(0, p)
 sys.dont_write_bytecode = True

@@ -1,10 +1,16 @@
 """Discovery and state of the plugins (decision 0013, card P2.1).
 
-Three sources, in this order (an id, route or tab claimed twice belongs to the first one):
+Four sources, in this order (an id, route or tab claimed twice belongs to the first one):
 
 - ``builtin``    ``gtdebug_backend/builtin_plugins/*.toml``: the manifests of the packages of this workbench;
+- ``workspace``  ``<workspace>/integrations/<package>/`` (in git: the integrations that ship with this repository);
 - ``installed``  Python packages with an entry point in the group ``gtwb.plugins`` (its value names the package);
 - ``local``      ``<workspace>/plugins/<package>/`` (not in git; for development and private plugins).
+
+``workspace`` and ``local`` are read by the same code (a link, a name that is no package name, or a name that shadows
+another module makes the plugin unusable). A package may hold several plugins: ``plugin.toml`` and every
+``plugin.d/*.toml`` next to it. A package that is both in ``integrations/`` and installed (an editable install, or the
+same folder on ``sys.path``) loads once, as ``workspace``.
 
 There is no other source: no network, no path from a request or a setting. Discovery only *reads* manifests. Plugin
 code is imported when one of its targets is first used, and a failure is recorded on that plugin (``runtime``) instead
@@ -17,6 +23,7 @@ every call, so the ``plugins.disabled`` setting works at once.
 """
 from __future__ import annotations
 
+import dataclasses
 import importlib
 import importlib.util
 import logging
@@ -29,6 +36,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+from .. import workspace
 from ..api import PLUGIN_API_VERSION
 from . import manifest as M
 
@@ -36,9 +44,14 @@ log = logging.getLogger("gtdebug.plugins")
 
 PACKAGE = "gtdebug_backend"
 BACKEND = Path(__file__).resolve().parents[1]
-WS = Path(__file__).resolve().parents[3]
+WS = workspace.root()
 BUILTIN_DIR = BACKEND / "builtin_plugins"
+WORKSPACE_DIR = WS / "integrations"
 LOCAL_DIR = WS / "plugins"
+EXTRA_MANIFESTS = "plugin.d"
+# Plugins outside builtin_plugins/ that the workbench treats as required (cannot be switched off, keep their claimed names
+# even when they have problems): plugin id -> the one package that may hold it. Decided here, never by a manifest key.
+CORE_REQUIRED = {"integ.ref": "gtwb_integ_ref"}
 GROUP = "gtwb.plugins"
 MAX_PLUGINS = 200
 MAX_ID_TEXT = 80
@@ -49,13 +62,18 @@ _FILE_NOTE = re.compile(r" \((?:[A-Za-z]:)?[\\/][^()]*\)$")     # "cannot import
 class Plugin:
     """One discovered plugin. ``manifest`` is None when it does not validate."""
     id: str                                   # the manifest id, else the file / package name
-    origin: str                               # builtin | installed | local
+    origin: str                               # builtin | workspace | installed | local
     package: str
     root: Path                                # package folder
     manifest: M.Manifest | None = None
     problems: list[str] = field(default_factory=list)       # found at discovery: the plugin never loads
     runtime: dict[str, str] = field(default_factory=dict)   # target -> why its import failed
     logged: set[tuple[str, str]] = field(default_factory=set)   # (target, error) already written to the log
+
+    @property
+    def shipped(self) -> bool:
+        """Part of this repository (built-in or tracked integration): its bundle namespaces are read as the core's own."""
+        return self.origin in ("builtin", "workspace")
 
 
 def _setting(key: str, default: Any) -> Any:
@@ -73,8 +91,10 @@ class PluginRegistry:
 
     def __init__(self, builtin_dir: Path | None = None, local_dir: Path | None = None,
                  entry_points: Callable[[], Iterable[Any]] | None = None,
-                 get_setting: Callable[[str, Any], Any] = _setting):
+                 get_setting: Callable[[str, Any], Any] = _setting, workspace_dir: Path | None = None):
         self._builtin_dir, self._local_dir = Path(builtin_dir or BUILTIN_DIR), Path(local_dir or LOCAL_DIR)
+        # a given built-in folder (tests build their own set) brings no integrations unless one is named; the real one does
+        self._workspace_dir = Path(workspace_dir or (self._builtin_dir.with_name("integrations") if builtin_dir else WORKSPACE_DIR))
         self._entry_points = entry_points or _installed_entry_points
         self._get = get_setting
         self._lock = threading.RLock()
@@ -85,7 +105,8 @@ class PluginRegistry:
         """Every plugin found, valid or not, in discovery order."""
         with self._lock:
             if self._plugins is None:
-                found = [*self._builtin(), *self._installed(), *self._local()]
+                tracked = self._folders(self._workspace_dir, "workspace")
+                found = [*self._builtin(), *tracked, *self._installed(tracked), *self._folders(self._local_dir, "local")]
                 self._check_claims(found)
                 self._check_requirements(found)
                 for p in found:
@@ -98,8 +119,9 @@ class PluginRegistry:
         files = sorted(self._builtin_dir.glob("*.toml")) if self._builtin_dir.is_dir() else []
         return [self._read(f.stem, "builtin", PACKAGE, BACKEND, f) for f in files]
 
-    def _installed(self) -> list[Plugin]:
+    def _installed(self, tracked: list[Plugin]) -> list[Plugin]:
         out: list[Plugin] = []
+        known = {(p.package, p.root.resolve()) for p in tracked}      # already read as ``workspace``
         try:
             eps = sorted(self._entry_points(), key=lambda e: str(e.name))
         except Exception as e:     # broken package metadata somewhere in the environment
@@ -123,37 +145,57 @@ class PluginRegistry:
                 out.append(bad)
                 continue
             root = Path(where[0])
-            out.append(self._read(name, "installed", package, root, root / "plugin.toml"))
+            if (package, root.resolve()) in known:
+                continue
+            out += self._package(name, "installed", package, root)
         return out
 
-    def _local(self) -> list[Plugin]:
-        if not self._local_dir.is_dir():
+    def _folders(self, folder: Path, origin: str) -> list[Plugin]:
+        """The plugin packages in ``folder`` (``workspace`` or ``local``): one subfolder each, with a ``plugin.toml``."""
+        if not folder.is_dir():
             return []
         out: list[Plugin] = []
-        base = self._local_dir.resolve()
+        base = folder.resolve()
         try:
             folders = sorted(base.iterdir())[:MAX_PLUGINS]
         except OSError as e:
-            log.warning("local plugins not listed: %s", e.strerror or type(e).__name__)
+            log.warning("%s plugins not listed: %s", origin, e.strerror or type(e).__name__)
             return out
         for d in folders:
             try:
                 if not (d / "plugin.toml").is_file():
                     continue
-                p = self._read(d.name[:MAX_ID_TEXT], "local", d.name, d, d / "plugin.toml")
+                found = self._package(d.name[:MAX_ID_TEXT], origin, d.name, d)
                 linked = d.resolve() != d
             except OSError as e:       # e.g. a folder of another user: that plugin's problem only
-                out.append(Plugin(d.name[:MAX_ID_TEXT], "local", d.name, d, problems=[f"not readable: {e.strerror or type(e).__name__}"]))
+                out.append(Plugin(d.name[:MAX_ID_TEXT], origin, d.name, d, problems=[f"not readable: {e.strerror or type(e).__name__}"]))
                 continue
-            out.append(p)
-            if linked:
-                p.problems.append("the plugin folder is a link; copy it into plugins/")
-            elif not d.name.isidentifier():
-                p.problems.append(f"folder name {d.name[:MAX_ID_TEXT]!r} is not a valid package name")
-            elif self._shadows(d):
-                p.problems.append(f"a Python package or module named {d.name!r} already exists; rename the folder")
+            out += found
+            for p in found:
+                if linked:
+                    p.problems.append(f"the plugin folder is a link; copy it into {folder.name}/")
+                elif not d.name.isidentifier():
+                    p.problems.append(f"folder name {d.name[:MAX_ID_TEXT]!r} is not a valid package name")
+                elif self._shadows(d):
+                    p.problems.append(f"a Python package or module named {d.name!r} already exists; rename the folder")
         if out and str(base) not in sys.path:
             sys.path.append(str(base))      # last: a plugin can never replace an installed or standard module
+        return out
+
+    def _package(self, name: str, origin: str, package: str, root: Path) -> list[Plugin]:
+        """The plugins of one package: ``plugin.toml``, then every ``plugin.d/*.toml`` (a package may hold several)."""
+        out = [self._read(name, origin, package, root, root / "plugin.toml")]
+        extra = root / EXTRA_MANIFESTS
+        try:
+            files = sorted(extra.glob("*.toml"))[:MAX_PLUGINS] if extra.is_dir() else []
+        except OSError as e:
+            files = []
+            out[0].problems.append(f"{EXTRA_MANIFESTS}/: {e.strerror or type(e).__name__}")
+        for f in files:
+            if f.is_symlink():
+                out.append(Plugin(f.stem[:MAX_ID_TEXT], origin, package, root, problems=[f"{EXTRA_MANIFESTS}/{f.name} is a link"]))
+            else:
+                out.append(self._read(f.stem[:MAX_ID_TEXT], origin, package, root, f))
         return out
 
     @staticmethod
@@ -164,7 +206,8 @@ class PluginRegistry:
             spec = importlib.util.find_spec(d.name)
         except (ImportError, ValueError):
             return True
-        return spec is not None and str(d) not in [str(Path(x)) for x in spec.submodule_search_locations or []]
+        here = d.resolve()
+        return spec is not None and here not in [Path(x).resolve() for x in spec.submodule_search_locations or []]
 
     @staticmethod
     def _read(name: str, origin: str, package: str, root: Path, file: Path) -> Plugin:
@@ -174,11 +217,13 @@ class PluginRegistry:
                 data = fh.read(M.MAX_MANIFEST_BYTES + 1)
             m = M.parse(data, package, PLUGIN_API_VERSION, builtin=origin == "builtin")
         except OSError as e:
-            p.problems.append(f"plugin.toml: {e.strerror or type(e).__name__}")
+            p.problems.append(f"{file.name}: {e.strerror or type(e).__name__}")
             return p
         except M.ManifestError as e:
             p.problems.extend(e.problems)
             return p
+        if origin in ("workspace", "installed") and CORE_REQUIRED.get(m.id) == package:
+            m = dataclasses.replace(m, required=True)
         p.id, p.manifest = m.id, m
         for mod in dict.fromkeys(m.modules()):
             base = root.joinpath(*mod.split(".")[1:])
@@ -192,14 +237,14 @@ class PluginRegistry:
     @staticmethod
     def _check_claims(found: list[Plugin]) -> None:
         owner: dict[tuple[str, str], str] = {}
-        for p in found:
+        for p in sorted(found, key=lambda x: not (x.manifest is not None and x.manifest.required)):    # required ones first
             if p.manifest is None:
                 continue
             m = p.manifest
             claims = [("plugin id", m.id), *(("route", r) for r in m.routes), *(("data", d) for d in m.data),
                       *(("tab", t.id) for t in m.tabs)]
             p.problems += [f"{c[0]} {c[1]!r} already belongs to {owner[c]}" for c in claims if c in owner]
-            if not p.problems or (p.origin == "builtin" and m.required):   # a broken required built-in keeps its names
+            if not p.problems or m.required:       # a broken required plugin keeps its names
                 for c in claims:
                     owner.setdefault(c, f"{m.id} ({p.origin})")
 
@@ -291,9 +336,9 @@ class PluginRegistry:
         return out
 
     def schema_targets(self) -> list[tuple[Plugin, str]]:
-        """The bundle namespaces to use: all of the built-in plugins, of the others those that are switched on."""
-        on = {p.id for p in self.enabled()} if any(p.origin != "builtin" and m.schemas for p, m in self.valid()) else set()
-        return [(p, t) for p, m in self.valid() if p.origin == "builtin" or p.id in on for t in m.schemas]
+        """The bundle namespaces to use: all of the shipped plugins (built-in, tracked integrations), of the others those that are switched on."""
+        on = {p.id for p in self.enabled()} if any(not p.shipped and m.schemas for p, m in self.valid()) else set()
+        return [(p, t) for p, m in self.valid() if p.shipped or p.id in on for t in m.schemas]
 
     # ------------------------------------------------------------------------------------------ routes
     def route_module(self, name: str) -> ModuleType | None:

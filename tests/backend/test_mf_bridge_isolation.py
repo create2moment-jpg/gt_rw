@@ -13,17 +13,18 @@ import threading
 from typing import Any
 
 import helpers
-from gtdebug_backend.integ_ref.mf_bridge import discovery as D
 from gtdebug_backend.server import App, make_server
+from gtwb_integ_ref.mf_bridge import discovery as D
 
 WS = helpers.WS
 BACKEND = os.path.join(WS, "backend", "gtdebug_backend")
-PKG = os.path.join(BACKEND, "integ_ref", "mf_bridge")
-EXT = os.path.join(BACKEND, "integ_ref", "mf_bridge_ext.py")
+INTEG = os.path.join(WS, "integrations", "gtwb_integ_ref")   # P7.1: the integration is its own package
+PKG = os.path.join(INTEG, "mf_bridge")
+EXT = os.path.join(INTEG, "mf_bridge_ext.py")
 FRONT = os.path.join(WS, "frontend", "js", "tabs", "ext")
 ALLOWED_IMPORTERS = {EXT}   # the Storage tab reads the discovery through the plugin registry (decision 0011), no import
 # files outside the package that may MENTION mf_bridge (the extension registry, the settings registry)
-ALLOWED_MENTIONS = {"integ_ref/mf_bridge_ext.py", "ext/storage.py", "ext/__init__.py", "ext/_origin.py", "settings/registry.py"}   # _origin.py: a docstring
+ALLOWED_MENTIONS = {"ext/storage.py", "ext/__init__.py", "ext/_origin.py", "settings/registry.py"}   # _origin.py: a docstring
 SIBLINGS = {"", "discovery", "runs", "runner", "settings", "mask", "venv", "export", "search"}
 MF_ROOTS = ("model_forensic", "model_forensic_pipeline_v2", "mf")
 FRONT_FILES = ("mf_bridge.js", "mf_bridge_logic.js", "mf_bridge_api.js")
@@ -52,7 +53,7 @@ def _imports(path: str) -> list[tuple[int, str, list[str]]]:
 def _imports_mf_bridge(path: str) -> bool:
     for level, mod, names in _imports(path):
         parts = mod.split(".")
-        if "mf_bridge" in parts and (level > 0 or parts[0] == "gtdebug_backend"):
+        if "mf_bridge" in parts and (level > 0 or parts[0] == "gtwb_integ_ref"):
             return True
         if level > 0 and mod == "" and "mf_bridge" in names:
             return True
@@ -75,7 +76,7 @@ def _dynamic_imports(path: str) -> list[str]:
 
 def test_nothing_outside_the_extension_imports_the_package():
     offenders = []
-    for root in (BACKEND, os.path.join(WS, "tools"), os.path.join(WS, "adapters")):
+    for root in (BACKEND, os.path.join(WS, "integrations"), os.path.join(WS, "tools"), os.path.join(WS, "adapters")):
         for p in _py_files(root):
             if p.startswith(PKG + os.sep) or p in ALLOWED_IMPORTERS:
                 continue
@@ -105,9 +106,9 @@ def test_the_package_and_the_extension_import_nothing_from_model_forensic():
             if level == 0:
                 root = mod.split(".")[0]
                 assert root not in MF_ROOTS, f"{rel}: imports {mod}"
-                assert root in sys.stdlib_module_names, f"{rel}: imports the non-standard module {mod}"
+                assert root in sys.stdlib_module_names or root == "gtdebug_backend", f"{rel}: imports the non-standard module {mod}"
         for s in _dynamic_imports(p):
-            assert s.split(".")[0] not in MF_ROOTS and not s.startswith("gtdebug_backend"), f"{rel}: dynamic import of {s}"
+            assert s.split(".")[0] not in MF_ROOTS and not s.startswith(("gtdebug_backend", "gtwb_integ_ref")), f"{rel}: dynamic import of {s}"
 
 
 def test_the_package_imports_only_its_siblings_and_the_settings_registry():
@@ -115,20 +116,20 @@ def test_the_package_imports_only_its_siblings_and_the_settings_registry():
         rel = os.path.relpath(p, PKG)
         for level, mod, names in _imports(p):
             if level == 0:
+                assert mod.split(".")[0] != "gtdebug_backend" or mod == "gtdebug_backend.settings.registry", f"{rel}: imports {mod} {names}"
                 continue
-            if level == 1:
-                head = mod.split(".")[0]
-                assert head in SIBLINGS and (head or set(names) <= SIBLINGS), f"{rel}: {mod} {names}"
-                continue
-            assert level == 3 and mod == "settings.registry", f"{rel}: imports ..{mod} {names}"
+            assert level == 1, f"{rel}: imports {'.' * level}{mod} {names}"
+            head = mod.split(".")[0]
+            assert head in SIBLINGS and (head or set(names) <= SIBLINGS), f"{rel}: {mod} {names}"
 
 
 def test_the_extension_imports_only_the_package_the_store_and_the_ext_helpers():
     for level, mod, names in _imports(EXT):
         if level == 0:
+            if mod.split(".")[0] == "gtdebug_backend":
+                assert mod in {"gtdebug_backend.store", "gtdebug_backend.ext._origin"}, (mod, names)   # only the shared guards
             continue
-        assert (level, mod.split(".")[0]) in {(1, "mf_bridge"), (2, "store"), (2, "ext")}, (level, mod, names)
-        assert not mod.startswith("ext") or mod == "ext._origin", mod   # only the shared guards
+        assert (level, mod.split(".")[0]) == (1, "mf_bridge"), (level, mod, names)
 
 
 def test_no_shell_no_system_call_and_no_other_subcommand():
@@ -180,9 +181,9 @@ def test_process_starts_are_pinned_to_two_call_sites_and_three_argument_shapes()
 def test_the_declarations_are_stdlib_only_and_importing_loads_no_model_forensic_and_no_numpy():
     for name in ("__init__.py", "settings.py"):
         assert not [1 for level, _m, _n in _imports(os.path.join(PKG, name)) if level > 0]
-    code = (f"import sys; sys.path.insert(0, {os.path.join(WS, 'backend')!r}); sys.dont_write_bytecode = True\n"
-            "import gtdebug_backend.integ_ref.mf_bridge, gtdebug_backend.integ_ref.mf_bridge.settings, gtdebug_backend.integ_ref.mf_bridge.discovery\n"
-            "import gtdebug_backend.integ_ref.mf_bridge.runs, gtdebug_backend.integ_ref.mf_bridge.runner, gtdebug_backend.integ_ref.mf_bridge_ext\n"
+    code = (f"import sys; sys.path[:0] = [{os.path.join(WS, 'backend')!r}, {os.path.join(WS, 'integrations')!r}]; sys.dont_write_bytecode = True\n"
+            "import gtwb_integ_ref.mf_bridge, gtwb_integ_ref.mf_bridge.settings, gtwb_integ_ref.mf_bridge.discovery\n"
+            "import gtwb_integ_ref.mf_bridge.runs, gtwb_integ_ref.mf_bridge.runner, gtwb_integ_ref.mf_bridge_ext\n"
             "print('numpy' in sys.modules, any(m.split('.')[0] == 'model_forensic' for m in sys.modules))\n")
     r = subprocess.run([sys.executable, "-I", "-B", "-c", code], capture_output=True, text=True, timeout=120, check=False)
     assert r.returncode == 0, r.stderr

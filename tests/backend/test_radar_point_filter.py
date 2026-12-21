@@ -113,8 +113,8 @@ def test_help_text_names_every_field_and_preset():
 
 def test_launcher_check_returns_the_canonical_rules_and_refuses_bad_ones(tmp_path):
     from gtdebug_backend import launcher as L
-    from gtdebug_backend.integ_ref import launch_commands as LC
     from gtdebug_backend.store import BadRequest
+    from gtwb_integ_ref import launch_commands as LC
 
     p = next(x for c in LC.CATALOG for x in c.params if x.name == "EVAL_RADAR_FILTER")
     lc = L.Launcher.__new__(L.Launcher)

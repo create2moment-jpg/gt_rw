@@ -7,8 +7,9 @@ from __future__ import annotations
 import os
 import sys
 
-_LIVE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
-                     "adapters", "live")
+from .. import workspace
+
+_LIVE = os.path.join(str(workspace.root()), "adapters", "live")
 if os.path.isdir(_LIVE) and _LIVE not in sys.path:
     sys.path.insert(0, _LIVE)
 

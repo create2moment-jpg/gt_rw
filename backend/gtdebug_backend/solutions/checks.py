@@ -248,6 +248,6 @@ class Checker:
                   if not schema[k].locked and r["source"] not in ("default", "hardware") and r["value"] is not None}
         cur = self.files.get(self.settings.active_solution())
         needs = cur.solution.plugins if cur is not None and cur.solution is not None else \
-            tuple(p.id for p in self.plugins.enabled() if p.origin != "builtin")
+            tuple(p.id for p in self.plugins.enabled() if not p.shipped)
         self.files.save(M.validate(sid, {"title": title, "description": description, "plugins": needs}, config))
         self.settings.invalidate()

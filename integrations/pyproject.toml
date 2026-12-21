@@ -1,0 +1,20 @@
+# gtwb-integ-ref: the reference integration (plugins integ.ref and integ.mf_bridge). Needs the core (gtwb). Card P7.1.
+# adapters/capture and adapters/loomy_direct belong to this package too (they need the reference model); moving them
+# into it is part of card P7.2, until then they stay where they are.
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "gtwb-integ-ref"
+version = "0.1.0"
+description = "GT Research Workspace: reference integration"
+requires-python = ">=3.12"
+dependencies = ["gtwb"]
+
+# found by the plugin loader (plugins/loader.py): the value names the package, which holds plugin.toml and plugin.d/*.toml
+[project.entry-points."gtwb.plugins"]
+integ-ref = "gtwb_integ_ref"
+
+[tool.hatch.build.targets.wheel]
+packages = ["gtwb_integ_ref"]

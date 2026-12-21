@@ -14,10 +14,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from .. import workspace
 from . import deadline as DL
 
 MB = 1024 ** 2
-WS = Path(__file__).resolve().parents[3]
+WS = workspace.root()
 
 ACTIONS: dict[str, dict] = {
     "clear_caches": {"label": "Clear RAM caches (regenerable)", "destructive": True},

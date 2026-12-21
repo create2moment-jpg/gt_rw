@@ -14,8 +14,9 @@ BACKEND = os.path.join(WS, "backend", "gtdebug_backend")
 PKG = os.path.join(BACKEND, "radar_scans")
 FRONT = os.path.join(WS, "frontend", "js", "tabs", "ext")
 # modules that may import the package
-ALLOWED_IMPORTERS = {"sensors/derived.py", "sensors/stats.py", "det3d_track_history.py", "radar_attrs/features.py",
-                     "integ_ref/launch_commands.py"}   # command table: the GUI check of the radar point filter rules (point_filter only)
+ALLOWED_IMPORTERS = {"sensors/derived.py", "sensors/stats.py", "det3d_track_history.py", "radar_attrs/features.py"}
+# the command table of the integration package: the GUI check of the radar point filter rules (point_filter only)
+INTEG_IMPORTERS = {os.path.join(WS, "integrations", "gtwb_integ_ref", "launch_commands.py")}
 # modules that may MENTION it (the importers, the settings registry and the persistent-producer code lists that name it as a string)
 ALLOWED_MENTIONS = ALLOWED_IMPORTERS | {"settings/registry.py", "radar_attrs/job.py"}
 PKG_FILES = {"__init__.py", "kernel.py", "params.py", "boxes.py", "settings.py", "point_filter.py"}
@@ -61,9 +62,9 @@ def test_the_package_has_exactly_the_planned_modules():
 
 def test_only_the_listed_modules_import_the_package():
     offenders = []
-    for root in (BACKEND, os.path.join(WS, "tools"), os.path.join(WS, "adapters")):
+    for root in (BACKEND, os.path.join(WS, "integrations"), os.path.join(WS, "tools"), os.path.join(WS, "adapters")):
         for p in _py_files(root):
-            if p.startswith(PKG + os.sep) or (root == BACKEND and _rel(p) in ALLOWED_IMPORTERS):
+            if p.startswith(PKG + os.sep) or (root == BACKEND and _rel(p) in ALLOWED_IMPORTERS) or p in INTEG_IMPORTERS:
                 continue
             if _imports_scans(p):
                 offenders.append(os.path.relpath(p, WS))

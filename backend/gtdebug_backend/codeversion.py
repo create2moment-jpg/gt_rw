@@ -15,8 +15,10 @@ import time
 from pathlib import Path
 from typing import Any
 
+from . import workspace
+
 PKG = Path(__file__).resolve().parent
-WS = PKG.parent.parent
+WS = workspace.root()
 CACHE_S = 10.0
 _lock = threading.Lock()
 _cache: dict[str, Any] = {"at": 0.0, "value": None}
@@ -34,6 +36,11 @@ def newest_py(root: Path = PKG) -> float:
                 except OSError:
                     continue
     return newest
+
+
+def newest_code() -> float:
+    """Newest ``*.py`` of the backend package and of the tracked ``integrations/`` folder (when there is one)."""
+    return max(newest_py(), newest_py(WS / "integrations"))
 
 
 def git_commit(ws: Path = WS) -> str | None:
@@ -60,7 +67,7 @@ def git_commit(ws: Path = WS) -> str | None:
 
 
 STARTED_AT = time.time()
-STARTED_NEWEST = newest_py()
+STARTED_NEWEST = newest_code()
 STARTED_COMMIT = git_commit()
 
 
@@ -71,7 +78,7 @@ def status(now: float | None = None, newest: float | None = None, commit: str | 
         with _lock:
             if _cache["value"] is not None and t - _cache["at"] < CACHE_S:
                 return _cache["value"]
-    n = newest_py() if newest is None else newest
+    n = newest_code() if newest is None else newest
     c = git_commit() if commit is None else commit
     value = {"stale": bool(n > STARTED_NEWEST + 1.0), "running_commit": STARTED_COMMIT, "disk_commit": c,
              "started": STARTED_AT}

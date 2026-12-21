@@ -49,9 +49,9 @@ testpaths = ["tests"]
 # ---------------------------------------------------------------- pyrefly (type checker, decision 0003 T0)
 [tool.pyrefly]
 python-version = "3.12"
-project-includes = ["backend", "adapters", "tools", "tests"]
+project-includes = ["backend", "integrations", "adapters", "tools", "tests"]
 project-excludes = ["**/artifacts/**", "**/node_modules/**", "**/__pycache__/**"]
-search-path = ["backend", "adapters/capture", "adapters/live", "adapters/perfkit", "tools/integration", "tools/synth", "tools/dev",
+search-path = ["backend", "integrations", "adapters/capture", "adapters/live", "adapters/perfkit", "tools/integration", "tools/synth", "tools/dev",
                "tests/backend", "tests/capture", "tests/live", "tests/integration",
                "adapters/loomy_direct", "tests/loomy_direct"]
 # Model-environment packages (GPU machine only; imported lazily by the adapters). Not installed here.

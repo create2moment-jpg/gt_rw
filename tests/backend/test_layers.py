@@ -31,6 +31,8 @@ import helpers
 WS = helpers.WS
 PKG = "gtdebug_backend"
 BACKEND_DIR = os.path.join(WS, "backend", PKG)
+INTEG_PKG = "gtwb_integ_ref"
+INTEG_DIR = os.path.join(WS, "integrations", INTEG_PKG)      # P7.1: the reference integration, its own package
 ADAPTERS_DIR = os.path.join(WS, "adapters")
 # Import names of the adapter packages: every adapters/<name>/<package>/__init__.py (derived, cannot drift).
 ADAPTER_PACKAGES = tuple(sorted(
@@ -47,7 +49,7 @@ LAYER: dict[str, str] = {
     "api": "api",
     # kernel: guard, resources, settings, jobs, hardware, process plumbing
     "guard": "kernel", "hardware": "kernel", "stages": "kernel", "resources": "kernel", "settings": "kernel",
-    "jobs": "kernel", "codeversion": "kernel", "writer": "kernel", "startup": "kernel", "perf": "kernel",
+    "jobs": "kernel", "codeversion": "kernel", "workspace": "kernel", "writer": "kernel", "startup": "kernel", "perf": "kernel",
     "recorder": "kernel", "layouts": "kernel", "plugins": "kernel", "solutions": "kernel", "procrun": "kernel",
     # data: the bundle store and what builds directly on it
     "store": "data", "bundle": "data", "multiroot_store": "data", "storage": "data", "sessions": "data", "lineage": "data", "patches": "data",
@@ -208,6 +210,8 @@ def _backend_target(full: str) -> str | None:
     """The deepest existing gtdebug_backend module named by an import target ('' = root), else None."""
     if full != PKG and not full.startswith(PKG + "."):
         return None
+    if full == f"{PKG}.integ_ref" or full.startswith(f"{PKG}.integ_ref."):
+        return None      # a relative import resolved inside the integration: it is not a core module
     parts = full.split(".")[1:]
     while parts and not _is_module(".".join(parts)):
         parts.pop()
@@ -259,6 +263,18 @@ def _backend_sources() -> dict[str, tuple[str, bool, str]]:
     return out
 
 
+def _integration_sources() -> dict[str, tuple[str, bool, str]]:
+    """The files of the integration package as modules ``integ_ref.*``: it imports the core by absolute name only."""
+    out: dict[str, tuple[str, bool, str]] = {}
+    for p in _py_files(INTEG_DIR):
+        rel = os.path.relpath(p, INTEG_DIR)[:-3].replace(os.sep, ".")
+        is_pkg = rel == "__init__" or rel.endswith(".__init__")
+        module = ".".join(x for x in ("integ_ref", rel.removesuffix("__init__").rstrip(".")) if x)
+        with open(p, encoding="utf-8") as fh:
+            out[module] = (fh.read(), is_pkg, p)
+    return out
+
+
 def _absolute_roots(path: str) -> set[str]:
     """Top-level names of the absolute imports of a file outside the backend (relative ones stay in its package)."""
     with open(path, encoding="utf-8") as fh:
@@ -282,12 +298,12 @@ def _absolute_roots(path: str) -> set[str]:
 
 
 def test_every_backend_module_has_a_layer():
-    _, unclassified = layer_violations(_backend_sources())
+    _, unclassified = layer_violations({**_backend_sources(), **_integration_sources()})
     assert unclassified == [], "give these modules a layer in LAYER (tests/backend/test_layers.py)"
 
 
 def test_imports_point_inward_only():
-    bad, _ = layer_violations(_backend_sources())
+    bad, _ = layer_violations({**_backend_sources(), **_integration_sources()})
     new = sorted(bad - set(ALLOWED))
     stale = sorted(set(ALLOWED) - bad)
     assert new == [], "upward imports (importer, imported): move the code down or invert the dependency"
@@ -366,10 +382,13 @@ def test_only_known_backend_modules_import_the_adapters():
 
 
 def test_the_core_never_imports_the_reference_integration():
-    """Card P6.1: ``integ_ref`` is reached by name through the plugin manifest (``[provides.data]``), never imported,
-    so it can become a separate package (P7.1). Its own modules and its manifest are the only ones that name it."""
+    """Cards P6.1 / P7.1: ``gtwb_integ_ref`` (integrations/) is reached by name through the plugin manifest
+    (``[provides.data]``), never imported, so it can be installed on its own."""
     found = sorted(m for m, (src, is_pkg, filename) in _backend_sources().items()
-                   if not (m == "integ_ref" or m.startswith("integ_ref."))
-                   and any(n == f"{PKG}.integ_ref" or n.startswith(f"{PKG}.integ_ref.")
-                           for n in imported_modules(src, m, is_pkg, filename)))
-    assert found == [], "read integ_ref through plugins.registry().data_module(name), do not import it"
+                   if INTEG_PKG in {n.split(".")[0] for n in imported_modules(src, m, is_pkg, filename)})
+    assert found == [], "read the integration through plugins.registry().data_module(name), do not import it"
+
+
+def test_the_integration_package_exists_and_is_not_inside_the_core():
+    assert os.path.isfile(os.path.join(INTEG_DIR, "__init__.py"))
+    assert not os.path.exists(os.path.join(BACKEND_DIR, "integ_ref"))

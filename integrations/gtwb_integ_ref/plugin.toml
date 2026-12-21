@@ -1,0 +1,16 @@
+[plugin]
+id = "integ.ref"
+kind = "integration"
+version = "1.0.0"
+api = ">=1,<2"
+description = "Reference integration: what the workbench knows about the reference model, data and tools"
+
+[provides]
+settings = ["gtwb_integ_ref.configs:SETTINGS"]
+schemas = ["gtwb_integ_ref.namespace:NAMESPACE"]
+
+[provides.data]
+configs = "gtwb_integ_ref.configs"
+source_kinds = "gtwb_integ_ref.source_kinds"
+training_profiles = "gtwb_integ_ref.training_profiles"
+launch = "gtwb_integ_ref.launch_commands"

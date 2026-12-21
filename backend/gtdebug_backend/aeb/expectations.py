@@ -25,12 +25,12 @@ import tomllib
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 
+from .. import workspace
 from .model import Event
 from .params import ClassifyCfg
 
 KINDS = ("none", "activation", "unknown")
-CAMPAIGN_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
-                            "config", "aeb", "expectations")
+CAMPAIGN_DIR = os.path.join(str(workspace.root()), "config", "aeb", "expectations")
 FIELDS = ("run", "seq", "seq_name", "scene_id", "scene_file", "drive")
 _RUN_RE = re.compile(r"^(none|unknown|activation)(?::(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?))?$")
 

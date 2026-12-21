@@ -20,7 +20,6 @@ _spec.loader.exec_module(S)
 ROOT = Path(helpers.WS)
 
 CORE = "backend/gtdebug_backend/"
-INTEG = CORE + "integ_ref/"
 
 # file below backend/gtdebug_backend -> (why the name is there, card that removes it)
 DOC = "P7.2 product repository: documentation of where the reference source defines it, reworded before the cut"
@@ -55,15 +54,15 @@ def core_hits() -> dict[str, set[str]]:
     local = S.read_local_terms(ROOT)
     for h in S.scan(ROOT):
         path = str(h["path"])
-        if path.startswith(CORE) and not path.startswith(INTEG):
+        if path.startswith(CORE):
             out[S.mask_path(path[len(CORE):], local)].add(str(h["term"]))
     return out
 
 
-def test_supplier_names_are_only_in_integ_ref_or_listed():
+def test_supplier_names_are_only_in_the_integration_package_or_listed():
     hits = core_hits()
     new = {p: sorted(t) for p, t in hits.items() if p not in ALLOWED}
-    assert new == {}, "move this knowledge into integ_ref (or word it neutrally); see the module docstring"
+    assert new == {}, "move this knowledge into integrations/gtwb_integ_ref (or word it neutrally); see the module docstring"
 
 
 def test_a_listed_file_without_a_hit_is_removed_from_the_list():

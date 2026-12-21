@@ -5,11 +5,11 @@ import os
 import re
 import unittest
 
-from helpers import WS, tmpdir
+from gtdebug_backend.ext import training as EXT
 from gtdebug_backend.training_logs import analysis as A
 from gtdebug_backend.training_logs import parser as P
-from gtdebug_backend.integ_ref import training_profiles as PR
-from gtdebug_backend.ext import training as EXT
+from gtwb_integ_ref import training_profiles as PR
+from helpers import WS, tmpdir
 
 T = "multiviewbox3d_embd"
 

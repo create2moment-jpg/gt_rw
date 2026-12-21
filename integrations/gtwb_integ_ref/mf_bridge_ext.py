@@ -47,8 +47,9 @@ import contextlib
 import json
 import os
 
-from ..ext._origin import LOOPBACK_BIND, launch_gate, require_json, same_origin_guard, strict_guard
-from ..store import BadRequest, NotFound, StoreError
+from gtdebug_backend.ext._origin import LOOPBACK_BIND, launch_gate, require_json, same_origin_guard, strict_guard
+from gtdebug_backend.store import BadRequest, NotFound, StoreError
+
 from .mf_bridge import discovery as D
 from .mf_bridge import export as X
 from .mf_bridge import runner as RN

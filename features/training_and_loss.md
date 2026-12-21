@@ -68,7 +68,7 @@ The **Study doc** button opens the document's table of contents.
 ## Related
 - Code:
   - `backend/gtdebug_backend/ext/training.py`
-  - `backend/gtdebug_backend/training_logs/` (`parser.py`, `analysis.py`; the loss profiles are in `integ_ref/training_profiles.py`)
+  - `backend/gtdebug_backend/training_logs/` (`parser.py`, `analysis.py`; the loss profiles are in `integrations/gtwb_integ_ref/training_profiles.py`)
   - `frontend/js/tabs/ext/training.js`, `training_chart.js`, `training_logic.js`
 - Tools: `tools/synth/make_synthetic_training_log.py`
 - Tests:

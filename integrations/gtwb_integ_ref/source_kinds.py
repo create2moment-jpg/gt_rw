@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..resources.sources import RemoteSourceStub
+from gtdebug_backend.resources.sources import RemoteSourceStub
 
 
 class LoomyRuntimeStub(RemoteSourceStub):

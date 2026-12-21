@@ -10,30 +10,32 @@ import pytest
 from gtdebug_backend import procrun
 
 BACKEND = os.path.join(helpers.WS, "backend", "gtdebug_backend")
+INTEGRATIONS = os.path.join(helpers.WS, "integrations")
 
-# file below backend/gtdebug_backend -> why it still starts processes itself (and the card that removes it)
+# file below backend/gtdebug_backend (or integrations/...) -> why it still starts processes itself (and the card that removes it)
 ALLOWED = {
     "procrun.py": "the runner itself",
     "hardware/detect.py": "the model server loads hardware/ by file path without the backend package, so it must stay self-contained",
     "hardware/live.py": "same as hardware/detect.py; only names the exception class",
-    "integ_ref/mf_bridge/runner.py": "P6.4 left as is: its isolation test pins one subprocess.Popen call and the exact argv shapes in this file",
+    "integrations/gtwb_integ_ref/mf_bridge/runner.py": "P6.4 left as is: its isolation test pins one subprocess.Popen call and the exact argv shapes in this file",
 }
 
 
 def _importers() -> set[str]:
     out = set()
-    for d, dirs, files in os.walk(BACKEND):
-        dirs[:] = [x for x in dirs if x != "__pycache__"]
-        for f in files:
-            if not f.endswith(".py"):
-                continue
-            p = os.path.join(d, f)
-            with open(p, encoding="utf-8") as fh:
-                tree = ast.parse(fh.read(), filename=p)
-            for n in ast.walk(tree):
-                names = [a.name for a in n.names] if isinstance(n, ast.Import) else [n.module or ""] if isinstance(n, ast.ImportFrom) and n.level == 0 else []
-                if any(x.split(".")[0] == "subprocess" for x in names):
-                    out.add(os.path.relpath(p, BACKEND).replace(os.sep, "/"))
+    for root, base in ((BACKEND, BACKEND), (INTEGRATIONS, helpers.WS)):      # names are relative to ``base``
+        for d, dirs, files in os.walk(root):
+            dirs[:] = [x for x in dirs if x != "__pycache__"]
+            for f in files:
+                if not f.endswith(".py"):
+                    continue
+                p = os.path.join(d, f)
+                with open(p, encoding="utf-8") as fh:
+                    tree = ast.parse(fh.read(), filename=p)
+                for n in ast.walk(tree):
+                    names = [a.name for a in n.names] if isinstance(n, ast.Import) else [n.module or ""] if isinstance(n, ast.ImportFrom) and n.level == 0 else []
+                    if any(x.split(".")[0] == "subprocess" for x in names):
+                        out.add(os.path.relpath(p, base).replace(os.sep, "/"))
     return out
 
 
