@@ -294,5 +294,19 @@ two releases have been answered; D8 step 3 comes last. New code goes into the mo
 5. The exact list of the 350+ manually labelled sequences (D0 freezes it).
 
 ## When this branch goes to main
-After the restructuring: main already has a first, shorter W47 entry in `roadmap/BACKLOG.md`. Replace it with a short summary that links here, update the W47
-rows in `roadmap/README.md` and `roadmap/REQUESTS.md`, and check the file paths named in this plan, because modules may have moved.
+The branch carries more than W47: the `sensor_state` module and the agents and skills for all of gt_rw. It merges when **all** of these hold (owner, 2026-12-21:
+"merge once we reach good quality"):
+
+| # | Gate | Check |
+|---|---|---|
+| 1 | Rebased on the latest main, no conflict left | `git rebase main` clean; roadmap rows W36, W38, W47 each once |
+| 2 | gt_rw fully green | `uv run python tools/dev/check.py` (incl. frontend, layers, supplier names) on the branch, on Linux |
+| 3 | Module green | both `sensor_state` packages: tests, ruff, architecture, copy, scanner, privacy; real-sample tests with the local split |
+| 4 | Part 1b reviewed | independent review of the decisions DR-01 to DR-21 in code; findings fixed or recorded as cards |
+| 5 | Agents and skills current | names and commands in the skills match the code (card S0.4); every path they cite exists |
+| 6 | No gt_rw behaviour change | `modules/` imports nothing from gt_rw and gt_rw nothing from `modules/` (until the plug-in card S4.1) |
+| 7 | Main's duplicate W47 notes cleaned | the uncommitted W47 edits in the main checkout's `roadmap/` are dropped or replaced by this branch's version (with the owner) |
+| 8 | Owner accepts | the owner reads BIG_PICTURE.md, DECISIONS.md and the cards and agrees |
+
+After the merge: replace the first W47 entry in `roadmap/BACKLOG.md` with a short summary that links here, update the W47 rows in `roadmap/README.md` and
+`roadmap/REQUESTS.md`, and check every path named in this plan.
