@@ -179,6 +179,15 @@ class ApiTests(unittest.TestCase):
         self.assertGreater(total["only_a"], 0)
         self.get_json(f"/api/compare/synth_a/nope/frames/{SEQ}/7", 404)
 
+    def test_comparable_lists_the_runs_with_shared_frames(self):
+        rows = self.get_json("/api/compare/synth_a")
+        b = next(r for r in rows if r["run_id"] == "synth_b")
+        self.assertEqual((b["frames"], b["same_task"]), (24, True))
+        self.assertIn(SEQ, b["sequences"])
+        self.assertNotIn("synth_a", [r["run_id"] for r in rows])
+        self.assertTrue(all(r["frames"] > 0 for r in rows))
+        self.get_json("/api/compare/nope", 404)
+
     def test_sessions_crud(self):
         self.assertEqual(self.get_json("/api/sessions"), [])
         body = json.dumps({"title": "inv 1", "run_id": "synth_a", "notes": "x"}).encode()

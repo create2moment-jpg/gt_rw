@@ -99,6 +99,22 @@ def _gt_key(frame: dict, gt_id):
     return None
 
 
+def comparable_runs(store, run: Run) -> list[dict]:
+    """The runs that share frames (sequence id + frame index) with ``run``: same task first, then most shared frames."""
+    mine = {seq: set(frames) for seq, frames in run.seq_frames.items()}
+    out = []
+    for row in store.list_runs():
+        if row.get("error") or row["run_id"] == run.key:
+            continue
+        theirs = store.get(row["run_id"]).seq_frames
+        shared = {seq: len(mine[seq].intersection(theirs[seq])) for seq in mine if seq in theirs}
+        shared = {seq: n for seq, n in shared.items() if n}
+        if shared:
+            out.append({"run_id": row["run_id"], "config_name": row["config_name"], "sequences": sorted(shared),
+                        "frames": sum(shared.values()), "same_task": row["task_id"] == run.profile["task_id"]})
+    return sorted(out, key=lambda r: (not r["same_task"], -r["frames"], r["run_id"]))
+
+
 def check_same_frames(ra: Run, rb: Run, seq: str, index: int) -> None:
     for r in (ra, rb):
         if seq not in r.seq_frames or index not in r.seq_frames[seq]:

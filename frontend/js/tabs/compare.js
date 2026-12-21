@@ -10,7 +10,7 @@ import { indexFrame, className } from '../core/frameIndex.js';
 import { palette, withAlpha } from '../core/colors.js';
 import { BevCanvas } from '../components/BevCanvas.js';
 import { DataTable } from '../components/DataTable.js';
-import { empty, segmented, legend, asyncRegion } from '../components/ui.js';
+import { empty, segmented, legend, asyncRegion, isMissingFrame } from '../components/ui.js';
 import { applyPick, statusBadge } from './_shared.js';
 import { configLabel, runConfigDiff, sameConfig } from '../core/profile.js';
 
@@ -182,6 +182,16 @@ export function mount(root, ctx) {
   renderHead();
 
   const region = asyncRegion(statusHost);
+  /** The runs with the same frames as buttons, instead of a dead end. @param {string} run @param {string | null} why @param {AbortSignal} signal */
+  const chooseB = async (run, why, signal) => {
+    const list = await ctx.data.client.comparable(run, { signal });
+    return h('div', { class: 'state', 'data-role': 'choose-b' },
+      h('div', { class: 'state-title' }, why || 'Choose a run to compare with'),
+      h('div', { class: 'state-hint' }, list.length ? `These runs have frames in common with ${run}:` : `No other run has frames in common with ${run}. Capture the same recording with the other checkpoint or setting first.`),
+      ...list.slice(0, 8).map((/** @type {any} */ r) => h('button', { class: 'btn', title: r.config_name || '', onclick: () => ctx.store.set({ runB: r.run_id, ...(r.sequences.includes(ctx.store.getState().seq) ? {} : { seq: r.sequences[0] }) }) },
+        `${r.run_id} · ${r.frames} frames${r.same_task ? '' : ' · other task'}`)));
+  };
+
   const load = () => region.run(async (signal) => {
     const s = ctx.store.getState();
     if (!s.run || !s.seq) return empty('No run selected');
@@ -191,14 +201,19 @@ export function mount(root, ctx) {
       bevB.setItems([]);
       table.setRows([]);
       clear(gtHost);
-      return empty('Choose a run B in the top bar', 'Compare needs two different runs on the same sequence.');
+      return chooseB(s.run, null, signal);
     }
-    const [cmp, bundleA, fb, modelB] = await Promise.all([
+    const parts = await Promise.all([
       ctx.data.compare(s.run, s.runB, s.seq, s.frame, signal),
       ctx.data.bundle(s.run, s.seq, s.frame, { signal, tensors: false }),
       ctx.data.frame(s.runB, s.seq, s.frame, signal),
       ctx.data.model(s.runB, signal),
-    ]);
+    ]).catch((err) => {
+      if (isMissingFrame(err) && String(err.message).includes(`'${s.runB}'`)) return null;   // run B, not run A
+      throw err;
+    });
+    if (!parts) return chooseB(s.run, `Run B (${s.runB}) has no frame ${s.seq}/${s.frame}`, signal);
+    const [cmp, bundleA, fb, modelB] = parts;
     const classes = bundleA.model.classes;
     const classesB = modelB.classes.length ? modelB.classes : classes;
     const maps = changeMaps(cmp);

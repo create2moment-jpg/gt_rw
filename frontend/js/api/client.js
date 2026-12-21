@@ -574,6 +574,8 @@ export class ApiClient {
   query(run, seq, idx, slot, o) { return this.get(`/api/runs/${enc(run)}/queries/${enc(seq)}/${idx}/${slot}`, undefined, o); }
   /** @param {string} run @param {string} seq @param {{score_thr?: number, dist_thr?: number}} [p] @param {RequestOpts} [o] */
   tracks(run, seq, p, o) { return this.get(`/api/runs/${enc(run)}/tracks/${enc(seq)}`, p, o); }
+  /** Runs that share frames with this one, best partner first. @param {string} run @param {RequestOpts} [o] */
+  comparable(run, o) { return this.get(`/api/compare/${enc(run)}`, undefined, { ...o, cache: false }); }
   /** @param {string} a @param {string} b @param {string} seq @param {number} idx @param {{score_thr?: number, dist_thr?: number}} p @param {RequestOpts} [o] */
   compare(a, b, seq, idx, p, o) { return this.get(`/api/compare/${enc(a)}/${enc(b)}/frames/${enc(seq)}/${idx}`, p, o); }
   /** @param {RequestOpts} [o] */

@@ -42,7 +42,7 @@ from . import (
     workspace,
 )
 from .analysis import frame_with_analysis, params_from_query
-from .compare import check_same_frames, compare_frame
+from .compare import check_same_frames, comparable_runs, compare_frame
 from .diagnostics import tier
 from .lineage import query_record
 from .multiroot_store import make_multi_root_store
@@ -492,6 +492,8 @@ def make_handler(app: App):
                     from .jobs.http import tracks_response
                     st, body = tracks_response(app, run, rest[1], q)
                     return self._json(body, status=st, t0=t0)
+            if a[0] == "compare" and len(a) == 2:   # the runs worth choosing as run B
+                return self._json(comparable_runs(app.store, app.store.get(a[1])), t0=t0)
             if a[0] == "compare" and len(a) == 6 and a[3] == "frames":
                 ra, rb = app.store.get(a[1]), app.store.get(a[2])
                 seq, index = a[4], _int(a[5], "frame index")

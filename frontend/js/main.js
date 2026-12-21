@@ -449,8 +449,14 @@ async function boot() {
     if (cur.runB && (cur.runB === cur.run || !valid.some((r) => r.run_id === cur.runB))) patch.runB = null;
     if (!runBDefaulted) {
       runBDefaulted = true;
-      const other = valid.find((r) => r.run_id !== cur.run);
-      if (!cur.runB && other) patch.runB = other.run_id;
+      // run B starts as a run of the same task on the same frames; none = the user chooses
+      if (!patch.runB && !cur.runB) {
+        data.client.comparable(cur.run).then((/** @type {any[]} */ list) => {
+          const best = list.find((r) => r.same_task);
+          const now = store.getState();
+          if (best && !now.runB && now.run === cur.run) store.set({ runB: best.run_id });
+        }).catch(() => {});
+      }
     }
     if (Object.keys(patch).length) store.set(patch);
     updateTopbar();
