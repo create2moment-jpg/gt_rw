@@ -731,3 +731,32 @@ def test_no_limit_early_stop_needs_exactly_one_active_iterator(monkeypatch, caps
     kept = sum(1 for _ in rc.iterate_batches(two, b))
     assert kept == 30 and not getattr(b, "finished_early", False)   # no early "left the recording" conclusion
     assert b.idle_stopped and rc.stop_reason(b) == "idle stop" and counter[0] > 30 + 8   # the idle stop ends it, after more reads
+
+
+def test_batch1_skipped_frames_are_not_reported_as_a_loader_stall(monkeypatch, capsys):
+    """Owner run 2026-12-21 (batch 1, 2 s per frame): frames the capture skips (beyond --max_frames) still come from
+    the loader. Only kept frames reset the loader clock before, so every skipped frame after 60 s printed
+    "WARNING [stall] the loader produced no batch for N s"."""
+    clock = [0.0]
+
+    def frames():
+        for r in ("rec00", "rec01"):
+            for i in range(120):
+                clock[0] += 2.0                       # the loader takes 2 s per frame
+                yield {K.FRAME_META: {K.DATA: _Meta([r], [i]), K.VALID: [True]}}
+
+    K = _install_fakes(monkeypatch, None)
+    _install_fakes(monkeypatch, frames())
+    monkeypatch.setattr(rc.time, "monotonic", lambda: clock[0])
+    a = rc.parse_args(["--random_weights", "--sequences", "rec00,rec01", "--max_frames", "30"])
+    kept = sum(1 for _ in rc.iterate_batches(_cfg(), a))
+    out = capsys.readouterr().out
+    assert kept == 60
+    assert "the loader produced no batch" not in out
+
+
+def test_status_line_says_when_done_is_not_knowable():
+    c = {"read": 5, "kept": 4, "not_selected": 1, "padded": 0, "beyond": 0}
+    assert "done ?/4 (known at the end)" in rc.status_line(c, "-", -1, 4, 10.0)
+    assert "done 2/4 |" in rc.status_line(c, "-", 2, 4, 10.0)
+

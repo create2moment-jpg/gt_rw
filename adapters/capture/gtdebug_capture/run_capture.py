@@ -676,7 +676,8 @@ def status_line(c: dict, slots: str, done: int, wanted: int | None, elapsed_s: f
                 short: str = "", dropped: int = 0) -> str:
     """The periodic [status] line (c: read / kept / not_selected / padded / beyond counters)."""
     fps = c["kept"] / elapsed_s if elapsed_s > 0 else 0.0
-    w = f"{done}/{wanted}" if wanted is not None else "-"
+    # done < 0: not knowable yet (all frames, and the loader may still come back to a recording: no_limit_stop_ok)
+    w = (f"{done}/{wanted}" if done >= 0 else f"?/{wanted} (known at the end)") if wanted is not None else "-"
     return (f"[status] read {c['read']} frames (kept {c['kept']}, not selected {c['not_selected']}, "
             f"padded {c['padded']}, beyond max_frames {c['beyond']}) | slots: {slots} | wanted recordings: "
             f"done {w} | fps (kept) {fps:.2f}{vram}" + (f" | Loomy reported {dropped} dropped frames" if dropped else "")
@@ -1167,9 +1168,10 @@ def iterate_batches(config: Any, args: argparse.Namespace):
             all_seen = (keep_names <= set(seen)) if keep_names is not None else (
                 keep_count is not None and len(seen) >= keep_count)
             here = f"{short_id(seq_name)}/1"
-            n_done = sum(1 for q in (keep_names if keep_names is not None else seen[:keep_count or 0])
-                         if (per_seq.get(q, 0) >= args.max_frames if args.max_frames is not None
-                             else (to_end and q in seen and q != seq_name)))
+            n_done = -1 if args.max_frames is None and not to_end else sum(
+                1 for q in (keep_names if keep_names is not None else seen[:keep_count or 0])
+                if (per_seq.get(q, 0) >= args.max_frames if args.max_frames is not None
+                    else (q in seen and q != seq_name)))
             running = wanted_here is True
             for line in diag.tick(total, functools.partial(status_now, cnt, here, n_done, wanted_n, diag.t0,
                                                   functools.partial(short_text, frozenset({seq_name})), drops_now),
@@ -1183,6 +1185,7 @@ def iterate_batches(config: Any, args: argparse.Namespace):
                 t_mark = now_m
                 if skip_hb.due():
                     progress(skip_line(skipped))
+                diag.resumed()   # the loader DID produce this frame (skipped): not a loader stall
                 if names_finished(keep_names, per_seq, args.max_frames):
                     args.finished_early = True
                     break
