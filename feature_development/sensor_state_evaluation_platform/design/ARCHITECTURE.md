@@ -85,6 +85,8 @@ only, never to this service.
 | Metric definition drift across runs | Version + population hash in every result |
 
 ## 8. Home and re-evaluation (owner decision, 2026-12-12)
+> Being replaced: owner request 2026-12-21, self-contained module ([../MODULE_REQUIREMENTS.md](../MODULE_REQUIREMENTS.md), draft, not signed off).
+
 The platform lives in this workspace (`gt_rw`), next to the debugging workbench: code in
 `backend/gtdebug_backend/evidence/`, records in this folder. Consequences:
 - A new or re-trained model is evaluated on the **existing** dataset version: capture its predictions (GPU machine,
