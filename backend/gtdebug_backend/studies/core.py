@@ -13,6 +13,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from ..api import capabilities as CAP
+
 SEVERITIES = ("high", "medium", "low", "info")
 SEVERITY_RANK = {s: i for i, s in enumerate(SEVERITIES)}
 LEVELS = ("observation", "correlation", "hypothesis")
@@ -66,6 +68,7 @@ REQUIREMENTS = {
     "run_b": "a second run (run B) was given for comparison",
     "ignore_boxes": "the run has ignore boxes",
 }
+CAP.declare_many(REQUIREMENTS, owner="studies")
 
 
 class Skip(Exception):
@@ -103,7 +106,7 @@ def register(s: Study) -> Study:
     if s.category not in CATEGORY_IDS:
         raise ValueError(f"study {s.id}: unknown category {s.category!r}")
     for r in s.requires:
-        if r not in REQUIREMENTS:
+        if not CAP.is_declared(r):
             raise ValueError(f"study {s.id}: unknown requirement {r!r}")
     REGISTRY[s.id] = s
     return s

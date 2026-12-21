@@ -106,7 +106,7 @@ def advisories_doc(g: Any) -> dict:
 
 
 def _body(raw: bytes | None) -> dict:
-    from ..store import BadRequest
+    from ..api.errors import BadRequest
     if not raw:
         return {}
     try:
@@ -119,7 +119,7 @@ def _body(raw: bytes | None) -> dict:
 
 
 def guard_route(app: Any, method: str, parts: list[str], body: bytes | None) -> Any:
-    from ..store import BadRequest, NotFound
+    from ..api.errors import BadRequest, NotFound
     g = get()
     read = method in ("GET", "HEAD")
     if not parts and read:

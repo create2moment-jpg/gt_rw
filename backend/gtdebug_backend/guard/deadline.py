@@ -14,7 +14,7 @@ import time
 from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
-from ..store import StoreError
+from ..api.errors import StoreError
 
 
 class GuardError(StoreError):

@@ -1,0 +1,377 @@
+"""Layer contract (decision 0013, card P0.1): imports point inward only.
+
+Every module of ``gtdebug_backend`` belongs to one layer (longest dotted prefix in ``LAYER``). A module may import its
+own layer and the layers below it, never a layer above:
+
+    api (L0 contracts) < kernel (infra) < data (bundle store) < feature (domain + integration) < app (wiring)
+
+Inside the feature layer every package belongs to a *group* (the future plugin it becomes: ``det3d``, ``sensors``,
+``camera``, ``aeb``, ``diagnostics``, ``integ``). A group may import itself and the groups it declares in
+``GROUP_REQUIRES``, nothing sideways. (Edges inside ``det3d``, e.g. ``analysis`` -> ``explain.common``, are split when
+that group splits into task / model family / analyses: P1.1, Phase 2.)
+
+Known violations are listed in ``ALLOWED`` with the migration card that removes them
+(roadmap/PLUGIN_MIGRATION_PLAN.md). A new violation fails; a fixed one fails too until its entry is deleted, so the
+list only shrinks. A new top-level module must be given a layer here (a deliberate decision, not a default).
+
+The scan reads static imports, ``importlib.import_module("<literal>")`` (relative ones with ``package=__name__`` /
+``__package__``), and the module-name lists in ``STRING_IMPORTS`` (imported by name at run time); lazy imports inside
+functions count.
+It also pins the two cross-package seams: which adapter files import the backend, which backend modules import the
+adapters.
+"""
+from __future__ import annotations
+
+import ast
+import os
+from collections.abc import Iterable, Mapping
+
+import helpers
+
+WS = helpers.WS
+PKG = "gtdebug_backend"
+BACKEND_DIR = os.path.join(WS, "backend", PKG)
+ADAPTERS_DIR = os.path.join(WS, "adapters")
+# Import names of the adapter packages: every adapters/<name>/<package>/__init__.py (derived, cannot drift).
+ADAPTER_PACKAGES = tuple(sorted(
+    pkg for a in (os.listdir(ADAPTERS_DIR) if os.path.isdir(ADAPTERS_DIR) else [])
+    if os.path.isdir(os.path.join(ADAPTERS_DIR, a))
+    for pkg in os.listdir(os.path.join(ADAPTERS_DIR, a))
+    if os.path.isfile(os.path.join(ADAPTERS_DIR, a, pkg, "__init__.py"))))
+
+RANK = {"api": 0, "kernel": 1, "data": 2, "feature": 3, "app": 4}
+
+# Dotted module prefix below gtdebug_backend -> layer. "" is the package root (schema constants, version).
+LAYER: dict[str, str] = {
+    "": "api",
+    "api": "api",
+    # kernel: guard, resources, settings, jobs, hardware, process plumbing
+    "guard": "kernel", "hardware": "kernel", "stages": "kernel", "resources": "kernel", "settings": "kernel",
+    "jobs": "kernel", "codeversion": "kernel", "writer": "kernel", "startup": "kernel", "perf": "kernel",
+    "recorder": "kernel", "layouts": "kernel",
+    # data: the bundle store and what builds directly on it
+    "store": "data", "storage": "data", "sessions": "data", "lineage": "data", "patches": "data",
+    "parallel": "data",
+    # feature: domain analyses, sensors, model family, integration-specific features
+    "profile": "feature", "fov": "feature", "geometry": "feature", "matching": "feature", "hypotheses": "feature",
+    "analysis": "feature", "summary": "feature", "compare": "feature", "tracks": "feature", "explain": "feature",
+    "evidence": "feature", "studies": "feature", "sensors": "feature", "diagnostics": "feature",
+    "radar_scans": "feature", "radar_attrs": "feature", "featuremaps": "feature", "negative_effects": "feature",
+    "aeb": "feature", "refpoints": "feature", "trainprobe": "feature", "training_logs": "feature",
+    "live": "feature", "configs": "feature", "launcher": "feature", "launcher_browse": "feature",
+    "launcher_memory": "feature", "replay_presets": "feature", "mf_bridge": "feature",
+    # app: composition roots that wire everything together
+    "server": "app", "__main__": "app", "ext": "app", "jobs.kinds": "app", "jobs.http": "app",
+}
+
+# Feature packages -> group (the plugin they become, PRODUCT_ARCHITECTURE §4).
+GROUP: dict[str, str] = {
+    **dict.fromkeys(("fov", "geometry"), "camera"),
+    **dict.fromkeys(("sensors", "radar_scans", "radar_attrs"), "sensors"),
+    **dict.fromkeys(("profile", "matching", "hypotheses", "analysis", "summary", "compare", "tracks", "explain",
+                     "evidence", "studies", "trainprobe", "featuremaps", "refpoints", "negative_effects"), "det3d"),
+    "aeb": "aeb",
+    "diagnostics": "diagnostics",
+    **dict.fromkeys(("configs", "launcher", "launcher_browse", "launcher_memory", "replay_presets", "mf_bridge",
+                     "training_logs", "live"), "integ"),
+}
+# group -> groups it may import (its declared `requires`)
+GROUP_REQUIRES: dict[str, set[str]] = {
+    "camera": set(),
+    "sensors": {"camera"},
+    "det3d": {"camera", "sensors"},
+    "aeb": {"det3d", "camera"},
+    "diagnostics": {"det3d", "sensors", "camera"},
+    "integ": set(),
+}
+
+# Modules that import other modules by name from a module-level tuple of strings: {module: variable}.
+STRING_IMPORTS: dict[str, str] = {"settings.registry": "DECLARING_MODULES"}
+
+# (importer module, imported module prefix) -> card that removes it.
+ALLOWED: dict[tuple[str, str], str] = {
+    ("guard", "sensors"): "P1.2 warmer registry",
+    ("resources.persist", "sensors"): "P1.2 warmer registry",
+    ("resources.api", "store"): "P1.7 multi-root store into the data layer",
+    ("store", "profile"): "P4.1 schema namespaces (sparse-query fields leave the store)",
+    ("diagnostics.api", "ext"): "P2.2 extension registry in the kernel",
+    ("diagnostics.checks", "ext"): "P2.2 extension registry in the kernel",
+    ("refpoints.job", "jobs.kinds"): "P1.4 job helpers into jobs.core, kinds by contribution",
+    ("sensors.health", "diagnostics"): "P1.3 sensors <-> diagnostics cycle",
+    ("sensors.track_history", "analysis"): "P1.8 track history and radar groups into det3d",
+    ("sensors.track_history", "hypotheses"): "P1.8 track history and radar groups into det3d",
+    ("sensors.track_history", "matching"): "P1.8 track history and radar groups into det3d",
+    ("radar_attrs.groups", "analysis"): "P1.8 track history and radar groups into det3d",
+    ("launcher", "radar_scans"): "P6.2 launcher command catalogue into integ.ref",
+    ("live.synthetic", "explain"): "P5.4 live server on the plugin interfaces",
+    ("settings.registry", "analysis"): "P2.2 settings declarations from plugin manifests",
+    ("settings.registry", "configs"): "P2.2 settings declarations from plugin manifests",
+    ("settings.registry", "diagnostics"): "P2.2 settings declarations from plugin manifests",
+    ("settings.registry", "ext"): "P2.2 settings declarations from plugin manifests",
+    ("settings.registry", "launcher"): "P2.2 settings declarations from plugin manifests",
+    ("settings.registry", "radar_attrs"): "P2.2 settings declarations from plugin manifests",
+    ("settings.registry", "sensors"): "P2.2 settings declarations from plugin manifests",
+    ("settings.registry", "mf_bridge"): "P2.2 settings declarations from plugin manifests",
+    ("settings.registry", "negative_effects"): "P2.2 settings declarations from plugin manifests",
+    ("settings.registry", "radar_scans"): "P2.2 settings declarations from plugin manifests",
+    ("settings.registry", "refpoints"): "P2.2 settings declarations from plugin manifests",
+    ("settings.registry", "storage"): "P2.2 settings declarations from plugin manifests",
+}
+
+# Adapter files that import gtdebug_backend -> card / reason.
+ADAPTER_IMPORTS_BACKEND: dict[str, str] = {
+    "adapters/capture/gtdebug_capture/probe/index.py": "optional W24 path resolver, guarded by try/except",
+    "adapters/capture/gtdebug_capture/radar_point_filter.py": "shared stdlib rule module; P5.3 (sensor.radar)",
+    "adapters/live/gtdebug_live/hwprofile.py": "shared stdlib hardware policy (kernel); P7.1 installed packages",
+    "adapters/live/gtdebug_live/timing.py": "shared stdlib module; P7.1 installed packages",
+    "adapters/loomy_direct/gtdebug_loomy_direct/cache_io.py": "P6.1 the Loomy reader moves to integ.ref",
+}
+
+# Backend modules that import an adapter package -> card / reason.
+BACKEND_IMPORTS_ADAPTERS: dict[str, str] = {
+    "ext.live": "P5.4 live server on the capture interfaces; P7.1 installed packages",
+    "live": "P5.4 live server on the capture interfaces; P7.1 installed packages",
+    "live.synthetic": "P5.4 live server on the capture interfaces; P7.1 installed packages",
+}
+
+
+# ------------------------------------------------------------------------------------------------ scanner
+
+
+def _py_files(root: str) -> Iterable[str]:
+    for d, dirs, files in os.walk(root):
+        dirs[:] = sorted(x for x in dirs if x not in {"__pycache__", ".venv", "node_modules", ".git"})
+        for f in sorted(files):
+            if f.endswith(".py"):
+                yield os.path.join(d, f)
+
+
+def _module_name(path: str) -> tuple[str, bool]:
+    """Dotted name below gtdebug_backend ('' = root) and whether the file is a package __init__."""
+    rel = os.path.relpath(path, BACKEND_DIR)[:-3].replace(os.sep, ".")
+    if rel == "__init__":
+        return "", True
+    if rel.endswith(".__init__"):
+        return rel[: -len(".__init__")], True
+    return rel, False
+
+
+def _is_module(dotted: str) -> bool:
+    base = os.path.join(BACKEND_DIR, *dotted.split(".")) if dotted else BACKEND_DIR
+    return os.path.isfile(base + ".py") or os.path.isfile(os.path.join(base, "__init__.py"))
+
+
+def imported_modules(source: str, module: str, is_pkg: bool, filename: str = "<src>") -> set[str]:
+    """Absolute dotted names (full, e.g. ``gtdebug_backend.store``) imported by one source file."""
+    tree = ast.parse(source, filename=filename)
+    out: set[str] = set()
+    pkg_parts = [PKG] + ([p for p in module.split(".") if p] if module else [])
+    if not is_pkg:
+        pkg_parts = pkg_parts[:-1]
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            out.update(a.name for a in n.names)
+        elif isinstance(n, ast.ImportFrom):
+            if n.level:
+                base = pkg_parts[: len(pkg_parts) - (n.level - 1)]
+                mod = ".".join(base + ([n.module] if n.module else []))
+            else:
+                mod = n.module or ""
+            out.add(mod)
+            # `from pkg import sub` imports the submodule when it is one
+            for a in n.names:
+                out.add(f"{mod}.{a.name}")
+        elif isinstance(n, ast.Call):
+            f = n.func
+            name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
+            if name == "import_module" and n.args and isinstance(n.args[0], ast.Constant) \
+                    and isinstance(n.args[0].value, str):
+                target = n.args[0].value
+                if not target.startswith("."):
+                    out.add(target)
+                else:  # relative: anchored at package=__name__ (this module) or __package__ (its package)
+                    anchor = next((k.value.id for k in n.keywords if k.arg == "package"
+                                   and isinstance(k.value, ast.Name) and k.value.id in ("__name__", "__package__")),
+                                  None)
+                    if anchor is not None:
+                        here = [PKG] + [p for p in module.split(".") if p] if anchor == "__name__" else pkg_parts
+                        rest = target.lstrip(".")
+                        base = here[: len(here) - (len(target) - len(rest) - 1)]
+                        out.add(".".join(base + ([rest] if rest else [])))
+    return out
+
+
+def string_imports(source: str, variable: str) -> set[str]:
+    """The string constants of a module-level ``variable = (...)`` tuple/list (module names imported at run time)."""
+    for n in ast.parse(source).body:
+        if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == variable for t in n.targets) \
+                and isinstance(n.value, (ast.Tuple, ast.List)):
+            return {e.value for e in n.value.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)}
+    raise AssertionError(f"{variable} not found as a module-level tuple")
+
+
+def layer_of(module: str) -> tuple[str, str] | None:
+    """(matching LAYER prefix, layer) for a dotted module below gtdebug_backend, longest prefix first."""
+    parts = module.split(".") if module else []
+    for i in range(len(parts), -1, -1):
+        prefix = ".".join(parts[:i])
+        if prefix in LAYER and (i > 0 or not module):
+            return prefix, LAYER[prefix]
+    return None
+
+
+def _backend_target(full: str) -> str | None:
+    """The deepest existing gtdebug_backend module named by an import target ('' = root), else None."""
+    if full != PKG and not full.startswith(PKG + "."):
+        return None
+    parts = full.split(".")[1:]
+    while parts and not _is_module(".".join(parts)):
+        parts.pop()
+    return ".".join(parts)
+
+
+def layer_violations(sources: Mapping[str, tuple[str, bool, str]]) -> tuple[set[tuple[str, str]], list[str]]:
+    """For {module: (source, is_pkg, filename)}: the set of (importer, imported prefix) going upwards, and the
+    modules no LAYER prefix covers."""
+    bad: set[tuple[str, str]] = set()
+    unclassified: list[str] = []
+    for module, (src, is_pkg, filename) in sources.items():
+        own = layer_of(module)
+        if own is None:
+            unclassified.append(module or "<root>")
+            continue
+        names = imported_modules(src, module, is_pkg, filename)
+        if module in STRING_IMPORTS:
+            names |= string_imports(src, STRING_IMPORTS[module])
+        for full in names:
+            target = _backend_target(full)
+            if target is None or target == module:
+                continue
+            theirs = layer_of(target)
+            if theirs is None:
+                unclassified.append(target)
+                continue
+            if RANK[theirs[1]] > RANK[own[1]]:
+                bad.add((module, theirs[0]))
+            elif own[1] == theirs[1] == "feature":
+                g_own, g_theirs = GROUP.get(own[0].split(".")[0]), GROUP.get(theirs[0].split(".")[0])
+                if g_own is None or g_theirs is None:
+                    unclassified.append(f"{module if g_own is None else target} (no GROUP)")
+                elif g_own != g_theirs and g_theirs not in GROUP_REQUIRES[g_own]:
+                    bad.add((module, theirs[0]))
+    return bad, sorted(set(unclassified))
+
+
+def _backend_sources() -> dict[str, tuple[str, bool, str]]:
+    out: dict[str, tuple[str, bool, str]] = {}
+    for p in _py_files(BACKEND_DIR):
+        module, is_pkg = _module_name(p)
+        with open(p, encoding="utf-8") as fh:
+            out[module] = (fh.read(), is_pkg, p)
+    return out
+
+
+def _absolute_roots(path: str) -> set[str]:
+    """Top-level names of the absolute imports of a file outside the backend (relative ones stay in its package)."""
+    with open(path, encoding="utf-8") as fh:
+        tree = ast.parse(fh.read(), filename=path)
+    out: set[str] = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            out.update(a.name.split(".")[0] for a in n.names)
+        elif isinstance(n, ast.ImportFrom) and n.level == 0 and n.module:
+            out.add(n.module.split(".")[0])
+        elif isinstance(n, ast.Call):
+            f = n.func
+            name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
+            if name == "import_module" and n.args and isinstance(n.args[0], ast.Constant) \
+                    and isinstance(n.args[0].value, str):
+                out.add(n.args[0].value.split(".")[0])
+    return out
+
+
+# ------------------------------------------------------------------------------------------------ tests
+
+
+def test_every_backend_module_has_a_layer():
+    _, unclassified = layer_violations(_backend_sources())
+    assert unclassified == [], "give these modules a layer in LAYER (tests/backend/test_layers.py)"
+
+
+def test_imports_point_inward_only():
+    bad, _ = layer_violations(_backend_sources())
+    new = sorted(bad - set(ALLOWED))
+    stale = sorted(set(ALLOWED) - bad)
+    assert new == [], "upward imports (importer, imported): move the code down or invert the dependency"
+    assert stale == [], "these violations are gone: delete their ALLOWED entries"
+
+
+def test_an_upward_import_is_caught():
+    """Acceptance of P0.1: the kernel importing a feature package fails."""
+    src = "from __future__ import annotations\nimport gtdebug_backend.explain\n"
+    bad, _ = layer_violations({"guard.limits": (src, False, "limits.py")})
+    assert ("guard.limits", "explain") in bad
+    lazy = "def f():\n    from ..explain import common\n    return common\n"
+    bad, _ = layer_violations({"guard.limits": (lazy, False, "limits.py")})
+    assert ("guard.limits", "explain") in bad
+    dyn = "import importlib\nM = importlib.import_module('gtdebug_backend.studies')\n"
+    bad, _ = layer_violations({"jobs.core": (dyn, False, "core.py")})
+    assert ("jobs.core", "studies") in bad
+
+
+def test_a_sideways_feature_import_is_caught():
+    bad, _ = layer_violations({"aeb.x": ("from ..sensors import points\n", False, "x.py")})
+    assert ("aeb.x", "sensors") in bad
+    ok, _ = layer_violations({"aeb.x": ("from ..evidence import domain\n", False, "x.py")})
+    assert ok == set()
+
+
+def test_names_imported_from_string_lists_count():
+    src = "DECLARING_MODULES = ('gtdebug_backend.analysis', 'gtdebug_backend.resources.config')\n"
+    bad, _ = layer_violations({"settings.registry": (src, False, "registry.py")})
+    assert bad == {("settings.registry", "analysis")}
+
+
+def test_relative_import_module_is_resolved():
+    src = "import importlib\nM = importlib.import_module('..explain', package=__package__)\n"
+    bad, _ = layer_violations({"guard.x": (src, False, "x.py")})
+    assert ("guard.x", "explain") in bad
+
+
+def test_groups_cover_every_feature_package_and_requires_are_known():
+    feature = {p for p, layer in LAYER.items() if layer == "feature"}
+    assert feature == set(GROUP), "every feature package needs a GROUP"
+    assert set(GROUP_REQUIRES) == set(GROUP.values())
+    assert all(r <= set(GROUP_REQUIRES) for r in GROUP_REQUIRES.values())
+
+
+def test_adapter_package_names_are_derived():
+    assert {"gtdebug_capture", "gtdebug_live", "gtdebug_loomy_direct", "perfkit"} <= set(ADAPTER_PACKAGES)
+
+
+def test_downward_and_same_layer_imports_pass():
+    src = "from ..store import Run\nfrom . import common\nfrom .. import SCHEMA_VERSION\nfrom ..api import errors\n"
+    bad, unclassified = layer_violations({"explain.x": (src, False, "x.py")})
+    assert bad == set() and unclassified == []
+
+
+def test_only_known_adapter_files_import_the_backend():
+    found = {}
+    for p in _py_files(ADAPTERS_DIR):
+        rel = os.path.relpath(p, WS).replace(os.sep, "/")
+        if "/tests/" in rel or rel.split("/")[-1].startswith("test_"):
+            continue
+        if PKG in _absolute_roots(p):
+            found[rel] = True
+    assert sorted(set(found) - set(ADAPTER_IMPORTS_BACKEND)) == [], "adapters must not import the backend"
+    assert sorted(set(ADAPTER_IMPORTS_BACKEND) - set(found)) == [], "stale ADAPTER_IMPORTS_BACKEND entries"
+
+
+def test_only_known_backend_modules_import_the_adapters():
+    found = set()
+    for module, (src, is_pkg, filename) in _backend_sources().items():
+        roots = {m.split(".")[0] for m in imported_modules(src, module, is_pkg, filename) if m}
+        if roots & set(ADAPTER_PACKAGES):
+            found.add(module)
+    assert sorted(found - set(BACKEND_IMPORTS_ADAPTERS)) == [], "the backend must not import the adapters"
+    assert sorted(set(BACKEND_IMPORTS_ADAPTERS) - found) == [], "stale BACKEND_IMPORTS_ADAPTERS entries"

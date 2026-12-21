@@ -100,7 +100,7 @@ def live_post(body: dict, url: str | None = None, timeout: float = 2.0) -> dict:
 
 def run(guard: Any, aid: str, payload: dict | None, app: Any = None,
         live: Callable[[dict], dict] | None = None) -> dict:
-    from ..store import BadRequest, NotFound
+    from ..api.errors import BadRequest, NotFound
 
     p = dict(payload or {})
     dry = bool(p.pop("dry_run", False))

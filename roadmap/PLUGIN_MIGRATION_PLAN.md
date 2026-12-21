@@ -17,14 +17,14 @@ unless the card says so.
 
 ## Phase 0: guardrails (no behaviour change)
 
-### P0.1 Layer contract test · Copilot
+### P0.1 Layer contract test · Copilot · ✅ done
 - Add `tests/backend/test_layers.py`: an AST import scan (like `test_aeb_isolation.py`) with a table
   `{module prefix: allowed import prefixes}` for today's code, and an **allowlist of the known violations** listed in
   PRODUCT_ARCHITECTURE §1 (each with the card that removes it). New violations fail; removing one requires deleting its
   allowlist entry (the test fails on stale entries).
 - Acceptance: test passes; adding `import gtdebug_backend.explain` to `guard/limits.py` makes it fail.
 
-### P0.2 Supplier denylist scan · Copilot
+### P0.2 Supplier denylist scan · Copilot · ✅ done
 - `tools/dev/supplier_scan.py` (stdlib): scans tracked files for supplier import names (`xtorch`, `xcontract`, `loomy`,
   `evil`, `xusecases`, `azure_tools`), config-name patterns (`sparse_detection_temporal_`), and fragments from a
   git-ignored local list (`config/supplier_terms.local.txt`, for internal names that must not be committed even in the
@@ -32,24 +32,33 @@ unless the card says so.
   fail yet (it fails per folder once that folder is clean: `--enforce backend/gtdebug_backend/kernel`).
 - Acceptance: unit test with a temp tree; report on the repo matches the inventory order of magnitude.
 
-### P0.3 Plugin API package skeleton · Opus
+### P0.3 Plugin API package skeleton · Opus · ✅ done
 - `backend/gtdebug_backend/api/` (L0): `errors.py` (move `store`'s error types here, re-export from `store` for
   compatibility), `capabilities.py` (the token list from `profile.py` and `studies/core.REQUIREMENTS`), `protocols.py`
   (only the Protocols the next cards need; the rest of §4.2 arrive with their cards), `PLUGIN_API_VERSION = (1, 0)`.
 - Acceptance: no behaviour change; `resources/api`, `settings/api`, `guard/*`, `jobs/core` import errors from `api`
   (removes 4 allowlist entries of P0.1).
+- Done: errors moved (same classes, `store` re-exports; removed 5 entries); `capabilities.py` is the token
+  *registry* (`declare`, `undeclared`), the studies declare their `REQUIREMENTS` into it (model metadata
+  `CAPABILITY_KEYS` stays in `profile.py`: a different concept); `protocols.py` has only `Warmer` (for P1.2).
 
-### P0.4 Exact bundle diff · Opus
+### P0.4 Exact bundle diff · Opus · ✅ done
 - `tools/dev/bundle_diff.py` (stdlib): compares two bundles completely: manifest, every frame JSON, every tensor blob
   and index (bytes and dtype/shape), images by hash; an explicit allowlist of volatile fields (timing, perf, created,
   host, pid, paths) with a reason each. Exit 1 on any other difference, listing the first N per kind.
 - Acceptance: two captures of the same synthetic run are identical; changing one tensor value, one detection or one
   frame field is reported. This is the gate for P3.2 and every P5 card.
+- Done: `VOLATILE` (writer `created`, live `progress.updated` / `frames.jsonl` `t`, `_env/**`, `profile/**`) and
+  `VOLATILE_LINES` (timing lines of `source.notes`); `--ignore-run-id` when the run id is not pinned. Validated with
+  the real `BundleWriter` and a replay of `run_capture`'s end-of-run notes, **not yet with a real model capture**
+  (no torch on the dev box): the first P5 card runs it on two real CPU/A6000 captures and extends the list if needed.
 
-### P0.5 Contract test kit · Opus
+### P0.5 Contract test kit · Opus · ✅ done (backend part)
 - `gtdebug_backend/api/testing.py` and `adapters/capture/gtdebug_capture/api_testing.py`: reusable pytest checks per
   Protocol (`DataSourceContract`, `TapContract` incl. detach bit-identity, `InterventionContract` incl. uninstall
   bit-identity, `FieldCatalogContract`). Grown card by card as each Protocol is introduced.
+- Done: `api/testing.py` with `WarmerContract` (applied to `sensors.warm` in `tests/backend/test_api_package.py`).
+  The capture-side kit arrives with P5.1, when the first capture Protocol exists.
 
 ## Phase 1: untangle the core (no behaviour change)
 
@@ -85,6 +94,17 @@ unless the card says so.
 - The 13 tabs/components that call `createChart` without destroying (attention, queries, tracking, microscope,
   learnedVsTracked, evidence, ext tabs): keep the charts and destroy on re-render and `unmount`, as Overview does.
 - Acceptance: a counting-ResizeObserver test per tab family (pattern: `tests/frontend/test_chart_lifecycle.js`).
+
+### P1.7 Multi-root store into the data layer · Copilot
+- `resources/api.make_multi_root_store` subclasses `Store`; move it to `storage/` (or `store.py`) and let
+  `resources.api` call it through the data layer's public function. Removes the `("resources.api", "store")` entry.
+- Acceptance: the runs-search-path tests unchanged; layer allowlist entry removed.
+
+### P1.8 Track history and radar groups into `det3d` · Copilot + review
+- `sensors/track_history.py` (uses `analysis`, `hypotheses`, `matching`) and `radar_attrs/groups.py` (uses
+  `analysis`) are task-level code living in the sensors group; move them (or the parts that match and score) into
+  the `det3d` group, keeping the sensors group's API. Removes 4 `ALLOWED` entries of `test_layers.py`.
+- Acceptance: Sensor Player and Radar attributes outputs unchanged (existing tests); entries removed.
 
 ## Phase 2: plugin registry and discovery
 

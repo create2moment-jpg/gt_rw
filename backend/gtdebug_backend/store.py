@@ -22,48 +22,12 @@ from collections import OrderedDict
 from typing import Any, Callable
 
 from . import SCHEMA_NAME, SUPPORTED_SCHEMA_MAJOR
+from .api.errors import BadRequest, Forbidden, NotFound, SchemaError, StoreError  # noqa: F401 (re-export)
 from .profile import CODE_SLOT_KINDS, SlotMap, model_profile, profile_problems
 from .resources.registry import ManagedCache, approx_sizeof, registry
 
 # ---------------------------------------------------------------- errors
-
-
-class StoreError(Exception):
-    status = 500
-    code = "internal_error"
-
-    def __init__(self, message: str, details: Any = None):
-        super().__init__(message)
-        self.message = message
-        self.details = details
-
-
-class NotFound(StoreError):
-    status = 404
-    code = "not_found"
-
-
-class BadRequest(StoreError):
-    status = 400
-    code = "bad_request"
-
-
-class Forbidden(StoreError):
-    status = 403
-    code = "forbidden"
-
-
-class SchemaError(StoreError):
-    """A bundle file violates schema v1. `details` is a list of 'path: problem' strings."""
-    status = 422
-    code = "schema_error"
-
-    def __init__(self, source: str, problems: list[str]):
-        shown = problems[:20]
-        more = f" (+{len(problems) - 20} more)" if len(problems) > 20 else ""
-        super().__init__(f"{source}: schema v1 violation: " + "; ".join(shown) + more, problems)
-        self.source = source
-        self.problems = problems
+# Defined in api.errors (L0) so the kernel needs no store import; re-exported here (same classes).
 
 
 # ---------------------------------------------------------------- LRU
@@ -103,7 +67,7 @@ class LRU(ManagedCache):
     def _flight(self) -> Any:
         sf = self._sf
         if sf is None:
-            from .guard.singleflight import SingleFlight  # guard.deadline imports this module's errors
+            from .guard.singleflight import SingleFlight  # lazy: keeps importing the store cheap
             with self._lock:
                 if self._sf is None:
                     self._sf = SingleFlight(timeout_s=SINGLEFLIGHT_TIMEOUT_S)

@@ -130,7 +130,7 @@ Terminal sessions that survive an SSH drop: `commands/70_session.sh` (the tool's
 ### Danger zones (ask before changing; review line by line)
 | Zone | Where | Rule |
 |---|---|---|
-| 1. Capture adapter and model hooks | `adapters/capture/**`, `adapters/live/**`, head replay, surround, `radar_scans/`, the radar point filter | A wrong hook silently changes the model's input or output. Every change needs the bit-identity check: the same CPU synthetic capture before and after must give identical frame JSON and tensors (until `tools/dev/bundle_diff.py` exists, compare the bundles' files byte by byte, excluding timing fields); on the A6000 the same `kept` count and detections (`compare_bundles`). |
+| 1. Capture adapter and model hooks | `adapters/capture/**`, `adapters/live/**`, head replay, surround, `radar_scans/`, the radar point filter | A wrong hook silently changes the model's input or output. Every change needs the bit-identity check: the same CPU synthetic capture before and after must give identical frame JSON and tensors (`python tools/dev/bundle_diff.py <before> <after>`: exit 0 = identical, 1 = differences listed; only the allowlisted `VOLATILE` timing/id fields are ignored); on the A6000 the same `kept` count and detections (`compare_bundles`). |
 | 2. Security-gated bridges | `launcher.py`, `ext/launcher.py`, `mf_bridge/`, `storage/` (trash, slim, empty), `aeb/` jobs, `ext/update.py` | Never loosen path containment, the `is_special` screen, program-identity confirmation (`_require_confirmed`), the launch gate, same-origin checks, the single job slot, or argv handling (never through a shell; user text after `--`). Add a test for every new path or text input. |
 | 3. Jobs, caches, concurrency | `jobs/`, `resources/`, `parallel.py`, `guard/` | Bounded waits only; every cache registered. Deadlocks and leaks only show under load. |
 | 4. Schema and evidence store | `schemas/`, `evidence/` materialisation | A change needs a schema version bump and a compatibility test with an old bundle. |
@@ -152,6 +152,11 @@ assertion, adding a retry or a skip: find the race.
   - everything at once: `uv run python tools/dev/check.py` (lint, types, every pytest suite one by one, and the
     frontend runner in headless Chrome / Chromium / Edge on a free loopback port; `--only-frontend` runs just that,
     `--strict` fails when no browser is found). **Run it green before every commit**: there is no CI yet.
+  - Layers (decision 0013): `tests/backend/test_layers.py` fails on any import from a lower layer into a higher one
+    (api < kernel < data < feature < app) and on adapter↔backend imports outside its allowlist. Never add an
+    allowlist entry to get green: move the code down or invert the dependency. L0 contracts live in
+    `backend/gtdebug_backend/api/` (stdlib only: errors, capability tokens, Protocols, contract kit `api.testing`).
+  - `check.py --supplier-report` prints where supplier names still appear in tracked files (`tools/dev/supplier_scan.py`, report only; `--enforce DIR` there fails per clean folder).
 - **Synthetic fixture runs are cached** (`tests/backend/fixture_cache.py`). Tests must treat them as read-only; use
   `private_copy` to modify one.
 - **Commit gate (pre-commit hook):** reference integrity, no new ruff findings, no new pyrefly errors in staged files.

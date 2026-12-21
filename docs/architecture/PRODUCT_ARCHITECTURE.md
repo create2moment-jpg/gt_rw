@@ -96,6 +96,11 @@ Two runtimes share L0 and parts of L1/L2:
 - **Workbench runtime** (analysis; stdlib + numpy; no torch): backend + frontend.
 - **Capture runtime** (model machine; torch; imported lazily): capture kernel + family taps + integration runtime.
 
+**Enforced today** (`tests/backend/test_layers.py`, P0.1) with the names of the current tree: `api` (L0) <
+`kernel` (L1 infra) < `data` (L1 bundle store, storage, sessions) < `feature` (L2/L3, split into groups `camera`,
+`sensors`, `det3d`, `aeb`, `diagnostics`, `integ` with declared `requires`) < `app` (server, extension and job wiring:
+the composition root that becomes the plugin registry in Phase 2). Known violations are allowlisted with their card.
+
 ## 4. Plugin kinds and their contracts
 
 A plugin is a Python package with a manifest. It *provides* contributions to named **extension points**, *requires*

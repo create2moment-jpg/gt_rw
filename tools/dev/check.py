@@ -6,6 +6,7 @@ From the workspace root, inside the uv environment:
     uv run python tools/dev/check.py --fast     # lint report only
     uv run python tools/dev/check.py --staged   # pre-commit ratchet: no staged file may gain lint findings or type errors
     uv run python tools/dev/check.py --only-frontend   # just the browser test runner (tests/frontend/index.html)
+    uv run python tools/dev/check.py --supplier-report # also print the supplier-name scan summary (never fails the gate)
 
 The default run also runs the frontend suite in headless Chrome/Chromium/Edge when one is found (override with
 --browser PATH or $GT_BROWSER); without a browser it prints "frontend suite skipped: no Chrome" and fails only with --strict.
@@ -238,6 +239,20 @@ def run_frontend(browser: str, py: str) -> bool:
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+def supplier_report() -> None:
+    """Print the supplier-name scan summary. Report only: a failure to scan is printed, never fails the gate."""
+    print("\n=== supplier scan (report only)", flush=True)
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        try:
+            import supplier_scan
+        finally:
+            sys.path.pop(0)
+        supplier_scan.run_scan(WS)
+    except Exception as err:   # report must never break the gate
+        print(f"supplier scan failed: {err}")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--fast", action="store_true", help="lint only")
@@ -246,10 +261,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--only-frontend", action="store_true", help="run only the frontend suite")
     ap.add_argument("--browser", default=os.environ.get("GT_BROWSER"), help="Chrome/Chromium/Edge executable")
     ap.add_argument("--strict", action="store_true", help="fail when the frontend suite cannot run (no browser)")
+    ap.add_argument("--supplier-report", action="store_true",
+                    help="also print the supplier denylist scan summary (report only, never fails; tools/dev/supplier_scan.py)")
     args = ap.parse_args(argv)
     py = sys.executable
     browser = find_browser(args.browser)
     explicit = bool(args.browser)
+
+    if args.supplier_report:
+        supplier_report()
 
     if args.only_frontend:
         decided = frontend_outcome(browser, True, explicit)

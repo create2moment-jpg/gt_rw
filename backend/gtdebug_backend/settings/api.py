@@ -21,7 +21,7 @@ import json
 import weakref
 from typing import Any
 
-from ..store import BadRequest, NotFound
+from ..api.errors import BadRequest, NotFound
 from . import registry as R
 
 

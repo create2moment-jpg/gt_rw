@@ -8,6 +8,7 @@ import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from gtdebug_backend.ext import update as UP
 from gtdebug_backend.store import Forbidden
@@ -54,6 +55,15 @@ class StatusTests(unittest.TestCase):
         _join_background_fetches()
         self.addCleanup(_join_background_fetches)
         UP._fetch.update(at=0.0, error=None, running=False)
+        # The badge's restart flag comes from this test process's own code version (codeversion.status: newest
+        # *.py of the real workspace vs process start). Editing any source file during a test run flips it, so pin it.
+        real = UP.codeversion.status
+
+        def not_stale(*a, **kw) -> dict:
+            return {**real(*a, **kw), "stale": False}
+        pin = mock.patch.object(UP.codeversion, "status", not_stale)
+        pin.start()
+        self.addCleanup(pin.stop)
 
     def test_new_commits_local_changes_and_handle(self):
         (self.up / "b.txt").write_text("2\n")
