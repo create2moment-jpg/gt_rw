@@ -115,7 +115,32 @@ below).
 
 **Vision (one page, for other teams):** [W47_VISION.md](W47_VISION.md)
 
-**Status:** planning only. No code until the restructuring (decision 0013) is finished (owner 2026-12-21).
+**Status (2026-12-21, owner: "proceed with code generation, then merge"):** design done, first code merged.
+* **Built:** module `modules/sensor_state` (facts per labelled object: spine, motion, radar, lidar; store with manifests, workers, CLI contract,
+  plug-ins) and plug-in `modules/sensor_state_loomy` (reads the project's Loomy test data and gt_rw mirrors). 152 + 24 module tests, real-sample
+  numbers checked. Agents and skills for all of gt_rw ([docs/runbooks/AGENTS_AND_SKILLS.md](../docs/runbooks/AGENTS_AND_SKILLS.md)).
+* **Approach (DR-22):** facts computed once per test set on CPU next to the data; evaluations only save predictions with the project's existing
+  saver; both joined by keys. A Loomy dataset with these facts is the end state once the facts are proven.
+* **Documents:** [feature_development/sensor_state_evaluation_platform/](../feature_development/sensor_state_evaluation_platform/README.md):
+  BIG_PICTURE, MODULE_INTERFACE, IMPLEMENTATION_CARDS, TARGET_TRIAL, W36_TO_W47; module `docs/DESIGN.md`, `docs/DECISIONS.md` (DR-01..DR-22).
+
+**Next (cards in IMPLEMENTATION_CARDS.md, in this order):**
+| Card | What | Who |
+|---|---|---|
+| S1.7 | **Target trial** on an A6000 subset (TARGET_TRIAL.md): mirror, build facts, check, save predictions, timing for the full set | owner + Copilot |
+| S1.6 | Data check on 1v5r data (label set, track ids, clock); fill profile `1v5r` | Copilot |
+| S1.1-S1.5 | Facts: camera view, history, lane and direction, scene (time of day, weather), ego motion | Copilot |
+| S2.1-S2.5 | Runs (import saved predictions), matching strict and relaxed, match sets; S2.5 waits for I-4 (which score judges a release) | Opus + Copilot |
+| S3.1-S3.5 | Questions and answers: question files, SQL subset, measures with bootstrap, the 10 starter questions, error budget | Opus + Copilot |
+| S4.1-S4.3 | Hosts: gt_rw plug-in tab (separate process), Model Forensic, Databricks views | Copilot + review |
+| S5 | Take over gt_rw `evidence/` with a parity test | Copilot + review |
+
+**Open points left by part 1b:** mirror reading tested only on a synthetic layout; `--workers` not tested through the CLI; fact-source hash covers
+only the fact module and two helpers; Spark views use `UNION ALL BY NAME` (DECISIONS.md note). gt_rw's full `tools/dev/check.py` not yet run on
+the merged code (the module is outside the product folders).
+
+**Owner questions:** which score judges a 1v5r release (I-4); which reserved interface to detail first (IF-02 suggested); which Copilot variant on
+the target; who may see `split_hash` in shared tools (before IF-16/IF-17).
 
 **Problem.** Today an evaluation gives a score. It does not say which objects, scenes or sensor conditions cost the most, or
 why. Improvement ideas (multi-sweep lidar, future frames, longer training, ...) are therefore chosen by judgement.
