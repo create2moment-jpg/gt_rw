@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from importlib import resources
 from typing import Any
 
 from sensor_state.core.spec import LinkConfig, ReaderSpec
-from sensor_state.readers.loomy.reader import VERSION, LoomyReader
+from sensor_state_loomy.reader import VERSION, LoomyReader
 
 
 @dataclass(frozen=True)
@@ -25,3 +26,10 @@ READER = ReaderSpec(
     factory=_factory,
     params=Params,
 )
+
+# Profiles that come with the plug-in (name -> TOML text); sensor_state adds them to its own when it loads this module.
+PROFILES = {
+    p.name[:-5]: p.read_text(encoding="utf-8")
+    for p in resources.files("sensor_state_loomy").joinpath("profiles").iterdir()
+    if p.name.endswith(".toml")
+}

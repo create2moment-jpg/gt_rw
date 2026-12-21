@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pyarrow.fs as pafs
 import pyarrow.parquet as pq
 
 from sensor_state.readers.synthetic import (
@@ -86,3 +87,96 @@ def lidar_scene() -> SceneRecording:
 
 def reader_of(*scenes: SceneRecording) -> SyntheticReader:
     return SyntheticReader(list(scenes))
+
+
+class GuardedHandler(pafs.FileSystemHandler):
+    """A filesystem (over a local folder) that is not local for the store: it records every call, forbids rename and
+    copy (like object storage without them) and can fail the n-th writing call once (``fail_at``)."""
+
+    WRITING = ("create_dir", "delete_dir", "delete_dir_contents", "delete_file", "open_output_stream",
+               "open_append_stream")
+
+    def __init__(self, fail_at: int | None = None) -> None:
+        self.inner = pafs.LocalFileSystem()
+        self.calls: list[str] = []
+        self.fail_at = fail_at
+        self.n = 0
+
+    def _note(self, name: str) -> None:
+        self.calls.append(name)
+        if name in ("move", "copy_file"):
+            raise AssertionError(f"{name} is not allowed on this filesystem")
+        if name in self.WRITING:
+            self.n += 1
+            if self.n == self.fail_at:
+                raise OSError(f"injected failure at writing call {self.n} ({name})")
+
+    def get_type_name(self):
+        return "guarded"
+
+    def normalize_path(self, path):
+        return path
+
+    def equals(self, other):
+        return other is self
+
+    def get_file_info(self, paths):
+        return self.inner.get_file_info(paths)
+
+    def get_file_info_selector(self, selector):
+        return self.inner.get_file_info(selector)
+
+    def create_dir(self, path, recursive):
+        self._note("create_dir")
+        self.inner.create_dir(path, recursive=recursive)
+
+    def delete_dir(self, path):
+        self._note("delete_dir")
+        self.inner.delete_dir(path)
+
+    def delete_dir_contents(self, path, missing_dir_ok=False):
+        self._note("delete_dir_contents")
+        self.inner.delete_dir_contents(path, missing_dir_ok=missing_dir_ok)
+
+    def delete_root_dir_contents(self):
+        raise AssertionError("not allowed")
+
+    def delete_file(self, path):
+        self._note("delete_file")
+        self.inner.delete_file(path)
+
+    def move(self, src, dest):
+        self._note("move")
+
+    def copy_file(self, src, dest):
+        self._note("copy_file")
+
+    def open_input_stream(self, path):
+        return self.inner.open_input_stream(path)
+
+    def open_input_file(self, path):
+        return self.inner.open_input_file(path)
+
+    def open_output_stream(self, path, metadata):
+        self._note("open_output_stream")
+        return self.inner.open_output_stream(path, metadata=metadata)
+
+    def open_append_stream(self, path, metadata):
+        self._note("open_append_stream")
+        return self.inner.open_append_stream(path, metadata=metadata)
+
+
+def register_guarded(scheme: str, root: Path, handler: GuardedHandler):
+    """Make ``<scheme>://anything`` mean the folder ``root`` seen through ``handler``."""
+    from sensor_state.store import register_scheme
+
+    register_scheme(scheme, lambda uri: (pafs.PyFileSystem(handler), Path(root).as_posix()))
+
+
+def tree(root: Path) -> dict[str, bytes]:
+    """Every file under ``root`` (and its sibling work folders) with its bytes."""
+    out = {}
+    for base in (root, *root.parent.glob(root.name + ".*")):
+        if base.is_dir():
+            out.update({p.relative_to(root.parent).as_posix(): p.read_bytes() for p in base.rglob("*") if p.is_file()})
+    return out

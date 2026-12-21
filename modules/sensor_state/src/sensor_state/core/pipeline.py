@@ -10,6 +10,7 @@ from typing import Any
 
 from sensor_state.core.errors import DuplicateKeyError, Problem
 from sensor_state.core.model import PointSet, RecordingData, RecordingInfo
+from sensor_state.core.redact import safe_error
 from sensor_state.core.spec import Columns, FactSpec
 from sensor_state.ports import BuildSession, DatasetReader
 
@@ -85,12 +86,15 @@ def run(
             data = load_recording(reader, info, report)
             report.seconds["load_recording"] += time.perf_counter() - t0
         except Exception as exc:
-            report.problems.append(Problem("LOAD_FAILED", where, f"{type(exc).__name__}: {exc}"))
+            report.problems.append(Problem("LOAD_FAILED", where, safe_error(exc)))
             report.skipped_recordings.append(info.recording_key)
             for spec in todo:
                 report.failed[spec.name].append(info.recording_key)
             continue
         report.frames += len(data.frames)
+        issues = getattr(reader, "data_issues", None)  # optional: things the reader had to leave out or change
+        for code, text in (issues(info.recording_key) if issues else []):
+            report.problems.append(Problem(code, where, text))
         results: dict[str, Columns] = {}
         for spec in todo:
             inputs: dict[str, Columns] = {}
@@ -111,16 +115,17 @@ def run(
             try:
                 cols = spec.compute(data, inputs, params[spec.name])
                 _check_columns(spec, cols)
+                prepared = session.prepare(spec, cols)  # a wrong type is a problem of this group, not a stop
             except DuplicateKeyError:
                 raise
             except Exception as exc:
                 report.failed[spec.name].append(info.recording_key)
-                report.problems.append(Problem("GROUP_FAILED", f"{where}, {spec.name}", f"{type(exc).__name__}: {exc}"))
+                report.problems.append(Problem("GROUP_FAILED", f"{where}, {spec.name}", safe_error(exc)))
                 continue
             finally:
                 report.seconds[f"fact:{spec.name}"] += time.perf_counter() - t0
             results[spec.name] = cols
-            session.append(spec, info.recording_key, cols)
+            session.append(spec, info.recording_key, prepared)
         if progress:
             progress(
                 {

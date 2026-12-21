@@ -36,7 +36,9 @@ def summarise_text(values: Sequence[Any], unknown_tokens: Sequence[str]) -> str 
 
 
 def summarise_yes_no(values: Sequence[Any]) -> str | None:
-    distinct = {bool(v) for v in values if v is not None}
+    """Only real booleans (and the texts 'true' and 'false') count; any other value is unknown."""
+    distinct = {v if isinstance(v, bool) else v.lower() == "true" for v in values
+                if isinstance(v, bool) or (isinstance(v, str) and v.lower() in ("true", "false"))}
     if not distinct:
         return None
     return MIXED if len(distinct) > 1 else ("yes" if True in distinct else "no")

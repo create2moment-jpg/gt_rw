@@ -35,18 +35,28 @@ class DatasetReader(Protocol):
 
     def calibration(self, recording_key: str) -> Calibration: ...
 
+    # Optional: ``data_issues(recording_key) -> list[tuple[str, str]]`` (code, plain text) for labels or samples the
+    # reader had to leave out or change. The build reports them as problems; it is called after the labels were read.
+
 
 class BuildSession(Protocol):
     """One build into a temporary place. Nothing is visible as a finished store before ``commit``."""
 
-    def reuse(self, group: str) -> None:
-        """Take the group's table unchanged from the previous store."""
+    build_id: str
+    notes: list[tuple[str, str]]  # (code, text) of things to report, e.g. a lock that was taken over
+
+    def reuse(self, group: str) -> str:
+        """Take the group's table unchanged from the previous store; returns its path for the manifest.
+        A versioned store points to the earlier file, a swapped store copies it."""
 
     def open(self, spec: FactSpec) -> None:
         """Create the group's table (also when no row follows)."""
 
-    def append(self, spec: FactSpec, recording_key: str, columns: Columns) -> None:
-        """Add the rows of one recording to the group's table."""
+    def prepare(self, spec: FactSpec, columns: Columns) -> Any:
+        """Check and convert the rows of one recording (wrong types raise here). Non-finite numbers become unknown."""
+
+    def append(self, spec: FactSpec, recording_key: str, prepared: Any) -> None:
+        """Add the prepared rows of one recording to the group's table."""
 
     def read_previous(self, group: str, recording_key: str) -> Columns | None:
         """Rows of one recording from the previous store, or None when it has none."""
@@ -57,7 +67,7 @@ class BuildSession(Protocol):
     def abort(self) -> None: ...
 
     def stats(self) -> Mapping[str, Mapping[str, Any]]:
-        """Per written group: rows, sha256 (after close), share of unknown per column."""
+        """Per written group: path, rows, sha256 (after close), share of unknown per column."""
 
 
 class FactStore(Protocol):
@@ -68,6 +78,9 @@ class FactStore(Protocol):
         """The group's file exists and has the size/hash noted in the manifest entry."""
 
     def begin(self) -> BuildSession: ...
+
+    def describe(self) -> Mapping[str, Any]:
+        """Redacted location, commit strategy, table format and its options, as written to the manifest."""
 
 
 __all__ = ["BuildSession", "DatasetReader", "FactStore", "Mapping"]

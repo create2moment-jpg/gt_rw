@@ -7,7 +7,7 @@ Python interface (same names, inputs and results as the command line, see ``docs
 from __future__ import annotations
 
 __version__ = "0.1.0"
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "1.1"
 
 from sensor_state.app import build, doctor, list_contents, schema, show_config, validate  # noqa: E402
 from sensor_state.core.errors import Problem, Result  # noqa: E402

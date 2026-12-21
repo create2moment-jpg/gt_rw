@@ -1,7 +1,9 @@
 """Fact group `object_radar`: radar evidence inside each label box.
 
 Two counts: points as counted today, and points moved with the object. A radar point is older than the label time by
-`-dt_s`; moving it by `-v * dt_s` puts it where the object was when the point was measured, with `v` the object's speed
+`-(offset + dt_s)` (offset: radar sample time minus label time); moving it with the object's speed over that time
+puts it where the object was when the point was measured, after the points were brought from the car's axes at the
+sample time into those at the label time (ego speed and yaw rate), with `v` the object's speed
 from the track. Both counts use the same margin.
 """
 
@@ -13,7 +15,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from sensor_state.core.model import PointSet, RecordingData
+from sensor_state.core.model import EgoState, PointSet, RecordingData
 from sensor_state.core.spec import Columns, FactSpec
 from sensor_state.facts._common import (
     STATUS_NO_SENSOR,
@@ -34,17 +36,26 @@ class Params:
     min_points_speed: int = 2  # radar speed difference needs at least this many points
 
 
-def _inside(ps: PointSet, cx: float, cy: float, length: float, width: float, yaw: float, margin: float,
-            dx: float = 0.0, dy: float = 0.0) -> np.ndarray:
-    """Indices of points inside the enlarged box; the points are shifted by (dx, dy) * -dt_s first when given."""
-    c = ps.columns
-    x, y = c["x_m"], c["y_m"]
-    if dx or dy:
-        x, y = x - dx * c["dt_s"], y - dy * c["dt_s"]
+def _inside(x: np.ndarray, y: np.ndarray, cx: float, cy: float, length: float, width: float, yaw: float,
+            margin: float) -> np.ndarray:
+    """Indices of the points inside the enlarged box."""
     reach = math.hypot(length, width) / 2 + 2 * margin
     near = np.flatnonzero((np.abs(x - cx) < reach) & (np.abs(y - cy) < reach))
     u, v = box_coordinates(x[near], y[near], cx, cy, yaw)
     return near[(np.abs(u) <= length / 2 + margin) & (np.abs(v) <= width / 2 + margin)]
+
+
+def _at_label_time(c: Mapping[str, np.ndarray], offset_s: float, ego: EgoState | None) -> tuple[np.ndarray, np.ndarray]:
+    """Points in the car's axes at the label time. They are given in the car's axes at the radar sample time, which
+    is ``offset_s`` after the label time; the car moved (speed, yaw rate) in between. Without an ego sample the
+    points are taken as they are."""
+    x, y = c["x_m"], c["y_m"]
+    if ego is None or offset_s == 0.0:
+        return x, y
+    back = -offset_s  # label time minus sample time
+    psi = math.radians(ego.yaw_rate_deg_s) * back
+    xs = x - ego.speed_m_s * back
+    return math.cos(psi) * xs + math.sin(psi) * y, -math.sin(psi) * xs + math.cos(psi) * y
 
 
 def compute(data: RecordingData, inputs: Mapping[str, Columns], params: Params) -> Columns:
@@ -63,13 +74,16 @@ def compute(data: RecordingData, inputs: Mapping[str, Columns], params: Params) 
             continue
         cx, cy, _ = b.center
         length, width, _ = b.size
-        idx = _inside(ps, cx, cy, length, width, b.yaw_rad, params.margin_m)
         c = ps.columns
+        idx = _inside(c["x_m"], c["y_m"], cx, cy, length, width, b.yaw_rad, params.margin_m)
+        frame = data.frames[fi]
+        offset_s = (frame.offsets_ms.get("radar") or 0.0) / 1e3  # radar sample time minus label time
+        age_s = offset_s + c["dt_s"]  # time of each point minus label time (negative: older)
         cols["radar_points"][row] = int(idx.size)
         cols["radar_scans"][row] = len(np.unique(np.stack([c["sensor_id"][idx], c["dt_s"][idx]], axis=1), axis=0))
         cols["radar_sensors"][row] = len(np.unique(c["sensor_id"][idx]))
         if idx.size:
-            cols["radar_newest_age_ms"][row] = float(-np.max(c["dt_s"][idx]) * 1000.0)
+            cols["radar_newest_age_ms"][row] = float(-np.max(age_s[idx]) * 1000.0)
             cols["radar_rcs_mean_dbsm"][row] = float(np.mean(c["rcs_dbsm"][idx]))
             cols["radar_snr_mean"][row] = float(np.mean(c["snr"][idx]))
         vx, vy = motion["vx_m_s"][row], motion["vy_m_s"][row]
@@ -77,7 +91,9 @@ def compute(data: RecordingData, inputs: Mapping[str, Columns], params: Params) 
             cols["radar_status"][row] = STATUS_NO_TRACK
             continue
         cols["radar_status"][row] = STATUS_OK
-        cols["radar_points_moved"][row] = int(_inside(ps, cx, cy, length, width, b.yaw_rad, params.margin_m, vx, vy).size)
+        px, py = _at_label_time(c, offset_s, frame.ego)
+        moved = _inside(px - vx * age_s, py - vy * age_s, cx, cy, length, width, b.yaw_rad, params.margin_m)
+        cols["radar_points_moved"][row] = int(moved.size)
         dist = math.hypot(cx, cy)
         if idx.size >= params.min_points_speed and dist > 0:
             expected = (vx * cx + vy * cy) / dist
@@ -90,7 +106,7 @@ _NEED = "no radar sample"
 
 SPEC = FactSpec(
     name="object_radar",
-    version=1,
+    version=2,
     level="object",
     description="Radar evidence per object: points as counted, points moved with the object, scans, radars, age.",
     needs=("object", "object_motion"),
@@ -104,7 +120,7 @@ SPEC = FactSpec(
         col("radar_points_moved", "int", "count", "old points shifted with the object; same margin for both counts", f"{_NEED}, or no speed from the track", _R, "B"),
         col("radar_scans", "int", "count", "different (radar, time) groups among the points", _NEED, _R),
         col("radar_sensors", "int", "count", "different radar units among the points", _NEED, _R),
-        col("radar_newest_age_ms", "real", "ms", "age of the newest point before the radar sample time", f"{_NEED}, or no point in the box", _R),
+        col("radar_newest_age_ms", "real", "ms", "age of the newest point before the label time (radar sample offset included)", f"{_NEED}, or no point in the box", _R),
         col("radar_rcs_mean_dbsm", "real", "dBsm", "mean radar cross section of the points", f"{_NEED}, or no point in the box", _R),
         col("radar_snr_mean", "real", "unit to be asked", "mean signal to noise (unit open, I-1)", f"{_NEED}, or no point in the box", _R),
         col("radar_speed_diff_m_s", "real", "m/s", "measured minus expected speed along the line of sight", "too few points, or no speed from the track", _R, "B"),

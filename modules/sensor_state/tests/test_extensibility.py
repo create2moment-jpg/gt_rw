@@ -116,9 +116,9 @@ def test_cycle_gives_exit_2_from_build(tmp_path):
 
 
 def test_readers_are_chosen_by_name():
-    assert {"loomy", "synthetic"} <= set(readers.discover())
-    res = sensor_state.build(out="unused", reader="loomi", data="x")
-    assert res.exit_code == 2 and "closest: 'loomy'" in res.problems[0].text
+    assert {"synthetic"} <= set(readers.discover())
+    res = sensor_state.build(out="unused", reader="synthetik", data="x")
+    assert res.exit_code == 2 and "closest: 'synthetic'" in res.problems[0].text
     assert sensor_state.build(out="unused").problems[0].text.startswith("no reader chosen")
 
 

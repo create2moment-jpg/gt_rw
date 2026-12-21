@@ -57,7 +57,9 @@ def test_matches_the_trial(store):
     rows = [{**r, "radar_generation": gen[r["recording_key"]]} for r in joined(store, "object_motion")]
     radar = {r["object_key"]: r for r in joined(store, "object_radar")}
     rows = [{**r, **radar[r["object_key"]]} for r in rows]
-    assert _sum(rows, "gen5", lo=5) == (61, 2119, 4260)
-    assert _sum(rows, "gen7", lo=5) == (20, 1245, 2834)
-    assert _sum(rows, "gen5", hi=0.5) == (23, 1633, 1635)
-    assert _sum(rows, "gen7", hi=0.5) == (86, 11295, 11374)
+    # Counts as in the trial. The moved counts were 4260, 2834, 1635 and 11374 until object_radar version 2, which measures
+    # the shift and the age from the radar sample time and compensates the ego motion up to the label time (+0.7 % in total).
+    assert _sum(rows, "gen5", lo=5) == (61, 2119, 4313)
+    assert _sum(rows, "gen7", lo=5) == (20, 1245, 2830)
+    assert _sum(rows, "gen5", hi=0.5) == (23, 1633, 1649)
+    assert _sum(rows, "gen7", hi=0.5) == (86, 11295, 11265)

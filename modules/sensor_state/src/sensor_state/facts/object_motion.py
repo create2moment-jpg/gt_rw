@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -27,6 +28,11 @@ from sensor_state.facts._common import (
 )
 
 _NOT_BUILT = "not calculated yet"
+
+
+@dataclass(frozen=True)
+class Params:
+    max_gap_s: float = 1.5  # neighbouring labels of a track further apart than this give no speed (labels are ~0.5 s apart)
 
 
 def compute(data: RecordingData, inputs: Mapping[str, Columns], params: Any) -> Columns:
@@ -58,6 +64,8 @@ def compute(data: RecordingData, inputs: Mapping[str, Columns], params: Any) -> 
             if b[0] <= a[0]:
                 continue  # one frame only: no speed
             dt = (b[0] - a[0]) / 1e9
+            if dt > params.max_gap_s:
+                continue  # a hole in the track: status stays no_track
             wx, wy = (b[2] - a[2]) / dt
             rot = data.frames[fi].ego.rotation  # type: ignore[union-attr]
             vx = float(rot[0, 0] * wx + rot[1, 0] * wy)
@@ -75,15 +83,16 @@ _PATH = "path the car really drove"
 
 SPEC = FactSpec(
     name="object_motion",
-    version=1,
+    version=2,
     level="object",
     description="Speed and turn rate of each object from its track. Lane, path and direction are not calculated yet.",
     needs=("object",),
+    params=Params,
     compute=compute,
     sensors=("ego",),
     columns=(
         object_key_col(),
-        status_col("motion_status", "reason for an empty speed"),
+        status_col("motion_status", "reason for an empty speed (no_track also when the neighbouring labels are further apart than max_gap_s)"),
         col("vx_m_s", "real", "m/s", "speed over ground from the track, forward in car directions", "no track, one frame only, no ego sample", _TR, "B"),
         col("vy_m_s", "real", "m/s", "same, left", "same", _TR, "B"),
         col("speed_m_s", "real", "m/s", "length of (vx, vy)", "same", _TR, "B"),

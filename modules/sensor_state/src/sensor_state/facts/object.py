@@ -14,7 +14,8 @@ from sensor_state.facts._common import col, iter_objects, object_keys
 
 @dataclass(frozen=True)
 class Params:
-    unknown_label_kinds: list[str] = field(default_factory=lambda: ["auto"])  # occlusion is not trusted for these
+    unknown_label_kinds: list[str] = field(default_factory=lambda: ["auto"])  # these label kinds have placeholder values
+    unknown_label_fields: list[str] = field(default_factory=lambda: ["occlusion", "truncation"])  # ... in these fields
     light_values: list[str] = field(default_factory=lambda: ["On", "Off"])  # any other light value is unknown
 
 
@@ -23,7 +24,9 @@ def compute(data: RecordingData, inputs: Mapping[str, Columns], params: Params) 
     cols: Columns = {n: [] for n in names}
     frame_keys = [keys.frame_key(data.recording_key, f.frame_time_ns) for f in data.frames]
     object_keys_ = object_keys(data)  # stops on duplicates
-    hide_occlusion = data.info.label_kind in params.unknown_label_kinds
+    placeholder = data.info.label_kind in params.unknown_label_kinds
+    hide_occlusion = placeholder and "occlusion" in params.unknown_label_fields
+    hide_truncation = placeholder and "truncation" in params.unknown_label_fields
 
     def light(v: str | None) -> str | None:
         return v if v in params.light_values else None
@@ -36,7 +39,7 @@ def compute(data: RecordingData, inputs: Mapping[str, Columns], params: Params) 
             "frame_key": frame_keys[fi],
             "recording_key": data.recording_key,
             "track_key": keys.track_key(data.recording_key, b.track_id) if has_track and b.kind == "object" else None,
-            "key_source": "track" if has_track else "instance",
+            "key_source": "track" if has_track and b.kind == "object" else "instance",
             "kind": b.kind,
             "class": b.label_class,
             "source_class": b.source_class,
@@ -52,7 +55,7 @@ def compute(data: RecordingData, inputs: Mapping[str, Columns], params: Params) 
             "label_vx_m_s": b.velocity[0] if b.velocity else None,
             "label_vy_m_s": b.velocity[1] if b.velocity else None,
             "label_occlusion": None if hide_occlusion else b.occlusion,
-            "label_truncation": b.truncation,
+            "label_truncation": None if hide_truncation else b.truncation,
             "brake_light": light(b.brake_light),
             "turn_left": light(b.turn_left),
             "turn_right": light(b.turn_right),
@@ -68,7 +71,7 @@ _LIGHT = "On, Off; `Unsure`, `NotSet` and anything else are unknown"
 
 SPEC = FactSpec(
     name="object",
-    version=1,
+    version=2,
     level="object",
     description="One row per label box (objects and ignore regions) with its place, size and label attributes.",
     params=Params,
@@ -78,7 +81,7 @@ SPEC = FactSpec(
         col("frame_key", "text", "", "frame", "never empty", "derived"),
         col("recording_key", "text", "", "recording", "never empty", "dataset"),
         col("track_key", "text", "", "track", "no track id, or an ignore region", _LBL),
-        col("key_source", "text", "", "track, instance: which id the object key was made from", "never empty", "derived"),
+        col("key_source", "text", "", "track, instance: which id the object key was made from (instance when track_key is empty)", "never empty", "derived"),
         col("kind", "text", "", "object, ignore", "never empty", _LBL),
         col("class", "text", "", "class of the label set", "label has none", _LBL),
         col("source_class", "text", "", "original name, e.g. Van", "label has none", _LBL),
@@ -93,8 +96,8 @@ SPEC = FactSpec(
         col("bearing_deg", "real", "deg", "0 = ahead, left positive", "never empty", "derived"),
         col("label_vx_m_s", "real", "m/s", "speed in the label, forward", "the label has no speed", _LBL),
         col("label_vy_m_s", "real", "m/s", "speed in the label, left", "the label has no speed", _LBL),
-        col("label_occlusion", "real", "", "0-1", "label has none; always unknown for automatic labels", _LBL, "B"),
-        col("label_truncation", "real", "", "0-1", "label has none", _LBL),
+        col("label_occlusion", "real", "", "0-1", "label has none; unknown for automatic labels (placeholder)", _LBL, "B"),
+        col("label_truncation", "real", "", "0-1", "label has none; unknown for automatic labels (placeholder)", _LBL, "B"),
         col("brake_light", "text", "", _LIGHT, "label says unsure or has none", _LBL),
         col("turn_left", "text", "", _LIGHT, "label says unsure or has none", _LBL),
         col("turn_right", "text", "", _LIGHT, "label says unsure or has none", _LBL),

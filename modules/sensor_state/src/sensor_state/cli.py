@@ -59,7 +59,7 @@ def parser() -> argparse.ArgumentParser:
     _config_args(b)
     b.add_argument("--reader", help="dataset reader (see `list`)")
     b.add_argument("--data", help="dataset folder (or scene name for the synthetic reader)")
-    b.add_argument("--out", required=True, help="store folder")
+    b.add_argument("--out", help="store: folder or URI (default: store.location of the config)")
     b.add_argument("--dry-run", dest="dry_run", action="store_true", help="show the plan as JSON, write nothing")
     b.add_argument("--progress", action="store_true", help="one JSON line per recording on standard error")
 

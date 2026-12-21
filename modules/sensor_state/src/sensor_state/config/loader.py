@@ -1,6 +1,6 @@
 """Layered configuration: code defaults < default.toml < profile < user file < ``--set`` values.
 
-Sections: ``build``, ``link``, ``profile``, ``facts.<group>``, ``reader.<name>``. The app tells the loader which
+Sections: ``build``, ``link``, ``profile``, ``store``, ``store.<format>``, ``facts.<group>``, ``reader.<name>``. The app tells the loader which
 fact groups and readers exist and the dataclass of each one's parameters; the loader checks every key and type and
 names the layer, the key and the closest valid key in each error.
 """
@@ -34,15 +34,71 @@ class BuildSection:
 
 
 @dataclass(frozen=True)
+class PluginsSection:
+    modules: list[str] = field(default_factory=list)  # importable plug-in modules (readers, fact groups, profiles)
+
+
+@dataclass(frozen=True)
+class StoreSection:
+    location: str = ""
+    commit: str = "auto"
+    format: str = "parquet"
+    keep_builds: int = 1
+    lock_timeout_s: int = 3600
+
+
+@dataclass(frozen=True)
 class ProfileSection:
     description: str = ""
 
 
-FIXED_SECTIONS: dict[str, type] = {"build": BuildSection, "link": LinkConfig, "profile": ProfileSection}
+FIXED_SECTIONS: dict[str, type] = {"build": BuildSection, "link": LinkConfig, "profile": ProfileSection,
+                                   "store": StoreSection, "plugins": PluginsSection}
+
+# Login never comes from a config file: such a key in [store] or [store.<format>] is refused.
+_SECRET_WORDS = ("password", "secret", "token", "key", "sas", "credential")
+
+
+def _check_no_secret(origin: str, section: str, key: str) -> None:
+    if key != "keep_builds" and any(w in key.lower() for w in _SECRET_WORDS):
+        raise ConfigError(
+            f"{origin}: '{section}.{key}' looks like a credential. Credentials are never read from config files: "
+            "log in through the environment or the machine identity, as pyarrow does it"
+        )
+
+
+_PLUGIN_PROFILES: dict[str, str] = {}
+
+
+def register_profile(name: str, toml_text: str) -> None:
+    """A profile that comes with a plug-in (it may not take the name of a packaged profile)."""
+    packaged = {p.name[:-5] for p in resources.files("sensor_state.config").joinpath("profiles").iterdir() if p.name.endswith(".toml")}
+    if name in {n for n in packaged} or (name in _PLUGIN_PROFILES and _PLUGIN_PROFILES[name] != toml_text):
+        raise ConfigError(f"profile '{name}' is defined twice")
+    _PLUGIN_PROFILES[name] = toml_text
 
 
 def packaged_profiles() -> list[str]:
-    return sorted(p.name[:-5] for p in resources.files("sensor_state.config").joinpath("profiles").iterdir() if p.name.endswith(".toml"))
+    own = (p.name[:-5] for p in resources.files("sensor_state.config").joinpath("profiles").iterdir() if p.name.endswith(".toml"))
+    return sorted({*own, *_PLUGIN_PROFILES})
+
+
+def plugin_modules(user_file: str | Path | None = None, sets: Sequence[str] = ()) -> list[str]:
+    """``plugins.modules`` from the user file and ``--set``, read before the rest of the config (the plug-ins add
+    sections to it). Profiles cannot name plug-ins: they come from the plug-ins."""
+    names: list[str] = []
+    if user_file and Path(user_file).is_file():
+        try:
+            doc = tomllib.loads(Path(user_file).read_text(encoding="utf-8"))
+        except tomllib.TOMLDecodeError:
+            doc = {}  # reported by load()
+        value = (doc.get("plugins") or {}).get("modules") if isinstance(doc.get("plugins"), Mapping) else None
+        names += [v for v in value or [] if isinstance(v, str)] if isinstance(value, list) else []
+    for text in sets:
+        section, key, value = _parse_set(text)
+        if (section, key) == ("plugins", "modules") and isinstance(value, list):
+            names = [v for v in value if isinstance(v, str)]
+    return names
 
 
 def _defaults(cls: type) -> dict[str, Any]:
@@ -95,7 +151,9 @@ class Effective:
         return {"values": self.values, "origins": self.origins}
 
     def hash(self) -> str:
-        return hashlib.sha256(json.dumps(self.values, sort_keys=True).encode()).hexdigest()[:16]
+        """Of the values that change facts; where and how the tables are stored does not (see the manifest)."""
+        shown = {k: v for k, v in self.values.items() if k != "store" and not k.startswith("store.")}
+        return hashlib.sha256(json.dumps(shown, sort_keys=True).encode()).hexdigest()[:16]
 
 
 def _closest(name: str, valid: Iterable[str]) -> str:
@@ -107,7 +165,12 @@ def _flatten(doc: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     """TOML tables -> {section name: {key: value}}; `facts` and `reader` hold one table per name."""
     out: dict[str, dict[str, Any]] = {}
     for top, body in doc.items():
-        if top in ("facts", "reader") and isinstance(body, Mapping):
+        if top == "store" and isinstance(body, Mapping):  # [store.parquet] is the section of one table format
+            out["store"] = {k: v for k, v in body.items() if not isinstance(v, Mapping)}
+            for name, table in body.items():
+                if isinstance(table, Mapping):
+                    out[f"store.{name}"] = dict(table)
+        elif top in ("facts", "reader") and isinstance(body, Mapping):
             for name, table in body.items():
                 out[f"{top}.{name}"] = dict(table) if isinstance(table, Mapping) else table
         else:
@@ -119,7 +182,10 @@ def _apply(values: dict[str, dict[str, Any]], origins: dict[str, dict[str, str]]
            layer: Mapping[str, Mapping[str, Any]], origin: str, lenient: bool = False) -> None:
     """``lenient``: sections of fact groups or readers that are not installed are skipped (packaged defaults only)."""
     for section, table in layer.items():
-        if lenient and section not in classes and section.split(".")[0] in ("facts", "reader"):
+        if section == "store" or section.startswith("store."):
+            for key in table if isinstance(table, Mapping) else ():
+                _check_no_secret(origin, section, key)
+        if lenient and section not in classes and section.split(".")[0] in ("facts", "reader", "store"):
             continue
         if section not in classes:
             raise ConfigError(f"{origin}: unknown section '{section}'{_closest(section, classes)}")
@@ -161,10 +227,13 @@ def load(
     layers: list[tuple[str, str]] = [("default.toml", pkg.joinpath("default.toml").read_text(encoding="utf-8"))]
     if profile:
         path = pkg.joinpath("profiles", f"{profile}.toml")
-        if not path.is_file():
+        if path.is_file():
+            layers.append((f"profile:{profile}", path.read_text(encoding="utf-8")))
+        elif profile in _PLUGIN_PROFILES:
+            layers.append((f"profile:{profile}", _PLUGIN_PROFILES[profile]))
+        else:
             raise ConfigError(f"unknown profile '{profile}'{_closest(profile, packaged_profiles())}; "
                               f"available: {', '.join(packaged_profiles())}")
-        layers.append((f"profile:{profile}", path.read_text(encoding="utf-8")))
     if user_file:
         p = Path(user_file)
         if not p.is_file():

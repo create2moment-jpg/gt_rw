@@ -28,7 +28,7 @@ def discover() -> dict[str, FactSpec]:
     found: dict[str, FactSpec] = {}
 
     def add(spec: FactSpec, origin: str) -> None:
-        if spec.name in found:
+        if spec.name in found and found[spec.name] is not spec:
             raise ValueError(f"fact group '{spec.name}' defined twice ({origin})")
         found[spec.name] = spec
 

@@ -28,6 +28,19 @@ parameter or the version of one fact group computes only that group and the grou
 
 The same commands exist as Python functions (`sensor_state.build(...)`, ...) and return a `Result`.
 
+## Where the store is
+
+`--out` (or `store.location` in a config file) is a folder or a URI such as `file:///data/ss/v1`,
+`abfs://container@account.dfs.core.windows.net/ss/v1` or `s3://bucket/ss/v1`, opened with `pyarrow.fs`. `list`,
+`validate` and `--dry-run` work on every location. Choose with `[store]` (see `config/default.toml`):
+
+* `commit = "auto"`: `swap` for a local folder (fixed paths `facts/<group>.parquet`, built aside and renamed), `versioned`
+  for any other location (each build in `builds/<build_id>/`, `manifest.json` written last, `keep_builds` older builds
+  kept, unchanged groups are not copied).
+* `format = "parquet"`, options in `[store.parquet]` (`compression`, `compression_level`, `row_group_rows`).
+* No credentials in config files (such a key is refused). Log in through the environment or the machine identity, as
+  pyarrow does; the user info and query string of a URI are never printed or stored.
+
 ## Privacy
 
 No position on earth, street, city, vehicle number or recording name is read or stored. Metadata comes from an

@@ -1,0 +1,43 @@
+[project]
+name = "sensor-state-loomy"
+version = "0.1.0"
+description = "Plug-in of sensor_state: reader for a local Loomy dataset folder"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "sensor-state>=0.1",
+    "numpy>=2.0",
+    "pyarrow>=17",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+# Found by sensor_state without `--plugin` once installed:
+[project.entry-points."sensor_state.readers"]
+loomy = "sensor_state_loomy:READER"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+sensor_state_loomy = ["profiles/*.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# the second entry is the sensor_state folder next to this one (when both are in one checkout);
+# elsewhere sensor_state must be installed or on PYTHONPATH
+pythonpath = ["src", "../sensor_state/src"]
+addopts = ["--import-mode=importlib", "-p", "no:cacheprovider"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["F", "E", "W", "B", "I", "UP", "SIM", "RUF"]
+ignore = ["E501", "RUF001", "RUF002", "RUF003"]

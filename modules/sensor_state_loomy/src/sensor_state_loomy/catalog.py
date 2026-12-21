@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 from typing import Any
 
-from sensor_state.readers.loomy import delta
-from sensor_state.readers.loomy.paths import is_dir, listdir, resolve_link
+from sensor_state_loomy import delta
+from sensor_state_loomy.paths import is_dir, listdir, resolve_link
 
 TABLE_RE = re.compile(r"^(recording|sample|stream)_([A-Za-z0-9]+)_([0-9a-f]{64})$")
 _EXT = {"PointCloudData": "pcd", "JsonData": "json"}
@@ -39,6 +40,14 @@ class Catalog:
                 self._tables[(m.group(1), m.group(2), m.group(3))] = dataset_dir / name
         self._rows: dict[Path, list[dict[str, Any]]] = {}
         self._samples: dict[tuple[str, str], dict[str, list[dict[str, Any]]]] = {}
+
+    def fingerprint(self) -> str:
+        """Identifies the content of the tables read: the files of the newest version of each table."""
+        digest = hashlib.sha256()
+        for key in sorted(self._tables):
+            files, _, _ = delta.active_files(self._tables[key])
+            digest.update(f"{key}|{[(f['path'], f.get('size'), f.get('modificationTime')) for f in files]}\n".encode())
+        return digest.hexdigest()
 
     def _read(self, key: tuple[str, str, str]) -> list[dict[str, Any]]:
         path = self._tables.get(key)

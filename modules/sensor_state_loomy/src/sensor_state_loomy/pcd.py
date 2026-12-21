@@ -10,8 +10,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from sensor_state.readers.loomy import lzf
-from sensor_state.readers.loomy.paths import read_bytes, read_head
+from sensor_state_loomy import lzf
+from sensor_state_loomy.paths import read_bytes, read_head
 
 _DTYPES = {("F", 4): "<f4", ("F", 8): "<f8", ("I", 1): "i1", ("I", 2): "<i2", ("I", 4): "<i4", ("I", 8): "<i8",
            ("U", 1): "u1", ("U", 2): "<u2", ("U", 4): "<u4", ("U", 8): "<u8"}

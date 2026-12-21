@@ -27,9 +27,9 @@ from sensor_state.core.model import (
     RecordingMetadata,
 )
 from sensor_state.core.spec import LinkConfig
-from sensor_state.readers.loomy import pcd
-from sensor_state.readers.loomy.catalog import Catalog
-from sensor_state.readers.loomy.paths import read_bytes
+from sensor_state_loomy import pcd
+from sensor_state_loomy.catalog import Catalog
+from sensor_state_loomy.paths import read_bytes
 
 VERSION = "1"
 CAMERA_TARGETS = ("image_fc1_l2_cnn_wide_v03_a", "image_fc1_l1_wide_v03_a", "image_tv_front_l0_label_v01_a")
@@ -37,6 +37,7 @@ LIDAR_STREAM = "lidar_motion_compensated_ref_center"
 RADAR_STREAMS = (("gen7", "radar_combined_gen7"), ("gen5", "radar_combined_gen5"))  # gen7 wins when both exist
 ODOMETRY_STREAM = "gt_odometry"
 LABEL_STREAM = "label_dyo_ground_truth"
+_MIN_SIZE_M = 0.05
 _HASH = re.compile(r"^[0-9a-f]{64}$")
 _RADAR_FIELDS = {"x_m": "x", "y_m": "y", "z_m": "z", "dt_s": "delta_t", "rcs_dbsm": "rcs",
                  "snr": "signal_to_noise_ratio", "sensor_id": "device_role", "radial_speed_m_s": "radial_velocity_over_ground"}
@@ -111,12 +112,14 @@ class LoomyReader:
                 raise ValueError(f"recording number {i} has no valid split hash and is refused")
             self._by_key.setdefault(key, r)  # a second row with the same key is reported by recordings()
         self._cache: OrderedDict[str, _Recording] = OrderedDict()
+        self._issues: dict[tuple[str, int], tuple[int, int]] = {}  # (recording, frame) -> (left out, size raised)
 
     # -- reader interface --------------------------------------------------------------------------------------
     def describe(self) -> DatasetInfo:
         digest = hashlib.sha256()
         for r in self._rows:
             digest.update(f"{r.get('split_hash')}|{r.get('recording_hash')}\n".encode())
+        digest.update(self._cat.fingerprint().encode())  # new table versions (e.g. corrected labels) change the version
         return DatasetInfo(f"dyo_ground_truth_{self._split}", digest.hexdigest()[:16], "loomy", VERSION,
                            ("camera", "radar", "lidar", "ego"))
 
@@ -173,13 +176,32 @@ class LoomyReader:
         if f.label is None:
             return []
         doc = json.loads(read_bytes(self._cat.datum_path(f.label["annotation"])).decode("utf-8"))
+        return self._boxes(doc, recording_key, frame_index)
+
+    def _boxes(self, doc: dict[str, Any], recording_key: str, frame_index: int) -> list[LabelBox]:
         o = doc.get("common_world_annotation_object") or {}
         out: list[LabelBox] = []
+        left_out = raised = 0
         for kind, key in (("object", "boxes3d"), ("ignore", "ignore_regions")):
             for n, b in enumerate(o.get(key) or []):
                 box = self._box(b, kind, n)
-                if box is not None:
+                if box is None:
+                    left_out += 1  # no matrix or no dimensions: the box cannot be placed
+                else:
                     out.append(box)
+                    raised += any(abs(float(d)) < _MIN_SIZE_M for d in b["dimensions"][:3])
+        self._issues[(recording_key, frame_index)] = (left_out, raised)  # per frame: reading twice does not count twice
+        return out
+
+    def data_issues(self, recording_key: str) -> list[tuple[str, str]]:
+        """Labels left out and sizes raised in the frames read so far (reported by the build as problems)."""
+        left_out = sum(v[0] for k, v in self._issues.items() if k[0] == recording_key)
+        raised = sum(v[1] for k, v in self._issues.items() if k[0] == recording_key)
+        out = []
+        if left_out:
+            out.append(("LABELS_LEFT_OUT", f"{left_out} label(s) have no position matrix or no dimensions and are not in the tables"))
+        if raised:
+            out.append(("LABEL_SIZE_RAISED", f"{raised} label(s) have a side shorter than {_MIN_SIZE_M} m; it was set to {_MIN_SIZE_M} m"))
         return out
 
     def points(self, recording_key: str, frame_index: int, sensor: str) -> PointSet | None:
@@ -213,10 +235,10 @@ class LoomyReader:
             kind=kind,
             label_class=b.get("label"),
             source_class=b.get("source_label"),
-            instance_id=str(b.get("instance_id") or f"{kind}-{n}"),
-            track_id=int(tid) if tid else None,
+            instance_id=str(b["instance_id"]) if b.get("instance_id") is not None else f"{kind}-{n}",
+            track_id=int(tid) if tid is not None else None,
             center=(float(m[0][3]), float(m[1][3]), float(m[2][3])),
-            size=tuple(max(abs(float(d)), 0.05) for d in b["dimensions"][:3]),  # type: ignore[arg-type]
+            size=tuple(max(abs(float(d)), _MIN_SIZE_M) for d in b["dimensions"][:3]),  # type: ignore[arg-type]
             yaw_rad=math.atan2(float(m[1][0]), float(m[0][0])),
             velocity=(float(vel[0]), float(vel[1])) if isinstance(vel, list) and len(vel) >= 2 else None,
             occlusion=b.get("occlusion"),

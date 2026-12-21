@@ -15,7 +15,7 @@ from typing import Any
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from sensor_state.readers.loomy.paths import is_file, listdir, read_bytes
+from sensor_state_loomy.paths import is_file, listdir, read_bytes
 
 
 class DeltaError(ValueError):

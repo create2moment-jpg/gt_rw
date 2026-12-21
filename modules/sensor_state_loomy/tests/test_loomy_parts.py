@@ -11,7 +11,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from sensor_state.readers.loomy import delta, lzf, paths, pcd
+from sensor_state_loomy import delta, lzf, paths, pcd
 
 
 def test_lzf_literals_and_back_references():

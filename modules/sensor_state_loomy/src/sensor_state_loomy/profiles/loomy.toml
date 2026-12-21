@@ -1,0 +1,9 @@
+# Profile of the plug-in: choose the reader and its split. Use with `--plugin sensor_state_loomy --profile loomy`.
+[profile]
+description = "Loomy folder as dataset"
+
+[build]
+reader = "loomy"
+
+[reader.loomy]
+split = "train"

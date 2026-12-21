@@ -48,7 +48,7 @@ def test_first_build_writes_manifest_and_tables(tmp_path):
     res = build(tmp_path / "s")
     assert res.exit_code == 0 and res.result["status"] == "built"
     m = json.loads((tmp_path / "s" / "manifest.json").read_text())
-    assert m["schema_version"] == "1.0" and sorted(m["files"]) == sorted(ALL)
+    assert m["schema_version"] == "1.1" and sorted(m["files"]) == sorted(ALL)
     assert m["files"]["object"]["rows"] == 6 and m["config_hash"] == res.result["config_hash"]
     assert m["files"]["object_motion"]["unknown_share"]["direction"] == 1.0
     assert "entered_ego_lane_s" in m["files"]["object_motion"]["not_computed_columns"]
@@ -125,7 +125,7 @@ def test_crash_while_writing_keeps_the_old_store(tmp_path, monkeypatch):
     def crash(self, manifest):
         raise OSError("disk full")
 
-    monkeypatch.setattr("sensor_state.store.parquet_store._Session.commit", crash)
+    monkeypatch.setattr("sensor_state.store.store._Session.commit", crash)
     res = build(out, overrides=["facts.object_radar.margin_m=0.5"])
     assert res.exit_code == 4 and res.problems[0].code == "FAILED"
     assert snapshot(out) == before and not (tmp_path / "s.building").exists()
