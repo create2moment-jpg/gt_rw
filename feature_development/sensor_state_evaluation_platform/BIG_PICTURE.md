@@ -118,3 +118,4 @@ Each has an owner question or a step where it is solved; none blocks the interfa
 | exact tables and commands | [MODULE_INTERFACE.md](MODULE_INTERFACE.md) |
 | how it is built, binding decisions | [design](../../modules/sensor_state/docs/DESIGN.md), [decisions](../../modules/sensor_state/docs/DECISIONS.md) |
 | the plan | [concept/PLAN_W47.md](concept/PLAN_W47.md) |
+| who builds what, card by card | [IMPLEMENTATION_CARDS.md](IMPLEMENTATION_CARDS.md) |
