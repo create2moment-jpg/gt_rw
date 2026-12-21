@@ -186,7 +186,8 @@ logged() {
   trap '_logged_abort 143 terminated' TERM
   # every line: timestamped into log.txt (plain) and to the terminal, coloured by kind when it is one (NO_COLOR=1: off)
   _color=0
-  if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then _color=1; fi
+  # a detached command (tools/session/gtsession.py) writes to a file the terminal follows: GTWB_COLOR=1 keeps the colours
+  if { [ -t 1 ] || [ "${GTWB_COLOR:-}" = 1 ]; } && [ -z "${NO_COLOR:-}" ]; then _color=1; fi
   { "$@" 2>&1; echo $? > "$RUN_DIR/.rc"; } \
     | while IFS= read -r _l || [ -n "$_l" ]; do
         _ts="$(date +%H:%M:%S)"
@@ -317,3 +318,66 @@ capture() {
   PYTHONPATH="$_pp" GTDEBUG_REFERENCE_PATH="$_ref" PYTHONDONTWRITEBYTECODE=1 \
     logged "$GTVAL_PYTHON" -B -m gtdebug_capture.run_capture "$@" --live-progress
 }
+
+# ---------------------------------------------------------------- survive SSH disconnects
+# Long commands started from an SSH terminal run detached: their own session with no terminal (tools/session/gtsession.py,
+# stdlib python, nothing needed on the host), so a dropped connection does not stop them. The terminal follows the
+# output as before and ends with the command's exit code; Ctrl-C there only stops watching (it asks whether to stop
+# the command too). Later: sh commands/70_session.sh (list | attach <name> | stop <name>); the run folder and the
+# workbench's Run Control show them as before.
+#   GTWB_DETACH=auto (default): long commands, over SSH, from a terminal, not already in tmux / screen
+#   GTWB_DETACH=1: long commands from a terminal, also locally      GTWB_DETACH=0: never (run in the terminal)
+#   GTWB_DETACH=force: any command, also without a terminal          GTWB_FOLLOW=0: start it and return at once
+# If it cannot detach (no POSIX python, state folder not writable, ...) the command runs in the terminal with a note.
+# Never for runs started by the workbench (own process session already) or inside a detached command.
+_gt_long_command() {
+  case "$(basename "$0")" in
+    16_mirror_split.sh|2[0-9]_*.sh|31_full_gt_remote.sh|40_stage_rerun.sh|52_sensors_remote_config.sh|\
+    53_data_checks_remote.sh|58_aeb_overnight.sh|60_workbench.sh|61_workbench_validation.sh) return 0 ;;
+  esac
+  return 1
+}
+
+_gt_maybe_detach() {
+  [ -z "${GTWB_DETACHED:-}" ] || return 0
+  [ -z "${GTWB_LAUNCHED_BY:-}" ] || return 0
+  case "${GTWB_DETACH:-auto}" in
+    0|no|off) return 0 ;;
+    force) ;;
+    1|yes|on) _gt_long_command || return 0
+       [ -t 1 ] || return 0 ;;
+    *) _gt_long_command || return 0
+       [ -n "${SSH_CONNECTION:-}${SSH_CLIENT:-}${SSH_TTY:-}" ] || return 0
+       { [ -t 0 ] && [ -t 1 ]; } || return 0
+       [ -z "${TMUX:-}${STY:-}" ] || return 0 ;;
+  esac
+  _gs_py="$(workspace_python 2>/dev/null)" || _gs_py=""
+  _gs="$WS/tools/session/gtsession.py"
+  if [ -z "$_gs_py" ] || ! "$_gs_py" -I -B "$_gs" supported >/dev/null 2>&1; then
+    echo "note: cannot detach here (needs a POSIX python); runs in this terminal, an SSH drop stops it" >&2
+    return 0
+  fi
+  _gs_base="$(basename "$0" .sh)"
+  if [ "$_gs_base" = 60_workbench ]; then _gs_name=workbench; else _gs_name="${_gs_base}_$(date +%m%d_%H%M%S)"; fi
+  _gs_col=""
+  if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then _gs_col=1; fi
+  if [ "$_gs_name" = workbench ] && "$_gs_py" -I -B "$_gs" status workbench >/dev/null 2>&1; then
+    echo "the workbench already runs detached (stop it: sh commands/70_session.sh stop workbench); following it"
+    if [ $# -gt 0 ]; then echo "note: your arguments ($*) were not used: restart it with them after the stop" >&2; fi
+  else
+    _gs_rc=0
+    GTWB_COLOR="$_gs_col" "$_gs_py" -I -B "$_gs" start "$_gs_name" --cwd "$WS" -- sh "$WS/commands/$(basename "$0")" "$@" \
+      || _gs_rc=$?
+    # 3: the same one runs / is being started; 6: its start was not confirmed in time but it may run: never twice
+    case "$_gs_rc" in 3|6) exit "$_gs_rc" ;; esac
+    if [ "$_gs_rc" != 0 ]; then
+      echo "note: could not detach (see above); runs in this terminal, an SSH drop stops it" >&2
+      return 0
+    fi
+    echo "▶ runs detached as '$_gs_name': an SSH drop does not stop it. Ctrl-C here only stops watching." \
+         "Later: sh commands/70_session.sh attach $_gs_name | stop $_gs_name"
+  fi
+  [ "${GTWB_FOLLOW:-1}" = 1 ] || exit 0
+  exec "$_gs_py" -I -B "$_gs" follow "$_gs_name"
+}
+_gt_maybe_detach "$@"

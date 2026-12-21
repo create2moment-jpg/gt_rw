@@ -5,14 +5,13 @@ How do I run the workbench next to the data and the GPU (Linux, Ubuntu) and use 
 like the Loomy browser?
 
 ## How to use
-On the remote machine, in a session that survives an SSH disconnect (tmux, else screen, else nohup):
+On the remote machine (one way to start it; no tmux or screen needed):
 ```sh
-sh commands/70_session.sh workbench          # attach / list / stop: see commands/README.md
+sh commands/60_workbench.sh          # or with a port: WORKBENCH_PORT=8800 sh commands/60_workbench.sh
 ```
-or by hand inside `tmux`:
-```sh
-tools/remote/serve.sh            # or: tools/remote/serve.sh 8800
-```
+Over SSH it runs detached and keeps running when the connection drops; the terminal follows its output and Ctrl-C
+there only stops watching. `sh commands/70_session.sh` lists it, `attach workbench` follows it again, `stop workbench`
+stops it (commands/README.md, "Keep running when SSH drops"). `tools/remote/serve.sh [port]` is the old name of the same.
 It prints the port it actually bound and the matching tunnel command, e.g.
 `ssh -N -L 8766:127.0.0.1:8766 you@gpu-box`.
 On the laptop (Linux, macOS or Windows 10+ with the built-in OpenSSH client):

@@ -92,7 +92,7 @@ Every recommendation must state its effect on **both**: "good for GT, not export
 ### Run and test
 - **Backend:** `.venv/bin/python -I -B backend/run_backend.py` (Linux, the target) or
   `.venv\Scripts\python.exe -I -B backend\run_backend.py` (Windows). A busy port moves to the next free one. Remote use:
-  `tools/remote/serve.sh` plus an SSH tunnel (`features/remote_access.md`).
+  `sh commands/60_workbench.sh` (detached over SSH) plus an SSH tunnel (`features/remote_access.md`).
 - **Tests:** each suite's runner uses pytest when available:
   - `tests/backend/run_tests.py`, `tests/capture/run_tests.py`, `tests/live/run_tests.py`
   - `tests/loomy_direct/run_tests.py`, `tests/integration/run_tests.py`, `tests/synth/run_tests.py`

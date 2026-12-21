@@ -1829,7 +1829,8 @@ def _short_progress(line: str) -> str:
 
 
 # variables of the process that started a run that must not leak into it (its own run folder etc.)
-_INHERITED_RUN_VARS = ("RUN_DIR", "LOG", "BUNDLE_DIR", "EXPORT_RUN_ID", "GTWB_LAUNCH_JOB", "GTWB_LAUNCH_VARS")
+_INHERITED_RUN_VARS = ("RUN_DIR", "LOG", "BUNDLE_DIR", "EXPORT_RUN_ID", "GTWB_LAUNCH_JOB", "GTWB_LAUNCH_VARS",
+                       "GTWB_DETACHED", "GTWB_COLOR")   # the last two: a workbench started detached (gtsession)
 
 
 def _dir_bytes(path: str) -> int:

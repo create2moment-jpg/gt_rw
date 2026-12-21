@@ -6,8 +6,9 @@
 #   3. cleans what an update can leave stale: Python caches (__pycache__, *.pyc, .pytest_cache, .ruff_cache) of the
 #      code folders; never artifacts/, data, run folders, settings or env.local.sh
 #   4. uv sync (the workspace .venv from uv.lock; the model environment with torch is not touched)
-#   5. restarts the workbench when it runs in the tmux / screen session of 70_session.sh (UPDATE_RESTART=0 skips);
-#      runs started from Run Control are separate processes and keep running (background jobs resume)
+#   5. restarts the workbench when it runs detached (started from an SSH terminal or with 70_session.sh; also an older
+#      tmux session of 70_session.sh) with the same arguments (UPDATE_RESTART=0 skips); runs started from Run Control
+#      are separate processes and keep running (background jobs resume)
 # Run it from a terminal (not from Run Control: it restarts the workbench itself):
 #   sh commands/05_update.sh
 WS="$(cd "$(dirname "$0")/.." && pwd)"
@@ -92,19 +93,21 @@ if [ "${GTWB_LAUNCHED_BY:-}" = "workbench" ]; then
   _restarted=2
 fi
 if [ "${UPDATE_RESTART:-1}" = "1" ]; then
-  if command -v tmux >/dev/null 2>&1 && tmux has-session -t "$_name" 2>/dev/null \
+  if [ -x "$WS/.venv/bin/python" ]; then _gpy="$WS/.venv/bin/python"; else _gpy="$(command -v python3 || echo python3)"; fi
+  if "$_gpy" -I -B "$WS/tools/session/gtsession.py" status workbench >/dev/null 2>&1; then
+    # the detached workbench (tools/session/gtsession.py): stop it and start it with the same arguments
+    "$_gpy" -I -B "$WS/tools/session/gtsession.py" restart workbench && _restarted=1
+  elif command -v tmux >/dev/null 2>&1 && tmux has-session -t "$_name" 2>/dev/null \
      && tmux list-windows -t "$_name" -F '#W' 2>/dev/null | grep -qx workbench; then
+    # an older tmux session of 70_session.sh: move the workbench out of it into the detached form
     tmux kill-window -t "$_name:workbench" && sleep 1
     sh "$WS/commands/70_session.sh" workbench && _restarted=1
-  elif command -v screen >/dev/null 2>&1 && screen -ls 2>/dev/null | grep -q "[.]$_name[[:space:]]"; then
-    echo "the workbench runs in a screen session: restart it there (sh commands/70_session.sh attach, Ctrl-C, then"
-    echo "sh commands/70_session.sh workbench)"
   fi
 fi
 if [ "$_restarted" = "1" ]; then
-  echo "workbench restarted with the new code; reload the browser page"
+  echo "workbench restarted with the new code; reload the browser page (its output: sh commands/70_session.sh attach workbench)"
 elif [ "$_restarted" = "0" ] && [ "${UPDATE_RESTART:-1}" = "1" ]; then
-  echo "no workbench in the session '$_name'. Start it: sh commands/70_session.sh workbench"
-  echo "(a workbench started with 60_workbench.sh in a terminal: stop it with Ctrl-C and start it again)"
+  echo "no detached workbench here. Start it: sh commands/60_workbench.sh"
+  echo "(one running in a terminal of its own, e.g. GTWB_DETACH=0: stop it with Ctrl-C and start it again)"
 fi
 say "done: $(git rev-parse --short HEAD) on $_branch"

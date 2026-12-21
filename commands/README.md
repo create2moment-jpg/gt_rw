@@ -19,7 +19,7 @@ Local edits (e.g. your configs) are listed and kept; the pull only stops when an
 and then `UPDATE_STASH=1 sh commands/05_update.sh` pulls with `--autostash` (your edits are put back after it). It
 pulls fast-forward only (a diverged branch is left alone), removes `__pycache__` / `.pytest_cache` / `.ruff_cache`
 of the code folders (never `artifacts/`, runs, data, settings or `env.local.sh`), runs `uv sync`, and restarts the
-workbench when it runs in the `70_session.sh` session (`UPDATE_RESTART=0` skips). Runs started in Run Control keep
+workbench when it runs detached (see "Keep running when SSH drops"; `UPDATE_RESTART=0` skips). Runs started in Run Control keep
 running. Run it from a terminal, not from Run Control (it restarts the workbench). Then reload the browser page.
 
 ## From the workbench instead of the terminal
@@ -274,23 +274,34 @@ These commands help with setup:
 - `90_list_stages.sh` lists the stages.
 - `10_prepare_local_testdata.sh` copies the 20-frame test data into `artifacts/data/`.
 
-## Keep running when SSH drops: `70_session.sh`
+## Keep running when SSH drops (built in)
 
-On the A6000 over SSH, start the workbench and long commands inside a session that does not end with the connection
-(tmux; else GNU screen; else setsid + nohup with the output in `artifacts/command_runs/_detached/`):
+Nothing to set up and nothing to install (no tmux or screen): **long commands started from an SSH terminal detach
+by themselves.** The workbench (`60_workbench.sh`), captures and evals (`2x`), the full runs (`21`, `31`), stage
+re-runs, the AEB overnight and the remote data commands keep running when the connection drops. The terminal looks
+as before: it follows the output (with colours) and ends with the command's exit code, so `sh a.sh && sh b.sh` still
+chains. **Ctrl-C there only stops watching** and asks whether to stop the command as well.
 
 ```sh
-sh commands/70_session.sh workbench                        # the workbench in the session (window "workbench")
-sh commands/70_session.sh run 21_full_trifocal_remote.sh   # any commands/ script in its own window
-sh commands/70_session.sh attach                           # look at it; tmux: Ctrl-b d detaches, Ctrl-b w windows
-sh commands/70_session.sh list                             # what runs in it
-sh commands/70_session.sh stop                             # end the session and everything in it (asks first)
+sh commands/60_workbench.sh                  # over SSH: runs detached as "workbench" (one at a time), terminal follows it
+sh commands/70_session.sh                    # what runs detached, and what ended with which exit code
+sh commands/70_session.sh attach [name]      # follow it again after reconnecting (default: the newest running one)
+sh commands/70_session.sh stop <name>|all    # stop it (Ctrl-C to its processes, then TERM, then KILL); asks first
+sh commands/70_session.sh restart            # the workbench again with the same arguments (05_update.sh does this)
+sh commands/70_session.sh run <script> [args]   # any commands/ script detached, returning at once
 ```
 
-After a disconnect: ssh in again with the same `-L` port forward, reload the browser page (Run Control, logs and
-the views continue), and `attach` to see the live terminal output. A finished command's window stays open with its
-exit code until you press Enter. Runs started from Run Control are independent of SSH anyway (own process session);
-only the workbench itself and commands started in a terminal need the session.
+After a disconnect: ssh in again with the same `-L` port forward and reload the browser page (Run Control, logs and
+the views continue); `attach` shows the live output. Runs started from Run Control were always independent of SSH
+(own process session); they are never detached a second time.
+
+When it detaches: a long command, over SSH (`SSH_CONNECTION`), from a terminal, not already inside tmux / screen.
+`GTWB_DETACH=1` always (also on a local terminal), `GTWB_DETACH=0` never (the old behaviour: the command lives and
+dies with the terminal), `GTWB_FOLLOW=0` starts it and returns at once. How: `tools/session/gtsession.py` (stdlib
+python) forks into a new session without a terminal, so the hang-up of the SSH session never reaches the command; a
+small supervisor records the exit code. Output and state: `artifacts/command_runs/_detached/<name>.out` / `.json`
+(the command line, times and exit code; never the environment); the run folder (`log.txt`, `exit_code`) is written
+as before. Needs Linux or macOS; elsewhere the command runs in the terminal with a note.
 
 ## Running processes: list and stop
 
