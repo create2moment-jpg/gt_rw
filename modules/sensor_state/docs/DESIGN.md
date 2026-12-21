@@ -151,6 +151,41 @@ max_offset_ms = 50
 - **Config is for values, code is for logic.** If a TOML file needs an "if", it should be a Python file.
 - The result stores the complete effective config, so every number can be repeated.
 
+## 5a. Storage: configurable, any place (owner 2026-12-21)
+
+The store is a **port**. Where and how tables are written is chosen in the config, never in the code that computes facts.
+
+```mermaid
+flowchart LR
+    A["app"] --> P["FactStore port"]
+    P --> L["location<br/>local folder, Azure, S3, ..."]
+    P --> C["commit strategy<br/>swap or versioned"]
+    P --> F["table format<br/>parquet now, delta later"]
+```
+
+```toml
+[store]
+location = ""          # folder or URI; --out sets it. Examples: /data/ss/v1, file:///data/ss/v1, abfs://container@account.dfs.core.windows.net/ss/v1
+commit = "auto"        # swap: local folder, fixed file paths. versioned: each build in its own folder, manifest.json written last. auto: swap for local, versioned otherwise
+format = "parquet"     # format of the tables; delta can be added as a plug-in
+keep_builds = 1        # versioned: older builds kept for readers that are still reading
+
+[store.parquet]
+compression = "zstd"
+compression_level = 3
+row_group_rows = 131072
+```
+
+| Choice | Why |
+|---|---|
+| Locations through `pyarrow.fs` | local, Azure, S3 and Google storage with a library we already use; no new dependency |
+| Two commit strategies | object storage has no safe rename. Writing one small manifest last is safe everywhere; locally, fixed paths are easier for DuckDB users |
+| Format as a plug-in | Delta needs another library; it must not become a dependency of the core |
+| **No secrets in config files** | login comes from the environment or the machine identity; a key that looks like a password or token is refused |
+| Reading also goes through the port | `list` and `validate` work on every location, not only on local folders |
+
+Planned, not yet built: one file per recording (`partition_by`), so that recordings can be computed in parallel on several machines. A setting is only added when it works.
+
 ## 6. Design patterns, and why
 
 | Pattern | Where | What it gives us |
@@ -159,7 +194,8 @@ max_offset_ms = 50
 | **Registry** | facts and readers are found by name | adding a file is enough |
 | **Strategy** | facts; later matching rules and measures | exchange a calculation without touching the rest |
 | **Pipeline with declared needs** | planner | right order, only the missing work |
-| **Repository** | `store/` | the rest does not know that it is Parquet |
+| **Repository** | `store/` | the rest does not know that it is Parquet, or where it is |
+| **Strategy** (storage) | commit and format of the store | local folder and cloud storage with the same code |
 | **Composition root** | `app.py` | one place shows how everything is connected |
 | **Schema as data** | column descriptions | documentation, checks and tables come from one source |
 
