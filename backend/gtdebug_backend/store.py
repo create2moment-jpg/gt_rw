@@ -848,8 +848,11 @@ class Run:
         rec = rec if isinstance(rec, dict) else {}
         k, default = rec.get("voxelizer_frames_per_sensor"), rec.get("model_default")
         ok = isinstance(k, int) and not isinstance(k, bool)
+        pf = (self.manifest.get("source") or {}).get("radar_point_filter")
+        spec = pf.get("spec") if isinstance(pf, dict) and isinstance(pf.get("spec"), str) and pf.get("rules") else None
         return {"radar_frames_per_sensor": k if ok else None,
-                "radar_frames_overridden": bool(ok and isinstance(default, int) and k != default)}
+                "radar_frames_overridden": bool(ok and isinstance(default, int) and k != default),
+                "radar_point_filter": spec}   # decision 0012: the experimental filter's rules, None = no filter
 
 
 # Base rank (P = 1 layout) of the tensors with an optional point axis at dim 2 (schema 1.1 rank rules).

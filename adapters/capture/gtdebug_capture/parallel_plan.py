@@ -24,7 +24,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from . import radar_frames
+from . import radar_frames, radar_point_filter
 
 MAX_PARALLEL = 16
 MIN_SEQ_PER_CAPTURE = 4   # fewer sequences per process: sharding gains little and a shard may hold none
@@ -163,6 +163,11 @@ def merge_parts(parts: list[Path], dest: Path, run_id: str, *, remove_parts: boo
                                      for _i, p in found])
     if why:   # parts of one run must have run the same model setting; a mixed run would be labelled wrongly
         raise ValueError(f"not merging: {why}")
+    try:   # the radar point filter (decision 0012): same rules in every part, counts summed
+        pfilter = radar_point_filter.merge([(_read_json(p / "manifest.json").get("source") or {}).get("radar_point_filter")
+                                            for _i, p in found])
+    except ValueError as e:
+        raise ValueError(f"not merging: {e}") from e
     dest.mkdir(parents=True)
     base = _read_json(found[0][1] / "manifest.json")
     seqs: list[dict] = []
@@ -229,6 +234,8 @@ def merge_parts(parts: list[Path], dest: Path, run_id: str, *, remove_parts: boo
                        "text": f"Merged from {len(found)} parallel captures (one share of the recordings each)."}, *notes]
     source = dict(base.get("source") or {}, shard=None, parallel={"parts": shards, "missing": missing},
                   notes="\n".join([f"merged from {len(found)} parallel captures", *free]))
+    if pfilter is not None:
+        source["radar_point_filter"] = pfilter
     manifest = dict(base, run_id=run_id, model=model, source=source, sequences=seqs)
     if manifest.pop("reference_metrics", None) is not None:   # one part's numbers are not the run's (25_eval_capture.sh runs it alone)
         model["notes"].append({"id": "REFERENCE-METRICS", "level": "warning",

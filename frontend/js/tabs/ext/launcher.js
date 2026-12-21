@@ -306,7 +306,8 @@ export function mount(root, ctx) {
       const listId = sugg.length ? `${id}-list` : null;
       input = h('input', {
         id, class: 'input', type: 'text', value: v[p.name] ?? '', spellcheck: 'false', list: listId,
-        placeholder: p.required ? 'required' : (p.kind === 'sequences' ? 'empty = all sequences' : ''),
+        placeholder: p.required ? 'required' : (p.kind === 'sequences' ? 'empty = all sequences'
+          : p.kind === 'radar_filter' ? 'empty = off; e.g. static_below_ground ; rcs < -20' : ''),
         inputmode: p.kind === 'int' && !(/** @type {any} */ (p).minus_one) ? 'numeric' : null,   // -1 needs the minus key
         oninput: (/** @type {Event} */ e) => set(/** @type {HTMLInputElement} */ (e.target).value),
       });

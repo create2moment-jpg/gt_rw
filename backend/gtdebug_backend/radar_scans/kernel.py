@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..sensors import vec
+from . import point_filter as PF
 from .params import FALLBACK_GEN, FIELD_ALIASES, MODEL_POINT_FIELDS, ScanParams
 
 NAN = float("nan")
@@ -32,6 +33,7 @@ STATUS_UNKNOWN_GEN = "unknown_gen"
 STATUS_MISSING = "missing_fields"
 STATUS_NO_VALID = "no_valid_points"
 STATUS_DELTA_T_UNITS = "model_asserts_delta_t_units"
+STATUS_FILTER = "radar_point_filter"
 _BIG_CLOUD = 1000                       # the voxelizer's delta_t sanity checks only run above this many used points
 _MAX_SCANS_OK = 12
 
@@ -82,7 +84,7 @@ def model_columns(cloud: Any) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for n in cloud.names:
         key = FIELD_ALIASES.get(n, n)
-        if key in NEEDED and key not in out and n in cloud.cols:
+        if (key in NEEDED or key in PF.EXTRA_FIELDS) and key not in out and n in cloud.cols:
             out[key] = cloud.cols[n]
     return out
 
@@ -180,6 +182,12 @@ def compute_np(cols: Mapping[str, Any], p: ScanParams) -> ScanResult:
     bad = _delta_t_assertion(np, dt[used], bool(win.any()), p)
     if bad:
         return _nan_result(age, k, True, bad, gen=gen, latency_s=float(lat), scans_per_role=per_role, eligible_per_role=eligible)
+    if p.point_filter:   # the capture ANDed the rules into the model's mask after its asserts: same order here
+        try:
+            used &= ~PF.drop_np(np, cols, p.point_filter)[0]
+        except PF.FilterError as e:
+            return _nan_result(age, k, True, f"{STATUS_FILTER}: {e}", gen=gen, latency_s=float(lat), scans_per_role=per_role,
+                               eligible_per_role=eligible)
     return ScanResult(age, used.astype(np.float32), None, gen=gen, latency_s=float(lat), scans_per_role=per_role,
                       eligible_per_role=eligible)
 
@@ -255,6 +263,13 @@ def compute_py(cols: Mapping[str, Any], p: ScanParams) -> ScanResult:
     if (dtv and not all(d > f32(-1.0) for d in dtv)) or (
             big and (not any(wmin <= d <= wmax for d in dt) or not f32(max(dtv) - min(dtv)) < 1.0)):
         return _nan_result(age, k, False, STATUS_DELTA_T_UNITS, gen=gen, latency_s=lat, scans_per_role=per_role, eligible_per_role=eligible)
+    if p.point_filter:
+        try:
+            gone = PF.drop_py({n: [float(x) for x in cols[n]] for n in cols}, p.point_filter)[0]
+        except PF.FilterError as e:
+            return _nan_result(age, k, False, f"{STATUS_FILTER}: {e}", gen=gen, latency_s=lat, scans_per_role=per_role,
+                               eligible_per_role=eligible)
+        flags = [f and not g for f, g in zip(flags, gone, strict=True)]
     used = array("f", [1.0 if f else 0.0 for f in flags])
     return ScanResult(age, used, None, gen=gen, latency_s=lat, scans_per_role=per_role, eligible_per_role=eligible)
 

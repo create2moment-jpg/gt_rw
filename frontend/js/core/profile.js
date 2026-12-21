@@ -76,6 +76,7 @@ function normKind(k) {
  * @property {string | null} labelStream  GT stream the run was evaluated against (manifest.model.label_stream)
  * @property {number[][] | null} radarDetectionRange  [[xMin, xMax], [yMin, yMax]] of the radar detection range, or null
  * @property {{numQueries: number, scoreThreshold: number, heatmapHw: number[] | null} | null} radarProposals  manifest.model.radar_proposals (r.prop.* captured), or null
+ * @property {string | null} [radarFilter]  manifest.source.radar_point_filter.spec (experimental radar point filter, decision 0012), or null
  * @property {RadarAccumulation | null} radarAccumulation  manifest.source.radar_accumulation (radar scans per sensor the voxelizer kept), or null
  * @property {string[]} warnings     layout problems found while resolving
  */
@@ -231,6 +232,7 @@ export function resolveProfile(manifest, opts = {}) {
     radarDetectionRange: Array.isArray(m.radar_detection_range) && m.radar_detection_range.length === 2 ? m.radar_detection_range : null,
     radarProposals: parseRadarProposals(m.radar_proposals),
     radarAccumulation: parseRadarAccumulation(src.radar_accumulation),
+    radarFilter: src.radar_point_filter && typeof src.radar_point_filter.spec === 'string' && src.radar_point_filter.spec ? src.radar_point_filter.spec : null,
     warnings,
   };
 }
@@ -249,10 +251,13 @@ export function parseRadarAccumulation(v) {
 
 /**
  * Run selector suffix: " · radar k=3" when the run was captured with another scans-per-sensor value than the model default.
- * @param {{radar_frames_per_sensor?: number | null, radar_frames_overridden?: boolean | null}} r run list row
+ * Also " · radar filter" when the run was captured with the experimental radar point filter.
+ * @param {{radar_frames_per_sensor?: number | null, radar_frames_overridden?: boolean | null, radar_point_filter?: string | null}} r run list row
  */
 export function radarKLabel(r) {
-  return r && r.radar_frames_overridden && Number.isInteger(r.radar_frames_per_sensor) ? ` · radar k=${r.radar_frames_per_sensor}` : '';
+  if (!r) return '';
+  const k = r.radar_frames_overridden && Number.isInteger(r.radar_frames_per_sensor) ? ` · radar k=${r.radar_frames_per_sensor}` : '';
+  return k + (r.radar_point_filter ? ' · radar filter' : '');
 }
 
 /**

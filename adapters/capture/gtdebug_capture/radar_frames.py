@@ -182,12 +182,18 @@ def radar_batch_state(batch: Any) -> tuple[bool, bool]:
 def what_if_note(manifest: dict | None) -> str | None:
     """Warning for the What-if model server: it re-runs the encoders with the model default, so a run captured with another
     k is replayed under a different radar input (None: same k, or k unknown)."""
-    rec = ((manifest or {}).get("source") or {}).get("radar_accumulation") or {}
+    src = (manifest or {}).get("source") or {}
+    rec = src.get("radar_accumulation") or {}
     k, default = rec.get("voxelizer_frames_per_sensor"), rec.get("model_default")
+    notes = []
     if isinstance(k, int) and isinstance(default, int) and k != default:
-        return (f"this run was captured with radar scans per sensor k={k} (model default {default}); the What-if server "
-                f"re-runs the encoders with k={default}, so its baseline can differ from the stored detections")
-    return None
+        notes.append(f"this run was captured with radar scans per sensor k={k} (model default {default}); the What-if server "
+                     f"re-runs the encoders with k={default}, so its baseline can differ from the stored detections")
+    pf = src.get("radar_point_filter")
+    if isinstance(pf, dict) and pf.get("rules"):   # decision 0012: the server builds the model without the filter
+        notes.append(f"this run was captured with the radar point filter '{pf.get('spec')}'; the What-if server re-runs the "
+                     "encoders without it, so its baseline can differ from the stored detections")
+    return "; ".join(notes) or None
 
 
 def meta_problem(records: list[dict | None]) -> str | None:

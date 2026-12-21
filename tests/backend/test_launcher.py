@@ -352,11 +352,11 @@ class Progress(unittest.TestCase):
 
 
 class EvalAndSplits(unittest.TestCase):
-    def test_radar_frames_knob_is_an_advanced_choice_passed_to_the_script(self):
+    def test_radar_frames_knob_is_a_choice_passed_to_the_script(self):
         lc = L.Launcher(WS, own_pgid=-1)
         p = next(x for x in L._BY_ID["eval_capture"].params if x.name == "EVAL_RADAR_FRAMES")
         self.assertEqual((p.kind, p.default, p.advanced, p.choices[0], p.choices[-1], p.labels[0]),
-                         ("choice", "", True, "", "12", "model default (6)"))
+                         ("choice", "", False, "", "12", "model default (6)"))
         self.assertEqual(len(p.choices), 13)
         ckpt = os.path.join(WS, "commands", "_common.sh")
         _c, _a, env = lc.build("eval_capture", {"EVAL_CHECKPOINT_PATH": ckpt, "EVAL_RADAR_FRAMES": "8"})
@@ -370,6 +370,18 @@ class EvalAndSplits(unittest.TestCase):
             text = f.read()
         self.assertIn("--radar-frames-per-sensor", text)
         self.assertGreaterEqual(text.count("EVAL_RADAR_FRAMES"), 4)         # header documents it, the body passes it on
+
+    def test_radar_point_filter_is_checked_canonicalised_and_passed_as_one_value(self):
+        lc = L.Launcher(WS, own_pgid=-1)
+        ckpt = os.path.join(WS, "commands", "_common.sh")
+        _c, _a, env = lc.build("eval_capture", {"EVAL_CHECKPOINT_PATH": ckpt, "EVAL_RADAR_FILTER": "static_weak ; vr_og > 30"})
+        self.assertEqual(env["EVAL_RADAR_FILTER"], "is_static == 1 & rcs < -15 ; radial_velocity_over_ground > 30")
+        _c, _a, env = lc.build("eval_capture", {"EVAL_CHECKPOINT_PATH": ckpt})
+        self.assertEqual(env["EVAL_RADAR_FILTER"], "")
+        with self.assertRaises(BadRequest):
+            lc.build("eval_capture", {"EVAL_CHECKPOINT_PATH": ckpt, "EVAL_RADAR_FILTER": "z < 1 $(id)"})
+        with open(os.path.join(WS, "commands", "25_eval_capture.sh"), encoding="utf-8") as f:
+            self.assertIn('--radar-point-filter "$EVAL_RADAR_FILTER"', f.read())
 
     def test_surround_cameras_param_is_additive_off_by_default_and_passed_to_the_scripts(self):
         lc = L.Launcher(WS, own_pgid=-1)

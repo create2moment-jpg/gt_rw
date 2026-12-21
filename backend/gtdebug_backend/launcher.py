@@ -33,6 +33,7 @@ from typing import Any
 from . import launcher_browse as B
 from . import launcher_memory as M
 from . import replay_presets as RP
+from .radar_scans import point_filter as PF
 from .store import BadRequest, Forbidden, NotFound
 
 log = logging.getLogger(__name__)
@@ -76,7 +77,7 @@ class Param:
     name: str            # environment variable (or ARG:<n> for a positional argument)
     label: str
     kind: str            # config | split | int | preset (one of choices or empty; replaces others) | parallel (auto | 1-32) | json (a JSON list) | name (run name) | sequences | file | dir | path | bool | stages | run | python |
-                         # choice (one of choices) | sha (Loomy split SHAs, comma-separated)
+                         # choice (one of choices) | sha (Loomy split SHAs, comma-separated) | radar_filter (point_filter rules)
     default: str = ""
     required: bool = False
     help: str = ""
@@ -459,11 +460,18 @@ CATALOG: tuple[Command, ...] = (
                         "head with changed settings (minutes instead of a full run). Large: several MB per frame"),
              Param("EVAL_RADAR_FRAMES", "Radar scans per sensor", "choice", "",
                    choices=("", *(str(n) for n in range(1, 13))),
-                   labels=("model default (6)", *(str(n) for n in range(1, 13))), advanced=True,
+                   labels=("model default (6)", *(str(n) for n in range(1, 13))),
                    help="how many of the newest radar scans per sensor the model's voxelizer keeps (set in process, the "
                         "reference is not changed). 6 = training. More than 6 is outside training; fewer is a sensitivity "
                         "probe; more than the scans left after the latency cut changes nothing. The run is a what-if, "
-                        "recorded in the manifest; a head-only re-run cannot change it"),
+                        "recorded in the manifest; a head-only re-run cannot change it. The data loader's 0.6 s window "
+                        "holds about 12 scans per sensor, so 12 is the most that can arrive"),
+             Param("EVAL_RADAR_FILTER", "Radar point filter (experimental)", "radar_filter", "",
+                   choices=tuple(PF.PRESETS),   # offered as suggestions; any rule text is accepted
+                   help="drop radar points before the model sees them, e.g. 'is_static == 1 & z < -0.3 ; rcs < -20' "
+                        "(conditions joined by &, rules by ;, a point is dropped when any rule matches). " + PF.help_text()
+                        + " Empty = off. The run is a what-if; the Sensor Player then shows the dropped points as not "
+                        "used by the model. A head-only re-run cannot change it"),
              Param("EVAL_IDLE_STOP_BATCHES", "Idle stop (batches)", "int", "", advanced=True,
                    help="stop reading data after this many batches in a row without a kept frame, once every selected "
                         "recording was read and none is running (empty = 64, 0 = off). Ends a run whose selected "
@@ -1111,6 +1119,11 @@ class Launcher:
         elif k == "choice":
             if v not in p.choices:
                 raise BadRequest(f"{p.label}: one of {', '.join(p.choices)}")
+        elif k == "radar_filter":
+            try:
+                v = PF.to_text(PF.parse(v))
+            except PF.FilterError as e:
+                raise BadRequest(f"{p.label}: {e}") from None
         elif k == "sha":
             items = [x.strip() for x in v.replace(";", ",").replace(" ", ",").split(",") if x.strip()]
             if not items or not all(re.fullmatch(r"[0-9A-Za-z_-]{7,128}", x) for x in items):

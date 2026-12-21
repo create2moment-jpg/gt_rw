@@ -108,6 +108,7 @@ function render(ctx, manifest, summary, summaryB, runs, server, again = () => {}
     ['baseline manifest', src.reference_baseline_manifest_sha256 ? h('span', { class: 'mono trunc' }, String(src.reference_baseline_manifest_sha256).slice(0, 16) + '…') : '—'],
     ['capture level', src.capture_level],
     ['radar scans/sensor', radarKText(m.profile.radarAccumulation) ?? '—'],
+    ...(m.profile.radarFilter ? [['radar point filter', `${m.profile.radarFilter} (experimental, points removed before the model)`]] : []),
     ['capture code', src.capture_code_version],
     ['sequences / frames', `${(manifest.sequences || []).length} / ${runRow.num_frames ?? (manifest.sequences || []).reduce((a, x) => a + (x.frames || []).length, 0)}`],
     ['notes', src.notes || '—'],

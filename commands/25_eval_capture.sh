@@ -57,6 +57,12 @@
 #                     sensitivity probe; a K above the scans left after the latency cut changes nothing. The run is a
 #                     what-if, not a reproduction: the value is recorded in manifest source.radar_accumulation. Not for
 #                     a head-only re-run (27_head_replay.sh: the encoders do not run there)
+#   EVAL_RADAR_FILTER experimental: drop radar points before the model sees them (decision 0012). Rules
+#                     'FIELD OP NUMBER & ... ; ...' (a point is dropped when any rule matches), e.g.
+#                     'is_static == 1 & z < -0.3 ; rcs < -20', or presets static_below_ground | static_weak | static_side |
+#                     old_scans. Fields: x y z radial_velocity_over_ground rcs delta_t device_role device_model, derived
+#                     range_m azimuth_deg abs_vr_og is_static scan_age, abs(FIELD). Passes --radar-point-filter; recorded
+#                     with the dropped counts in manifest source.radar_point_filter. A what-if, not a reproduction
 #   EVAL_POINTS       1 = also store the lidar / radar point clouds (Sensor Player: queries and detections on the
 #                     real points; larger bundle, lidar capped by EVAL_MAX_LIDAR_POINTS, default 120000)
 #   EVAL_SURROUND     1 = 360 degree view (1v5r): also load the 4 surround (TV) cameras and save them as camera views tv_front /
@@ -243,6 +249,10 @@ if [ -n "${EVAL_RADAR_FRAMES:-}" ]; then
          "(the model default and the training value is 6). K>6 is outside training, K<6 is a sensitivity probe; a K above the" \
          "scans left after the latency cut changes nothing. The scores are a what-if, not a reproduction."
   fi
+fi
+if [ -n "${EVAL_RADAR_FILTER:-}" ]; then   # one argv element, never through a shell; run_capture checks the rules
+  set -- "$@" --radar-point-filter "$EVAL_RADAR_FILTER"
+  echo "WARNING: EVAL_RADAR_FILTER: radar points matching '$EVAL_RADAR_FILTER' are removed before the model; the scores are a what-if"
 fi
 # profiling (decision 0009, features/profiling.md): EVAL_PROFILE=off|L0 passes --profile; empty = GTDEBUG_PROFILE from the
 # environment / the workbench setting perf.mode (exported by the launcher) / off. L0 writes <bundle>/profile/report.html

@@ -253,6 +253,11 @@ export async function register(base) {
       expect(P.radarKLabel({ radar_frames_per_sensor: 3, radar_frames_overridden: true })).toBe(' · radar k=3');
       expect(P.radarKLabel({ radar_frames_per_sensor: 6, radar_frames_overridden: false })).toBe('');
       expect(P.radarKLabel({})).toBe('');
+      expect(P.radarKLabel({ radar_point_filter: 'z < -0.3' })).toBe(' · radar filter');
+      const fl = P.resolveProfile({ model: { config_name: 'c', task_id: 't' }, source: { radar_accumulation: { voxelizer_frames_per_sensor: 6, model_default: 6 }, radar_point_filter: { spec: 'rcs < -20', rules: [[['rcs', '<', -20, false]]] } } });
+      expect(fl.radarFilter).toBe('rcs < -20');
+      expect(compare.compareWarning(fl, a6, ['a'], ['a'])).toContain('Radar point filter differs');
+      expect(compare.compareWarning(fl, fl, ['a'], ['a'])).toBeNull();
       expect(P.radarKText(a6.radarAccumulation)).toBe('6 (model default)');
       expect(P.radarKText(a3.radarAccumulation)).toBe('3 (overridden; model default 6)');
       expect(P.radarKText(null)).toBeNull();

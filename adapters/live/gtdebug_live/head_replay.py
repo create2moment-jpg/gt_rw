@@ -259,6 +259,10 @@ def main(argv: list[str] | None = None) -> int:
         print("WARNING: --radar-frames-per-sensor is ignored by a head-only re-run (the radar encoder output comes from "
               f"the full run, k = {(hm.get('radar_accumulation') or {}).get('voxelizer_frames_per_sensor')})", file=sys.stderr)
         args.radar_frames_per_sensor = None
+    if getattr(args, "radar_point_filter", None):   # same: the filter acted on the encoder input of the full run
+        print("WARNING: --radar-point-filter is ignored by a head-only re-run (the radar encoder output comes from the "
+              f"full run, filter: {(hm.get('radar_point_filter') or {}).get('spec') or 'none'})", file=sys.stderr)
+        args.radar_point_filter = None
     return run(args, own, src, orig, hm, frames, changes, layout)
 
 
@@ -325,10 +329,13 @@ def run(args: Any, own: Any, src: Path, orig: dict, hm: dict, frames: dict, chan
     desc = [P.describe(x) for x in norm]
     temporal = int(info.get("memory_size") or 0) > 0
 
+    # the full run's finished record (its counts); the head-inputs meta only has the rules (written before any frame)
+    pf_rec = (orig.get("source") or {}).get("radar_point_filter") or hm.get("radar_point_filter")
     writer = BundleWriter(Path(run_dir), run_id=run_id, forbidden_roots=[layout.reference], overwrite=False, live=True,
                           source={"kind": "head_replay", "from_run": own.from_run, "changes": changes,
                                   "described": desc, "checkpoint": args.checkpoint, "checkpoint_sha256": sha,
                                   "config_name": args.config_name, "radar_accumulation": hm.get("radar_accumulation"),
+                                  **({"radar_point_filter": pf_rec} if pf_rec else {}),
                                   "head_inputs": {k: hm.get(k) for k in (
                                       "frames", "fp16", "dtypes", "checkpoint_sha256")}})
     model = dict(orig.get("model") or {})

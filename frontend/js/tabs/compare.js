@@ -52,6 +52,9 @@ export function compareWarning(pa, pb, classesA, classesB) {
   const ka = pa && pa.radarAccumulation ? pa.radarAccumulation.k : null;
   const kb = pb && pb.radarAccumulation ? pb.radarAccumulation.k : null;
   if (ka !== null && kb !== null && ka !== kb) parts.push(`Radar scans per sensor differ (A: k=${ka}, B: k=${kb}): the radar input of the two runs is not the same, so score and box differences can come from that.`);
+  const fa = (pa && pa.radarFilter) || null;
+  const fb = (pb && pb.radarFilter) || null;
+  if (pa && pb && fa !== fb) parts.push(`Radar point filter differs (A: ${fa || 'none'}, B: ${fb || 'none'}): radar points were removed before the model in ${fa && fb ? 'both runs, by different rules' : 'one run'}, so score and box differences can come from that.`);
   if (classesA && classesB && classesA.join('|') !== classesB.join('|')) parts.push('The class lists differ: pairs are matched by class index.');
   return parts.length ? parts.join(' ') : null;
 }
