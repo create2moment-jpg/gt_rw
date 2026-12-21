@@ -85,7 +85,7 @@ only, never to this service.
 | Metric definition drift across runs | Version + population hash in every result |
 
 ## 8. Home and re-evaluation (owner decision, 2026-12-12)
-> Replaced by owner decision 2026-12-21: self-contained module in its own folder ([../MODULE_REQUIREMENTS.md](../MODULE_REQUIREMENTS.md)).
+> Replaced by owner decision 2026-12-21: self-contained module, for now in `modules/sensor_state/` of this repository ([../MODULE_REQUIREMENTS.md](../MODULE_REQUIREMENTS.md)).
 
 The platform lives in this workspace (`gt_rw`), next to the debugging workbench: code in
 `backend/gtdebug_backend/evidence/`, records in this folder. Consequences:

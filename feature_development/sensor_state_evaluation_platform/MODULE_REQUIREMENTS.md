@@ -55,7 +55,7 @@ A result computed in one host can be opened in the others without conversion.
 
 | ID | Requirement | Level | Check |
 |---|---|---|---|
-| M-01 | Own package with own version, tests and documentation; works when copied to another place | MUST | tests pass in an empty folder outside gt_rw |
+| M-01 | Own package with own version, tests and documentation; works when copied to another place | MUST | tests pass on a copy of `modules/sensor_state/` in an empty folder outside gt_rw. **This keeps the later move cheap** |
 | M-02 | The core imports nothing from gt_rw, MF or the project | MUST | automatic import test |
 | M-03 | Everything specific to a host or data format lives in a reader or a host adapter | MUST | same test; core has no project names or paths |
 | M-04 | Works on Python 3.12 (project: exactly 3.12, gt_rw: 3.12 or newer), on Linux and Windows | MUST | tests on both |
@@ -199,7 +199,7 @@ Starting another program from gt_rw needed a decision record for MF (0010). This
 
 | # | Question | Proposal |
 |---|---|---|
-| **S-1** | Where does the module live? | own folder next to gt_rw and MF, own git history |
+| **S-1** | Where does the module live? | **Changed by the owner later the same day:** for now inside gt_rw, as `modules/sensor_state/`, one of a collection of modules that each run alone. Later its own repository or part of another one. (Before: own folder and git history.) Model Forensic was the other option; gt_rw was chosen because the Loomy reader, the libraries and the test tools are there |
 | **S-2** | Which host first? | **project first** (B): real data and predictions are there, and gt_rw is being restructured |
 | **S-3** | Libraries allowed? | numpy, pyarrow, duckdb (the project code already uses all three); gt_rw's own process stays free of them |
 | **S-4** | Relation to `evidence/`? | module takes over step by step (section 7) |
