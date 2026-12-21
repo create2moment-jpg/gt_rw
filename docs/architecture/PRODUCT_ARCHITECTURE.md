@@ -351,17 +351,21 @@ Concern boundaries enforced by tests (stdlib AST, like today's `test_*_isolation
 table (`L1 may import L0`; `L2 may import L0, L1, and its declared requires`; …) and a **supplier denylist scan**
 (import names, config names, internal path fragments) that must be empty for every package outside `integ.*`.
 
-## 7. Repository and packaging (target)
+## 7. Repository layout (owner decision 2026-12-21: one repository, separated by folders)
 
-| Repository | Contents | Visibility |
-|---|---|---|
-| `gtwb` (product) | L0, L1, L2 plugins, frontend shell and domain tabs, public demo integration (`integ.demo`: synthetic + nuScenes reader + an open sparse-query detector), docs for the product | product (licence per PR1) |
-| `gtwb-integ-<supplier>` (private) | `integ.ref`: runtime, data sources (Loomy, sequence runner, mirror), hook bindings, batch adapters, launch commands (`commands/*.sh` today), MF bridge, constants, the reference solution profile, supplier-specific docs (`docs/ground_truth`, `docs/online_1v5r`, design studies), validation runbooks, change sets | employer-internal |
+There is no separate product repository. The product, the supplier integration and the self-contained modules live in
+this repository, each in its own folders, and meet only at the interfaces named below. Tests keep the borders.
 
-Both are pip/uv packages (P7.1 built the two package files, `backend/pyproject.toml` = `gtwb` and
-`integrations/pyproject.toml` = `gtwb-integ-ref`, in this repository; the split into two repositories is P7.2). The private one depends on the product (`gtwb>=X,<Y` on the plugin API). The product never
-depends on the private one. A **fresh repository** for the product is needed anyway (PR2: history contains internal
-names).
+| Part | Folders | Talks to the others through | Kept apart by |
+|---|---|---|---|
+| **Product (core)** | `backend/` (`gtwb`), `frontend/`, `schemas/`, `solutions/`, `config/` (defaults), `adapters/live`, `adapters/perfkit`, `tools/synth`, `tools/aeb` | defines the interfaces: plugin manifests (`plugin.toml`, §4.1), data modules (`registry().data_module(name)`), `plugins/source_props.py`, the bundle schema (§4.6), HTTP API | `test_layers.py` (core imports neither the integration nor modules), `test_supplier_names.py`, `test_core_alone.py`, `tools/dev/product_export.py` (copies the product folders alone, scans them, runs their tests) |
+| **Supplier integration** | `integrations/gtwb_integ_ref/` (`gtwb-integ-ref`), `adapters/capture/`, `commands/`, the four supplier config files (`config/cache.toml`, `reference_project.toml`, `validation*.toml`) | is a plugin: provides commands, source kinds, configs, MF bridge by manifest | `test_plugins_integrations.py`, `test_packages.py` |
+| **Self-contained modules** | `modules/<name>/` (e.g. `sensor_state`, `sensor_state_loomy`) | files and command line only (`modules/README.md`); shown in the workbench by a plugin that is off by default | `test_layers.py` (no imports across the border either way); own `pyproject.toml` and tests |
+
+Rules: the product never depends on the integration or a module; the integration depends on the product's plugin API
+only; a module depends on neither. Both Python packages (`backend/pyproject.toml` = `gtwb`, `integrations/pyproject.toml`
+= `gtwb-integ-ref`) build as wheels from this repository (checked on Linux 2026-12-21). Folders are not moved for this:
+the borders are enforced where they are.
 
 ## 8. Security model (today's guarantees kept; one new rule)
 - Plugins are trusted code: discovery only from installed distributions and the configured local directory; the

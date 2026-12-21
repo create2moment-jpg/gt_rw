@@ -392,3 +392,48 @@ def test_the_core_never_imports_the_reference_integration():
 def test_the_integration_package_exists_and_is_not_inside_the_core():
     assert os.path.isfile(os.path.join(INTEG_DIR, "__init__.py"))
     assert not os.path.exists(os.path.join(BACKEND_DIR, "integ_ref"))
+
+
+MODULES_DIR = os.path.join(WS, "modules")
+
+
+def _module_packages() -> dict[str, str]:
+    """Self-contained modules (``modules/<name>/src/<package>``): package name -> its folder."""
+    out: dict[str, str] = {}
+    for name in sorted(os.listdir(MODULES_DIR)) if os.path.isdir(MODULES_DIR) else []:
+        src = os.path.join(MODULES_DIR, name, "src")
+        for pkg in sorted(os.listdir(src)) if os.path.isdir(src) else []:
+            if os.path.isfile(os.path.join(src, pkg, "__init__.py")):
+                out[pkg] = os.path.join(src, pkg)
+    return out
+
+
+def _top_imports(path: str) -> set[str]:
+    with open(path, encoding="utf-8") as fh:
+        tree = ast.parse(fh.read(), filename=path)
+    out: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            out.update(a.name.split(".")[0] for a in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            out.add(node.module.split(".")[0])
+    return out
+
+
+def test_the_core_never_imports_a_self_contained_module():
+    """Repository layout (PRODUCT_ARCHITECTURE.md §7): modules reach the workbench through files and a plugin only."""
+    mods = set(_module_packages())
+    found = sorted(m for m, (src, is_pkg, filename) in _backend_sources().items()
+                   if mods & {n.split(".")[0] for n in imported_modules(src, m, is_pkg, filename)})
+    assert found == [], f"the core imports a module package ({sorted(mods)}); connect it by files or a plugin"
+
+
+def test_a_self_contained_module_never_imports_the_workbench():
+    banned = {PKG, INTEG_PKG, *ADAPTER_PACKAGES}
+    found = []
+    for folder in _module_packages().values():
+        for p in _py_files(folder):
+            hits = banned & _top_imports(p)
+            if hits:
+                found.append(f"{os.path.relpath(p, WS)}: {sorted(hits)}")
+    assert found == [], "modules/ stays self-contained (modules/README.md)"
