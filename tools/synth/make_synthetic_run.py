@@ -101,11 +101,11 @@ GT_NOTES = [
 PROFILES: dict[str, dict[str, Any]] = {
     "gt": {"nl": 896, "nr": 0, "nm": 256, "layers": 4, "points": 1, "embed": 512, "grid": (56, 16), "ndet": 256,
            "xattn": False, "camera_heads": False, "subclasses": False, "temporal": True, "attn": True,
-           "config_name": "sparse_detection_temporal_ground_truth_loomy", "task_id": "sparse_detection",
+           "config_name": "synthetic_ground_truth", "task_id": "sparse_detection",
            "notes": GT_NOTES, "match_max": 10.0},
     "release": {"nl": 256, "nr": 32, "nm": 64, "layers": 4, "points": 4, "embed": 256, "grid": (32, 8),
                 "ndet": 256, "xattn": True, "camera_heads": True, "subclasses": False, "temporal": True,
-                "attn": True, "config_name": "release_temporal_loomy_trifocal", "task_id": "sparse_detection",
+                "attn": True, "config_name": "synthetic_release_trifocal", "task_id": "sparse_detection",
                 "notes": [{"id": "SYNTH-R", "level": "info",
                            "text": "Synthetic release-like profile: 4 sampling points with cross-attention weights "
                                    "(the real release builder has 1 point and no weights)."}],
@@ -1288,7 +1288,7 @@ def write_frame_files(out_dir, seq_id, fid, frame, tensors, images_out):
 
 # ============================================================== sensor points (schema 1.2, --sensors)
 #
-# A stdlib simulation of what the Loomy loaders deliver, in the current ego (vehicle) frame:
+# A stdlib simulation of what the reference loaders deliver, in the current ego (vehicle) frame:
 #  - radar: 5 Bosch-like radars (front + 4 corners), accumulated over 9 scans (delta_t -0.02 .. -0.50 s), fields as in
 #    the PCD headers (x y z radial_velocity_over_ground rcs delta_t device_role device_model radial_velocity
 #    signal_to_noise_ratio). Static clutter has v_r_og ~ 0 and raw v_r on the ego-motion curve -v_s.u; moving targets
@@ -1311,7 +1311,7 @@ LIDAR_FIELDS = [
     {"name": "z", "unit": "m", "description": "vehicle frame"},
     {"name": "intensity", "unit": "0..255", "description": "calibrated reflectivity (101-255 retro-reflective)"},
     {"name": "delta_t", "unit": "s", "description": "point time relative to the frame time (rolling scan, synthetic; "
-                                                    "the real Loomy loader delivers NaN, F-58)"},
+                                                    "the real reference loader delivers NaN, F-58)"},
 ]
 RADAR_FIELDS = [
     {"name": "x", "unit": "m", "description": "vehicle frame"}, {"name": "y", "unit": "m", "description": "vehicle frame"},

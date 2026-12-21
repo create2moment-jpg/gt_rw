@@ -42,7 +42,7 @@ class SyntheticTests(unittest.TestCase):
                                                      {"id": "memory", "kind": "memory", "start": 896, "count": 256}])
         self.assertEqual([n["id"] for n in m["model"]["notes"]], ["F-10", "F-12", "F-13", "F-32"])
         self.assertTrue(all(n["ref"].startswith("docs/ground_truth/11_findings.md") for n in m["model"]["notes"]))
-        self.assertEqual(m["model"]["config_name"], "sparse_detection_temporal_ground_truth_loomy")
+        self.assertEqual(m["model"]["config_name"], "synthetic_ground_truth")
         self.assertEqual(m["source"]["profile"], "synthetic:gt")
         self.assertFalse(m["model"]["capabilities"]["cross_attn_weights"])
         self.assertEqual(len(m["model"]["cameras"]), 5)

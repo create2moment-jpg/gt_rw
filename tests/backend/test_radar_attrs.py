@@ -239,7 +239,7 @@ def test_vegetation_is_separated_by_snr_and_quality_and_spray_by_point_count(sto
     assert by["radial_distance_and_velocity_quality"]["sep"] >= 0.9 and by["count_cv"]["sep"] >= 0.9
     assert by["signal_to_noise_ratio"]["kind"] == "debug" and by["rcs"]["model_input"] is True
     assert "z" not in by
-    assert "signal_to_noise_ratio" in doc["loomy_candidates"] and "rcs" not in doc["loomy_candidates"]
+    assert "signal_to_noise_ratio" in doc["dataset_candidates"] and "rcs" not in doc["dataset_candidates"]
     rows = [r for r in doc["separability"]["rows"] if r["attr"] == "signal_to_noise_ratio"]
     assert {r["bin"] for r in rows} >= {"all", "0-20", "20-40", "40-80", "80+"}
     q = doc["dist"]["points"]["azimuth_angle_quality"]                     # a flag: one bin per value (point level)
@@ -294,7 +294,7 @@ def test_the_background_group_compares_by_point(store, fresh_jobs):
 def test_a_run_without_debug_fields_says_so_and_still_analyses_the_points(store, fresh_jobs):
     doc = summarize(store, "ra_nodebug")
     assert any("no capture-only radar debug fields" in n for n in doc["notes"])
-    assert not [f for f in doc["fields"] if f["kind"] == "debug"] and doc["loomy_candidates"] == []
+    assert not [f for f in doc["fields"] if f["kind"] == "debug"] and doc["dataset_candidates"] == []
     assert any(r["attr"] == "rcs" for r in doc["separability"]["ranking"])
 
 
@@ -442,12 +442,12 @@ def test_scatter_points_are_found_with_the_default_and_resolved_questions_and_a_
     assert st == 400
 
 
-def test_loomy_candidates_need_a_stable_interval(store, fresh_jobs):
+def test_dataset_candidates_need_a_stable_interval(store, fresh_jobs):
     """M2: with fewer than 5 sequences the interval is n/a (stable None): no candidate is recommended."""
     two = summarize(store, "ra_two")
     assert any(r["sep"] >= 0.7 and r["kind"] == "debug" for r in two["separability"]["ranking"])
-    assert two["loomy_candidates"] == []
-    assert "signal_to_noise_ratio" in summarize(store, "ra")["loomy_candidates"]
+    assert two["dataset_candidates"] == []
+    assert "signal_to_noise_ratio" in summarize(store, "ra")["dataset_candidates"]
 
 
 def test_the_point_sample_is_uniform_over_time_not_biased_to_late_frames():

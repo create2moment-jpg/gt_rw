@@ -411,7 +411,7 @@ function isJsonList(x) {
 
 // ------------------------------------------------------------------ Source (remote / local / mirror) of a config
 /**
- * The form fields that pick a config's data (owner request 2026-12-06, as loomy_browser's azure / local switch):
+ * The form fields that pick a config's data (owner request 2026-12-06, as the dataset browser's remote / local switch):
  * the Source choice (a choice named *_DATA with remote among its choices), its Config, Split and Local data root.
  * null when the command has no such choice. @param {LCommand} cmd
  * @returns {{source: string, config: string, split: string, root: string, sha: string, choices: string[]} | null}
@@ -469,7 +469,7 @@ export function sourceRows(choices, info, split, rootOverride = '') {
       rows.push({ value, title: 'Local folder', path: l ? l.basepath || '' : rootOverride, detail, tone });
     } else if (value === 'scene') {
       rows.push({ value, title: 'Recording (.scene)', path: '',
-        detail: 'a raw recording on the model machine, read without a Loomy dataset; no ground truth (matching, FP / FN numbers unavailable)', tone: 'muted' });
+        detail: 'a raw recording on the model machine, read without a dataset; no ground truth (matching, FP / FN numbers unavailable)', tone: 'muted' });
     } else if (value === 'mirror') {
       const ms = ready ? ((ready.mirrors || {})[split] || []) : null;
       let detail = ready ? '' : pendingOnce();

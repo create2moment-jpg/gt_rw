@@ -3,7 +3,7 @@
 Layout of ``<root>``::
 
     index.sqlite            entries (key, namespace, size, access time, hits, sha256, source), refs, pins, meta
-    objects/ab/<64 hex>     content-addressed files (key = Loomy datum digest = sha256 of the content, verified;
+    objects/ab/<64 hex>     content-addressed files (key = source datum digest = sha256 of the content, verified;
                             other source files: sha256 of "<source id>\\0<relative path>")
     bundles/<run_id>/       workbench bundles (exports from a dataset, or captures written here during eval)
     tmp/                    atomic-write temp files and resumable ``.part`` downloads
@@ -279,7 +279,8 @@ ProbeFn = Callable[[str], DiskUsage]
 class DiskCache:
     def __init__(self, root: str, *, max_bytes: int, min_free_bytes: int, quotas: dict[str, int] | None = None,
                  probe: ProbeFn | None = None, clock: Callable[[], float] = time.time,
-                 running_stale_after_s: float = 6 * 3600, auto_evict_captures: bool = False) -> None:
+                 running_stale_after_s: float = 6 * 3600, auto_evict_captures: bool = False,
+                 regenerable_kinds: Iterable[str] = ()) -> None:
         self.root = os.path.abspath(root)
         self.max_bytes = int(max_bytes)
         self.min_free_bytes = int(min_free_bytes)
@@ -288,6 +289,7 @@ class DiskCache:
         self.clock = clock
         self.running_stale_after_s = running_stale_after_s
         self.auto_evict_captures = auto_evict_captures
+        self.regenerable_kinds = frozenset(regenerable_kinds)      # bundle source kinds rebuilt from their source (declared by an integration)
         for d in ("objects", "bundles", "tmp"):
             os.makedirs(os.path.join(self.root, d), exist_ok=True)
         self.lock = FileLock(os.path.join(self.root, ".lock"))
@@ -561,7 +563,7 @@ class DiskCache:
                 continue
             size, files = tree_size(path)
             kind = _bundle_kind(path)
-            info = {"sig": sig, "files": files, "source_kind": kind, "regenerable": kind == "loomy_direct"}
+            info = {"sig": sig, "files": files, "source_kind": kind, "regenerable": kind in self.regenerable_kinds}
             if e is None:
                 mt = _safe_mtime(os.path.join(path, "manifest.json")) or _safe_mtime(path) or self.clock()
                 self._insert(key, "bundles", "dir", size, None, kind, ["run:" + name], info)

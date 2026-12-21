@@ -390,7 +390,7 @@ def build_manifest(cfg: dict, run_id: str, seed: int, created: str, seqs: list, 
     md["feature_maps"] = [{"id": f"{s['id']}_s{s['stride']}", "sensor": s["id"], "kind": "camera", "stride": s["stride"],
                            "fm_shape": [-(-c["image_size"][1] // s["stride"]), -(-c["image_size"][0] // s["stride"])]}
                           for c, s in zip(cams, specs, strict=True)] + fms
-    if model == "none":   # sensors + GT only (like a no-model capture / the loomy_direct export)
+    if model == "none":   # sensors + GT only (like a no-model capture / the dataset export)
         md.update({"num_learned_queries": 1, "num_memory_tokens": 0, "num_layers": 1, "embed_dim": 0,
                    "feature_maps": [], "head_type": "none", "task_id": "sensor_export"})
         for k in ("slot_groups", "capabilities", "attn_topk", "max_detections"):
@@ -455,8 +455,8 @@ def sensor_specs(cfg: dict, cams: list[dict]) -> list[dict]:
 def generate_scaled(out_dir: str, cfg: dict, seed: int = 7, run_id: str | None = None,
                     created: str = "2026-01-01T00:00:00Z", workers: int | None = None, quiet: bool = False) -> dict:
     """Write a run for a non-legacy scale profile. Returns a summary (timings, sizes) for the report."""
-    if cfg["format"] == "loomy":
-        raise SystemExit("--format loomy is not implemented yet (see features/synthetic_runs.md)")
+    if cfg["format"] == "dataset":
+        raise SystemExit("--format dataset is not implemented yet (see features/synthetic_runs.md)")
     out_dir = os.path.abspath(out_dir)
     mpath = os.path.join(out_dir, "manifest.json")
     if os.path.isfile(mpath):

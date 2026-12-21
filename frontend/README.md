@@ -1,6 +1,6 @@
 # GT Observability Workbench: frontend
 
-A build-free web UI (native ES modules, HTML, CSS, Canvas 2D) for investigating captured runs of any Loomy sparse-detection config (GT is one of them, see "Config-agnostic" below). There is no npm and no CDN: everything here runs offline. All files start with `// @ts-check` and carry JSDoc types, so they can later be checked with `tsc --checkJs` (see the upgrade path).
+A build-free web UI (native ES modules, HTML, CSS, Canvas 2D) for investigating captured runs of any sparse-detection config (GT is one of them, see "Config-agnostic" below). There is no npm and no CDN: everything here runs offline. All files start with `// @ts-check` and carry JSDoc types, so they can later be checked with `tsc --checkJs` (see the upgrade path).
 
 ## Run
 

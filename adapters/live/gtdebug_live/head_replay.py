@@ -210,8 +210,8 @@ def capture_args_from_meta(hm: dict, rest: list[str]) -> list[str]:
     """The capture arguments for the re-run: the caller's ``rest`` plus what the full run recorded in its
     ``head_inputs.json`` (config, checkpoint, level, overrides, data source).
 
-    A run of the ``scene`` source (decision 0005) passes ``--source scene`` so ``build_config`` skips the Loomy data
-    path; the saved head inputs already hold everything the data path produced, no scene is read again."""
+    A run of the ``scene`` source (decision 0005) passes ``--source scene`` so ``build_config`` skips the dataset
+    loader path; the saved head inputs already hold everything the data path produced, no scene is read again."""
     rest = list(rest)
     if "--config_name" not in rest and hm.get("config_name"):
         rest += ["--config_name", str(hm["config_name"])]

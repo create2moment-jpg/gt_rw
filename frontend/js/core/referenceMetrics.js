@@ -7,7 +7,7 @@
 
 /**
  * Headline columns, the keys the reference's DetectionEval.run() really returns per evaluation subset
- * (xtorch_usecases ... sparse_detection/metrics/detection_metric.py: `all.mAP`, `all.m<ERR>` with ERR in ATE ASE AOE AVE AAE
+ * (the reference detection metric, S7 in integrations/gtwb_integ_ref/SOURCES.md: `all.mAP`, `all.m<ERR>` with ERR in ATE ASE AOE AVE AAE
  * (+ the state errors), `<class>.AP`, `<class>.num_samples`). There is no NDS key. Metric values are not per class here:
  * `all.*` is the mean over classes.
  */

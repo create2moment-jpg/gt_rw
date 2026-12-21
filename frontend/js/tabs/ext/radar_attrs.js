@@ -15,7 +15,7 @@ import { DataTable } from '../../components/DataTable.js';
 import { ScatterPlot } from '../../components/ext/ScatterPlot.js';
 import { RadarAttrsApi } from './radar_attrs_api.js';
 import {
-  DEBUG_LABEL, DEFAULT_VIEWS, HYPOTHESIS_LABEL, binRows, distAttrs, distSpec, fmt, groupOptions, loomyLines, noteItems, parseSelection, pct,
+  DEBUG_LABEL, DEFAULT_VIEWS, HYPOTHESIS_LABEL, binRows, distAttrs, distSpec, fmt, groupOptions, candidateLines, noteItems, parseSelection, pct,
   featureTitle, playerPatch, pointsQuery, presetRows, rankingMarkdown, rankingRows, scatterData, summaryBody, summaryKey, trackNames, trackSpec,
 } from './radar_attrs_logic.js';
 
@@ -121,11 +121,11 @@ export function mount(root, ctx) {
     });
     live.push(table);
     table.setRows(rows);
-    const lines = loomyLines(doc);
+    const lines = candidateLines(doc);
     return h('div', null,
       card('Ranking by separability', [labels(), host,
         h('div', { class: 'hint' }, 'Double-click (Enter) a row for its distribution. The interval resamples whole sequences; with fewer than 5 sequences it is n/a and a "stable" mark cannot be given.')], { kind: 'hypothesis', subtitle: `${doc.separability.ci.available ? `${doc.separability.ci.sequences} sequences` : 'CI n/a'}` }),
-      card('Candidates for a new Loomy dataset', lines.length ? h('ul', null, lines.map((l) => h('li', null, l))) : h('div', { class: 'dim' }, 'No debug field separates these groups stably (needs >= 5 sequences and a stable interval).'),
+      card('Candidates for a new dataset', lines.length ? h('ul', null, lines.map((l) => h('li', null, l))) : h('div', { class: 'dim' }, 'No debug field separates these groups stably (needs >= 5 sequences and a stable interval).'),
         { kind: 'hypothesis', subtitle: 'debug fields only; the model does not read them today' }),
       h('div', null, h('button', { class: 'btn btn-ghost', onclick: () => downloadBlob(`radar_attrs_${doc.run}.md`, rankingMarkdown(doc), 'text/markdown') }, 'Export ranking (Markdown)')));
   };

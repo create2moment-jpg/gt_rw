@@ -13,3 +13,8 @@ class LoomyRuntimeStub(RemoteSourceStub):
 
 
 SOURCE_KINDS: dict[str, Any] = {"loomy_runtime": LoomyRuntimeStub}
+
+# Declared properties read by the kernel through ``gtdebug_backend.plugins.source_props`` (never imported from here).
+SENSOR_TIMING_KEY = "loomy"                      # frame key with stream_dt_ms / radar_stream / datums
+REGENERABLE_SOURCE_KINDS = ("loomy_direct",)     # bundles rebuilt from their source
+PREPROCESSED_EGO_KIND = "loomy"                  # runs with preprocessed (relative, possibly subsampled) ego

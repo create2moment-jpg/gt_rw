@@ -1,7 +1,7 @@
 """Input quality of an AEB run: where the data comes from and how good the timing / ego inputs are. Python stdlib only.
 
 The surrogate's TTC staging and persistence need regular, reasonably dense frames and an absolute ego speed. A raw-recording
-(scene / sequence runner) capture at 15 Hz has both; a Loomy run is preprocessed (relative ego, possibly subsampled, e.g. 2 Hz).
+(scene / sequence runner) capture at 15 Hz has both; a run of a preprocessed dataset has a relative ego and may be subsampled (e.g. 2 Hz).
 So a sequence whose median frame spacing exceeds ``COARSE_DT_S`` is flagged "coarse (timing approximate)", and the report
 keeps it out of the headline false-activations-per-hour (it is counted in a separate row) unless ``include_coarse`` is set.
 """
@@ -25,16 +25,19 @@ def is_coarse(dt_s: float | None) -> bool:
     return dt_s is not None and dt_s > COARSE_DT_S
 
 
-def data_source(manifest: Mapping[str, Any]) -> str:
-    """``scene`` for a capture of a raw recording (the manifest carries its scene provenance), else ``loomy``."""
+def data_source(manifest: Mapping[str, Any], dataset_kind: str = "dataset") -> str:
+    """``scene`` for a capture of a raw recording (the manifest carries its scene provenance), else ``dataset_kind``
+    (the name an integration gives its preprocessed datasets; the caller passes it in, this file is loaded by path)."""
     src = manifest.get("source")
-    return "scene" if isinstance(src, Mapping) and isinstance(src.get("data"), Mapping) else "loomy"
+    return "scene" if isinstance(src, Mapping) and isinstance(src.get("data"), Mapping) else dataset_kind
 
 
-def run_quality(manifest: Mapping[str, Any], rows: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
-    """The few input-quality fields of one run from its sequence rows (``ego_sources``, ``median_dt_s``, ``has_radar``, ``coarse``)."""
+def run_quality(manifest: Mapping[str, Any], rows: Iterable[Mapping[str, Any]], preprocessed_kind: str = "") -> dict[str, Any]:
+    """The few input-quality fields of one run from its sequence rows (``ego_sources``, ``median_dt_s``, ``has_radar``, ``coarse``).
+
+    ``preprocessed_kind``: the data-source name of runs with a preprocessed relative ego (declared by an integration; "" = none)."""
     rows = list(rows)
-    ds = data_source(manifest)
+    ds = data_source(manifest, preprocessed_kind or "dataset")
     ego: dict[str, int] = {}
     for r in rows:
         for k, n in (r.get("ego_sources") or {}).items():
@@ -45,7 +48,7 @@ def run_quality(manifest: Mapping[str, Any], rows: Iterable[Mapping[str, Any]]) 
     if n_coarse:
         warn.append(f"{n_coarse} of {len(rows)} sequence(s) have a median frame spacing > {COARSE_DT_S:g} s ({COARSE_WARNING}); "
                     "they are reported separately and not in the headline false-activation rate")
-    if ds == "loomy" and ego and not ego.get("ego_motion"):
-        warn.append("Loomy run with relative ego only (" + ", ".join(sorted(ego)) + "): the ego speed is derived from frame-to-frame motion")
+    if preprocessed_kind and ds == preprocessed_kind and ego and not ego.get("ego_motion"):
+        warn.append("Run of a preprocessed dataset with relative ego only (" + ", ".join(sorted(ego)) + "): the ego speed is derived from frame-to-frame motion")
     return {"data_source": ds, "ego_sources": dict(sorted(ego.items())), "median_dt_s": round(statistics.median(dts), 4) if dts else None,
             "coarse_sequences": n_coarse, "radar_points": any(bool(r.get("has_radar")) for r in rows), "warnings": warn}

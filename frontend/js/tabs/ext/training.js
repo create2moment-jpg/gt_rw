@@ -112,7 +112,7 @@ export function mount(root, ctx) {
       selectEl(logs.map((l) => ({ value: l.name, label: `${l.name}${l.synthetic ? ' (synthetic)' : ''}` })), st.log || '', (v) => { st.log = v; load(); },
         { 'aria-label': 'Training log', style: 'max-width:280px' }),
       h('span', { class: 'lbl' }, 'Profile'),
-      segmented([{ value: 'auto', label: 'auto' }, { value: 'gt', label: 'GT', title: 'sparse_detection_temporal_ground_truth' },
+      segmented([{ value: 'auto', label: 'auto' }, { value: 'gt', label: 'GT', title: 'the reference ground-truth config' },
         { value: '1v5r', label: '1v5r', title: 'release_temporal_1v5r (SD 42 + occupancy 12.2)' }], st.profile, (v) => { st.profile = v; renderBar(); load(); }, 'Config profile'),
     );
     if (current) {

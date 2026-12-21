@@ -18,7 +18,7 @@ export function doc() {
       ranking: [rk('signal_to_noise_ratio', 0.98, 'debug', false, [0.01, 0.05]), rk('x<b>', 0.7, 'debug', false, [0.2, 0.3]), rk('rcs', 0.6, 'raw', true, null)],
       rows: [{ attr: 'signal_to_noise_ratio', bin: 'all', auroc: 0.02, sep: 0.98, ks: 0.9, ci: [0.01, 0.05], direction: 'B higher', n_a: 10, n_b: 20 }],
     },
-    loomy_candidates: ['signal_to_noise_ratio'],
+    dataset_candidates: ['signal_to_noise_ratio'],
     dist: { boxes: { signal_to_noise_ratio: { integer: false, edges: [0, 5, 10], values: null,
       groups: { 'FP:pedestrian': { n: 10, hist: [8, 2], cdf: [0, 0.8, 1] }, 'TP:pedestrian': { n: 20, hist: [1, 19], cdf: [0, 0.05, 1] } } },
     flag: { integer: true, edges: null, values: [0, 1], groups: { 'FP:pedestrian': { n: 4, hist: [3, 1], cdf: [0.75, 1] } } } }, points: {} },
@@ -64,8 +64,8 @@ export async function register(base) {
     });
     it('only a stable debug field is a Loomy candidate', () => {
       const rows = L.rankingRows(doc());
-      expect(rows.map((/** @type {any} */ r) => r.loomy)).toEqual([true, true, false]);
-      expect(L.loomyLines(doc())[0]).toContain('signal_to_noise_ratio: separation 0.98');
+      expect(rows.map((/** @type {any} */ r) => r.candidate)).toEqual([true, true, false]);
+      expect(L.candidateLines(doc())[0]).toContain('signal_to_noise_ratio: separation 0.98');
     });
     it('chart specs: CDF over the edges, histogram as shares, integer flags one bin per value', () => {
       const cdf = L.distSpec(doc(), 'boxes', 'signal_to_noise_ratio', 'cdf');

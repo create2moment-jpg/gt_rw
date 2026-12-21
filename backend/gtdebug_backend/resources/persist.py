@@ -55,6 +55,7 @@ from collections import deque
 from collections.abc import Callable, Iterable
 from typing import Any
 
+from ..plugins.source_props import source_props
 from .disk import CacheError, CacheFull, DiskCache, Entry
 
 NS = "derived"
@@ -912,7 +913,8 @@ def tier() -> DerivedTier | None:
                              min_free_bytes=int(float(d["min_free_gb"]) * C.GB),
                              quotas={ns: int(float(d["quota_gb"].get(ns, d["max_gb"])) * C.GB) for ns in C.NAMESPACES},
                              running_stale_after_s=float(d.get("running_stale_after_h", 6)) * 3600,
-                             auto_evict_captures=bool(d.get("auto_evict_captures", False)))
+                             auto_evict_captures=bool(d.get("auto_evict_captures", False)),
+                             regenerable_kinds=source_props().regenerable_kinds)
         except Exception as e:  # the tier is an optimisation: RAM only on any problem
             _STATE["reason"] = f"cache unusable: {type(e).__name__}: {e}"
             return None
@@ -942,7 +944,7 @@ def configure(root: str | None = None, *, disk: DiskCache | None = None, enabled
                 raise ValueError("configure needs root or disk")
             disk = DiskCache(root, max_bytes=kw.pop("max_bytes", 64 * 2**30),
                              min_free_bytes=kw.pop("min_free_bytes", 0), quotas=kw.pop("quotas", None),
-                             probe=kw.pop("probe", None))
+                             probe=kw.pop("probe", None), regenerable_kinds=source_props().regenerable_kinds)
         t = DerivedTier(disk, io_mode=io_mode, **kw)
         _set(t, "configured")
         return t

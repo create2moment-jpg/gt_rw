@@ -1,9 +1,9 @@
 """Training-log parser: Lightning CSV / generic CSV / JSONL -> one per-step table with classified columns.
 
-Lightning (``xtorch/src/xtorch/training/runner.py:462-464``: ``CSVLogger(log_dir / "csv", name=...)``) writes
+Lightning (the reference runner, S6 in integrations/gtwb_integ_ref/SOURCES.md: ``CSVLogger(log_dir / "csv", name=...)``) writes
 ``<log_dir>/csv/<name>/version_<n>/metrics.csv`` with the columns ``epoch``, ``step`` and one column per logged
 metric; different ``log()`` calls of the same step may land in separate rows with empty cells, so rows are
-merged by ``step``. Metric names follow ``<stage>_<name>`` (``xtorch/src/xtorch/training/metric_handling.py:22-49``)
+merged by ``step``. Metric names follow ``<stage>_<name>`` (reference metric handling, S6)
 with the UW loss names ``<task>/<subloss>/{unweighted_loss, weighted_loss, weighted_loss_no_reg,
 uncertainty_weight_log_sigma}`` (``uncertainty_weighted_task_loss.py:203-206``), epoch means get ``_epoch``
 (``training_module.py:413-427``), the LR monitor logs ``lr-<Optimizer>`` (``MM/configs/run.py:522``).

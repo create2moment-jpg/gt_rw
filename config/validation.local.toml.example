@@ -2,7 +2,7 @@
 # Then the whole validation is:  tools/validate/run_validation.sh --bundle-report
 [defaults]
 checkpoint = "/path/to/your/gt.ckpt"
-# remote Loomy data (Azure base path from the GT definitions.py; Loomy needs Azure access on this machine)
+# remote dataset (Azure base path from the GT definitions.py; the dataset runtime needs Azure access on this machine)
 split = "VALIDATION"
 overrides = ["loomy_data_config.use_local_dataset=False"]
 # model environment interpreter for the child processes, if not the one you start the validator with

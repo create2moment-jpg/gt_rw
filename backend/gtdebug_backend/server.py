@@ -523,7 +523,7 @@ def make_handler(app: App):
 class _Server(ThreadingHTTPServer):
     # listen backlog: the stdlib default of 5 refused connections (WinError 10061) when a frame switch on real data
     # (several 1-10 s point / stats requests, 5 images, prefetch) overlapped with rapid switching
-    # (tests/loomy_direct/perf_frame_switch.py, features/real_test_data.md)
+    # (a perf probe of the reference reader, features/real_test_data.md)
     request_queue_size = 128
     # Windows: SO_REUSEADDR would let a second server bind a busy port silently; use SO_EXCLUSIVEADDRUSE there
     allow_reuse_address = sys.platform != "win32"

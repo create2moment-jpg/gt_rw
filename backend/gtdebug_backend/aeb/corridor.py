@@ -9,8 +9,8 @@ Corridor, two kinds:
 - path corridor (default): the points whose lateral offset d from the ego path satisfies
   |d| <= ego.width / 2 + corridor.margin_m + (half extent of the object across the path), s > 0, s <= max_range;
 - fixed corridor (``corridor.half_width_m > 0``, the evaluator's ``in_driving_corridor``): |y| <= half_width, x > 0,
-  centre distance <= max_range, |box yaw| <= max_object_yaw_deg (evil/src/evil/components/datasets/loaders/numpyLoader.py:
-  80-111, unused today, F-161).
+  centre distance <= max_range, |box yaw| <= max_object_yaw_deg (reference loader, S1 in integrations/gtwb_integ_ref/SOURCES.md;
+  unused today, F-161).
 
 Units: m, s, rad.
 """

@@ -109,7 +109,7 @@ def build_radar_run(rd):
     """[radar 0-1 | learned 2-7 | memory 8-11]. Frame 0 keeps slots [1, 3, 0, 2] (radar 1 TP, learned 3 FP)."""
     b = BundleBuilder(rd, "radar", nl=NL, nm=NM, layers=L)
     b.model_extra = {"slot_groups": RADAR_GROUPS, "task_id": "sparse_detection_camera_only",
-                     "config_name": "release_temporal_loomy_trifocal",
+                     "config_name": "synthetic_release_trifocal",
                      "capabilities": {"radar_queries": True, "self_attention": False}}
     gts = [gt(0, 0, 10, 0), gt(1, 0, 40, 0)]
     b.add_frame("s1", 0, gts, [det(0, 1, 0, 0.9, 10, 0), det(1, 3, 0, 0.6, 80, 20)], mss=[1, 3, 0, 2])
@@ -312,7 +312,7 @@ class ProfileApiTests(unittest.TestCase):
         rows = {r["run_id"]: r for r in self.get("/api/runs")}
         rel = rows["synth_release"]
         self.assertEqual((rel["config_name"], rel["task_id"], rel["head_type"], rel["schema_version"]),
-                         ("release_temporal_loomy_trifocal", "sparse_detection", "sparse_fusion", "1.1.0"))
+                         ("synthetic_release_trifocal", "sparse_detection", "sparse_fusion", "1.1.0"))
         self.assertEqual(set(rel), {"run_id", "manifest_run_id", "created", "source_kind", "capture_level",
                                     "schema_version", "config_name", "task_id", "head_type", "num_sequences",
                                     "num_frames", "radar_frames_per_sensor", "radar_frames_overridden",

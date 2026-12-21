@@ -68,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
                          "an eval-capture option)")
     from gtdebug_capture.scene_source import is_scene
 
-    if is_scene(args):   # decision 0005: the server caches Loomy sessions; scenes are a capture-only source for now
+    if is_scene(args):   # decision 0005: the server caches dataset sessions; scenes are a capture-only source for now
         raise SystemExit("--source scene is not supported by the What-if model server yet (use a capture with "
                          "--save-head-inputs and gtdebug_live.head_replay instead)")
     args.output_root_path = root.root

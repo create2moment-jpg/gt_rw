@@ -10,7 +10,7 @@ Before and after: `py -I -B tools/integrity/integrity.py verify` (reference unch
 
 1. Run `--host 0.0.0.0`. It must fail with "refusing to bind" before the model loads.
 2. Start normally (`--host 127.0.0.1 --port 8790 --sequences <one> --max_frames 20`).
-3. `curl -H "Host: evil.example" 127.0.0.1:8790/v1/health` must return 403. Without the header it must return
+3. `curl -H "Host: other.example" 127.0.0.1:8790/v1/health` must return 403. Without the header it must return
    200.
 4. `--output-root` pointing into the reference must fail with SafetyError. So must a path outside the workspace.
 5. The start log prints the bind address. `ss -ltnp | grep 8790` must show `127.0.0.1:8790` only.

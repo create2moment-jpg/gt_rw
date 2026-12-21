@@ -21,9 +21,9 @@ from . import presets as PR
 from . import separability as SEP
 from .settings import SETTINGS
 
-RESULT_VERSION = 1
-# The fields the model already loads from the radar (reference xtorch_common/datasets/alliance/definitions.py:62-68); any
-# other field is a candidate for the next Loomy dataset.
+RESULT_VERSION = 2          # 2: ``dataset_candidates`` replaces the old candidate field name
+# The fields the model already loads from the radar (reference field list, S5 in integrations/gtwb_integ_ref/SOURCES.md); any
+# other field is a candidate for the next dataset.
 MODEL_RADAR_FEATURES = ("radial_velocity_over_ground", "rcs", "delta_t", "device_role", "device_model")
 RECOMMEND_SEP = 0.7
 P_RADAR_ATTRS = PS.producer("radar_attrs.summary", "1", ("gtdebug_backend.radar_attrs.*", "gtdebug_backend.radar_scans.*", "gtdebug_backend.sensors.points",
@@ -238,7 +238,7 @@ def merge_units(run: Any, opts: dict, s: dict, units_all: list[dict]) -> dict:
     for r in sep["ranking"]:
         r["kind"] = "debug" if r["attr"] in debug_fields else ("raw" if r["attr"] in fields else "box")
         r["model_input"] = r["attr"] in MODEL_RADAR_FEATURES
-    loomy = [r["attr"] for r in sep["ranking"] if r["kind"] in ("raw", "debug") and not r["model_input"]
+    candidates = [r["attr"] for r in sep["ranking"] if r["kind"] in ("raw", "debug") and not r["model_input"]
              and r["sep"] >= RECOMMEND_SEP and r["stable"] is True]      # None = fewer than 5 sequences or the CI budget ran out
     dist = {"boxes": {a: d for a in battrs if (d := SEP.distribution(np, {g: t["cols"][a] for g, t in fboxes.items() if a in t["cols"]})) is not None},
             "points": {a: d for a in fields if (d := SEP.distribution(np, {g: t["cols"][a] for g, t in points.items() if a in t["cols"]})) is not None}}
@@ -257,7 +257,7 @@ def merge_units(run: Any, opts: dict, s: dict, units_all: list[dict]) -> dict:
         "fields": [{**field_info(f), "kind": "debug" if f in debug_fields else "raw", "model_input": f in MODEL_RADAR_FEATURES}
                    for f in fields] + [{"name": f, "kind": "box", "unit": "", "description": "per-box feature (features.py)"}
                                        for f in FT.SEPARABLE_FEATURES],
-        "snr_field": snr, "groups": groups_out, "separability": sep, "loomy_candidates": loomy,
+        "snr_field": snr, "groups": groups_out, "separability": sep, "dataset_candidates": candidates,
         "dist": dist, "presets": pre,
         "scatter": {"seqs": seq_names, "box_cols": ["seq", *box_names], "boxes": {g: _rows_out(np, t, box_names, cap, rng) for g, t in fboxes.items()},
                     "point_cols": ["seq", *pt_names], "points": {g: _rows_out(np, t, pt_names, cap, rng) for g, t in points.items()}},

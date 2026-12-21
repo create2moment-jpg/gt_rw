@@ -24,7 +24,7 @@ running_stale_after_h = 6.0   # a bundle whose progress.json says "running" is p
 auto_evict_captures = false   # capture bundles are not regenerable: gc never deletes them unless this is true
 
 [disk.quota_gb]
-raw = 35.0       # source files (Loomy data_lake objects, Delta logs, parquet parts), content-addressed
+raw = 35.0       # source files (data-lake objects, Delta logs, parquet parts), content-addressed
 bundles = 25.0   # workbench bundles: dataset exports (regenerable) and eval captures written here
 derived = 8.0    # derived artefacts
 thumbs = 2.0     # thumbnails
@@ -55,11 +55,11 @@ queue_max = 64
 attach_cache_bundles = true
 search_paths = []
 
-# L0 sources read through the cache (local folders or mounted shares). The production remote Loomy base path
-# (Azure Blob over HTTPS) is read by Loomy during eval; the capture writes bundles into the cache. Direct Azure
+# L0 sources read through the cache (local folders or mounted shares). The production remote base path
+# (Azure Blob over HTTPS) is read by the dataset runtime during eval; the capture writes bundles into the cache. Direct Azure
 # access is intentionally not implemented (kind = "azure_blob" is a documented stub).
 [sources.loomy_test]
-kind = "local"   # local | mounted | azure_blob (stub) | loomy_runtime (stub)
+kind = "local"   # local | mounted | azure_blob (stub) | an integration kind (stub)
 # {reference} = the reference checkout of this machine (config/reference_project.local.toml or $GTDEBUG_REFERENCE_PATH)
 base_path = "{reference}/xtorch_usecases/tests/xtorch_usecases_tests/test_data/multimodal/dyo_ground_truth_loomy"
 listing_ttl_s = 86400   # directory listings / stats re-checked after this (-1 = never, 0 = always)

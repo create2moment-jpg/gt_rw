@@ -32,7 +32,7 @@ def point_counts(ctx, p):
             out.append(finding("medium", f"{sid}: tensor present but unreadable in the sampled frames"))
             continue
         cap = CAPS.get(s["meta"]["kind"])
-        # exactly at the cap = truncation; real Loomy lidar has ~380k points, far above the 80k pillar figure
+        # exactly at the cap = truncation; real lidar has ~380k points, far above the 80k pillar figure
         hits = sum(1 for c in counts if cap and c == cap)
         same = len(set(counts)) == 1 and len(counts) > 3
         sev = "high" if hits else ("low" if same else "info")
@@ -45,7 +45,7 @@ def point_counts(ctx, p):
 
 
 @study("sd.nonfinite", "Non-finite sensor values (F-58)", C, requires=REQ, params={"max_frames": 40},
-       how="NaN / inf share per field. Loomy lidar delta_t can be NaN (F-58); a NaN in any field can invalidate the "
+       how="NaN / inf share per field. lidar delta_t can be NaN (F-58); a NaN in any field can invalidate the "
            "point in the voxeliser (FM-S01).", next="Run the check_lidar_nan check on real data (adapters/capture).",
        refs=("F-58", "FM-S01", "OPP-01"))
 def nonfinite(ctx, p):

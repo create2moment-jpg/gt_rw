@@ -241,7 +241,7 @@ export function mount(root, ctx) {
       ts.touched[c.id] = true;
       delete ts.recentNote[c.id];
       let redraw = false;
-      if (sf && p.name === sf.config) {   // a config brings back the Source (and local data root) last used with it (as loomy_browser)
+      if (sf && p.name === sf.config) {   // a config brings back the Source (and local data root) last used with it (as the dataset browser)
         const before = v[sf.source];
         const mem = (cat.source_by_config || {})[x];
         if (mem && sf.choices.includes(mem.source)) {
@@ -350,7 +350,7 @@ export function mount(root, ctx) {
   };
 
   // ------------------------------------------------------------------ Source panel (remote / local / mirror)
-  // owner request 2026-12-06 ("select the local dataset / remote dataset for a given config", as loomy_browser's
+  // owner request 2026-12-06 ("select the local dataset / remote dataset for a given config", as the dataset browser's
   // azure / local switch): every source with where its data is for the chosen config and split, read from the config
   // itself (17_data_source.sh); the Local data root sits under Local; each config remembers its Source.
   ts.ds = ts.ds || {};

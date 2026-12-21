@@ -13,7 +13,7 @@ paths (`owns`), the checks of those fields and, for `sq`, the view an open run g
 | `det3d` | `task.det3d` | `gt[]`, `detections[]`, `model.classes`, `bev_range`, score thresholds, `reference_metrics` |
 | `sq` | `family.sparse_query` | `num_learned_queries`, `num_memory_tokens`, layers, `slot_groups`, `capabilities`, `feature_maps`, `explain`, `patches`; `detections[].query`, `memory_selected_slots`, `dn`, `aux_detections`; tensors `q. post. mem. trk. m. dn. x. p. fm.` |
 | `s` | `sensor.player` | `model.cameras`, `sensors`; frame `cameras`, `ego_pose`, `ego_motion`, `rel_ego`, `sensor_stats`; tensors `s0.` |
-| `integ.ref` | `integ.ref` | what only the reference integration writes: `fov_metric_ranges_deg`, `fov_sector_cameras`, `label_stream`, `radar_detection_range`, `radar_proposals`, tensors `r.prop.` (with the parking rule), frame `loomy` |
+| `integ.ref` | `integ.ref` | what only the reference integration writes: `fov_metric_ranges_deg`, `fov_sector_cameras`, `label_stream`, `radar_detection_range`, `radar_proposals`, tensors `r.prop.` (with the parking rule), the sensor-timing frame key (declared in `integrations/gtwb_integ_ref/namespace.py`) |
 
 - The exact lists are in `backend/gtdebug_backend/namespaces/`; `tests/backend/test_schema_compat.py` fails when a field the synthetic
   generator writes, or a tensor named in this file, has no owner or two.
@@ -55,7 +55,7 @@ paths (`owns`), the checks of those fields and, for `sq`, the view an open run g
   "created": "ISO-8601",
   "source": {
     "kind": "capture | synthetic",
-    "config_name": "sparse_detection_temporal_ground_truth_loomy",
+    "config_name": "synthetic_ground_truth",
     "checkpoint": "path or id or null",
     "checkpoint_sha256": "hex or null",
     "reference_baseline_manifest_sha256": "hex or null",
@@ -79,7 +79,7 @@ paths (`owns`), the checks of those fields and, for `sq`, the view an open run g
 }
 ```
 `source.config` (optional, runs started from Run Control): the workbench configuration, `{solution, plugins: {id: version}, values: {setting key: value}, hash}` (`features/solutions.md`). A record; nothing reads it to decode the bundle.
-`sequences[].split_sha` (optional, Loomy captures): the split SHA of the recording (`split_hash` of the dataset index), noted by the capture's recording filter; the top bar's **SHA** button copies it (**⧉** copies the sequence name, which *Evaluate a checkpoint > Sequences* takes).
+`sequences[].split_sha` (optional, captures of a dataset): the split SHA of the recording (`split_hash` of the dataset index), noted by the capture's recording filter; the top bar's **SHA** button copies it (**⧉** copies the sequence name, which *Evaluate a checkpoint > Sequences* takes).
 `model.feature_maps` defines the order of the `M` axis in `q.layer.sensor_norm`. `model.cameras` defines the order of the `C` axis in camera arrays.
 
 ## Frame JSON
@@ -104,7 +104,7 @@ paths (`owns`), the checks of those fields and, for `sq`, the view an open run g
 ```
 `detections` are the model's decoded top-K (K = 256 in the GT config, F-01) **without** a score threshold. Thresholding is a UI/analysis parameter.
 
-### Camera images (optional; capture `gtdebug_capture/cameras.py`, `adapters/loomy_direct`)
+### Camera images (optional; capture `gtdebug_capture/cameras.py`, `adapters/` dataset export)
 - `cameras[].image`: run-relative path of an 8-bit RGB `.jpeg` or `.png`, or null. The frontend scales the image to `image_size`; the capture writes the calibration for the stored image (downscaled images get scaled intrinsics: `fu·s`, `u0' = (u0 + 0.5)·s − 0.5`).
 - `cameras[].model`: `cylindrical` or `deformed_cylinder` (`intrinsics.cut_angle` in radians, > 0). Frame cameras carry the full calibration every frame (constant per recording in practice).
 - Extra optional fields (ignored by readers): `input_id`, `view` (index within the input), `native_size` (loader image size), `image_scale` [sx, sy], `extrinsics_source`, `image_view` (model captures: the batch view whose image a model camera shows), `image_timestamp_ns`.
@@ -148,7 +148,7 @@ All additions are **optional**. Writers set `schema_version: "1.1.0"`. Readers a
 ### `manifest.model` additions
 ```json
 {
-  "config_name": "sparse_detection_temporal_ground_truth_loomy",
+  "config_name": "synthetic_ground_truth",
   "task_id": "sparse_detection",
   "head_type": "sparse_fusion",
   "slot_groups": [
@@ -192,7 +192,7 @@ All additions are **optional**. Writers set `schema_version: "1.1.0"`. Readers a
 **Memory selection:** `memory_selected_slots` (frame) has length `memory_size`; memory slot j of the next frame is `memory.start + j`.
 
 ### `manifest.source` additions
-- `data` (capture 0.6.0, runs on raw recordings, decision 0005): `{"kind": "scene", "gt": false, "origin": "config|trifocal_builder|mono_default", "odometry_source", "radar_source", "camera_context", "camera_timesync", "mock_calstorage", "syscal_sha256", "radar_debug_fields": null|"auto"|[names], "scenes": [{"id", "file", "index_sha256", "start_frame_id", "num_frames", "every_n_frames"}]}`. `gt: false` means the run has no labels at all: the backend summary returns `has_gt: false` with `null` TP / FP / FN, precision / recall and calibration precision, empty FP hypotheses and worst frames, and only the detection counts (`totals.detections`, `per_class[].detections`); GT studies are skipped and matching is unavailable. A `--no-model` export of a recording carries the same block. Absent for Loomy runs (`split` is `null` for scene runs).
+- `data` (capture 0.6.0, runs on raw recordings, decision 0005): `{"kind": "scene", "gt": false, "origin": "config|trifocal_builder|mono_default", "odometry_source", "radar_source", "camera_context", "camera_timesync", "mock_calstorage", "syscal_sha256", "radar_debug_fields": null|"auto"|[names], "scenes": [{"id", "file", "index_sha256", "start_frame_id", "num_frames", "every_n_frames"}]}`. `gt: false` means the run has no labels at all: the backend summary returns `has_gt: false` with `null` TP / FP / FN, precision / recall and calibration precision, empty FP hypotheses and worst frames, and only the detection counts (`totals.detections`, `per_class[].detections`); GT studies are skipped and matching is unavailable. A `--no-model` export of a recording carries the same block. Absent for dataset runs (`split` is `null` for scene runs).
 - `radar_accumulation` (capture, decision 0008, additive; absent in older runs): `{"voxelizer_frames_per_sensor": int|null, "requested": int|null, "model_default": int|null, "overridden": bool, "instances": [module names], "latency_s": {"<generation>": s}, "window_s": [min, max]|null, "status"}`. `voxelizer_frames_per_sensor` is the number of newest scans per sensor the model's radar voxelizer kept (the voxelizer's `k`, not what the loader accumulated); null when the model has no radar voxelizer. `requested` is the `--radar-frames-per-sensor` value (null = not set).
 - `task_id`
 - `unsupported_tasks`: `[{"task_id", "reason"}]`
@@ -214,7 +214,7 @@ All additions are **optional**. Writers set `schema_version: "1.1.0"`. Readers a
 
 ## Schema 1.2: sensor data
 
-All additions are **optional** (minor bump). Writers that add sensor points set `schema_version: "1.2.0"`; 1.0/1.1 readers ignore the new fields and tensors. Producers: `run_capture --no-model` (sensor export through the config's Loomy data module, `adapters/capture/gtdebug_capture/sensor_export.py`), model captures (later), and `tools/synth/make_synthetic_run.py --sensors`. Reader: the sensor player (`backend/gtdebug_backend/ext/player.py`).
+All additions are **optional** (minor bump). Writers that add sensor points set `schema_version: "1.2.0"`; 1.0/1.1 readers ignore the new fields and tensors. Producers: `run_capture --no-model` (sensor export through the config's dataset module, `adapters/capture/gtdebug_capture/sensor_export.py`), model captures (later), and `tools/synth/make_synthetic_run.py --sensors`. Reader: the sensor player (`backend/gtdebug_backend/ext/player.py`).
 
 ### `manifest.model.sensors`
 ```json
@@ -239,7 +239,7 @@ All additions are **optional** (minor bump). Writers that add sensor points set 
 | Name | dtype | Shape | Meaning |
 |---|---|---|---|
 | `s0.radar.debug` | f32 | [K, D] | optional (MI-T-01, `--radar-debug-fields`; readers: the sensor player and the radar attributes analysis merge it into the radar point columns, `sensors/points.py load_cloud`): the raw radar fields the model does not use, one row per row of `s0.radar.points` (same order); the names are `debug_fields` of the sensor spec (fixed by the first frame; frames with another field set carry no debug tensor and are counted in `debug_frames_dropped`), the tensor name is `debug_tensor`; raw values are cast to f32 |
-| `s0.<sensor>.points` | f32 (or f16) | [K, F] | K real points (loader padding removed), F = `len(fields)`; NaN = missing value (e.g. the Loomy lidar `delta_t`, F-58) |
+| `s0.<sensor>.points` | f32 (or f16) | [K, F] | K real points (loader padding removed), F = `len(fields)`; NaN = missing value (e.g. the lidar `delta_t` of the reference loader, F-58) |
 | `synthetic.s0.<sensor>.points.tag` | u8 | [K] | synthetic runs only: what produced each point (`manifest.synthetic.point_tags`); for testing hints |
 
 K may differ per frame (and be 0, shape `[0, F]`). f16 halves the size (resolution 0.06 m at 100 m; fine for display, not for metrology).
@@ -381,11 +381,11 @@ recorder run carry no patches.
 ### Ego motion (any capture; from the data interface, never entered by hand)
 - Source: `EgoMotionData` of the batch (`batch["odometry"][DATA]`; key discovered: the head's ego-motion key, then
   `InputDataId.ODOM`, then `"odometry"`, then any value with `ego_poses`). Measurement: index 0 (one measurement per
-  frame after the Loomy synchronisation), else the latest with timestamp ≤ the frame timestamp.
+  frame after the dataset synchronisation), else the latest with timestamp ≤ the frame timestamp.
 - Frame `ego_pose`: world_from_ego, world = ego frame of the first frame of the sequence (as before). Without
   EgoMotionData model captures chain the model's `rel_odometry` (the 1.0 behaviour), sensor exports keep identity.
 - Frame `ego_motion`: `{velocity: [vx, vy, vz] (m/s, rear axle, ego axes), yaw_rate (rad/s), angular_rates: [roll,
-  pitch, yaw], speed, source: "loomy_odometry", timestamp_ns, measurement_index}` (extends the 1.2 field; readers that
+  pitch, yaw], speed, source: the odometry source name of the dataset, timestamp_ns, measurement_index}` (extends the 1.2 field; readers that
   expect `[vx, vy]` read the first two components).
 - Frame `rel_ego`: `{curr_T_prev: 4x4, dt_s, source: "model_input" | "derived"}` (the model's input when a model
   runs, else derived as inv(T_curr)·T_prev; identity / 0 s on the first frame of a sequence).
@@ -406,7 +406,7 @@ new GT bundles are `1.5.0` as well; the additions are additive and every reader 
 |---|---|---|---|
 | `fov_metric_ranges_deg` | `{name: [from_deg, to_deg]}` | the per-sector metrics the reference evaluates: a sector is swept **counter-clockwise from `from` to `to`** over the ego azimuth `atan2(y, x)`, edges inclusive; `[55.8, -55.8]` is the whole rear arc. 1v5r: `fc1: [-55.8, 55.8]`, `radar-only: [55.8, -55.8]`. A sector is a camera sector when the capture lists cameras for it in `fov_sector_cameras` or, absent that, when its name is a whole `_`-token run of a camera id (`fc1` matches `camera_fc1_0`, `fc1_trifocal_cnn_wide`; the capture ids are `<sensor>_<index>`); their edges drive the FOV-border rule. Names starting with `radar` are radar-only sectors. The edge (+-55.8 deg) is the metric sector edge, not the physical FOV (the loader masks at +-60 deg, CF-R-9) | `SD/task.py:241`, `V5 model.py:400-403`, `detection_metric._centers_in_fov` |
 | `fov_sector_cameras` | `{sector: [camera id]}` | optional explicit mapping of the camera sectors to the model's camera ids (written by the capture from `model.cameras`; readers prefer it over name matching) | `gtdebug_capture/profiles.py` |
-| `label_stream` | string | Loomy stream the GT boxes come from (`LABEL_DYO` for GT and 1v5r) | `TC/task_config.py:117` |
+| `label_stream` | string | dataset stream the GT boxes come from (`LABEL_DYO` for GT and 1v5r) | `TC/task_config.py:117` |
 | `radar_detection_range` | `[[x_min, x_max], [y_min, y_max]]` | range the radar features are sampled with (= the head detection range) | `SD/head.py:480-483` |
 | `radar_proposals` | `{num_queries, score_threshold, heatmap_hw}` | the radar head's proposals were captured per radar slot (tensors below): number of radar queries (32), the parking threshold (0.01), shape of the optional heatmap (`null` without it) | `SD/head.py:241-319,451-473` |
 

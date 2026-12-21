@@ -25,7 +25,7 @@ workers = 0               # processes; 0 = auto (os.cpu_count() - 1, capped by f
 memory_per_worker_mb = 0  # 0 = estimate from the profile (frame size); used to cap the automatic worker count
 parallel = "auto"         # auto | frames (model in the main process, frames in workers) | sequences (one sequence per worker)
 lidar_dtype = "f32"       # f32 | f16 (legacy profiles)
-format = "bundle"         # bundle (gtdebug run) | loomy (synthetic Loomy-layout dataset, see scale_synth.write_loomy)
+format = "bundle"         # bundle (gtdebug run) | dataset (synthetic dataset-layout export, not implemented yet)
 
 [base.scene]
 kinds = ["urban", "suburban", "highway"]   # cycled per sequence

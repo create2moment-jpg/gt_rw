@@ -93,7 +93,7 @@ SETTINGS: list[dict] = [
        "repo": ("cache.toml", f"disk.quota_gb.{ns}"), "store": "cache_root", "limit": f"disk.quota_gb.{ns}",
        "owner": "backend/gtdebug_backend/resources/disk.py"} for ns in NAMESPACES],
     {"key": "resources.prefetch.enabled", "type": "bool", "default": True, "label": "Server prefetch",
-     "description": "Read ahead neighbouring frames on the backend (OS page cache, Loomy datums L0 -> L1).",
+     "description": "Read ahead neighbouring frames on the backend (OS page cache, source datums L0 -> L1).",
      "repo": ("cache.toml", "prefetch.enabled"), "apply": "restart", "owner": "backend/gtdebug_backend/resources/prefetch.py"},
     {"key": "resources.disk.auto_evict_captures", "type": "bool", "default": False, "label": "Auto-evict captures",
      "description": "Capture bundles are not regenerable: gc deletes them only when this is on.",

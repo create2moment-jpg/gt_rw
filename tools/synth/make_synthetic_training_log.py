@@ -5,7 +5,7 @@
     py -3.13 -I -B tools\\synth\\make_synthetic_training_log.py --list
 
 Each scenario writes ``<out>/<name>/csv/<experiment>/version_0/metrics.csv`` (the layout of Lightning's CSVLogger,
-``xtorch/src/xtorch/training/runner.py:462-464``) plus ``<name>/training_meta.json`` (config constants, injected
+reference runner, S6 in integrations/gtwb_integ_ref/SOURCES.md) plus ``<name>/training_meta.json`` (config constants, injected
 effects). Column names follow the real logger: ``train_<task>/<subloss>/{unweighted_loss, weighted_loss,
 weighted_loss_no_reg, uncertainty_weight_log_sigma}``, ``train_total_loss``, ``lr-AdamW`` in separate rows
 (LearningRateMonitor), ``*_epoch`` rows at epoch ends, optionally ``grad_2.0_norm_total`` (instrumented runs).

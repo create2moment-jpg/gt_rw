@@ -195,7 +195,8 @@ def export(args: argparse.Namespace) -> Path:
         assert cache_cfg is not None
         d = cache_cfg["disk"]
         dc = disk.DiskCache(cache_cfg["cache"]["root"], max_bytes=int(d["max_gb"] * 1024 ** 3),
-                            min_free_bytes=int(d["min_free_gb"] * 1024 ** 3))
+                            min_free_bytes=int(d["min_free_gb"] * 1024 ** 3),
+                            regenerable_kinds=("loomy_direct",))
         refs = [f"dataset:{cio.source.name}"] if cio is not None else []
         e = dc.register_bundle(out_name, refs)
         print(f"registered in the cache bundles namespace: {e.size / 1e6 if e else 0:.1f} MB")

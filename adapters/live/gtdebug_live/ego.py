@@ -1,7 +1,7 @@
 """Ego motion of the what-if replay (``gtdebug.live/1``): the recorded relative motion of a frame and the documented
 ego interventions on it. Stdlib only; shared by the synthetic engine (backend) and the model engine (GPU server).
 
-Conventions (as the model, ``xtorch/data/definitions/bev.py`` ``RelativeEgoMotionData``)::
+Conventions (as the model, the reference ``RelativeEgoMotionData``, S8 in integrations/gtwb_integ_ref/SOURCES.md)::
 
     rel = curr_T_prev = inv(T_curr) · T_prev        4x4, maps points of the previous ego frame into the current one
     dt  = t_curr - t_prev                           seconds (relative_ego_pose_timestamps_s)

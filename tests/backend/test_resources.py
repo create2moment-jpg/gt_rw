@@ -62,7 +62,7 @@ def make_cache(root=None, *, max_bytes=10_000, min_free=0, quotas=None, capacity
         return t[0]
 
     c = D.DiskCache(root or temp_root(), max_bytes=max_bytes, min_free_bytes=min_free, quotas=quotas, probe=probe,
-                    clock=clock or tick, **kw)
+                    clock=clock or tick, regenerable_kinds=kw.pop("regenerable_kinds", ("loomy_direct",)), **kw)
     probe.cache = c
     return c, probe
 

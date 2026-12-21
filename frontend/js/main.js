@@ -217,7 +217,7 @@ async function boot() {
   const updateBtn = h('button', { class: 'update-pill', hidden: true, type: 'button',
     onclick: () => { ctx.tabState('settings').cat = 'update'; bus.emit('settings-open', 'update'); ctx.navigate('settings'); } });
   const btn = (/** @type {string} */ label, /** @type {string} */ title, /** @type {() => void} */ fn) => h('button', { class: 'btn btn-icon', title, 'aria-label': title, onclick: fn }, label);
-  // copy the current sequence's recording name (Evaluate a checkpoint > Sequences takes it) or its Loomy split SHA (SPLIT_SHA)
+  // copy the current sequence's recording name (Evaluate a checkpoint > Sequences takes it) or its dataset split SHA (SPLIT_SHA)
   const curSeq = () => { const id = store.getState().seq; return manifest && id ? (manifest.sequences || []).find((/** @type {any} */ x) => x.id === id) : null; };
   const copySeq = async (/** @type {'name' | 'sha'} */ what) => {
     const q = curSeq();
@@ -360,7 +360,7 @@ async function boot() {
     fillSelect(seqSel, seqs.length ? seqs : [{ value: '', label: '—' }], s.seq);
     const cq = curSeq();
     shaCopyBtn.hidden = !(cq && cq.split_sha);
-    shaCopyBtn.title = cq && cq.split_sha ? `Copy the Loomy split SHA of this sequence (${cq.split_sha}): paste it into Evaluate a checkpoint > Split SHA` : '';
+    shaCopyBtn.title = cq && cq.split_sha ? `Copy the dataset split SHA of this sequence (${cq.split_sha}): paste it into Evaluate a checkpoint > Split SHA` : '';
     // the compact top bar cuts long names: the full one on hover
     for (const [sel, what] of /** @type {[HTMLSelectElement, string][]} */ ([[runSel, 'Run (A)'], [runBSel, 'Run B'], [seqSel, 'Sequence']])) {
       const o = sel.selectedOptions && sel.selectedOptions[0];

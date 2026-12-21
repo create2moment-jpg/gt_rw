@@ -66,11 +66,11 @@ const GT_NOTES = [
 /** @type {Record<string, MockModel>} */
 export const MOCK_MODELS = {
   gt: {
-    name: 'gt', config_name: 'sparse_detection_temporal_ground_truth_loomy', task_id: 'sparse_detection', head_type: 'sparse_fusion', schema: '1.1.0',
+    name: 'gt', config_name: 'synthetic_ground_truth', task_id: 'sparse_detection', head_type: 'sparse_fusion', schema: '1.1.0',
     nl: 896, nr: 0, nm: 256, L: 4, P: 1, topk: 256, embed_dim: 512, xattn: false, aux: false, attn: true, serveProfile: true, notes: GT_NOTES,
   },
   legacy: {
-    name: 'legacy', config_name: 'sparse_detection_temporal_ground_truth_loomy', task_id: 'sparse_detection', head_type: 'sparse_fusion', schema: '1.0.0',
+    name: 'legacy', config_name: 'synthetic_ground_truth', task_id: 'sparse_detection', head_type: 'sparse_fusion', schema: '1.0.0',
     nl: 896, nr: 0, nm: 256, L: 4, P: 1, topk: 256, embed_dim: 512, xattn: false, aux: false, attn: true, serveProfile: false, notes: [],
   },
   release: {

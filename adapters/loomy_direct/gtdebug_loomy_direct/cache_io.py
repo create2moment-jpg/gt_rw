@@ -179,7 +179,7 @@ def open_cached(data_root: str, *, cache_root: str | None = None, source_name: s
     gb = config.GB
     dc = disk.DiskCache(cfg["cache"]["root"], max_bytes=int(d["max_gb"] * gb), min_free_bytes=int(d["min_free_gb"] * gb),
                         quotas={ns: int(float(d["quota_gb"].get(ns, d["max_gb"])) * gb) for ns in config.NAMESPACES},
-                        probe=probe)
+                        probe=probe, regenerable_kinds=("loomy_direct",))
     src: Any = sources.LocalSource(name, data_root)
     if simulate_remote:
         src = sources.SimulatedRemote(src, latency_s=simulate_remote[0], mb_per_s=simulate_remote[1])

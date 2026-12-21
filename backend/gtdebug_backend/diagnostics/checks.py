@@ -149,7 +149,7 @@ def run_checks(app: Any) -> tuple[list[dict], list[Any]]:
                      f"{len(rows)} runs in {_home_redact(app.store.runs_dir)}"
                      + (f" (+ {len(getattr(app.store, 'extra_dirs', []) or [])} cache dirs)" if getattr(app.store, "extra_dirs", None) else ""),
                      None if rows else "Write a bundle: tools/synth/make_synthetic_run.py, the capture adapter or the "
-                     "Loomy direct export", ms=(time.perf_counter() - t0) * 1000))
+                     "dataset export", ms=(time.perf_counter() - t0) * 1000))
     for r in rows:
         rid = r["run_id"]
         if r.get("error"):

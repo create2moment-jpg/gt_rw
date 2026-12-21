@@ -66,7 +66,7 @@ export function rankingRows(doc, o = {}) {
       rank: k + 1, attr: r.attr, kind: r.kind, model_input: !!r.model_input, sep: r.sep, auroc: r.auroc, ks: r.ks, direction: r.direction,
       ci: r.ci ? `${fmt(r.ci[0], 2)} .. ${fmt(r.ci[1], 2)}` : 'n/a', stable: r.stable, integer: !!r.integer, n_a: r.n_a, n_b: r.n_b,
       best_bin: r.best_bin ? `${r.best_bin} (${fmt(r.best_bin_sep)})` : '—',
-      loomy: !r.model_input && r.kind === 'debug' && r.stable === true,
+      candidate: !r.model_input && r.kind === 'debug' && r.stable === true,
     }));
 }
 
@@ -189,10 +189,10 @@ export function trackNames(tr) {
   return [...Object.keys((tr && tr.features) || {}), ...Object.keys((tr && tr.fields) || {})];
 }
 
-/** Candidate list for a new Loomy dataset: stable separators that are not model inputs. @param {any} doc */
-export function loomyLines(doc) {
+/** Candidate list for a new dataset: stable separators that are not model inputs. @param {any} doc */
+export function candidateLines(doc) {
   const by = new Map((((doc && doc.separability && doc.separability.ranking) || [])).map((/** @type {any} */ r) => [r.attr, r]));
-  return ((doc && doc.loomy_candidates) || []).map((/** @type {string} */ a) => {
+  return ((doc && doc.dataset_candidates) || []).map((/** @type {string} */ a) => {
     const r = /** @type {any} */ (by.get(a));
     return r ? `${a}: separation ${fmt(r.sep)} (${r.direction}), CI ${r.ci ? `${fmt(r.ci[0])}..${fmt(r.ci[1])}` : 'n/a'}` : a;
   });

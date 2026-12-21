@@ -23,7 +23,7 @@ FREE_TABLES = {"scene.lanes", "scene.vehicles_per_km_lane", "scene.parked_per_km
                "radar.period"}
 CHOICES = {"backend": ("numpy", "stdlib"), "parallel": ("auto", "frames", "sequences"),
            "model": ("gt", "release", "nontemporal", "explain", "online", "online_1v5r", "none"),
-           "variant": ("a", "b", "c"), "format": ("bundle", "loomy"), "lidar_dtype": ("f32", "f16"),
+           "variant": ("a", "b", "c"), "format": ("bundle", "dataset"), "lidar_dtype": ("f32", "f16"),
            "cameras.set": ("gt5", "fc1", "legacy"), "cameras.png_filter": ("up", "none"),
            "lidar.no_return": ("drop", "origin"), "lidar.delta_t": ("nan", "scan"), "radar.devices": ("full", "5r")}
 

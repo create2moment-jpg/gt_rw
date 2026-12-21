@@ -23,6 +23,7 @@ import os
 from collections.abc import Mapping
 from typing import Any
 
+from ..plugins.source_props import source_props
 from ..store import Run
 from . import classify as CL
 from . import expectations as EX
@@ -194,7 +195,7 @@ def assemble(run: Run, params: Params, use_gt: bool, gt_mode: str, out_seqs: lis
         "profile": {"name": params.name, "key": params.key(), "key8": params.key8(), "description": params.description,
                     "label": params.label(), "params": params.canonical()},
         "expectation_digest": EX.digest(expects),
-        "input_quality": run_quality(run.manifest, out_seqs),
+        "input_quality": run_quality(run.manifest, out_seqs, source_props().preprocessed_ego_kind),
         "summary": summarize(out_seqs, include_coarse),
         "sequences": out_seqs, "limitations": list(LIMITATIONS),
     }

@@ -407,7 +407,7 @@ FIELD_UNITS = {"x": ("m", "vehicle frame"), "y": ("m", "vehicle frame"), "z": ("
                "radial_velocity_range_min": ("m/s", "unambiguous Doppler interval of the scan (gen7)"),
                "radial_velocity_range_max": ("m/s", "unambiguous Doppler interval of the scan (gen7)")}
 
-# Nominal device layouts (synthetic role ids in the style of the Loomy data). (role, id, mount, yaw_deg, fov_deg,
+# Nominal device layouts (synthetic role ids in the style of the reference data). (role, id, mount, yaw_deg, fov_deg,
 # max_range_m, in the 1v5r 5-radar set)
 GEN_DEVICES = {
     "gen5": [(10, "front", (3.9, 0.0, 0.5), 0.0, 120.0, 200.0, True),

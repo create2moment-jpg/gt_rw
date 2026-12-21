@@ -11,7 +11,7 @@ One manager per server App (``manager(app)``, kept in ``app.ext_state["resources
 
 Hooks for other modules:
 - ``prefetch_focus(app, run, seq, frame)``: call when a frame is viewed (Sensor Player / frame routes); queues the
-  read-ahead of the neighbouring frames (bundle files warmed into the OS page cache, Loomy datums L0 -> L1).
+  read-ahead of the neighbouring frames (bundle files warmed into the OS page cache, source datums L0 -> L1).
 - ``attach_runs(app)``: lets the workbench list runs from the cache's ``bundles`` namespace (and
   ``[runs] search_paths``) in addition to artifacts/runs, without editing store.py (a ``Store`` subclass replaces
   ``app.store``; the primary runs dir keeps priority on name clashes).
@@ -38,6 +38,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from ..plugins.source_props import source_props
 from . import config as C
 from . import persist as PS
 from .disk import CacheError, DiskCache, disk_usage
@@ -190,7 +191,8 @@ class ResourceManager:
         return DiskCache(self.root, max_bytes=int(float(d["max_gb"]) * GB), min_free_bytes=int(float(d["min_free_gb"]) * GB),
                          quotas={ns: int(float(d["quota_gb"].get(ns, d["max_gb"])) * GB) for ns in C.NAMESPACES},
                          probe=probe, running_stale_after_s=float(d.get("running_stale_after_h", 6)) * 3600,
-                         auto_evict_captures=bool(d.get("auto_evict_captures", False)))
+                         auto_evict_captures=bool(d.get("auto_evict_captures", False)),
+                         regenerable_kinds=source_props().regenerable_kinds)
 
     def require_disk(self) -> DiskCache:
         if self.disk is None:
@@ -410,6 +412,8 @@ class ResourceManager:
         if sname in self.cached:
             src = self.cached[sname]
 
+        timing_key = source_props().sensor_timing_key      # the frame key whose ``datums`` the integration declares
+
         def items_of(pos: int) -> list:
             ix = frames[pos]
             items: list = [functools.partial(_warm, run.frame_path(seq, ix))]
@@ -425,7 +429,7 @@ class ResourceManager:
                 if isinstance(rel, str) and ".." not in rel:
                     items.append(functools.partial(_warm, os.path.join(run.path, *rel.split("/"))))
             if src is not None:
-                for d in ((fr.get("loomy") or {}).get("datums") or []):
+                for d in ((fr.get(timing_key) or {}).get("datums") or []) if timing_key else []:
                     rel = d.get("rel") if isinstance(d, dict) else None
                     if isinstance(rel, str):
                         items.append(functools.partial(_ensure, src, rel))

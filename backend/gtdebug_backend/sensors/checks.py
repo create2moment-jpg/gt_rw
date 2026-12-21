@@ -122,7 +122,7 @@ def points_check(smp: RunSample) -> list[dict]:
                     const.append(name)
             if allnan:
                 worst = WARN if worst == OK else worst
-                f58 = " (F-58: Loomy loader sets delta_t = NaN)" if "delta_t" in allnan else ""
+                f58 = " (F-58: the reference loader sets delta_t = NaN)" if "delta_t" in allnan else ""
                 notes.append(f"{sid}: all-NaN {', '.join(allnan)}{f58}")
             if const:
                 notes.append(f"{sid}: constant {', '.join(const[:5])}")
@@ -174,7 +174,7 @@ def ego_check(smp: RunSample) -> list[dict]:
     radar = any(c.kind == "radar" for c in clouds.values())
     out.append(check(f"real.{rid}.ego", "real_data", f"{rid}: ego motion", OK if ego or not radar else WARN,
                      "ego motion present" if ego else f"no ego motion in {seq}/{ix}" + ("" if radar else " (not needed: no radar points)"),
-                     None if ego or not radar else "Doppler compensation and static-world curves need ego motion (Loomy ego / odometry)"))
+                     None if ego or not radar else "Doppler compensation and static-world curves need ego motion (dataset ego / odometry)"))
     return out
 
 

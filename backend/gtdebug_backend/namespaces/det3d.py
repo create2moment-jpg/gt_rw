@@ -57,7 +57,7 @@ def prepare_frame(fr: dict[str, Any]) -> None:
         g.setdefault("track_id", -1)
         g.setdefault("ignore", False)
         g.setdefault("manual", False)
-        # labels without motion GT (e.g. real manual Loomy labels, bev_box3d_loader.py:431-443) carry no velocity:
+        # labels without motion GT (e.g. real manual labels, reference loader S4 in integrations/gtwb_integ_ref/SOURCES.md) carry no velocity:
         # keep the [0, 0] default for readers but flag it, so Doppler / speed statistics do not assume "static"
         g.setdefault("velocity_known", g.get("velocity") is not None)
         g.setdefault("velocity", [0.0, 0.0])

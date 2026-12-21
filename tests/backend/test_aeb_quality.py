@@ -121,12 +121,12 @@ def test_a_regular_run_has_no_coarse_row_and_a_scene_run_is_named(scen_dir):
     assert rep["summary"]["known_negative"]["sequences"] == 1
     assert not any("coarse" in w for w in rep["input_quality"]["warnings"])
     assert Q.data_source({"source": {"kind": "capture", "data": {"scenes": []}}}) == "scene"
-    assert Q.data_source({"source": {"kind": "capture", "split": "TEST"}}) == "loomy" and Q.data_source({}) == "loomy"
+    assert Q.data_source({"source": {"kind": "capture", "split": "TEST"}}, "loomy") == "loomy" and Q.data_source({}) == "dataset"
 
 
 def test_a_loomy_run_with_relative_ego_only_is_warned():
     rows = [{"ego_sources": {"rel_ego": 10}, "median_dt_s": 0.0667, "coarse": False, "has_radar": True}]
-    iq = Q.run_quality({}, rows)
+    iq = Q.run_quality({}, rows, "loomy")
     assert any("relative ego only" in w for w in iq["warnings"]) and iq["radar_points"] is True
     assert not Q.run_quality({"source": {"data": {}}}, rows)["warnings"]            # a scene run is not a Loomy run
     assert not Q.run_quality({}, [{**rows[0], "ego_sources": {"ego_motion": 10}}])["warnings"]

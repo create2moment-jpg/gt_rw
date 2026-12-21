@@ -468,7 +468,7 @@ span.rs-crit { color: var(--err); }
 .lc-more:hover { text-decoration: underline; }
 .lc-foot-acts { display: inline-flex; gap: 12px; align-items: center; }
 .launcher .lc-runs-scroll { max-height: 42vh; }
-/* Source panel (remote / local / mirror of a config, 2026-12-06; as loomy_browser's azure / local switch) */
+/* Source panel (remote / local / mirror of a config, 2026-12-06; as the dataset browser's remote / local switch) */
 .lc-src { display: flex; flex-direction: column; gap: 4px; }
 .lc-src-row { display: flex; gap: 8px; align-items: flex-start; text-align: left; width: 100%; font: inherit; color: var(--text);
   background: transparent; border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; cursor: pointer; }

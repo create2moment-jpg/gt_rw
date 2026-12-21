@@ -1,7 +1,7 @@
 """Constant-velocity / CTRV prediction and the circle-overlap time to collision of the AEB surrogate. Python stdlib only.
 
-The maths mirrors the reference's collision scorer (read-only, no import; all of it is torch there). MM = xtorch_usecases/
-src/xtorch_usecases/multimodal, HM = MM/tasks/hydra_mdp_planner:
+The maths mirrors the reference's collision scorer (read-only, no import; all of it is torch there). HM = the planner
+package of the reference scorer, file and line references per item in integrations/gtwb_integ_ref/SOURCES.md (S2):
 - TTC = time of the FIRST colliding timestep, "no collision" is the sentinel 999 s: HM/trajectory_scoring/collision/
   scoring.py:176-204 (here: ``None``);
 - two circles overlap when the centre distance is < r_ego + r_actor + safety_margin: HM/trajectory_scoring/collision/

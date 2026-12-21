@@ -7,8 +7,8 @@ Conventions (schemas/README.md):
   x right, y down.
 - cylindrical: u = u0 + fu*atan2(x, z), v = v0 + fv*y/sqrt(x^2+z^2);
   valid iff z > 0.5 and 0 <= u < W and 0 <= v < H.
-- deformed cylinder (real Loomy TV cameras): intrinsics.cut_angle > 0 (rad); cylindrical for |elevation| <= cut_angle,
-  shifted spherical (equidistant) parts above / below, as xtorch/camera_models/deformed_cylinder.py:87-181,184-279.
+- deformed cylinder (real TV cameras): intrinsics.cut_angle > 0 (rad); cylindrical for |elevation| <= cut_angle,
+  shifted spherical (equidistant) parts above / below, as the reference camera model (S3 in integrations/gtwb_integ_ref/SOURCES.md).
 """
 from __future__ import annotations
 
@@ -51,9 +51,8 @@ def project_cylindrical(p: Sequence[float], cam: dict) -> tuple[float, float, bo
 
 def deformed_uv(x: float, y: float, z: float, fu: float, fv: float, u0: float, v0: float,
                 cut: float) -> tuple[float, float]:
-    """Pixel of camera-frame (x right, y down, z forward) under the deformed cylinder model (reference
-    xtorch/src/xtorch/camera_models/deformed_cylinder.py: get_deformed_cylinder_projection, _get_spherical_projection,
-    _squeeze_factor)."""
+    """Pixel of camera-frame (x right, y down, z forward) under the deformed cylinder model (reference camera
+    model, S3 in integrations/gtwb_integ_ref/SOURCES.md: its projection, spherical projection and squeeze factor)."""
     r = math.hypot(x, z)
     if r < 1e-6:
         r = 1e-6

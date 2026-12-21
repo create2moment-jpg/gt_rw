@@ -198,8 +198,8 @@ export function vehicleToCamera(p, R, t) {
 
 /**
  * Pixel of a camera-frame point (x right, y down, z forward): cylindrical, or the deformed cylinder of the real
- * Loomy TV cameras when `intr.cut_angle` > 0 (rad): cylindrical for |elevation| <= cut_angle, shifted spherical parts
- * above / below (reference xtorch/src/xtorch/camera_models/deformed_cylinder.py; backend geometry.deformed_uv).
+ * TV cameras when `intr.cut_angle` > 0 (rad): cylindrical for |elevation| <= cut_angle, shifted spherical parts
+ * above / below (reference camera model, S3 in integrations/gtwb_integ_ref/SOURCES.md; backend geometry.deformed_uv).
  * @param {number} x @param {number} y @param {number} z
  * @param {{fu: number, fv: number, u0: number, v0: number, cut_angle?: number}} intr
  * @returns {[number, number]}

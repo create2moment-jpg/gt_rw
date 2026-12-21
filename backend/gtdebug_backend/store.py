@@ -204,8 +204,8 @@ class LRU(ManagedCache):
 class CostLRU(LRU):
     """LRU bounded by entry count **and** a total cost (bytes), keeping at least ``min_entries``.
 
-    Real Loomy frames carry ~380k lidar points; a count-only bound of 24-48 frames then holds several GB
-    (perf probe tests/loomy_direct/perf_frame_switch.py: backend RSS 3.4 GB after 60 switches).
+    Real frames carry ~380k lidar points; a count-only bound of 24-48 frames then holds several GB
+    (a perf probe of the reference reader: backend RSS 3.4 GB after 60 switches).
     """
 
     def __init__(self, maxsize: int, max_cost: float, cost: Callable[[Any], float], min_entries: int = 2,

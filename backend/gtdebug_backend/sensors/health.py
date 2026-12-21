@@ -27,6 +27,7 @@ import statistics
 import struct
 from typing import Any
 
+from ..plugins.source_props import source_props
 from ..resources import persist as PS
 from ..store import LRU, SHARED_RUN_CACHES, NotFound, Run, SchemaError, safe_join
 from . import vec
@@ -48,7 +49,7 @@ LIDAR_MAX_RANGE_M = 320.0
 LIDAR_Z = (-8.0, 40.0)
 RADAR_RCS_DBSM = (-60.0, 60.0)
 RADAR_MAX_ABS_V = 70.0        # m/s (the GT radar voxelizer drops |v_og| > 50, radar_pypillars_voxelizer.py:163-226)
-RADAR_MIN_RANGE_LIMIT_M = 320.0   # declared max ranges are often nominal (loomy_direct infers them); real gen7 reaches 310 m
+RADAR_MIN_RANGE_LIMIT_M = 320.0   # declared max ranges are often nominal (an export may infer them); real gen7 reaches 310 m
 RADAR_LOADER_CAP = 100000     # the alliance radar loader keeps the first 100 000 points (alliance/loader/radar.py:136-171)
 OOR_WARN, OOR_FAIL = 0.005, 0.05      # fraction of points out of range
 EGO_MAX_SPEED = 70.0          # m/s
@@ -76,7 +77,7 @@ SETTINGS: list[dict] = [
      "description": "|sensor timestamp - frame timestamp| above this is a warning.", "owner": OWNER},
     {"key": "player.health.time_offset_fail_ms", "type": "float", "default": 50.0, "min": 0.0, "max": 10000.0,
      "unit": "ms", "group": "plot", "label": "Sensor health: time offset fail",
-     "description": "|sensor timestamp - frame timestamp| above this fails (the Loomy synchronisation keeps samples "
+     "description": "|sensor timestamp - frame timestamp| above this fails (the dataset synchronisation keeps samples "
      "within +-50 ms of the target stream).", "owner": OWNER},
 ]
 DEFAULTS = {s["key"].rsplit(".", 1)[1]: s["default"] for s in SETTINGS}
@@ -338,10 +339,10 @@ def _roles(c) -> dict[str, int]:
     return out
 
 
-def _stream_offset(fr: dict, names: list[str]) -> tuple[float | None, str | None]:
-    """ms offset of the first stream in ``names`` found in ``frame.loomy.stream_dt_ms`` (or one whose name a given
-    source string contains)."""
-    dt = ((fr.get("loomy") or {}).get("stream_dt_ms")) or {}
+def _stream_offset(fr: dict, names: list[str], timing_key: str) -> tuple[float | None, str | None]:
+    """ms offset of the first stream in ``names`` found in ``frame.<timing_key>.stream_dt_ms`` (or one whose name a given
+    source string contains); ``timing_key`` is the frame key the integration declares for sensor timing ("" = none)."""
+    dt = ((fr.get(timing_key) or {}).get("stream_dt_ms")) or {} if timing_key else {}
     if not isinstance(dt, dict):
         return None, None
     for n in names:
@@ -384,7 +385,8 @@ def _measure(run: Run, seq: str, index: int) -> dict:
     specs = sensor_specs(run)
     clouds: dict = {}
     sensors: dict = {}
-    loomy = fr.get("loomy") or {}
+    timing_key = source_props().sensor_timing_key
+    timing = fr.get(timing_key) or {} if timing_key else {}
     for s in specs:
         if s["kind"] == "camera":
             continue
@@ -416,8 +418,8 @@ def _measure(run: Run, seq: str, index: int) -> dict:
             e["oor"] = oor
         names = [str(s.get("stream") or ""), str(s.get("source") or "")]
         if s["kind"] == "radar":
-            names.insert(0, str(loomy.get("radar_stream") or ""))
-        off, src = _stream_offset(fr, names)
+            names.insert(0, str(timing.get("radar_stream") or ""))
+        off, src = _stream_offset(fr, names, timing_key)
         if off is None and c is not None and c.col("point_time_offset") is not None:
             st = e["fields"].get("point_time_offset") or {}
             if st.get("min") is not None and st.get("max") is not None:
@@ -456,7 +458,7 @@ def _measure(run: Run, seq: str, index: int) -> dict:
             if isinstance(ts, int) and t_ns:
                 e["time_offset_ms"], e["time_src"] = _r((ts - t_ns) / 1e6), "image_timestamp_ns"
             else:
-                off, src = _stream_offset(fr, [str((model_cams.get(cid) or {}).get("stream") or "")])
+                off, src = _stream_offset(fr, [str((model_cams.get(cid) or {}).get("stream") or "")], timing_key)
                 e["time_offset_ms"], e["time_src"] = _r(off), src
         cams[cid] = e
     # ---- ego, GT, neighbours
@@ -621,7 +623,7 @@ def _fields_item(sid: str, kind: str, e: dict) -> list[dict]:
                 fails.append(label)
             elif name in MODEL_FIELDS and kind == "lidar" and name == "delta_t":
                 known.append(item("fields_f58", "Known finding F-58: lidar delta_t", WARN, f"{label} (F-58)", "finite delta_t",
-                                  "F-58: the Loomy GT loader fills lidar delta_t with NaN (np.full_like(nan) on the uint intensity); "
+                                  "F-58: the reference GT loader fills lidar delta_t with NaN (np.full_like(nan) on the uint intensity); "
                                   "NaN-sensitive consumers drop or mis-normalise it (docs/ground_truth/11_findings.md)", known="F-58"))
             elif name in MODEL_FIELDS:
                 warns.append(label)
@@ -796,7 +798,7 @@ def _ego_items(raw: dict, base: dict, cfg: dict) -> list[dict]:
     if ego is None:
         has_radar = any(e["kind"] == "radar" and e["present"] for e in raw["sensors"].values())
         items.append(item("present", "ego motion", FAIL if has_radar else WARN, "none",
-                          "frame.ego_motion (Loomy odometry)",
+                          "frame.ego_motion (dataset odometry)",
                           "Doppler compensation and static-world curves need ego motion" if has_radar else None))
         return items
     items.append(item("present", "ego motion", WARN if ego.get("derived") else OK, ego["source"],
