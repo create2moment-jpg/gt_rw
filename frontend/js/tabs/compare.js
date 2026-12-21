@@ -13,6 +13,7 @@ import { DataTable } from '../components/DataTable.js';
 import { empty, segmented, legend, asyncRegion, isMissingFrame } from '../components/ui.js';
 import { applyPick, statusBadge } from './_shared.js';
 import { configLabel, runConfigDiff, sameConfig } from '../core/profile.js';
+import { mountRunDiff } from './ext/run_diff.js';
 
 /** @typedef {import('./registry.js').AppContext} AppContext */
 
@@ -82,7 +83,9 @@ export function mount(root, ctx) {
     statusHost,
     h('div', { class: 'lvt-cols' }, h('div', { class: 'panel lvt-col' }, titleA, h('div', { class: 'lvt-bev' }, hostA)), h('div', { class: 'panel lvt-col' }, titleB, h('div', { class: 'lvt-bev' }, hostB))),
     h('div', { class: 'cmp-lists' }, h('div', { class: 'panel cmp-table' }, tableHost), h('div', { class: 'panel cmp-gt' }, gtHost)));
-  root.append(h('div', { class: 'tab compare' }, head, body));
+  const runDiffHost = h('div', { class: 'rd-host', style: 'flex:none;max-height:45vh;overflow:auto;padding:0 8px' });
+  root.append(h('div', { class: 'tab compare' }, head, runDiffHost, body));
+  const runDiff = mountRunDiff(runDiffHost, ctx);   // optional (setting run_diff.enabled): adds nothing while the feature is off
 
   const COLORS = () => {
     const p = palette();
@@ -271,6 +274,7 @@ export function mount(root, ctx) {
     unmount() {
       unsubLoad();
       unsubSel();
+      runDiff.destroy();
       region.abort();
       bevA.destroy();
       bevB.destroy();

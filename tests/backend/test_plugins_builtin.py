@@ -19,7 +19,7 @@ from gtdebug_backend.settings.registry import SettingsRegistry
 
 WS = helpers.WS
 EXTENSIONS = {"player", "evidence", "insights", "training", "explain", "live", "recorder", "patches", "featuremaps", "resources",
-              "trainprobe", "launcher", "jobs", "update", "aeb", "aeb_review", "radar_attrs", "negative_effects", "mf_bridge",
+              "trainprobe", "launcher", "jobs", "update", "aeb", "aeb_review", "radar_attrs", "negative_effects", "run_diff", "mf_bridge",
               "storage", "refpoints", "layouts", "solution"}
 REQUIRED = {"kernel.workbench", "task.det3d", "integ.launcher", "integ.ref", "kernel.solution"}
 
@@ -62,7 +62,7 @@ def test_settings_and_jobs_come_from_the_manifests_without_errors():
     rows = [p.manifest for p in plugins.registry().plugins() if p.shipped and p.manifest]
     assert sorted(t for m in rows for t in m.settings) == sorted([*(f"gtdebug_backend.{m}:SETTINGS" for m in (
         "ext.insights", "analysis", "diagnostics.timing", "sensors.health", "launcher", "radar_attrs.settings",
-        "negative_effects.settings", "storage.settings", "radar_scans.settings", "refpoints.settings",
+        "negative_effects.settings", "run_diff.settings", "storage.settings", "radar_scans.settings", "refpoints.settings",
         "layouts.settings", "aeb.settings")), "gtwb_integ_ref.configs:SETTINGS", "gtwb_integ_ref.mf_bridge.settings:SETTINGS"])
     reg = SettingsRegistry()
     assert {"plugins.disabled", "mf.enabled", "layouts.enabled", "aeb.vehicle_classes"} <= set(reg.declarations())
@@ -146,7 +146,7 @@ def test_the_plugin_listing(server):
     st, _, body = get("/api/plugins")
     doc = json.loads(body)
     rows = {p["id"]: p for p in doc["plugins"]}
-    assert st == 200 and doc["api_version"] == "1.1" and len(rows) == 24
+    assert st == 200 and doc["api_version"] == "1.1" and len(rows) == 25
     assert (rows["app.aeb"]["state"], rows["app.aeb"]["usable"]) == ("disabled", False)
     assert (rows["app.aeb_review"]["state"], rows["task.det3d"]["usable"]) == ("disabled", True)
     assert rows["app.demo"]["tabs"] == [{"id": "demo", "label": "Demo", "section": "debug", "module": "tab.js", "title": "", "needs": []}]

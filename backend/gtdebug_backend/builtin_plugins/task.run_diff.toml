@@ -1,0 +1,15 @@
+[plugin]
+id = "task.run_diff"
+kind = "task"
+version = "1.0.0"
+api = ">=1,<2"
+description = "Where do two runs differ most: ranks the shared frames by how much the detections differ"
+
+[requires]
+plugins = ["task.det3d"]
+
+[provides]
+settings = ["gtdebug_backend.run_diff.settings:SETTINGS"]
+
+[provides.routes]
+run_diff = "gtdebug_backend.ext.run_diff"

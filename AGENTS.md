@@ -117,6 +117,7 @@ page per feature in `features/` (`features/README.md` is the catalogue).
 | `aeb`, `aeb_review` | `aeb/` | `aeb_simulator.md` |
 | `radar_attrs` (+ `radar_scans/`, the radar point filter) | `radar_attrs/`, `radar_scans/` | `radar_attributes.md`, `model_capture.md` |
 | `negative_effects` | `negative_effects/` | `negative_effects.md` |
+| `run_diff` (optional, off by default) | `run_diff/` | `run_diff.md` |
 | `mf_bridge` | `integrations/gtwb_integ_ref/mf_bridge/`, `integrations/gtwb_integ_ref/mf_bridge_ext.py` | `mf_bridge.md` |
 | `storage` | `storage/` | `storage.md` |
 | `refpoints` | `refpoints/` | `refpoints.md` |

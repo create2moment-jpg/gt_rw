@@ -42,6 +42,7 @@ SUITES.push('./test_aeb.js');
 SUITES.push('./test_aeb_review.js');
 SUITES.push('./test_radar_attrs.js');
 SUITES.push('./test_negative_effects.js');
+SUITES.push('./test_run_diff.js');
 SUITES.push('./test_mf_bridge.js');
 SUITES.push('./test_nav_reload.js');
 SUITES.push('./test_storage.js');

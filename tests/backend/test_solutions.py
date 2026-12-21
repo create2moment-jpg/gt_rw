@@ -170,7 +170,7 @@ def test_settings_of_the_machine_are_locked(bench):
     # a folder, a program or a budget is never settable by a solution
     assert not [k for k in free if any(w in k for w in ("path", "dir", "root", "command", "url", "port", "worker", "timeout", "_mb", "_gb"))]
     # a new family of settings needs a decision: add it here, or declare it "locked"
-    known = ("aeb.", "eval.", "negative_effects.", "radar_attrs.", "radar_scans.", "refpoints.", "player.health.")
+    known = ("aeb.", "eval.", "negative_effects.", "radar_attrs.", "radar_scans.", "refpoints.", "run_diff.", "player.health.")
     assert {k for k in free if not k.startswith(known)} == {"plugins.disabled", "layouts.enabled", "configs.show_deprecated"}
 
 
