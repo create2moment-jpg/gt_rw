@@ -100,6 +100,7 @@ A fact moves from gt_rw to Loomy when several people use it and its definition h
 | **M0** | List of all fields, with fill rate and share of "unknown", on the real test set | we know which fields can be trusted |
 | **M1** | Recording fields joined to every object | "at night in rain" works on real data |
 | **M2** | Scene stream in one small DYO test dataset | ego speed curves match, tunnel frames correct |
+| **M2b** | New sensor state, step 1 of [SENSOR_STATE_CATALOGUE.md](SENSOR_STATE_CATALOGUE.md) | same numbers as the trial on the local sample |
 | **M3** | First derived facts: lane, sun, expected radar points | each checked by eye on 20 scenes |
 | **M4** | Fact list published to other teams | someone else adds a fact without us |
 | **M5** | Stable facts moved into Loomy creation | a new dataset version has them from the start |

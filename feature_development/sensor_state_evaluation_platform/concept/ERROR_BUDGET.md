@@ -42,8 +42,8 @@ flowchart LR
 |---|---|---|---|
 | Measurement, not model | false objects outside the label range (F-154), boxes cut at 100 (F-67) | fix the rule, evaluate again | cleaner score, no training |
 | Low score, but found | relax the score, count added false objects | threshold per class and range | calibration, loss weight |
-| Radar and camera disagree in time | misses and speed error by object speed and ego turning. Radar is at least 80 ms old, covers 0.6 s, and points are not moved to the camera time (F-158) | shift radar points by speed and ego motion | motion compensation; use of `delta_t` |
-| Too few radar points | misses by number of radar points, within the same range | run with radar switched off: does it matter? | longer radar history, radar queries |
+| Radar and camera disagree in time | misses and speed error by object speed and ego turning. Radar is at least 80 ms old for Gen5 and 10 ms for Gen7 (model settings), covers 0.6 s, and points are not moved to the camera time (F-158) | shift radar points by speed and ego motion | motion compensation; use of `delta_t` |
+| Too few radar points | misses by number of radar points, within the same range; count points **moved with the object**, otherwise moving objects look poorer ([SENSOR_STATE_CATALOGUE.md](SENSOR_STATE_CATALOGUE.md), section 8) | run with radar switched off: does it matter? | longer radar history, radar queries |
 | Hidden object | misses by occlusion, within the same range; found before it was hidden? | keep more memory | memory, longer history |
 | Ego turns | same range and class, turning against straight | correct ego motion in memory and radar | motion compensation, more turning data |
 | Object turns | speed and yaw error by object turn rate (from its track) | motion model with turn rate | motion input, loss |
