@@ -17,6 +17,7 @@ import { card, empty, kv, badge, errorBox, loading, simpleTable, noteBadge, slot
 import { createChart } from './charts.js';
 import { BevCanvas } from './BevCanvas.js';
 import { CameraView } from './CameraView.js';
+import { applyGrid, onLayoutChange, updateSwitch } from './cameraLayout.js';
 import { Timeline } from './Timeline.js';
 import { frameBevItems, queryTrajectory, pickTooltip } from './scene.js';
 
@@ -175,6 +176,8 @@ export function samplingCard(b, slot, o) {
   const cams = b.frame.cameras || [];
   const P = samplingPoints(T, b.model.profile);
   let shown = 0;
+  /** @type {Array<{id: string, root: HTMLElement}>} */
+  const views = [];
   cams.forEach((/** @type {any} */ cam, ci) => {
     /** @type {import('./CameraView.js').CamPoint[]} */
     const pts = [];
@@ -205,11 +208,21 @@ export function samplingCard(b, slot, o) {
     if (!o.allCameras && !anyValid && !focusVisible) return;
     shown++;
     const cv = new CameraView(camHost, { compact: true });
+    views.push({ id: cam.id, root: cv.root });
     o.bag.push(() => cv.destroy());
     cv.setCamera(cam, o.client.artifactUrl(b.run, cam.image), anyValid ? 'sample in view' : 'sample out of view');
     cv.setBoxes((o.focus || []).map((f) => ({ center: f.center, size: f.size, yaw: f.yaw, color: f.color, width: 1.6 })));
     cv.setPoints(pts.filter((p) => p.valid || o.allCameras));
   });
+  // camera layout: only the grid cells change, the views and their points stay
+  const layoutHost = h('div', { class: 'cam-layout-bar' });
+  const arrange = () => {
+    const { place } = applyGrid(camHost, cams);
+    for (const v of views) place(v.root, v.id);
+    updateSwitch(layoutHost, cams, 'The usual grid of camera thumbnails');
+  };
+  arrange();
+  o.bag.push(onLayoutChange(arrange));
   const validRows = [];
   const vvShape = T.shape('q.layer.cam_valid');
   if (vvShape) {
@@ -231,6 +244,7 @@ export function samplingCard(b, slot, o) {
       spNote ? h('span', null, ' ', noteBadge(spNote), ` ${spNote.text}`) : null),
     vvShape ? simpleTable(['layer', ...cams.map((/** @type {any} */ c) => c.id)], validRows, { cls: 'compact center' }) : null,
     vvShape && P > 1 ? h('div', { class: 'hint' }, 'k/P = number of the P sampling points that project validly into the camera.') : null,
+    shown ? layoutHost : null,
     shown ? camHost : empty('Sample point is not inside any camera image at any layer.'),
   ], { kind: 'observation', subtitle: `slot ${slot}` });
 }

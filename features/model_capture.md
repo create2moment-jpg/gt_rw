@@ -379,12 +379,13 @@ dropped early); compare `kept`, not the drop counter. Not verified on real data 
   per frame, times `--batch`; more when the loader keeps 10/16-bit YUV). With `--recorder` the encoded TV images are part of
   the buffered frame payload and count toward `--recorder-max-mb` (raise it, or the oldest frames are emitted early) and 4 YUV-to-RGB conversions on the CPU. `--image-max-px N` downscales the stored images (the
   intrinsics follow); use a small `EVAL_FRAMES` first.
-- Workbench: Detections tab, camera panel: layout **normal** (default, unchanged) | **surround** (front above, rear below,
+- Workbench: every view with camera images (Detections, sampling cards, Feature maps, Sensor Player, camera dock, camera
+  gadget; `features/camera_dock.md`, Camera layout): layout **normal** (default, unchanged) | **surround** (front above, rear below,
   left and right at the sides, FC1 or the wide trifocal crop in the middle; the other crops below) | **360 strip** (left,
   front, right, rear in one row, FC1 below). The switch shows only for frames with `tv_*` cameras. GT and detections are
   projected by the same code as every camera (`core/geometry.js cameraUV`, deformed cylinder with `cut_angle`, tested against
-  the backend). The Sensor Player already lists every camera of a run individually, `tv_*` included. Logic and tests:
-  `frontend/js/tabs/surround_logic.js`, `tests/frontend/test_surround.js`; capture side: `adapters/capture/gtdebug_capture/
+  the backend). Logic and tests: `frontend/js/tabs/surround_logic.js`, `frontend/js/components/cameraLayout.js`,
+  `tests/frontend/test_surround.js`, `test_camera_layout.js`; capture side: `adapters/capture/gtdebug_capture/
   surround.py`, `tests/capture/test_surround.py`.
 
 ## Ego motion

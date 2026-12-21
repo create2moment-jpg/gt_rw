@@ -7,6 +7,7 @@ import { h, clear, downloadBlob, mdEscape } from '../core/util.js';
 import { snapshotState, restoreSnapshot } from '../core/store.js';
 import { card, empty, asyncRegion, toast, badge } from '../components/ui.js';
 import { sectionTitle } from './_shared.js';
+import { currentLayout, showLayout } from '../components/cameraLayout.js';
 
 /** @typedef {import('./registry.js').AppContext} AppContext */
 /** @typedef {import('../core/store.js').AppState} AppState */
@@ -99,6 +100,7 @@ export function applySession(ctx, j) {
   });
   if (j.view_state && typeof j.view_state === 'object') {
     for (const [k, v] of Object.entries(j.view_state)) Object.assign(ctx.tabState(k), v);
+    showLayout(j.view_state.detections?.layout);   // as saved, without changing the user's setting
   }
 }
 
@@ -184,6 +186,7 @@ export function mount(root, ctx) {
       const st = ctx.tabState(id);
       out[id] = JSON.parse(JSON.stringify(st, (k, v) => (k === 'centred' ? undefined : v)));
     }
+    out.detections.layout = currentLayout();
     return out;
   };
 

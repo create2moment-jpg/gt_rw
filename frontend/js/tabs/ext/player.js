@@ -25,6 +25,7 @@ import { OVERLAY_MODES, buildSlotRows, cssRGB, overlaySlots, selectedGroups, slo
 import { watchFrame, stateOverlay, applyPick } from '../_shared.js';
 import { OrbitView } from '../../components/ext/OrbitView.js';
 import { SensorCamera, preloadImage, imageReady } from '../../components/ext/SensorCamera.js';
+import { applyGrid, isSurround, layoutSwitch, onLayoutChange } from '../../components/cameraLayout.js';
 import { GLPoints } from '../../components/ext/glPoints.js';
 import { ScatterPlot } from '../../components/ext/ScatterPlot.js';
 import { PointSplatter } from '../../components/ext/pointSplat.js';
@@ -474,12 +475,15 @@ export function mount(root, ctx) {
       h('input', { type: 'checkbox', checked: settings.get(key, true) !== false, onchange: (/** @type {Event} */ e) => put(key, /** @type {HTMLInputElement} */ (e.target).checked) }),
       h('span', null, label));
     const kinds = new Set(Array.from(clouds.values()).map((c) => (c.header.kind === 'radar' ? 'radar' : 'lidar')));
+    const layout = layoutSwitch(frameCams, 'The usual camera grid: sizes S / M / L, the primary camera large');
+    const surround = !ts.camFocus && isSurround(frameCams);   // sizes and "large" belong to the normal arrangement
     camBar.append(...[
-      h('span', { class: 'fb-label' }, 'cameras'),
-      segmented([{ value: 'S', label: 'S' }, { value: 'M', label: 'M' }, { value: 'L', label: 'L' }], ts.camSize, (v) => { ts.camSize = v; ts.camWidths = null; applyCamLayout(); renderCamBar(); }, 'Camera size in the grid (drag a camera\'s corner for any size)'),
-      ts.camWidths ? h('button', { class: 'btn btn-sm', title: 'Back to the automatic layout (fc1 large, others in the grid)', onclick: () => { ts.camWidths = null; applyCamLayout(); renderCamBar(); } }, 'Reset sizes') : null,
+      layout,
+      surround ? null : h('span', { class: 'fb-label' }, layout ? 'size' : 'cameras'),
+      surround ? null : segmented([{ value: 'S', label: 'S' }, { value: 'M', label: 'M' }, { value: 'L', label: 'L' }], ts.camSize, (v) => { ts.camSize = v; ts.camWidths = null; applyCamLayout(); renderCamBar(); }, 'Camera size in the grid (drag a camera\'s corner for any size)'),
+      ts.camWidths && !surround ? h('button', { class: 'btn btn-sm', title: 'Back to the automatic layout (fc1 large, others in the grid)', onclick: () => { ts.camWidths = null; applyCamLayout(); renderCamBar(); } }, 'Reset sizes') : null,
       ts.camFocus ? h('button', { class: 'btn btn-sm', title: 'Show every camera again', onclick: () => { ts.camFocus = null; applyCamLayout(); renderCamBar(); } }, `◀ all cameras (showing ${ts.camFocus})`) : null,
-      primaryCamId() ? h('label', { class: 'field cam-toggle', title: `${primaryCamId()} as large as four other cameras (2 x 2 cells; primary camera: setting player.camera.primary)` },
+      primaryCamId() && !surround ? h('label', { class: 'field cam-toggle', title: `${primaryCamId()} as large as four other cameras (2 x 2 cells; primary camera: setting player.camera.primary)` },
         h('input', { type: 'checkbox', checked: ts.camHero, onchange: (/** @type {Event} */ e) => { ts.camHero = /** @type {HTMLInputElement} */ (e.target).checked; applyCamLayout(); } }),
         h('span', null, `${primaryCamId()} large`)) : null,
       h('span', { class: 'cam-sep' }),
@@ -488,7 +492,7 @@ export function mount(root, ctx) {
       kinds.has('radar') ? toggle('camera.overlay.radar', 'radar', 'Project the radar points into the camera images') : null,
       toggle('camera.overlay.boxes', 'boxes', 'Project the 3D boxes (GT / detections) into the camera images'),
       ts.queries !== 'off' ? toggle('camera.overlay.queries', 'queries', 'Project the query overlay (toolbar "queries") into the camera images') : null,
-      h('span', { class: 'dim cam-hint' }, 'zoom: Ctrl+wheel or click then wheel · drag to pan · double-click resets · drag a camera corner to resize it'),
+      h('span', { class: 'dim cam-hint' }, 'zoom: Ctrl+wheel or click then wheel · drag to pan · double-click resets' + (surround ? '' : ' · drag a camera corner to resize it')),
     ].filter((x) => x !== null));
   }
 
@@ -505,6 +509,18 @@ export function mount(root, ctx) {
     camHost.dataset.size = ts.camSize;
     camHost.classList.toggle('focused', !!ts.camFocus);
     const frameCams = (bundle && bundle.frame.cameras) || [];
+    const { surround, place } = applyGrid(camHost, ts.camFocus ? [] : frameCams);   // a focused camera is shown alone in every layout
+    if (surround) {
+      camHost.classList.remove('free-layout', 'hero-layout');
+      cams.forEach((cv, k) => {
+        if (cv.root.parentNode !== camHost) camHost.append(cv.root);
+        cv.root.classList.remove('cam-hero');
+        cv.root.hidden = false;
+        if (frameCams[k]) place(cv.root, frameCams[k].id);
+      });
+      camRest.hidden = true;
+      return;
+    }
     // custom sizes (a camera's corner grip was dragged): wrapping row, each camera at its own width
     const free = !!ts.camWidths && !ts.camFocus;
     camHost.classList.toggle('free-layout', free);
@@ -575,6 +591,12 @@ export function mount(root, ctx) {
   const camRo = new ResizeObserver(rafCoalesce(() => applyCamLayout()));
   camRo.observe(camHost);
   disposers.push(() => camRo.disconnect());
+  disposers.push(onLayoutChange(() => {
+    if (!bundle || !cams.length) return;
+    if (isSurround(bundle.frame.cameras)) ts.camFocus = null;   // choosing surround / strip leaves the single-camera focus
+    applyCamLayout();
+    renderCamBar();
+  }));
 
   frameBuffer.setWindow(Number(settings.get('player.prefetch.frames_ahead', 1)), Number(settings.get('player.prefetch.frames_behind', 1)));
   const onSettings = () => {
@@ -1325,6 +1347,8 @@ function injectStyles() {
 .player-cams.hero-layout { align-items: start; }
 .player-cams.free-layout { display: flex; flex-wrap: wrap; align-items: flex-start; }
 .player-cams.free-layout .cam { flex: none; max-width: 100%; }
+.player-cams.cam-grid-surround { align-items: start; }
+.player-cams.cam-grid-surround .cam-grip { display: none; }
 .player-cams-rest { margin-top: 6px; }
 .player-cambar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: var(--fs-sm); }
 .player-cambar[hidden] { display: none; }

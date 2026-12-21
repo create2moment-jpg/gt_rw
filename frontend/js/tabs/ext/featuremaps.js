@@ -2,6 +2,8 @@
 /**
  * Feature-map explorer: the encoder feature-map norms (fm.<id>, u8, per-frame min-max) per sensor.
  *   modes     Overlay (map over BEV / camera image), Map only, Δ previous frame, Multiscale (all maps of a sensor)
+ *   cameras   with surround (tv_*) cameras: normal (the selected map's camera) | surround | 360 strip (every camera with
+ *             its map of the closest stride; cameraLayout.js)
  *   side      statistics card (histogram, mean / p95 / zero / saturated; BEV: contrast inside GT boxes vs background),
  *             hover readout (cell, value, world x,y or pixel u,v)
  *   bottom    thumbnail strip of every map of the frame, sequence chart (mean and contrast per frame, click = go to frame)
@@ -12,6 +14,7 @@ import { h, clear, fmt, isAbortError } from '../../core/util.js';
 import { palette, rampRGB } from '../../core/colors.js';
 import { BevCanvas } from '../../components/BevCanvas.js';
 import { CameraView } from '../../components/CameraView.js';
+import { applyGrid, gridKey, isSurround, layoutSwitch, onLayoutChange } from '../../components/cameraLayout.js';
 import { createChart } from '../../components/charts.js';
 import { card, empty, errorBox, kv, badge } from '../../components/ui.js';
 import { frameBevItems, frameCameraBoxes, visibleObjects, featureMapUnderlay, pickTooltip } from '../../components/scene.js';
@@ -96,9 +99,9 @@ export function mount(root, ctx) {
   let bundle = null;
   /** @type {ReturnType<typeof mapCatalog> | null} */
   let cat = null;
-  /** @type {{key: string, data: ReturnType<typeof diffMaps>, prevIndex: number, reason: 'missing' | 'error' | 'shape' | null} | null} */
+  /** @type {{key: string, data: ReturnType<typeof diffMaps>, prevIndex: number, reason: 'missing' | 'error' | 'shape' | null, prev?: any} | null} */
   let delta = null;
-  /** @type {{kind: string, bev?: BevCanvas, cam?: CameraView} | null} */
+  /** @type {{kind: string, bev?: BevCanvas, cam?: CameraView, cams?: CameraView[], key?: string} | null} */
   let view = null;
   /** @type {{i: number, j: number} | null} */
   let hover = null;
@@ -121,6 +124,7 @@ export function mount(root, ctx) {
     if (view) {
       if (view.bev) view.bev.destroy();
       if (view.cam) view.cam.destroy();
+      if (view.cams) view.cams.forEach((c) => c.destroy());
     }
     clear(viewHost);
     view = v;
@@ -167,6 +171,7 @@ export function mount(root, ctx) {
       h('label', { class: 'field', title: 'Ground-truth boxes over the map (Overlay and Δ modes)' },
         h('input', { type: 'checkbox', checked: ts.gt, onchange: (/** @type {Event} */ e) => { ts.gt = /** @type {HTMLInputElement} */ (e.target).checked; renderView(); } }),
         h('span', null, 'GT boxes')),
+      (bundle && ts.mode !== 'multi' && selected()?.kind === 'camera' && layoutSwitch(bundle.frame.cameras, 'Only the camera of the selected map')) || '',
     );
   };
 
@@ -265,28 +270,88 @@ export function mount(root, ctx) {
       viewHost.append(empty(`Frame ${b.index} lists no camera "${m.sensor}"`, 'The map is stored but its camera is not part of this frame.'));
       return;
     }
+    if (isSurround(b.frame.cameras)) { renderSurround(b, m); return; }
     if (!view || view.kind !== 'camera' || !view.cam) {
       setView({ kind: 'camera' });
-      const cv = new CameraView(viewHost, { onPick: (p) => applyPick(ctx, bundle, p) });
-      cv.canvas.addEventListener('mousemove', (e) => {
-        const mm = selected();
-        if (!mm || !mm.shape || !currentData(mm) || !cv.cam) return;
-        const r = cv.canvas.getBoundingClientRect();
-        const cell = cameraCellAt({ stride: mm.stride, shape: mm.shape }, cv.cam.image_size, (e.clientX - r.left) / cv.scale, (e.clientY - r.top) / cv.scale);
-        setHover(cell ? { i: cell[0], j: cell[1] } : null);
-        cv.requestDraw();
-      });
-      cv.canvas.addEventListener('mouseleave', () => { setHover(null); cv.requestDraw(); });
+      const cv = cameraView(viewHost);
       /** @type {any} */ (view).cam = cv;
     }
-    const cv = /** @type {CameraView} */ (view.cam);
-    const data = currentData(m);
-    const shape = m.shape;
-    const grid = shape ? cameraGrid({ stride: m.stride, shape }, cam.image_size) : null;
-    cv.setCamera(cam, ctx.client.artifactUrl(b.run, cam.image), `${m.name}${grid && grid.scaled ? ' · scaled to image' : ''}${ts.mode === 'delta' ? ' · Δ previous frame' : ''}`);
-    if (data && shape && grid) {
+    drawCamera(/** @type {CameraView} */ (view.cam), b, m, cam, currentData(m), ts.mode === 'delta' && delta && delta.data ? delta.data.max_abs : null);
+  };
+
+  /** Camera view with picking and the cell readout of the selected map. @param {HTMLElement} host @param {() => void} [onClickTitle] */
+  const cameraView = (host, onClickTitle) => {
+    const cv = new CameraView(host, { onPick: (p) => applyPick(ctx, bundle, p), onClickTitle });
+    cv.canvas.addEventListener('mousemove', (e) => {
+      const mm = selected();
+      if (!mm || !mm.shape || !currentData(mm) || !cv.cam || cv.cam.id !== mm.sensor) return;
+      const r = cv.canvas.getBoundingClientRect();
+      const cell = cameraCellAt({ stride: mm.stride, shape: mm.shape }, cv.cam.image_size, (e.clientX - r.left) / cv.scale, (e.clientY - r.top) / cv.scale);
+      setHover(cell ? { i: cell[0], j: cell[1] } : null);
+      cv.requestDraw();
+    });
+    cv.canvas.addEventListener('mouseleave', () => { setHover(null); cv.requestDraw(); });
+    return cv;
+  };
+
+  /** The map drawn on a camera of the surround grid: the selected one, else that camera's map with the closest stride. @param {string} camId @returns {MapMeta | null} */
+  const mapForCamera = (camId) => {
+    const m = selected();
+    if (!m || !cat || camId === m.sensor) return m;
+    const off = (/** @type {MapMeta} */ x) => Math.abs((x.stride || 0) - (m.stride || 0));
+    return cat.maps.filter((x) => x.kind === 'camera' && x.sensor === camId && x.present !== false && !!x.shape).sort((a, b) => off(a) - off(b))[0] || null;
+  };
+
+  /**
+   * Every camera of the frame in its place, each with its own map (closest stride to the selected one). A title click selects that map.
+   * @param {FrameBundle} b @param {MapMeta} m
+   */
+  const renderSurround = (b, m) => {
+    const cams = /** @type {any[]} */ (b.frame.cameras);
+    const key = gridKey(cams);
+    if (!view || view.kind !== 'surround' || view.key !== key) {
+      setView(null);
+      const grid = h('div', { class: 'cam-grid' });
+      const { place } = applyGrid(grid, cams);
+      viewHost.append(grid);
+      view = { kind: 'surround', key, cams: cams.map((c) => {
+        const cv = cameraView(grid, () => { const x = mapForCamera(c.id); if (x) select(x.id); });
+        place(cv.root, c.id);
+        return cv;
+      }) };
+    }
+    /** @type {CameraView[]} */ (view.cams).forEach((cv, i) => {
+      const mm = mapForCamera(cams[i].id);
+      let data = mm && b.tensors ? b.tensors.get(mm.name) : null;
+      let vmax = null;
+      if (ts.mode === 'delta' && mm) {
+        const d = mm.id === m.id ? delta && delta.data : deltaOf(b, mm);
+        data = d ? d.diff : null;
+        vmax = d ? d.max_abs : null;
+      }
+      drawCamera(cv, b, mm, cams[i], data, vmax);
+    });
+  };
+
+  /** Δ of another camera's map against the previous frame the selected map's Δ already loaded. @param {FrameBundle} b @param {MapMeta} mm */
+  const deltaOf = (b, mm) => {
+    const prev = delta && delta.prev && delta.prev.has(mm.name) ? delta.prev : null;
+    const cur = b.tensors ? b.tensors.get(mm.name) : null;
+    if (!prev || !cur || String(prev.shape(mm.name)) !== String(mm.shape)) return null;
+    return diffMaps(cur, prev.get(mm.name));
+  };
+
+  /**
+   * One camera: image, map (null = none stored), GT boxes, hovered cell.
+   * @param {CameraView} cv @param {FrameBundle} b @param {MapMeta | null} m @param {any} cam @param {ArrayLike<number> | null | undefined} data @param {number | null} deltaMax
+   */
+  const drawCamera = (cv, b, m, cam, data, deltaMax) => {
+    const shape = m ? m.shape : null;
+    const grid = m && shape ? cameraGrid({ stride: m.stride, shape }, cam.image_size) : null;
+    cv.setCamera(cam, ctx.client.artifactUrl(b.run, cam.image), m ? `${m.name}${grid && grid.scaled ? ' · scaled to image' : ''}${ts.mode === 'delta' ? (data ? ' · Δ previous frame' : ' · no Δ') : ''}` : 'no map');
+    if (m && data && shape && grid) {
       const [H, W] = shape;
-      const vmax = ts.mode === 'delta' && delta && delta.data ? Math.max(16, delta.data.max_abs) : 255;
+      const vmax = deltaMax !== null ? Math.max(16, deltaMax) : 255;
       const off = mapCanvas(data, H, W, { vmax, alpha: ts.mode === 'map' ? 'opaque' : 'ramp' });
       const alpha = ts.mode === 'map' ? 1 : ts.opacity;
       cv.setUnderlay((g) => {
@@ -294,7 +359,7 @@ export function mount(root, ctx) {
         g.imageSmoothingEnabled = false;
         g.drawImage(off, 0, 0, W, H, 0, 0, W * grid.sx, H * grid.sy);
         g.globalAlpha = 1;
-        if (hover && hover.i < H && hover.j < W) {
+        if (hover && m.id === ts.map && hover.i < H && hover.j < W) {
           const r = cameraCellRect({ stride: m.stride, shape }, cam.image_size, hover.i, hover.j);
           if (r) {
             g.strokeStyle = palette().select;
@@ -571,9 +636,9 @@ export function mount(root, ctx) {
     const key = deltaKey(b, m);
     if (delta && delta.key === key) return;
     /** @param {ReturnType<typeof diffMaps>} data @param {'missing' | 'error' | 'shape' | null} reason */
-    const done = (data, reason) => {
+    const done = (data, reason, /** @type {any} */ prev = null) => {
       if (disposed || bundle !== b || selected() !== m || ts.mode !== 'delta') return;
-      delta = { key, data, prevIndex: pi, reason };
+      delta = { key, data, prevIndex: pi, reason, prev };
       renderAll(true);
     };
     ctx.data.tensors(b.run, b.seq, pi).then((T) => {
@@ -582,7 +647,7 @@ export function mount(root, ctx) {
       if (!T || !prev || !cur) return done(null, 'missing');
       const ps = T.shape(m.name);
       if (!ps || ps.join() !== /** @type {number[]} */ (m.shape).join()) return done(null, 'shape');
-      return done(diffMaps(cur, prev), null);
+      return done(diffMaps(cur, prev), null, T);
     }).catch(() => done(null, 'error'));
   };
 
@@ -618,9 +683,12 @@ export function mount(root, ctx) {
     renderAll();
   }, { tensors: true, onState: (st, err) => overlay.set(st, err) });
 
+  const offLayout = onLayoutChange(() => { if (cat && cat.maps.length) { renderToolbar(); renderView(); } });
+
   return {
     unmount() {
       disposed = true;
+      offLayout();
       watcher.dispose();
       if (seqCtl) seqCtl.abort();
       setView(null);
