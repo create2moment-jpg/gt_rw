@@ -72,7 +72,7 @@ def test_copies_only_tracked_listed_files_and_writes_the_manifest(repo, tmp_path
     assert on_disk["source_commit"] == head == manifest["source_commit"]
     assert set(on_disk["files"]) == {"backend/pkg/a.py", "docs/guide.md"} and on_disk["dirty_source_files"] == []
     assert on_disk["files"]["backend/pkg/a.py"] == PE.sha256(dest / "backend/pkg/a.py")
-    assert not (dest / ".git").exists() and "PR1" in on_disk["notice"]
+    assert not (dest / ".git").exists() and "oundary check" in on_disk["notice"]
 
 
 def test_an_empty_existing_destination_is_fine_a_non_empty_one_is_refused_and_untouched(repo, tmp_path):
@@ -146,13 +146,13 @@ def test_a_link_is_never_exported(repo, tmp_path):
 def test_clean_export_exits_0_and_a_planted_name_exits_1_with_the_hit_listed(repo, tmp_path, capsys):
     r, lst = repo
     assert PE.main([str(tmp_path / "a")], root=r, list_file=lst) == 0
-    assert "PR1" in capsys.readouterr().out
+    assert "oundary check" in capsys.readouterr().out
     write(r, "backend/pkg/a.py", f"import {PLANT}\n")
     git(r, "add", "-A")
     git(r, "commit", "-q", "-m", "plant")
     assert PE.main([str(tmp_path / "b")], root=r, list_file=lst) == 1
     cap = capsys.readouterr()
-    assert f"backend/pkg/a.py:1  {PLANT} (import)" in cap.err and "PR1" in cap.err
+    assert f"backend/pkg/a.py:1  {PLANT} (import)" in cap.err and "oundary check" in cap.err
     assert (tmp_path / "b" / "backend/pkg/a.py").is_file()            # exported, but reported
 
 

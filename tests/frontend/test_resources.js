@@ -17,7 +17,7 @@ export async function register(base) {
         derived: { bytes: 0, items: 0, quota_bytes: 8 * GB }, thumbs: { bytes: 0, items: 0, quota_bytes: 2 * GB },
       },
       runs: [
-        { run_id: 'exp', bytes: 2 * GB, object_bytes: GB, regenerable: true, source_kind: 'loomy_direct', pinned: false, live: { protected: false } },
+        { run_id: 'exp', bytes: 2 * GB, object_bytes: GB, regenerable: true, source_kind: 'dataset_export', pinned: false, live: { protected: false } },
         { run_id: 'cap_live', bytes: 9 * GB, object_bytes: 0, regenerable: false, source_kind: 'gt_capture', pinned: false, live: { protected: true, stale: false } },
         { run_id: 'cap_pin', bytes: GB, object_bytes: 0, regenerable: false, pinned: true, live: { protected: false } },
       ],

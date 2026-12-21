@@ -1,0 +1,15 @@
+# Type checker config (decision 0003 T0). Kept out of pyproject.toml: it names the model-environment packages and the
+# integration folders, and pyproject.toml is part of the product export (tools/dev/product_export.toml).
+python-version = "3.12"
+project-includes = ["backend", "integrations", "adapters", "tools", "tests"]
+project-excludes = ["**/artifacts/**", "**/node_modules/**", "**/__pycache__/**"]
+search-path = ["backend", "integrations", "adapters/capture", "adapters/live", "adapters/perfkit", "tools/integration", "tools/synth", "tools/dev",
+               "tests/backend", "tests/capture", "tests/live", "tests/integration",
+               "adapters/loomy_direct", "tests/loomy_direct"]
+# Model-environment packages (GPU machine only; imported lazily by the adapters). Not installed here.
+ignore-missing-imports = ["torch", "torch.*", "numpy", "numpy.*", "scipy", "scipy.*", "h5py", "tree", "omegaconf",
+                          "omegaconf.*", "xtorch", "xtorch.*", "xtorch_common", "xtorch_common.*", "xtorch_usecases",
+                          "xtorch_usecases.*", "xtorch_extensions", "xtorch_extensions.*", "xcontract", "xcontract.*"]
+# Existing errors are recorded here; `pyrefly check` fails only on NEW ones (ratchet). Refresh after fixing errors:
+#   pyrefly check --baseline tools/dev/pyrefly-baseline.json --prune-baseline
+baseline = "tools/dev/pyrefly-baseline.json"

@@ -163,7 +163,7 @@ def test_an_edited_solution_file_is_seen(bench):
 def test_settings_of_the_machine_are_locked(bench):
     decl = bench.reg.declarations()
     free = {k for k, s in decl.items() if not s.locked}
-    for prefix in ("server.", "resources.", "gpu.", "guard.", "compute.", "ai.", "mf.", "storage.", "jobs.", "live."):
+    for prefix in ("server.", "resources.", "gpu.", "guard.", "compute.", "ai.", *(("mf.",) if helpers.INTEGRATION_PRESENT else ()), "storage.", "jobs.", "live."):
         hit = {k for k in decl if k.startswith(prefix)}
         assert hit and not hit & free, prefix
     assert {"solution.active", "model.checkpoint_roots", "configs.collection_path", "perf.mode"} & free == set()
@@ -171,13 +171,13 @@ def test_settings_of_the_machine_are_locked(bench):
     assert not [k for k in free if any(w in k for w in ("path", "dir", "root", "command", "url", "port", "worker", "timeout", "_mb", "_gb"))]
     # a new family of settings needs a decision: add it here, or declare it "locked"
     known = ("aeb.", "eval.", "negative_effects.", "radar_attrs.", "radar_scans.", "refpoints.", "run_diff.", "player.health.")
-    assert {k for k in free if not k.startswith(known)} == {"plugins.disabled", "layouts.enabled", "configs.show_deprecated"}
+    assert {k for k in free if not k.startswith(known)} == {"plugins.disabled", "layouts.enabled", *(["configs.show_deprecated"] if helpers.INTEGRATION_PRESENT else [])}
 
 
 def test_a_solution_cannot_set_a_locked_key_or_choose_itself(bench):
     bench.mine(demo('server.port = 9999\nsolution.active = "x"\nmf.command = "evil"\nai.allow_remote = true'))
     bench.check.activate("demo")
-    for key in ("server.port", "mf.command", "ai.allow_remote"):
+    for key in ("server.port", "ai.allow_remote", *(("mf.command",) if helpers.INTEGRATION_PRESENT else ())):
         assert bench.row(key)["source"] == "default" and "cannot be set by a solution" in bench.row(key)["problems"]["solution"]
         assert f"value:{key}" in bench.ids()
     assert bench.reg.active_solution() == "demo"
@@ -532,6 +532,6 @@ def test_bad_requests_and_other_origins_are_refused(server):
     assert server("POST", "/save", {"id": "../x", "title": "t"})[0] == 400
     assert server("POST", "/remove", {"id": "sparse_detection"})[0] == 400
     assert server("POST", "/nope", {})[0] == 404 and server("GET", "/nope")[0] == 404
-    assert server("GET", headers={"Origin": "http://evil.example"})[0] == 403
-    assert server("POST", "/activate", {"id": ""}, {"Origin": "http://evil.example"})[0] == 403
+    assert server("GET", headers={"Origin": "http://attacker.example"})[0] == 403
+    assert server("POST", "/activate", {"id": ""}, {"Origin": "http://attacker.example"})[0] == 403
     assert server("POST", "/activate", {"id": ""}, {"Content-Type": "text/plain"})[0] == 403

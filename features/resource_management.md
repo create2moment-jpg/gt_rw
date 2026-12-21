@@ -11,7 +11,7 @@ Contract: `docs/architecture/DATA_CACHE_RESOURCES_DESIGN.md`. Config: `config/ca
 - Does a second open of a dataset touch the (slow, remote) source again? (No.)
 
 ## Eval-time flow (production, owner decision 2026-11-30)
-The remote Loomy base path is Azure Blob over HTTPS. **Loomy loads it (auth included) during eval**; this tool does
+The remote reference base path is Azure Blob over HTTPS. **The reference loader loads it (auth included) during eval**; this tool does
 not access Azure.
 1. **Eval with capture** (model environment): `run_capture` (also `--no-model`, recorder, patches) writes its bundle to
    `<cache_root>/bundles/<run_id>` (resolver `gtdebug_backend.resources.config.capture_run_dir(run_id)`; wiring in
@@ -25,7 +25,7 @@ not access Azure.
 5. **Clear**: pick a scope, read the dry run in the dialog, confirm; the toast reports what was freed. Running
    captures, pinned runs and everything outside the cache root are never touched.
 
-Local / mounted data (the Loomy test data, a mounted share) uses the L0 read-through instead:
+Local / mounted data (the reference test data, a mounted share) uses the L0 read-through instead:
 `run_export.py --cache --to-cache`.
 
 ## How to use
@@ -33,14 +33,14 @@ Local / mounted data (the Loomy test data, a mounted share) uses the L0 read-thr
 # Linux (target)
 .venv/bin/python -I -B backend/run_backend.py --port 8765            # cache root from config/cache.toml or default
 GTWB_CACHE_ROOT=/data/gtwb_cache .venv/bin/python -I -B backend/run_backend.py --port 8765
-# export the local Loomy test data through the cache into the cache's bundles namespace
-.venv/bin/python -I -B adapters/loomy_direct/run_export.py --split tiny_test --cache --to-cache
+# export the local reference test data through the cache into the cache's bundles namespace
+.venv/bin/python -I -B <integration>/run_export.py --split tiny_test --cache --to-cache
 #   --offline: never touch the source (cache only) · --cache-root <dir>: override the root
 ```
 ```powershell
 # Windows (dev box)
 .venv\Scripts\python.exe -I -B backend\run_backend.py --port 8765
-.venv\Scripts\python.exe -I -B adapters\loomy_direct\run_export.py --split tiny_test --cache --to-cache
+.venv\Scripts\python.exe -I -B <integration>\run_export.py --split tiny_test --cache --to-cache
 ```
 Default cache root: Linux `$XDG_CACHE_HOME/gt_workbench` (else `~/.cache/gt_workbench`), macOS
 `~/Library/Caches/gt_workbench`, Windows `%LOCALAPPDATA%\gt_workbench\cache`. Refused (status `refused`, every disk
@@ -50,15 +50,15 @@ the home directory itself.
 ## Layers
 | Layer | What | Bounded by | Module |
 |---|---|---|---|
-| L0 | local folder / mounted share (implemented); azure_blob / adls / https / s3 / loomy_runtime (documented stubs) | — | `resources/sources.py` |
+| L0 | local folder / mounted share (implemented); azure_blob / adls / https / s3 / the integration's runtime source (documented stubs) | — | `resources/sources.py` |
 | L1 | `<cache_root>`: `objects/ab/<sha256>` (namespaces raw / derived / thumbs) + `bundles/<run>` | `disk.max_gb`, `disk.min_free_gb`, `disk.quota_gb.*`, LRU, pins | `resources/disk.py` |
 | L2 | backend RAM caches | `ram.max_mb` (ResourceRegistry) | `resources/registry.py` (RAM-cache owner) |
 | L3 | browser frame buffer | `browser.max_mb` (reported by the browser) | frontend frame buffer (pending) |
 
 ### L1 rules
-- Content-addressed: Loomy `data_lake/<digest>.<ext>` files are keyed by the digest. **Verified: the digest is the
+- Content-addressed: reference `data_lake/<digest>.<ext>` files are keyed by the digest. **Verified: the digest is the
   sha256 of the file content** for all 358 files of the test data (260 jpeg, 60 pcd, 20 json, 18 png;
-  `tests/loomy_direct/test_cache.py::test_01_digest_is_sha256`); every copy is re-hashed before it enters the cache.
+  the integration's cache test `test_01_digest_is_sha256`); every copy is re-hashed before it enters the cache.
   Other files are keyed by (source, path) and, unless immutable (Delta commits, parquet parts, data_lake), by
   (size, mtime). Listings / stats / link resolutions are cached for `listing_ttl_s` (-1 never, 0 always).
 - Atomic writes (temp in `tmp/` → fsync → `os.replace` → fsync of the directory on POSIX); large files (≥ 64 MB) are
@@ -92,7 +92,7 @@ the home directory itself.
 one task per frame; a jump cancels the old window (queued tasks dropped, running ones stop between items; frames in
 both windows are kept), bounded queue (farthest dropped), workers yield while a foreground request is marked. For a
 bundle run the items warm the frame JSON, tensor blob and images into the OS page cache; for a dataset export with
-`loomy.datums` (written by `run_export.py`) they fetch the datums L0 → L1.
+the `datums` list of the sensor-timing key (written by `run_export.py`) they fetch the datums L0 → L1.
 
 ## Measured (dev box, tiny_test: 20 frames, 160 datum files, 162 MB of 236 MB)
 | | first open | second open | source ops on 2nd |
@@ -116,7 +116,7 @@ speed (the cost is parsing); its value is for a slow or remote source and for ne
 | `disk.disk_usage` | `shutil.disk_usage` (statvfs) | `shutil.disk_usage` (GetDiskFreeSpaceEx) |
 | `config.default_cache_root` | XDG / `~/.cache`, macOS `~/Library/Caches` (pure posixpath logic, tested on Windows too) | `%LOCALAPPDATA%` |
 | `config.is_inside` | case-sensitive | case-insensitive (`os.path.normcase`) |
-| `sources._long`, `loomy_direct.paths.long_path` | identity | `\\?\` long-path prefix |
+| `sources._long`, the direct loader's `long_path` | identity | `\\?\` long-path prefix |
 | system RAM / RSS | `/proc/meminfo`, cgroups, `/proc/self/status` (registry.py) | ctypes (registry.py) |
 
 Tests marked "Linux-verified only on the target": `test_resources.ConfigTests.test_posix_case_sensitive` (skipped on
@@ -278,7 +278,7 @@ equal to the synchronous code, HTTP 202 → poll → 200, persisted result after
 `tests/backend/test_resources.py` (config, DiskCache incl. interruption + resume in a killed subprocess, two-process
 access, cross-process lock, LRU / quota / pin / gc / min_free with a fake disk probe, integrity, sources, prefetch),
 `tests/backend/test_resources_api.py` (HTTP contract, refusal, clear scopes, runs listing),
-`tests/loomy_direct/test_cache.py` (read-through on fixtures; real-data integration, skipped when absent),
+the integration's cache test (read-through on fixtures; real-data integration, skipped when absent),
 `tests/frontend/test_resources.js` (bars, rows, dry-run summary, limits, L3 report, API client),
 `tests/backend/test_persist.py` (W30: formats, restart persistence with zero recompute, key invalidation, player /
 studies / explain / trainprobe / clusters, write-behind bounds and slow disk, disk-pressure skip, quota LRU, wipe

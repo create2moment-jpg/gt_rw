@@ -59,16 +59,16 @@ Triage categories: real_critical, likely_real, prediction_error, surrogate_sensi
 ## Which data to screen with (sources and frame rate)
 - **Raw recordings (scene / sequence runner) are the PRIMARY screening source**: 15 Hz, every frame (`every_n = 1`; the overnight command sets
   `EVAL_SCENE_EVERY_N=1` for `.scene` files and folders), and the ego motion is the recording's own odometry: `ego_motion` (velocity, yaw rate)
-  from the reader's odometry source (`source: scene_getk`, `scene_flexray`, `scene_auto`, ...; the same EgoMotionData path as Loomy, so no schema change).
-- **Loomy 15 Hz dataset**: ground-truth-validated calibration of the surrogate (true / false / missed activations with timing).
-- **Loomy 2 Hz**: NOT suitable for AEB timing (TTC staging and persistence need frames that are close in time). A sequence whose median frame
+  from the reader's odometry source (`source: scene_getk`, `scene_flexray`, `scene_auto`, ...; the same EgoMotionData path as the reference loader, so no schema change).
+- **Reference 15 Hz dataset**: ground-truth-validated calibration of the surrogate (true / false / missed activations with timing).
+- **Reference 2 Hz**: NOT suitable for AEB timing (TTC staging and persistence need frames that are close in time). A sequence whose median frame
   spacing is above 0.25 s is flagged "coarse (timing approximate)", reported in its own row and left out of the headline false-activations per hour
   (also in the screening aggregate, the batch report and the per-night chart) unless `--include-coarse` / `include_coarse`.
 - Persistence is counted in **seconds** (`persistence.min_confirm_s` 0.2: relevant for that long in consecutive frames; `min_track_age_s` 0.2), so the
   decision does not depend on the frame rate (the same motion at 15 Hz and 2 Hz activates within one frame). The old `min_frames` /
   `min_track_age_frames` keys are gone (refused by name).
-- Every report has an **input quality** block (also per run in a screening): data source (scene / loomy), ego source counts (ego_motion / rel_ego /
-  ego_pose / none), median frame spacing, radar points available, and warnings (coarse frames; a Loomy run with relative ego only). The first frame of a
+- Every report has an **input quality** block (also per run in a screening): data source (scene / reference loader), ego source counts (ego_motion / rel_ego /
+  ego_pose / none), median frame spacing, radar points available, and warnings (coarse frames; a reference-loader run with relative ego only). The first frame of a
   sequence in `rel_ego` (dt 0) takes the next frame's relative motion (forward difference).
 
 ## Frame and velocity convention (checked in pass B)
@@ -84,7 +84,7 @@ convention is still to be confirmed on the A6000 (static objects must show |v| ~
 ## Overnight recompute and morning review (pass C)
 > **Radar debug fields are opt-in here.** `EVAL_RADAR_DEBUG` defaults to off when `EVAL_AEB_CLIPS=1` (`58_aeb_overnight.sh` does not set it): with it on, every frame builds the point clouds and the recorder ring (61 frames for the default 4 s pre-window at 15 Hz) holds them as Python lists, about 14-34 MB per frame, which exceeds the default ring cap (`--recorder-max-mb`, 1024) and truncates the clips' pre-window (`pre_truncated`) at about 1 GB of memory. An explicit `EVAL_RADAR_DEBUG=1` (or a list) still works, prints a warning, and the capture warns up front when the estimated ring exceeds the cap. Packed arrays in the ring would remove the cost (follow-up, BACKLOG W40). For the radar attribute analysis record a separate, short capture without `EVAL_AEB_CLIPS`.
 
-Goal: recompute many recordings overnight (usually raw `.scene` without GT; Loomy runs work too), then in the morning look at every AEB
+Goal: recompute many recordings overnight (usually raw `.scene` without GT; reference-loader runs work too), then in the morning look at every AEB
 event yourself: a table across nights, a short clip per row, a verdict per event. Everything is off by default and each part works alone.
 
 ```sh

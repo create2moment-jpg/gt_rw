@@ -243,7 +243,7 @@ def test_path_traversal_ids_never_reach_the_disk(tmp_path, bad):
         st.delete_local(bad)
     with pytest.raises(F.NotFoundError):
         st.get(bad)
-    assert not (tmp_path / "evil.toml").exists() and not os.path.exists(tmp_path / "local")
+    assert not (tmp_path / "bad.toml").exists() and not os.path.exists(tmp_path / "local")
 
 
 def test_a_repo_id_cannot_be_overwritten_or_deleted(tmp_path):
@@ -390,15 +390,15 @@ def test_route_errors_are_json(srv):
 def test_writes_are_guarded_same_origin_and_json(srv):
     body = {"id": "x1"}
     host = f"127.0.0.1:{srv.port}"
-    assert srv.call("PUT", "/api/x/layouts/local", body, {"Origin": "http://evil.example"})[0] == 403
+    assert srv.call("PUT", "/api/x/layouts/local", body, {"Origin": "http://attacker.example"})[0] == 403
     assert srv.call("PUT", "/api/x/layouts/local", body, {"Origin": "null"})[0] == 403
     assert srv.call("PUT", "/api/x/layouts/local", body, {"Sec-Fetch-Site": "cross-site"})[0] == 403
     assert srv.call("PUT", "/api/x/layouts/local", body, {"Content-Type": "text/plain"})[0] == 403
     assert srv.call("POST", "/api/x/layouts/import", {"text": "x"}, {"Content-Type": "application/x-www-form-urlencoded"})[0] == 403
-    assert srv.call("DELETE", "/api/x/layouts/local?id=x1", headers={"Origin": "http://evil.example"})[0] == 403
-    assert srv.call("PUT", "/api/x/layouts/local", body, {"Host": "evil.example"})[0] == 403          # DNS rebinding
+    assert srv.call("DELETE", "/api/x/layouts/local?id=x1", headers={"Origin": "http://attacker.example"})[0] == 403
+    assert srv.call("PUT", "/api/x/layouts/local", body, {"Host": "attacker.example"})[0] == 403          # DNS rebinding
     assert srv.call("PUT", "/api/x/layouts/local", body, {"Origin": f"http://{host}"})[0] == 200
-    assert srv.call("GET", "/api/x/layouts/list", headers={"Origin": "http://evil.example"})[0] == 403
+    assert srv.call("GET", "/api/x/layouts/list", headers={"Origin": "http://attacker.example"})[0] == 403
 
 
 def test_off_by_default_every_route_but_the_root_is_404(tmp_path, monkeypatch):

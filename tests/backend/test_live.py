@@ -8,7 +8,7 @@ import os
 import threading
 import unittest
 
-from helpers import fixture_runs, synth_profile_runs, tmpdir
+from helpers import fixture_runs, needs_capture, synth_profile_runs, tmpdir
 from gtdebug_backend.analysis import analyze_frame, params_from_query
 from gtdebug_backend.live import SessionStore, protocol as P
 from gtdebug_backend.live import proxy
@@ -360,6 +360,7 @@ class LiveApiTests(unittest.TestCase):
         st, e = self.h.req("GET", "/api/x/live/sessions/..%2Fetc/history")
         self.assertIn(st, (400, 403, 404))
 
+    @needs_capture
     def test_proxy_to_model_server(self):
         """engine "model": every call is forwarded to the model server (here an in-process gtdebug_live server whose
         engine is the synthetic one); the backend only talks to the configured loopback URL."""

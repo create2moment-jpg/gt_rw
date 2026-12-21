@@ -11,7 +11,7 @@ import unittest
 
 from helpers import WS, fixture_runs, synth_runs, tmpdir
 from test_evidence import store_digest
-from test_explain import X_ARGS, X_NOGT_ARGS, explain_runs
+from explain_helpers import X_ARGS, X_NOGT_ARGS, explain_runs
 from gtdebug_backend.analysis import analyze_frame, params_from_query
 from gtdebug_backend.evidence.cli import validate
 from gtdebug_backend.evidence.domain import MatchConfig

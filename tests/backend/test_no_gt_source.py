@@ -16,7 +16,7 @@ class DeclaresNoGt(unittest.TestCase):
         self.assertTrue(declares_no_gt({"source": {"data": {"kind": "scene", "gt": False}}}))
         self.assertTrue(declares_no_gt({"synthetic": {"no_gt": True}}))
         self.assertFalse(declares_no_gt({"source": {"data": {"kind": "scene", "gt": True}}}))
-        self.assertFalse(declares_no_gt({"source": {"data": {"kind": "loomy"}}}))   # gt not stated: not declared
+        self.assertFalse(declares_no_gt({"source": {"data": {"kind": "dataset"}}}))   # gt not stated: not declared
         self.assertFalse(declares_no_gt({"source": {"data": "x"}}))
         self.assertFalse(declares_no_gt({}))
 

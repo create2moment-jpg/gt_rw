@@ -19,6 +19,11 @@ from gtdebug_backend.plugins import PluginRegistry
 from gtdebug_backend.store import Run, Store, validate_manifest
 
 README = Path(helpers.WS) / "schemas" / "README.md"
+# The reference integration owns part of the schema (``integ.ref`` namespace); the product export has no integration.
+INTEGRATION = helpers.INTEGRATION_PRESENT
+needs_integration = pytest.mark.skipif(not INTEGRATION, reason="needs the reference integration (not in the product export)")
+CORE_NAMESPACES = {"core", "det3d", "sq", "s"}
+NAMESPACES = CORE_NAMESPACES | ({"integ.ref"} if INTEGRATION else set())
 
 MODEL = {"num_learned_queries": 4, "num_memory_tokens": 2, "num_layers": 2, "classes": ["car", "ped"],
          "cameras": [{"id": "front"}], "feature_maps": [{"id": "f"}]}
@@ -141,7 +146,8 @@ def fields_of(run: str) -> set[tuple[str, str]]:
 
 
 @pytest.mark.parametrize("args", [
-    {}, {"sensors": True}, {"explain": True}, {"recorder": True, "patches": True, "sensors": True}, {"profile": "online_1v5r_gt"},
+    {}, {"sensors": True}, {"explain": True}, {"recorder": True, "patches": True, "sensors": True},
+    pytest.param({"profile": "online_1v5r_gt"}, marks=needs_integration),      # its tensors are owned by the integration
 ], ids=["base", "sensors", "explain", "recorder", "1v5r"])
 def test_every_field_the_generator_writes_has_one_owner(args):
     run = fixture_cache.fixture_run("own", n_seq=1, n_frames=12, images=False, quiet=True, **args)
@@ -150,6 +156,7 @@ def test_every_field_the_generator_writes_has_one_owner(args):
     assert {f: owners(*f) for f in found if len(owners(*f)) != 1} == {}
 
 
+@needs_integration
 def test_every_documented_tensor_has_one_owner():
     """Every name in the first column of a tensor table (a row with a dtype), and the ones the 1.5 text names."""
     text = README.read_text(encoding="utf-8")
@@ -160,13 +167,11 @@ def test_every_documented_tensor_has_one_owner():
 
 
 # What the capture writes and the synthetic generator does not (adapters/capture: run_capture, sensor_export, bundle_writer,
-# scene_source, recorder; adapters/loomy_direct).
+# scene_source, recorder; the integration's direct reader).
 CAPTURE_ONLY = {
-    "manifest": {"training": "core", "reference_metrics": "det3d", "model.camera_export": "s", "model.explain": "sq", "model.patches": "sq",
-                 "model.fov_metric_ranges_deg": "integ.ref", "model.fov_sector_cameras": "integ.ref", "model.label_stream": "integ.ref",
-                 "model.radar_detection_range": "integ.ref", "model.radar_proposals": "integ.ref"},
+    "manifest": {"training": "core", "reference_metrics": "det3d", "model.camera_export": "s", "model.explain": "sq", "model.patches": "sq"},
     "frame": {"capture_checks": "core", "recorder": "core", "source_frame_idx": "core", "aux_detections": "sq", "rel_ego": "s",
-              "ego_motion": "s", "sensor_stats": "s", "loomy": "integ.ref"},
+              "ego_motion": "s", "sensor_stats": "s"},
 }
 
 
@@ -175,12 +180,25 @@ def test_every_field_only_the_capture_writes_has_its_owner(part):
     assert {f: owners(part, f) for f in CAPTURE_ONLY[part]} == {f: [o] for f, o in CAPTURE_ONLY[part].items()}
 
 
+@needs_integration
+def test_every_field_only_the_capture_writes_has_its_integration_owner():
+    from gtdebug_backend.plugins.source_props import source_props
+
+    timing_key = source_props().sensor_timing_key      # the frame key the integration declares for the sensor stream timing
+    only = {"manifest": {"model.fov_metric_ranges_deg": "integ.ref", "model.fov_sector_cameras": "integ.ref", "model.label_stream": "integ.ref",
+                         "model.radar_detection_range": "integ.ref", "model.radar_proposals": "integ.ref"},
+            "frame": {timing_key: "integ.ref"}}
+    for part, fields in only.items():
+        assert {f: owners(part, f) for f in fields} == {f: [o] for f, o in fields.items()}
+
+
 def test_who_owns_what():
     assert owners("frame", "detections.query") == ["sq"] and owners("frame", "detections.score") == ["det3d"]
     assert owners("manifest", "model.capabilities.subclasses") == ["det3d"] and owners("manifest", "model.capabilities.radar_queries") == ["sq"]
-    assert owners("manifest", "model.label_stream") == ["integ.ref"] and owners("tensors", "r.prop.score") == ["integ.ref"]
+    if INTEGRATION:
+        assert owners("manifest", "model.label_stream") == ["integ.ref"] and owners("tensors", "r.prop.score") == ["integ.ref"]
     assert owners("manifest", "model.unknown") == []
-    assert {b.ns.id for b in bundle.namespaces()} == {"core", "det3d", "sq", "s", "integ.ref"}
+    assert {b.ns.id for b in bundle.namespaces()} == NAMESPACES
     assert all(set(b.ns.owns) <= set(PARTS) and b.ns.version == "1.0.0" for b in bundle.namespaces())
 
 
@@ -286,7 +304,7 @@ def test_a_namespace_that_clashes_is_not_used(tmp_path, plugin):
     reg, _ = plugin
     assert write_run(tmp_path / "a", manifest()).slots.num_slots == 6
     assert reg.states()["task.lanes"][0] == "error"
-    assert {b.ns.id for b in bundle.namespaces()} == {"core", "det3d", "sq", "s", "integ.ref"}
+    assert {b.ns.id for b in bundle.namespaces()} == NAMESPACES
 
 
 def test_built_in_checks_do_not_depend_on_a_switch(plugin):

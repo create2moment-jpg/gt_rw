@@ -61,6 +61,7 @@ def test_the_launcher_exports_the_setting_value(monkeypatch):
     assert launcher.perf_launch_env({}) == {}      # a failing settings layer never fails a start
 
 
+@helpers.needs_capture
 def test_the_capture_and_the_setting_agree_on_the_variable_names_and_modes():
     sys.path.insert(0, os.path.join(WS, "adapters", "capture"))
     try:

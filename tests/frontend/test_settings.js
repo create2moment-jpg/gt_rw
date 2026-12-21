@@ -210,7 +210,7 @@ export async function register(base) {
   });
 
   describe('rectify', () => {
-    // a Loomy-like deformed-cylinder TV camera looking along vehicle +x
+    // a deformed-cylinder TV camera looking along vehicle +x
     const cam = { id: 'tv', image_size: [2304, 1280], R: [[0, 0, 1], [-1, 0, 0], [0, -1, 0]], t: [1.5, 0, 1.6],
       intrinsics: { fu: 420, fv: 420, u0: 1152, v0: 640, cut_angle: 0.5 } };
     it('virtual pinhole: square pixels, FOV clamped to the native one', () => {

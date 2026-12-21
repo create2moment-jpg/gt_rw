@@ -21,7 +21,7 @@ from gtdebug_backend.sensors.points import sensor_problems
 from gtdebug_backend.sensors.stats import binned2d, box_context, box_stats, histogram, parse_where
 from gtdebug_backend.server import App, make_server
 from gtdebug_backend.store import Store
-from helpers import WS, fixture_run, fixture_runs, tmpdir
+from helpers import WS, fixture_run, fixture_runs, needs_knowledge, tmpdir
 
 SEQ = "seq_0001"
 _runs: dict = {}
@@ -160,6 +160,7 @@ class HintTests(unittest.TestCase):
         cls.kb = cls.res["kb"]
         cls.R = Store(sensor_runs()["runs_dir"]).get("sens")
 
+    @needs_knowledge
     def test_kb_valid_and_cited(self):
         self.assertEqual(self.res["problems"], [])
         self.assertGreaterEqual(len(self.kb["entries"]), 60)
@@ -210,6 +211,7 @@ class HintTests(unittest.TestCase):
                 hit += hint_id in ids
         return hit, tot
 
+    @needs_knowledge
     def test_mirror_ghosts_flagged(self):
         hit, tot = self._rate("radar", 3, "R-P-GHOST-MIRROR")
         self.assertGreater(tot, 5)
@@ -220,16 +222,19 @@ class HintTests(unittest.TestCase):
         self.assertGreater(tot, 5)
         self.assertEqual(hit, 0)
 
+    @needs_knowledge
     def test_bloom_halo_flagged(self):
         hit, tot = self._rate("lidar", 9, "L-P-BLOOM-HALO")
         self.assertGreater(tot, 5)
         self.assertGreater(hit / tot, 0.5)
 
+    @needs_knowledge
     def test_gantry_flagged(self):
         hit, tot = self._rate("radar", 5, "R-P-Z-HIGH", frames=tuple(range(12)))
         self.assertGreater(tot, 3)
         self.assertGreater(hit / tot, 0.3)
 
+    @needs_knowledge
     def test_box_hints(self):
         fc = frame_context(self.R, SEQ, 6)
         ids = collections.Counter()
@@ -239,6 +244,7 @@ class HintTests(unittest.TestCase):
                 self.assertEqual(h_["label"], H.LABEL)
         self.assertGreater(ids["R-B-DOPPLER-CONSISTENT"], 0)
 
+    @needs_knowledge
     def test_radar_no_lidar_name_and_old_alias(self):
         """#22: ``radar_only`` is renamed ``radar_no_lidar`` (radar hits, zero lidar hits); the old key is an alias."""
         fc = frame_context(self.R, SEQ, 6)
@@ -313,6 +319,7 @@ class PlayerApiTests(unittest.TestCase):
         c.close()
         self.assertTrue(ext["player"]["loaded"], ext["player"])
 
+    @needs_knowledge
     def test_index_fields_hints(self):
         self.assertIn("routes", self.get(""))
         self.assertIn("derived", self.get("/fields"))

@@ -53,10 +53,17 @@ exclude = [
     "tests/backend/test_dev_check.py",
     "tests/backend/test_supplier_scan.py",
     "tests/backend/test_session.py",
+    # AEB command-line drivers of the launch commands (commands/25_eval_capture.sh, 57_aeb_report.sh) and of the capture package
+    "tools/aeb/aeb_after_capture.py",
+    "tools/aeb/aeb_overnight.py",
     # AEB tests that read commands/*.sh and the capture package
     "tests/backend/test_aeb_after_capture.py",
     "tests/backend/test_aeb_overnight.py",
     "tests/backend/test_aeb_isolation.py",
+    # tests that need the capture package (adapters/capture: gtdebug_capture) or the research docs
+    "tests/backend/test_parallel_merge_store.py",      # merges parts with gtdebug_capture.parallel_plan
+    "tests/backend/test_trainprobe.py",               # its fixture generator (tools/synth/training_probe_synth.py) imports gtdebug_capture
+    "tests/backend/test_training_api.py",             # same, and reads docs/research/loss_balancing_study.md
     # tests of features that read knowledge/ or docs/ (prompt library, explain findings): they need those folders
     "tests/backend/test_insights.py",
     "tests/backend/test_explain.py",

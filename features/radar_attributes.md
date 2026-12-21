@@ -1,7 +1,7 @@
 # Radar attributes (spray / vegetation false positives)
 
 **What it answers:** Which radar attributes separate water spray and vegetation false positives (mostly a false pedestrian) from
-real objects, and which of them should go into a new Loomy dataset?
+real objects, and which of them should go into a new reference dataset?
 
 **Status:** 🟡 built and tested on procedural synthetic runs (W40). Not yet run on a real recording: the real raw field names, the
 meaning of the quality fields and the real thresholds are open (see "Limits").
@@ -18,7 +18,7 @@ meaning of the quality fields and the real thresholds are open (see "Limits").
    (`POST /api/x/radar_attrs/runs/{run}/summary`, cached by run content and parameters) and offers five views:
    - **Ranking**: every attribute (model columns, debug fields, per-box features such as `n_pts`, `static_share`, `count_cv`,
      `lead_gap_m`) ordered by separation = max(AUROC, 1 - AUROC) between group A and group B, with a sequence-bootstrap interval
-     (needs >= 5 sequences; otherwise "n/a"), KS, direction and the best range bin. The "candidates for a new Loomy dataset" card
+     (needs >= 5 sequences; otherwise "n/a"), KS, direction and the best range bin. The "candidates for a new reference dataset" card
      lists debug fields with a stable separation.
    - (Per-box features `used_share` and `fresh_share`, from the radar scan analysis: the share of the box's radar points that pass the model's radar scan / validity filter (grid crop and voxel caps are not replicated) and the share from the newest scans (`scan_age` <= `radar_scans.fresh_max_age`). They appear in the ranking, the distributions and the track view like the other box features; without `delta_t` / device fields, or with `radar_scans.enabled` off, they are unavailable (empty, with a note), never an error.)
    - **Distributions**: CDF or histogram per group, per box or per point; flags (quality, device role) get one bin per value;
@@ -66,8 +66,8 @@ Measured (2026-12-19, Windows dev box, procedural run, 1 sequence x 900 frames x
   vegetation or spray looks. Real thresholds must be set from the real distributions the tab shows.
 - Raw field names of the real radar, the semantics of the quality fields and whether `auto` picks index-like columns on real
   recordings are unverified (check with `18_scene_probe.sh --probe` on the model machine).
-- The 15 Hz sequence runner and the 2 Hz relative-ego Loomy input differ; a field that separates here may be filtered or
-  aggregated away in the Loomy dataset. Enrichment of the Loomy dataset itself (P5) is not part of this feature.
+- The 15 Hz sequence runner and the 2 Hz relative-ego reference input differ; a field that separates here may be filtered or
+  aggregated away in the reference dataset. Enrichment of the reference dataset itself (P5) is not part of this feature.
 
 ## Where
 Backend `backend/gtdebug_backend/radar_attrs/`, extension `ext/radar_attrs.py`, frontend `frontend/js/tabs/ext/radar_attrs*.js`,

@@ -8,15 +8,24 @@ import os
 import sys
 import tempfile
 import threading
+import unittest
+from typing import ClassVar
 
 WS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BACKEND = os.path.join(WS, "backend")
 INTEGRATIONS = os.path.join(WS, "integrations")      # the package gtwb_integ_ref (the plugin loader adds it too)
+INTEGRATION_PRESENT = os.path.isfile(os.path.join(INTEGRATIONS, "gtwb_integ_ref", "__init__.py"))      # not in the product export
 SYNTH = os.path.join(WS, "tools", "synth")
 for p in (BACKEND, INTEGRATIONS, SYNTH):
     if p not in sys.path:
         sys.path.insert(0, p)
 sys.dont_write_bytecode = True
+
+# Tests that read the curated knowledge files (knowledge/ is not part of the product export) or the adapters/capture package skip there.
+needs_knowledge = unittest.skipUnless(os.path.isfile(os.path.join(WS, "knowledge", "sensor_hints.json")),
+                                      "needs knowledge/sensor_hints.json (knowledge/ is not in the product export)")
+needs_capture = unittest.skipUnless(os.path.isdir(os.path.join(WS, "adapters", "capture", "gtdebug_capture")),
+                                    "needs adapters/capture (not in the product export)")
 
 from fixture_cache import cached_dir, cached_result, fixture_run, fixture_runs, private_copy, private_runs  # noqa: E402,F401
 from gtdebug_backend.writer import write_json, write_tensor_bundle  # noqa: E402
@@ -29,6 +38,33 @@ def switch_off_plugins(monkeypatch, *ids: str) -> None:
     """The shared plugin registry with these plugins switched off (as the setting plugins.disabled does)."""
     from gtdebug_backend import plugins
     monkeypatch.setattr(plugins.registry(), "_get", lambda key, default: list(ids) if key == "plugins.disabled" else default)
+
+
+class StandInSourceKinds:
+    """A neutral stand-in for the ``source_kinds`` data module an integration provides (``plugins.source_props``): the
+    product tests never name a data supplier; the integration's own values are tested in tests/integration."""
+    SENSOR_TIMING_KEY = "timing"
+    REGENERABLE_SOURCE_KINDS = ("dataset_export",)
+    PREPROCESSED_EGO_KIND = "preprocessed"
+
+    class _RuntimeSource:
+        def __init__(self, name, kind, cfg):
+            self.name, self.kind = name, kind
+
+        def needs(self):
+            return ["the model environment provides this source"]
+
+    SOURCE_KINDS: ClassVar[dict] = {"runtime_source": _RuntimeSource}
+
+
+def standin_source_kinds():
+    """Context manager: the shared plugin registry offers StandInSourceKinds as ``source_kinds`` while it is active."""
+    from unittest import mock
+
+    from gtdebug_backend import plugins
+    reg = plugins.registry()
+    real = reg.data_module
+    return mock.patch.object(reg, "data_module", lambda name: StandInSourceKinds if name == "source_kinds" else real(name))
 
 
 def tmpdir() -> str:

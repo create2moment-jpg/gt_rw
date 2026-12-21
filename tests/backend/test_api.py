@@ -267,7 +267,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(h.get("access-control-allow-origin"), "http://localhost:5173")
         st, h, _ = self.req("GET", "/api/health", headers={"Origin": "http://127.0.0.1:8000"})
         self.assertEqual(h.get("access-control-allow-origin"), "http://127.0.0.1:8000")
-        st, h, _ = self.req("GET", "/api/health", headers={"Origin": "http://evil.example.com"})
+        st, h, _ = self.req("GET", "/api/health", headers={"Origin": "http://attacker.example.com"})
         self.assertNotIn("access-control-allow-origin", h)
         st, h, _ = self.req("OPTIONS", "/api/sessions/x", headers={"Origin": "http://localhost:3000",
                                                                     "Access-Control-Request-Method": "PUT"})

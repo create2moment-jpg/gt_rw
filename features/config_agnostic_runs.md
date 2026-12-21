@@ -1,7 +1,7 @@
 # Config-agnostic runs ✅ (verified on synthetic runs; real-model capture pending)
 
 ## What it answers
-Can I debug **any** Loomy sparse-detection config with the same tool: the GT model, the 1v5r online model, release configs, lightweight variants? Can I compare them?
+Can I debug **any** reference sparse-detection config with the same tool: the GT model, the 1v5r online model, release configs, lightweight variants? Can I compare them?
 
 ## How it works
 - **Capture:** the capture walks the built model, finds every sparse-detection task head and writes one bundle per task. Slot groups, layers, sampling points, cameras, feature maps, classes, range and **capabilities** all come from the model itself.

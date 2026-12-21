@@ -24,7 +24,7 @@ from gtdebug_backend.resources import config as C
 from gtdebug_backend.resources import disk as D
 from gtdebug_backend.resources import prefetch as P
 from gtdebug_backend.resources import sources as S
-from helpers import BACKEND, WS
+from helpers import BACKEND, WS, standin_source_kinds
 
 _roots: list[str] = []
 
@@ -62,7 +62,7 @@ def make_cache(root=None, *, max_bytes=10_000, min_free=0, quotas=None, capacity
         return t[0]
 
     c = D.DiskCache(root or temp_root(), max_bytes=max_bytes, min_free_bytes=min_free, quotas=quotas, probe=probe,
-                    clock=clock or tick, regenerable_kinds=kw.pop("regenerable_kinds", ("loomy_direct",)), **kw)
+                    clock=clock or tick, regenerable_kinds=kw.pop("regenerable_kinds", ("dataset_export",)), **kw)
     probe.cache = c
     return c, probe
 
@@ -244,7 +244,7 @@ class DiskCacheTests(unittest.TestCase):
                 with open(os.path.join(d, "progress.json"), "w") as f:
                     json.dump({"state": state, "updated": updated or time.strftime("%Y-%m-%dT%H:%M:%S+00:00",
                                                                                      time.gmtime())}, f)
-        bundle("exp", "loomy_direct")
+        bundle("exp", "dataset_export")
         bundle("cap", "gt_capture", state="finished")
         bundle("live", "gt_capture", state="running")
         bundle("dead", "gt_capture", state="running", updated="2026-01-01T00:00:00+00:00")
@@ -274,7 +274,7 @@ class DiskCacheTests(unittest.TestCase):
 
     def test_gc_never_auto_evicts_captures(self):
         c, _ = make_cache(max_bytes=1500, quotas={"bundles": 1500})
-        for run, kind in (("cap", "gt_capture"), ("exp", "loomy_direct")):
+        for run, kind in (("cap", "gt_capture"), ("exp", "dataset_export")):
             d = os.path.join(c.root, "bundles", run)
             os.makedirs(d)
             with open(os.path.join(d, "manifest.json"), "w") as f:
@@ -543,7 +543,8 @@ class SourceTests(unittest.TestCase):
             stub.list("")
         self.assertIn("intentionally not implemented", str(cm.exception))
         self.assertFalse(stub.describe()["configured"])
-        self.assertIn("model environment", " ".join(S.make_source("l", {"kind": "loomy_runtime"}).needs()))
+        with standin_source_kinds():      # a kind an integration adds is built by the integration's class
+            self.assertIn("model environment", " ".join(S.make_source("l", {"kind": "runtime_source"}).needs()))
 
     def test_cache_full_serves_uncached(self):
         c, _ = make_cache(max_bytes=5)

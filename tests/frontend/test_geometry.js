@@ -85,7 +85,7 @@ export async function register(base) {
       expect(g.projectCylindrical([-10, 0, 1.5], frontCam).valid).toBe(false); // behind
       expect(g.projectCylindrical([11.5, 0, -40], frontCam).valid).toBe(false); // v below the image
     });
-    it('deformed cylinder (real Loomy TV cameras): same pixels as the backend geometry.deformed_uv', () => {
+    it('deformed cylinder (real TV cameras): same pixels as the backend geometry.deformed_uv', () => {
       const intr = { fu: 458.3662, fv: 458.3662, u0: 768.0, v0: 606.0584, cut_angle: 20 * Math.PI / 180 };
       const tv = { R: [[0, 0, 1], [-1, 0, 0], [0, -1, 0]], t: [3.84, -0.1, 0.64], image_size: [1536, 1536], intrinsics: intr };
       // lower spherical part (values from tests/backend/test_real_data_fixes.py)

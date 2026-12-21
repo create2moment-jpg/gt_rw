@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from types import SimpleNamespace
 
-import helpers  # noqa: F401  (puts backend/ on sys.path)
+import helpers  # (puts backend/ on sys.path)
 import pytest
 from gtdebug_backend.plugins import PluginRegistry
 
@@ -81,6 +81,7 @@ def test_a_refused_plugin_does_not_offer_a_core_tab_it_only_names(tree):
     assert row["usable"] is False and row["tabs"] == []
 
 
+@pytest.mark.skipif(not helpers.INTEGRATION_PRESENT, reason="needs the integration package (not in the product export)")
 def test_the_required_integration_keeps_its_names_and_cannot_be_switched_off(tree):
     d = tree / "plugins" / "gtwb_t7_e"
     d.mkdir(parents=True)

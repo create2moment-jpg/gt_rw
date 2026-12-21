@@ -29,7 +29,7 @@ Every claim cites `path:line` in the reference. **Start with** `01_architecture_
 - failure-mode catalogue, ending with a symptom → mechanism lookup and a diagnostic flowchart
 
 ## Online 1v5r documentation ✅
-`docs/online_1v5r/01-12`: the same structure as the GT docs, starting at `sparse_detection_temporal_1v5r/model.py`. It covers the radar path, `[radar 32 | learned 256 | memory 192]` slots, and QNN export, quantisation and torch-vs-QNN evaluation comparability.
+`docs/online_1v5r/01-12`: the same structure as the GT docs, starting at the online model's `model.py`. It covers the radar path, `[radar 32 | learned 256 | memory 192]` slots, and QNN export, quantisation and torch-vs-QNN evaluation comparability.
 
 ## Scenario study ✅
 `scenario_study/`:

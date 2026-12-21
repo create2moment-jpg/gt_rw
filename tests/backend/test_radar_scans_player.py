@@ -259,6 +259,7 @@ def _ctx(**kw):
     return base
 
 
+@helpers.needs_knowledge
 def test_old_scan_support_hint_fires_and_stays_quiet():
     kb = H.load(helpers.WS)["kb"]
     assert H.load(helpers.WS)["problems"] == []

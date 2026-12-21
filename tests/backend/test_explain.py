@@ -9,7 +9,8 @@ import threading
 import unittest
 
 import explain_synth as xs
-from helpers import WS, fixture_runs, synth_runs, tmpdir
+from explain_helpers import explain_runs
+from helpers import WS, synth_runs, tmpdir
 from gtdebug_backend.analysis import params_from_query
 from gtdebug_backend.explain.common import XF, explain_meta
 from gtdebug_backend.explain.contrib import ablation, frame_contrib, slot_contrib
@@ -24,23 +25,6 @@ from gtdebug_backend.server import App, make_server
 from gtdebug_backend.store import NotFound, Store
 
 SEQ = "seq_0001"
-_runs: dict = {}
-
-
-X_ARGS = dict(seed=21, variant="b", n_seq=2, n_frames=16, images=False, quiet=True, profile="explain", sensors=True,
-              explain=True)
-X_NOGT_ARGS = dict(seed=22, variant="b", n_seq=1, n_frames=12, images=False, quiet=True, profile="explain", no_gt=True,
-                   explain=True)
-
-
-def explain_runs() -> dict:
-    """runs/x (explain profile, sensors, GT; seed of synthetic_explain), runs/x_nogt (explain, no GT); shared fixture
-    cache (READ-ONLY)."""
-    if not _runs:
-        _runs["runs_dir"] = fixture_runs({"x": X_ARGS, "x_nogt": X_NOGT_ARGS})
-    return _runs
-
-
 def recovery(run, p):
     """(per-cause [n, top1], misses) over the planted FPs (planted detections that are FP under p)."""
     res = collections.defaultdict(lambda: [0, 0])

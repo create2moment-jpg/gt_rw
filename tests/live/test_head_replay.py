@@ -129,40 +129,28 @@ class OutputTests(unittest.TestCase):
 class CaptureArgsFromMetaTests(unittest.TestCase):
     """The re-run rebuilds the capture arguments from the full run's head_inputs.json."""
 
-    def test_loomy_run_gets_no_source_flag(self):
-        from gtdebug_capture.run_capture import parse_args
-
+    def test_dataset_run_gets_no_source_flag(self):
         out = HR.capture_args_from_meta({"config_name": "cfg", "checkpoint": "/m.ckpt", "level": "standard",
                                          "overrides": ["a=1"]}, [])
         self.assertEqual(out, ["--config_name", "cfg", "--checkpoint", "/m.ckpt", "--level", "standard",
                                "--overrides", "a=1"])
         self.assertNotIn("--source", out)
-        self.assertEqual(parse_args(out).overrides, ["a=1"])   # the real parser accepts it (a bare token would exit)
-
-    def test_recorded_overrides_are_added_once_and_parse_with_the_callers_own(self):
-        from gtdebug_capture.run_capture import parse_args
-
-        out = HR.capture_args_from_meta({"overrides": ["a=1", "loomy_data_config.use_local_dataset=False"]},
-                                        ["--overrides", "a=1"])
-        self.assertEqual(parse_args(out).overrides, ["a=1", "loomy_data_config.use_local_dataset=False"])
+        # the capture's own parser accepts it: tests/capture/test_head_replay_args.py
 
     def test_the_radar_knob_is_never_re_applied_from_the_saved_meta(self):
         meta = {"config_name": "cfg", "radar_accumulation": {"voxelizer_frames_per_sensor": 3, "model_default": 6,
                                                               "requested": 3, "overridden": True}}
         self.assertNotIn("--radar-frames-per-sensor", HR.capture_args_from_meta(meta, []))
 
-    def test_scene_run_passes_source_scene_so_the_loomy_data_path_is_skipped(self):
-        from gtdebug_capture.run_capture import parse_args
-
+    def test_scene_run_passes_source_scene_so_the_dataset_path_is_skipped(self):
         out = HR.capture_args_from_meta({"config_name": "cfg", "data_source": "scene"}, ["--device", "cpu"])
-        self.assertEqual(out[-2:], ["--source", "scene"])
-        self.assertEqual(parse_args(out).source, "scene")      # no --scene needed: no scene is read again
+        self.assertEqual(out[-2:], ["--source", "scene"])      # no --scene needed: no scene is read again (parser: tests/capture)
 
     def test_the_callers_explicit_source_wins_and_the_input_is_not_modified(self):
-        rest = ["--source", "loomy"]
+        rest = ["--source", "dataset"]
         out = HR.capture_args_from_meta({"data_source": "scene"}, rest)
         self.assertEqual(out.count("--source"), 1)
-        self.assertEqual(rest, ["--source", "loomy"])
+        self.assertEqual(rest, ["--source", "dataset"])
 
 
 if __name__ == "__main__":

@@ -401,18 +401,18 @@ def test_post_routes_refuse_another_origin_but_not_the_own_one_or_none(srv):
     key = srv.call("GET", "/api/x/aeb_review/keys")[1]["keys"][0]
     own = f"http://127.0.0.1:{srv.port}"
     post = {"key": key, "verdict": "real"}
-    for bad in ({"Origin": "http://evil.example"}, {"Origin": "null"}, {"Origin": f"http://localhost:{srv.port}x"}, {"Origin": own, "Sec-Fetch-Site": "cross-site"},
-                {"Host": "evil.example"}):
+    for bad in ({"Origin": "http://attacker.example"}, {"Origin": "null"}, {"Origin": f"http://localhost:{srv.port}x"}, {"Origin": own, "Sec-Fetch-Site": "cross-site"},
+                {"Host": "attacker.example"}):
         st, _doc, _ = srv.call("POST", "/api/x/aeb_review/verdict", post, bad)
         assert st == 403, bad
     assert srv.call("GET", "/api/x/aeb_review/events")[1]["rows"][0]["verdict"] == ""             # nothing was written
     assert srv.call("POST", "/api/x/aeb_review/verdict", post, {"Origin": own})[0] == 200
     assert srv.call("POST", "/api/x/aeb_review/verdict", {**post, "verdict": "false"})[0] == 200  # no Origin: curl, scripts
-    assert srv.call("GET", "/api/x/aeb_review/events", None, {"Origin": "http://evil.example"})[0] == 200      # reads are not affected here
+    assert srv.call("GET", "/api/x/aeb_review/events", None, {"Origin": "http://attacker.example"})[0] == 200      # reads are not affected here
 
 
 def test_the_aeb_screen_post_has_the_same_origin_check(srv):
-    st, _doc, _ = srv.call("POST", "/api/x/aeb/screen", {"runs": ["x"]}, {"Origin": "http://evil.example"})
+    st, _doc, _ = srv.call("POST", "/api/x/aeb/screen", {"runs": ["x"]}, {"Origin": "http://attacker.example"})
     assert st == 403
     st, _doc, _ = srv.call("POST", "/api/x/aeb/screen", {"runs": ["no_such_run"]}, {"Origin": f"http://127.0.0.1:{srv.port}"})
     assert st in (400, 404)                                                                       # past the guard: the normal "no such run"

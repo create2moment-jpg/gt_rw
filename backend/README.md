@@ -22,8 +22,8 @@ py -3.13 -I -B tools\synth\make_synthetic_run.py --out artifacts/runs/synthetic_
 
 | Profile | Slots (in order) | Layers / embed | P | Extras | config_name |
 |---|---|---|---|---|---|
-| `gt` | learned 896, memory 256 | 4 / 512 | 1 | GT notes F-10, F-12, F-13, F-32; output identical to the 1.0 generator apart from the manifest | `sparse_detection_temporal_ground_truth_loomy` |
-| `release` | radar 32, learned 256, memory 64 (radar first, as the reference prepends radar queries, `fusion_head.py:842-844`) | 4 / 256 | 4 | `q.layer.xattn_w`, `aux_detections` (camera focal), top-256 detections vs top-64 memory | `release_temporal_loomy_trifocal` |
+| `gt` | learned 896, memory 256 | 4 / 512 | 1 | GT notes F-10, F-12, F-13, F-32; output identical to the 1.0 generator apart from the manifest | the reference GT config |
+| `release` | radar 32, learned 256, memory 64 (radar first, as the reference prepends radar queries, `fusion_head.py:842-844`) | 4 / 256 | 4 | `q.layer.xattn_w`, `aux_detections` (camera focal), top-256 detections vs top-64 memory | the reference release config |
 | `nontemporal` | learned 300 | 3 / 256 | 1 | no memory, no tracking (`q.track_id`/`q.num_misses` absent, `memory_selected_slots: null`), top-100 detections | `synthetic_nontemporal_sparse_detection` (placeholder) |
 
 Options: `--sequences 2 --frames 40 --no-images --run-id ID --created ISO8601`. Each run is about

@@ -6,7 +6,7 @@ import os
 import shutil
 
 import aeb_helpers as H
-import helpers  # noqa: F401  (sys.path for backend/)
+import helpers  # (sys.path for backend/)
 import pytest
 from fixture_cache import fixture_runs
 from gtdebug_backend.aeb import expectations as EX
@@ -97,7 +97,8 @@ def _stretched(scen_dir: str, tmp_path, name: str, factor: int):
 def test_a_coarse_run_is_flagged_and_kept_out_of_the_headline_rate(scen_dir, tmp_path):
     none = EX.parse_setting("none")
     run = _stretched(scen_dir, tmp_path, "known_negative_spray_ghost", 8)
-    rep = RP.run_report(run, DEF, run_setting=none)
+    with helpers.standin_source_kinds():      # the data-source name of preprocessed datasets comes from an integration
+        rep = RP.run_report(run, DEF, run_setting=none)
     q = rep["sequences"][0]
     assert q["coarse"] is True and q["median_dt_s"] > Q.COARSE_DT_S
     assert any(Q.COARSE_WARNING in w for w in q["warnings"])
@@ -105,7 +106,7 @@ def test_a_coarse_run_is_flagged_and_kept_out_of_the_headline_rate(scen_dir, tmp
     assert s["known_negative"]["sequences"] == 0 and s["known_negative"]["hours"] == 0
     assert s["coarse"]["sequences"] == 1 and s["coarse"]["in_headline"] is False and s["coarse"]["hours"] > 0
     iq = rep["input_quality"]
-    assert iq["coarse_sequences"] == 1 and iq["data_source"] == "loomy" and iq["median_dt_s"] == q["median_dt_s"]
+    assert iq["coarse_sequences"] == 1 and iq["data_source"] == "preprocessed" and iq["median_dt_s"] == q["median_dt_s"]
     assert iq["ego_sources"] and isinstance(iq["radar_points"], bool) and any("coarse" in w for w in iq["warnings"])
     inc = RP.run_report(run, DEF, run_setting=none, include_coarse=True)
     assert inc["summary"]["known_negative"]["sequences"] == 1 and inc["summary"]["coarse"]["in_headline"] is True
@@ -121,14 +122,14 @@ def test_a_regular_run_has_no_coarse_row_and_a_scene_run_is_named(scen_dir):
     assert rep["summary"]["known_negative"]["sequences"] == 1
     assert not any("coarse" in w for w in rep["input_quality"]["warnings"])
     assert Q.data_source({"source": {"kind": "capture", "data": {"scenes": []}}}) == "scene"
-    assert Q.data_source({"source": {"kind": "capture", "split": "TEST"}}, "loomy") == "loomy" and Q.data_source({}) == "dataset"
+    assert Q.data_source({"source": {"kind": "capture", "split": "TEST"}}, "preprocessed") == "preprocessed" and Q.data_source({}) == "dataset"
 
 
-def test_a_loomy_run_with_relative_ego_only_is_warned():
+def test_a_preprocessed_dataset_run_with_relative_ego_only_is_warned():
     rows = [{"ego_sources": {"rel_ego": 10}, "median_dt_s": 0.0667, "coarse": False, "has_radar": True}]
-    iq = Q.run_quality({}, rows, "loomy")
+    iq = Q.run_quality({}, rows, "preprocessed")
     assert any("relative ego only" in w for w in iq["warnings"]) and iq["radar_points"] is True
-    assert not Q.run_quality({"source": {"data": {}}}, rows)["warnings"]            # a scene run is not a Loomy run
+    assert not Q.run_quality({"source": {"data": {}}}, rows)["warnings"]            # a scene run is not a preprocessed-dataset run
     assert not Q.run_quality({}, [{**rows[0], "ego_sources": {"ego_motion": 10}}])["warnings"]
 
 

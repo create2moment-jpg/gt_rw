@@ -19,8 +19,10 @@ from gtdebug_backend.settings.registry import SettingsRegistry
 
 WS = helpers.WS
 EXTENSIONS = {"player", "evidence", "insights", "training", "explain", "live", "recorder", "patches", "featuremaps", "resources",
-              "trainprobe", "launcher", "jobs", "update", "aeb", "aeb_review", "radar_attrs", "negative_effects", "run_diff", "mf_bridge",
+              "trainprobe", "launcher", "jobs", "update", "aeb", "aeb_review", "radar_attrs", "negative_effects", "run_diff",
               "storage", "refpoints", "layouts", "solution"}
+if helpers.INTEGRATION_PRESENT:      # what the integration package adds (absent in the product export)
+    EXTENSIONS |= {"mf_bridge"}
 REQUIRED = {"kernel.workbench", "task.det3d", "integ.launcher", "integ.ref", "kernel.solution"}
 
 
@@ -50,6 +52,7 @@ def test_the_manifests_declare_the_same_routes_as_before_and_all_load():
 def test_every_frontend_tab_belongs_to_one_builtin_plugin():
     ids = re.findall(r"\{ id: '([^']+)'", frontend("TABS"))
     owned = [t.id for p in plugins.registry().plugins() if p.shipped and p.manifest for t in p.manifest.tabs]   # mf_bridge: the integration package
+    ids = [i for i in ids if helpers.INTEGRATION_PRESENT or i != "mf_bridge"]
     assert len(ids) > 25 and sorted(owned) == sorted(ids)
     with open(os.path.join(WS, "frontend", "js", "core", "profile.js"), encoding="utf-8") as fh:
         reasons = re.split(r"\n\};", fh.read().split("CAPABILITY_REASONS = {", 1)[1], maxsplit=1)[0]
@@ -63,9 +66,9 @@ def test_settings_and_jobs_come_from_the_manifests_without_errors():
     assert sorted(t for m in rows for t in m.settings) == sorted([*(f"gtdebug_backend.{m}:SETTINGS" for m in (
         "ext.insights", "analysis", "diagnostics.timing", "sensors.health", "launcher", "radar_attrs.settings",
         "negative_effects.settings", "run_diff.settings", "storage.settings", "radar_scans.settings", "refpoints.settings",
-        "layouts.settings", "aeb.settings")), "gtwb_integ_ref.configs:SETTINGS", "gtwb_integ_ref.mf_bridge.settings:SETTINGS"])
+        "layouts.settings", "aeb.settings")), *(["gtwb_integ_ref.configs:SETTINGS", "gtwb_integ_ref.mf_bridge.settings:SETTINGS"] if helpers.INTEGRATION_PRESENT else [])])
     reg = SettingsRegistry()
-    assert {"plugins.disabled", "mf.enabled", "layouts.enabled", "aeb.vehicle_classes"} <= set(reg.declarations())
+    assert {"plugins.disabled", "layouts.enabled", "aeb.vehicle_classes", *(["mf.enabled"] if helpers.INTEGRATION_PRESENT else [])} <= set(reg.declarations())
     assert reg.errors == []
     assert jobs.errors() == {}
     assert sorted(jobs.kinds()) == ["aeb", "aeb_screen", "fp_clusters", "signatures", "studies", "summary", "tracks"]
@@ -146,7 +149,7 @@ def test_the_plugin_listing(server):
     st, _, body = get("/api/plugins")
     doc = json.loads(body)
     rows = {p["id"]: p for p in doc["plugins"]}
-    assert st == 200 and doc["api_version"] == "1.1" and len(rows) == 25
+    assert st == 200 and doc["api_version"] == "1.1" and len(rows) == (25 if helpers.INTEGRATION_PRESENT else 23)
     assert (rows["app.aeb"]["state"], rows["app.aeb"]["usable"]) == ("disabled", False)
     assert (rows["app.aeb_review"]["state"], rows["task.det3d"]["usable"]) == ("disabled", True)
     assert rows["app.demo"]["tabs"] == [{"id": "demo", "label": "Demo", "section": "debug", "module": "tab.js", "title": "", "needs": []}]

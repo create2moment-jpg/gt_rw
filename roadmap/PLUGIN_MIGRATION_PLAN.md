@@ -258,7 +258,7 @@ unless the card says so.
   keeps its id, route, settings keys and tab, and now also offers `[provides.data] mf_discovery` for the Storage tab (no import any more).
   `ext/_origin.py` (shared guards) is classified kernel (imports `api.errors` only). The runner is not on `procrun` (see P6.4).
 
-## Phase 7: packaging and the split (needs PR1)
+## Phase 7: packaging and the split (folders of this repository; no separate repository)
 
 ### P7.1 Installable packages · Copilot + review
 - `gtwb` (kernel + domain plugins + frontend) and `gtwb-integ-ref` as uv workspace members with entry points; the
@@ -281,17 +281,24 @@ unless the card says so.
   available here), the `force-include` paths in `backend/pyproject.toml` are unverified. (2) done in P7.2 (preparation): an installed `gtwb-integ-ref` (id and package as in `CORE_REQUIRED`) is read with the
   namespace trust of a workspace copy; any other installed or local plugin never is. (3) `adapters/capture` and `adapters/loomy_direct` ship with the integration (they need the
   reference model); moving them in is part of P7.2. (4) The Model Forensic tab code stays in `frontend/js/tabs/ext/`.
-### P7.2 Product repository · owner + Opus
-- Fresh repository from the product packages only (no history), supplier scan enforced for the whole repo, licence
-  per PR1. Private repository for `integ.ref` and the supplier docs.
-- Preparation built (worktree p72export, not committed; nothing is created, published or pushed):
+### P7.2 Product folders and boundary check · owner + Opus
+- Owner decision: NO separate product repository. The product stays in this repo, separated by folders with a clear interface;
+  the card has no PR1 dependency. `tools/dev/product_export.py` is a boundary check (copy to a temp folder, supplier scan, run
+  the product suites there), not a step before publishing: it proves the product folders work without `integ.ref` and hold no supplier names.
+- Preparation built (worktree p72export, not committed):
   - **Export.** `python tools/dev/product_export.py DEST` copies the git-tracked files of the paths in `tools/dev/product_export.toml`
     (short list: backend without integrations, frontend, adapters/live + perfkit, schemas, config, solutions, tools/synth, the
     core's tests, `WRITE_A_PLUGIN.md`, features pages, root files to install and test) into a missing or empty folder outside every
-    git checkout. It writes `PRODUCT_EXPORT.json` (source commit, every file with its sha256), refuses when included files differ from
+    git checkout (a temp folder). It writes `PRODUCT_EXPORT.json` (source commit, every file with its sha256), refuses when included files differ from
     HEAD (`--allow-dirty` overrides), never deletes or overwrites, has no history, no `git init`, no network. It then runs the supplier
     scan over the copy (`supplier_scan.py --plain` scans a plain folder, terms unchanged): exit 1 lists every hit, 0 when clean.
     Test: `tests/backend/test_product_export.py`. The README, AGENTS.md, PROJECT_RULES.md and roadmap stay internal.
+  - **Clean export (done).** The export scan is clean (exit 0, 0 hits) and the product suites run inside the copy (tests/backend,
+    synth, perfkit, live). The type-checker settings moved from `pyproject.toml` to `pyrefly.toml` (not exported). Tests that name the
+    integration moved to `tests/integration` (source kinds, adapter layering, package file, radar reference guard, launcher filter
+    param) or `tests/capture`; product tests use `helpers.standin_source_kinds()` (neutral stand-in) and skip with a reason where
+    `knowledge/`, `adapters/capture` or `integrations/` are absent. Excluded from the export: `tools/aeb/aeb_after_capture.py`,
+    `aeb_overnight.py` (need `commands/`), and the tests of `test_parallel_merge_store`, `test_trainprobe`, `test_training_api` (need `gtdebug_capture`).
   - **Installed `gtwb`.** One function, `workspace.data_path(*parts)`: the workspace file or folder wins, else the copy in `gtwb_data/`
     next to the package (`backend/pyproject.toml` force-include: `config/{hardware,server,live,ai}.toml`, `config/layouts`,
     `config/aeb`, `solutions/`), else the workspace path. A folder is taken as a whole, not merged. `hardware/` and `aeb/` (loaded by
@@ -303,11 +310,9 @@ unless the card says so.
     unused with a note (`notes` in `/api/plugins`), and the loader imports the workspace folder as that package (no `sys.path` change,
     nothing in front of the standard library); a copy imported earlier is reported as that plugin's error. Test:
     `tests/backend/test_plugins_installed.py`.
-  - **Waits for the owner (PR1 and the repository decision):** the licence; the first real export and its review; moving
-    `adapters/capture`, `adapters/loomy_direct`, `commands/`, `knowledge/` and the supplier docs into the private package; deciding what
-    the product does without `knowledge/`, `docs/` and `commands/` (several features read them and degrade); the root `pyproject.toml`
-    (it names the supplier packages in the type-checker settings) and the product README; the remaining scan hits (they go with the
-    supplier-name removal); `adapters/live` imports `gtdebug_capture` (head replay, model engine), so it is only half a product
+  - **Waits for the owner (no PR1 dependency, no separate repository):** moving
+    `adapters/capture`, `adapters/loomy_direct`, `commands/`, `knowledge/` and the supplier docs into integration folders of this repo; deciding what
+    the product does without `knowledge/`, `docs/` and `commands/` (several features read them and degrade); the product README; `adapters/live` imports `gtdebug_capture` (head replay, model engine), so it is only half a product
     until capture is split; real wheel builds and the `uv` workspace / lock change on the target host.
 
 ## Phase 8: public proof (BACKLOG PR3)
@@ -325,4 +330,4 @@ unless the card says so.
 | 4 | 1 session | schema compat test over all minors |
 | 5 | 3-4 sessions + A6000 runs | bit-identity, A6000 sign-off |
 | 6 | 2 sessions | supplier scan enforced on the backend |
-| 7-8 | after PR1 | product runs without `integ.ref` |
+| 7-8 | after phase 6 | product runs without `integ.ref` (boundary check) |

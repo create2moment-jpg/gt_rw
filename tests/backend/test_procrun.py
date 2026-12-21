@@ -42,7 +42,8 @@ def _importers() -> set[str]:
 def test_only_the_runner_and_the_listed_files_import_subprocess():
     found = _importers()
     assert sorted(found - set(ALLOWED)) == [], "start processes through gtdebug_backend.procrun"
-    assert sorted(set(ALLOWED) - found) == [], "these no longer import subprocess: delete their entries"
+    present = {a for a in ALLOWED if os.path.isfile(os.path.join(helpers.WS if a.startswith("integrations/") else BACKEND, a))}
+    assert sorted(present - found) == [], "these no longer import subprocess: delete their entries"
 
 
 def test_run_captures_output_and_never_raises_for_a_failing_exit():

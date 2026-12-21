@@ -194,7 +194,7 @@ def test_the_route_runs_the_job_caches_and_guards_the_origin(runs, reg, tmp_path
         assert s.post({"a": "base", "b": "same"})[1]["totals"]["score"] == 0
         assert s.call("POST", "/api/x/run_diff/frames", {"a": "base"})[0] == 400
         assert s.post({"a": "base", "b": "other"})[0] == 400
-        st, _ = s.call("POST", "/api/x/run_diff/frames", {"a": "base", "b": "var"}, {"Origin": "http://evil.example"})
+        st, _ = s.call("POST", "/api/x/run_diff/frames", {"a": "base", "b": "var"}, {"Origin": "http://attacker.example"})
         assert st == 403
     finally:
         s.close()

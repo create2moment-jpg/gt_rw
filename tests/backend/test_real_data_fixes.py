@@ -1,4 +1,4 @@
-"""Fixes found with the real Loomy test data (loomy_direct bundles, features/real_test_data.md):
+"""Fixes found with real test data (bundles exported from the reference test data):
 
 - deformed-cylinder camera model of the real TV cameras (projection, manifest validation)
 - GT without motion labels: speed / box Doppler not computed instead of assuming a static object
@@ -21,7 +21,7 @@ FU, U0, V0, CUT = 458.3662, 768.0, 606.0584, math.radians(20.0)
 
 
 def reference_inverse(u: float, v: float) -> tuple[float, float, float]:
-    """Transcription of the reference inverse (xtorch/camera_models/deformed_cylinder.py,
+    """Transcription of the reference inverse (the reference camera-model module,
     get_deformed_cylindrical_projection_inverse / _get_spherical_projection_inverse / cylinder inverse)."""
     ch = math.tan(CUT)
     if v < V0 - ch * FU:
@@ -83,7 +83,7 @@ class DeformedCylinderTests(unittest.TestCase):
         self.assertGreater(make_projector(cyl)(4.84, -0.1, -1.36)[1] - v, 300)  # plain cylinder: 317 px lower
 
     def test_manifest_accepts_deformed_cylinder_only_as_extra_model(self):
-        m = {"schema": "gtdebug.artifact", "schema_version": "1.2.0", "run_id": "r", "source": {"kind": "loomy_direct"},
+        m = {"schema": "gtdebug.artifact", "schema_version": "1.2.0", "run_id": "r", "source": {"kind": "dataset_export"},
              "model": {"num_learned_queries": 1, "num_memory_tokens": 0, "num_layers": 1, "classes": ["a"],
                        "cameras": [{"id": "tv_front", "model": "deformed_cylinder", "image_size": [1536, 1536]}],
                        "feature_maps": []},
@@ -128,7 +128,7 @@ class CostLRUTests(unittest.TestCase):
 
 
 class VelocityUnknownTests(unittest.TestCase):
-    """Real manual Loomy labels have no velocity (bev_box3d_loader.py:431-443): not 'static'."""
+    """Real manual labels have no velocity (the reference box loader): not 'static'."""
 
     @classmethod
     def setUpClass(cls):

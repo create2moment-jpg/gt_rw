@@ -362,7 +362,7 @@ def test_destructive_posts_are_403_on_a_lan_bind_but_reads_pins_and_scans_work(s
 
 def test_posts_need_json_and_the_same_origin(srv, env):
     SH.make_run(env["runs"], "og1")
-    assert srv.req("POST", "/api/x/storage/trash", {"run_id": "og1"}, {"Origin": "http://evil.example"})[0] == 403
+    assert srv.req("POST", "/api/x/storage/trash", {"run_id": "og1"}, {"Origin": "http://attacker.example"})[0] == 403
     c = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=30)
     c.request("POST", "/api/x/storage/trash", body='{"run_id": "og1"}', headers={"Content-Type": "text/plain"})
     r = c.getresponse()

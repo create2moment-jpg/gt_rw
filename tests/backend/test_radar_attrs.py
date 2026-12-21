@@ -384,7 +384,7 @@ def test_catalogue_summary_points_and_track_routes(server):
 
 def test_post_requests_from_another_origin_are_refused(server):
     st, body = server.call("POST", "/api/x/radar_attrs/runs/ra_two/summary", {"wait": 0},
-                           {"Origin": "http://evil.example", "Host": f"127.0.0.1:{server.port}"})
+                           {"Origin": "http://attacker.example", "Host": f"127.0.0.1:{server.port}"})
     assert st == 403 and "cross-origin" in body["error"]["message"]
     st, _ = server.call("POST", "/api/x/radar_attrs/runs/ra_two/summary", {"wait": 0},
                         {"Origin": f"http://127.0.0.1:{server.port}"})

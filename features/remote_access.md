@@ -2,7 +2,7 @@
 
 ## What it answers
 How do I run the workbench next to the data and the GPU (Linux, Ubuntu) and use it from my laptop's browser,
-like the Loomy browser?
+like the reference dataset browser?
 
 ## How to use
 On the remote machine (one way to start it; no tmux or screen needed):
@@ -38,7 +38,7 @@ Open `http://localhost:8765/`. Any free local port works (`-L 9000:127.0.0.1:876
   backend when the first `/api/health` answer is slow over the tunnel; it retries with backoff and then reports the
   backend as unreachable (tested in `tests/frontend/test_data.js`).
 - **Latency.** Frames are prefetched (±N) and point clouds are sent as compact binary, so a LAN/VPN round trip is
-  paid once per frame, not per request. Measure with the frame-switch probes in `tests/loomy_direct/`.
+  paid once per frame, not per request. Measure with the frame-switch probes in the integration's tests.
 
 ## Limits
 - If the tunnel drops, requests fail until `ssh` is restarted; reload the page after reconnecting.

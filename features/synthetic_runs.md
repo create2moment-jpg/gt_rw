@@ -62,7 +62,7 @@ parallel mode (`frames`: model in the main process, frames in workers; `sequence
 - Images are PNG: the real data is JPEG q80 and the stdlib has no JPEG encoder. The flat-shaded PNGs are ~40-50 kB vs
   ~180-360 kB for the real JPEGs; `--set cameras.noise=8` makes them larger (and slower).
 - `--explain`, `--recorder` and `--patches` work with the legacy profiles only. `--format dataset` (a synthetic reference
-  layout for `adapters/loomy_direct`) is not implemented.
+  layout for the direct-loader adapter) is not implemented.
 - The scale pipeline needs numpy (`.venv`); the legacy profiles (`tiny`, `tiny_1v5r`) run on the stdlib.
 - Frames list their injected errors in `synthetic_injections`, which the tests use. Planted label defects are listed in the manifest, not in the frames.
 

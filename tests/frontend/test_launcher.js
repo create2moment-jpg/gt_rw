@@ -193,7 +193,7 @@ export async function register(base) {
     const cf = { default: 'rel_b', configs: [
       { name: 'rel_a', group: 'release', builder: 'rel_a_config', module: 'pkg.model.release.model', override_registry: null, deprecated: false },
       { name: 'rel_b', group: 'release', builder: 'rel_b_config', module: 'pkg.model.release.model', override_registry: null, deprecated: false },
-      { name: 'gt_loomy', group: 'ground truth', builder: 'gt_config', module: 'pkg.model.gt.model', override_registry: 'override_registry_gt', deprecated: false },
+      { name: 'gt_ref', group: 'ground truth', builder: 'gt_config', module: 'pkg.model.gt.model', override_registry: 'override_registry_gt', deprecated: false },
       { name: 'old', group: 'release', builder: null, module: null, override_registry: null, deprecated: true, alternative: 'rel_a' },
     ] };
     it('groups every config in registry order and marks the default', () => {
@@ -205,7 +205,7 @@ export async function register(base) {
     });
     it('filters by words but keeps the chosen value', () => {
       const g = L.configOptions(cf, 'rel_a', 'gt');
-      expect(g.flatMap((/** @type {any} */ x) => x.items.map((/** @type {any} */ i) => i.value)).join()).toBe('rel_a,gt_loomy');
+      expect(g.flatMap((/** @type {any} */ x) => x.items.map((/** @type {any} */ i) => i.value)).join()).toBe('rel_a,gt_ref');
       expect(L.configOptions(cf, '', 'override_registry').length).toBe(0);
     });
     it('keeps a value the registry does not know', () => {
@@ -215,16 +215,16 @@ export async function register(base) {
       expect(L.configOptions(null, '').length).toBe(0);
     });
     it('shows My configs first, only there, and keeps unknown favourites', () => {
-      const g = L.configOptions(cf, 'rel_a', '', ['gt_loomy', 'from_branch', 'gt_loomy']);
+      const g = L.configOptions(cf, 'rel_a', '', ['gt_ref', 'from_branch', 'gt_ref']);
       expect(g[0].label).toBe(L.MY_CONFIGS);
-      expect(g[0].items.map((/** @type {any} */ x) => x.value).join()).toBe('gt_loomy,from_branch');
+      expect(g[0].items.map((/** @type {any} */ x) => x.value).join()).toBe('gt_ref,from_branch');
       expect(g[0].items[1].label).toBe('from_branch (not registered)');
       expect(g.map((/** @type {any} */ x) => x.label).join()).toBe(`${L.MY_CONFIGS},release`);
       expect(L.configOptions(cf, 'from_branch', '', ['from_branch'])[0].label).toBe(L.MY_CONFIGS);  // not also "not in the registry"
-      expect(L.configOptions(cf, 'rel_a', 'rel', ['gt_loomy']).map((/** @type {any} */ x) => x.label).join()).toBe('release');
+      expect(L.configOptions(cf, 'rel_a', 'rel', ['gt_ref']).map((/** @type {any} */ x) => x.label).join()).toBe('release');
     });
     it('describes builder, module and overrides', () => {
-      expect(L.configInfo(cf, 'gt_loomy')).toBe('gt.model: gt_config · overrides: override_registry_gt');
+      expect(L.configInfo(cf, 'gt_ref')).toBe('gt.model: gt_config · overrides: override_registry_gt');
       expect(L.configInfo(cf, 'rel_a')).toBe('release.model: rel_a_config · overrides: release-temporal (default)');
       expect(L.configInfo(cf, 'old')).toBe('deprecated: use rel_a');
       expect(L.configInfo(cf, 'nope')).toBe('');
@@ -387,7 +387,7 @@ export async function register(base) {
       expect(L.fieldShown(P({ name: 'X', when: 'EVAL_DATA' }), {})).toBe(true);
       expect(L.fieldShown(P({ name: 'X', when: 'A=b=c' }), {})).toBe(true);
     });
-    it('the Source panel has a Recording row without a Loomy path', () => {
+    it('the Source panel has a Recording row without a reference path', () => {
       const rows = L.sourceRows(['remote', 'scene'], { state: 'probing' }, 'TEST');
       const r = rows.find((/** @type {any} */ x) => x.value === 'scene');
       expect(r.title).toBe('Recording (.scene)');

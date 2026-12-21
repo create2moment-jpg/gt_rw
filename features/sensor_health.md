@@ -7,7 +7,7 @@
   missing, is it missing in the **DATA** or only **not SHOWN** ("camera: no image in the bundle" vs "camera image
   failed to load" vs "camera hidden by setting")?
 
-Owner request (2026-11-30): debug real Loomy data quickly (1v5r trifocal: FC1 + 5 radars, no lidar; GT config:
+Owner request (2026-11-30): debug real reference data quickly (1v5r trifocal: FC1 + 5 radars, no lidar; GT config:
 5 cameras + reference lidar + radars).
 
 ## How to use
@@ -39,7 +39,7 @@ not counted).
 |---|---|---|---|---|
 | lidar / radar | present | tensor in the frame | sensor absent in every frame | absent while other frames have it |
 | | point count vs sequence median | 0.5–2× | < `player.health.dropout_ratio` (0.5) or > `spike_ratio` (2.0) | 0 points or < 0.1× |
-| | time offset (frame.loomy.stream_dt_ms of the sensor's stream, else lidar `point_time_offset`) | ≤ 30 ms (`time_offset_warn_ms`) | ≤ 50 ms (`time_offset_fail_ms`, Loomy sync window ±50 ms) | > 50 ms |
+| | time offset (frame.<sensor-timing key>.stream_dt_ms of the sensor's stream, else lidar `point_time_offset`) | ≤ 30 ms (`time_offset_warn_ms`) | ≤ 50 ms (`time_offset_fail_ms`, reference sync window ±50 ms) | > 50 ms |
 | | NaN / inf / constant fields | finite; non-model fields all-NaN or constant are a note | model field all-NaN (lidar `delta_t` = **F-58**), inf values, constant intensity / rcs / Doppler | x / y / z all-NaN, > 1 % NaN or constant |
 | | out-of-range share | ≤ 0.5 % | ≤ 5 % | > 5 % |
 | | windows: lidar range ≤ 320 m, z ∈ [−8, 40] m; radar range ≤ max(1.6 × declared device max range, 320 m), rcs ∈ [−60, 60] dBsm, \|v\| ≤ 70 m/s | | | |

@@ -267,7 +267,7 @@ class SignatureStoreEquivalenceTests(unittest.TestCase):
     """The sig: stage (fp_signature, FP clusters) on both stores."""
 
     def test_fp_signature_identical(self):
-        from test_explain import explain_runs
+        from explain_helpers import explain_runs
         runs = explain_runs()["runs_dir"]
         q = {}
         for kind in ("sqlite", "duckdb"):

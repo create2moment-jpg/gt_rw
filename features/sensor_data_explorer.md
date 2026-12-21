@@ -13,7 +13,7 @@
 - **Sensors tab:** density maps, histograms (intensity, z, RCS, SNR, radial velocity), Doppler-vs-azimuth with the ego-motion curve, points-in-box vs range, encoder channel health, run and dataset comparisons.
 
 ## What it will need
-Data through Loomy (decision 0001). Schema 1.2 additions. The [GT-only capture](gt_only_capture.md) mode provides S0 and evidence without a model.
+Data through the reference loader (decision 0001). Schema 1.2 additions. The [GT-only capture](gt_only_capture.md) mode provides S0 and evidence without a model.
 
 ## Related
 - `docs/architecture/SENSOR_EXPLORER_DESIGN.md`

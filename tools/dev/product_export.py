@@ -1,4 +1,4 @@
-"""Export the product part of the workbench to a local folder (card P7.2, preparation). Stdlib only.
+"""Boundary check of the product folders (card P7.2): copy them to a temp folder, scan, run the product suites there. Stdlib only.
 
     python tools/dev/product_export.py DEST [--allow-dirty]
 
@@ -10,7 +10,9 @@ Rules: DEST must be missing or an empty folder, and outside every git checkout; 
 nothing is ever deleted or overwritten. The export refuses when an included tracked file differs from HEAD, unless
 ``--allow-dirty`` (the working copy is then exported and the manifest lists the differing files).
 
-NOTHING MAY BE PUBLISHED before the ownership question (roadmap PR1) is decided, whatever this scan says.
+This is a boundary check, not a release step (the product stays in this repository, separated by folders): a clean export
+proves that the product folders contain no supplier names and, with the product suites run inside the copy, that they work
+without the integration.
 """
 from __future__ import annotations
 
@@ -29,8 +31,8 @@ HERE = Path(__file__).resolve().parent
 WS = HERE.parents[1]
 LIST_FILE = HERE / "product_export.toml"
 MANIFEST = "PRODUCT_EXPORT.json"
-NOTICE = ("NOTHING MAY BE PUBLISHED before the ownership question (PR1) is decided; a clean scan is necessary, "
-          "not sufficient.")
+NOTICE = ("Boundary check, not a release: a clean scan shows the product folders hold no supplier names; run the product "
+          "suites inside the copy to show they work without the integration.")
 
 sys.path.insert(0, str(HERE))
 import supplier_scan  # noqa: E402

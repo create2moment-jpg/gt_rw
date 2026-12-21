@@ -41,6 +41,9 @@ ADAPTER_PACKAGES = tuple(sorted(
     for pkg in os.listdir(os.path.join(ADAPTERS_DIR, a))
     if os.path.isfile(os.path.join(ADAPTERS_DIR, a, pkg, "__init__.py"))))
 
+# Adapter folders of the product (the ones ADAPTER_IMPORTS_BACKEND speaks about); other folders belong to an integration.
+PRODUCT_ADAPTERS = ("capture", "live", "perfkit")
+
 RANK = {"api": 0, "kernel": 1, "data": 2, "feature": 3, "app": 4}
 
 # Dotted module prefix below gtdebug_backend -> layer. "" is the package root (schema constants, version).
@@ -110,7 +113,6 @@ ADAPTER_IMPORTS_BACKEND: dict[str, str] = {
     "adapters/capture/gtdebug_capture/radar_point_filter.py": "shared stdlib rule module; P5.3 (sensor.radar)",
     "adapters/live/gtdebug_live/hwprofile.py": "shared stdlib hardware policy (kernel); P7.1 installed packages",
     "adapters/live/gtdebug_live/timing.py": "shared stdlib module; P7.1 installed packages",
-    "adapters/loomy_direct/gtdebug_loomy_direct/cache_io.py": "P6.1 the Loomy reader moves to integ.ref",
 }
 
 # Backend modules that import an adapter package -> card / reason.
@@ -350,7 +352,7 @@ def test_groups_cover_every_feature_package_and_requires_are_known():
 
 
 def test_adapter_package_names_are_derived():
-    assert {"gtdebug_capture", "gtdebug_live", "gtdebug_loomy_direct", "perfkit"} <= set(ADAPTER_PACKAGES)
+    assert {"gtdebug_live", "perfkit"} <= set(ADAPTER_PACKAGES)      # the integration's own adapters: tests/integration
 
 
 def test_downward_and_same_layer_imports_pass():
@@ -363,12 +365,15 @@ def test_only_known_adapter_files_import_the_backend():
     found = {}
     for p in _py_files(ADAPTERS_DIR):
         rel = os.path.relpath(p, WS).replace(os.sep, "/")
+        if rel.split("/")[1] not in PRODUCT_ADAPTERS:      # an integration's adapter: tests/integration/test_adapter_layers.py
+            continue
         if "/tests/" in rel or rel.split("/")[-1].startswith("test_"):
             continue
         if PKG in _absolute_roots(p):
             found[rel] = True
     assert sorted(set(found) - set(ADAPTER_IMPORTS_BACKEND)) == [], "adapters must not import the backend"
-    assert sorted(set(ADAPTER_IMPORTS_BACKEND) - set(found)) == [], "stale ADAPTER_IMPORTS_BACKEND entries"
+    present = {p for p in ADAPTER_IMPORTS_BACKEND if os.path.isfile(os.path.join(WS, p))}      # adapters/capture is not in the product export
+    assert sorted(present - set(found)) == [], "stale ADAPTER_IMPORTS_BACKEND entries"
 
 
 def test_only_known_backend_modules_import_the_adapters():
@@ -389,8 +394,8 @@ def test_the_core_never_imports_the_reference_integration():
     assert found == [], "read the integration through plugins.registry().data_module(name), do not import it"
 
 
-def test_the_integration_package_exists_and_is_not_inside_the_core():
-    assert os.path.isfile(os.path.join(INTEG_DIR, "__init__.py"))
+def test_the_integration_package_is_not_inside_the_core():
+    """(That it exists is checked in tests/integration: the product export has no integrations/ folder.)"""
     assert not os.path.exists(os.path.join(BACKEND_DIR, "integ_ref"))
 
 

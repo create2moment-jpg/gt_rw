@@ -62,7 +62,7 @@ export async function register(base) {
       expect(L.rankingRows(doc(), { search: 'snr' }).length).toBe(0);
       expect(L.rankingRows(doc(), { search: 'SIGNAL' }).length).toBe(1);
     });
-    it('only a stable debug field is a Loomy candidate', () => {
+    it('only a stable debug field is a dataset candidate', () => {
       const rows = L.rankingRows(doc());
       expect(rows.map((/** @type {any} */ r) => r.candidate)).toEqual([true, true, false]);
       expect(L.candidateLines(doc())[0]).toContain('signal_to_noise_ratio: separation 0.98');

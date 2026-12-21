@@ -14,7 +14,7 @@ from gtdebug_backend.sensors.derived import FRAME_CTX_CACHE, frame_context
 from gtdebug_backend.sensors.stats import box_context, box_stats
 from gtdebug_backend.server import App, make_server
 from gtdebug_backend.store import BadRequest, Store
-from helpers import WS, tmpdir
+from helpers import WS, needs_knowledge, tmpdir
 from test_player import SEQ, sensor_runs
 
 NEW_RULES = ("B-DET-WEAK-SUPPORT", "R-B-DOPPLER-INCONSISTENT-FEW")
@@ -38,6 +38,7 @@ class WeakSupportRuleTests(unittest.TestCase):
     def ids(self, **kw):
         return {h["id"] for h in H.evaluate(self.kb, _ctx(**kw), "box", None)}
 
+    @needs_knowledge
     def test_example_box_fires_both(self):
         self.assertTrue(set(NEW_RULES) <= self.ids())
 
@@ -62,6 +63,7 @@ class WeakSupportRuleTests(unittest.TestCase):
         self.assertNotIn("R-B-DOPPLER-INCONSISTENT-FEW", self.ids(doppler_residual_median_abs=2.0))
         self.assertNotIn("R-B-DOPPLER-INCONSISTENT-FEW", self.ids(doppler_consistent_frac=None))
 
+    @needs_knowledge
     def test_entries_are_labelled_hypotheses_with_sources(self):
         for h in H.evaluate(self.kb, _ctx(), "box", None):
             self.assertEqual(h["label"], H.LABEL)
@@ -102,6 +104,7 @@ class SyntheticFalseHitRateTests(unittest.TestCase):
         for r in NEW_RULES:
             self.assertLessEqual(self.cnt[("TP", r)] / self.cnt[("TP", "n")], 0.02, (r, dict(self.cnt)))
 
+    @needs_knowledge
     def test_fp_hit_rate_is_useful(self):
         weak = self.cnt[("FP", "B-DET-WEAK-SUPPORT")] / self.cnt[("FP", "n")]
         self.assertGreater(weak, 0.10, dict(self.cnt))

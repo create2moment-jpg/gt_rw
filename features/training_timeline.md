@@ -13,7 +13,7 @@ Design: `docs/architecture/SETTINGS_DIAGNOSTICS_TRAINING_PROBE_DESIGN.md` §W27.
 ## How it works
 **Capture (training machine): `adapters/capture/gtdebug_capture/probe/`, Lightning callback `GtWorkbenchProbe`.**
 Every `every_n_steps` optimizer steps and/or at each checkpoint, global rank 0 runs a fixed probe set (a fixed
-`(dataset, sequence, frame)` list, or a small Loomy split: `sequences` x `frames_per_sequence`) through the model in
+`(dataset, sequence, frame)` list, or a small reference split: `sequences` x `frames_per_sequence`) through the model in
 eval mode and writes one standard-level capture bundle per probe step (explain tensors on the first `explain_frames`
 frames) with `manifest.training = {training_run_id, step, epoch, checkpoint_path, wall_time, trigger}`, plus
 `<root>/_trainprobe/<training_run_id>/index.json`. Temporal models: each probe window starts `warmup_frames` before

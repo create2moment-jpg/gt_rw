@@ -111,19 +111,6 @@ def test_help_text_names_every_field_and_preset():
         assert n in t
 
 
-def test_launcher_check_returns_the_canonical_rules_and_refuses_bad_ones(tmp_path):
-    from gtdebug_backend import launcher as L
-    from gtdebug_backend.store import BadRequest
-    from gtwb_integ_ref import launch_commands as LC
-
-    p = next(x for c in LC.CATALOG for x in c.params if x.name == "EVAL_RADAR_FILTER")
-    lc = L.Launcher.__new__(L.Launcher)
-    assert lc.check_value(p, " static_weak ") == "is_static == 1 & rcs < -15"
-    assert lc.check_value(p, "") == ""
-    with pytest.raises(BadRequest, match="unknown field"):
-        lc.check_value(p, "rsc < 1")
-
-
 @pytest.mark.parametrize("v", [0.123456789, 1234567.0, -0.3, 1e20, 2.5e-7, 42.0])
 def test_canonical_text_keeps_the_exact_threshold(v):
     r = PF.parse(f"rcs < {v!r}")

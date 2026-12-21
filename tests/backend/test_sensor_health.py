@@ -1,7 +1,7 @@
 """Sensor health (backend/gtdebug_backend/sensors/health.py, features/sensor_health.md): items per sensor / radar device
 / camera / ego / GT on crafted bundles (missing radar device, lidar dropout, all-NaN lidar delta_t (F-58), missing
 camera image, broken calibration, ego jump), no-GT and no-lidar runs, the routes, the Diagnostics summary, and the
-real Loomy bundle artifacts/runs/real_dyo_gt_tiny_test when it exists (git-ignored real data; skipped otherwise)."""
+real bundle artifacts/runs/real_dyo_gt_tiny_test when it exists (git-ignored real data; skipped otherwise)."""
 import array
 import json
 import math
@@ -320,9 +320,9 @@ class ImageInfoTests(unittest.TestCase):
         self.assertAlmostEqual(SH.hfov_deg(good) or 0.0, math.degrees(480 / 460), places=6)
 
 
-@unittest.skipUnless(os.path.isfile(os.path.join(REAL, "manifest.json")), "real Loomy bundle not exported")
+@unittest.skipUnless(os.path.isfile(os.path.join(REAL, "manifest.json")), "real bundle not exported")
 class RealBundleHealthTests(unittest.TestCase):
-    """artifacts/runs/real_dyo_gt_tiny_test (adapters/loomy_direct export of the reference test data)."""
+    """artifacts/runs/real_dyo_gt_tiny_test (exported from the reference test data)."""
 
     @classmethod
     def setUpClass(cls):

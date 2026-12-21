@@ -126,7 +126,7 @@ the schema round-trips are the acceptance gate.
 
 ### T0 status (2026-11-29)
 - **In place:**
-  - `pyproject.toml` with uv 0.13.10 and `uv.lock`;
+  - `pyproject.toml` with uv 0.13.10 and `uv.lock` (the Pyrefly settings are in `pyrefly.toml` since 2026-12-22);
   - ruff 0.17.6, pytest 9.2.0 and hypothesis 6.170.24 in the `dev` group;
   - `.python-version` pinned to 3.13;
   - per-suite `conftest.py` files;

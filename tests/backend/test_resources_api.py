@@ -15,7 +15,7 @@ import unittest
 from gtdebug_backend.resources import api as A
 from gtdebug_backend.resources import config as C
 from gtdebug_backend.server import App, make_server
-from helpers import WS, BundleBuilder, det, gt, tmpdir
+from helpers import WS, BundleBuilder, det, gt, standin_source_kinds, tmpdir
 
 
 def cfg_for(root: str, **over) -> dict:
@@ -59,14 +59,16 @@ def build_run(runs_dir: str, run_id: str, n: int = 4, kind: str = "synthetic", e
 class ResourcesApiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls._kinds = standin_source_kinds()      # which source kinds a cache may rebuild comes from an integration
+        cls._kinds.start()
         cls.root = tempfile.mkdtemp(prefix="gtwb_api_cache_")
         assert not C.is_inside(cls.root, WS)
         cls.runs = os.path.join(tmpdir(), "runs")
         build_run(cls.runs, "work_run")          # the user's working run (artifacts/runs equivalent)
         build_run(cls.runs, "both")              # same id in both places: artifacts/runs wins in the listing
         bundles = os.path.join(cls.root, "bundles")
-        build_run(bundles, "cache_run", n=6, kind="loomy_direct")
-        build_run(bundles, "both", kind="loomy_direct")
+        build_run(bundles, "cache_run", n=6, kind="dataset_export")
+        build_run(bundles, "both", kind="dataset_export")
         build_run(bundles, "live_cap", kind="gt_capture")
         with open(os.path.join(bundles, "live_cap", "progress.json"), "w") as f:
             json.dump({"state": "running", "updated": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())}, f)
@@ -76,6 +78,7 @@ class ResourcesApiTests(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
+        cls._kinds.stop()
         cls.s.close()
         shutil.rmtree(cls.root, ignore_errors=True)
         reg = A.RamLayer().reg
