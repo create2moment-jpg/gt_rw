@@ -337,8 +337,10 @@ def _capture_args(tmp_path, **env: str) -> list[str]:
     shutil.copy(os.path.join(WS, "commands", "25_eval_capture.sh"), d / "25_eval_capture.sh")
     (d / "_common.sh").write_text('WS=/ws\nuse_model_python() { :; }\ncapture() { for a in "$@"; do printf "ARG:%s\\n" "$a"; done; }\n', encoding="utf-8", newline="\n")
     clean = {k: v for k, v in os.environ.items() if not k.startswith(("EVAL_", "AEB_"))}
+    # the script stamps the run id and (unset) seed from `date`: two calls straddling a second boundary would differ
+    pinned = {"EVAL_RUN_ID": "eval_pinned", "EVAL_SEED": "1234"}
     r = subprocess.run([sh, str(d / "25_eval_capture.sh")], capture_output=True, text=True, timeout=60, check=False, cwd=str(tmp_path),
-                       env={**clean, "EVAL_CHECKPOINT_PATH": "ck.pt", **env})
+                       env={**clean, "EVAL_CHECKPOINT_PATH": "ck.pt", **pinned, **env})
     assert r.returncode == 0, r.stderr
     return [ln[4:] for ln in r.stdout.splitlines() if ln.startswith("ARG:")]
 

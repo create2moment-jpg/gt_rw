@@ -52,9 +52,21 @@ export function mount(root, ctx) {
   root.append(h('div', { class: 'tab overview' }, body));
   const region = asyncRegion(body, { keepContentWhileLoading: true });
 
+  /** @type {{destroy: () => void}[]} charts of the rendered view; destroyed on re-render and unmount so no ResizeObserver outlives them */
+  let charts = [];
+  const destroyCharts = () => { charts.forEach((c) => c.destroy()); charts = []; };
   const load = () => region.run(async (signal) => {
+    try {
+      return await loadView(signal);
+    } catch (e) {
+      if (!signal.aborted) destroyCharts();   // the region shows an error box: no chart of the old view stays alive (an aborted load keeps the old view)
+      throw e;
+    }
+  });
+  /** @param {AbortSignal} signal */
+  const loadView = async (signal) => {
     const s = ctx.store.getState();
-    if (!s.run) return empty('No run selected', 'Choose a run in the top bar.');
+    if (!s.run) { destroyCharts(); return empty('No run selected', 'Choose a run in the top bar.'); }
     const [manifest, summary, runs, server] = await Promise.all([
       ctx.data.manifest(s.run, signal),
       ctx.data.summary(s.run, signal),
@@ -69,8 +81,14 @@ export function mount(root, ctx) {
         summaryB = null;
       }
     }
-    return render(ctx, manifest, summary, summaryB, runs, server, () => reload());
-  });
+    /** @type {{destroy: () => void}[]} */
+    const fresh = [];
+    const node = render(ctx, manifest, summary, summaryB, runs, server, () => reload(), fresh);
+    if (signal.aborted) { fresh.forEach((c) => c.destroy()); return node; }   // superseded: the node is dropped
+    destroyCharts();
+    charts = fresh;
+    return node;
+  };
   const reload = debounce(load, 50);
   const unsub = ctx.store.subscribe(() => reload(), (s) => [s.run, s.runB, s.filters.scoreThr, s.filters.distThr]);
   load();
@@ -79,14 +97,15 @@ export function mount(root, ctx) {
       unsub();
       reload.cancel();
       region.abort();
+      destroyCharts();
     },
   };
 }
 
 /**
- * @param {AppContext} ctx @param {any} manifest @param {any} summary @param {any} summaryB @param {any[]} runs @param {any} server optional /profile response @param {() => void} [again] redraw after a panel toggle
+ * @param {AppContext} ctx @param {any} manifest @param {any} summary @param {any} summaryB @param {any[]} runs @param {any} server optional /profile response @param {() => void} [again] redraw after a panel toggle @param {{destroy: () => void}[]} [track] receives every chart created, so the caller can destroy them
  */
-function render(ctx, manifest, summary, summaryB, runs, server, again = () => {}) {
+function render(ctx, manifest, summary, summaryB, runs, server, again = () => {}, track = []) {
   const s = ctx.store.getState();
   const m = modelInfo(manifest, { server });
   const pal = palette();
@@ -190,7 +209,7 @@ function render(ctx, manifest, summary, summaryB, runs, server, again = () => {}
   const pcChartHost = h('div');
   pcCard.append(pcChartHost);
   put('per_class', card('Per class', pcCard, { kind: 'observation', cls: 'span-1' }));
-  createChart(pcChartHost, 'bar', {
+  track.push(createChart(pcChartHost, 'bar', {
     labels: pc.map((/** @type {any} */ r) => className(m.classes, r.cls)),
     series: noGt ? [{ name: 'detections', values: pc.map((/** @type {any} */ r) => r.detections ?? 0), color: pal.accent }] : [
       { name: 'TP', values: pc.map((/** @type {any} */ r) => r.tp), color: pal.tp },
@@ -198,7 +217,7 @@ function render(ctx, manifest, summary, summaryB, runs, server, again = () => {}
       { name: 'FN', values: pc.map((/** @type {any} */ r) => r.fn), color: pal.fn },
     ],
     fmt: (/** @type {number} */ v) => v.toFixed(0),
-  }, { height: 150 });
+  }, { height: 150 }));
 
   const ps = summary.per_sector || [];
   if (!noGt && ps.length) {   // the reference's per-sector metrics (manifest fov_metric_ranges_deg), e.g. fc1 / radar-only
@@ -227,7 +246,7 @@ function render(ctx, manifest, summary, summaryB, runs, server, again = () => {}
     const calHost = h('div');
     put('calibration', card('Calibration (objectness vs precision)', h('div', null, calHost,
       h('div', { class: 'hint' }, 'Dashed: ideal (precision = bin centre). Right axis: detections per bin. All decoded top-K detections, no score threshold.')), { kind: 'correlation', cls: 'span-1' }));
-    createChart(calHost, 'line', {
+    track.push(createChart(calHost, 'line', {
       xLabels: cal.map((/** @type {any} */ b) => `${fmt(b.bin_lo, 1)}`),
       series: [
         { name: 'precision', values: cal.map((/** @type {any} */ b) => b.precision), color: pal.accent },
@@ -235,7 +254,7 @@ function render(ctx, manifest, summary, summaryB, runs, server, again = () => {}
       ],
       right: [{ name: 'count', values: cal.map((/** @type {any} */ b) => b.count), color: pal.below }],
       yMin: 0, yMax: 1, fmtRight: (/** @type {number} */ v) => v.toFixed(0),
-    }, { height: 170 });
+    }, { height: 170 }));
 
     const hyp = Object.entries(summary.fp_hypotheses || {}).sort((a, b) => Number(b[1]) - Number(a[1]));
     const hypHost = h('div');
@@ -243,9 +262,9 @@ function render(ctx, manifest, summary, summaryB, runs, server, again = () => {}
       hyp.length ? hypHost : empty('No FP hypotheses reported'),
       h('div', { class: 'hint' }, 'Rule-based suggestions, not causes. A detection can carry several hypotheses.')), { kind: 'hypothesis', cls: 'span-1' }));
     if (hyp.length) {
-      createChart(hypHost, 'bar', {
+      track.push(createChart(hypHost, 'bar', {
         labels: hyp.map((x) => x[0]), series: [{ name: 'FPs', values: hyp.map((x) => Number(x[1])), color: pal.fp }], horizontal: true, fmt: (/** @type {number} */ v) => v.toFixed(0),
-      }, { height: Math.max(90, hyp.length * 22) });
+      }, { height: Math.max(90, hyp.length * 22) }));
     }
 
     const worst = summary.worst_frames || [];

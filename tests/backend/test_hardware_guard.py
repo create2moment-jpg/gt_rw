@@ -421,11 +421,18 @@ def test_hang_watchdog_dumps_stacks_cancels_and_disables_feature():
     stop = threading.Event()
     result: dict = {}
 
+    def spin():
+        while not stop.is_set():                   # pure-Python loop without checkpoints
+            sum(range(100))
+
     def hung_request():
+        # The loop lives in its own function on purpose: CPython 3.13 leaves the JUMP_BACKWARD at the end of a ``with``
+        # body outside every exception-table entry, so an async exception landing exactly there skips __exit__ and the
+        # surrounding ``except`` (seen as a rare failure under CPU load). Raised in ``spin`` it unwinds through the call
+        # site, which is covered, so the scope is left and the exception is caught every time.
         try:
             with DL.scope("aggregate", 0.05, "stuck route"):
-                while not stop.is_set():           # pure-Python loop without checkpoints
-                    sum(range(100))
+                spin()
         except DL.AsyncDeadline:
             result["raised"] = True
 

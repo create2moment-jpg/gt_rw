@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,6 +19,14 @@ HAVE_GIT = shutil.which("git") is not None
 def git(cwd: Path, *a: str) -> str:
     return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@localhost", "-c", "commit.gpgsign=false", *a],
                           cwd=cwd, check=True, capture_output=True, text=True).stdout
+
+
+def _join_background_fetches(timeout_s: float = 60.0) -> None:
+    """``UP.status`` starts a daemon "update-fetch" thread when the last fetch is old. One left over from another test would
+    write its result into the shared ``UP._fetch`` (or hold ``running``) in the middle of the next test, so wait for it."""
+    for t in threading.enumerate():
+        if t.name == "update-fetch":
+            t.join(timeout_s)
 
 
 class PureTests(unittest.TestCase):
@@ -42,6 +51,8 @@ class StatusTests(unittest.TestCase):
         self.up = up
         self.ws = self.tmp / "ws"
         subprocess.run(["git", "clone", "-q", str(up), str(self.ws)], check=True)
+        _join_background_fetches()
+        self.addCleanup(_join_background_fetches)
         UP._fetch.update(at=0.0, error=None, running=False)
 
     def test_new_commits_local_changes_and_handle(self):

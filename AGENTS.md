@@ -89,6 +89,57 @@ Every recommendation must state its effect on **both**: "good for GT, not export
 | GPU validation, benchmark | `tools/validate/**` (`docs/runbooks/GPU_VALIDATION.md`), `tools/bench/**` (`docs/research/scale_benchmark.md`) |
 | Frontend | `frontend/js/**`: build-free ES modules with `// @ts-check` JSDoc; no npm or CDN |
 
+### Feature packages (switchable extensions)
+Target architecture (plugins, configurator, supplier separation): `docs/architecture/PRODUCT_ARCHITECTURE.md`,
+steps with owners (Copilot / review / Opus): `roadmap/PLUGIN_MIGRATION_PLAN.md`. New code follows its layer rules.
+
+Each feature is its own package behind one extension name in `backend/gtdebug_backend/ext/__init__.py` (`EXTENSIONS`).
+A missing or broken extension leaves the rest of the workbench unchanged and its routes answer 404; the tab hides. One
+page per feature in `features/` (`features/README.md` is the catalogue).
+
+| Extension | Backend package | Feature page |
+|---|---|---|
+| `player` | `sensors/` | `sensor_player.md` |
+| `evidence` | `evidence/` | `query_and_cohorts.md` |
+| `insights` | `studies/` | `insights_and_ai.md` |
+| `training`, `trainprobe` | `training_logs/`, `trainprobe/` | `training_and_loss.md`, `training_timeline.md` |
+| `explain` | `explain/` | `fp_backtrace.md`, `sparse_internals.md` |
+| `live` | `live/` + `adapters/live/` | `what_if_replay.md`, `head_only_rerun.md` |
+| `recorder`, `patches`, `featuremaps` | `recorder/`, `patches/`, `featuremaps.py` | `flight_recorder.md`, `feature_patches.md`, `feature_maps.md` |
+| `resources`, `jobs` | `resources/`, `jobs/` | `resource_management.md` |
+| `launcher` | `launcher.py`, `launcher_browse.py`, `launcher_memory.py` | `run_control.md` |
+| `update` | `ext/update.py` | `workbench_basics.md` |
+| `aeb`, `aeb_review` | `aeb/` | `aeb_simulator.md` |
+| `radar_attrs` (+ `radar_scans/`, the radar point filter) | `radar_attrs/`, `radar_scans/` | `radar_attributes.md`, `model_capture.md` |
+| `negative_effects` | `negative_effects/` | `negative_effects.md` |
+| `mf_bridge` | `mf_bridge/` | `mf_bridge.md` |
+| `storage` | `storage/` | `storage.md` |
+| `refpoints` | `refpoints/` | `refpoints.md` |
+| `layouts` (+ gadgets) | `layouts/` | `layouts.md`, `gadgets.md` |
+| profiling (capture side) | `perf/`, `adapters/capture/gtdebug_capture/perf_gate.py` | `profiling.md` |
+
+Terminal sessions that survive an SSH drop: `commands/70_session.sh` (the tool's own, no tmux/screen needed).
+
+### Product rules
+- **A new feature is a switchable package**, isolated like the ones above. No feature creep inside existing packages;
+  a feature must never destabilise the rest of the tool.
+- **Everything is fixable from the GUI.** Every error message the user sees names an in-GUI fix (a button, a setting,
+  a Run Control field). No "set this env var" or "run this in a terminal" as the only fix. Security gates stay.
+- **Keep each file's line endings** (some files are CRLF, most LF). Never reformat a whole file in a feature change.
+
+### Danger zones (ask before changing; review line by line)
+| Zone | Where | Rule |
+|---|---|---|
+| 1. Capture adapter and model hooks | `adapters/capture/**`, `adapters/live/**`, head replay, surround, `radar_scans/`, the radar point filter | A wrong hook silently changes the model's input or output. Every change needs the bit-identity check: the same CPU synthetic capture before and after must give identical frame JSON and tensors (until `tools/dev/bundle_diff.py` exists, compare the bundles' files byte by byte, excluding timing fields); on the A6000 the same `kept` count and detections (`compare_bundles`). |
+| 2. Security-gated bridges | `launcher.py`, `ext/launcher.py`, `mf_bridge/`, `storage/` (trash, slim, empty), `aeb/` jobs, `ext/update.py` | Never loosen path containment, the `is_special` screen, program-identity confirmation (`_require_confirmed`), the launch gate, same-origin checks, the single job slot, or argv handling (never through a shell; user text after `--`). Add a test for every new path or text input. |
+| 3. Jobs, caches, concurrency | `jobs/`, `resources/`, `parallel.py`, `guard/` | Bounded waits only; every cache registered. Deadlocks and leaks only show under load. |
+| 4. Schema and evidence store | `schemas/`, `evidence/` materialisation | A change needs a schema version bump and a compatibility test with an old bundle. |
+| 5. Reference changes | `integration_package/` | Change sets only (PROJECT_RULES §4); never edit the reference. |
+
+**Escalation:** a failing target check in zone 1 or 2, or a fix of more than about 50 lines across packages, goes to a
+stronger model or a line-by-line human review before merging. Never "fix" a flaky test by loosening a timeout or an
+assertion, adding a retry or a skip: find the race.
+
 ### Run and test
 - **Backend:** `.venv/bin/python -I -B backend/run_backend.py` (Linux, the target) or
   `.venv\Scripts\python.exe -I -B backend\run_backend.py` (Windows). A busy port moves to the next free one. Remote use:
@@ -98,7 +149,9 @@ Every recommendation must state its effect on **both**: "good for GT, not export
   - `tests/loomy_direct/run_tests.py`, `tests/integration/run_tests.py`, `tests/synth/run_tests.py`
   - `tests/validate/run_tests.py`, `tests/test_integrity.py`
   - frontend at `http://127.0.0.1:<port>/tests/frontend/index.html?base=/static/`
-  - everything at once: `uv run python tools/dev/check.py`
+  - everything at once: `uv run python tools/dev/check.py` (lint, types, every pytest suite one by one, and the
+    frontend runner in headless Chrome / Chromium / Edge on a free loopback port; `--only-frontend` runs just that,
+    `--strict` fails when no browser is found). **Run it green before every commit**: there is no CI yet.
 - **Synthetic fixture runs are cached** (`tests/backend/fixture_cache.py`). Tests must treat them as read-only; use
   `private_copy` to modify one.
 - **Commit gate (pre-commit hook):** reference integrity, no new ruff findings, no new pyrefly errors in staged files.

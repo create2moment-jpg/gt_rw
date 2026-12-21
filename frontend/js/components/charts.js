@@ -396,8 +396,9 @@ export function createChart(parent, kind, spec, o = {}) {
   /** @type {Hit[]} */
   let hits = [];
   let W = 0, H = 0;
+  let destroyed = false;
   const draw = rafCoalesce(() => {
-    if (!ctx) return;
+    if (!ctx || destroyed) return;
     const r = root.getBoundingClientRect();
     W = Math.max(10, Math.floor(r.width));
     H = Math.max(10, Math.floor(r.height));
@@ -420,9 +421,16 @@ export function createChart(parent, kind, spec, o = {}) {
       legendEl.appendChild(h('span', { class: 'legend-item' }, h('span', { class: 'legend-swatch', style: `background:${s.color || pal.sensors[k % pal.sensors.length]}` }), s.name));
     });
   };
-  const ro = new ResizeObserver(() => draw());
+  let seenConnected = false;
+  const ro = new ResizeObserver(() => {
+    if (destroyed) return;
+    // Safety net: a chart whose root was removed from the document (and never destroyed) stops observing.
+    if (root.isConnected) seenConnected = true;
+    else if (seenConnected) { destroy(); return; }
+    draw();
+  });
   ro.observe(root);
-  canvas.addEventListener('mousemove', (e) => {
+  const onMove = (/** @type {MouseEvent} */ e) => {
     const r = canvas.getBoundingClientRect();
     const x = e.clientX - r.left;
     const y = e.clientY - r.top;
@@ -433,20 +441,29 @@ export function createChart(parent, kind, spec, o = {}) {
       const left = x + 12 + 180 > W ? x - 190 : x + 12;
       tip.style.transform = `translate(${Math.max(0, left)}px, ${Math.max(0, y - 24)}px)`;
     } else tip.hidden = true;
-  });
-  canvas.addEventListener('mouseleave', () => { tip.hidden = true; });
+  };
+  const onLeave = () => { tip.hidden = true; };
+  canvas.addEventListener('mousemove', onMove);
+  canvas.addEventListener('mouseleave', onLeave);
+  /** Disconnects the observer, removes the canvas listeners and the chart's DOM. Idempotent. */
+  function destroy() {
+    if (destroyed) return;
+    destroyed = true;
+    ro.disconnect();
+    canvas.removeEventListener('mousemove', onMove);
+    canvas.removeEventListener('mouseleave', onLeave);
+    wrap.remove();
+  }
   renderLegend();
   draw();
   return {
     root: wrap,
     update(s) {
+      if (destroyed) return;
       cur = s;
       renderLegend();
       draw();
     },
-    destroy() {
-      ro.disconnect();
-      wrap.remove();
-    },
+    destroy,
   };
 }

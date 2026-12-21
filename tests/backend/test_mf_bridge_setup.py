@@ -52,7 +52,7 @@ def _local(env):
 
 
 # ------------------------------------------------------------------------------------------------ the gates
-def test_setup_posts_are_gated(env, server, tmp_path):
+def test_setup_posts_are_gated(env, server, tmp_path, monkeypatch):
     mf = _mf(tmp_path)
     body = {"path": mf}
     st, doc = server.req("POST", f"{P}/setup", body, {"Origin": "http://evil.example"})
@@ -67,11 +67,8 @@ def test_setup_posts_are_gated(env, server, tmp_path):
     assert _local(env) == {}
     st, doc = server.req("GET", f"{P}/status")                     # the status stays readable and says why
     assert st == 200 and doc["launch_allowed"] is False and doc["bind_host"] == "0.0.0.0"
-    os.environ["GTWB_ALLOW_LAUNCH"] = "1"
-    try:
-        assert server.req("POST", f"{P}/setup", body)[0] == 200
-    finally:
-        del os.environ["GTWB_ALLOW_LAUNCH"]
+    monkeypatch.setenv("GTWB_ALLOW_LAUNCH", "1")                  # undone by pytest even if an assertion fails or the test is interrupted
+    assert server.req("POST", f"{P}/setup", body)[0] == 200
 
 
 # ------------------------------------------------------------------------------------------------ writes

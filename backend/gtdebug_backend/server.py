@@ -524,6 +524,23 @@ def _attach_cache_runs_soon(app: App) -> None:
     threading.Thread(target=go, name="attach-cache-runs", daemon=True).start()
 
 
+def start_background(app, host: str, port: int, ephemeral: bool = False):
+    """Start-up side effects on the user's workspace; returns the port file path (None when ephemeral).
+
+    ``ephemeral`` (throwaway instance, e.g. the check.py frontend gate) touches nothing shared: no job resume
+    (which re-POSTs and may drop open job records), no cache-run attach, no watchdog, no port file."""
+    if ephemeral:
+        return None
+    from .guard import start as start_guard
+    start_guard(app)   # memory / hang watchdog thread (config/hardware.toml [guard]; GTWB_GUARD=0 disables)
+    _attach_cache_runs_soon(app)   # W24: data-cache runs in the run list from the start
+    from .jobs import resume as job_resume
+    job_resume.configure(app.workspace_root)
+    job_resume.resume_soon(host, port, log=lambda m: print(m, flush=True))   # jobs running at the last stop
+    from .startup import write_port_file
+    return write_port_file(host, port)
+
+
 def main(argv=None) -> int:
     import argparse
     d = default_paths()
@@ -538,8 +555,10 @@ def main(argv=None) -> int:
     ap.add_argument("--sessions-dir", default=d["sessions_dir"])
     ap.add_argument("--frontend-dir", default=d["frontend_dir"])
     ap.add_argument("--verbose", action="store_true")
+    ap.add_argument("--ephemeral", action="store_true",
+                    help="throwaway instance: no job resume, cache-run attach, watchdog or port file (for test gates)")
     args = ap.parse_args(argv)
-    from .startup import access_hint, bind_first_free, configured_port, remove_port_file, write_port_file
+    from .startup import access_hint, bind_first_free, configured_port, remove_port_file
     app = App(args.runs_dir, args.sessions_dir, args.frontend_dir, args.verbose)
     want, source = configured_port(args.port, app.workspace_root)
     srv, port, skipped = bind_first_free(lambda p: make_server(app, args.host, p), want,
@@ -549,13 +568,7 @@ def main(argv=None) -> int:
     print(f"gtdebug backend {__version__} on http://{args.host}:{port}  runs={app.store.runs_dir}", flush=True)
     print(access_hint(args.host, port), flush=True)
     app.port = port
-    from .guard import start as start_guard
-    start_guard(app)   # memory / hang watchdog thread (config/hardware.toml [guard]; GTWB_GUARD=0 disables)
-    _attach_cache_runs_soon(app)   # W24: data-cache runs in the run list from the start
-    from .jobs import resume as job_resume
-    job_resume.configure(app.workspace_root)
-    job_resume.resume_soon(args.host, port, log=lambda m: print(m, flush=True))   # jobs running at the last stop
-    port_file = write_port_file(args.host, port)
+    port_file = start_background(app, args.host, port, args.ephemeral)
     import signal
     import threading as _threading
     if hasattr(signal, "SIGTERM") and _threading.current_thread() is _threading.main_thread():
@@ -566,5 +579,6 @@ def main(argv=None) -> int:
         pass
     finally:
         srv.server_close()
-        remove_port_file(port_file)
+        if port_file:
+            remove_port_file(port_file)
     return 0
