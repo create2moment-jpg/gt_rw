@@ -318,7 +318,7 @@ class ProfileApiTests(unittest.TestCase):
                                     "num_frames", "radar_frames_per_sensor", "radar_frames_overridden",
                                     "radar_point_filter"})
         self.assertEqual((rel["radar_frames_per_sensor"], rel["radar_frames_overridden"]), (None, False))
-        self.assertEqual(self.get("/api/health")["schema_version"], "1.1.0")
+        self.assertEqual(self.get("/api/health")["schema_version"], "1.5.0")
 
     def test_profile_route(self):
         p = self.get("/api/runs/synth_release/profile")

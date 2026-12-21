@@ -18,6 +18,7 @@ the file. Unknown keys are problems too (a typo must not silently drop a contrib
     capabilities = ["example"]
     settings = ["gtwb_example.settings:SETTINGS"]
     jobs = ["gtwb_example.jobs:JOB_KINDS"]
+    schemas = ["gtwb_example.schema:NAMESPACE"]    # api.bundle.Namespace: fields of a run the plugin owns (API 1.1)
 
     [provides.routes]              # /api/x/<name> -> extension module (contract: ext/__init__.py)
     example = "gtwb_example.http"
@@ -87,11 +88,12 @@ class Manifest:
     routes: Mapping[str, str] = field(default_factory=dict)     # name -> module
     settings: tuple[str, ...] = ()                              # module:attr
     jobs: tuple[str, ...] = ()
+    schemas: tuple[str, ...] = ()
     tabs: tuple[Tab, ...] = ()
 
     def modules(self) -> list[str]:
         """Every module a target names (existence check of the loader)."""
-        return [*self.routes.values(), *(t.partition(":")[0] for t in (*self.settings, *self.jobs))]
+        return [*self.routes.values(), *(t.partition(":")[0] for t in (*self.settings, *self.jobs, *self.schemas))]
 
 
 def api_matches(spec: str, version: tuple[int, int]) -> bool:
@@ -215,7 +217,7 @@ def parse(data: bytes, package: str, api_version: tuple[int, int], builtin: bool
     r.unknown(doc, {"plugin", "requires", "provides"}, "plugin.toml")
     p = r.table(doc, "plugin", {"id", "kind", "version", "api", "description", *(("required",) if builtin else ())})
     req = r.table(doc, "requires", {"plugins", "capabilities"})
-    prov = r.table(doc, "provides", {"capabilities", "settings", "jobs", "routes", "tabs"})
+    prov = r.table(doc, "provides", {"capabilities", "settings", "jobs", "schemas", "routes", "tabs"})
     kind = r.text(p, "kind", "[plugin]")
     if kind and kind not in KINDS:
         r.bad(f"[plugin].kind: {kind!r} is not one of {', '.join(KINDS)}")
@@ -243,7 +245,8 @@ def parse(data: bytes, package: str, api_version: tuple[int, int], builtin: bool
         requires_capabilities=r.names(req, "capabilities", "[requires]", NAME_RE),
         capabilities=r.names(prov, "capabilities", "[provides]", NAME_RE),
         routes={n: r.module(v, f"[provides.routes].{n}") for n, v in routes.items()},
-        settings=r.targets(prov, "settings"), jobs=r.targets(prov, "jobs"), tabs=r.tabs(prov.get("tabs", [])))
+        settings=r.targets(prov, "settings"), jobs=r.targets(prov, "jobs"), schemas=r.targets(prov, "schemas"),
+        tabs=r.tabs(prov.get("tabs", [])))
     if m.id and m.id in m.requires_plugins:
         r.bad("[requires].plugins: the plugin requires itself")
     if r.problems:

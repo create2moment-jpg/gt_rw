@@ -57,6 +57,12 @@ export function mount(root, ctx) {
 
 Restart the workbench. The tab appears under *Investigate*.
 
+Fields of your own in a run (plugin API 1.1): `schemas = ["my_plugin.schema:NAMESPACE"]` under `[provides]`, where `NAMESPACE` is an
+`api.bundle.Namespace`: the paths you own, a check that returns `"path: problem"` lines, optionally a view (`run.view("my_ns")`). Require the
+API with `api = ">=1.1,<2"`. A problem your check reports refuses the run; a crash in it only marks your plugin.
+You cannot claim a field another namespace covers. Switching the plugin on or off reaches runs opened after that; restart the workbench
+for runs already open.
+
 Optional: `needs = [...]` on a tab dims it for runs that lack something. Values: `temporal_memory`, `self_attention`,
 `slot_groups`. The tab still opens, so it should handle such a run itself.
 

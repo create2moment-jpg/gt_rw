@@ -174,13 +174,16 @@ unless the card says so.
 
 ## Phase 4: schema namespaces (zone 4)
 
-### P4.1 Namespace declarations · Opus
+### P4.1 Namespace declarations · Opus · ✅ done
+- As built: `api/bundle.py` (contract), `bundle.py` (core), `namespaces/` (one module per owner), manifest key `schemas`. One
+  namespace `s` for all sensors until they are separate plugins. No real 1.0, 1.1, 1.3-1.5 bundle was at hand: those minors are
+  covered by synthetic runs only.
 - Each domain plugin declares `legacy_paths` (today's field paths it owns); the store validates core only and asks
   namespaces to validate theirs (`store.py:298-305` → `sq`). No byte change.
 - Acceptance: every synthetic fixture and one archived real bundle per schema minor (1.0-1.5) load with identical API
   output (snapshot); new compatibility test pinned in `tests/backend/test_schema_compat.py`.
 
-### P4.2 Freeze v1 · Opus
+### P4.2 Freeze v1 · Opus · ✅ done
 - `schemas/README.md` rewritten as core + namespaces; the 1v5r-only fields (`label_stream`, radar-proposal parking,
   `fov_metric_ranges_deg`) documented under `integ.ref`.
 

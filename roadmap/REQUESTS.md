@@ -28,6 +28,7 @@ this list only makes sure nothing asked for gets lost. Status: ✅ on main · �
 | 20 | 2026-12-20 | Reload button (data) | ✅ | top bar "Reload data" |
 | 21 | 2026-12-20 | Inspector 404 "has no frame 0" | ✅ | snap to the nearest existing frame |
 | 22 | 2026-12-20 | Gadgets: add views (e.g. camera) to any tab | ✅ | right-side gadget rail stored in the layout; camera, mini BEV, frame card; built and wired (switch `ui.gadgets.enabled`), awaiting your check |
+| 23 | 2026-12-21 | Diagnose first, then improve: evaluation that shows where and why the model loses quality (1v5r pilot, then GT); consolidate on Model Forensic + gt_rw | 📐 ⏳ D0 owner decisions | BACKLOG W47 |
 
 Open owner questions (defaults are used until answered):
 - Decision 0009 (profiling hooks / CUDA events / torch.profiler, operating mode 3): not approved, not used.

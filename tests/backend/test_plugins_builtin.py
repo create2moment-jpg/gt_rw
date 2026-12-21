@@ -21,7 +21,7 @@ WS = helpers.WS
 EXTENSIONS = {"player", "evidence", "insights", "training", "explain", "live", "recorder", "patches", "featuremaps", "resources",
               "trainprobe", "launcher", "jobs", "update", "aeb", "aeb_review", "radar_attrs", "negative_effects", "mf_bridge",
               "storage", "refpoints", "layouts", "solution"}
-REQUIRED = {"kernel.workbench", "task.det3d", "integ.launcher", "kernel.solution"}
+REQUIRED = {"kernel.workbench", "task.det3d", "integ.launcher", "integ.ref", "kernel.solution"}
 
 
 def frontend(name: str) -> str:
@@ -146,7 +146,7 @@ def test_the_plugin_listing(server):
     st, _, body = get("/api/plugins")
     doc = json.loads(body)
     rows = {p["id"]: p for p in doc["plugins"]}
-    assert st == 200 and doc["api_version"] == "1.0" and len(rows) == 23
+    assert st == 200 and doc["api_version"] == "1.1" and len(rows) == 24
     assert (rows["app.aeb"]["state"], rows["app.aeb"]["usable"]) == ("disabled", False)
     assert (rows["app.aeb_review"]["state"], rows["task.det3d"]["usable"]) == ("disabled", True)
     assert rows["app.demo"]["tabs"] == [{"id": "demo", "label": "Demo", "section": "debug", "module": "tab.js", "title": "", "needs": []}]

@@ -111,6 +111,104 @@ below).
 
 ## Now (next work items)
 
+### W47. Performance diagnosis: find where the model loses quality, then decide what to fix ⬜ (owner request 2026-12-21)
+
+**Problem.** Today an evaluation gives a score. It does not say which objects, scenes or sensor conditions cost the most, or
+why. Improvement ideas (multi-sweep lidar, future frames, longer training, ...) are therefore chosen by judgement.
+
+**Goal.** For any checkpoint, answer four questions with evidence, in this order:
+1. **Where** do we lose quality? ("Recall drops for crossing vehicles beyond 60 m while ego turns.")
+2. **How much** does each weak spot cost overall, so that we fix the expensive one first?
+3. **Why?** Label, sensor, model or tracking, shown by a test and not by a guess.
+4. **Did the fix work**, and what did it break?
+
+**Rule:** no model change starts without a pain-point card (D3) that names the weak spot, its cost and the tested cause.
+
+**Pilot on 1v5r trifocal, then move to the GT model.** 1v5r is the best-studied setup and the default here (decision 0006).
+- Carries over to GT: the tooling, the method, and findings about the shared head (queries, memory, scores).
+- Does not carry over: anything about sensors. The lidar GT config needs its own diagnosis run (D6).
+
+#### One home: Model Forensic + gt_rw
+| Tool | Owns |
+|---|---|
+| **Model Forensic** | Which run? Azure ML runs, metrics over training, configs, download of checkpoints and evaluation files |
+| **gt_rw** | Why does it behave like this? Recompute, sensor state, matching, slices, pain points, cause tests, regression check |
+
+The link is the existing Model Forensic bridge (W43). No third tool and no new repository. This item **replaces the plan of W36**
+(branch `feature/sensor-state-platform`, `feature_development/sensor_state_evaluation_platform/`): SSP-0..3 are covered by D0-D3 below.
+Hosting, Databricks and promotion into the standard evaluation (SSP-4/5) wait until D3 has proved useful. Take over its gap and unknown
+lists (G-xx, U-xx) before retiring the branch.
+
+#### What exists already (reuse, do not rebuild)
+| Need | Have | State |
+|---|---|---|
+| Sensor state: scene / frame / object / track tables, queryable with SQL | `evidence/`, Query & Cohorts tab (W13) | synthetic data only |
+| Slice metrics with intervals, FP categories, two-run comparison | `cohort-eval`, `forensics` (W13) | synthetic only |
+| Metric definitions, matcher and statistics | `docs/research/evaluation_study.md` §6 (W16), written for GT | design; matcher M1 not built |
+| Cause analysis of one detection | FP backtrace, Sparse internals, What-if (W18-W21) | synthetic; GPU checks open |
+| Before / after check | Regression check tab (MI-T-06, W37) | synthetic only |
+
+So the gap is **real data, a ranked summary and tested causes**, not another metrics engine.
+
+#### Work items
+- **D0. Fix the ruler** ⬜ Freeze the test set (sequence list + hash), label source, range, matcher, score threshold per class and the
+  baseline checkpoint, in a decision record.
+  - *Done when* two evaluations of the same checkpoint give identical numbers.
+- **D1. First trusted real run** ⬜ 🎯 Checkpoint through Model Forensic, 1v5r recompute, `evidence materialize`.
+  - Start with 2 sequences to prove the chain, then the frozen test set.
+  - *Done when* our headline metric matches the reference evaluator (`EVAL_REFERENCE_METRICS=1`) within a tolerance set in D0.
+- **D2. Sensor state on real data** ⬜ 🎯 The "test dataset with metadata". Report how often each column is filled, then add only what D3 needs.
+  - Already computed: range, class, speed, ego speed / yaw rate, occlusion (geometric estimate), truncation, radar and lidar points in the box,
+    track age, object density.
+  - To add: weather, time of day and road type from the recording metadata (check that they are filled, F-162); moving / crossing / oncoming
+    relative to ego; ego lane / corridor; time offset between sensors.
+  - For 1v5r, load the reference lidar for **evidence only** (`--with-lidar`, never a model input): it tells "nothing to see" from
+    "visible but missed".
+  - *Done when* every column has a fill rate and 20 randomly picked objects were checked by eye in the Player.
+- **D3. Pain-point report** ⬜ One command, one page: the top 10 weak spots, ranked by cost.
+  - Fixed one- and two-factor slices first (class x range, class x ego yaw rate, ...), no automatic slice search in v1.
+  - Each slice shows: metric, difference to the rest, number of objects **and sequences**, 95 % interval (bootstrap by sequence), and **cost** =
+    the overall gain if this slice performed like comparable objects outside it.
+  - Slices overlap, so costs do not add up; the report says so. Slices with < 30 objects or < 5 sequences are marked "not enough data".
+  - Find weak spots on one half of the sequences and confirm them on the other half.
+  - *Done when* a planted weakness in a synthetic run comes out first, and the owner agrees that the real top 3 are worth investigating.
+- **D4. Cause test for the top 3** ⬜ Sort every miss of a weak spot into the first step where it was lost:
+
+  | Step | Question | Points to |
+  |---|---|---|
+  | 1 Label | Is the ground truth right? (sample by eye, W8 label review) | label clean-up |
+  | 2 Sensor | Did any model input see the object? | sensor setup, accumulation, future frames |
+  | 3 Proposal | Was any query near it? | query placement, number of queries |
+  | 4 Score | Was there a box, but below the threshold or suppressed? | loss balance, training data, calibration |
+  | 5 Box | Was it found with a wrong position, size, yaw, speed or class? | decoder refinement, ego motion |
+  | 6 Time | Was it found before and then lost? | memory, ego motion in memory |
+
+  False positives use the existing FP categories. Then confirm the suspected cause with one intervention (What-if, sensor drop, memory off).
+  - *Done when* each of the top 3 has a card: weak spot, cost, step split, tested cause, 5 example links, proposed fix, expected gain.
+- **D5. Fix one and prove it** ⬜ Change one thing, retrain, run the same report and the Regression check on the same objects.
+  - *Done when* the target slice improves beyond its interval and no other slice gets worse beyond the limits of the Regression check.
+- **D6. Repeat on the GT model** ⬜ Same steps with the lidar GT config and manual labels only.
+  - First run the F-58 check (`gtdebug_capture.check_lidar_nan`).
+  - *Done when* the open GT ideas (multi-sweep lidar, future frames, ego motion in memory) are ordered by measured cost.
+
+**Order.** D0 -> D1 -> D2 (existing columns) -> D3 is the smallest useful version. Everything before D1 can be built on synthetic data. During the
+restructuring (decision 0013), build D3 as a plug-in on `evidence/` and avoid the core files being moved.
+
+#### Risks
+| Risk | Handling |
+|---|---|
+| 1v5r may not be fast: 0.38 frames/s reading and ~11 s per captured frame were measured on remote data (W33, before the later speed-ups) | Measure again in D1. Use a local mirror and the lightest capture level; full internals only for D4 cases |
+| Auto labels can carry the errors of the GT model that made them | Manual labels for all conclusions; auto labels only for hints |
+| A slice shows correlation, not cause | D4 is mandatory before a fix |
+| Test frames are ~2 Hz, the car runs at ~15 Hz (F-101) | Do not draw conclusions about 15 Hz behaviour from this test set |
+| Endless slicing on the same test set | Fixed slice list, find / confirm split |
+
+#### Owner decisions needed (D0)
+1. Which 1v5r checkpoint is the baseline?
+2. Which test set, and how many manually labelled sequences does it have?
+3. Which errors matter most: misses, false positives, or box quality? This sets the score threshold and the ranking.
+4. What does the standard evaluation save per run, and are predictions kept (U-01)? If yes, Model Forensic can download them and D1 needs no recompute.
+
 ### 1. Finish and verify the frontend MVP ✅ (done 2026-11-29 on synthetic runs; save/export to be exercised once in the browser)
 - **Scope:** shell, Overview, Detections, FP/FN Investigation, Queries, Tracking, Compare, Sessions.
 - **Acceptance:**

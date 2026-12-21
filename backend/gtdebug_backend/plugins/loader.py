@@ -18,7 +18,6 @@ every call, so the ``plugins.disabled`` setting works at once.
 from __future__ import annotations
 
 import importlib
-import importlib.metadata
 import importlib.util
 import logging
 import re
@@ -63,6 +62,11 @@ def _setting(key: str, default: Any) -> Any:
     return get(key, default)
 
 
+def _installed_entry_points() -> Iterable[Any]:
+    from importlib import metadata  # slow to import; needed once, at discovery
+    return metadata.entry_points(group=GROUP)
+
+
 class PluginRegistry:
     """The plugins of one process. The arguments are for tests; :func:`registry` is the shared instance."""
 
@@ -70,7 +74,7 @@ class PluginRegistry:
                  entry_points: Callable[[], Iterable[Any]] | None = None,
                  get_setting: Callable[[str, Any], Any] = _setting):
         self._builtin_dir, self._local_dir = Path(builtin_dir or BUILTIN_DIR), Path(local_dir or LOCAL_DIR)
-        self._entry_points = entry_points or (lambda: importlib.metadata.entry_points(group=GROUP))
+        self._entry_points = entry_points or _installed_entry_points
         self._get = get_setting
         self._lock = threading.RLock()
         self._plugins: tuple[Plugin, ...] | None = None
@@ -282,6 +286,11 @@ class PluginRegistry:
                                   "title": t.title, "needs": list(t.needs)} for t in m.tabs]}
             out.append(row)
         return out
+
+    def schema_targets(self) -> list[tuple[Plugin, str]]:
+        """The bundle namespaces to use: all of the built-in plugins, of the others those that are switched on."""
+        on = {p.id for p in self.enabled()} if any(p.origin != "builtin" and m.schemas for p, m in self.valid()) else set()
+        return [(p, t) for p, m in self.valid() if p.origin == "builtin" or p.id in on for t in m.schemas]
 
     # ------------------------------------------------------------------------------------------ routes
     def route_module(self, name: str) -> ModuleType | None:

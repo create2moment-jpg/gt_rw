@@ -78,7 +78,7 @@ def _disconnected(sock: Any) -> Any:
 
 
 def health_doc(app: Any) -> dict:
-    from .. import SCHEMA_VERSION, __version__
+    from .. import SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS, __version__
 
     g = get()
     adm = g.admission.status()
@@ -86,7 +86,7 @@ def health_doc(app: Any) -> dict:
     from ..codeversion import status as code_status
 
     return {"ok": True, "version": __version__, "schema_version": SCHEMA_VERSION,
-            "supported_schema_versions": ["1.0", "1.1"], "runs_dir": app.store.runs_dir, "code": code_status(),
+            "supported_schema_versions": SUPPORTED_SCHEMA_VERSIONS, "runs_dir": app.store.runs_dir, "code": code_status(),
             "guard": {**g.summary(), "busy_workers": int(sum(adm["running"].values())) + int(pool.get("busy", 0)),
                       "queued": adm["queue_depth"], "active_jobs": len(DL.active()), "watchdog": g.running()}}
 

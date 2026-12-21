@@ -21,9 +21,9 @@ from array import array
 from collections import OrderedDict
 from typing import Any, Callable
 
-from . import SCHEMA_NAME, SUPPORTED_SCHEMA_MAJOR
 from .api.errors import BadRequest, Forbidden, NotFound, SchemaError, StoreError  # noqa: F401 (re-export)
-from .profile import CODE_SLOT_KINDS, SlotMap, model_profile, profile_problems
+from .bundle import SEQ_ID_RE, check_frame, namespaces
+from .bundle import check_manifest as validate_manifest
 from .resources.registry import ManagedCache, approx_sizeof, registry
 
 # ---------------------------------------------------------------- errors
@@ -217,176 +217,13 @@ class CostLRU(LRU):
 
 # ---------------------------------------------------------------- validation
 
-_NUM = (int, float)
 DTYPES = {"u8": ("B", 1), "i32": ("i", 4), "f16": ("e", 2), "f32": ("f", 4)}
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$")
-SEQ_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$")
 _FRAME_FILE_RE = re.compile(r"^(\d{6,9})\.json$")
-
-
-def _is_num(x) -> bool:
-    return isinstance(x, _NUM) and not isinstance(x, bool)
 
 
 def _is_int(x) -> bool:
     return isinstance(x, int) and not isinstance(x, bool)
-
-
-def _vec(x, n) -> bool:
-    if type(x) is not list or len(x) != n:
-        return False
-    for v in x:
-        t = type(v)
-        if t is not float and t is not int:
-            return False
-    return True
-
-
-def validate_manifest(m: Any, source: str = "manifest.json") -> None:
-    p: list[str] = []
-    if not isinstance(m, dict):
-        raise SchemaError(source, ["top level: expected object"])
-    if m.get("schema") != SCHEMA_NAME:
-        p.append(f"schema: expected '{SCHEMA_NAME}', got {m.get('schema')!r}")
-    ver = m.get("schema_version")
-    if not isinstance(ver, str) or not re.match(r"^\d+\.\d+\.\d+$", ver):
-        p.append(f"schema_version: expected semver string, got {ver!r}")
-    elif int(ver.split(".")[0]) != SUPPORTED_SCHEMA_MAJOR:
-        p.append(f"schema_version: major {ver.split('.')[0]} not supported (reader supports {SUPPORTED_SCHEMA_MAJOR}.x)")
-    if not isinstance(m.get("run_id"), str) or not m.get("run_id"):
-        p.append("run_id: expected non-empty string")
-    model = m.get("model")
-    if not isinstance(model, dict):
-        p.append("model: expected object")
-    else:
-        for k in ("num_learned_queries", "num_layers"):
-            if not _is_int(model.get(k)) or model.get(k) <= 0:
-                p.append(f"model.{k}: expected positive integer")
-        if not _is_int(model.get("num_memory_tokens")) or model.get("num_memory_tokens") < 0:
-            p.append("model.num_memory_tokens: expected non-negative integer (0 = no temporal memory)")
-        cls = model.get("classes")
-        if not isinstance(cls, list) or not cls or not all(isinstance(c, str) for c in cls):
-            p.append("model.classes: expected non-empty list of strings")
-        cams = model.get("cameras", [])
-        if not isinstance(cams, list):
-            p.append("model.cameras: expected list")
-        else:
-            for i, c in enumerate(cams):
-                if not isinstance(c, dict) or not isinstance(c.get("id"), str):
-                    p.append(f"model.cameras[{i}].id: expected string")
-                elif c.get("model", "cylindrical") not in ("cylindrical", "deformed_cylinder"):
-                    p.append(f"model.cameras[{i}].model: only 'cylindrical' / 'deformed_cylinder' are supported")
-        fms = model.get("feature_maps", [])
-        if not isinstance(fms, list) or not all(isinstance(f, dict) and isinstance(f.get("id"), str) for f in fms):
-            p.append("model.feature_maps: expected list of objects with string id")
-        notes = model.get("notes")
-        if isinstance(notes, list) and any(isinstance(n, str) for n in notes):
-            # plain-text notes (merged parallel captures and head-only re-runs of 2026-12-05) read as note objects
-            model["notes"] = [n if not isinstance(n, str) else {"id": f"N{i + 1}", "level": "info", "text": n}
-                              for i, n in enumerate(notes)]
-        if not p:
-            p.extend(profile_problems(model))  # schema 1.1 additions (slot groups, capabilities, notes)
-    seqs = m.get("sequences")
-    if not isinstance(seqs, list):
-        p.append("sequences: expected list")
-    else:
-        seen = set()
-        for i, s in enumerate(seqs):
-            if not isinstance(s, dict) or not isinstance(s.get("id"), str):
-                p.append(f"sequences[{i}].id: expected string")
-                continue
-            if not SEQ_ID_RE.match(s["id"]):
-                p.append(f"sequences[{i}].id: invalid characters in {s['id']!r}")
-            if s["id"] in seen:
-                p.append(f"sequences[{i}].id: duplicate {s['id']!r}")
-            seen.add(s["id"])
-            fr = s.get("frames")
-            if not isinstance(fr, list):
-                p.append(f"sequences[{i}].frames: expected list")
-                continue
-            for j, f in enumerate(fr):
-                if not isinstance(f, dict) or not _is_int(f.get("index")) or f["index"] < 0:
-                    p.append(f"sequences[{i}].frames[{j}].index: expected non-negative integer")
-                    break
-    if p:
-        raise SchemaError(source, p)
-
-
-def validate_frame(fr: Any, source: str, model: dict, seq_id: str | None = None, index: int | None = None,
-                   profile: dict | None = None) -> None:
-    p: list[str] = []
-    if not isinstance(fr, dict):
-        raise SchemaError(source, ["top level: expected object"])
-    if profile is None:
-        profile = model_profile({"model": model})
-    n_slots = profile["num_slots"]
-    caps = profile["capabilities"]
-    mem_size = caps["memory_size"] if caps["temporal_memory"] else 0
-    n_cls = len(model["classes"])
-    if not isinstance(fr.get("seq_id"), str):
-        p.append("seq_id: expected string")
-    elif seq_id is not None and fr["seq_id"] != seq_id:
-        p.append(f"seq_id: {fr['seq_id']!r} does not match path sequence {seq_id!r}")
-    if not _is_int(fr.get("index")):
-        p.append("index: expected integer")
-    elif index is not None and fr["index"] != index:
-        p.append(f"index: {fr['index']} does not match path index {index}")
-    for key, need in (("gt", ("id", "cls", "center", "size", "yaw")),
-                      ("detections", ("id", "query", "cls", "score", "center", "size", "yaw"))):
-        items = fr.get(key)
-        if not isinstance(items, list):
-            p.append(f"{key}: expected list")
-            continue
-        ids = set()
-        for i, o in enumerate(items):
-            if not isinstance(o, dict):
-                p.append(f"{key}[{i}]: expected object")
-                continue
-            for k in need:
-                if k not in o:
-                    p.append(f"{key}[{i}].{k}: missing")
-            if "id" in o:
-                if not _is_int(o["id"]):
-                    p.append(f"{key}[{i}].id: expected integer")
-                elif o["id"] in ids:
-                    p.append(f"{key}[{i}].id: duplicate id {o['id']}")
-                else:
-                    ids.add(o["id"])
-            if "cls" in o and (not _is_int(o["cls"]) or not 0 <= o["cls"] < n_cls):
-                p.append(f"{key}[{i}].cls: expected integer in [0, {n_cls})")
-            for k in ("center", "size"):
-                if k in o and not _vec(o[k], 3):
-                    p.append(f"{key}[{i}].{k}: expected 3 numbers")
-            if "yaw" in o and not _is_num(o["yaw"]):
-                p.append(f"{key}[{i}].yaw: expected number")
-            if key == "detections":
-                if "score" in o and not _is_num(o["score"]):
-                    p.append(f"{key}[{i}].score: expected number")
-                if "query" in o and (not _is_int(o["query"]) or not 0 <= o["query"] < n_slots):
-                    p.append(f"{key}[{i}].query: expected integer in [0, {n_slots})")
-            if len(p) > 40:
-                break
-    mss = fr.get("memory_selected_slots")
-    if mss is not None:
-        if not isinstance(mss, list) or len(mss) != mem_size:
-            p.append(f"memory_selected_slots: expected list of {mem_size} integers (capabilities.memory_size"
-                     + ("" if mem_size else "; null or [] without temporal memory") + ")")
-        elif not all(_is_int(s) and 0 <= s < n_slots for s in mss):
-            p.append(f"memory_selected_slots: values must be integers in [0, {n_slots})")
-    cams = fr.get("cameras")
-    if cams is not None:
-        if not isinstance(cams, list):
-            p.append("cameras: expected list")
-        else:
-            for i, c in enumerate(cams):
-                if not isinstance(c, dict):
-                    p.append(f"cameras[{i}]: expected object")
-                    continue
-                for k in ("id", "image_size", "intrinsics", "R", "t"):
-                    if k not in c:
-                        p.append(f"cameras[{i}].{k}: missing")
-    if p:
-        raise SchemaError(source, p)
 
 
 def validate_idx(idx: Any, source: str, blob_size: int | None = None) -> None:
@@ -523,12 +360,18 @@ class Run:
             m = _read_json(mpath)
         except json.JSONDecodeError as e:
             raise SchemaError(f"{run_key}/manifest.json", [f"invalid JSON: {e}"])
-        validate_manifest(m, f"{run_key}/manifest.json")
+        self.namespaces = namespaces()       # who owns, checks and reads which fields (bundle.py)
+        validate_manifest(m, f"{run_key}/manifest.json", self.namespaces)
         self.manifest = m
         self.model = m["model"]
-        # The profile (profile.py) is the only source of slot layout and capabilities.
-        self.profile = model_profile(m)
-        self.slots = SlotMap(self.profile)
+        self.seq_frames: dict[str, list[int]] = {}
+        for s in m["sequences"]:
+            self.seq_frames[s["id"]] = sorted(int(f["index"]) for f in s["frames"])
+        self._views = {b.ns.id: b.call("view", self) for b in self.namespaces if b.ns.id == "sq"}
+        # Shortcuts to the sparse-query view (namespaces/sq.py), the only source of slot layout and capabilities.
+        sq = self.view("sq")
+        self.profile = sq.profile
+        self.slots = sq.slots
         self.caps = self.profile["capabilities"]
         self.temporal = self.slots.temporal
         self.num_learned = int(self.model["num_learned_queries"])  # kept for old callers; use self.slots
@@ -536,16 +379,12 @@ class Run:
         self.memory_start = self.slots.memory_start
         self.num_slots = self.slots.num_slots
         self.num_layers = int(self.model["num_layers"])
-        self._resolved_profile = None
         self.classes = list(self.model["classes"])
         self.camera_ids = [c["id"] for c in self.model.get("cameras", [])]
         self.fov_sectors: dict[str, tuple[float, float]] = {
             k: (v[0], v[1]) for k, v in self.profile["fov_metric_ranges_deg"].items()}   # fov.py (schema 1.5)
         self.fov_sector_cameras: dict[str, list[str]] = dict(self.profile["fov_sector_cameras"])
         self.feature_map_ids = [f["id"] for f in self.model.get("feature_maps", [])]
-        self.seq_frames: dict[str, list[int]] = {}
-        for s in m["sequences"]:
-            self.seq_frames[s["id"]] = sorted(int(f["index"]) for f in s["frames"])
         self._pos = {sid: {ix: i for i, ix in enumerate(fr)} for sid, fr in self.seq_frames.items()}
         self.mtime = os.path.getmtime(mpath)
         # per-run caches (registered with the RAM ResourceRegistry as run:<key>/...); decoded tensors live in the
@@ -559,6 +398,16 @@ class Run:
         self.derived_cache = LRU(64, name=f"run:{rk}/derived", max_bytes=64 * 2**20, run=rk)       # summary / tracks
         self.cache_key = (run_key, self.path, self.mtime)   # prefix of this run's keys in the shared caches
         self._refresh_lock = threading.Lock()
+        for b in self.namespaces:            # last: a view may use everything above
+            if b.ns.id not in self._views and b.ns.view is not None:
+                self._views[b.ns.id] = b.call("view", self)
+
+    def view(self, namespace: str) -> Any:
+        """What a bundle namespace adds to this run (``api.bundle.Namespace.view``)."""
+        v = self._views.get(namespace)
+        if v is None:
+            raise StoreError(f"{self.key}: no view of the bundle namespace {namespace!r}")
+        return v
 
     def refresh_frames(self) -> list[tuple[str, int]]:
         """Pick up frame files written after the last manifest flush (a run that is still being written; the capture
@@ -642,57 +491,23 @@ class Run:
             fr = _read_json(path)
         except json.JSONDecodeError as e:
             raise SchemaError(src, [f"invalid JSON: {e}"])
-        validate_frame(fr, src, self.model, seq, index, profile=self.profile)
-        for g in fr["gt"]:
-            g.setdefault("track_id", -1)
-            g.setdefault("ignore", False)
-            g.setdefault("manual", False)
-            # labels without motion GT (e.g. real manual Loomy labels, bev_box3d_loader.py:431-443) carry no velocity:
-            # keep the [0, 0] default for readers but flag it, so Doppler / speed statistics do not assume "static"
-            g.setdefault("velocity_known", g.get("velocity") is not None)
-            g.setdefault("velocity", [0.0, 0.0])
-        for d in fr["detections"]:
-            d.setdefault("track_id", -1)
-            d.setdefault("velocity", [0.0, 0.0])
-        fr.setdefault("cameras", [])
-        fr.setdefault("dn", None)
+        check_frame(fr, src, self, seq, index)
+        for b in self.namespaces:
+            b.call("prepare_frame", fr)
         return fr
 
     # ---- profile / slots
     def resolved_profile(self) -> dict:
         """The profile with `self_attention` resolved by probing the first frame with tensors (GET .../profile)."""
-        if self._resolved_profile is None:
-            self._resolved_profile = model_profile(self.manifest, self._probe_self_attention)
-        return self._resolved_profile
-
-    def _probe_self_attention(self) -> bool:
-        for seq, idxs in self.seq_frames.items():
-            for index in idxs[:3]:
-                try:
-                    if "q.layer.attn_topk_idx" in self.idx(seq, index)["tensors"]:
-                        return True
-                    return False
-                except (NotFound, SchemaError):
-                    continue
-        return False
+        return self.view("sq").resolved_profile()
 
     def slot_kind(self, slot: int, slot_type_code: int | None = None) -> str:
         """learned | memory | radar | other, from q.slot_type when captured, else from the slot groups."""
-        if slot_type_code is not None and slot_type_code in CODE_SLOT_KINDS:
-            return CODE_SLOT_KINDS[slot_type_code]
-        return self.slots.kind(slot)
+        return self.view("sq").slot_kind(slot, slot_type_code)
 
     def selected_inverse(self, seq: str, index: int) -> dict[int, int] | None:
         """slot -> memory position j for this frame's memory_selected_slots (None if absent / not temporal)."""
-        def build():
-            mss = self.frame(seq, index).get("memory_selected_slots")
-            if mss is None or not self.temporal:
-                return None
-            inv = {}
-            for j, s in enumerate(mss):
-                inv.setdefault(s, j)
-            return inv
-        return self._sel_inv.get((seq, index), build)
+        return self._sel_inv.get((seq, index), lambda: self.view("sq").selected_inverse(seq, index))
 
     # ---- tensors
     def tensor_paths(self, seq: str, index: int) -> tuple[str, str]:

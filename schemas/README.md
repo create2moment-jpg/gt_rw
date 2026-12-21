@@ -2,6 +2,26 @@
 
 This is the contract between capture (`adapters/capture`), analysis (`backend/`) and UI (`frontend/`). A change that breaks it bumps `schema_version` (semver: a major bump means old readers must refuse; a minor bump only adds optional fields).
 
+## Core and namespaces (v1, frozen)
+
+Schema v1 is **core + `det3d` + `sq` + `s` + `integ.ref`, each at 1.0**. No field is renamed or moved: a namespace is a list of today's
+paths (`owns`), the checks of those fields and, for `sq`, the view an open run gives (`run.view("sq")`: slots, capabilities).
+
+| Namespace | Plugin | Owns |
+|---|---|---|
+| core | the store (`backend/gtdebug_backend/bundle.py`) | layout, ids, `source`, `sequences`, frame index and time, tensor blob, `recorder`, `capture_checks`, `synthetic*`, `training`; `model.config_name`, `task_id`, `notes` |
+| `det3d` | `task.det3d` | `gt[]`, `detections[]`, `model.classes`, `bev_range`, score thresholds, `reference_metrics` |
+| `sq` | `family.sparse_query` | `num_learned_queries`, `num_memory_tokens`, layers, `slot_groups`, `capabilities`, `feature_maps`, `explain`, `patches`; `detections[].query`, `memory_selected_slots`, `dn`, `aux_detections`; tensors `q. post. mem. trk. m. dn. x. p. fm.` |
+| `s` | `sensor.player` | `model.cameras`, `sensors`; frame `cameras`, `ego_pose`, `ego_motion`, `rel_ego`, `sensor_stats`; tensors `s0.` |
+| `integ.ref` | `integ.ref` | what only the reference integration writes: `fov_metric_ranges_deg`, `fov_sector_cameras`, `label_stream`, `radar_detection_range`, `radar_proposals`, tensors `r.prop.` (with the parking rule), frame `loomy` |
+
+- The exact lists are in `backend/gtdebug_backend/namespaces/`; `tests/backend/test_schema_compat.py` fails when a field the synthetic
+  generator writes, or a tensor named in this file, has no owner or two.
+- A v1 bundle must satisfy core, `det3d`, `sq` and `s`. A second task or model family needs v2, where these become optional.
+- The built-in namespaces check a run whether or not their plugin is switched on. Another plugin adds one with `[provides] schemas`
+  (`docs/runbooks/WRITE_A_PLUGIN.md`).
+- A new optional field: add its path to one namespace, document it here, and raise the minor.
+
 ## Conventions
 
 - **Ego frame** of the current frame: x forward, y left, z up, metres. Yaw: rotation about +z from +x, radians in (−π, π].
@@ -123,7 +143,7 @@ Readers must tolerate missing tensors (capture level dependent) and unknown extr
 
 ## Schema 1.1: config-agnostic additions (decision 0002)
 
-All additions are **optional**. Writers set `schema_version: "1.1.0"`. Readers accept 1.0.x and 1.1.x and apply the defaults below when a field is missing.
+All additions are **optional**. Writers set `schema_version: "1.1.0"`. Readers accept every 1.x and apply the defaults below when a field is missing.
 
 ### `manifest.model` additions
 ```json
@@ -374,7 +394,7 @@ recorder run carry no patches.
 - When the frame has no GT timestamp (no-GT runs) `timestamp_ns` is the ego-motion timestamp.
 - The `--no-model` sensor export writes these frame fields but keeps `schema_version: "1.2.0"`.
 
-## Schema 1.5: radar-aware model fields (1v5r)
+## Schema 1.5: radar-aware model fields (1v5r; namespace `integ.ref`)
 
 All additions are **optional** (minor bump), all in `manifest.model`; 1.0-1.4 readers ignore them and every reader
 treats them as absent when missing. A lidar GT capture carries `label_stream` only (no FOV sectors, no radar range), so

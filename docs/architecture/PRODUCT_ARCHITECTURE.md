@@ -251,6 +251,9 @@ the contract kit checks that after `detach` / `uninstall` the outputs are bit-id
 
 ### 4.6 Bundle schema: core + namespaces
 
+> Built (P4.1, P4.2): `schemas/README.md` "Core and namespaces". `legacy_paths` is called `owns`; the sensors share one namespace `s`;
+> `fov_metric_ranges_deg` stays with `integ.ref` until a second integration needs sectors.
+
 - **Core** (kernel, L0): layout, tensor blob format, `manifest.schema_version`, `source` (run id, data source id,
   plugin set and versions, effective-config hash), `sequences`, frame index, timing, recorder, perf. Domain-free.
 - **Namespaces** owned by plugins, each with its own semver: `det3d` (classes, `gt[]`, `detections[]`, boxes, BEV

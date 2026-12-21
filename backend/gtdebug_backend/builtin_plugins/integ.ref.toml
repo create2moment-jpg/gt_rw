@@ -1,0 +1,10 @@
+[plugin]
+id = "integ.ref"
+kind = "integration"
+version = "1.0.0"
+api = ">=1,<2"
+description = "Reference integration: the run fields only it writes (metric sectors, label stream, radar proposals)"
+required = true
+
+[provides]
+schemas = ["gtdebug_backend.namespaces.integ_ref:NAMESPACE"]

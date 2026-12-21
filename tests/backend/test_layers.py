@@ -50,7 +50,7 @@ LAYER: dict[str, str] = {
     "jobs": "kernel", "codeversion": "kernel", "writer": "kernel", "startup": "kernel", "perf": "kernel",
     "recorder": "kernel", "layouts": "kernel", "plugins": "kernel", "solutions": "kernel",
     # data: the bundle store and what builds directly on it
-    "store": "data", "multiroot_store": "data", "storage": "data", "sessions": "data", "lineage": "data", "patches": "data",
+    "store": "data", "bundle": "data", "multiroot_store": "data", "storage": "data", "sessions": "data", "lineage": "data", "patches": "data",
     "parallel": "data",
     # feature: domain analyses, sensors, model family, integration-specific features
     "profile": "feature", "fov": "feature", "geometry": "feature", "matching": "feature", "hypotheses": "feature",
@@ -61,6 +61,8 @@ LAYER: dict[str, str] = {
     "aeb": "feature", "refpoints": "feature", "trainprobe": "feature", "training_logs": "feature",
     "live": "feature", "configs": "feature", "launcher": "feature", "launcher_browse": "feature",
     "launcher_memory": "feature", "replay_presets": "feature", "mf_bridge": "feature",
+    # bundle namespaces: each belongs to the plugin that owns its fields; loaded by name through the manifests
+    **dict.fromkeys(("namespaces", "namespaces.det3d", "namespaces.sq", "namespaces.sensors", "namespaces.integ_ref"), "feature"),
     # app: composition roots that wire everything together
     "server": "app", "__main__": "app", "ext": "app", "jobs.http": "app",
 }
@@ -72,6 +74,8 @@ GROUP: dict[str, str] = {
     **dict.fromkeys(("profile", "matching", "hypotheses", "analysis", "summary", "compare", "tracks", "explain",
                      "evidence", "studies", "trainprobe", "featuremaps", "refpoints", "negative_effects",
                      "radar_attrs", "det3d_common", "det3d_jobs", "det3d_track_history"), "det3d"),
+    **dict.fromkeys(("namespaces", "namespaces.det3d", "namespaces.sq"), "det3d"),
+    "namespaces.sensors": "sensors", "namespaces.integ_ref": "integ",
     "aeb": "aeb",
     "diagnostics": "diagnostics",
     **dict.fromkeys(("configs", "launcher", "launcher_browse", "launcher_memory", "replay_presets", "mf_bridge",
@@ -92,7 +96,6 @@ STRING_IMPORTS: dict[str, str] = {"settings.registry": "DECLARING_MODULES"}
 
 # (importer module, imported module prefix) -> card that removes it.
 ALLOWED: dict[tuple[str, str], str] = {
-    ("store", "profile"): "P4.1 schema namespaces (sparse-query fields leave the store)",
     ("launcher", "radar_scans"): "P6.2 launcher command catalogue into integ.ref",
     ("live.synthetic", "explain"): "P5.4 live server on the plugin interfaces",
 }
@@ -233,12 +236,16 @@ def layer_violations(sources: Mapping[str, tuple[str, bool, str]]) -> tuple[set[
             if RANK[theirs[1]] > RANK[own[1]]:
                 bad.add((module, theirs[0]))
             elif own[1] == theirs[1] == "feature":
-                g_own, g_theirs = GROUP.get(own[0].split(".")[0]), GROUP.get(theirs[0].split(".")[0])
+                g_own, g_theirs = _group(own[0]), _group(theirs[0])
                 if g_own is None or g_theirs is None:
                     unclassified.append(f"{module if g_own is None else target} (no GROUP)")
                 elif g_own != g_theirs and g_theirs not in GROUP_REQUIRES[g_own]:
                     bad.add((module, theirs[0]))
     return bad, sorted(set(unclassified))
+
+
+def _group(prefix: str) -> str | None:
+    return GROUP.get(prefix) or GROUP.get(prefix.split(".")[0])
 
 
 def _backend_sources() -> dict[str, tuple[str, bool, str]]:

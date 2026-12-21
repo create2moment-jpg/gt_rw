@@ -9,5 +9,6 @@ required = true
 [provides]
 capabilities = ["det3d"]
 settings = ["gtdebug_backend.analysis:SETTINGS"]
+schemas = ["gtdebug_backend.namespaces.det3d:NAMESPACE"]
 jobs = ["gtdebug_backend.det3d_jobs:JOB_KINDS"]
 tabs = [{ id = "overview" }, { id = "detections" }, { id = "investigation" }, { id = "compare" }]

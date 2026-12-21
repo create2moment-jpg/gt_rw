@@ -6,6 +6,7 @@ api = ">=1,<2"
 description = "Sensor player: radar, lidar and camera data with health checks"
 
 [provides]
+schemas = ["gtdebug_backend.namespaces.sensors:NAMESPACE"]
 settings = ["gtdebug_backend.sensors.health:SETTINGS", "gtdebug_backend.radar_scans.settings:SETTINGS"]
 tabs = [{ id = "player" }]
 

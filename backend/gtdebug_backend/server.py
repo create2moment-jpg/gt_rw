@@ -36,6 +36,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import (
     SCHEMA_VERSION,
+    SUPPORTED_SCHEMA_VERSIONS,
     __version__,
     codeversion,  # imported at start-up: the snapshot behind /api/health 'code.stale'
 )
@@ -448,7 +449,7 @@ def make_handler(app: App):
                                    "plugins": plugin_registry().available()}, t0=t0)
             if a == ["health"]:
                 return self._json({"ok": True, "version": __version__, "schema_version": SCHEMA_VERSION,
-                                   "supported_schema_versions": ["1.0", "1.1"],
+                                   "supported_schema_versions": SUPPORTED_SCHEMA_VERSIONS,
                                    "runs_dir": app.store.runs_dir, "code": codeversion.status()}, t0=t0)
             if a == ["hardware", "live"]:   # top-bar CPU / GPU / VRAM meters (hardware/live.py)
                 from .hardware import live as hw_live

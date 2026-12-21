@@ -1,4 +1,4 @@
-"""Model profile: the one place that turns a manifest (schema 1.0.x or 1.1.x) into slot groups, capabilities
+"""Model profile: the one place that turns a manifest (schema 1.x) into slot groups, capabilities
 and notes (schemas/README.md, "Schema 1.1", decision 0002).
 
 Everything else in the backend asks the profile (via `Run`) instead of assuming "896 learned then 256 memory".
@@ -49,7 +49,7 @@ def default_slot_groups(model: dict) -> list[dict]:
 
 
 def profile_problems(model: Any) -> list[str]:
-    """Schema-1.1 problems of manifest.model ('path: problem' strings); [] when valid or absent (1.0)."""
+    """Schema-1.1 problems of the slot groups and capabilities of manifest.model ('path: problem' strings); [] when valid or absent (1.0)."""
     p: list[str] = []
     if not isinstance(model, dict):
         return p
@@ -70,8 +70,9 @@ def profile_problems(model: Any) -> list[str]:
                     p.append(f"model.slot_groups[{i}].id: expected non-empty string")
                 elif gid in ids:
                     p.append(f"model.slot_groups[{i}].id: duplicate {gid!r}")
-                ids.add(gid)
-                if kind not in SLOT_KINDS:
+                else:
+                    ids.add(gid)
+                if not isinstance(kind, str) or kind not in SLOT_KINDS:
                     p.append(f"model.slot_groups[{i}].kind: expected one of {list(SLOT_KINDS)}, got {kind!r}")
                 if not _is_int(start) or not _is_int(count) or count < 0:
                     p.append(f"model.slot_groups[{i}]: start/count must be integers (count >= 0)")
@@ -80,7 +81,7 @@ def profile_problems(model: Any) -> list[str]:
                     p.append(f"model.slot_groups[{i}].start: expected {pos} (groups are contiguous, ordered, "
                              f"from 0), got {start}")
                 pos = start + count
-                if kind in sums:
+                if isinstance(kind, str) and kind in sums:
                     sums[kind] += count
                 n_mem += kind == "memory"
             if n_mem > 1:
@@ -103,14 +104,8 @@ def profile_problems(model: Any) -> list[str]:
                     p.append(f"model.capabilities.{k}: expected non-negative integer")
             if _is_int(caps.get("num_sampling_points")) and caps["num_sampling_points"] < 1:
                 p.append("model.capabilities.num_sampling_points: expected >= 1")
-    notes = model.get("notes")
-    if notes is not None:
-        if not isinstance(notes, list) or not all(isinstance(n, dict) and isinstance(n.get("text"), str)
-                                                  for n in notes):
-            p.append("model.notes: expected list of objects with string text")
-    for k in ("config_name", "task_id", "head_type"):
-        if model.get(k) is not None and not isinstance(model.get(k), str):
-            p.append(f"model.{k}: expected string")
+    if model.get("head_type") is not None and not isinstance(model.get("head_type"), str):
+        p.append("model.head_type: expected string")
     if not p:  # cross-field consistency (only on a structurally valid model)
         prof = model_profile({"model": model})
         mem = prof["memory_group"]

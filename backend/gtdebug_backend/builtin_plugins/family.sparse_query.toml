@@ -10,6 +10,7 @@ plugins = ["task.det3d"]
 
 [provides]
 capabilities = ["queries", "layers"]
+schemas = ["gtdebug_backend.namespaces.sq:NAMESPACE"]
 tabs = [{ id = "queries" }, { id = "learned-vs-tracked" }, { id = "microscope" }, { id = "attention" }, { id = "tracking" }]
 
 [provides.routes]
