@@ -34,8 +34,8 @@ patterns, and to learn **which change to the predictions would raise the score**
 
 The link is the existing Model Forensic bridge (W43). No third tool and no new repository.
 
-## Compared with the old sensor state plan (W36, SSP-0..5)
-Same foundation, different order. The old plan built a platform; W47 starts from the questions and builds what they need. Source: [../ROADMAP.md](../ROADMAP.md),
+## Compared with the sensor state plan W36 (SSP-0..5)
+W47 is the improved version of W36: every W36 item is kept, item by item in [../W36_TO_W47.md](../W36_TO_W47.md). The order of the W36 steps is unchanged; W47 adds the diagnosis steps. Source: [../ROADMAP.md](../ROADMAP.md),
 [../GAP_ANALYSIS.md](../GAP_ANALYSIS.md) (its G-xx and U-xx lists stay valid).
 
 | Old plan | In W47 |
@@ -44,8 +44,8 @@ Same foundation, different order. The old plan built a platform; W47 starts from
 | SSP-1 sensor state on the real test set | D2, plus lane and direction columns |
 | SSP-2 keep predictions + GT of an evaluation | D1 |
 | SSP-3 metric registry, compare two runs | **D3a question catalogue** (a question = a saved metric) |
-| SSP-4 Databricks, shared hosting | D8, after the questions have proved useful locally |
-| SSP-5 promotion into the standard evaluation | D7 release gates |
+| SSP-4 Databricks, shared hosting | D8 steps 3 and 4 (M-60, M-61); after the metrics, as in W36 |
+| SSP-5 promotion into the standard evaluation | D7 release gates + M-62 |
 | not in the old plan | cost ranking (D3), what-if on predictions (D3b), cause test (D4) |
 
 ## Three layers: facts once, evaluation light, questions free (owner idea 2026-12-21)
@@ -265,6 +265,7 @@ So the gap is **real data, a ranked summary and tested causes**, not another met
   | 1 Local | SQL tab and CLI (DuckDB on Parquet), saved cohorts, links into the Player | exists |
   | 2 Notebook | A small read-only Python helper: SQL in, table out, for free analysis and plots | to build |
   | 3 Team | Publish the tables to Databricks (Delta) for shared SQL and dashboards. The project already has Databricks publishers to learn from | needs workspace, catalog and data approval (U-02, U-05) |
+  | 4 Service | Shared read-only service for everyone, as W36 R-07 (M-61): login, limits, no write route | needs hosting place and data approval (U-05) |
 
   - Keep to SQL that both DuckDB and Databricks understand, and test the question catalogue on both.
 
@@ -274,7 +275,7 @@ So the gap is **real data, a ranked summary and tested causes**, not another met
 **First real question:** [ERROR_BUDGET.md](ERROR_BUDGET.md) on one saved 1v5r run, with the code that exists today. The GT model can follow in parallel with the same steps.
 
 **Order.** Start with the dumps from the existing recompute; Azure (D1 route B) is an option for the full set. No code during the restructuring. After the restructuring: D2 relation-to-ego columns -> D3a with 5 questions -> D3 / D3b -> remaining D2 columns -> D4. D7 follows once
-two releases have been answered; D8 step 3 comes last. New code goes in as plug-ins on `evidence/`.
+two releases have been answered; D8 step 3 comes last. New code goes into the module `modules/sensor_state/` (owner 2026-12-21), which takes over `evidence/` without loss (M-63).
 
 ## Risks
 | Risk | Handling |

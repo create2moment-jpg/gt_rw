@@ -1,5 +1,7 @@
 # Requirements and status
 
+> **W36 record, continued in W47.** Everything here stays valid unless [W36_TO_W47.md](W36_TO_W47.md) names an owner decision that changed it.
+
 > 2026-12-21: the platform becomes a self-contained module. New requirements and the mapping of R-01 to R-08: [MODULE_REQUIREMENTS.md](MODULE_REQUIREMENTS.md) (agreed).
 
 Status vocabulary: see `../README.md`. "Synthetic" = verified on synthetic bundles only. Evidence paths are relative to

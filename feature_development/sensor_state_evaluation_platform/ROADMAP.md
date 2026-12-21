@@ -1,5 +1,7 @@
 # Roadmap
 
+> **W36 record, continued in W47.** Everything here stays valid unless [W36_TO_W47.md](W36_TO_W47.md) names an owner decision that changed it.
+
 Phases are ordered by dependency. Each has exit criteria that can be checked by command. A phase starts only when its
 *unknowns* (GAP_ANALYSIS.md) are answered. Commands below are PowerShell on the dev box; run Linux equivalents on the target.
 

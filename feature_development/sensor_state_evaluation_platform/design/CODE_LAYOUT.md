@@ -1,5 +1,7 @@
 # Code layout
 
+> **W36 record, continued in W47.** Everything here stays valid unless [W36_TO_W47.md](../W36_TO_W47.md) names an owner decision that changed it.
+
 Existing code stays where it is (moving it would break imports and 3 test modules for no gain). New code is added in
 the same package under clear sub-packages, and a feature page is written when each phase ships.
 

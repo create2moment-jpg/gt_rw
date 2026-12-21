@@ -110,13 +110,31 @@ A result computed in one host can be opened in the others without conversion.
 
 | ID | Requirement | Level | Check |
 |---|---|---|---|
-| M-40 | Full test set (350 recordings, about 21,000 frames) builds in one night on one machine; can be continued after a stop. *The trial in plain Python took 2.5 s per frame, about 14 hours* | MUST | measured |
+| M-40 | Full test set (350 recordings, about 21,000 frames; W36 also named the ~48k-frame Loomy test set) builds in one night on one machine; can be continued after a stop. *The trial in plain Python took 2.5 s per frame, about 14 hours* | MUST | measured |
 | M-41 | A typical question answers within 5 seconds on that set | SHOULD | measured |
 | M-42 | A run that was interrupted never looks complete | MUST | stop test |
 | M-43 | Inputs are opened read-only; output goes only to a chosen folder, never into the project's source tree | MUST | test |
 | M-44 | No network access by itself, no secrets in files or logs, nothing leaves the company | MUST | test |
 | M-45 | An error in one fact or recording is reported and does not stop the rest | MUST | test |
 | M-46 | Text queries are read-only with a time and row limit | MUST | test |
+
+### Carried over from W36 (owner 2026-12-21: W47 must not lose anything of W36, see [W36_TO_W47.md](W36_TO_W47.md))
+| M-50 | **Metric definitions** (from W36 G-03): name, version, meaning, unit, which direction is better, interval method (Wilson for shares, bootstrap by recording otherwise); written as SQL, or as Python reviewed in code and never uploaded. A changed definition is a new version; old answers stay reproducible | MUST | a new SQL measure works without code change; version test |
+| M-51 | Before `evidence/` is replaced: the built-in measures give exactly today's `cohort-eval` numbers on the same data | MUST before takeover | regression test |
+| M-52 | Comparison shows paired significance (McNemar for found/missed per object, as `cohort-eval` today) next to the intervals | MUST | test with a known example |
+| M-53 | Matches and answers are kept by key (question and measure version, object hash, rule, run, module version); asking again starts no new matching | MUST | second ask takes no matching time |
+| M-54 | More matching methods (Hungarian, overlap of boxes); track association separate from frame matching | SHOULD | same objects through two methods |
+| M-55 | Track measures: survival, fragmentation, id switch, recovery | SHOULD | hand-counted example |
+| M-56 | False positive forensics as today in `evidence/`: kinds, clusters, example scenes with Player links | MUST before takeover | same cases found as today |
+| M-57 | Store raw values; groups (distance bands, night, ...) are formed when asking, never stored for every combination | MUST | design review |
+| M-58 | `build --dry-run` shows what would be computed and why, and writes nothing | MUST | store unchanged byte by byte |
+| M-59 | Storage place does not matter: local folder now, object storage (Azure) later; manifest written last and read by version | SHOULD | test with a second storage type |
+| M-60 | Databricks reads the same tables without conversion code; the questions are tested on DuckDB and Databricks | SHOULD | D8 step 3 |
+| M-61 | **Shared read-only service** (W36 R-07): login, limits per user, several readers at once, no build or write route, read-only SQL guard, query log, only inside the company network; builds are separate jobs with write rights; runbook and smoke test; own decision record; data classification confirmed first (U-05) | SHOULD | W36 security checklist |
+| M-62 | **Into the standard evaluation** (W36 R-08): a measure stable on 2 or more dataset versions and agreed by the owner becomes an additive change set in `integration_package/changesets/`; parity test within an agreed tolerance; the definition records where it was promoted | SHOULD | one measure promoted |
+| M-63 | **No loss when taking over `evidence/`**: each of its functions (materialize, query, cohort-eval, forensics, validate, schema, list, web routes, tab "Query & Cohorts") is switched off only after an equal replacement passes the same examples | MUST before takeover | list with test per function |
+| M-64 | Camera facts: blur, exposure, saturation | SHOULD | catalogue entry checked by eye |
+| M-65 | Documentation: purpose, inputs and outputs with units, errors and an example for each public function; the table documentation is generated from the schema in code | MUST | test compares documentation and schema |
 
 ## 5. Interfaces in short
 Details and final names: [MODULE_INTERFACE.md](MODULE_INTERFACE.md). It wins where the two differ.
@@ -185,17 +203,18 @@ Starting another program from gt_rw needed a decision record for MF (0010). This
 - The project stays read-only from here. Anything for the project is delivered as an added file in `integration_package/changesets/`.
 
 ## 8. Mapping to older requirements
+Complete trace of W36 (requirements, brief, gaps, open questions, steps, design, scope): [W36_TO_W47.md](W36_TO_W47.md).
 
 | Older | Now |
 |---|---|
 | R-01 state once per test set | M-20 to M-25, M-30, M-31 |
-| R-02 readable in Databricks | M-10 |
+| R-02 readable in Databricks | M-10, M-60 |
 | R-03 evaluation stores predictions | exists in the project (saver), M-14 |
-| R-04 custom metrics without code changes | M-16, M-33 |
-| R-05 compare two runs | M-34 |
+| R-04 custom metrics without code changes | M-16, M-33, M-50 |
+| R-05 compare two runs | M-34, M-52 |
 | R-06 local first | hosts A and B |
-| R-07 shared service | later, on top of M-10 |
-| R-08 move a metric into the standard evaluation | M-16 file + M-35 |
+| R-07 shared service | M-61 |
+| R-08 move a metric into the standard evaluation | M-62, M-35 |
 
 ## 9. Decisions (all proposals agreed, 2026-12-21)
 

@@ -1,5 +1,7 @@
 # Architecture (target)
 
+> **W36 record, continued in W47.** Everything here stays valid unless [W36_TO_W47.md](../W36_TO_W47.md) names an owner decision that changed it.
+
 Design intent: **keep the existing evidence core; add narrow, named seams for the real-data source, the evaluation sink,
 the metric registry and the hosted service.** No rewrite. Facts about the existing code are cited; everything else is a
 proposal and marked *(proposal)*.

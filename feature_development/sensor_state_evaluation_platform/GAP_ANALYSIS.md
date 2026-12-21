@@ -1,5 +1,7 @@
 # Gap analysis
 
+> **W36 record, continued in W47.** Everything here stays valid unless [W36_TO_W47.md](W36_TO_W47.md) names an owner decision that changed it.
+
 ## Exists today (read from the code, 2026-12-12)
 - `backend/gtdebug_backend/evidence/`: extraction, matching, evaluation, enrichment, analysis, Parquet/DuckDB + SQLite
   stores behind `Protocol`s (`domain.py`), CLI (`materialize`, `query`, `cohort-eval`, `forensics`, `validate`, `schema`,

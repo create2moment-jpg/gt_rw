@@ -34,6 +34,7 @@ The scope grew from an evaluation platform to a shared **situation library** for
 |---|---|
 | [MODULE_REQUIREMENTS.md](MODULE_REQUIREMENTS.md) | **Requirements** (agreed): self-contained module, three hosts |
 | [Design](../../modules/sensor_state/docs/DESIGN.md) | **Design:** building blocks, config files, patterns, how to extend |
+| [W36_TO_W47.md](W36_TO_W47.md) | **W36 to W47, item by item:** nothing of W36 is lost |
 | [MODULE_INTERFACE.md](MODULE_INTERFACE.md) | **Interface** (draft for review): tables, keys, questions, command line, readers |
 | [concept/FRAMEWORK.md](concept/FRAMEWORK.md) | **Main design:** six slots, nine parts, stress test with 24 questions, order |
 | [concept/STATE_METADATA.md](concept/STATE_METADATA.md) | **Foundation:** Loomy metadata joined with the sensor state |
