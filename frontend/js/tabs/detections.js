@@ -141,7 +141,7 @@ export function mount(root, ctx) {
       h('label', { class: 'field', title: 'Centre the BEV on the selected object' }, h('input', { type: 'checkbox', checked: ts.follow, onchange: (/** @type {Event} */ e) => { ts.follow = /** @type {HTMLInputElement} */ (e.target).checked; } }), h('span', null, 'follow')),
       fmNames.length ? h('span', { class: 'field' }, h('span', { class: 'fb-label' }, 'BEV map'),
         segmented([{ value: 'off', label: 'off' }, ...fmNames.map((n) => ({ value: n, label: n.slice(3), title: 'channel-L2-norm map (rows = x, cols = y, per manifest fm_layout)' }))], ts.fm, (v) => { ts.fm = v; renderToolbar(); refresh(); ensureTensors(); }, 'Feature map underlay')) : null,
-      bundle ? layoutSwitch(bundle.frame.cameras) : null,
+      (bundle && layoutSwitch(bundle.frame.cameras)) || '',   // append(null) would print "null"
       h('button', { class: 'btn btn-ghost', title: 'Fit BEV (double-click / 0)', onclick: () => bev.fit() }, 'Fit'),
     );
   };

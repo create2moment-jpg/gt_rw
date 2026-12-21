@@ -1,0 +1,326 @@
+{
+ "scenario": "head_inputs",
+ "args": [
+  "--run_id",
+  "golden",
+  "--device",
+  "cpu",
+  "--out",
+  "<SCENARIO>/bundle",
+  "--no-images",
+  "--checkpoint",
+  "<WS>/artifacts/golden_fixtures/model.ckpt",
+  "--level",
+  "standard",
+  "--sequences",
+  "1",
+  "--max_frames",
+  "2",
+  "--save-head-inputs"
+ ],
+ "exit": {
+  "code": 0,
+  "message": ""
+ },
+ "stdout_lines": [
+  "[summary] read 6 frames: kept 2, not selected 0, padded 0, beyond max_frames 3 | stop reason: max_frames reached | wall <t> s",
+  "bundle written: <SCENARIO>/bundle (task sparse_detection, 2 frames)"
+ ],
+ "stderr_lines": [],
+ "events": [
+  {
+   "e": "fakes.installed",
+   "roots": [
+    "evil",
+    "loomy",
+    "loomy_usecases",
+    "xcontract",
+    "xtorch",
+    "xtorch_common",
+    "xtorch_extensions",
+    "xtorch_usecases",
+    "xusecases"
+   ]
+  },
+  {
+   "e": "load_raw_config",
+   "config_name": "sparse_detection_temporal_1v5r_loomy_trifocal",
+   "step": "EVALUATE_TORCH"
+  },
+  {
+   "e": "registry.get",
+   "key": "long"
+  },
+  {
+   "e": "omegaconf.from_dotlist",
+   "items": [
+    "loomy_data_config.use_local_dataset=True"
+   ]
+  },
+  {
+   "e": "omegaconf.merge",
+   "n": 1
+  },
+  {
+   "e": "config.finalize",
+   "config_name": "sparse_detection_temporal_1v5r_loomy_trifocal"
+  },
+  {
+   "e": "config.set",
+   "path": "loomy_data_config.batch_size_val",
+   "value": 1
+  },
+  {
+   "e": "config.set",
+   "path": "loomy_data_config.num_workers_val",
+   "value": 0
+  },
+  {
+   "e": "config.set",
+   "path": "loomy_data_config.dataset_split",
+   "value": 6
+  },
+  {
+   "e": "config.set",
+   "path": "eval_config.eval_onnx_model_file",
+   "value": null
+  },
+  {
+   "e": "config.set",
+   "path": "eval_config.qnn_backend",
+   "value": null
+  },
+  {
+   "e": "config.set",
+   "path": "eval_config.eval_torch_model",
+   "value": true
+  },
+  {
+   "e": "torch.set_float32_matmul_precision",
+   "value": "high"
+  },
+  {
+   "e": "torch.flag",
+   "name": "cudnn.benchmark",
+   "value": false
+  },
+  {
+   "e": "module.build",
+   "tasks": [
+    "sparse_detection",
+    "occupancy"
+   ],
+   "dont_build_metrics": true
+  },
+  {
+   "e": "checkpoint.load",
+   "map_location": "cpu"
+  },
+  {
+   "e": "checkpoint.apply_state_dict",
+   "options": null,
+   "keys": [
+    "model.backbone.weight",
+    "model.head.bias"
+   ]
+  },
+  {
+   "e": "module.to",
+   "device": "cpu"
+  },
+  {
+   "e": "eval",
+   "cls": "MultiModalUseCaseInferenceModule"
+  },
+  {
+   "e": "register_hook",
+   "path": "backend.model.task_heads.sparse_detection._data_hook",
+   "cls": "MultiModalDataHook",
+   "kind": "forward",
+   "with_kwargs": false
+  },
+  {
+   "e": "register_hook",
+   "path": "backend.model.task_heads.sparse_detection._fusion_head",
+   "cls": "FusionHead",
+   "kind": "forward",
+   "with_kwargs": false
+  },
+  {
+   "e": "register_hook",
+   "path": "backend.model.task_heads.sparse_detection._radar_head",
+   "cls": "BevAuxiliaryHead",
+   "kind": "forward",
+   "with_kwargs": false
+  },
+  {
+   "e": "register_hook",
+   "path": "backend.model.task_heads.sparse_detection._fusion_head._memory_manager",
+   "cls": "MemoryManager",
+   "kind": "forward",
+   "with_kwargs": true
+  },
+  {
+   "e": "register_hook",
+   "path": "backend.model.task_heads.sparse_detection._fusion_head._position_rescaler",
+   "cls": "PositionRescaler",
+   "kind": "forward",
+   "with_kwargs": false
+  },
+  {
+   "e": "register_hook",
+   "path": "backend.model.task_heads.sparse_detection._fusion_head._transformer_decoder._layers.0._cross_attn",
+   "cls": "MultiModalAndLevelDeformableAttention",
+   "kind": "forward",
+   "with_kwargs": true
+  },
+  {
+   "e": "register_hook",
+   "path": "backend.model.task_heads.sparse_detection._camera_heads.0",
+   "cls": "FocalHead",
+   "kind": "forward",
+   "with_kwargs": false
+  },
+  {
+   "e": "register_hook",
+   "path": "backend.model.task_heads.sparse_detection._decoder",
+   "cls": "InferenceBoxDecoder",
+   "kind": "forward",
+   "with_kwargs": true
+  },
+  {
+   "e": "register_hook",
+   "path": "backend.model.task_heads.sparse_detection._fusion_head",
+   "cls": "FusionHead",
+   "kind": "pre",
+   "with_kwargs": false
+  },
+  {
+   "e": "torch.ctx",
+   "name": "inference_mode",
+   "enter": true,
+   "args": []
+  },
+  {
+   "e": "dm.create",
+   "kind": "loomy",
+   "batch_size_val": 1
+  },
+  {
+   "e": "dm.setup",
+   "stage": "predict"
+  },
+  {
+   "e": "dm.predict_dataloader",
+   "batch_size": 1,
+   "drop_last": true
+  },
+  {
+   "e": "on_before_batch_transfer",
+   "call": 1
+  },
+  {
+   "e": "transfer_batch_to_device",
+   "device": "cpu"
+  },
+  {
+   "e": "on_after_batch_transfer"
+  },
+  {
+   "e": "reset_temporal_state",
+   "mask": [
+    true
+   ]
+  },
+  {
+   "e": "predict_step",
+   "idx": 0,
+   "seqs": [
+    "rec_alpha"
+   ],
+   "frames": [
+    0
+   ],
+   "calls": [
+    "backend",
+    "backend.model",
+    "backend.model.radar_voxelizer",
+    "backend.model.task_heads.sparse_detection",
+    "backend.model.task_heads.sparse_detection._data_hook",
+    "backend.model.task_heads.sparse_detection._radar_head",
+    "backend.model.task_heads.sparse_detection._fusion_head",
+    "backend.model.task_heads.sparse_detection._fusion_head._position_rescaler",
+    "backend.model.task_heads.sparse_detection._fusion_head._transformer_decoder",
+    "backend.model.task_heads.sparse_detection._fusion_head._transformer_decoder._layers.0._hybrid_attn",
+    "backend.model.task_heads.sparse_detection._fusion_head._transformer_decoder._layers.0._cross_attn",
+    "backend.model.task_heads.sparse_detection._fusion_head._transformer_decoder._layers.0._cross_attn._position_predictor",
+    "backend.model.task_heads.sparse_detection._fusion_head._transformer_decoder._layers.0._cross_attn._position_projector",
+    "backend.model.task_heads.sparse_detection._fusion_head._transformer_decoder._layers.0._cross_attn._reducer",
+    "backend.model.task_heads.sparse_detection._fusion_head._transformer_decoder._layers.1._hybrid_attn",
+    "backend.model.task_heads.sparse_detection._fusion_head._transformer_decoder._layers.1._cross_attn",
+    "backend.model.task_heads.sparse_detection._fusion_head._transformer_decoder._layers.1._cross_attn._position_predictor",
+    "backend.model.task_heads.sparse_detection._fusion_head._transformer_decoder._layers.1._cross_attn._position_projector",
+    "backend.model.task_heads.sparse_detection._fusion_head._transformer_decoder._layers.1._cross_attn._reducer",
+    "backend.model.task_heads.sparse_detection._fusion_head._memory_manager",
+    "backend.model.task_heads.sparse_detection._camera_heads.0"
+   ]
+  },
+  {
+   "e": "decoder_call",
+   "layer_index": -1,
+   "batch": 1
+  },
+  {
+   "e": "on_before_batch_transfer",
+   "call": 2
+  },
+  {
+   "e": "transfer_batch_to_device",
+   "device": "cpu"
+  },
+  {
+   "e": "on_after_batch_transfer"
+  },
+  {
+   "e": "predict_step",
+   "idx": 1,
+   "seqs": [
+    "rec_alpha"
+   ],
+   "frames": [
+    1
+   ],
+   "calls": "same as the first forward"
+  },
+  {
+   "e": "decoder_call",
+   "layer_index": -1,
+   "batch": 1
+  },
+  {
+   "e": "on_before_batch_transfer",
+   "call": 3
+  },
+  {
+   "e": "on_before_batch_transfer",
+   "call": 4
+  },
+  {
+   "e": "on_before_batch_transfer",
+   "call": 5
+  },
+  {
+   "e": "on_before_batch_transfer",
+   "call": 6
+  },
+  {
+   "e": "dm.teardown",
+   "stage": "predict"
+  },
+  {
+   "e": "torch.ctx",
+   "name": "inference_mode",
+   "enter": false
+  }
+ ]
+}

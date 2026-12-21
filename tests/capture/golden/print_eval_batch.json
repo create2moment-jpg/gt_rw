@@ -1,0 +1,90 @@
+{
+ "scenario": "print_eval_batch",
+ "args": [
+  "--run_id",
+  "golden",
+  "--device",
+  "cpu",
+  "--out",
+  "<SCENARIO>/bundle",
+  "--no-images",
+  "--print-eval-batch"
+ ],
+ "exit": {
+  "code": 0,
+  "message": ""
+ },
+ "stdout_lines": [
+  "GTDEBUG_EVAL_BATCH {\"batch_size_val\": 2, \"config_name\": \"sparse_detection_temporal_1v5r_loomy_trifocal\"}"
+ ],
+ "stderr_lines": [],
+ "events": [
+  {
+   "e": "fakes.installed",
+   "roots": [
+    "evil",
+    "loomy",
+    "loomy_usecases",
+    "xcontract",
+    "xtorch",
+    "xtorch_common",
+    "xtorch_extensions",
+    "xtorch_usecases",
+    "xusecases"
+   ]
+  },
+  {
+   "e": "load_raw_config",
+   "config_name": "sparse_detection_temporal_1v5r_loomy_trifocal",
+   "step": "EVALUATE_TORCH"
+  },
+  {
+   "e": "registry.get",
+   "key": "long"
+  },
+  {
+   "e": "omegaconf.from_dotlist",
+   "items": [
+    "loomy_data_config.use_local_dataset=True"
+   ]
+  },
+  {
+   "e": "omegaconf.merge",
+   "n": 1
+  },
+  {
+   "e": "config.finalize",
+   "config_name": "sparse_detection_temporal_1v5r_loomy_trifocal"
+  },
+  {
+   "e": "config.set",
+   "path": "loomy_data_config.batch_size_val",
+   "value": 1
+  },
+  {
+   "e": "config.set",
+   "path": "loomy_data_config.num_workers_val",
+   "value": 0
+  },
+  {
+   "e": "config.set",
+   "path": "loomy_data_config.dataset_split",
+   "value": 6
+  },
+  {
+   "e": "config.set",
+   "path": "eval_config.eval_onnx_model_file",
+   "value": null
+  },
+  {
+   "e": "config.set",
+   "path": "eval_config.qnn_backend",
+   "value": null
+  },
+  {
+   "e": "config.set",
+   "path": "eval_config.eval_torch_model",
+   "value": true
+  }
+ ]
+}

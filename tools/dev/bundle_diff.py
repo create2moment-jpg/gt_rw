@@ -49,6 +49,7 @@ class Volatile:
 VOLATILE: tuple[Volatile, ...] = (
     Volatile("manifest.json", "created", "wall-clock creation time of the writer (BundleWriter.created)"),
     Volatile("progress.json", "updated", "wall-clock time of the last progress write (live captures)"),
+    Volatile("head_inputs/head_inputs.json", "updated", "wall-clock time of the last write (--save-head-inputs)"),
     Volatile("frames.jsonl", "*.t", "wall-clock time of each frame line (live captures); lines are keyed by index"),
     Volatile("profile/**", None, "perf profiler output (timings, host, pid, absolute paths) of --profile captures"),
     Volatile("_env/**", None, "isolation scratch of run_capture (caches, tmp, cwd, timing.json with wall seconds): "

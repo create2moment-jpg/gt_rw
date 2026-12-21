@@ -1,0 +1,254 @@
+{
+ "scenario": "radar_filter_error",
+ "args": [
+  "--run_id",
+  "golden",
+  "--device",
+  "cpu",
+  "--out",
+  "<SCENARIO>/bundle",
+  "--no-images",
+  "--checkpoint",
+  "<WS>/artifacts/golden_fixtures/model.ckpt",
+  "--level",
+  "standard",
+  "--sequences",
+  "1",
+  "--max_frames",
+  "2",
+  "--radar-point-filter",
+  "bogus_column > 1"
+ ],
+ "exit": {
+  "code": 1,
+  "message": "--radar-point-filter: radar point filter: the point cloud has no bogus_column (columns: x, y, z, radial_velocity_over_ground, rcs, delta_t, device_role, device_model)"
+ },
+ "stdout_lines": [
+  "[summary] read 1 frames: kept 1, not selected 0, padded 0, beyond max_frames 0 | stop reason: failed | wall <t> s | 1/2 frames: recording rec_alpha had only 1 frames (short by 1 of --max_frames 2)"
+ ],
+ "stderr_lines": [
+  "WARNING: radar point filter 'bogus_column > 1': radar points are removed before the model, the scores are a what-if, not a reproduction"
+ ],
+ "events": [
+  {
+   "e": "fakes.installed",
+   "roots": [
+    "evil",
+    "loomy",
+    "loomy_usecases",
+    "xcontract",
+    "xtorch",
+    "xtorch_common",
+    "xtorch_extensions",
+    "xtorch_usecases",
+    "xusecases"
+   ]
+  },
+  {
+   "e": "load_raw_config",
+   "config_name": "sparse_detection_temporal_1v5r_loomy_trifocal",
+   "step": "EVALUATE_TORCH"
+  },
+  {
+   "e": "registry.get",
+   "key": "long"
+  },
+  {
+   "e": "omegaconf.from_dotlist",
+   "items": [
+    "loomy_data_config.use_local_dataset=True"
+   ]
+  },
+  {
+   "e": "omegaconf.merge",
+   "n": 1
+  },
+  {
+   "e": "config.finalize",
+   "config_name": "sparse_detection_temporal_1v5r_loomy_trifocal"
+  },
+  {
+   "e": "config.set",
+   "path": "loomy_data_config.batch_size_val",
+   "value": 1
+  },
+  {
+   "e": "config.set",
+   "path": "loomy_data_config.num_workers_val",
+   "value": 0
+  },
+  {
+   "e": "config.set",
+   "path": "loomy_data_config.dataset_split",
+   "value": 6
+  },
+  {
+   "e": "config.set",
+   "path": "eval_config.eval_onnx_model_file",
+   "value": null
+  },
+  {
+   "e": "config.set",
+   "path": "eval_config.qnn_backend",
+   "value": null
+  },
+  {
+   "e": "config.set",
+   "path": "eval_config.eval_torch_model",
+   "value": true
+  },
+  {
+   "e": "torch.set_float32_matmul_precision",
+   "value": "high"
+  },
+  {
+   "e": "torch.flag",
+   "name": "cudnn.benchmark",
+   "value": false
+  },
+  {
+   "e": "module.build",
+   "tasks": [
+    "sparse_detection",
+    "occupancy"
+   ],
+   "dont_build_metrics": true
+  },
+  {
+   "e": "checkpoint.load",
+   "map_location": "cpu"
+  },
+  {
+   "e": "checkpoint.apply_state_dict",
+   "options": null,
+   "keys": [
+    "model.backbone.weight",
+    "model.head.bias"
+   ]
+  },
+  {
+   "e": "module.to",
+   "device": "cpu"
+  },
+  {
+   "e": "eval",
+   "cls": "MultiModalUseCaseInferenceModule"
+  },
+  {
+   "e": "setattr",
+   "path": "backend.model.radar_voxelizer",
+   "cls": "RadarPypillarsVoxelizer",
+   "attr": "_create_valid_points_mask",
+   "value": "function"
+  },
+  {
+   "e": "register_hook",
+   "path": "backend.model.task_heads.sparse_detection._data_hook",
+   "cls": "MultiModalDataHook",
+   "kind": "forward",
+   "with_kwargs": false
+  },
+  {
+   "e": "register_hook",
+   "path": "backend.model.task_heads.sparse_detection._fusion_head",
+   "cls": "FusionHead",
+   "kind": "forward",
+   "with_kwargs": false
+  },
+  {
+   "e": "register_hook",
+   "path": "backend.model.task_heads.sparse_detection._radar_head",
+   "cls": "BevAuxiliaryHead",
+   "kind": "forward",
+   "with_kwargs": false
+  },
+  {
+   "e": "register_hook",
+   "path": "backend.model.task_heads.sparse_detection._fusion_head._memory_manager",
+   "cls": "MemoryManager",
+   "kind": "forward",
+   "with_kwargs": true
+  },
+  {
+   "e": "register_hook",
+   "path": "backend.model.task_heads.sparse_detection._fusion_head._position_rescaler",
+   "cls": "PositionRescaler",
+   "kind": "forward",
+   "with_kwargs": false
+  },
+  {
+   "e": "register_hook",
+   "path": "backend.model.task_heads.sparse_detection._fusion_head._transformer_decoder._layers.0._cross_attn",
+   "cls": "MultiModalAndLevelDeformableAttention",
+   "kind": "forward",
+   "with_kwargs": true
+  },
+  {
+   "e": "register_hook",
+   "path": "backend.model.task_heads.sparse_detection._camera_heads.0",
+   "cls": "FocalHead",
+   "kind": "forward",
+   "with_kwargs": false
+  },
+  {
+   "e": "register_hook",
+   "path": "backend.model.task_heads.sparse_detection._decoder",
+   "cls": "InferenceBoxDecoder",
+   "kind": "forward",
+   "with_kwargs": true
+  },
+  {
+   "e": "register_hook",
+   "path": "backend.model.radar_voxelizer",
+   "cls": "RadarPypillarsVoxelizer",
+   "kind": "pre",
+   "with_kwargs": false
+  },
+  {
+   "e": "torch.ctx",
+   "name": "inference_mode",
+   "enter": true,
+   "args": []
+  },
+  {
+   "e": "dm.create",
+   "kind": "loomy",
+   "batch_size_val": 1
+  },
+  {
+   "e": "dm.setup",
+   "stage": "predict"
+  },
+  {
+   "e": "dm.predict_dataloader",
+   "batch_size": 1,
+   "drop_last": true
+  },
+  {
+   "e": "on_before_batch_transfer",
+   "call": 1
+  },
+  {
+   "e": "transfer_batch_to_device",
+   "device": "cpu"
+  },
+  {
+   "e": "on_after_batch_transfer"
+  },
+  {
+   "e": "reset_temporal_state",
+   "mask": [
+    true
+   ]
+  },
+  {
+   "e": "torch.ctx",
+   "name": "inference_mode",
+   "enter": false
+  },
+  {
+   "e": "dm.teardown",
+   "stage": "predict"
+  }
+ ]
+}
