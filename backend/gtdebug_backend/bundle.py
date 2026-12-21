@@ -9,7 +9,7 @@ The core checks what every run has, whatever model wrote it. The rest is asked f
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from . import SCHEMA_NAME, SUPPORTED_SCHEMA_MAJOR
@@ -77,6 +77,7 @@ def namespaces() -> list[Bound]:
         if why:
             reg.report(plugin, f"{target} (fields)", why)
             continue
+        plugin.runtime.pop(f"{target} (fields)", None)       # an earlier clash is gone
         out.append(Bound(ns, plugin, target))
     missing = [i for i in V1 if i not in {b.ns.id for b in out}]
     if missing:
@@ -89,7 +90,7 @@ def _shape(ns: Any) -> str:
         return "expected an api.bundle.Namespace"
     if not isinstance(ns.id, str) or not ns.id or not isinstance(ns.version, str):
         return "id and version must be text"
-    if not isinstance(ns.owns, dict) or not set(ns.owns) <= set(PARTS) or not all(
+    if not isinstance(ns.owns, Mapping) or not set(ns.owns) <= set(PARTS) or not all(
             isinstance(v, tuple) and all(isinstance(p, str) and p for p in v) for v in ns.owns.values()):
         return f"owns must map {', '.join(PARTS)} to tuples of field paths"
     return ""
@@ -101,6 +102,8 @@ def _clash(ns: Namespace, have: list[Namespace], builtin: bool) -> str:
             return f"bundle namespace {ns.id!r} already exists"
         for part in PARTS:
             for path in ns.owns.get(part, ()):
+                if not builtin and any(claims(ns, part, p.removesuffix("*")) for p in h.owns.get(part, ())):
+                    return f"{part} field {path!r}: too broad, it covers fields of namespace {h.id!r}"
                 # built-in namespaces may split an object (detections.query is not det3d's); others may not take a part of one
                 if path in h.owns.get(part, ()) if builtin else claims(h, part, path.removesuffix("*")):
                     return f"{part} field {path!r} already belongs to namespace {h.id!r}"

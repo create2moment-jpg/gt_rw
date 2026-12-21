@@ -55,6 +55,7 @@ class Plugin:
     manifest: M.Manifest | None = None
     problems: list[str] = field(default_factory=list)       # found at discovery: the plugin never loads
     runtime: dict[str, str] = field(default_factory=dict)   # target -> why its import failed
+    logged: set[tuple[str, str]] = field(default_factory=set)   # (target, error) already written to the log
 
 
 def _setting(key: str, default: Any) -> Any:
@@ -359,7 +360,8 @@ class PluginRegistry:
     def report(plugin: Plugin, target: str, error: str) -> None:
         """Record that ``target`` of ``plugin`` is not usable: shown as the plugin's error."""
         text = _FILE_NOTE.sub("", error)
-        if plugin.runtime.get(target) != text:       # logged once per distinct error, not per request
+        if (target, text) not in plugin.logged and len(plugin.logged) < 100:      # once per distinct error, not per request
+            plugin.logged.add((target, text))
             log.warning("plugin %s: %s not loaded: %s", plugin.id, target, text)
         plugin.runtime[target] = text
 

@@ -200,6 +200,7 @@ NAMESPACE = Namespace(id="lanes", version="1.0.0", owns={"manifest": ("model.lan
 TWIN = Namespace(id="sq", version="1.0.0")
 THIEF = Namespace(id="thief", version="1.0.0", owns={"frame": ("gt",)})
 PART_THIEF = Namespace(id="thief", version="1.0.0", owns={"frame": ("detections.score",)})
+BROAD = Namespace(id="thief", version="1.0.0", owns={"manifest": ("model.*",)})
 TENSOR_THIEF = Namespace(id="thief", version="1.0.0", owns={"tensors": ("q.mine.*",)})
 NO_OWNS = Namespace(id="x", version="1.0.0", owns=None)
 LIST_OWNS = Namespace(id="x", version="1.0.0", owns={"manifest": None})
@@ -280,7 +281,7 @@ def test_a_view_of_a_plugin_sees_a_complete_run(tmp_path, plugin):
     assert write_run(tmp_path / "a", manifest()).view("reads") == (6, ["car", "ped"], 6)
 
 
-@pytest.mark.parametrize("plugin", [["TWIN"], ["THIEF"], ["PART_THIEF"], ["TENSOR_THIEF"], ["NO_OWNS"], ["LIST_OWNS"], ["LIST_ID"], ["CODE_THAT_IS_NOT_THERE"], ["check"]], indirect=True)
+@pytest.mark.parametrize("plugin", [["TWIN"], ["THIEF"], ["PART_THIEF"], ["BROAD"], ["TENSOR_THIEF"], ["NO_OWNS"], ["LIST_OWNS"], ["LIST_ID"], ["CODE_THAT_IS_NOT_THERE"], ["check"]], indirect=True)
 def test_a_namespace_that_clashes_is_not_used(tmp_path, plugin):
     reg, _ = plugin
     assert write_run(tmp_path / "a", manifest()).slots.num_slots == 6
