@@ -27,6 +27,16 @@ normal evaluation ──(B) prediction + GT sink, once per model run────
 
 (A) exists for bundles. (B), (D)-registry, (E), (F) and the real-data path of (A) are the work tracked here.
 
+## Concept (2026-12-21, start here)
+The scope grew from an evaluation platform to a shared **situation library** for model, data, label and release work.
+
+| File | Purpose |
+|---|---|
+| [concept/CONCEPT.md](concept/CONCEPT.md) | The idea, block diagrams, traps, stages, open questions |
+| [concept/OPTIMIZER.md](concept/OPTIMIZER.md) | Improvement finder: from a target to the few weak spots worth fixing |
+| [concept/VISION.md](concept/VISION.md) | One page for other teams |
+| [concept/PLAN_W47.md](concept/PLAN_W47.md) | Work items D0-D9; sets the order where it differs from ROADMAP.md |
+
 ## Navigate
 | File | Purpose |
 |---|---|
