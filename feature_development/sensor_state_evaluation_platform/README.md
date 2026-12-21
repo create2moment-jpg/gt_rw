@@ -35,7 +35,7 @@ The scope grew from an evaluation platform to a shared **situation library** for
 | [MODULE_REQUIREMENTS.md](MODULE_REQUIREMENTS.md) | **Requirements** (agreed): self-contained module, three hosts |
 | [Design](../../modules/sensor_state/docs/DESIGN.md) | **Design:** building blocks, config files, patterns, how to extend |
 | [BIG_PICTURE.md](BIG_PICTURE.md) | **Start here:** all systems, the 19 interfaces, ideas and where they plug in, parked challenges |
-| [AGENTS_AND_SKILLS.md](AGENTS_AND_SKILLS.md) | **Agents and skills** for Copilot and Claude Code: roles, procedures, contracts |
+| [Agents and skills](../../docs/runbooks/AGENTS_AND_SKILLS.md) | **Agents and skills** for all of gt_rw (Copilot and Claude Code), incl. the sensor_state skills |
 | [IMPLEMENTATION_CARDS.md](IMPLEMENTATION_CARDS.md) | **Cards for Copilot:** who does what (Opus / Copilot / review), phases S0-S5, acceptance per card |
 | [W36_TO_W47.md](W36_TO_W47.md) | **W36 to W47, item by item:** nothing of W36 is lost |
 | [MODULE_INTERFACE.md](MODULE_INTERFACE.md) | **Interface** (draft for review): tables, keys, questions, command line, readers |

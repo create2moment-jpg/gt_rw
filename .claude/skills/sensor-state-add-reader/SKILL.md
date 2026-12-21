@@ -23,4 +23,4 @@ description: Add a dataset reader or a prediction reader to sensor_state as a pl
 2. Implement the port (see the ports module and an existing reader). Keep file access inside the reader package.
 3. Tests: the common reader tests must pass unchanged; a small fixture written with the source's own schema (no real data in git); a privacy test with planted personal values.
 4. Copy test: the package's tests pass when it is copied alone next to the core package.
-5. Run `sensor-state-verify`.
+5. Run `gtrw-verify`.

@@ -74,6 +74,8 @@ commit and keeps every suite green. Order matters: H3 last, so it documents the 
 
 ## H3. Agent instructions for the target
 
+> 2026-12-21 (feature branch `feature/sensor-state-platform`): agents and skills for the whole workbench added ([docs/runbooks/AGENTS_AND_SKILLS.md](../docs/runbooks/AGENTS_AND_SKILLS.md)); the points below still apply to `AGENTS.md` itself.
+
 **Update `AGENTS.md` and `.github/copilot-instructions.md`**
 1. **Module map:** one line per feature package (backend package, frontend tab, `features/*.md` page, the setting that switches it on). This covers everything added since 2026-12-18: layouts, gadgets, storage, mf_bridge, negative_effects, profiling / bench, AEB overnight, surround.
 2. **Linux commands:** start the backend (`run_backend.py --port 8765`), `tools/dev/check.py`, the frontend runner URL, the `commands/*.sh` used most.

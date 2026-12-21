@@ -26,4 +26,4 @@ description: Add or change a fact group of the sensor_state module (one Python f
 - Synthetic scene with values calculated by hand, including the unknown cases.
 - Real sample (when available): counts plausible, share of unknown per column reported.
 - Trust level A only after 20 real cases checked by eye; write the list into the status note.
-- Run `sensor-state-verify`.
+- Run `gtrw-verify`.

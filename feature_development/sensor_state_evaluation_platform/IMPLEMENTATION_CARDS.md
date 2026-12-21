@@ -23,7 +23,7 @@ or vehicle number anywhere; no machine paths; supplier names only in the supplie
 | S0.1 | Part 1: facts from Loomy and synthetic data, config layers, CLI | MODULE_INTERFACE §4, DESIGN §2-5 | ✅ `86d39ef` |
 | S0.2 | Configurable storage, review fixes | DESIGN §5a | ✅ WIP `5c5ed94` |
 | S0.3 | **Part 1b:** layout per (fact group, recording), resume, workers, 128-bit keys with label set and clock, `compute(ctx)`, level registry, spine in the core, separate versions, plug-in API + Loomy plug-in package, CLI contract (`capabilities`, `--result-file`, JSON Schemas) | DR-01 to DR-07, DR-14, DR-16 to DR-18 | 🟡 |
-| S0.4 | Module agent instructions (`modules/sensor_state/AGENTS.md`) and the agents and skills ([AGENTS_AND_SKILLS.md](AGENTS_AND_SKILLS.md)) updated to the final names of S0.3 | this page | 🟡 agents and skills written; names after S0.3 |
+| S0.4 | Module agent instructions (`modules/sensor_state/AGENTS.md`) and the agents and skills ([agents and skills](../../docs/runbooks/AGENTS_AND_SKILLS.md)) updated to the final names of S0.3 | this page | 🟡 agents and skills written; names after S0.3 |
 
 ## Phase S1: the facts of version 1
 
@@ -85,6 +85,6 @@ or vehicle number anywhere; no machine paths; supplier names only in the supplie
 
 ## What Copilot gets with every card
 1. The card, and the documents it names as spec.
-2. `modules/sensor_state/AGENTS.md` (S0.4) and the agent `sensor-state-implementer` with its skills: rules, danger zones, how to run tests.
+2. `modules/sensor_state/AGENTS.md` (S0.4) and the agent `gtrw-implementer` with its skills (`gtrw-implement-card`, `gtrw-verify`, `sensor-state-*`): rules, danger zones, how to run tests.
 3. Executable contracts: the architecture test, JSON Schemas, contract tests, the synthetic reader with hand-calculated scenes. **When prose and a test disagree,
    the test wins; when a test seems wrong, ask instead of changing it.**

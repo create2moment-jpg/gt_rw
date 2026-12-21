@@ -188,3 +188,6 @@ assertion, adding a retry or a skip: find the race.
 - "From `docs/ground_truth/11_findings.md`, list the confirmed findings that affect GT recall and write the change set for the two cheapest fixes."
 - "Given an FP detection id from a workbench session export, explain which evidence supports each hypothesis and what capture would disambiguate them."
 - "Using `docs/sensors/radar.md` and the radar fields in the data, suggest radar preprocessing for 1v5r that reduces ghost FPs, with the workbench statistic that would measure it."
+
+## 8. Agents and skills
+Roles (`.github/agents/*.agent.md` for Copilot, `.claude/agents/` for Claude Code) and step-by-step procedures (`.claude/skills/*/SKILL.md`, read by both) for the work in this file: cards, checks, plugins, capture changes, GPU fix rounds, flaky tests, reference change sets, model questions, decision records, and the `sensor_state` module. Overview and rules for keeping them current: [docs/runbooks/AGENTS_AND_SKILLS.md](docs/runbooks/AGENTS_AND_SKILLS.md). This file stays the source of truth; a skill only points to it.
