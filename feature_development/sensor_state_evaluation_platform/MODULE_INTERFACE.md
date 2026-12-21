@@ -354,7 +354,7 @@ reported objects with missing facts as unknown). This tests the design, not real
 |---|---|
 | **Dataset reader** | `describe()` name, version, sensors · `recordings()` · `frames(recording)` with all time stamps · `labels(frame)` boxes and ignore regions, **nothing removed** · `ego(frame)` · `points(frame, sensor)` with named columns and units, or "sensor missing" · `calibration(recording)` · `metadata(recording)` without personal data |
 | **Prediction reader** | `describe()` run entry with all known limits · `frames()` sequence and time of every evaluated frame, **also empty ones** · `boxes(frame)` |
-| **Fact** | description file (requirements section 5) + one function: one recording in, one row per object out. A row that is missing counts as `not_computed` |
+| **Fact** | one Python file: description + one function (design: `modules/sensor_state/docs/DESIGN.md`, section 4): one recording in, one row per object out. A row that is missing counts as `not_computed` |
 
 Readers in version 1: `loomy`, `synthetic`, `project_parquet`, `gt_rw_bundle`.
 

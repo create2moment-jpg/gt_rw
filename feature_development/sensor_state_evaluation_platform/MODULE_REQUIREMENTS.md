@@ -72,6 +72,8 @@ A result computed in one host can be opened in the others without conversion.
 | M-13 | Reader interface for datasets: recordings, frames, objects, ego motion, points, calibration, metadata | MUST | two readers pass the same test set: Loomy and synthetic |
 | M-14 | Reader interface for predictions: the project's Parquet files and gt_rw runs | MUST | same model through both ways gives the same matches |
 | M-15 | A new fact is one file: description + function; no change in the core | MUST | example fact added in a test |
+| M-15a | Settings in checked TOML files with layers: default, profile, own file, command line; the effective config is stored with the result (owner 2026-12-21) | MUST | misspelled key is refused; changed setting recomputes only what depends on it |
+| M-15b | Design with documented patterns and diagrams; dependencies point only towards the core (owner 2026-12-21) | MUST | `modules/sensor_state/docs/DESIGN.md`; import test |
 | M-16 | A new question is one file with the six slots; no code | MUST | the 10 starter questions |
 | M-17 | Schema rules: adding is a small version step, changing or removing a big one; an unknown big version is refused with a clear message | MUST | tests with old and too new files |
 | M-18 | Host adapters contain no calculation, only start, read, show | MUST | review |
