@@ -268,6 +268,8 @@ So the gap is **real data, a ranked summary and tested causes**, not another met
 
   - Keep to SQL that both DuckDB and Databricks understand, and test the question catalogue on both.
 
+**Start here:** [ERROR_BUDGET.md](ERROR_BUDGET.md) on one saved 1v5r run, with the code that exists today. The GT model can follow in parallel with the same steps.
+
 **Order.** Start with the dumps from the existing recompute; Azure (D1 route B) is an option for the full set. No code during the restructuring. After the restructuring: D2 relation-to-ego columns -> D3a with 5 questions -> D3 / D3b -> remaining D2 columns -> D4. D7 follows once
 two releases have been answered; D8 step 3 comes last. New code goes in as plug-ins on `evidence/`.
 
