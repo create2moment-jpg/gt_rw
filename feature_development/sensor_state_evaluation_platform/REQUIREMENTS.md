@@ -1,6 +1,6 @@
 # Requirements and status
 
-> 2026-12-21: the platform becomes a self-contained module. New requirements and the mapping of R-01 to R-08: [MODULE_REQUIREMENTS.md](MODULE_REQUIREMENTS.md) (draft).
+> 2026-12-21: the platform becomes a self-contained module. New requirements and the mapping of R-01 to R-08: [MODULE_REQUIREMENTS.md](MODULE_REQUIREMENTS.md) (agreed).
 
 Status vocabulary: see `../README.md`. "Synthetic" = verified on synthetic bundles only. Evidence paths are relative to
 the workspace root. Last reviewed: 2026-12-12 (by reading code and docs; **tests were not re-run in this review**).

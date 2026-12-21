@@ -268,7 +268,7 @@ So the gap is **real data, a ranked summary and tested causes**, not another met
 
   - Keep to SQL that both DuckDB and Databricks understand, and test the question catalogue on both.
 
-**Requirements before code (owner 2026-12-21):** [../MODULE_REQUIREMENTS.md](../MODULE_REQUIREMENTS.md), to be signed off first.
+**Requirements before code (owner 2026-12-21):** [../MODULE_REQUIREMENTS.md](../MODULE_REQUIREMENTS.md) (agreed), [../MODULE_INTERFACE.md](../MODULE_INTERFACE.md) (in review).
 **Framework first (owner 2026-12-21):** [FRAMEWORK.md](FRAMEWORK.md) sets the design and the order of its parts; fixing single model issues comes later.
 **Foundation (D2):** [STATE_METADATA.md](STATE_METADATA.md), steps M0-M5; properties in [SENSOR_STATE_CATALOGUE.md](SENSOR_STATE_CATALOGUE.md).
 **First real question:** [ERROR_BUDGET.md](ERROR_BUDGET.md) on one saved 1v5r run, with the code that exists today. The GT model can follow in parallel with the same steps.

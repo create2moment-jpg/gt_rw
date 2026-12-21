@@ -1,6 +1,6 @@
 # Requirements: sensor state as a self-contained module
 
-**Status:** draft 1 for owner review (2026-12-21). **No implementation before sign-off** (section 9). Working name of the module: `sensor_state`.
+**Status:** proposals S-1 to S-6 **agreed by the owner on 2026-12-21**. Next: review of the interface, [MODULE_INTERFACE.md](MODULE_INTERFACE.md); no implementation before that. Working name of the module: `sensor_state`.
 Reasons and background: [concept/FRAMEWORK.md](concept/FRAMEWORK.md). This file replaces the *home* of the platform from 2026-12-12 (inside gt_rw's `evidence/`,
 design/ARCHITECTURE.md section 8). The requirements R-01 to R-08 in [REQUIREMENTS.md](REQUIREMENTS.md) stay valid; section 8 maps them.
 
@@ -83,7 +83,7 @@ A result computed in one host can be opened in the others without conversion.
 | M-20 | Stable keys: recording (`split_hash`) + time + track, equal in all hosts and runs | MUST | two builds, same keys |
 | M-21 | Label, camera and prediction times are linked by a frame table, never by equal numbers. *Real sample: camera and label are up to 13 ms apart* | MUST | all 20 sample frames linked |
 | M-22 | "Unknown" is stored as unknown, never as 0 or "no"; every answer shows the unknown share | MUST | test with a missing sensor |
-| M-23 | All labels are kept, also outside the model range, with a flag; filtering happens in the question. *Sample: 52 of 237 are outside* | MUST | 237 objects in the table |
+| M-23 | All labels are kept, also outside the model range; the range belongs to the run (`not_supported`), other filters to the question. *Sample: 52 of 237 are outside* | MUST | 237 objects in the table |
 | M-24 | Every fact has unit, level, source, version, trust level and unknown rule | MUST | schema test |
 | M-25 | Facts are stored once per dataset version; a new model or fact recomputes only itself | MUST | second build does nothing |
 | M-26 | Every run records its limits: score limit, maximum boxes, range, settings, parent run | MUST | manifest; unknown limits are shown |
@@ -96,6 +96,7 @@ A result computed in one host can be opened in the others without conversion.
 | ID | Requirement | Level | Check |
 |---|---|---|---|
 | M-30 | Sensor state step 1: radar points as counted and **moved with the object**, scans, radars, age, signal to noise, track speed, seen by, time offsets | MUST | same numbers as the trial (237 objects) |
+| M-30a | Lane, direction and path of each object. *Moved into version 1 on 2026-12-21: 7 of the 10 starter questions need them* | MUST | 20 scenes checked by eye |
 | M-31 | Recording metadata from Loomy joined to every object | MUST | "at night in rain" works |
 | M-32 | Several matching rules per run, strict and relaxed | MUST | error budget table |
 | M-33 | Six-slot questions with count, uncertainty by recording, unknown share, example scenes | MUST | 10 starter questions |
@@ -115,7 +116,8 @@ A result computed in one host can be opened in the others without conversion.
 | M-45 | An error in one fact or recording is reported and does not stop the rest | MUST | test |
 | M-46 | Text queries are read-only with a time and row limit | MUST | test |
 
-## 5. Interfaces in short (draft)
+## 5. Interfaces in short
+Details and final names: [MODULE_INTERFACE.md](MODULE_INTERFACE.md). It wins where the two differ.
 
 **Command line.** Every command supports `--json`. Exit codes: 0 done, 1 finished with reported problems, 2 wrong use or input, 3 version does not fit.
 
@@ -193,7 +195,7 @@ Starting another program from gt_rw needed a decision record for MF (0010). This
 | R-07 shared service | later, on top of M-10 |
 | R-08 move a metric into the standard evaluation | M-16 file + M-35 |
 
-## 9. Decisions needed for sign-off
+## 9. Decisions (all proposals agreed, 2026-12-21)
 
 | # | Question | Proposal |
 |---|---|---|

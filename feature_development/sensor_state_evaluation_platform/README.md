@@ -32,7 +32,8 @@ The scope grew from an evaluation platform to a shared **situation library** for
 
 | File | Purpose |
 |---|---|
-| [MODULE_REQUIREMENTS.md](MODULE_REQUIREMENTS.md) | **Requirements for sign-off:** self-contained module, interfaces, three hosts |
+| [MODULE_REQUIREMENTS.md](MODULE_REQUIREMENTS.md) | **Requirements** (agreed): self-contained module, three hosts |
+| [MODULE_INTERFACE.md](MODULE_INTERFACE.md) | **Interface** (draft for review): tables, keys, questions, command line, readers |
 | [concept/FRAMEWORK.md](concept/FRAMEWORK.md) | **Main design:** six slots, nine parts, stress test with 24 questions, order |
 | [concept/STATE_METADATA.md](concept/STATE_METADATA.md) | **Foundation:** Loomy metadata joined with the sensor state |
 | [concept/METADATA_CATALOGUE.md](concept/METADATA_CATALOGUE.md) | All metadata found in the code: map, weather, driver, scenarios, labels |
