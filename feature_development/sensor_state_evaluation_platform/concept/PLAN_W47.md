@@ -269,6 +269,7 @@ So the gap is **real data, a ranked summary and tested causes**, not another met
   - Keep to SQL that both DuckDB and Databricks understand, and test the question catalogue on both.
 
 **Framework first (owner 2026-12-21):** [FRAMEWORK.md](FRAMEWORK.md) sets the design and the order of its parts; fixing single model issues comes later.
+**Foundation (D2):** [STATE_METADATA.md](STATE_METADATA.md), steps M0-M5.
 **First real question:** [ERROR_BUDGET.md](ERROR_BUDGET.md) on one saved 1v5r run, with the code that exists today. The GT model can follow in parallel with the same steps.
 
 **Order.** Start with the dumps from the existing recompute; Azure (D1 route B) is an option for the full set. No code during the restructuring. After the restructuring: D2 relation-to-ego columns -> D3a with 5 questions -> D3 / D3b -> remaining D2 columns -> D4. D7 follows once

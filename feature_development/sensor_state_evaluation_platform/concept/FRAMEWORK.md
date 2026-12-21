@@ -67,7 +67,7 @@ Checked by reading today's tables and code in gt_rw; only 1, 2, 3 and 5 were act
 |---|---|---|
 | **P1 Honest unknown** | "No data" is never counted as "no". Every answer shows its share of unknown | 21, all |
 | **P2 Stable keys** | recording + time + track, the same in every dataset and run. Today `obj_key` is a running number | all, 19, 20 |
-| **P3 Add-on facts** | a new fact is an extra table with version and source, nothing else is rebuilt | 5-10 |
+| **P3 Add-on facts** ([STATE_METADATA.md](STATE_METADATA.md)) | a new fact is an extra table with version and source, nothing else is rebuilt | 5-10 |
 | **P4 Rule sets** | many rules in one pass, including all scores for curves; other shapes bring their own distance | 13, 22, 23 |
 | **P5 Derived runs** | a run knows its parent and what was changed: edited predictions, no radar, new training | 14-16, 19, 24 |
 | **P6 Things over time and in pairs** | events and relations as further tables | 11, 12 |
