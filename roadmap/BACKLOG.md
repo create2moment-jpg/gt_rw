@@ -67,29 +67,29 @@ below).
 
 **Hardening pass before the move (best done with Opus; step-by-step plan: [HANDOVER_PLAN.md](HANDOVER_PLAN.md))**
 
-**H1. Overview ResizeObserver leak (Now #4) ⬜**
+**H1. Overview ResizeObserver leak (Now #4) ✅ (2026-12-21; other tabs: PLUGIN_MIGRATION_PLAN P1.6)**
 - A real leak in a tab used every day.
 - It is small, but a subtle lifecycle fix.
 
-**H2. Flaky tests ⬜**
+**H2. Flaky tests ✅ (2026-12-21: hang watchdog reproduced and fixed in the test (CPython 3.13 async-exception window at a `with` body's back-jump; product code that spins in a bare loop inside a deadline scope could in theory hit it too); AEB argv race pinned (run id / seed from `date`); mf_bridge not reproduced, env handling hardened; update_ext background fetch thread joined between tests)**
 - The three tests:
   - `test_hardware_guard` (hang watchdog under load);
   - `test_aeb_isolation` (a one-second argv race);
   - `test_mf_bridge_setup::test_setup_posts_are_gated` (failed once in the full run on 2026-12-20, then passed alone).
 - **Why it matters for Copilot:** a weaker agent "fixes" flaky tests by loosening them.
 
-**H3. Agent instructions for the target ⬜**
+**H3. Agent instructions for the target ✅ (2026-12-21: module map, product rules, danger zones in AGENTS.md §5)**
 - Bring `AGENTS.md` / `copilot-instructions.md` up to date with:
   - a module map, one line per feature package with its `features/*.md` page;
   - the Linux commands: run the backend, the test suites, and the frontend runner URL;
   - the danger-zone list below, with "ask before changing" rules;
   - the rule that a feature is a switchable package, off by default (`keep-workbench-modular`).
 
-**H4. One local quality gate ⬜**
+**H4. One local quality gate ✅ (2026-12-21: `check.py` runs the frontend suite in headless Chrome / Edge)**
 - `tools/dev/check.py` (or a `make check`) runs ruff, pyrefly, all pytest suites one by one, and the frontend runner in headless Chrome.
 - One command that Copilot must run green before a commit: this stands in for the missing CI (PR5).
 
-**H5. Optional: split the two largest files ⬜**
+**H5. Optional: split the two largest files ➡ replaced by the plugin migration (decision 0013; PLUGIN_MIGRATION_PLAN phases 5-6)**
 - `run_capture.py` and `launcher.py`, so that Copilot edits touch smaller units.
 - Only with the existing tests as the safety net; skip if time is short.
 
@@ -131,7 +131,7 @@ below).
   - Frame switching takes under 100 ms warm.
   - Backend memory stays bounded (LRU caches capped).
 
-### 4. Overview leaks ResizeObservers ⬜ (found 2026-12-20 in the Gadgets review)
+### 4. Overview leaks ResizeObservers ✅ (2026-12-21, H1) (found 2026-12-20 in the Gadgets review)
 - **Where:** `components/charts.js:423` via `tabs/overview.js:192/229/245`: 3 observers per visit are never disconnected (live 5 → 29 → 41 after ~40 tab switches).
 - **Acceptance:** observer count stays flat over 50 Overview visits; chart `destroy` disconnects; a frontend test pins it.
 
@@ -460,12 +460,12 @@ Ordered by priority: an item lower down is not worth much until the ones above i
   - A dependency licence audit: every runtime dependency's licence listed, and an SBOM.
 - **Not legal advice:** get the employer's answer before anything is shown to an outside party.
 
-### PR2. Free of internal names and code ⬜
+### PR2. Free of internal names and code ⬜ (design: decision 0013, docs/architecture/PRODUCT_ARCHITECTURE.md; plan: PLUGIN_MIGRATION_PLAN.md)
 - **Acceptance:**
   - No internal product, project or company names, internal paths, bookmarks, recording names or vehicle identifiers anywhere in code, docs, tests, screenshots or git history. This needs a scrubbed history, or a fresh repository.
   - The reference-specific adapters (capture hooks, the Loomy loaders, 1v5r configs, the Model Forensic bridge) move to a private plug-in that is not part of the product.
 
-### PR3. Model and dataset adapter SDK ⬜
+### PR3. Model and dataset adapter SDK ⬜ (the plugin API of decision 0013; public proof = PLUGIN_MIGRATION_PLAN P8.1)
 - **Why:** today the workbench only works with one internal model family and one internal data stack. A customer must be able to plug in their own.
 - **Acceptance:**
   - A documented, versioned adapter API for query-based detectors, using PyTorch forward hooks, with no edits to the customer's model code:

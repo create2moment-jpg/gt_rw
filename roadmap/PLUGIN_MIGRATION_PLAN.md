@@ -1,0 +1,218 @@
+# Plugin migration plan (decision 0013)
+
+Design: [docs/architecture/PRODUCT_ARCHITECTURE.md](../docs/architecture/PRODUCT_ARCHITECTURE.md). Each card is one
+reviewable change (one commit or a short series), keeps every suite green (`tools/dev/check.py`) and changes no behaviour
+unless the card says so.
+
+**Who does what**
+- **Copilot**: cards marked `Copilot`. The card is the spec; follow it, add the listed tests, run `check.py`.
+- **Copilot + review**: Copilot implements; a stronger model or the owner reviews the diff line by line before merge.
+- **Opus**: design-heavy work and danger zones 1, 2 and 4 (AGENTS.md §5 "Danger zones"); Copilot may prepare, not
+  merge. Zone 3 (jobs, caches) may be Copilot + review, with the load tests listed in the card.
+- Capture cards (zone 1) need the **bit-identity check** (P0.4): the same CPU synthetic capture before and after gives
+  identical frame JSON and tensor blobs (`tools/dev/bundle_diff.py`, volatile fields allowlisted). `compare_bundles`
+  (detections within tolerances) is only for the A6000 GPU comparison: same `kept` count and detections.
+
+**Order:** phases run in order; cards inside a phase are independent unless "after" says otherwise.
+
+## Phase 0: guardrails (no behaviour change)
+
+### P0.1 Layer contract test · Copilot
+- Add `tests/backend/test_layers.py`: an AST import scan (like `test_aeb_isolation.py`) with a table
+  `{module prefix: allowed import prefixes}` for today's code, and an **allowlist of the known violations** listed in
+  PRODUCT_ARCHITECTURE §1 (each with the card that removes it). New violations fail; removing one requires deleting its
+  allowlist entry (the test fails on stale entries).
+- Acceptance: test passes; adding `import gtdebug_backend.explain` to `guard/limits.py` makes it fail.
+
+### P0.2 Supplier denylist scan · Copilot
+- `tools/dev/supplier_scan.py` (stdlib): scans tracked files for supplier import names (`xtorch`, `xcontract`, `loomy`,
+  `evil`, `xusecases`, `azure_tools`), config-name patterns (`sparse_detection_temporal_`), and fragments from a
+  git-ignored local list (`config/supplier_terms.local.txt`, for internal names that must not be committed even in the
+  scanner). Output: counts per top-level folder, JSON report. `check.py --supplier-report` prints it; it does **not**
+  fail yet (it fails per folder once that folder is clean: `--enforce backend/gtdebug_backend/kernel`).
+- Acceptance: unit test with a temp tree; report on the repo matches the inventory order of magnitude.
+
+### P0.3 Plugin API package skeleton · Opus
+- `backend/gtdebug_backend/api/` (L0): `errors.py` (move `store`'s error types here, re-export from `store` for
+  compatibility), `capabilities.py` (the token list from `profile.py` and `studies/core.REQUIREMENTS`), `protocols.py`
+  (only the Protocols the next cards need; the rest of §4.2 arrive with their cards), `PLUGIN_API_VERSION = (1, 0)`.
+- Acceptance: no behaviour change; `resources/api`, `settings/api`, `guard/*`, `jobs/core` import errors from `api`
+  (removes 4 allowlist entries of P0.1).
+
+### P0.4 Exact bundle diff · Opus
+- `tools/dev/bundle_diff.py` (stdlib): compares two bundles completely: manifest, every frame JSON, every tensor blob
+  and index (bytes and dtype/shape), images by hash; an explicit allowlist of volatile fields (timing, perf, created,
+  host, pid, paths) with a reason each. Exit 1 on any other difference, listing the first N per kind.
+- Acceptance: two captures of the same synthetic run are identical; changing one tensor value, one detection or one
+  frame field is reported. This is the gate for P3.2 and every P5 card.
+
+### P0.5 Contract test kit · Opus
+- `gtdebug_backend/api/testing.py` and `adapters/capture/gtdebug_capture/api_testing.py`: reusable pytest checks per
+  Protocol (`DataSourceContract`, `TapContract` incl. detach bit-identity, `InterventionContract` incl. uninstall
+  bit-identity, `FieldCatalogContract`). Grown card by card as each Protocol is introduced.
+
+## Phase 1: untangle the core (no behaviour change)
+
+### P1.1 `run_has_gt` & co. into the task layer seam · Copilot
+- Move `run_has_gt`, `NO_GT_LABEL`, `declares_no_gt` from `explain/common.py` to a new `det3d_common.py` (future
+  `task.det3d`); `explain.common` re-exports. `analysis.py`, `summary.py` import the new module.
+- Acceptance: allowlist entries removed; backend suite green.
+
+### P1.2 Warm-up hook instead of `guard`/`persist` → `sensors.warm` · Copilot + review (zone 3)
+- Kernel gets `resources/hooks.py`: `register_warmer(name, fn)`. `sensors/warm.py` registers at **module import**
+  (server.py already imports it eagerly), not when its extension is first used. `guard` and `resources/persist.py`
+  dispatch through the registry **at call time**, never by binding the function at guard start.
+- Acceptance: same warm behaviour (existing tests); a test that guard memory pressure reaches the warmer right after
+  boot without any player request; two allowlist entries removed.
+
+### P1.3 Break `sensors ↔ diagnostics` cycle · Copilot + review
+- Diagnostics checks for sensors move into `sensors/checks.py` and are contributed through a `DIAGNOSTIC_CHECKS` list;
+  `diagnostics` iterates contributions. `sensors/health.py` stops importing `diagnostics.checks` (move the shared
+  dataclass to `api`).
+- Acceptance: identical diagnostics output on the synthetic runs (snapshot test), cycle gone.
+
+### P1.4 Job kinds and studies by contribution · Copilot + review (zone 3)
+- `jobs/kinds.py` keeps the kernel kinds; domain kinds move next to their packages as `JOB_KINDS` lists, collected by a
+  registry (static list of providers for now; P2 replaces it with discovery). Same for `studies` registration.
+- Acceptance: same job keys (content-key test), AEB isolation test without the `jobs/kinds` exception.
+
+### P1.5 Class lists to settings · Copilot
+- `aeb/params.py:65-66` and `negative_effects/scan.py:25` read class groups from settings `det3d.class_groups`
+  (default = today's tuples). Settings page shows them.
+- Acceptance: defaults reproduce today's results (existing tests); overriding changes them (new test).
+
+### P1.6 Remaining chart `destroy()` wiring · Copilot (handover leftover from H1)
+- The 13 tabs/components that call `createChart` without destroying (attention, queries, tracking, microscope,
+  learnedVsTracked, evidence, ext tabs): keep the charts and destroy on re-render and `unmount`, as Overview does.
+- Acceptance: a counting-ResizeObserver test per tab family (pattern: `tests/frontend/test_chart_lifecycle.js`).
+
+## Phase 2: plugin registry and discovery
+
+### P2.1 Manifest loader · Opus
+- `kernel/plugins.py`: parse `plugin.toml` (tomllib), validate (id pattern, kind, API range, `module:attr` targets
+  inside the package), dependency graph (cycles, missing), lazy import with fault isolation, `available()` with errors.
+  Sources: entry points `gtwb.plugins` + `plugins.local_dir` setting.
+- Acceptance: unit tests for every validation error; a broken plugin is listed with its error and the others load.
+
+### P2.1b Frontend plugin assets · Opus (zone 2: HTTP shell)
+- `/plugins/<id>/static/<path>` route per PRODUCT_ARCHITECTURE §4.4 (enabled plugin only, containment, no symlinks
+  out, fixed MIME types, nosniff, cache-busting); `ctx.api_version`. Tests for traversal, unknown plugin, disabled
+  plugin, wrong extension. Before P2.2.
+
+### P2.2 Built-in plugins as manifests · Copilot + review
+- One `plugin.toml` per existing extension package (22), mapping today's `NAME/handle/SETTINGS/...`. `EXTENSIONS`,
+  `DECLARING_MODULES`, the static `TABS` and gadget lists are generated from the registry (keep them as a fallback for
+  one release behind a setting `plugins.discovery = true`).
+- Acceptance: `/api/ext` and the tab bar list the same items as before (snapshot test); disabling a plugin in settings
+  hides its tab and routes (404) without errors elsewhere.
+
+### P2.3 Capability gating as data · Copilot
+- Tabs and studies declare `needs`; `profile.tabGate` switch replaced by `needs ⊆ run.capabilities`; hidden items
+  show the missing capability.
+- Acceptance: same visibility on the synthetic GT / 1v5r / no-GT runs (frontend tests).
+
+## Phase 3: configurator
+
+### P3.1 `plugin` and `solution` settings layers · Opus
+- Includes `locked = "site|user"` declarations for security and host settings (bind host, update source, launcher
+  and guard limits, bridge switches): a plugin default or solution file setting one is a validation problem (test).
+- `settings/registry.py` `LAYERS = ("default", "plugin", "solution", "hardware", "repo", "user", "env", "run")`;
+  `defaults.toml` per plugin (validated against its declarations, own keys only); solution TOML loader (any key,
+  unknown keys are errors with suggestions); `effective()` returns value + source layer.
+- Acceptance: precedence tests; a typo in a solution file is a GUI-visible problem with a fix.
+
+### P3.2 Effective config in every run · Opus (zone 1: capture side)
+- Run Control resolves the effective config and passes a snapshot file (JSON + hash) to capture as one argument;
+  capture never imports the settings registry. Capture writes `manifest.source.config = {solution, plugins: {id: version}, hash, values}`; Compare warns when
+  hashes differ and lists the differing keys (generalises the radar-filter warning).
+- Acceptance: old bundles without the field still load; warning test.
+
+### P3.3 Solution page · Copilot
+- Kernel feature tab: active solution, plugins (status, version, origin, errors), effective config by plugin with
+  source layer, problems with fix buttons, "save as user solution".
+- Acceptance: frontend tests; every `Problem` without a fix fails a unit test.
+
+## Phase 4: schema namespaces (zone 4)
+
+### P4.1 Namespace declarations · Opus
+- Each domain plugin declares `legacy_paths` (today's field paths it owns); the store validates core only and asks
+  namespaces to validate theirs (`store.py:298-305` → `sq`). No byte change.
+- Acceptance: every synthetic fixture and one archived real bundle per schema minor (1.0-1.5) load with identical API
+  output (snapshot); new compatibility test pinned in `tests/backend/test_schema_compat.py`.
+
+### P4.2 Freeze v1 · Opus
+- `schemas/README.md` rewritten as core + namespaces; the 1v5r-only fields (`label_stream`, radar-proposal parking,
+  `fov_metric_ranges_deg`) documented under `integ.ref`.
+
+## Phase 5: capture kernel and integration interfaces (zone 1, the big one)
+
+### P5.1 Capture Protocols · Opus
+- `adapters/capture/gtdebug_capture/api.py` with §4.3's Protocols and neutral types (`Box3D`, `CameraFrame`,
+  `EgoMotion`, `PointCloud`, `FrameKey`, `HookPoint`).
+
+### P5.2 Wrap, don't move: `integ_ref` implementations in place · Opus
+- `adapters/capture/gtdebug_capture/integ_ref/` implements `ModelRuntime` (from `build_config`, `load_weights`,
+  `build_inference_module`), `DataSource`s (Loomy `iterate_batches`, `scene_source`, `mirror`), `BatchAdapter`
+  (`extract_gt`, `cameras.py`, `egomotion.py`), `HookBinding` (the isinstance / submodule lookups of `hooks.py`).
+  `run_capture.main` calls them through the Protocols; the functions themselves are unchanged.
+- Acceptance: bit-identity on all synthetic capture tests; on the A6000 the same `kept`/detections for one Loomy and
+  one scene run.
+
+### P5.3 Taps and interventions · Opus
+- `hooks.py` splits into the generic hook manager (kernel), `SparseQueryTap` (family) and the binding (integ_ref).
+  Radar frames and the radar point filter become `Intervention`s (`sensor.radar` + binding point `RADAR_VALID_MASK`).
+  `explain/{dn,scoring}` call the family `ScoreDecoder`, implemented in integ_ref with the private supplier function.
+- Acceptance: bit-identity; explain validation (`adapters/capture/EXPLAIN_VALIDATION.md`) unchanged.
+
+### P5.4 Live server on the same interfaces · Opus
+- `gtdebug_live.model_engine` / `head_replay` use `ModelRuntime`, `DataSource`, taps; no import of `run_capture`
+  internals. `backend/live` stops editing `sys.path` (adapters become installed packages, P7).
+
+## Phase 6: move supplier knowledge out of the core
+
+### P6.1 Backend supplier constants to `integ.ref` contributions · Copilot + review
+- `configs.py` (config registry parsing), `launcher.py` command table and `CONFIGS`/`_TESTDATA`, `radar_scans/params.py`
+  constants, `sensors/fields.py` radar names, `fov.py` camera names, `training_logs/profiles.py`, `resources/sources.py`
+  Loomy kinds: each becomes data or a provider contributed by `integ.ref`; the core keeps the mechanism.
+- `adapters/loomy_direct` (the Loomy reader) moves to `integ.ref` too.
+- Acceptance: supplier scan clean for `backend/gtdebug_backend` except `integ_ref/`; enforce it in `check.py`.
+
+### P6.2 Launcher: kernel runner + integration command catalogue · Opus (zone 2)
+- The safe process runner, gates and form memory stay kernel; the command table (`commands/*.sh`, `Param` lists)
+  becomes `integ.ref` data. All launcher isolation tests pass unchanged.
+
+### P6.4 One process runner · Opus (zone 2)
+- The launcher's runner becomes the kernel's shared runner; `ext/update.py`, `hardware/detect.py`, `hardware/live.py`,
+  `diagnostics/checks.py`, `mf_bridge/runner.py` move onto it one by one (each its own change, gates unchanged). The
+  AST allowlist of `subprocess` importers shrinks with each; capture `run_parallel` / `parallel_plan` stay (capture
+  kernel).
+
+### P6.3 MF bridge into `integ.ref` · Opus (zone 2)
+- Move the package; the kernel's process runner and gates are reused, not copied.
+
+## Phase 7: packaging and the split (needs PR1)
+
+### P7.1 Installable packages · Copilot + review
+- `gtwb` (kernel + domain plugins + frontend) and `gtwb-integ-ref` as uv workspace members with entry points; the
+  workbench starts with only `gtwb` installed (synthetic data and a synthetic solution profile; the public demo
+  solution follows in P8.1).
+### P7.2 Product repository · owner + Opus
+- Fresh repository from the product packages only (no history), supplier scan enforced for the whole repo, licence
+  per PR1. Private repository for `integ.ref` and the supplier docs.
+
+## Phase 8: public proof (BACKLOG PR3)
+
+### P8.1 `integ.demo` with a public sparse-query detector on nuScenes mini · Opus design, Copilot implementation
+- A public temporal sparse-query model (e.g. StreamPETR or a DETR3D-family model) wrapped by `ModelRuntime`,
+  `DataSource`, `BatchAdapter`, `HookBinding`; passes the same contract test kit as `integ.ref`.
+- Acceptance: a laptop runs capture → workbench end to end with no supplier package installed.
+
+## Estimates and gates
+| Phase | Size | Gate before the next phase |
+|---|---|---|
+| 0-1 | 1-2 sessions | suites green; P0.1 allowlist shrinks |
+| 2-3 | 2-3 sessions | same UI on synthetic runs; Solution page usable |
+| 4 | 1 session | schema compat test over all minors |
+| 5 | 3-4 sessions + A6000 runs | bit-identity, A6000 sign-off |
+| 6 | 2 sessions | supplier scan enforced on the backend |
+| 7-8 | after PR1 | product runs without `integ.ref` |
