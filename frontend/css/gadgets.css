@@ -16,7 +16,9 @@
 .gad-body { overflow: auto; min-height: 0; }
 .gad-msg { padding: 14px 8px; text-align: center; color: var(--text-dim); font-size: var(--fs-sm); }
 .gad-msg[hidden], .gad-cam[hidden] { display: none; }
-.gad-cam-bar { display: flex; padding: 2px 4px; }
+.gad-cam-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; padding: 2px 4px; }
+.gad-cam-bar .select[hidden], .gad-cam-grid[hidden] { display: none; }
+.gad-cam-grid { height: auto; gap: 4px; padding: 2px; }
 .gad-cam-bar .select { max-width: 100%; font-size: var(--fs-sm); }
 .gad-err { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 8px; font-size: var(--fs-sm); color: var(--text); background: color-mix(in srgb, var(--bad, #c33) 18%, var(--bg-2)); border-bottom: 1px solid var(--border); }
 .gad-err[hidden] { display: none; }

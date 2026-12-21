@@ -210,6 +210,8 @@ div.dt-th { cursor: default; }
 .cam-grid { display: grid; grid-template-columns: 1fr; gap: 6px; padding: 6px; overflow-y: auto; height: 100%; align-content: start; }
 .cam-grid-thumbs { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); height: auto; padding: 6px 0 0; }
 .cam-focus { order: -1; }
+.cam-layout-bar { padding: 2px 0; }
+.cam-layout-bar[hidden] { display: none; }
 .chart-wrap { margin: 4px 0; }
 .chart { position: relative; width: 100%; }
 .chart-canvas { display: block; }
@@ -475,6 +477,11 @@ tr.st-fail td { color: var(--err); } tr.st-warn td { color: var(--warn); }
 .cam-dock-body { cursor: pointer; background: #000; line-height: 0; }
 .cam-dock-body[hidden] { display: none; }
 .cam-dock-img { display: block; width: 100%; height: auto; max-height: 50vh; object-fit: contain; }
+.cam-dock-layout { padding: 2px 4px; background: var(--bg-2); font-size: var(--fs-sm); overflow-x: auto; white-space: nowrap; }
+.cam-dock-layout[hidden], .cam-dock-layout.is-folded { display: none; }
+.cam-dock-grid { display: grid; gap: 2px; align-items: center; max-height: 50vh; overflow-y: auto; }
+.cam-dock-grid[hidden] { display: none; }
+.cam-dock-cell { display: block; width: 100%; height: auto; }
 .cam-dock-msg { padding: 14px 8px; line-height: 1.3; text-align: center; color: var(--text-dim); font-size: var(--fs-sm); background: var(--bg-1); }
 .cam-dock-msg[hidden] { display: none; }
 /* small windows: keep the dock out of the way */

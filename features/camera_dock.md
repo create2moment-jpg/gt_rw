@@ -28,6 +28,19 @@ The selector lists every camera of the frame that has an image (FC1 family first
 
 A run without images shows "no camera images in this run"; a frame without one in a run that has images shows "no camera image for this frame"; a failed load shows a small message. None of these affect the tab.
 
+## Camera layout (runs with surround cameras)
+When the frame has `tv_*` cameras, every view that shows camera images has the same **cameras** switch: **normal** (that view's usual arrangement) | **surround** (front above, rear below, left / right at the sides, FC1 in the middle) | **360 strip** (left, front, right, rear in a row, FC1 below). It is **one choice for the whole workbench**, saved as `ui.camera_layout`; a session restores the layout it was saved with. A workbench layout that sets `ui.camera_layout` wins again after a reload. Runs without `tv_*` cameras get no switch and no change.
+
+| View | normal | surround / strip |
+|---|---|---|
+| Detections | one column, title click enlarges a camera | every camera, with boxes |
+| Sampling card (Microscope, FP / FN Investigation, FP backtrace) | thumbnails | the same thumbnails in their places, with the sample points; a camera the card leaves out leaves its place empty |
+| Feature maps (a camera map selected, not Multiscale) | the selected map's camera | every camera with its own map (closest stride to the selected one); title click selects that map |
+| Sensor Player | sizes S / M / L, primary camera large, corner drag | every camera, with points and boxes; focus (⤢) still shows one alone |
+| Camera dock, camera gadget | one camera, chosen in the list | every camera with an image (dock: one image request per camera and frame) |
+
+Without the switch: Feature patches (small crops around sample points, not camera views) and the AEB review thumbnails (one rendered clip picture).
+
 ## Settings (group Camera)
 `ui.camera_dock.enabled` (default on; while hidden it does nothing; while shown it costs one frame-JSON fetch per frame change, usually a cache hit, plus the image), `.size` (m), `.corner` (br), `.collapsed` (off), `.camera` (empty = automatic).
 

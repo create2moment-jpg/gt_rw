@@ -9,12 +9,15 @@
  *   (Settings, Run Control, ...), while a view is maximised, and without a run. Hidden = no requests at all.
  * - Follows the frame: stale loads are ignored, playback is throttled, the image of the previous frame stays until
  *   the next one is decoded (no flicker). The browser cache serves frames seen before.
+ * - Runs with surround (tv_*) cameras get the shared camera layout switch (cameraLayout.js) in a second bar; surround and
+ *   strip show every camera with an image instead of one (one request per camera and frame, only then).
  * - Failures stay inside the dock (small message); a tab never notices.
  * - Click on the image: opens the Sensor Player at the same frame.
  */
 import { h, clear, isAbortError } from '../core/util.js';
 import { settings } from '../core/settings.js';
 import { bus } from '../core/events.js';
+import { applyGrid, isSurround, onLayoutChange, updateSwitch } from './cameraLayout.js';
 import {
   chooseCamera, cameraChoices, dockVisibility, loadDelay, frameKey, createLoadGate, dockTitle, dockMessage,
   sizeWidth, nextSize, nextCorner, oneOf, SIZE_ORDER, CORNERS, planSchedule, canApply, sameIds,
@@ -42,11 +45,13 @@ export function mountCameraDock(parent, ctx) {
   const btnFold = h('button', { class: 'btn btn-icon', title: 'Collapse / expand the dock', 'aria-label': 'Collapse dock' });
   const btnClose = h('button', { class: 'btn btn-icon', title: 'Hide the dock (key c brings it back)', 'aria-label': 'Hide camera dock' }, '✕');
   const img = /** @type {HTMLImageElement} */ (h('img', { class: 'cam-dock-img', alt: 'Camera image of the current frame', hidden: true, draggable: 'false' }));
+  const grid = h('div', { class: 'cam-dock-grid', hidden: true });   // surround / strip: every camera with an image
   const msg = h('div', { class: 'cam-dock-msg' });
-  const body = h('div', { class: 'cam-dock-body', role: 'button', tabindex: '0', title: 'Open the Sensor Player at this frame' }, img, msg);
+  const layoutBar = h('div', { class: 'cam-dock-layout', hidden: true });
+  const body = h('div', { class: 'cam-dock-body', role: 'button', tabindex: '0', title: 'Open the Sensor Player at this frame' }, img, grid, msg);
   const el = h('section', { class: 'cam-dock', 'aria-label': 'Camera dock', hidden: true },
     h('header', { class: 'cam-dock-head' }, title, h('span', { class: 'spacer' }), select, btnSize, btnCorner, btnFold, btnClose),
-    body);
+    layoutBar, body);
   parent.append(el);
 
   // ---- state
@@ -57,17 +62,18 @@ export function mountCameraDock(parent, ctx) {
   let lastLoadAt = -1e9;
   let shownKey = '';
   /** @type {string | null} */ let inFlightKey = null;
-  /** @type {{probe: HTMLImageElement, done: () => void} | null} */ let curProbe = null;
+  /** @type {Array<{probe: HTMLImageElement, done: () => void}>} */ let probes = [];
   /** @type {string[]} */ let selectIds = [];
   let lastShown = false;
   const curKey = () => { const s = store.getState(); return frameKey(s.run, s.seq, s.frame); };
-  /** Drop the image download of a superseded load. */
+  /** Drop the image downloads of a superseded load. */
   function cancelProbe() {
-    if (!curProbe) return;
-    const { probe, done } = curProbe;
-    curProbe = null;
-    probe.onload = null; probe.onerror = null; probe.src = '';
-    done();
+    const old = probes;
+    probes = [];
+    for (const { probe, done } of old) {
+      probe.onload = null; probe.onerror = null; probe.src = '';
+      done();
+    }
   }
   /** @type {Set<string>} runs where some frame had a camera image */
   const runsWithImages = new Set();
@@ -86,6 +92,8 @@ export function mountCameraDock(parent, ctx) {
   function showMessage(text) {
     img.hidden = true;
     img.removeAttribute('src');
+    grid.hidden = true;
+    clear(grid);
     msg.textContent = text;
     msg.hidden = false;
     body.classList.add('is-empty');
@@ -102,6 +110,7 @@ export function mountCameraDock(parent, ctx) {
     btnFold.textContent = collapsed ? '▣' : '▁';
     btnFold.setAttribute('aria-label', collapsed ? 'Expand dock' : 'Collapse dock');
     body.hidden = collapsed;
+    layoutBar.classList.toggle('is-folded', collapsed);
   }
 
   function applyVisibility() {
@@ -158,6 +167,7 @@ export function mountCameraDock(parent, ctx) {
       choices = cameraChoices(cams);
       const pick = chooseCamera(cams, String(get('camera', '') || ''));
       renderSelect(pick ? pick.id : null);
+      renderLayoutBar();
       if (!pick) {
         shownKey = key;
         title.textContent = dockTitle(seq, frame);
@@ -167,6 +177,7 @@ export function mountCameraDock(parent, ctx) {
       const url = client.artifactUrl(run, pick.image);
       if (!url) { shownKey = key; showMessage(dockMessage('no-url')); return; }
       runsWithImages.add(run);
+      if (isSurround(choices)) { await showAll(choices, token, key, run, seq, frame); return; }
       await show(url, token, key, run, seq, frame);
     } catch (err) {
       if (isAbortError(err) || !gate.isCurrent(token) || disposed) return;
@@ -184,13 +195,15 @@ export function mountCameraDock(parent, ctx) {
   function show(/** @type {string} */ url, /** @type {number} */ token, /** @type {string} */ key, /** @type {string} */ run, /** @type {string} */ seq, /** @type {number} */ frame) {
     return new Promise((resolve) => {
       const probe = new Image();
-      curProbe = { probe, done: () => resolve(undefined) };
+      probes = [{ probe, done: () => resolve(undefined) }];
       probe.onload = () => {
-        curProbe = null;
+        probes = [];
         if (gate.isCurrent(token) && !disposed && canApply({ curKey: curKey(), key, playing: store.getState().playing })) {
           title.textContent = dockTitle(seq, frame);
           img.src = url;
           img.hidden = false;
+          grid.hidden = true;
+          clear(grid);
           msg.hidden = true;
           body.classList.remove('is-empty');
           shownKey = key;
@@ -198,7 +211,7 @@ export function mountCameraDock(parent, ctx) {
         resolve(undefined);
       };
       probe.onerror = () => {
-        curProbe = null;
+        probes = [];
         if (gate.isCurrent(token) && !disposed) {
           shownKey = key;
           title.textContent = dockTitle(seq, frame);
@@ -208,6 +221,39 @@ export function mountCameraDock(parent, ctx) {
       };
       probe.src = url;
     });
+  }
+
+  /** Surround / strip: decode every camera off-DOM, then swap the whole grid in (a camera whose image fails leaves its cell empty). */
+  async function showAll(/** @type {Array<{id: string, image: string}>} */ cams, /** @type {number} */ token, /** @type {string} */ key, /** @type {string} */ run, /** @type {string} */ seq, /** @type {number} */ frame) {
+    /** @type {Array<{id: string, el: HTMLImageElement}>} */ const loaded = [];
+    await Promise.all(cams.map((c) => new Promise((resolve) => {
+      const probe = /** @type {HTMLImageElement} */ (h('img', { class: 'cam-dock-cell', alt: c.id, title: c.id, draggable: 'false' }));
+      const done = () => resolve(undefined);
+      probes.push({ probe, done });
+      probe.onload = () => { loaded.push({ id: c.id, el: probe }); done(); };
+      probe.onerror = done;
+      probe.src = client.artifactUrl(run, c.image) || '';
+    })));
+    if (!gate.isCurrent(token) || disposed) return;
+    probes = [];
+    if (loaded.length && !canApply({ curKey: curKey(), key, playing: store.getState().playing })) return;
+    shownKey = key;
+    title.textContent = dockTitle(seq, frame);
+    if (!loaded.length) { showMessage(`${dockMessage('load-error')} (${run})`); return; }
+    const { place } = applyGrid(grid, cams);
+    for (const { id, el: cell } of loaded) place(cell, id);
+    grid.replaceChildren(...loaded.map((x) => x.el));
+    grid.hidden = false;
+    img.hidden = true;
+    img.removeAttribute('src');
+    msg.hidden = true;
+    body.classList.remove('is-empty');
+  }
+
+  /** The layout switch, only while the frame has surround cameras with an image. */
+  function renderLayoutBar() {
+    updateSwitch(layoutBar, choices, 'One camera, chosen in the list');
+    select.hidden = isSurround(choices);
   }
 
   /** @param {string | null} activeId */
@@ -241,6 +287,7 @@ export function mountCameraDock(parent, ctx) {
   });
   // "Reload data" (main.js): forget what is shown and load the current frame's image again
   const offReload = bus.on('data-reloaded', () => { stopLoading(); shownKey = ''; applyVisibility(); schedule(); });
+  const offLayout = onLayoutChange(() => { renderLayoutBar(); stopLoading(); shownKey = ''; applyVisibility(); });
   const offCovered = bus.on('gadgets-shown', (/** @type {any} */ e) => { covered = !!(e && e.camera); applyVisibility(); });
   const mo = new MutationObserver(() => applyVisibility());
   mo.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
@@ -263,6 +310,7 @@ export function mountCameraDock(parent, ctx) {
       unsubStore();
       offSettings();
       offReload();
+      offLayout();
       offCovered();
       mo.disconnect();
       stopLoading();
