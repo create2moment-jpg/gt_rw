@@ -86,7 +86,7 @@ class PointFilter:
         self.dropped = 0             # of those, dropped by the filter
         self.per_rule = [0] * len(rules)
         self.instances: list[str] = []
-        self._restore: list[tuple[Any, bool]] = []
+        self._restore: list[tuple[Any, bool, Any]] = []
 
     def install(self, instances: list[tuple[str, Any]]) -> PointFilter:
         if not instances:
@@ -97,14 +97,16 @@ class PointFilter:
                 raise RadarPointFilterError(f"radar voxelizer {name!r} has no {METHOD} (the reference changed; re-check "
                                             "decision 0012)")
             had_own = METHOD in vars(inst)
-            self._restore.append((inst, had_own))
+            self._restore.append((inst, had_own, orig))
             setattr(inst, METHOD, self._wrap(orig))
             self.instances.append(name)
         return self
 
     def close(self) -> None:
-        for inst, had_own in self._restore:
-            if not had_own and METHOD in vars(inst):
+        for inst, had_own, orig in self._restore:
+            if had_own:
+                setattr(inst, METHOD, orig)
+            elif METHOD in vars(inst):
                 delattr(inst, METHOD)
         self._restore.clear()
 

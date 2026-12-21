@@ -75,7 +75,7 @@ def dn_replay(fh: Any, fh_input: Any, memory_state: Any, fusion_gt: Any, hooks: 
     """Run the DN replay for one frame; returns (tensors, checks). See module docstring."""
     import torch
 
-    from xtorch_usecases.multimodal.tasks.sparse_detection.fusion_head import _compute_scores_indices_labels_keep_slot
+    from ..integ_ref.scoring import scores_indices_labels
 
     captured: dict[str, Any] = {}
 
@@ -108,7 +108,7 @@ def dn_replay(fh: Any, fh_input: Any, memory_state: Any, fusion_gt: Any, hooks: 
     num_l, d = int(logits.shape[0]), int(logits.shape[1])
     scores = fh._compute_max_scores(logits[..., : fh._num_parent_classes])  # [L, D]
     # class ids exactly like the decoder (subclass resolution) via the reference scoring function
-    _, ids, labels = _compute_scores_indices_labels_keep_slot(logits, d, reorder_topk=False, num_memory_tokens=0,
+    _, ids, labels = scores_indices_labels(logits, d, reorder_topk=False, num_memory_tokens=0,
                                                               predict_subclasses=bool(fh._predict_subclasses))
     cls = torch.empty_like(labels)
     cls.scatter_(1, ids, labels)                                            # back to DN order

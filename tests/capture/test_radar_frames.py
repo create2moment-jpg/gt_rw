@@ -215,8 +215,8 @@ def test_capture_wiring_records_the_setting_in_the_manifest_source_and_the_head_
     from gtdebug_capture import run_capture
     src = inspect.getsource(run_capture)
     assert src.count('"radar_accumulation": dict(radar_acc)') == 2          # manifest source + head-inputs meta
-    assert src.count("RF.apply(") == 1 and src.count("RF.install_run_check(") == 1
-    assert src.index("RF.apply(") < src.index("RF.install_run_check(") < src.index("module.predict_step(batch, batch_idx)")
+    assert src.count("RadarFrames(knob)") == 1 and src.count("RF.install_run_check(") == 1
+    assert src.index("RadarFrames(knob)") < src.index("RF.install_run_check(") < src.index("module.predict_step(batch, batch_idx)")
     assert "--radar-frames-per-sensor needs the model" in src               # refused with --no-model
 
 

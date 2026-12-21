@@ -272,6 +272,7 @@ def run(args: Any, own: Any, src: Path, orig: dict, hm: dict, frames: dict, chan
     from gtdebug_capture import safety
     from gtdebug_capture.bundle_writer import BundleWriter
     from gtdebug_capture.hooks import CaptureHooks, find_sparse_heads
+    from gtdebug_capture.integ_ref.runtime import ReferenceRuntime
 
     from .model_engine import LiveHooks, _rel_dt, _rel_from, _rel_list, _to, effective_rel, engine_info, plan_replay
 
@@ -283,10 +284,11 @@ def run(args: Any, own: Any, src: Path, orig: dict, hm: dict, frames: dict, chan
     run_dir = Path(layout.output_root) / "artifacts" / "runs" / run_id
     safety.assert_output_allowed(run_dir, reference=layout.reference, workspace_root=layout.output_root)
     safety.apply_isolation(run_dir, reference=layout.reference, workspace_root=layout.output_root)
-    config, notes = rc.build_config(args, run_dir, layout.reference)
-    module, _sd_tasks, backend = rc.build_inference_module(config)
+    runtime = ReferenceRuntime()
+    config, notes = runtime.build_config(args, run_dir, layout.reference)
+    module, _sd_tasks, backend = runtime.build(config)
     if args.checkpoint:
-        rc.load_weights(module, args.checkpoint, args.allow_partial_checkpoint)
+        runtime.load_weights(module, args.checkpoint, args.allow_partial_checkpoint)
     device = torch.device(args.device)
     module.to(device)
     module.eval()
@@ -297,7 +299,7 @@ def run(args: Any, own: Any, src: Path, orig: dict, hm: dict, frames: dict, chan
     level = rc.effective_level(args.level)
     hooks = CaptureHooks(backend.model, level=level, head=head, head_path=path)
     hooks.register()
-    autocast, precision = rc.autocast_context(config, args.device, args.no_autocast)
+    autocast, precision = runtime.autocast(config, args.device, args.no_autocast)
 
     def load(seq: str, idx: int) -> dict:
         from gtdebug_capture.head_inputs import frame_path

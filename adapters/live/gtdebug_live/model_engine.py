@@ -562,7 +562,9 @@ class ModelEngine:
         """Run the model from the sequence start to ``last``; keep head inputs of ``wanted`` frames."""
         import torch
         from gtdebug_capture.explain.dn import tree_clone
-        from gtdebug_capture.run_capture import extract_gt, transfer
+        from gtdebug_capture.integ_ref.batch import ReferenceBatch
+
+        adapter = ReferenceBatch()
 
         buf: dict[str, Any] = {}
 
@@ -582,7 +584,7 @@ class ModelEngine:
                 for k, (_name, _src, batch) in enumerate(self.batches(seq)):
                     if k > last:
                         break
-                    batch = transfer(self.module, batch, self.device)
+                    batch = adapter.to_device(self.module, batch, self.device)
                     self.hooks.reset_frame()
                     self.module.predict_step(batch, k)
                     self.hooks.pop_frame()
@@ -592,7 +594,7 @@ class ModelEngine:
                         self.cache.ego[(seq, k)] = (_rel_list(buf["inp"]), _rel_dt(buf["inp"]))
                     prev_out = tree_clone(buf["mem_out"]) if buf.get("mem_out") is not None else None
                     if k in wanted:
-                        gt, ts = extract_gt(batch)
+                        gt, ts = adapter.ground_truth(batch)
                         self.cache.frames[(seq, k)] = {
                             "inp": _to(buf["inp"], self.cache_device), "mem": _to(buf["mem"], self.cache_device),
                             "gt": gt, "ts": ts}
@@ -915,16 +917,19 @@ def build_engine(args: Any) -> tuple[ModelEngine, dict]:
     from gtdebug_capture import run_capture as rc
     from gtdebug_capture import safety
     from gtdebug_capture.hooks import CaptureHooks, find_sparse_heads
+    from gtdebug_capture.integ_ref.batch import ReferenceBatch
+    from gtdebug_capture.integ_ref.runtime import ReferenceRuntime
 
     from .safety import WeightGuard
 
     layout = safety.resolve_layout()
     run_dir = args.output_root_path
     safety.apply_isolation(run_dir, reference=layout.reference, workspace_root=layout.output_root)
-    config, notes = rc.build_config(args, run_dir, layout.reference)
-    module, sd_tasks, backend = rc.build_inference_module(config)
+    runtime = ReferenceRuntime()
+    config, notes = runtime.build_config(args, run_dir, layout.reference)
+    module, sd_tasks, backend = runtime.build(config)
     if args.checkpoint:
-        rc.load_weights(module, args.checkpoint, args.allow_partial_checkpoint)
+        runtime.load_weights(module, args.checkpoint, args.allow_partial_checkpoint)
     device = torch.device(args.device)
     module.to(device)
     module.eval()
@@ -933,7 +938,7 @@ def build_engine(args: Any) -> tuple[ModelEngine, dict]:
     path, head = heads[tid]
     hooks = CaptureHooks(backend.model, level="standard", head=head, head_path=path)
     hooks.register()
-    autocast, precision = rc.autocast_context(config, args.device, args.no_autocast)
+    autocast, precision = runtime.autocast(config, args.device, args.no_autocast)
     hw, tier, sync = _hardware_setup(args, device, run_dir)
     want = getattr(args, "precision_mode", "auto")
     if not args.no_autocast and str(args.device).startswith("cuda") and want != "config":
@@ -975,7 +980,7 @@ def build_engine(args: Any) -> tuple[ModelEngine, dict]:
         first_seq = name
         with torch.no_grad(), autocast:
             hooks.reset_frame()
-            module.predict_step(rc.transfer(module, batch, device), 0)
+            module.predict_step(ReferenceBatch().to_device(module, batch, device), 0)
             raw = hooks.pop_frame()
         break
     if first_seq is None:

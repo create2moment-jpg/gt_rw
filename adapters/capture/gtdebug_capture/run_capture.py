@@ -1853,32 +1853,31 @@ def main(argv: list[str] | None = None) -> int:
 
     from .convert import EgoPoseTracker, cover_classes, max_detection_class, normalise_gt_classes
     from .hooks import CaptureHooks
+    from .integ_ref.batch import ReferenceBatch
+    from .integ_ref.runtime import ReferenceRuntime
+    from .integ_ref.sources import source_for
+    from .interventions import RadarFrames, RadarPointFilter
 
+    runtime, source, adapter = ReferenceRuntime(), source_for(args), ReferenceBatch()
     safety.assert_bytecode_disabled()
     prof.lap("import_torch")
-    config, notes = build_config(args, run_dir, reference)
+    config, notes = runtime.build_config(args, run_dir, reference)
     prof.lap("config")
     if getattr(args, "print_eval_batch", False):   # run_parallel --parallel auto: the config's eval batch only
         print("GTDEBUG_EVAL_BATCH " + json.dumps({"batch_size_val": CONFIG_EVAL_BATCH,
                                                   "config_name": args.config_name}), flush=True)
         return 0
-    scene_plan = None
-    if scene_source.is_scene(args):   # validate the scenes now (before the model loads); data_formats errors too
-        scene_plan = scene_source.ensure_plan(config, args, reference)
-        notes.append(f"scene source ({scene_plan.origin} data config): {len(scene_plan.specs)} scene(s): "
-                     f"{[s.scene_id for s in scene_plan.specs][:10]}")
-        notes.extend(scene_plan.notes)   # e.g. "radar debug fields off: ... common_transforms" (shown in the Radar attributes tab)
-        if scene_plan.radar_debug is not None:
-            args.radar_debug_sink = scene_source.SidecarHolder()
+    notes.extend(source.prepare(config, args, reference))   # scenes are checked now, before the model loads
+    scene_plan = source.plan
     prof.lap("scene_plan")
     notes.append(f"attention capture: {attention_mode(args)}; tracer env: {sorted(extra_env)}")
     setup_determinism(config, args.deterministic)
-    module, sd_tasks, backend = build_inference_module(config)
+    module, sd_tasks, backend = runtime.build(config)
     prof.lap("model_build")
     ckpt_sha = None
     if args.checkpoint:
-        notes.append("checkpoint load report: " + json.dumps(load_weights(module, args.checkpoint,
-                                                                            args.allow_partial_checkpoint)))
+        notes.append("checkpoint load report: " + json.dumps(runtime.load_weights(module, args.checkpoint,
+                                                                                    args.allow_partial_checkpoint)))
         prof.lap("checkpoint_load")
         ckpt_sha = sha256_file(args.checkpoint)
         prof.lap("checkpoint_hash")
@@ -1889,9 +1888,11 @@ def main(argv: list[str] | None = None) -> int:
     model = backend.model
     knob = getattr(args, "radar_frames_per_sensor", None)
     try:   # the radar scans-per-sensor knob (decision 0008): set on the built model, before any frame; recorded always
-        radar_acc = RF.apply(model, knob)
+        radar_frames = RadarFrames(knob)
+        radar_frames.install(model)
     except RF.RadarFramesError as e:
         raise SystemExit(str(e)) from e
+    radar_acc = radar_frames.record()
     notes.append(f"radar scans per sensor (voxelizer): {radar_acc['voxelizer_frames_per_sensor']} ({radar_acc['status']}; "
                  f"model default {radar_acc['model_default']}; instances {radar_acc['instances']})")
     if radar_acc["overridden"]:
@@ -1900,13 +1901,15 @@ def main(argv: list[str] | None = None) -> int:
     pfilter = None
     if getattr(args, "radar_point_filter", None):   # experimental radar point filter (decision 0012), before any frame
         try:
-            pfilter = RPF.PointFilter(RPF.parse(args.radar_point_filter), RPF.column_map()).install(RF.find(model))
+            point_filter = RadarPointFilter(args.radar_point_filter)
+            point_filter.install(model)
         except (RPF.RadarPointFilterError, ImportError) as e:
             raise SystemExit(f"--radar-point-filter: {e}") from e
+        pfilter = point_filter.filter   # its counters: the run check, the manifest and the last note
         notes.append(f"radar point filter: drop {args.radar_point_filter} (instances {pfilter.instances})")
         print(f"WARNING: radar point filter '{args.radar_point_filter}': radar points are removed before the model, "
               "the scores are a what-if, not a reproduction", file=sys.stderr)
-    autocast, precision = autocast_context(config, args.device, args.no_autocast)
+    autocast, precision = runtime.autocast(config, args.device, args.no_autocast)
     notes.append(f"precision: {precision} (autocast {'off' if args.no_autocast else 'as trainer'}); "
                  f"deterministic={args.deterministic}; device={args.device}")
 
@@ -1990,7 +1993,7 @@ def main(argv: list[str] | None = None) -> int:
                 "notes": "",
                 **config_snapshot.source_field(args),
                 **({"profile": {"mode": prof_mode, "origin": prof_origin}} if prof_mode != "off" else {}),
-                **({"data": scene_source.scene_provenance(scene_plan, args)} if scene_plan is not None else {}),
+                **source.provenance(args),
                 **({"sampling": args.loomy_sampling} if getattr(args, "loomy_sampling", None) else {}),
             },
         )
@@ -2059,21 +2062,15 @@ def main(argv: list[str] | None = None) -> int:
         refm = RM.attach(caps, args, notes=rm_note)
     taken: set[str] = set()
     seq_ids: dict[str, str] = {}
-    from xcontract.data.definitions.inputs import InputDataId
-
     from .egomotion import FrameEgo
 
-    first_head = next(iter(caps.values()))["hooks"].head
-    em_key_head = getattr(getattr(first_head, "_data_hook", None), "_em_key", None)
+    ego_keys = adapter.ego_keys(next(iter(caps.values()))["hooks"].head)
 
     ego_source = scene_source.ego_source_of(args)
 
     def new_ego() -> Any:
-        e = FrameEgo(fallback=EgoPoseTracker(),  # schema 1.4: EgoMotionData from the batch, model rel chain fallback
-                     preferred_keys=[getattr(InputDataId, "ODOM", None)], source=ego_source)
-        if em_key_head is not None:
-            e.preferred.insert(0, em_key_head)
-        return e
+        return FrameEgo(fallback=EgoPoseTracker(),  # schema 1.4: EgoMotionData from the batch, model rel chain fallback
+                        preferred_keys=ego_keys, source=ego_source)
 
     egos: dict[int, Any] = {}       # per batch slot: the ego pose chain of the slot's sequence
     slot_seq: dict[int, str] = {}   # per batch slot: its current sequence
@@ -2087,8 +2084,7 @@ def main(argv: list[str] | None = None) -> int:
     prof.lap("extras_setup")
     old_handlers: dict[int, Any] = {}
     drop_watch = LoomyDropWatch()
-    batches = prof.instrument_iter(iterate_slots(config, args) if bsz > 1
-                                   else ((b_, [(0, s_, i_)]) for s_, i_, b_ in iterate_batches(config, args)))
+    batches = prof.instrument_iter(source.batches(config, args))
     t0 = time.time()
     n_frames = 0
     max_gt_cls = -1  # largest GT / detection class id seen; model.classes is extended to cover it (subclass ids)
@@ -2125,7 +2121,7 @@ def main(argv: list[str] | None = None) -> int:
                             c["prev_sel"] = None
                 prof.mark("other")   # sequence bookkeeping
                 tv_held = surround.split_tv(batch) if surround_on else {}   # TV stays on the host, not in the forward
-                batch = transfer(module, batch, device)
+                batch = adapter.to_device(module, batch, device)
                 timer.mark("h2d")
                 prof.mark("transfer")
                 for c in caps.values():
@@ -2165,7 +2161,7 @@ def main(argv: list[str] | None = None) -> int:
                 for b, seq_name, src_idx in slots:
                     ego = egos[b]
                     ego.missing_noted = ego_missing_noted
-                    gt, ts = extract_gt(batch, b)
+                    gt, ts = adapter.ground_truth(batch, b)
                     max_gt_cls = max(max_gt_cls, normalise_gt_classes(gt))
                     ego_fields: dict | None = None
                     ego_checks: dict = {}
@@ -2488,5 +2484,7 @@ def _bev_range(config: Any, task_id: str = "sparse_detection") -> dict:
             "z": [float(det[2]), float(det[5])]}
 
 
-if __name__ == "__main__":
-    sys.exit(main())
+if __name__ == "__main__":   # run the importable module, not this copy: its globals (CONFIG_EVAL_BATCH, ...) exist once
+    from gtdebug_capture import run_capture
+
+    sys.exit(run_capture.main())

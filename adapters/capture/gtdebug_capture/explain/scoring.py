@@ -171,9 +171,7 @@ def compute_scoring(fh: Any, decoder: Any, fho: Any, *, b: int = 0, score_thresh
     """Torch part of §2.1 on the FusionHeadOutput of the frame (GPU machine)."""
     import torch
 
-    from xtorch_usecases.multimodal.tasks.sparse_detection.fusion_head import (
-        _compute_scores_indices_labels_keep_slot,
-    )
+    from ..integ_ref.scoring import scores_indices_labels
 
     tensors: dict[str, tuple] = {}
     checks: dict[str, Any] = {}
@@ -187,11 +185,11 @@ def compute_scoring(fh: Any, decoder: Any, fho: Any, *, b: int = 0, score_thresh
         return tensors, checks
     last = fho.box_logits[-1]
     # rank: the reference scoring with K = N and no reorder (sorted descending)
-    _, rank_ids, _ = _compute_scores_indices_labels_keep_slot(
+    _, rank_ids, _ = scores_indices_labels(
         last, n, reorder_topk=False, num_memory_tokens=decoder._num_memory_tokens,
         predict_subclasses=decoder._predict_subclasses)
     # output top-k: exactly the decoder call (fusion_head.py:215, hooks._on_box_decoder)
-    out_scores, out_ids, _ = _compute_scores_indices_labels_keep_slot(
+    out_scores, out_ids, _ = scores_indices_labels(
         last, decoder._max_num_detections, reorder_topk=decoder._reorder_topk,
         num_memory_tokens=decoder._num_memory_tokens, predict_subclasses=decoder._predict_subclasses)
     # final per-slot score = the score the decoder would assign (sigmoid of the max (parent) logit)

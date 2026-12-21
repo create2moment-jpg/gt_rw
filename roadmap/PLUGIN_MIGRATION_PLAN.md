@@ -189,6 +189,13 @@ unless the card says so.
 
 ## Phase 5: capture kernel and integration interfaces (zone 1, the big one)
 
+> **Built 2026-12-21, A6000 check pending.** `api.py` (four Protocols: `ModelRuntime`, `DataSource`, `BatchAdapter`,
+> `Intervention`), `api_testing.py`, `hook_manager.py`, `interventions.py`, `integ_ref/{runtime,sources,batch,binding,scoring}.py`;
+> `hooks.py` keeps the old import path. `run_capture`, `equivalence`, the What-if server and head replay build the model
+> through `ModelRuntime`. `tests/capture/test_reference_imports.py` lists the files that still import the reference.
+> Not built, no second user yet: `HookBinding`, `Tap`, `ScoreDecoder` and neutral types. Moved to P7.1: the listed files,
+> the `sys.path` edit of `backend/live`. Version before Phase 5 for comparisons: 7de8751.
+
 ### P5.1 Capture Protocols · Opus
 - `adapters/capture/gtdebug_capture/api.py` with §4.3's Protocols and neutral types (`Box3D`, `CameraFrame`,
   `EgoMotion`, `PointCloud`, `FrameKey`, `HookPoint`).

@@ -218,12 +218,8 @@ def _clone_tree(batch: Any) -> Any:
 def main(argv: list[str] | None = None) -> int:
     from .run_capture import (
         attention_mode,
-        autocast_context,
-        build_config,
-        build_inference_module,
         default_run_id,
         iterate_batches,
-        load_weights,
         parse_args,
         setup_determinism,
         tracer_env_for,
@@ -263,12 +259,14 @@ def main(argv: list[str] | None = None) -> int:
     from .bundle_writer import encode_tensor
     from .convert import tolist
     from .hooks import CaptureHooks
+    from .integ_ref.runtime import ReferenceRuntime
 
-    config, notes = build_config(args, run_dir, reference)
+    runtime = ReferenceRuntime()
+    config, notes = runtime.build_config(args, run_dir, reference)
     setup_determinism(config, args.deterministic)
-    module, sd_tasks, backend = build_inference_module(config)
+    module, sd_tasks, backend = runtime.build(config)
     if args.checkpoint:
-        notes.append(json.dumps(load_weights(module, args.checkpoint, args.allow_partial_checkpoint)))
+        notes.append(json.dumps(runtime.load_weights(module, args.checkpoint, args.allow_partial_checkpoint)))
     device = torch.device(args.device)
     module.to(device)
     module.eval()
@@ -290,7 +288,7 @@ def main(argv: list[str] | None = None) -> int:
     hooks._resolve()
     ctx = {
         "module": module, "backend": backend, "task_id": task_id, "device": device, "head": hooks.head,
-        "autocast_factory": lambda: autocast_context(config, args.device, args.no_autocast)[0],
+        "autocast_factory": lambda: runtime.autocast(config, args.device, args.no_autocast)[0],
         "level": level, "no_grad": xflags.attrib,
     }
 
