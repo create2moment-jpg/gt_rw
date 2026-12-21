@@ -17,8 +17,8 @@ SETTINGS: list[dict] = [
        "points, and bin width of the x / y / range histograms (the percentiles are interpolated inside a bin).",
        min=0.25, max=10.0, unit="m"),
     _s("refpoints.max_frames", "int", 4000, "Frame cap", "Most frames aggregated for one run. A bigger run is sampled with a "
-       "fixed stride per sequence (every n-th frame; the result says so). 0 = no cap.", min=0, max=10000000, unit="frames"),
+       "fixed stride per sequence (every n-th frame; the result says so). 0 = no cap.", min=0, max=10000000, unit="frames", locked=True),
     _s("refpoints.max_bev_entries", "int", 3_000_000, "Stored heatmap cells", "Most occupied bird's-eye cells kept in the stored result "
        "over all sequences and groups. Sequences beyond it keep their histograms and stats but no per-sequence heatmap (the result says "
-       "so); the whole-run heatmap is always kept.", min=1000, max=100_000_000),
+       "so); the whole-run heatmap is always kept.", min=1000, max=100_000_000, locked=True),
 ]

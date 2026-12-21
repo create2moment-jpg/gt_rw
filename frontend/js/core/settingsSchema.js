@@ -39,8 +39,8 @@ export const FRONTEND_SETTINGS = [
   { key: 'player.sensors.disabled', type: 'list', items: 'str', default: [], group: 'plot', label: 'Sensors off by default', description: 'Sensor ids hidden when a run opens (e.g. lidar).', owner: PLAYER },
   { key: 'player.bev_range_m', type: 'float', default: 110, min: 10, max: 1000, unit: 'm', group: 'plot', label: 'BEV range', description: 'Forward extent of the BEV fit (Fit button, first frame).', owner: PLAYER },
   { key: 'player.focus.auto', type: 'bool', default: true, group: 'plot', label: 'Auto-focus selected box', description: 'Sensor Player: centre and zoom BEV and 3D on a det / GT box when it is selected (also from a link with det= / gt=). The Focus button and Fit work either way.', owner: PLAYER },
-  { key: 'player.prefetch.frames_ahead', type: 'int', default: 1, min: 0, max: 10, unit: 'frames', group: 'plot', label: 'Browser read-ahead (ahead)', description: 'Clouds and images fetched ahead of the current frame (core/frameBuffer.js).', owner: 'frontend/js/core/frameBuffer.js' },
-  { key: 'player.prefetch.frames_behind', type: 'int', default: 1, min: 0, max: 10, unit: 'frames', group: 'plot', label: 'Browser read-ahead (behind)', owner: 'frontend/js/core/frameBuffer.js' },
+  { key: 'player.prefetch.frames_ahead', locked: true, type: 'int', default: 1, min: 0, max: 10, unit: 'frames', group: 'plot', label: 'Browser read-ahead (ahead)', description: 'Clouds and images fetched ahead of the current frame (core/frameBuffer.js).', owner: 'frontend/js/core/frameBuffer.js' },
+  { key: 'player.prefetch.frames_behind', locked: true, type: 'int', default: 1, min: 0, max: 10, unit: 'frames', group: 'plot', label: 'Browser read-ahead (behind)', owner: 'frontend/js/core/frameBuffer.js' },
   { key: 'player.play_speed', type: 'enum', default: '1', choices: ['0.5', '1', '2', '4', '0'], group: 'plot', label: 'Play speed', description: 'x recorded frame interval; 0 = as fast as every frame renders.', owner: MAIN },
   // ---- camera
   { key: 'camera.view', type: 'enum', default: 'native', choices: ['native', 'rectified'], group: 'camera', label: 'Camera view', description: 'rectified: reproject the cylinder / deformed-cylinder image to a virtual pinhole from the calibration (straight lines look straight); points and boxes use the same virtual camera.', owner: SCAM },
@@ -65,8 +65,8 @@ export const FRONTEND_SETTINGS = [
   { key: 'eval.ignore_handling', type: 'enum', default: 'show', choices: ['show', 'hide'], scope: 'run', group: 'eval', label: 'Ignored GT', description: 'show: ignored GT boxes are drawn (status IGNORED); hide: filtered out by default. URL st= overrides.', owner: 'frontend/js/core/filters.js' },
   // ---- advanced
   { key: 'advanced.perf_overlay', type: 'bool', default: false, group: 'advanced', label: 'Performance overlay', description: 'Small corner HUD: frame switch ms, long tasks, JS heap, requests in flight.', owner: 'frontend/js/core/monitor.js' },
-  { key: 'advanced.request_timeout_s', type: 'float', default: 30, min: 2, max: 600, unit: 's', group: 'advanced', label: 'Request timeout (data)', description: 'Client timeout of frame / point requests; light routes use a quarter, long jobs ten times this.', owner: 'frontend/js/api/client.js' },
-  { key: 'advanced.health_poll_s', type: 'float', default: 2, min: 1, max: 60, unit: 's', group: 'advanced', label: 'Health poll interval', description: 'GET /api/health for the advisory tray (backs off when the backend does not answer).', owner: 'frontend/js/core/health.js' },
+  { key: 'advanced.request_timeout_s', locked: true, type: 'float', default: 30, min: 2, max: 600, unit: 's', group: 'advanced', label: 'Request timeout (data)', description: 'Client timeout of frame / point requests; light routes use a quarter, long jobs ten times this.', owner: 'frontend/js/api/client.js' },
+  { key: 'advanced.health_poll_s', locked: true, type: 'float', default: 2, min: 1, max: 60, unit: 's', group: 'advanced', label: 'Health poll interval', description: 'GET /api/health for the advisory tray (backs off when the backend does not answer).', owner: 'frontend/js/core/health.js' },
 ];
 
 /** Defaults by key (also used before the backend answered and in mock mode). */

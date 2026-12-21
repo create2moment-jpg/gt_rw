@@ -92,7 +92,7 @@ export const NAV_ORDER = [
   'queries', 'learned-vs-tracked', 'refpoints', 'microscope', 'attention', 'featuremaps',
   'player', 'radar_attrs', 'cohorts',
   'training', 'trainprobe', 'mf_bridge',
-  'settings', 'resources', 'storage', 'diagnostics', 'sessions',
+  'settings', 'solution', 'resources', 'storage', 'diagnostics', 'sessions',
 ];
 
 /** @type {TabDef[]} */
@@ -126,6 +126,7 @@ export const TABS = [
   { id: 'refpoints', section: 'model', label: 'Ref points', short: 'RP', key: '', title: 'Where the queries sit in the ego frame: distribution of the reference points (q.ref_point) per slot group (all, learned, tracked, radar) for the whole run or one sequence; bird\'s-eye heatmap with the FOV sectors, range / azimuth / z histograms, percentiles, per-sequence overview', load: () => import('./ext/refpoints.js') },
   { id: 'recorder', section: 'results', label: 'Flight Recorder', short: 'FR', key: '', title: 'Flight recorder: trigger events across a long or GT-less run, windows, per-trigger stats; follow a run that is still being written', load: () => import('./ext/recorder.js') },
   { id: 'trainprobe', section: 'training', label: 'Training timeline', short: 'TT', key: '', title: 'Training probe: probe bundles over training steps with the loss curves, metric-over-steps, per-object evolution, when learned / when an FP appeared, step A vs B trace diff', load: () => import('./ext/trainprobe.js') },
+  { id: 'solution', section: 'workbench', label: 'Solution', short: 'SO', key: '', title: 'Active solution, plugins on / off, the settings in effect and where each comes from, problems with their fixes', load: () => import('./ext/solution.js') },
   { id: 'resources', section: 'workbench', label: 'Resources', short: 'RS', key: '', title: 'Data cache and resource management: disk / RAM / browser usage per layer and run, prefetch, limits, clear with dry run, pins', load: () => import('./ext/resources.js') },
   { id: 'settings', section: 'workbench', label: 'Settings', short: 'ST', key: '', title: 'Every tunable parameter in one place: search, groups, source layer (default / auto hardware / config / user / env / run), reset, use auto, export / import', load: () => import('./settings.js') },
   { id: 'diagnostics', section: 'workbench', label: 'Diagnostics', short: 'DG', key: '', title: 'Live health: backend, extensions, runs, real-data sanity, resources, latency, integrations, guard, this browser; self-test and export', load: () => import('./diagnostics.js') },

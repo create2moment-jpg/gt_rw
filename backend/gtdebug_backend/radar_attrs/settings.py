@@ -11,7 +11,7 @@ def _s(key: str, typ: str, default, label: str, desc: str, **kw) -> dict:
 
 SETTINGS: list[dict] = [
     _s("radar_attrs.workers", "int", 4, "Radar attribute workers", "Worker processes of the radar attribute analysis "
-       "(one sequence per unit; also bounded by server.process_workers).", min=1, max=64),
+       "(one sequence per unit; also bounded by server.process_workers).", min=1, max=64, locked=True),
     _s("radar_attrs.points_per_group", "int", 6000, "Point sample per group", "Radar points kept per context group "
        "(TP / FP / FN / background ...), per sequence and again over the whole run, for the point-level histograms; bounds the stored result.",
        min=200, max=200000),

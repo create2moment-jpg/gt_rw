@@ -32,7 +32,7 @@ back). An **Update · N** badge (or **Restart**) in the top bar of every tab lea
 **My configs** (Model Configs, `configs.favorites`): configs you use often appear first in every Config picker of
 Run Control. Add one with the ☆ next to the picker, or type it here (suggestions from config_collection.py).
 
-Precedence (later wins): `default < hardware (auto) < config/*.toml (repo) < user file < env GTWB_<KEY> < per-run`.
+Precedence (later wins): `default < solution ([solutions.md](solutions.md)) < hardware (auto) < config/*.toml (repo) < user file < env GTWB_<KEY> < per-run`.
 
 User file: `$XDG_CONFIG_HOME/gt_workbench/settings.toml` (Linux, else `~/.config/...`), `%APPDATA%\gt_workbench\settings.toml`
 (Windows), or `GTWB_SETTINGS_FILE`. Plain TOML; editing by hand is fine, unknown keys are kept. The per-cache limits

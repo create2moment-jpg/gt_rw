@@ -67,11 +67,14 @@ Optional: `needs = [...]` on a tab dims it for runs that lack something. Values:
 | `installed` | Python package with an entry point in group `gtwb.plugins`; its value is the package name | sharing a plugin |
 | `local` | folder `plugins/<package>/` in the workspace | development, private plugins |
 
+A plugin package may also bring solutions: `solutions/<id>.toml` (`features/solutions.md`). Declare a setting that names a folder,
+a program or a limit of the machine with `"locked": True`: then no solution can set it and it is not recorded with runs.
+
 The first one to claim an id, a route or a tab keeps it; the later plugin is listed as broken and does not load.
 
 ## Switch off, find errors
-- *Settings > Switched-off plugins* (`plugins.disabled`): add the id. Routes answer 404 at once; the tab goes after a page
-  reload. `kernel.workbench`, `task.det3d` and `integ.launcher` always stay on.
+- *Solution > Plugins*: the switch (setting `plugins.disabled`). Routes answer 404 at once; the tab goes after a page reload.
+  `kernel.workbench`, `kernel.solution`, `task.det3d` and `integ.launcher` always stay on.
 - *Diagnostics > extensions* lists every plugin that is switched off or broken, with the reason. The same data:
   `GET /api/plugins`.
 - Settings and job kinds of a switched-off plugin stay declared, so stored values survive. Its code can therefore still

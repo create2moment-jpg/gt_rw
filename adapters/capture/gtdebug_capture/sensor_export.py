@@ -235,7 +235,7 @@ def export_main(args: Any) -> int:
     import time
     from pathlib import Path
 
-    from . import CAPTURE_CODE_VERSION, safety
+    from . import CAPTURE_CODE_VERSION, config_snapshot, safety
     layout = safety.resolve_layout()
     ws, reference = layout.output_root, layout.reference
     run_id = args.run_id or f"{time.strftime('%Y%m%dT%H%M%S')}_sensor_export"
@@ -269,7 +269,8 @@ def export_main(args: Any) -> int:
     source: dict[str, Any] = {"kind": "sensor_export", "config_name": args.config_name, "task_id": "sensor_export",
                               "profile": None, "unsupported_tasks": [], "checkpoint": None,
                               "checkpoint_sha256": None, "capture_level": "sensors",
-                              "capture_code_version": CAPTURE_CODE_VERSION, "notes": ""}
+                              "capture_code_version": CAPTURE_CODE_VERSION, "notes": "",
+                              **config_snapshot.source_field(args)}
     if getattr(args, "loomy_sampling", None):   # --loomy-shuffle / --loomy-seed: say how the frames were sampled
         source["sampling"] = args.loomy_sampling
     data_block = None

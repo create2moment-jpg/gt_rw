@@ -265,6 +265,10 @@ the contract kit checks that after `detach` / `uninstall` the outputs are bit-id
 
 ## 5. Configurator
 
+> Built in Phase 3 (`features/solutions.md`). Differences from the design below: no `defaults.toml` layer (a plugin's declared
+> `default` already is its default; two places for one value would only drift), `[config]` is one flat table of setting keys (each
+> key has exactly one plugin), and `locked` is a yes / no flag.
+
 ### 5.1 Model
 
 The settings registry already resolves `default < hardware < repo < user < env < run` with typed declarations. It is

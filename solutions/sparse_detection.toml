@@ -1,0 +1,15 @@
+# Example solution: the sparse camera + radar detection model this workbench was built with.
+# The values are the built-in defaults, written out, so choosing it changes nothing; copy it ("Save as my solution") to start your own.
+[solution]
+id = "sparse_detection"
+title = "Sparse detection, camera + radar"
+description = "The reference solution: 3D detection with sparse queries, radar attributes and the AEB surrogate"
+plugins = ["task.det3d", "family.sparse_query", "sensor.player", "sensor.radar_attrs", "app.aeb"]
+
+[config]
+eval.score_thr = 0.3
+eval.match_dist = 2.0
+aeb.vehicle_classes = ["car", "truck", "bus", "van", "vehicle", "trailer", "motorcycle"]
+aeb.pedestrian_classes = ["pedestrian", "person", "ped"]
+aeb.cyclist_classes = ["cyclist", "bicycle", "bike", "rider"]
+negative_effects.vehicle_classes = ["car", "truck", "bus", "van", "trailer", "vehicle", "suv", "lorry"]

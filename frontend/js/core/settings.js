@@ -1,7 +1,7 @@
 // @ts-check
 /**
  * Settings client (W25): one place for every tunable value in the browser.
- *  - `settings.get(key)` effective value (backend registry: default < hardware (auto) < config/*.toml < user file <
+ *  - `settings.get(key)` effective value (backend registry: default < solution < hardware (auto) < config/*.toml < user file <
  *    env GTWB_<KEY> < per-run override); frontend-only keys come from core/settingsSchema.js.
  *  - `settings.on(prefix, fn)` live change notification (fn(key, value)); returns an unsubscribe function.
  *  - `put(values, {run})`, `reset(...)`, `useAuto(keys)`, `exportDoc()`, `importDoc(doc)` -> /api/settings.
@@ -246,6 +246,7 @@ export function sourceText(r) {
   switch (r.source) {
     case 'default': return 'default';
     case 'hardware': return `auto: ${r.auto_reason || 'hardware'}`;
+    case 'solution': return 'the active solution';
     case 'repo': return r.repo ? `${r.repo.file}` : 'config/*.toml';
     case 'user': return r.store === 'cache_root' ? 'user (cache settings.json)' : 'user file';
     case 'env': return `env ${(r.layers && r.layers.env_var) || r.env_var}`;

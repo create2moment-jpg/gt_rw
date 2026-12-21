@@ -141,7 +141,7 @@ SETTINGS: list[dict] = [   # W25 declarations (named in builtin_plugins/integ.la
     {"key": "compute.ram_per_capture_mb", "type": "int", "default": 6000, "min": 256, "max": 524288, "unit": "MB",
      "group": "compute", "label": "RAM per capture (auto)",
      "description": "What auto reckons one capture needs in main memory (model + data pipeline).", "owner": _OWNER},
-    {"key": "model.checkpoint_roots", "type": "list", "items": "str", "default": [], "group": "model",
+    {"key": "model.checkpoint_roots", "locked": True, "type": "list", "items": "str", "default": [], "group": "model",
      "label": "Checkpoint folders (file browser)",
      "description": "Folders the Run Control file browser may show and scan for checkpoints (one absolute path per "
                     "entry), besides your home folder, artifacts/ and the folders of env.local.sh and recent values. "
@@ -194,6 +194,23 @@ def perf_launch_env(environ: dict[str, str]) -> dict[str, str]:
         row = registry().resolve(None).get("perf.mode")
         return perf.launch_env(row.get("value") if row else None, environ)
     except Exception:
+        return {}
+
+
+def config_launch_env(path: str) -> dict[str, str]:
+    """Write the effective configuration of the workbench to ``path`` and name it for the capture, which records it with the
+    run (solutions/snapshot.py). Never fails a start: without it the run only lacks that record."""
+    try:
+        from .plugins import registry as plugin_registry
+        from .settings.registry import registry
+        from .solutions import snapshot
+
+        doc = snapshot.build(registry(), plugin_registry())
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh, indent=1)
+        return {snapshot.ENV: os.path.abspath(path)}
+    except Exception:
+        log.exception("the configuration snapshot was not written")
         return {}
 
 
@@ -1242,6 +1259,7 @@ class Launcher:
         full_env = {k: v for k, v in os.environ.items() if k not in _INHERITED_RUN_VARS}
         full_env.update(env)
         full_env.update(perf_launch_env(full_env))   # perf.mode -> GTDEBUG_PROFILE (the environment wins)
+        full_env.update(config_launch_env(os.path.join(out_dir, jid + ".config.json")))
         full_env["GTWB_LAUNCH_VARS"] = " ".join(sorted(env))
         full_env["GTWB_LAUNCHED_BY"] = "workbench"
         full_env["GTWB_LAUNCH_JOB"] = jid
@@ -1843,7 +1861,7 @@ def _short_progress(line: str) -> str:
 
 # variables of the process that started a run that must not leak into it (its own run folder etc.)
 _INHERITED_RUN_VARS = ("RUN_DIR", "LOG", "BUNDLE_DIR", "EXPORT_RUN_ID", "GTWB_LAUNCH_JOB", "GTWB_LAUNCH_VARS",
-                       "GTWB_DETACHED", "GTWB_COLOR")   # the last two: a workbench started detached (gtsession)
+                       "GTWB_DETACHED", "GTWB_COLOR", "GTDEBUG_CONFIG")   # the last two: a workbench started detached (gtsession)
 
 
 def _dir_bytes(path: str) -> int:

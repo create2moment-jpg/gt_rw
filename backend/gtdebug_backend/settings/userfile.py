@@ -65,7 +65,7 @@ def read(path: str) -> tuple[dict, str | None]:
             raw = tomllib.load(fh)
     except FileNotFoundError:
         return {"values": {}, "run_overrides": {}, "auto": []}, None
-    except (OSError, tomllib.TOMLDecodeError) as e:
+    except (OSError, ValueError, RecursionError) as e:      # ValueError: not TOML, not UTF-8, an absurd number
         return {"values": {}, "run_overrides": {}, "auto": []}, f"{path}: {e}"
     vals = raw.get("values") if isinstance(raw.get("values"), dict) else {}
     runs = raw.get("run_overrides") if isinstance(raw.get("run_overrides"), dict) else {}
@@ -82,7 +82,7 @@ def value(key: str, env: Mapping[str, str] | None = None, default: Any = None) -
     return data["values"].get(key, default)
 
 
-def _toml_value(v: Any) -> str:
+def toml_value(v: Any) -> str:
     if isinstance(v, bool):
         return "true" if v else "false"
     if isinstance(v, int):
@@ -92,27 +92,28 @@ def _toml_value(v: Any) -> str:
             raise ValueError(f"non-finite float {v!r} cannot be stored")
         return repr(v)
     if isinstance(v, str):
-        return json.dumps(v)   # a JSON string (ASCII, \\uXXXX escapes) is a valid TOML basic string
+        # A JSON string is a TOML basic string, except for escaped surrogate pairs (so: no ASCII escapes) and a raw DEL.
+        return json.dumps(v, ensure_ascii=False).replace("\x7f", "\\u007f")
     if isinstance(v, (list, tuple)):
-        return "[" + ", ".join(_toml_value(x) for x in v) + "]"
+        return "[" + ", ".join(toml_value(x) for x in v) + "]"
     raise ValueError(f"cannot store {type(v).__name__} values")
 
 
 def dumps(data: dict) -> str:
-    lines = ["# GT Workbench user settings (Settings tab, W25). Precedence: defaults < config/*.toml < this file",
+    lines = ["# GT Workbench user settings (Settings tab, W25). Precedence: defaults < solution < config/*.toml < this file",
              "# < env GTWB_<KEY> < per-run overrides. Editing by hand is fine; unknown keys are kept.",
              f"schema = {json.dumps(SCHEMA)}",
              "# keys that follow the hardware (auto) recommendation even where config/*.toml sets a value",
-             f"auto = {_toml_value(sorted(set(data.get('auto') or [])))}", "", "[values]"]
+             f"auto = {toml_value(sorted(set(data.get('auto') or [])))}", "", "[values]"]
     for k in sorted(data.get("values") or {}):
-        lines.append(f"{json.dumps(k)} = {_toml_value(data['values'][k])}")
+        lines.append(f"{toml_value(k)} = {toml_value(data['values'][k])}")
     for run in sorted(data.get("run_overrides") or {}):
         vals = data["run_overrides"][run]
         if not vals:
             continue
-        lines += ["", f"[run_overrides.{json.dumps(run)}]"]
+        lines += ["", f"[run_overrides.{toml_value(run)}]"]
         for k in sorted(vals):
-            lines.append(f"{json.dumps(k)} = {_toml_value(vals[k])}")
+            lines.append(f"{toml_value(k)} = {toml_value(vals[k])}")
     return "\n".join(lines) + "\n"
 
 

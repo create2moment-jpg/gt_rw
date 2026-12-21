@@ -86,10 +86,10 @@ export function routableTabs(ids = TAB_IDS, off = offTabs) {
   return [...ids, ...off.keys()];
 }
 
-/** What a link to a tab of a switched-off plugin shows. @param {string} plugin @param {() => void} openSettings */
-export function offCard(plugin, openSettings) {
+/** What a link to a tab of a switched-off plugin shows. @param {string} plugin @param {() => void} openSolution */
+export function offCard(plugin, openSolution) {
   return h('div', { class: 'empty', 'data-plugin-off': plugin },
     h('p', null, `This tab belongs to the plugin ${plugin}, which is switched off.`),
-    h('p', null, 'To use it, remove the id from "Switched-off plugins" in Settings and reload the page.'),
-    h('button', { type: 'button', class: 'btn btn-primary', onclick: openSettings }, 'Open Settings'));
+    h('p', null, 'To use it, switch the plugin on in Solution and reload the page.'),
+    h('button', { type: 'button', class: 'btn btn-primary', onclick: openSolution }, 'Open Solution'));
 }

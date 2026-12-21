@@ -12,7 +12,7 @@ import { BevCanvas } from '../components/BevCanvas.js';
 import { DataTable } from '../components/DataTable.js';
 import { empty, segmented, legend, asyncRegion } from '../components/ui.js';
 import { applyPick, statusBadge } from './_shared.js';
-import { configLabel, sameConfig } from '../core/profile.js';
+import { configLabel, runConfigDiff, sameConfig } from '../core/profile.js';
 
 /** @typedef {import('./registry.js').AppContext} AppContext */
 
@@ -55,6 +55,8 @@ export function compareWarning(pa, pb, classesA, classesB) {
   const fa = (pa && pa.radarFilter) || null;
   const fb = (pb && pb.radarFilter) || null;
   if (pa && pb && fa !== fb) parts.push(`Radar point filter differs (A: ${fa || 'none'}, B: ${fb || 'none'}): radar points were removed before the model in ${fa && fb ? 'both runs, by different rules' : 'one run'}, so score and box differences can come from that.`);
+  const cfg = runConfigDiff(pa && pa.runConfig, pb && pb.runConfig);
+  if (cfg.length) parts.push(`The runs were started with different workbench settings: ${cfg.slice(0, 6).join(', ')}${cfg.length > 6 ? ` and ${cfg.length - 6} more` : ''}.`);
   if (classesA && classesB && classesA.join('|') !== classesB.join('|')) parts.push('The class lists differ: pairs are matched by class index.');
   return parts.length ? parts.join(' ') : null;
 }

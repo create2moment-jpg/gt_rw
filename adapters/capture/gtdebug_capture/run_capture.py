@@ -55,7 +55,17 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import CAPTURE_CODE_VERSION, DEFAULT_CONFIG, loomy_sampling, perf_gate, ref_lidar, safety, scene_source, surround
+from . import (
+    CAPTURE_CODE_VERSION,
+    DEFAULT_CONFIG,
+    config_snapshot,
+    loomy_sampling,
+    perf_gate,
+    ref_lidar,
+    safety,
+    scene_source,
+    surround,
+)
 from . import radar_frames as RF
 from . import radar_point_filter as RPF
 from .bundle_writer import BundleWriter
@@ -230,6 +240,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="performance profiling: off (default) | L0 (host-side timing + an automatic report in "
                         "<bundle>/profile/, docs/architecture/PROFILING_DESIGN.md). Overrides env GTDEBUG_PROFILE and "
                         "the workbench setting perf.mode. L1 / L2 are accepted but measured as L0 for now")
+    p.add_argument("--config-snapshot", dest="config_snapshot", default=None, metavar="PATH",
+                   help="workbench configuration to record in the manifest (source.config; config_snapshot.py). Run Control "
+                        "names it in env GTDEBUG_CONFIG. A record only: it changes nothing in the run")
     p.add_argument("--no-model", "--no_model", dest="no_model", action="store_true",
                    help="sensor export (schema 1.2): points as loaded by the Loomy data module + GT, no checkpoint, "
                         "no model (gtdebug_capture.sensor_export)")
@@ -1768,6 +1781,10 @@ def main(argv: list[str] | None = None) -> int:
     scene_problems = scene_source.scene_args_problems(args)
     if scene_problems:
         raise SystemExit(("--source scene: " if scene_source.is_scene(args) else "") + "; ".join(scene_problems))
+    try:
+        args.config_record = config_snapshot.resolve(getattr(args, "config_snapshot", None), os.environ)
+    except config_snapshot.SnapshotError as e:
+        raise SystemExit(f"--config-snapshot: {e}") from e
     if args.no_model and not probe:  # sensor export through the data module only (no checkpoint, no hooks)
         with contextlib.suppress(perf_gate.PerfModeError):   # a bad mode value only matters where profiling applies
             if perf_gate.resolve_mode(args.profile, os.environ)[0] != "off":
@@ -1971,6 +1988,7 @@ def main(argv: list[str] | None = None) -> int:
                 "radar_accumulation": dict(radar_acc),
                 **({"radar_point_filter": pfilter.record()} if pfilter is not None else {}),
                 "notes": "",
+                **config_snapshot.source_field(args),
                 **({"profile": {"mode": prof_mode, "origin": prof_origin}} if prof_mode != "off" else {}),
                 **({"data": scene_source.scene_provenance(scene_plan, args)} if scene_plan is not None else {}),
                 **({"sampling": args.loomy_sampling} if getattr(args, "loomy_sampling", None) else {}),

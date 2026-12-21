@@ -95,7 +95,7 @@ steps with owners (Copilot / review / Opus): `roadmap/PLUGIN_MIGRATION_PLAN.md`.
 
 Each feature is its own package with a plugin manifest in `backend/gtdebug_backend/builtin_plugins/<id>.toml` (routes, settings,
 job kinds, tabs; `plugins/` loads them). How to add one, or a private plugin: `docs/runbooks/WRITE_A_PLUGIN.md`. Users switch
-plugins off with the setting `plugins.disabled`. A missing or broken extension leaves the rest of the workbench unchanged and its routes answer 404; the tab hides. One
+plugins off on the Solution page (setting `plugins.disabled`). A missing or broken extension leaves the rest of the workbench unchanged and its routes answer 404; the tab hides. One
 page per feature in `features/` (`features/README.md` is the catalogue).
 
 | Extension | Backend package | Feature page |
@@ -117,6 +117,7 @@ page per feature in `features/` (`features/README.md` is the catalogue).
 | `storage` | `storage/` | `storage.md` |
 | `refpoints` | `refpoints/` | `refpoints.md` |
 | `layouts` (+ gadgets) | `layouts/` | `layouts.md`, `gadgets.md` |
+| `solution` (configurator: active solution, plugin switches) | `solutions/` | `solutions.md` |
 | profiling (capture side) | `perf/`, `adapters/capture/gtdebug_capture/perf_gate.py` | `profiling.md` |
 
 Terminal sessions that survive an SSH drop: `commands/70_session.sh` (the tool's own, no tmux/screen needed).

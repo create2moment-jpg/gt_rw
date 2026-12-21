@@ -26,15 +26,19 @@ Fields of a declaration:
   readonly     True: never written over HTTP (PUT / import refuse it) and the user settings file is ignored for it; it can only
                come from the default, config/*.toml (``repo``) or the environment. For values that decide which program or
                folder the backend runs or reads (mf.command, mf.path).
+  locked       True: belongs to this machine or user, or to security, so a solution cannot set it and it is not recorded with a run.
+               Always true for the groups LOCKED_GROUPS, for ``readonly`` and for ``store`` cache_root.
 
-Precedence (later wins): default < repo (config/*.toml) < user (settings file) < env GTWB_<KEY> < run (per-run
-override, scope=run only). ``resolve()`` reports the winning layer of every key.
+Precedence (later wins): default < solution (the active solution file, gtdebug_backend.solutions) < hardware < repo
+(config/*.toml) < user (settings file) < env GTWB_<KEY> < run (per-run override, scope=run only). ``resolve()`` reports the
+winning layer of every key.
 """
 from __future__ import annotations
 
 import contextlib
 import importlib
 import json
+import logging
 import math
 import os
 import threading
@@ -43,15 +47,20 @@ import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import userfile as U
+
+if TYPE_CHECKING:
+    from ..solutions.files import SolutionFiles
+
+log = logging.getLogger("gtdebug.settings")
 
 WS = Path(__file__).resolve().parents[3]
 TYPES = ("bool", "int", "float", "str", "enum", "list")
 SCOPES = ("user", "run")
 APPLY = ("live", "reload", "restart")
-LAYERS = ("default", "hardware", "repo", "user", "env", "run")
+LAYERS = ("default", "solution", "hardware", "repo", "user", "env", "run")
 # Kernel modules only; every other declaration comes from [provides].settings of a plugin manifest (declarations()).
 DECLARING_MODULES = (
     "gtdebug_backend.resources.config",
@@ -60,7 +69,10 @@ DECLARING_MODULES = (
     "gtdebug_backend.jobs.core",
     "gtdebug_backend.perf.settings",
     "gtdebug_backend.plugins.settings",
+    "gtdebug_backend.solutions.settings",
 )
+KERNEL_PLUGIN = "kernel.workbench"      # the plugin the kernel's and the browser's settings are listed under
+LOCKED_GROUPS = ("resources", "gpu", "guard", "server", "compute", "ai")
 # hardware (auto) layer: gtdebug_backend.hardware.recommendations() -> {key: {"value", "reason"}} (owned by the
 # hardware module; imported lazily, absent = no layer). Some recommendation keys name a setting differently:
 HARDWARE_ALIASES = {"resources.prefetch.ahead": "resources.prefetch.frames_ahead",
@@ -117,6 +129,8 @@ class Setting:
     validate: Callable | None = None
     depends: tuple = ()
     readonly: bool = False
+    locked: bool = False
+    plugin: str = KERNEL_PLUGIN     # id of the plugin that declares it
     action: dict | None = None      # {"tab", "label", "state"?}: a button in the Settings row that opens the tab that edits this key
     origin: str = "backend"
     extra: dict = field(default_factory=dict)
@@ -129,7 +143,8 @@ class Setting:
         out = {"key": self.key, "type": self.type, "default": self.default, "label": self.label or self.key,
                "description": self.description, "group": self.group, "unit": self.unit, "scope": self.scope,
                "apply": self.apply, "owner": self.owner, "origin": self.origin, "nullable": self.nullable,
-               "env_var": self.env_var, "env_aliases": list(self.env), "store": self.store, "readonly": self.readonly}
+               "env_var": self.env_var, "env_aliases": list(self.env), "store": self.store, "readonly": self.readonly,
+               "locked": self.locked, "plugin": self.plugin}
         if self.action:
             out["action"] = dict(self.action)
         for k in ("min", "max", "choices", "items", "lengths"):
@@ -188,6 +203,7 @@ def make_setting(d: Mapping[str, Any], owner: str = "", origin: str = "backend")
                 validate=d.get("validate") if callable(d.get("validate")) else None,
                 depends=tuple(d.get("depends") or ()), readonly=bool(d.get("readonly", False)), origin=origin,
                 action=_action(d.get("action"), key))
+    s.locked = d.get("locked") is True or s.group in LOCKED_GROUPS or s.readonly or s.store == "cache_root"
     if s.store not in ("user", "cache_root") or (s.store == "cache_root" and not s.limit):
         raise ValueError(f"{key}: store must be user | cache_root (with limit)")
     s.default = coerce(s, s.default)   # the default itself must be valid
@@ -225,7 +241,15 @@ def _num(s: Setting, v: Any, typ: str) -> int | float:
 
 
 def coerce(s: Setting, v: Any) -> Any:
-    """Validate and normalise a value for ``s`` (strings from env / forms are parsed). Raises ValueError."""
+    """Validate and normalise a value for ``s`` (strings from env / forms are parsed). Raises ValueError, and nothing else: one
+    absurd value in a file must never take the other settings down."""
+    try:
+        return _coerce(s, v)
+    except (OverflowError, RecursionError) as e:
+        raise ValueError("the value is too large" if isinstance(e, OverflowError) else "the value is nested too deeply") from None
+
+
+def _coerce(s: Setting, v: Any) -> Any:
     if v is None or (isinstance(v, str) and v.strip() == "" and s.nullable and s.type != "str"):
         if s.nullable:
             return None
@@ -317,6 +341,7 @@ class SettingsRegistry:
         self._listeners: list[tuple[str, Callable[[str, Any], None]]] = []
         self.version = 0
         self._hw: tuple[float, dict, str | None] | None = None
+        self._solutions: SolutionFiles | None = None
         self.hardware_provider: Callable[[], dict] | None = None   # tests inject; default: gtdebug_backend.hardware
 
     # ------------------------------------------------------------------ hardware (auto) layer
@@ -358,13 +383,14 @@ class SettingsRegistry:
                 if self._decl is None:
                     decl: dict[str, Setting] = {}
                     errors: list[dict] = []
-                    for name, found in self._declared(errors):
+                    for name, plugin, found in self._declared(errors):
                         for d in found:
                             try:
                                 s = make_setting(d, owner=name.replace("gtdebug_backend.", "backend/").replace(".", "/") + ".py")
                             except (ValueError, TypeError) as e:
                                 errors.append({"module": name, "error": str(e)})
                                 continue
+                            s.plugin = plugin
                             if s.key in decl:
                                 errors.append({"module": name, "error": f"{s.key}: declared twice ({decl[s.key].owner})"})
                                 continue
@@ -373,13 +399,13 @@ class SettingsRegistry:
                     self._decl = decl
         return self._decl
 
-    def _declared(self, errors: list[dict]) -> list[tuple[str, list]]:
-        """(module, its SETTINGS): the kernel modules, then the plugins (unless ``modules`` was given). A module that
+    def _declared(self, errors: list[dict]) -> list[tuple[str, str, list]]:
+        """(module, plugin id, its SETTINGS): the kernel modules, then the plugins (unless ``modules`` was given). A module that
         fails is reported in ``errors`` and must not take the settings down."""
-        out: list[tuple[str, list]] = []
+        out: list[tuple[str, str, list]] = []
         for name in DECLARING_MODULES if self.modules is None else self.modules:
             try:
-                out.append((name, list(getattr(importlib.import_module(name), "SETTINGS", None) or [])))
+                out.append((name, KERNEL_PLUGIN, list(getattr(importlib.import_module(name), "SETTINGS", None) or [])))
             except Exception as e:
                 errors.append({"module": name, "error": f"{type(e).__name__}: {e}"})
         if self.modules is None:
@@ -389,7 +415,7 @@ class SettingsRegistry:
                 for target in m.settings:
                     found = reg.load(p, target)
                     if isinstance(found, (list, tuple)):
-                        out.append((target.partition(":")[0], list(found)))
+                        out.append((target.partition(":")[0], p.id, list(found)))
                     else:
                         why = p.runtime.get(target) or p.runtime.get(target.partition(":")[0]) or "not a list"
                         errors.append({"module": target, "error": f"plugin {p.id}: {why}"})
@@ -425,6 +451,29 @@ class SettingsRegistry:
             self.version += 1
             self._resolved.clear()
         return {"registered": len(ok), "rejected": bad}
+
+    # ------------------------------------------------------------------ solution layer
+    def solution_files(self) -> SolutionFiles:
+        """The solution files of this workspace and of this settings file's folder."""
+        if self._solutions is None:
+            from ..solutions.files import SolutionFiles
+            user_dir = lambda: Path(self.user_path()).parent / "solutions"  # noqa: E731
+            self._solutions = SolutionFiles(self.ws / "solutions", user_dir, *([] if self.modules is None else [lambda: []]))
+        return self._solutions
+
+    def active_solution(self) -> str:
+        """Id of the active solution ('' = none), whether or not such a file exists."""
+        return str(self.get("solution.active", "") or "")
+
+    def _solution_values(self, uvals: Mapping[str, Any], env: Mapping[str, str]) -> Mapping[str, Any]:
+        """The raw values of the active solution; its problems are listed by solutions.checks."""
+        sid = env.get(env_name("solution.active")) or uvals.get("solution.active")
+        try:
+            entry = self.solution_files().get(sid) if isinstance(sid, str) and sid else None
+        except Exception as e:       # whatever is wrong with solution files, the settings of this machine keep working
+            log.warning("solution %.60r not used: %s: %s", sid, type(e).__name__, e)
+            return {}
+        return entry.solution.config if entry is not None and entry.solution is not None else {}
 
     # ------------------------------------------------------------------ layers
     def env(self) -> Mapping[str, str]:
@@ -494,7 +543,7 @@ class SettingsRegistry:
                 parts.append((p, st.st_mtime_ns, st.st_size))
             except OSError:
                 parts.append((p, None))
-        return tuple(parts)
+        return (*parts, self.solution_files().stamp())
 
     # ------------------------------------------------------------------ resolution
     def resolve(self, run: str | None = None) -> dict[str, dict]:
@@ -513,6 +562,7 @@ class SettingsRegistry:
         hw, _hw_note = self.hardware()
         rvals = runs.get(run, {}) if run else {}
         env = self.env()
+        solution = self._solution_values(uvals, env)
         out: dict[str, dict] = {}
         limits: dict | None = None
         limits_err: str | None = None
@@ -521,6 +571,13 @@ class SettingsRegistry:
             layers: dict[str, Any] = {"default": s.default}
             problems: dict[str, str] = {}
             auto_reason = None
+            if key in solution:
+                try:
+                    if s.locked:
+                        raise ValueError("belongs to this machine or user and cannot be set by a solution")
+                    layers["solution"] = coerce(s, solution[key])
+                except ValueError as e:
+                    problems["solution"] = str(e)
             if key in hw:
                 try:
                     layers["hardware"] = coerce(s, hw[key]["value"])
@@ -579,12 +636,40 @@ class SettingsRegistry:
             if problems:
                 row["problems"] = problems
             out[key] = row
+        self._check_solution(solution, out)
         if user_err:
             for row in out.values():
                 row.setdefault("problems", {})["user"] = user_err
         self.env_errors = env_errors
         self._resolved[run] = (now, stamp, out)
         return out
+
+    def _check_solution(self, solution: Mapping[str, Any], rows: dict[str, dict]) -> None:
+        """Run the validators on the values of the solution; one that fails is dropped from its row and reported there.
+        Repeated until nothing is dropped: a validator may look at another key, and that one may just have changed."""
+        while self._drop_invalid(solution, rows):
+            pass
+
+    def _drop_invalid(self, solution: Mapping[str, Any], rows: dict[str, dict]) -> bool:
+        dropped = False
+        def value(k: str) -> Any:
+            return rows[k]["value"] if k in rows else None
+        schema = self.schema()
+        for key in solution:
+            row, s = rows.get(key), schema.get(key)
+            if row is None or s is None or s.validate is None or "solution" not in row["layers"]:
+                continue
+            try:
+                why = s.validate(row["layers"]["solution"], value)
+            except Exception as e:
+                why = f"not valid ({type(e).__name__})"
+            if why:
+                del row["layers"]["solution"]
+                row["source"] = next(layer for layer in reversed(LAYERS) if layer in row["layers"])
+                row["value"] = row["layers"][row["source"]]
+                row.setdefault("problems", {})["solution"] = why
+                dropped = True
+        return dropped
 
     def get(self, key: str, default: Any = None, run: str | None = None) -> Any:
         row = self.resolve(run).get(key)
@@ -827,7 +912,7 @@ class SettingsRegistry:
             r = res[k]
             row = {**s.public(), "value": r["value"], "source": r["source"],
                    "layers": {lk: lv for lk, lv in r["layers"].items()},
-                   "modified": r["source"] not in ("default", "hardware", "repo") and not r.get("auto")}
+                   "modified": r["source"] not in ("default", "solution", "hardware", "repo") and not r.get("auto")}
             if "auto_reason" in r:
                 row["auto_reason"] = r["auto_reason"]
                 row["auto"] = bool(r.get("auto"))

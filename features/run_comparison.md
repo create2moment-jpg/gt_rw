@@ -18,7 +18,7 @@ What changed between two runs on the same frames (two checkpoints, two configs, 
 GT status changes (TP↔FN) are listed separately. The Overview shows aggregate deltas.
 
 ## What it needs
-Two bundles over the same sequences and frames. Different configs can be compared (detections only); a warning is shown when the configs differ (W6).
+Two bundles over the same sequences and frames. Different configs can be compared (detections only); a warning is shown when the configs differ (W6), or when the runs were started with different workbench settings ([solutions.md](solutions.md)).
 
 ## Limits
 - Pairing is greedy by centre distance and same class.

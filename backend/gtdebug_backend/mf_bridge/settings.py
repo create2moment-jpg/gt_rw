@@ -7,7 +7,7 @@ _ACTION = {"tab": "mf_bridge", "label": "Open Model Forensic setup", "state": {"
 
 
 def _s(key: str, typ: str, default, label: str, desc: str, **kw) -> dict:
-    return {"key": key, "type": typ, "default": default, "label": label, "description": desc, "group": _G, "owner": OWNER, **kw}
+    return {"key": key, "type": typ, "default": default, "label": label, "description": desc, "group": _G, "owner": OWNER, "locked": True, **kw}
 
 
 SETTINGS: list[dict] = [

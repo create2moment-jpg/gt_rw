@@ -15,6 +15,8 @@
  *  - the view -> note-id mapping for contextual note badges.
  */
 
+/** @typedef {{solution: string | null, plugins: Record<string, string>, values: Record<string, any>, hash: string}} RunConfig */
+
 /** @typedef {'learned' | 'memory' | 'radar' | 'other'} SlotKind */
 
 /** q.slot_type codes (schemas/README.md). */
@@ -76,6 +78,7 @@ function normKind(k) {
  * @property {string | null} labelStream  GT stream the run was evaluated against (manifest.model.label_stream)
  * @property {number[][] | null} radarDetectionRange  [[xMin, xMax], [yMin, yMax]] of the radar detection range, or null
  * @property {{numQueries: number, scoreThreshold: number, heatmapHw: number[] | null} | null} radarProposals  manifest.model.radar_proposals (r.prop.* captured), or null
+ * @property {RunConfig | null} [runConfig]  manifest.source.config: the workbench configuration the run was started with, or null
  * @property {string | null} [radarFilter]  manifest.source.radar_point_filter.spec (experimental radar point filter, decision 0012), or null
  * @property {RadarAccumulation | null} radarAccumulation  manifest.source.radar_accumulation (radar scans per sensor the voxelizer kept), or null
  * @property {string[]} warnings     layout problems found while resolving
@@ -232,9 +235,32 @@ export function resolveProfile(manifest, opts = {}) {
     radarDetectionRange: Array.isArray(m.radar_detection_range) && m.radar_detection_range.length === 2 ? m.radar_detection_range : null,
     radarProposals: parseRadarProposals(m.radar_proposals),
     radarAccumulation: parseRadarAccumulation(src.radar_accumulation),
+    runConfig: parseRunConfig(src.config),
     radarFilter: src.radar_point_filter && typeof src.radar_point_filter.spec === 'string' && src.radar_point_filter.spec ? src.radar_point_filter.spec : null,
     warnings,
   };
+}
+
+/**
+ * manifest.source.config: the workbench configuration the run was started with. null when absent (older runs, runs started in a
+ * terminal) or malformed.
+ * @param {any} v @returns {RunConfig | null}
+ */
+export function parseRunConfig(v) {
+  const table = (/** @type {any} */ t) => !!t && typeof t === 'object' && !Array.isArray(t);
+  if (!table(v) || typeof v.hash !== 'string' || !table(v.values) || !table(v.plugins)) return null;
+  return { solution: typeof v.solution === 'string' ? v.solution : null, plugins: v.plugins, values: v.values, hash: v.hash };
+}
+
+/**
+ * Pure: what differs between two run configurations: setting keys, then `plugin <id>` for a plugin that is missing or has another version.
+ * @param {RunConfig | null | undefined} a @param {RunConfig | null | undefined} b @returns {string[]}
+ */
+export function runConfigDiff(a, b) {
+  if (!a || !b || a.hash === b.hash) return [];
+  const diff = (/** @type {Record<string, any>} */ x, /** @type {Record<string, any>} */ y) =>
+    [...new Set([...Object.keys(x), ...Object.keys(y)])].sort().filter((k) => JSON.stringify(x[k]) !== JSON.stringify(y[k]));
+  return [...diff(a.values, b.values), ...diff(a.plugins, b.plugins).map((p) => `plugin ${p}`)];
 }
 
 /**

@@ -48,7 +48,7 @@ LAYER: dict[str, str] = {
     # kernel: guard, resources, settings, jobs, hardware, process plumbing
     "guard": "kernel", "hardware": "kernel", "stages": "kernel", "resources": "kernel", "settings": "kernel",
     "jobs": "kernel", "codeversion": "kernel", "writer": "kernel", "startup": "kernel", "perf": "kernel",
-    "recorder": "kernel", "layouts": "kernel", "plugins": "kernel",
+    "recorder": "kernel", "layouts": "kernel", "plugins": "kernel", "solutions": "kernel",
     # data: the bundle store and what builds directly on it
     "store": "data", "multiroot_store": "data", "storage": "data", "sessions": "data", "lineage": "data", "patches": "data",
     "parallel": "data",

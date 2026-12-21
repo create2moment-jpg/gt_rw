@@ -14,10 +14,10 @@ from typing import Any
 DEFAULT_WINDOW = 500
 # Settings registry (W25): the advanced group lives here (server-side consumers: server.py, diagnostics).
 SETTINGS: list[dict] = [
-    {"key": "advanced.debug_logging", "type": "bool", "default": False, "label": "Debug request logging",
+    {"key": "advanced.debug_logging", "locked": True, "type": "bool", "default": False, "label": "Debug request logging",
      "description": "Log every HTTP request on the backend console (same as --verbose).",
      "owner": "backend/gtdebug_backend/server.py"},
-    {"key": "advanced.diagnostics_window", "type": "int", "default": DEFAULT_WINDOW, "min": 50, "max": 20000,
+    {"key": "advanced.diagnostics_window", "locked": True, "type": "int", "default": DEFAULT_WINDOW, "min": 50, "max": 20000,
      "unit": "requests", "label": "Diagnostics timing window",
      "description": "Route latency p50 / p95 in the Diagnostics tab are computed over the last N requests.",
      "owner": "backend/gtdebug_backend/diagnostics/timing.py"},

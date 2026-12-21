@@ -564,7 +564,7 @@ async function boot() {
     clear(workspace);
     const off = offPlugin(id);
     if (off) {   // a link into a switched-off plugin
-      workspace.append(offCard(off, () => store.set({ tab: 'settings' })));
+      workspace.append(offCard(off, () => store.set({ tab: 'solution' })));
       updateNav();
       return;
     }

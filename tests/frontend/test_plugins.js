@@ -72,7 +72,7 @@ export async function register(base) {
       expect(P.applyPlugins({ plugins: [aeb(), ext({ tabs: [{ ...TAB, id: 'aeb' }] })] }, s)).toEqual({ added: [], removed: ['aeb'] });
     });
 
-    it('the card of a switched-off tab names the plugin and opens Settings', () => {
+    it('the card of a switched-off tab names the plugin and opens Solution', () => {
       let opened = 0;
       const el = P.offCard('app.aeb', () => { opened += 1; });
       expect((el.textContent || '').includes('app.aeb')).toBe(true);

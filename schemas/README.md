@@ -58,6 +58,7 @@ This is the contract between capture (`adapters/capture`), analysis (`backend/`)
   ]
 }
 ```
+`source.config` (optional, runs started from Run Control): the workbench configuration, `{solution, plugins: {id: version}, values: {setting key: value}, hash}` (`features/solutions.md`). A record; nothing reads it to decode the bundle.
 `sequences[].split_sha` (optional, Loomy captures): the split SHA of the recording (`split_hash` of the dataset index), noted by the capture's recording filter; the top bar's **SHA** button copies it (**⧉** copies the sequence name, which *Evaluate a checkpoint > Sequences* takes).
 `model.feature_maps` defines the order of the `M` axis in `q.layer.sensor_norm`. `model.cameras` defines the order of the `C` axis in camera arrays.
 

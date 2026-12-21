@@ -1,0 +1,13 @@
+[plugin]
+id = "kernel.solution"
+kind = "kernel"
+version = "1.0.0"
+api = ">=1,<2"
+description = "Configurator: active solution, plugins, problems and their fixes"
+required = true
+
+[provides]
+tabs = [{ id = "solution" }]
+
+[provides.routes]
+solution = "gtdebug_backend.ext.solution"

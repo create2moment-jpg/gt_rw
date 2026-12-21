@@ -26,13 +26,13 @@ MAX_BYTES = 4 * 1024 * 1024
 FALLBACK = ("sparse_detection_temporal_1v5r_loomy_trifocal", "sparse_detection_temporal_ground_truth_loomy")
 
 SETTINGS: list[dict] = [   # W25 declaration (named in builtin_plugins/integ.launcher.toml)
-    {"key": "configs.collection_path", "type": "str", "default": "", "group": "model",
+    {"key": "configs.collection_path", "locked": True, "type": "str", "default": "", "group": "model",
      "label": "Config registry file",
      "description": "config_collection.py whose registry names fill every Config picker (Run Control). Empty = "
                     "<reference>/" + DEFAULT_REL.replace(os.sep, "/") + ". Read with the Python parser only: "
                     "nothing is imported, the reference is not changed.",
      "owner": "backend/gtdebug_backend/configs.py"},
-    {"key": "configs.favorites", "type": "list", "items": "str", "default": [], "group": "model",
+    {"key": "configs.favorites", "locked": True, "type": "list", "items": "str", "default": [], "group": "model",
      "label": "My configs",
      "description": "Configs you use often: shown first in every Config picker (Run Control). Add or remove one with "
                     "the star next to the picker, or edit the list here (one config name per entry).",

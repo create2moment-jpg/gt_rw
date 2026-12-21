@@ -53,7 +53,7 @@ SETTINGS: list[dict] = [
      "label": "Study workers", "description": "Parallel study runs (Insights).", "owner": "backend/gtdebug_backend/studies"},
     {"key": "evidence.workers", "type": "int", "default": 1, "min": 1, "max": 64, "group": "server",
      "label": "Evidence workers", "description": "Parallel evidence materialisation.", "owner": "backend/gtdebug_backend/evidence"},
-    {"key": "player.warm.depth", "type": "int", "default": 1, "min": 0, "max": 16, "unit": "frames", "group": "plot",
+    {"key": "player.warm.depth", "locked": True, "type": "int", "default": 1, "min": 0, "max": 16, "unit": "frames", "group": "plot",
      "label": "Server warm-up depth", "description": "Frames the backend pre-computes (point context) around the "
      "current one.", "owner": "backend/gtdebug_backend/sensors/warm.py"},
     {"key": "resources.io.prefer_mmap", "type": "bool", "default": False, "label": "Prefer mmap",
@@ -62,9 +62,9 @@ SETTINGS: list[dict] = [
     {"key": "resources.sources.cache_local_sources", "type": "bool", "default": True, "label": "Cache local sources",
      "description": "Copy local / mounted sources into the disk cache (off when the source is already a fast local disk).",
      "apply": "restart", "owner": "backend/gtdebug_backend/resources/sources.py"},
-    {"key": "synth.default_scale", "type": "str", "default": "small", "group": "advanced", "label": "Synthetic run scale",
+    {"key": "synth.default_scale", "locked": True, "type": "str", "default": "small", "group": "advanced", "label": "Synthetic run scale",
      "description": "Default size of generated synthetic runs (tiny / small / ...; tools/synth).", "owner": "tools/synth"},
-    {"key": "synth.workers", "type": "int", "default": 1, "min": 1, "max": 64, "group": "advanced",
+    {"key": "synth.workers", "locked": True, "type": "int", "default": 1, "min": 1, "max": 64, "group": "advanced",
      "label": "Synthetic generator workers", "description": "Parallel workers of the synthetic run generator.",
      "owner": "tools/synth"},
 ]

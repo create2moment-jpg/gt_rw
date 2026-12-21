@@ -148,24 +148,29 @@ unless the card says so.
 
 ## Phase 3: configurator
 
-### P3.1 `plugin` and `solution` settings layers · Opus
+### P3.1 `plugin` and `solution` settings layers · Opus · ✅ done
 - Includes `locked = "site|user"` declarations for security and host settings (bind host, update source, launcher
   and guard limits, bridge switches): a plugin default or solution file setting one is a validation problem (test).
 - `settings/registry.py` `LAYERS = ("default", "plugin", "solution", "hardware", "repo", "user", "env", "run")`;
   `defaults.toml` per plugin (validated against its declarations, own keys only); solution TOML loader (any key,
   unknown keys are errors with suggestions); `effective()` returns value + source layer.
 - Acceptance: precedence tests; a typo in a solution file is a GUI-visible problem with a fix.
+- Done: `solutions/` package, layer `solution`, `Setting.locked`. No `plugin` layer / `defaults.toml`: it would repeat the declared
+  default. `[config]` is flat (setting keys).
 
-### P3.2 Effective config in every run · Opus (zone 1: capture side)
+### P3.2 Effective config in every run · Opus (zone 1: capture side) · ✅ done
 - Run Control resolves the effective config and passes a snapshot file (JSON + hash) to capture as one argument;
   capture never imports the settings registry. Capture writes `manifest.source.config = {solution, plugins: {id: version}, hash, values}`; Compare warns when
   hashes differ and lists the differing keys (generalises the radar-filter warning).
 - Acceptance: old bundles without the field still load; warning test.
+- Done: `solutions/snapshot.py` → `GTDEBUG_CONFIG` / `--config-snapshot` → `config_snapshot.py`. The path travels in the environment
+  like `perf.mode`, so no command script changed. Open: one real capture on the A6000.
 
-### P3.3 Solution page · Copilot
+### P3.3 Solution page · Copilot · ✅ done
 - Kernel feature tab: active solution, plugins (status, version, origin, errors), effective config by plugin with
   source layer, problems with fix buttons, "save as user solution".
 - Acceptance: frontend tests; every `Problem` without a fix fails a unit test.
+- Done: `ext/solution.py`, `tabs/ext/solution.js`. `Problem` cannot be built without a `Fix`.
 
 ## Phase 4: schema namespaces (zone 4)
 
