@@ -26,6 +26,8 @@ from typing import Any
 ENV_SHAS = "GTDEBUG_SPLIT_SHAS"
 ENV_CHAIN = "GTDEBUG_SPLIT_FILTER_CHAIN"
 ENV_SHARD = "GTDEBUG_SHARD"
+ENV_MAP_DIR = "GTDEBUG_SPLIT_MAP_DIR"         # where the filter notes name / recording_id -> split_hash of the recordings it keeps
+MAP_MAX_ROWS = 50_000
 FUNC_PREFIX = "keep_split_shas_"
 MODULE = __name__
 SHA_RE = re.compile(r"^[0-9A-Za-z_-]{7,128}$")
@@ -116,9 +118,69 @@ def _make_filter(key: str):
             out = keep_shard(out, shard)
             steps.append(f"{len(out)} in shard {shard[0]}/{shard[1]}")
         print(f"[capture split-filter] iterator {key}: " + " -> ".join(steps), flush=True)
+        record(out, key)
         return out
     keep_split_shas.__name__ = FUNC_PREFIX + key
     return keep_split_shas
+
+
+def record(recordings: Any, key: str) -> None:
+    """Note name / recording_id -> split_hash of the kept recordings in ``$GTDEBUG_SPLIT_MAP_DIR`` (one file per process and
+    iterator), so the bundle can say which split SHA each sequence came from. Best effort: never changes or fails the filter."""
+    d = os.environ.get(ENV_MAP_DIR) or ""
+    if not d:
+        return
+    try:
+        cols = [c for c in ("name", "recording_id", "split_hash") if c in getattr(recordings, "columns", ())]
+        if "split_hash" not in cols or len(cols) < 2:
+            return
+        vals = {c: list(recordings[c])[:MAP_MAX_ROWS] for c in cols}
+        rows = [{c: str(vals[c][i]) for c in cols} for i in range(len(vals["split_hash"]))]
+        os.makedirs(d, exist_ok=True)
+        tmp = os.path.join(d, f"map_{os.getpid()}_{key}.json.tmp")
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(rows, fh)
+        os.replace(tmp, tmp[:-4])
+    except Exception as e:      # a note only: the data pipeline must never fail because of it
+        print(f"[capture split-filter] could not note the split SHAs: {type(e).__name__}: {e}", flush=True)
+
+
+def load_map(d: str | os.PathLike) -> dict[str, str]:
+    """name / recording_id -> split_hash from the files :func:`record` wrote ({} when there are none)."""
+    out: dict[str, str] = {}
+    try:
+        names = sorted(os.listdir(d))
+    except OSError:
+        return out
+    for n in names:
+        if not (n.startswith("map_") and n.endswith(".json")):
+            continue
+        try:
+            with open(os.path.join(d, n), encoding="utf-8") as fh:
+                rows = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        for r in rows if isinstance(rows, list) else []:
+            h = str(r.get("split_hash") or "") if isinstance(r, dict) else ""
+            if not SHA_RE.match(h):
+                continue
+            for k in ("name", "recording_id"):
+                if r.get(k):
+                    out.setdefault(str(r[k]), h)
+    return out
+
+
+def split_of(seq_name: str, mapping: dict[str, str]) -> str:
+    """The split SHA of a sequence: its name is a recording name / id, or starts with one (``<recording>_<suffix>``); '' if unknown."""
+    if not seq_name or not mapping:
+        return ""
+    if seq_name in mapping:
+        return mapping[seq_name]
+    best = ""
+    for k in mapping:
+        if len(k) >= 7 and seq_name.startswith(k) and len(k) > len(best):
+            best = k
+    return mapping[best] if best else ""
 
 
 def __getattr__(name: str) -> Any:
@@ -128,11 +190,15 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(name)
 
 
-def install(config: Any, shas: list[str], shard: tuple[int, int] | None = None) -> str:
-    """Point every task iterator of ``config.loomy_data_config`` at the split / shard filter; returns a note."""
+def install(config: Any, shas: list[str], shard: tuple[int, int] | None = None, map_dir: str = "") -> str:
+    """Point every task iterator of ``config.loomy_data_config`` at the split / shard filter; returns a note. ``map_dir``: also note
+    the split SHA of every kept recording there (:func:`record`). With no SHA and no shard the filter only notes (keeps everything);
+    a config without iterators then gets no filter and '' is returned."""
     ldc = getattr(config, "loomy_data_config", None)
     iters = getattr(ldc, "iterator_configs", None) if ldc is not None else None
     if not iters:
+        if not shas and not shard:
+            return ""
         raise SystemExit("--split_sha: this config has no loomy_data_config.iterator_configs to filter")
     chain: dict[str, list[str]] = {}
     for i, name in enumerate(list(iters)):
@@ -157,7 +223,8 @@ def install(config: Any, shas: list[str], shard: tuple[int, int] | None = None) 
     os.environ[ENV_SHAS] = ",".join(shas)
     os.environ[ENV_SHARD] = f"{shard[0]}/{shard[1]}" if shard else ""
     os.environ[ENV_CHAIN] = json.dumps(chain)
+    os.environ[ENV_MAP_DIR] = str(map_dir or "")
     kept = ", ".join(f"{n}: {c[1] or 'no filter'}" for n, c in zip(iters, chain.values(), strict=True))
     what = " and ".join(x for x in (f"split SHA {','.join(shas)}" if shas else "",
-                                     f"shard {shard[0]}/{shard[1]}" if shard else "") if x)
+                                     f"shard {shard[0]}/{shard[1]}" if shard else "") if x) or "notes the split SHA of each recording only"
     return f"recording filter ({what}) on {len(chain)} iterator(s) (own filters kept: {kept})"

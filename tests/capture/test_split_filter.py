@@ -22,6 +22,9 @@ class _Col:
     def astype(self, _t):
         return self
 
+    def __iter__(self):
+        return iter(self.vals)
+
 
 class _Table:
     """The pandas operations the filter uses: len, columns, t["col"].map(...).astype(bool), t[mask]."""
@@ -153,3 +156,25 @@ def test_run_parallel_end_to_end_with_a_stand_in(tmp_path, monkeypatch):
     assert r.returncode == 3, r.stdout + r.stderr
     assert "[p0] frame 1 of shard 0/2" in r.stdout and "[p1] frame 1 of shard 1/2" in r.stdout
     assert "p1 exit 3: bundle artifacts/runs/r_p1" in r.stdout
+
+
+def test_the_filter_notes_each_kept_recordings_split_sha_and_sequences_get_it(tmp_path, monkeypatch):
+    """Every Loomy capture: name -> split_hash of the kept recordings is noted (even with no --split_sha), read back per sequence."""
+    d = tmp_path / "split_map"
+    cfg = types.SimpleNamespace(loomy_data_config=types.SimpleNamespace(iterator_configs={"a": {}}))
+    monkeypatch.delenv(SF.ENV_SHAS, raising=False)
+    note = SF.install(cfg, [], None, map_dir=str(d))
+    assert "notes the split SHA" in note
+    t = _Table([{"split_hash": "a" * 40, "name": "rec_one"}, {"split_hash": "b" * 40, "name": "daa6c5dee0a0"}])
+    out = SF.keep_split_shas_0(t)
+    assert len(out) == 2                                                    # nothing filtered without a SHA
+    m = SF.load_map(d)
+    assert m == {"rec_one": "a" * 40, "daa6c5dee0a0": "b" * 40}
+    assert SF.split_of("rec_one", m) == "a" * 40
+    assert SF.split_of("daa6c5dee0a0_4392a2310", m) == "b" * 40             # a sequence named <recording>_<suffix>
+    assert SF.split_of("unknown", m) == "" and SF.split_of("", m) == ""
+    w = types.SimpleNamespace(_sequences={"s1": {"id": "s1", "name": "rec_one"}, "s2": {"id": "s2", "name": "zzz"}})
+    assert rc.tag_split_shas(w, d) == 1 and w._sequences["s1"]["split_sha"] == "a" * 40 and "split_sha" not in w._sequences["s2"]
+    assert SF.install(types.SimpleNamespace(loomy_data_config=None), [], None) == ""       # no iterators, nothing asked: no filter, no error
+    (d / "map_bad.json").write_text("{not json", encoding="utf-8")
+    assert SF.load_map(d)["rec_one"] == "a" * 40                             # a broken file is skipped

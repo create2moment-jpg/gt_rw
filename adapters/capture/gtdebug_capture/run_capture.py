@@ -428,12 +428,15 @@ def build_config(args: argparse.Namespace, run_dir: Path, reference: Path) -> tu
             raise SystemExit(f"--surround-cameras: {type(e).__name__}: {e}") from e
     shas = split_shas(args)
     shard = shard_arg(args)
-    if (shas or shard) and not scene:
+    if not scene:   # always (Loomy): the filter also notes each recording's split SHA for "recompute this sequence"
         from . import split_filter
 
-        note = split_filter.install(config, shas, shard)
-        notes.append(note)
-        progress(f"data filter: {note}")
+        args._split_map_dir = str(run_dir / "_env" / "split_map")
+        note = split_filter.install(config, shas, shard, map_dir=args._split_map_dir)
+        if shas or shard:
+            notes.append(note)
+        if note:
+            progress(f"data filter: {note}")
 
     # eval-path adjustments (same as loomy_browser/utilities.py:485-487 and inference_backends.py:49-51)
     from xcontract.data.definitions.usage import Usage
@@ -1532,6 +1535,25 @@ def iterate_slots(config: Any, args: argparse.Namespace):
 _T0 = time.monotonic()
 
 
+def split_map_dir(args: argparse.Namespace) -> Path:
+    """Where the recording filter notes name -> split SHA (inside the run's ``_env``, read back before the finalize)."""
+    return Path(getattr(args, "_split_map_dir", "") or "")
+
+
+def tag_split_shas(writer: Any, map_dir: Path) -> int:
+    """Put ``split_sha`` on every sequence of ``writer`` whose recording the filter noted; returns how many got one."""
+    from . import split_filter
+
+    mapping = split_filter.load_map(map_dir)
+    n = 0
+    for seq in writer._sequences.values():
+        h = split_filter.split_of(str(seq.get("name") or seq["id"]), mapping)
+        if h:
+            seq["split_sha"] = h
+            n += 1
+    return n
+
+
 def split_shas(args: argparse.Namespace) -> list[str]:
     """The --split_sha values (comma-separated or repeated), checked; [] when not given."""
     from .split_filter import parse_shas
@@ -2279,6 +2301,8 @@ def main(argv: list[str] | None = None) -> int:
                     if extra_note:
                         c["writer"].add_note(extra_note)
                 c["writer"].model["classes"] = cover_classes(c["writer"].model.get("classes") or [], max_gt_cls)
+                with contextlib.suppress(Exception):   # best effort: a missing split SHA only hides "recompute this sequence"
+                    tag_split_shas(c["writer"], split_map_dir(args))
                 c["writer"].finalize("failed" if failed else "finished")
             end_summary(args, exc_type)   # after the finalize: a dead log pipe cannot skip it
             prof.lap("teardown")

@@ -4,7 +4,7 @@
  * transport / layer / thresholds), left navigation, lazily mounted tabs, right inspector, bottom
  * frame timeline, keyboard shortcuts, playback and selection-follow on frame change.
  */
-import { h, clear, debounce, isAbortError } from './core/util.js';
+import { h, clear, debounce, isAbortError, copyText } from './core/util.js';
 import { createStore } from './core/store.js';
 import { startRouter } from './core/router.js';
 import { bus } from './core/events.js';
@@ -205,6 +205,17 @@ async function boot() {
   const updateBtn = h('button', { class: 'update-pill', hidden: true, type: 'button',
     onclick: () => { ctx.tabState('settings').cat = 'update'; bus.emit('settings-open', 'update'); ctx.navigate('settings'); } });
   const btn = (/** @type {string} */ label, /** @type {string} */ title, /** @type {() => void} */ fn) => h('button', { class: 'btn btn-icon', title, 'aria-label': title, onclick: fn }, label);
+  // copy the current sequence's recording name (Evaluate a checkpoint > Sequences takes it) or its Loomy split SHA (SPLIT_SHA)
+  const curSeq = () => { const id = store.getState().seq; return manifest && id ? (manifest.sequences || []).find((/** @type {any} */ x) => x.id === id) : null; };
+  const copySeq = async (/** @type {'name' | 'sha'} */ what) => {
+    const q = curSeq();
+    const text = q ? String(what === 'sha' ? (q.split_sha || '') : (q.name || q.id)) : '';
+    if (!text) { bus.emit('toast', { message: what === 'sha' ? 'This run does not know the split SHA of this sequence (captured before it was recorded)' : 'No sequence selected', kind: 'warn' }); return; }
+    const ok = await copyText(text);
+    bus.emit('toast', ok ? { message: `${what === 'sha' ? 'Split SHA' : 'Sequence'} copied: ${text}` } : { message: `Copy not available here, select it: ${text}`, kind: 'warn' });
+  };
+  const seqCopyBtn = btn('⧉', 'Copy this sequence (recording name): paste it into Evaluate a checkpoint > Sequences to recompute only this one', () => { copySeq('name'); });
+  const shaCopyBtn = h('button', { class: 'btn btn-icon seq-sha', hidden: true, 'data-role': 'copy-split-sha', onclick: () => { copySeq('sha'); } }, 'SHA');
 
   topbar.append(
     h('div', { class: 'brand', title: 'GT Observability Workbench' }, h('span', { class: 'brand-mark' }, 'GT'), h('span', { class: 'brand-name' }, 'Observability Workbench')),
@@ -216,7 +227,8 @@ async function boot() {
     h('span', { class: 'seq-nav' },
       btn('‹', 'Previous sequence', () => stepSeq(-1)),
       btn('›', 'Next sequence', () => stepSeq(1)),
-      btn('🎲', 'Random sequence (another scene each click)', () => stepSeq(0))),
+      btn('🎲', 'Random sequence (another scene each click)', () => stepSeq(0)),
+      seqCopyBtn, shaCopyBtn),
     h('div', { class: 'transport' },
       btn('⏮', 'First frame (Home)', () => stepTo('first')),
       btn('◀', 'Previous frame (←)', () => step(-1)),
@@ -334,6 +346,9 @@ async function boot() {
     fillSelect(runBSel, [{ value: '', label: '—' }, ...runOpts.filter((o) => o.value !== s.run)], s.runB);
     const seqs = manifest ? (manifest.sequences || []).map((/** @type {any} */ x, /** @type {number} */ i) => ({ value: x.id, label: `#${i + 1} ${x.name ? `${x.id} · ${x.name}` : x.id}` })) : [];
     fillSelect(seqSel, seqs.length ? seqs : [{ value: '', label: '—' }], s.seq);
+    const cq = curSeq();
+    shaCopyBtn.hidden = !(cq && cq.split_sha);
+    shaCopyBtn.title = cq && cq.split_sha ? `Copy the Loomy split SHA of this sequence (${cq.split_sha}): paste it into Evaluate a checkpoint > Split SHA` : '';
     // the compact top bar cuts long names: the full one on hover
     for (const [sel, what] of /** @type {[HTMLSelectElement, string][]} */ ([[runSel, 'Run (A)'], [runBSel, 'Run B'], [seqSel, 'Sequence']])) {
       const o = sel.selectedOptions && sel.selectedOptions[0];

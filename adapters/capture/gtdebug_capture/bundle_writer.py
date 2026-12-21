@@ -482,7 +482,8 @@ class BundleWriter:
         seqs = []
         for seq in self._sequences.values():
             frames = sorted(seq["frames"], key=lambda f: f["index"])
-            seqs.append({"id": seq["id"], "name": seq["name"], "frames": frames})
+            seqs.append({"id": seq["id"], "name": seq["name"], **({"split_sha": seq["split_sha"]} if seq.get("split_sha") else {}),
+                         "frames": frames})
         return {
             "schema": SCHEMA,
             "schema_version": self._schema_for_model(),

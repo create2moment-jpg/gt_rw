@@ -224,4 +224,25 @@ export async function register(base) {
       expect(n).toBe(1);
     });
   });
+
+  describe('copyText', () => {
+    it('copies through a fallback when the Clipboard API is missing (plain http on another machine)', async () => {
+      const orig = document.execCommand;
+      /** @type {string[]} */ const seen = [];
+      // @ts-ignore test double
+      document.execCommand = (/** @type {string} */ cmd) => { const ta = /** @type {HTMLTextAreaElement} */ (document.activeElement); seen.push(cmd + ':' + (ta && ta.value)); return true; };
+      const clip = Object.getOwnPropertyDescriptor(Navigator.prototype, 'clipboard');
+      Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+      try {
+        expect(await util.copyText('daa6c5dee0a0_4392')).toBe(true);
+        expect(seen).toEqual(['copy:daa6c5dee0a0_4392']);
+        expect(document.querySelectorAll('textarea[readonly]').length).toBe(0);
+      } finally {
+        document.execCommand = orig;
+        // @ts-ignore restore
+        delete navigator.clipboard;
+        if (clip && !('clipboard' in navigator)) Object.defineProperty(Navigator.prototype, 'clipboard', clip);
+      }
+    });
+  });
 }

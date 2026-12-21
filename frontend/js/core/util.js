@@ -318,3 +318,15 @@ export function quantile(sorted, q) {
 export function mdEscape(s) {
   return String(s ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
 }
+
+/** Copy text: the Clipboard API, else (plain http on another machine) a hidden textarea + execCommand. True when copied. */
+export async function copyText(/** @type {string} */ text) {
+  try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true; } } catch { /* fall back */ }
+  const ta = /** @type {HTMLTextAreaElement} */ (document.createElement('textarea'));
+  ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.append(ta); ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch { ok = false; }
+  ta.remove();
+  return ok;
+}
