@@ -11,9 +11,9 @@ import tomllib
 
 import mf_bridge_helpers as MH
 import pytest
-from gtdebug_backend.mf_bridge import discovery as D
-from gtdebug_backend.mf_bridge import runner as RN
-from gtdebug_backend.mf_bridge import setup as S
+from gtdebug_backend.integ_ref.mf_bridge import discovery as D
+from gtdebug_backend.integ_ref.mf_bridge import runner as RN
+from gtdebug_backend.integ_ref.mf_bridge import setup as S
 from gtdebug_backend.settings import registry as SR
 from test_mf_bridge import _Server
 

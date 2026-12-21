@@ -89,7 +89,7 @@ def test_the_extension_reaches_model_forensic_resources_and_settings_only_lazily
     top = {("." * n.level) + (n.module or "") for n in tree.body if isinstance(n, ast.ImportFrom)}
     assert not top & {"..mf_bridge", "..resources", "..settings.registry", "..resources.api", "..resources.config"}
     text = _read(os.path.join(BACKEND, "ext", "storage.py"))
-    assert re.search(r"try:\n\s+from \.\.mf_bridge import discovery", text)
+    assert re.search(r'try:\n\s+from \.\.plugins import registry\n\s+D = registry\(\)\.data_module\("mf_discovery"\)', text)   # no import: the add-on is read through the plugin registry
 
 
 def test_the_declarations_are_stdlib_only():

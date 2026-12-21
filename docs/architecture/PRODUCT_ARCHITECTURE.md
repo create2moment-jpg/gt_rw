@@ -369,9 +369,9 @@ names).
   user text after `--`, program identity confirmed (`_require_confirmed`), single job slot, `is_special` screen, path
   containment. Integration plugins declare commands as data and use that runner. Plugins are trusted code, so this is
   a **review and lint rule** (AST test: no `subprocess` import outside an allowlist), not a sandbox; `os.system`,
-  `ctypes` and the like are caught in review. Today's `subprocess` users (`ext/update.py`, `hardware/detect.py`,
-  `hardware/live.py`, `diagnostics/checks.py`, `mf_bridge/runner.py`, capture `run_parallel.py` / `parallel_plan.py`)
-  start on the allowlist and move to the runner card by card (plan P6.4).
+  `ctypes` and the like are caught in review. Built (P6.4): `procrun.py`; `tests/backend/test_procrun.py` lists the files
+  that may still import `subprocess` (the runner and `integ_ref/mf_bridge/runner.py`; capture `run_parallel.py` /
+  `parallel_plan.py` are capture kernel, outside the backend).
 - Same-origin and loopback defaults stay in the HTTP shell; plugin routes cannot opt out.
 - Config files are data (TOML), never executed; plugin references in manifests are `module:attr` resolved only inside
   the plugin's own package.

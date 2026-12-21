@@ -93,8 +93,8 @@ def load_config(getter: Callable[[str, Any], Any] | None = None, resolve: Callab
     """The settings through the registry (the declared defaults when it is not available); ``resolve`` gives the layer of each value."""
     if getter is None:
         try:
-            from ..settings.registry import get as getter
-            from ..settings.registry import registry as _registry
+            from ...settings.registry import get as getter
+            from ...settings.registry import registry as _registry
             resolve = _registry().resolve
         except ImportError:
             getter = None

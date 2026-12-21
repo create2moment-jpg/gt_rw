@@ -48,7 +48,7 @@ LAYER: dict[str, str] = {
     # kernel: guard, resources, settings, jobs, hardware, process plumbing
     "guard": "kernel", "hardware": "kernel", "stages": "kernel", "resources": "kernel", "settings": "kernel",
     "jobs": "kernel", "codeversion": "kernel", "writer": "kernel", "startup": "kernel", "perf": "kernel",
-    "recorder": "kernel", "layouts": "kernel", "plugins": "kernel", "solutions": "kernel",
+    "recorder": "kernel", "layouts": "kernel", "plugins": "kernel", "solutions": "kernel", "procrun": "kernel",
     # data: the bundle store and what builds directly on it
     "store": "data", "bundle": "data", "multiroot_store": "data", "storage": "data", "sessions": "data", "lineage": "data", "patches": "data",
     "parallel": "data",
@@ -60,11 +60,12 @@ LAYER: dict[str, str] = {
     "det3d_common": "feature", "det3d_jobs": "feature", "det3d_track_history": "feature",
     "aeb": "feature", "refpoints": "feature", "trainprobe": "feature", "training_logs": "feature",
     "live": "feature", "integ_ref": "feature", "launcher": "feature", "launcher_browse": "feature",
-    "launcher_memory": "feature", "replay_presets": "feature", "mf_bridge": "feature",
+    "launcher_memory": "feature", "replay_presets": "feature",
     # bundle namespaces: each belongs to the plugin that owns its fields; loaded by name through the manifests
     **dict.fromkeys(("namespaces", "namespaces.det3d", "namespaces.sq", "namespaces.sensors"), "feature"),
     # app: composition roots that wire everything together
     "server": "app", "__main__": "app", "ext": "app", "jobs.http": "app",
+    "ext._origin": "kernel",   # the shared same-origin / launch guards (imports only api.errors); plugins outside ext use them
 }
 
 # Feature packages -> group (the plugin they become, PRODUCT_ARCHITECTURE §4).
@@ -79,7 +80,7 @@ GROUP: dict[str, str] = {
     "aeb": "aeb",
     "diagnostics": "diagnostics",
     "integ_ref": "integ_ref",   # the reference integration: its own group, it may use the sensors group (radar filter rules)
-    **dict.fromkeys(("launcher", "launcher_browse", "launcher_memory", "replay_presets", "mf_bridge",
+    **dict.fromkeys(("launcher", "launcher_browse", "launcher_memory", "replay_presets",
                      "training_logs", "live"), "integ"),
 }
 # group -> groups it may import (its declared `requires`)

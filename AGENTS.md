@@ -113,7 +113,7 @@ page per feature in `features/` (`features/README.md` is the catalogue).
 | `aeb`, `aeb_review` | `aeb/` | `aeb_simulator.md` |
 | `radar_attrs` (+ `radar_scans/`, the radar point filter) | `radar_attrs/`, `radar_scans/` | `radar_attributes.md`, `model_capture.md` |
 | `negative_effects` | `negative_effects/` | `negative_effects.md` |
-| `mf_bridge` | `mf_bridge/` | `mf_bridge.md` |
+| `mf_bridge` | `integ_ref/mf_bridge/`, `integ_ref/mf_bridge_ext.py` | `mf_bridge.md` |
 | `storage` | `storage/` | `storage.md` |
 | `refpoints` | `refpoints/` | `refpoints.md` |
 | `layouts` (+ gadgets) | `layouts/` | `layouts.md`, `gadgets.md` |
@@ -133,7 +133,7 @@ Terminal sessions that survive an SSH drop: `commands/70_session.sh` (the tool's
 | Zone | Where | Rule |
 |---|---|---|
 | 1. Capture adapter and model hooks | `adapters/capture/**`, `adapters/live/**`, head replay, surround, `radar_scans/`, the radar point filter | A wrong hook silently changes the model's input or output. Every change needs the bit-identity check: the same CPU synthetic capture before and after must give identical frame JSON and tensors (`python tools/dev/bundle_diff.py <before> <after>`: exit 0 = identical, 1 = differences listed; only the allowlisted `VOLATILE` timing/id fields are ignored); on the A6000 the same `kept` count and detections (`compare_bundles`). |
-| 2. Security-gated bridges | `launcher.py`, `ext/launcher.py`, `mf_bridge/`, `storage/` (trash, slim, empty), `aeb/` jobs, `ext/update.py` | Never loosen path containment, the `is_special` screen, program-identity confirmation (`_require_confirmed`), the launch gate, same-origin checks, the single job slot, or argv handling (never through a shell; user text after `--`). Add a test for every new path or text input. |
+| 2. Security-gated bridges | `launcher.py`, `ext/launcher.py`, `procrun.py`, `integ_ref/mf_bridge/`, `integ_ref/mf_bridge_ext.py`, `storage/` (trash, slim, empty), `aeb/` jobs, `ext/update.py` | Never loosen path containment, the `is_special` screen, program-identity confirmation (`_require_confirmed`), the launch gate, same-origin checks, the single job slot, or argv handling (never through a shell; user text after `--`). Add a test for every new path or text input. |
 | 3. Jobs, caches, concurrency | `jobs/`, `resources/`, `parallel.py`, `guard/` | Bounded waits only; every cache registered. Deadlocks and leaks only show under load. |
 | 4. Schema and evidence store | `schemas/`, `evidence/` materialisation | A change needs a schema version bump and a compatibility test with an old bundle. |
 | 5. Reference changes | `integration_package/` | Change sets only (PROJECT_RULES §4); never edit the reference. |

@@ -240,14 +240,23 @@ unless the card says so.
   `PARAM_SETTINGS`, `VALUE_CHECKS` for the radar filter kind). `launcher.py` reads it through `commands_data()`; no table = nothing can be
   started. No gate changed. Test assertions unchanged, only import paths (`L.CATALOG` -> `LC.CATALOG`).
 
-### P6.4 One process runner · Opus (zone 2)
+### P6.4 One process runner · Opus (zone 2) · ✅ done (4 of 5)
 - The launcher's runner becomes the kernel's shared runner; `ext/update.py`, `hardware/detect.py`, `hardware/live.py`,
   `diagnostics/checks.py`, `mf_bridge/runner.py` move onto it one by one (each its own change, gates unchanged). The
   AST allowlist of `subprocess` importers shrinks with each; capture `run_parallel` / `parallel_plan` stay (capture
   kernel).
+- Done: kernel `procrun.py` (`run`, `start`: argument list of strings only, `shell=False`, stdin closed, optional own session /
+  child setup). On it: `launcher.py` (job start, `95_processes.sh`, data-source probe), `ext/update.py`, `hardware/detect.py` (and
+  `hardware/live.py`, which only catches its errors), `diagnostics/checks.py`. **Left: `integ_ref/mf_bridge/runner.py`**: its isolation
+  test pins exactly one `subprocess.Popen(` call and the argv shapes in that file, and it keeps its own process-tree kill, pid-file and
+  Windows `tasklist` / `taskkill` handling; moving it would change an isolation assertion. `tests/backend/test_procrun.py` pins the
+  importers of `subprocess` (stale entries fail).
 
-### P6.3 MF bridge into `integ.ref` · Opus (zone 2)
+### P6.3 MF bridge into `integ.ref` · Opus (zone 2) · ✅ done
 - Move the package; the kernel's process runner and gates are reused, not copied.
+- Done: package `integ_ref/mf_bridge/` and its route module `integ_ref/mf_bridge_ext.py` (was `ext/mf_bridge.py`); manifest `integ.mf_bridge`
+  keeps its id, route, settings keys and tab, and now also offers `[provides.data] mf_discovery` for the Storage tab (no import any more).
+  `ext/_origin.py` (shared guards) is classified kernel (imports `api.errors` only). The runner is not on `procrun` (see P6.4).
 
 ## Phase 7: packaging and the split (needs PR1)
 

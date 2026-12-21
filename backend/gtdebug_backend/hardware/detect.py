@@ -28,12 +28,13 @@ import os
 import platform
 import posixpath
 import shutil
-import subprocess
 import sys
 import threading
 import time
 from collections.abc import Callable, Mapping
 from typing import Any
+
+from .. import procrun
 
 MiB = 1024 ** 2
 GiB = 1024 ** 3
@@ -96,11 +97,8 @@ class Probe:
         return None
 
     def run(self, argv: list[str], timeout: float) -> tuple[int, str, str]:
-        """(returncode, stdout, stderr); raises FileNotFoundError / subprocess.TimeoutExpired / OSError."""
-        kw: dict[str, Any] = {}
-        if sys.platform == "win32":
-            kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False, **kw)
+        """(returncode, stdout, stderr); raises FileNotFoundError / procrun.TimeoutExpired / OSError."""
+        r = procrun.run(argv, timeout=timeout, no_window=True)
         return r.returncode, r.stdout or "", r.stderr or ""
 
     def cpu_count(self) -> int | None:
@@ -293,7 +291,7 @@ def detect_gpus(probe: Probe, timeout: float = DEFAULT_TIMEOUT_S) -> dict:
         except FileNotFoundError:
             out["gpu_error"] = f"{exe} not executable"
             return out
-        except subprocess.TimeoutExpired:
+        except procrun.TimeoutExpired:
             out["gpu_error"] = f"nvidia-smi timed out after {timeout:g} s"
             return out
         except OSError as e:

@@ -14,9 +14,9 @@ from typing import Any
 import helpers
 import mf_bridge_helpers as MH
 import pytest
-from gtdebug_backend.mf_bridge import discovery as D
-from gtdebug_backend.mf_bridge import runner as RN
-from gtdebug_backend.mf_bridge import runs as R
+from gtdebug_backend.integ_ref.mf_bridge import discovery as D
+from gtdebug_backend.integ_ref.mf_bridge import runner as RN
+from gtdebug_backend.integ_ref.mf_bridge import runs as R
 from gtdebug_backend.server import App, make_server
 
 
@@ -656,7 +656,7 @@ def test_shutdown_kills_the_running_download_and_its_children(env, monkeypatch, 
 def test_the_extension_registers_a_shutdown_hook_and_keeps_its_pid_file_in_the_workspace(env, tmp_path, monkeypatch):
     import atexit
 
-    from gtdebug_backend.ext import mf_bridge as X
+    from gtdebug_backend.integ_ref import mf_bridge_ext as X
     hooks = []
     monkeypatch.setattr(atexit, "register", lambda fn, *a, **k: hooks.append(fn))
     s = _Server(tmp_path)

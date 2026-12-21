@@ -44,7 +44,7 @@ def test_the_manifests_declare_the_same_routes_as_before_and_all_load():
     assert {k: e["error"] for k, e in rows.items() if not e["loaded"]} == {}
     files = {f[:-3] for f in os.listdir(os.path.join(helpers.BACKEND, "gtdebug_backend", "ext"))
              if f.endswith(".py") and not f.startswith("_")}
-    assert files == EXTENSIONS, "an extension module without a [provides.routes] entry"
+    assert files == EXTENSIONS - {"mf_bridge"}, "an extension module without a [provides.routes] entry"   # mf_bridge: integ_ref/mf_bridge_ext.py
 
 
 def test_every_frontend_tab_belongs_to_one_builtin_plugin():
@@ -62,7 +62,7 @@ def test_settings_and_jobs_come_from_the_manifests_without_errors():
     rows = [p.manifest for p in plugins.registry().plugins() if p.origin == "builtin" and p.manifest]
     assert sorted(t for m in rows for t in m.settings) == sorted(f"gtdebug_backend.{m}:SETTINGS" for m in (
         "ext.insights", "analysis", "diagnostics.timing", "sensors.health", "integ_ref.configs", "launcher", "radar_attrs.settings",
-        "negative_effects.settings", "mf_bridge.settings", "storage.settings", "radar_scans.settings", "refpoints.settings",
+        "negative_effects.settings", "integ_ref.mf_bridge.settings", "storage.settings", "radar_scans.settings", "refpoints.settings",
         "layouts.settings", "aeb.settings"))
     reg = SettingsRegistry()
     assert {"plugins.disabled", "mf.enabled", "layouts.enabled", "aeb.vehicle_classes"} <= set(reg.declarations())

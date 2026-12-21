@@ -8,7 +8,7 @@ import mf_bridge_helpers as MH
 import pytest
 import test_mf_bridge_files as TF
 import test_mf_bridge_setup as T
-from gtdebug_backend.mf_bridge import search as SR
+from gtdebug_backend.integ_ref.mf_bridge import search as SR
 
 P = T.P
 env = T.env

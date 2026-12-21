@@ -114,7 +114,10 @@ def _forbidden(app) -> OPS.Guards:
 def _mf_cache(app) -> str:
     """The Model Forensic download folder, read-only; '' without the add-on (optional lazy import, the Storage tab works without it)."""
     try:
-        from ..mf_bridge import discovery as D
+        from ..plugins import registry
+        D = registry().data_module("mf_discovery")      # the Model Forensic add-on, when its plugin is on
+        if D is None:
+            return ""
         b = D.discover(D.load_config(), app.workspace_root)
         return b.cache_dir if b.available else ""
     except Exception:

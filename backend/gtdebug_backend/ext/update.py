@@ -17,13 +17,12 @@ JSON). git runs only in this workspace, never in the reference. Python stdlib on
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 import threading
 import time
 from typing import Any
 
-from .. import codeversion
+from .. import codeversion, procrun
 from ..store import BadRequest, Forbidden, NotFound
 from . import launcher as XL
 
@@ -39,9 +38,9 @@ _fetch: dict[str, Any] = {"at": 0.0, "error": None, "running": False}
 
 def _git(ws: str, *args: str, timeout: float = 20.0) -> tuple[int, str]:
     try:
-        r = subprocess.run(["git", *args], cwd=ws, capture_output=True, text=True, timeout=timeout,
-                           env={**os.environ, "LC_ALL": "C", "GIT_TERMINAL_PROMPT": "0"}, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError) as e:
+        r = procrun.run(["git", *args], cwd=ws, timeout=timeout,
+                        env={**os.environ, "LC_ALL": "C", "GIT_TERMINAL_PROMPT": "0"})
+    except (OSError, procrun.SubprocessError) as e:
         return 1, f"{type(e).__name__}: {e}"
     # rstrip only: `status --porcelain` lines start with a status column that may be a space
     return r.returncode, (r.stdout if r.returncode == 0 else (r.stderr or r.stdout)).rstrip()

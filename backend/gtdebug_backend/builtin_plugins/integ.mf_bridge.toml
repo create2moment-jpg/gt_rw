@@ -6,8 +6,11 @@ api = ">=1,<2"
 description = "Model Forensic bridge: checkpoints of Azure ML runs"
 
 [provides]
-settings = ["gtdebug_backend.mf_bridge.settings:SETTINGS"]
+settings = ["gtdebug_backend.integ_ref.mf_bridge.settings:SETTINGS"]
 tabs = [{ id = "mf_bridge" }]
 
 [provides.routes]
-mf_bridge = "gtdebug_backend.ext.mf_bridge"
+mf_bridge = "gtdebug_backend.integ_ref.mf_bridge_ext"
+
+[provides.data]
+mf_discovery = "gtdebug_backend.integ_ref.mf_bridge.discovery"

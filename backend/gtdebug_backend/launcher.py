@@ -23,7 +23,6 @@ import os
 import re
 import shutil
 import signal
-import subprocess
 import threading
 import time
 import uuid
@@ -33,7 +32,7 @@ from typing import Any
 
 from . import launcher_browse as B
 from . import launcher_memory as M
-from . import plugins
+from . import plugins, procrun
 from . import replay_presets as RP
 from .store import BadRequest, Forbidden, NotFound
 
@@ -386,7 +385,7 @@ class Job:
     pid: int
     started: float
     out_path: str
-    proc: subprocess.Popen | None = field(default=None, repr=False)
+    proc: procrun.Popen | None = field(default=None, repr=False)
     run_dir: str = ""
     stopping: bool = False
 
@@ -785,9 +784,8 @@ class Launcher:
             signal.signal(signal.SIGINT, signal.SIG_DFL)
 
         with open(out_path, "wb") as out:
-            proc = subprocess.Popen(["sh", os.path.join(self.commands_dir, c.script), *argv], cwd=self.ws,
-                                    env=full_env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                                    start_new_session=True, preexec_fn=_child_setup, close_fds=True)
+            proc = procrun.start(["sh", os.path.join(self.commands_dir, c.script), *argv], cwd=self.ws, env=full_env,
+                                 stdout=out, stderr=procrun.STDOUT, new_session=True, child_setup=_child_setup)
         job = Job(jid, c.id, c.script, params, proc.pid, time.time(), out_path, proc)
         with self._lock:
             self.jobs[jid] = job
@@ -1275,9 +1273,8 @@ class Launcher:
             raise NotFound("commands/95_processes.sh is missing")
         env = dict(os.environ, STOP_GRACE_S=str(int(self.grace_s)))
         try:
-            r = subprocess.run(["sh", script, *args], cwd=self.ws, env=env, capture_output=True, text=True,
-                               timeout=self.grace_s * 4 + 30 if args else 30, stdin=subprocess.DEVNULL)
-        except subprocess.TimeoutExpired:
+            r = procrun.run(["sh", script, *args], cwd=self.ws, env=env, timeout=self.grace_s * 4 + 30 if args else 30)
+        except procrun.TimeoutExpired:
             return {"text": "95_processes.sh timed out", "exit_code": None}
         return {"text": (r.stdout + r.stderr).strip(), "exit_code": r.returncode}
 
@@ -1329,17 +1326,17 @@ class Launcher:
         try:
             with _DATA_SOURCE_SLOTS:   # at most a few config builds at once (a typed folder asks per pause)
                 # own process group: a timeout stops the model python too, not only sh
-                proc = subprocess.Popen(["sh", script], cwd=self.ws, env=env, stdout=subprocess.PIPE,
-                                        stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, start_new_session=True)
+                proc = procrun.start(["sh", script], cwd=self.ws, env=env, stdout=procrun.PIPE, stderr=procrun.PIPE,
+                                     new_session=True)
                 try:
                     out, err = proc.communicate(timeout=DATA_SOURCE_TIMEOUT_S)
-                except subprocess.TimeoutExpired:
+                except procrun.TimeoutExpired:
                     with contextlib.suppress(OSError):
                         if _killpg is not None:
                             _killpg(proc.pid, signal.SIGTERM)
                     try:
                         proc.communicate(timeout=10)
-                    except subprocess.TimeoutExpired:
+                    except procrun.TimeoutExpired:
                         with contextlib.suppress(OSError):
                             if _killpg is not None:
                                 _killpg(proc.pid, _SIGKILL)
@@ -1347,7 +1344,7 @@ class Launcher:
                     raise
             res.update(parse_data_source(out.decode("utf-8", "replace"), err.decode("utf-8", "replace"),
                                          proc.returncode))
-        except subprocess.TimeoutExpired:
+        except procrun.TimeoutExpired:
             res["error"] = f"{commands_data().DATA_SOURCE_SCRIPT} took longer than {DATA_SOURCE_TIMEOUT_S} s (stopped)"
         except Exception as e:   # whatever happens, the entry leaves "probing"
             res["error"] = f"{commands_data().DATA_SOURCE_SCRIPT}: {type(e).__name__}: {e}"

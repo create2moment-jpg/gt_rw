@@ -3,14 +3,14 @@
 A mutating request from a browser carries an ``Origin`` header: if it is present it must be this server's own origin (the Host the
 request was sent to), so another site open in the same browser cannot post verdicts or start screenings. A request without Origin
 (curl, scripts, the tests) is not refused. On a loopback-bound server the Host must be a loopback name too (DNS rebinding). The
-global server rules are untouched; GET routes are never checked here. Not an extension: a helper of ``aeb.py``, ``aeb_review.py``, ``radar_attrs.py`` and ``mf_bridge.py`` (which also uses ``launch_gate`` and ``require_json``).
+global server rules are untouched; GET routes are never checked here. Not an extension: a helper of ``aeb.py``, ``aeb_review.py``, ``radar_attrs.py`` and ``integ_ref/mf_bridge_ext.py`` (which also uses ``launch_gate`` and ``require_json``).
 """
 from __future__ import annotations
 
 import os
 import re
 
-from ..store import Forbidden
+from ..api.errors import Forbidden
 
 _LOOPBACK_HOST = re.compile(r"^(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$")
 LOOPBACK_BIND = ("127.0.0.1", "localhost", "::1", "[::1]")

@@ -9,9 +9,9 @@ import sys
 import mf_bridge_helpers as MH
 import pytest
 import test_mf_bridge_setup as T
-from gtdebug_backend.mf_bridge import discovery as D
-from gtdebug_backend.mf_bridge import setup as S
-from gtdebug_backend.mf_bridge import venv as V
+from gtdebug_backend.integ_ref.mf_bridge import discovery as D
+from gtdebug_backend.integ_ref.mf_bridge import setup as S
+from gtdebug_backend.integ_ref.mf_bridge import venv as V
 
 P = T.P
 env = T.env                  # the fixtures of the setup tests (a temp workspace, a server over it)

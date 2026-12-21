@@ -47,14 +47,14 @@ import contextlib
 import json
 import os
 
-from ..mf_bridge import discovery as D
-from ..mf_bridge import export as X
-from ..mf_bridge import runner as RN
-from ..mf_bridge import runs as R
-from ..mf_bridge import setup as S
-from ..mf_bridge import venv as V
+from ..ext._origin import LOOPBACK_BIND, launch_gate, require_json, same_origin_guard, strict_guard
 from ..store import BadRequest, NotFound, StoreError
-from ._origin import LOOPBACK_BIND, launch_gate, require_json, same_origin_guard, strict_guard
+from .mf_bridge import discovery as D
+from .mf_bridge import export as X
+from .mf_bridge import runner as RN
+from .mf_bridge import runs as R
+from .mf_bridge import setup as S
+from .mf_bridge import venv as V
 
 NAME = "mf_bridge"
 DESCRIPTION = "Model Forensic bridge: download a run's checkpoint and composed config with the user's Model Forensic tool, use them for a recompute (optional add-on)"

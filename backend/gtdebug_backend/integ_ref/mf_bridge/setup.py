@@ -377,7 +377,7 @@ def shadowed(local: Mapping[str, Any], environ: Mapping[str, str]) -> dict[str, 
 def checkpoint_roots() -> list[str]:
     """``model.checkpoint_roots`` (folders the owner keeps checkpoints in), [] when the registry is not available."""
     try:
-        from ..settings.registry import get
+        from ...settings.registry import get
         v = get("model.checkpoint_roots", [])
     except Exception:
         return []
@@ -387,7 +387,7 @@ def checkpoint_roots() -> list[str]:
 def refresh_registry() -> None:
     """The settings registry caches resolved values and does not watch config/mf.local.toml: drop the cache after a write."""
     try:
-        from ..settings.registry import registry
+        from ...settings.registry import registry
         registry().invalidate()
     except Exception:
         pass

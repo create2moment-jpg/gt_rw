@@ -13,16 +13,17 @@ import threading
 from typing import Any
 
 import helpers
-from gtdebug_backend.mf_bridge import discovery as D
+from gtdebug_backend.integ_ref.mf_bridge import discovery as D
 from gtdebug_backend.server import App, make_server
 
 WS = helpers.WS
 BACKEND = os.path.join(WS, "backend", "gtdebug_backend")
-PKG = os.path.join(BACKEND, "mf_bridge")
+PKG = os.path.join(BACKEND, "integ_ref", "mf_bridge")
+EXT = os.path.join(BACKEND, "integ_ref", "mf_bridge_ext.py")
 FRONT = os.path.join(WS, "frontend", "js", "tabs", "ext")
-ALLOWED_IMPORTERS = {os.path.join(BACKEND, "ext", "mf_bridge.py"), os.path.join(BACKEND, "ext", "storage.py")}   # storage: lazy, optional, read-only (decision 0011)
+ALLOWED_IMPORTERS = {EXT}   # the Storage tab reads the discovery through the plugin registry (decision 0011), no import
 # files outside the package that may MENTION mf_bridge (the extension registry, the settings registry)
-ALLOWED_MENTIONS = {"ext/mf_bridge.py", "ext/storage.py", "ext/__init__.py", "ext/_origin.py", "settings/registry.py"}   # _origin.py: a docstring
+ALLOWED_MENTIONS = {"integ_ref/mf_bridge_ext.py", "ext/storage.py", "ext/__init__.py", "ext/_origin.py", "settings/registry.py"}   # _origin.py: a docstring
 SIBLINGS = {"", "discovery", "runs", "runner", "settings", "mask", "venv", "export", "search"}
 MF_ROOTS = ("model_forensic", "model_forensic_pipeline_v2", "mf")
 FRONT_FILES = ("mf_bridge.js", "mf_bridge_logic.js", "mf_bridge_api.js")
@@ -96,7 +97,7 @@ def test_only_the_registries_mention_the_package():
 
 
 def test_the_package_and_the_extension_import_nothing_from_model_forensic():
-    files = [*_py_files(PKG), os.path.join(BACKEND, "ext", "mf_bridge.py")]
+    files = [*_py_files(PKG), EXT]
     assert len(files) >= 6
     for p in files:
         rel = os.path.relpath(p, WS)
@@ -119,14 +120,15 @@ def test_the_package_imports_only_its_siblings_and_the_settings_registry():
                 head = mod.split(".")[0]
                 assert head in SIBLINGS and (head or set(names) <= SIBLINGS), f"{rel}: {mod} {names}"
                 continue
-            assert level == 2 and mod == "settings.registry", f"{rel}: imports ..{mod} {names}"
+            assert level == 3 and mod == "settings.registry", f"{rel}: imports ..{mod} {names}"
 
 
 def test_the_extension_imports_only_the_package_the_store_and_the_ext_helpers():
-    for level, mod, names in _imports(os.path.join(BACKEND, "ext", "mf_bridge.py")):
+    for level, mod, names in _imports(EXT):
         if level == 0:
             continue
-        assert (level, mod.split(".")[0]) in {(2, "mf_bridge"), (2, "store"), (1, ""), (1, "_origin")}, (level, mod, names)
+        assert (level, mod.split(".")[0]) in {(1, "mf_bridge"), (2, "store"), (2, "ext")}, (level, mod, names)
+        assert not mod.startswith("ext") or mod == "ext._origin", mod   # only the shared guards
 
 
 def test_no_shell_no_system_call_and_no_other_subcommand():
@@ -166,10 +168,10 @@ def test_process_starts_are_pinned_to_two_call_sites_and_three_argument_shapes()
     assert 'for x in ("--path", p)' in runner and "p.startswith(\"-\")" in runner and "p not in lst[\"refs\"]" in runner
     assert "MF_ARTIFACTS_DIR" not in runner and "--artifacts-dir" not in runner      # the bridge never repoints MF's download folder
     assert runner.count('"--live"') == 1 and '"doctor", *(["--live"] if profile == "doctor_live" else [])' in runner
-    with open(os.path.join(BACKEND, "ext", "mf_bridge.py"), encoding="utf-8") as fh:
+    with open(EXT, encoding="utf-8") as fh:
         ext = fh.read()
     assert ext.count("run_once(") == 2 and 'run_once([*argv, "--help"]' in ext and 'run_once([*argv, "download", "--help"]' in ext
-    for path in (os.path.join(PKG, "setup.py"), os.path.join(PKG, "discovery.py"), os.path.join(BACKEND, "ext", "mf_bridge.py")):
+    for path in (os.path.join(PKG, "setup.py"), os.path.join(PKG, "discovery.py"), EXT):
         assert not [m for _lvl, m, _n in _imports(path) if m.split(".")[0] == "subprocess"], path
         with open(path, encoding="utf-8") as fh:
             assert "subprocess" not in fh.read().replace("subprocess)", ""), path
@@ -179,8 +181,8 @@ def test_the_declarations_are_stdlib_only_and_importing_loads_no_model_forensic_
     for name in ("__init__.py", "settings.py"):
         assert not [1 for level, _m, _n in _imports(os.path.join(PKG, name)) if level > 0]
     code = (f"import sys; sys.path.insert(0, {os.path.join(WS, 'backend')!r}); sys.dont_write_bytecode = True\n"
-            "import gtdebug_backend.mf_bridge, gtdebug_backend.mf_bridge.settings, gtdebug_backend.mf_bridge.discovery\n"
-            "import gtdebug_backend.mf_bridge.runs, gtdebug_backend.mf_bridge.runner, gtdebug_backend.ext.mf_bridge\n"
+            "import gtdebug_backend.integ_ref.mf_bridge, gtdebug_backend.integ_ref.mf_bridge.settings, gtdebug_backend.integ_ref.mf_bridge.discovery\n"
+            "import gtdebug_backend.integ_ref.mf_bridge.runs, gtdebug_backend.integ_ref.mf_bridge.runner, gtdebug_backend.integ_ref.mf_bridge_ext\n"
             "print('numpy' in sys.modules, any(m.split('.')[0] == 'model_forensic' for m in sys.modules))\n")
     r = subprocess.run([sys.executable, "-I", "-B", "-c", code], capture_output=True, text=True, timeout=120, check=False)
     assert r.returncode == 0, r.stderr
@@ -249,7 +251,7 @@ def test_a_failing_extension_breaks_nothing_else(monkeypatch, clean_ext, tmp_pat
     real = importlib.import_module
 
     def boom(name, *a, **k):
-        if name.endswith(".mf_bridge"):
+        if name.endswith(".mf_bridge_ext"):
             raise RuntimeError("simulated broken mf_bridge module")
         return real(name, *a, **k)
 

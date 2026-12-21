@@ -12,13 +12,13 @@ import glob
 import json
 import os
 import platform
-import subprocess
 import sys
 import tempfile
 import threading
 import time
 from typing import Any
 
+from .. import procrun
 from ..api.diagnostics import FAIL, OK, WARN, DiagnosticCheck, RunSample, check
 
 REAL_BUDGET_S = 30.0
@@ -390,9 +390,8 @@ def integrity_check(ws: str) -> dict:
 
 def git_check(ws: str) -> dict:
     try:
-        r = subprocess.run(["git", "-C", ws, "status", "--porcelain=v1", "-b"], capture_output=True, text=True,
-                           timeout=4)
-    except (OSError, subprocess.TimeoutExpired) as e:
+        r = procrun.run(["git", "-C", ws, "status", "--porcelain=v1", "-b"], timeout=4)
+    except (OSError, procrun.TimeoutExpired) as e:
         return check("integ.git", "integrations", "Git", OK, f"git not available ({type(e).__name__})")
     if r.returncode != 0:
         return check("integ.git", "integrations", "Git", OK, "not a git checkout")
