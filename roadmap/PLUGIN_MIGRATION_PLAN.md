@@ -275,17 +275,40 @@ unless the card says so.
   does; a workspace or installed plugin of that id from that package is required, and keeps its claimed names (routes, data
   `launch`, ...) even with problems. Its bundle namespace is read as the core's own for any `workspace` plugin
   (`Plugin.shipped`).
-- Open: (0) the `gtwb` wheel holds no `config/`, `knowledge/` or `solutions/`: until P7.2 it needs a workspace folder that has them; build with
-  `uv build --wheel` (the force-included folders lie outside `backend/`, so not from an sdist). (1) root `pyproject.toml` has no uv workspace and `uv.lock` is not refreshed (needs `uv` with network): add
+- Open: (0) done in P7.2 (preparation): the wheel ships the default `config/` and `solutions/` as package data; `knowledge/` is not
+  shipped (see P7.2); build with `uv build --wheel` (the force-included folders lie outside `backend/`, so not from an sdist). (1) root `pyproject.toml` has no uv workspace and `uv.lock` is not refreshed (needs `uv` with network): add
   `[tool.uv.workspace] members = ["backend", "integrations"]` and run `uv lock`; wheels were never built (hatchling not
-  available here), the `force-include` paths in `backend/pyproject.toml` are unverified. (2) An installed copy of
-  `gtwb-integ-ref` without the `integrations/` folder gets origin `installed`: its namespace is read with the strict plugin
-  rules (`integ.ref` splits a field of the `model` object and is refused with a visible error); P7.2 decides how an installed
-  product package is trusted. (3) `adapters/capture` and `adapters/loomy_direct` ship with the integration (they need the
+  available here), the `force-include` paths in `backend/pyproject.toml` are unverified. (2) done in P7.2 (preparation): an installed `gtwb-integ-ref` (id and package as in `CORE_REQUIRED`) is read with the
+  namespace trust of a workspace copy; any other installed or local plugin never is. (3) `adapters/capture` and `adapters/loomy_direct` ship with the integration (they need the
   reference model); moving them in is part of P7.2. (4) The Model Forensic tab code stays in `frontend/js/tabs/ext/`.
 ### P7.2 Product repository · owner + Opus
 - Fresh repository from the product packages only (no history), supplier scan enforced for the whole repo, licence
   per PR1. Private repository for `integ.ref` and the supplier docs.
+- Preparation built (worktree p72export, not committed; nothing is created, published or pushed):
+  - **Export.** `python tools/dev/product_export.py DEST` copies the git-tracked files of the paths in `tools/dev/product_export.toml`
+    (short list: backend without integrations, frontend, adapters/live + perfkit, schemas, config, solutions, tools/synth, the
+    core's tests, `WRITE_A_PLUGIN.md`, features pages, root files to install and test) into a missing or empty folder outside every
+    git checkout. It writes `PRODUCT_EXPORT.json` (source commit, every file with its sha256), refuses when included files differ from
+    HEAD (`--allow-dirty` overrides), never deletes or overwrites, has no history, no `git init`, no network. It then runs the supplier
+    scan over the copy (`supplier_scan.py --plain` scans a plain folder, terms unchanged): exit 1 lists every hit, 0 when clean.
+    Test: `tests/backend/test_product_export.py`. The README, AGENTS.md, PROJECT_RULES.md and roadmap stay internal.
+  - **Installed `gtwb`.** One function, `workspace.data_path(*parts)`: the workspace file or folder wins, else the copy in `gtwb_data/`
+    next to the package (`backend/pyproject.toml` force-include: `config/{hardware,server,live,ai}.toml`, `config/layouts`,
+    `config/aeb`, `solutions/`), else the workspace path. A folder is taken as a whole, not merged. `hardware/` and `aeb/` (loaded by
+    file path, no import out of the package) use a path rule relative to `__file__`; the server tells `hardware` the workspace
+    file (`hardware.use_policy_file`). Test: `tests/backend/test_installed_package.py` (simulated wheel layout, server started from an
+    empty folder). Not shipped: `cache.toml` (its `[sources.loomy_test]` belongs to the integration; the core runs on the built-in defaults), `reference_project*.toml`, `validation*.toml` (per machine), `synth_profiles.toml` (tools/synth).
+  - **Installed integration.** `integ.ref` installed from `gtwb_integ_ref` has the trust of a workspace copy (`Plugin.shipped`). A
+    package in `integrations/` and also installed as a separate copy: the workspace copy wins and works, the installed one is left
+    unused with a note (`notes` in `/api/plugins`), and the loader imports the workspace folder as that package (no `sys.path` change,
+    nothing in front of the standard library); a copy imported earlier is reported as that plugin's error. Test:
+    `tests/backend/test_plugins_installed.py`.
+  - **Waits for the owner (PR1 and the repository decision):** the licence; the first real export and its review; moving
+    `adapters/capture`, `adapters/loomy_direct`, `commands/`, `knowledge/` and the supplier docs into the private package; deciding what
+    the product does without `knowledge/`, `docs/` and `commands/` (several features read them and degrade); the root `pyproject.toml`
+    (it names the supplier packages in the type-checker settings) and the product README; the remaining scan hits (they go with the
+    supplier-name removal); `adapters/live` imports `gtdebug_capture` (head replay, model engine), so it is only half a product
+    until capture is split; real wheel builds and the `uv` workspace / lock change on the target host.
 
 ## Phase 8: public proof (BACKLOG PR3)
 

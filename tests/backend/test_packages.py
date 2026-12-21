@@ -31,7 +31,7 @@ def test_the_core_names_existing_packages_and_files_and_nothing_of_the_integrati
     for pkg in wheel["packages"]:
         assert os.path.isfile(os.path.join(WS, "backend", pkg, "__init__.py"))
     for src in wheel["force-include"]:
-        assert os.path.isdir(os.path.normpath(os.path.join(WS, "backend", src))), src
+        assert os.path.exists(os.path.normpath(os.path.join(WS, "backend", src))), src
     module, _, func = doc["project"]["scripts"]["gtwb"].partition(":")
     assert callable(getattr(importlib.import_module(module), func))
     assert "gtwb-integ-ref" not in doc["project"]["dependencies"]

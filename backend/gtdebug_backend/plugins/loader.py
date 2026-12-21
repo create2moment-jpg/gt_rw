@@ -9,8 +9,10 @@ Four sources, in this order (an id, route or tab claimed twice belongs to the fi
 
 ``workspace`` and ``local`` are read by the same code (a link, a name that is no package name, or a name that shadows
 another module makes the plugin unusable). A package may hold several plugins: ``plugin.toml`` and every
-``plugin.d/*.toml`` next to it. A package that is both in ``integrations/`` and installed (an editable install, or the
-same folder on ``sys.path``) loads once, as ``workspace``.
+``plugin.d/*.toml`` next to it. A package that is both in ``integrations/`` and installed loads once, as ``workspace``:
+the same folder (an editable install) is one copy; a separate installed copy (a wheel) is left unused with a note on the
+plugin, and the folder in ``integrations/`` is imported (``PluginRegistry._pin``), so the code that runs is the code whose
+manifest was read.
 
 There is no other source: no network, no path from a request or a setting. Discovery only *reads* manifests. Plugin
 code is imported when one of its targets is first used, and a failure is recorded on that plugin (``runtime``) instead
@@ -25,12 +27,13 @@ from __future__ import annotations
 
 import dataclasses
 import importlib
+import importlib.machinery
 import importlib.util
 import logging
 import re
 import sys
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
@@ -69,11 +72,14 @@ class Plugin:
     problems: list[str] = field(default_factory=list)       # found at discovery: the plugin never loads
     runtime: dict[str, str] = field(default_factory=dict)   # target -> why its import failed
     logged: set[tuple[str, str]] = field(default_factory=set)   # (target, error) already written to the log
+    notes: list[str] = field(default_factory=list)          # worth reading, not a problem (e.g. an unused installed copy)
+    pinned: bool = False                      # an installed copy of the package exists too: import this folder, not that one
 
     @property
     def shipped(self) -> bool:
-        """Part of this repository (built-in or tracked integration): its bundle namespaces are read as the core's own."""
-        return self.origin in ("builtin", "workspace")
+        """Part of this repository (built-in or tracked integration), or the required integration installed from the package
+        the core names for it (same id and package as ``CORE_REQUIRED``): its bundle namespaces are read as the core's own."""
+        return self.origin in ("builtin", "workspace") or (self.origin == "installed" and CORE_REQUIRED.get(self.id) == self.package)
 
 
 def _setting(key: str, default: Any) -> Any:
@@ -105,7 +111,8 @@ class PluginRegistry:
         """Every plugin found, valid or not, in discovery order."""
         with self._lock:
             if self._plugins is None:
-                tracked = self._folders(self._workspace_dir, "workspace")
+                installed = self._installed_packages()
+                tracked = self._folders(self._workspace_dir, "workspace", installed)
                 found = [*self._builtin(), *tracked, *self._installed(tracked), *self._folders(self._local_dir, "local")]
                 self._check_claims(found)
                 self._check_requirements(found)
@@ -119,9 +126,17 @@ class PluginRegistry:
         files = sorted(self._builtin_dir.glob("*.toml")) if self._builtin_dir.is_dir() else []
         return [self._read(f.stem, "builtin", PACKAGE, BACKEND, f) for f in files]
 
+    def _installed_packages(self) -> set[str]:
+        """The package names the entry points of installed distributions name (nothing is imported)."""
+        try:
+            return {str(ep.value) for ep in self._entry_points() if str(ep.value).isidentifier()}
+        except Exception:      # reported once, by ``_installed``
+            return set()
+
     def _installed(self, tracked: list[Plugin]) -> list[Plugin]:
         out: list[Plugin] = []
         known = {(p.package, p.root.resolve()) for p in tracked}      # already read as ``workspace``
+        pinned = {p.package: p for p in tracked if p.pinned}
         try:
             eps = sorted(self._entry_points(), key=lambda e: str(e.name))
         except Exception as e:     # broken package metadata somewhere in the environment
@@ -147,11 +162,20 @@ class PluginRegistry:
             root = Path(where[0])
             if (package, root.resolve()) in known:
                 continue
+            if package in pinned:
+                note = f"an installed copy of {package!r} ({root}) is not used: the copy in {self._workspace_dir.name}/ is"
+                for p in tracked:
+                    if p.package == package and note not in p.notes:
+                        p.notes.append(note)
+                        log.info("plugin %s: %s", p.id, note)
+                continue
             out += self._package(name, "installed", package, root)
         return out
 
-    def _folders(self, folder: Path, origin: str) -> list[Plugin]:
-        """The plugin packages in ``folder`` (``workspace`` or ``local``): one subfolder each, with a ``plugin.toml``."""
+    def _folders(self, folder: Path, origin: str, installed: Collection[str] = ()) -> list[Plugin]:
+        """The plugin packages in ``folder`` (``workspace`` or ``local``): one subfolder each, with a ``plugin.toml``.
+        ``installed``: package names of installed distributions; a ``workspace`` folder of such a name is that package's
+        preferred copy (see the module note), not a shadow of it."""
         if not folder.is_dir():
             return []
         out: list[Plugin] = []
@@ -176,6 +200,9 @@ class PluginRegistry:
                     p.problems.append(f"the plugin folder is a link; copy it into {folder.name}/")
                 elif not d.name.isidentifier():
                     p.problems.append(f"folder name {d.name[:MAX_ID_TEXT]!r} is not a valid package name")
+                elif origin == "workspace" and d.name in installed and d.name not in sys.stdlib_module_names:
+                    for p in found:
+                        p.pinned = True
                 elif self._shadows(d):
                     p.problems.append(f"a Python package or module named {d.name!r} already exists; rename the folder, or "
                                       "uninstall the other copy")
@@ -330,6 +357,7 @@ class PluginRegistry:
             if m is not None:
                 row |= {"kind": m.kind, "version": m.version, "api": m.api, "description": m.description,
                         "required": m.required, "requires": list(m.requires_plugins), "routes": list(m.routes),
+                        "notes": list(p.notes),
                         "tabs": [{"id": t.id} if t.module is None else
                                  {"id": t.id, "label": t.label, "section": t.section, "module": t.module,
                                   "title": t.title, "needs": list(t.needs)} for t in m.tabs
@@ -390,9 +418,38 @@ class PluginRegistry:
         return None
 
     # ------------------------------------------------------------------------------------------ targets
+    def _pin(self, plugin: Plugin) -> None:
+        """Make ``sys.modules[package]`` the plugin's own folder, never an installed copy of the same name: the package is
+        created from that folder, without touching ``sys.path`` (so nothing can come in front of an installed or standard
+        module). Raises ImportError when another copy was imported before."""
+        package, root = plugin.package, plugin.root.resolve()
+        with self._lock:
+            cur = sys.modules.get(package)
+            if cur is not None:
+                where = [Path(x).resolve() for x in getattr(cur, "__path__", [])]
+                if root not in where:
+                    raise ImportError(f"package {package!r} was imported from {where[0] if where else '?'} before the copy in {root}")
+                return
+            init = root / "__init__.py"
+            spec = (importlib.util.spec_from_file_location(package, init, submodule_search_locations=[str(root)])
+                    if init.is_file() else importlib.machinery.ModuleSpec(package, None, is_package=True))
+            if spec is None:
+                raise ImportError(f"cannot read package {package!r} from {root}")
+            spec.submodule_search_locations = [str(root)]
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[package] = mod
+            try:
+                if spec.loader is not None:
+                    spec.loader.exec_module(mod)
+            except BaseException:
+                sys.modules.pop(package, None)
+                raise
+
     def load_module(self, plugin: Plugin, module: str) -> ModuleType | None:
         """Import one target module of ``plugin``; None (and the error on the plugin) when that fails."""
         try:
+            if plugin.pinned:
+                self._pin(plugin)
             mod = importlib.import_module(module)
         except (Exception, SystemExit) as e:       # any error of plugin code stays with the plugin
             self.report(plugin, module, f"{type(e).__name__}: {e}")

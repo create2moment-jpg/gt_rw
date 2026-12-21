@@ -49,6 +49,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
+from .. import workspace
 from ..analysis import analyze_frame, params_from_query
 from ..hypotheses import Params
 from ..store import BadRequest, NotFound, StoreError
@@ -164,7 +165,7 @@ def _state(app) -> dict:
 
 def config_path(app) -> str:
     st = app.ext_state.setdefault(NAME, {})
-    return st.get("config_path") or os.path.join(app.workspace_root, "config", "ai.toml")
+    return st.get("config_path") or str(workspace.data_path("config", "ai.toml", root=app.workspace_root))
 
 
 def load_config(app) -> dict:

@@ -23,6 +23,8 @@ import tomllib
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from . import workspace
+
 DEFAULT_PORT = 8765
 DEFAULT_TRIES = 20
 ADDR_IN_USE = {errno.EADDRINUSE, 10048, 10013}  # POSIX; WSAEADDRINUSE; WSAEACCES (port reserved / excluded)
@@ -55,7 +57,7 @@ def configured_port(cli_port: int | None, workspace_root: str,
     user = U.value("server.port", env)
     if isinstance(user, int) and not isinstance(user, bool) and 0 <= user <= 65535:
         return user, "user"
-    path = os.path.join(workspace_root, "config", "server.toml")
+    path = str(workspace.data_path("config", "server.toml", root=workspace_root))
     if os.path.isfile(path):
         with open(path, "rb") as fh:
             port = (tomllib.load(fh).get("server") or {}).get("port")

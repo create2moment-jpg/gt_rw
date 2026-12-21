@@ -68,6 +68,15 @@ def tracked_files(root: Path) -> list[str]:
     return [p.decode("utf-8", "replace") for p in r.stdout.split(b"\0") if p]
 
 
+def plain_files(root: Path) -> list[str]:
+    """Every file under ``root`` (no git; links are not followed), as posix paths relative to it: for an exported tree."""
+    out: list[str] = []
+    for base, dirs, files in os.walk(root, followlinks=False):
+        dirs[:] = [d for d in dirs if d != ".git"]
+        out += [(Path(base) / f).relative_to(root).as_posix() for f in files]
+    return out
+
+
 def _module_terms(mod: str) -> set[str]:
     """Terms named by an imported dotted module path (distinctive: any component; evil: the top-level module)."""
     low = mod.lower()
@@ -158,13 +167,14 @@ def _read_text(path: Path) -> tuple[str | None, str]:
     return data.decode("utf-8", "replace"), ""
 
 
-def scan_with_stats(root: Path) -> tuple[list[dict[str, object]], dict[str, int]]:
+def scan_with_stats(root: Path, plain: bool = False, terms_root: Path | None = None) -> tuple[list[dict[str, object]], dict[str, int]]:
     """``(hits, skipped)``: hits are ``{path, term, kind, line}`` dicts in path order (real, unmasked paths);
-    skipped counts files whose content was not scanned by reason."""
-    local = read_local_terms(root)
+    skipped counts files whose content was not scanned by reason. ``plain``: scan every file of a folder that is not a
+    git checkout (an exported tree). ``terms_root``: where the local term list is read (default ``root``)."""
+    local = read_local_terms(terms_root or root)
     out: list[dict[str, object]] = []
     skipped = {"binary": 0, "large": 0, "unreadable": 0}
-    for rel in sorted(tracked_files(root)):
+    for rel in sorted(plain_files(root) if plain else tracked_files(root)):
         if rel.startswith(SKIP_PREFIXES) or rel in SKIP_FILES:
             continue
         found = scan_path(rel, local)
@@ -257,14 +267,14 @@ def enforced_hits(hits: list[dict[str, object]], prefixes: list[str]) -> list[di
 
 
 def run_scan(root: Path, json_path: str | None = None, enforce: list[str] | None = None, max_files: int = 500,
-             quiet_table: bool = False) -> int:
+             quiet_table: bool = False, plain: bool = False) -> int:
     """Scan, print the summary (to stderr when the JSON goes to stdout), return the exit code (0, 1 or 2)."""
     try:
         prefixes = normalise_enforce(root, enforce or [])
     except ValueError as err:
         print(f"supplier scan: {err}", file=sys.stderr)
         return 2
-    hits, skipped = scan_with_stats(root)
+    hits, skipped = scan_with_stats(root, plain)
     lt = read_local_terms(root)
     to_stdout = json_path == "-"
     if json_path:
@@ -292,8 +302,9 @@ def main(argv: list[str] | None = None) -> int:
                          "repeatable; exit 1 on a hit, 2 if DIR is not a directory inside the root")
     ap.add_argument("--max-files", type=int, default=500, help="cap on the JSON 'files' list (default 500)")
     ap.add_argument("--root", type=Path, default=WS, help="trusted git checkout to scan (default: this workspace)")
+    ap.add_argument("--plain", action="store_true", help="--root is a plain folder (an exported tree), not a git checkout: scan all its files")
     args = ap.parse_args(argv)
-    return run_scan(args.root, args.json, args.enforce, args.max_files)
+    return run_scan(args.root, args.json, args.enforce, args.max_files, plain=args.plain)
 
 
 if __name__ == "__main__":

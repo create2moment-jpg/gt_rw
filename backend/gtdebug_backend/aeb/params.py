@@ -28,6 +28,9 @@ DEFAULT_CYCLIST_NAMES: tuple[str, ...] = ("cyclist", "bicycle", "bike", "rider")
 PROFILE_RE = re.compile(r"^[a-z][a-z0-9_]{0,40}$")
 CONFIG_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
                           "config", "aeb")
+_PACKAGED = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "gtwb_data", "config", "aeb")
+if not os.path.isdir(CONFIG_DIR) and os.path.isdir(_PACKAGED):       # an installed gtwb ships it next to the package (path rule: no import out of this package)
+    CONFIG_DIR = _PACKAGED
 
 
 class ParamError(ValueError):

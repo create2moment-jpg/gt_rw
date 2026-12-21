@@ -40,6 +40,14 @@ def get_policy(refresh: bool = False) -> dict:
         return _policy[1]
 
 
+def use_policy_file(path: str | os.PathLike | None) -> None:
+    """The caller names the policy file of its workspace (``policy.set_default_file``) and the cached policy is dropped."""
+    global _policy
+    P.set_default_file(path)
+    with _lock:
+        _policy = None
+
+
 def enabled() -> bool:
     if os.environ.get("GTWB_HARDWARE", "1").lower() in ("0", "false", "no", "off"):
         return False

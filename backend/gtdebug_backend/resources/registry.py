@@ -229,7 +229,7 @@ def process_rss_bytes() -> int | None:
 def _read_ram_config(workspace_root: str | None) -> dict:
     out: dict = {}
     if workspace_root:
-        path = os.path.join(workspace_root, "config", "cache.toml")
+        path = str(workspace.data_path("config", "cache.toml", root=workspace_root))
         if os.path.isfile(path):
             try:
                 import tomllib
@@ -451,7 +451,7 @@ class ResourceRegistry:
 def _hardware_ram_defaults(workspace_root: str) -> dict:
     """RAM budget from the hardware policy (W29) when config/cache.toml / env set none. Only when the workspace has a
     config/hardware.toml (a bare test workspace keeps the built-in default) and the layer is enabled."""
-    if not os.path.isfile(os.path.join(workspace_root, "config", "hardware.toml")):
+    if not workspace.data_path("config", "hardware.toml", root=workspace_root).is_file():
         return {}
     try:
         from .. import hardware as H

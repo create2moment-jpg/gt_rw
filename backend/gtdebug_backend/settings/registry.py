@@ -459,7 +459,7 @@ class SettingsRegistry:
         if self._solutions is None:
             from ..solutions.files import SolutionFiles
             user_dir = lambda: Path(self.user_path()).parent / "solutions"  # noqa: E731
-            self._solutions = SolutionFiles(self.ws / "solutions", user_dir, *([] if self.modules is None else [lambda: []]))
+            self._solutions = SolutionFiles(workspace.data_path("solutions", root=self.ws), user_dir, *([] if self.modules is None else [lambda: []]))
         return self._solutions
 
     def active_solution(self) -> str:
@@ -490,7 +490,7 @@ class SettingsRegistry:
         over = REPO_ENV.get(name)
         if over and self.env().get(over):
             return str(self.env()[over])
-        return str(self.ws / "config" / name)
+        return str(workspace.data_path("config", name, root=self.ws))
 
     def _repo_doc(self, name: str) -> tuple[dict, str | None]:
         path = self._repo_file(name)

@@ -10,6 +10,9 @@ The workspace root is the folder that holds ``config/``, ``artifacts/``, ``sessi
 
 In a checkout the answer is the repository root, as before. The browser files (``frontend/``) are looked up in the
 workspace first and then in the copy that an installed package ships next to ``gtdebug_backend``.
+
+The default data the core reads (``config/*.toml``, ``config/layouts``, ``config/aeb``, ``solutions/``) is shipped the same way, in
+``gtwb_data/`` next to the package; :func:`data_path` is the one function that decides which copy is read (card P7.2).
 """
 from __future__ import annotations
 
@@ -22,6 +25,7 @@ log = logging.getLogger("gtdebug.workspace")
 ENV = "GTWB_WORKSPACE"
 PACKAGE_DIR = Path(__file__).resolve().parent
 PACKAGED_FRONTEND = PACKAGE_DIR.parent / "gtwb_frontend"      # where the wheel of ``gtwb`` puts frontend/
+PACKAGED_DATA = PACKAGE_DIR.parent / "gtwb_data"              # where it puts config/ and solutions/ (defaults only)
 
 
 def _find(env: str | None, here: Path = PACKAGE_DIR, cwd: Path | None = None) -> Path:
@@ -51,3 +55,16 @@ def frontend_dir() -> Path:
     if own.is_dir() or not PACKAGED_FRONTEND.is_dir():
         return own
     return PACKAGED_FRONTEND
+
+
+def data_path(*parts: str, root: str | os.PathLike[str] | None = None) -> Path:
+    """The default-data file or folder ``<workspace>/<parts>``; when the workspace has none of that name, the packaged copy
+    (``gtwb_data/<parts>``); when neither exists, the workspace path (the reader then sees a missing file as before). A
+    workspace file or folder always wins and hides the packaged one as a whole: a folder is not merged with it.
+    ``root`` names another workspace (tests, the app's own root); the default is :func:`root`. The packaged copy is only
+    read-only default data: nothing is ever written to it."""
+    own = (Path(root) if root is not None else _ROOT).joinpath(*parts)
+    if own.exists() or not PACKAGED_DATA.is_dir():
+        return own
+    packaged = PACKAGED_DATA.joinpath(*parts)
+    return packaged if packaged.exists() else own

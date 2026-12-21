@@ -27,6 +27,7 @@ import time
 from collections import OrderedDict
 from urllib.parse import unquote
 
+from .. import workspace
 from ..aeb import expectations as EX
 from ..aeb import overlay as OV
 from ..aeb import params as PM
@@ -71,9 +72,13 @@ def _body(body: bytes | None) -> dict:
     return d
 
 
+def _aeb_dir() -> str:
+    return str(workspace.data_path("config", "aeb"))
+
+
 def _profile(name: str) -> PM.Params:
     try:
-        return AS.apply_settings(PM.load_profile(name or "default"))
+        return AS.apply_settings(PM.load_profile(name or "default", _aeb_dir()))
     except PM.ParamError as e:
         raise BadRequest(str(e)) from e
 
@@ -87,7 +92,7 @@ def _setting(text: str) -> EX.Expectation | None:
 
 def _rules() -> list[dict]:
     try:
-        return EX.load_campaign_rules()
+        return EX.load_campaign_rules(str(workspace.data_path("config", "aeb", "expectations")))
     except EX.ExpectationError as e:
         raise BadRequest(str(e)) from e
 
@@ -134,8 +139,8 @@ def _simulated(app, run, seq: str, params: PM.Params) -> OV.Simulated:
 
 def profiles() -> dict:
     out = []
-    for n in PM.profile_names():
-        p = AS.apply_settings(PM.load_profile(n))
+    for n in PM.profile_names(_aeb_dir()):
+        p = AS.apply_settings(PM.load_profile(n, _aeb_dir()))
         out.append({"name": n, "key8": p.key8(), "description": p.description, "label": p.label(),
                     "activation_stage": p.stages.activation_stage, "gates": {g: getattr(p.gates, g).mode for g in
                                                                               ("doppler", "motion", "slow_ped_static", "radar_support")}})

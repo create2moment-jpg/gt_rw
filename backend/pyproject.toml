@@ -27,3 +27,11 @@ packages = ["gtdebug_backend"]          # includes builtin_plugins/*.toml (data 
 [tool.hatch.build.targets.wheel.force-include]
 "../frontend" = "gtwb_frontend"
 "../adapters/live/gtdebug_live" = "gtdebug_live"
+# default data the core reads when the workspace folder does not have it (workspace.py data_path); per-machine files stay out
+"../config/hardware.toml" = "gtwb_data/config/hardware.toml"
+"../config/server.toml" = "gtwb_data/config/server.toml"
+"../config/live.toml" = "gtwb_data/config/live.toml"
+"../config/ai.toml" = "gtwb_data/config/ai.toml"
+"../config/layouts" = "gtwb_data/config/layouts"
+"../config/aeb" = "gtwb_data/config/aeb"
+"../solutions" = "gtwb_data/solutions"

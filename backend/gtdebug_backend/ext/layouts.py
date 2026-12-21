@@ -21,6 +21,7 @@ import os
 import re
 from typing import Any
 
+from .. import workspace
 from ..layouts import files as F
 from ..layouts import model as M
 from ..store import BadRequest, NotFound, StoreError
@@ -105,7 +106,7 @@ def schema_registered() -> bool:
 
 
 def _store(app) -> F.LayoutStore:
-    return F.LayoutStore(os.path.join(app.workspace_root, "config", "layouts"), local_dir(), check_value)
+    return F.LayoutStore(str(workspace.data_path("config", "layouts", root=app.workspace_root)), local_dir(), check_value)
 
 
 def _q1(q: dict, k: str) -> str:

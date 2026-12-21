@@ -1,0 +1,77 @@
+# What `python tools/dev/product_export.py DEST` copies (card P7.2, preparation). Only git-tracked files are ever copied.
+#
+# include: a tracked file, or a folder (everything tracked below it).
+# exclude: patterns on the path with "/" separators; "*" also matches "/" (fnmatch). A pattern wins over an include.
+#
+# NOT in the product, on purpose: integrations/ (gtwb-integ-ref), adapters/capture, adapters/loomy_direct, commands/,
+# docs/ (apart from the plugin guide), knowledge/, integrity/, scenario_study/, integration_package/, roadmap/, and the
+# internal root files (README.md, AGENTS.md, PROJECT_RULES.md): they name the supplier or the internal process.
+
+include = [
+    "backend",
+    "frontend",
+    "adapters/live",
+    "adapters/perfkit",
+    "schemas",
+    "config",
+    "solutions",
+    "tools/synth",
+    "tools/aeb",
+    "tools/dev/supplier_scan.py",
+    "tests/backend",
+    "tests/frontend",
+    "tests/live",
+    "tests/perfkit",
+    "tests/synth",
+    "tests/suite_runner.py",
+    "docs/runbooks/WRITE_A_PLUGIN.md",
+    "features",
+    # root files needed to install, run and test the product (uv sync on the target host)
+    "pyproject.toml",
+    "uv.lock",
+    ".python-version",
+    ".gitattributes",
+    ".gitignore",
+]
+
+exclude = [
+    # settings of the reference project and of the validation machines
+    "config/reference_project*",
+    "config/validation*",
+    "config/cache.toml",         # [sources.loomy_test] belongs to the integration; the core has built-in defaults (resources/config.py)
+    # tests of what is not in the product (the integration package, the launch commands, the model checks)
+    "tests/backend/test_mf_bridge*",
+    "tests/backend/mf_bridge_helpers.py",
+    "tests/frontend/test_mf_bridge.js",
+    # tests that need what is not exported: the integration package (gtwb_integ_ref), tools/aeb, tools/session,
+    # tools/dev/check.py and this exporter, or the capture package (the live adapter imports gtdebug_capture)
+    "tests/backend/test_configs.py",
+    "tests/backend/test_launcher.py",
+    "tests/backend/test_launcher_browse.py",
+    "tests/backend/test_launcher_scene.py",
+    "tests/backend/test_training.py",
+    "tests/backend/test_dev_check.py",
+    "tests/backend/test_supplier_scan.py",
+    "tests/backend/test_session.py",
+    # AEB tests that read commands/*.sh and the capture package
+    "tests/backend/test_aeb_after_capture.py",
+    "tests/backend/test_aeb_overnight.py",
+    "tests/backend/test_aeb_isolation.py",
+    # tests of features that read knowledge/ or docs/ (prompt library, explain findings): they need those folders
+    "tests/backend/test_insights.py",
+    "tests/backend/test_explain.py",
+    "tests/backend/test_product_export.py",
+    "tests/live/test_batched_replay.py",
+    "tests/live/test_hardware_live.py",
+    "tests/live/test_live_adapter.py",
+    "tests/live/test_live_ego.py",
+    "tests/live/test_live_nodelay.py",
+    # feature pages about what is not in the product
+    "features/integration_package.md",
+    "features/mf_bridge.md",
+    "features/model_capture.md",
+    "features/gt_only_capture.md",
+    "features/reference_integrity_guard.md",
+    "features/run_control.md",
+    "features/real_test_data.md",
+]

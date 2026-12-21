@@ -31,6 +31,9 @@ from .params import ClassifyCfg
 KINDS = ("none", "activation", "unknown")
 CAMPAIGN_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
                             "config", "aeb", "expectations")
+_PACKAGED = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "gtwb_data", "config", "aeb", "expectations")
+if not os.path.isdir(CAMPAIGN_DIR) and os.path.isdir(_PACKAGED):       # an installed gtwb ships it next to the package (path rule: no import out of this package)
+    CAMPAIGN_DIR = _PACKAGED
 FIELDS = ("run", "seq", "seq_name", "scene_id", "scene_file", "drive")
 _RUN_RE = re.compile(r"^(none|unknown|activation)(?::(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?))?$")
 

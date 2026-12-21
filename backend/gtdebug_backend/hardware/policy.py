@@ -17,6 +17,27 @@ from typing import Any
 
 WS = Path(__file__).resolve().parents[3]
 DEFAULT_POLICY_FILE = WS / "config" / "hardware.toml"
+# the copy an installed ``gtwb`` ships next to the package (a path rule relative to this file: this package is also loaded
+# by file path, so it imports nothing from the rest of the backend)
+PACKAGED_POLICY_FILE = Path(__file__).resolve().parents[2] / "gtwb_data" / "config" / "hardware.toml"
+_default_file: Path | None = None
+
+
+def set_default_file(path: str | os.PathLike | None) -> None:
+    """The caller (the server) names the policy file of its workspace; None goes back to the rule of ``default_policy_file``."""
+    global _default_file
+    _default_file = Path(path) if path else None
+
+
+def default_policy_file() -> Path:
+    """The file named by ``set_default_file``, else the checkout's, else the packaged one, else the checkout's (missing)."""
+    if _default_file is not None:
+        return _default_file
+    if DEFAULT_POLICY_FILE.is_file() or not PACKAGED_POLICY_FILE.is_file():
+        return DEFAULT_POLICY_FILE
+    return PACKAGED_POLICY_FILE
+
+
 MiB = 1024 ** 2
 GiB = 1024 ** 3
 
@@ -75,7 +96,7 @@ def load_policy(path: str | os.PathLike | None = None, *, measured: bool = True)
     the ``[estimates]`` placeholders; ``policy["_measured"]`` says which. ``measured=False`` or
     ``GTWB_HARDWARE_MEASURED=off`` ignores that file (tests with fixed expectations); another value of the variable
     names the file."""
-    p = Path(path) if path else Path(os.environ.get("GTWB_HARDWARE_CONFIG") or DEFAULT_POLICY_FILE)
+    p = Path(path) if path else Path(os.environ.get("GTWB_HARDWARE_CONFIG") or default_policy_file())
     pol = copy.deepcopy(BUILTIN)
     pol["_file"] = None
     if p.is_file():

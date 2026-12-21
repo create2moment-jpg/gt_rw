@@ -596,6 +596,8 @@ def main(argv=None) -> int:
     ap.add_argument("--ephemeral", action="store_true",
                     help="throwaway instance: no job resume, cache-run attach, watchdog or port file (for test gates)")
     args = ap.parse_args(argv)
+    from . import hardware
+    hardware.use_policy_file(workspace.data_path("config", "hardware.toml"))     # the workspace file, else the packaged one
     from .startup import access_hint, bind_first_free, configured_port, remove_port_file
     app = App(args.runs_dir, args.sessions_dir, args.frontend_dir, args.verbose, str(workspace.root()))
     want, source = configured_port(args.port, app.workspace_root)

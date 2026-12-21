@@ -15,6 +15,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import quote, urlencode, urlsplit
 
+from .. import workspace
 from ..store import StoreError
 
 LOOPBACK = {"localhost", "127.0.0.1", "::1", "[::1]"}
@@ -67,7 +68,7 @@ def validate_url(url, allow_remote: bool = False) -> tuple[bool, str]:
 
 def load_config(workspace_root: str, state: dict) -> dict:
     """Merged [live] config {live, valid, error, path}; ``state['config']`` (a dict) overrides the file (tests)."""
-    path = state.get("config_path") or os.path.join(workspace_root, "config", "live.toml")
+    path = state.get("config_path") or str(workspace.data_path("config", "live.toml", root=workspace_root))
     cfg = dict(DEFAULT)
     err = None
     if os.path.isfile(path):

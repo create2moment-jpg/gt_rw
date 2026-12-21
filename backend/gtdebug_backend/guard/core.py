@@ -65,7 +65,7 @@ def load_config(path: str | os.PathLike | None = None) -> dict:
     import tomllib
 
     cfg = {k: (dict(v) if isinstance(v, dict) else v) for k, v in DEFAULTS.items()}
-    p = Path(path) if path else Path(os.environ.get("GTWB_HARDWARE_CONFIG") or WS / "config" / "hardware.toml")
+    p = Path(path) if path else Path(os.environ.get("GTWB_HARDWARE_CONFIG") or workspace.data_path("config", "hardware.toml"))
     try:
         with open(p, "rb") as f:
             g = tomllib.load(f).get("guard") or {}

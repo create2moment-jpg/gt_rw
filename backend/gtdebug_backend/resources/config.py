@@ -37,7 +37,7 @@ from typing import Any
 from .. import workspace
 
 WS = workspace.root()
-DEFAULT_CONFIG_FILE = WS / "config" / "cache.toml"
+DEFAULT_CONFIG_FILE = workspace.data_path("config", "cache.toml")
 SETTINGS_FILE = "settings.json"
 NAMESPACES = ("raw", "bundles", "derived", "thumbs")
 GB = 1024 ** 3

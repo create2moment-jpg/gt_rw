@@ -73,7 +73,7 @@ def estimate(guard: Any, act: dict) -> str | None:
 
 def live_url(ws: Path = WS) -> str | None:
     try:
-        with open(ws / "config" / "live.toml", "rb") as f:
+        with open(workspace.data_path("config", "live.toml", root=ws), "rb") as f:
             url = (tomllib.load(f).get("live") or {}).get("model_server_url")
     except (OSError, tomllib.TOMLDecodeError):
         return None
