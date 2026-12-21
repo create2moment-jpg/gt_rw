@@ -1,5 +1,7 @@
 # Copilot instructions
 
+**sensor_state module** (`modules/sensor_state*`): use the agents in `.github/agents/sensor-state-*.agent.md` and the skills in `.claude/skills/sensor-state-*`; overview in `feature_development/sensor_state_evaluation_platform/AGENTS_AND_SKILLS.md`.
+
 Follow `AGENTS.md` at the repository root; read §5 and §6 before changing code. Key points:
 
 - **Read-only reference.** The model code lives in a separate reference project; its path is set per machine in
