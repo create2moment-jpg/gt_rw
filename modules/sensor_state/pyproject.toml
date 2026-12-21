@@ -1,6 +1,6 @@
 [project]
 name = "sensor-state"
-version = "0.1.0"
+version = "0.2.0"
 description = "Facts about every labelled object: what was there and what each sensor could see"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -16,7 +16,8 @@ dev = ["pytest>=8", "ruff>=0.6"]
 [project.scripts]
 sensor-state = "sensor_state.cli:main"
 
-# Extension points (optional): other packages can add readers and fact groups without touching this one:
+# Extension points: other packages add readers and fact groups without touching this one. Nothing runs just because it
+# is installed: it must be named in [plugins] enabled (or --plugin NAME).
 #   [project.entry-points."sensor_state.readers"]  name = "package.module:READER"   (a ReaderSpec)
 #   [project.entry-points."sensor_state.facts"]    name = "package.module:SPEC"     (a FactSpec)
 
@@ -28,7 +29,7 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-sensor_state = ["config/*.toml", "config/profiles/*.toml"]
+sensor_state = ["config/*.toml", "config/profiles/*.toml", "contract/schemas/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

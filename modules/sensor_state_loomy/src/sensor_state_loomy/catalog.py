@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from pathlib import Path
 from typing import Any
 
 from sensor_state_loomy import delta
-from sensor_state_loomy.paths import is_dir, listdir, resolve_link
+from sensor_state_loomy.paths import is_dir, is_file, listdir, resolve_link
 
 TABLE_RE = re.compile(r"^(recording|sample|stream)_([A-Za-z0-9]+)_([0-9a-f]{64})$")
 _EXT = {"PointCloudData": "pcd", "JsonData": "json"}
@@ -18,21 +19,36 @@ class CatalogError(ValueError):
     pass
 
 
+def _stored_path(datum: dict[str, Any]) -> Path | None:
+    """The file location the catalog stores for a datum (``{"file_path": ...}``), absolute or relative; never printed."""
+    try:
+        loc = json.loads(datum.get("storage_location") or "")
+        path = loc.get("file_path") if isinstance(loc, dict) else None
+    except (TypeError, ValueError):
+        return None
+    return Path(path) if isinstance(path, str) and path else None
+
+
 class Catalog:
-    def __init__(self, data: str, split: str) -> None:
+    def __init__(self, data: str, split: str, name: str = "", version: int = 0) -> None:
         base = Path(data)
         split_root = resolve_link(base / split) if is_dir(base / split) or (base / split).exists() else base
         if not is_dir(split_root / "dataset"):
             raise CatalogError(f"no 'dataset' folder in the data folder (split '{split}')")
-        dataset_dir = next(
-            (resolve_link(split_root / "dataset" / n) for n in listdir(split_root / "dataset") if n.endswith(f"_{split}_v1")),
-            None,
-        )
+        dataset_dir = self._find_dataset(split_root, split, name, version)
         if dataset_dir is None:
-            raise CatalogError(f"no dataset folder for split '{split}'")
-        self.lake = split_root / "data_lake"
-        if not is_dir(self.lake):
+            raise CatalogError(f"no dataset folder for usage '{split}'"
+                               + (f", name '{name}'" if name else "") + (f", version {version}" if version else ""))
+        self._split_root = split_root
+        # Raw data: the lake of the usage folder (a plain dataset), or the lake at the root of a local mirror, where the
+        # catalog stores absolute paths; ``datum_path`` prefers the location stored in the catalog.
+        lakes = [split_root / "data_lake", split_root.parent / "data_lake"]
+        found = [p for p in lakes if is_dir(p)]
+        self.lake = found[0] if found else lakes[0]
+        self._lakes = found
+        if not found:
             raise CatalogError("no data_lake folder")
+
         self._tables: dict[tuple[str, str, str], Path] = {}
         for name in listdir(dataset_dir):
             m = TABLE_RE.match(name)
@@ -84,8 +100,29 @@ class Catalog:
             self._samples[tkey] = groups
         return self._samples[tkey].get(stream["processor_hash"], [])
 
+    @staticmethod
+    def _find_dataset(split_root: Path, split: str, name: str, version: int) -> Path | None:
+        """``dataset/<name>_<usage>_v<N>``: the given name and version, else any name and the newest version."""
+        pattern = re.compile(rf"^(?P<name>.+)_{re.escape(split)}_v(?P<v>\d+)$")
+        found = []
+        for n in listdir(split_root / "dataset"):
+            m = pattern.match(n)
+            if m and (not name or m["name"] == name) and (not version or int(m["v"]) == version):
+                found.append((int(m["v"]), n))
+        return resolve_link(split_root / "dataset" / max(found)[1]) if found else None
+
     def datum_path(self, datum: dict[str, Any]) -> Path:
         ext = _EXT.get(datum.get("data_type") or "")
         if ext is None:
             raise CatalogError(f"unknown data type '{datum.get('data_type')}'")
+        stored = _stored_path(datum)
+        if stored is not None and is_file(stored):
+            return stored
+        for lake in self._lakes or [self.lake]:
+            if is_file(lake / f"{datum['digest']}.{ext}"):
+                return lake / f"{datum['digest']}.{ext}"
+        if stored is not None:  # a relative location is read against the folders above the data
+            for parent in self._split_root.parents:
+                if is_file(parent / stored):
+                    return parent / stored
         return self.lake / f"{datum['digest']}.{ext}"

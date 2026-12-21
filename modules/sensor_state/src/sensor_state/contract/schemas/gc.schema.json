@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "dry_run",
+    "unused",
+    "kept_files",
+    "bytes"
+  ],
+  "properties": {
+    "dry_run": {
+      "type": "boolean"
+    },
+    "unused": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "kept_files": {
+      "type": "integer"
+    },
+    "bytes": {
+      "type": "integer"
+    }
+  }
+}

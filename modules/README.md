@@ -5,7 +5,7 @@ Later a module can become its own repository or part of another one by copying i
 
 | Module | Purpose | Status |
 |---|---|---|
-| `sensor_state` | facts about every labelled object, model results and questions about them | first part in development; [requirements](../feature_development/sensor_state_evaluation_platform/MODULE_REQUIREMENTS.md), [interface](../feature_development/sensor_state_evaluation_platform/MODULE_INTERFACE.md) |
+| `sensor_state` | facts about every labelled object, model results and questions about them | facts built (cards S0.1-S0.3); runs, matching and questions next (S2, S3); plug-in `sensor_state_loomy` reads Loomy; [requirements](../feature_development/sensor_state_evaluation_platform/MODULE_REQUIREMENTS.md), [interface](../feature_development/sensor_state_evaluation_platform/MODULE_INTERFACE.md) |
 
 ## Rules
 1. **No imports across the border.** A module imports nothing from gt_rw, another module or the reference project, and gt_rw imports nothing from a module.

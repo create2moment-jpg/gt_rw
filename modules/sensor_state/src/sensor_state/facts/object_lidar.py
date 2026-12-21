@@ -8,14 +8,11 @@ share. Unknown with fewer than `min_rays` rays. Rays without a return are not st
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 import numpy as np
 
-from sensor_state.core.model import PointSet, RecordingData
-from sensor_state.core.spec import Columns, FactSpec
-from sensor_state.facts._common import (
+from sensor_state.core.common import (
     STATUS_NO_SENSOR,
     STATUS_OK,
     aligned_keys,
@@ -24,6 +21,9 @@ from sensor_state.facts._common import (
     object_key_col,
     status_col,
 )
+from sensor_state.core.context import Context
+from sensor_state.core.model import PointSet
+from sensor_state.core.spec import Columns, FactSpec
 from sensor_state.facts._geometry import box_coordinates, box_corners_xy
 
 
@@ -79,8 +79,9 @@ def _blocked_share(rays: _Rays, cx: float, cy: float, cz: float, length: float, 
     return front / total if total >= p.min_rays else None
 
 
-def compute(data: RecordingData, inputs: Mapping[str, Columns], params: Params) -> Columns:
-    obj_keys = aligned_keys(data, inputs)
+def compute(ctx: Context) -> Columns:
+    data, params = ctx.recording, ctx.params
+    obj_keys = aligned_keys(ctx)
     n = len(obj_keys)
     cols: Columns = {c.name: [None] * n for c in SPEC.columns}
     cols["object_key"] = list(obj_keys)

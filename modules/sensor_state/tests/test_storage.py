@@ -1,4 +1,4 @@
-"""Configurable storage: commit strategies, locations, table formats, secrets (no network)."""
+"""Storage: locations, one commit approach, formats, secrets, views and gc (no network)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pyarrow.parquet as pq
 import pytest
-from helpers import GuardedHandler, lidar_scene, moving_scene, reader_of, register_guarded, tree
+from helpers import GuardedHandler, lidar_scene, manifest, moving_scene, reader_of, register_guarded, tree
 
 import sensor_state
 from sensor_state import cli
@@ -16,171 +16,113 @@ from sensor_state.core.redact import redact_location, scrub
 
 ALL = ["recording", "frame", "object", "track", "object_motion", "object_radar", "object_lidar", "object_camera",
        "object_history"]
-VERSIONED = ["store.commit=versioned"]
 
 
 def build(out, overrides=(), **kw) -> Result:
     return sensor_state.build(out=str(out), reader=reader_of(moving_scene(), lidar_scene()), overrides=list(overrides), **kw)
 
 
-def manifest(root: Path) -> dict:
-    return json.loads((root / "manifest.json").read_text(encoding="utf-8"))
-
-
-def builds(root: Path) -> list[str]:
-    return sorted(p.name for p in (root / "builds").iterdir()) if (root / "builds").exists() else []
-
-
-# -- versioned on a local folder ----------------------------------------------------------------------------------
-def test_versioned_layout_and_readers_follow_the_manifest(tmp_path):
-    out = tmp_path / "s"
-    res = build(out, VERSIONED)
-    assert res.exit_code == 0 and res.result["store"]["commit"] == "versioned"
-    m = manifest(out)
-    bid = m["store"]["build_id"]
-    assert m["store"]["build_dir"] == f"builds/{bid}" and builds(out) == [bid] and not (out / "facts").exists()
-    assert m["files"]["object"]["path"] == f"builds/{bid}/facts/object.parquet"
-    assert m["store"]["format"] == "parquet" and m["store"]["format_options"]["compression"] == "zstd"
-    assert sensor_state.validate(store=str(out)).exit_code == 0
-    assert sensor_state.list_contents(store=str(out)).result["store"]["tables"]["object"]["rows"] == 6
-    assert build(out, VERSIONED).result["status"] == "nothing_to_do"
-
-
-def test_versioned_reuse_points_to_the_earlier_file_and_copies_nothing(tmp_path):
-    out = tmp_path / "s"
-    build(out, VERSIONED)
-    first = manifest(out)["store"]["build_id"]
-    res = build(out, [*VERSIONED, "facts.object_radar.margin_m=0.5"])
-    assert res.result["recomputed"] == ["object_radar"]
-    m = manifest(out)
-    new = m["store"]["build_id"]
-    assert sorted(p.name for p in (out / "builds" / new / "facts").iterdir()) == ["object_radar.parquet"]
-    assert m["files"]["object"]["path"] == f"builds/{first}/facts/object.parquet"
-    assert m["files"]["object_radar"]["path"] == f"builds/{new}/facts/object_radar.parquet"
-    assert sensor_state.validate(store=str(out)).exit_code == 0
-
-
-def test_keep_builds_cleanup_never_deletes_a_file_the_manifest_points_to(tmp_path):
-    out = tmp_path / "s"
-    build(out, VERSIONED)
-    first = manifest(out)["store"]["build_id"]
-    build(out, [*VERSIONED, "facts.object_radar.margin_m=0.5"])
-    build(out, [*VERSIONED, "facts.object_lidar.margin_m=0.2"])
-    m = manifest(out)
-    assert first in builds(out)  # still used by other groups
-    assert first in {e["path"].split("/")[1] for e in m["files"].values()}
-    assert sensor_state.validate(store=str(out)).exit_code == 0
-    # every group written again: older builds go, one older build is kept (keep_builds = 1)
-    build(out, [*VERSIONED, "link.max_offset_ms=40"])
-    m = manifest(out)
-    assert builds(out) == sorted(m["store"]["builds"]) and len(builds(out)) == 2
-    assert sensor_state.validate(store=str(out)).exit_code == 0
-    build(out, [*VERSIONED, "link.max_offset_ms=30", "store.keep_builds=0"])
-    assert builds(out) == [manifest(out)["store"]["build_id"]]
-    assert sensor_state.validate(store=str(out)).exit_code == 0
-
-
-def test_part_1_store_is_still_read_and_swap_can_change_to_versioned(tmp_path):
-    out = tmp_path / "s"
-    build(out)  # auto on a local folder: swap, fixed paths
-    m = manifest(out)
-    assert m["store"]["commit"] == "swap" and m["files"]["object"]["path"] == "facts/object.parquet"
-    m.pop("store")
-    m["schema_version"] = "1.0"  # what part 1 wrote
-    (out / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
-    assert sensor_state.validate(store=str(out)).exit_code == 0
-    assert build(out).result["status"] == "nothing_to_do"
-    res = build(out, [*VERSIONED, "facts.object_radar.margin_m=0.5"])
-    assert res.exit_code == 0
-    m = manifest(out)
-    assert m["files"]["object"]["path"] == "facts/object.parquet"  # reused in place
-    assert m["files"]["object_radar"]["path"].startswith("builds/")
-    assert sensor_state.validate(store=str(out)).exit_code == 0
-    back = build(out, ["facts.object_radar.margin_m=0.4"])  # versioned -> swap: files are copied to fixed paths
-    assert back.exit_code == 0 and manifest(out)["files"]["object"]["path"] == "facts/object.parquet"
-    assert not (out / "builds").exists() and sensor_state.validate(store=str(out)).exit_code == 0
-
-
-# -- another filesystem: no rename, no copy -----------------------------------------------------------------------
 def guarded(tmp_path, fail_at=None):
     handler = GuardedHandler(fail_at)
     register_guarded("guard", tmp_path / "s", handler)
     return "guard://acct/ss/v1", handler
 
 
-def test_versioned_on_other_storage_never_renames_or_copies(tmp_path):
+# -- one commit approach everywhere ---------------------------------------------------------------------------------
+def test_object_storage_never_renames_or_copies_and_resumes_after_a_failure_at_every_writing_step(tmp_path):
     loc, h = guarded(tmp_path)
-    for over in ([], ["facts.object_radar.margin_m=0.5"], ["link.max_offset_ms=40"], ["link.max_offset_ms=30"]):
-        res = build(loc, over)
-        assert res.exit_code == 0 and res.result["store"]["commit"] == "versioned"  # auto: not local
-    assert "move" not in h.calls and "copy_file" not in h.calls
+    assert build(loc).exit_code == 0
+    total = h.n
+    assert "move" not in h.calls and "copy_file" not in h.calls and total > 20
     assert sensor_state.validate(store=loc).exit_code == 0
-    assert sensor_state.list_contents(store=loc).result["store"]["store"]["commit"] == "versioned"
-    assert build(loc, ["link.max_offset_ms=30"], dry_run=True).result["status"] == "dry_run"
-    assert len(builds(tmp_path / "s")) == 2
+    ok = tree(tmp_path / "s")
+    for step in range(1, total + 1, 3):  # a failure at every third writing call, then a second try
+        import shutil
+
+        shutil.rmtree(tmp_path / "s", ignore_errors=True)
+        loc, h = guarded(tmp_path, fail_at=step)
+        res = build(loc)
+        assert res.exit_code in (1, 4), step  # reported, never raised
+        again = build(loc)
+        assert again.exit_code == 0, (step, again.problems)
+        assert sensor_state.validate(store=loc).exit_code == 0
+        assert {k: v for k, v in tree(tmp_path / "s").items() if "/objects/" in "/" + k and k.endswith(".parquet")} == \
+            {k: v for k, v in ok.items() if "/objects/" in "/" + k and k.endswith(".parquet")}  # same objects, byte for byte
 
 
-def test_swap_needs_a_local_folder(tmp_path):
-    loc, _ = guarded(tmp_path)
-    res = build(loc, ["store.commit=swap"])
-    assert res.exit_code == 2 and "local folder" in res.problems[0].text
-    assert not (tmp_path / "s").exists()
-
-
-def snapshot_of(root: Path) -> dict[str, bytes]:
-    return tree(root)
-
-
-def test_interrupted_versioned_build_at_every_step_keeps_the_last_build(tmp_path):
-    over = ["facts.object_radar.margin_m=0.5"]
-    failed = 0
-    for n in range(1, 300):
-        root = tmp_path / f"s{n}"
-        handler = GuardedHandler()
-        register_guarded("guard", root, handler)
-        build("guard://acct/ss", [])
-        before = snapshot_of(root)
-        handler = GuardedHandler(fail_at=n)
-        register_guarded("guard", root, handler)
-        res = build("guard://acct/ss", over)
-        if handler.n < n:  # the build has no n-th writing call: every step has been tried
-            assert res.exit_code == 0
-            break
-        if res.exit_code != 0:
-            failed += 1
-            assert res.problems[0].code == "FAILED" and snapshot_of(root) == before, f"changed after failure {n}"
-            assert manifest(root)["files"]["object_radar"]["params"]["margin_m"] == 0.3
-        else:  # failed only in the cleanup after the final manifest: the build is final
-            assert manifest(root)["files"]["object_radar"]["params"]["margin_m"] == 0.5
-        assert sensor_state.validate(store="guard://acct/ss").exit_code == 0
-    else:
-        pytest.fail("the build never finished")
-    assert failed >= 3  # create folder, write table, write manifest
-
-
-def test_interrupted_swap_at_every_step_keeps_the_old_store(tmp_path, monkeypatch):
-    out = tmp_path / "s"
-    build(out)
-    before = tree(out)
+def test_local_small_files_go_through_a_temporary_file_and_one_rename(tmp_path, monkeypatch):
     import os
 
+    calls = []
     real = os.replace
-    for k in (1, 2, 3):
-        calls = []
 
-        def replace(a, b, k=k, calls=calls):
-            calls.append(a)
-            if len(calls) == k:
-                raise OSError("injected")
-            return real(a, b)
+    def spy(a, b):
+        calls.append((str(a), str(b)))
+        return real(a, b)
 
-        monkeypatch.setattr("sensor_state.store.commit.os.replace", replace)
-        res = build(out, ["facts.object_radar.margin_m=0.5"])
-        assert res.exit_code == 4, k
-        assert tree(out) == before, f"changed after failure of rename {k}"
-        assert sensor_state.validate(store=str(out)).exit_code == 0
-    monkeypatch.undo()
-    assert build(out, ["facts.object_radar.margin_m=0.5"]).exit_code == 0
+    monkeypatch.setattr(os, "replace", spy)
+    build(tmp_path / "s")
+    assert calls and all(a.endswith(".partial") and b == a[: -len(".partial")] for a, b in calls)
+    assert {Path(b).parent.name for _, b in calls} >= {"objects", "catalog", "s"}  # objects, catalog entry, store.json
+    assert any(Path(b).name == "manifest.json" for _, b in calls)
+    assert not list((tmp_path / "s").rglob("*.partial"))
+
+
+def test_the_manifest_is_written_last_and_the_catalog_after_it(tmp_path, monkeypatch):
+    order = []
+    from sensor_state.store.location import Location
+
+    real = Location.put_small
+
+    def spy(self, path, data):
+        order.append("datasets" if path.endswith("/manifest.json") else path.rsplit("/", 2)[-2])
+        return real(self, path, data)
+
+    monkeypatch.setattr(Location, "put_small", spy)
+    build(tmp_path / "s")
+    kinds = order
+    assert kinds[-2:] == ["datasets", "catalog"] and kinds.index("datasets") > max(i for i, k in enumerate(kinds) if k == "objects")
+
+
+def test_old_settings_are_refused(tmp_path):
+    for old in ("store.commit=swap", "store.keep_builds=2", "store.lock_timeout_s=3"):
+        res = build(tmp_path / "s", [old])
+        assert res.exit_code == 2 and not (tmp_path / "s").exists()
+
+
+# -- views and gc -------------------------------------------------------------------------------------------------
+def test_views_for_duckdb_and_spark_list_every_table_and_work(tmp_path):
+    import duckdb
+
+    out = tmp_path / "s"
+    build(out)
+    res = sensor_state.views(store=str(out), dialect="duckdb")
+    assert res.exit_code == 0 and set(res.result["statements"]) == set(ALL)
+    f = out / res.result["file"]
+    assert f.exists() and f.read_text(encoding="utf-8").count("CREATE OR REPLACE VIEW") == len(ALL)
+    con = duckdb.connect()
+    con.execute(f.read_text(encoding="utf-8"))
+    assert con.execute("SELECT count(*) FROM object").fetchall()[0][0] == 6
+    sp = sensor_state.views(store=str(out), dialect="spark")
+    assert sp.exit_code == 0 and "UNION ALL BY NAME" in sp.result["statements"]["object"] and "parquet.`" in sp.result["statements"]["object"]
+    assert sensor_state.views(store=str(out), dialect="oracle").exit_code == 2
+
+
+def test_gc_removes_only_objects_that_no_version_lists_and_only_when_asked(tmp_path):
+    out = tmp_path / "s"
+    build(out)
+    build(out, overrides=["facts.object_radar.margin_m=0.5"])
+    before = {p.name for p in (out / "objects").iterdir()}
+    assert sensor_state.gc(store=str(out), dry_run=True).result["unused"] == []  # both versions still list theirs
+    (out / "objects" / "stray.parquet").write_bytes(b"x" * 10)
+    (out / "objects" / "stray.json").write_text("{}", encoding="utf-8")
+    dry = sensor_state.gc(store=str(out), dry_run=True)
+    assert sorted(dry.result["unused"]) == ["objects/stray.json", "objects/stray.parquet"] and (out / "objects" / "stray.parquet").exists()
+    res = sensor_state.gc(store=str(out))
+    assert res.exit_code == 0 and not (out / "objects" / "stray.parquet").exists()
+    assert {p.name for p in (out / "objects").iterdir()} == before
+    assert sensor_state.validate(store=str(out)).exit_code == 0
+    assert sensor_state.gc(store=str(tmp_path / "none")).exit_code == 2
 
 
 # -- secrets -------------------------------------------------------------------------------------------------------
@@ -194,7 +136,7 @@ def test_secret_looking_keys_are_refused_everywhere(tmp_path, key):
     f.write_text(f'[store]\n{key} = "PLANTED-VALUE-2"\n', encoding="utf-8")
     res = build(tmp_path / "s", config_file=str(f))
     assert res.exit_code == 2 and "PLANTED-VALUE-2" not in str(res.problems) and not (tmp_path / "s").exists()
-    assert build(tmp_path / "s", ["store.keep_builds=2"]).exit_code == 0  # not a secret
+    assert build(tmp_path / "s", ["store.parquet.compression=snappy"]).exit_code == 0  # not a secret
 
 
 # -- redaction -----------------------------------------------------------------------------------------------------
@@ -240,7 +182,6 @@ def test_unknown_format_is_a_config_error_that_lists_the_known_ones(tmp_path):
     assert res.exit_code == 2 and "delta" in res.problems[0].text and "known formats: parquet" in res.problems[0].text
     assert not (tmp_path / "s").exists()
     assert build(tmp_path / "s", ["store.parquet.compression=nonsense"]).exit_code == 2
-    assert build(tmp_path / "s", ["store.commit=sideways"]).exit_code == 2
     assert build(tmp_path / "s", ["store.parquet.row_group_size=3"]).exit_code == 2  # misspelled option
 
 
@@ -248,20 +189,21 @@ def test_parquet_options_are_used_and_noted_in_the_manifest(tmp_path):
     out = tmp_path / "s"
     res = build(out, ["store.parquet.compression=snappy", "store.parquet.row_group_rows=2"])
     assert res.exit_code == 0
-    pf = pq.ParquetFile(out / "facts" / "object.parquet")
-    assert pf.metadata.num_row_groups == 3 and pf.metadata.row_group(0).column(0).compression == "SNAPPY"
+    file = next(iter(manifest(out)["files"]["object"]["recordings"].values()))["file"]
+    pf = pq.ParquetFile(out / file)
+    assert pf.metadata.num_row_groups == 2 and pf.metadata.row_group(0).column(0).compression == "SNAPPY"
     assert manifest(out)["store"]["format_options"] == {"compression": "snappy", "compression_level": 3,
                                                         "row_group_rows": 2}
     cfg = sensor_state.show_config().result["values"]
-    assert cfg["store"]["commit"] == "auto" and cfg["store.parquet"]["compression"] == "zstd"
+    assert "commit" not in cfg["store"] and cfg["store.parquet"]["compression"] == "zstd"
 
 
 def test_out_overrides_store_location_and_location_alone_is_enough(tmp_path):
     f = tmp_path / "mine.toml"
     f.write_text(f'[store]\nlocation = "{(tmp_path / "from_config").as_posix()}"\n', encoding="utf-8")
     assert sensor_state.build(reader=reader_of(moving_scene()), config_file=str(f)).exit_code == 0
-    assert (tmp_path / "from_config" / "manifest.json").exists()
+    assert (tmp_path / "from_config" / "store.json").exists()
     assert build(tmp_path / "from_out", config_file=str(f)).exit_code == 0
-    assert (tmp_path / "from_out" / "manifest.json").exists()
+    assert (tmp_path / "from_out" / "store.json").exists()
     none = sensor_state.build(reader=reader_of(moving_scene()))
     assert none.exit_code == 2 and "no store location" in none.problems[0].text

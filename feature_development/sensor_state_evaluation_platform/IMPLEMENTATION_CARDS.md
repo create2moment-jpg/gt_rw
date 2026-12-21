@@ -22,8 +22,8 @@ or vehicle number anywhere; no machine paths; supplier names only in the supplie
 |---|---|---|---|
 | S0.1 | Part 1: facts from Loomy and synthetic data, config layers, CLI | MODULE_INTERFACE §4, DESIGN §2-5 | ✅ `86d39ef` |
 | S0.2 | Configurable storage, review fixes | DESIGN §5a | ✅ WIP `5c5ed94` |
-| S0.3 | **Part 1b:** layout per (fact group, recording), resume, workers, 128-bit keys with label set and clock, `compute(ctx)`, level registry, spine in the core, separate versions, plug-in API + Loomy plug-in package, CLI contract (`capabilities`, `--result-file`, JSON Schemas) | DR-01 to DR-07, DR-14, DR-16 to DR-18 | 🟡 |
-| S0.4 | Module agent instructions (`modules/sensor_state/AGENTS.md`) and the agents and skills ([agents and skills](../../docs/runbooks/AGENTS_AND_SKILLS.md)) updated to the final names of S0.3 | this page | 🟡 agents and skills written; names after S0.3 |
+| S0.3 | **Part 1b:** layout per (fact group, recording), resume, workers, 128-bit keys with label set and clock, `compute(ctx)`, level registry, spine in the core, separate versions, plug-in API + Loomy plug-in package, CLI contract (`capabilities`, `--result-file`, JSON Schemas) | DR-01 to DR-07, DR-14, DR-16 to DR-18 | ✅ 2026-12-21: 152 + 24 tests, real-sample numbers unchanged; open: mirror read only tested on a synthetic layout, `--workers` not tested through the CLI, fact-source hash covers only the fact module and its two helpers |
+| S0.4 | Module agent instructions (`modules/sensor_state/AGENTS.md`) and the agents and skills ([agents and skills](../../docs/runbooks/AGENTS_AND_SKILLS.md)) updated to the final names of S0.3 | this page | ✅ agents and skills for all of gt_rw (`docs/runbooks/AGENTS_AND_SKILLS.md`); module instructions in `modules/sensor_state/AGENTS.md` |
 
 ## Phase S1: the facts of version 1
 
@@ -34,7 +34,8 @@ or vehicle number anywhere; no machine paths; supplier names only in the supplie
 | S1.3 | Copilot + review | **Camera view** (`object_camera`): cameras whose image holds the centre, share outside the image; reader delivers calibration | synthetic camera; real sample: front objects seen by the front camera |
 | S1.4 | Copilot | Recording metadata complete (all allowed Loomy fields, `mixed` rule); per-second metadata as level `second` when the stream exists | field list test; privacy test still clean |
 | S1.5 | Copilot + review | Speed: decoded point cache in the Loomy plug-in; measure seconds per frame with 1, 4, 8 workers | M-40 on the full test set on the target: one night |
-| S1.6 | Copilot | Data check I-2 on 1v5r data: label set, track ids, clock; profile `1v5r` filled with real values | report in `status/` |
+| S1.6 | Copilot | Data check I-2 on 1v5r data: label set, track ids, clock; profile `1v5r` filled with real values. *GT sample: label time = lidar time within 4.3 ms, camera/radar/ego 8-12.5 ms earlier; default clock stays the label stream* | report in `status/` |
+| S1.7 | Copilot | **Target trial** ([TARGET_TRIAL.md](TARGET_TRIAL.md)): build on a mirrored subset of the test set, `--workers 8`, unknown shares, 20 objects by eye, timing for the full set | status note with the numbers |
 
 ## Phase S2: runs and matching
 

@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-
 from sensor_state.core.model import (
     Calibration,
     DatasetInfo,
@@ -27,6 +26,7 @@ from sensor_state.core.model import (
     RecordingMetadata,
 )
 from sensor_state.core.spec import LinkConfig
+
 from sensor_state_loomy import pcd
 from sensor_state_loomy.catalog import Catalog
 from sensor_state_loomy.paths import read_bytes
@@ -36,7 +36,6 @@ CAMERA_TARGETS = ("image_fc1_l2_cnn_wide_v03_a", "image_fc1_l1_wide_v03_a", "ima
 LIDAR_STREAM = "lidar_motion_compensated_ref_center"
 RADAR_STREAMS = (("gen7", "radar_combined_gen7"), ("gen5", "radar_combined_gen5"))  # gen7 wins when both exist
 ODOMETRY_STREAM = "gt_odometry"
-LABEL_STREAM = "label_dyo_ground_truth"
 _MIN_SIZE_M = 0.05
 _HASH = re.compile(r"^[0-9a-f]{64}$")
 _RADAR_FIELDS = {"x_m": "x", "y_m": "y", "z_m": "z", "dt_s": "delta_t", "rcs_dbsm": "rcs",
@@ -100,9 +99,14 @@ def _nearest(times: np.ndarray, t: int, window_ns: int) -> int | None:
 
 
 class LoomyReader:
-    def __init__(self, data: str, split: str, link: LinkConfig) -> None:
-        self._cat = Catalog(data, split)
+    def __init__(self, data: str, split: str, link: LinkConfig, label_stream: str = "label_dyo_ground_truth",
+                 task: str = "dyo_ground_truth", dataset_name: str = "", catalog_name: str = "",
+                 catalog_version: int = 0) -> None:
+        self._cat = Catalog(data, split, catalog_name, catalog_version)
         self._split = split
+        self._label_stream = label_stream
+        self._task = task
+        self._dataset_name = dataset_name or f"{task}_{split}"
         self._window = int(link.max_offset_ms * 1e6)
         self._rows = self._cat.recordings()
         self._by_key: dict[str, dict[str, Any]] = {}
@@ -120,13 +124,27 @@ class LoomyReader:
         for r in self._rows:
             digest.update(f"{r.get('split_hash')}|{r.get('recording_hash')}\n".encode())
         digest.update(self._cat.fingerprint().encode())  # new table versions (e.g. corrected labels) change the version
-        return DatasetInfo(f"dyo_ground_truth_{self._split}", digest.hexdigest()[:16], "loomy", VERSION,
-                           ("camera", "radar", "lidar", "ego"))
+        return DatasetInfo(self._dataset_name, digest.hexdigest()[:16], "loomy", VERSION,
+                           ("camera", "radar", "lidar", "ego"), label_set=self._label_set(), frame_clock=self._label_stream)
+
+    def _label_set(self) -> str:
+        """Label stream and the version of its processor; ``mixed`` when the recordings differ."""
+        versions = {str((r.get("streams_info") or {}).get(self._label_stream, {}).get("processor_hash", ""))[:8]
+                    for r in self._rows}
+        return f"{self._label_stream}:{versions.pop() if len(versions) == 1 else 'mixed'}"
+
+    def fingerprint(self, recording_key: str) -> str:
+        """Content of one recording: its catalogue row and the samples (with their content digests) of every stream read."""
+        rec = self._load(recording_key)
+        digest = hashlib.sha256(json.dumps(rec.row, sort_keys=True, default=str).encode())
+        for f in rec.frames:
+            digest.update(json.dumps([f.time_ns, f.label, f.camera, f.samples], sort_keys=True, default=str).encode())
+        return digest.hexdigest()[:32]
 
     def recordings(self) -> list[RecordingInfo]:
         out = []
         for r in self._rows:
-            kind = next((iv.get("task_info") for iv in r.get("intervals") or [] if iv.get("task") == "dyo_ground_truth"), None)
+            kind = next((iv.get("task_info") for iv in r.get("intervals") or [] if iv.get("task") == self._task), None)
             gen = next((g for g, s in RADAR_STREAMS if s in (r.get("streams_info") or {})), None)
             out.append(RecordingInfo(r["split_hash"], kind, gen))
         return out
@@ -255,7 +273,7 @@ class LoomyReader:
         row = self._by_key[key]
         names = row.get("streams_info") or {}
         radar = next((s for _, s in RADAR_STREAMS if s in names), None)
-        stream = {n: self._cat.stream(row, n) for n in (LABEL_STREAM, LIDAR_STREAM, ODOMETRY_STREAM, radar) if n and n in names}
+        stream = {n: self._cat.stream(row, n) for n in (self._label_stream, LIDAR_STREAM, ODOMETRY_STREAM, radar) if n and n in names}
         target = next((t for t in CAMERA_TARGETS if t in names), None)
         cam_stream = self._cat.stream(row, target) if target else None
         samples = {n: self._cat.samples(s) for n, s in stream.items() if s}
@@ -268,14 +286,10 @@ class LoomyReader:
             return None if i is None else samples[name][i]
 
         frames: list[_Frame] = []
-        label_t = times.get(LABEL_STREAM, np.array([], dtype=np.int64))
-        for t, lab in zip(label_t.tolist(), samples.get(LABEL_STREAM, []), strict=True):
+        label_t = times.get(self._label_stream, np.array([], dtype=np.int64))
+        for t, lab in zip(label_t.tolist(), samples.get(self._label_stream, []), strict=True):
             ci = _nearest(cam_t, t, self._window)
             frames.append(_Frame(t, True, None if ci is None else cam[ci], lab, {}))
-        for c in cam:  # camera samples without a label become unlabelled frames
-            t = int(c["timestamp"])
-            if _nearest(label_t, t, self._window) is None:
-                frames.append(_Frame(t, False, c, None, {}))
         frames.sort(key=lambda f: f.time_ns)
         for f in frames:
             f.samples = {"radar": pick(radar, f.time_ns), "lidar": pick(LIDAR_STREAM, f.time_ns),

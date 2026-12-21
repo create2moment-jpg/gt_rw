@@ -1,11 +1,11 @@
 [project]
 name = "sensor-state-loomy"
-version = "0.1.0"
+version = "0.2.0"
 description = "Plug-in of sensor_state: reader for a local Loomy dataset folder"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "sensor-state>=0.1",
+    "sensor-state>=0.2",
     "numpy>=2.0",
     "pyarrow>=17",
 ]
@@ -13,9 +13,10 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.6"]
 
-# Found by sensor_state without `--plugin` once installed:
+# Name for `--plugin loomy` or `[plugins] enabled`; installing alone switches nothing on. The entry point names the
+# module, so its profiles come with it.
 [project.entry-points."sensor_state.readers"]
-loomy = "sensor_state_loomy:READER"
+loomy = "sensor_state_loomy"
 
 [build-system]
 requires = ["setuptools>=68"]

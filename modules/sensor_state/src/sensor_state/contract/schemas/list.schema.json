@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "readers",
+    "fact_groups",
+    "profiles"
+  ],
+  "properties": {
+    "readers": {
+      "type": "object"
+    },
+    "fact_groups": {
+      "type": "object"
+    },
+    "profiles": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "dataset_versions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "store": {
+      "type": "object",
+      "required": [
+        "finished"
+      ],
+      "properties": {
+        "finished": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

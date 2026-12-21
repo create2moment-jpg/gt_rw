@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import dataclasses
 import difflib
-import hashlib
 import json
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
+from sensor_state.core import keys
 from sensor_state.core.errors import PlanError
-from sensor_state.core.spec import FactSpec
+from sensor_state.core.levels import get_level
+from sensor_state.core.spec import SCOPES, FactSpec
 
 
 def _closest(name: str, names: Sequence[str]) -> str:
@@ -46,55 +47,71 @@ def order(specs: Mapping[str, FactSpec], selected: Sequence[str]) -> list[FactSp
     return list(done.values())
 
 
-def cache_keys(ordered: Sequence[FactSpec], params: Mapping[str, Any], base: Mapping[str, Any]) -> dict[str, str]:
-    """Key per group: group version + parameters + the keys of the groups it needs + ``base`` (reader, dataset)."""
-    keys: dict[str, str] = {}
+def check_specs(specs: Mapping[str, FactSpec], plugin_api: int) -> None:
+    """The contract of every spec (DR-05, DR-07, DR-16): known level, key column, built scope, plug-in API range."""
+    spines = {s.level: s.name for s in specs.values() if s.spine}
+    for spec in specs.values():
+        if spec.scope not in SCOPES:
+            raise PlanError(f"fact group '{spec.name}': unknown scope '{spec.scope}'; choose one of {', '.join(SCOPES)}")
+        if spec.scope != "recording":
+            raise PlanError(f"fact group '{spec.name}' has scope '{spec.scope}', which is declared but not built yet "
+                            "(only 'recording' works in this version)")
+        try:
+            level = get_level(spec.level)
+        except ValueError as exc:
+            raise PlanError(f"fact group '{spec.name}': {exc}") from exc
+        names = [c.name for c in spec.columns]
+        if spec.key_column not in names:
+            raise PlanError(f"fact group '{spec.name}' has no column for its key '{spec.key_column}'")
+        if not spec.spine and spec.key_column != level.key and level.key in names:
+            raise PlanError(f"fact group '{spec.name}': key '{spec.key_column}' is not the key of level '{level.name}'")
+        if not spec.spine and spec.level in spines and spines[spec.level] not in spec.needs:
+            raise PlanError(f"fact group '{spec.name}' is on level '{spec.level}': list '{spines[spec.level]}' in needs")
+        low, high = spec.plugin_api
+        if not low <= plugin_api <= high:
+            raise PlanError(f"fact group '{spec.name}' supports plug-in API {low}..{high}, this program has {plugin_api}")
+
+
+def fingerprints(ordered: Sequence[FactSpec], params: Mapping[str, Any], base: Mapping[str, Any], recording_key: str,
+                 recording_fingerprint: str) -> dict[str, str]:
+    """Name of the object of each group for one recording: group, version, settings, the objects it needs, the
+    reader and its settings, and the content of the recording (DR-01). A change in one of them changes only this
+    group and the groups that need it, only for this recording."""
+    out: dict[str, str] = {}
     for spec in ordered:
         doc = {
             "group": spec.name,
             "version": spec.version,
             "params": dataclasses.asdict(params[spec.name]),
-            "needs": {n: keys[n] for n in spec.needs},
+            "needs": {n: out[n] for n in spec.needs},
             "base": base,
+            "recording": recording_key,
+            "content": recording_fingerprint,
         }
-        keys[spec.name] = hashlib.sha256(json.dumps(doc, sort_keys=True, default=str).encode()).hexdigest()[:20]
-    return keys
+        out[spec.name] = keys.fingerprint(json.dumps(doc, sort_keys=True, default=str))
+    return out
 
 
-def dirty_groups(
-    ordered: Sequence[FactSpec],
-    keys: Mapping[str, str],
-    previous: Mapping[str, Mapping[str, Any]] | None,
-    file_ok: Callable[[str, Mapping[str, Any]], bool],
-    params: Mapping[str, Any] | None = None,
-    base: Mapping[str, Any] | None = None,
-    previous_base: Mapping[str, Any] | None = None,
-) -> dict[str, str]:
-    """Groups to compute, each with the reason: no earlier result, other version, parameters or dataset, incomplete,
-    damaged file, or a needed group is computed again."""
-    dirty: dict[str, str] = {}
+def reasons(ordered: Sequence[FactSpec], params: Mapping[str, Any], previous: Mapping[str, Mapping[str, Any]],
+            todo: Mapping[str, int]) -> dict[str, str]:
+    """Why a group has recordings to compute: no earlier result, other version or settings, or just new/changed
+    recordings. ``previous``: the groups of the newest dataset version; ``todo``: recordings to compute per group."""
+    out: dict[str, str] = {}
     for spec in ordered:
-        entry = (previous or {}).get(spec.name)
-        reason: str | None = None
+        if not todo.get(spec.name):
+            continue
+        entry = previous.get(spec.name)
         if entry is None:
-            reason = "not in the store yet"
-        elif entry.get("group_version") != spec.version:
-            reason = f"group version changed ({entry.get('group_version')} -> {spec.version})"
-        elif not entry.get("complete", False):
-            reason = "an earlier build did not finish this group for every recording"
-        elif entry.get("cache_key") == keys[spec.name] and any(n in dirty for n in spec.needs):
-            reason = "needs " + ", ".join(n for n in spec.needs if n in dirty) + ", which is computed again"
-        elif entry.get("cache_key") != keys[spec.name]:
-            changed = [k for k, v in dataclasses.asdict(params[spec.name]).items() if (entry.get("params") or {}).get(k) != v] \
-                if params else []
+            out[spec.name] = "not in the store yet"
+        elif entry.get("version") != spec.version:
+            out[spec.name] = f"group version changed ({entry.get('version')} -> {spec.version})"
+        else:
+            now = dataclasses.asdict(params[spec.name])
+            changed = [k for k, v in now.items() if (entry.get("params") or {}).get(k) != v]
             if changed:
-                reason = "parameters changed: " + ", ".join(changed)
-            elif previous_base is not None and base is not None and previous_base != base:
-                reason = "dataset, reader or link settings changed"
+                out[spec.name] = "parameters changed: " + ", ".join(changed)
+            elif any(n in out for n in spec.needs):
+                out[spec.name] = "needs " + ", ".join(n for n in spec.needs if n in out) + ", which is computed again"
             else:
-                reason = "a needed group changed" if any(n in dirty for n in spec.needs) else "cache key differs"
-        elif not file_ok(spec.name, entry):
-            reason = "file is missing or damaged"
-        if reason is not None:
-            dirty[spec.name] = reason
-    return dirty
+                out[spec.name] = "new or changed recordings, or reader or link settings"
+    return out

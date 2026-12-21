@@ -27,7 +27,7 @@ def test_default_toml_lists_every_parameter_of_the_code():
 
         keys = {f.name for f in dataclasses.fields(cls)}
         assert set(doc.get(kind, {}).get(name, {})) == keys, section
-    assert set(doc["link"]) == {"max_offset_ms"} and set(doc["build"]) == {"reader", "facts"}
+    assert set(doc["link"]) == {"max_offset_ms"} and set(doc["build"]) == {"reader", "facts", "workers"}
 
 
 def test_layers_and_origins(tmp_path):
@@ -91,10 +91,8 @@ def test_config_command_shows_values_and_origins():
 
 
 def test_config_is_stored_in_the_manifest(tmp_path):
-    import json
-
-    from helpers import moving_scene, reader_of
+    from helpers import manifest, moving_scene, reader_of
 
     sensor_state.build(out=str(tmp_path / "s"), reader=reader_of(moving_scene()), overrides=["link.max_offset_ms=30"])
-    m = json.loads((tmp_path / "s" / "manifest.json").read_text())
+    m = manifest(tmp_path / "s")
     assert m["config"]["link"]["max_offset_ms"] == 30.0 and len(m["config_hash"]) == 16

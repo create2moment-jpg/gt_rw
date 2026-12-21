@@ -5,8 +5,8 @@ from sensor_state.config.loader import (
     Effective,
     load,
     packaged_profiles,
-    plugin_modules,
+    plugin_names,
     register_profile,
 )
 
-__all__ = ["ConfigError", "Effective", "load", "packaged_profiles", "plugin_modules", "register_profile"]
+__all__ = ["ConfigError", "Effective", "load", "packaged_profiles", "plugin_names", "register_profile"]

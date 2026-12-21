@@ -3,17 +3,15 @@
 
 [build]
 reader = ""   # name of the dataset reader, set with --reader or in a profile or file
-facts = []   # empty: every installed fact group (the files in sensor_state/facts and entry points)
+facts = ["object_motion", "object_radar", "object_lidar", "object_camera", "object_history"]   # explicit: nothing is added just because it is installed
+workers = 1   # processes that compute recordings in parallel; 1 = in this process
 
 [link]
 max_offset_ms = 50.0   # a sensor sample further away than this is not linked to the frame
 
 [store]
 location = ""        # folder or URI; --out sets it. No credentials here: login comes from the environment
-commit = "auto"      # swap (local folder, fixed paths) | versioned (builds/<id>/, manifest last) | auto
 format = "parquet"   # table format; others can be added as plug-ins
-keep_builds = 1      # versioned: older builds kept for readers that still read them
-lock_timeout_s = 3600   # a build lock older than this is taken over (and reported)
 
 [store.parquet]
 compression = "zstd"
@@ -21,12 +19,13 @@ compression_level = 3
 row_group_rows = 131072
 
 [plugins]
-modules = []   # importable plug-in modules that add readers and profiles; also --plugin NAME
+enabled = []   # plug-ins that are switched on: a module name or an entry-point name; also --plugin NAME. Nothing else is
 
-[facts.recording]
+# The spine (recording, frame, object, track rows) is made by the core.
+[spine.recording]
 unknown_tokens = ["NotSet"]
 
-[facts.object]
+[spine.object]
 unknown_label_kinds = ["auto"]                          # label kinds whose attribute values are placeholders
 unknown_label_fields = ["occlusion", "truncation"]      # attributes that are unknown for those kinds
 light_values = ["On", "Off"]

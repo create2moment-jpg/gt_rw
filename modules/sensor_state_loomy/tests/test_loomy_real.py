@@ -9,9 +9,8 @@ from __future__ import annotations
 import os
 
 import pytest
-from helpers import joined, table
-
 import sensor_state
+from helpers import PLUGIN, joined, table
 
 SAMPLE = os.environ.get("SENSOR_STATE_LOOMY_SAMPLE")
 pytestmark = pytest.mark.skipif(not SAMPLE, reason="SENSOR_STATE_LOOMY_SAMPLE is not set")
@@ -20,7 +19,7 @@ pytestmark = pytest.mark.skipif(not SAMPLE, reason="SENSOR_STATE_LOOMY_SAMPLE is
 @pytest.fixture(scope="module")
 def store(tmp_path_factory):
     out = tmp_path_factory.mktemp("real") / "store"
-    res = sensor_state.build(out=str(out), reader="loomy", data=SAMPLE)
+    res = sensor_state.build(out=str(out), reader="loomy", data=SAMPLE, plugins=[PLUGIN])
     assert res.exit_code == 0, res.problems
     return out
 

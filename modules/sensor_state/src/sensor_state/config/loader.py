@@ -31,20 +31,18 @@ class ConfigError(UsageError):
 class BuildSection:
     reader: str = ""
     facts: list[str] = field(default_factory=list)
+    workers: int = 1
 
 
 @dataclass(frozen=True)
 class PluginsSection:
-    modules: list[str] = field(default_factory=list)  # importable plug-in modules (readers, fact groups, profiles)
+    enabled: list[str] = field(default_factory=list)  # plug-ins switched on: module or entry-point names
 
 
 @dataclass(frozen=True)
 class StoreSection:
     location: str = ""
-    commit: str = "auto"
     format: str = "parquet"
-    keep_builds: int = 1
-    lock_timeout_s: int = 3600
 
 
 @dataclass(frozen=True)
@@ -60,7 +58,7 @@ _SECRET_WORDS = ("password", "secret", "token", "key", "sas", "credential")
 
 
 def _check_no_secret(origin: str, section: str, key: str) -> None:
-    if key != "keep_builds" and any(w in key.lower() for w in _SECRET_WORDS):
+    if any(w in key.lower() for w in _SECRET_WORDS):
         raise ConfigError(
             f"{origin}: '{section}.{key}' looks like a credential. Credentials are never read from config files: "
             "log in through the environment or the machine identity, as pyarrow does it"
@@ -83,8 +81,8 @@ def packaged_profiles() -> list[str]:
     return sorted({*own, *_PLUGIN_PROFILES})
 
 
-def plugin_modules(user_file: str | Path | None = None, sets: Sequence[str] = ()) -> list[str]:
-    """``plugins.modules`` from the user file and ``--set``, read before the rest of the config (the plug-ins add
+def plugin_names(user_file: str | Path | None = None, sets: Sequence[str] = ()) -> list[str]:
+    """``plugins.enabled`` from the user file and ``--set``, read before the rest of the config (the plug-ins add
     sections to it). Profiles cannot name plug-ins: they come from the plug-ins."""
     names: list[str] = []
     if user_file and Path(user_file).is_file():
@@ -92,11 +90,11 @@ def plugin_modules(user_file: str | Path | None = None, sets: Sequence[str] = ()
             doc = tomllib.loads(Path(user_file).read_text(encoding="utf-8"))
         except tomllib.TOMLDecodeError:
             doc = {}  # reported by load()
-        value = (doc.get("plugins") or {}).get("modules") if isinstance(doc.get("plugins"), Mapping) else None
+        value = (doc.get("plugins") or {}).get("enabled") if isinstance(doc.get("plugins"), Mapping) else None
         names += [v for v in value or [] if isinstance(v, str)] if isinstance(value, list) else []
     for text in sets:
         section, key, value = _parse_set(text)
-        if (section, key) == ("plugins", "modules") and isinstance(value, list):
+        if (section, key) == ("plugins", "enabled") and isinstance(value, list):
             names = [v for v in value if isinstance(v, str)]
     return names
 
@@ -170,7 +168,7 @@ def _flatten(doc: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
             for name, table in body.items():
                 if isinstance(table, Mapping):
                     out[f"store.{name}"] = dict(table)
-        elif top in ("facts", "reader") and isinstance(body, Mapping):
+        elif top in ("facts", "reader", "spine") and isinstance(body, Mapping):
             for name, table in body.items():
                 out[f"{top}.{name}"] = dict(table) if isinstance(table, Mapping) else table
         else:
@@ -185,7 +183,7 @@ def _apply(values: dict[str, dict[str, Any]], origins: dict[str, dict[str, str]]
         if section == "store" or section.startswith("store."):
             for key in table if isinstance(table, Mapping) else ():
                 _check_no_secret(origin, section, key)
-        if lenient and section not in classes and section.split(".")[0] in ("facts", "reader", "store"):
+        if lenient and section not in classes and section.split(".")[0] in ("facts", "reader", "spine", "store"):
             continue
         if section not in classes:
             raise ConfigError(f"{origin}: unknown section '{section}'{_closest(section, classes)}")

@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "tool",
+    "version",
+    "contract_version",
+    "layout_version",
+    "core_table_version",
+    "plugin_api",
+    "commands",
+    "readers",
+    "fact_groups",
+    "plugins"
+  ],
+  "properties": {
+    "commands": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "plugin_api": {
+      "type": "integer"
+    },
+    "readers": {
+      "type": "object"
+    },
+    "fact_groups": {
+      "type": "object"
+    },
+    "plugins": {
+      "type": "object",
+      "required": [
+        "enabled",
+        "loaded",
+        "failed"
+      ]
+    }
+  }
+}

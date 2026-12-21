@@ -35,52 +35,39 @@ class DatasetReader(Protocol):
 
     def calibration(self, recording_key: str) -> Calibration: ...
 
+    def fingerprint(self, recording_key: str) -> str:
+        """Identifies the content of the recording as this reader sees it: when it changes, the facts are computed again."""
+
     # Optional: ``data_issues(recording_key) -> list[tuple[str, str]]`` (code, plain text) for labels or samples the
     # reader had to leave out or change. The build reports them as problems; it is called after the labels were read.
 
 
-class BuildSession(Protocol):
-    """One build into a temporary place. Nothing is visible as a finished store before ``commit``."""
+class ObjectStore(Protocol):
+    """The stored objects: one fact group of one recording each, written once, named by their fingerprint (DR-01)."""
 
-    build_id: str
-    notes: list[tuple[str, str]]  # (code, text) of things to report, e.g. a lock that was taken over
-
-    def reuse(self, group: str) -> str:
-        """Take the group's table unchanged from the previous store; returns its path for the manifest.
-        A versioned store points to the earlier file, a swapped store copies it."""
-
-    def open(self, spec: FactSpec) -> None:
-        """Create the group's table (also when no row follows)."""
+    def object_info(self, fingerprint: str) -> Mapping[str, Any] | None:
+        """The finished object (file, rows, sha256, unknown share per column), or None when it is not there."""
 
     def prepare(self, spec: FactSpec, columns: Columns) -> Any:
-        """Check and convert the rows of one recording (wrong types raise here). Non-finite numbers become unknown."""
+        """Check and convert the rows (wrong types raise here). Non-finite numbers become unknown."""
 
-    def append(self, spec: FactSpec, recording_key: str, prepared: Any) -> None:
-        """Add the prepared rows of one recording to the group's table."""
+    def write(self, spec: FactSpec, fingerprint: str, recording_key: str, prepared: Any) -> Mapping[str, Any]:
+        """Write the object: the data file first, then the small file that says it is finished."""
 
-    def read_previous(self, group: str, recording_key: str) -> Columns | None:
-        """Rows of one recording from the previous store, or None when it has none."""
-
-    def commit(self, manifest: Mapping[str, Any]) -> None:
-        """Make the build final: the manifest is written last."""
-
-    def abort(self) -> None: ...
-
-    def stats(self) -> Mapping[str, Mapping[str, Any]]:
-        """Per written group: path, rows, sha256 (after close), share of unknown per column."""
+    def load(self, fingerprint: str) -> Columns:
+        """The rows of a finished object."""
 
 
-class FactStore(Protocol):
-    def previous_manifest(self) -> Mapping[str, Any] | None:
-        """The manifest of a finished store, None if there is none. Raises VersionMismatch if it cannot be read."""
-
-    def group_file_ok(self, group: str, entry: Mapping[str, Any]) -> bool:
-        """The group's file exists and has the size/hash noted in the manifest entry."""
-
-    def begin(self) -> BuildSession: ...
+class FactStore(ObjectStore, Protocol):
+    """Objects plus the manifests and the catalog that make them visible."""
 
     def describe(self) -> Mapping[str, Any]:
-        """Redacted location, commit strategy, table format and its options, as written to the manifest."""
+        """Redacted location, table format and its options, as written to the manifest."""
+
+    def catalog_has(self, kind: str, unit_id: str) -> bool: ...
+
+    def commit(self, kind: str, unit_id: str, manifest: Mapping[str, Any], summary: Mapping[str, Any]) -> None:
+        """Write the manifest of the unit, then its catalog entry (nothing is visible before that)."""
 
 
-__all__ = ["BuildSession", "DatasetReader", "FactStore", "Mapping"]
+__all__ = ["DatasetReader", "FactStore", "Mapping", "ObjectStore"]

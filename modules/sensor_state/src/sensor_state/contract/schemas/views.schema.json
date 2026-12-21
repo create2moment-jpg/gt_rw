@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "dialect",
+    "dataset_version",
+    "file",
+    "statements"
+  ],
+  "properties": {
+    "dialect": {
+      "enum": [
+        "duckdb",
+        "spark"
+      ]
+    },
+    "dataset_version": {
+      "type": "string"
+    },
+    "file": {
+      "type": "string"
+    },
+    "statements": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    }
+  }
+}

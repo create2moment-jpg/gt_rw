@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from sensor_state.core import keys
-from sensor_state.core.model import RecordingData
+from sensor_state.core.common import col, frame_key_list, iter_objects, object_keys
+from sensor_state.core.context import Context
 from sensor_state.core.spec import Columns, FactSpec
-from sensor_state.facts._common import col, iter_objects, object_keys
 
 
 @dataclass(frozen=True)
@@ -19,10 +18,11 @@ class Params:
     light_values: list[str] = field(default_factory=lambda: ["On", "Off"])  # any other light value is unknown
 
 
-def compute(data: RecordingData, inputs: Mapping[str, Columns], params: Params) -> Columns:
+def compute(ctx: Context) -> Columns:
+    data, params = ctx.recording, ctx.params
     names = [c.name for c in SPEC.columns]
     cols: Columns = {n: [] for n in names}
-    frame_keys = [keys.frame_key(data.recording_key, f.frame_time_ns) for f in data.frames]
+    frame_keys = frame_key_list(data)
     object_keys_ = object_keys(data)  # stops on duplicates
     placeholder = data.info.label_kind in params.unknown_label_kinds
     hide_occlusion = placeholder and "occlusion" in params.unknown_label_fields
@@ -38,7 +38,9 @@ def compute(data: RecordingData, inputs: Mapping[str, Columns], params: Params) 
             "object_key": key,
             "frame_key": frame_keys[fi],
             "recording_key": data.recording_key,
-            "track_key": keys.track_key(data.recording_key, b.track_id) if has_track and b.kind == "object" else None,
+            "track_key": keys.track_key(data.recording_key, data.dataset.label_set, b.track_id) if has_track and b.kind == "object" else None,
+            "label_set": data.dataset.label_set,
+            "track_id": str(b.track_id if has_track else b.instance_id),
             "key_source": "track" if has_track and b.kind == "object" else "instance",
             "kind": b.kind,
             "class": b.label_class,
@@ -73,6 +75,7 @@ SPEC = FactSpec(
     name="object",
     version=2,
     level="object",
+    spine=True,
     description="One row per label box (objects and ignore regions) with its place, size and label attributes.",
     params=Params,
     compute=compute,
@@ -81,6 +84,8 @@ SPEC = FactSpec(
         col("frame_key", "text", "", "frame", "never empty", "derived"),
         col("recording_key", "text", "", "recording", "never empty", "dataset"),
         col("track_key", "text", "", "track", "no track id, or an ignore region", _LBL),
+        col("label_set", "text", "", "label stream and version", "never empty", "dataset"),
+        col("track_id", "text", "", "track id, or the instance id without one (see key_source)", "never empty", _LBL),
         col("key_source", "text", "", "track, instance: which id the object key was made from (instance when track_key is empty)", "never empty", "derived"),
         col("kind", "text", "", "object, ignore", "never empty", _LBL),
         col("class", "text", "", "class of the label set", "label has none", _LBL),

@@ -15,9 +15,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from sensor_state.core.model import EgoState, PointSet, RecordingData
-from sensor_state.core.spec import Columns, FactSpec
-from sensor_state.facts._common import (
+from sensor_state.core.common import (
     STATUS_NO_SENSOR,
     STATUS_NO_TRACK,
     STATUS_OK,
@@ -27,6 +25,9 @@ from sensor_state.facts._common import (
     object_key_col,
     status_col,
 )
+from sensor_state.core.context import Context
+from sensor_state.core.model import EgoState, PointSet
+from sensor_state.core.spec import Columns, FactSpec
 from sensor_state.facts._geometry import box_coordinates
 
 
@@ -58,9 +59,10 @@ def _at_label_time(c: Mapping[str, np.ndarray], offset_s: float, ego: EgoState |
     return math.cos(psi) * xs + math.sin(psi) * y, -math.sin(psi) * xs + math.cos(psi) * y
 
 
-def compute(data: RecordingData, inputs: Mapping[str, Columns], params: Params) -> Columns:
-    obj_keys = aligned_keys(data, inputs)
-    motion = inputs["object_motion"]
+def compute(ctx: Context) -> Columns:
+    data, params = ctx.recording, ctx.params
+    obj_keys = aligned_keys(ctx)
+    motion = ctx.input("object_motion")
     n = len(obj_keys)
     cols: Columns = {c.name: [None] * n for c in SPEC.columns}
     cols["object_key"] = list(obj_keys)

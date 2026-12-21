@@ -5,11 +5,14 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import pyarrow.parquet as pq
+import sensor_state
+
+PLUGIN = "sensor_state_loomy"
 
 
 def table(store: Path | str, group: str) -> dict[str, list[Any]]:
-    return pq.read_table(Path(store) / "facts" / f"{group}.parquet").to_pydict()
+    """One table of the newest dataset version, read through the manifest."""
+    return sensor_state.read_table(str(store), group).to_pydict()
 
 
 def joined(store: Path | str, group: str) -> list[dict[str, Any]]:

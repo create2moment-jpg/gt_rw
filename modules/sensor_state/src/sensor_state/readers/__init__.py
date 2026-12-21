@@ -1,13 +1,11 @@
 """Readers: one module or package per data format, each exposing ``READER`` (a ReaderSpec).
 
-``discover()`` scans this package, the entry-point group ``sensor_state.readers`` and the readers of loaded plug-ins
-(``plugins.load``, ``register``). A reader is chosen by name.
+``discover()`` scans this package and the readers of enabled plug-ins (``plugins.load`` calls ``register``). A reader is chosen by name.
 """
 
 from __future__ import annotations
 
 import importlib
-import importlib.metadata
 import pkgutil
 
 from sensor_state.core.spec import ReaderSpec
@@ -38,10 +36,6 @@ def discover() -> dict[str, ReaderSpec]:
         spec = getattr(importlib.import_module(f"{__name__}.{info.name}"), "READER", None)
         if isinstance(spec, ReaderSpec):
             add(spec, f"module {info.name}")
-    for ep in importlib.metadata.entry_points(group="sensor_state.readers"):
-        loaded = ep.load()
-        if isinstance(loaded, ReaderSpec):
-            add(loaded, f"entry point {ep.name}")
     for spec in _EXTRA.values():
         add(spec, "plug-in")
     return found

@@ -8,8 +8,18 @@ python -m sensor_state build --plugin sensor_state_loomy --reader loomy --data <
 python -m sensor_state build --plugin sensor_state_loomy --profile loomy --data <folder> --out <store>
 ```
 
-`--plugin` can be left out when the plug-in is installed (entry point group `sensor_state.readers`), or when
-`[plugins] modules = ["sensor_state_loomy"]` is in your config file.
+Installing the package switches nothing on: name it with `--plugin sensor_state_loomy` (or the entry-point name
+`--plugin loomy`) on any command, or in your config file:
+
+```
+[plugins]
+enabled = ["sensor_state_loomy"]
+```
+
+The reader settings are `[reader.loomy]` `split`, `label_stream`, `task` and `dataset_name` (see `config`); the reader
+reports its `label_set` (label stream and processor version), `frame_clock` (the label stream: frames are the label times)
+and a content `fingerprint` per recording, so a corrected label table recomputes only the recordings it changed. The
+package declares `PLUGIN_API = (1, 1)`.
 
 The package exposes `READER` (a `ReaderSpec`) and `PROFILES` (profile name -> TOML text). It imports only
 `sensor_state.core.model`, `sensor_state.core.spec` and `sensor_state.core.errors`.
@@ -21,4 +31,5 @@ python -m pytest -p no:cacheprovider tests
 ```
 
 Needs `sensor_state` importable (installed, on `PYTHONPATH`, or the folder next to this one). The real-data tests need
-`SENSOR_STATE_LOOMY_SAMPLE` (a Loomy data folder) and are skipped without it.
+`SENSOR_STATE_LOOMY_SAMPLE` (a Loomy data folder) and are skipped without it. `tests/test_independence.py` runs a copy of
+both folders alone.

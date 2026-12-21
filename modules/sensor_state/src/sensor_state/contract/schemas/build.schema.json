@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "status": {
+      "enum": [
+        "built",
+        "nothing_to_do",
+        "dry_run"
+      ]
+    },
+    "dataset_version": {
+      "type": "string"
+    },
+    "recomputed": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "reused": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "recordings": {
+      "type": "integer"
+    },
+    "frames": {
+      "type": "integer"
+    },
+    "rows": {
+      "type": "object"
+    },
+    "workers": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "groups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "action",
+          "reason"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "compute",
+              "up_to_date"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "store": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "status"
+  ]
+}

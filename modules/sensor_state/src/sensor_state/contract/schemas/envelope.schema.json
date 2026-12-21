@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "tool",
+    "version",
+    "contract_version",
+    "command",
+    "ok",
+    "exit_code",
+    "result",
+    "problems"
+  ],
+  "properties": {
+    "tool": {
+      "const": "sensor_state"
+    },
+    "version": {
+      "type": "string"
+    },
+    "contract_version": {
+      "type": "string"
+    },
+    "command": {
+      "type": "string"
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "exit_code": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "result": {
+      "type": "object"
+    },
+    "problems": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "code",
+          "where",
+          "text"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "where": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

@@ -28,10 +28,10 @@ flowchart LR
 | # | Step | Command (outline) | Needs |
 |---|---|---|---|
 | 1 | Subset of the test set, local | `python -B -m gtdebug_capture.mirror --config_name <cfg> --split TEST --split_sha <sha> ... --run` (gt_rw; 10-20 recordings, mixed day/night, city/highway) | Azure access, as for capture |
-| 2 | Facts | `python -m sensor_state build --plugin sensor_state_loomy --reader loomy --data <mirror> --set reader.loomy.usage=test --out <store> --set build.workers=8` (exact names: module README after part 1b) | CPU only |
+| 2 | Facts | `python -m sensor_state build --plugin sensor_state_loomy --reader loomy --data <mirror> --out <store> --workers 8` plus the reader settings for usage `test`, dataset name and version (`python -m sensor_state config --plugin sensor_state_loomy --json` lists them; module README) | CPU only |
 | 3 | Check facts | `python -m sensor_state validate`, `list`; look at unknown shares and 20 objects by eye in the gt_rw Player | |
 | 4 | Predictions | the usual evaluation of the 1v5r config (and the GT config) on the same subset, with `task_configs.sparse_detection.prediction_saver_callback_config.enabled=true`, `.confidence_threshold=0.05` (low, so relaxed rules can see boxes below the release limit), `.dump_dir=<dir>`, `.dump_ground_truth=true` (to check the link) | A6000, checkpoints |
-| 5 | Run, match, ask | `add-run --reader project_parquet`, `match` with the strict and relaxed rules, `ask` the starter questions and the error budget | part 2 of the code |
+| 5 | Run, match, ask | `add-run --reader project_parquet`, `match` with the strict and relaxed rules, `ask` the starter questions and the error budget | **not built yet** (cards S2, S3). Until then: `views --dialect duckdb` and plain SQL on the facts, the predictions Parquet and its ground truth |
 | 6 | Write down | gaps, numbers, timings: `status/<date>_target_trial.md` | |
 
 ## What to measure and bring back (no data, no personal values)

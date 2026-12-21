@@ -80,7 +80,10 @@ class SceneRecording:
 
 
 class SyntheticReader:
-    def __init__(self, recordings: Sequence[SceneRecording], name: str = "synthetic_scene", version: str = "1") -> None:
+    def __init__(self, recordings: Sequence[SceneRecording], name: str = "synthetic_scene", version: str = "1",
+                 label_set: str = "synthetic_labels_v1", frame_clock: str = "labels") -> None:
+        self._label_set = label_set
+        self._frame_clock = frame_clock
         self._recs = {r.key: r for r in recordings}
         self._list = list(recordings)
         self._name = name
@@ -93,7 +96,20 @@ class SyntheticReader:
         self._version = digest.hexdigest()[:16]
 
     def describe(self) -> DatasetInfo:
-        return DatasetInfo(self._name, self._version, "synthetic", VERSION, ("camera", "radar", "lidar", "ego"))
+        return DatasetInfo(self._name, self._version, "synthetic", VERSION, ("camera", "radar", "lidar", "ego"),
+                           label_set=self._label_set, frame_clock=self._frame_clock)
+
+    def fingerprint(self, recording_key: str) -> str:
+        """Follows the content of this recording only: another recording changing does not change it."""
+        r = self._recs[recording_key]
+        digest = hashlib.sha256(repr((r.key, r.label_kind, r.radar_generation, sorted(r.fields.items(), key=str),
+                                      sorted(r.extra.items(), key=str), r.lidar_origin_m)).encode())
+        for f in r.frames:
+            digest.update(repr((f.time_ns, f.labelled, sorted(f.offsets_ms.items()), f.labels,
+                                None if f.ego is None else (f.ego.speed_m_s, f.ego.translation.tolist()),
+                                None if f.radar is None else {k: v.tolist() for k, v in f.radar.columns.items()},
+                                None if f.lidar is None else {k: v.tolist() for k, v in f.lidar.columns.items()})).encode())
+        return digest.hexdigest()[:32]
 
     def recordings(self) -> list[RecordingInfo]:
         return [RecordingInfo(r.key, r.label_kind, r.radar_generation) for r in self._list]

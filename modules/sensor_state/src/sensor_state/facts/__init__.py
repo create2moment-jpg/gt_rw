@@ -1,13 +1,11 @@
 """Fact groups: one file per group, each exposing ``SPEC`` (a FactSpec). Adding a file needs no edit elsewhere.
 
-``discover()`` scans this package, then the entry-point group ``sensor_state.facts``, then specs added with
-``register``. Files whose name starts with ``_`` are helpers and are not scanned.
+``discover()`` scans this package, then the specs added with ``register`` (what enabled plug-ins bring). Files whose name starts with ``_`` are helpers and are not scanned.
 """
 
 from __future__ import annotations
 
 import importlib
-import importlib.metadata
 import pkgutil
 
 from sensor_state.core.spec import FactSpec
@@ -39,10 +37,6 @@ def discover() -> dict[str, FactSpec]:
         spec = getattr(module, "SPEC", None)
         if isinstance(spec, FactSpec):
             add(spec, f"module {info.name}")
-    for ep in importlib.metadata.entry_points(group="sensor_state.facts"):
-        loaded = ep.load()
-        if isinstance(loaded, FactSpec):
-            add(loaded, f"entry point {ep.name}")
     for spec in _EXTRA.values():
         add(spec, "register()")
     return found

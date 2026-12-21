@@ -6,8 +6,7 @@ import re
 from pathlib import Path
 
 import pytest
-
-from sensor_state import facts
+from helpers import all_specs
 
 INTERFACE = "MODULE_INTERFACE.md"
 TABLES = ["recording", "frame", "object", "track", "object_motion", "object_radar", "object_lidar", "object_camera",
@@ -33,11 +32,11 @@ def _interface_tables(text: str) -> dict[str, list[tuple[str, str]]]:
 
 
 def test_all_nine_tables_exist():
-    assert sorted(facts.discover()) == sorted(TABLES)
+    assert sorted(all_specs()) == sorted(TABLES)
 
 
 def test_every_column_is_described():
-    for spec in facts.discover().values():
+    for spec in all_specs().values():
         for c in spec.columns:
             assert c.type in {"text", "int", "real", "bool"}, (spec.name, c.name)
             assert c.meaning and c.unknown_rule and c.source, (spec.name, c.name)
@@ -51,7 +50,7 @@ def test_matches_interface_document():
     if path is None:
         pytest.skip(f"{INTERFACE} not found (module used outside the repository)")
     doc = _interface_tables(path.read_text(encoding="utf-8"))
-    specs = facts.discover()
+    specs = all_specs()
     assert sorted(doc) == sorted(TABLES)
     for name, cols in doc.items():
         mine = [(c.name, c.type) for c in specs[name].columns]
@@ -60,13 +59,13 @@ def test_matches_interface_document():
 
 def test_no_column_looks_like_personal_data():
     words = {"lat", "lon", "latitude", "longitude", "vin", "street", "city", "gps"}
-    for spec in facts.discover().values():
+    for spec in all_specs().values():
         for c in spec.columns:
             assert not (set(c.name.split("_")) & words), c.name
 
 
 def test_not_computed_columns_are_marked():
-    specs = facts.discover()
+    specs = all_specs()
     assert [c.name for c in specs["object_motion"].columns if not c.computed] == [
         "direction", "path_offset_m", "heading_to_path_deg", "lane_rel", "entered_ego_lane", "entered_ego_lane_s"]
     assert all(not c.computed for c in specs["object_camera"].columns[2:])

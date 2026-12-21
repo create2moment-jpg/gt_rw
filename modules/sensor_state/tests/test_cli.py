@@ -22,8 +22,8 @@ def run(capsys, *args: str) -> tuple[int, dict, str]:
 def test_envelope_and_exit_codes(capsys, tmp_path):
     out = str(tmp_path / "s")
     code, env, _ = run(capsys, "build", "--reader", "synthetic", "--data", "basic", "--out", out, "--json")
-    assert code == 0 and set(env) == {"tool", "version", "schema_version", "command", "ok", "exit_code", "result", "problems"}
-    assert env["tool"] == "sensor_state" and env["command"] == "build" and env["ok"] is True and env["schema_version"] == "1.1"
+    assert code == 0 and set(env) == {"tool", "version", "contract_version", "command", "ok", "exit_code", "result", "problems"}
+    assert env["tool"] == "sensor_state" and env["command"] == "build" and env["ok"] is True and env["contract_version"] == "1.0"
     code, env, _ = run(capsys, "build", "--reader", "synthetic", "--data", "basic", "--out", out, "--json")
     assert env["result"]["status"] == "nothing_to_do"
     code, env, _ = run(capsys, "build", "--reader", "synthetic", "--data", "basic", "--out", out, "--dry-run", "--json")

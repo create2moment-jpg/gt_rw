@@ -1,4 +1,4 @@
-"""Composition root: the only place that connects config, readers, fact groups and the store.
+"""Composition root: the only place that connects config, plug-ins, readers, fact groups and the store.
 
 Every command is a plain function that returns a ``Result``; the command line only prints it.
 """
@@ -8,9 +8,12 @@ from __future__ import annotations
 import dataclasses
 import difflib
 import functools
+import json
 import platform
 import sys
+import time
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ProcessPoolExecutor
 from datetime import UTC, datetime
 from typing import Any
 
@@ -18,9 +21,10 @@ import duckdb
 import numpy
 import pyarrow
 
-from sensor_state import SCHEMA_VERSION, __version__, config, facts, readers
-from sensor_state import plugins as plugin_names
-from sensor_state.core import pipeline, planner
+from sensor_state import __version__, config, facts, readers
+from sensor_state import plugins as plugin_api
+from sensor_state.core import engine, keys, planner, spine
+from sensor_state.core.engine import RecordingResult
 from sensor_state.core.errors import (
     EXIT_PROBLEMS,
     EXIT_STOPPED,
@@ -31,11 +35,24 @@ from sensor_state.core.errors import (
 )
 from sensor_state.core.redact import redact_location, safe_error, scrub
 from sensor_state.core.spec import FactSpec, ReaderSpec
+from sensor_state.core.versions import CONTRACT_VERSION, CORE_TABLE_VERSION, LAYOUT_VERSION, PLUGIN_API
 from sensor_state.ports import DatasetReader, FactStore
-from sensor_state.store import open_existing, open_store, option_sections, read_manifest
+from sensor_state.store import (
+    DIALECTS,
+    collect,
+    known_formats,
+    open_existing,
+    open_store,
+    option_sections,
+    read_group,
+    read_unit,
+    view_sql,
+)
+from sensor_state.store import catalog_entries as _catalog
 from sensor_state.store.validate import validate_store
 
 Progress = Callable[[dict[str, Any]], None]
+COMMANDS = ("capabilities", "build", "config", "doctor", "gc", "list", "schema", "validate", "views")
 
 
 def _guard(command: str) -> Callable[[Callable[..., Result]], Callable[..., Result]]:
@@ -49,7 +66,7 @@ def _guard(command: str) -> Callable[[Callable[..., Result]], Callable[..., Resu
             except SensorStateError as exc:
                 return Result(command, exc.exit_code, {}, [Problem(exc.code, "", scrub(str(exc)))])
             except KeyboardInterrupt:
-                return Result(command, EXIT_STOPPED, {}, [Problem("STOPPED", "", "stopped; nothing was changed, run again")])
+                return Result(command, EXIT_STOPPED, {}, [Problem("STOPPED", "", "stopped; finished work is kept, run again to continue")])
             except Exception as exc:
                 return Result(command, EXIT_STOPPED, {}, [Problem("FAILED", "", safe_error(exc))])
 
@@ -60,15 +77,31 @@ def _guard(command: str) -> Callable[[Callable[..., Result]], Callable[..., Resu
 
 def _registries(fact_specs: Mapping[str, FactSpec] | None, reader_specs: Mapping[str, ReaderSpec] | None,
                 plugins: Sequence[str] = (), config_file: str | None = None, overrides: Sequence[str] = ()):
-    """Load the plug-ins (``--plugin``, ``[plugins] modules`` of the config file or ``--set``), then find everything."""
-    plugin_names.load([*plugins, *config.plugin_modules(config_file, overrides)])
-    return (dict(fact_specs) if fact_specs is not None else facts.discover(),
-            dict(reader_specs) if reader_specs is not None else readers.discover())
+    """Switch on the plug-ins (``--plugin``, ``[plugins] enabled`` of the config file or ``--set``), then find everything.
+    The spine groups come from the core and are always there."""
+    names = [*plugins, *config.plugin_names(config_file, overrides)]
+    plugin_api.load(names)
+    own = dict(fact_specs) if fact_specs is not None else facts.discover()
+    clash = sorted(set(own) & set(spine.SPECS))
+    if clash and fact_specs is None:
+        raise UsageError(f"fact group '{clash[0]}' has the name of a spine group, which only the core makes")
+    f = {**own, **spine.SPECS}
+    planner.check_specs(f, PLUGIN_API)
+    return f, (dict(reader_specs) if reader_specs is not None else readers.discover())
+
+
+def _plugin_problems(plugins: Sequence[str], config_file: str | None, overrides: Sequence[str]) -> list[Problem]:
+    names = {*plugins, *config.plugin_names(config_file, overrides)}
+    return [Problem("PLUGIN_FAILED", n, why) for n, why in sorted(plugin_api.failures().items()) if n in names]
+
+
+def _section(spec: FactSpec) -> str:
+    return f"{'spine' if spec.spine else 'facts'}.{spec.name}"
 
 
 def _config(f: Mapping[str, FactSpec], r: Mapping[str, ReaderSpec], profile: str | None, config_file: str | None,
             overrides: Sequence[str]) -> config.Effective:
-    params: dict[str, type] = {f"facts.{n}": s.params for n, s in f.items()}
+    params: dict[str, type] = {_section(s): s.params for s in f.values()}
     params.update({f"reader.{n}": s.params for n, s in r.items()})
     params.update(option_sections())  # store.<format>
     return config.load(params, profile=profile, user_file=config_file, sets=overrides)
@@ -78,7 +111,7 @@ def _config(f: Mapping[str, FactSpec], r: Mapping[str, ReaderSpec], profile: str
 # build
 # ---------------------------------------------------------------------------------------------------------------
 def _open_reader(reader: str | DatasetReader | None, data: str | None, eff: config.Effective,
-                 readers_: Mapping[str, ReaderSpec]) -> tuple[DatasetReader, str, Any]:
+                 readers_: Mapping[str, ReaderSpec], plugins: Sequence[str] = ()) -> tuple[DatasetReader, str, Any]:
     if reader is not None and not isinstance(reader, str):
         return reader, reader.describe().reader, None
     name = reader or eff.section("build").reader
@@ -86,7 +119,9 @@ def _open_reader(reader: str | DatasetReader | None, data: str | None, eff: conf
         raise UsageError("no reader chosen: use --reader NAME (or build.reader in a config file)")
     if name not in readers_:
         hit = difflib.get_close_matches(name, list(readers_), n=1)
-        raise UsageError(f"unknown reader '{name}'" + (f" (closest: '{hit[0]}')" if hit else "") + f"; available: {', '.join(readers_)}")
+        failed = "".join(f"; plug-in '{n}' failed: {why}" for n, why in plugin_api.failures().items())
+        raise UsageError(f"unknown reader '{name}'" + (f" (closest: '{hit[0]}')" if hit else "")
+                         + f"; available: {', '.join(readers_)}{failed}")
     if not data:
         raise UsageError(f"reader '{name}' needs --data")
     params = eff.section(f"reader.{name}")
@@ -102,8 +137,89 @@ def _open_store(eff: config.Effective, location: str | None) -> FactStore:
     """The store chosen by ``[store]`` and ``[store.<format>]``; ``location`` (``--out``) wins over store.location."""
     sc = eff.section("store")
     options = eff.section(f"store.{sc.format}") if f"store.{sc.format}" in eff.classes else None
-    return open_store(location or sc.location, commit=sc.commit, fmt=sc.format, keep_builds=sc.keep_builds,
-                      options=options, lock_timeout_s=sc.lock_timeout_s)
+    return open_store(location or sc.location, fmt=sc.format, options=options)
+
+
+@dataclasses.dataclass
+class _Setup:
+    reader: DatasetReader
+    reader_name: str
+    reader_params: Any
+    dataset: Any
+    ordered: list[FactSpec]
+    params: dict[str, Any]
+    base: dict[str, Any]
+    store: FactStore
+    eff: config.Effective
+
+
+def _setup(*, out: str | None, reader: str | DatasetReader | None, data: str | None, profile: str | None,
+           config_file: str | None, overrides: Sequence[str], plugins: Sequence[str],
+           fact_specs: Mapping[str, FactSpec] | None, reader_specs: Mapping[str, ReaderSpec] | None) -> _Setup:
+    f, r = _registries(fact_specs, reader_specs, plugins, config_file, overrides)
+    eff = _config(f, r, profile, config_file, overrides)
+    store = _open_store(eff, out)  # first: a wrong store setting must not cost a read of the dataset
+    rd, reader_name, reader_params = _open_reader(reader, data, eff, r, plugins)
+    info = rd.describe()
+    selected = list(eff.section("build").facts)
+    if not selected:
+        raise UsageError("build.facts is empty: list the fact groups to build (in the config file or a profile); "
+                         "nothing is built just because it is installed")
+    ordered = planner.order(f, [*spine.SPECS, *selected])
+    params = {s.name: eff.section(_section(s)) for s in ordered}
+    base = {
+        "core_table_version": CORE_TABLE_VERSION,
+        "reader": info.reader,
+        "reader_version": info.reader_version,
+        "reader_params": dataclasses.asdict(reader_params) if reader_params is not None else {},
+        "link": dataclasses.asdict(eff.section("link")),
+        "label_set": info.label_set,
+        "frame_clock": info.frame_clock,
+    }
+    return _Setup(rd, reader_name, reader_params, info, ordered, params, base, store, eff)
+
+
+_WORKER: dict[str, Any] = {}
+
+
+def _work(args: dict[str, Any], recording_key: str) -> RecordingResult:
+    """One recording in a worker process. The worker builds the same set-up as the coordinator, once."""
+    key = json.dumps(args, sort_keys=True)
+    if _WORKER.get("key") != key:
+        s = _setup(**args, fact_specs=None, reader_specs=None)
+        _WORKER.update(key=key, setup=s, infos={i.recording_key: i for i in s.reader.recordings()})
+    s = _WORKER["setup"]
+    return engine.process_recording(s.reader, s.dataset, _WORKER["infos"][recording_key], s.ordered, s.params, s.base, s.store)
+
+
+def _group_entry(spec: FactSpec, params: Any, results: Sequence[RecordingResult]) -> dict[str, Any]:
+    recs: dict[str, Any] = {}
+    failed: list[str] = []
+    for r in results:
+        info = r.files.get(spec.name)
+        if info is None:
+            failed.append(r.recording_key)
+        else:
+            recs[r.recording_key] = {k: info[k] for k in ("file", "fp", "rows", "bytes", "sha256", "unknown_share")}
+    rows = sum(e["rows"] for e in recs.values())
+    unknown = {c.name: (sum((e["unknown_share"].get(c.name) or 0.0) * e["rows"] for e in recs.values()) / rows if rows else None)
+               for c in spec.columns}
+    return {
+        "version": spec.version,
+        "level": spec.level,
+        "key": spec.key_column,
+        "spine": spec.spine,
+        "needs": list(spec.needs),
+        "sensors": list(spec.sensors),
+        "params": dataclasses.asdict(params),
+        "columns": {c.name: c.type for c in spec.columns},
+        "not_computed_columns": [c.name for c in spec.columns if not c.computed],
+        "complete": not failed,
+        "failed_recordings": sorted(failed),
+        "rows": rows,
+        "unknown_share": unknown,
+        "recordings": recs,
+    }
 
 
 @_guard("build")
@@ -121,146 +237,153 @@ def build(
     fact_specs: Mapping[str, FactSpec] | None = None,
     reader_specs: Mapping[str, ReaderSpec] | None = None,
 ) -> Result:
-    """Compute the fact groups of a dataset into the store at ``out`` (a path or URI; default: ``store.location``);
-    groups that are up to date are not touched. With ``dry_run`` nothing is written: the result is the plan."""
-    f, r = _registries(fact_specs, reader_specs, plugins, config_file, overrides)
-    eff = _config(f, r, profile, config_file, overrides)
-    store = _open_store(eff, out)  # first: a wrong store setting must not cost a read of the dataset
-    rd, reader_name, reader_params = _open_reader(reader, data, eff, r)
-    info = rd.describe()
-    selected = eff.section("build").facts or list(f)
-    ordered = planner.order(f, selected)
-    params = {s.name: eff.section(f"facts.{s.name}") for s in ordered}
-    base = {
-        "schema": SCHEMA_VERSION,
-        "dataset": info.name,
-        "dataset_version": info.version,
-        "reader": info.reader,
-        "reader_version": info.reader_version,
-        "reader_params": dataclasses.asdict(reader_params) if reader_params is not None else {},
-        "link": dataclasses.asdict(eff.section("link")),
-    }
-    keys = planner.cache_keys(ordered, params, base)
-    previous = store.previous_manifest()
-    prev_files = (previous or {}).get("files", {})
-    reasons = planner.dirty_groups(ordered, keys, prev_files, store.group_file_ok, params, base, (previous or {}).get("base"))
-    dirty = set(reasons)
-    names = [s.name for s in ordered]
+    """Compute the fact groups of a dataset into the store at ``out`` (a path or URI; default: ``store.location``).
+    Only the (group, recording) objects that are missing are computed, so a stopped build continues where it stopped.
+    With ``dry_run`` nothing is written: the result is the plan."""
+    s = _setup(out=out, reader=reader, data=data, profile=profile, config_file=config_file, overrides=overrides,
+               plugins=plugins, fact_specs=fact_specs, reader_specs=reader_specs)
+    infos = s.reader.recordings()
+    engine.check_recordings(infos)
+    names = [x.name for x in s.ordered]
     if dry_run:
-        return _plan(rd, ordered, reasons, prev_files, eff.hash())
-    if not dirty:
-        store.repair()
-        return Result("build", 0, {"status": "nothing_to_do", "recomputed": [], "reused": names, "store": "unchanged",
-                                   "location": store.describe()["location"]}, [])
-
-    session = store.begin()
-    reused: dict[str, str] = {}
-    carried: dict[str, str] = {}
-    try:
-        for name in prev_files:  # groups that are not part of this build stay as they are
-            if name not in names:
-                carried[name] = session.reuse(name)
-        for spec in ordered:
-            reused[spec.name] = session.reuse(spec.name) if spec.name not in dirty else ""
-            if spec.name in dirty:
-                session.open(spec)
-        report = pipeline.run(rd, ordered, params, dirty, session, progress)
-        stats = session.stats()
-        files: dict[str, Any] = {}
-        for spec in ordered:
-            if spec.name in dirty:
-                failed = sorted(set(report.failed.get(spec.name, [])))
-                files[spec.name] = {
-                    **stats[spec.name],
-                    "group_version": spec.version,
-                    "cache_key": keys[spec.name],
-                    "complete": not failed,
-                    "failed_recordings": failed,
-                    "level": spec.level,
-                    "needs": list(spec.needs),
-                    "not_computed_columns": [c.name for c in spec.columns if not c.computed],
-                    "columns": {c.name: c.type for c in spec.columns},
-                    "params": dataclasses.asdict(params[spec.name]),
-                }
-            else:
-                files[spec.name] = {**prev_files[spec.name], "path": reused[spec.name]}
-        for name, path in carried.items():
-            files[name] = {**prev_files[name], "path": path}
-        problems = list(report.problems) + [Problem(c, "store", t) for c, t in session.notes]
-        for name, entry in files.items():
-            if not entry.get("complete", True):
-                problems.append(Problem("GROUP_INCOMPLETE", name, f"{len(entry['failed_recordings'])} recording(s) have no rows"))
-        manifest = {
-            "schema_version": SCHEMA_VERSION,
-            "tool_version": __version__,
-            "dataset_name": info.name,
-            "dataset_version": info.version,
-            "reader": {"name": reader_name, "version": info.reader_version},
-            "created_utc": datetime.now(UTC).isoformat(timespec="seconds"),
-            "config": {**eff.values, "store": {**eff.values["store"], "location": redact_location(eff.values["store"]["location"])}},
-            "config_hash": eff.hash(),
-            "store": {**store.describe(), "build_id": session.build_id},
-            "base": base,
-            "recordings": {"n": report.n_recordings},
-            "files": files,
-            "problems": [p.as_dict() for p in problems],
-            "skipped_recordings": sorted(set(report.skipped_recordings)),
-        }
-        session.commit(manifest)
-    except BaseException:
-        session.abort()
-        raise
-    seconds = {k: round(v, 3) for k, v in sorted(report.seconds.items())}
+        return _plan(s, infos)
+    workers = max(1, s.eff.section("build").workers)
+    t0 = time.perf_counter()
+    results: dict[str, RecordingResult] = {}
+    if workers > 1:
+        if not isinstance(reader, str | None) or fact_specs is not None or reader_specs is not None:
+            raise UsageError("build.workers > 1 needs a reader chosen by name (--reader) and the installed fact groups")
+        args = {"out": out, "reader": reader, "data": data, "profile": profile, "config_file": config_file,
+                "overrides": list(overrides), "plugins": list(plugins)}
+        pool = ProcessPoolExecutor(max_workers=workers)
+        try:
+            futures = {pool.submit(_work, args, i.recording_key): i.recording_key for i in infos}
+            for fut in futures:  # in order of the recordings, so that progress and result do not depend on timing
+                results[futures[fut]] = fut.result()
+                _progress(progress, len(results), len(infos), results[futures[fut]])
+        except BaseException:
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+        pool.shutdown()
+    else:
+        for i, info in enumerate(infos):
+            results[info.recording_key] = engine.process_recording(s.reader, s.dataset, info, s.ordered, s.params, s.base, s.store)
+            _progress(progress, i + 1, len(infos), results[info.recording_key])
+    ordered_results = [results[i.recording_key] for i in infos]
+    files = {x.name: _group_entry(x, s.params[x.name], ordered_results) for x in s.ordered}
+    problems = [p for r in ordered_results for p in r.problems]
+    problems += _plugin_problems(plugins, config_file, overrides)
+    for name, entry in files.items():
+        if not entry["complete"]:
+            problems.append(Problem("GROUP_INCOMPLETE", name, f"{len(entry['failed_recordings'])} recording(s) have no rows"))
+    listing = sorted((g, rec, e["fp"]) for g, ent in files.items() for rec, e in ent["recordings"].items())
+    version_id = keys.fingerprint(json.dumps([listing, [[g, e["failed_recordings"]] for g, e in sorted(files.items())],
+                                              s.dataset.name, s.base], sort_keys=True, default=str))
+    recomputed = [n for n in names if any(n in r.computed for r in ordered_results)]
+    seconds: dict[str, float] = {}
+    for r in ordered_results:
+        for k, v in r.seconds.items():
+            seconds[k] = seconds.get(k, 0.0) + v
+    frames = sum(r.frames for r in ordered_results)
+    shown = s.store.describe()
+    if not recomputed and not problems and s.store.catalog_has("dataset", version_id):
+        return Result("build", 0, {"status": "nothing_to_do", "dataset_version": version_id, "recomputed": [],
+                                   "reused": names, "store": shown}, [])
+    eff = s.eff
+    manifest = {
+        "layout_version": LAYOUT_VERSION,
+        "core_table_version": CORE_TABLE_VERSION,
+        "tool_version": __version__,
+        "dataset_name": s.dataset.name,
+        "dataset_version": version_id,
+        "label_set": s.dataset.label_set,
+        "frame_clock": s.dataset.frame_clock,
+        "reader": {"name": s.reader_name, "version": s.dataset.reader_version,
+                   "params": s.base["reader_params"], "content_version": s.dataset.version},
+        "created_utc": datetime.now(UTC).isoformat(timespec="seconds"),
+        "config": {**eff.values, "store": {**eff.values["store"], "location": redact_location(eff.values["store"]["location"])}},
+        "config_hash": eff.hash(),
+        "base": s.base,
+        "recordings": {"n": len(infos)},
+        "files": files,
+        "problems": [p.as_dict() for p in problems],
+        "skipped_recordings": sorted(r.recording_key for r in ordered_results if r.skipped),
+        "store": shown,
+    }
+    s.store.commit("dataset", version_id, manifest, {"dataset_name": s.dataset.name, "label_set": s.dataset.label_set})
+    wall = time.perf_counter() - t0
     result = {
         "status": "built",
-        "recomputed": [n for n in names if n in dirty],
-        "reused": [n for n in names if n not in dirty],
-        "recordings": report.n_recordings,
-        "frames": report.frames,
+        "dataset_version": version_id,
+        "recomputed": recomputed,
+        "reused": [n for n in names if n not in recomputed],
+        "recordings": len(infos),
+        "frames": frames,
         "rows": {n: files[n]["rows"] for n in names},
-        "seconds": seconds,
+        "seconds": {k: round(v, 3) for k, v in sorted(seconds.items())},
+        "wall_seconds": round(wall, 3),
+        "workers": workers,
         "config_hash": eff.hash(),
-        "store": {**store.describe(), "build_id": session.build_id},
+        "store": shown,
     }
+    if frames:
+        result["seconds_per_frame"] = round(wall / frames, 4)
     return Result("build", EXIT_PROBLEMS if problems else 0, result, problems)
 
 
-def _plan(rd: DatasetReader, ordered: Sequence[FactSpec], reasons: Mapping[str, str],
-          prev_files: Mapping[str, Any], config_hash: str) -> Result:
-    """The plan of a build: what would be computed and why, and how many rows. Reads labels, never writes."""
-    infos = rd.recordings()
-    pipeline.check_recordings(infos)
-    counts = {"recording": len(infos), "frame": 0, "object": 0, "track": 0}
+def _progress(progress: Progress | None, i: int, n: int, r: RecordingResult) -> None:
+    if progress:
+        progress({"event": "recording", "index": i, "of": n, "recording": r.recording_key, "frames": r.frames,
+                  "computed": r.computed})
+
+
+def _plan(s: _Setup, infos: Sequence[Any]) -> Result:
+    """The plan of a build: which groups have recordings to compute and why, and how many rows. Writes nothing."""
+    unit = _latest_files(s.store)
+    todo: dict[str, int] = {}
+    counts = {"recording": 0, "frame": 0, "object": 0, "track": 0}
     unreadable = 0
+    rows: dict[str, int] = {}
     for info in infos:
-        try:
-            frames = rd.frames(info.recording_key)
-            tracks: set[Any] = set()
-            for f in frames:
-                boxes = rd.labels(info.recording_key, f.index)
-                counts["object"] += len(boxes)
-                tracks.update(b.track_id for b in boxes if b.kind == "object" and b.track_id is not None)
-            counts["frame"] += len(frames)
-            counts["track"] += len(tracks)
-        except Exception:
-            unreadable += 1
-    groups = []
-    for spec in ordered:
-        todo = spec.name in reasons
-        groups.append({
-            "name": spec.name,
-            "action": "compute" if todo else "up_to_date",
-            "reason": reasons.get(spec.name, "same version, parameters, dataset and inputs"),
-            "estimated_rows": counts.get(spec.level, 0) if todo else prev_files[spec.name]["rows"],
-        })
+        fps = planner.fingerprints(s.ordered, s.params, s.base, info.recording_key, s.reader.fingerprint(info.recording_key))
+        missing = [x for x in s.ordered if s.store.object_info(fps[x.name]) is None]
+        counts["recording"] = 1
+        if missing:
+            try:
+                frames = s.reader.frames(info.recording_key)
+                tracks: set[Any] = set()
+                n_obj = 0
+                for fr in frames:
+                    boxes = s.reader.labels(info.recording_key, fr.index)
+                    n_obj += len(boxes)
+                    tracks.update(b.track_id for b in boxes if b.kind == "object" and b.track_id is not None)
+                counts.update(frame=len(frames), object=n_obj, track=len(tracks))
+            except Exception:
+                unreadable += 1
+                counts.update(frame=0, object=0, track=0)
+        for x in missing:
+            todo[x.name] = todo.get(x.name, 0) + 1
+            rows[x.name] = rows.get(x.name, 0) + counts.get(x.level, 0)
+    why = planner.reasons(s.ordered, s.params, unit, todo)
+    groups = [{"name": x.name, "action": "compute" if x.name in todo else "up_to_date",
+               "reason": why.get(x.name, "same version, settings and recordings"),
+               "recordings_to_compute": todo.get(x.name, 0),
+               "estimated_rows": rows.get(x.name, 0) if x.name in todo else (unit.get(x.name) or {}).get("rows", 0)}
+              for x in s.ordered]
     result = {"status": "dry_run", "recordings": len(infos), "unreadable_recordings": unreadable, "groups": groups,
               "estimated_rows": sum(g["estimated_rows"] for g in groups if g["action"] == "compute"),
-              "config_hash": config_hash}
+              "config_hash": s.eff.hash()}
     return Result("build", 0, result, [])
 
 
+def _latest_files(store: FactStore) -> dict[str, Any]:
+    loc = getattr(store, "loc", None)
+    unit = read_unit(loc, "dataset") if loc is not None and loc.exists(loc.root) else None
+    return unit[1]["files"] if unit else {}
+
+
 # ---------------------------------------------------------------------------------------------------------------
-# doctor, list, schema, validate, config
+# doctor, list, schema, validate, config, views, gc, capabilities
 # ---------------------------------------------------------------------------------------------------------------
 @_guard("doctor")
 def doctor(
@@ -270,10 +393,11 @@ def doctor(
     profile: str | None = None,
     config_file: str | None = None,
     overrides: Sequence[str] = (),
+    plugins: Sequence[str] = (),
     fact_specs: Mapping[str, FactSpec] | None = None,
     reader_specs: Mapping[str, ReaderSpec] | None = None,
 ) -> Result:
-    """Check the environment: Python, libraries, readers, fact groups, config and (when given) access to the data."""
+    """Check the environment: Python, libraries, plug-ins, readers, fact groups, config and (when given) access to the data."""
     checks: list[dict[str, Any]] = []
 
     def check(name: str, ok: bool, detail: str) -> None:
@@ -282,22 +406,31 @@ def doctor(
     check("python", sys.version_info >= (3, 12), platform.python_version())
     for lib, mod in (("numpy", numpy), ("pyarrow", pyarrow), ("duckdb", duckdb)):
         check(lib, True, str(mod.__version__))
-    f, r = _registries(fact_specs, reader_specs)
-    check("readers", bool(r), ", ".join(sorted(r)))
     try:
-        ordered = planner.order(f, list(f))
-        check("fact_groups", True, ", ".join(s.name for s in ordered))
+        f, r = _registries(fact_specs, reader_specs, plugins, config_file, overrides)
     except SensorStateError as exc:
-        check("fact_groups", False, str(exc))
-    try:
-        eff = _config(f, r, profile, config_file, overrides)
-        check("config", True, f"hash {eff.hash()}")
-        if data:
-            rd, _, _ = _open_reader(reader, data, eff, r)
-            recs = rd.recordings()
-            check("data", True, f"{rd.describe().name}: {len(recs)} recording(s)")
-    except SensorStateError as exc:
-        check("config" if not data else "data", False, str(exc))
+        check("fact_groups", False, scrub(str(exc)))
+        f, r = {}, {}
+    for p in _plugin_problems(plugins, config_file, overrides):
+        check(f"plugin {p.where}", False, p.text)
+    for n in plugin_api.loaded():
+        check(f"plugin {n}", True, "loaded")
+    if r or f:
+        check("readers", bool(r), ", ".join(sorted(r)))
+        try:
+            ordered = planner.order(f, list(f))
+            check("fact_groups", True, ", ".join(s.name for s in ordered))
+        except SensorStateError as exc:
+            check("fact_groups", False, str(exc))
+        try:
+            eff = _config(f, r, profile, config_file, overrides)
+            check("config", True, f"hash {eff.hash()}")
+            if data:
+                rd, _, _ = _open_reader(reader, data, eff, r, plugins)
+                recs = rd.recordings()
+                check("data", True, f"{rd.describe().name}: {len(recs)} recording(s)")
+        except SensorStateError as exc:
+            check("config" if not data else "data", False, scrub(str(exc)))
     bad = [c for c in checks if not c["ok"]]
     problems = [Problem("CHECK_FAILED", c["check"], c["detail"]) for c in bad]
     return Result("doctor", EXIT_PROBLEMS if bad else 0, {"checks": checks}, problems)
@@ -307,11 +440,14 @@ def doctor(
 def list_contents(
     *,
     store: str | None = None,
+    version: str | None = None,
+    plugins: Sequence[str] = (),
     fact_specs: Mapping[str, FactSpec] | None = None,
     reader_specs: Mapping[str, ReaderSpec] | None = None,
 ) -> Result:
-    """Without a store: readers, fact groups and profiles that exist. With a store: what it holds."""
-    f, r = _registries(fact_specs, reader_specs)
+    """Without a store: readers, fact groups and profiles that exist. With a store: its dataset versions and what the
+    newest (or the named) one holds."""
+    f, r = _registries(fact_specs, reader_specs, plugins)
     res: dict[str, Any] = {
         "readers": {n: {"version": s.version, "description": s.description} for n, s in sorted(r.items())},
         "fact_groups": {n: {"version": s.version, "level": s.level, "needs": list(s.needs), "description": s.description}
@@ -319,29 +455,38 @@ def list_contents(
         "profiles": config.packaged_profiles(),
     }
     if store is not None:
-        manifest = read_manifest(open_existing(store))
-        if manifest is None:
+        loc = open_existing(store)
+        unit = read_unit(loc, "dataset", version)
+        res["dataset_versions"] = [{"id": e["id"], "created_utc": e["created_utc"], "dataset_name": e.get("dataset_name", "")}
+                                   for e in _catalog(loc, "dataset")]
+        if unit is None:
             res["store"] = {"finished": False}
         else:
+            version_id, manifest = unit
             res["store"] = {
                 "finished": True,
                 "dataset_name": manifest["dataset_name"],
-                "dataset_version": manifest["dataset_version"],
+                "dataset_version": version_id,
+                "label_set": manifest["label_set"],
+                "frame_clock": manifest["frame_clock"],
                 "reader": manifest["reader"],
                 "recordings": manifest["recordings"]["n"],
                 "created_utc": manifest["created_utc"],
                 "config_hash": manifest["config_hash"],
+                "layout_version": manifest["layout_version"],
                 "store": manifest.get("store", {}),
-                "tables": {n: {"rows": e["rows"], "group_version": e["group_version"], "complete": e["complete"],
-                               "not_computed_columns": e["not_computed_columns"]} for n, e in manifest["files"].items()},
+                "tables": {n: {"rows": e["rows"], "group_version": e["version"], "complete": e["complete"],
+                               "recordings": len(e["recordings"]), "not_computed_columns": e["not_computed_columns"]}
+                           for n, e in manifest["files"].items()},
             }
     return Result("list", 0, res, [])
 
 
 @_guard("schema")
-def schema(*, table: str | None = None, fact_specs: Mapping[str, FactSpec] | None = None) -> Result:
+def schema(*, table: str | None = None, plugins: Sequence[str] = (),
+           fact_specs: Mapping[str, FactSpec] | None = None) -> Result:
     """Tables and columns with type, unit, meaning, unknown rule, source and trust."""
-    f = dict(fact_specs) if fact_specs is not None else facts.discover()
+    f, _ = _registries(fact_specs, None, plugins)
     if table is not None and table not in f:
         hit = difflib.get_close_matches(table, list(f), n=1)
         raise UsageError(f"unknown table '{table}'" + (f" (closest: '{hit[0]}')" if hit else ""))
@@ -352,19 +497,68 @@ def schema(*, table: str | None = None, fact_specs: Mapping[str, FactSpec] | Non
         tables[name] = {
             "version": s.version,
             "level": s.level,
+            "key": s.key_column,
+            "scope": s.scope,
             "needs": list(s.needs),
             "description": s.description,
             "columns": [dataclasses.asdict(c) for c in s.columns],
         }
-    return Result("schema", 0, {"schema_version": SCHEMA_VERSION, "tables": tables}, [])
+    return Result("schema", 0, {"core_table_version": CORE_TABLE_VERSION, "tables": tables}, [])
 
 
 @_guard("validate")
-def validate(*, store: str, fact_specs: Mapping[str, FactSpec] | None = None) -> Result:
-    """Check a store: finished, files and hashes, columns, unique keys, complete object tables, status values."""
-    f = dict(fact_specs) if fact_specs is not None else facts.discover()
-    problems, summary = validate_store(open_existing(store), f)
+def validate(*, store: str, version: str | None = None, plugins: Sequence[str] = (),
+             fact_specs: Mapping[str, FactSpec] | None = None) -> Result:
+    """Check a dataset version: files listed in the manifest and their hashes, columns, unique keys, complete rows."""
+    f, _ = _registries(fact_specs, None, plugins)
+    problems, summary = validate_store(open_existing(store), f, version)
     return Result("validate", EXIT_PROBLEMS if problems else 0, summary, problems)
+
+
+@_guard("views")
+def views(*, store: str, dialect: str = "duckdb", version: str | None = None) -> Result:
+    """Write the view definitions of a dataset version (one statement per table) and return them."""
+    if dialect not in DIALECTS:
+        raise UsageError(f"unknown dialect '{dialect}'; choose one of {', '.join(DIALECTS)}")
+    loc = open_existing(store)
+    unit = read_unit(loc, "dataset", version)
+    if unit is None:
+        raise UsageError("there is no finished dataset version in this store")
+    version_id, manifest = unit
+    statements = view_sql(loc, manifest, dialect)
+    rel = f"datasets/{version_id}/views.{dialect}.sql"
+    loc.put_small(loc.path(rel), ("\n".join(statements.values()) + "\n").encode("utf-8"))
+    return Result("views", 0, {"dialect": dialect, "dataset_version": version_id, "file": rel, "statements": statements}, [])
+
+
+@_guard("gc")
+def gc(*, store: str, dry_run: bool = False) -> Result:
+    """Delete the stored objects that no manifest lists. Only when asked; ``dry_run`` lists them and deletes nothing."""
+    return Result("gc", 0, collect(open_existing(store), dry_run), [])
+
+
+@_guard("capabilities")
+def capabilities(*, plugins: Sequence[str] = (), config_file: str | None = None, overrides: Sequence[str] = (),
+                 fact_specs: Mapping[str, FactSpec] | None = None,
+                 reader_specs: Mapping[str, ReaderSpec] | None = None) -> Result:
+    """What this program offers; hosts call it first and check the versions."""
+    f, r = _registries(fact_specs, reader_specs, plugins, config_file, overrides)
+    names = {*plugins, *config.plugin_names(config_file, overrides)}
+    result = {
+        "tool": "sensor_state",
+        "version": __version__,
+        "contract_version": CONTRACT_VERSION,
+        "layout_version": LAYOUT_VERSION,
+        "core_table_version": CORE_TABLE_VERSION,
+        "plugin_api": PLUGIN_API,
+        "commands": list(COMMANDS),
+        "readers": {n: s.version for n, s in sorted(r.items())},
+        "fact_groups": {n: s.version for n, s in sorted(f.items())},
+        "formats": known_formats(),
+        "plugins": {"enabled": sorted(names), "loaded": plugin_api.loaded(),
+                    "failed": [{"name": n, "reason": why} for n, why in sorted(plugin_api.failures().items()) if n in names]},
+    }
+    return Result("capabilities", 0, result, [])
 
 
 @_guard("config")
@@ -373,11 +567,12 @@ def show_config(
     profile: str | None = None,
     config_file: str | None = None,
     overrides: Sequence[str] = (),
+    plugins: Sequence[str] = (),
     fact_specs: Mapping[str, FactSpec] | None = None,
     reader_specs: Mapping[str, ReaderSpec] | None = None,
 ) -> Result:
     """Every effective value and the layer it came from."""
-    f, r = _registries(fact_specs, reader_specs)
+    f, r = _registries(fact_specs, reader_specs, plugins, config_file, overrides)
     eff = _config(f, r, profile, config_file, overrides)
     shown = eff.as_json()
     shown["values"] = {**shown["values"], "store": {**shown["values"]["store"],
@@ -385,4 +580,15 @@ def show_config(
     return Result("config", 0, {**shown, "config_hash": eff.hash(), "profiles": config.packaged_profiles()}, [])
 
 
-__all__ = ["build", "doctor", "list_contents", "schema", "show_config", "validate"]
+def read_table(store: str, group: str, version: str | None = None) -> pyarrow.Table:
+    """All rows of one table of a dataset version (the newest unless ``version`` is given), read through its manifest."""
+    loc = open_existing(store)
+    unit = read_unit(loc, "dataset", version)
+    if unit is None:
+        raise UsageError("there is no finished dataset version in this store")
+    if group not in unit[1]["files"]:
+        raise UsageError(f"the dataset version has no table '{group}'; it has: {', '.join(unit[1]['files'])}")
+    return read_group(loc, unit[1], group)
+
+
+__all__ = ["build", "capabilities", "doctor", "gc", "list_contents", "read_table", "schema", "show_config", "validate", "views"]

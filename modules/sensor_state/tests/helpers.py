@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import Any
 
 import pyarrow.fs as pafs
-import pyarrow.parquet as pq
 
 from sensor_state.readers.synthetic import (
     SceneFrame,
@@ -21,11 +20,14 @@ from sensor_state.readers.synthetic import (
 NS = 1_000_000_000
 
 
-def table(store: Path | str, group: str) -> dict[str, list[Any]]:
-    return pq.read_table(Path(store) / "facts" / f"{group}.parquet").to_pydict()
+def table(store: Path | str, group: str, version: str | None = None) -> dict[str, list[Any]]:
+    """All rows of one table of a dataset version, read through its manifest (never by a path pattern)."""
+    from sensor_state import read_table
+
+    return read_table(str(store), group, version).to_pydict()
 
 
-def by_track(store: Path | str, group: str, object_table: dict[str, list[Any]] | None = None) -> dict[Any, dict[str, Any]]:
+def by_track(store: Path | str, group: str) -> dict[Any, dict[str, Any]]:
     """Rows of an object-level group keyed by object_key."""
     t = table(store, group)
     return {k: {c: t[c][i] for c in t} for i, k in enumerate(t["object_key"])}
@@ -85,8 +87,8 @@ def lidar_scene() -> SceneRecording:
     return SceneRecording(key="2" * 64, frames=[frame], lidar_origin_m=(0.0, 0.0, 2.0))
 
 
-def reader_of(*scenes: SceneRecording) -> SyntheticReader:
-    return SyntheticReader(list(scenes))
+def reader_of(*scenes: SceneRecording, **kw: Any) -> SyntheticReader:
+    return SyntheticReader(list(scenes), **kw)
 
 
 class GuardedHandler(pafs.FileSystemHandler):
@@ -180,3 +182,20 @@ def tree(root: Path) -> dict[str, bytes]:
         if base.is_dir():
             out.update({p.relative_to(root.parent).as_posix(): p.read_bytes() for p in base.rglob("*") if p.is_file()})
     return out
+
+
+def manifest(store: Path | str, version: str | None = None) -> dict[str, Any]:
+    """The manifest of a dataset version (the newest unless named), found through the catalog."""
+    from sensor_state.store import open_existing, read_unit
+
+    unit = read_unit(open_existing(str(store)), "dataset", version)
+    assert unit is not None, "no finished dataset version"
+    return unit[1]
+
+
+def all_specs() -> dict[str, Any]:
+    """Every fact group as the program sees it: the spine of the core plus the installed facts."""
+    from sensor_state import facts
+    from sensor_state.core import spine
+
+    return {**facts.discover(), **spine.SPECS}

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 from helpers import NS, joined, lidar_scene, moving_scene, reader_of, table
+from helpers import manifest as helpers_manifest
 
 import sensor_state
 from sensor_state.readers.synthetic import SceneFrame, SceneRecording, box, ego_at
@@ -149,5 +150,5 @@ def test_not_computed_groups_have_empty_rows_and_status(tmp_path):
         assert all(v is None for c, vs in t.items() if c not in ("object_key", status) for v in vs)
     m = table(store, "object_motion")
     assert all(v is None for c in ("direction", "lane_rel", "path_offset_m") for v in m[c])  # even for standing objects
-    manifest = __import__("json").loads((store / "manifest.json").read_text())
+    manifest = helpers_manifest(store)
     assert "lane_rel" in manifest["files"]["object_motion"]["not_computed_columns"]

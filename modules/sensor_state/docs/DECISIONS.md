@@ -53,4 +53,6 @@ possible, spend time on design to avoid rework" (2026-12-21). Where the owner ha
 | shared read-only service | the CLI never needs to write to answer |
 | fingerprint of fact code | a test fails when a fact's source changes without a version step |
 
-**Data check still open (I-2):** do GT and 1v5r label times sit on a lidar or a camera sample? It decides the default `frame_clock`.
+**Data check I-2 (GT sample, 2026-12-21):** label times sit on the lidar sample (0.0 and 4.3 ms), camera, radar and ego motion are 8-12.5 ms earlier. Default `frame_clock` stays the label stream; repeat for 1v5r data (card S1.6).
+
+**Implementation notes (part 1b):** Spark views are written as `UNION ALL BY NAME` over `parquet.` paths instead of `USING parquet` (same result, works with a file list); the plug-in enable list is `[plugins] enabled`.

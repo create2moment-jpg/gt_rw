@@ -7,9 +7,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from sensor_state.core.model import RecordingData
+from sensor_state.core.common import col
+from sensor_state.core.context import Context
 from sensor_state.core.spec import Columns, FactSpec
-from sensor_state.facts._common import col
 
 MIXED = "mixed"
 # Words that must never be a metadata key (personal data); defence in depth behind the readers' allow-lists.
@@ -58,7 +58,8 @@ def check_meta_keys(obj: Any, path: str = "") -> None:
             check_meta_keys(v, f"{path}{k}.")
 
 
-def compute(data: RecordingData, inputs: Mapping[str, Columns], params: Params) -> Columns:
+def compute(ctx: Context) -> Columns:
+    data, params = ctx.recording, ctx.params
     f = data.metadata.fields
     tok = params.unknown_tokens
     check_meta_keys(data.metadata.extra)
@@ -92,6 +93,7 @@ SPEC = FactSpec(
     name="recording",
     version=1,
     level="recording",
+    spine=True,
     description="One row per recording: time, label kind, radar generation and metadata.",
     params=Params,
     compute=compute,

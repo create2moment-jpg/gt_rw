@@ -1,4 +1,4 @@
-"""Fixes of the review of part 1: one test for each finding that does not belong to the Loomy reader."""
+"""Fixes of the review of part 1: one test for each finding that does not belong to a dataset reader."""
 
 from __future__ import annotations
 
@@ -8,14 +8,14 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from helpers import NS, by_track, lidar_scene, moving_scene, reader_of, table
+from helpers import NS, by_track, lidar_scene, manifest, moving_scene, reader_of, table
 
 import sensor_state
 from sensor_state import facts
 from sensor_state.core.errors import UsageError
 from sensor_state.core.redact import safe_error, scrub
 from sensor_state.core.spec import Column, FactSpec
-from sensor_state.facts.recording import summarise_yes_no
+from sensor_state.core.spine.recording import summarise_yes_no
 from sensor_state.readers.synthetic import SceneFrame, SceneRecording, SyntheticReader, box, ego_at, radar_points
 
 PLANTED_DIR = "D:\\Work\\bob.smith\\secret_lake"
@@ -25,22 +25,16 @@ def build(out, reader=None, **kw):
     return sensor_state.build(out=str(out), reader=reader or reader_of(moving_scene(), lidar_scene()), **kw)
 
 
-def manifest(root: Path) -> dict:
-    return json.loads((root / "manifest.json").read_text(encoding="utf-8"))
-
-
 # 1 ---------------------------------------------------------------------------------------------------------------
-@pytest.mark.parametrize("commit", ["swap", "versioned"])
-def test_build_of_some_groups_keeps_the_other_tables(tmp_path, commit):
+def test_build_of_some_groups_keeps_the_earlier_version_and_its_tables(tmp_path):
     out = tmp_path / "s"
-    build(out, overrides=[f"store.commit={commit}"])
-    before = set(manifest(out)["files"])
-    res = build(out, overrides=[f"store.commit={commit}", 'build.facts=["object_radar"]', "facts.object_radar.margin_m=0.5"])
+    first = build(out)
+    res = build(out, overrides=['build.facts=["object_radar"]', "facts.object_radar.margin_m=0.5"])
     assert res.exit_code == 0 and res.result["recomputed"] == ["object_radar"]
-    m = manifest(out)
-    assert set(m["files"]) == before
     assert sensor_state.validate(store=str(out)).exit_code == 0
-    assert m["files"]["object_lidar"]["rows"] == 6  # carried over unchanged
+    old = manifest(out, first.result["dataset_version"])
+    assert old["files"]["object_lidar"]["rows"] == 6  # the earlier version is untouched and still complete
+    assert sensor_state.validate(store=str(out), version=first.result["dataset_version"]).exit_code == 0
 
 
 # 2, 12 -----------------------------------------------------------------------------------------------------------
@@ -55,7 +49,7 @@ def test_truncation_and_occlusion_are_unknown_for_automatic_labels(tmp_path):
     got = {(r["recording_key"][0], r["label_occlusion"], r["label_truncation"]) for r in rows.values()
            if r["label_occlusion"] is not None or r["label_truncation"] is not None or r["recording_key"][0] == "2"}
     assert ("1", 0.2, 0.1) in got and ("2", None, None) in got
-    build(tmp_path / "t", reader_of(manual, auto), overrides=['facts.object.unknown_label_fields=["occlusion"]'])
+    build(tmp_path / "t", reader_of(manual, auto), overrides=['spine.object.unknown_label_fields=["occlusion"]'])
     assert (0.1 in table(tmp_path / "t", "object")["label_truncation"]) and \
         table(tmp_path / "t", "object")["label_occlusion"].count(0.2) == 1
 
@@ -96,7 +90,8 @@ def test_error_texts_carry_no_folder_names(tmp_path):
         out = tmp_path / where
         res = build(out, Failing(reader_of(moving_scene(), lidar_scene()), where, exc))
         assert res.exit_code == 1 and res.problems
-        text = json.dumps([p.as_dict() for p in res.problems]) + (out / "manifest.json").read_text(encoding="utf-8")
+        text = json.dumps([p.as_dict() for p in res.problems]) + json.dumps(manifest(out)) + "".join(
+            p.read_text(encoding="latin-1") for p in (out / "catalog").iterdir())
         assert "bob" not in text and "secret_lake" not in text and "Work" not in text, text
     assert "ab12.pcd" in json.dumps([p.text for p in build(tmp_path / "x", Failing(reader_of(moving_scene()), "points", missing)).problems])
     assert safe_error(missing) == "FileNotFoundError: No such file or directory (ab12.pcd)"
@@ -111,13 +106,13 @@ def _spec(name, compute):
 
 
 def test_non_finite_numbers_are_stored_as_unknown(tmp_path):
-    def compute(data, inputs, params):
-        keys = inputs["object"]["object_key"]
+    def compute(ctx):
+        keys = ctx.keys
         vals = [float("nan"), float("inf"), -float("inf"), 1.5, None, 2.0] * 2
         return {"object_key": keys, "v": vals[: len(keys)]}
 
     specs = {**facts.discover(), "object_odd": _spec("object_odd", compute)}
-    res = build(tmp_path / "s", fact_specs=specs)
+    res = build(tmp_path / "s", fact_specs=specs, overrides=['build.facts=["object_odd"]'])
     assert res.exit_code == 0
     t = table(tmp_path / "s", "object_odd")
     assert t["v"].count(None) >= 3 and all(v is None or (v == v and abs(v) != float("inf")) for v in t["v"])
@@ -126,81 +121,84 @@ def test_non_finite_numbers_are_stored_as_unknown(tmp_path):
 
 
 def test_a_wrong_type_in_one_group_is_a_problem_of_that_group(tmp_path):
-    def compute(data, inputs, params):
-        keys = inputs["object"]["object_key"]
+    def compute(ctx):
+        keys = ctx.keys
         return {"object_key": keys, "v": ["not a number"] * len(keys)}
 
     specs = {**facts.discover(), "object_bad": _spec("object_bad", compute)}
-    res = build(tmp_path / "s", fact_specs=specs)
+    res = build(tmp_path / "s", fact_specs=specs, overrides=['build.facts=["object_bad"]'])
     assert res.exit_code == 1 and any(p.code == "GROUP_FAILED" and "object_bad" in p.where for p in res.problems)
     assert manifest(tmp_path / "s")["files"]["object_bad"]["complete"] is False
     assert table(tmp_path / "s", "object")["object_key"]  # the other groups are written
-    assert sensor_state.validate(store=str(tmp_path / "s")).problems[0].code == "GROUP_INCOMPLETE"
+    assert "GROUP_INCOMPLETE" in {p.code for p in sensor_state.validate(store=str(tmp_path / "s")).problems}
 
 
 # 7 ---------------------------------------------------------------------------------------------------------------
 def _retarget(root: Path, group: str, table_: pa.Table) -> None:
-    path = root / "facts" / f"{group}.parquet"
-    pq.write_table(table_, path)
+    """Replace the data file of one object by another table and fix the manifest, to test what validate finds."""
     import hashlib
 
     m = manifest(root)
-    m["files"][group]["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
-    m["files"][group]["rows"] = table_.num_rows
-    (root / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
+    unit = next(iter(m["files"][group]["recordings"].values()))
+    path = root / unit["file"]
+    pq.write_table(table_, path)
+    unit.update(sha256=hashlib.sha256(path.read_bytes()).hexdigest(), rows=table_.num_rows, bytes=path.stat().st_size)
+    m["files"][group]["recordings"] = {"1" * 64: unit}
+    _write_manifest(root, m)
+
+
+def _write_manifest(root: Path, m: dict) -> None:
+    from sensor_state.store import open_existing, read_unit
+
+    loc = open_existing(str(root))
+    version, _ = read_unit(loc, "dataset")
+    (root / "datasets" / version / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
 
 
 def test_validate_quotes_column_names(tmp_path):
     build(tmp_path / "s")
-    _retarget(tmp_path / "s", "object_camera", pa.table({'a"b': ["1", "1"], 'x"y_status': ["ok", "bad"]}))
+    _retarget(tmp_path / "s", "object_camera", pa.table({"object_key": ["1", "1"], 'a"b': ["1", "1"], 'x"y_status': ["ok", "bad"]}))
     res = sensor_state.validate(store=str(tmp_path / "s"))
     codes = {p.code for p in res.problems}
     assert res.exit_code == 1 and {"DUPLICATE_KEY", "STATUS", "SCHEMA"} <= codes  # found, and no SQL error
 
 
-@pytest.mark.parametrize("bad", ["../outside.parquet", "/etc/x.parquet", "facts/../../x", "s3://other/x", "E:/x/y", "a\\b"])
+@pytest.mark.parametrize("bad", ["../outside.parquet", "/etc/x.parquet", "objects/../../x", "s3://other/x", "E:/x/y", "a\\b"])
 def test_manifest_paths_must_stay_inside_the_store(tmp_path, bad):
     build(tmp_path / "s")
     m = manifest(tmp_path / "s")
-    m["files"]["object"]["path"] = bad
-    (tmp_path / "s" / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
+    next(iter(m["files"]["object"]["recordings"].values()))["file"] = bad
+    _write_manifest(tmp_path / "s", m)
     res = sensor_state.validate(store=str(tmp_path / "s"))
     assert res.exit_code == 2 and "leaves the store" in res.problems[0].text
 
 
-# 11 --------------------------------------------------------------------------------------------------------------
+# 11 ---------------------------------------------------------------------------------------------------------------
 def snapshot(root: Path):
-    return {p.relative_to(root.parent).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns)
-            for p in sorted(root.parent.rglob("*")) if p.is_file()}
+    return {p.relative_to(root).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns) for p in sorted(root.rglob("*")) if p.is_file()}
 
 
-def test_dry_run_list_and_validate_write_nothing_even_after_an_interrupted_swap(tmp_path):
+def test_dry_run_list_validate_schema_views_dry_gc_write_nothing(tmp_path):
     out = tmp_path / "s"
     build(out)
-    (tmp_path / "s").rename(tmp_path / "s.previous")  # the state of a swap that stopped between the two renames
     before = snapshot(out)
     assert build(out, dry_run=True).result["status"] == "dry_run"
-    assert sensor_state.list_contents(store=str(tmp_path / "s.previous")).exit_code == 0
-    assert snapshot(out) == before and not out.exists()
-    res = build(out)  # the next real build puts the old store back and finds nothing to do
-    assert res.exit_code == 0 and res.result["status"] == "nothing_to_do" and (out / "manifest.json").exists()
+    assert sensor_state.list_contents(store=str(out)).exit_code == 0
+    assert sensor_state.validate(store=str(out)).exit_code == 0
+    assert sensor_state.gc(store=str(out), dry_run=True).result["dry_run"] is True
+    assert snapshot(out) == before
 
 
-def test_second_build_into_the_same_store_is_refused_and_a_stale_lock_is_taken_over(tmp_path):
+def test_two_builds_of_different_settings_into_one_store_do_not_disturb_each_other(tmp_path):
+    """Objects are written once and named by content; there is no lock and nothing to overwrite."""
     out = tmp_path / "s"
     build(out)
-    lock = tmp_path / "s.lock"
-    lock.write_text(json.dumps({"build_id": "other", "started_s": __import__("time").time()}), encoding="utf-8")
-    before = snapshot(out)
-    res = build(out, overrides=["facts.object_radar.margin_m=0.5"])
-    assert res.exit_code == 2 and "another build is writing" in res.problems[0].text
-    assert {k: v[0] for k, v in snapshot(out).items() if k != "s.lock"} == \
-        {k: v[0] for k, v in before.items() if k != "s.lock"}
-    assert lock.exists()  # not ours: never removed
-    res = build(out, overrides=["facts.object_radar.margin_m=0.5", "store.lock_timeout_s=0"])
-    assert res.exit_code == 1 and any(p.code == "STALE_LOCK" for p in res.problems)
-    assert not lock.exists()  # released at the end
-    assert build(out, overrides=["facts.object_radar.margin_m=0.4"]).exit_code == 0 and not lock.exists()
+    objs = {p.name: p.read_bytes() for p in (out / "objects").iterdir()}
+    build(out, overrides=["facts.object_radar.margin_m=0.5"])
+    build(out, overrides=["facts.object_radar.margin_m=0.4"])
+    assert all((out / "objects" / n).read_bytes() == b for n, b in objs.items())
+    assert len(sensor_state.list_contents(store=str(out)).result["dataset_versions"]) == 3
+    assert not list(out.rglob("*.partial"))
 
 
 # 13 --------------------------------------------------------------------------------------------------------------

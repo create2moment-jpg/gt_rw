@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "core_table_version",
+    "tables"
+  ],
+  "properties": {
+    "core_table_version": {
+      "type": "string"
+    },
+    "tables": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "version",
+          "level",
+          "key",
+          "scope",
+          "columns"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer"
+          },
+          "level": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "recording",
+              "dataset",
+              "run"
+            ]
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "type"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "type": {
+                  "enum": [
+                    "text",
+                    "int",
+                    "real",
+                    "bool"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,23 +1,29 @@
-"""Storage behind the FactStore port: location (pyarrow.fs), commit strategy (swap, versioned), table format."""
+"""Storage behind the FactStore port: location (pyarrow.fs), objects named by fingerprint, manifests, catalog, formats."""
 
 from sensor_state.store.formats import ParquetOptions, TableFormat, known_formats, option_sections, register_format
+from sensor_state.store.gc import collect
 from sensor_state.store.location import Location, open_location, register_scheme
-from sensor_state.store.manifest import MANIFEST_NAME, read_manifest
+from sensor_state.store.manifest import catalog_entries, read_group, read_unit
 from sensor_state.store.store import FsStore, arrow_schema, open_existing, open_store
+from sensor_state.store.views import DIALECTS, view_sql
 
 __all__ = [
-    "MANIFEST_NAME",
+    "DIALECTS",
     "FsStore",
     "Location",
     "ParquetOptions",
     "TableFormat",
     "arrow_schema",
+    "catalog_entries",
+    "collect",
     "known_formats",
     "open_existing",
     "open_location",
     "open_store",
     "option_sections",
-    "read_manifest",
+    "read_group",
+    "read_unit",
     "register_format",
     "register_scheme",
+    "view_sql",
 ]

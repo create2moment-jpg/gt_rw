@@ -3,22 +3,22 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
 from typing import Any
 
 import numpy as np
 
 from sensor_state.core import keys
-from sensor_state.core.model import RecordingData
+from sensor_state.core.common import col, wrap_deg
+from sensor_state.core.context import Context
 from sensor_state.core.spec import Columns, FactSpec
-from sensor_state.facts._common import col, wrap_deg
 
 
 def _yaw_deg(rotation: np.ndarray) -> float:
     return math.degrees(math.atan2(rotation[1, 0], rotation[0, 0]))
 
 
-def compute(data: RecordingData, inputs: Mapping[str, Columns], params: Any) -> Columns:
+def compute(ctx: Context) -> Columns:
+    data = ctx.recording
     names = [c.name for c in SPEC.columns]
     cols: Columns = {n: [] for n in names}
     ref = next((f.ego for f in data.frames if f.ego is not None), None)  # the first frame that has ego motion
@@ -26,8 +26,9 @@ def compute(data: RecordingData, inputs: Mapping[str, Columns], params: Any) -> 
     for f in data.frames:
         e = f.ego
         row: dict[str, Any] = {
-            "frame_key": keys.frame_key(data.recording_key, f.frame_time_ns),
+            "frame_key": keys.frame_key(data.recording_key, data.dataset.frame_clock, f.frame_time_ns),
             "recording_key": data.recording_key,
+            "frame_clock": data.dataset.frame_clock,
             "frame_index": f.index,
             "frame_time_ns": f.frame_time_ns,
             "labelled": f.labelled,
@@ -59,14 +60,16 @@ SPEC = FactSpec(
     name="frame",
     version=1,
     level="frame",
+    spine=True,
     description="One row per frame: sensor time offsets, ego motion, point totals.",
     compute=compute,
     sensors=("camera", "radar", "lidar", "ego"),
     columns=(
-        col("frame_key", "text", "", "key (recording, label time or camera time)", "never empty", "derived"),
+        col("frame_key", "text", "", "key (recording, clock, time)", "never empty", "derived"),
         col("recording_key", "text", "", "recording", "never empty", "dataset"),
+        col("frame_clock", "text", "", "stream whose times define the frames", "never empty", "dataset"),
         col("frame_index", "int", "", "from 0", "never empty", "derived"),
-        col("frame_time_ns", "int", "ns", "label time, or camera time without label", "never empty", "dataset"),
+        col("frame_time_ns", "int", "ns", "time of the frame on its clock", "never empty", "dataset"),
         col("labelled", "bool", "", "only labelled frames count for scores", "never empty", "dataset"),
         col("camera_offset_ms", "real", "ms", "camera time minus frame time", "no camera sample within the window", "dataset"),
         col("radar_offset_ms", "real", "ms", "radar time minus frame time", "no radar sample within the window", "dataset"),

@@ -1,0 +1,38 @@
+{
+  "frame": {
+    "source_sha256": "15817243f75d32fe",
+    "version": 1
+  },
+  "object": {
+    "source_sha256": "216cccece205c351",
+    "version": 2
+  },
+  "object_camera": {
+    "source_sha256": "4549cbdf5494dd19",
+    "version": 1
+  },
+  "object_history": {
+    "source_sha256": "c0777a2346305bb6",
+    "version": 1
+  },
+  "object_lidar": {
+    "source_sha256": "1a09b3e2551001b9",
+    "version": 1
+  },
+  "object_motion": {
+    "source_sha256": "f785dce8eb9249ed",
+    "version": 2
+  },
+  "object_radar": {
+    "source_sha256": "12cb37fdd0b41f11",
+    "version": 2
+  },
+  "recording": {
+    "source_sha256": "b72d9370bddad10a",
+    "version": 1
+  },
+  "track": {
+    "source_sha256": "d8283f0daf20ddf5",
+    "version": 1
+  }
+}

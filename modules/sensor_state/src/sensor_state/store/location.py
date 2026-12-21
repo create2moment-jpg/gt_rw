@@ -55,6 +55,22 @@ class Location:
         with self.fs.open_output_stream(path) as out:
             out.write(data)
 
+    def put_small(self, path: str, data: bytes) -> None:
+        """Write a small file (manifest, catalog entry, sidecar) so that nobody ever reads half of it. Local folder:
+        a temporary file and one rename. Object storage: one plain put, which is atomic there."""
+        parent = path.rsplit("/", 1)[0]
+        self.fs.create_dir(parent, recursive=True)
+        if self.is_local:
+            tmp = path + ".partial"
+            self.write_bytes(tmp, data)
+            os.replace(tmp, path)
+        else:
+            self.write_bytes(path, data)
+
+    def size(self, path: str) -> int | None:
+        info = self.fs.get_file_info(path)
+        return info.size if info.type == pafs.FileType.File else None
+
     def sha256(self, path: str) -> str:
         h = hashlib.sha256()
         with self.fs.open_input_stream(path) as src:

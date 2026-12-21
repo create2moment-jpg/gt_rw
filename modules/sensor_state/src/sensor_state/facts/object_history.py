@@ -2,18 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Any
-
-from sensor_state.core.model import RecordingData
+from sensor_state.core.common import col, not_computed, object_key_col, status_col
+from sensor_state.core.context import Context
 from sensor_state.core.spec import Columns, FactSpec
-from sensor_state.facts._common import col, not_computed, object_key_col, status_col
 
 _NB = "not calculated yet"
 
 
-def compute(data: RecordingData, inputs: Mapping[str, Columns], params: Any) -> Columns:
-    return not_computed(SPEC, data, inputs, "history_status")
+def compute(ctx: Context) -> Columns:
+    return not_computed(SPEC, ctx, "history_status")
 
 
 SPEC = FactSpec(

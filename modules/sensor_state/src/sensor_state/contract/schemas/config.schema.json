@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "values",
+    "origins",
+    "config_hash",
+    "profiles"
+  ],
+  "properties": {
+    "values": {
+      "type": "object"
+    },
+    "origins": {
+      "type": "object"
+    },
+    "config_hash": {
+      "type": "string"
+    },
+    "profiles": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

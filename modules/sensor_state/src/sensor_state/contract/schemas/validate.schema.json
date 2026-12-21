@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "finished"
+  ],
+  "properties": {
+    "finished": {
+      "type": "boolean"
+    },
+    "dataset_version": {
+      "type": "string"
+    },
+    "tables": {
+      "type": "object"
+    }
+  }
+}

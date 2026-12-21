@@ -25,6 +25,8 @@ class DatasetInfo:
     reader: str
     reader_version: str
     sensors: tuple[str, ...]
+    label_set: str = "labels"  # label stream + its version: two label sets never share a key (DR-04)
+    frame_clock: str = "labels"  # the stream whose times define the frames (one per frame table)
 
 
 @dataclass(frozen=True)
@@ -107,6 +109,7 @@ class RecordingData:
     frames: list[FrameInfo]
     labels: list[list[LabelBox]]  # per frame
     _points: PointSource
+    dataset: DatasetInfo = field(default_factory=lambda: DatasetInfo("", "", "", "", ()))
 
     @property
     def recording_key(self) -> str:

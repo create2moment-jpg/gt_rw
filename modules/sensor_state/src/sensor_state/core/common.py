@@ -1,12 +1,13 @@
-"""Helpers shared by the fact files (not a fact group itself)."""
+"""Helpers shared by the spine and the fact files (not a fact group itself)."""
 
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Sequence
 from typing import Any
 
 from sensor_state.core import keys
+from sensor_state.core.context import Context
 from sensor_state.core.errors import DuplicateKeyError
 from sensor_state.core.model import LabelBox, RecordingData
 from sensor_state.core.spec import Column, Columns, FactSpec
@@ -46,11 +47,11 @@ def box_id(box: LabelBox) -> int | str:
 
 def object_keys(data: RecordingData) -> list[str]:
     """Object key of every label; stops the build when two labels get the same key."""
-    frame_keys = [keys.frame_key(data.recording_key, f.frame_time_ns) for f in data.frames]
+    frame_keys = frame_key_list(data)
     out: list[str] = []
     seen: set[str] = set()
     for frame_index, box in iter_objects(data):
-        key = keys.object_key(frame_keys[frame_index], box.kind, box_id(box))
+        key = keys.object_key(frame_keys[frame_index], data.dataset.label_set, box.kind, box_id(box))
         if key in seen:
             raise DuplicateKeyError(
                 f"two labels have the same object key in recording {data.recording_key[:12]}, frame {frame_index} "
@@ -61,22 +62,24 @@ def object_keys(data: RecordingData) -> list[str]:
     return out
 
 
-def aligned_keys(data: RecordingData, inputs: Mapping[str, Columns]) -> list[str]:
-    """The object keys from the ``object`` group; checks that they match the labels one to one."""
-    object_keys_ = inputs["object"]["object_key"]
-    n = sum(len(b) for b in data.labels)
-    if len(object_keys_) != n:
-        raise ValueError(f"object table has {len(object_keys_)} rows, the labels have {n}")
-    return object_keys_
+def frame_key_list(data: RecordingData) -> list[str]:
+    return [keys.frame_key(data.recording_key, data.dataset.frame_clock, f.frame_time_ns) for f in data.frames]
+
+
+def aligned_keys(ctx: Context) -> list[str]:
+    """The object keys of the level, in the order of the labels (the engine lines every group up to them)."""
+    if ctx.keys is None:
+        raise ValueError("this fact group has no rows of its level to line up with")
+    return ctx.keys
 
 
 def empty_columns(spec: FactSpec, n: int) -> Columns:
     return {c.name: [None] * n for c in spec.columns}
 
 
-def not_computed(spec: FactSpec, data: RecordingData, inputs: Mapping[str, Columns], status_name: str) -> Columns:
+def not_computed(spec: FactSpec, ctx: Context, status_name: str) -> Columns:
     """Rows with empty values and status ``not_computed`` for a group whose calculation is not built yet."""
-    ks = aligned_keys(data, inputs)
+    ks = aligned_keys(ctx)
     cols = empty_columns(spec, len(ks))
     cols["object_key"] = list(ks)
     cols[status_name] = [STATUS_NOT_COMPUTED] * len(ks)
