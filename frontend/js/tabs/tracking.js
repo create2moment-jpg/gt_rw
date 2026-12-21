@@ -213,9 +213,20 @@ export function mount(root, ctx) {
   const birthKind = (t) => t.birth_slot_type || (t.slots && t.slots[0] !== undefined && profile ? slotKind(profile, t.slots[0]) : 'learned');
 
   const region = asyncRegion(loadHost);
+  /** Destroys the detail chart and empties the detail pane (the view is replaced by an empty or error box). */
+  const dropDetail = () => { bag.forEach((f) => f()); bag = []; clear(detail); };
   const load = () => region.run(async (signal) => {
+    try {
+      return await loadView(signal);
+    } catch (e) {
+      if (!signal.aborted) dropDetail();   // the region shows an error box; an aborted load keeps the old view
+      throw e;
+    }
+  });
+  /** @param {AbortSignal} signal */
+  const loadView = async (signal) => {
     const s = ctx.store.getState();
-    if (!s.run || !s.seq) return empty('No sequence selected');
+    if (!s.run || !s.seq) { dropDetail(); return empty('No sequence selected'); }
     const mi = await ctx.data.model(s.run, signal);
     manifest = await ctx.data.manifest(s.run, signal);
     profile = mi.profile;
@@ -223,6 +234,7 @@ export function mount(root, ctx) {
     /** @param {string | null} reason */
     const unavailable = (reason) => {
       tracks = [];
+      dropDetail();
       body.hidden = true;
       toolbar.hidden = true;
       return empty('Tracking is not available for this run', reason || undefined);
@@ -230,6 +242,7 @@ export function mount(root, ctx) {
     if (!gate.available) return unavailable(gate.reason);
     const nt = normalizeTracks(await ctx.data.tracks(s.run, s.seq, signal));
     if (nt.unavailable) return unavailable(`The backend reports no tracks: ${nt.reason}.`);
+    if (signal.aborted) return null;   // superseded or unmounted while the tracks loaded: draw nothing
     body.hidden = false;
     toolbar.hidden = false;
     tracks = nt.tracks;
@@ -237,7 +250,7 @@ export function mount(root, ctx) {
     renderTracks();
     renderDetail();
     return null;
-  });
+  };
   renderToolbar();
   load();
   const reload = debounce(load, 50);

@@ -105,15 +105,15 @@ def respond(spec: Spec, q: dict) -> tuple[int, Any]:
 def summary_response(app: Any, run: Any, q: dict) -> tuple[int, Any]:
     """GET /api/runs/{run}/summary."""
     from ..analysis import params_from_query
-    from .kinds import SummarySpec
+    from ..det3d_jobs import SummarySpec
     return respond(SummarySpec(run, params_from_query(q, run=run.key)), q)
 
 
 def tracks_response(app: Any, run: Any, seq: str, q: dict) -> tuple[int, Any]:
     """GET /api/runs/{run}/tracks/{seq} (models without temporal memory answer at once, as before)."""
     from ..analysis import params_from_query
+    from ..det3d_jobs import TracksSpec
     from ..tracks import tracks_payload
-    from .kinds import TracksSpec
     p = params_from_query(q, run=run.key)
     if not run.temporal:
         return 200, tracks_payload(run, seq, p)

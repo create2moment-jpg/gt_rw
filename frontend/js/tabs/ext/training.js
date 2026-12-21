@@ -151,21 +151,33 @@ export function mount(root, ctx) {
     }
   };
 
-  const init = () => region.run(async (signal) => {
+  /** Runs a region loader; on a real failure the region shows an error box, so the charts of the old view go too. @param {(signal: AbortSignal) => Promise<Node | null | undefined>} fn */
+  const guarded = (fn) => region.run(async (signal) => {
+    try {
+      return await fn(signal);
+    } catch (e) {
+      if (!signal.aborted) destroyCharts();
+      throw e;
+    }
+  });
+
+  const init = () => guarded(async (signal) => {
     if (ctx.client.mode !== 'api') {
+      destroyCharts();
       return empty('Training & Loss needs the backend', 'Start backend/run_backend.py; logs are read from artifacts/training/.');
     }
     const res = await ctx.client.get(`${API}/logs`, undefined, { signal, cache: false });
     logs = (res.logs || []).filter((/** @type {any} */ l) => !l.error);
     if (!logs.length) {
       renderBar();
+      destroyCharts();
       return empty('No training logs under artifacts/training/', 'Generate examples: py -3.13 -I -B tools\\synth\\make_synthetic_training_log.py — or copy a Lightning csv/<name>/version_N folder there.');
     }
     if (!st.log || !logs.some((l) => l.name === st.log)) st.log = logs[0].name;
     return loadAnalysis(signal);
   });
 
-  const load = () => region.run((signal) => loadAnalysis(signal));
+  const load = () => guarded((signal) => loadAnalysis(signal));
 
   /** @param {AbortSignal} signal */
   const loadAnalysis = async (signal) => {
@@ -174,6 +186,7 @@ export function mount(root, ctx) {
       ctx.client.get(`${API}/logs/${enc(name)}/analysis`, { profile: st.profile, max_points: 600 }, { signal }),
       ctx.client.get(`${API}/logs/${enc(name)}/series`, { max_points: 800 }, { signal }),
     ]);
+    if (signal.aborted || disposed) return null;   // superseded: building charts nobody shows would leak them
     current = a;
     current.__raw = raw;
     renderBar();

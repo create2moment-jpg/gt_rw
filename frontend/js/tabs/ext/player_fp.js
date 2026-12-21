@@ -6,7 +6,7 @@
  *  - FP navigation: previous / next FP in the sequence (then the following sequences), FP marks on a timeline strip.
  *  - "Why might this be FP?": detection hypotheses (frame analysis) and sensor hints (knowledge base) in one card.
  *  - Track history of the selected detection: per-frame strip (status, score, lidar / radar points, obs/exp, Doppler ok).
- * Pure logic: player_fp_logic.js. Backend: .../track/{seq} and .../fp/{seq} (sensors/track_history.py).
+ * Pure logic: player_fp_logic.js. Backend: .../track/{seq} and .../fp/{seq} (det3d_track_history.py).
  */
 import { h, clear, isAbortError } from '../../core/util.js';
 import { card, badge, hypBadge, evidenceText, loading, errorBox } from '../../components/ui.js';

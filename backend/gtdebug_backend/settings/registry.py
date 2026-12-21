@@ -71,6 +71,7 @@ DECLARING_MODULES = (
     "gtdebug_backend.perf.settings",
     "gtdebug_backend.refpoints.settings",
     "gtdebug_backend.layouts.settings",
+    "gtdebug_backend.aeb.settings",
 )
 # hardware (auto) layer: gtdebug_backend.hardware.recommendations() -> {key: {"value", "reason"}} (owned by the
 # hardware module; imported lazily, absent = no layer). Some recommendation keys name a setting differently:

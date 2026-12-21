@@ -65,9 +65,9 @@ def set_guard(g: Any) -> Any:
 
 
 def _build() -> Any:
+    from ..resources import hooks as WH
     from ..resources import prefetch as PF
     from ..resources.registry import registry
-    from ..sensors import warm as W
     from . import actions as A
     from .core import Guard
 
@@ -79,7 +79,7 @@ def _build() -> Any:
             A.live_post({"replay_batch_cap": v}, timeout=1.0)
 
     g = Guard(registry=registry, hooks={"prefetch": PF.set_pressure, "prefetch_clear": PF.clear_all,
-                                        "warm": W.set_pressure, "replay_batch": push_replay})
+                                        "warm": WH.set_pressure, "replay_batch": push_replay})
     try:
         from .. import hardware as H
         from .pool import WorkerPool

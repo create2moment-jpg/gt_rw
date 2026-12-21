@@ -563,7 +563,7 @@ export function mount(root, ctx) {
   const renderSeq = () => {
     const m = selected();
     const b = bundle;
-    if (!b || !m) { clear(seqHost); seqKey = ''; return; }
+    if (!b || !m) { if (seqCtl) seqCtl.abort(); if (seqChart) seqChart.chart.destroy(); seqChart = null; clear(seqHost); seqKey = ''; return; }
     const seqDef = b.manifest && b.manifest.sequences ? b.manifest.sequences.find((/** @type {any} */ x) => x.id === b.seq) : null;
     const key = `${b.run}/${b.seq}/${m.id}/${seqDef ? seqDef.frames.length : 0}`;   // a growing run refreshes
     if (key === seqKey && seqHost.firstChild) { highlightSeq(); return; }

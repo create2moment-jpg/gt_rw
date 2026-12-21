@@ -124,7 +124,7 @@ class RunContext:
 
     def has_gt(self) -> bool:
         def probe():
-            from ..explain.common import declares_no_gt
+            from ..det3d_common import declares_no_gt
 
             if declares_no_gt(self.run.manifest):   # a raw-recording run (source.data.gt false, decision 0005)
                 return False
@@ -199,7 +199,7 @@ class RunContext:
     def check(self, req: str) -> tuple[bool, str]:
         names = self.tensor_names()
         if req == "gt":
-            from ..explain.common import declares_no_gt
+            from ..det3d_common import declares_no_gt
 
             run_b = getattr(self, "run_b", None)
             if run_b is not None and declares_no_gt(run_b.manifest):   # compare studies read run B's TP / FP / FN too

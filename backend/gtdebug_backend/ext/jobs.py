@@ -1,7 +1,8 @@
 """Extension 'jobs': status and cancel of the background jobs of sequence-wide results (W32 item 3, gtdebug_backend/jobs).
 
 Routes (/api/x/jobs/...):
-  GET              ""                 {jobs: [status, newest first], manager: {concurrent, running, stats}}
+  GET              ""                 {jobs: [status, newest first], manager: {concurrent, running, stats},
+                                      provider_errors: {module: why its job kinds are missing}}
   GET              {id}               one job: state queued | running | done | failed | cancelled, progress
                                       {done, total, unit, fraction, sequences_done, sequences_total, resumed,
                                       computed, paused}, eta_s, error, status_url, cancel_url
@@ -12,8 +13,10 @@ Job-backed routes (answer 202 + a job status while computing): /api/runs/{run}/s
 """
 from __future__ import annotations
 
-from ..jobs import manager
+from ..jobs import manager, registry
 from ..store import BadRequest, NotFound
+
+registry.load()      # imports the kind providers: their persistence producers are registered at start-up
 
 NAME = "jobs"
 DESCRIPTION = "Background jobs of sequence-wide results (summary, tracks, FP signatures / clusters, studies): " \
@@ -31,7 +34,8 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
     m = manager()
     if method in ("GET", "HEAD"):
         if not parts:
-            return {"name": NAME, "description": DESCRIPTION, "jobs": m.list(), "manager": m.status()}
+            return {"name": NAME, "description": DESCRIPTION, "jobs": m.list(), "manager": m.status(),
+                    "provider_errors": registry.errors()}
         if len(parts) == 1:
             return _job(parts[0]).public()
         raise NotFound(f"no jobs route GET /{'/'.join(parts)}")

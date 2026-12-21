@@ -116,7 +116,7 @@ class RefPointsSpec(Spec):
     kind = "refpoints"
 
     def __init__(self, run: Any, score_min: float | None, include_parked: bool, s: dict | None = None) -> None:
-        from ..jobs.kinds import chunk_frames, run_signature
+        from ..jobs.core import chunk_frames, run_signature
         from .aggregate import make_grid
         self.s = s or settings_values()
         grid = make_grid(run.profile, run.model, float(self.s["bin_m"]))

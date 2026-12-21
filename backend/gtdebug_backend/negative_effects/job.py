@@ -70,14 +70,25 @@ def comparability(ra: Any, rb: Any) -> dict:
             "frames_a": ra.num_frames(), "frames_b": rb.num_frames()}
 
 
+def vehicle_classes(value: Any) -> list[str]:
+    """The vehicle class names of the priority group, lower-cased and sorted; an empty or invalid value gives the default."""
+    if not isinstance(value, (list, tuple)) or not value or any(not isinstance(x, str) or not x.strip() for x in value):
+        value = SC.DEFAULT_VEHICLES
+    return sorted({x.strip().lower() for x in value})
+
+
 def unit_config(ra: Any, opts: dict, s: dict) -> dict:
     """Everything a unit's result depends on besides the two runs."""
     edges = sorted({0.0, *(max(0.0, float(e)) for e in s["range_bins"])})      # the first bin always starts at 0
     mode = s["sector_mode"]
-    return {"dist_thr": opts["dist_thr"], "score_thr": opts["score_thr"], "range_bins": edges, "moving_speed_mps": float(s["moving_speed_mps"]),
+    cfg = {"dist_thr": opts["dist_thr"], "score_thr": opts["score_thr"], "range_bins": edges, "moving_speed_mps": float(s["moving_speed_mps"]),
             "sector_mode": mode, "sectors": {k: list(v) for k, v in ra.fov_sectors.items()} if mode == "manifest" else {},
             "corridor_half_width_m": float(s["corridor_half_width_m"]), "max_list": int(s["max_list"]),
             "control_max_range_m": float(s["control_max_range_m"]), "classes": list(ra.classes)}
+    veh = vehicle_classes(s.get("vehicle_classes"))
+    if veh != sorted(SC.DEFAULT_VEHICLES):       # only a changed list enters the config (and so the cache key): defaults keep the old keys
+        cfg["vehicle_classes"] = veh
+    return cfg
 
 
 def scan_one(ra: Any, rb: Any, seq: str, cfg: dict) -> dict:
@@ -103,7 +114,7 @@ class NegativeEffectsSpec(Spec):
                                 "moving_speed_mps": self.cfg["moving_speed_mps"], "sector_mode": self.cfg["sector_mode"],
                                 "sectors": self.cfg["sectors"], "control": self.control}}
         self.unit_key = PS.content_key(P_NEG, [sigs[0], sigs[1], self.cfg], ["units", RESULT_VERSION])
-        merge_params = {"control": self.control, "merge": {k: self.s[k] for k in sorted(self.s)}}
+        merge_params = {"control": self.control, "merge": {k: self.s[k] for k in sorted(self.s) if k != "vehicle_classes"}}
         key = PS.content_key(P_NEG, [sigs[0], sigs[1], self.cfg], [merge_params, RESULT_VERSION])
         super().__init__(ra, P_NEG, key, [Unit(q, q, None) for q in info["sequences"]],
                          {"a": ra.key, "b": rb.key, "control": len(self.control)}, runs=[ra.key, rb.key])

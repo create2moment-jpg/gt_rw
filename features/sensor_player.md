@@ -74,9 +74,9 @@ Hints are **hypotheses** (labelled so everywhere), never classifications.
 ## Pieces
 | Piece | Path |
 |---|---|
-| Backend extension (routes) | `backend/gtdebug_backend/ext/player.py` (+ `sensors/track_history.py`: track history and FP frames) |
+| Backend extension (routes) | `backend/gtdebug_backend/ext/player.py` (+ `det3d_track_history.py`: track history and FP frames) |
 | Points, derived quantities, statistics, hint engine | `backend/gtdebug_backend/sensors/` |
-| Radar scan columns (scan age, model scan filter replica; leaf package) | `backend/gtdebug_backend/radar_scans/` (`kernel.py` numpy + pure Python, `params.py`, `boxes.py`, `settings.py`); hooks in `sensors/derived.py`, `sensors/stats.py`, `sensors/track_history.py`; frontend `player_scans_logic.js`, `player_scans.js` |
+| Radar scan columns (scan age, model scan filter replica; leaf package) | `backend/gtdebug_backend/radar_scans/` (`kernel.py` numpy + pure Python, `params.py`, `boxes.py`, `settings.py`); hooks in `sensors/derived.py`, `sensors/stats.py`, `det3d_track_history.py`; frontend `player_scans_logic.js`, `player_scans.js` |
 | Hint knowledge base (86 cited entries) | `knowledge/sensor_hints.json` (sources: `docs/sensors/radar.md`, `lidar.md`, `camera.md`, `IDEAS.md`, `docs/architecture/SENSOR_EXPLORER_DESIGN.md`) |
 | Frontend tab and components | `frontend/js/tabs/ext/player.js`, `player_logic.js`, FP analysis `player_fp.js` / `player_fp_logic.js` / `player_fp_table.js`, `frontend/js/components/ext/` (OrbitView, SensorCamera, ScatterPlot, pointSplat) |
 | Synthetic sensor simulation | `tools/synth/make_synthetic_run.py` (`--sensors`, `--no-gt`, `--lidar-dtype`) |

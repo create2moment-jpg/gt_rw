@@ -22,11 +22,11 @@ WS = helpers.WS
 BACKEND = os.path.join(WS, "backend", "gtdebug_backend")
 AEB_DIR = os.path.join(BACKEND, "aeb")
 CORE = ("model", "params", "corridor", "predict", "gates", "simulator")
-# The only files outside the aeb package that may import it: the extension, the job spec (lazy imports), the AEB CLI.
+# The only files outside the aeb package that may import it: the extensions and the AEB CLI (the job kinds live in
+# aeb/job.py and reach the job layer through the registry's string list, jobs/registry.py).
 ALLOWED_IMPORTERS = {
     os.path.join(BACKEND, "ext", "aeb.py"),
     os.path.join(BACKEND, "ext", "aeb_review.py"),            # the review view: only the store (checked below)
-    os.path.join(BACKEND, "jobs", "kinds.py"),
     os.path.join(WS, "tools", "aeb", "aeb_report.py"),
     os.path.join(WS, "tools", "aeb", "aeb_screen.py"),
     os.path.join(WS, "tools", "aeb", "aeb_batch.py"),

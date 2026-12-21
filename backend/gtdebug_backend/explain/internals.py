@@ -32,7 +32,7 @@ from .trace import build_trace
 VERSION = "explain-internals-1.0.0"
 EXPLAIN_CODE = ("gtdebug_backend.explain.*", "gtdebug_backend.analysis", "gtdebug_backend.hypotheses",
                 "gtdebug_backend.matching", "gtdebug_backend.lineage", "gtdebug_backend.profile",
-                "gtdebug_backend.studies.runner")
+                "gtdebug_backend.studies.runner", "gtdebug_backend.det3d_common")
 P_INTERNALS = PS.producer("explain.internals", VERSION, EXPLAIN_CODE, ram_caches=("explain.internals",),
                           description="run-level aggregates of the sparse head internals (Sparse Internals tab)")
 DIST_BINS = [0, 30, 60, 100, 1e9]

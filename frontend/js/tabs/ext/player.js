@@ -1203,6 +1203,8 @@ export function mount(root, ctx) {
   } });
 
   function loadStats() {
+    if (statsCtl) statsCtl.abort();   // first: an early return must not leave a request that draws into the cleared host
+    if (histChart) { histChart.destroy(); histChart = null; }   // the old chart goes with the cleared host, whatever the new request does
     clear(statsHost);
     if (!bundle || !clouds.size) return;
     const sid = ts.stats.sensor && clouds.has(ts.stats.sensor) ? ts.stats.sensor : clouds.keys().next().value;
@@ -1239,7 +1241,6 @@ export function mount(root, ctx) {
     const scBox = h('div', { class: 'player-chart' });
     statsHost.append(head, h('div', { class: 'player-stats-grid' }, h('div', null, histHead, histBox), h('div', null, scHead, scBox)));
     scBox.append(scatter.root);
-    if (statsCtl) statsCtl.abort();
     statsCtl = new AbortController();
     const signal = statsCtl.signal;
     const base = `/runs/${enc(bundle.run)}/frames/${enc(bundle.seq)}/${bundle.index}/stats`;
@@ -1248,6 +1249,7 @@ export function mount(root, ctx) {
     const labelFn = (/** @type {string} */ g) => labelGroup(ts.stats.group, g, sid);
     apiGet(ctx, `${base}/hist`, { sensor: sid, field: ts.stats.histField, bins: ts.stats.bins, group, scope: ts.stats.scope, where: where || undefined }, { signal, cache: false })
       .then((r) => {
+        if (signal.aborted) return;
         if (histChart) histChart.destroy();
         const labels = r.counts.map((/** @type {number} */ _, k) => fmtField((r.edges[k] + r.edges[k + 1]) / 2));
         const series = r.groups ? Object.keys(r.groups).sort().map((g, k) => {

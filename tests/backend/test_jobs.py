@@ -20,6 +20,7 @@ from unittest import mock
 from gtdebug_backend.guard import checkpoint
 from gtdebug_backend.hypotheses import Params
 from gtdebug_backend.jobs import JobFailed, JobManager, Spec, Unit, set_manager
+from gtdebug_backend.jobs import core as JC
 from gtdebug_backend.jobs import kinds as K
 from gtdebug_backend.resources import persist as PS
 from gtdebug_backend.server import App, make_server
@@ -195,7 +196,7 @@ class KindTests(TierCase):
         self.R = Run(os.path.join(self.runs, "jobs_a"), "jobs_a")
         self.p = Params()
         self.m = JobManager(concurrent=2, register=False)
-        self._chunk = mock.patch.object(K, "chunk_frames", return_value=5)
+        self._chunk = mock.patch.object(JC, "chunk_frames", return_value=5)
         self._chunk.start()
 
     def tearDown(self):

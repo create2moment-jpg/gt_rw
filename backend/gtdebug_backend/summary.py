@@ -5,7 +5,7 @@ detection gets TP/FP; bins are [k/10, (k+1)/10) with the last bin closed at 1.0,
 `precision` is the TP fraction in the bin (null when empty).
 
 W32: the summary is the merge of per-chunk partials (``summary_partial`` over any list of frames, ``summary_merge``
-in run order), so the background job layer (jobs/kinds.py) can compute it per sequence chunk, persist the chunks and
+in run order), so the background job layer (det3d_jobs.py) can compute it per sequence chunk, persist the chunks and
 resume. ``run_summary`` computes all chunks in one go and gives the same document.
 """
 from __future__ import annotations
@@ -13,6 +13,7 @@ from __future__ import annotations
 import time
 
 from .analysis import analyze_frame, match_cached, unavailable_hypotheses
+from .det3d_common import NO_GT_LABEL, declares_no_gt
 from .fov import azimuth_deg, sector_of
 from .hypotheses import CODES, Params
 from .matching import FN, FP, TP
@@ -136,7 +137,6 @@ def summary_merge(run: Run, p: Params, partials: list[dict], worst_n: int = 10, 
                           "detections": tp[c] + fp[c],
                           "precision": _ratio(tp[c], tp[c] + fp[c]), "recall": _ratio(tp[c], tp[c] + fn[c])})
     T, F, N = sum(tp), sum(fp), sum(fn)
-    from .explain.common import NO_GT_LABEL, declares_no_gt  # lazy: explain imports this module
 
     no_gt = declares_no_gt(run.manifest)
     n_frames = len(frames)

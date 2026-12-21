@@ -49,10 +49,10 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
-from . import ExtResponse
 from ..analysis import analyze_frame, params_from_query
 from ..hypotheses import Params
 from ..store import BadRequest, NotFound, StoreError
+from . import ExtResponse
 
 NAME = "insights"
 DESCRIPTION = "Automated studies with ranked findings; local AI assistant (OpenAI-compatible, localhost only) " \
@@ -692,10 +692,10 @@ def _body(body: bytes | None) -> dict:
 
 
 def _run_studies(app, body: dict, query: dict | None = None) -> dict:
-    """W32: the selected studies as a background job (jobs/kinds.StudiesSpec; per-study results shared with
+    """W32: the selected studies as a background job (det3d_jobs.StudiesSpec; per-study results shared with
     studies.run_studies); raises jobs.http.Pending (-> 202 + job status) while it runs longer than ``wait``."""
+    from ..det3d_jobs import StudiesSpec
     from ..jobs.http import run_job
-    from ..jobs.kinds import StudiesSpec
     from ..studies.runner import select
     rk = body.get("run")
     if not rk:

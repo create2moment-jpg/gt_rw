@@ -62,49 +62,57 @@ unless the card says so.
 
 ## Phase 1: untangle the core (no behaviour change)
 
-### P1.1 `run_has_gt` & co. into the task layer seam · Copilot
+### P1.1 `run_has_gt` & co. into the task layer seam · Copilot · ✅ done
 - Move `run_has_gt`, `NO_GT_LABEL`, `declares_no_gt` from `explain/common.py` to a new `det3d_common.py` (future
   `task.det3d`); `explain.common` re-exports. `analysis.py`, `summary.py` import the new module.
 - Acceptance: allowlist entries removed; backend suite green.
+- Done: `det3d_common.py`; its module is part of the code version of every result that uses it.
 
-### P1.2 Warm-up hook instead of `guard`/`persist` → `sensors.warm` · Copilot + review (zone 3)
+### P1.2 Warm-up hook instead of `guard`/`persist` → `sensors.warm` · Copilot + review (zone 3) · ✅ done
 - Kernel gets `resources/hooks.py`: `register_warmer(name, fn)`. `sensors/warm.py` registers at **module import**
   (server.py already imports it eagerly), not when its extension is first used. `guard` and `resources/persist.py`
   dispatch through the registry **at call time**, never by binding the function at guard start.
 - Acceptance: same warm behaviour (existing tests); a test that guard memory pressure reaches the warmer right after
   boot without any player request; two allowlist entries removed.
+- Done: `resources/hooks.py`; the last pressure is replayed to a warmer that registers late.
 
-### P1.3 Break `sensors ↔ diagnostics` cycle · Copilot + review
+### P1.3 Break `sensors ↔ diagnostics` cycle · Copilot + review · ✅ done
 - Diagnostics checks for sensors move into `sensors/checks.py` and are contributed through a `DIAGNOSTIC_CHECKS` list;
   `diagnostics` iterates contributions. `sensors/health.py` stops importing `diagnostics.checks` (move the shared
   dataclass to `api`).
 - Acceptance: identical diagnostics output on the synthetic runs (snapshot test), cycle gone.
+- Done: `api/diagnostics.py` (`DiagnosticCheck`), `sensors/checks.py`, `sensors/calibration.py`; golden test of the real-data checks.
 
-### P1.4 Job kinds and studies by contribution · Copilot + review (zone 3)
+### P1.4 Job kinds and studies by contribution · Copilot + review (zone 3) · ✅ done
 - `jobs/kinds.py` keeps the kernel kinds; domain kinds move next to their packages as `JOB_KINDS` lists, collected by a
   registry (static list of providers for now; P2 replaces it with discovery). Same for `studies` registration.
 - Acceptance: same job keys (content-key test), AEB isolation test without the `jobs/kinds` exception.
+- Done: `jobs/registry.py` `PROVIDERS`, `det3d_jobs.py`, `aeb/job.py`; `jobs/kinds.py` is a compatibility shim. Persisted job results are recomputed once.
 
-### P1.5 Class lists to settings · Copilot
+### P1.5 Class lists to settings · Copilot · ✅ done
 - `aeb/params.py:65-66` and `negative_effects/scan.py:25` read class groups from settings `det3d.class_groups`
   (default = today's tuples). Settings page shows them.
 - Acceptance: defaults reproduce today's results (existing tests); overriding changes them (new test).
+- Done: four settings instead of one `det3d.class_groups`, because the lists match differently: `aeb.{vehicle,pedestrian,cyclist}_classes` (substring) and `negative_effects.vehicle_classes` (exact). AEB tab and CLIs apply them; the capture trigger uses the profile file.
 
-### P1.6 Remaining chart `destroy()` wiring · Copilot (handover leftover from H1)
+### P1.6 Remaining chart `destroy()` wiring · Copilot (handover leftover from H1) · ✅ done
 - The 13 tabs/components that call `createChart` without destroying (attention, queries, tracking, microscope,
   learnedVsTracked, evidence, ext tabs): keep the charts and destroy on re-render and `unmount`, as Overview does.
 - Acceptance: a counting-ResizeObserver test per tab family (pattern: `tests/frontend/test_chart_lifecycle.js`).
+- Done: most tabs already did; the remaining leaks (error, empty and superseded loads) are fixed and tested. No test yet for the Feature maps and Sensor Player fixes.
 
-### P1.7 Multi-root store into the data layer · Copilot
+### P1.7 Multi-root store into the data layer · Copilot · ✅ done
 - `resources/api.make_multi_root_store` subclasses `Store`; move it to `storage/` (or `store.py`) and let
   `resources.api` call it through the data layer's public function. Removes the `("resources.api", "store")` entry.
 - Acceptance: the runs-search-path tests unchanged; layer allowlist entry removed.
+- Done: `multiroot_store.py` (not in `storage/`: that is a switchable feature the core must not import); the server registers it with `resources.api.set_store_factory`.
 
-### P1.8 Track history and radar groups into `det3d` · Copilot + review
+### P1.8 Track history and radar groups into `det3d` · Copilot + review · ✅ done
 - `sensors/track_history.py` (uses `analysis`, `hypotheses`, `matching`) and `radar_attrs/groups.py` (uses
   `analysis`) are task-level code living in the sensors group; move them (or the parts that match and score) into
   the `det3d` group, keeping the sensors group's API. Removes 4 `ALLOWED` entries of `test_layers.py`.
 - Acceptance: Sensor Player and Radar attributes outputs unchanged (existing tests); entries removed.
+- Done: `det3d_track_history.py`; `radar_attrs` is classified as `det3d` (it analyses TP / FP / FN), no code move.
 
 ## Phase 2: plugin registry and discovery
 

@@ -20,6 +20,7 @@ import threading
 import time
 from typing import Any
 
+from ..sensors.calibration import calibration_problems, principal_ray
 from ..store import BadRequest, NotFound, StoreError
 from . import checks as K
 
@@ -101,10 +102,10 @@ def selftest(app: Any, only: list[str] | None = None) -> dict:
 
         def project(holder=holder):
             cams = (holder.get("fr") or {}).get("cameras") or []
-            cam = next((c for c in cams if not K.calibration_problems(c)), None)
+            cam = next((c for c in cams if not calibration_problems(c)), None)
             if cam is None:
                 return None
-            u, v, valid = K.principal_ray(cam)
+            u, v, valid = principal_ray(cam)
             if not valid:
                 raise ValueError(f"{cam.get('id')}: a point 10 m along the optical axis is outside the image")
             g = next(iter((holder.get("fr") or {}).get("gt") or []), None)

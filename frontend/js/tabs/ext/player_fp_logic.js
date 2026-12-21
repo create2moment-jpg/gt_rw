@@ -2,7 +2,7 @@
 /**
  * Sensor Player, false-positive analysis: pure logic (no DOM). UI: player_fp.js (focus, FP navigation, "why FP",
  * track history) and player_fp_table.js (boxes table with the det / GT toggle). Backend: GET /api/x/player/runs/{run}/
- * track/{seq} and fp/{seq} (sensors/track_history.py).
+ * track/{seq} and fp/{seq} (det3d_track_history.py).
  */
 
 import { filterDetections } from '../../core/filters.js';

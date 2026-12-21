@@ -138,6 +138,13 @@ class FormatTests(unittest.TestCase):
             self.assertIn("gtdebug_backend.fov", prod.modules, prod.name)
             self.assertNotIn("?", [PS._module_digest(m) for m in prod.modules], prod.name)   # every listed module resolves
 
+    def test_producers_of_gt_dependent_results_hash_det3d_common(self):
+        from gtdebug_backend.explain import internals, signature
+        from gtdebug_backend.jobs import kinds
+        from gtdebug_backend.studies import runner
+        for prod in (signature.P_SIGNATURES, internals.P_INTERNALS, kinds.P_SUMMARY, runner.P_STUDIES):
+            self.assertIn("gtdebug_backend.det3d_common", prod.modules, prod.name)
+
     def test_test_processes_default_to_ram_only(self):
         PS.reset()
         try:

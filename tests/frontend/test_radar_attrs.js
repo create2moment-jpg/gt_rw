@@ -3,7 +3,7 @@
 import { describe, it, expect } from './runner.js';
 
 /** A small summary as the backend sends it. */
-function doc() {
+export function doc() {
   const grp = (id, n) => ({ id, label: id.replace(':', ' '), n_boxes: n, n_points: n * 5, n_rows: n, n_sequences: 6 });
   const rk = (attr, sep, kind, model, ci) => ({ attr, sep, auroc: 1 - sep, ks: sep, ci, direction: 'B higher', stable: true, integer: false, n_a: 10, n_b: 20, best_bin: '0-20', best_bin_sep: sep, kind, model_input: model });
   return {
@@ -30,7 +30,7 @@ function doc() {
 }
 
 /** @param {any} body @param {number} [status] */
-function jsonRes(body, status = 200) {
+export function jsonRes(body, status = 200) {
   return { ok: status < 400, status, statusText: 'x', headers: { get: () => 'application/json' }, text: async () => JSON.stringify(body) };
 }
 

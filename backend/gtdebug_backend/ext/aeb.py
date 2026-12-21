@@ -1,7 +1,7 @@
 """Extension 'aeb': the AEB SURROGATE simulator (aeb/, ADR 0007): does an AEB activate on the model's predictions, and why?
 
 Routes (/api/x/aeb/...). Every answer carries ``label`` = "surrogate AEB (gtdebug), not the production AEB". Nothing is ever
-written into a run bundle; results live in the persistent cache (jobs/kinds.py ``jobs.aeb``) and, via the CLI, in artifacts/aeb/.
+written into a run bundle; results live in the persistent cache (aeb/job.py ``jobs.aeb``) and, via the CLI, in artifacts/aeb/.
   GET  profiles                                 profiles (config/aeb/*.toml) with key, description and label; expectation choices
   GET  runs/{run}/report[?profile=&expect=&gt=&format=json|md|csv|html&table=events|sequences]
                                                 the run report (verdict per sequence, events with evidence card and triage);
@@ -32,9 +32,11 @@ from ..aeb import overlay as OV
 from ..aeb import params as PM
 from ..aeb import report as RP
 from ..aeb import screen as SC
+from ..aeb import settings as AS
+from ..aeb.job import AebScreenSpec, AebSpec
 from ..aeb.model import SURROGATE_LABEL
+from ..jobs.core import run_signature
 from ..jobs.http import Pending, run_job
-from ..jobs.kinds import AebScreenSpec, AebSpec, run_signature
 from ..store import BadRequest, NotFound
 from . import ExtResponse
 from ._origin import same_origin_guard
@@ -71,7 +73,7 @@ def _body(body: bytes | None) -> dict:
 
 def _profile(name: str) -> PM.Params:
     try:
-        return PM.load_profile(name or "default")
+        return AS.apply_settings(PM.load_profile(name or "default"))
     except PM.ParamError as e:
         raise BadRequest(str(e)) from e
 
@@ -133,7 +135,7 @@ def _simulated(app, run, seq: str, params: PM.Params) -> OV.Simulated:
 def profiles() -> dict:
     out = []
     for n in PM.profile_names():
-        p = PM.load_profile(n)
+        p = AS.apply_settings(PM.load_profile(n))
         out.append({"name": n, "key8": p.key8(), "description": p.description, "label": p.label(),
                     "activation_stage": p.stages.activation_stage, "gates": {g: getattr(p.gates, g).mode for g in
                                                                               ("doppler", "motion", "slow_ped_static", "radar_support")}})

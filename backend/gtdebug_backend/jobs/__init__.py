@@ -12,7 +12,7 @@ where it stopped; the merged result is persisted too, so a second request after 
 Progress (done / total chunks and sequences, eta), cancel (``POST /api/x/jobs/{id}/cancel``) and status
 (``GET /api/x/jobs/{id}``) are served by ext/jobs.py; the HTTP contract is in jobs/http.py.
 
-Modules: core.py (Spec, Job, JobManager), kinds.py (the five kinds), http.py (wait / 202 glue).
+Modules: core.py (Spec, Job, JobManager), registry.py (the kinds, by contribution: det3d_jobs.py, aeb/job.py), kinds.py (old names), http.py (wait / 202 glue).
 """
 from __future__ import annotations
 

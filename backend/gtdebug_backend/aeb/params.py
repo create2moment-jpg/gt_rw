@@ -20,6 +20,11 @@ from typing import Any, get_args, get_origin, get_type_hints
 
 from .model import GATE_MODES, STAGES, SURROGATE_LABEL
 
+# Class-name groups of the relevance filter (substrings of the lower-cased manifest class name). Plain constants so this core
+# stays free of the settings registry; the backend overrides them through the ``aeb.*_classes`` settings (aeb/settings.py).
+DEFAULT_VEHICLE_NAMES: tuple[str, ...] = ("car", "truck", "bus", "van", "vehicle", "trailer", "motorcycle")
+DEFAULT_PEDESTRIAN_NAMES: tuple[str, ...] = ("pedestrian", "person", "ped")
+DEFAULT_CYCLIST_NAMES: tuple[str, ...] = ("cyclist", "bicycle", "bike", "rider")
 PROFILE_RE = re.compile(r"^[a-z][a-z0-9_]{0,40}$")
 CONFIG_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
                           "config", "aeb")
@@ -62,9 +67,9 @@ class RelevanceCfg:
     min_score: float = 0.35
     min_closing_m_s: float = 0.5
     require_in_corridor: bool = False      # evaluator profile: only objects in the fixed corridor count
-    vehicle_names: tuple[str, ...] = ("car", "truck", "bus", "van", "vehicle", "trailer", "motorcycle")
-    pedestrian_names: tuple[str, ...] = ("pedestrian", "person", "ped")
-    cyclist_names: tuple[str, ...] = ("cyclist", "bicycle", "bike", "rider")
+    vehicle_names: tuple[str, ...] = DEFAULT_VEHICLE_NAMES
+    pedestrian_names: tuple[str, ...] = DEFAULT_PEDESTRIAN_NAMES
+    cyclist_names: tuple[str, ...] = DEFAULT_CYCLIST_NAMES
 
 
 @dataclass(frozen=True)

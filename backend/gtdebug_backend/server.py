@@ -41,10 +41,14 @@ from .analysis import frame_with_analysis, params_from_query
 from .compare import check_same_frames, compare_frame
 from .diagnostics import tier
 from .lineage import query_record
+from .multiroot_store import make_multi_root_store
+from .resources.api import set_store_factory
 from .sensors.warm import foreground
 from .sessions import MAX_BYTES, SessionStore
 from .stages import recording, server_timing, stage
 from .store import BadRequest, Forbidden, NotFound, Store, StoreError, safe_join
+
+set_store_factory(make_multi_root_store)   # the resource kernel may not import the data layer (P1.7)
 
 ORIGIN_RE = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$")
 CONTENT_TYPES = {".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",

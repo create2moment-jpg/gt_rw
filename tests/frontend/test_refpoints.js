@@ -22,7 +22,7 @@ function group(n, p50, bev = true) {
     hist: { x: hist(288, { 120: n }), y: hist(96, { 50: n }), range: hist(198, { 20: n }), az: hist(180, { 90: n }), z: hist(40, { 22: n }) },
     ...(bev ? { bev: { i: [120 * 96 + 50, 121 * 96 + 50], c: [n - 2, 2] } } : {}) };
 }
-function doc(seq = null) {
+export function doc(seq = null) {
   const ids = [['all', 'All queries'], ['learned', 'Learned queries'], ['tracked', 'Tracked queries'], ['radar', 'Radar queries']];
   const detail = Object.fromEntries(ids.map(([id], k) => [id, group(10 * (k + 1), 20 + k)]));
   const brief = (/** @type {number} */ p50) => ({ n: 100, stats: stat(p50), fov: { fc1: 0.9, 'radar-only': 0.1 } });

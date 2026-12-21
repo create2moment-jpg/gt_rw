@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 
+from .det3d_common import run_has_gt
 from .fov import camera_edges
 from .geometry import iou_bev
 from .hypotheses import FrameContext, Params, evaluate
@@ -126,8 +127,6 @@ def _r(x):
 
 
 def _run_labelled(run: Run) -> bool:
-    from .explain.common import run_has_gt  # lazy: explain imports this module
-
     return run_has_gt(run)
 
 
