@@ -1,0 +1,268 @@
+"""The `loomy` dataset reader: a local Loomy folder (Delta tables, JSON labels, PCD point clouds), read-only.
+
+This is the only module that knows Loomy's names. It returns the reader-neutral records of ``sensor_state.core.model``
+and never returns personal data: metadata is copied from an allow-list, the recording name and file names are not read.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+from collections import OrderedDict
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+from sensor_state.core.model import (
+    Calibration,
+    DatasetInfo,
+    EgoState,
+    FrameInfo,
+    LabelBox,
+    PointSet,
+    RecordingInfo,
+    RecordingMetadata,
+)
+from sensor_state.core.spec import LinkConfig
+from sensor_state.readers.loomy import pcd
+from sensor_state.readers.loomy.catalog import Catalog
+from sensor_state.readers.loomy.paths import read_bytes
+
+VERSION = "1"
+CAMERA_TARGETS = ("image_fc1_l2_cnn_wide_v03_a", "image_fc1_l1_wide_v03_a", "image_tv_front_l0_label_v01_a")
+LIDAR_STREAM = "lidar_motion_compensated_ref_center"
+RADAR_STREAMS = (("gen7", "radar_combined_gen7"), ("gen5", "radar_combined_gen5"))  # gen7 wins when both exist
+ODOMETRY_STREAM = "gt_odometry"
+LABEL_STREAM = "label_dyo_ground_truth"
+_HASH = re.compile(r"^[0-9a-f]{64}$")
+_RADAR_FIELDS = {"x_m": "x", "y_m": "y", "z_m": "z", "dt_s": "delta_t", "rcs_dbsm": "rcs",
+                 "snr": "signal_to_noise_ratio", "sensor_id": "device_role", "radial_speed_m_s": "radial_velocity_over_ground"}
+# Metadata that is copied (everything else, e.g. place, street, vehicle, file names, is never read).
+_MAP_KEYS = ("has_lane_change", "has_traffic_signal", "has_traffic_signs", "has_traffic_signs_row", "has_traffic_signs_sl",
+             "has_transition_area", "is_railway", "has_limited_access", "has_public_access",
+             "is_bridge", "is_building", "is_controlled_access", "is_highway", "is_multi_digitized",
+             "is_one_way", "is_parking_area", "is_paved", "is_pedestrian", "is_priority_road", "is_private", "is_ramp",
+             "is_rural", "is_urban", "road_divider", "road_functional_class", "road_lane_count", "lane_widths",
+             "overpass_underpass")
+_EGO_KEYS = ("accel_long_avg", "accel_long_min", "accel_long_max", "accel_lat_avg", "accel_lat_min", "accel_lat_max",
+             "yaw_rate_avg", "yaw_rate_min", "yaw_rate_max", "steering_angle_avg", "steering_angle_min",
+             "steering_angle_max", "speed_avg", "speed_min", "speed_max", "direction")
+
+
+def _safe(v: Any) -> Any:
+    """JSON-safe copy: NaN and infinity become None."""
+    if isinstance(v, float):
+        return v if math.isfinite(v) else None
+    if isinstance(v, list | tuple):
+        return [_safe(x) for x in v]
+    return v
+
+
+def _quat_matrix(q: dict[str, float]) -> np.ndarray:
+    x, y, z, w = (float(q[k]) for k in ("x", "y", "z", "w"))
+    n = math.sqrt(x * x + y * y + z * z + w * w)
+    if n == 0:
+        raise ValueError("zero quaternion")
+    x, y, z, w = x / n, y / n, z / n, w / n
+    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                     [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                     [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+
+
+@dataclass
+class _Frame:
+    time_ns: int
+    labelled: bool
+    camera: dict[str, Any] | None
+    label: dict[str, Any] | None
+    samples: dict[str, dict[str, Any] | None]  # radar, lidar, ego
+
+
+@dataclass
+class _Recording:
+    row: dict[str, Any]
+    frames: list[_Frame]
+    lidar_origin: tuple[float, float, float] | None
+
+
+def _nearest(times: np.ndarray, t: int, window_ns: int) -> int | None:
+    """Index of the sample nearest to t within the window; on a tie the earlier one."""
+    if times.size == 0:
+        return None
+    i = int(np.searchsorted(times, t))
+    cands = [j for j in (i - 1, i) if 0 <= j < times.size]
+    best = min(cands, key=lambda j: (abs(int(times[j]) - t), int(times[j])))
+    return best if abs(int(times[best]) - t) <= window_ns else None
+
+
+class LoomyReader:
+    def __init__(self, data: str, split: str, link: LinkConfig) -> None:
+        self._cat = Catalog(data, split)
+        self._split = split
+        self._window = int(link.max_offset_ms * 1e6)
+        self._rows = self._cat.recordings()
+        self._by_key: dict[str, dict[str, Any]] = {}
+        for i, r in enumerate(self._rows):
+            key = r.get("split_hash")
+            if not isinstance(key, str) or not _HASH.match(key):
+                raise ValueError(f"recording number {i} has no valid split hash and is refused")
+            self._by_key.setdefault(key, r)  # a second row with the same key is reported by recordings()
+        self._cache: OrderedDict[str, _Recording] = OrderedDict()
+
+    # -- reader interface --------------------------------------------------------------------------------------
+    def describe(self) -> DatasetInfo:
+        digest = hashlib.sha256()
+        for r in self._rows:
+            digest.update(f"{r.get('split_hash')}|{r.get('recording_hash')}\n".encode())
+        return DatasetInfo(f"dyo_ground_truth_{self._split}", digest.hexdigest()[:16], "loomy", VERSION,
+                           ("camera", "radar", "lidar", "ego"))
+
+    def recordings(self) -> list[RecordingInfo]:
+        out = []
+        for r in self._rows:
+            kind = next((iv.get("task_info") for iv in r.get("intervals") or [] if iv.get("task") == "dyo_ground_truth"), None)
+            gen = next((g for g, s in RADAR_STREAMS if s in (r.get("streams_info") or {})), None)
+            out.append(RecordingInfo(r["split_hash"], kind, gen))
+        return out
+
+    def metadata(self, recording_key: str) -> RecordingMetadata:
+        r = self._by_key[recording_key]
+        weather, mp, ego = r.get("weather") or {}, r.get("map") or {}, r.get("ego") or {}
+        units = mp.get("road_speed_unit") or []
+        fields = {
+            "time_of_day": r.get("time_of_day") or [],
+            "precipitation": weather.get("precipitation") or [],
+            "sky": weather.get("sky") or [],
+            "atmosphere": weather.get("atmospheric_condition") or [],
+            "road_type": mp.get("road_type") or [],
+            "speed_limit_kmh": (mp.get("road_speed_limit") or []) if units and all(u == "km/h" for u in units) else [],
+            "is_tunnel": mp.get("is_tunnel") or [],
+            "is_intersection": mp.get("is_intersection") or [],
+            "is_roundabout": mp.get("is_roundabout") or [],
+        }
+        extra: dict[str, Any] = {
+            "map": {k: _safe(mp[k]) for k in _MAP_KEYS if k in mp},
+            "ego": {k.replace("_lat_", "_lateral_"): _safe(ego[k]) for k in _EGO_KEYS if k in ego},
+        }
+        if mp.get("geo_iso_country_code_alpha2"):
+            extra["country_code"] = _safe(mp["geo_iso_country_code_alpha2"])  # a country is allowed, nothing finer
+        return RecordingMetadata(fields, extra)
+
+    def calibration(self, recording_key: str) -> Calibration:
+        return Calibration(self._load(recording_key).lidar_origin)
+
+    def frames(self, recording_key: str) -> list[FrameInfo]:
+        rec = self._load(recording_key)
+        out = []
+        for i, f in enumerate(rec.frames):
+            offsets: dict[str, float | None] = {
+                "camera": None if f.camera is None else (int(f.camera["timestamp"]) - f.time_ns) / 1e6
+            }
+            for sensor, s in f.samples.items():
+                offsets[sensor] = None if s is None else (int(s["timestamp"]) - f.time_ns) / 1e6
+            n = {s: (pcd.count_points(str(self._cat.datum_path(f.samples[s]["point_cloud"]))) if f.samples[s] else None)
+                 for s in ("radar", "lidar")}
+            out.append(FrameInfo(i, f.time_ns, f.labelled, offsets, self._ego(f.samples["ego"]), n))
+        return out
+
+    def labels(self, recording_key: str, frame_index: int) -> list[LabelBox]:
+        f = self._load(recording_key).frames[frame_index]
+        if f.label is None:
+            return []
+        doc = json.loads(read_bytes(self._cat.datum_path(f.label["annotation"])).decode("utf-8"))
+        o = doc.get("common_world_annotation_object") or {}
+        out: list[LabelBox] = []
+        for kind, key in (("object", "boxes3d"), ("ignore", "ignore_regions")):
+            for n, b in enumerate(o.get(key) or []):
+                box = self._box(b, kind, n)
+                if box is not None:
+                    out.append(box)
+        return out
+
+    def points(self, recording_key: str, frame_index: int, sensor: str) -> PointSet | None:
+        f = self._load(recording_key).frames[frame_index]
+        s = f.samples.get(sensor) if sensor in ("radar", "lidar") else None
+        if s is None:
+            return None
+        cloud = pcd.read_pcd(str(self._cat.datum_path(s["point_cloud"])))
+        if sensor == "lidar":
+            return PointSet({k: cloud.columns[v].astype(np.float64) for k, v in (("x_m", "x"), ("y_m", "y"), ("z_m", "z"))})
+        return PointSet({k: cloud.columns[v].astype(np.float64) for k, v in _RADAR_FIELDS.items()})
+
+    # -- internals ---------------------------------------------------------------------------------------------
+    @staticmethod
+    def _ego(s: dict[str, Any] | None) -> EgoState | None:
+        if s is None:
+            return None
+        v, a, acc = s["ego_velocity"], s["ego_angular_rate"], s["ego_acceleration"]
+        t = s["ego_translation"]
+        return EgoState(math.hypot(v["x"], v["y"]), float(acc["x"]), math.degrees(a["z"]), _quat_matrix(s["ego_rotation"]),
+                        np.array([t["x"], t["y"], t["z"]], dtype=float))
+
+    @staticmethod
+    def _box(b: dict[str, Any], kind: str, n: int) -> LabelBox | None:
+        m = (b.get("iso_vehicle_T_iso_box") or {}).get("internal_matrix")
+        if not m or not b.get("dimensions"):
+            return None
+        vel = b.get("velocity")
+        tid = b.get("per_sequence_track_id")
+        return LabelBox(
+            kind=kind,
+            label_class=b.get("label"),
+            source_class=b.get("source_label"),
+            instance_id=str(b.get("instance_id") or f"{kind}-{n}"),
+            track_id=int(tid) if tid else None,
+            center=(float(m[0][3]), float(m[1][3]), float(m[2][3])),
+            size=tuple(max(abs(float(d)), 0.05) for d in b["dimensions"][:3]),  # type: ignore[arg-type]
+            yaw_rad=math.atan2(float(m[1][0]), float(m[0][0])),
+            velocity=(float(vel[0]), float(vel[1])) if isinstance(vel, list) and len(vel) >= 2 else None,
+            occlusion=b.get("occlusion"),
+            truncation=b.get("truncation"),
+            brake_light=b.get("brake_light_status"),
+            turn_left=b.get("left_turn_signal_appearance"),
+            turn_right=b.get("right_turn_signal_appearance"),
+        )
+
+    def _load(self, key: str) -> _Recording:
+        if key in self._cache:
+            self._cache.move_to_end(key)
+            return self._cache[key]
+        row = self._by_key[key]
+        names = row.get("streams_info") or {}
+        radar = next((s for _, s in RADAR_STREAMS if s in names), None)
+        stream = {n: self._cat.stream(row, n) for n in (LABEL_STREAM, LIDAR_STREAM, ODOMETRY_STREAM, radar) if n and n in names}
+        target = next((t for t in CAMERA_TARGETS if t in names), None)
+        cam_stream = self._cat.stream(row, target) if target else None
+        samples = {n: self._cat.samples(s) for n, s in stream.items() if s}
+        times = {n: np.array([int(x["timestamp"]) for x in v], dtype=np.int64) for n, v in samples.items()}
+        cam = self._cat.samples(cam_stream) if cam_stream else []
+        cam_t = np.array([int(x["timestamp"]) for x in cam], dtype=np.int64)
+
+        def pick(name: str | None, t: int) -> dict[str, Any] | None:
+            i = _nearest(times[name], t, self._window) if name in times else None
+            return None if i is None else samples[name][i]
+
+        frames: list[_Frame] = []
+        label_t = times.get(LABEL_STREAM, np.array([], dtype=np.int64))
+        for t, lab in zip(label_t.tolist(), samples.get(LABEL_STREAM, []), strict=True):
+            ci = _nearest(cam_t, t, self._window)
+            frames.append(_Frame(t, True, None if ci is None else cam[ci], lab, {}))
+        for c in cam:  # camera samples without a label become unlabelled frames
+            t = int(c["timestamp"])
+            if _nearest(label_t, t, self._window) is None:
+                frames.append(_Frame(t, False, c, None, {}))
+        frames.sort(key=lambda f: f.time_ns)
+        for f in frames:
+            f.samples = {"radar": pick(radar, f.time_ns), "lidar": pick(LIDAR_STREAM, f.time_ns),
+                         "ego": pick(ODOMETRY_STREAM, f.time_ns)}
+        lid = stream.get(LIDAR_STREAM) or {}
+        tr = lid.get("rectified_translation") or lid.get("syscal_translation")
+        origin = (float(tr["x"]), float(tr["y"]), float(tr["z"])) if tr else None
+        rec = _Recording(row, frames, origin)
+        self._cache[key] = rec
+        while len(self._cache) > 2:
+            self._cache.popitem(last=False)
+        return rec

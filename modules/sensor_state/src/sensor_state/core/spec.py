@@ -1,0 +1,72 @@
+"""Declarative specs: a fact group and a reader are plain data plus one function."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from sensor_state.core.model import RecordingData
+
+Columns = dict[str, list[Any]]  # column name -> values, None = unknown
+TYPES = ("text", "int", "real", "bool")
+LEVELS = ("recording", "frame", "object", "track")
+TRUST = ("A", "B", "C")  # A: from labels or sensors as they are, B: derived, C: experimental
+
+
+@dataclass(frozen=True)
+class Column:
+    name: str
+    type: str  # text, int, real, bool
+    unit: str  # "" when there is none
+    meaning: str
+    unknown_rule: str  # when the value is empty
+    source: str  # where it comes from (label, odometry, radar, lidar, derived, ...)
+    trust: str = "A"
+    computed: bool = True  # False: written empty, the calculation is not built yet
+
+
+@dataclass(frozen=True)
+class NoParams:
+    """Parameters of a fact group without any."""
+
+
+@dataclass(frozen=True)
+class FactSpec:
+    """One fact group = one table. ``compute(data, inputs, params)`` returns all columns for one recording."""
+
+    name: str
+    version: int
+    level: str
+    description: str
+    columns: tuple[Column, ...]
+    compute: Callable[[RecordingData, Mapping[str, Columns], Any], Columns]
+    needs: tuple[str, ...] = ()  # other fact groups whose rows this one reads
+    params: type = NoParams
+    sensors: tuple[str, ...] = ()  # sensors whose data this group reads (for the manifest and `doctor`)
+
+    @property
+    def key_column(self) -> str:
+        return self.columns[0].name
+
+    def column(self, name: str) -> Column:
+        return next(c for c in self.columns if c.name == name)
+
+
+@dataclass(frozen=True)
+class LinkConfig:
+    """How samples of different sensors are linked to a frame."""
+
+    max_offset_ms: float = 50.0
+
+
+@dataclass(frozen=True)
+class ReaderSpec:
+    """A dataset reader: ``factory(data, params, link)`` returns an object that satisfies ports.DatasetReader."""
+
+    name: str
+    version: str
+    description: str
+    factory: Callable[[str, Any, LinkConfig], Any]
+    params: type = NoParams
+    meta: Mapping[str, str] = field(default_factory=dict)

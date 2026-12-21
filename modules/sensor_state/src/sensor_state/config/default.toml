@@ -1,0 +1,32 @@
+# Packaged defaults of sensor_state. Every key a build uses is listed here; layers above (profile, --config file,
+# --set on the command line) change single values. No paths of any machine belong in this file.
+
+[build]
+reader = ""   # name of the dataset reader, set with --reader or in a profile or file
+facts = []   # empty: every installed fact group (the files in sensor_state/facts and entry points)
+
+[link]
+max_offset_ms = 50.0   # a sensor sample further away than this is not linked to the frame
+
+[reader.loomy]
+split = "train"
+
+[facts.recording]
+unknown_tokens = ["NotSet"]
+
+[facts.object]
+unknown_label_kinds = ["auto"]
+light_values = ["On", "Off"]
+
+[facts.object_radar]
+margin_m = 0.3
+min_points_speed = 2
+
+[facts.object_lidar]
+margin_m = 0.1
+ground_clearance_m = 0.15
+origin_default_m = [1.4, 0.0, 2.0]
+origin_min_z_m = 0.5
+min_ray_range_m = 1.5
+front_gap_m = 0.5
+min_rays = 5

@@ -1,0 +1,102 @@
+"""Fact group `object`: one row per label, ignore regions included (kind='ignore'), nothing removed."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+
+from sensor_state.core import keys
+from sensor_state.core.model import RecordingData
+from sensor_state.core.spec import Columns, FactSpec
+from sensor_state.facts._common import col, iter_objects, object_keys
+
+
+@dataclass(frozen=True)
+class Params:
+    unknown_label_kinds: list[str] = field(default_factory=lambda: ["auto"])  # occlusion is not trusted for these
+    light_values: list[str] = field(default_factory=lambda: ["On", "Off"])  # any other light value is unknown
+
+
+def compute(data: RecordingData, inputs: Mapping[str, Columns], params: Params) -> Columns:
+    names = [c.name for c in SPEC.columns]
+    cols: Columns = {n: [] for n in names}
+    frame_keys = [keys.frame_key(data.recording_key, f.frame_time_ns) for f in data.frames]
+    object_keys_ = object_keys(data)  # stops on duplicates
+    hide_occlusion = data.info.label_kind in params.unknown_label_kinds
+
+    def light(v: str | None) -> str | None:
+        return v if v in params.light_values else None
+
+    for key, (fi, b) in zip(object_keys_, iter_objects(data), strict=True):
+        x, y, z = b.center
+        has_track = b.track_id is not None
+        row = {
+            "object_key": key,
+            "frame_key": frame_keys[fi],
+            "recording_key": data.recording_key,
+            "track_key": keys.track_key(data.recording_key, b.track_id) if has_track and b.kind == "object" else None,
+            "key_source": "track" if has_track else "instance",
+            "kind": b.kind,
+            "class": b.label_class,
+            "source_class": b.source_class,
+            "x_m": x,
+            "y_m": y,
+            "z_m": z,
+            "length_m": b.size[0],
+            "width_m": b.size[1],
+            "height_m": b.size[2],
+            "yaw_deg": math.degrees(b.yaw_rad),
+            "distance_m": math.hypot(x, y),
+            "bearing_deg": math.degrees(math.atan2(y, x)),
+            "label_vx_m_s": b.velocity[0] if b.velocity else None,
+            "label_vy_m_s": b.velocity[1] if b.velocity else None,
+            "label_occlusion": None if hide_occlusion else b.occlusion,
+            "label_truncation": b.truncation,
+            "brake_light": light(b.brake_light),
+            "turn_left": light(b.turn_left),
+            "turn_right": light(b.turn_right),
+        }
+        for n in names:
+            cols[n].append(row[n])
+    return cols
+
+
+_LBL = "label"
+_BOX = "label box, car coordinates at the label time"
+_LIGHT = "On, Off; `Unsure`, `NotSet` and anything else are unknown"
+
+SPEC = FactSpec(
+    name="object",
+    version=1,
+    level="object",
+    description="One row per label box (objects and ignore regions) with its place, size and label attributes.",
+    params=Params,
+    compute=compute,
+    columns=(
+        col("object_key", "text", "", "key (frame, kind, track id or instance id)", "never empty", "derived"),
+        col("frame_key", "text", "", "frame", "never empty", "derived"),
+        col("recording_key", "text", "", "recording", "never empty", "dataset"),
+        col("track_key", "text", "", "track", "no track id, or an ignore region", _LBL),
+        col("key_source", "text", "", "track, instance: which id the object key was made from", "never empty", "derived"),
+        col("kind", "text", "", "object, ignore", "never empty", _LBL),
+        col("class", "text", "", "class of the label set", "label has none", _LBL),
+        col("source_class", "text", "", "original name, e.g. Van", "label has none", _LBL),
+        col("x_m", "real", "m", f"centre forward, {_BOX}", "never empty", _LBL),
+        col("y_m", "real", "m", f"centre left, {_BOX}", "never empty", _LBL),
+        col("z_m", "real", "m", f"centre up, {_BOX}", "never empty", _LBL),
+        col("length_m", "real", "m", "box length", "never empty", _LBL),
+        col("width_m", "real", "m", "box width", "never empty", _LBL),
+        col("height_m", "real", "m", "box height", "never empty", _LBL),
+        col("yaw_deg", "real", "deg", "box heading, -180 to 180, left positive", "never empty", _LBL),
+        col("distance_m", "real", "m", "distance of the centre on the ground", "never empty", "derived"),
+        col("bearing_deg", "real", "deg", "0 = ahead, left positive", "never empty", "derived"),
+        col("label_vx_m_s", "real", "m/s", "speed in the label, forward", "the label has no speed", _LBL),
+        col("label_vy_m_s", "real", "m/s", "speed in the label, left", "the label has no speed", _LBL),
+        col("label_occlusion", "real", "", "0-1", "label has none; always unknown for automatic labels", _LBL, "B"),
+        col("label_truncation", "real", "", "0-1", "label has none", _LBL),
+        col("brake_light", "text", "", _LIGHT, "label says unsure or has none", _LBL),
+        col("turn_left", "text", "", _LIGHT, "label says unsure or has none", _LBL),
+        col("turn_right", "text", "", _LIGHT, "label says unsure or has none", _LBL),
+    ),
+)

@@ -1,0 +1,4 @@
+# Profile for the 1v5r dataset (1 camera, 5 radars). Only what differs from default.toml belongs here.
+# Nothing differs yet: the first real 1v5r build decides (interface open point I-2).
+[profile]
+description = "1v5r dataset"

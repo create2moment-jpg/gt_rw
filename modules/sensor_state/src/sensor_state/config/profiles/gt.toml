@@ -1,0 +1,4 @@
+# Profile for the GT dataset (lidar and cameras). Only what differs from default.toml belongs here.
+# Nothing differs yet.
+[profile]
+description = "GT dataset"
