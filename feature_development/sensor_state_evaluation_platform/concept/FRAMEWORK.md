@@ -70,7 +70,7 @@ Checked by reading today's tables and code in gt_rw; only 1, 2, 3 and 5 were act
 | **P3 Add-on facts** ([STATE_METADATA.md](STATE_METADATA.md)) | a new fact is an extra table with version and source, nothing else is rebuilt | 5-10 |
 | **P4 Rule sets** | many rules in one pass, including all scores for curves; other shapes bring their own distance | 13, 22, 23 |
 | **P5 Derived runs** | a run knows its parent and what was changed: edited predictions, no radar, new training | 14-16, 19, 24 |
-| **P6 Things over time and in pairs** | events and relations as further tables | 11, 12 |
+| **P6 Things over time and in pairs** | events and relations as further tables; first reuse the scenarios of the behaviour team ([METADATA_CATALOGUE.md](METADATA_CATALOGUE.md), section 6) | 11, 12 |
 | **P7 Fair comparison** | like for like, and uncertainty by recording, built in and not optional | 17, 18 |
 | **P8 Questions as files** | the six slots, versioned; run live, saved, or as a gate | all |
 | **P9 Scale** | counting inside the database, not in Python; facts without a model | 20 |

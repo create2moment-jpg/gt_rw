@@ -30,6 +30,9 @@ Each source alone is weak. Metadata knows "rain, night, tunnel" but no object. S
 
 In the local sample brake light and signals are filled for all 105 new-format boxes, but 55 of them say "Unsure" or "NotSet". Filled does not mean known.
 
+Complete list of fields: [METADATA_CATALOGUE.md](METADATA_CATALOGUE.md). It also shows two sources missing in this table: driver and assistance state, and scenarios of the
+behaviour team.
+
 ## 3. The key finding
 **Loomy can already create the per-second scene data, but the object detection tasks do not ask for it.** Only the End2End task lists the stream `SCENE_METADATA`. The tasks DYO
 (1v5r) and DYO_GROUND_TRUTH (GT model) do not (`loomy_usecases/ada/task_stream_specs.py`).

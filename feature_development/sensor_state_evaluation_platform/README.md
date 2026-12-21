@@ -34,6 +34,7 @@ The scope grew from an evaluation platform to a shared **situation library** for
 |---|---|
 | [concept/FRAMEWORK.md](concept/FRAMEWORK.md) | **Main design:** six slots, nine parts, stress test with 24 questions, order |
 | [concept/STATE_METADATA.md](concept/STATE_METADATA.md) | **Foundation:** Loomy metadata joined with the sensor state |
+| [concept/METADATA_CATALOGUE.md](concept/METADATA_CATALOGUE.md) | All metadata found in the code: map, weather, driver, scenarios, labels |
 | [concept/ERROR_BUDGET.md](concept/ERROR_BUDGET.md) | First user of the framework: where 1v5r loses quality and why |
 | [concept/CONCEPT.md](concept/CONCEPT.md) | The idea, block diagrams, traps, stages, open questions |
 | [concept/OPTIMIZER.md](concept/OPTIMIZER.md) | Improvement finder: from a target to the few weak spots worth fixing |
