@@ -6,8 +6,8 @@ import time
 import unittest
 from pathlib import Path
 
-from gtdebug_backend import configs as C
 from gtdebug_backend.ext import launcher as XL
+from gtdebug_backend.integ_ref import configs as C
 from helpers import tmpdir
 
 SOURCE = '''

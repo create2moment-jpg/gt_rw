@@ -18,6 +18,7 @@ from unittest import mock
 from gtdebug_backend import launcher as L
 from gtdebug_backend import launcher_memory as M
 from gtdebug_backend.ext import launcher as XL
+from gtdebug_backend.integ_ref import launch_commands as LC
 from gtdebug_backend.server import App, make_server
 from gtdebug_backend.store import BadRequest, Forbidden, NotFound
 from helpers import WS, tmpdir
@@ -70,8 +71,8 @@ class CatalogAndChecks(unittest.TestCase):
     def test_real_catalog_matches_scripts(self):
         lc = L.Launcher(WS, own_pgid=-1)
         ids = {c["id"] for c in lc.catalog()["commands"]}
-        self.assertEqual(ids, {c.id for c in L.CATALOG})   # every catalog script exists in commands/
-        for c in L.CATALOG:
+        self.assertEqual(ids, {c.id for c in LC.CATALOG})   # every catalog script exists in commands/
+        for c in LC.CATALOG:
             with open(os.path.join(WS, "commands", c.script), encoding="utf-8") as f:
                 src = f.read()
             for p in c.params:
@@ -354,7 +355,7 @@ class Progress(unittest.TestCase):
 class EvalAndSplits(unittest.TestCase):
     def test_radar_frames_knob_is_a_choice_passed_to_the_script(self):
         lc = L.Launcher(WS, own_pgid=-1)
-        p = next(x for x in L._BY_ID["eval_capture"].params if x.name == "EVAL_RADAR_FRAMES")
+        p = next(x for x in LC.BY_ID["eval_capture"].params if x.name == "EVAL_RADAR_FRAMES")
         self.assertEqual((p.kind, p.default, p.advanced, p.choices[0], p.choices[-1], p.labels[0]),
                          ("choice", "", False, "", "12", "model default (6)"))
         self.assertEqual(len(p.choices), 13)
@@ -386,14 +387,14 @@ class EvalAndSplits(unittest.TestCase):
     def test_surround_cameras_param_is_additive_off_by_default_and_passed_to_the_scripts(self):
         lc = L.Launcher(WS, own_pgid=-1)
         ckpt = os.path.join(WS, "commands", "_common.sh")
-        p = next(x for x in L._BY_ID["eval_capture"].params if x.name == "EVAL_SURROUND")
+        p = next(x for x in LC.BY_ID["eval_capture"].params if x.name == "EVAL_SURROUND")
         self.assertEqual((p.kind, p.default, p.when), ("bool", "0", "EVAL_DATA!=scene"))
         _c, _a, env = lc.build("eval_capture", {"EVAL_CHECKPOINT_PATH": ckpt})
         self.assertEqual(env["EVAL_SURROUND"], "")                          # off unless asked for (a bool off is empty; the script tests = 1)
         _c, _a, env = lc.build("eval_capture", {"EVAL_CHECKPOINT_PATH": ckpt, "EVAL_SURROUND": "1"})
         self.assertEqual(env["EVAL_SURROUND"], "1")
         for cid, script in (("sensors_remote", "52_sensors_remote_config.sh"), ("sensors_local", "51_sensors_local_config.sh")):
-            sp = next(x for x in L._BY_ID[cid].params if x.name == "SENSOR_SURROUND")
+            sp = next(x for x in LC.BY_ID[cid].params if x.name == "SENSOR_SURROUND")
             self.assertEqual((sp.kind, sp.default, sp.advanced), ("bool", "0", True))
             _c, _a, env = lc.build(cid, {})
             self.assertEqual(env["SENSOR_SURROUND"], "")
@@ -402,7 +403,7 @@ class EvalAndSplits(unittest.TestCase):
         for cid, script, name, flag in (("sensors_remote", "52_sensors_remote_config.sh", "SENSOR_LIDAR", "--with-lidar"),
                                         ("sensors_local", "51_sensors_local_config.sh", "SENSOR_LIDAR", "--with-lidar"),
                                         ("sensors_stdlib", "50_sensors_local_stdlib.sh", "STDLIB_LIDAR", "--with-lidar")):
-            lp = next(x for x in L._BY_ID[cid].params if x.name == name)
+            lp = next(x for x in LC.BY_ID[cid].params if x.name == name)
             self.assertEqual((lp.kind, lp.default, lp.label), ("bool", "0", "Load reference lidar"))   # off by default
             _c, _a, env = lc.build(cid, {})
             self.assertEqual(env[name], "")
@@ -427,7 +428,7 @@ class EvalAndSplits(unittest.TestCase):
                 lc.build("eval_capture", {"EVAL_CHECKPOINT_PATH": ckpt, "EVAL_FRAMES": bad})
         with self.assertRaises(BadRequest):                                 # only EVAL_FRAMES takes -1
             lc.build("eval_capture", {"EVAL_CHECKPOINT_PATH": ckpt, "EVAL_WORKERS": "-1"})
-        live_cmds = [c for c in L.CATALOG if c.id != "eval_capture" and any(p.name == "EVAL_FRAMES" for p in c.params)]
+        live_cmds = [c for c in LC.CATALOG if c.id != "eval_capture" and any(p.name == "EVAL_FRAMES" for p in c.params)]
         self.assertTrue(live_cmds)                                               # the live server form has the same param
         live = live_cmds[0]
         with self.assertRaises(BadRequest):                                      # ... but -1 (all frames) is for the eval capture only
@@ -436,9 +437,9 @@ class EvalAndSplits(unittest.TestCase):
             lc.build(live.id, {"EVAL_FRAMES": "0", **({"EVAL_CHECKPOINT_PATH": ckpt} if any(p.name == "EVAL_CHECKPOINT_PATH" for p in live.params) else {})})
         _c, _a, env = lc.build("eval_capture", {"EVAL_CHECKPOINT_PATH": ckpt, "EVAL_FRAMES": "0"})
         self.assertEqual(env["EVAL_FRAMES"], "0")                                # 0 stays 0 frames, as before
-        fp = next(x for x in L._BY_ID["eval_capture"].params if x.name == "EVAL_FRAMES")
+        fp = next(x for x in LC.BY_ID["eval_capture"].params if x.name == "EVAL_FRAMES")
         self.assertIn("-1 = all frames", fp.help)
-        a = next(x for x in L._BY_ID["eval_capture"].params if x.name == "EVAL_AEB_REPORT")
+        a = next(x for x in LC.BY_ID["eval_capture"].params if x.name == "EVAL_AEB_REPORT")
         self.assertEqual((a.kind, a.default, a.label), ("bool", "1", "AEB report after the capture"))   # on by default
         _c, _a, env = lc.build("eval_capture", {"EVAL_CHECKPOINT_PATH": ckpt})
         self.assertEqual(env["EVAL_AEB_REPORT"], "1")
@@ -456,8 +457,8 @@ class EvalAndSplits(unittest.TestCase):
         for cid, shuf, seed, script in (("eval_capture", "EVAL_SHUFFLE", "EVAL_SEED", "25_eval_capture.sh"),
                                         ("sensors_remote", "SENSOR_SHUFFLE", "SENSOR_SEED", "52_sensors_remote_config.sh"),
                                         ("sensors_local", "SENSOR_SHUFFLE", "SENSOR_SEED", "51_sensors_local_config.sh")):
-            ps = next(x for x in L._BY_ID[cid].params if x.name == shuf)
-            pd = next(x for x in L._BY_ID[cid].params if x.name == seed)
+            ps = next(x for x in LC.BY_ID[cid].params if x.name == shuf)
+            pd = next(x for x in LC.BY_ID[cid].params if x.name == seed)
             want = ("Shuffle recordings (variety)", "Seed") if cid == "eval_capture" else ("Loomy shuffle", "Loomy seed")
             self.assertEqual((ps.kind, ps.default, ps.label), ("choice", "none", want[0]))
             self.assertEqual((pd.kind, pd.default, pd.label), ("int", "", want[1]))
@@ -479,7 +480,7 @@ class EvalAndSplits(unittest.TestCase):
                 body = f.read()
             self.assertIn("--loomy-shuffle", body)
             self.assertIn("--loomy-seed", body)
-        self.assertEqual(next(x for x in L._BY_ID["eval_capture"].params if x.name == "EVAL_SHUFFLE").choices, ("none", "recording"))
+        self.assertEqual(next(x for x in LC.BY_ID["eval_capture"].params if x.name == "EVAL_SHUFFLE").choices, ("none", "recording"))
         with open(os.path.join(WS, "commands", "25_eval_capture.sh"), encoding="utf-8") as f:
             self.assertIn('--scene-shuffle-seed "$EVAL_SEED"', f.read())        # a .scene YAML list shuffles too
 
@@ -498,12 +499,12 @@ class EvalAndSplits(unittest.TestCase):
         self.assertEqual((c.opens, argv), ("detections", []))
         self.assertEqual((env["EVAL_LEVEL"], env["EVAL_DATA"], env["SPLIT_SHA"], env["EVAL_SEQUENCES"]),
                          ("explain", "remote", "abcdef1", "2"))
-        ids = [x.id for x in L.CATALOG if any(p.name == "SPLIT_SHA" for p in x.params)]
+        ids = [x.id for x in LC.CATALOG if any(p.name == "SPLIT_SHA" for p in x.params)]
         self.assertEqual(set(ids), {"sensors_remote", "sensors_local", "data_checks", "eval_capture", "mirror_split", "live_server",
                                     "quick_trifocal_remote", "quick_trifocal_local", "full_trifocal_remote",
                                     "stage_rerun", "quick_gt_testdata", "full_gt_remote", "validate"})
         for cid in ids:   # every script that offers SPLIT_SHA passes it on
-            with open(os.path.join(WS, "commands", L._BY_ID[cid].script), encoding="utf-8") as f:
+            with open(os.path.join(WS, "commands", LC.BY_ID[cid].script), encoding="utf-8") as f:
                 self.assertIn("SPLIT_SHA", f.read(), cid)
 
     def test_compute_defaults_come_from_settings_when_changed(self):
@@ -758,7 +759,7 @@ class DataSource(unittest.TestCase):
     @unittest.skipUnless(POSIX, "runs a script with sh")
     def test_lookup_runs_in_background_and_form_values_win(self):
         root = fake_workspace('export LOCAL_DATA_ROOT="/from/env_local"\nexport DS_CONFIG="from_env"\n')
-        with open(os.path.join(root, "commands", L.DATA_SOURCE_SCRIPT), "w", newline="\n") as f:
+        with open(os.path.join(root, "commands", LC.DATA_SOURCE_SCRIPT), "w", newline="\n") as f:
             f.write('. "$(dirname "$0")/_common.sh"\n'
                     'echo "GTDEBUG_DATA_SOURCE {\\"config\\": \\"$DS_CONFIG\\", \\"root\\": \\"$LOCAL_DATA_ROOT\\", '
                     '\\"sha\\": \\"$SPLIT_SHA\\"}"\n')
@@ -781,13 +782,13 @@ class DataSource(unittest.TestCase):
         self.assertEqual(lc._ds["k"]["state"], "error")
 
 
-CFG = L.CONFIGS[0]
+CFG = LC.CONFIGS[0]
 
 
 def setups_workspace() -> tuple[str, str, str]:
     """A workspace with every catalog script, a fake checkpoint file and a data folder (all under tmpdir)."""
     ws = fake_workspace()
-    for c in L.CATALOG:
+    for c in LC.CATALOG:
         shutil.copy(os.path.join(WS, "commands", c.script), os.path.join(ws, "commands"))
     ck = os.path.join(ws, "models", "exp1", "checkpoints", "a.ckpt")
     os.makedirs(os.path.dirname(ck))
@@ -808,7 +809,7 @@ def start_record(lc: L.Launcher, cid: str, values: dict[str, str]) -> dict[str, 
 class RecentSetups(unittest.TestCase):
     def test_roles_are_tagged_on_every_visible_command(self):
         roles = set(L.SETUP_ROLES)
-        for c in L.CATALOG:
+        for c in LC.CATALOG:
             seen = [p.role for p in c.params if p.role]
             self.assertEqual(len(seen), len(set(seen)), f"{c.id}: a role twice")
             self.assertTrue(set(seen) <= roles, c.id)
@@ -823,7 +824,7 @@ class RecentSetups(unittest.TestCase):
                     self.assertEqual(p.role, "source", f"{c.id}.{p.name}")
                 if p.kind == "sha":
                     self.assertEqual(p.role, "split_sha", f"{c.id}.{p.name}")
-        self.assertEqual(set(L.FIXED_SOURCE) - {c.id for c in L.CATALOG}, set())
+        self.assertEqual(set(LC.FIXED_SOURCE) - {c.id for c in LC.CATALOG}, set())
 
     def test_evaluate_records_absolute_checkpoint_and_local_root_only_for_local(self):
         ws, ck, root = setups_workspace()
@@ -852,9 +853,9 @@ class RecentSetups(unittest.TestCase):
         mem = lc.form_memory()
         self.assertEqual({(s["checkpoint"], s["checkpoint_role"]) for s in mem["setups"]}, {("", True), ("", False)})
         by_cmd = {s["commands"][0]: s for s in mem["setups"]}
-        _fits, _why, applies = L.setup_fit(L._BY_ID["eval_capture"], by_cmd["sensors_remote"])
+        _fits, _why, applies = L.setup_fit(LC.BY_ID["eval_capture"], by_cmd["sensors_remote"])
         self.assertNotIn("checkpoint", applies)
-        _fits, _why, applies = L.setup_fit(L._BY_ID["validate"], by_cmd["eval_capture"])
+        _fits, _why, applies = L.setup_fit(LC.BY_ID["validate"], by_cmd["eval_capture"])
         self.assertIn("checkpoint", applies)
         before = M.load(os.path.join(lc.runs_root(), "_launcher", L.FORM_MEMORY))
         with mock.patch("builtins.open", side_effect=PermissionError("denied")):
@@ -1027,16 +1028,16 @@ class DefaultSetupTests(unittest.TestCase):
     """1v5r trifocal is the default of every form; mono 1v5r and the lidar GT config stay selectable."""
 
     def test_default_and_choices(self):
-        self.assertEqual(L.CONFIGS[0], "sparse_detection_temporal_1v5r_loomy_trifocal")
-        self.assertIn("sparse_detection_temporal_1v5r_loomy", L.CONFIGS)
-        self.assertIn("sparse_detection_temporal_ground_truth_loomy", L.CONFIGS)
-        for c in L.CATALOG:
+        self.assertEqual(LC.CONFIGS[0], "sparse_detection_temporal_1v5r_loomy_trifocal")
+        self.assertIn("sparse_detection_temporal_1v5r_loomy", LC.CONFIGS)
+        self.assertIn("sparse_detection_temporal_ground_truth_loomy", LC.CONFIGS)
+        for c in LC.CATALOG:
             for p in c.params:
                 if p.kind == "config":
-                    self.assertEqual(p.default, L.CONFIGS[0], f"{c.id}.{p.name}")
-                    self.assertEqual(p.choices, L.CONFIGS)
+                    self.assertEqual(p.default, LC.CONFIGS[0], f"{c.id}.{p.name}")
+                    self.assertEqual(p.choices, LC.CONFIGS)
 
     def test_gt_presets_stay(self):
-        presets = [p for c in L.CATALOG for p in c.params if p.kind == "preset"]
+        presets = [p for c in LC.CATALOG for p in c.params if p.kind == "preset"]
         self.assertTrue(any("gt_local_testdata" in p.choices for p in presets))
-        self.assertTrue(any(c.script == "30_quick_gt_local_testdata.sh" for c in L.CATALOG))
+        self.assertTrue(any(c.script == "30_quick_gt_local_testdata.sh" for c in LC.CATALOG))

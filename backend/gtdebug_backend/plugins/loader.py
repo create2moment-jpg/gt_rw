@@ -196,7 +196,8 @@ class PluginRegistry:
             if p.manifest is None:
                 continue
             m = p.manifest
-            claims = [("plugin id", m.id), *(("route", r) for r in m.routes), *(("tab", t.id) for t in m.tabs)]
+            claims = [("plugin id", m.id), *(("route", r) for r in m.routes), *(("data", d) for d in m.data),
+                      *(("tab", t.id) for t in m.tabs)]
             p.problems += [f"{c[0]} {c[1]!r} already belongs to {owner[c]}" for c in claims if c in owner]
             if not p.problems:
                 owner.update(dict.fromkeys(claims, f"{m.id} ({p.origin})"))
@@ -330,6 +331,15 @@ class PluginRegistry:
                 out.setdefault(name, {"name": name, "plugin": p.id, "loaded": mod is not None,
                                       "description": str(getattr(mod, "DESCRIPTION", "")), "error": error})
         return list(out.values())
+
+    # ------------------------------------------------------------------------------------------ data
+    def data_module(self, name: str) -> ModuleType | None:
+        """The module a switched-on plugin offers under ``[provides.data] <name>``: how a kernel feature reads what an
+        integration contributes without importing it. None when no plugin offers it, it is off, or it fails to import."""
+        for p in self.enabled():
+            if p.manifest is not None and name in p.manifest.data:
+                return self.load_module(p, p.manifest.data[name])
+        return None
 
     # ------------------------------------------------------------------------------------------ targets
     def load_module(self, plugin: Plugin, module: str) -> ModuleType | None:

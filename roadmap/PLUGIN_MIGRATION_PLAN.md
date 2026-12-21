@@ -220,16 +220,25 @@ unless the card says so.
 
 ## Phase 6: move supplier knowledge out of the core
 
-### P6.1 Backend supplier constants to `integ.ref` contributions · Copilot + review
+### P6.1 Backend supplier constants to `integ.ref` contributions · Copilot + review · ✅ done (backend part)
 - `configs.py` (config registry parsing), `launcher.py` command table and `CONFIGS`/`_TESTDATA`, `radar_scans/params.py`
   constants, `sensors/fields.py` radar names, `fov.py` camera names, `training_logs/profiles.py`, `resources/sources.py`
   Loomy kinds: each becomes data or a provider contributed by `integ.ref`; the core keeps the mechanism.
 - `adapters/loomy_direct` (the Loomy reader) moves to `integ.ref` too.
 - Acceptance: supplier scan clean for `backend/gtdebug_backend` except `integ_ref/`; enforce it in `check.py`.
+- Done: package `backend/gtdebug_backend/integ_ref/`, reached by name only: manifest `[provides.data]` + `plugins.registry().data_module()`
+  (a layer test fails when the core imports it). Moved: `configs.py`, `training_logs/profiles.py`, `namespaces/integ_ref.py`, the
+  `loomy_runtime` source kind, launcher `CONFIGS` / `_TESTDATA` (with the P6.2 table). Enforced by `tests/backend/test_supplier_names.py`
+  (per-file `ALLOWED` with reason and removing card; stale entries fail) instead of a `check.py` flag. Not moved: `radar_scans/params.py`,
+  `sensors/fields.py`, `fov.py` hold physical model constants, only comments named the supplier (reworded; moving them would touch zone 1 and
+  persistent content keys). `adapters/loomy_direct` stays for P7.1.
 
-### P6.2 Launcher: kernel runner + integration command catalogue · Opus (zone 2)
+### P6.2 Launcher: kernel runner + integration command catalogue · Opus (zone 2) · ✅ done
 - The safe process runner, gates and form memory stay kernel; the command table (`commands/*.sh`, `Param` lists)
   becomes `integ.ref` data. All launcher isolation tests pass unchanged.
+- Done: `integ_ref/launch_commands.py` (`CATALOG`, `BY_ID`, `FIXED_SOURCE`, `SOURCE_NAMES`, validation bundle names, data-source script,
+  `PARAM_SETTINGS`, `VALUE_CHECKS` for the radar filter kind). `launcher.py` reads it through `commands_data()`; no table = nothing can be
+  started. No gate changed. Test assertions unchanged, only import paths (`L.CATALOG` -> `LC.CATALOG`).
 
 ### P6.4 One process runner · Opus (zone 2)
 - The launcher's runner becomes the kernel's shared runner; `ext/update.py`, `hardware/detect.py`, `hardware/live.py`,

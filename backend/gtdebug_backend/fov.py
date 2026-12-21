@@ -1,7 +1,7 @@
 """Metric FOV sectors (``manifest.model.fov_metric_ranges_deg``) and the camera-count aware FOV-border rule.
 
 The reference evaluates detections per sector: ``sparse_detection.fov_metric_ranges_deg = {"fc1": [-55.8, 55.8],
-"radar-only": [55.8, -55.8]}`` (1v5r: ``sparse_detection_temporal_1v5r/model.py:400-403``). A sector ``[from, to]`` is
+"radar-only": [55.8, -55.8]}`` (1v5r: the reference model file, lines 400-403). A sector ``[from, to]`` is
 swept counter-clockwise from ``from`` to ``to`` over the azimuth ``atan2(y, x)`` (x forward, y left, degrees), edges
 inclusive, exactly as ``detection_metric._centers_in_fov`` does; ``[55.8, -55.8]`` is therefore the whole rear arc.
 

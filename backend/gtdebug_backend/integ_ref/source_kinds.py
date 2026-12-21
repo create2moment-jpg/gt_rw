@@ -1,0 +1,15 @@
+"""Source kinds of the reference integration (read by ``resources.sources.make_source``): ``SOURCE_KINDS[kind](name, cfg)``."""
+from __future__ import annotations
+
+from typing import Any
+
+from ..resources.sources import RemoteSourceStub
+
+
+class LoomyRuntimeStub(RemoteSourceStub):
+    def needs(self) -> list[str]:
+        return ["the Loomy runtime lives in the model environment (pyarrow, deltalake, azure SDKs; decision 0001): run "
+                "adapters/capture (run_capture / --no-model) there; its bundles land in the cache's bundles namespace"]
+
+
+SOURCE_KINDS: dict[str, Any] = {"loomy_runtime": LoomyRuntimeStub}

@@ -1,8 +1,8 @@
-"""Field catalogue: raw point fields as the Loomy loaders / PCDs name them, aliases, derived quantities.
+"""Field catalogue: raw point fields as the dataset loaders / PCDs name them, aliases, derived quantities.
 
 Raw names follow the PCD headers of the test dataset (radar: ``x y z radial_velocity_over_ground rcs delta_t
 device_role device_model radial_velocity signal_to_noise_ratio ...``; lidar: ``x y z intensity timestamp``) and
-``RADAR_FEATURES_TO_LOAD`` / ``LIDAR_FEATURES_TO_LOAD`` (xtorch_common/datasets/alliance/definitions.py:60-68).
+``RADAR_FEATURES_TO_LOAD`` / ``LIDAR_FEATURES_TO_LOAD`` (reference ``alliance/definitions.py:60-68``).
 The catalogue only supplies units and descriptions when a manifest omits them; the manifest always wins.
 """
 from __future__ import annotations
@@ -21,7 +21,7 @@ KNOWN_FIELDS: dict[str, dict] = {
     "device_model": {"unit": "id", "description": "radar generation (latency lookup only)"},
     "intensity": {"unit": "0..255", "description": "lidar calibrated reflectivity (Velodyne: 0-100 diffuse, 101-255 "
                   "retro-reflective, inference); lidar.md 1, 3.8"},
-    "timestamp": {"unit": "ns", "description": "lidar per-point timestamp (PCD; not loaded by the Loomy loader)"},
+    "timestamp": {"unit": "ns", "description": "lidar per-point timestamp (PCD; not loaded by the dataset loader)"},
     "azimuth_angle_quality": {"unit": "?", "description": "radar quality flag (semantics unknown, radar.md 3.14)"},
     "elevation_angle_quality": {"unit": "?", "description": "radar quality flag (semantics unknown, radar.md 3.14)"},
     "radial_distance_and_velocity_quality": {"unit": "?", "description": "radar quality flag (radar.md 3.14)"},

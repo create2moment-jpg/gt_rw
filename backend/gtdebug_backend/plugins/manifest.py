@@ -23,6 +23,9 @@ the file. Unknown keys are problems too (a typo must not silently drop a contrib
     [provides.routes]              # /api/x/<name> -> extension module (contract: ext/__init__.py)
     example = "gtwb_example.http"
 
+    [provides.data]                # name -> module a kernel feature reads by name (plugins.registry().data_module)
+    example = "gtwb_example.catalog"
+
     [[provides.tabs]]
     id = "example"
     label = "Example"
@@ -86,6 +89,7 @@ class Manifest:
     requires_capabilities: tuple[str, ...] = ()
     capabilities: tuple[str, ...] = ()
     routes: Mapping[str, str] = field(default_factory=dict)     # name -> module
+    data: Mapping[str, str] = field(default_factory=dict)       # name -> module read by a kernel feature
     settings: tuple[str, ...] = ()                              # module:attr
     jobs: tuple[str, ...] = ()
     schemas: tuple[str, ...] = ()
@@ -93,7 +97,7 @@ class Manifest:
 
     def modules(self) -> list[str]:
         """Every module a target names (existence check of the loader)."""
-        return [*self.routes.values(), *(t.partition(":")[0] for t in (*self.settings, *self.jobs, *self.schemas))]
+        return [*self.routes.values(), *self.data.values(), *(t.partition(":")[0] for t in (*self.settings, *self.jobs, *self.schemas))]
 
 
 def api_matches(spec: str, version: tuple[int, int]) -> bool:
@@ -217,7 +221,7 @@ def parse(data: bytes, package: str, api_version: tuple[int, int], builtin: bool
     r.unknown(doc, {"plugin", "requires", "provides"}, "plugin.toml")
     p = r.table(doc, "plugin", {"id", "kind", "version", "api", "description", *(("required",) if builtin else ())})
     req = r.table(doc, "requires", {"plugins", "capabilities"})
-    prov = r.table(doc, "provides", {"capabilities", "settings", "jobs", "schemas", "routes", "tabs"})
+    prov = r.table(doc, "provides", {"capabilities", "settings", "jobs", "schemas", "routes", "data", "tabs"})
     kind = r.text(p, "kind", "[plugin]")
     if kind and kind not in KINDS:
         r.bad(f"[plugin].kind: {kind!r} is not one of {', '.join(KINDS)}")
@@ -238,6 +242,13 @@ def parse(data: bytes, package: str, api_version: tuple[int, int], builtin: bool
     for name in routes:
         if not NAME_RE.fullmatch(name):
             r.bad(f"[provides.routes]: route name {name!r} does not match {NAME_RE.pattern}")
+    provided = prov.get("data", {})
+    if not isinstance(provided, dict):
+        r.bad("[provides.data]: expected a table of name = \"module\"")
+        provided = {}
+    for name in provided:
+        if not NAME_RE.fullmatch(name):
+            r.bad(f"[provides.data]: name {name!r} does not match {NAME_RE.pattern}")
     m = Manifest(
         id=r.text(p, "id", "[plugin]", ID_RE), kind=kind, version=r.text(p, "version", "[plugin]", VERSION_RE), api=api,
         description=r.text(p, "description", "[plugin]"), required=required is True,
@@ -245,6 +256,7 @@ def parse(data: bytes, package: str, api_version: tuple[int, int], builtin: bool
         requires_capabilities=r.names(req, "capabilities", "[requires]", NAME_RE),
         capabilities=r.names(prov, "capabilities", "[provides]", NAME_RE),
         routes={n: r.module(v, f"[provides.routes].{n}") for n, v in routes.items()},
+        data={n: r.module(v, f"[provides.data].{n}") for n, v in provided.items()},
         settings=r.targets(prov, "settings"), jobs=r.targets(prov, "jobs"), schemas=r.targets(prov, "schemas"),
         tabs=r.tabs(prov.get("tabs", [])))
     if m.id and m.id in m.requires_plugins:

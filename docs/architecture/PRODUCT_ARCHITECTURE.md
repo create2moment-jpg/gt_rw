@@ -28,10 +28,10 @@ Two inventories of the code base (read-only, grep-based) found:
 
 | Leak | Where | Kind |
 |---|---|---|
-| Supplier config registry parsed by AST, fallback config names | `configs.py:23-26`, `launcher.py:117,252`, `config/validation.toml` | supplier |
+| Supplier config registry parsed by AST, fallback config names | `integ_ref/configs.py`, `integ_ref/launch_commands.py`, `config/validation.toml` | supplier |
 | Radar constants mirrored from the supplier (window, frames, gen7, latency table, column order) | `radar_scans/params.py:19-30`, `sensors/fields.py`, `sensors/health.py:49` | supplier |
 | Camera model port (deformed cylinder), 1v5r camera names | `geometry.py:11,55`, `fov.py:4,68`, `core/geometry.js`, `cameraDock_logic.js` | supplier + sensor |
-| Loss-weight profiles `gt` / `1v5r` | `training_logs/profiles.py` | supplier |
+| Loss-weight profiles `gt` / `1v5r` | `integ_ref/training_profiles.py` | supplier |
 | Loomy / Azure source kinds | `resources/sources.py:182,208`, `resources/disk.py:564` | supplier |
 | Class lists | `aeb/params.py:65-66`, `negative_effects/scan.py:25` | task / dataset |
 | Sparse-query fields required by the store | `store.py:298-305` → `profile.py` | model family |

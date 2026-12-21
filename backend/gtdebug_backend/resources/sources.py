@@ -1,16 +1,16 @@
 """L0 source adapters and the read-through into the L1 disk cache (W24 §3).
 
 Adapters (``make_source``):
-  local     a local folder (e.g. the Loomy test data)                       implemented
+  local     a local folder (e.g. the test data)                              implemented
   mounted   a mounted share (NFS / SMB / sshfs / blobfuse mount point)      implemented (as local, marked slow)
   remote    azure_blob / adls / https / s3                                  documented stub: ``SourceNotConfigured``
-  loomy_runtime                                                             documented stub (runs in the model env)
+  other     kinds an integration plugin adds (``[provides.data] source_kinds``)
 
-Owner decision 2026-11-30: the production remote Loomy base path is Azure Blob over HTTPS, and **Loomy does the
+Owner decision 2026-11-30: the production remote base path is Azure Blob over HTTPS, and **the data loader does the
 loading (auth included) during eval**; the capture adapter writes bundles straight into the cache root's
 ``bundles`` namespace. Direct Azure access by this tool is intentionally not implemented (no Azure library).
 
-:class:`CachedSource` reads a source through the cache: a file whose name is a Loomy datum digest
+:class:`CachedSource` reads a source through the cache: a file whose name is a dataset datum digest
 (``data_lake/<sha256>.<ext>``) is keyed by that digest and verified (digest = sha256 of the content, checked on all
 358 test-data files); other files are keyed by (source, path) and, unless immutable (Delta commits, parquet parts,
 data_lake files), by (size, mtime) too. Directory listings and stats are cached with a TTL (``listing_ttl_s``;
@@ -74,7 +74,7 @@ def clean_rel(rel: str) -> str:
 
 
 def _long(p: str) -> str:
-    """Windows MAX_PATH prefix (Loomy table folders carry 64-hex suffixes); identity on POSIX."""
+    """Windows MAX_PATH prefix (dataset table folders carry 64-hex suffixes); identity on POSIX."""
     if os.name == "nt" and not p.startswith("\\\\?\\"):  # pragma: no cover - Windows only
         p = os.path.abspath(p)
         return "\\\\?\\UNC\\" + p[2:] if p.startswith("\\\\") else "\\\\?\\" + p
@@ -168,7 +168,7 @@ class _CountingReader:
 
 
 class RemoteSourceStub:
-    """Documented stub for remote kinds. Remote data arrives via Loomy during eval (the capture writes bundles into
+    """Documented stub for remote kinds. Remote data arrives via the data loader during eval (the capture writes bundles into
     the cache); direct Azure access is intentionally not implemented."""
 
     def __init__(self, name: str, kind: str, cfg: dict) -> None:
@@ -179,7 +179,7 @@ class RemoteSourceStub:
 
     def needs(self) -> list[str]:
         if self.kind in ("azure_blob", "adls", "https"):
-            return ["intentionally not implemented: remote Loomy data arrives via Loomy during eval (adapters/capture "
+            return ["intentionally not implemented: remote data arrives via the data loader during eval (adapters/capture "
                     "writes bundles into the cache root's bundles namespace)",
                     "a direct adapter would need: azure-storage-blob (or azure-storage-file-datalake) + azure-identity "
                     "(DefaultAzureCredential / managed identity / SAS token), the account URL "
@@ -200,12 +200,6 @@ class RemoteSourceStub:
     def describe(self) -> dict:
         return {"name": self.name, "kind": self.kind, "configured": False, "needs": self.needs(),
                 "base_path": self.cfg.get("base_path")}
-
-
-class LoomyRuntimeStub(RemoteSourceStub):
-    def needs(self) -> list[str]:
-        return ["the Loomy runtime lives in the model environment (pyarrow, deltalake, azure SDKs; decision 0001): run "
-                "adapters/capture (run_capture / --no-model) there; its bundles land in the cache's bundles namespace"]
 
 
 class SimulatedRemote:
@@ -269,9 +263,10 @@ def make_source(name: str, cfg: dict) -> Any:
         return LocalSource(name, _base_path(cfg))
     if kind == "mounted":
         return MountedSource(name, _base_path(cfg))
-    if kind == "loomy_runtime":
-        return LoomyRuntimeStub(name, kind, cfg)
-    return RemoteSourceStub(name, kind, cfg)
+    from ..plugins import registry
+    provider = registry().data_module("source_kinds")      # kinds an integration adds (``SOURCE_KINDS``)
+    extra = getattr(provider, "SOURCE_KINDS", {}).get(kind)
+    return extra(name, kind, cfg) if extra is not None else RemoteSourceStub(name, kind, cfg)
 
 
 # ================================================================================================ read-through

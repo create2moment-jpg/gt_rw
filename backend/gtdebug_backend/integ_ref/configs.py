@@ -25,13 +25,13 @@ MAX_BYTES = 4 * 1024 * 1024
 # fallback when the registry cannot be read (the configs the scripts default to)
 FALLBACK = ("sparse_detection_temporal_1v5r_loomy_trifocal", "sparse_detection_temporal_ground_truth_loomy")
 
-SETTINGS: list[dict] = [   # W25 declaration (named in builtin_plugins/integ.launcher.toml)
+SETTINGS: list[dict] = [   # W25 declaration (named in builtin_plugins/integ.ref.toml)
     {"key": "configs.collection_path", "locked": True, "type": "str", "default": "", "group": "model",
      "label": "Config registry file",
      "description": "config_collection.py whose registry names fill every Config picker (Run Control). Empty = "
                     "<reference>/" + DEFAULT_REL.replace(os.sep, "/") + ". Read with the Python parser only: "
                     "nothing is imported, the reference is not changed.",
-     "owner": "backend/gtdebug_backend/configs.py"},
+     "owner": "backend/gtdebug_backend/integ_ref/configs.py"},
     {"key": "configs.favorites", "locked": True, "type": "list", "items": "str", "default": [], "group": "model",
      "label": "My configs",
      "description": "Configs you use often: shown first in every Config picker (Run Control). Add or remove one with "
@@ -40,7 +40,7 @@ SETTINGS: list[dict] = [   # W25 declaration (named in builtin_plugins/integ.lau
     {"key": "configs.show_deprecated", "type": "bool", "default": False, "group": "model",
      "label": "Show deprecated configs",
      "description": "List configs whose builder is deprecated_config_marker(...) (they fail when built).",
-     "owner": "backend/gtdebug_backend/configs.py"},
+     "owner": "backend/gtdebug_backend/integ_ref/configs.py"},
 ]
 
 MAX_FILES = 8
@@ -54,7 +54,7 @@ def _registered() -> Any:
     global _managed
     if _managed is None:
         try:
-            from .resources.registry import MappingCache
+            from ..resources.registry import MappingCache
             _managed = MappingCache("configs.registry", _cache, max_items=MAX_FILES, lock=_lock)
         except Exception:   # registry unavailable (scripts): the cache still works, bounded by MAX_FILES
             _managed = False
@@ -209,7 +209,7 @@ def discover(path: str | None) -> dict[str, Any]:
 
 def _settings_get(key: str, default: Any) -> Any:
     try:
-        from .settings.registry import get
+        from ..settings.registry import get
         return get(key, default)
     except Exception:   # settings not initialised (tests, scripts): built-in default
         return default
@@ -236,7 +236,7 @@ def candidates(setting: str | None, reference: str | None, workspace: str | None
 
 def for_app(app: Any = None) -> dict[str, Any]:
     """The configs as the pickers use them: the first existing candidate file, deprecated ones filtered."""
-    from .resources.config import reference_root
+    from ..resources.config import reference_root
 
     ws = getattr(app, "workspace_root", None)
     try:

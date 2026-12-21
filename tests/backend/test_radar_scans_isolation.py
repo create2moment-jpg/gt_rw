@@ -15,7 +15,7 @@ PKG = os.path.join(BACKEND, "radar_scans")
 FRONT = os.path.join(WS, "frontend", "js", "tabs", "ext")
 # modules that may import the package
 ALLOWED_IMPORTERS = {"sensors/derived.py", "sensors/stats.py", "det3d_track_history.py", "radar_attrs/features.py",
-                     "launcher.py"}   # launcher: the GUI check of the radar point filter rules (point_filter only)
+                     "integ_ref/launch_commands.py"}   # command table: the GUI check of the radar point filter rules (point_filter only)
 # modules that may MENTION it (the importers, the settings registry and the persistent-producer code lists that name it as a string)
 ALLOWED_MENTIONS = ALLOWED_IMPORTERS | {"settings/registry.py", "radar_attrs/job.py"}
 PKG_FILES = {"__init__.py", "kernel.py", "params.py", "boxes.py", "settings.py", "point_filter.py"}

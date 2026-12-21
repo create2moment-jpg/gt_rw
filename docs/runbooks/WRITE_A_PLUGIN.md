@@ -63,6 +63,8 @@ API with `api = ">=1.1,<2"`. A problem your check reports refuses the run; a cra
 You cannot claim a field another namespace covers. Switching the plugin on or off reaches runs opened after that; restart the workbench
 for runs already open.
 
+Data for a kernel feature (plugin API 1.1): `[provides.data] <name> = "package.module"` names a module the kernel reads with `plugins.registry().data_module(<name>)` (first plugin that is on wins). The core never imports the module; `integ.ref` uses it for its config registry, loss profiles, source kinds and the Run Control command table.
+
 Optional: `needs = [...]` on a tab dims it for runs that lack something. Values: `temporal_memory`, `self_attention`,
 `slot_groups`. The tab still opens, so it should handle such a run itself.
 

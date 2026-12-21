@@ -61,7 +61,7 @@ def test_settings_and_jobs_come_from_the_manifests_without_errors():
     """Exactly the modules and kinds of the hand-kept lists the manifests replaced (DECLARING_MODULES, PROVIDERS)."""
     rows = [p.manifest for p in plugins.registry().plugins() if p.origin == "builtin" and p.manifest]
     assert sorted(t for m in rows for t in m.settings) == sorted(f"gtdebug_backend.{m}:SETTINGS" for m in (
-        "ext.insights", "analysis", "diagnostics.timing", "sensors.health", "configs", "launcher", "radar_attrs.settings",
+        "ext.insights", "analysis", "diagnostics.timing", "sensors.health", "integ_ref.configs", "launcher", "radar_attrs.settings",
         "negative_effects.settings", "mf_bridge.settings", "storage.settings", "radar_scans.settings", "refpoints.settings",
         "layouts.settings", "aeb.settings"))
     reg = SettingsRegistry()

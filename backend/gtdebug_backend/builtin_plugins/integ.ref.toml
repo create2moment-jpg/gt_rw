@@ -3,8 +3,15 @@ id = "integ.ref"
 kind = "integration"
 version = "1.0.0"
 api = ">=1,<2"
-description = "Reference integration: the run fields only it writes (metric sectors, label stream, radar proposals)"
+description = "Reference integration: what the workbench knows about the reference model, data and tools"
 required = true
 
 [provides]
-schemas = ["gtdebug_backend.namespaces.integ_ref:NAMESPACE"]
+settings = ["gtdebug_backend.integ_ref.configs:SETTINGS"]
+schemas = ["gtdebug_backend.integ_ref.namespace:NAMESPACE"]
+
+[provides.data]
+configs = "gtdebug_backend.integ_ref.configs"
+source_kinds = "gtdebug_backend.integ_ref.source_kinds"
+training_profiles = "gtdebug_backend.integ_ref.training_profiles"
+launch = "gtdebug_backend.integ_ref.launch_commands"

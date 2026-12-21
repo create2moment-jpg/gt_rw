@@ -19,8 +19,9 @@ from __future__ import annotations
 import math
 import re
 
+from ..api.errors import BadRequest
+from ..plugins import registry
 from .parser import TrainingLog
-from .profiles import resolve_constants
 
 DOC = "docs/research/loss_balancing_study.md"
 EQ_TOL = math.log(1.25)          # |ln(2q)| <= ln 1.25  <=>  q in [0.40, 0.625]
@@ -386,7 +387,10 @@ def schedule_analysis(log: TrainingLog, trainer: dict) -> dict:
 def analyze(log: TrainingLog, profile: str = "auto", max_points: int = 600, smooth_k: int = 5) -> dict:
     subs = {sid: (d["task"], d["name"]) for sid, d in log.classification.get("sublosses", {}).items()}
     derived = derive_constants(log)
-    consts = resolve_constants(subs, profile, log.meta, derived)
+    provider = registry().data_module("training_profiles")
+    if provider is None:
+        raise BadRequest("no loss profile provider: the plugin that supplies the loss constants (integ.ref) is missing or off")
+    consts = provider.resolve_constants(subs, profile, log.meta, derived)
     trainer = consts["trainer"]
     table = build_table(log, consts, smooth_k)
     steps = log.steps

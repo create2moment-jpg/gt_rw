@@ -1,6 +1,6 @@
 """Constants of the model's radar input filter and the per-run accumulation parameters. Stdlib only.
 
-The constants mirror ``xtorch_common/datasets/alliance/definitions.py`` (RADAR_ACCUMULATION_WINDOW_SECONDS,
+The constants mirror the reference dataset definitions, ``alliance/definitions.py`` (RADAR_ACCUMULATION_WINDOW_SECONDS,
 RADAR_ACCUMULATION_FRAMES_PER_SENSOR, RADAR_LATENCY_SECONDS) and ``RadarPypillarsVoxelizer._create_valid_points_mask``
 (maximum |v_r_og| 50 m/s, the generation fallback 7). tests/backend/test_radar_scans_kernel.py reads the reference source (read only)
 and fails when one of the anchors moved.
@@ -25,7 +25,7 @@ LATENCY_S = ((0, 0.0), (5, -0.08), (7, -0.01))   # device_model -> latency; 0 = 
 SOURCE_DEFAULT = "assumed (model default)"
 MANIFEST_KEY = "voxelizer_frames_per_sensor"
 SOURCE_MANIFEST = f"manifest (source.radar_accumulation.{MANIFEST_KEY})"
-# The columns of the model's radar point tensor, in the order of RadarPointFeatureIndex (xtorch voxelizers/definitions.py) and
+# The columns of the model's radar point tensor, in the order of RadarPointFeatureIndex (the reference voxelizer definitions) and
 # RADAR_FEATURES_TO_LOAD: the validity (NaN) check of the voxelizer sees exactly these. Other fields of the manifest (SNR, quality
 # flags, generation-specific fields that are NaN on the other generation) are not model input.
 MODEL_POINT_FIELDS = ("x", "y", "z", "radial_velocity_over_ground", "rcs", "delta_t", "device_role", "device_model")

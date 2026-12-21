@@ -235,6 +235,28 @@ def test_the_first_claim_of_an_id_or_route_wins(env):
     assert [p.package for p in reg.enabled()] == [reg.plugins()[0].package]
 
 
+def test_a_data_module_is_found_by_name_while_its_plugin_is_on(env):
+    data = '[provides.data]\ncatalog = "PKG.cat"'
+    env.add("app.cat", provides=data, files={"cat.py": "VALUE = 7"})
+    env.add("app.dup", provides=data, files={"cat.py": "VALUE = 8"})
+    env.add("app.broken", provides='[provides.data]\nother = "PKG.cat"', files={"cat.py": "1 / 0"})
+    reg = env.registry()
+    mod = reg.data_module("catalog")
+    assert mod is not None and mod.VALUE == 7                    # the first claim wins
+    assert [p.problems for p in reg.plugins()][1] == ["data 'catalog' already belongs to app.cat (local)"]
+    assert reg.data_module("nothing") is None and reg.data_module("other") is None   # unknown / failing import
+    assert "ZeroDivisionError" in rows(reg)["app.broken"]["reason"]
+    env.settings["plugins.disabled"] = ["app.cat"]
+    assert reg.data_module("catalog") is None                    # switched off: no longer offered
+
+
+def test_data_names_are_validated():
+    with pytest.raises(M.ManifestError, match=r"provides\.data"):
+        parse(GOOD.replace("[provides.routes]", '[provides.data]\nBad-Name = "demo_pkg.x"\n[provides.routes]'))
+    with pytest.raises(M.ManifestError, match=r"outside the plugin's package"):
+        parse(GOOD.replace("[provides.routes]", '[provides.data]\nok = "other.x"\n[provides.routes]'))
+
+
 def test_switching_off_is_live_and_reaches_dependents(env):
     env.add("app.base", provides='capabilities = ["cap"]')
     env.add("app.user", 'plugins = ["app.base"]')

@@ -1,6 +1,6 @@
 # Run Control (W34) ✅ backend + tab · Linux (POSIX) to start runs
 
-Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py`, routes `ext/launcher.py`
+Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py` (mechanism: gates, runner, form memory) and `integ_ref/launch_commands.py` (the command table, read by name through the plugin manifest), routes `ext/launcher.py`
 (`/api/x/launcher/`). Frontend `frontend/js/tabs/ext/launcher{,_api,_logic}.js`.
 
 ## What it answers
@@ -86,7 +86,7 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py`,
   `config_collection.py` (65 on 2026-12-04: release, sparse detection, sparse detection ground truth, lanesegnet,
   occupancy, other tasks, utility), grouped like the registry, with a filter box and, under the list, the builder
   function, its module and the override registry of the chosen config (as the Loomy browser's model-config menu).
-  The file is read with the Python parser only (`backend/gtdebug_backend/configs.py`): nothing is imported, no torch
+  The file is read with the Python parser only (`backend/gtdebug_backend/integ_ref/configs.py`): nothing is imported, no torch
   is needed, the reference is not changed; a new config in the registry appears without a workbench change. The
   file is `<reference>/xtorch_usecases/.../configs/config_collection.py` unless **Settings > Model configs > Config
   registry file** names another one (another checkout or branch). Deprecated configs are hidden unless

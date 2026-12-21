@@ -7,7 +7,7 @@ description = "Run Control: start and follow commands, file browser"
 required = true
 
 [provides]
-settings = ["gtdebug_backend.configs:SETTINGS", "gtdebug_backend.launcher:SETTINGS"]
+settings = ["gtdebug_backend.launcher:SETTINGS"]
 tabs = [{ id = "launcher" }]
 
 [provides.routes]

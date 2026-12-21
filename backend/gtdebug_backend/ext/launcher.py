@@ -3,8 +3,8 @@
 Routes
   GET  catalog                     commands that can be started, their parameters with defaults (env.local.sh),
                                    can_launch + reason, exported runs (for the run parameter); every Config
-                                   parameter lists the reference's registered configs (configs.py) + "configs"
-  GET  configs                     the model configs of config_collection.py (configs.py): names, groups, builder,
+                                   parameter lists the reference's registered configs (integ_ref/configs.py) + "configs"
+  GET  configs                     the model configs of config_collection.py (integ_ref/configs.py): names, groups, builder,
                                    module, override registry, default, file read, error
   POST preview                     {"command", "params"} -> the same run as a terminal command (checks parameters)
   POST start                       {"command", "params", "force": false} -> {"job", "group", "terminal"}
@@ -51,9 +51,9 @@ import json
 import os
 import re
 
-from .. import configs
 from .. import launcher as L
 from .. import launcher_browse as B
+from ..plugins import registry
 from ..store import BadRequest, Forbidden, NotFound
 from . import ExtResponse
 
@@ -154,10 +154,19 @@ def _int(q: dict, k: str, default: int) -> int:
         raise BadRequest(f"{k} must be an integer") from e
 
 
+def config_catalog(app) -> dict:
+    """The model configs the integration plugin knows (``[provides.data] configs``); an error entry when there is none."""
+    mod = registry().data_module("configs")
+    if mod is not None:
+        return mod.for_app(app)
+    return {"path": None, "configs": [], "groups": [], "default": None, "registry": None, "names": [], "tried": [],
+            "source": "fallback", "error": "no config catalog: the plugin that lists the model configs (integ.ref) is missing or off"}
+
+
 def with_configs(app, out: dict) -> dict:
     """Every Config parameter offers all registered configs of the reference (not only the scripts' two defaults);
     a value from env.local.sh that the registry does not know stays selectable (the form marks it)."""
-    cf = configs.for_app(app)
+    cf = config_catalog(app)
     for c in out.get("commands", []):
         for p in c.get("params", []):
             if p.get("kind") == "config":
@@ -176,7 +185,7 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
         out["can_launch"], out["reason"] = ok, why
         return with_configs(app, out)
     if route == "configs" and read:
-        return configs.for_app(app)
+        return config_catalog(app)
     if route == "runs" and read:
         return lc.runs(limit=_int(query, "limit", 50))
     if route == "log" and read:

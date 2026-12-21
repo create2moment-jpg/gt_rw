@@ -59,10 +59,10 @@ LAYER: dict[str, str] = {
     "radar_scans": "feature", "radar_attrs": "feature", "featuremaps": "feature", "negative_effects": "feature",
     "det3d_common": "feature", "det3d_jobs": "feature", "det3d_track_history": "feature",
     "aeb": "feature", "refpoints": "feature", "trainprobe": "feature", "training_logs": "feature",
-    "live": "feature", "configs": "feature", "launcher": "feature", "launcher_browse": "feature",
+    "live": "feature", "integ_ref": "feature", "launcher": "feature", "launcher_browse": "feature",
     "launcher_memory": "feature", "replay_presets": "feature", "mf_bridge": "feature",
     # bundle namespaces: each belongs to the plugin that owns its fields; loaded by name through the manifests
-    **dict.fromkeys(("namespaces", "namespaces.det3d", "namespaces.sq", "namespaces.sensors", "namespaces.integ_ref"), "feature"),
+    **dict.fromkeys(("namespaces", "namespaces.det3d", "namespaces.sq", "namespaces.sensors"), "feature"),
     # app: composition roots that wire everything together
     "server": "app", "__main__": "app", "ext": "app", "jobs.http": "app",
 }
@@ -75,10 +75,11 @@ GROUP: dict[str, str] = {
                      "evidence", "studies", "trainprobe", "featuremaps", "refpoints", "negative_effects",
                      "radar_attrs", "det3d_common", "det3d_jobs", "det3d_track_history"), "det3d"),
     **dict.fromkeys(("namespaces", "namespaces.det3d", "namespaces.sq"), "det3d"),
-    "namespaces.sensors": "sensors", "namespaces.integ_ref": "integ",
+    "namespaces.sensors": "sensors",
     "aeb": "aeb",
     "diagnostics": "diagnostics",
-    **dict.fromkeys(("configs", "launcher", "launcher_browse", "launcher_memory", "replay_presets", "mf_bridge",
+    "integ_ref": "integ_ref",   # the reference integration: its own group, it may use the sensors group (radar filter rules)
+    **dict.fromkeys(("launcher", "launcher_browse", "launcher_memory", "replay_presets", "mf_bridge",
                      "training_logs", "live"), "integ"),
 }
 # group -> groups it may import (its declared `requires`)
@@ -89,6 +90,7 @@ GROUP_REQUIRES: dict[str, set[str]] = {
     "aeb": {"det3d", "camera"},
     "diagnostics": {"det3d", "sensors", "camera"},
     "integ": set(),
+    "integ_ref": {"integ", "sensors"},
 }
 
 # Modules that import other modules by name from a module-level tuple of strings: {module: variable}.
@@ -96,7 +98,6 @@ STRING_IMPORTS: dict[str, str] = {"settings.registry": "DECLARING_MODULES"}
 
 # (importer module, imported module prefix) -> card that removes it.
 ALLOWED: dict[tuple[str, str], str] = {
-    ("launcher", "radar_scans"): "P6.2 launcher command catalogue into integ.ref",
     ("live.synthetic", "explain"): "P5.4 live server on the plugin interfaces",
 }
 
@@ -361,3 +362,13 @@ def test_only_known_backend_modules_import_the_adapters():
             found.add(module)
     assert sorted(found - set(BACKEND_IMPORTS_ADAPTERS)) == [], "the backend must not import the adapters"
     assert sorted(set(BACKEND_IMPORTS_ADAPTERS) - found) == [], "stale BACKEND_IMPORTS_ADAPTERS entries"
+
+
+def test_the_core_never_imports_the_reference_integration():
+    """Card P6.1: ``integ_ref`` is reached by name through the plugin manifest (``[provides.data]``), never imported,
+    so it can become a separate package (P7.1). Its own modules and its manifest are the only ones that name it."""
+    found = sorted(m for m, (src, is_pkg, filename) in _backend_sources().items()
+                   if not (m == "integ_ref" or m.startswith("integ_ref."))
+                   and any(n == f"{PKG}.integ_ref" or n.startswith(f"{PKG}.integ_ref.")
+                           for n in imported_modules(src, m, is_pkg, filename)))
+    assert found == [], "read integ_ref through plugins.registry().data_module(name), do not import it"

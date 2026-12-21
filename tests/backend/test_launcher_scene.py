@@ -11,6 +11,7 @@ import unittest
 from gtdebug_backend import launcher as L
 from gtdebug_backend import launcher_browse as B
 from gtdebug_backend import launcher_memory as M
+from gtdebug_backend.integ_ref import launch_commands as LC
 from gtdebug_backend.store import BadRequest
 from helpers import WS, tmpdir
 from test_launcher import fake_workspace
@@ -150,7 +151,7 @@ class Setups(unittest.TestCase):
         scene = fake_scene()
         ck = os.path.join(WS, "commands", "_common.sh")
         _c, _a, env = lc.build("eval_capture", {"EVAL_DATA": "scene", "EVAL_SCENE": scene, "EVAL_CHECKPOINT_PATH": ck,
-                                                "EVAL_CONFIG": L.CONFIGS[0]})
+                                                "EVAL_CONFIG": LC.CONFIGS[0]})
         lc.remember("eval_capture", {"EVAL_DATA": "scene"}, env)
         row = lc.setups("eval_capture")["items"][0]
         self.assertEqual((row["source"], row["scene"]), ("scene", scene))
@@ -161,7 +162,7 @@ class Setups(unittest.TestCase):
         L.Launcher(lc.ws, own_pgid=-1)._path_status.ttl_s = 0.0
         lc._path_status.ttl_s = 0.0
         self.assertEqual(lc.setups("eval_capture")["items"][0]["status"]["scene"], "missing")
-        fits, why, _applies = L.setup_fit(L._BY_ID["live_server"], lc.form_memory()["setups"][0])
+        fits, why, _applies = L.setup_fit(LC.BY_ID["live_server"], lc.form_memory()["setups"][0])
         self.assertFalse(fits)
         self.assertIn("Recording", why)
 
