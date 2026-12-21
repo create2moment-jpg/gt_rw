@@ -34,7 +34,7 @@ possible, spend time on design to avoid rework" (2026-12-21). Where the owner ha
 |---|---|---|
 | O-1 | Several label sets (1v5r, GT, re-labelling) of the same recordings in one store? | yes, kept apart by `label_set`; compared only by time, never by key |
 | O-2 | Scale for training data | about 10^5 recordings and 10^7 frames on one machine with workers; Spark later |
-| O-3 | `split_hash` might be derived from the recording name (which holds the vehicle number) | treated as internal until checked; must be answered before the shared service (M-61) |
+| O-3 | `split_hash`: the Loomy Browser shows all data of a recording from it (owner 2026-12-21) | an ordinary identifier inside the company and our link to the Loomy Browser; never leaves the company. Who may see it in shared tools is decided before IF-16/IF-17 |
 | O-4 | Measures from other teams | SQL for everyone; Python only as reviewed plug-in packages, never uploaded |
 | O-5 | Storage work in progress | stopped and redone with DR-01/DR-02 in the same change |
 
