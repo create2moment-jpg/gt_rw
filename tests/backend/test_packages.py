@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import os
 import tomllib
+from pathlib import Path
 
 import helpers
 from gtdebug_backend import plugins
@@ -36,7 +37,8 @@ def test_the_core_names_existing_packages_and_files_and_nothing_of_the_integrati
     assert "gtwb-integ-ref" not in doc["project"]["dependencies"]
     listed = [*wheel["packages"], *wheel["force-include"], *wheel["force-include"].values()]
     assert not [x for x in listed if "integ" in x.lower()]
-    assert not os.path.exists(os.path.join(WS, "backend", "gtdebug_backend", "integ_ref"))
+    old = Path(WS, "backend", "gtdebug_backend", "integ_ref")      # a pull may leave an empty folder with __pycache__
+    assert not list(old.rglob("*.py"))
     assert not [f for f in os.listdir(os.path.join(WS, "backend", "gtdebug_backend", "builtin_plugins")) if f.startswith(("integ.ref", "integ.mf"))]
 
 

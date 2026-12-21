@@ -673,7 +673,7 @@ def test_a_download_left_by_a_killed_backend_is_reported_blocks_a_new_one_and_ca
     import json as _json
     state = str(tmp_path / "state")
     os.makedirs(state)
-    sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+    sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"], start_new_session=True)
     try:
         with open(os.path.join(state, RN.PID_FILE), "w", encoding="utf-8") as fh:
             _json.dump({"pid": sleeper.pid, "run": "ws1:old_run", "job": "mf-old", "server_pid": 1, "started": time.time(), "identity": RN.process_identity(sleeper.pid)}, fh)
@@ -710,7 +710,7 @@ def test_a_stale_pid_file_is_removed(tmp_path):
 def test_the_orphan_routes(env, tmp_path, monkeypatch):
     _use(monkeypatch, D.Config(command=env["cmd"]), env["ws"])
     s = _Server(tmp_path)
-    sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+    sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"], start_new_session=True)
     try:
         state = os.path.join(s.app.workspace_root, "artifacts", "mf_bridge")
         os.makedirs(state, exist_ok=True)

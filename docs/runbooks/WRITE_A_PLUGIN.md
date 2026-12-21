@@ -95,7 +95,7 @@ The first one to claim an id, a route or a tab keeps it; the later plugin is lis
 
 ## Switch off, find errors
 - *Solution > Plugins*: the switch (setting `plugins.disabled`). Routes answer 404 at once; the tab goes after a page reload.
-  `kernel.workbench`, `kernel.solution`, `task.det3d` and `integ.launcher` always stay on.
+  `kernel.workbench`, `kernel.solution`, `task.det3d`, `integ.launcher` and `integ.ref` always stay on.
 - *Diagnostics > extensions* lists every plugin that is switched off or broken, with the reason. The same data:
   `GET /api/plugins`.
 - Settings and job kinds of a switched-off plugin stay declared, so stored values survive. Its code can therefore still

@@ -71,6 +71,16 @@ def test_required_comes_from_the_core_not_from_the_manifest(tree):
     assert any("unknown key 'required'" in x for p in registry(tree).plugins() if p.package == "gtwb_t7_d" for x in p.problems)
 
 
+def test_a_refused_plugin_does_not_offer_a_core_tab_it_only_names(tree):
+    """The page removes the tabs of a switched-off plugin: a refused one must not take a tab of the core with it."""
+    d = tree / "plugins" / "gtwb_t7_taker"
+    d.mkdir(parents=True)
+    (d / "__init__.py").write_text("")
+    (d / "plugin.toml").write_text(toml("app.taker", '[requires]\nplugins = ["app.nowhere"]\n[[provides.tabs]]\nid = "settings"\n'))
+    row = next(r for r in registry(tree).available() if r["id"] == "app.taker")
+    assert row["usable"] is False and row["tabs"] == []
+
+
 def test_the_required_integration_keeps_its_names_and_cannot_be_switched_off(tree):
     d = tree / "plugins" / "gtwb_t7_e"
     d.mkdir(parents=True)

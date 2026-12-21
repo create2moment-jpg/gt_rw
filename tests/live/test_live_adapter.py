@@ -4,6 +4,7 @@ only, Host-header guard, output root), the weights-unchanged guard and the model
 import http.client
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -448,7 +449,10 @@ class ModelEnginePureTests(unittest.TestCase):
         self.assertEqual(st, 422)
 
     def test_no_torch_imported(self):
-        self.assertNotIn("torch", sys.modules)
+        """In a fresh process: where torch is installed, another test may have loaded it here."""
+        code = "import sys, gtdebug_live.model_engine; sys.exit('torch' in sys.modules)"
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
+        self.assertEqual(subprocess.run([sys.executable, "-B", "-c", code], env=env, timeout=60, check=False).returncode, 0)
 
 
 if __name__ == "__main__":

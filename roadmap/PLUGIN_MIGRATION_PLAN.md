@@ -275,7 +275,8 @@ unless the card says so.
   does; a workspace or installed plugin of that id from that package is required, and keeps its claimed names (routes, data
   `launch`, ...) even with problems. Its bundle namespace is read as the core's own for any `workspace` plugin
   (`Plugin.shipped`).
-- Open: (1) root `pyproject.toml` has no uv workspace and `uv.lock` is not refreshed (needs `uv` with network): add
+- Open: (0) the `gtwb` wheel holds no `config/`, `knowledge/` or `solutions/`: until P7.2 it needs a workspace folder that has them; build with
+  `uv build --wheel` (the force-included folders lie outside `backend/`, so not from an sdist). (1) root `pyproject.toml` has no uv workspace and `uv.lock` is not refreshed (needs `uv` with network): add
   `[tool.uv.workspace] members = ["backend", "integrations"]` and run `uv lock`; wheels were never built (hatchling not
   available here), the `force-include` paths in `backend/pyproject.toml` are unverified. (2) An installed copy of
   `gtwb-integ-ref` without the `integrations/` folder gets origin `installed`: its namespace is read with the strict plugin

@@ -102,7 +102,11 @@ def pid_alive(pid: int) -> bool:
         return False
     except PermissionError:
         return True
-    return True
+    try:                             # ended, but its parent has not collected it yet: a zombie runs nothing
+        with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as fh:
+            return fh.read().rpartition(")")[2].split()[0] != "Z"
+    except (OSError, IndexError):    # no /proc (macOS), or gone just now: the next check tells
+        return True
 
 
 def kill_pid(pid: int) -> None:

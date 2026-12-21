@@ -10,6 +10,7 @@ HERE = Path(__file__).resolve().parent
 WS = HERE.parents[1]
 sys.dont_write_bytecode = True
 os.environ.setdefault("PYTHONDONTWRITEBYTECODE", "1")
+os.environ.pop("GTWB_WORKSPACE", None)      # the tests are about this checkout
 for p in (WS / "backend", WS / "integrations", WS / "tools" / "synth", HERE,):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))

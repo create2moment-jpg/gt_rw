@@ -35,6 +35,7 @@ WS = Path(__file__).resolve().parents[2]
 SUITES = ["tests/test_integrity.py", "tests/backend", "tests/capture", "tests/perfkit", "tests/integration", "tests/live",
           "tests/loomy_direct"]
 ENV = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+ENV.pop("GTWB_WORKSPACE", None)      # check this checkout, whatever the shell points to
 BROWSER_NAMES = ["chrome", "chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "msedge",
                  "microsoft-edge"]
 BROWSER_PATHS = [

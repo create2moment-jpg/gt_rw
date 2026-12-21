@@ -114,7 +114,7 @@ def test_run_parallel_auto_probes_the_batch_and_merges(tmp_path):
     env = dict(os.environ, GTDEBUG_PARALLEL_CHILD="fake_capture", GTDEBUG_RUNS_ROOT=str(root),
                PYTHONPATH=os.pathsep.join([str(tmp_path), ADAPTERS]))
     r = subprocess.run([sys.executable, "-B", "-m", "gtdebug_capture.run_parallel", "--parallel", "auto", "--mode",
-                        "processes", "--", "--run_id", "ev", "--sequences", "8"], capture_output=True, text=True, env=env, timeout=120)
+                        "processes", "--ram-per-capture-mb", "100", "--", "--run_id", "ev", "--sequences", "8"], capture_output=True, text=True, env=env, timeout=120)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "auto: 2 capture(s): config eval batch_size_val = 4" in r.stdout
     assert "merged 2 parts into artifacts/runs/ev: 2 sequences, 2 frames" in r.stdout

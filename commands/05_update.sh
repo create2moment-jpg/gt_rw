@@ -63,7 +63,7 @@ fi
 
 say "3/5 clean caches"
 _n=0
-for _d in backend adapters tools tests frontend commands; do
+for _d in backend integrations adapters tools tests frontend commands; do
   [ -d "$WS/$_d" ] || continue
   for _c in $(find "$WS/$_d" -type d \( -name __pycache__ -o -name .pytest_cache -o -name .ruff_cache \) -prune -print 2>/dev/null); do
     rm -rf "$_c" && _n=$((_n + 1))

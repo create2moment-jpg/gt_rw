@@ -25,7 +25,7 @@ MAX_BYTES = 4 * 1024 * 1024
 # fallback when the registry cannot be read (the configs the scripts default to)
 FALLBACK = ("sparse_detection_temporal_1v5r_loomy_trifocal", "sparse_detection_temporal_ground_truth_loomy")
 
-SETTINGS: list[dict] = [   # W25 declaration (named in builtin_plugins/integ.ref.toml)
+SETTINGS: list[dict] = [   # W25 declaration (named in plugin.toml)
     {"key": "configs.collection_path", "locked": True, "type": "str", "default": "", "group": "model",
      "label": "Config registry file",
      "description": "config_collection.py whose registry names fill every Config picker (Run Control). Empty = "

@@ -18,7 +18,6 @@ import tomllib
 from dataclasses import dataclass, field
 from typing import Any, get_args, get_origin, get_type_hints
 
-from .. import workspace
 from .model import GATE_MODES, STAGES, SURROGATE_LABEL
 
 # Class-name groups of the relevance filter (substrings of the lower-cased manifest class name). Plain constants so this core
@@ -27,7 +26,8 @@ DEFAULT_VEHICLE_NAMES: tuple[str, ...] = ("car", "truck", "bus", "van", "vehicle
 DEFAULT_PEDESTRIAN_NAMES: tuple[str, ...] = ("pedestrian", "person", "ped")
 DEFAULT_CYCLIST_NAMES: tuple[str, ...] = ("cyclist", "bicycle", "bike", "rider")
 PROFILE_RE = re.compile(r"^[a-z][a-z0-9_]{0,40}$")
-CONFIG_DIR = os.path.join(str(workspace.root()), "config", "aeb")
+CONFIG_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
+                          "config", "aeb")
 
 
 class ParamError(ValueError):

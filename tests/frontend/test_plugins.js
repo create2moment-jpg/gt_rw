@@ -82,7 +82,7 @@ export async function register(base) {
 
     it('the running backend lists a plugin for every tab', async () => {
       const doc = await (await fetch('/api/plugins')).json();
-      const owned = doc.plugins.filter((/** @type {any} */ p) => p.origin === 'builtin').flatMap((/** @type {any} */ p) => p.tabs.map((/** @type {any} */ t) => t.id));
+      const owned = doc.plugins.filter((/** @type {any} */ p) => p.origin === 'builtin' || p.origin === 'workspace').flatMap((/** @type {any} */ p) => p.tabs.map((/** @type {any} */ t) => t.id));
       for (const id of R.TAB_IDS) expect(owned.includes(id)).toBe(true);
     });
   });

@@ -1,4 +1,4 @@
-"""Setting declarations of the Model Forensic bridge (named in a manifest, builtin_plugins/*.toml). Stdlib only."""
+"""Setting declarations of the Model Forensic bridge (named in plugin.d/integ.mf_bridge.toml). Stdlib only."""
 from __future__ import annotations
 
 OWNER = "integrations/gtwb_integ_ref/mf_bridge (Model Forensic bridge, decision 0010)"

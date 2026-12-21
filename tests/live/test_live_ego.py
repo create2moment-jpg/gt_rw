@@ -2,6 +2,8 @@
 protocol validation of ego_motion / dt_override (ego_perturb alias) and the model engine's rel_odometry math, with
 fakes (no torch)."""
 import math
+import os
+import subprocess
 import sys
 import unittest
 from types import SimpleNamespace as NS
@@ -242,7 +244,10 @@ class EgoModelEngineTests(unittest.TestCase):
         self.assertAlmostEqual(r["ego"]["applied"]["dyaw_deg"], 0.0, places=9)
 
     def test_no_torch_imported(self):
-        self.assertNotIn("torch", sys.modules)
+        """In a fresh process: where torch is installed, another test may have loaded it here."""
+        code = "import sys, gtdebug_live.model_engine; sys.exit('torch' in sys.modules)"
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
+        self.assertEqual(subprocess.run([sys.executable, "-B", "-c", code], env=env, timeout=60, check=False).returncode, 0)
 
 
 if __name__ == "__main__":

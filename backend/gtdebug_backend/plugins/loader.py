@@ -177,7 +177,8 @@ class PluginRegistry:
                 elif not d.name.isidentifier():
                     p.problems.append(f"folder name {d.name[:MAX_ID_TEXT]!r} is not a valid package name")
                 elif self._shadows(d):
-                    p.problems.append(f"a Python package or module named {d.name!r} already exists; rename the folder")
+                    p.problems.append(f"a Python package or module named {d.name!r} already exists; rename the folder, or "
+                                      "uninstall the other copy")
         if out and str(base) not in sys.path:
             sys.path.append(str(base))      # last: a plugin can never replace an installed or standard module
         return out
@@ -331,7 +332,8 @@ class PluginRegistry:
                         "required": m.required, "requires": list(m.requires_plugins), "routes": list(m.routes),
                         "tabs": [{"id": t.id} if t.module is None else
                                  {"id": t.id, "label": t.label, "section": t.section, "module": t.module,
-                                  "title": t.title, "needs": list(t.needs)} for t in m.tabs]}
+                                  "title": t.title, "needs": list(t.needs)} for t in m.tabs
+                                 if t.module or p.shipped or not broken]}
             out.append(row)
         return out
 
