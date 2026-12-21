@@ -14,6 +14,8 @@ BACKEND = os.path.join(helpers.WS, "backend", "gtdebug_backend")
 # file below backend/gtdebug_backend -> why it still starts processes itself (and the card that removes it)
 ALLOWED = {
     "procrun.py": "the runner itself",
+    "hardware/detect.py": "the model server loads hardware/ by file path without the backend package, so it must stay self-contained",
+    "hardware/live.py": "same as hardware/detect.py; only names the exception class",
     "integ_ref/mf_bridge/runner.py": "P6.4 left as is: its isolation test pins one subprocess.Popen call and the exact argv shapes in this file",
 }
 

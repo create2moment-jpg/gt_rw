@@ -199,8 +199,9 @@ class PluginRegistry:
             claims = [("plugin id", m.id), *(("route", r) for r in m.routes), *(("data", d) for d in m.data),
                       *(("tab", t.id) for t in m.tabs)]
             p.problems += [f"{c[0]} {c[1]!r} already belongs to {owner[c]}" for c in claims if c in owner]
-            if not p.problems:
-                owner.update(dict.fromkeys(claims, f"{m.id} ({p.origin})"))
+            if not p.problems or (p.origin == "builtin" and m.required):   # a broken required built-in keeps its names
+                for c in claims:
+                    owner.setdefault(c, f"{m.id} ({p.origin})")
 
     @staticmethod
     def _check_requirements(found: list[Plugin]) -> None:

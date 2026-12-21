@@ -60,6 +60,7 @@ VOLATILE: tuple[Volatile, ...] = (
 RUN_ID_FIELDS: tuple[Volatile, ...] = (
     Volatile("manifest.json", "run_id", "default run id is a start timestamp"),
     Volatile("progress.json", "run_id", "same default run id as the manifest"),
+    Volatile("head_inputs/head_inputs.json", "run_id", "same default run id as the manifest"),
 )
 
 # Free-text fields compared line by line after dropping the lines that only carry wall-clock timing

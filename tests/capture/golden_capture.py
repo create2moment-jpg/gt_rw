@@ -1,8 +1,8 @@
 """Golden harness: the real ``python -m gtdebug_capture.run_capture`` end to end, with a stand-in model.
 
 Each scenario runs the CLI in a subprocess. ``golden_boot/sitecustomize.py`` (put on PYTHONPATH) installs the fakes of
-fake_reference.py before the program starts, so run_capture runs as ``__main__`` exactly as with ``-m`` (its second
-copy, imported by scene_source, too). Per scenario ``<out>/<name>/`` gets the bundle (``bundle/``), ``trace.json`` (the
+fake_reference.py before the program starts, so run_capture starts as ``__main__`` exactly as with ``-m`` and
+continues in the imported module. Per scenario ``<out>/<name>/`` gets the bundle (``bundle/``), ``trace.json`` (the
 ordered boundary calls), ``stdout.txt``, ``stderr.txt`` and ``result.json`` (the normalised record the goldens hold).
 
     python tests/capture/golden_capture.py --out artifacts/golden_run [--scenario NAME ...] [--coverage] [--list]
@@ -115,7 +115,7 @@ SCENARIOS: tuple[Scenario, ...] = (
     ),
     _s(
         "scene_standard",
-        "--source scene (second run_capture copy imported by scene_source)",
+        "--source scene (raw recordings through scene_source)",
         "--source",
         "scene",
         "--scene",

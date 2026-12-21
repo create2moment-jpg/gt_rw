@@ -14,12 +14,12 @@ Stdlib only; never raises.
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import threading
 import time
 from typing import Any
 
-from .. import procrun
 from . import detect as D
 
 GPU_TTL_S = 2.0
@@ -160,7 +160,7 @@ def gpus() -> dict:
         for fields in (GPU_FIELDS, GPU_FALLBACK):
             try:
                 rc, so, se = probe.run([exe, "--query-gpu=" + ",".join(fields), "--format=csv,noheader,nounits"], 3.0)
-            except (OSError, procrun.SubprocessError) as e:
+            except (OSError, subprocess.SubprocessError) as e:
                 value = {"gpus": [], "error": f"nvidia-smi failed: {e}"}
                 break
             if rc == 0:

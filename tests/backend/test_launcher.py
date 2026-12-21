@@ -68,6 +68,12 @@ class CatalogAndChecks(unittest.TestCase):
         self.assertEqual((hb["default"], hb["default_source"]), ("7", "env.local.sh"))
         self.assertEqual(cat["export_runs"], ["run_a"])
 
+    def test_without_a_command_table_nothing_can_start_and_the_reason_is_shown(self):
+        with mock.patch.object(L, "commands_data", return_value=L._NO_COMMANDS):
+            cat = L.Launcher(WS, own_pgid=-1).catalog()
+        self.assertEqual((cat["commands"], cat["can_launch"]), ([], False))
+        self.assertIn("did not load", cat["reason"])
+
     def test_real_catalog_matches_scripts(self):
         lc = L.Launcher(WS, own_pgid=-1)
         ids = {c["id"] for c in lc.catalog()["commands"]}

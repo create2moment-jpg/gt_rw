@@ -145,9 +145,10 @@ SETUP_ROLES = ("config", "checkpoint", "source", "split", "data_root", "split_sh
 
 
 
-def setting_default(name: str) -> str | None:
-    """The Settings value for a form parameter, only when you changed it (not the built-in default)."""
-    key = commands_data().PARAM_SETTINGS.get(name)
+def setting_default(name: str, param_settings: dict[str, str] | None = None) -> str | None:
+    """The Settings value for a form parameter, only when you changed it (not the built-in default). ``param_settings``: the
+    command table's own map, when the caller already has it (the lookup evaluates every plugin)."""
+    key = (commands_data().PARAM_SETTINGS if param_settings is None else param_settings).get(name)
     if key is None:
         return None
     try:
@@ -569,12 +570,13 @@ class Launcher:
         mem = self.form_memory()
         ok, why = posix_ok()
         cmds = []
-        for c in commands_data().CATALOG:
+        data = commands_data()      # once: the lookup evaluates every plugin
+        for c in data.CATALOG:
             if not os.path.isfile(os.path.join(self.commands_dir, c.script)):
                 continue
             ps = []
             for p in c.params:
-                from_set = setting_default(p.name)
+                from_set = setting_default(p.name, data.PARAM_SETTINGS)
                 from_env = env.get(p.name) if from_set is None else from_set
                 ps.append({"name": p.name, "label": p.label, "kind": p.kind, "required": p.required, "help": p.help,
                            "choices": list(p.choices), "advanced": p.advanced, "labels": list(p.labels),
@@ -582,7 +584,7 @@ class Launcher:
                            "default": from_env if from_env is not None else p.default,
                            "default_source": "Settings" if from_set is not None else
                            "env.local.sh" if from_env is not None else "script",
-                           "setting": commands_data().PARAM_SETTINGS.get(p.name),
+                           "setting": data.PARAM_SETTINGS.get(p.name),
                            "role": p.role, "when": p.when, "browse": p.browse, "by_run": p.by_run,
                            "minus_one": p.minus_one, "min_value": p.min_value, "max_value": p.max_value,
                            "last": (mem["last"].get(c.id) or {}).get(p.name),
@@ -590,6 +592,8 @@ class Launcher:
             cmds.append({"id": c.id, "script": c.script, "title": c.title, "group": c.group,
                          "description": c.description, "needs": list(c.needs), "duration": c.duration,
                          "opens": c.opens, "hidden": c.hidden, "last_at": mem["last_at"].get(c.id), "params": ps})
+        if not data.CATALOG:
+            ok, why = False, "the integration that brings the commands did not load; the Solution tab shows the error"
         runs = []
         with contextlib.suppress(OSError):
             runs = sorted(n for n in os.listdir(self.export_runs_dir())

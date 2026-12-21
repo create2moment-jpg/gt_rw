@@ -244,7 +244,7 @@ def for_app(app: Any = None) -> dict[str, Any]:
     except Exception:
         ref = None
     setting = _settings_get("configs.collection_path", "")
-    tried = candidates(setting, ref, ws or str(Path(__file__).resolve().parents[2]),
+    tried = candidates(setting, ref, ws or str(Path(__file__).resolve().parents[3]),
                        os.environ.get("GTDEBUG_REFERENCE_PATH"))
     if (setting or "").strip():
         path: str | None = tried[0]   # an explicit setting is used as it is (a missing file is reported, not replaced)

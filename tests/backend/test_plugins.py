@@ -11,6 +11,7 @@ import helpers  # noqa: F401  (puts backend/ on sys.path)
 import pytest
 from gtdebug_backend.plugins import PluginRegistry
 from gtdebug_backend.plugins import manifest as M
+from gtdebug_backend.plugins.loader import Plugin
 
 GOOD = """
 [plugin]
@@ -233,6 +234,17 @@ def test_the_first_claim_of_an_id_or_route_wins(env):
     assert got[1] == ("app.second", ["route 'same' already belongs to app.first (local)"])
     assert "plugin id 'app.first' already belongs" in got[2][1][0]
     assert [p.package for p in reg.enabled()] == [reg.plugins()[0].package]
+
+
+def test_a_broken_required_builtin_keeps_its_names():
+    text = '[plugin]\nid = "%s"\nkind = "application"\nversion = "1.0.0"\napi = ">=1,<2"\ndescription = "x"\n%s[provides.data]\nlaunch = "%s.d"\n'
+    core = Plugin("core", "builtin", "core_pkg", Path())
+    core.manifest = parse(text % ("integ.core", "required = true\n", "core_pkg"), "core_pkg", builtin=True)
+    core.problems = ["module 'core_pkg.d' does not exist"]
+    other = Plugin("other", "local", "other_pkg", Path())
+    other.manifest = parse(text % ("app.other", "", "other_pkg"), "other_pkg")
+    PluginRegistry._check_claims([core, other])
+    assert other.problems == ["data 'launch' already belongs to integ.core (builtin)"]
 
 
 def test_a_data_module_is_found_by_name_while_its_plugin_is_on(env):

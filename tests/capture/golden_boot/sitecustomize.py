@@ -2,7 +2,7 @@
 
 Python imports ``sitecustomize`` before the program starts. With ``GTDEBUG_GOLDEN=1`` this installs the fake torch /
 omegaconf / reference modules and the trace writer, then returns: ``python -m gtdebug_capture.run_capture`` runs
-unchanged (as ``__main__``, with its second copy imported by scene_source). Without the variable it does nothing.
+unchanged. Without the variable it does nothing.
 """
 
 import os
