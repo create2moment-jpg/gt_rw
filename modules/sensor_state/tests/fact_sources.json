@@ -3,6 +3,14 @@
     "source_sha256": "15817243f75d32fe",
     "version": 1
   },
+  "frame_camera": {
+    "source_sha256": "d035f6706e971d73",
+    "version": 1
+  },
+  "frame_radar": {
+    "source_sha256": "11463186969c082e",
+    "version": 1
+  },
   "frame_scene": {
     "source_sha256": "e6bb4b1750b74d9e",
     "version": 1
@@ -12,8 +20,12 @@
     "version": 2
   },
   "object_camera": {
-    "source_sha256": "d568a438e1d87362",
+    "source_sha256": "2bab065c1e66dbb4",
     "version": 3
+  },
+  "object_camera_part": {
+    "source_sha256": "7ac3559292365897",
+    "version": 1
   },
   "object_history": {
     "source_sha256": "cea17490a2490b7d",
@@ -35,12 +47,20 @@
     "source_sha256": "7c828004075bea44",
     "version": 3
   },
+  "object_radar_point": {
+    "source_sha256": "5701afde180d6dde",
+    "version": 1
+  },
   "object_visibility": {
-    "source_sha256": "758d8d0b4f63d3ee",
+    "source_sha256": "01de3035416924c3",
     "version": 2
   },
   "recording": {
     "source_sha256": "b72d9370bddad10a",
+    "version": 1
+  },
+  "recording_sensors": {
+    "source_sha256": "ea8cbaa385aa7dab",
     "version": 1
   },
   "track": {

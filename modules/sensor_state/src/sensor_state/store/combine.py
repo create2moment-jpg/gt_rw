@@ -51,7 +51,8 @@ def _check_alike(ms: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
             holder = ida if missing[0] in a["files"] else idb
             lacking = idb if holder == ida else ida
             raise UsageError(f"cannot combine: fact group '{missing[0]}' is in version {holder[:12]} but not in version {lacking[:12]}. "
-                             f"Run build --set 'build.facts=[...]' with that group for version {lacking[:12]} and combine again.")
+                             f"Run build again over the recordings of version {lacking[:12]} with the same full list of fact groups as version "
+                             f"{holder[:12]} (only the missing groups are computed), then combine the version this gives with {holder[:12]}.")
         for g in a["files"]:
             for k in _GROUP_SAME:
                 if a["files"][g].get(k) != b["files"][g].get(k):

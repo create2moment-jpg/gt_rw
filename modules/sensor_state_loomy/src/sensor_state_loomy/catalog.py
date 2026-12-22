@@ -8,6 +8,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from sensor_state_loomy import delta
 from sensor_state_loomy.paths import is_dir, is_file, listdir, resolve_link
 
@@ -79,6 +81,7 @@ class Catalog:
             if m and is_dir(dataset_dir / name / "_delta_log"):
                 self._tables[(m.group(1), m.group(2), m.group(3))] = dataset_dir / name
         self._rows: dict[Path, list[dict[str, Any]]] = {}
+        self._times: dict[tuple[str, str], dict[str, np.ndarray]] = {}
         self._samples: dict[tuple[str, str], dict[str, list[dict[str, Any]]]] = {}
 
     def fingerprint(self) -> str:
@@ -123,6 +126,19 @@ class Catalog:
                 rows.sort(key=lambda r: int(r["timestamp"]))
             self._samples[tkey] = groups
         return self._samples[tkey].get(stream["processor_hash"], [])
+
+    def sample_times(self, stream: dict[str, Any]) -> np.ndarray:
+        """Times (ns) of the samples of a stream, sorted. Reads and keeps only the times: image tables are big."""
+        tkey = (stream["sample_type"], stream["sample_schema_hash"])
+        if tkey not in self._times:
+            path = self._tables.get(("sample", *tkey))
+            if path is None:
+                raise CatalogError(f"table sample_{tkey[0]} not found")
+            groups: dict[str, list[int]] = {}
+            for r in delta.read_rows(path, ["timestamp", "processor_hash"]):
+                groups.setdefault(r["processor_hash"], []).append(int(r["timestamp"]))
+            self._times[tkey] = {h: np.sort(np.array(t, dtype=np.int64)) for h, t in groups.items()}
+        return self._times[tkey].get(stream["processor_hash"], np.array([], dtype=np.int64))
 
     @staticmethod
     def _find_dataset(split_root: Path, split: str, name: str, version: int) -> Path | None:

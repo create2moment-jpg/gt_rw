@@ -1,0 +1,166 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "action",
+    "border"
+  ],
+  "properties": {
+    "action": {
+      "enum": [
+        "list",
+        "show",
+        "assign",
+        "new"
+      ]
+    },
+    "border": {
+      "type": "string"
+    },
+    "sets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "origin",
+          "values"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "origin": {
+            "enum": [
+              "packaged",
+              "store"
+            ]
+          },
+          "values": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "invalid": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "problem"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "problem": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "runs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "run_id",
+          "set",
+          "fingerprint",
+          "source",
+          "notes"
+        ],
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "run_name": {
+            "type": "string"
+          },
+          "config_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "set": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "problem": {
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "assigned",
+              "config_name",
+              "default"
+            ]
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "set": {
+      "type": "object",
+      "required": [
+        "name",
+        "origin",
+        "values"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "origin": {
+          "enum": [
+            "packaged",
+            "store"
+          ]
+        },
+        "values": {
+          "type": "object"
+        }
+      }
+    },
+    "run_id": {
+      "type": "string"
+    },
+    "fingerprint": {
+      "type": "string"
+    },
+    "before": {
+      "type": "object",
+      "required": [
+        "set",
+        "source"
+      ]
+    },
+    "after": {
+      "type": "object"
+    },
+    "entry": {
+      "type": "object"
+    },
+    "name": {
+      "type": "string"
+    },
+    "from": {
+      "type": "string"
+    },
+    "file": {
+      "type": "string"
+    }
+  }
+}

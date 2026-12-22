@@ -106,3 +106,50 @@ def test_only_the_front_camera_counts_for_1v5r(store, tmp_path):
     cam = joined(tmp_path / "s", "object_camera")
     assert {r["best_camera"] for r in cam} == {"fc1", None}
     assert all(r["outside_image_share"] == 1.0 for r in cam if r["x_m"] < -10)
+
+
+def test_facts_per_sensor_give_the_totals_for_any_sensor_set(store, tmp_path):
+    """DR-34 on real data: all sensors = the totals as built; one camera = a build with this camera; two radars = the recording with only these."""
+    import sys
+    from pathlib import Path
+
+    from sensor_state.core.model import PointSet
+    from sensor_state.core.spec import LinkConfig
+
+    from sensor_state_loomy.reader import LoomyReader
+
+    sys.path.append(str(Path(__file__).resolve().parents[2] / "sensor_state" / "tests"))  # last: `helpers` stays the one of this package
+    mask = pytest.importorskip("sensor_mask")
+    totals = (("object_camera", mask.CAMERA), ("object_visibility", mask.VISIBILITY), ("object_radar", mask.RADAR))
+    everything = mask.masked(store)
+    assert [d for g, c in totals for d in mask.differences(store, everything, g, c)] == []
+
+    fast = 'build.facts=["object_radar", "object_camera", "object_visibility"]'
+    one = tmp_path / "fc1"
+    assert sensor_state.build(out=str(one), reader="loomy", data=SAMPLE, plugins=[PLUGIN],
+                              overrides=[fast, 'facts.object_camera.cameras=["fc1"]']).exit_code == 0
+    got = mask.masked(store, cameras=["fc1"])
+    assert [d for g, c in totals for d in mask.differences(one, got, g, c)] == []
+    assert got != everything
+
+    class FewRadars(LoomyReader):
+        def points(self, recording_key, frame_index, sensor):
+            ps = super().points(recording_key, frame_index, sensor)
+            if sensor != "radar" or ps is None:
+                return ps
+            keep = [v in (183.0, 184.0) for v in ps.columns["sensor_id"].tolist()]
+            return PointSet({k: v[keep] for k, v in ps.columns.items()}) if any(keep) else None
+
+    few = tmp_path / "radars"
+    assert sensor_state.build(out=str(few), reader=FewRadars(SAMPLE, "train", LinkConfig()), overrides=['build.facts=["object_radar"]']).exit_code == 0
+    assert mask.differences(few, mask.masked(store, radars=[183, 184]), "object_radar", mask.RADAR) == []
+
+
+def test_images_and_radars_per_frame(store):
+    """Five cameras in every frame of the sample; the front image is the one `frame.camera_offset_ms` is about (or another stream of it)."""
+    t, frames = table(store, "frame_camera"), table(store, "frame")
+    assert len(t["camera"]) == 5 * len(frames["frame_key"]) and {"fc1", "tv_front", "tv_left", "tv_rear", "tv_right"} == set(t["camera"])
+    assert all(v is None or abs(v) <= 50 for v in t["offset_ms"]) and any(v is not None for v in t["offset_ms"])
+    r = table(store, "frame_radar")
+    total = dict(zip(frames["frame_key"], frames["radar_points_total"], strict=True))
+    assert sum(r["n_points"]) == sum(v or 0 for v in total.values()) and all(o <= n for o, n in zip(r["oldest_dt_s"], r["newest_dt_s"], strict=True))

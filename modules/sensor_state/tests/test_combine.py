@@ -60,12 +60,12 @@ def test_a_recording_in_both_is_taken_once(tmp_path):
 
 def test_refuses_what_is_not_alike_and_names_the_difference(tmp_path):
     a = build(tmp_path / "s", numbered_scene("1"))
-    b = build(tmp_path / "s", numbered_scene("2"), overrides=["facts.object_radar.margin_m=0.5"])
+    b = build(tmp_path / "s", numbered_scene("2"), overrides=["facts.object_radar.margin_m=0.5", "facts.object_radar_point.margin_m=0.5"])
     res = sensor_state.combine(store=str(tmp_path / "s"), versions=[a, b])
     assert res.exit_code == 2 and "params of fact group 'object_radar'" in res.problems[0].text and "--set facts.object_radar" in res.problems[0].text
     c = build(tmp_path / "s", numbered_scene("3"), overrides=['build.facts=["object_radar"]'])
     res = sensor_state.combine(store=str(tmp_path / "s"), versions=[a, c])
-    assert res.exit_code == 2 and "fact group 'frame_scene'" in res.problems[0].text and "build --set" in res.problems[0].text
+    assert res.exit_code == 2 and "fact group 'frame_camera'" in res.problems[0].text and "same full list of fact groups" in res.problems[0].text
     other = SyntheticReader([numbered_scene("5")], label_set="other_labels")
     e = sensor_state.build(out=str(tmp_path / "s"), reader=other).result["dataset_version"]
     res = sensor_state.combine(store=str(tmp_path / "s"), versions=[a, e])

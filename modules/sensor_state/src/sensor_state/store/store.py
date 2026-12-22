@@ -7,7 +7,6 @@ import dataclasses
 import json
 import math
 from collections.abc import Mapping
-from datetime import UTC, datetime
 from typing import Any
 
 import pyarrow as pa
@@ -17,7 +16,7 @@ from sensor_state.core.spec import Columns, FactSpec
 from sensor_state.core.versions import LAYOUT_VERSION
 from sensor_state.store.formats import TableFormat, get_format
 from sensor_state.store.location import Location, open_location
-from sensor_state.store.manifest import MARKER, UNIT_DIRS, catalog_ids, check_layout
+from sensor_state.store.manifest import MARKER, UNIT_DIRS, append_catalog, catalog_ids, check_layout
 
 _ARROW = {"text": pa.string(), "int": pa.int64(), "real": pa.float64(), "bool": pa.bool_()}
 
@@ -116,10 +115,7 @@ class FsStore:
             self.loc.put_small(self.loc.path(MARKER), json.dumps({"layout_version": LAYOUT_VERSION}).encode("utf-8"))
         rel = f"{UNIT_DIRS[kind]}/{unit_id}/manifest.json"
         self.loc.put_small(self.loc.path(rel), json.dumps(manifest, sort_keys=True, **_layout(manifest)).encode("utf-8"))
-        now = datetime.now(UTC)
-        entry = {"kind": kind, "id": unit_id, "manifest": rel, "created_utc": now.isoformat(timespec="seconds"), **summary}
-        name = f"{now.strftime('%Y%m%dT%H%M%S%fZ')}-{kind}-{unit_id}.json"
-        self.loc.put_small(self.loc.path("catalog", name), json.dumps(entry, sort_keys=True).encode("utf-8"))
+        append_catalog(self.loc, kind, unit_id, {"manifest": rel, **summary})
 
 
 def open_store(location: str, *, fmt: str, options: Any) -> FsStore:

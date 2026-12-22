@@ -229,6 +229,61 @@ Extension: from the last (first) kept ego pose along its yaw with constant curva
 | best_camera | text | camera whose image holds most of the box; empty (does not apply) when no camera holds any part |
 | outside_image_share | real | 0-1, share of the box volume (sampled on a grid) outside every used image or behind the cameras. Geometry only: a box inside the image can still be hidden by another object |
 
+### object_camera_part
+Level `camera_part`: 0 to many rows per object (DR-34). One row per object and camera whose image holds the centre or at least one of the 125 box samples; every camera with calibration, whatever `object_camera.cameras` says. No row = this camera has nothing of the object, if `recording_sensors` lists the camera. Sample i = (a * 5 + b) * 5 + c: a along the length from the rear, b across from the right, c from the bottom. Not in the view `objects`.
+| Column | Type | Meaning |
+|---|---|---|
+| object_key | text | key, together with `camera` |
+| camera | text | name of the camera |
+| centre_in_image | bool | the box centre is in the image |
+| in_lo | int | bit set: samples 0 to 62 that are in the image |
+| in_hi | int | bit set: samples 63 to 124 |
+| hid_lo | int | bit set: those of `in_lo` hidden by another labelled box; empty for ignore regions |
+| hid_hi | int | same for `in_hi` |
+| hidden_by_object_key | text | the box that hides most from this camera; empty if none |
+
+### object_radar_point
+Level `radar_point`: 0 to many rows per object (DR-34). One row per object and radar point inside the box enlarged by 0.3 m, as measured or moved with the object; all radars. No row = no such point, if `frame_radar` has the radar. Not in the view `objects`.
+| Column | Type | Meaning |
+|---|---|---|
+| object_key | text | key, together with `point` |
+| point | int | number of the point in the radar sample of the frame, from 0 |
+| radar_id | int | radar unit (number of the dataset) |
+| dt_s | real | time of the point relative to the radar sample; same `radar_id` and `dt_s` = one scan |
+| age_ms | real | age before the label time |
+| rcs_dbsm | real | |
+| snr | real | unit to be asked |
+| radial_speed_m_s | real | measured speed along the line of sight, over ground |
+| in_box | bool | counts for `radar_points` |
+| in_box_moved | bool | counts for `radar_points_moved`; unknown without a speed from the track |
+
+### recording_sensors
+| Column | Type | Meaning |
+|---|---|---|
+| recording_key | text | key |
+| cameras | text | cameras with calibration, separated by commas; unknown: no calibration |
+| radar_ids | text | radars that gave a point in the recording, ascending, separated by commas; empty text: samples without points; unknown: no radar sample |
+| has_lidar | bool | at least one frame has a lidar sample |
+
+### frame_radar
+Level `radar_frame` (DR-34). One row per frame and radar with at least one point anywhere in the frame's radar sample. No row = silent: unknown, not 0.
+| Column | Type | Meaning |
+|---|---|---|
+| frame_key | text | key, together with `radar_id` |
+| radar_id | int | radar unit |
+| n_points | int | points in the whole scene |
+| n_scans | int | different times among them |
+| newest_dt_s | real | newest point relative to the radar sample |
+| oldest_dt_s | real | oldest point |
+
+### frame_camera
+Level `camera_frame` (DR-34). One row per frame and camera whose image times the dataset gives. No row for a camera = not told.
+| Column | Type | Meaning |
+|---|---|---|
+| frame_key | text | key, together with `camera` |
+| camera | text | name of the camera |
+| offset_ms | real | image time minus frame time; empty: no image within the window |
+
 ### object_history
 | Column | Type | Meaning |
 |---|---|---|
@@ -424,7 +479,7 @@ dataset instead); files `frames.parquet` lists empty frames too. The labels in t
 All commands: `--json` prints exactly one JSON object to standard output; messages go to standard error.
 
 ```json
-{"tool": "sensor_state", "version": "1.0.0", "contract_version": "1.2", "command": "build",
+{"tool": "sensor_state", "version": "1.0.0", "contract_version": "1.3", "command": "build",
  "ok": true, "exit_code": 0, "result": {}, "problems": [{"code": "NO_RADAR", "where": "recording 3f2a...", "text": "..."}]}
 ```
 

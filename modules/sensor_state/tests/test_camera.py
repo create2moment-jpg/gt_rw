@@ -15,7 +15,7 @@ from sensor_state.readers.synthetic import SceneFrame, SceneRecording, box, came
 
 def cameras(tmp_path, labels, cams, overrides=()):
     rec = SceneRecording(key="d" * 64, frames=[SceneFrame(NS, labels, ego_at())], cameras=cams)
-    res = sensor_state.build(out=str(tmp_path / "s"), reader=reader_of(rec), overrides=list(overrides))
+    res = sensor_state.build(out=str(tmp_path / "s"), reader=reader_of(rec), overrides=['build.facts=["object_camera"]', *overrides])
     assert res.exit_code == 0, res.problems
     return joined(tmp_path / "s", "object_camera")
 

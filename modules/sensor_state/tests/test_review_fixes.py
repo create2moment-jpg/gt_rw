@@ -29,7 +29,7 @@ def build(out, reader=None, **kw):
 def test_build_of_some_groups_keeps_the_earlier_version_and_its_tables(tmp_path):
     out = tmp_path / "s"
     first = build(out)
-    res = build(out, overrides=['build.facts=["object_radar"]', "facts.object_radar.margin_m=0.5"])
+    res = build(out, overrides=['build.facts=["object_radar"]', "facts.object_radar.margin_m=0.5", "facts.object_radar_point.margin_m=0.5"])
     assert res.exit_code == 0 and res.result["recomputed"] == ["object_radar"]
     assert sensor_state.validate(store=str(out)).exit_code == 0
     old = manifest(out, first.result["dataset_version"])
@@ -196,8 +196,8 @@ def test_two_builds_of_different_settings_into_one_store_do_not_disturb_each_oth
     out = tmp_path / "s"
     build(out)
     objs = {p.name: p.read_bytes() for p in (out / "objects").iterdir()}
-    build(out, overrides=["facts.object_radar.margin_m=0.5"])
-    build(out, overrides=["facts.object_radar.margin_m=0.4"])
+    build(out, overrides=["facts.object_radar.margin_m=0.5", "facts.object_radar_point.margin_m=0.5"])
+    build(out, overrides=["facts.object_radar.margin_m=0.4", "facts.object_radar_point.margin_m=0.4"])
     assert all((out / "objects" / n).read_bytes() == b for n, b in objs.items())
     assert len(sensor_state.list_contents(store=str(out)).result["dataset_versions"]) == 3
     assert not list(out.rglob("*.partial"))
@@ -220,7 +220,7 @@ def radar_scene(offset_ms: float, ego_speed: float) -> SceneRecording:
     (50.0, 10.0, 2, 50.0),  # the car moved 0.5 m between label and radar time: 18.5 + 0.5 = 19 -> inside again
 ])
 def test_radar_shift_and_age_are_measured_at_the_label_time(tmp_path, offset, speed, moved, age):
-    build(tmp_path / "s", reader_of(radar_scene(offset, speed)), overrides=["facts.object_radar.margin_m=0.3"])
+    build(tmp_path / "s", reader_of(radar_scene(offset, speed)), overrides=["facts.object_radar.margin_m=0.3", "facts.object_radar_point.margin_m=0.3"])
     t = table(tmp_path / "s", "object_radar")
     assert t["radar_points"][1] == 1 and t["radar_points_moved"][1] == moved
     assert t["radar_newest_age_ms"][1] == pytest.approx(age)

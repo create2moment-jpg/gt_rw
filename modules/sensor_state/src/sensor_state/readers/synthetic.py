@@ -78,6 +78,7 @@ class SceneFrame:
     lidar: PointSet | None = None
     labelled: bool = True
     offsets_ms: Mapping[str, float | None] = field(default_factory=dict)
+    images: Mapping[str, float | None] | None = None  # camera -> image time minus frame time in ms, None = no image; None: not told
 
 
 @dataclass
@@ -126,6 +127,8 @@ class SyntheticReader:
                                 None if f.ego is None else (f.ego.speed_m_s, f.ego.translation.tolist()),
                                 None if f.radar is None else {k: v.tolist() for k, v in f.radar.columns.items()},
                                 None if f.lidar is None else {k: v.tolist() for k, v in f.lidar.columns.items()})).encode())
+        if any(f.images is not None for f in r.frames):  # only then: other fingerprints stay as they were
+            digest.update(repr([sorted((f.images or {}).items()) for f in r.frames]).encode())
         return digest.hexdigest()[:32]
 
     def recordings(self) -> list[RecordingInfo]:
@@ -160,6 +163,11 @@ class SyntheticReader:
     def calibration(self, recording_key: str) -> Calibration:
         r = self._recs[recording_key]
         return Calibration(r.lidar_origin_m, dict(r.cameras))
+
+    def camera_offsets(self, recording_key: str) -> dict[str, list[float | None]] | None:
+        frames = self._recs[recording_key].frames
+        names = sorted({n for f in frames for n in f.images or {}})
+        return {n: [(f.images or {}).get(n) for f in frames] for n in names} or None
 
     def scene_seconds(self, recording_key: str) -> SceneSeconds | None:
         return self._recs[recording_key].scene

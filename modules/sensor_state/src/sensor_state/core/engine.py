@@ -17,6 +17,7 @@ from typing import Any
 from sensor_state.core import planner
 from sensor_state.core.context import Context
 from sensor_state.core.errors import DuplicateKeyError, Problem
+from sensor_state.core.levels import get_level
 from sensor_state.core.model import DatasetInfo, PointSet, RecordingData, RecordingInfo, SceneSeconds
 from sensor_state.core.redact import safe_error
 from sensor_state.core.spec import Columns, FactSpec
@@ -76,6 +77,7 @@ def load_recording(reader: DatasetReader, info: RecordingInfo, dataset: DatasetI
             scene = scene_reader(key)
         except Exception as exc:  # a bad scene stream must not cost the recording its other facts
             scene = SceneSeconds(problem=safe_error(exc))
+    offsets = getattr(reader, "camera_offsets", None)  # optional: image times per camera (ports.py)
     return RecordingData(
         info=info,
         metadata=reader.metadata(key),
@@ -85,6 +87,7 @@ def load_recording(reader: DatasetReader, info: RecordingInfo, dataset: DatasetI
         _points=points,
         dataset=dataset,
         scene=scene,
+        camera_offsets=lambda: offsets(key) if callable(offsets) else None,
     )
 
 
@@ -105,7 +108,8 @@ def normalise(spec: FactSpec, raw: Mapping[str, Any], keys: list[Any] | None) ->
     cols = {n: _to_list(raw[n]) for n in names}
     if len({len(v) for v in cols.values()}) > 1:
         raise ValueError(f"fact '{spec.name}' returned columns of different length")
-    got = cols[spec.key_column]
+    within = get_level(spec.level).within
+    got = cols[spec.key_column] if not within else list(zip(cols[spec.key_column], *(cols[c] for c in within), strict=True))
     if len(set(got)) != len(got):
         raise ValueError(f"fact '{spec.name}' returned a key more than once")
     if keys is None or spec.spine:

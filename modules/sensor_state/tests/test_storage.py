@@ -14,8 +14,8 @@ from sensor_state import cli
 from sensor_state.core.errors import Result
 from sensor_state.core.redact import redact_location, scrub
 
-ALL = ["recording", "frame", "object", "track", "frame_scene", "object_motion", "object_path", "object_radar", "object_lidar", "object_camera",
-       "object_visibility", "object_history"]
+ALL = ["recording", "frame", "object", "track", "frame_scene", "object_motion", "object_path", "object_radar", "object_radar_point", "frame_radar", "recording_sensors",
+       "object_lidar", "object_camera", "object_camera_part", "frame_camera", "object_visibility", "object_history"]  # in the order of the build
 
 
 def build(out, overrides=(), **kw) -> Result:
@@ -111,7 +111,7 @@ def test_views_for_duckdb_and_spark_list_every_table_and_work(tmp_path):
 def test_gc_removes_only_objects_that_no_version_lists_and_only_when_asked(tmp_path):
     out = tmp_path / "s"
     build(out)
-    build(out, overrides=["facts.object_radar.margin_m=0.5"])
+    build(out, overrides=["facts.object_radar.margin_m=0.5", "facts.object_radar_point.margin_m=0.5"])
     before = {p.name for p in (out / "objects").iterdir()}
     assert sensor_state.gc(store=str(out), dry_run=True).result["unused"] == []  # both versions still list theirs
     (out / "objects" / "stray.parquet").write_bytes(b"x" * 10)

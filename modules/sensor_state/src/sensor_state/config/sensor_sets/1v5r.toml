@@ -1,0 +1,6 @@
+# The 1v5r models: the wide front camera, all five radars, no lidar. "fc1" is one camera (its three crops count together).
+[sensor_set]
+description = "front camera fc1, all radars, no lidar"
+cameras = ["fc1"]
+radars = "all"
+lidar = false

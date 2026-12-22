@@ -12,6 +12,7 @@ from typing import Any
 from sensor_state import __version__, app
 from sensor_state.core.errors import EXIT_USAGE, Result
 from sensor_state.core.versions import CONTRACT_VERSION
+from sensor_state.sets.model import BORDER_TEXT
 
 
 def _envelope(res: Result) -> dict[str, Any]:
@@ -209,6 +210,27 @@ def parser() -> argparse.ArgumentParser:
     cp.add_argument("--target-mb", dest="target_mb", type=float, default=256.0, help="size of a file of the copy in MB of source data (default 256)")
     cp.add_argument("--force", action="store_true", help="write the copy again even if a complete one exists")
 
+    st = sub.add_parser("sets", help="named sensor sets (which cameras, radars and lidar count) and which run uses which",
+                        description="Named sensor sets and which run uses which.\n\n" + BORDER_TEXT,
+                        formatter_class=argparse.RawDescriptionHelpFormatter)
+    st_sub = st.add_subparsers(dest="sets_action", required=True)
+    for action, text in (("list", "the sets (packaged and the store's own) and, with --store, the set of every run"),
+                         ("show", "the values of one set"),
+                         ("assign", "make a run use a set (a small catalog entry; the run and its id stay)"),
+                         ("new", "copy a set to <store>/sets/NAME.toml to edit it by hand")):
+        sp = st_sub.add_parser(action, help=text, description=text + "\n\n" + BORDER_TEXT,
+                               formatter_class=argparse.RawDescriptionHelpFormatter)
+        _common(sp)
+        sp.add_argument("--store", help="store folder or URI" + ("" if action in ("list", "show") else " (required)"))
+        if action == "show":
+            sp.add_argument("name", metavar="NAME")
+        if action == "assign":
+            sp.add_argument("--run", required=True, help="run id, start of an id or run name")
+            sp.add_argument("--set", dest="set_name", required=True, metavar="NAME")
+        if action == "new":
+            sp.add_argument("--from", dest="from_name", required=True, metavar="NAME", help="the set to copy")
+            sp.add_argument("--name", dest="new_name", required=True, metavar="NAME", help="name of the new set")
+
     ls = sub.add_parser("list", help="readers, fact groups, profiles; with --store also what the store holds")
     _common(ls)
     ls.add_argument("--store")
@@ -292,6 +314,9 @@ def _dispatch(a: argparse.Namespace) -> Result:
                        bands=a.bands, draws=a.draws, seed=a.seed, save=a.save)
     if a.command == "compact":
         return app.compact(store=a.store, version=a.version, target_mb=a.target_mb, force=a.force)
+    if a.command == "sets":
+        return app.sensor_sets(action=a.sets_action, store=a.store, name=getattr(a, "name", None), run=getattr(a, "run", None),
+                        set_name=getattr(a, "set_name", None), from_name=getattr(a, "from_name", None), new_name=getattr(a, "new_name", None))
     if a.command == "list":
         return app.list_contents(store=a.store, version=a.version, item=a.item, readme=a.readme, plugins=a.plugins)
     if a.command == "schema":
@@ -348,6 +373,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         from sensor_state.metrics.why_text import render_why
 
         print(render_why(res.result))
+    elif res.command == "sets" and res.result:
+        from sensor_state.sets.text import render_sets
+
+        print(render_sets(res.result))
     elif res.command == "trial" and res.result.get("text"):
         print(res.result["text"])
     else:

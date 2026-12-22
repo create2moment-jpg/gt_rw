@@ -22,8 +22,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-import numpy as np
-
 from sensor_state.core.common import (
     STATUS_NO_SENSOR,
     STATUS_NO_TRACK,
@@ -35,6 +33,7 @@ from sensor_state.core.common import (
     status_col,
 )
 from sensor_state.core.context import Context
+from sensor_state.core.model import CameraCalibration, LabelBox
 from sensor_state.core.spec import Columns, FactSpec
 from sensor_state.facts import _camera
 
@@ -71,10 +70,7 @@ def compute(ctx: Context) -> Columns:
     cols["visibility_status"] = [STATUS_NO_TRACK] * n
     cameras = _camera.all_cameras(data.calibration, p)
     rows = list(iter_objects(data))
-    in_frame: dict[int, list[int]] = {}  # frame -> rows of its object boxes (the occluders)
-    for r, (fi, b) in enumerate(rows):
-        if b.kind == "object":
-            in_frame.setdefault(fi, []).append(r)
+    in_frame = _camera.object_rows_by_frame(rows)
     for r, (fi, b) in enumerate(rows):
         if b.kind != "object":
             continue
@@ -89,7 +85,7 @@ def compute(ctx: Context) -> Columns:
         best, outside = cam["best_camera"][r], cam["outside_image_share"][r]
         hidden = None
         if best is not None and best in cameras:
-            hidden = _hidden_by_traffic(data, p, cols, keys, rows, in_frame[fi], r, cameras[best])
+            hidden = _hidden_by_traffic(p, cols, keys, rows, in_frame[fi], r, cameras[best])
         elif best is not None:
             cols["visibility_status"][r] = STATUS_NO_SENSOR  # the camera of object_camera is not in this calibration
             continue
@@ -97,26 +93,17 @@ def compute(ctx: Context) -> Columns:
     return cols
 
 
-def _hidden_by_traffic(data, p: Params, cols: Columns, keys: list[str], rows: list, occluders: list[int], r: int,
-                       cam) -> float:
+def _hidden_by_traffic(p: Params, cols: Columns, keys: list[str], rows: list[tuple[int, LabelBox]], in_frame: list[int], r: int,
+                       cam: CameraCalibration) -> float:
     b = rows[r][1]
     x, y, z = b.center
     samples = _camera.box_samples(x, y, z, b.size[0], b.size[1], b.size[2], b.yaw_rad, p.samples_per_axis)
     samples = samples[_camera.in_image(cam, samples, p.near_m)]
-    others = [o for o in occluders if o != r and not (b.track_id is not None and rows[o][1].track_id == b.track_id)]
-    share, who = 0.0, None
-    if others and len(samples):
-        boxes = [rows[o][1] for o in others]
-        centres = np.array([bx.center for bx in boxes])
-        hits = _camera.segment_hits(cam.translation, samples, centres, np.array([bx.size for bx in boxes]) / 2,
-                                    np.array([bx.yaw_rad for bx in boxes]))
-        share = float(hits.any(axis=0).mean())
-        counts = hits.sum(axis=1)
-        if counts.max() > 0:  # most covered samples; on a tie the box nearer to the camera
-            near = np.hypot(*(centres[:, :2] - cam.translation[:2]).T)
-            who = keys[others[int(np.lexsort((near, -counts))[0])]]
+    others = _camera.occluders(rows, in_frame, r)
+    hidden, who = _camera.hidden_by_boxes(cam, samples, [rows[o][1] for o in others])
+    share = float(hidden.mean()) if len(samples) else 0.0
     cols["hidden_by_traffic_share"][r] = share
-    cols["hidden_by_object_key"][r] = who
+    cols["hidden_by_object_key"][r] = None if who is None else keys[others[who]]
     return share
 
 

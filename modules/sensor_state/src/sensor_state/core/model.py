@@ -142,6 +142,8 @@ class PointSet:
 
 
 PointSource = Callable[[int, str], PointSet | None]
+# Camera name -> per frame the image time minus the frame time in ms (None: no image within the window); None: not known
+CameraOffsets = Callable[[], Mapping[str, Sequence[float | None]] | None]
 
 
 @dataclass
@@ -155,6 +157,7 @@ class RecordingData:
     labels: list[list[LabelBox]]  # per frame
     _points: PointSource
     dataset: DatasetInfo = field(default_factory=lambda: DatasetInfo("", "", "", "", ()))
+    camera_offsets: CameraOffsets = field(default=lambda: None)  # read only when a fact asks for it
     scene: SceneSeconds | None = None  # facts per second, when the reader has them (None: the dataset has no such stream)
 
     @property

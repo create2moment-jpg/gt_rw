@@ -22,16 +22,17 @@ RULES = {
     "readers": {"core", "readers"},
     "store": {"core", "ports", "store"},
     "config": {"core", "config"},
+    "sets": {"core", "store", "sets"},  # sensor sets: values, files in the store, the run-to-set catalog entry; no facts, no runs
     "matching": {"core", "matching"},  # matchers see only boxes: no store, no facts, no files
     "runs": {"core", "ports", "store", "matching", "facts", "runtime", "runs", "top"},
     "questions": {"core", "ports", "store", "runs", "questions", "top"},
     "metrics": {"core", "store", "questions", "metrics"},  # reads a store through the views of questions; nothing writes
     "trial": {"core", "app", "runtime", "store", "metrics", "questions", "contract", "trial", "top"},  # a script over the commands; reads, writes only its own folder
     "export_tables": {"core", "store", "questions", "metrics", "export_tables"},  # reads a store through the metrics views; writes only its own folder
-    "app": {"core", "ports", "facts", "readers", "store", "config", "plugins", "runtime", "app", "top", "contract", "matching", "runs", "questions", "metrics", "trial", "export_tables"},
+    "app": {"core", "ports", "facts", "readers", "store", "config", "plugins", "runtime", "app", "top", "contract", "matching", "runs", "questions", "metrics", "trial", "export_tables", "sets"},
     "runtime": {"core", "runtime"},
     "plugins": {"core", "config", "facts", "readers", "plugins", "top"},
-    "cli": {"core", "app", "cli", "top", "contract", "metrics"},  # metrics: only its text writer and the list of filters
+    "cli": {"core", "app", "cli", "top", "contract", "metrics", "sets"},  # metrics: only its text writer and the list of filters
     "contract": {"contract"},
     "top": {"core", "app", "top"},
     "__main__": {"cli"},
@@ -111,7 +112,7 @@ def test_tests_import_only_allowed_libraries():
     for path in (ROOT / "tests").glob("*.py"):
         for name, line in _imports(path):
             top = name.split(".")[0]
-            assert top in STDLIB | ALLOWED_THIRD_PARTY | {"sensor_state", "pytest", "helpers", "contract_check", "fact_sources", "matcher_contract", "run_sources", "metrics_fixtures", "pool_targets", "crash_plugin", "question_scenes", "trial_fixtures", "weak_fixtures", "why_fixtures"}, f"{path.name}:{line} {name}"
+            assert top in STDLIB | ALLOWED_THIRD_PARTY | {"sensor_state", "pytest", "helpers", "contract_check", "fact_sources", "matcher_contract", "run_sources", "metrics_fixtures", "pool_targets", "crash_plugin", "question_scenes", "trial_fixtures", "weak_fixtures", "why_fixtures", "sensor_mask"}, f"{path.name}:{line} {name}"
 
 
 def test_layers_depend_in_one_direction():

@@ -1,0 +1,6 @@
+# Every sensor there is: the default of a model that no rule knows.
+[sensor_set]
+description = "every camera, every radar, lidar"
+cameras = "all"
+radars = "all"
+lidar = true

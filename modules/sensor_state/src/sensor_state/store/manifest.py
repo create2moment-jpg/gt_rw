@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pyarrow as pa
@@ -80,6 +81,19 @@ def catalog_ids(loc: Location, kind: str) -> list[str]:
 def catalog_entries(loc: Location, kind: str | None = None) -> list[dict[str, Any]]:
     """The finished units, oldest first. One small file each; nothing is ever rewritten."""
     return [json.loads(loc.read_bytes(path).decode("utf-8")) for _, _, path in _catalog_files(loc, kind)]
+
+
+def append_catalog(loc: Location, kind: str, unit_id: str, fields: Mapping[str, Any]) -> dict[str, Any]:
+    """Write one new catalog entry (``kind``: lower-case letters) and return it. The file name carries the time to the microsecond, so the
+    entries sort oldest first; a name that is taken moves on by one, so nothing is ever rewritten. A unit writes its manifest before."""
+    now = datetime.now(UTC)
+    while loc.exists(loc.path("catalog", name := f"{now.strftime('%Y%m%dT%H%M%S%fZ')}-{kind}-{unit_id}.json")):
+        now += timedelta(microseconds=1)
+    if _CATALOG_FILE.match(name) is None:
+        raise UsageError(f"'{kind}' and '{unit_id}' cannot name a catalog entry")
+    entry = {**fields, "kind": kind, "id": unit_id, "created_utc": now.isoformat(timespec="seconds")}
+    loc.put_small(loc.path("catalog", name), json.dumps(entry, sort_keys=True).encode("utf-8"))
+    return entry
 
 
 def read_unit(loc: Location, kind: str, unit_id: str | None = None) -> tuple[str, dict[str, Any]] | None:

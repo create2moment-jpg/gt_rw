@@ -255,4 +255,4 @@ def history_frame(i, labels, radar="none", lidar="none", dt=NS // 2):
 
 
 CUBE = (2.0, 2.0, 2.0)
-OVR = ["facts.object_camera.samples_per_axis=4", "facts.object_visibility.samples_per_axis=4"]
+OVR = ["facts.object_camera.samples_per_axis=4", "facts.object_visibility.samples_per_axis=4", "facts.object_camera_part.samples_per_axis=4"]

@@ -49,6 +49,7 @@ class FactSpec:
     key: str = ""  # the key column; empty: the key of the level
     spine: bool = False  # the rows of the level itself (made by the core, never by a fact)
     plugin_api: tuple[int, int] = (1, 1)  # range of the plug-in API this spec was written for
+    same_params: Mapping[str, tuple[str, ...]] = field(default_factory=dict)  # other group -> parameters that must have the same value there
 
     @property
     def key_column(self) -> str:

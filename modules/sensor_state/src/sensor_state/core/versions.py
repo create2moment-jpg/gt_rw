@@ -2,6 +2,6 @@
 
 LAYOUT_VERSION = "2.0"  # folders, store marker, manifests, catalog
 CORE_TABLE_VERSION = "1.0"  # columns of the spine (recording, frame, object, track)
-CONTRACT_VERSION = "1.2"  # envelope, commands, result schemas of the command line (1.1: `combine`, `build --append`; 1.2: `add-run`, `match`, `ask`, `compact`, `build --shard`, `--workers auto`, `gc --drop-compact`, `views --per-recording`)
+CONTRACT_VERSION = "1.3"  # envelope, commands, result schemas of the command line (1.1: `combine`, `build --append`; 1.2: `add-run`, `match`, `ask`, `compact`, `build --shard`, `--workers auto`, `gc --drop-compact`, `views --per-recording`; 1.3: `sets`, the tables per sensor, `estimated_rows` null where not known)
 PLUGIN_API = 1  # what plug-ins see: ports, specs, the fact context; a plug-in declares the range it supports
 # the version of each fact group is `FactSpec.version`; the package version is `sensor_state.__version__`

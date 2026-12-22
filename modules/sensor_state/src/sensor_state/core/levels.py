@@ -12,6 +12,12 @@ class Level:
     key: str  # the combined key column (128 bit)
     parts: tuple[str, ...] = ()  # the natural parts of the key; they are stored as columns too
     parent: str | None = None
+    within: tuple[str, ...] = ()  # levels with several rows per ``key``: the columns that tell these rows apart (DR-34)
+
+    @property
+    def row_key(self) -> tuple[str, ...]:
+        """The columns that name one row together: the key alone, or the key and ``within``."""
+        return (self.key, *self.within)
 
 
 _LEVELS: dict[str, Level] = {}
@@ -41,3 +47,9 @@ register_level(Level("recording", "recording_key"))
 register_level(Level("frame", "frame_key", ("recording_key", "frame_clock", "frame_time_ns"), "recording"))
 register_level(Level("object", "object_key", ("frame_key", "label_set", "kind", "track_id"), "frame"))
 register_level(Level("track", "track_key", ("recording_key", "label_set", "track_id"), "recording"))
+# What one sensor adds to an object (DR-34): ``key`` is the key of the object, so there are 0 to many rows per object and no hash per row.
+register_level(Level("camera_part", "object_key", ("object_key", "camera"), "object", within=("camera",)))
+register_level(Level("radar_point", "object_key", ("object_key", "point"), "object", within=("point",)))
+# What one sensor delivered in a frame, wherever it looked (DR-34).
+register_level(Level("radar_frame", "frame_key", ("frame_key", "radar_id"), "frame", within=("radar_id",)))
+register_level(Level("camera_frame", "frame_key", ("frame_key", "camera"), "frame", within=("camera",)))

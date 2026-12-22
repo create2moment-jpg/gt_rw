@@ -41,6 +41,9 @@ class DatasetReader(Protocol):
     # Optional: ``scene_seconds(recording_key) -> SceneSeconds | None``: the facts per second of the scene (allowed fields only,
     # never a position, street or city); None when the dataset has no such stream. Used by the fact group ``frame_scene``.
 
+    # Optional: ``camera_offsets(recording_key) -> Mapping[str, Sequence[float | None]] | None``: for every camera whose image times are
+    # known, one value per frame: image time minus frame time in ms, None = no image within the window. Used by ``frame_camera``.
+
     # Optional: ``data_issues(recording_key) -> list[tuple[str, str]]`` (code, plain text) for labels or samples the
     # reader had to leave out or change. The build reports them as problems; it is called after the labels were read.
 

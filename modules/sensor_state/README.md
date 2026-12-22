@@ -6,7 +6,7 @@ Unknown values stay empty; they are never written as 0 or "no".
 
 Part 1 of the module: the fact groups `recording`, `frame`, `object`, `track` (the spine, made by the core),
 `object_motion` (speed), `object_path` (lane estimate, direction), `object_radar`, `object_lidar`, `object_camera`, `object_history`,
-the experimental `object_visibility`, `frame_scene` (facts per second of the scene: highway, ramp, tunnel, intersection, roundabout and "seconds until / since the next roundabout", DR-33), the object store, and the commands below. The core knows no dataset format: a dataset reader comes
+the experimental `object_visibility`, `frame_scene` (facts per second of the scene: highway, ramp, tunnel, intersection, roundabout and "seconds until / since the next roundabout", DR-33), the facts per sensor `object_camera_part`, `object_radar_point`, `recording_sensors`, `frame_radar`, `frame_camera` (DR-34), the object store, and the commands below. The core knows no dataset format: a dataset reader comes
 from a plug-in package (see "Plug-ins"); the reader `synthetic` (small scenes made in code) is built in.
 Predictions and matching (`add-run`, `match`, `ask`; see "Predictions, matching, questions" below) are built; the generic question files and all ten starter questions are not.
   The clock check needs changes of speed. When most recordings agree on one `clock_shift_s`, set it for all: `--set 'facts.frame_scene.clock_shift="37"'` (then steady motorway driving is covered too).
@@ -50,6 +50,26 @@ The same commands exist as Python functions (`sensor_state.build(...)`, ...) and
 `doctor --reader NAME --data <folder> --recordings` adds `data.recording_keys` (the sorted recording keys the reader sees) to the result, to split a dataset into shards by key without reading it.
 
 A complete SELECT on facts alone (the `stats_*.sql` files of `commands/queries`) runs with `metrics --file` on a store without a run; it reads `label_v` and `frame_v`. A query that reads `match_v` or `box_v` says it needs a run.
+
+## Sensor sets
+
+A sensor set says which cameras, radars and lidar count when an object is asked about
+(`docs/architecture/SENSOR_SETS.md`). It is a small TOML file: `cameras` and `radars` ("all" or a list), `lidar`, optional
+`camera_range_m` and `radar_max_age_ms`, and the `thresholds` of the visibility classes. Packaged: `all`, `1v5r`,
+`gt_offline` (`src/sensor_state/config/sensor_sets/`). Your own sets are files in `<store>/sets/NAME.toml`
+(names: `a-z 0-9 _ -`, at most 40 characters; a packaged name cannot be reused).
+
+```
+python -m sensor_state sets list [--store S]          # sets, and per run: its set and where that came from
+python -m sensor_state sets show NAME [--store S]
+python -m sensor_state sets new --store S --from 1v5r --name front_only   # copy to edit by hand; never overwrites
+python -m sensor_state sets assign --store S --run R --set NAME           # latest assignment wins
+```
+
+A run's set is, in this order: the one assigned (an append-only catalog entry; the run and its `run_id` do not change),
+the one its config name points to (`1v5r` in the name: `1v5r`; `ground_truth`: `gt_offline`; table in `sets/resolve.py`),
+else `all` with a note. `sets list` and `show` only read. A set says what the sensors could see; it never changes what the
+model computed. Applying a set to the facts (the mask) is a later step.
 
 ## Predictions, matching, questions
 
@@ -176,6 +196,11 @@ supplier names (skipped when `tools/dev/supplier_scan.py` is not found above the
   order of the checks and all thresholds are parameters. **`visible` means "not hidden by a labelled box"**: a wall, vegetation or an unlabelled car can still hide the object (the class `hidden_by_other` was removed in v2, DR-28). `confirmed_by_points` says that lidar or radar points are in the box although no camera may see it. Limits: lidar and camera sit at different places (near objects can have lidar points and still be hidden from
   the camera); boxes are bigger than the objects; unlabelled things hide too; label and sensor times differ by some ms. The labellers' value `object.label_occlusion`
   (unknown for automatic labels) is **not** merged into the computed value: compare them.
+* **Facts per sensor** (DR-34): `object_camera_part` has one row per object and camera that sees a part of it, `object_radar_point` one row per radar point in the box,
+  `recording_sensors` one row per recording with the cameras, radars and lidar it has, `frame_radar` and `frame_camera` which radars gave points and which cameras have an image in each frame. They always hold every sensor, so another choice of sensors needs no new build. Several rows
+  per object: they are tables of their own and not in the view `objects`. Join cameras with `bit_or(in_lo)`, `bit_or(in_hi)` and count with `bit_count` (125 samples).
+  **No row is 0 only when the sensor was there**: look in `recording_sensors`, `frame_radar` and `frame_camera`; otherwise it is unknown.
+  When you change `margin_m`, `samples_per_axis`, `near_m` or the stand-in camera of the totals, change them for these groups too (a build with different values is refused).
 * **Radar speed difference** (`object_radar.radar_speed_diff_m_s`) is empty where the unknown mounting position of the radars (`radar_offset_m`, 6 m) could change the expected value by more than `max_view_error_m_s` (1 m/s): objects moving across the line of sight.
 
 ## Queries: the view `objects`

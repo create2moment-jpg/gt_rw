@@ -1,0 +1,6 @@
+# The offline ground-truth view: everything the recording holds. Values equal "all" until the owner says otherwise.
+[sensor_set]
+description = "what the offline ground truth sees: every camera, every radar, lidar"
+cameras = "all"
+radars = "all"
+lidar = true

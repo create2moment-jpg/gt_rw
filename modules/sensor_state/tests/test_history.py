@@ -78,7 +78,7 @@ def camera_history(tmp_path, shares, boxes=None, cams=None):
         frames.append(SceneFrame(NS + i * NS // 2, labels, ego_at(), radar_points([]), lidar_points([])))
     rec = SceneRecording(key="d" * 64, frames=frames, cameras=CAM if cams is None else cams)
     res = sensor_state.build(out=str(tmp_path / "s"), reader=reader_of(rec),
-                             overrides=["facts.object_camera.samples_per_axis=4", "facts.object_visibility.samples_per_axis=4"])
+                             overrides=["facts.object_camera.samples_per_axis=4", "facts.object_visibility.samples_per_axis=4", "facts.object_camera_part.samples_per_axis=4"])
     assert res.exit_code == 0, res.problems
     rows = [r for r in joined(tmp_path / "s", "object_history") if r["track_id"] == "1"]
     return rows, [r["hidden_by_traffic_share"] for r in joined(tmp_path / "s", "object_visibility") if r["track_id"] == "1"]

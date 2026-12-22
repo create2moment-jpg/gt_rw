@@ -258,6 +258,21 @@ class LoomyReader:
                 cams[name] = cam
         return Calibration(rec.lidar_origin, cams)
 
+    def camera_offsets(self, recording_key: str) -> dict[str, list[float | None]]:
+        """Per camera stream of the recording: image time minus frame time in ms for each frame, None = no image within the window. From
+        the sample times only; no image is opened. (Not part of ``fingerprint``: that would compute every other fact again.)"""
+        rec = self._load(recording_key)
+        names = rec.row.get("streams_info") or {}
+        out: dict[str, list[float | None]] = {}
+        for name, stream_name in CAMERA_STREAMS:
+            stream = self._cat.stream(rec.row, stream_name) if stream_name in names else None
+            if stream is None:
+                continue
+            times = self._cat.sample_times(stream)
+            near = [_nearest(times, f.time_ns, self._window) for f in rec.frames]
+            out[name] = [None if i is None else (int(times[i]) - f.time_ns) / 1e6 for i, f in zip(near, rec.frames, strict=True)]
+        return out
+
     def frames(self, recording_key: str) -> list[FrameInfo]:
         rec = self._load(recording_key)
         out = []

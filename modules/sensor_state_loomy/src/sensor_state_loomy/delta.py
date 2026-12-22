@@ -86,18 +86,18 @@ def active_files(root: Path) -> tuple[list[dict[str, Any]], list[str], dict[str,
     return [active[k] for k in sorted(active)], partitions, types
 
 
-def read_rows(root: Path) -> list[dict[str, Any]]:
-    """All rows of the table as dicts. Partition columns are filled from the add actions."""
+def read_rows(root: Path, columns: list[str] | None = None) -> list[dict[str, Any]]:
+    """All rows of the table as dicts (only ``columns`` when given). Partition columns are filled from the add actions."""
     files, partitions, types = active_files(root)
     rows: list[dict[str, Any]] = []
     for a in files:
         path = root.joinpath(*urllib.parse.unquote(a["path"]).split("/"))
-        table = pq.read_table(io.BytesIO(read_bytes(path)))
+        table = pq.read_table(io.BytesIO(read_bytes(path)), columns=columns)
         # timestamp columns (creation times) are not needed and would need a time zone database to convert
         table = table.select([n for n, t in zip(table.column_names, table.schema.types, strict=True) if not pa.types.is_timestamp(t)])
         part = a.get("partitionValues") or {}
         for r in table.to_pylist(maps_as_pydicts="lossy"):
-            for col in partitions:
+            for col in partitions if columns is None else [c for c in partitions if c in columns]:
                 if r.get(col) is None:
                     raw = part.get(col)
                     r[col] = int(raw) if raw is not None and types.get(col) in {"long", "integer", "short"} else raw

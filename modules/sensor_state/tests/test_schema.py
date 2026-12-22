@@ -10,7 +10,7 @@ from helpers import all_specs
 
 INTERFACE = "MODULE_INTERFACE.md"
 TABLES = ["recording", "frame", "object", "track", "frame_scene", "object_motion", "object_path", "object_radar", "object_lidar", "object_camera",
-          "object_visibility", "object_history"]
+          "object_visibility", "object_history", "object_camera_part", "object_radar_point", "recording_sensors", "frame_radar", "frame_camera"]
 
 
 def _find_interface() -> Path | None:

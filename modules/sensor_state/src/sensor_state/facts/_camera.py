@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from collections.abc import Sequence
+from dataclasses import dataclass, field, fields
 from typing import Any
 
 import numpy as np
 
-from sensor_state.core.model import Calibration, CameraCalibration
+from sensor_state.core.model import Calibration, CameraCalibration, LabelBox
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,9 @@ class FallbackFov:
     fallback_yaw_deg: float = 0.0  # 0 forward, left positive
     fallback_h_deg: float = 0.0  # horizontal opening angle, 0 < h < 180
     fallback_v_deg: float = 0.0  # vertical opening angle, 0 < v < 180
+
+
+FALLBACK_PARAMS = tuple(f.name for f in fields(FallbackFov))
 
 
 def look_rotation(yaw_deg: float) -> np.ndarray:
@@ -70,6 +74,36 @@ def segment_hits(origin: np.ndarray, pts: np.ndarray, centres: np.ndarray, halve
     hi = np.where(parallel, np.where(inside, np.inf, -np.inf), np.maximum(t1, t2)).min(axis=-1)
     hit = (hi >= np.maximum(lo, 0.0)) & (hi > 0.0) & (lo < 1.0 - 1e-9)
     return hit & ~inside.all(axis=-1)
+
+
+def object_rows_by_frame(rows: Sequence[tuple[int, LabelBox]]) -> dict[int, list[int]]:
+    """Frame -> row numbers of its object boxes: the boxes that can hide something (ignore regions never do)."""
+    out: dict[int, list[int]] = {}
+    for r, (frame_index, b) in enumerate(rows):
+        if b.kind == "object":
+            out.setdefault(frame_index, []).append(r)
+    return out
+
+
+def occluders(rows: Sequence[tuple[int, LabelBox]], in_frame: Sequence[int], r: int) -> list[int]:
+    """The rows of ``in_frame`` that can hide the box of row ``r``: not the box itself and no box of the same track."""
+    track = rows[r][1].track_id
+    return [o for o in in_frame if o != r and not (track is not None and rows[o][1].track_id == track)]
+
+
+def hidden_by_boxes(cam: CameraCalibration, samples: np.ndarray, boxes: Sequence[LabelBox]) -> tuple[np.ndarray, int | None]:
+    """Which samples lie behind at least one of ``boxes`` as seen from the camera (bool per sample), and the index of the box
+    that hides most of them (on a tie the one nearer to the camera; None: nothing is hidden)."""
+    if not boxes or not len(samples):
+        return np.zeros(len(samples), dtype=bool), None
+    centres = np.array([b.center for b in boxes])
+    hits = segment_hits(cam.translation, samples, centres, np.array([b.size for b in boxes]) / 2,
+                        np.array([b.yaw_rad for b in boxes]))
+    counts = hits.sum(axis=1)
+    if counts.max() == 0:
+        return hits.any(axis=0), None
+    near = np.hypot(*(centres[:, :2] - cam.translation[:2]).T)
+    return hits.any(axis=0), int(np.lexsort((near, -counts))[0])
 
 
 def box_samples(cx: float, cy: float, cz: float, length: float, width: float, height: float, yaw: float,

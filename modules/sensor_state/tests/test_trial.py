@@ -33,7 +33,7 @@ def test_facts_only_trial_runs_resumes_and_repeats_one_step(tmp_path: Path):
     second = json.loads((work / "state.json").read_text(encoding="utf-8"))
     assert second["build"] == first["build"]  # not built again: the same state, with the same timings
     assert run(work, tmp_path, only="validate").exit_code == 0
-    env = {"tool": "sensor_state", "version": "x", "contract_version": "1.2", "command": "trial", "ok": True, "exit_code": 0,
+    env = {"tool": "sensor_state", "version": "x", "contract_version": "1.3", "command": "trial", "ok": True, "exit_code": 0,
            "result": res.result, "problems": []}
     assert not [e for e in validate_result(env) if "version" not in e]
 

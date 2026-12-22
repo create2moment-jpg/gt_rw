@@ -33,6 +33,7 @@ from sensor_state.core.errors import (
     SensorStateError,
     UsageError,
 )
+from sensor_state.core.levels import get_level
 from sensor_state.core.redact import redact_location, safe_error, scrub
 from sensor_state.core.shard import parse_shard, shard_of
 from sensor_state.core.spec import FactSpec, ReaderSpec
@@ -61,7 +62,7 @@ from sensor_state.store.combine import combine as _combine
 from sensor_state.store.validate import validate_store
 
 Progress = Callable[[dict[str, Any]], None]
-COMMANDS = ("add-run", "ask", "capabilities", "build", "combine", "compact", "config", "doctor", "export", "gc", "list", "match", "metrics", "schema", "trial",
+COMMANDS = ("add-run", "ask", "capabilities", "build", "combine", "compact", "config", "doctor", "export", "gc", "list", "match", "metrics", "schema", "sets", "trial",
             "validate", "views", "weakspots", "why")
 
 
@@ -177,6 +178,7 @@ def _setup(*, out: str | None, reader: str | DatasetReader | None, data: str | N
                          "nothing is built just because it is installed")
     ordered = planner.order(f, [*spine.SPECS, *selected])
     params = {s.name: eff.section(_section(s)) for s in ordered}
+    planner.check_params(ordered, params)
     base = {
         "core_table_version": CORE_TABLE_VERSION,
         "reader": info.reader,
@@ -453,13 +455,14 @@ def _plan(s: _Setup, infos: Sequence[Any]) -> Result:
             todo[x.name] = todo.get(x.name, 0) + 1
             rows[x.name] = rows.get(x.name, 0) + counts.get(x.level, 0)
     why = planner.reasons(s.ordered, s.params, unit, todo)
+    unknown_rows = {x.name for x in s.ordered if x.name in todo and get_level(x.level).within}  # not known before the build: null, not 0
     groups = [{"name": x.name, "action": "compute" if x.name in todo else "up_to_date",
                "reason": why.get(x.name, "same version, settings and recordings"),
                "recordings_to_compute": todo.get(x.name, 0),
-               "estimated_rows": rows.get(x.name, 0) if x.name in todo else (unit.get(x.name) or {}).get("rows", 0)}
+               "estimated_rows": None if x.name in unknown_rows else rows.get(x.name, 0) if x.name in todo else (unit.get(x.name) or {}).get("rows", 0)}
               for x in s.ordered]
     result = {"status": "dry_run", "recordings": len(infos), "unreadable_recordings": unreadable, "groups": groups,
-              "estimated_rows": sum(g["estimated_rows"] for g in groups if g["action"] == "compute"),
+              "estimated_rows": sum(g["estimated_rows"] or 0 for g in groups if g["action"] == "compute"),
               "config_hash": s.eff.hash()}
     return Result("build", 0, result, [])
 
@@ -680,6 +683,61 @@ def schema(*, table: str | None = None, plugins: Sequence[str] = (),
             "columns": [dataclasses.asdict(c) for c in s.columns],
         }
     return Result("schema", 0, {"core_table_version": CORE_TABLE_VERSION, "tables": tables}, [])
+
+
+@_guard("sets")
+def sensor_sets(*, action: str, store: str | None = None, name: str | None = None, run: str | None = None, set_name: str | None = None,
+         from_name: str | None = None, new_name: str | None = None) -> Result:
+    """Named sensor sets and which run uses which. ``list`` and ``show`` only read (a store is optional: without it the packaged
+    sets); ``assign`` appends one catalog entry (the run and its id stay); ``new`` copies a set to ``<store>/sets/NAME.toml``."""
+    from sensor_state import sets as sensor_sets_pkg
+
+    if action not in ("list", "show", "assign", "new"):
+        raise UsageError(f"unknown action '{action}'; choose list, show, assign or new")
+    loc = open_existing(store) if store is not None else None
+    border = sensor_sets_pkg.BORDER_TEXT
+
+    def packed(s: Any) -> dict[str, Any]:
+        return {"name": s.set.name, "origin": s.origin, "values": s.set.as_dict()}
+
+    def set_of(run_id: str) -> dict[str, Any]:
+        """The set of a run for showing; an assigned set that cannot be loaded is named with its problem, so it can be repaired."""
+        try:
+            r = sensor_sets_pkg.resolve(loc, run_id)  # type: ignore[arg-type]
+        except sensor_sets_pkg.SetError as exc:
+            found = sensor_sets_pkg.assignment_of(loc, run_id)  # type: ignore[arg-type]
+            return {"run_id": run_id, "config_name": None, "set": str(found[1].get("set")) if found else "", "fingerprint": None,
+                    "source": "assigned", "notes": [], "problem": str(exc)}
+        return {"run_id": run_id, "config_name": r.config_name, "set": r.set.name, "fingerprint": r.set.fingerprint, "source": r.source,
+                "notes": list(r.notes)}
+
+    if action == "list":
+        good, bad = sensor_sets_pkg.list_sets(loc)
+        res: dict[str, Any] = {"action": "list", "sets": [packed(s) for s in good], "invalid": bad, "border": border}
+        if loc is not None:
+            res["runs"] = [{"run_name": e.get("run_name", ""), **set_of(e["id"])} for e in _catalog(loc, "run")]
+        return Result("sets", 0, res, [])
+    if action == "show":
+        if name is None:
+            raise UsageError("`sets show` needs the name of a set")
+        return Result("sets", 0, {"action": "show", "set": packed(sensor_sets_pkg.load_set(name, loc)), "border": border}, [])
+    if loc is None:
+        raise UsageError(f"`sets {action}` writes into a store: name it with --store")
+    if action == "assign":
+        if run is None or set_name is None:
+            raise UsageError("`sets assign` needs --run and --set")
+        run_id, _ = sensor_sets_pkg.find_run(loc, run)
+        before = {k: v for k, v in set_of(run_id).items() if k in ("set", "source", "problem")}
+        entry = sensor_sets_pkg.assign(loc, run_id, set_name)
+        after = sensor_sets_pkg.resolve(loc, run_id)
+        return Result("sets", 0, {"action": "assign", "run_id": run_id, "assigned_set": after.set.name, "fingerprint": after.set.fingerprint,
+                                  "before": before, "after": after.as_dict(),
+                                  "entry": entry, "border": border}, [])
+    if from_name is None or new_name is None:
+        raise UsageError("`sets new` needs --from and --name")
+    made = sensor_sets_pkg.new_set(loc, from_name, new_name)
+    return Result("sets", 0, {"action": "new", "name": new_name, "from": from_name, "file": f"sets/{new_name}.toml",
+                              "set": packed(made), "border": border}, [])
 
 
 @_guard("validate")

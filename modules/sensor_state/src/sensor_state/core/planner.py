@@ -67,9 +67,28 @@ def check_specs(specs: Mapping[str, FactSpec], plugin_api: int) -> None:
             raise PlanError(f"fact group '{spec.name}': key '{spec.key_column}' is not the key of level '{level.name}'")
         if not spec.spine and spec.level in spines and spines[spec.level] not in spec.needs:
             raise PlanError(f"fact group '{spec.name}' is on level '{spec.level}': list '{spines[spec.level]}' in needs")
+        if level.within:  # several rows per row of the parent level: the key is the parent's
+            lost = [c for c in level.row_key if c not in names]
+            if lost:
+                raise PlanError(f"fact group '{spec.name}' is on level '{level.name}': it has no column {', '.join(lost)}")
+            if level.parent in spines and spines[level.parent] not in spec.needs:
+                raise PlanError(f"fact group '{spec.name}' is on level '{level.name}': list '{spines[level.parent]}' in needs")
         low, high = spec.plugin_api
         if not low <= plugin_api <= high:
             raise PlanError(f"fact group '{spec.name}' supports plug-in API {low}..{high}, this program has {plugin_api}")
+
+
+def check_params(ordered: Sequence[FactSpec], params: Mapping[str, Any]) -> None:
+    """Refuse a build in which groups that belong together would use different values (``FactSpec.same_params``). Only groups of
+    this build are compared."""
+    here = {s.name for s in ordered}
+    for spec in ordered:
+        for other, names in spec.same_params.items():
+            for n in names if other in here else ():
+                mine, theirs = getattr(params[spec.name], n), getattr(params[other], n)
+                if mine != theirs:
+                    raise PlanError(f"facts.{other}.{n} is {theirs!r} but facts.{spec.name}.{n} is {mine!r}: they must be equal, "
+                                    "otherwise the values per sensor do not fit the totals. Set both to the same value")
 
 
 def fingerprints(ordered: Sequence[FactSpec], params: Mapping[str, Any], base: Mapping[str, Any], recording_key: str,
