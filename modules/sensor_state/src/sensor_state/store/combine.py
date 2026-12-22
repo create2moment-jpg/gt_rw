@@ -17,7 +17,7 @@ from typing import Any
 from sensor_state.core import keys
 from sensor_state.core.errors import Problem, UsageError
 from sensor_state.store.location import Location
-from sensor_state.store.manifest import catalog_entries, read_unit, safe_rel
+from sensor_state.store.manifest import catalog_ids, read_unit, safe_rel
 from sensor_state.store.store import FsStore
 
 _REC = re.compile(r"recording ([0-9a-f]{12})")
@@ -101,11 +101,27 @@ def _group_entry(src: Mapping[str, Any], recs: dict[str, Any], failed: set[str])
             "recordings": dict(sorted(recs.items()))}
 
 
-def _copy_object(src: Location, dst: Location, f: Mapping[str, Any]) -> bool:
+class _Objects:
+    """The size of every file in ``objects/`` of one store from ONE listing (not one call per object: with 10^5 recordings
+    that is the difference between seconds and hours on object storage)."""
+
+    def __init__(self, loc: Location) -> None:
+        from pyarrow import fs as pafs
+
+        self.sizes = {i.base_name: i.size for i in loc.fs.get_file_info(pafs.FileSelector(loc.path("objects"), allow_not_found=True))
+                      if i.type == pafs.FileType.File}
+
+    def finished(self, rel: str, size: int) -> bool:
+        """The small file exists and the data file has the size in the manifest."""
+        name = rel.rsplit("/", 1)[-1]
+        return self.sizes.get(name) == size and f"{name.rsplit('.', 1)[0]}.json" in self.sizes
+
+
+def _copy_object(src: Location, dst: Location, f: Mapping[str, Any], here: _Objects) -> bool:
     """Copy the data file of one object and then its small file; the hash is checked while copying. True when copied."""
     rel = safe_rel(f["file"])
     meta_rel = rel.rsplit(".", 1)[0] + ".json"
-    if dst.is_file(dst.path(meta_rel)) and dst.size(dst.path(rel)) == f["bytes"]:
+    if here.finished(rel, f["bytes"]):
         return False
     import hashlib
 
@@ -124,9 +140,9 @@ def _copy_object(src: Location, dst: Location, f: Mapping[str, Any]) -> bool:
     return True
 
 
-def _check_here(loc: Location, f: Mapping[str, Any], vid: str) -> None:
+def _check_here(here: _Objects, f: Mapping[str, Any], vid: str) -> None:
     rel = safe_rel(f["file"])
-    if loc.size(loc.path(rel)) != f["bytes"] or not loc.is_file(loc.path(rel.rsplit(".", 1)[0] + ".json")):
+    if not here.finished(rel, f["bytes"]):
         raise UsageError(f"cannot combine: file {rel} of version {vid[:12]} is missing or damaged in this store; "
                          "run validate and build that version again")
 
@@ -157,7 +173,7 @@ def combine(loc: Location, versions: Sequence[str], *, other: Location | None = 
     is not here is looked up in the other store and its files are copied in). Returns the result and problems."""
     if not versions:
         raise UsageError("combine needs at least one version (--versions A B ...)")
-    here = {e["id"] for e in catalog_entries(loc, "dataset")}
+    here = set(catalog_ids(loc, "dataset"))
     ms: list[tuple[str, dict[str, Any], Location]] = []
     for vid in sorted(set(versions)):
         place = loc if vid in here else other if other is not None and read_unit(other, "dataset", vid) is not None else None
@@ -171,12 +187,13 @@ def combine(loc: Location, versions: Sequence[str], *, other: Location | None = 
     chosen, failed = _union(pairs, prefer)
     where = {v: p for v, _, p in ms}
     copied = 0
+    listing_here = _Objects(loc)
     for recs in chosen.values():  # files first (the missing ones are copied), manifest and catalog last
         for vid, f in recs.values():
             if where[vid] is loc:
-                _check_here(loc, f, vid)
+                _check_here(listing_here, f, vid)
             else:
-                copied += _copy_object(where[vid], loc, f)
+                copied += _copy_object(where[vid], loc, f, listing_here)
     first = pairs[0][1]
     files = {g: _group_entry(first["files"][g], {r: f for r, (_, f) in recs.items()}, failed[g]) for g, recs in sorted(chosen.items())}
     skipped = set().union(*(set(m.get("skipped_recordings", [])) for _, m in pairs)) - set.intersection(
@@ -189,7 +206,7 @@ def combine(loc: Location, versions: Sequence[str], *, other: Location | None = 
     result: dict[str, Any] = {"status": "combined", "dataset_version": version_id, "combined_from": sources,
                               "recordings": len(all_recs), "copied_files": copied,
                               "rows": {g: e["rows"] for g, e in files.items()}}
-    if loc.is_file(loc.path("datasets", version_id, "manifest.json")) and any(e["id"] == version_id for e in catalog_entries(loc, "dataset")):
+    if loc.is_file(loc.path("datasets", version_id, "manifest.json")) and version_id in here:
         return {**result, "status": "nothing_to_do"}, []
     problems = _problems(pairs, files, skipped)
     manifest = {**{k: first[k] for k in ("layout_version", "core_table_version", "tool_version", "dataset_name", "label_set",

@@ -13,7 +13,6 @@ import platform
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ProcessPoolExecutor
 from datetime import UTC, datetime
 from typing import Any
 
@@ -34,12 +33,17 @@ from sensor_state.core.errors import (
     UsageError,
 )
 from sensor_state.core.redact import redact_location, safe_error, scrub
+from sensor_state.core.shard import parse_shard, shard_of
 from sensor_state.core.spec import FactSpec, ReaderSpec
 from sensor_state.core.versions import CONTRACT_VERSION, CORE_TABLE_VERSION, LAYOUT_VERSION, PLUGIN_API
 from sensor_state.ports import DatasetReader, FactStore
+from sensor_state.runtime import resources
+from sensor_state.runtime.pool import Failure, WorkerPool
 from sensor_state.store import (
     DIALECTS,
     collect,
+    compact_version,
+    complete_files,
     known_formats,
     open_existing,
     open_location,
@@ -54,7 +58,7 @@ from sensor_state.store.combine import combine as _combine
 from sensor_state.store.validate import validate_store
 
 Progress = Callable[[dict[str, Any]], None]
-COMMANDS = ("capabilities", "build", "combine", "config", "doctor", "gc", "list", "schema", "validate", "views")
+COMMANDS = ("add-run", "ask", "capabilities", "build", "combine", "compact", "config", "doctor", "gc", "list", "match", "schema", "validate", "views")
 
 
 def _guard(command: str) -> Callable[[Callable[..., Result]], Callable[..., Result]]:
@@ -276,37 +280,44 @@ def _build(
     plugins: Sequence[str] = (),
     progress: Progress | None = None,
     dry_run: bool = False,
+    shard: str | None = None,
     fact_specs: Mapping[str, FactSpec] | None = None,
     reader_specs: Mapping[str, ReaderSpec] | None = None,
 ) -> Result:
     """Compute the fact groups of a dataset into the store at ``out`` (a path or URI; default: ``store.location``).
     Only the (group, recording) objects that are missing are computed, so a stopped build continues where it stopped.
-    With ``dry_run`` nothing is written: the result is the plan."""
+    With ``dry_run`` nothing is written: the result is the plan. With ``shard`` ``"I/N"`` only the recordings of part I of N
+    are built (stable split by recording key; ``combine`` joins the parts)."""
     s = _setup(out=out, reader=reader, data=data, profile=profile, config_file=config_file, overrides=overrides,
                plugins=plugins, fact_specs=fact_specs, reader_specs=reader_specs)
     infos = s.reader.recordings()
     engine.check_recordings(infos)
+    part = parse_shard(shard)
+    if part is not None:
+        infos = [i for i in infos if shard_of(i.recording_key, part[1]) == part[0]]
     names = [x.name for x in s.ordered]
     if dry_run:
         return _plan(s, infos)
-    workers = max(1, s.eff.section("build").workers)
+    bs = s.eff.section("build")
+    workers = resources.auto_workers() if bs.workers == 0 else max(1, bs.workers)
     t0 = time.perf_counter()
     results: dict[str, RecordingResult] = {}
-    if workers > 1:
+    peak_worker_mb = None
+    if workers > 1 or bs.isolate:
         if not isinstance(reader, str | None) or fact_specs is not None or reader_specs is not None:
-            raise UsageError("build.workers > 1 needs a reader chosen by name (--reader) and the installed fact groups")
+            raise UsageError("build.workers > 1 (and build.isolate) need a reader chosen by name (--reader) and the installed fact groups")
         args = {"out": out, "reader": reader, "data": data, "profile": profile, "config_file": config_file,
                 "overrides": list(overrides), "plugins": list(plugins)}
-        pool = ProcessPoolExecutor(max_workers=workers)
-        try:
-            futures = {pool.submit(_work, args, i.recording_key): i.recording_key for i in infos}
-            for fut in futures:  # in order of the recordings, so that progress and result do not depend on timing
-                results[futures[fut]] = fut.result()
-                _progress(progress, len(results), len(infos), results[futures[fut]])
-        except BaseException:
-            pool.shutdown(wait=False, cancel_futures=True)
-            raise
-        pool.shutdown()
+        names_ = [x.name for x in s.ordered]
+
+        def done(key: str, value: RecordingResult | None, failure: Failure | None) -> None:
+            res = value if failure is None and value is not None else _lost(key, names_, failure)
+            results[key] = res
+            _progress(progress, len(results), len(infos), res)
+
+        pool = WorkerPool(_work, args, workers=workers, timeout_s=bs.recording_timeout_s, recycle_after=bs.recycle_after)
+        pool.run([i.recording_key for i in infos], done)
+        peak_worker_mb = pool.peak_mb or None
     else:
         for i, info in enumerate(infos):
             results[info.recording_key] = engine.process_recording(s.reader, s.dataset, info, s.ordered, s.params, s.base, s.store)
@@ -351,6 +362,7 @@ def _build(
         "problems": [p.as_dict() for p in problems],
         "skipped_recordings": sorted(r.recording_key for r in ordered_results if r.skipped),
         "store": shown,
+        **({"shard": {"index": part[0], "of": part[1]}} if part is not None else {}),
     }
     s.store.commit("dataset", version_id, manifest, {"dataset_name": s.dataset.name, "label_set": s.dataset.label_set,
                                                     "recordings": len(infos)})
@@ -369,9 +381,21 @@ def _build(
         "config_hash": eff.hash(),
         "store": shown,
     }
+    if part is not None:
+        result["shard"] = {"index": part[0], "of": part[1]}
+    if peak_worker_mb is not None:
+        result["peak_worker_mb"] = peak_worker_mb
     if frames:
         result["seconds_per_frame"] = round(wall / frames, 4)
     return Result("build", EXIT_PROBLEMS if problems else 0, result, problems)
+
+
+def _lost(key: str, names: Sequence[str], failure: Failure | None) -> RecordingResult:
+    """A recording whose worker died, hung or failed twice: like any recording that cannot be computed (M-45)."""
+    why = failure or Failure("WORKER_ERROR", "no result")
+    res = RecordingResult(key, skipped=True, failed=list(names))
+    res.problems.append(Problem(why.code, f"recording {key[:12]}", why.text))
+    return res
 
 
 def _progress(progress: Progress | None, i: int, n: int, r: RecordingResult) -> None:
@@ -568,9 +592,23 @@ def validate(*, store: str, version: str | None = None, plugins: Sequence[str] =
     return Result("validate", EXIT_PROBLEMS if problems else 0, summary, problems)
 
 
+@_guard("compact")
+def compact(*, store: str, version: str | None = None, target_mb: float = 256.0, force: bool = False) -> Result:
+    """Write the read-optimised copy of a dataset version (a few big files per table, derived data; DR-26). ``views`` uses
+    it when it is complete. The per-recording files stay the truth."""
+    loc = open_existing(store)
+    unit = read_unit(loc, "dataset", version)
+    if unit is None:
+        raise UsageError("there is no finished dataset version in this store")
+    t0 = time.perf_counter()
+    result = compact_version(loc, unit[0], unit[1], target_mb=target_mb, force=force)
+    return Result("compact", 0, {**result, "seconds": round(time.perf_counter() - t0, 3)}, [])
+
+
 @_guard("views")
-def views(*, store: str, dialect: str = "duckdb", version: str | None = None) -> Result:
-    """Write the view definitions of a dataset version (one statement per table) and return them."""
+def views(*, store: str, dialect: str = "duckdb", version: str | None = None, per_recording: bool = False) -> Result:
+    """Write the view definitions of a dataset version (one statement per table) and return them. When the version has a
+    complete compact copy the views read it (same rows, far fewer files); ``per_recording`` reads the original files."""
     if dialect not in DIALECTS:
         raise UsageError(f"unknown dialect '{dialect}'; choose one of {', '.join(DIALECTS)}")
     loc = open_existing(store)
@@ -578,16 +616,57 @@ def views(*, store: str, dialect: str = "duckdb", version: str | None = None) ->
     if unit is None:
         raise UsageError("there is no finished dataset version in this store")
     version_id, manifest = unit
-    statements = view_sql(loc, manifest, dialect)
+    copy = None if per_recording else complete_files(loc, version_id, manifest)
+    statements = view_sql(loc, manifest, dialect, copy)
     rel = f"datasets/{version_id}/views.{dialect}.sql"
     loc.put_small(loc.path(rel), ("\n".join(statements.values()) + "\n").encode("utf-8"))
-    return Result("views", 0, {"dialect": dialect, "dataset_version": version_id, "file": rel, "statements": statements}, [])
+    return Result("views", 0, {"dialect": dialect, "dataset_version": version_id, "file": rel, "statements": statements,
+                               "compact": copy is not None}, [])
+
+
+@_guard("add-run")
+def add_run(*, store: str, reader: str | None = None, data: str | None = None, reader_options: Sequence[str] = (),
+            limits: Sequence[str] = (), run_name: str = "", model_family: str | None = None, config_name: str | None = None,
+            checkpoint_sha256: str | None = None, change_note: str = "", append: str | None = None,
+            plugins: Sequence[str] = ()) -> Result:
+    """Import the saved predictions of a model as a run (primary data); with ``append`` add recordings to a run of the same model."""
+    from sensor_state.runs import commands
+
+    result, problems = commands.add_run(store=store, reader=reader, data=data, reader_options=reader_options, limits=limits,
+                                        run_name=run_name, model_family=model_family, config_name=config_name,
+                                        checkpoint_sha256=checkpoint_sha256, change_note=change_note, append=append, plugins=plugins)
+    return Result("add-run", EXIT_PROBLEMS if problems else 0, result, problems)
+
+
+@_guard("match")
+def match(*, store: str, run: str | None = None, dataset_version: str | None = None, rules_file: str | None = None,
+          rules: Sequence[str] = (), matcher: str | None = None, link_max_offset_ms: float | None = None,
+          path_score_min: float | None = None, workers: int = 1, plugins: Sequence[str] = ()) -> Result:
+    """Match a run to a dataset version with rules; writes the match set (matches, run frames, path facts of the boxes)."""
+    from sensor_state.runs import commands
+
+    result, problems = commands.match(store=store, run=run, dataset_version=dataset_version, rules_file=rules_file, rule_ids=rules,
+                                      matcher=matcher, link_max_offset_ms=link_max_offset_ms, path_score_min=path_score_min,
+                                      workers=workers, plugins=plugins)
+    return Result("match", EXIT_PROBLEMS if problems else 0, result, problems)
+
+
+@_guard("ask")
+def ask(*, store: str, question: str, match_sets: Sequence[str] = (), rule: str = "strict", operating_point: str = "release",
+        bands: str | None = None, draws: int = 2000, seed: int = 20260101, save: bool = False) -> Result:
+    """Answer one of the first questions from a match set (or compare two match sets, paired over recordings)."""
+    from sensor_state.questions import ask as asking
+
+    result = asking.ask(store, question, match_sets=list(match_sets) or [None], rule=rule, operating_point=operating_point,
+                        bands=asking.parse_bands(bands), draws=draws, seed=seed, save=save)
+    return Result("ask", 0, result, [])
 
 
 @_guard("gc")
-def gc(*, store: str, dry_run: bool = False) -> Result:
-    """Delete the stored objects that no manifest lists. Only when asked; ``dry_run`` lists them and deletes nothing."""
-    return Result("gc", 0, collect(open_existing(store), dry_run), [])
+def gc(*, store: str, dry_run: bool = False, drop_compact: bool = False) -> Result:
+    """Delete the stored objects that no manifest lists and the compact copies that are incomplete or belong to no version
+    (``drop_compact``: all copies). Only when asked; ``dry_run`` lists them and deletes nothing."""
+    return Result("gc", 0, collect(open_existing(store), dry_run, drop_compact), [])
 
 
 @_guard("capabilities")
@@ -644,4 +723,4 @@ def read_table(store: str, group: str, version: str | None = None) -> pyarrow.Ta
     return read_group(loc, unit[1], group)
 
 
-__all__ = ["build", "capabilities", "combine", "doctor", "gc", "list_contents", "read_table", "schema", "show_config", "validate", "views"]
+__all__ = ["build", "capabilities", "combine", "compact", "doctor", "gc", "list_contents", "read_table", "schema", "show_config", "validate", "views"]

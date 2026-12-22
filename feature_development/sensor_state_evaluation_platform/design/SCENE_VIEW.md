@@ -33,3 +33,10 @@ original dataset --> adapter --> SceneSource (port): scene(recording_key, frame_
 Only the folders named in the settings are read (dataset and store), read-only, paths never come from the browser: the
 browser sends keys. Points are decoded once per frame and kept in a cache with a size limit. Tables are paged on the
 server; 1000 recordings (2 M rows) never go to the browser at once. The plug-in is off by default.
+
+## As built (2026-12-22)
+- No page of its own: the facts are a layer of the Sensor Player, which can also run alone (`features/sensor_state.md`).
+- The scene of one frame became a **run**: `RecordingSource` extends `SceneSource` with recordings, labels and ego motion, and
+  `store_virtual.VirtualRun` gives it the shape of a bundle. The routes `scene`, `image` and `points` of the first draft are gone:
+  the routes of a run serve the same data once.
+- "The viewer computes nothing" holds for facts. The player counts the points in the drawn box itself, next to the stored count, as a check.

@@ -1,0 +1,94 @@
+"""``add-run``: import saved predictions as a run (primary data), or add recordings to a run of the same model."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from sensor_state.core.errors import Problem, UsageError
+from sensor_state.core.redact import safe_error
+from sensor_state.ports import FactStore
+from sensor_state.runs import run_store
+from sensor_state.runs.model import LIMIT_NAMES
+from sensor_state.runs.port import PredictionReader
+from sensor_state.store import read_unit
+
+
+def parse_limits(items: Sequence[str]) -> dict[str, float]:
+    out: dict[str, float] = {}
+    for text in items:
+        name, sep, raw = text.partition("=")
+        if not sep:
+            raise UsageError(f"--limit '{text}' is not NAME=VALUE; names: {', '.join(LIMIT_NAMES)}")
+        try:
+            out[name.strip()] = float(raw)
+        except ValueError as exc:
+            raise UsageError(f"--limit {name.strip()}: '{raw}' is not a number") from exc
+    return out
+
+
+def add_run(store: FactStore, reader: PredictionReader, *, run_name: str = "", model_family: str | None = None,
+            config_name: str | None = None, checkpoint_sha256: str | None = None, change_note: str = "",
+            given_limits: Mapping[str, float] | None = None, append: str | None = None) -> tuple[dict[str, Any], list[Problem]]:
+    """Write the objects of every recording of ``reader``, then the run manifest. ``append``: ``"latest"`` or a run id of
+    the same model (same reader, settings, limits and model facts): the new run lists its recordings too."""
+    info = reader.describe()
+    limits = info.limits.with_given(dict(given_limits or {}))
+    source = {n: ("source" if getattr(info.limits, n) is not None else "given" if n in (given_limits or {}) else "unknown")
+              for n in (*LIMIT_NAMES, "classes")}
+    model = {"model_family": model_family, "config_name": config_name, "checkpoint_sha256": checkpoint_sha256, **info.model}
+    family = run_store.family_id(info, limits, model)
+    model_known = any(v not in (None, "") for v in model.values())
+    if append == "latest" and not model_known:  # before anything is written: "latest" would pick the newest run of ANY unnamed model
+        raise UsageError("--append latest: no fact names the model (model family, config name, checkpoint hash), so the newest run may be "
+                         "another model's. Give --checkpoint-sha256 (or --config-name / --model-family), or name the run to append to by its id")
+    problems: list[Problem] = []
+    objects: dict[str, dict[str, Mapping[str, Any]]] = {}
+    for key in reader.recordings():
+        try:
+            objects[key] = dict(run_store.import_recording(store, family, reader, key))
+        except Exception as exc:
+            problems.append(Problem("RECORDING_FAILED", f"recording {key[:12]}", safe_error(exc)))
+    issues = getattr(reader, "issues", None)
+    problems += [Problem(code, "", text) for code, text in (issues() if issues else [])]
+    appended: list[str] = []
+    if append is not None:
+        loc = store.loc  # type: ignore[attr-defined]
+        same = run_store.earlier_runs(store, family)
+        if append == "latest":
+            target = same[-1]["id"] if same else None
+        else:
+            target = append if any(e["id"] == append for e in same) else None
+            if target is None:
+                raise UsageError(f"--append {append}: no run of the same model (reader, settings, limits, model facts) has that id")
+        if target is not None:
+            _, old = read_unit(loc, "run", target)  # type: ignore[misc]
+            for table in ("prediction", "prediction_frame"):
+                for rec, e in old["files"][table]["recordings"].items():
+                    if rec in objects and objects[rec][table]["fp"] != e["fp"]:
+                        raise UsageError(f"--append: recording {rec[:12]} is in the run with other content; nothing was changed")
+            for rec in old["files"]["prediction"]["recordings"]:
+                if rec not in objects:
+                    objects[rec] = {t: old["files"][t]["recordings"][rec] for t in ("prediction", "prediction_frame")}
+            appended = [target]
+            if not model_known:
+                problems.append(Problem("MODEL_UNKNOWN", "", "appended by run id, but no fact names the model (model family, config name, checkpoint "
+                                                             "hash): the recordings are taken to be of the same model on your word"))
+    if not objects:
+        raise UsageError("the source has no recording that could be imported" + "".join(f"; {p.code}: {p.text}" for p in problems))
+    new_id = run_store.run_id_of(family, {r: o["prediction"]["fp"] for r, o in objects.items()})
+    if store.catalog_has("run", new_id):
+        return {"status": "nothing_to_do", "run_id": new_id, "run_family_id": family, "recordings": len(objects)}, problems
+    run_id, manifest = run_store.write_run(store, family=family, info=info, limits=limits, limits_source=source, model=model,
+                                           run_name=run_name, change_note=change_note, objects=objects, appended_from=appended,
+                                           problems=problems,
+                                           notes=[*info.notes, *(p.text for p in problems if p.code == "MODEL_UNKNOWN")])
+    files = manifest["files"]
+    result = {
+        "status": "appended" if appended else "added", "run_id": run_id, "run_family_id": family, "appended_from": appended,
+        "run_name": run_name, "source_kind": info.source_kind, "recordings": len(objects),
+        "evaluated_frames": files["prediction_frame"]["rows"], "predictions": files["prediction"]["rows"],
+        "limits": manifest["limits"], "limits_source": source, "unknown_limits": manifest["unknown_limits"],
+        "notes": manifest["notes"], "store": manifest["store"],
+    }
+    return result, problems

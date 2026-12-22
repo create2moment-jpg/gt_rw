@@ -27,7 +27,7 @@ def test_default_toml_lists_every_parameter_of_the_code():
 
         keys = {f.name for f in dataclasses.fields(cls)}
         assert set(doc.get(kind, {}).get(name, {})) == keys, section
-    assert set(doc["link"]) == {"max_offset_ms"} and set(doc["build"]) == {"reader", "facts", "workers"}
+    assert set(doc["link"]) == {"max_offset_ms"} and set(doc["build"]) == {"reader", "facts", "workers", "recording_timeout_s", "recycle_after", "isolate"}
 
 
 def test_layers_and_origins(tmp_path):

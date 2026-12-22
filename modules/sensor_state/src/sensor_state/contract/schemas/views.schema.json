@@ -25,6 +25,9 @@
       "additionalProperties": {
         "type": "string"
       }
+    },
+    "compact": {
+      "type": "boolean"
     }
   }
 }

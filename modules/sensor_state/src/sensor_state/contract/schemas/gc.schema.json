@@ -22,6 +22,12 @@
     },
     "bytes": {
       "type": "integer"
+    },
+    "compact_unused": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     }
   }
 }

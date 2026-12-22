@@ -229,94 +229,72 @@ Extension: from the last (first) kept ego pose along its yaw with constant curva
 
 ## 5. Run tables
 
-### run
+**Built (cards S2.1 to S2.4, S3.4; page: [design/RUNS_AND_MATCH.md](design/RUNS_AND_MATCH.md)).** A run is a unit like a dataset version: a manifest `runs/<run_id>/manifest.json` that lists, per recording, objects named by fingerprint
+(`objects/<fp>.parquet`, written once, small file last). A match set is the same for `matches/<match_set_id>/`. The files do **not** contain `run_id` or `match_set_id`: the DuckDB views add them as constant columns, so files stay valid when a run grows.
+
+### run (manifest)
+| Field | Meaning |
+|---|---|
+| run_id | fingerprint of the run family and the content of every recording (changes when a recording is added) |
+| run_family_id | fingerprint of reader, its settings, limits and model facts, **not** the recordings: the same model, so recordings can be added later (`add-run --append`) |
+| run_name, change_note, model_family, config_name, checkpoint_sha256 | labels given with `add-run`; unknown stays null |
+| parent_run_id, change_fp | reserved for the Change slot (DR-11), null today |
+| source_kind | `project_parquet`, `synthetic` (never mixed with a real run) |
+| limits, limits_source, unknown_limits | `score_min`, `max_boxes`, `range_x_min_m`, `range_x_max_m`, `range_y_min_m`, `range_y_max_m`, `classes`; `limits_source` says per limit `source`, `given` (`add-run --limit NAME=VALUE`) or `unknown`. A given value that contradicts the source is refused. Unknown limits are shown in `add-run`, `match` and every answer |
+
+### prediction (primary data of the run)
 | Column | Type | Meaning |
 |---|---|---|
-| run_id | text | key: fingerprint of source files, reader, settings and limits |
-| parent_run_id | text | run it was derived from (Change slot) |
-| change_fp | text | fingerprint of the change |
-| run_name | text | only a label, not unique |
-| model_family | text | e.g. 1v5r, gt |
-| config_name | text | |
-| checkpoint_sha256 | text | |
-| change_note | text | what was changed |
-| score_min | real | lowest score stored |
-| max_boxes | int | most boxes per frame |
-| range_x_min_m | real | supported range |
-| range_x_max_m | real | |
-| range_y_min_m | real | |
-| range_y_max_m | real | |
-| source_kind | text | project_parquet, gt_rw_bundle |
-
-Every limit that the source does not tell stays unknown, is shown in every answer and can be given with `add-run --limit`.
-
-### run_frame
-| Column | Type | Meaning |
-|---|---|---|
-| match_set_id | text | run x rule x dataset version |
-| run_id | text | |
-| recording_key | text | |
-| prediction_time_ns | int | |
-| frame_key | text | empty if no frame was found |
-| link_offset_ms | real | |
-| link_status | text | ok, no_frame, not_labelled |
-
-A labelled frame without entry here was not evaluated by the model: its objects are **not** misses.
-
-### prediction
-| Column | Type | Meaning |
-|---|---|---|
-| prediction_key | text | key |
-| run_id | text | |
-| recording_key | text | |
-| prediction_time_ns | int | as given by the model output (camera time) |
-| pred_index | int | number in its frame, by score, then x, then y |
+| prediction_key | text | key: run family, recording, prediction time, number in the frame |
+| recording_key | text | `split_hash` (recording names are refused) |
+| prediction_time_ns | int | time of the model output (camera time) |
+| pred_index | int | number in its frame: score (highest first), then x, then y |
 | score | real | |
-| pred_class | text | |
-| pred_x_m | real | |
-| pred_y_m | real | |
-| pred_z_m | real | |
-| pred_length_m | real | |
-| pred_width_m | real | |
-| pred_height_m | real | |
-| pred_yaw_deg | real | |
-| pred_vx_m_s | real | |
-| pred_vy_m_s | real | |
-| pred_track_id | int | number given by the model |
+| pred_class, pred_source_class | text | module class (class map of the reader), class as the source named it |
+| pred_x_m, pred_y_m, pred_z_m, pred_length_m, pred_width_m, pred_height_m | real | car coordinates at the prediction time |
+| pred_yaw_deg | real | -180 to 180, left positive |
+| pred_vx_m_s, pred_vy_m_s | real | as the model gives it; unknown if the source has none |
+| pred_track_id | int | number given by the model (not unique); unknown if none |
 | pred_distance_m | real | |
-| pred_lane_rel | int | as `lane_rel` |
 
-### match_rule
+### prediction_frame (primary data of the run)
+`recording_key`, `prediction_time_ns`, `frame_number`, `n_predictions`: one row per frame the model **evaluated**, empty ones included. A labelled frame without a row was not evaluated: its objects are **not** misses.
+
+### run_frame (match set)
 | Column | Type | Meaning |
 |---|---|---|
-| rule_id | text | e.g. `strict`, `far4m`, `any_class`, `low_score`, `all_relaxed` |
-| rule_distance_m | real | centre distance on the ground |
-| rule_score_min | real | |
-| rule_same_class | bool | |
-| rule_strategy | text | version 1: highest score first, nearest free object |
+| recording_key, prediction_time_ns | | |
+| frame_key | text | the dataset frame it was linked to; empty if none |
+| link_offset_ms | real | frame time minus prediction time |
+| link_status | text | `ok`, `no_frame` (none within `--link-max-offset-ms`, default 50, or a nearer evaluated frame took it), `not_labelled` |
+| n_predictions | int | |
 
-### match
+### match (match set)
 | Column | Type | Meaning |
 |---|---|---|
-| run_id | text | |
 | rule_id | text | |
-| frame_key | text | |
-| object_key | text | empty for false objects |
+| recording_key, frame_key | text | |
+| object_key | text | empty for boxes without a label |
 | prediction_key | text | empty for misses |
-| match_set_id | text | |
-| result | text | hit, miss, false, below_score, ignored, not_supported |
+| result | text | `hit`, `miss`, `false`, `below_score`, `ignored`, `not_supported` |
+| score | real | score of the paired or unpaired box |
 | match_distance_m | real | |
-| x_error_m | real | prediction minus label |
-| y_error_m | real | same |
-| speed_error_m_s | real | difference of absolute speed |
-| vy_error_m_s | real | sideways speed |
-| yaw_error_deg | real | 0-180 |
-| length_error_m | real | |
+| x_error_m, y_error_m, length_error_m | real | prediction minus label |
+| speed_error_m_s | real | difference of the absolute speeds |
+| vx_error_m_s, vy_error_m_s | real | prediction minus label, signed; unknown if the label has no speed |
+| yaw_error_deg | real | **signed**, -180 to 180, prediction minus label (`abs` gives the 0 to 180 value) |
 
-`not_supported` = object outside the supported range of the run. `ignored` = object or prediction in an ignore region. `below_score` = a box was there but its score was under the
-rule's limit. Mapping from gt_rw `evidence/`: HIT -> hit, MISS -> miss, FP -> false, BELOW -> below_score; written in full when its statuses are compared (DR-21).
+Results: a label with a pair at or above the rule's limit is a `hit`; a label whose pair is under the limit is `below_score`; a label without a pair is a `miss`; a box without a label at or above the limit is `false`; a box without a label under the limit is `below_score` with an empty `object_key` (kept so that a lower operating point can count it); a box taken by an ignore region is `ignored`; a label or box outside the run's known range, or a label of a class the run cannot predict, is `not_supported`. Matching is done **once** per (matcher, distance, same class) at the run's `score_min`; the rule's score limit only sets the result (IMPROVEMENTS B).
+
+### prediction_path (match set, DR-29)
+`prediction_key`, `pred_path_status` (`ok`, `out_of_path`, `no_sensor`, `not_computed` = no linked frame or score under `--path-score-min`), `pred_path_offset_m`, `pred_path_distance_m`, `pred_path_beyond_m`, `pred_road_place`, `pred_lane_rel`, `pred_in_ego_path`: the same numbers as the labels, made by the same function (`facts._path.path_facts`) from the stored `frame` poses and the dataset version's `object_path` parameters.
+
+### Rules
+`match --rules FILE` takes TOML (`[rule.NAME]`: `distance_m`, `same_class`, `score_min` or `"run"`, `score_min_by_class`, `strategy`, `description`); the packaged default rules are `strict`, `low_score`, `far4m`, `any_class`. The strict score 0.3 is a placeholder until the owner gives the release thresholds. A rule that asks for scores below the run's `score_min` is refused.
 
 ## 6. Question file
+
+**Built so far:** the starter questions 1, 2, 3 and 7 ship as reviewed SQL files in the module (`questions/sql/`, parameter `$rule` bound, nothing formatted into the text) and run with `ask --question q1|q2|q3|q7`; the generic question-file runner with its guard (DR-13) and the other measures below come later.
 
 | Field | Must | Meaning |
 |---|---|---|
@@ -357,6 +335,8 @@ reported objects with missing facts as unknown). This tests the design, not real
 Rules for these questions (improvements A4): never use `lane_rel` without `road_place='lane' AND` in front (27 instead of 54 unknown on the sample, same hits). Question 5 needs no path and works while ego stands (45 / 135 degrees in car axes). Far, small objects: `height_m/distance_m*57.3` (degrees). Doubtful `label_occlusion`: README query 4.
 
 ## 7. Answer tables
+
+**Built so far:** `ask` returns one JSON object (schema `contract/schemas/ask.schema.json`) and, with `--save`, writes it as an answer unit (`answers/<answer_id>/manifest.json`, rows inline). Per answer: `value`, `low`, `high` (bounds from the objects whose membership is unknown: low adds only the unknown misses to the denominator, high only the unknown hits; an error measure has no bounds), `n_objects`, `n_tracks`, `n_recordings`, `unknown_share`, `extended_share` (cohort objects on the path extension, `path_beyond_m > 0`), `by_distance_band` (default edges 0, 20, 40, 60, 80, inf; `--bands`), and `bootstrap` (95 % interval over recordings, seed and draws stored, `enough_data` false below 20 recordings with matching objects). Two match sets give a paired `comparison` (same draws for both) over the recordings and labels both runs were evaluated on (`n_recordings_only_a/b`, `n_objects_not_in_both` say what was left out; `p_a_better` counts a tie half and, for q7, fewer episodes as better): at the release thresholds, or at `--operating-point equal_false_alarms` (recall questions only: the second run's threshold is searched per draw so that its false-episode rate over all recordings equals the first run's; each answer states its `threshold`). Further answer fields: `n_recordings_failed`, `n_outside_bands`, `n_recordings_unknown_hours` (q7). DR-31. The table below is the target for the full answer store.
 
 ### answer
 | Column | Type | Meaning |
@@ -402,11 +382,11 @@ Rules for these questions (improvements A4): never use `lane_rel` without `road_
 | Interface | Must deliver |
 |---|---|
 | **Dataset reader** | `describe()` name, version, sensors, `label_set`, `frame_clock` · `fingerprint(recording)` content fingerprint · `recordings()` · `frames(recording)` with all time stamps · `labels(frame)` boxes and ignore regions, **nothing removed** · `ego(frame)` · `points(frame, sensor)` with named columns and units, or "sensor missing" · `calibration(recording)` · `metadata(recording)` without personal data |
-| **Prediction reader** | `describe()` run entry with all known limits · `frames()` sequence and time of every evaluated frame, **also empty ones** · `boxes(frame)` |
+| **Prediction reader** | `describe()` run entry with all known limits · `recordings()` · `fingerprint(recording)` · `frames(recording)` time of every evaluated frame, **also empty ones** · `boxes(recording)` all boxes of the recording as columns (one call per recording, not per frame); optional `issues()` |
 | **Fact** | one Python file: spec with `key`, `level`, `scope` and `needs`, plus `compute(ctx)` (DR-05; design section 4). One recording in, one row per key out; inputs are lined up by key by the engine. A row that is missing counts as `not_computed` |
 | **Level** | registry entry: name, key columns, parent level (DR-07) |
 | **Measure** | statistics per recording + `combine` (DR-12) |
-| **Matching strategy** | code with a version; the rule is TOML values (DR-10) |
+| **Matching strategy** | `match(labels, predictions, rule) -> pairs` of ONE frame, name and version; the rule is TOML values (DR-10); shared contract tests `sensor_state.matching.contract.check_matcher` |
 
 Readers in version 1: `loomy` (own plug-in package; label stream, task and dataset name are settings), `synthetic`, `project_parquet`, `gt_rw_bundle`. Every plug-in declares the plug-in API range it supports (DR-16).
 
@@ -419,7 +399,7 @@ dataset instead); files `frames.parquet` lists empty frames too. The labels in t
 All commands: `--json` prints exactly one JSON object to standard output; messages go to standard error.
 
 ```json
-{"tool": "sensor_state", "version": "1.0.0", "contract_version": "1.1", "command": "build",
+{"tool": "sensor_state", "version": "1.0.0", "contract_version": "1.2", "command": "build",
  "ok": true, "exit_code": 0, "result": {}, "problems": [{"code": "NO_RADAR", "where": "recording 3f2a...", "text": "..."}]}
 ```
 
@@ -436,10 +416,13 @@ All commands: `--json` prints exactly one JSON object to standard output; messag
 - Each command's `result` has a JSON Schema file in the package; contract tests run in this module and in each host (DR-17).
 - `views --dialect duckdb|spark` writes view definitions for all tables of a dataset version or match set.
 - `combine --store S --versions A B [--from-store OTHER] [--prefer V]` writes one new dataset version that is the union of the recordings of A and B (only a manifest; fact files are shared, missing ones are copied in from the other store with a hash check). Refused with the difference named unless the versions are alike (layout, label set, clock, reader and settings, fact group versions and parameters); a recording with different content needs `--prefer`. `build --append [VERSION]` builds and combines with the latest version of the same dataset name and label set. Contract 1.1 (DR-25). `list` shows `recordings` and `combined_from` per version.
+- `add-run --store S --data D [--reader project_parquet] [--option KEY=VALUE]... [--limit NAME=VALUE]... [--run-name N] [--model-family F] [--config-name C] [--checkpoint-sha256 H] [--change-note T] [--append [RUN]]` imports saved predictions as a run (primary data). `--append` lists the recordings of an earlier run of the same model (same reader, settings, limits, model facts) too and writes a new run; the old one stays. Contract 1.2.
+- `match --store S [--run ID] [--dataset-version ID] [--rules FILE] [--rule ID]... [--matcher NAME] [--link-max-offset-ms X] [--path-score-min X] [--workers N]` writes a match set: one object per recording and table, parallel by recording, the manifest last; a stopped match continues, a second call does nothing. Matchers of plug-ins need `--plugin`. Contract 1.2.
+- `ask --store S --question q1|q2|q3|q7 [--match-set ID [--match-set ID]] [--rule ID] [--operating-point release|equal_false_alarms] [--bands 0,20,40,60,80,inf] [--draws N] [--seed N] [--save]` answers from a match set (two = paired comparison). Contract 1.2.
 
 Progress: one JSON line per recording on standard error with `--progress`. Stopping is safe at any time.
 
-**Python:** `build(...)`, `add_run(...)`, `ask(...)`, `open_store(path)` with the same names, inputs and results as the command line.
+**Python:** `build(...)`, `add_run(...)`, `match(...)`, `ask(...)` (module `sensor_state.app`),, `open_store(path)` with the same names, inputs and results as the command line.
 
 ## 10. Hosts
 

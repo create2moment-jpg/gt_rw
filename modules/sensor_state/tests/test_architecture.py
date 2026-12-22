@@ -22,7 +22,11 @@ RULES = {
     "readers": {"core", "readers"},
     "store": {"core", "ports", "store"},
     "config": {"core", "config"},
-    "app": {"core", "ports", "facts", "readers", "store", "config", "plugins", "app", "top", "contract"},
+    "matching": {"core", "matching"},  # matchers see only boxes: no store, no facts, no files
+    "runs": {"core", "ports", "store", "matching", "facts", "runtime", "runs", "top"},
+    "questions": {"core", "ports", "store", "runs", "questions", "top"},
+    "app": {"core", "ports", "facts", "readers", "store", "config", "plugins", "runtime", "app", "top", "contract", "matching", "runs", "questions"},
+    "runtime": {"core", "runtime"},
     "plugins": {"core", "config", "facts", "readers", "plugins", "top"},
     "cli": {"core", "app", "cli", "top", "contract"},
     "contract": {"contract"},
@@ -44,7 +48,9 @@ def _layer(path: Path) -> str:
     return first
 
 
-DISCOVERY = {"plugins.py", "readers/__init__.py", "facts/__init__.py"}  # the only files that may import by name
+DISCOVERY = {"plugins.py", "readers/__init__.py", "facts/__init__.py", "matching/registry.py", "runs/readers/__init__.py"}  # the only files that may import by name
+# plug-in files that load code by name on purpose: the adapter that calls a function of another code base, named by the user
+PLUGIN_LOADS_BY_NAME = {"sensor_state_project_match/adapter.py"}
 FILE_ACCESS = {"os", "pathlib", "io", "shutil", "tempfile", "glob", "subprocess", "socket", "urllib", "pyarrow", "duckdb",
                "sqlite3", "zipfile", "tarfile", "ctypes"}
 
@@ -102,7 +108,7 @@ def test_tests_import_only_allowed_libraries():
     for path in (ROOT / "tests").glob("*.py"):
         for name, line in _imports(path):
             top = name.split(".")[0]
-            assert top in STDLIB | ALLOWED_THIRD_PARTY | {"sensor_state", "pytest", "helpers", "contract_check", "fact_sources"}, f"{path.name}:{line} {name}"
+            assert top in STDLIB | ALLOWED_THIRD_PARTY | {"sensor_state", "pytest", "helpers", "contract_check", "fact_sources", "matcher_contract", "run_sources", "pool_targets", "crash_plugin", "question_scenes"}, f"{path.name}:{line} {name}"
 
 
 def test_layers_depend_in_one_direction():
@@ -168,7 +174,8 @@ def test_the_core_names_no_dataset_and_no_plugin():
 
 
 def test_plugin_packages_import_only_the_public_parts_of_the_core():
-    allowed = {"sensor_state.core.model", "sensor_state.core.spec", "sensor_state.core.errors", "sensor_state.ports"}
+    allowed = {"sensor_state.core.model", "sensor_state.core.spec", "sensor_state.core.errors", "sensor_state.ports",
+               "sensor_state.matching.port", "sensor_state.matching.contract"}
     for pkg in sorted(ROOT.parent.glob("sensor_state_*")):
         for path in sorted((pkg / "src").rglob("*.py")):
             for name, line in _imports(path):
@@ -178,6 +185,8 @@ def test_plugin_packages_import_only_the_public_parts_of_the_core():
                     top = name.split(".")[0]
                     assert top in STDLIB | ALLOWED_THIRD_PARTY | {pkg.name}, f"{pkg.name}/{path.name}:{line} imports {name}"
         for path in sorted((pkg / "src").rglob("*.py")):
+            if f"{pkg.name}/{path.name}" in PLUGIN_LOADS_BY_NAME:
+                continue
             assert not _dynamic_calls(path), f"{pkg.name}/{path.name} loads code by name"
 
 

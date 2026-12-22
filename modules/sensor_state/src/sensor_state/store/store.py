@@ -17,7 +17,7 @@ from sensor_state.core.spec import Columns, FactSpec
 from sensor_state.core.versions import LAYOUT_VERSION
 from sensor_state.store.formats import TableFormat, get_format
 from sensor_state.store.location import Location, open_location
-from sensor_state.store.manifest import MARKER, UNIT_DIRS, catalog_entries, check_layout
+from sensor_state.store.manifest import MARKER, UNIT_DIRS, catalog_ids, check_layout
 
 _ARROW = {"text": pa.string(), "int": pa.int64(), "real": pa.float64(), "bool": pa.bool_()}
 
@@ -30,6 +30,12 @@ def _array(column_type: str, values: list[Any]) -> pa.Array:
     if column_type == "real":  # NaN and infinity are not values: they are unknown (and counted as unknown)
         values = [None if v is not None and not math.isfinite(v) else v for v in values]
     return pa.array(values, type=_ARROW[column_type])
+
+
+def _layout(manifest: Mapping[str, Any]) -> dict[str, Any]:
+    """A manifest of a big dataset is written compact: it lists every recording, and indentation would triple its size."""
+    big = sum(len(e.get("recordings", ())) for e in manifest.get("files", {}).values()) > 2000
+    return {"separators": (",", ":")} if big else {"indent": 2}
 
 
 class FsStore:
@@ -62,7 +68,8 @@ class FsStore:
     def prepare(self, spec: FactSpec, columns: Columns) -> pa.Table:
         return pa.table({c.name: _array(c.type, columns[c.name]) for c in spec.columns})
 
-    def write(self, spec: FactSpec, fingerprint: str, recording_key: str, prepared: pa.Table) -> dict[str, Any]:
+    def write(self, spec: FactSpec, fingerprint: str, recording_key: str, prepared: pa.Table,
+              extra: Mapping[str, Any] | None = None) -> dict[str, Any]:
         table = prepared
         path = self._file(fingerprint)
         if not self._dirs_made:
@@ -84,7 +91,16 @@ class FsStore:
             "sha256": self.loc.sha256(path),
             "unknown_share": {n: (table.column(n).null_count / rows if rows else None) for n in table.column_names},
         }
+        info.update({k: v for k, v in (extra or {}).items() if k not in info})
         self.loc.put_small(self._meta(fingerprint), json.dumps(info, sort_keys=True).encode("utf-8"))  # last
+        return info
+
+    def amend(self, fingerprint: str, extra: Mapping[str, Any]) -> dict[str, Any]:
+        info = self.object_info(fingerprint)
+        if info is None:
+            raise ValueError("amend: the object is not finished")
+        info.update({k: v for k, v in extra.items() if k not in ("group", "recording_key", "fp", "file", "rows", "bytes", "sha256", "unknown_share")})
+        self.loc.put_small(self._meta(fingerprint), json.dumps(info, sort_keys=True).encode("utf-8"))
         return info
 
     def load(self, fingerprint: str) -> Columns:
@@ -92,14 +108,14 @@ class FsStore:
 
     # -- units and catalog -------------------------------------------------------------------------------------
     def catalog_has(self, kind: str, unit_id: str) -> bool:
-        return check_layout(self.loc) and any(e["id"] == unit_id for e in catalog_entries(self.loc, kind))
+        return check_layout(self.loc) and unit_id in catalog_ids(self.loc, kind)
 
     def commit(self, kind: str, unit_id: str, manifest: Mapping[str, Any], summary: Mapping[str, Any]) -> None:
         """Manifest first, then the catalog entry: only then is the unit visible. Nothing is rewritten."""
         if not check_layout(self.loc):
             self.loc.put_small(self.loc.path(MARKER), json.dumps({"layout_version": LAYOUT_VERSION}).encode("utf-8"))
         rel = f"{UNIT_DIRS[kind]}/{unit_id}/manifest.json"
-        self.loc.put_small(self.loc.path(rel), json.dumps(manifest, indent=2, sort_keys=True).encode("utf-8"))
+        self.loc.put_small(self.loc.path(rel), json.dumps(manifest, sort_keys=True, **_layout(manifest)).encode("utf-8"))
         now = datetime.now(UTC)
         entry = {"kind": kind, "id": unit_id, "manifest": rel, "created_utc": now.isoformat(timespec="seconds"), **summary}
         name = f"{now.strftime('%Y%m%dT%H%M%S%fZ')}-{kind}-{unit_id}.json"

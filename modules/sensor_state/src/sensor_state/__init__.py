@@ -1,7 +1,7 @@
 """sensor_state: facts about every labelled object (what was there, what each sensor could see).
 
 Python interface (same names, inputs and results as the command line, see ``docs/DESIGN.md``):
-``build``, ``combine``, ``doctor``, ``list_contents``, ``schema``, ``validate``, ``show_config``, ``views``, ``gc``, ``capabilities``.
+``build``, ``add_run``, ``match``, ``ask``, ``combine``, ``compact``, ``doctor``, ``list_contents``, ``schema``, ``validate``, ``show_config``, ``views``, ``gc``, ``capabilities``.
 Each returns a :class:`Result`; ``read_table`` returns one table of a dataset version.
 """
 
@@ -10,12 +10,16 @@ from __future__ import annotations
 __version__ = "0.2.0"
 
 from sensor_state.app import (
+    add_run,
+    ask,
     build,
     capabilities,
     combine,
+    compact,
     doctor,
     gc,
     list_contents,
+    match,
     read_table,
     schema,
     show_config,
@@ -38,12 +42,16 @@ __all__ = [
     "Problem",
     "Result",
     "__version__",
+    "add_run",
+    "ask",
     "build",
     "capabilities",
     "combine",
+    "compact",
     "doctor",
     "gc",
     "list_contents",
+    "match",
     "read_table",
     "schema",
     "show_config",

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["status", "run_id", "run_family_id", "recordings"],
+  "properties": {
+    "status": {"enum": ["added", "appended", "nothing_to_do"]},
+    "run_id": {"type": "string"},
+    "run_family_id": {"type": "string"},
+    "appended_from": {"type": "array", "items": {"type": "string"}},
+    "run_name": {"type": "string"},
+    "source_kind": {"type": "string"},
+    "recordings": {"type": "integer"},
+    "evaluated_frames": {"type": "integer"},
+    "predictions": {"type": "integer"},
+    "limits": {"type": "object"},
+    "limits_source": {"type": "object"},
+    "unknown_limits": {"type": "array", "items": {"type": "string"}},
+    "notes": {"type": "array", "items": {"type": "string"}},
+    "store": {"type": "object"}
+  }
+}

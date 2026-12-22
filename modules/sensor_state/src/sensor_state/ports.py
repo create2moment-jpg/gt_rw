@@ -51,8 +51,13 @@ class ObjectStore(Protocol):
     def prepare(self, spec: FactSpec, columns: Columns) -> Any:
         """Check and convert the rows (wrong types raise here). Non-finite numbers become unknown."""
 
-    def write(self, spec: FactSpec, fingerprint: str, recording_key: str, prepared: Any) -> Mapping[str, Any]:
-        """Write the object: the data file first, then the small file that says it is finished."""
+    def write(self, spec: FactSpec, fingerprint: str, recording_key: str, prepared: Any,
+              extra: Mapping[str, Any] | None = None) -> Mapping[str, Any]:
+        """Write the object: the data file first, then the small file that says it is finished. ``extra`` (JSON values) goes into
+        that same small file, so it is there whenever the object counts as finished."""
+
+    def amend(self, fingerprint: str, extra: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Add ``extra`` to the small file of a finished object (the data file and the keys of the small file stay)."""
 
     def load(self, fingerprint: str) -> Columns:
         """The rows of a finished object."""

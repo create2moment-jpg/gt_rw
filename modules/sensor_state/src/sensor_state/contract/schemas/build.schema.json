@@ -70,6 +70,12 @@
     },
     "built_version": {
       "type": "string"
+    },
+    "shard": {
+      "type": "object"
+    },
+    "peak_worker_mb": {
+      "type": "number"
     }
   },
   "required": [

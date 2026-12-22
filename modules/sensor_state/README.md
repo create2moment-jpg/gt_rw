@@ -8,8 +8,7 @@ Part 1 of the module: the fact groups `recording`, `frame`, `object`, `track` (t
 `object_motion` (speed), `object_path` (lane estimate, direction), `object_radar`, `object_lidar`, `object_camera`, `object_history`,
 and the experimental `object_visibility`, the object store, and the commands below. The core knows no dataset format: a dataset reader comes
 from a plug-in package (see "Plug-ins"); the reader `synthetic` (small scenes made in code) is built in.
-Matching, questions and answers are not part of this step; the layout has places for them (`runs/`, `matches/`,
-`answers/`).
+Predictions and matching (`add-run`, `match`, `ask`; see "Predictions, matching, questions" below) are built; the generic question files and all ten starter questions are not.
 
 Needs Python 3.12 or newer, `numpy`, `pyarrow`, `duckdb`. Nothing else, no network.
 
@@ -18,12 +17,14 @@ Needs Python 3.12 or newer, `numpy`, `pyarrow`, `duckdb`. Nothing else, no netwo
 ```
 python -m sensor_state capabilities --json
 python -m sensor_state doctor   --json [--plugin NAME] [--reader NAME --data <folder>]
-python -m sensor_state build    --reader NAME --data <folder> --out <store> [--plugin NAME] [--profile P] [--workers 4] [--set facts.object_radar.margin_m=0.3] [--dry-run]
+python -m sensor_state build    --reader NAME --data <folder> --out <store> [--plugin NAME] [--profile P] [--workers 4|auto] [--shard I/N] [--set facts.object_radar.margin_m=0.3] [--dry-run]
 python -m sensor_state list     --store <store> [--version ID] --json
 python -m sensor_state schema   --json
 python -m sensor_state validate --store <store> [--version ID] --json
-python -m sensor_state views    --store <store> --dialect duckdb|spark
-python -m sensor_state gc       --store <store> [--dry-run]
+python -m sensor_state combine  --store <store> --versions A B ...
+python -m sensor_state compact  --store <store> [--version ID] [--target-mb 256]
+python -m sensor_state views    --store <store> --dialect duckdb|spark [--per-recording]
+python -m sensor_state gc       --store <store> [--dry-run] [--drop-compact]
 python -m sensor_state config   --profile 1v5r --json
 ```
 
@@ -33,6 +34,19 @@ again), 4 stopped or failed (run again). `--plugin NAME` works on every command.
 
 The same commands exist as Python functions (`sensor_state.build(...)`, ...) and return a `Result`;
 `sensor_state.read_table(store, "object")` reads one table of the newest dataset version.
+
+## Predictions, matching, questions
+
+```
+python -m sensor_state build   --reader <dataset reader> --plugin <its plug-in> --data <dataset folder> --out <store>
+python -m sensor_state add-run --store <store> --reader project_parquet --data <saver folder> --limit max_boxes=224 --run-name m1
+python -m sensor_state match   --store <store> --workers 8
+python -m sensor_state ask     --store <store> --question q3 --json
+python -m sensor_state ask     --store <store> --question q3 --match-set A --match-set B --operating-point equal_false_alarms
+python -m sensor_state ask     --store <store> --question q7 --match-set A --match-set B
+```
+
+`add-run` imports the saved predictions of a model (the project's saver folder). Limits the files do not tell (most boxes, supported range) stay unknown and are shown; give them with `--limit`. `--append latest` adds recordings to a run of the same model and is refused when no fact names the model (give `--checkpoint-sha256`, `--config-name` or `--model-family`, or name the run to append to by its id: then the run carries a `MODEL_UNKNOWN` problem and every answer from it a note). `match` pairs boxes with labels once per distance and class setting; a labelled frame the model did not evaluate is no miss. `ask` answers question q1, q2, q3 or q7 with `value`, bounds for the objects whose membership is unknown, `n_objects`, `n_tracks`, `n_recordings`, `extended_share`, distance bands and a bootstrap over recordings (`enough_data` is false below 20 recordings). Two match sets are compared over the recordings and labels both runs were evaluated on (what only one saw is counted as `n_recordings_only_a/b`, `n_objects_not_in_both` and left out; match sets of different dataset versions are refused); `p_a_better` is the share of draws in which A is better (fewer false episodes for q7, a tie counts half). `equal_false_alarms` is for a recall question and two match sets: the false-episode rate (q7) is over every recording both runs evaluated, B's value and interval are at the same searched `threshold`, and it is refused when `match` computed path facts only from a score above the lowest one needed (match again with `--path-score-min`). `--bands` edges that do not cover everything leave the rest in no band (`n_outside_bands`); a recording without a known frame gap is out of episodes and hours (`n_recordings_unknown_hours`); recordings that failed in `match` are named in a note and in `n_recordings_failed`. The reader `synthetic` (predictions from labels plus known noise) is for tests and demos and is marked synthetic. Details: `feature_development/.../design/RUNS_AND_MATCH.md`.
 
 ## What a build does
 
@@ -44,9 +58,9 @@ The same commands exist as Python functions (`sensor_state.build(...)`, ...) and
   then one entry in `catalog/`. Without that entry the build is not visible. A stopped build continues where it
   stopped (finished objects are reused); a second identical build does nothing; one added recording computes only that
   recording; changing one group computes that group and the groups that need it.
-* `build.workers = N` computes recordings in N processes. Only the coordinator writes the manifest and the catalog;
-  the result is the same with 1 and with 4 workers. A sensor sample is decoded once per frame and only for groups that
-  declare the sensor.
+* `build.workers = N` (or `--workers N`, `--workers auto`) computes recordings in N worker processes (see "Scale" below). Only
+  the coordinator writes the manifest and the catalog; the result is the same with 1 and with 4 workers. A sensor sample
+  is decoded once per frame and only for groups that declare the sensor.
 * Nothing is deleted by a build. `gc` deletes the objects that no dataset version lists (`--dry-run` shows them).
 * Readers of the data use the manifest or the generated views (`views`), never a path pattern.
 
@@ -171,3 +185,25 @@ reader and settings, fact group versions and parameters) and names the differenc
 with different content (corrected labels) it is refused unless `--prefer VERSION` is given. `combine(A, B)` equals `combine(B, A)` and has the id of a build of
 all recordings at once. A version used for comparing models never changes: appending makes a new version. `list` shows the number of recordings and `combined_from`
 of each version; `gc` keeps the files of every version; `validate` and `views` work on a combined version.
+
+## Scale (1000 recordings and more)
+
+Design for 1000 test recordings of about 40 frames with 50 objects each, and a layout that does not change for more (DR-26).
+
+* **Workers that can be ended.** `--workers N` (`build.workers`; `auto` or 0 = min(cores - 1, free memory / 2 GiB, 16)). A recording that
+  kills its worker, or runs longer than `build.recording_timeout_s` (default 7200 s; 0 = no limit), gets only its worker killed, is tried once more
+  alone, and is then reported (`WORKER_DIED`, `WORKER_TIMEOUT`, `WORKER_ERROR`; exit code 1, group incomplete); the other recordings finish and the next
+  build tries it again. At most N recordings are in flight; `build.recycle_after` (default 50) replaces a worker after that many recordings; every worker
+  gets `cores / N` library threads. Ctrl+C ends all workers (also when the coordinator is killed). `workers = 1` computes in the coordinator process
+  (no isolation); `build.isolate = true` uses one worker process anyway. Workers are started with `spawn`: a script that calls `build` with
+  workers needs the usual `if __name__ == "__main__":` guard.
+* **Several machines.** `build --shard I/N` (I from 0) builds the recordings whose key falls into part I of N (hash of the key, stable when recordings are added).
+  Each part is a dataset version; `combine` joins them (`--from-store` copies the files of another machine's store): the result equals one build of everything.
+* **A read-optimised copy.** `compact --store S [--version V] [--target-mb 256]` writes `compact/<version>/` with a few big files per table, sorted by recording
+  key, streamed (memory does not grow with the number of recordings). It is derived data: the per-recording files stay the truth. `views` reads the copy when it
+  is complete (same rows; a missing, stopped or damaged copy is ignored), `views --per-recording` reads the originals, `gc` removes incomplete copies
+  (`gc --drop-compact` all of them). The copy's manifest notes the sha256 of every part; `validate` checks them (`HASH_MISMATCH`, or `COMPACT_UNVERIFIED` for a copy
+  written without hashes) and `compact` writes such a copy again without `--force`. `compact` itself checks every source file against the dataset manifest and
+  refuses (exit 2, nothing copied from it) a file that differs, so a damaged recording never ends up in a copy that looks complete.
+* **Measuring.** `python tests/scale.py [--n 100 1000] [--workers auto]` builds a synthetic store in two shards, combines, compacts and prints the time and peak
+  memory of every step and of one question with 5 joins (not part of the test run). Numbers: `docs/DESIGN.md` section 5b.

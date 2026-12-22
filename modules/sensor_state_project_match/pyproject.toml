@@ -1,0 +1,43 @@
+[project]
+name = "sensor-state-project-match"
+version = "0.1.0"
+description = "Plug-in of sensor_state: a matcher that calls the project's own box matching function (off by default)"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "sensor-state>=0.2",
+    "numpy>=2.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+# Name for `--plugin project_match`; installing alone switches nothing on.
+[project.entry-points."sensor_state.matchers"]
+project_match = "sensor_state_project_match"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "../sensor_state/src"]
+addopts = ["--import-mode=importlib", "-p", "no:cacheprovider"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["F", "E", "W", "B", "I", "UP", "SIM", "RUF"]
+ignore = ["E501", "RUF001", "RUF002", "RUF003"]
+
+[tool.pyrefly]
+python-version = "3.12"
+project-includes = ["src", "tests"]
+search-path = ["src", "tests", "../sensor_state/src"]
+ignore-missing-imports = ["numpy", "numpy.*", "pyarrow", "pyarrow.*", "duckdb", "duckdb.*"]

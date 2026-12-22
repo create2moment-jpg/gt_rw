@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["question", "name", "kind", "rule", "operating_point", "answers", "enough_data", "answer_id", "notes"],
+  "properties": {
+    "question": {"type": "string"},
+    "name": {"type": "string"},
+    "title": {"type": "string"},
+    "question_version": {"type": "integer"},
+    "kind": {"enum": ["recall", "false_rate"]},
+    "rule": {"type": "string"},
+    "operating_point": {"enum": ["release", "equal_false_alarms"]},
+    "notes": {"type": "array", "items": {"type": "string"}},
+    "enough_data": {"type": "boolean"},
+    "answer_id": {"type": "string"},
+    "saved": {"type": "boolean"},
+    "answers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["value", "low", "high", "n_objects", "n_tracks", "n_recordings", "unknown_share", "extended_share", "by_distance_band", "bootstrap"],
+        "properties": {
+          "value": {"type": ["number", "null"]},
+          "low": {"type": ["number", "null"]},
+          "high": {"type": ["number", "null"]},
+          "unit": {"type": "string"},
+          "n_objects": {"type": "integer"},
+          "n_tracks": {"type": "integer"},
+          "n_recordings": {"type": "integer"},
+          "unknown_share": {"type": ["number", "null"]},
+          "extended_share": {"type": ["number", "null"]},
+          "by_distance_band": {"type": "array", "items": {"type": "object"}},
+          "bootstrap": {"type": "object"},
+          "threshold": {"type": ["number", "null"], "description": "score the value AND its interval are at; null: the release rule of the match set"},
+          "n_recordings_failed": {"type": "integer", "description": "recordings that failed in match and are missing from this answer"},
+          "n_outside_bands": {"type": "integer", "description": "objects with no distance or outside the edges of --bands: in no band"},
+          "n_recordings_unknown_hours": {"type": "integer", "description": "question 7: recordings without a known frame gap; left out of episodes and hours"}
+        }
+      }
+    },
+    "comparison": {
+      "type": "object",
+      "description": "paired over the recordings and labels both runs were evaluated on; p_a_better counts a tie half (swapping A and B gives 1 - p); lower is better for false_rate",
+      "properties": {
+        "n_recordings_paired": {"type": "integer"},
+        "n_recordings_drawn": {"type": "integer"},
+        "n_recordings_only_a": {"type": "integer"},
+        "n_recordings_only_b": {"type": "integer"},
+        "n_objects_not_in_both": {"type": "integer"},
+        "enough_data": {"type": "boolean"},
+        "difference": {"type": ["number", "null"]},
+        "p_a_better": {"type": ["number", "null"]}
+      }
+    }
+  }
+}

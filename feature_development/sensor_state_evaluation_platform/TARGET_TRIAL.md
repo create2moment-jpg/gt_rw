@@ -30,9 +30,20 @@ flowchart LR
 | 1 | Subset of the test set, local | `python -B -m gtdebug_capture.mirror --config_name <cfg> --split TEST --split_sha <sha> ... --run` (gt_rw; 10-20 recordings, mixed day/night, city/highway) | Azure access, as for capture |
 | 2 | Facts | `python -m sensor_state build --plugin sensor_state_loomy --reader loomy --data <mirror> --out <store> --workers 8` plus the reader settings for usage `test`, dataset name and version (`python -m sensor_state config --plugin sensor_state_loomy --json` lists them; module README) | CPU only |
 | 3 | Check facts | `python -m sensor_state validate`, `list`; look at unknown shares and 20 objects by eye in the gt_rw Player | |
-| 4 | Predictions | the usual evaluation of the 1v5r config (and the GT config) on the same subset, with `task_configs.sparse_detection.prediction_saver_callback_config.enabled=true`, `.confidence_threshold=0.05` (low, so relaxed rules can see boxes below the release limit), `.dump_dir=<dir>`, `.dump_ground_truth=true` (to check the link) | A6000, checkpoints |
-| 5 | Run, match, ask | `add-run --reader project_parquet`, `match` with the strict and relaxed rules, `ask` the starter questions and the error budget | **not built yet** (cards S2, S3). Until then: `views --dialect duckdb` and plain SQL on the facts, the predictions Parquet and its ground truth |
+| 4 | Predictions | the usual evaluation of the 1v5r config on **2 sequences first** (the ones already in the mirror), with the saver overrides below; then the whole subset | A6000, checkpoints |
+| 5 | Run, match, ask | `python -m sensor_state add-run --store <store> --data <dump_dir> --reader project_parquet --limit max_boxes=224 --run-name <name> --json` (the saver does not store the head limit or the range: give them or leave them unknown), `python -m sensor_state match --store <store> --workers 8 --json`, `python -m sensor_state ask --store <store> --question q3 --json` (also q1, q2, q7); two models: `--match-set A --match-set B`, optionally `--operating-point equal_false_alarms`. Check on the 2 sequences: `evaluated_frames` equals the frames of the evaluation, `frames_not_linked` is 0, `labelled_frames_not_evaluated` is what you expect | `class_map` if the saver's class names differ from the module's: `--option class_map=SaverName=ModuleName` |
 | 6 | Write down | gaps, numbers, timings: `status/<date>_target_trial.md` | |
+
+## Saver overrides (names verified in the project's configuration code)
+
+```
+task_configs.sparse_detection.prediction_saver_callback_config.enabled=true
+task_configs.sparse_detection.prediction_saver_callback_config.confidence_threshold=0.05
+task_configs.sparse_detection.prediction_saver_callback_config.dump_dir=<dir>
+task_configs.sparse_detection.prediction_saver_callback_config.dump_ground_truth=true
+```
+
+Source: the parameter class `BBox3DPredictionAndGroundtruthSaverParams` (`enabled`, `confidence_threshold` default 0.3, `dump_dir`, `dump_ground_truth`) in `tasks/sparse_detection/definitions.py`, its field `prediction_saver_callback_config` in the task config (`tasks/sparse_detection/task.py`) and `TaskConfigs.sparse_detection` in `configs/run.py`. The saver keeps boxes with a score strictly above the threshold; the value becomes the run's `score_min`, so no rule can ask for less. The strict rule's 0.3 is a placeholder until the release thresholds are given.
 
 ## What to measure and bring back (no data, no personal values)
 
@@ -48,5 +59,6 @@ flowchart LR
 
 ## Known limits of the trial
 - The saver keeps at most 224 boxes per frame, needs one GPU and writes no ignore regions (they come from the facts).
+- Run, match and ask need `add-run`, `match`, `ask` of contract 1.2 (built). The questions 1, 2, 3, 7 exist; the others do not yet.
 - Facts that are not built yet stay empty (`not_computed`): camera view, history, lane and direction (cards S1.1-S1.3). Questions that need them say "unknown".
 - Objects outside the model range count as `not_supported`, not as misses, once the run's range is known (from the saver's manifest or `--limit`).

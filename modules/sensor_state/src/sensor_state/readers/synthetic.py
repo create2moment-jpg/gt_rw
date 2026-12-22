@@ -182,7 +182,81 @@ def basic_scene() -> list[SceneRecording]:
     return [moving, other]
 
 
-def _factory(data: str, params: Any, link: LinkConfig) -> SyntheticReader:
+def scale_scene(index: int, frames: int = 40, objects: int = 50) -> SceneRecording:
+    """Recording number ``index`` of a large synthetic set: ``objects`` cars on 7 lanes around a car that drives at 10 m/s,
+    a few hundred lidar points and some radar points per frame. Deterministic: the same index gives the same scene."""
+    rng = np.random.default_rng(index)
+    speeds = rng.uniform(-3.0, 12.0, objects)
+    start = rng.uniform(-60.0, 90.0, objects)
+    lane = (np.arange(objects) % 7 - 3) * 3.5
+    out = []
+    for f in range(frames):
+        t = f * 0.1
+        x = start + speeds * t
+        labels = [box(j + 1, (float(x[j]), float(lane[j]), 0.75), yaw_rad=float(0.0 if speeds[j] >= 0 else np.pi)) for j in range(objects)]
+        near = rng.integers(0, objects, 250)
+        lidar = np.concatenate([
+            np.stack([x[near] + rng.uniform(-2, 2, 250), lane[near] + rng.uniform(-1, 1, 250), rng.uniform(0.1, 1.5, 250)], axis=1),
+            np.stack([rng.uniform(-40, 120, 150), rng.uniform(-20, 20, 150), rng.uniform(0.0, 2.0, 150)], axis=1)])
+        pick = rng.integers(0, objects, 60)
+        radar = np.stack([x[pick], lane[pick], rng.uniform(-0.1, 0.0, 60), rng.uniform(0, 30, 60), rng.uniform(5, 30, 60),
+                          rng.integers(1, 5, 60), speeds[pick] - 10.0], axis=1)
+        out.append(SceneFrame(1_000_000_000 + f * 100_000_000, labels, ego_at(x=10.0 * t, speed=10.0),
+                              radar_points(radar.tolist()), lidar_points(lidar.tolist())))
+    key = hashlib.sha256(f"scale-{index}".encode()).hexdigest()
+    return SceneRecording(key=key, frames=out, fields={"time_of_day": ["Day"], "is_tunnel": [False]})
+
+
+class ScaleReader:
+    """``--data scale:N[:FRAMES[:OBJECTS]]`` (default 40 frames, 50 objects): N recordings made on demand (never all in memory), for tests of speed and size (see
+    ``tests/scale.py``). Same reader interface as ``SyntheticReader``; the content is a pure function of the index."""
+
+    def __init__(self, n: int, frames: int = 40, objects: int = 50) -> None:
+        self.n_frames, self.n_objects = frames, objects
+        self._keys = [hashlib.sha256(f"scale-{i}".encode()).hexdigest() for i in range(n)]
+        self._index = {k: i for i, k in enumerate(self._keys)}
+        self._last: tuple[str, SyntheticReader] | None = None
+
+    def _reader(self, key: str) -> SyntheticReader:
+        if self._last is None or self._last[0] != key:
+            self._last = (key, SyntheticReader([scale_scene(self._index[key], self.n_frames, self.n_objects)]))
+        return self._last[1]
+
+    def describe(self) -> DatasetInfo:
+        return DatasetInfo(f"synthetic_scale_{self.n_frames}x{self.n_objects}", f"scale-{self.n_frames}-{self.n_objects}", "synthetic", VERSION,
+                           ("camera", "radar", "lidar", "ego"), label_set="synthetic_labels_v1", frame_clock="labels")
+
+    def recordings(self) -> list[RecordingInfo]:
+        return [RecordingInfo(k, "manual", "gen5") for k in self._keys]
+
+    def fingerprint(self, recording_key: str) -> str:
+        return hashlib.sha256(f"scale|{recording_key}|{self.n_frames}|{self.n_objects}|{VERSION}".encode()).hexdigest()[:32]
+
+    def metadata(self, recording_key: str) -> RecordingMetadata:
+        return self._reader(recording_key).metadata(recording_key)
+
+    def frames(self, recording_key: str) -> list[FrameInfo]:
+        return self._reader(recording_key).frames(recording_key)
+
+    def labels(self, recording_key: str, frame_index: int) -> list[LabelBox]:
+        return self._reader(recording_key).labels(recording_key, frame_index)
+
+    def points(self, recording_key: str, frame_index: int, sensor: str) -> PointSet | None:
+        return self._reader(recording_key).points(recording_key, frame_index, sensor)
+
+    def calibration(self, recording_key: str) -> Calibration:
+        return self._reader(recording_key).calibration(recording_key)
+
+
+def _factory(data: str, params: Any, link: LinkConfig) -> Any:
+    if data.startswith("scale:"):
+        try:
+            nums = [int(x) for x in data.split(":")[1:]]
+        except ValueError:
+            nums = []
+        if not 1 <= len(nums) <= 3 or min(nums) < 1:
+            raise ValueError("--data scale:N[:FRAMES[:OBJECTS]] needs whole numbers of at least 1, for example scale:100 or scale:10:3:5")
+        return ScaleReader(*nums)
     scenes = {"basic": basic_scene}
     if data not in scenes:
         raise ValueError(f"unknown synthetic scene '{data}', choose one of: {', '.join(scenes)}")

@@ -56,28 +56,41 @@ def safe_rel(rel: str) -> str:
     return str(rel)
 
 
-def catalog_entries(loc: Location, kind: str | None = None) -> list[dict[str, Any]]:
-    """The finished units, oldest first. One small file each; nothing is ever rewritten."""
+_CATALOG_FILE = re.compile(r"^\d{8}T\d{6}\d*Z-(?P<kind>[a-z]+)-(?P<id>[^/\\]+)\.json$")
+
+
+def _catalog_files(loc: Location, kind: str | None) -> list[tuple[str, str, str]]:
+    """(kind, id, path) of the finished units, oldest first, from the file names alone: one listing, no file is read."""
     from pyarrow import fs as pafs
 
     infos = loc.fs.get_file_info(pafs.FileSelector(loc.path("catalog"), allow_not_found=True))
     out = []
     for info in sorted((i for i in infos if i.base_name.endswith(".json")), key=lambda i: i.base_name):
-        entry = json.loads(loc.read_bytes(info.path).decode("utf-8"))
-        if kind is None or entry.get("kind") == kind:
-            out.append(entry)
+        m = _CATALOG_FILE.match(info.base_name)
+        if m is not None and (kind is None or m["kind"] == kind):
+            out.append((m["kind"], m["id"], info.path))
     return out
+
+
+def catalog_ids(loc: Location, kind: str) -> list[str]:
+    """Ids of the finished units of one kind, oldest first (reads no file)."""
+    return [i for _, i, _ in _catalog_files(loc, kind)]
+
+
+def catalog_entries(loc: Location, kind: str | None = None) -> list[dict[str, Any]]:
+    """The finished units, oldest first. One small file each; nothing is ever rewritten."""
+    return [json.loads(loc.read_bytes(path).decode("utf-8")) for _, _, path in _catalog_files(loc, kind)]
 
 
 def read_unit(loc: Location, kind: str, unit_id: str | None = None) -> tuple[str, dict[str, Any]] | None:
     """(id, manifest) of a unit: the one named, or the newest of its kind; None when there is none."""
     check_layout(loc)
-    entries = catalog_entries(loc, kind)
+    ids = catalog_ids(loc, kind)
     if unit_id is None:
-        if not entries:
+        if not ids:
             return None
-        unit_id = entries[-1]["id"]
-    elif not any(e["id"] == unit_id for e in entries):
+        unit_id = ids[-1]
+    elif unit_id not in ids:
         raise UsageError(f"there is no {kind} '{unit_id}' in the catalog of this store")
     return unit_id, read_json(loc, f"{UNIT_DIRS[kind]}/{unit_id}/manifest.json")
 

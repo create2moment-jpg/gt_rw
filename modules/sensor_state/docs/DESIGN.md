@@ -194,6 +194,49 @@ row_group_rows = 131072
 
 **Appending and combining (DR-25):** a dataset version is only a manifest over shared files, so "10 recordings, then 10 more, possibly from another machine" is `combine`: the union of manifests, written last, with the id of a build of everything at once. `store/combine.py` does it with the store interfaces only (`Location`), checks alikeness first (a refusal names the difference and the fix), copies files from another store before the manifest, and never changes an existing version.
 
+## 5b. Scale: 1000 recordings and more (card S1.10, DR-26)
+
+Aim: 1000 test recordings of about 40 frames with 50 objects each (2 million object rows per object-level table) work without waiting, and the layout stays the same for 10 times more.
+
+```mermaid
+flowchart LR
+    M1["machine 1<br/>build --shard 0/2"] --> S["store: per-recording objects (the truth)"]
+    M2["machine 2<br/>build --shard 1/2"] --> S
+    S --> C["combine<br/>one manifest, no file copied"]
+    C --> K["compact<br/>few big files per table (derived)"]
+    C --> V["views<br/>per-recording files"]
+    K --> V2["views<br/>compact files when complete"]
+```
+
+| Piece | Where | What it does |
+|---|---|---|
+| Worker pool | `runtime/pool.py` | one `multiprocessing` process (start method `spawn`) and one pipe per worker, one recording at a time; ends a worker that hangs or dies, retries the recording once alone, recycles workers, kills everything on Ctrl+C |
+| Machine facts | `runtime/resources.py` | cores, free memory, `--workers auto`, thread budget (cores / workers per worker), peak memory |
+| Shards | `core/shard.py` | `sha256(recording_key) mod N`; depends on the key alone |
+| Compact copy | `store/compact.py` | `compact/<dataset_version>/<table>-<part>.parquet`, own manifest last; `views` uses it when complete |
+| Catalog | `store/manifest.py` | ids and kinds come from file names (one listing, no file read); `combine` lists `objects/` once |
+| Scale script | `tests/scale.py` | synthetic store (reader `synthetic`, `--data scale:N[:FRAMES[:OBJECTS]]`), times and peak memory of every step |
+
+Choices that are easy to get wrong:
+
+* `ProcessPoolExecutor` cannot kill a task and breaks as a whole when a worker dies, so the pool is our own (about 200 lines, standard library). Each worker has its own pipe, so a dead worker affects exactly one recording. The timeout counts from the worker's "started" message, not from the hand-over. `spawn` is used on every system: the same behaviour on Windows and Linux, no fork of a process with pyarrow or DuckDB threads.
+* The compact copy is **not** part of the dataset manifest (a version never changes, DR-02). A copy is complete only when its own manifest names the version and every table has the same row count as the dataset manifest in files of the noted size; anything else (stopped, damaged, other version) means `views` silently uses the per-recording files. So the copy can be deleted, rebuilt or missing at any time.
+* The copy is sorted by recording key and rows of a recording stay in file order (= frame order); a row group has 2^18 rows, so min/max statistics of `recording_key` skip row groups; memory is one row group plus one recording per table.
+* Manifest and catalog work is linear in the number of recordings; a manifest of more than 2000 recordings is written without indentation (6000 entries per table are 2.4 MB per 1000 recordings). The manifest still lists every recording: at about 10^5 recordings (240 MB) a compact (per-table, sharded) manifest is the next step; the layout version would be raised then.
+
+Measured with `python tests/scale.py --n 1000 --workers 4` (Windows, 4 CPUs shared with other work, so times vary by up to 2x: two full runs are shown; the question is `scale.QUESTION`: `object` joined to 5 object-level tables and `frame`, 2,000,000 rows each):
+
+| N = 1000 recordings (40,000 frames, 2,000,000 objects) | run 1 | run 2 | peak memory |
+|---|---|---|---|
+| build shard 0/2 (517 recordings), 4 workers | 510 s | 430 s | coordinator 72 MB, worker 75 MB |
+| build shard 1/2 (483 recordings), 4 workers | 456 s | 392 s | same |
+| combine of the 2 shards (1000 recordings, 10 tables) | 3.0 s | 2.1 s | 87 MB |
+| create views over the 10,000 per-recording files / question with 5 joins | 33.9 s / 12.1 s | 9.2 s / 9.9 s | 1.3 GB |
+| compact (10 files, 390 MB) | 76.5 s | 53.5 s | 278 MB |
+| create views over the compact copy / question with 5 joins | 0.45 s / 5.0 s | 0.21 s / 2.8 s | 0.96 GB |
+
+M-41 (5 s per question) holds at 1000 after compaction in run 2 and is at the limit in run 1 (the PC was fully loaded then); the question time is linear in the rows (0.5 s at N = 100). Creating the views no longer depends on the number of files (34 s to 0.45 s, 9 s to 0.2 s). At N = 100: combine 0.3 s, compact 7.8 s at 195 MB. The compact peak grows from 195 MB (N = 100) to 278 MB (N = 1000): the row-group buffer is constant, the rest is the metadata of the written files and the allocator; it does not follow the 10x in rows.
+
 ## 6. Design patterns, and why
 
 | Pattern | Where | What it gives us |

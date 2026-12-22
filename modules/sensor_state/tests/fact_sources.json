@@ -16,7 +16,7 @@
     "version": 3
   },
   "object_lidar": {
-    "source_sha256": "1a09b3e2551001b9",
+    "source_sha256": "453906917f27c901",
     "version": 1
   },
   "object_motion": {
@@ -28,7 +28,7 @@
     "version": 1
   },
   "object_radar": {
-    "source_sha256": "1b035d8736b2dcdb",
+    "source_sha256": "7c828004075bea44",
     "version": 3
   },
   "object_visibility": {

@@ -10,6 +10,7 @@ import pyarrow as pa
 
 from sensor_state.core.errors import Problem
 from sensor_state.core.spec import FactSpec
+from sensor_state.store.compact import copy_problems
 from sensor_state.store.formats import get_format
 from sensor_state.store.location import Location
 from sensor_state.store.manifest import read_unit, safe_rel
@@ -89,5 +90,6 @@ def validate_store(loc: Location, specs: Mapping[str, FactSpec], version: str | 
             continue
         if keys_of[group] != keys_of[spine]:
             problems.append(Problem("ROW_SET", group, f"{len(keys_of[group] ^ keys_of[spine])} key(s) differ from the rows of '{spine}'"))
+    problems += [Problem(code, where, text) for code, where, text in copy_problems(loc, version_id, manifest)]
     summary = {"finished": True, "dataset_version": version_id, "tables": checked, "dataset_name": manifest["dataset_name"]}
     return problems, summary

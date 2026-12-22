@@ -46,6 +46,7 @@ RADAR_STREAMS = (("gen7", "radar_combined_gen7"), ("gen5", "radar_combined_gen5"
 ODOMETRY_STREAM = "gt_odometry"
 _MIN_SIZE_M = 0.05
 _HASH = re.compile(r"^[0-9a-f]{64}$")
+_LIDAR_FIELDS = {"x_m": "x", "y_m": "y", "z_m": "z"}
 _RADAR_FIELDS = {"x_m": "x", "y_m": "y", "z_m": "z", "dt_s": "delta_t", "rcs_dbsm": "rcs",
                  "snr": "signal_to_noise_ratio", "sensor_id": "device_role", "radial_speed_m_s": "radial_velocity_over_ground"}
 # Metadata that is copied (everything else, e.g. place, street, vehicle, file names, is never read).
@@ -266,10 +267,9 @@ class LoomyReader:
         s = f.samples.get(sensor) if sensor in ("radar", "lidar") else None
         if s is None:
             return None
-        cloud = pcd.read_pcd(str(self._cat.datum_path(s["point_cloud"])))
-        if sensor == "lidar":
-            return PointSet({k: cloud.columns[v].astype(np.float64) for k, v in (("x_m", "x"), ("y_m", "y"), ("z_m", "z"))})
-        return PointSet({k: cloud.columns[v].astype(np.float64) for k, v in _RADAR_FIELDS.items()})
+        fields = _LIDAR_FIELDS if sensor == "lidar" else _RADAR_FIELDS
+        cloud = pcd.read_pcd(str(self._cat.datum_path(s["point_cloud"])), list(fields.values()))  # only these columns
+        return PointSet({k: cloud.columns[v].astype(np.float64) for k, v in fields.items()})
 
     # -- internals ---------------------------------------------------------------------------------------------
     @staticmethod

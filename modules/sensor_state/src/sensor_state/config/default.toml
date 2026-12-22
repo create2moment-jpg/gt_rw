@@ -4,7 +4,10 @@
 [build]
 reader = ""   # name of the dataset reader, set with --reader or in a profile or file
 facts = ["object_motion", "object_path", "object_radar", "object_lidar", "object_camera", "object_visibility", "object_history"]   # explicit: nothing is added just because it is installed
-workers = 1   # processes that compute recordings in parallel; 1 = in this process
+workers = 1   # processes that compute recordings in parallel; 1 = in this process; 0 = automatic (cores and free memory, conservative)
+recording_timeout_s = 7200.0   # in worker processes: a recording that runs longer is ended, tried once more alone, then reported; 0 = no limit
+recycle_after = 50   # a worker process is replaced after this many recordings; 0 = never
+isolate = false   # workers = 1 and a reader chosen by name: still compute in a worker process, so that a crash or hang of one recording cannot stop the build
 
 [link]
 max_offset_ms = 50.0   # a sensor sample further away than this is not linked to the frame

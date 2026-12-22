@@ -69,20 +69,22 @@ def compute(ctx: Context) -> Columns:
     cols: Columns = {c.name: [None] * n for c in SPEC.columns}
     cols["object_key"] = list(obj_keys)
     cols["radar_status"] = [STATUS_NO_SENSOR] * n
-    cloud: dict[int, PointSet | None] = {}
+    current: tuple[int, PointSet | None, float, np.ndarray | None, tuple[np.ndarray, np.ndarray] | None] | None = None
     for row, (fi, b) in enumerate(iter_objects(data)):
-        if fi not in cloud:
-            cloud[fi] = data.points(fi, "radar")
-        ps = cloud[fi]
-        if ps is None:
+        if current is None or current[0] != fi:  # the same for every object of the frame
+            ps = data.points(fi, "radar")
+            offset_s = (data.frames[fi].offsets_ms.get("radar") or 0.0) / 1e3  # radar sample time minus label time
+            # time of each point minus label time (negative: older); points in the car's axes at the label time
+            age = None if ps is None else offset_s + ps.columns["dt_s"]
+            current = (fi, ps, offset_s, age, None)
+        _, ps, offset_s, age_s, at_label = current
+        if ps is None or age_s is None:
             continue
         cx, cy, _ = b.center
         length, width, _ = b.size
         c = ps.columns
         idx = _inside(c["x_m"], c["y_m"], cx, cy, length, width, b.yaw_rad, params.margin_m)
         frame = data.frames[fi]
-        offset_s = (frame.offsets_ms.get("radar") or 0.0) / 1e3  # radar sample time minus label time
-        age_s = offset_s + c["dt_s"]  # time of each point minus label time (negative: older)
         cols["radar_points"][row] = int(idx.size)
         cols["radar_scans"][row] = len(np.unique(np.stack([c["sensor_id"][idx], c["dt_s"][idx]], axis=1), axis=0))
         cols["radar_sensors"][row] = len(np.unique(c["sensor_id"][idx]))
@@ -95,7 +97,10 @@ def compute(ctx: Context) -> Columns:
             cols["radar_status"][row] = STATUS_NO_TRACK
             continue
         cols["radar_status"][row] = STATUS_OK
-        px, py = _at_label_time(c, offset_s, frame.ego)
+        if at_label is None:
+            at_label = _at_label_time(c, offset_s, frame.ego)
+            current = (fi, ps, offset_s, age_s, at_label)
+        px, py = at_label
         moved = _inside(px - vx * age_s, py - vy * age_s, cx, cy, length, width, b.yaw_rad, params.margin_m)
         cols["radar_points_moved"][row] = int(moved.size)
         dist = math.hypot(cx, cy)

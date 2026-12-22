@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["status", "match_set_id", "run_id", "dataset_version"],
+  "properties": {
+    "status": {"enum": ["matched", "nothing_to_do"]},
+    "match_set_id": {"type": "string"},
+    "run_id": {"type": "string"},
+    "dataset_version": {"type": "string"},
+    "matcher": {"type": "object"},
+    "rules": {"type": "array", "items": {"type": "string"}},
+    "recordings": {"type": "integer"},
+    "frames_linked": {"type": "integer"},
+    "frames_not_linked": {"type": "integer"},
+    "frames_lost_to_a_nearer_frame": {"type": "integer"},
+    "labelled_frames_not_evaluated": {"type": "integer"},
+    "dataset_recordings_without_predictions": {"type": "integer"},
+    "results": {"type": "object"},
+    "workers": {"type": "integer"},
+    "wall_seconds": {"type": "number"},
+    "path_backend": {"type": "string"},
+    "limits": {"type": "object"},
+    "unknown_limits": {"type": "array", "items": {"type": "string"}},
+    "store": {"type": "object"}
+  }
+}

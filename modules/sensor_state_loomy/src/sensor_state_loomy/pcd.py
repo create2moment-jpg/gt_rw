@@ -6,6 +6,7 @@ Adapted from the workspace's ``gtdebug_loomy_direct.pcd`` (same header rules), r
 from __future__ import annotations
 
 import struct
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -44,7 +45,9 @@ def _header(buf: bytes) -> tuple[dict[str, list[str]], int]:
             return hdr, pos
 
 
-def parse(buf: bytes) -> Cloud:
+def parse(buf: bytes, fields: Sequence[str] | None = None) -> Cloud:
+    """The columns of a PCD file; with ``fields`` only those (a compressed file is then decompressed only up to the
+    end of the last of them, and still checked to its end)."""
     hdr, pos = _header(buf)
     names = hdr.get("FIELDS")
     if not names:
@@ -63,28 +66,32 @@ def parse(buf: bytes) -> Cloud:
         raise PcdError(f"unsupported PCD field type {exc}") from exc
     kind = hdr["DATA"][0].lower()
     cols: dict[str, np.ndarray] = {}
+    wanted = set(names) if fields is None else set(fields)
     if kind == "binary_compressed":
         csize, usize = struct.unpack_from("<II", buf, pos)
-        raw = lzf.decompress(buf[pos + 8 : pos + 8 + csize], usize) if csize else b""
-        if len(raw) < sum(d.itemsize for d in dtypes) * n:
+        ends = np.cumsum([d.itemsize * n for d in dtypes]).tolist()  # end of every column
+        keep = max((e for name, e in zip(names, ends, strict=True) if name in wanted), default=0)
+        raw = lzf.decompress(buf[pos + 8 : pos + 8 + csize], usize, keep) if csize else b""
+        if (usize if csize else 0) < sum(d.itemsize for d in dtypes) * n:
             raise PcdError("binary_compressed data is shorter than the header says")
         off = 0
         for name, dt in zip(names, dtypes, strict=True):  # column after column
-            cols[name] = np.frombuffer(raw, dtype=dt, count=n, offset=off)
+            if name in wanted:
+                cols[name] = np.frombuffer(raw, dtype=dt, count=n, offset=off)
             off += dt.itemsize * n
     elif kind == "binary":
         rec = np.dtype([(nm, dt) for nm, dt in zip(names, dtypes, strict=True)])
         if len(buf) - pos < rec.itemsize * n:
             raise PcdError("binary PCD data is truncated")
         arr = np.frombuffer(buf, dtype=rec, count=n, offset=pos)
-        cols = {nm: arr[nm] for nm in names}
+        cols = {nm: arr[nm] for nm in names if nm in wanted}
     else:
         raise PcdError(f"unsupported PCD DATA kind '{kind}'")
     return Cloud(cols, n)
 
 
-def read_pcd(path: str) -> Cloud:
-    return parse(read_bytes(path))
+def read_pcd(path: str, fields: Sequence[str] | None = None) -> Cloud:
+    return parse(read_bytes(path), fields)
 
 
 def count_points(path: str) -> int:

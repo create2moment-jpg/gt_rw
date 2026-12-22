@@ -29,7 +29,7 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-sensor_state = ["config/*.toml", "config/profiles/*.toml", "contract/schemas/*.json"]
+sensor_state = ["config/*.toml", "config/profiles/*.toml", "contract/schemas/*.json", "questions/sql/*.sql"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

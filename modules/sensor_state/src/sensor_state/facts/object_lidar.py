@@ -39,17 +39,33 @@ class Params:
 
 
 class _Rays:
-    """All points of a frame as rays from the lidar, sorted by azimuth."""
+    """All points of a frame as rays from the lidar (azimuth, range in the ground plane, height)."""
 
     def __init__(self, x: np.ndarray, y: np.ndarray, z: np.ndarray, origin: tuple[float, float, float]) -> None:
-        ox, oy, oz = origin
+        ox, oy, _ = origin
         self.origin = origin
-        az = np.arctan2(y - oy, x - ox)
-        order = np.argsort(az, kind="stable")
-        self.az = az[order]
-        self.r = np.hypot(x - ox, y - oy)[order]
-        self.z = z[order]
-        self.oz = oz
+        self.az = np.arctan2(y - oy, x - ox)
+        self.r = np.hypot(x - ox, y - oy)
+        self.z = z
+        known = self.az[~np.isnan(self.az)]
+        self.az_min = float(known.min()) if known.size else math.inf
+        self.az_max = float(known.max()) if known.size else -math.inf
+        self._sorted: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
+
+    def in_range(self, lo: float, hi: float) -> tuple[np.ndarray, np.ndarray]:
+        """Range and height of the rays with ``lo <= azimuth <= hi``: those between ``searchsorted(lo, "left")`` and
+        ``searchsorted(hi, "right")`` in the rays sorted by azimuth (NaN last), found without sorting."""
+        if math.isnan(lo) or math.isnan(hi):  # the slice of the sorted rays is not an azimuth range: sort
+            if self._sorted is None:
+                order = np.argsort(self.az, kind="stable")
+                self._sorted = (self.az[order], self.r[order], self.z[order])
+            az, r, z = self._sorted
+            i, j = int(np.searchsorted(az, lo, side="left")), int(np.searchsorted(az, hi, side="right"))
+            return r[i:j], z[i:j]
+        if hi < self.az_min or lo > self.az_max:
+            return self.r[:0], self.z[:0]
+        pick = np.flatnonzero((self.az >= lo) & (self.az <= hi))
+        return self.r[pick], self.z[pick]
 
 
 def _blocked_share(rays: _Rays, cx: float, cy: float, cz: float, length: float, width: float, height: float,
@@ -66,9 +82,7 @@ def _blocked_share(rays: _Rays, cx: float, cy: float, cz: float, length: float, 
     e_lo, e_hi = (cz - 0.2 * height - oz) / dist, (cz + 0.5 * height - oz) / dist
     front = hit = behind = 0
     for shift in (0.0, 2 * math.pi, -2 * math.pi):
-        lo = int(np.searchsorted(rays.az, a0 + min(da) + shift, side="left"))
-        hi = int(np.searchsorted(rays.az, a0 + max(da) + shift, side="right"))
-        r, z = rays.r[lo:hi], rays.z[lo:hi]
+        r, z = rays.in_range(a0 + min(da) + shift, a0 + max(da) + shift)
         elev = (z - oz) / np.maximum(r, 1e-9)
         use = (r > p.min_ray_range_m) & (elev >= e_lo) & (elev <= e_hi)
         r = r[use]
@@ -77,6 +91,28 @@ def _blocked_share(rays: _Rays, cx: float, cy: float, cz: float, length: float, 
         behind += int(np.count_nonzero(r > far + p.front_gap_m))
     total = front + hit + behind
     return front / total if total >= p.min_rays else None
+
+
+class _Near:
+    """``np.flatnonzero((np.abs(x - cx) < reach) & (np.abs(y - cy) < reach))`` with reused buffers (a frame has
+    several 100 000 points; fresh arrays of that size per object are slow to get)."""
+
+    def __init__(self, x: np.ndarray, y: np.ndarray) -> None:
+        self.axes = ((x, np.empty(x.shape, bool)), (y, np.empty(y.shape, bool)))
+        self.diff: dict[np.dtype, np.ndarray] = {}
+
+    def __call__(self, cx: float, cy: float, reach: float) -> np.ndarray:
+        for (v, m), c in zip(self.axes, (cx, cy), strict=True):
+            dt = np.result_type(v, c)  # the type of v - c
+            d = self.diff.get(dt)
+            if d is None:
+                d = self.diff[dt] = np.empty(v.shape, dt)
+            np.subtract(v, c, out=d)
+            np.abs(d, out=d)
+            np.less(d, reach, out=m)
+        (_, m1), (_, m2) = self.axes
+        np.logical_and(m1, m2, out=m1)
+        return np.flatnonzero(m1)
 
 
 def compute(ctx: Context) -> Columns:
@@ -88,19 +124,23 @@ def compute(ctx: Context) -> Columns:
     cols["lidar_status"] = [STATUS_NO_SENSOR] * n
     org = data.calibration.lidar_origin_m
     origin = tuple(org) if org is not None and org[2] > params.origin_min_z_m else tuple(params.origin_default_m)
-    current: tuple[int, PointSet | None, _Rays | None] | None = None
+    current: tuple[int, PointSet | None, _Rays | None, _Near | None] | None = None
     for row, (fi, b) in enumerate(iter_objects(data)):
         if current is None or current[0] != fi:
             ps = data.points(fi, "lidar")
-            current = (fi, ps, _Rays(ps.columns["x_m"], ps.columns["y_m"], ps.columns["z_m"], origin) if ps else None)  # type: ignore[arg-type]
-        _, ps, rays = current
-        if ps is None or rays is None:
+            if ps:
+                c = ps.columns
+                current = (fi, ps, _Rays(c["x_m"], c["y_m"], c["z_m"], origin), _Near(c["x_m"], c["y_m"]))  # type: ignore[arg-type]
+            else:
+                current = (fi, ps, None, None)
+        _, ps, rays, find_near = current
+        if ps is None or rays is None or find_near is None:
             continue
         cx, cy, cz = b.center
         length, width, height = b.size
         c = ps.columns
         reach = math.hypot(length, width) / 2 + 2 * params.margin_m
-        near = np.flatnonzero((np.abs(c["x_m"] - cx) < reach) & (np.abs(c["y_m"] - cy) < reach))
+        near = find_near(cx, cy, reach)
         u, v = box_coordinates(c["x_m"][near], c["y_m"][near], cx, cy, b.yaw_rad)
         z = c["z_m"][near]
         m = params.margin_m

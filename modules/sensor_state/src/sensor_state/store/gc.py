@@ -9,8 +9,9 @@ from typing import Any
 
 import pyarrow.fs as pafs
 
+from sensor_state.store.compact import COMPACT_DIR
 from sensor_state.store.location import Location
-from sensor_state.store.manifest import UNIT_DIRS, check_layout
+from sensor_state.store.manifest import UNIT_DIRS, catalog_ids, check_layout
 
 _OBJECT = re.compile(r"^objects/[^/]+$")
 
@@ -27,9 +28,30 @@ def _referenced(node: Any, out: set[str]) -> None:
             _referenced(v, out)
 
 
-def collect(loc: Location, dry_run: bool) -> dict[str, Any]:
-    """Delete the objects (data file and small file) that no manifest of any unit lists. ``dry_run``: only list them."""
+def _compact_unused(loc: Location, drop_all: bool) -> list[tuple[str, int]]:
+    """Compact copies (folders) that are incomplete (no manifest: a copy that was stopped) or that belong to no dataset
+    version of the catalog; with ``drop_all`` every copy. (folder, bytes)."""
+    versions = set(catalog_ids(loc, "dataset"))
+    out = []
+    for d in loc.fs.get_file_info(pafs.FileSelector(loc.path(COMPACT_DIR), allow_not_found=True)):
+        if d.type != pafs.FileType.Directory:
+            continue
+        inside = loc.fs.get_file_info(pafs.FileSelector(d.path, recursive=True))
+        size = sum(i.size or 0 for i in inside if i.type == pafs.FileType.File)
+        if drop_all or d.base_name not in versions or not loc.is_file(loc.path(COMPACT_DIR, d.base_name, "manifest.json")):
+            out.append((d.base_name, size))
+    return out
+
+
+def collect(loc: Location, dry_run: bool, drop_compact: bool = False) -> dict[str, Any]:
+    """Delete the objects (data file and small file) that no manifest of any unit lists, and the compact copies that are
+    incomplete or have no dataset version (all of them with ``drop_compact``). ``dry_run``: only list them."""
     check_layout(loc)
+    copies = _compact_unused(loc, drop_compact)
+    if not dry_run:
+        for name, _ in copies:
+            with contextlib.suppress(OSError):
+                loc.fs.delete_dir(loc.path(COMPACT_DIR, name))
     used: set[str] = set()
     for folder in UNIT_DIRS.values():
         for d in loc.fs.get_file_info(pafs.FileSelector(loc.path(folder), allow_not_found=True)):
@@ -48,4 +70,5 @@ def collect(loc: Location, dry_run: bool) -> dict[str, Any]:
         if not dry_run:
             with contextlib.suppress(OSError):
                 loc.fs.delete_file(info.path)
-    return {"dry_run": dry_run, "unused": sorted(unused), "kept_files": kept, "bytes": freed}
+    return {"dry_run": dry_run, "unused": sorted(unused), "kept_files": kept, "bytes": freed + sum(b for _, b in copies),
+            "compact_unused": sorted(f"{COMPACT_DIR}/{n}" for n, _ in copies)}

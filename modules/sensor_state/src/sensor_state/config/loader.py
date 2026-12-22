@@ -31,7 +31,10 @@ class ConfigError(UsageError):
 class BuildSection:
     reader: str = ""
     facts: list[str] = field(default_factory=list)
-    workers: int = 1
+    workers: int = 1  # 0 = automatic (cores and free memory)
+    recording_timeout_s: float = 7200.0  # a recording in a worker that takes longer is ended; 0 = no limit
+    recycle_after: int = 50  # a worker is replaced after this many recordings; 0 = never
+    isolate: bool = False  # with workers = 1: still use a worker process (a crash or hang of a recording cannot stop the build)
 
 
 @dataclass(frozen=True)
