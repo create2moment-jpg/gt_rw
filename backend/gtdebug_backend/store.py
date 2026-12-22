@@ -352,14 +352,13 @@ def _read_json(path: str):
 
 
 class Run:
+    virtual = False        # True: no files behind it (store_virtual.VirtualRun); nothing derived from it goes to disk
+    identity = ""          # of a virtual run: what its data is, for the keys of the caches
+
     def __init__(self, path: str, run_key: str):
         self.path = os.path.realpath(path)
         self.key = run_key
-        mpath = os.path.join(self.path, "manifest.json")
-        try:
-            m = _read_json(mpath)
-        except json.JSONDecodeError as e:
-            raise SchemaError(f"{run_key}/manifest.json", [f"invalid JSON: {e}"])
+        m, self.mtime = self._open_manifest()
         self.namespaces = namespaces()       # who owns, checks and reads which fields (bundle.py)
         validate_manifest(m, f"{run_key}/manifest.json", self.namespaces)
         self.manifest = m
@@ -386,7 +385,6 @@ class Run:
         self.fov_sector_cameras: dict[str, list[str]] = dict(self.profile["fov_sector_cameras"])
         self.feature_map_ids = [f["id"] for f in self.model.get("feature_maps", [])]
         self._pos = {sid: {ix: i for i, ix in enumerate(fr)} for sid, fr in self.seq_frames.items()}
-        self.mtime = os.path.getmtime(mpath)
         # per-run caches (registered with the RAM ResourceRegistry as run:<key>/...); decoded tensors live in the
         # process-wide TENSOR_CACHE so that several open runs share one byte bound
         rk = run_key
@@ -401,6 +399,14 @@ class Run:
         for b in self.namespaces:            # last: a view may use everything above
             if b.ns.id not in self._views and b.ns.view is not None:
                 self._views[b.ns.id] = b.call("view", self)
+
+    def _open_manifest(self) -> tuple[dict, float]:
+        """(manifest, state stamp): the stamp is part of every cache key of this run."""
+        mpath = os.path.join(self.path, "manifest.json")
+        try:
+            return _read_json(mpath), os.path.getmtime(mpath)
+        except json.JSONDecodeError as e:
+            raise SchemaError(f"{self.key}/manifest.json", [f"invalid JSON: {e}"])
 
     def view(self, namespace: str) -> Any:
         """What a bundle namespace adds to this run (``api.bundle.Namespace.view``)."""
@@ -550,14 +556,18 @@ class Run:
             t = ix["tensors"].get(name)
             if t is None:
                 return None
-            b, _ = self.tensor_paths(seq, index)
-            with open(b, "rb") as f:
-                f.seek(t["offset"])
-                raw = f.read(t["nbytes"])
-            if len(raw) != t["nbytes"]:
-                raise SchemaError(name, [f"short read: {len(raw)} of {t['nbytes']} bytes"])
-            return TensorArray(name, t["dtype"], t["shape"], raw)
+            return TensorArray(name, t["dtype"], t["shape"], self._read_range(seq, index, name, t))
         return TENSOR_CACHE.get((*self.cache_key, seq, index, name), load)
+
+    def _read_range(self, seq: str, index: int, name: str, t: dict) -> bytes | memoryview:
+        """The bytes of one tensor (index entry ``t``) from the blob."""
+        b, _ = self.tensor_paths(seq, index)
+        with open(b, "rb") as f:
+            f.seek(t["offset"])
+            raw = f.read(t["nbytes"])
+        if len(raw) != t["nbytes"]:
+            raise SchemaError(name, [f"short read: {len(raw)} of {t['nbytes']} bytes"])
+        return raw
 
     def tensor_bytes(self, seq: str, index: int, name: str) -> tuple[dict, bytes | memoryview] | None:
         """(index entry {dtype, shape, offset, nbytes}, raw little-endian bytes) of one tensor, uncached.
@@ -646,12 +656,30 @@ class Store:
     directory name.
     """
 
-    def __init__(self, runs_dir: str):
+    def __init__(self, runs_dir: str, provider: Callable[[], Any | None] = lambda: None):
+        """``provider``: gives the ``api.protocols.RunProvider`` of the moment, or None. Its runs follow the bundles; a bundle of the
+        same name wins."""
         self.runs_dir = os.path.realpath(runs_dir)
+        self.provider = provider
         self._runs: dict[str, Run] = {}
         self._lock = threading.Lock()
 
+    def virtual_keys(self) -> list[str]:
+        p = self.provider()
+        return list(p.run_keys()) if p is not None else []
+
+    def _virtual(self, run_key: str) -> Run:
+        p = self.provider()
+        r = p.get(run_key) if p is not None else None
+        if r is None:
+            raise NotFound(f"unknown run {run_key!r}")
+        return r
+
     def run_keys(self) -> list[str]:
+        out = self._folder_keys()
+        return out + [k for k in self.virtual_keys() if k not in out]
+
+    def _folder_keys(self) -> list[str]:
         if not os.path.isdir(self.runs_dir):
             return []
         out = []
@@ -693,6 +721,10 @@ class Store:
                 rows.append(self.get(k).summary_row())
             except SchemaError as e:
                 rows.append({"run_id": k, "error": e.message})
+            except StoreError as e:
+                if os.path.isfile(os.path.join(self.runs_dir, k, "manifest.json")):
+                    raise
+                rows.append({"run_id": k, "error": e.message})   # the original data of a dataset (no bundle): its failure must not hide the bundles
         return rows
 
     def get(self, run_key: str) -> Run:
@@ -701,7 +733,7 @@ class Store:
         path = os.path.join(self.runs_dir, run_key)
         mpath = os.path.join(path, "manifest.json")
         if not os.path.isfile(mpath):
-            raise NotFound(f"unknown run {run_key!r}")
+            return self._virtual(run_key)
         mtime = os.path.getmtime(mpath)
         with self._lock:
             r = self._runs.get(run_key)

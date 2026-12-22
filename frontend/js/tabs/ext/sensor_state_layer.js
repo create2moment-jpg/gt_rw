@@ -1,0 +1,609 @@
+// @ts-check
+/**
+ * Sensor state layer of the Sensor Player (hooks called from player.js, like player_fp.js): the stored facts of the boxes on screen.
+ *
+ *  - link: the run's sequence -> the recording of the store (split hash, label time); works on the original data and on run bundles
+ *  - bar: "colour boxes by", the legend with counts (click = filter), ego path, quiet points, camera choice, table
+ *  - look: colours, dashes and tags of the boxes, the ego path band, the sight line to the box that hides the selected one, and the
+ *    points inside the selected box, for the BEV, the 3D view and the cameras (player.js draws them)
+ *  - facts card of the selected object (sensor_state_card.js) and the object table (sensor_state_table.js)
+ *
+ * The facts of a whole recording are loaded once, so playing needs no request per frame. Pure logic: sensor_state_model.js.
+ */
+import { h, clear, isAbortError } from '../../core/util.js';
+import { selectEl } from '../../components/ui.js';
+import { withAlpha, palette, rampRGB } from '../../core/colors.js';
+import { isTypingTarget } from '../../core/keyboard.js';
+import { settings } from '../../core/settings.js';
+import { defaultFilters } from '../../core/filters.js';
+import { visibleObjects } from '../../components/scene.js';
+import { SensorStateApi } from './sensor_state_api.js';
+import { errorText, formatCell, pointsInBox, rankCameras, ruleParams, COUNT_RULES } from './sensor_state_logic.js';
+import {
+  CORE_COLUMNS, INSIDE_COLOR, PALETTE, UNKNOWN_COLOR, UNKNOWN_ID, activeFilters, band, boxLook, indexFacts, legendOf, modesFor, numericRange, pairRows, packRGB,
+  passes, extensions, pathInFrame, quietColors, rampPos, loadColumns,
+} from './sensor_state_model.js';
+import { cssRGB } from '../queries_logic.js';
+import { factName, fullName } from './sensor_state_facts.js';
+import { FactsCard } from './sensor_state_card.js';
+import { ObjectTable } from './sensor_state_table.js';
+import { setupForm } from './sensor_state_setup.js';
+import { injectSensorStateStyles } from './sensor_state_style.js';
+import { patchRegion } from './sensor_state_patch.js';
+
+/** @typedef {import('./sensor_state_model.js').Mode} Mode */
+/** @typedef {import('./sensor_state_model.js').Row} Row */
+
+/**
+ * @typedef {Object} LayerEnv
+ * @property {import('../registry.js').AppContext} ctx
+ * @property {any} ts tab state of the player
+ * @property {() => any} bundle current FrameBundle (or null)
+ * @property {() => Map<string, import('./player_logic.js').Cloud>} clouds
+ * @property {() => void} redraw colours of the boxes changed
+ * @property {() => void} repoint colours of the points changed too
+ * @property {() => void} relayout the layer was opened, closed or its table was
+ */
+
+/** @param {LayerEnv} env */
+export function createSensorState(env) {
+  injectSensorStateStyles();
+  const { ctx, ts } = env;
+  const st = (ts.sensorState = ts.sensorState ?? { open: true, mode: 'visibility', path: true, quiet: true, camera: 'auto', table: false,
+    filters: { facets: {}, range: { column: 'distance_m', min: '', max: '' } }, tableState: {}, groups: {} });
+  const api = new SensorStateApi(ctx.client.base || '');
+  const life = new AbortController();
+  /** @type {any} answer of the status route, null = the feature is not there */
+  let status = null;
+  /** @type {any} answer of the columns route */
+  let cols = null;
+  /** @type {Mode[]} */
+  let modes = [];
+  let note = '';                          // why there are no facts for the sequence on screen
+  let key = '';                           // run and sequence of `link`
+  /** @type {any} */
+  let link = null;
+  /** @type {ReturnType<typeof indexFacts> | null} */
+  let facts = null;
+  /** @type {Map<string, any>} recordings of the store by key */
+  let recordings = new Map();
+  /** @type {{bundle: any, facts: any, rows: Row[], rowOf: Map<number, Row>, gtOf: Map<string, number>, at: number} | null} the frame on screen */
+  let cur = null;
+  /** @type {{key: string, frame: number} | null} an object chosen in the table of all recordings, selected once its frame is shown */
+  let pending = null;
+  /** @type {{key: string, layers: any[], counts: Record<string, any>} | null} */
+  let inside = null;
+  /** @type {{link: any, ext: ReturnType<typeof extensions>} | null} the extension of the path, once per recording */
+  let extMemo = null;
+
+  const bar = h('div', { class: 'ss-bar', role: 'group', 'aria-label': 'Sensor state', hidden: true });
+  // three parts with their own structure: the colour select stays when the legend entries change, and both stay when a note comes and goes
+  const partSel = h('span', { class: 'ss-part' }), partLegend = h('span', { class: 'ss-part' }), partRest = h('span', { class: 'ss-part' });
+  bar.append(partSel, partLegend, partRest);
+  const setupHost = h('div', { class: 'ss-setup', hidden: true });
+  const cardHost = h('div', { class: 'ss-card-host', hidden: true });
+  const tableHost = h('div', { class: 'ss-table-host', hidden: true });
+  const chip = h('button', { class: 'chip ss-chip', type: 'button', hidden: true, onclick: () => chipClick() }, 'Sensor state');
+
+  const tableButton = h('button', { class: 'btn btn-ghost', type: 'button', title: 'Table of the objects (key o)', onclick: () => toggleTable() }, 'Objects');
+
+  const theme = () => /** @type {'dark' | 'light'} */ (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
+  const mode = () => modes.find((m) => m.id === st.mode) || modes[0];
+  const ready = () => !!(facts && link && link.ok);
+  const active = () => ready() && st.open && modes.length > 0;
+  let settled = false;                    // whether this sequence has facts is known
+
+  const card = new FactsCard(cardHost, { ctx, api, st, theme, env: () => ({ status, cols, link, facts, cur, counts: inside ? inside.counts : {}, recordings, judged: judged() }),
+    selectKey: (k) => selectKey(k), seek: (stored) => seekStored(stored) });
+  const table = new ObjectTable(tableHost, { ctx, api, st, theme, modes: () => modes, env: () => ({ status, cols, link, facts, cur, recordings }),
+    selectKey: (k) => selectKey(k), seek: (stored, k) => seekStored(stored, k), open: (row) => openElsewhere(row), filtersChanged: () => filtersChanged(), close: () => toggleTable(false) });
+
+  // ------------------------------------------------------------------ loading
+  async function start() {
+    try { await open(); } finally { if (!cols && !life.signal.aborted) { settled = true; env.relayout(); } }
+  }
+
+  async function open() {
+    try {
+      status = await api.status(life.signal);
+      chip.hidden = false;
+      if (!status.enabled || !status.store || status.store.state !== 'ok') {
+        note = setupReason();
+        renderBar();
+        if (settings.get('ui.single_tab', '') === 'player') toggleSetup(true);         // the player on its own: the first start begins here
+        return;
+      }
+      const [c, r] = await Promise.all([api.columns('', life.signal), api.recordings('', life.signal)]);
+      cols = c;
+      settled = false;
+      modes = modesFor(c.columns);
+      recordings = new Map(r.recordings.map((/** @type {any} */ x) => [x.recording_key, x]));
+      if (env.bundle()) onFrame(env.bundle());
+    } catch (err) {
+      if (isAbortError(err)) return;
+      if (/** @type {any} */ (err).status === 404 && !status) return;    // the plugin is switched off: the player looks as without it
+      note = errorText(err);
+      chip.hidden = false;
+      renderBar();
+    }
+  }
+
+  function setupReason() {
+    if (!status.enabled) return 'Sensor state is switched off.';
+    return (status.store && status.store.message) || 'The sensor state store is not set.';
+  }
+
+  /** Called when a frame is about to be drawn; loads the recording's facts when the sequence changed. @param {any} b */
+  function onFrame(b) {
+    if (!cols) return;
+    const k = `${b.run}|${b.seq}`;
+    if (k !== key) { key = k; link = null; facts = null; cur = null; note = ''; settled = false; load(b, k); }
+    place(b);
+  }
+
+  /** @param {any} b @param {string} k */
+  async function load(b, k) {
+    renderBar();
+    try {
+      const l = await api.get('link', { run: b.run, seq: b.seq }, life.signal);
+      if (k !== key) return;
+      link = l;
+      if (l.ok) {
+        const have = new Set(cols.columns.map((/** @type {any} */ c) => c.name));
+        // a number filter of another recording may read a column of the store that is neither core nor the colour mode's: load it too
+        if (st.filters.range.column && !have.has(st.filters.range.column)) st.filters.range = { column: have.has('distance_m') ? 'distance_m' : '', min: '', max: '' };
+        const want = loadColumns(CORE_COLUMNS, mode(), st.filters, modes, have);
+        const doc = await api.get('bundle', { recording_key: l.recording_key, cols: want.join(',') }, life.signal);
+        if (k !== key) return;
+        facts = indexFacts(doc);
+        if (doc.truncated) ctx.bus.emit('toast', { kind: 'warn', message: `This recording has more than ${doc.max_rows} stored objects: the later frames have no colours.` });
+      } else note = l.reason || 'No stored facts for this sequence.';
+    } catch (err) {
+      if (isAbortError(err) || k !== key) return;
+      note = errorText(err);
+    }
+    settled = true;
+    const now = env.bundle();
+    if (now) place(now);
+    env.relayout();
+    renderAll();
+    env.repoint();
+  }
+
+  /** Pair the boxes of the frame with the stored rows. @param {any} b */
+  function place(b) {
+    if (cur && cur.bundle === b && cur.facts === facts) return;
+    inside = null;
+    if (!facts || !link || !link.ok) { cur = null; return; }
+    const f = link.frames.find((/** @type {any} */ x) => x.index === b.index);
+    const rows = f ? facts.byFrame.get(f.frame_index) || [] : [];
+    cur = { bundle: b, facts, rows, ...pairRows(b.frame.gt || [], rows), at: f ? f.frame_index : -1 };
+    if (pending && pending.frame === b.index) { const p = pending; pending = null; selectKey(p.key); }
+  }
+
+  /** Values of a numeric fact that is not loaded yet. @param {Mode} m */
+  async function ensureColumn(m) {
+    if (!facts || !link || m.columns.every((c) => facts && facts.columns.has(c))) return;
+    const f = facts;
+    const doc = await api.get('bundle', { recording_key: link.recording_key, cols: m.columns.join(',') }, life.signal);
+    const add = indexFacts(doc);
+    for (const [k, r] of add.byKey) { const to = f.byKey.get(k); if (to) for (const c of m.columns) to[c] = r[c]; }
+    m.columns.forEach((c) => f.columns.add(c));
+    rangeMemo = null;                                 // a range taken while the values were missing is wrong now
+  }
+
+  /** The filters read columns that are not loaded (a filter chosen on a column after the recording was opened): load them. */
+  async function ensureFilterColumns() {
+    if (!facts || !cols) return;
+    const f = facts, have = new Set(cols.columns.map((/** @type {any} */ c) => c.name));
+    const miss = [...new Set(activeFilters(st.filters, modes).map((x) => x.column))].filter((c) => have.has(c) && !f.columns.has(c));
+    if (!miss.length) return;
+    try { await ensureColumn({ columns: miss }); } catch (err) { if (!isAbortError(err)) ctx.bus.emit('toast', { kind: 'error', message: errorText(err) }); }
+  }
+
+  // ------------------------------------------------------------------ look of the boxes
+  const selectedGt = () => { const s = ctx.store.getState(); return cur && s.frame === cur.bundle.index ? s.selectedGt : null; };
+  const selectedRow = () => { const id = selectedGt(); return cur && id !== null ? cur.rowOf.get(id) || null : null; };
+  /** @type {{m: Mode, facts: any, range: [number, number]} | null} */
+  let rangeMemo = null;
+  /** Whether the numbers of the colour mode are still on their way. */
+  const loadingMode = () => { const m = mode(); return !!(m && !m.cats && facts && !m.columns.every((c) => facts && facts.columns.has(c))); };
+  const range = () => {
+    const m = mode();
+    if (loadingMode()) return /** @type {[number, number]} */ ([0, 1]);          // not kept: the real range comes with the values
+    if (!rangeMemo || rangeMemo.m !== m || rangeMemo.facts !== facts) rangeMemo = { m, facts, range: m.cats || !facts ? [0, 1] : numericRange(m, facts.rows) };
+    return rangeMemo.range;
+  };
+
+  /**
+   * What the views draw for the labelled boxes: BEV items, 3D boxes with bands and lines, camera boxes; null while the layer is not active.
+   * Boxes that do not pass the filters are left out, except the selected one and the one that hides it.
+   * @param {any[]} gts visible boxes of the frame
+   */
+  function scene(gts) {
+    if (!active() || !cur) return null;
+    const m = mode(), th = theme(), rg = range(), flt = activeFilters(st.filters, modes);
+    const sel = selectedGt(), row = selectedRow();
+    const hiderId = row && row.hidden_by_object_key ? cur.gtOf.get(row.hidden_by_object_key) ?? null : null;
+    const pal = palette();
+    /** @type {any[]} */ const bev = [];
+    /** @type {any[]} */ const boxes = [];
+    /** @type {any[]} */ const cam = [];
+    const deco = pathDecoration(th);
+    bev.push(...deco.bev);
+    const lines = deco.lines;
+    for (const g of gts) {
+      const r = cur.rowOf.get(g.id) || null;
+      const isSel = g.id === sel, isHider = g.id === hiderId;
+      if (!isSel && !isHider && flt.length && !(r && flt.every((f) => passes(r, f)))) continue;
+      const look = boxLook(m, r, th, rg);
+      const covered = isSel && hiderId !== null && row && row.hidden_by_traffic_share > 0;
+      const tag = isHider ? 'in front' : covered ? `covered ${Math.round(100 * /** @type {any} */ (row).hidden_by_traffic_share)} %` : undefined;
+      const width = isHider ? 2.4 : look.unknown ? 1 : 1.5;
+      // in the image a box behind another one is dashed whatever the colours mean
+      const camDash = r && String(r.camera_visibility || '').startsWith('hidden_') ? [5, 3] : look.dash;
+      const common = { center: g.center, size: g.size, yaw: g.yaw, selected: isSel, halo: true, tag, width, pick: { type: 'gt', id: g.id } };
+      bev.push({ ...common, kind: 'box', stroke: look.color, fill: withAlpha(look.color, look.unknown ? 0.06 : 0.2), dash: look.dash || undefined, top: true, priority: isSel ? 1 : 0 });
+      boxes.push({ ...common, color: look.color, fill: look.color, dash: look.dash || undefined });
+      cam.push({ ...common, color: look.color, fill: isSel || isHider ? look.color : undefined, dash: camDash || undefined });
+    }
+    // the sight line: from the camera that judged the view, through the box in front, to the selected one
+    const hider = hiderId === null ? null : gts.find((g) => g.id === hiderId);
+    const self = sel === null ? null : gts.find((g) => g.id === sel);
+    if (hider && self) {
+      const from = cameraPosition(row && row.best_camera);
+      const ink = pal.hover;
+      bev.push({ kind: 'line', points: [from, self.center], stroke: withAlpha(ink, 0.5), width: 1, dash: [2, 4], top: true });
+      bev.push({ kind: 'line', points: [self.center, hider.center], stroke: ink, width: 1.6, arrow: true, top: true });
+      lines.push({ points: [from, self.center], color: withAlpha(ink, 0.5), width: 1, dash: [2, 4] });
+      lines.push({ points: [self.center, hider.center], color: ink, width: 1.8 });
+    }
+    return { bev, boxes, cam, bands: deco.bands, lines };
+  }
+
+  /** @param {string | null | undefined} id */
+  function cameraPosition(id) {
+    const list = (cur && cur.bundle.frame.cameras) || [];
+    const c = list.find((/** @type {any} */ x) => x.id === id) || list.find((/** @type {any} */ x) => judged().includes(x.id)) || list[0];
+    return c ? [c.t[0], c.t[1], c.t[2]] : [0, 0, 1.5];
+  }
+
+  /** Cameras the store judged the visibility for. @returns {string[]} */
+  function judged() {
+    const g = cols && cols.groups.find((/** @type {any} */ x) => Array.isArray(x.params && x.params.cameras));
+    return g ? g.params.cameras : [];
+  }
+
+  /** The path ego drove and the lane band around it (estimates), in the axes of this frame. @param {'dark' | 'light'} th */
+  function pathDecoration(th) {
+    /** @type {any[]} */ const bev = [];
+    /** @type {any[]} */ const bands = [];
+    /** @type {any[]} */ const lines = [];
+    const w = link && link.lane && link.lane.width_m;
+    if (!st.path || !cur || !link || !link.ego || !(w > 0)) return { bev, bands, lines };
+    const at = link.ego.findIndex((/** @type {any} */ e) => e.frame_index === cur?.at);
+    if (!extMemo || extMemo.link !== link) extMemo = { link, ext: extensions(link.ego, link.lane.extend) };
+    const p = pathInFrame(link.ego, at, extMemo.ext);
+    if (!p) return { bev, bands, lines };
+    const ink = PALETTE[th][0];
+    // the extension: no centre line, wide dashes, fading out
+    for (const pts of [p.before, p.after]) {
+      const b = band(pts, w / 2), n = b.mid.length - 1, parts = Math.min(6, n);
+      for (let i = 0; i < parts; i++) {
+        const from = Math.floor((i * n) / parts), to = Math.floor(((i + 1) * n) / parts) + 1, a = 1 - i / parts;
+        const left = b.left.slice(from, to), right = b.right.slice(from, to), edge = withAlpha(ink, 0.7 * a);
+        bev.push({ kind: 'area', points: [...left, ...right.slice().reverse()], fill: withAlpha(ink, 0.08 * a) });
+        for (const e of [left, right]) bev.push({ kind: 'line', points: e, stroke: edge, width: 1, dash: [2, 5] });
+        bands.push({ left, right, fill: withAlpha(ink, 0.08 * a), edge, dash: [2, 5] });
+      }
+    }
+    for (const [pts, a] of /** @type {[any, number][]} */ ([[p.points.slice(0, p.here + 1), 0.05], [p.points.slice(p.here), 0.16]])) {
+      const b = band(pts, w / 2);
+      if (!b.mid.length) continue;
+      bev.push({ kind: 'area', points: [...b.left, ...b.right.slice().reverse()], fill: withAlpha(ink, a) });
+      for (const e of [b.left, b.right]) bev.push({ kind: 'line', points: e, stroke: withAlpha(ink, a * 3.5), width: 1, dash: [6, 4] });
+      bands.push({ left: b.left, right: b.right, fill: withAlpha(ink, a), edge: withAlpha(ink, a * 3.5), dash: [6, 4] });
+      if (pts[0] !== p.points[0] || p.here === 0) {              // the part ahead: centre line and where it ends
+        bev.push({ kind: 'line', points: b.mid, stroke: withAlpha(ink, 0.75), width: 1.4 });
+        lines.push({ points: b.mid.map((/** @type {any} */ q) => [q[0], q[1], 0.03]), color: withAlpha(ink, 0.75), width: 1.4 });
+        const l = b.left[b.left.length - 1], r = b.right[b.right.length - 1], end = b.mid[b.mid.length - 1];
+        bev.push({ kind: 'line', points: [l, r], stroke: ink, width: 2, top: true });
+        lines.push({ points: [[...l, 0.03], [...r, 0.03]], color: ink, width: 2 });
+        bev.push({ kind: 'text', x: end[0] + 0.8, y: end[1] - w / 2 - 0.6, text: 'recording ends', color: withAlpha(ink, 0.95), top: true, reserve: true });
+      }
+    }
+    return { bev, bands, lines };
+  }
+
+  // ------------------------------------------------------------------ points
+  /** Quiet colours of a cloud, or null when the player's own colours apply (no cloud: only whether they do). @param {import('./player_logic.js').Cloud | null} cl */
+  function pointColors(cl) {
+    if (!cl) return active() && st.quiet ? new Uint32Array(0) : null;
+    return active() && st.quiet ? quietColors(cl.cols.z, cl.header.kind === 'radar' ? 'radar' : 'lidar', theme()) : null;
+  }
+
+  /** Layers with only the points inside the selected box (drawn over the others), and the counts for the facts card. */
+  function insideLayers() {
+    const row = selectedRow(), id = selectedGt();
+    if (!active() || !cur || id === null) { inside = null; return []; }
+    const clouds = env.clouds();
+    const k = `${cur.bundle.run}|${cur.bundle.seq}|${cur.bundle.index}|${id}|${[...clouds.values()].map((c) => c.n).join()}|${theme()}`;
+    if (inside && inside.key === k) return inside.layers;
+    const box = (cur.bundle.frame.gt || []).find((/** @type {any} */ g) => g.id === id);
+    /** @type {any[]} */ const layers = [];
+    /** @type {Record<string, any>} */ const counts = {};
+    if (box) {
+      for (const [sid, cl] of clouds) {
+        const kind = cl.header.kind === 'radar' ? 'radar' : 'lidar', rule = COUNT_RULES[kind];
+        const params = ruleParams(cols.groups, rule.column);
+        const got = pointsInBox({ x: cl.cols.x, y: cl.cols.y, z: cl.cols.z }, box, { margin: params.margin, clearance: rule.clearance ? params.clearance : 0, z: rule.z });
+        counts[sid] = { kind, stored: row ? row[rule.column] : null, count: got.count, ruleCount: params.margin === undefined ? null : got.ruleCount, params, thin: { shown: cl.n, total: cl.header.total } };
+        /** @type {number[]} */ const at = [];
+        const mask = got.ruleMask || got.inside;
+        for (let i = 0; i < mask.length; i++) if (mask[i]) at.push(i);
+        if (!at.length) continue;
+        const take = (/** @type {Float32Array} */ v) => Float32Array.from(at, (i) => v[i]);
+        layers.push({ sensor: `inside:${sid}`, from: sid, at, xs: take(cl.cols.x), ys: take(cl.cols.y), zs: take(cl.cols.z), n: at.length,
+          colors: new Uint32Array(at.length).fill(packRGB(cssRGB(INSIDE_COLOR[theme()][kind]))), mask: new Uint8Array(at.length).fill(1), extra: kind === 'radar' ? 3 : 1 });
+      }
+    }
+    inside = { key: k, layers, counts };
+    return layers;
+  }
+
+  /** A click on a highlighted point means the point of the full cloud. @param {any} p */
+  function resolvePick(p) {
+    if (!p || p.type !== 'point' || !String(p.sensor).startsWith('inside:') || !inside) return p;
+    const l = inside.layers.find((x) => x.sensor === p.sensor);
+    return l ? { type: 'point', sensor: l.from, i: l.at[p.i] } : null;
+  }
+
+  // ------------------------------------------------------------------ camera choice
+  /** Camera for the stage: the chosen one, else the one that sees the selected box best, else the primary. @param {any[]} cams @param {string | null} primary */
+  function stageCamera(cams, primary) {
+    const ids = cams.map((c) => c.id);
+    if (st.camera !== 'auto' && ids.includes(st.camera)) return st.camera;
+    const first = primary && ids.includes(primary) ? primary : ids[0] ?? null;
+    const s = ctx.store.getState();
+    const b = env.bundle();
+    const g = b && s.selectedGt !== null && s.frame === b.index ? (b.frame.gt || []).find((/** @type {any} */ x) => x.id === s.selectedGt) : null;
+    if (!g) return first;
+    const rank = rankCameras(g, cams);
+    const p = rank.find((r) => r.id === first);
+    return p && p.score > 0.5 ? first : rank[0] && rank[0].sees ? rank[0].id : first;     // stay with the primary while it shows the box
+  }
+
+  // ------------------------------------------------------------------ selection and jumps
+  /** Select an object of the frame on screen by its stored key. @param {string} k */
+  function selectKey(k) {
+    if (!cur) return;
+    const id = cur.gtOf.get(k);
+    if (id === undefined) { ctx.bus.emit('toast', { kind: 'warn', message: 'This object has no box in this frame of the run.' }); return; }
+    const g = (cur.bundle.frame.gt || []).find((/** @type {any} */ x) => x.id === id);
+    ts.lastPick = 'gt';
+    ctx.store.set({ selectedGt: id, selectedDet: null, selectedQuery: null, selectedTrack: g && g.track_id >= 0 ? g.track_id : null });
+  }
+
+  /** Jump to a stored frame of this recording (and select an object there). @param {number} stored @param {string} [k] */
+  function seekStored(stored, k) {
+    const f = link && link.frames.find((/** @type {any} */ x) => x.frame_index === stored);
+    if (!f) { ctx.bus.emit('toast', { kind: 'warn', message: 'This run does not have that frame.' }); return; }
+    if (cur && f.index === cur.bundle.index) { if (k) selectKey(k); return; }
+    if (k) pending = { key: k, frame: f.index };
+    ctx.store.set({ frame: f.index, playing: false });
+  }
+
+  /** Open a row of another recording: in this run when it has the recording, else in the original data. @param {Row} row */
+  async function openElsewhere(row) {
+    if (link && link.ok && row.recording_key === link.recording_key && link.frames.some((/** @type {any} */ x) => x.frame_index === row.frame_index)) { seekStored(row.frame_index, row.object_key); return; }
+    for (const run of [ctx.store.getState().run, status && status.original_run]) {
+      if (!run) continue;
+      try {
+        const m = await ctx.data.manifest(run);
+        const q = (m.sequences || []).find((/** @type {any} */ x) => x.split_sha === row.recording_key);
+        if (!q) continue;
+        const l = await api.get('link', { run, seq: q.id }, life.signal);
+        const f = l.ok && l.frames.find((/** @type {any} */ x) => x.frame_index === row.frame_index);
+        if (!f) continue;
+        pending = { key: row.object_key, frame: f.index };
+        ctx.store.set({ run, seq: q.id, frame: f.index, playing: false });
+        return;
+      } catch (err) { if (isAbortError(err)) return; }
+    }
+    ctx.bus.emit('toast', { kind: 'warn', message: 'No run here shows this recording. Set the original dataset folder (Sensor state, settings) to open every recording of the store.' });
+  }
+
+  // ------------------------------------------------------------------ bar
+  function chipClick() {
+    if (!status || !status.enabled || !status.store || status.store.state !== 'ok') { toggleSetup(); return; }
+    st.open = !st.open;
+    env.relayout();
+    renderAll();
+    env.repoint();
+  }
+
+  /** @param {boolean} [on] */
+  function toggleSetup(on) {
+    const show = on ?? setupHost.hidden;
+    setupHost.hidden = !show;
+    setupHost.closest('.tab')?.classList.toggle('setting-up', show && !env.bundle());
+    clear(setupHost);
+    if (!show) return;
+    setupHost.append(setupForm({ status, api, close: env.bundle() || settings.get('ui.single_tab', '') !== 'player' ? () => toggleSetup(false) : null, saved: async () => {
+      toggleSetup(false);
+      cols = null; key = ''; link = null; facts = null; cur = null; note = '';
+      ctx.bus.emit('reload-data');                       // the run list and every cache of the browser: the folders may be different ones
+    } }));
+  }
+
+  /** @param {boolean} [on] */
+  function toggleTable(on) {
+    st.table = on ?? !st.table;
+    env.relayout();
+    renderAll();
+  }
+
+  /** @param {string} id */
+  async function setMode(id) {
+    st.mode = id;
+    try { await ensureColumn(mode()); } catch (err) { if (isAbortError(err)) return; ctx.bus.emit('toast', { kind: 'error', message: errorText(err) }); }
+    renderAll();
+    env.redraw();
+  }
+
+  async function filtersChanged() {
+    await ensureFilterColumns();                      // a filter never reads a column that is not loaded
+    renderBar();
+    table.render();
+    env.redraw();
+  }
+
+  /** @param {string} id */
+  function toggleFacet(id) {
+    const f = st.filters.facets;
+    f[mode().id] = f[mode().id] === id ? '' : id;
+    filtersChanged();
+  }
+
+  function renderBar() {
+    const on = ready();
+    chip.classList.toggle('on', on && st.open);
+    chip.setAttribute('aria-pressed', on && st.open ? 'true' : 'false');
+    chip.title = on ? 'Show or hide the stored facts of the objects' : note || 'Sensor state';
+    bar.hidden = !(st.open && (on || (note && status && status.enabled)));
+    if (bar.hidden) { for (const x of [partSel, partLegend, partRest]) { clear(x); delete x.dataset.sig; } return; }
+    /** @type {Node[]} */ const kids = [];
+    const only = (/** @type {Node[]} */ rest, /** @type {string} */ sig) => { for (const x of [partSel, partLegend]) { clear(x); delete x.dataset.sig; } patchRegion(partRest, rest, sig); };
+    const gear = h('button', { class: 'btn btn-icon', type: 'button', title: 'Sensor state settings: store and dataset folders', 'aria-label': 'Sensor state settings', onclick: () => toggleSetup() }, '⚙');
+    if (!on) { only([h('span', { class: 'ss-note' }, note), h('span', { class: 'spacer' }), gear], `note|${note}`); return; }
+    const m = mode();
+    if (!m) { only([h('span', { class: 'ss-note' }, 'This store has no fact that can colour a box.'), h('span', { class: 'spacer' }), gear], 'nomode'); return; }
+    const cats = modes.filter((x) => x.cats), nums = modes.filter((x) => !x.cats);
+    const groupOf = (/** @type {Mode} */ x) => (cols.columns.find((/** @type {any} */ c) => c.name === x.columns[0]) || {}).group || '';
+    const sel = /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Colour boxes by', title: 'What the colours of the boxes mean (key v: next)',
+      onchange: () => setMode(sel.value) },
+    ...cats.map((x) => h('option', { value: x.id }, x.label)),
+    nums.length ? h('optgroup', { label: 'Numbers' }, nums.map((x) => h('option', { value: x.id }, `${fullName(x.columns[0], groupOf(x))}${x.unit ? ` (${x.unit})` : ''}`))) : null));
+    sel.value = m.id;
+    const leg = legend(m);
+    kids.push(h('span', { class: 'spacer' }));
+    const away = workbenchHidden();
+    if (away) kids.push(h('span', { class: 'ss-hidden-note', role: 'status', title: 'The class, status, range, search and show / hide switches of the workbench also apply here. The legend counts the boxes of the frame, shown or not.' },
+      `${away} ${away === 1 ? 'box is' : 'boxes are'} hidden by the filters of the workbench`,
+      h('button', { class: 'btn btn-sm', type: 'button', onclick: () => resetWorkbenchFilters() }, 'Show them')));
+    const n = activeFilters(st.filters, modes).length;
+    if (n) kids.push(h('button', { class: 'btn btn-sm', type: 'button', title: 'Show every object again', onclick: () => { st.filters.facets = {}; st.filters.range = { ...st.filters.range, min: '', max: '' }; filtersChanged(); } }, `Clear ${n === 1 ? 'filter' : 'filters'}`));
+    const sw = (/** @type {'path' | 'quiet'} */ k, /** @type {string} */ label, /** @type {string} */ title, /** @type {() => void} */ fn) => h('label', { class: 'field ss-switch', title },
+      h('input', { type: 'checkbox', checked: st[k], onchange: (/** @type {Event} */ e) => { st[k] = /** @type {HTMLInputElement} */ (e.target).checked; fn(); } }), h('span', null, label));
+    const lane = link.lane && link.lane.width_m;
+    kids.push(
+      lane ? sw('path', 'Our path', `The path we really drove in this recording and a band ${lane} m wide around it. Both are estimates: there is no map and no lane detector.${link.lane.extend ? ' The dotted part beyond the end of the recording is a short extension, a weaker estimate; boxes placed on it are dashed.' : ' The path ends where the recording ends.'}`, () => env.redraw()) : '',
+      sw('quiet', 'Quiet points', 'Points in grey by height and none in the image, so that the boxes stand out. Off: the point colours of the player.', () => env.repoint()), gear);
+    // what the elements and handlers depend on; counts, classes and texts are patched in place, so an open menu and the focus stay
+    patchRegion(partSel, [h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'Colour boxes by'), sel)], [m.id, cats.map((x) => x.id), nums.map((x) => x.id)].join('|'));
+    patchRegion(partLegend, [leg], /** @type {string} */ (leg.getAttribute('data-k')));
+    patchRegion(partRest, kids.filter(Boolean), [!!away, !!n, !!lane, !!(lane && link.lane.extend)].join('|'));
+  }
+
+  /** How many labelled boxes of this frame the filters of the workbench (GT switch, classes, statuses, range, search) keep out of the views. */
+  function workbenchHidden() {
+    const b = env.bundle();
+    if (!b || !cur || cur.bundle !== b) return 0;
+    return Math.max(0, (b.frame.gt || []).length - visibleObjects(b, ctx.store.getState()).gts.length);
+  }
+
+  function resetWorkbenchFilters() {
+    const d = defaultFilters();
+    ctx.store.setFilters({ showGt: d.showGt, classes: d.classes, statuses: d.statuses, maxRange: d.maxRange, search: d.search });
+  }
+
+  /** @param {Mode} m */
+  function legend(m) {
+    const th = theme();
+    const rows = cur ? [...(cur.bundle.frame.gt || [])].map((/** @type {any} */ g) => cur?.rowOf.get(g.id) || null) : [];
+    if (!m.cats && loadingMode()) return h('span', { class: 'ss-legend dim', role: 'status', 'data-k': 'loading' }, 'loading the numbers …');
+    if (!m.cats) {
+      const [lo, hi] = range(), known = rows.filter((r) => r && typeof r[m.columns[0]] === 'number').length;
+      const stops = [0, 0.25, 0.5, 0.75, 1].map((t) => `rgb(${rampRGB(rampPos(lo + t * (hi - lo), [lo, hi], th)).join(',')}) ${t * 100}%`).join(',');
+      const f = (/** @type {number} */ v) => formatCell(v, undefined);
+      return h('span', { class: 'ss-legend', 'data-k': `ramp${rows.length > known ? '+u' : ''}`, title: `${factName(m.columns[0])}: range of this recording (2nd to 98th percentile)` }, h('span', { class: 'mono' }, f(lo)),
+        h('span', { class: 'ss-ramp', style: `background:linear-gradient(90deg,${stops})` }), h('span', { class: 'mono' }, `${f(hi)}${m.unit ? ` ${m.unit}` : ''}`),
+        rows.length > known ? h('span', { class: 'ss-key ss-key-static' }, swatch(UNKNOWN_COLOR[th], true), 'unknown', h('b', null, String(rows.length - known))) : null);
+    }
+    const chosen = st.filters.facets[m.id] || '';
+    const cams = m.id === 'visibility' ? judged() : [];
+    const entries = legendOf(m, rows);
+    return h('span', { class: 'ss-legend', role: 'group', 'data-k': `cats:${entries.map((e) => e.id)}:${cams.join()}`, 'aria-label': `Legend: ${m.label}. Click an entry to show only these objects.` }, entries.map((e) => {
+      const color = e.cat ? PALETTE[th][e.cat.color] : UNKNOWN_COLOR[th];
+      return h('button', { class: `ss-key${chosen && chosen !== e.id ? ' off' : ''}${chosen === e.id ? ' on' : ''}${e.count ? '' : ' none'}`, type: 'button', 'aria-pressed': String(chosen === e.id),
+        title: `${e.count} in this frame. Click: show only these${e.id === UNKNOWN_ID ? ' (the store could not know the value)' : ''}`, onclick: () => toggleFacet(e.id) },
+      swatch(color, !!(e.cat ? e.cat.dash : true)), e.label, h('b', null, String(e.count)));
+    }), cams.length ? h('span', { class: 'dim ss-judged', title: `The stored visibility was judged for ${cams.join(', ')} only, whichever camera is on the stage.` }, `of ${cams.map((c) => String(c).replace(/_/g, ' ')).join(', ')}`) : null);
+  }
+
+  /** @param {string} color @param {boolean} dashed */
+  function swatch(color, dashed) {
+    return h('span', { class: `ss-swatch${dashed ? ' dashed' : ''}`, style: `--c:${color}`, 'aria-hidden': 'true' });
+  }
+
+  // ------------------------------------------------------------------ rendering
+  function renderAll() {
+    renderBar();
+    const on = active();
+    tableButton.classList.toggle('active', !!st.table);
+    tableButton.setAttribute('aria-pressed', String(!!st.table));
+    cardHost.hidden = !on;
+    tableHost.hidden = !(on && st.table);
+    if (on) card.render(selectedGt(), selectedRow());
+    if (on && st.table) table.render();
+  }
+
+  /** The points were counted again: the claim check of the card follows. */
+  function countsChanged() { if (active()) card.renderClaims(); }
+
+  /** @param {KeyboardEvent} e */
+  const onKey = (e) => {
+    if (!active() || e.ctrlKey || e.metaKey || e.altKey || isTypingTarget(e.target) || e.defaultPrevented) return;
+    if (e.key === 'o') toggleTable();
+    else if (e.key === 'v') { const l = modes.filter((m) => m.cats); if (!l.length) return; setMode(l[(l.findIndex((m) => m.id === st.mode) + 1) % l.length].id); }
+    else if (e.key === ',' || e.key === '.') stepObject(e.key === '.' ? 1 : -1);
+    else if (e.key === 'i') { const r = selectedRow(); if (r && r.hidden_by_object_key) selectKey(r.hidden_by_object_key); else return; }
+    else return;
+    e.preventDefault();
+  };
+  window.addEventListener('keydown', onKey);
+
+  /** Next / previous object of the frame by distance (only those the filters show). @param {number} d */
+  function stepObject(d) {
+    if (!cur) return;
+    const flt = activeFilters(st.filters, modes);
+    const c = cur;
+    const list = c.rows.filter((r) => c.gtOf.has(r.object_key) && flt.every((f) => passes(r, f))).sort((a, b) => (a.distance_m ?? 1e9) - (b.distance_m ?? 1e9));
+    if (!list.length) return;
+    const row = selectedRow();
+    const i = row ? list.findIndex((r) => r.object_key === row.object_key) : -1;
+    selectKey(list[(i < 0 ? (d > 0 ? 0 : list.length - 1) : i + d + list.length) % list.length].object_key);
+  }
+
+  start();
+  return {
+    bar, chip, tableButton, setupHost, cardHost, tableHost,
+    active, onFrame,
+    /** The layer decides how the views move on a selection: while it is active, and while it is not yet known whether it will be. */
+    ownsViews: () => active() || (st.open && !settled), scene, pointColors, insideLayers, countsChanged, resolvePick, stageCamera,
+    /** The camera of the stage was chosen in the player. @param {string} id */
+    setCamera(id) { st.camera = id; },
+    camera: () => st.camera,
+    judged,
+    tableOpen: () => active() && st.table,
+    sync: renderAll,
+    /** The filters of the workbench changed: the note about hidden boxes follows. */
+    refreshBar: renderBar,
+    destroy() {
+      life.abort();
+      window.removeEventListener('keydown', onKey);
+      card.destroy();
+      table.destroy();
+    },
+  };
+}

@@ -1,6 +1,6 @@
 """Boundary check of the product folders (card P7.2): copy them to a temp folder, scan, run the product suites there. Stdlib only.
 
-    python tools/dev/product_export.py DEST [--allow-dirty]
+    python tools/dev/product_export.py DEST [--allow-dirty] [--set player]
 
 Copies the git-tracked files of the paths listed in ``product_export.toml`` (next to this file) into DEST, writes
 ``PRODUCT_EXPORT.json`` (source commit, every file with its sha256), then runs the supplier scan over the copy.
@@ -9,6 +9,10 @@ Exit code: 0 = exported and clean, 1 = exported but the scan found hits (all are
 Rules: DEST must be missing or an empty folder, and outside every git checkout; no history, no ``git init``, no network;
 nothing is ever deleted or overwritten. The export refuses when an included tracked file differs from HEAD, unless
 ``--allow-dirty`` (the working copy is then exported and the manifest lists the differing files).
+
+``--set NAME`` copies another, smaller list (``[sets.NAME]`` in the same file). The set ``player`` is what the standalone Sensor Player
+needs, with the integration that reads its dataset: ``supplier_names = true`` says that supplier names belong there, so the scan is
+left out and the copy is for the supplier's own use.
 
 This is a boundary check, not a release step (the product stays in this repository, separated by folders): a clean export
 proves that the product folders contain no supplier names and, with the product suites run inside the copy, that they work
@@ -53,9 +57,22 @@ def _names(raw: bytes) -> list[str]:
     return [p.decode("utf-8", "replace") for p in raw.split(b"\0") if p]
 
 
-def read_list(path: Path = LIST_FILE) -> tuple[list[str], list[str]]:
+def read_set(path: Path, name: str) -> dict:
+    """The table of a named set, ``{}`` for the product itself (no name)."""
+    if not name:
+        return {}
+    with open(path, "rb") as fh:
+        sets = tomllib.load(fh).get("sets") or {}
+    if name not in sets:
+        raise Refused(f"no set {name!r} in {path.name} (there are: {', '.join(sorted(sets)) or 'none'})")
+    return sets[name]
+
+
+def read_list(path: Path = LIST_FILE, name: str = "") -> tuple[list[str], list[str]]:
     with open(path, "rb") as fh:
         doc = tomllib.load(fh)
+    if name:
+        doc = read_set(path, name)
     inc, exc = doc.get("include"), doc.get("exclude", [])
     for name, val in (("include", inc), ("exclude", exc)):
         if not isinstance(val, list) or not all(isinstance(x, str) and x for x in val):
@@ -95,9 +112,9 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def export(root: Path, dest: Path, allow_dirty: bool = False, list_file: Path = LIST_FILE) -> tuple[Path, dict]:
+def export(root: Path, dest: Path, allow_dirty: bool = False, list_file: Path = LIST_FILE, name: str = "") -> tuple[Path, dict]:
     """Copy the product files of the checkout ``root`` into ``dest``; returns the folder and the manifest."""
-    include, exclude = read_list(list_file)
+    include, exclude = read_list(list_file, name)
     d = check_dest(dest)
     commit = _git(root, "rev-parse", "HEAD").decode().strip()
     selected = select(_names(_git(root, "ls-files", "-z")), include, exclude)
@@ -133,15 +150,20 @@ def main(argv: list[str] | None = None, root: Path = WS, list_file: Path = LIST_
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("dest", type=Path, help="a missing or empty folder outside every git checkout")
     ap.add_argument("--allow-dirty", action="store_true", help="export the working copy although included files differ from HEAD")
+    ap.add_argument("--set", dest="name", default="", help="a named set of product_export.toml instead of the product (player: the standalone Sensor Player)")
     args = ap.parse_args(argv)
     try:
-        d, manifest = export(root, args.dest, args.allow_dirty, list_file)
+        d, manifest = export(root, args.dest, args.allow_dirty, list_file, args.name)
+        supplier = bool(read_set(list_file, args.name).get("supplier_names"))
     except Refused as err:
         print(f"product export refused: {err}", file=sys.stderr)
         return 2
     print(f"exported {len(manifest['files'])} files of commit {manifest['source_commit'][:12]} to {d}")
     if manifest["dirty_source_files"]:
         print(f"  {len(manifest['dirty_source_files'])} exported file(s) differ from HEAD (see {MANIFEST})")
+    if supplier:
+        print(f"set {args.name!r} holds the integration of a supplier's dataset on purpose: not scanned, not for release")
+        return 0
     hits, skipped = supplier_scan.scan_with_stats(d, plain=True, terms_root=root)
     local = supplier_scan.read_local_terms(root)
     print(supplier_scan.format_table(hits, skipped, local))

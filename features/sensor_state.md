@@ -1,0 +1,99 @@
+# Sensor state in the Sensor Player 🟡 (seen on two real recordings of 10 frames; larger stores pending)
+
+## What it answers
+- Could the camera see this object, and if not, what hid it? Which sensors have points on it, and does the stored count fit what is drawn?
+- Where is it on the road (our lane, across, beside), which way does it go, is it in our way?
+- Which objects of all recordings have a given set of facts ("hidden by traffic, closer than 40 m"), and what does such a scene look like?
+
+The facts come from a **sensor state store** (`modules/sensor_state`: one row per labelled object, Parquet). The player shows them as
+stored; it computes no fact. What it counts itself (points in the drawn box) is shown next to the stored value as a check.
+
+## How to use
+1. Build a store once: `python -m sensor_state build --plugin NAME --reader NAME --data <dataset folder> --out <store folder>`.
+2. Open the **Sensor Player**, click **Sensor state** in its toolbar, enter the store folder, the dataset folder and the split.
+   The feature is off until then (`sensor_state.enabled`).
+3. Choose the run **Original data · <split>** (its sequences are the recordings), or any run bundle of the same recordings. Press Space.
+
+| Control | What it does |
+|---|---|
+| Colour boxes by | visibility, road place / lane, direction, seen by, in our way, or any number of the store. The same colours in camera, 3D, bird's-eye view and table |
+| Legend | counts of this frame; click an entry to show only these objects, click again for all. Grey dotted = unknown: the store could not know the value |
+| Our path | the path we really drove and a band one lane wide. Both are **estimates** (no map, no lane detector); the solid band ends where the recording ends. A newer store extends the path a little: dotted and fading; boxes placed on it are dashed and marked "on the extension" |
+| Quiet points | points in grey by height and none in the image, so that the boxes stand out |
+| Camera | auto = the camera that shows the selected object best. The stored visibility was judged for the cameras named in the tooltip only |
+| Click a box | facts card: verdict, the box in front, stored and counted points, the track over the recording (click = jump), every fact by group. Meaning on hover, the reason next to each unknown value |
+| Objects | table of this frame, this recording or **all recordings** (filtered, sorted and paged by the backend). A click selects the object and jumps to its frame, also in another recording |
+| Section below the views | all cameras, statistics, sensor health, boxes table, as before; computed only while it is open and the player is paused |
+
+Keys: `o` table, `v` next colours, `,` `.` previous / next object by distance, `i` the box in front; the player's own keys are unchanged.
+
+**Hidden by traffic:** the selected box and the box that covers most of it carry a tag, an arrow leads from one to the other, and a dotted
+line shows the sight line from the camera. In the image a hidden box is dashed, whatever the colours mean.
+
+**Points inside:** *stored* is the value of the store, *in the box* is counted in the box as drawn, *same rule* with the store's enlarged box
+(for lidar without the ground). "Same rule" must agree on original data; the reasons for a difference are listed under the table.
+
+## The original dataset as a run
+Nothing is converted or copied. `original.<split>` is a read-only run with the manifest, frames, point tensors and images of a bundle, made on
+demand (`backend/gtdebug_backend/store_virtual.py`). So the player, camera views, 3D and playback need no second path.
+
+- One run per split; its sequences are the recordings, `split_sha` is the recording key. The frame clock is the label time, as in the store.
+- Not the same as an exported bundle: every label is kept (the bundle drops boxes outside the training range), lidar has x, y, z, intensity.
+- Memory only: points up to `sensor_state.cache_mb` (about 13 MB per frame). The persistent cache is skipped for these runs.
+- Freshness: the state of the dataset's table logs is looked at every 5 s; a change opens the run anew. Images carry an ETag of their content.
+- Analyses over a whole run (summary, studies, evidence) need a bundle and say so.
+
+**On run bundles** the facts are matched by the split hash of the sequence (`sequences[].split_sha`), the label time (within 50 ms) and the
+original track number. A bundle without the hash cannot be matched, and the bar says so: captures carry it when a recording filter was
+used, exports of the direct reader since 2026-12-22.
+
+## Playback
+A frame is unpacked once (lidar and radar together) and the frames ahead are loaded in the background. When playing starts, the player first loads
+as many frames as it needs to reach the end without a stop, judged by the measured pace ("Buffering 3 of 6 frames"). All points are drawn
+unless the memory guard or the point limit of the player thins them; then the toolbar says "decimated".
+
+Measured on the development PC (4 cores, all of them busy with other work the whole time), 380 000 lidar + 30 000 to 110 000 radar points:
+first access 1.1 to 2.1 s per frame, from memory 0.05 s; 5 to 14 s of buffering for a recording of 10 frames never seen before, then a steady 2.1
+frames per second, the recorded rate (430 to 500 ms between frames, 467 recorded). Not measured on an idle machine.
+
+## The player on its own
+`python -I -B backend/run_player.py` (installed: `gtwb-player`) starts the same code with the solution `solutions/player.toml`: only the Sensor Player,
+no sidebar, settings behind the gear, this computer only (127.0.0.1, port 8770). The first start asks for the folders.
+
+To take it elsewhere without the repository: `python tools/dev/product_export.py DEST --set player` copies the smallest set of folders:
+
+| Folder | Why |
+|---|---|
+| `backend/`, `frontend/`, `config/`, `solutions/player.toml`, `knowledge/sensor_hints.json` | server, player, defaults |
+| the reference integration (`integrations/`) and its direct dataset reader (`adapters/`) | the dataset as recordings (another dataset: another integration with a `scene_source`) |
+| `modules/sensor_state/` and the dataset plug-in next to it | only to build a store; the player reads a store without them |
+
+It needs Python 3.12 or newer with numpy, pyarrow, duckdb and deltalake (`uv sync` in the copy).
+
+The exact paths are in `tools/dev/product_export.toml` (`[sets.player]`).
+
+## Pieces
+| Piece | Path |
+|---|---|
+| Store reader, routes `/api/x/sensor_state/...`, run provider | `backend/gtdebug_backend/sensor_state_view/`, `ext/sensor_state.py` |
+| Contracts `RecordingSource`, `RunProvider` | `backend/gtdebug_backend/api/protocols.py` |
+| Run without a bundle | `backend/gtdebug_backend/store_virtual.py`, hooks in `store.py`, `server.py` |
+| Dataset adapter, fast point reader | `integrations/gtwb_integ_ref/scene_source.py`; `scene.py`, `pcd_np.py` of the direct dataset reader |
+| Player layer | `frontend/js/tabs/ext/sensor_state_*.js` (`layer` hooks, `model` pure logic, `card`, `table`, `setup`, `facts` names and meanings), `player_stage.js` (arrangement), `player_buffer.js` (buffering), `components/ext/boxDraw.js` |
+| Tests | `tests/backend/test_sensor_state_view.py`, `test_store_virtual.py`, `test_pcd_np.py` of the direct reader, `tests/integration/test_scene_source.py`, `test_player_export.py`, `tests/frontend/test_sensor_state.js` |
+
+## Limits
+- Stores of different age work: a fact or group that is missing is not offered. The player draws the extension of the path from the stored
+  poses and settings with the rule of the store (compared on two recordings: at most 0.2 m apart for 49 objects).
+- The store gives no meaning per column yet; names and meanings of the known facts are in `sensor_state_facts.js`. A meaning in the manifest wins.
+- "Visible" means not hidden by a labelled box. Visibility is experimental: boxes are bigger than the objects, and what is not labelled hides too.
+- A recording with more than 50 000 stored objects gets colours for its first frames only (a message says so).
+- The dataset run holds the whole split as one manifest and has no bound on its size. Measured with a fake source: about 0.3 KB of memory
+  and 50 bytes of manifest JSON per frame (100 000 frames: 29 MB and 4.9 MB; 1 million frames: 293 MB and 49 MB, linear). The cached rows of the
+  integration come on top (not measured), and after a dataset change the old and the new run exist together for a while. Fine at the sizes
+  tried; a split near a million frames would need the frame list per sequence on request (a separate change, not planned).
+- The interface follows the workbench theme; the colours were checked for colour blindness on both (unit test), not with people.
+
+## Related
+[sensor_player.md](sensor_player.md), [solutions.md](solutions.md), `modules/sensor_state/README.md` (what each fact means),
+`feature_development/sensor_state_evaluation_platform/design/SCENE_VIEW.md` (design)

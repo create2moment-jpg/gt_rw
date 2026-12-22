@@ -104,7 +104,11 @@ def test_a_bad_file_says_why(text, message):
     assert message in str(e.value)
 
 
-def test_the_shipped_solutions_are_valid_and_change_nothing(tmp_path):
+# what a shipped solution changes on purpose; the reference solution changes nothing (it writes the defaults out)
+CHANGES = {"player": {"ui.single_tab", "plugins.disabled"}}
+
+
+def test_the_shipped_solutions_are_valid_and_change_only_what_they_say(tmp_path):
     files = sorted((WS / "solutions").glob("*.toml"))
     assert files
     for f in files:
@@ -114,8 +118,16 @@ def test_the_shipped_solutions_are_valid_and_change_nothing(tmp_path):
         before = {k: r["value"] for k, r in b.reg.resolve().items()}
         b.check.activate(f.stem)
         assert b.ids() == []
-        assert {k: r["value"] for k, r in b.reg.resolve().items() if k != "solution.active"} == \
-            {k: v for k, v in before.items() if k != "solution.active"}
+        changed = {k for k, r in b.reg.resolve().items() if k != "solution.active" and r["value"] != before[k]}
+        assert changed == CHANGES.get(f.stem, set()), f.stem
+
+
+def test_the_player_solution_names_plugins_that_exist():
+    from gtdebug_backend.plugins import registry
+    from gtdebug_backend.solutions.model import parse
+    sol = parse((WS / "solutions" / "player.toml").read_bytes(), "player")
+    have = {p.id for p in registry().plugins()} | {"integ.mf_bridge"}          # the last one belongs to the integration package
+    assert set(sol.plugins) | set(sol.config["plugins.disabled"]) <= have and not set(sol.plugins) & set(sol.config["plugins.disabled"])
 
 
 # ------------------------------------------------------------------------------------------------ settings layer
@@ -171,7 +183,7 @@ def test_settings_of_the_machine_are_locked(bench):
     assert not [k for k in free if any(w in k for w in ("path", "dir", "root", "command", "url", "port", "worker", "timeout", "_mb", "_gb"))]
     # a new family of settings needs a decision: add it here, or declare it "locked"
     known = ("aeb.", "eval.", "negative_effects.", "radar_attrs.", "radar_scans.", "refpoints.", "run_diff.", "player.health.")
-    assert {k for k in free if not k.startswith(known)} == {"plugins.disabled", "layouts.enabled", *(["configs.show_deprecated"] if helpers.INTEGRATION_PRESENT else [])}
+    assert {k for k in free if not k.startswith(known)} == {"plugins.disabled", "layouts.enabled", "ui.single_tab", *(["configs.show_deprecated"] if helpers.INTEGRATION_PRESENT else [])}
 
 
 def test_a_solution_cannot_set_a_locked_key_or_choose_itself(bench):

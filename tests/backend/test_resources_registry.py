@@ -204,6 +204,9 @@ class RegistryTests(unittest.TestCase):
 NOT_CACHES = {
     ("ext/__init__.py", "_cache"): "imported extension modules (one per extension)",
     ("launcher_browse.py", "_cache"): "Run Control checkpoint search results: at most SCAN_CACHE_MAX (8) entries of file names, kept SCAN_TTL_S (2 min)",
+    ("sensor_state_view/catalog.py", "_d"): "opened dataset versions (manifests): at most 2 x size (8) entries, dropped when the catalog folder changes",
+    ("sensor_state_view/service.py", "_readers"): "DuckDB readers of the store: at most 3, each a few MB of connection state",
+    ("sensor_state_view/service.py", "_frames"): "stored facts of recent frames: at most MAX_FRAME_CACHE (512) small dicts",
 }
 # Other W24 builders own these modules (disk cache, sources, prefetch, API): not scanned here.
 SKIP_FILES = {"resources/api.py", "resources/disk.py", "resources/sources.py", "resources/prefetch.py",

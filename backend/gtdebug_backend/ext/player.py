@@ -486,7 +486,7 @@ def _stats_cached(app, fc, route: str, q: dict, compute):
     if rk in STATS_CACHE:
         PS.ram_hit(f"player {route}")
     return STATS_CACHE.get(rk, lambda: PS.through_json(P_STATS, key, compute, runs=[fc.run.key],
-                                                         desc=f"player {route}")[0])
+                                                         desc=f"player {route}", disk=not fc.run.virtual)[0])
 
 
 def _column_or_nan(f, sid: str, name: str) -> Any:

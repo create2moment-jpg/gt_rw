@@ -24,6 +24,10 @@
 /* compact top bar: long run / sequence names are cut (full name on hover); the frame slider takes what is left */
 .topbar .field .select { max-width: 180px; min-width: 0; text-overflow: ellipsis; }
 .frame-info.play-info:empty { display: none; }
+[data-no-model] .topbar .needs-model { display: none; }   /* sensor data without a model */
+[data-single-tab] .app { --nav-w: 0px; --inspector-w: 0px; }                        /* one purpose (setting ui.single_tab): no sidebar */
+[data-single-tab] .sidenav, [data-single-tab] .inspector, [data-single-tab] .topbar .needs-model, [data-single-tab] .topbar .pbar-info, [data-single-tab] .player-title { display: none; }
+[data-single-tab] .topbar .brand-name { display: inline; color: var(--text); }
 .banner {
   grid-area: banner;
   background: color-mix(in srgb, var(--warn) 18%, var(--bg-1));

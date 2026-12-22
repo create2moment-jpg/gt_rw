@@ -40,7 +40,8 @@ export function mountInspector(container, ctx) {
       clear(body);
       const pal = palette();
       body.append(h('div', { class: 'insp-frame mono' }, `${b.run} · ${b.seq} · f${b.index}`),
-        b.fi.frame.analysis?.labelled === false
+        b.model.profile?.headType === 'none' ? h('div', { class: 'insp-counts' }, h('span', { class: 'dim' }, `${(b.frame.gt || []).length} labels, no model`))
+          : b.fi.frame.analysis?.labelled === false
           // no GT in this run: TP/FP/FN would be meaningless (every detection would count as FP)
           ? h('div', { class: 'insp-counts' },
             h('span', { class: 'dim' }, 'no GT'), h('span', {}, `${b.fi.counts.tp + b.fi.counts.fp} detections`),
@@ -86,9 +87,10 @@ export function mountInspector(container, ctx) {
       if (s.selectedGt !== null) {
         const g = b.fi.gtById.get(s.selectedGt);
         const a = b.fi.gtAna.get(s.selectedGt);
+        const noModel = b.model.profile?.headType === 'none';      // sensor data without a model: a label is no miss
         if (g) {
           body.append(h('section', { class: 'insp-sec' },
-            h('h4', null, `GT ${g.id} `, statusBadge(a ? a.status : g.ignore ? 'IGNORED' : '?')),
+            h('h4', null, `GT ${g.id} `, noModel ? null : statusBadge(a ? a.status : g.ignore ? 'IGNORED' : '?')),
             kv([
               ['class', className(b.model.classes, g.cls)],
               ['GT track', g.track_id],
@@ -96,10 +98,10 @@ export function mountInspector(container, ctx) {
               ['size', fmtVec(g.size, 2)],
               ['range', `${fmt(egoDistance(g.center), 1)} m`],
               ['label', `${g.manual ? 'manual' : 'auto'}${g.ignore ? ' · ignore' : ''}`],
-              ['nearest same-class det', a && a.nearest_det_dist !== null && a.nearest_det_dist !== undefined ? `${fmt(a.nearest_det_dist)} m${a.nearest_det_id !== undefined && a.nearest_det_id !== null ? ' (det ' + a.nearest_det_id + ')' : ''}` : 'none'],
-              ['nearest any det', a && a.nearest_any_det_id !== undefined && a.nearest_any_det_id !== null ? h('button', { class: 'link', onclick: () => applyPick(ctx, b, { type: 'det', id: a.nearest_any_det_id }) }, `det ${a.nearest_any_det_id} · ${fmt(a.nearest_any_det_dist)} m · score ${fmt(a.nearest_any_det_score)}`) : '—'],
+              ...(noModel ? [] : /** @type {[string, any][]} */ ([['nearest same-class det', a && a.nearest_det_dist !== null && a.nearest_det_dist !== undefined ? `${fmt(a.nearest_det_dist)} m${a.nearest_det_id !== undefined && a.nearest_det_id !== null ? ' (det ' + a.nearest_det_id + ')' : ''}` : 'none'],
+              ['nearest any det', a && a.nearest_any_det_id !== undefined && a.nearest_any_det_id !== null ? h('button', { class: 'link', onclick: () => applyPick(ctx, b, { type: 'det', id: a.nearest_any_det_id }) }, `det ${a.nearest_any_det_id} · ${fmt(a.nearest_any_det_dist)} m · score ${fmt(a.nearest_any_det_score)}`) : '—']])),
             ]),
-            a && a.status === 'FN' ? h('div', { class: 'row' }, h('button', { class: 'btn btn-sm', onclick: () => ctx.navigate('investigation') }, 'Investigate miss')) : null));
+            a && a.status === 'FN' && !noModel ? h('div', { class: 'row' }, h('button', { class: 'btn btn-sm', onclick: () => ctx.navigate('investigation') }, 'Investigate miss')) : null));
         }
       }
       if (s.selectedQuery !== null) {

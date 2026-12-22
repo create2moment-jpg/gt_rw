@@ -27,7 +27,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from ..api.errors import StoreError
+from ..api.errors import BadRequest, StoreError
 from ..resources import persist as PS
 from ..resources.registry import MappingCache
 
@@ -96,6 +96,9 @@ def dir_signature(path: str) -> list:
 def walk_run_signature(run: Any) -> dict:
     """The content signature of a run bundle (manifest hash + frame / tensor tree proxies); a walk over the bundle files.
     ``studies.runner.run_signature`` is this function. Kinds use the memoised :func:`run_signature`."""
+    if getattr(run, "virtual", False):
+        raise BadRequest("this run is read from the original data and holds no predictions; the analyses over a whole run need a "
+                         "run bundle. Open it in the Sensor Player.")
     with open(os.path.join(run.path, "manifest.json"), "rb") as f:
         msha = hashlib.sha256(f.read()).hexdigest()
     return {"run": run.key, "manifest_sha256": msha, "frames": dir_signature(os.path.join(run.path, "frames")),

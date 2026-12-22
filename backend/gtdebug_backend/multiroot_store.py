@@ -11,14 +11,14 @@ import threading
 from typing import Any
 
 from .resources import config as C
-from .store import NotFound, Run, SchemaError, Store
+from .store import NotFound, Run, SchemaError, Store, StoreError
 
 
 def make_multi_root_store(primary: Any, extra_dirs: list[str]) -> Any:
     """A Store subclass instance listing runs from the primary runs dir plus ``extra_dirs`` (first root wins)."""
     class MultiRootStore(Store):
         def __init__(self) -> None:
-            super().__init__(primary.runs_dir)
+            super().__init__(primary.runs_dir, primary.provider)
             self.extra_dirs = [os.path.realpath(d) for d in extra_dirs
                                if os.path.normcase(os.path.realpath(d)) != os.path.normcase(self.runs_dir)]
             self._extra_runs: dict[str, Any] = {}
@@ -32,7 +32,7 @@ def make_multi_root_store(primary: Any, extra_dirs: list[str]) -> Any:
                     and os.path.isfile(os.path.join(d, n, "manifest.json"))]
 
         def run_keys(self) -> list[str]:
-            keys = list(super().run_keys())
+            keys = self._folder_keys()
             seen = set(keys)
             shadowed = []
             for d in self.extra_dirs:
@@ -43,7 +43,7 @@ def make_multi_root_store(primary: Any, extra_dirs: list[str]) -> Any:
                     seen.add(k)
                     keys.append(k)
             self.shadowed = shadowed
-            return keys
+            return keys + [k for k in self.virtual_keys() if k not in seen]
 
         def location(self, run_key: str) -> str | None:
             if os.path.isfile(os.path.join(self.runs_dir, run_key, "manifest.json")):
@@ -61,7 +61,11 @@ def make_multi_root_store(primary: Any, extra_dirs: list[str]) -> Any:
                     row = dict(self.get(k).summary_row())
                 except SchemaError as e:
                     row = {"run_id": k, "error": e.message}
-                row["storage"] = "runs" if loc == self.runs_dir else "cache"
+                except StoreError as e:
+                    if loc is not None:
+                        raise
+                    row = {"run_id": k, "error": e.message}   # the original data of a dataset (no bundle): its failure must not hide the bundles
+                row["storage"] = "runs" if loc == self.runs_dir else "cache" if loc is not None else "original"
                 rows.append(row)
             return rows
 

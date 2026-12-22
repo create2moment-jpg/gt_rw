@@ -94,4 +94,5 @@ Hints are **hypotheses** (labelled so everywhere), never classifications.
 ## Related
 - `docs/architecture/EVIDENCE_PLATFORM_DESIGN.md` §1, `docs/architecture/SENSOR_EXPLORER_DESIGN.md`
 - `docs/sensors/` (the physics behind every hint)
+- [sensor_state.md](sensor_state.md): stored facts as box colours, original recordings without an export, the player on its own
 - [sensor_data_explorer.md](sensor_data_explorer.md), [gt_only_capture.md](gt_only_capture.md), [synthetic_runs.md](synthetic_runs.md)

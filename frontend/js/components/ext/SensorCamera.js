@@ -15,6 +15,7 @@ import { GLPoints } from './glPoints.js';
 import { GLRectify, rectifyCPU } from './glRectify.js';
 import { virtualPinhole } from '../../core/rectify.js';
 import { trackedFetchBlob, netEvents } from '../../api/client.js';
+import { Tags, hull, pickHull, tracePath } from './boxDraw.js';
 
 /**
  * Camera images, decoded once off the main thread (createImageBitmap) at the display resolution and kept in a small
@@ -44,7 +45,7 @@ function evictImages() {
  */
 export function preloadImage(url) {
   let e = images.get(url);
-  if (e) {
+  if (e && e.state !== 'failed') {      // a failed one is asked for again (a timeout on a busy machine is no lasting error)
     images.delete(url);     // LRU: most recent last
     images.set(url, e);
     return e;
@@ -149,7 +150,7 @@ export class SensorCamera {
    * bitmap), up to MAX_CANVAS_PX device pixels wide. Title buttons: focus (onFocus, e.g. this camera alone at full
    * width) and fullscreen (browser fullscreen of this camera; Esc leaves).
    * @param {HTMLElement} parent
-   * @param {{onPick?: (pick: any) => void, onFocus?: (cam: SensorCamera) => void, onResizeStart?: (cam: SensorCamera) => void, onResizeEnd?: (cam: SensorCamera, width: number) => void}} [opts]
+   * @param {{onPick?: (pick: any) => void, onFocus?: (cam: SensorCamera) => void, onResizeStart?: (cam: SensorCamera) => void, onResizeEnd?: (cam: SensorCamera, width: number) => void, boxesFirst?: () => boolean}} [opts]  boxesFirst: a click inside a box picks the box, not a point in it
    */
   constructor(parent, opts = {}) {
     this.opts = opts;
@@ -197,7 +198,7 @@ export class SensorCamera {
     this.height = 0;
     this.scale = 1;
     this.dpr = 1;
-    /** @type {Array<{u: number, v: number, pick: any}>} */
+    /** @type {Array<{u: number, v: number, pick: any, hull: [number, number][]}>} */
     this.boxPicks = [];
     /** what the last draw showed (Display health) */
     this.lastDraw = { image: false, gl: false, boxes: 0, points: false };
@@ -426,6 +427,10 @@ export class SensorCamera {
     if (!this.opts.onPick) return;
     const r = this.canvas.getBoundingClientRect();
     const x = e.clientX - r.left, y = e.clientY - r.top;
+    if (this.opts.boxesFirst && this.opts.boxesFirst()) {
+      const hit = pickHull(this.boxPicks, x / this.scale, y / this.scale);
+      if (hit) { this.opts.onPick(hit); return; }
+    }
     let best = null;
     let bd = 7;
     for (const L of this.layers) {
@@ -488,13 +493,22 @@ export class SensorCamera {
     }
     this.boxPicks = [];
     let boxesDrawn = 0;
+    /** @type {Array<() => void>} */
+    const later = [];
+    const tags = new Tags(ctx, this.width, this.height);
     ctx.save();
     ctx.scale(s, s);
     for (const b of this.view.boxes ? this.boxes : []) {
       const runs = projectBoxEdges(b, this.cam, this.cam === this.native ? 5 : 4);
       if (!runs.length) continue;
       ctx.lineWidth = (b.selected ? 2.5 : b.width ?? 1.2) / s;
-      ctx.strokeStyle = b.selected ? pal.select : b.color;
+      const outline = hull(/** @type {[number, number][]} */ (runs.flat()));
+      if (b.fill) {
+        ctx.fillStyle = withAlpha(b.fill, b.selected ? 0.22 : 0.1);
+        tracePath(ctx, outline);
+        ctx.fill();
+      }
+      ctx.strokeStyle = b.selected && !b.halo ? pal.select : b.color;
       ctx.setLineDash((b.dash || []).map((x) => x / s));
       ctx.beginPath();
       for (const run of runs) {
@@ -504,18 +518,24 @@ export class SensorCamera {
       if (b.selected) {          // the selected box stands out: a wide translucent halo under the solid outline
         ctx.save();
         ctx.setLineDash([]);
-        ctx.lineWidth = 7 / s;
-        ctx.strokeStyle = withAlpha(pal.select, 0.35);
+        ctx.lineWidth = (b.halo ? 5.5 : 7) / s;
+        ctx.strokeStyle = b.halo ? withAlpha(pal.hover, 0.9) : withAlpha(pal.select, 0.35);
         ctx.stroke();
+        if (b.halo) { ctx.lineWidth = 3.8 / s; ctx.strokeStyle = 'rgba(0,0,0,0.75)'; ctx.stroke(); }
         ctx.restore();
       }
       ctx.stroke();
       ctx.setLineDash([]);
       boxesDrawn++;
       const c = projectCylindrical(b.center, this.cam);
-      if (c.front && b.pick !== undefined) this.boxPicks.push({ u: c.u, v: c.v, pick: b.pick });
+      if (c.front && b.pick !== undefined) this.boxPicks.push({ u: c.u, v: c.v, pick: b.pick, hull: outline });
+      if (b.tag) {
+        const tag = b.tag, x = outline.reduce((a, p) => a + p[0], 0) / outline.length, y = Math.min(...outline.map((p) => p[1]));
+        if (x > 0 && x < this.cam.image_size[0]) later.push(() => tags.draw(x * s, y * s - 4, tag, b.color));
+      }
     }
     ctx.restore();
+    later.forEach((f) => f());
     this.lastDraw = { image: hasImage, gl: layers.length > 0 && glOk, boxes: boxesDrawn, points: layers.length > 0 };
     if (this.selected) {
       const L = this.layers.find((x) => x.sensor === this.selected?.sensor);
@@ -529,6 +549,7 @@ export class SensorCamera {
         ctx.stroke();
       }
     }
+    if (this.opts.boxesFirst && this.opts.boxesFirst()) return;
     // in-view count: free with the CPU fallback; with the GPU path only once a pick projected the layers
     const known = this.layers.every((L) => L.proj);
     let n = 0;

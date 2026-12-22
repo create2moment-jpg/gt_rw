@@ -320,6 +320,24 @@ def camera_calibration(stream: dict) -> dict:
             "extrinsics_source": src, "sensor_name": stream.get("sensor_name"), "stream": stream["name"]}
 
 
+def camera_frame_entry(cid: str, calib: dict, sample: dict, image: str | None) -> dict:
+    """The ``cameras`` entry of a frame (schema 1.x) for one camera: its calibration and the image sample used. ``image`` is the
+    bundle-relative file name, or None when the image is read from the dataset on demand (no copy)."""
+    entry = {"id": cid, "image": image, "image_size": calib["image_size"], "model": calib["model"],
+             "intrinsics": calib["intrinsics"], "R": calib["R"], "t": calib["t"],
+             "extrinsics_source": calib["extrinsics_source"], "image_timestamp_ns": int(sample["timestamp"])}
+    return entry
+
+
+def lidar_keep(lid: pcd.PointCloud) -> list[int]:
+    """Indices of the lidar points the GT loader keeps: finite, |x| and |y| below the loader's limit, at most the first
+    ``LIDAR_MAX_POINTS`` (alliance/loader/lidar.py:237-252). The same cut for the bundle export and for the on-demand view."""
+    xs, ys = lid.columns["x"], lid.columns["y"]
+    return [i for i in range(lid.num_points)
+            if abs(xs[i]) < LIDAR_XY_LIMIT and abs(ys[i]) < LIDAR_XY_LIMIT
+            and math.isfinite(xs[i]) and math.isfinite(ys[i])][:LIDAR_MAX_POINTS]
+
+
 @dataclass
 class LabelResult:
     gt: list[dict]

@@ -25,6 +25,9 @@ export function visibleObjects(b, s) {
   return { dets, gts };
 }
 
+/** Sensor data without a model: a label without a detection is no miss there. @param {FrameBundle} b */
+const noModel = (b) => b.model.profile?.headType === 'none';
+
 /**
  * BEV items for detections and GT.
  * @param {FrameBundle} b
@@ -39,7 +42,7 @@ export function frameBevItems(b, s, o = {}) {
   const items = [];
   for (const g of vis.gts) {
     const a = b.fi.gtAna.get(g.id);
-    const st = a ? a.status : g.ignore ? 'IGNORED' : 'TP';
+    const st = noModel(b) ? (g.ignore ? 'IGNORED' : 'TP') : a ? a.status : g.ignore ? 'IGNORED' : 'TP';
     const color = st === 'FN' ? pal.fn : st === 'IGNORED' ? pal.ignored : pal.gt;
     items.push({
       kind: 'box', center: g.center, size: g.size, yaw: g.yaw, stroke: color, width: st === 'FN' ? 2 : 1.2,
@@ -82,7 +85,7 @@ export function frameCameraBoxes(b, s, o = {}) {
   const boxes = [];
   for (const g of vis.gts) {
     const a = b.fi.gtAna.get(g.id);
-    const st = a ? a.status : 'TP';
+    const st = a && !noModel(b) ? a.status : 'TP';
     boxes.push({ center: g.center, size: g.size, yaw: g.yaw, color: st === 'FN' ? pal.fn : pal.gt, dash: [4, 3], width: 1, selected: s.selectedGt === g.id, pick: { type: 'gt', id: g.id } });
   }
   for (const d of vis.dets) {

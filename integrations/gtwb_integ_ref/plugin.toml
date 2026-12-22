@@ -12,5 +12,6 @@ schemas = ["gtwb_integ_ref.namespace:NAMESPACE"]
 [provides.data]
 configs = "gtwb_integ_ref.configs"
 source_kinds = "gtwb_integ_ref.source_kinds"
+scene_source = "gtwb_integ_ref.scene_source"
 training_profiles = "gtwb_integ_ref.training_profiles"
 launch = "gtwb_integ_ref.launch_commands"

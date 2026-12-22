@@ -280,6 +280,8 @@ def _export(args: argparse.Namespace, run_dir: Path, out_name: str, layout: Any,
         seq_id = "".join(ch if ch.isalnum() or ch in "_-." else "_" for ch in seq_id)
         seq_names[seq_id] = rec["name"]
         writer.begin_sequence(seq_id, name=rec["name"])
+        if rec.get("split_hash"):
+            writer._sequences[seq_id]["split_sha"] = rec["split_hash"]     # as run_capture.tag_split_shas: finds the recording again (sensor state)
         manual = dataset.recording_label_type(rec) == "manual"
         tracker = egomotion.AbsoluteEgoTracker()
         track_ids: dict[str, int] = {}
@@ -296,10 +298,7 @@ def _export(args: argparse.Namespace, run_dir: Path, out_name: str, layout: Any,
             lid_bytes, lk = b"", 0
             if with_lidar:
                 lid = dataset.load_points(cat, fr.lidar)
-                xs, ys = lid.columns["x"], lid.columns["y"]
-                keep = [i for i in range(lid.num_points)
-                        if abs(xs[i]) < dataset.LIDAR_XY_LIMIT and abs(ys[i]) < dataset.LIDAR_XY_LIMIT
-                        and math.isfinite(xs[i]) and math.isfinite(ys[i])][:dataset.LIDAR_MAX_POINTS]
+                keep = dataset.lidar_keep(lid)
                 stats["lidar_cut"] += lid.num_points - len(keep)
                 keep_idx = None if len(keep) == lid.num_points else keep
                 nan_col = [math.nan] * lid.num_points
@@ -364,10 +363,7 @@ def _export(args: argparse.Namespace, run_dir: Path, out_name: str, layout: Any,
                 with open(long_path(dst), "wb") as fh:
                     fh.write(data)
                 stats["images"] += 1
-                c = dict(cam_calib[cid])
-                cameras.append({"id": cid, "image": rel_img, "image_size": c["image_size"], "model": c["model"],
-                                "intrinsics": c["intrinsics"], "R": c["R"], "t": c["t"],
-                                "extrinsics_source": c["extrinsics_source"], "image_timestamp_ns": int(s["timestamp"])})
+                cameras.append(dataset.camera_frame_entry(cid, dict(cam_calib[cid]), s, rel_img))
             frame = {"gt": gt, "detections": [], "memory_selected_slots": None, "cameras": cameras,
                      "ego_pose": world, "ego_motion": ego_motion, "rel_ego": rel,
                      "sensor_stats": {"points": ({"lidar": lk, "radar": rk} if with_lidar else {"radar": rk})},

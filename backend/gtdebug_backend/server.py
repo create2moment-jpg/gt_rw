@@ -23,6 +23,8 @@ Errors are JSON: {"error": {"status", "code", "message", "details"}}.
 """
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
 import math
 import mimetypes
@@ -51,6 +53,7 @@ from .sensors.warm import foreground
 from .sessions import MAX_BYTES, SessionStore
 from .stages import recording, server_timing, stage
 from .store import BadRequest, Forbidden, NotFound, Store, StoreError, safe_join
+from .store_virtual import VirtualRun
 
 set_store_factory(make_multi_root_store)   # the resource kernel may not import the data layer (P1.7)
 
@@ -124,10 +127,17 @@ def dumps(obj) -> bytes:
     return s.encode("utf-8")
 
 
+def _run_provider():
+    """The plugin that offers runs without a bundle (``[provides.data] runs``), or None. Asked every time, so switching works at once."""
+    from .plugins import registry
+
+    return registry().data_module("runs")
+
+
 class App:
     def __init__(self, runs_dir: str, sessions_dir: str, frontend_dir: str, verbose: bool = False,
                  workspace_root: str | None = None):
-        self.store = Store(runs_dir)
+        self.store = Store(runs_dir, _run_provider)
         self.sessions = SessionStore(sessions_dir)
         self.frontend_dir = os.path.realpath(frontend_dir)
         # Browser unit tests of the frontend (tests/frontend next to frontend/), read-only.
@@ -216,11 +226,12 @@ def make_handler(app: App):
             if v:
                 self.send_header("Server-Timing", v)
 
-        def _send_bytes(self, status: int, body: bytes, ctype: str, extra: dict | None = None, head=False):
+        def _send_bytes(self, status: int, body: bytes | memoryview, ctype: str, extra: dict | None = None, head=False):
             self.send_response(status)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
+            if "Cache-Control" not in (extra or {}):
+                self.send_header("Cache-Control", "no-store")
             for k, v in {**(extra or {}), **(getattr(self, "_guard_headers", None) or {})}.items():
                 self.send_header(k, v)
             self._timing()
@@ -301,6 +312,21 @@ def make_handler(app: App):
                         break
                     self.wfile.write(chunk)
                     left -= len(chunk)
+
+        def _content(self, body: bytes | memoryview, ctype: str):
+            """Bytes that are no file (a virtual run): ETag from the content, 304, Range. Always revalidated."""
+            etag = f'"{hashlib.blake2b(body, digest_size=12).hexdigest()}"'
+            extra = {"ETag": etag, "Cache-Control": "private, no-cache", "Accept-Ranges": "bytes", "X-Source-Tier": "original",
+                     "X-Content-Type-Options": "nosniff"}
+            inm = self.headers.get("If-None-Match")
+            head = self.command == "HEAD"
+            if inm and not self.headers.get("Range") and etag in [t.strip() for t in inm.split(",")]:
+                return self._send_bytes(304, b"", ctype, extra, head=True)
+            rng = parse_range(self.headers.get("Range"), len(body))
+            if rng is None:
+                return self._send_bytes(200, body, ctype, extra, head=head)
+            start, end = rng
+            return self._send_bytes(206, body[start:end + 1], ctype, {**extra, "Content-Range": f"bytes {start}-{end}/{len(body)}"}, head=head)
 
         def _dispatch(self, method: str):
             t0 = time.perf_counter()
@@ -390,6 +416,10 @@ def make_handler(app: App):
             if route_guard is not None:
                 route_guard(app, method, parts[1:], self.headers)
             body = self._read_body() if method in ("POST", "PUT") else None
+            multi = getattr(mod, "MULTI", ())   # query keys this extension takes repeated (?f=a&f=b); every other key keeps its last value
+            if multi:
+                full = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                q = {**q, **{k: full[k] for k in multi if k in full}}
             res = mod.handle(app, method, parts[1:], q, body)
             if isinstance(res, ext.ExtResponse):
                 return self._send_bytes(res.status, res.body, res.content_type, head=method == "HEAD")
@@ -422,6 +452,8 @@ def make_handler(app: App):
                 if not read or len(s) < 3:
                     raise NotFound("not found")
                 run = app.store.get(s[1])
+                if isinstance(run, VirtualRun):
+                    return self._content(*run.artifact("/".join(s[2:])))
                 # bundle files are written once (atomically) per frame; the ETag still catches a rewritten run
                 return self._file(safe_join(run.path, "/".join(s[2:])), cache=ARTIFACT_CACHE_CONTROL)
             if s[0] != "api" or len(s) < 2:
@@ -476,12 +508,15 @@ def make_handler(app: App):
                     run.check_frame(seq, index)
                     if len(rest) == 3:
                         from .resources.api import prefetch_focus
-                        prefetch_focus(app, run.key, seq, index)   # W24: warm the neighbours (enqueue only, bounded)
+                        if not run.virtual:
+                            prefetch_focus(app, run.key, seq, index)   # W24: warm the neighbours (enqueue only, bounded)
                         return self._json(frame_with_analysis(run, seq, index, params_from_query(q, run=run.key)), t0=t0)
                     if rest[3] == "tensors":
                         return self._json(run.idx(seq, index), t0=t0)
                     if rest[3] == "blob":
                         run.idx(seq, index)  # validates the bundle
+                        if isinstance(run, VirtualRun):
+                            return self._content(run.blob(seq, index), "application/octet-stream")
                         return self._file(run.tensor_paths(seq, index)[0], "application/octet-stream")
                 if rest[0] == "queries" and len(rest) == 4:
                     seq, index, slot = rest[1], _int(rest[2], "frame index"), _int(rest[3], "slot")
@@ -562,6 +597,16 @@ def _attach_cache_runs_soon(app: App) -> None:
     threading.Thread(target=go, name="attach-cache-runs", daemon=True).start()
 
 
+def _open_original_data_soon(app: App) -> None:
+    """Reading the tables of an original dataset takes seconds the first time: do it in a thread, not in the first request."""
+    def go() -> None:
+        for key in app.store.virtual_keys():
+            with contextlib.suppress(Exception):     # the run list shows the reason
+                app.store.get(key)
+
+    threading.Thread(target=go, name="open-original-data", daemon=True).start()
+
+
 def start_background(app, host: str, port: int, ephemeral: bool = False):
     """Start-up side effects on the user's workspace; returns the port file path (None when ephemeral).
 
@@ -571,6 +616,7 @@ def start_background(app, host: str, port: int, ephemeral: bool = False):
         return None
     from .guard import start as start_guard
     start_guard(app)   # memory / hang watchdog thread (config/hardware.toml [guard]; GTWB_GUARD=0 disables)
+    _open_original_data_soon(app)
     _attach_cache_runs_soon(app)   # W24: data-cache runs in the run list from the start
     from .jobs import resume as job_resume
     job_resume.configure(app.workspace_root)
@@ -579,10 +625,22 @@ def start_background(app, host: str, port: int, ephemeral: bool = False):
     return write_port_file(host, port)
 
 
+def player_main(argv: list[str] | None = None) -> int:
+    """``gtwb-player``: the solution ``player`` on 127.0.0.1, port 8770 or the next free one. Other options as :func:`main`."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    if any(a == "--host" or a.startswith("--host=") for a in args):
+        print("the player listens on this computer only (127.0.0.1); use an SSH tunnel to reach it from elsewhere", file=sys.stderr)
+        return 2
+    os.environ["GTWB_SOLUTION_ACTIVE"] = "player"
+    os.environ.setdefault("GTWB_SENSOR_STATE_ENABLED", "1")
+    return main([*([] if any(a == "--port" or a.startswith("--port=") for a in args) else ["--port", "8770"]), *args])
+
+
 def main(argv=None) -> int:
     import argparse
     d = default_paths()
-    ap = argparse.ArgumentParser(prog="gtdebug_backend", description="GT Observability Workbench backend")
+    # allow_abbrev=False: "--hos 0.0.0.0" must not mean "--host" (player_main refuses that option by its exact text)
+    ap = argparse.ArgumentParser(prog="gtdebug_backend", description="GT Observability Workbench backend", allow_abbrev=False)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=None,
                     help="port (default: env GTWB_PORT, config/server.toml [server] port, else 8765); 0 = any free port")

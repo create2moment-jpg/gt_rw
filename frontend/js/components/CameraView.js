@@ -19,6 +19,9 @@ import { palette, withAlpha } from '../core/colors.js';
  * @property {string} [label]
  * @property {number[]} [dash]
  * @property {any} [pick]
+ * @property {string} [fill]   light tint of the body (SensorCamera)
+ * @property {boolean} [halo]  selected: keep the own colour and put a light halo around it (SensorCamera)
+ * @property {string} [tag]    short text above the box (SensorCamera)
  */
 /**
  * @typedef {Object} CamPoint

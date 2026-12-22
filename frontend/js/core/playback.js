@@ -37,6 +37,16 @@ export function playInterval(manifest, seq, cur, next, speed) {
 }
 
 /**
+ * Frames to have in memory before playing starts so that loading never falls behind until the last frame, from the loading pace
+ * seen so far. @param {number} remaining frames still to show @param {number} loadMs per frame (measured) @param {number} intervalMs between two frames
+ */
+export function framesToBuffer(remaining, loadMs, intervalMs) {
+  if (!(intervalMs > 0) || !(loadMs > 0)) return 1;
+  const n = Math.max(1, Math.ceil(remaining * (1 - intervalMs / (loadMs * 1.5))) + 2);      // drawing slows loading down: half as much again, and two frames
+  return n >= remaining - 3 && loadMs > intervalMs / 2 ? remaining : Math.min(n, remaining);      // the last few are not worth a possible stop
+}
+
+/**
  * Wait for a 'frame-rendered' event of (run, seq, index) on `bus` (resolves true), or false after `ms`.
  * @param {import('./events.js').Emitter} bus @param {{run: string, seq: string, index: number}} want @param {number} ms
  * @param {{run: string, seq: string, index: number} | null} [last] the last event seen (already rendered?)

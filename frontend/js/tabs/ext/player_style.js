@@ -20,6 +20,9 @@ export function injectStyles() {
 .player-views { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; height: 100%; padding-right: 4px; box-sizing: border-box; }
 .player-main.player-split.one-view .player-views { grid-template-columns: minmax(0, 1fr); }
 .player-main.player-split .player-side { padding-left: 4px; }
+.player-main { position: relative; }
+.player-buffering { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); z-index: 6; padding: 8px 14px; border-radius: 999px; background: color-mix(in srgb, var(--canvas-bg) 88%, transparent);
+  border: 0.5px solid var(--border-strong); color: var(--text); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .player-view { position: relative; min-width: 0; min-height: 0; }
 .player-view[hidden] { display: none; }
 .player-view > .bev { height: 100%; }

@@ -218,8 +218,9 @@ export class FrameBuffer {
     this._evict();
   }
 
-  /** @param {number} ahead @param {number} behind */
-  setWindow(ahead, behind) {
+  /** @param {number} ahead @param {number} behind @param {number} [parallel] read-ahead loads at a time */
+  setWindow(ahead, behind, parallel = 2) {
+    this.maxPrefetch = parallel;
     this.ahead = Math.max(0, Math.min(10, Math.round(ahead)));
     this.behind = Math.max(0, Math.min(10, Math.round(behind)));
   }

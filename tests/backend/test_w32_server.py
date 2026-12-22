@@ -248,9 +248,12 @@ class RunListingTests(Bounded):
             return orig(path)
         S._read_json = slow
         try:
-            t0 = time.perf_counter()
-            rows = S.Store(root).list_runs()
-            dt = time.perf_counter() - t0
+            times = []
+            for _ in range(3):      # the best of three: a busy machine slows one pass (CPU of 48 manifests), never all three; serial is 0.96 s
+                t0 = time.perf_counter()
+                rows = S.Store(root).list_runs()
+                times.append(time.perf_counter() - t0)
+            dt = min(times)
         finally:
             S._read_json = orig
         self.assertEqual([r["run_id"] for r in rows], [f"run_{i:05d}" for i in range(n)])   # order kept

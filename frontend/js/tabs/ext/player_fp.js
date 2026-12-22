@@ -35,6 +35,7 @@ const TRACK_ROWS = /** @type {Array<[string, string, string]>} */ ([
  * @property {() => any} bundle current FrameBundle (or null)
  * @property {() => {x: number[], y: number[]}} bevExtent range used by Fit
  * @property {() => void} refreshViews redraw the views after the camera / selection changed
+ * @property {() => boolean} [autoFocus] false: a new selection does not move the views (the setting player.focus.auto still applies)
  */
 
 /** @param {FpEnv} env */
@@ -150,7 +151,7 @@ export function createFp(env) {
       return;
     }
     updateBar();
-    const act = focusAction(sel, { last: lastAuto, focused }, settings.get('player.focus.auto', true) !== false);
+    const act = focusAction(sel, { last: lastAuto, focused }, settings.get('player.focus.auto', true) !== false && (!env.autoFocus || env.autoFocus()));
     if (act === 'focus') requestAnimationFrame(() => { if (selected()?.base === sel.base) focus(); });
     else if (act === 'follow') follow(sel);
     else if (act === 'drop') { focused = null; updateBar(); }
@@ -213,7 +214,8 @@ export function createFp(env) {
     const b = env.bundle();
     if (!b) { fpBar.hidden = true; return; }
     const s = ctx.store.getState();
-    fpBar.hidden = false;
+    fpBar.hidden = b.manifest?.model?.head_type === 'none';        // sensor data without a model: there are no detections to step through
+    if (fpBar.hidden) return;
     if (!fpData) { navInfo.textContent = 'FP index …'; setNav(false); return; }
     if (fpData.error) { navInfo.textContent = `FP index failed: ${fpData.error.message || fpData.error}`; setNav(false); return; }
     if (!fpData.labelled) { navInfo.textContent = 'no labelled GT in this run: FP status is not evidence'; setNav(false); return; }

@@ -160,6 +160,8 @@ All are `typing.Protocol`s in `gtwb.api` (L0), versioned with the plugin API. Mo
 | Extension point | Contract | Today |
 |---|---|---|
 | `RouteProvider` | `handle(app, method, parts, query, body) -> ExtResponse` under `/api/x/<plugin>` | `ext/*.py` |
+| `RunProvider` | `run_keys()`, `get(run_key) -> Run \| None`: runs that are no folder (data module `runs`); listed after the bundles, `run.virtual` is true, nothing derived from them goes to disk | `sensor_state_view/runs.py` with `store_virtual.VirtualRun` |
+| `RecordingSource` (a `SceneSource`) | original data of a dataset: recordings with frame times, sensor model, labels, calibration, images, points, `version()`; read-only, addressed by keys (data module `scene_source`) | `integ.ref` |
 | `SettingsProvider` | `SETTINGS: list[SettingDecl]` | per-module `SETTINGS`, named by a manifest |
 | `StudyProvider` | `STUDIES: list[Study]` with `requires` tokens | `studies/core.REGISTRY` |
 | `JobKindProvider` | `JOB_KINDS: list[JobSpec]` (content key, runner, version) | `JOB_KINDS`, named by a manifest |

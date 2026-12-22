@@ -385,6 +385,8 @@ P_FRAME = PS.producer("sensors.frame_scalars", "1", _CODE, ram_caches=("player.f
 def frame_inputs(run: Run, seq: str, index: int) -> list:
     """Input identity of everything a frame context reads: manifest (sensor specs, mounts), the frame JSON and its
     neighbours (ego-pose finite difference), the tensor blob + index (points)."""
+    if run.virtual:
+        return [run.key, seq, int(index), run.identity]
     paths = [os.path.join(run.path, "manifest.json"), run.frame_path(seq, index)]
     for j in (run.prev_index(seq, index), run.next_index(seq, index)):
         if j is not None:
@@ -488,7 +490,7 @@ class FrameContext:
         return PS.content_key(prod, self._inputs, list(params))
 
     def _persist(self, prod: PS.Producer, key: str, cols: dict | None = None, value: Any = None) -> None:
-        t = PS.tier()
+        t = PS.tier_for(self.run)
         if t is None:
             return
         if cols is not None:
@@ -526,7 +528,7 @@ class FrameContext:
             return res
 
     def _load_cols(self, sid: str, group: str, numpy: bool) -> dict | None:
-        t = PS.tier()
+        t = PS.tier_for(self.run)
         if t is None:
             return None
         got = t.get_arrays(P_COLS, self._cols_key(sid, group, numpy), numpy=numpy)
@@ -570,7 +572,7 @@ class FrameContext:
                 g = self._ground
                 if g is None:
                     key = self._pkey(P_FRAME, "ground", vec.enabled())
-                    t = PS.tier()
+                    t = PS.tier_for(self.run)
                     v = t.get_json(P_FRAME, key) if t is not None else PS.MISS
                     if isinstance(v, dict) and "cells" in v:
                         g = GroundModel(v["cells"], v["default"], v["source"])
@@ -650,7 +652,7 @@ class FrameContext:
         key = (sid, kind)
         if key not in self._members:
             pkey = self._pkey(P_MEMBERS, sid, kind, vec.enabled())
-            t = PS.tier()
+            t = PS.tier_for(self.run)
             got = t.get_arrays(P_MEMBERS, pkey, numpy=vec.enabled()) if t is not None else None
             if got is not None:
                 with self._lock:
@@ -925,7 +927,7 @@ class FrameContext:
         if self._boundary is not None:
             return self._boundary
         key = self._pkey(P_FRAME, "boundary", vec.enabled())
-        t = PS.tier()
+        t = PS.tier_for(self.run)
         v = t.get_json(P_FRAME, key) if t is not None else PS.MISS
         if isinstance(v, dict) and "left" in v:
             self._boundary = v

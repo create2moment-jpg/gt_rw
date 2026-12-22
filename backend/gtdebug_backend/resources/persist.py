@@ -922,6 +922,12 @@ def tier() -> DerivedTier | None:
         return _TIER
 
 
+def tier_for(run: Any) -> DerivedTier | None:
+    """:func:`tier`, or None for a run without files of its own (``run.virtual``): what is read from the original data on demand
+    stays in memory, no part of it is written to disk."""
+    return None if getattr(run, "virtual", False) else tier()
+
+
 def _set(t: DerivedTier | None, why: str) -> None:
     global _TIER
     prev = _TIER
@@ -1036,10 +1042,10 @@ def _merge_disk(parts: list[dict]) -> dict:
 
 
 def through_json(prod: Producer, key: str, compute: Callable[[], Any], runs: Iterable[str] = (),
-                 desc: str | None = None) -> tuple[Any, str]:
+                 desc: str | None = None, disk: bool = True) -> tuple[Any, str]:
     """disk -> compute for a JSON result; returns (value, "disk" | "compute"). The computed value is queued for
-    write-behind. (RAM is the caller's cache.)"""
-    t = tier()
+    write-behind. (RAM is the caller's cache.) ``disk`` False: only compute (see :func:`tier_for`)."""
+    t = tier() if disk else None
     if t is not None:
         v = t.get_json(prod, key)
         if v is not MISS:

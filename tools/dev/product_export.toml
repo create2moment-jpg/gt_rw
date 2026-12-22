@@ -82,3 +82,26 @@ exclude = [
     "features/run_control.md",
     "features/real_test_data.md",
 ]
+
+# --set player: the smallest set of folders that runs the Sensor Player on its own (features/sensor_state.md, tests/integration/
+# test_player_export.py). It is not the product: it holds the integration that reads the dataset.
+[sets.player]
+supplier_names = true
+include = [
+    "backend",                              # server, player, sensor state view
+    "frontend",
+    "config",                               # also marks the folder as a workspace
+    "solutions/player.toml",
+    "knowledge/sensor_hints.json",          # interpretation hints of the player
+    "integrations/gtwb_integ_ref",          # scene_source: the dataset as recordings
+    "adapters/loomy_direct",                # its reader
+    "modules/sensor_state",                 # builds the store (command line)
+    "modules/sensor_state_loomy",           # its dataset reader
+    "features/sensor_state.md",
+    "features/sensor_player.md",
+    "pyproject.toml",
+    "uv.lock",
+    ".python-version",
+    ".gitignore",
+]
+exclude = ["config/reference_project*", "config/validation*", "config/cache.toml", "config/aeb/*", "config/layouts/*", "modules/*/tests/*"]

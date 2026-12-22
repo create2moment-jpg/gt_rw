@@ -25,7 +25,7 @@ import { OVERLAY_MODES, buildSlotRows, cssRGB, overlaySlots, selectedGroups, slo
 import { watchFrame, stateOverlay, applyPick } from '../_shared.js';
 import { OrbitView } from '../../components/ext/OrbitView.js';
 import { SensorCamera, preloadImage, imageReady } from '../../components/ext/SensorCamera.js';
-import { applyGrid, isSurround, layoutSwitch, onLayoutChange } from '../../components/cameraLayout.js';
+import { isSurround, layoutSwitch, onLayoutChange } from '../../components/cameraLayout.js';
 import { injectStyles } from './player_style.js';
 import { GLPoints } from '../../components/ext/glPoints.js';
 import { ScatterPlot } from '../../components/ext/ScatterPlot.js';
@@ -48,6 +48,10 @@ import { BoxesTable } from './player_fp_table.js';
 import { hideUnusedWhere, isHidingUnused, scanToggleState, scanSummaryRows, SCAN_LABEL } from './player_scans_logic.js';
 import { scanTable } from './player_scans.js';
 import { createSplit } from '../../components/SplitPane.js';
+import { createSensorState } from './sensor_state_layer.js';
+import { createStage } from './player_stage.js';
+import { layoutCams } from './player_camlayout.js';
+import { aheadOf, createPlayBuffer, isOriginal } from './player_buffer.js';
 
 /** @typedef {import('../registry.js').AppContext} AppContext */
 /** @typedef {import('./player_logic.js').Cloud} Cloud */
@@ -108,17 +112,7 @@ export function mount(root, ctx) {
   const legendHost = h('div', { class: 'player-legends' });
   const bevHost = h('div', { class: 'player-view panel' });
   const orbitHost = h('div', { class: 'player-view panel' });
-  const sideHost = h('div', { class: 'player-side' });
-  // Layouts add-on: with layouts on, the views and the inspector sit in a split whose divider is saved in the layout (ctx.layout); off: the old grid
-  const lay = ctx.layout ? ctx.layout('player') : null;
-  const main = h('div', { class: 'player-main' });
-  if (lay && lay.enabled) {
-    const views = h('div', { class: 'player-views' }, bevHost, orbitHost);
-    const split = createSplit({ first: views, second: sideHost, direction: 'row', fraction: lay.split('main', 0.72), defaultFraction: 0.72, min: 0.3, max: 0.9,
-      label: 'Views and inspector: resize', onCommit: (f) => lay.setSplit('main', f) });
-    main.classList.add('player-split');
-    main.append(split.el);
-  } else main.append(bevHost, orbitHost, sideHost);
+  const sideHost = h('div');
   const camHost = h('div', { class: 'player-cams' });
   const camBar = h('div', { class: 'player-cambar' });
   const camRest = h('div', { class: 'player-cams player-cams-rest', hidden: true });   // cameras beyond the 2 x 2 block
@@ -126,7 +120,23 @@ export function mount(root, ctx) {
   const boxesHost = h('div', { class: 'player-boxes' });
   const healthHost = h('div', { class: 'player-health' });
   const notice = h('div', { class: 'player-notice' });
-  const body = h('div', { class: 'player-body' }, notice, main, legendHost, healthHost, camBar, camHost, camRest, statsHost, boxesHost);
+  // with the sensor state on: camera, 3D, BEV and facts fill the tab, the rest is one section below (player_stage.js)
+  const stage = createStage({ ctx, ts, inspector: sideHost, below: [legendHost, healthHost, camBar, camHost, camRest, statsHost, boxesHost] });
+  // Layouts add-on: with layouts on, the views and the inspector sit in a split whose divider is saved in the layout (ctx.layout); off: the old grid
+  const lay = ctx.layout ? ctx.layout('player') : null;
+  const main = h('div', { class: 'player-main' });
+  bevHost.classList.add('stage-bev');
+  orbitHost.classList.add('stage-orbit');
+  let viewsHost = main;
+  if (lay && lay.enabled) {
+    const views = (viewsHost = h('div', { class: 'player-views' }, bevHost, orbitHost));
+    const split = createSplit({ first: views, second: stage.side, direction: 'row', fraction: lay.split('main', 0.72), defaultFraction: 0.72, min: 0.3, max: 0.9,
+      label: 'Views and inspector: resize', onCommit: (f) => lay.setSplit('main', f) });
+    main.classList.add('player-split');
+    main.append(split.el);
+  } else main.append(bevHost, orbitHost, stage.side);
+  viewsHost.prepend(stage.cam);
+  const body = h('div', { class: 'player-body' }, notice, main, stage.more);
   // BEV and 3D: fullscreen buttons; the area's height follows a drag of its bottom edge (kept for this tab)
   for (const [host, what] of /** @type {[HTMLElement, string][]} */ ([[bevHost, 'BEV'], [orbitHost, '3D view']])) {
     const b = h('button', { class: 'view-fs-btn', type: 'button', title: `${what}: maximise to the window (Esc restores; F11 for the whole screen)`, 'aria-label': `${what} maximise`,
@@ -135,6 +145,7 @@ export function mount(root, ctx) {
   }
   if (ts.mainH) main.style.height = `${ts.mainH}px`;
   const mainRo = new ResizeObserver(() => {
+    if (stage.on) return;
     const hgt = Math.round(main.getBoundingClientRect().height);
     if (main.style.height && hgt > 0) ts.mainH = hgt;     // only after the user dragged (style.height set by the browser)
   });
@@ -155,14 +166,14 @@ export function mount(root, ctx) {
   /** @type {{userMoved: () => void} | null} */
   let fpHook = null;     // set once createFp ran (the BEV may report a view change before)
   const bev = new BevCanvas(bevHost, {
-    onPick: (pick, ev) => onBevPick(pick, ev),
+    onPick: (pick, ev) => (ss.active() && pick && pick.type === 'gt' ? onViewPick(pick) : onBevPick(pick, ev)),
     tooltip: (p) => (bundle ? pickTooltip(bundle, p) : null),
     overlay: (c, bv) => drawBevPoints(c, bv),
     onViewChange: (v) => { ts.bevView = v; if (fpHook) fpHook.userMoved(); },
     ariaLabel: 'Sensor points, bird’s-eye view',
   });
   if (ts.bevView) bev.setView(ts.bevView, { silent: true });
-  const orbit = new OrbitView(orbitHost, { onPick: (p) => onViewPick(p) });
+  const orbit = new OrbitView(orbitHost, { onPick: (p) => onViewPick(p), boxesFirst: () => ss.active() });
 
   /** @type {SensorCamera[]} */
   let cams = [];
@@ -176,10 +187,31 @@ export function mount(root, ctx) {
   const health = new HealthWidget({ ctx, ts, chipHost: h('span'), host: healthHost, displayState: () => displayState() });
   const refreshHealth = rafCoalesce(() => health.refreshDisplay());
   // FP analysis (player_fp.js, player_fp_table.js): focus on the selected box, FP navigation, why-FP, track history, boxes table
-  const fp = createFp({ ctx, ts, bev, orbit, bundle: () => bundle, bevExtent, refreshViews });
+  const fp = createFp({ ctx, ts, bev, orbit, bundle: () => bundle, bevExtent, refreshViews, autoFocus: () => !ss.ownsViews() });
+  // Sensor state (sensor_state_layer.js): stored facts as box colours, facts card, object table; brings its own arrangement, the stage
+  const ss = createSensorState({ ctx, ts, bundle: () => bundle, clouds: () => clouds, redraw: () => { if (bundle) { refreshViews(); bev.requestDraw(); } },
+    repoint: () => { invalidateLayers(); if (bundle) { refreshViews(); renderLegends(); bev.requestDraw(); } }, relayout: () => stage.apply() });
   const boxTable = new BoxesTable({ ctx, ts, host: boxesHost, bundle: () => bundle, sensors: () => pointSensors(), onPick: (kind) => { selPoint = null; ts.lastPick = kind; } });
   fpHook = fp;
   body.insertBefore(fp.fpBar, main);
+  stage.wire({ ss, bev, orbit, tab, body, main, views: viewsHost, bundle: () => bundle, bevExtent, loadSide: () => loadSide(), showBelow: () => showBelow(), renderAll, refreshViews, primaryCam: primaryCamId, syncFocus: () => fp.sync() });
+  disposers.push(() => ss.destroy(), () => stage.destroy());
+
+  function showBelow() {
+    if (!bundle || stage.belowOff()) return;
+    health.setFrame(bundle);
+    if (stage.on) renderCams(visibleObjects(bundle, ctx.store.getState()));
+    loadStats();
+    loadBoxes();
+  }
+  function loadSide() {
+    if (!bundle || stage.sideOff()) return;
+    const s = ctx.store.getState();
+    if (selPoint) loadPointInspector();
+    else if (s.selectedGt !== null || s.selectedDet !== null || s.selectedTrack !== null) loadBoxInspector();
+    else renderSideDefault();
+  }
+  disposers.push(ctx.store.subscribe(() => { if (stage.on && !ctx.store.getState().playing) { showBelow(); loadSide(); } }, (s) => [s.playing]));
 
   // ------------------------------------------------------------------ loading
   const watcher = watchFrame(ctx, (b, signal) => { onFrame(b, signal); }, { tensors: false, reportsRender: true, onState: (st, err) => { viewState = st; overlay.set(st, err); } });
@@ -194,7 +226,8 @@ export function mount(root, ctx) {
       showNotice(empty('The sensor player needs the real backend', 'Mock mode (?mock=1) has no /api/x/player routes. Start backend/run_backend.py and open a schema-1.2 run (e.g. synthetic_sensors).'));
       return;
     }
-    health.setFrame(b);
+    if (!stage.belowOff()) health.setFrame(b);
+    ss.onFrame(b);
     try {
       if (metaRun !== b.run) {
         meta = await apiGet(ctx, `/runs/${enc(b.run)}/sensors`, undefined, { signal });
@@ -242,11 +275,9 @@ export function mount(root, ctx) {
       if (pendingSelect && pendingSelect.frame === b.index) {
         selectPoint(pendingSelect.sensor, pendingSelect.i);
         pendingSelect = null;
-      } else if (selPoint) loadPointInspector();
-      else if (ctx.store.getState().selectedGt !== null || ctx.store.getState().selectedDet !== null || ctx.store.getState().selectedTrack !== null) loadBoxInspector();
-      else renderSideDefault();
-      loadStats();
-      loadBoxes();
+      } else loadSide();
+      ss.sync();
+      if (!stage.belowOff()) { loadStats(); loadBoxes(); }
       fp.refreshFp();
       fp.sync();
       prefetch(b);
@@ -332,14 +363,16 @@ export function mount(root, ctx) {
   /** Read-ahead of the frames around b (clouds through the frame buffer, frame JSON and camera images). @param {any} b */
   function prefetch(b) {
     const frames = frameList(b.manifest, b.seq);
+    const ahead = aheadOf(b);
+    frameBuffer.setWindow(ahead, Number(settings.get('player.prefetch.frames_behind', 1)), isOriginal(b) ? 4 : 2);      // two frames (lidar and radar) at a time
     frameBuffer.prefetch(fetchCloud, b.run, b.seq, frames, b.index,
       pointSensors().filter((/** @type {any} */ s) => ts.enabled[s.id] !== false).map((/** @type {any} */ s) => ({ sensor: s.id, fields: fieldsFor(s.id) || ['x', 'y', 'z'] })));
     const pos = frames.indexOf(b.index);
-    for (const d of [1, -1]) {
+    for (const d of [1, -1, ...Array.from({ length: Math.max(0, ahead - 1) }, (_, i) => i + 2)]) {
       const f = frames[pos + d];
       if (f === undefined || !ts.cams) continue;
       ctx.data.frame(b.run, b.seq, f).then((fr) => {
-        for (const cam of (fr && fr.cameras) || []) if (cam.image) preloadImage(ctx.client.artifactUrl(b.run, cam.image));
+        for (const cam of (fr && fr.cameras) || []) if (cam.image && stage.camShown(cam.id)) preloadImage(ctx.client.artifactUrl(b.run, cam.image));
       }).catch(() => {});
     }
   }
@@ -347,13 +380,19 @@ export function mount(root, ctx) {
   /** Play mode asks for the next frame before showing it (main.js, core/playback.js). @param {any} e */
   function onPlayPreload(e) {
     if (!bundle || e.run !== bundle.run || e.seq !== bundle.seq || !meta) return;
+    const wait = playBuffer.start(bundle, e.index);
+    if (wait) e.promises.push(wait);
     for (const s of pointSensors()) if (ts.enabled[s.id] !== false) e.promises.push(loadCloud(e.run, e.seq, e.index, s.id).catch(() => null));
     if (ts.cams) {
       e.promises.push(ctx.data.frame(e.run, e.seq, e.index).then((fr) => Promise.all(((fr && fr.cameras) || [])
-        .filter((/** @type {any} */ c) => c.image).map((/** @type {any} */ c) => imageReady(preloadImage(ctx.client.artifactUrl(e.run, c.image)))))).catch(() => null));
+        .filter((/** @type {any} */ c) => c.image && stage.camShown(c.id)).map((/** @type {any} */ c) => imageReady(preloadImage(ctx.client.artifactUrl(e.run, c.image)))))).catch(() => null));
     }
   }
   disposers.push(ctx.bus.on('play-preload', onPlayPreload));
+  const playBuffer = createPlayBuffer({ ctx, bundle: () => bundle, host: viewsHost,
+    known: (b, i) => pointSensors().every((/** @type {any} */ s) => ts.enabled[s.id] === false || frameBuffer.has(b.run, b.seq, i, s.id, fieldsFor(s.id) || [])),
+    load: (b, i) => { const e = { run: b.run, seq: b.seq, index: i, promises: /** @type {Promise<any>[]} */ ([]) }; onPlayPreload(e); return Promise.all(e.promises); } });
+  disposers.push(() => playBuffer.destroy());
 
   /** Draw every view now (not on the next animation frame) and announce the frame once its images are ready. @param {any} b */
   function drawNow(b) {
@@ -416,7 +455,7 @@ export function mount(root, ctx) {
       decInfo.set(sid, dec);
       const rng = ts.colorRange[sid] || {};
       const scale = colorScale(field, cl.cols[field], { lo: rng.lo, hi: rng.hi, mask });
-      const colors = packColorsFast(cl.cols[field], scale);
+      const colors = ss.pointColors(cl) || packColorsFast(cl.cols[field], scale);
       const sizes = ts.sizeBy !== 'none' && cl.cols[ts.sizeBy] ? pointSizes(cl.cols[ts.sizeBy], ts.pointSize, 3) : null;
       L = { mask, colors, sizes, scale, field, full, counts: { afterTab, afterSettings, drawn: dec.kept, cap: max,
         strategy: String(settings.get('player.decimation', 'range-stratified')), decimated: dec.decimated } };
@@ -449,6 +488,7 @@ export function mount(root, ctx) {
   }
 
   function bevExtent() {
+    if (stage.on) return stage.extent();
     const r = Number(settings.get('player.bev_range_m', 110));
     return { x: [-0.36 * r, r], y: [-0.32 * r, 0.32 * r] };
   }
@@ -507,87 +547,9 @@ export function mount(root, ctx) {
   }
 
   function applyCamLayout() {
-    camHost.dataset.size = ts.camSize;
-    camHost.classList.toggle('focused', !!ts.camFocus);
-    const frameCams = (bundle && bundle.frame.cameras) || [];
-    const { surround, place } = applyGrid(camHost, ts.camFocus ? [] : frameCams);   // a focused camera is shown alone in every layout
-    if (surround) {
-      camHost.classList.remove('free-layout', 'hero-layout');
-      cams.forEach((cv, k) => {
-        if (cv.root.parentNode !== camHost) camHost.append(cv.root);
-        cv.root.classList.remove('cam-hero');
-        cv.root.hidden = false;
-        if (frameCams[k]) place(cv.root, frameCams[k].id);
-      });
-      camRest.hidden = true;
-      return;
-    }
-    // custom sizes (a camera's corner grip was dragged): wrapping row, each camera at its own width
-    const free = !!ts.camWidths && !ts.camFocus;
-    camHost.classList.toggle('free-layout', free);
-    if (free) {
-      const prim = primaryCamId();
-      camHost.classList.remove('hero-layout');
-      camHost.style.gridTemplateColumns = '';
-      cams.forEach((cv, k) => {
-        const id = frameCams[k] && frameCams[k].id;
-        if (cv.root.parentNode !== camHost) camHost.append(cv.root);
-        cv.root.classList.remove('cam-hero');
-        cv.root.style.gridColumn = '';
-        cv.root.style.gridRow = '';
-        const w = (ts.camWidths || {})[id];
-        cv.root.style.width = `${w || 320}px`;
-        cv.root.style.order = id === prim ? '-1' : '';   // the primary camera stays first
-        cv.root.hidden = false;
-      });
-      camRest.hidden = true;
-      return;
-    }
-    cams.forEach((cv) => { cv.root.style.width = ''; cv.root.style.order = ''; });
-    const hero = ts.camHero && !ts.camFocus ? primaryCamId() : null;
-    const heroK = hero ? frameCams.findIndex((/** @type {any} */ c) => c.id === hero) : -1;
-    // primary camera left, up to four others as a 2 x 2 block right, column widths from the image aspects so the
-    // primary's height equals the block's: it then gets about twice the area of the four together. Only when the
-    // dock is wide enough; further cameras go to a normal grid below.
-    const big = heroK >= 0 && frameCams.length > 1 && camHost.clientWidth >= 700;
-    cams.forEach((cv, k) => {
-      const id = frameCams[k] && frameCams[k].id;
-      cv.root.hidden = !!ts.camFocus && id !== ts.camFocus;
-      cv.root.classList.toggle('cam-hero', big && k === heroK);
-      cv.root.style.gridColumn = '';
-      cv.root.style.gridRow = '';
-    });
-    camHost.classList.toggle('hero-layout', big);
-    camHost.style.gridTemplateColumns = '';
-    const others = cams.map((_, k) => k).filter((k) => k !== heroK);
-    if (!big) {
-      for (const k of others) if (cams[k].root.parentNode !== camHost) camHost.append(cams[k].root);
-      camRest.hidden = true;
-      return;
-    }
-    const side = others.slice(0, 4);
-    const rest = others.slice(4);
-    const aspect = (/** @type {number} */ k) => {
-      const sz = frameCams[k] && frameCams[k].image_size;
-      return sz && sz[0] > 0 && sz[1] > 0 ? sz[0] / sz[1] : 1.6;
-    };
-    const sideCols = side.length >= 2 ? 2 : 1;
-    const sideRows = Math.ceil(side.length / sideCols);
-    const arSide = side.reduce((a, k) => a + aspect(k), 0) / Math.max(1, side.length);
-    const ratio = Math.max(1, (sideRows * aspect(heroK)) / (arSide * sideCols) * sideCols);   // hero width / side column width
-    camHost.style.gridTemplateColumns = `${ratio.toFixed(3)}fr ${'1fr '.repeat(sideCols).trim()}`;
-    const heroRoot = cams[heroK].root;
-    heroRoot.style.gridColumn = '1';
-    heroRoot.style.gridRow = `1 / span ${sideRows}`;
-    side.forEach((k, i) => {
-      const r = cams[k].root;
-      if (r.parentNode !== camHost) camHost.append(r);
-      r.style.gridColumn = String(2 + (i % sideCols));
-      r.style.gridRow = String(1 + Math.floor(i / sideCols));
-    });
-    for (const k of rest) if (cams[k].root.parentNode !== camRest) camRest.append(cams[k].root);
-    camRest.hidden = rest.length === 0;
-    camRest.dataset.size = ts.camSize;
+    if (stage.on) { camRest.hidden = true; stage.placeCams(cams, camHost); return; }
+    if (!cams.length) return;                      // the frame is known, its cameras are not drawn yet
+    layoutCams({ ts, cams, frameCams: (bundle && bundle.frame.cameras) || [], camHost, camRest, primaryCamId });
   }
   const camRo = new ResizeObserver(rafCoalesce(() => applyCamLayout()));
   camRo.observe(camHost);
@@ -614,6 +576,7 @@ export function mount(root, ctx) {
   /** @param {string} sid */
   function sensorSize(sid) {
     const cl = clouds.get(sid);
+    if (stage.on && ss.pointColors(null)) return 1;       // quiet points
     return cl && cl.header.kind === 'radar' ? ts.pointSize + 2 : ts.pointSize;
   }
 
@@ -635,12 +598,20 @@ export function mount(root, ctx) {
     renderLegends();
   }
 
+  /** what the sensor state adds to the views: boxes with their look, and the points inside the selected box */
+  let ssScene = /** @type {ReturnType<typeof ss.scene>} */ (null);
+  let ssInside = /** @type {any[]} */ ([]);
+
   function refreshViews() {
     if (!bundle) return;
     const s = ctx.store.getState();
     const vis = visibleObjects(bundle, s);
     const qo = computeQueryOverlay();
-    bev.setItems(frameBevItems(bundle, s, { ...vis, dupLinks: false }));
+    ssScene = ss.scene(vis.gts);
+    ssInside = ss.insideLayers();
+    ss.countsChanged();
+    const plain = ssScene ? { ...vis, gts: [] } : vis;            // the sensor state draws the labelled boxes itself
+    bev.setItems([...frameBevItems(bundle, s, { ...plain, dupLinks: false }), ...(ssScene ? ssScene.bev : [])]);
     const counts = activeSensors().map((sid) => {
       const L = layerOf(sid);
       const d = decInfo.get(sid);
@@ -660,7 +631,7 @@ export function mount(root, ctx) {
       return { sensor: sid, xs: cl.cols.x, ys: cl.cols.y, zs: cl.cols.z, colors: L.colors, sizes: L.sizes, size: sensorSize(sid), visible: L.mask };
     });
     const boxes = [];
-    for (const g of vis.gts) boxes.push({ center: g.center, size: g.size, yaw: g.yaw, color: g.ignore ? pal.ignored : pal.gt, dash: [5, 3], selected: s.selectedGt === g.id, pick: { type: 'gt', id: g.id } });
+    for (const g of plain.gts) boxes.push({ center: g.center, size: g.size, yaw: g.yaw, color: g.ignore ? pal.ignored : pal.gt, dash: [5, 3], selected: s.selectedGt === g.id, pick: { type: 'gt', id: g.id } });
     for (const d of vis.dets) {
       const a = bundle.fi.detAna.get(d.id);
       const st = a ? a.status : 'BELOW';
@@ -668,7 +639,9 @@ export function mount(root, ctx) {
       boxes.push({ center: d.center, size: d.size, yaw: d.yaw, color: st === 'TP' ? pal.tp : pal.fp, selected: s.selectedDet === d.id, pick: { type: 'det', id: d.id } });
     }
     if (qo && qo.slots.length) olayers.push({ sensor: 'queries', xs: qo.xs, ys: qo.ys, zs: qo.zs, colors: qo.colors, sizes: null, size: 6, visible: qo.mask });
-    if (ts.view !== 'bev') orbit.setScene({ layers: olayers, boxes, selected: selPoint || querySel() });
+    for (const L of ssInside) olayers.push({ sensor: L.sensor, xs: L.xs, ys: L.ys, zs: L.zs, colors: L.colors, sizes: null, size: sensorSize(L.from) + L.extra, visible: L.mask });
+    if (ssScene) boxes.push(...ssScene.boxes);
+    if (ts.view !== 'bev') orbit.setScene({ layers: olayers, boxes, selected: selPoint || querySel(), bands: ssScene ? ssScene.bands : [], lines: ssScene ? ssScene.lines : [] });
     renderCams(vis);
   }
 
@@ -705,6 +678,7 @@ export function mount(root, ctx) {
       glLayers.push({ xs: cl.cols.x, ys: cl.cols.y, zs: cl.cols.z, colors: L.colors, visible: L.mask, sizes: L.sizes, dpr,
         size: Math.max(1, Math.round(sensorSize(sid) * dpr)) });
     }
+    for (const L of ssInside) glLayers.push({ xs: L.xs, ys: L.ys, zs: L.zs, colors: L.colors, visible: L.mask, sizes: null, dpr, size: Math.round((sensorSize(L.from) + L.extra) * dpr) });
     const glOk = !!gl && gl.render(c, W * dpr, H * dpr, glLayers, { mode: 'bev', cx: v.cx, cy: v.cy, scale: v.scale * dpr });
     if (glLayers.length) bevGl = glOk;
     if (!glOk) {
@@ -712,6 +686,10 @@ export function mount(root, ctx) {
       for (const [sid, sc] of bevScreenNow()) {
         const L = /** @type {any} */ (layerOf(sid));
         splat.draw(sc.sx, sc.sy, L.colors, L.sizes, Math.max(1, Math.round(sensorSize(sid) * dpr)), L.mask, null);
+      }
+      for (const L of ssInside) {
+        const at = (/** @type {number} */ i) => bv.w2s(L.xs[i], L.ys[i]);
+        splat.draw(Float32Array.from(L.at, (_, i) => at(i)[0] * dpr), Float32Array.from(L.at, (_, i) => at(i)[1] * dpr), L.colors, null, Math.round((sensorSize(L.from) + L.extra) * dpr), L.mask, null);
       }
       splat.end(c);
     }
@@ -792,6 +770,7 @@ export function mount(root, ctx) {
 
   /** @param {any} p */
   function onViewPick(p) {
+    p = ss.resolvePick(p);
     if (p && p.type === 'point' && p.sensor === 'queries') {
       if (qOverlay && qOverlay.slots[p.i] !== undefined) { selPoint = null; applyPick(ctx, qOverlay.qb, { type: 'query', id: qOverlay.slots[p.i] }); refreshViews(); }
       return;
@@ -823,7 +802,7 @@ export function mount(root, ctx) {
       cams = [];
       clear(camHost);
       for (let k = 0; k < frameCams.length; k++) {
-        cams.push(new SensorCamera(camHost, { onPick: (p) => onViewPick(p), onFocus: (cv) => {
+        cams.push(new SensorCamera(camHost, { onPick: (p) => onViewPick(p), boxesFirst: () => ss.active(), onFocus: (cv) => {
           const id = cv.native && cv.native.id;
           ts.camFocus = ts.camFocus === id ? null : id;
           applyCamLayout();
@@ -849,12 +828,15 @@ export function mount(root, ctx) {
       }
     }
     const s = ctx.store.getState();
-    const boxes = frameCameraBoxes(bundle, s, vis);
+    const boxes = ssScene ? [...frameCameraBoxes(bundle, s, { ...vis, gts: [] }), ...ssScene.cam] : frameCameraBoxes(bundle, s, vis);
+    if (stage.on) stage.camId = ss.stageCamera(frameCams, primaryCamId());
     cams.forEach((cv, k) => {
       const cam = frameCams[k];
+      if (!stage.camShown(cam.id)) return;
       cv.setView(camView());
       cv.setCamera(cam, ctx.client.artifactUrl(bundle.run, cam.image));
-      const lay = activeSensors().filter((sid) => onImage(sid)).map((sid) => {
+      const quiet = stage.on && ss.pointColors(null);              // the image stays clear: only the points inside the selected box
+      const lay = activeSensors().filter((sid) => onImage(sid) && !quiet).map((sid) => {
         const cl = /** @type {Cloud} */ (clouds.get(sid));
         const L = /** @type {any} */ (layerOf(sid));
         return { sensor: sid, xs: cl.cols.x, ys: cl.cols.y, zs: cl.cols.z, mask: L.mask, colors: L.colors, size: Math.max(1, sensorSize(sid) - 1) };
@@ -862,6 +844,7 @@ export function mount(root, ctx) {
       if (qOverlay && qOverlay.slots.length && settings.get('camera.overlay.queries', true) !== false) {
         lay.push({ sensor: 'queries', xs: qOverlay.xs, ys: qOverlay.ys, zs: qOverlay.zs, mask: qOverlay.mask, colors: qOverlay.colors, size: 5 });
       }
+      for (const L of ssInside) if (onImage(L.from)) lay.push({ sensor: L.sensor, xs: L.xs, ys: L.ys, zs: L.zs, mask: L.mask, colors: L.colors, size: L.extra });
       cv.setContent(/** @type {any} */ (lay), boxes, selPoint || querySel());
     });
     if (ts.camFocus && !frameCams.some((/** @type {any} */ c) => c.id === ts.camFocus)) ts.camFocus = null;
@@ -918,9 +901,13 @@ export function mount(root, ctx) {
     return Array.from(set);
   }
 
+  /** Shown in the stage only with "More controls". @param {HTMLElement} el */
+  const adv = (el) => { el.classList.add('adv'); return el; };
+
   function renderToolbar() {
     clear(toolbar);
-    toolbar.append(h('span', { class: 'player-title' }, labelText('player', 'Sensor Player')), decBadge, health.chip);
+    toolbar.append(h('span', { class: 'player-title' }, labelText('player', 'Sensor Player')), ss.chip, decBadge, health.chip);
+    adv(health.chip);
     if (!meta) return;
     const pal = palette();
     for (const s of pointSensors()) {
@@ -936,7 +923,7 @@ export function mount(root, ctx) {
       if (ts.enabled[sid] === false) continue;
       const cl = /** @type {Cloud} */ (clouds.get(sid));
       const cur = layerOf(sid)?.field || '';
-      toolbar.append(h('label', { class: 'field', title: `Colour ${sid} points by any raw or derived field` }, h('span', { class: 'fb-label' }, `${sid} colour`),
+      toolbar.append(h('label', { class: 'field adv', title: `Colour ${sid} points by any raw or derived field` }, h('span', { class: 'fb-label' }, `${sid} colour`),
         selectEl((cl.header.available || cl.header.columns).filter((n) => n !== 'x' && n !== 'y').map((n) => ({ value: n, label: n })), cur, (v) => {
           ts.colorBy[sid] = v; delete ts.colorRange[sid]; invalidateLayers();
           if (v in cl.cols) { renderAll(); bev.requestDraw(); } else ensureColumns();
@@ -944,17 +931,19 @@ export function mount(root, ctx) {
     }
     const cols = allColumns();
     toolbar.append(
-      h('label', { class: 'field', title: 'Point size by field (larger = higher value)' }, h('span', { class: 'fb-label' }, 'size by'),
+      h('label', { class: 'field adv', title: 'Point size by field (larger = higher value)' }, h('span', { class: 'fb-label' }, 'size by'),
         selectEl([{ value: 'none', label: 'none' }, ...cols.filter((n) => !isCategorical(n)).map((n) => ({ value: n, label: n }))], ts.sizeBy, (v) => { ts.sizeBy = v; invalidateLayers(); ensureColumns(); })),
-      h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'px'),
+      h('label', { class: 'field adv' }, h('span', { class: 'fb-label' }, 'px'),
         selectEl(['1', '2', '3', '4'].map((v) => ({ value: v, label: v })), String(ts.pointSize), (v) => { ts.pointSize = Number(v); invalidateLayers(); renderAll(); bev.requestDraw(); })),
       segmented([{ value: 'both', label: 'BEV + 3D' }, { value: 'bev', label: 'BEV' }, { value: '3d', label: '3D' }], ts.view, (v) => { ts.view = v; renderAll(); }, 'Views'),
-      h('span', { class: 'fb-label', title: 'Query slots on the sensor data: reference points (or, with the Queries tab position "centre @ layer" and mode "Queries filter", the predicted centres) in BEV, 3D and the camera images, coloured by slot group. Click one to select it in every tab.' }, 'queries'),
-      segmented(OVERLAY_MODES.map((m) => ({ value: m.value, label: m.label, title: m.title })), ts.queries, (v) => { ts.queries = v; setQueryMode(); }, 'Query overlay'),
-      h('label', { class: 'field', title: 'Show the camera images (what is drawn on them: the camera bar below the views)' }, h('input', { type: 'checkbox', checked: ts.cams, onchange: (/** @type {Event} */ e) => { ts.cams = /** @type {HTMLInputElement} */ (e.target).checked; refreshViews(); } }), h('span', null, labelText('cameras', 'cameras'))),
-      segmented([{ value: 'native', label: 'native' }, { value: 'rectified', label: 'rectified' }], String(settings.get('camera.view', 'native')),
-        (v) => { settings.put({ 'camera.view': v }).catch((err) => ctx.bus.emit('toast', { kind: 'error', message: `camera.view: ${err.message}` })); }, 'Camera view: native cylinder image or rectified virtual pinhole'),
+      h('span', { class: 'fb-label adv', title: 'Query slots on the sensor data: reference points (or, with the Queries tab position "centre @ layer" and mode "Queries filter", the predicted centres) in BEV, 3D and the camera images, coloured by slot group. Click one to select it in every tab.' }, 'queries'),
+      adv(segmented(OVERLAY_MODES.map((m) => ({ value: m.value, label: m.label, title: m.title })), ts.queries, (v) => { ts.queries = v; setQueryMode(); }, 'Query overlay')),
+      h('label', { class: 'field adv', title: 'Show the camera images (what is drawn on them: the camera bar below the views)' }, h('input', { type: 'checkbox', checked: ts.cams, onchange: (/** @type {Event} */ e) => { ts.cams = /** @type {HTMLInputElement} */ (e.target).checked; refreshViews(); } }), h('span', null, labelText('cameras', 'cameras'))),
+      adv(segmented([{ value: 'native', label: 'native' }, { value: 'rectified', label: 'rectified' }], String(settings.get('camera.view', 'native')),
+        (v) => { settings.put({ 'camera.view': v }).catch((err) => ctx.bus.emit('toast', { kind: 'error', message: `camera.view: ${err.message}` })); }, 'Camera view: native cylinder image or rectified virtual pinhole')),
       h('span', { class: 'spacer' }),
+      stage.on ? ss.tableButton : '',
+      stage.on ? h('button', { class: `btn btn-ghost${ts.showControls ? ' active' : ''}`, 'aria-pressed': String(!!ts.showControls), title: 'Point colours, sizes, filters, queries, camera view', onclick: () => { ts.showControls = !ts.showControls; tab.classList.toggle('show-controls', ts.showControls); renderToolbar(); } }, 'More controls') : '',
       h('button', { class: 'btn btn-ghost', title: 'Fit BEV (range: setting player.bev_range_m); also leaves a focused box', onclick: () => fp.fit() }, labelText('fit', 'Fit')),
       h('button', { class: 'btn btn-ghost', title: 'Reset the 3D camera', onclick: () => orbit.reset() }, 'Reset 3D'),
       fp.focusBar,
@@ -1285,12 +1274,14 @@ export function mount(root, ctx) {
     if (!bundle) return;
     refreshViews();
     const s = ctx.store.getState();
-    if (s.selectedGt !== null || s.selectedDet !== null || s.selectedTrack !== null) { selPoint = null; loadBoxInspector(); }
-    else if (!selPoint) renderSideDefault();
-    loadBoxes();
+    if (s.selectedGt !== null || s.selectedDet !== null || s.selectedTrack !== null) selPoint = null;
+    loadSide();
+    ss.sync();
+    stage.showSelected();
+    if (!stage.belowOff()) loadBoxes();
     fp.sync();
   }, (s) => [s.selectedDet, s.selectedGt, s.selectedTrack]));
-  disposers.push(ctx.store.subscribe(() => { if (bundle) { refreshViews(); bev.requestDraw(); fp.refreshFp(); } }, (s) => [s.filters.showGt, s.filters.showDet, s.filters.minScore, s.filters.classes, s.filters.statuses]));
+  disposers.push(ctx.store.subscribe(() => { if (bundle) { refreshViews(); bev.requestDraw(); fp.refreshFp(); ss.refreshBar(); } }, (s) => [s.filters.showGt, s.filters.showDet, s.filters.minScore, s.filters.classes, s.filters.statuses, s.filters.maxRange, s.filters.search]));
   disposers.push(ctx.store.subscribe(() => { if (bundle && ts.queries !== 'off') { refreshViews(); bev.requestDraw(); } }, (s) => [s.selectedQuery, s.layer]));
 
   renderToolbar();

@@ -1,0 +1,15 @@
+[plugin]
+id = "task.sensor_state"
+kind = "task"
+version = "1.0.0"
+api = ">=1,<2"
+description = "Sensor state: stored object facts for the Sensor Player (box colours, facts, table) and, with an integration, the original dataset as a read-only run (off by default)"
+
+[provides]
+settings = ["gtdebug_backend.sensor_state_view.settings:SETTINGS"]
+
+[provides.data]
+runs = "gtdebug_backend.sensor_state_view.runs"
+
+[provides.routes]
+sensor_state = "gtdebug_backend.ext.sensor_state"

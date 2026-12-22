@@ -55,13 +55,14 @@ LAYER: dict[str, str] = {
     "jobs": "kernel", "codeversion": "kernel", "workspace": "kernel", "writer": "kernel", "startup": "kernel", "perf": "kernel",
     "recorder": "kernel", "layouts": "kernel", "plugins": "kernel", "solutions": "kernel", "procrun": "kernel",
     # data: the bundle store and what builds directly on it
-    "store": "data", "bundle": "data", "multiroot_store": "data", "storage": "data", "sessions": "data", "lineage": "data", "patches": "data",
+    "store": "data", "store_virtual": "data", "bundle": "data", "multiroot_store": "data", "storage": "data", "sessions": "data", "lineage": "data", "patches": "data",
     "parallel": "data",
     # feature: domain analyses, sensors, model family, integration-specific features
     "profile": "feature", "fov": "feature", "geometry": "feature", "matching": "feature", "hypotheses": "feature",
     "analysis": "feature", "summary": "feature", "compare": "feature", "tracks": "feature", "explain": "feature",
     "evidence": "feature", "studies": "feature", "sensors": "feature", "diagnostics": "feature",
     "radar_scans": "feature", "radar_attrs": "feature", "featuremaps": "feature", "negative_effects": "feature", "run_diff": "feature",
+    "sensor_state_view": "feature",
     "det3d_common": "feature", "det3d_jobs": "feature", "det3d_track_history": "feature",
     "aeb": "feature", "refpoints": "feature", "trainprobe": "feature", "training_logs": "feature",
     "live": "feature", "integ_ref": "feature", "launcher": "feature", "launcher_browse": "feature",
@@ -83,6 +84,7 @@ GROUP: dict[str, str] = {
     **dict.fromkeys(("namespaces", "namespaces.det3d", "namespaces.sq"), "det3d"),
     "namespaces.sensors": "sensors",
     "aeb": "aeb",
+    "sensor_state_view": "sensor_state",   # the optional Sensor state plug-in (task.sensor_state): needs the api and the kernel only
     "diagnostics": "diagnostics",
     "integ_ref": "integ_ref",   # the reference integration: its own group, it may use the sensors group (radar filter rules)
     **dict.fromkeys(("launcher", "launcher_browse", "launcher_memory", "replay_presets",
@@ -95,6 +97,7 @@ GROUP_REQUIRES: dict[str, set[str]] = {
     "det3d": {"camera", "sensors"},
     "aeb": {"det3d", "camera"},
     "diagnostics": {"det3d", "sensors", "camera"},
+    "sensor_state": set(),
     "integ": set(),
     "integ_ref": {"integ", "sensors"},
 }

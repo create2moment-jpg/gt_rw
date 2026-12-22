@@ -38,7 +38,7 @@ plugins.disabled = ["integ.training"]
 
 | Place | For |
 |---|---|
-| `solutions/*.toml` | shipped with this repository (example: `sparse_detection.toml`) |
+| `solutions/*.toml` | shipped with this repository (examples: `sparse_detection.toml`; `player.toml`, the Sensor Player on its own: [sensor_state.md](sensor_state.md)) |
 | `<plugin package>/solutions/*.toml` | shipped by an installed or local plugin, e.g. a private integration |
 | `solutions/` next to your settings file | yours |
 

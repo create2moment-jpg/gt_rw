@@ -11,6 +11,7 @@ import { orbitProjector, nearestScreenPoint } from '../../tabs/ext/player_logic.
 import { PointSplatter } from './pointSplat.js';
 import { GLPoints, orbitGLView } from './glPoints.js';
 import { drawEgoOrbit, egoOptions, onEgoOptions } from '../egoModel.js';
+import { Tags, hull, pickHull, tracePath } from './boxDraw.js';
 
 /**
  * @typedef {Object} OrbitLayer
@@ -25,14 +26,18 @@ import { drawEgoOrbit, egoOptions, onEgoOptions } from '../egoModel.js';
  * @typedef {Object} OrbitBox
  * @property {ArrayLike<number>} center @property {ArrayLike<number>} size @property {number} yaw
  * @property {string} color @property {boolean} [selected] @property {number[]} [dash] @property {any} [pick]
+ * @property {number} [width] line width @property {string} [fill] colour of the body and of the front side (shows the heading)
+ * @property {boolean} [halo] selected: keep the own colour and put a light halo around it @property {string} [tag] short text above the box
  */
+/** Band on the ground: two edges with the same number of points. @typedef {{left: [number, number][], right: [number, number][], fill: string, edge?: string, dash?: number[]}} OrbitBand */
+/** @typedef {{points: number[][], color: string, width?: number, dash?: number[]}} OrbitLine */
 
 const DEFAULT_CAM = { yaw: Math.PI + 0.35, pitch: 0.45, dist: 70, target: /** @type {[number, number, number]} */ ([25, 0, 0]), fov: 50 };
 
 export class OrbitView {
   /**
    * @param {HTMLElement} parent
-   * @param {{onPick?: (pick: any) => void}} [opts]
+   * @param {{onPick?: (pick: any) => void, boxesFirst?: () => boolean}} [opts]  boxesFirst: a click inside a box picks the box, not a point in it
    */
   constructor(parent, opts = {}) {
     this.opts = opts;
@@ -52,7 +57,11 @@ export class OrbitView {
     this.selected = null;
     /** @type {Map<string, {sx: Float32Array, sy: Float32Array, vis: Uint8Array, dep: Float32Array}>} */
     this.screen = new Map();
-    /** @type {Array<{x: number, y: number, pick: any}>} */
+    /** @type {OrbitBand[]} */
+    this.bands = [];
+    /** @type {OrbitLine[]} */
+    this.lines = [];
+    /** @type {Array<{x: number, y: number, pick: any, hull: [number, number][]}>} */
     this.boxPicks = [];
     this.splat = new PointSplatter();
     this.width = 0;
@@ -66,8 +75,10 @@ export class OrbitView {
     this._resize();
   }
 
-  /** @param {{layers: OrbitLayer[], boxes: OrbitBox[], selected?: {sensor: string, i: number} | null}} s */
+  /** @param {{layers: OrbitLayer[], boxes: OrbitBox[], selected?: {sensor: string, i: number} | null, bands?: OrbitBand[], lines?: OrbitLine[]}} s */
   setScene(s) {
+    this.bands = s.bands || [];
+    this.lines = s.lines || [];
     this.layers = s.layers;
     this.boxes = s.boxes;
     this.selected = s.selected || null;
@@ -200,6 +211,10 @@ export class OrbitView {
 
   _click(x, y) {
     if (!this.opts.onPick) return;
+    if (this.opts.boxesFirst && this.opts.boxesFirst()) {
+      const hit = pickHull(this.boxPicks, x, y);
+      if (hit) { this.opts.onPick(hit); return; }
+    }
     this._screen();
     const d = this.dpr;
     let best = null;
@@ -240,6 +255,7 @@ export class OrbitView {
       this._seg(ctx, P, [tx - R, ty + k, 0], [tx + R, ty + k, 0]);
     }
     ctx.stroke();
+    for (const g of this.bands) this._band(ctx, P, g);
     // ego vehicle (a dot at small sizes); the points and boxes below draw over it
     const ego = drawEgoOrbit(ctx, P, pal, egoOptions());
     const occ = ego ? ego.occ : null;
@@ -260,18 +276,56 @@ export class OrbitView {
     }
     // boxes
     this.boxPicks = [];
-    for (const b of this.boxes) {
+    const tags = new Tags(ctx, W, H);
+    /** @type {Array<() => void>} */
+    const later = [];
+    const depth = (/** @type {OrbitBox} */ b) => Math.hypot(b.center[0] - P.eye[0], b.center[1] - P.eye[1]);
+    const order = this.boxes.some((b) => b.fill) ? this.boxes.slice().sort((a, b) => depth(b) - depth(a)) : this.boxes;    // filled bodies: far ones first
+    for (const b of order) {
       const cs = boxCorners3d(b.center, b.size, b.yaw);
-      ctx.strokeStyle = b.selected ? pal.select : b.color;
-      ctx.lineWidth = b.selected ? 2.2 : 1.2;
+      const ps = cs.map((c) => P.project(c[0], c[1], c[2]));
+      const outline = ps.every(Boolean) ? hull(ps.map((p) => /** @type {[number, number]} */ ([/** @type {any} */ (p)[0], /** @type {any} */ (p)[1]]))) : [];
+      if (b.fill && outline.length) {
+        ctx.fillStyle = withAlpha(b.fill, b.selected ? 0.24 : 0.12);
+        tracePath(ctx, outline);
+        ctx.fill();
+        const front = [0, 3, 7, 4].map((i) => /** @type {[number, number]} */ ([/** @type {any} */ (ps[i])[0], /** @type {any} */ (ps[i])[1]]));
+        ctx.fillStyle = withAlpha(b.fill, b.selected ? 0.5 : 0.32);
+        tracePath(ctx, front);
+        ctx.fill();
+      }
+      const width = b.width ?? 1.2;
+      const edges = () => { ctx.beginPath(); for (const [a, c] of BOX_EDGES) this._seg(ctx, P, cs[a], cs[c]); ctx.stroke(); };
+      if (b.selected && b.halo) {
+        ctx.strokeStyle = withAlpha(pal.hover, 0.9);
+        ctx.lineWidth = width + 3.4;
+        edges();
+        ctx.strokeStyle = pal.bg;
+        ctx.lineWidth = width + 1.6;
+        edges();
+      }
+      ctx.strokeStyle = b.selected && !b.halo ? pal.select : b.color;
+      ctx.lineWidth = b.selected ? width + 1 : width;
       ctx.setLineDash(b.dash || []);
-      ctx.beginPath();
-      for (const [a, c] of BOX_EDGES) this._seg(ctx, P, cs[a], cs[c]);
-      ctx.stroke();
+      edges();
       ctx.setLineDash([]);
       const pc = P.project(b.center[0], b.center[1], b.center[2]);
-      if (pc && b.pick !== undefined) this.boxPicks.push({ x: pc[0], y: pc[1], pick: b.pick });
+      if (pc && b.pick !== undefined) this.boxPicks.push({ x: pc[0], y: pc[1], pick: b.pick, hull: outline });
+      if (b.tag && outline.length) {
+        const top = Math.min(...outline.map((p) => p[1])), mid = outline.reduce((a, p) => a + p[0], 0) / outline.length, tag = b.tag;
+        if (mid > 0 && mid < W && top > -20 && top < H) later.push(() => tags.draw(mid, top - 5, tag, b.color));
+      }
     }
+    for (const l of this.lines) {
+      ctx.strokeStyle = l.color;
+      ctx.lineWidth = l.width ?? 1.2;
+      ctx.setLineDash(l.dash || []);
+      ctx.beginPath();
+      for (let i = 0; i + 1 < l.points.length; i++) this._seg(ctx, P, l.points[i], l.points[i + 1]);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    later.forEach((f) => f());
     // selected point
     if (this.selected) {
       const L = this.layers.find((x) => x.sensor === this.selected?.sensor);
@@ -285,9 +339,31 @@ export class OrbitView {
         ctx.stroke();
       }
     }
+    if (this.opts.boxesFirst && this.opts.boxesFirst()) return;
     ctx.fillStyle = withAlpha(pal.textDim, 0.9);
     ctx.font = '10px var(--font-mono, monospace)';
     ctx.fillText(`yaw ${(this.cam.yaw * 180 / Math.PI).toFixed(0)}° pitch ${(this.cam.pitch * 180 / Math.PI).toFixed(0)}° dist ${this.cam.dist.toFixed(0)} m`, 6, H - 6);
+  }
+
+  /** A band on the ground, piece by piece (a piece behind the eye is left out). @param {CanvasRenderingContext2D} ctx @param {ReturnType<typeof orbitProjector>} P @param {OrbitBand} g */
+  _band(ctx, P, g) {
+    const l = g.left.map((p) => P.project(p[0], p[1], 0.02)), r = g.right.map((p) => P.project(p[0], p[1], 0.02));
+    ctx.fillStyle = g.fill;
+    ctx.beginPath();
+    for (let i = 0; i + 1 < l.length; i++) {
+      const q = [l[i], l[i + 1], r[i + 1], r[i]];
+      if (!q.every(Boolean)) continue;
+      q.forEach((p, k) => { const [x, y] = /** @type {number[]} */ (p); if (k) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+    }
+    ctx.fill();
+    if (!g.edge) return;
+    ctx.strokeStyle = g.edge;
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash(g.dash || []);
+    ctx.beginPath();
+    for (const e of [g.left, g.right]) for (let i = 0; i + 1 < e.length; i++) this._seg(ctx, P, [e[i][0], e[i][1], 0.02], [e[i + 1][0], e[i + 1][1], 0.02]);
+    ctx.stroke();
+    ctx.setLineDash([]);
   }
 
   /**

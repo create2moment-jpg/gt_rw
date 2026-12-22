@@ -183,7 +183,10 @@ async function boot() {
   }
 
   const explicitTab = /^#\/[a-z]/.test(location.hash);   // the URL names a tab: the layout start tab is not used
-  startRouter(store, { validTabs: routableTabs(), defaultTab: layoutMgr ? layoutMgr.startTab(DEFAULT_TAB) : DEFAULT_TAB });
+  // One purpose (a solution sets ui.single_tab, e.g. the standalone Sensor Player): that tab without the sidebar, settings behind a gear
+  const single = TAB_IDS.includes(String(settings.get('ui.single_tab', ''))) ? String(settings.get('ui.single_tab', '')) : '';
+  document.documentElement.toggleAttribute('data-single-tab', !!single);
+  startRouter(store, { validTabs: routableTabs(), defaultTab: single || (layoutMgr ? layoutMgr.startTab(DEFAULT_TAB) : DEFAULT_TAB) });
 
   // ---------------- top bar ----------------
   const topbar = $('topbar');
@@ -203,7 +206,7 @@ async function boot() {
   const layerSeg = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Decoder layer ([ ])' });
   const scoreInput = /** @type {HTMLInputElement} */ (h('input', { type: 'number', class: 'num', min: '0', max: '1', step: '0.05', style: 'width:58px', 'aria-label': 'Score threshold', title: 'score_thr: analysis threshold sent to the backend' }));
   const distInput = /** @type {HTMLInputElement} */ (h('input', { type: 'number', class: 'num', min: '0.1', max: '10', step: '0.5', style: 'width:52px', 'aria-label': 'Distance threshold', title: 'dist_thr: centre-distance matching threshold (m)' }));
-  const cfgChip = h('span', { class: 'cfg-chip', title: 'config_name · task_id of run A' }, '');
+  const cfgChip = h('span', { class: 'cfg-chip needs-model', title: 'config_name · task_id of run A' }, '');
   const modeBadge = client.mode === 'mock' ? badge('MOCK', 'warn', 'Synthetic data generated in the browser') : badge('API', 'tp', `Backend ${client.base || location.origin} ${client.health && client.health.version ? 'v' + client.health.version : ''}`);
   const themeBtn = h('button', { class: 'btn btn-icon', title: 'Toggle theme (t)', 'aria-label': 'Toggle theme' }, '◐');
   const camDockBtn = h('button', { class: 'btn btn-icon', title: 'Camera dock: FC1 image of the current frame on every tab (c)', 'aria-label': 'Toggle camera dock' }, '📷');
@@ -230,11 +233,11 @@ async function boot() {
   const shaCopyBtn = h('button', { class: 'btn btn-icon seq-sha', hidden: true, 'data-role': 'copy-split-sha', onclick: () => { copySeq('sha'); } }, 'SHA');
 
   topbar.append(
-    h('div', { class: 'brand', title: 'GT Observability Workbench' }, h('span', { class: 'brand-mark' }, 'GT'), h('span', { class: 'brand-name' }, 'Observability Workbench')),
+    h('div', { class: 'brand', title: 'GT Observability Workbench' }, h('span', { class: 'brand-mark' }, 'GT'), h('span', { class: 'brand-name' }, single ? tabDef(single).label : 'Observability Workbench')),
     healthSlot,
     h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'run'), runSel),
     cfgChip,
-    h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'B'), runBSel),
+    h('label', { class: 'field needs-model' }, h('span', { class: 'fb-label' }, 'B'), runBSel),
     h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'seq'), seqSel),
     h('span', { class: 'seq-nav' },
       btn('‹', 'Previous sequence', () => stepSeq(-1)),
@@ -249,9 +252,9 @@ async function boot() {
       btn('▶▏', 'Next frame (→)', () => step(1)),
       btn('⏭', 'Last frame (End)', () => stepTo('last')),
       slider, frameInput, frameInfo, playInfo),
-    h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'layer'), layerSeg),
-    h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'score≥'), scoreInput),
-    h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'dist<'), distInput),
+    h('label', { class: 'field needs-model' }, h('span', { class: 'fb-label' }, 'layer'), layerSeg),
+    h('label', { class: 'field needs-model' }, h('span', { class: 'fb-label' }, 'score≥'), scoreInput),
+    h('label', { class: 'field needs-model' }, h('span', { class: 'fb-label' }, 'dist<'), distInput),
     h('span', { class: 'spacer' }),
   );
   if (layoutMgr) { try { topbar.append(layoutMgr.switcher()); } catch (err) { console.error('layout switcher failed', err); } }
@@ -261,7 +264,8 @@ async function boot() {
       onclick: (/** @type {Event} */ ev) => { if (gadgets.hasRail()) gadgets.openMenu(/** @type {HTMLElement} */ (ev.currentTarget)); else bus.emit('toast', { message: 'This tab has no gadget rail.' }); } }, '▤+'));
   }
   topbar.append(
-    meterBox, updateBtn, modeBadge, camDockBtn, reloadBtn, themeBtn, helpBtn,
+    ...(single ? [] : [meterBox, updateBtn]), ...(single && client.mode === 'api' ? [h('span', { hidden: true }, modeBadge)] : [modeBadge]), ...(single ? [] : [camDockBtn]), reloadBtn, themeBtn, helpBtn,
+    ...(single ? [h('button', { class: 'btn btn-icon', title: 'Settings (again: back)', 'aria-label': 'Settings', onclick: () => store.set({ tab: store.getState().tab === 'settings' ? single : 'settings' }) }, '⚙')] : []),
   );
   const progressBar = new ProgressBar(topbar, { bus, store, before: modeBadge, enabled: () => settings.get('appearance.progress_bar', true) !== false });
   void progressBar;
@@ -273,6 +277,8 @@ async function boot() {
   let manifest = null;
   let runBDefaulted = false;
   const frames = () => frameList(manifest, store.getState().seq);
+  /** The run on screen is original sensor data read on demand: no model output, nothing to summarise. */
+  const isOriginal = () => !!(manifest && manifest.source && manifest.source.kind === 'original');
 
   /** @param {number} delta */
   const step = (delta) => {
@@ -352,6 +358,7 @@ async function boot() {
     const s = store.getState();
     const runOpts = runs.map((r) => {
       const cfg = configLabel(r) || configLabel(profiles.get(r.run_id) || {});
+      if (r.source_kind === 'original') return { value: r.run_id, label: `Original data · ${r.run_id.replace(/^original\./, '')} (read only)` };
       return { value: r.run_id, label: r.error ? `${r.run_id} (invalid manifest)` : (cfg ? `${r.run_id} — ${cfg}` : r.run_id) + radarKLabel(r), disabled: !!r.error };
     });
     fillSelect(runSel, runOpts.length ? runOpts : [{ value: '', label: 'no runs' }], s.run);
@@ -388,6 +395,7 @@ async function boot() {
     // config_name · task_id of run A, warning when run B is a different config.
     const pa = s.run ? profiles.get(s.run) || null : null;
     const pb = s.runB ? profiles.get(s.runB) || null : null;
+    document.documentElement.toggleAttribute('data-no-model', isOriginal());     // no layers, scores or second run to compare
     const label = pa ? configLabel(pa) : '';
     const differs = !!(pa && pb && !sameConfig(pa, pb));
     cfgChip.textContent = label ? (differs ? `⚠ ${label}` : label) : '';
@@ -602,7 +610,7 @@ async function boot() {
   let camDock = null;
   try {
     const appEl = document.querySelector('.app');
-    if (appEl) camDock = mountCameraDock(/** @type {HTMLElement} */ (appEl), ctx);
+    if (appEl && !single) camDock = mountCameraDock(/** @type {HTMLElement} */ (appEl), ctx);
   } catch (err) { console.error('camera dock failed to start', err); }
   // lit only while the dock is on screen (it is hidden on some tabs even when enabled)
   const syncCamBtn = (/** @type {boolean} */ shown) => { camDockBtn.classList.toggle('on', shown); camDockBtn.setAttribute('aria-pressed', String(shown)); };
@@ -633,8 +641,9 @@ async function boot() {
   let markCtl = null;
   const loadMarkers = debounce(async () => {
     const s = store.getState();
+    if (isOriginal()) worst = [];
     drawMarkers();
-    if (!s.run) return;
+    if (!s.run || isOriginal()) return;
     if (markCtl) markCtl.abort();
     markCtl = new AbortController();
     try {
@@ -752,6 +761,7 @@ async function boot() {
       const cur = store.getState();
       if (!cur.playing) break;
       if (cur.run !== run || cur.seq !== seq) { store.set({ playing: false }); break; }   // nothing plays the new sequence: show it as paused
+      if (cur.frame !== s.frame) { slotStart = performance.now(); continue; }              // a seek during the wait: go on from the new frame, not back to the old one
       const late = interval > 0 && wait < -Math.max(30, interval * 0.1);   // 'max' has no slot to miss
       slotStart = performance.now();
       store.set({ frame: next });

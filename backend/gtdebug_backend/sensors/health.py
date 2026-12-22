@@ -30,6 +30,7 @@ from typing import Any
 from ..plugins.source_props import source_props
 from ..resources import persist as PS
 from ..store import LRU, SHARED_RUN_CACHES, NotFound, Run, SchemaError, safe_join
+from ..store_virtual import VirtualRun
 from . import vec
 from .calibration import calibration_problems as basic_calibration_problems
 from .calibration import principal_ray
@@ -164,6 +165,16 @@ def image_info(path: str) -> dict:
     except OSError as e:
         out["error"] = f"unreadable: {e}"
         return out
+    return _image_header(out, head, tail)
+
+
+def image_info_bytes(data: bytes) -> dict:
+    """:func:`image_info` for an image that is no file (a run read from the original data)."""
+    out = {"exists": True, "bytes": len(data), "format": None, "width": None, "height": None, "complete": False, "error": None}
+    return _image_header(out, data[:1 << 16], data[-64:])
+
+
+def _image_header(out: dict, head: bytes, tail: bytes) -> dict:
     if head.startswith(b"\x89PNG\r\n\x1a\n") and len(head) >= 24 and head[12:16] == b"IHDR":
         out["format"] = "png"
         out["width"], out["height"] = struct.unpack(">II", head[16:24])
@@ -442,7 +453,7 @@ def _measure(run: Run, seq: str, index: int) -> dict:
             e["image"] = rel if isinstance(rel, str) else None
             if e["image"]:
                 try:
-                    e["file"] = image_info(safe_join(run.path, e["image"]))
+                    e["file"] = image_info_bytes(run.artifact(e["image"])[0]) if isinstance(run, VirtualRun) else image_info(safe_join(run.path, e["image"]))
                 except Exception as ex:
                     e["file"] = {"exists": False, "error": f"illegal path: {ex}"}
             probs = calibration_problems(cam)
@@ -500,7 +511,7 @@ def measure_frame(run: Run, seq: str, index: int) -> dict:
     if rk in RAW_CACHE:
         PS.ram_hit(f"health {seq}#{index}")
     return RAW_CACHE.get(rk, lambda: PS.through_json(P_HEALTH, key, lambda: _measure(run, seq, index),
-                                                     runs=[run.key], desc=f"health {seq}#{index}")[0])
+                                                     runs=[run.key], desc=f"health {seq}#{index}", disk=not run.virtual)[0])
 
 
 # ================================================================================================ baseline

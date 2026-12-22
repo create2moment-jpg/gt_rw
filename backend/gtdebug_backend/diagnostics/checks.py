@@ -161,6 +161,10 @@ def run_checks(app: Any) -> tuple[list[dict], list[Any]]:
         except StoreError as e:
             out.append(check(f"runs.{rid}", "runs", f"Run {rid}", FAIL, e.message))
             continue
+        if run.virtual:      # no files of its own to check; its source is checked when it is opened
+            out.append(check(f"runs.{rid}", "runs", f"Run {rid}", OK, f"original data, read on demand: {r.get('num_frames')} frames in "
+                             f"{r.get('num_sequences')} recordings"))
+            continue
         ok_runs.append(run)
         ver = str(r.get("schema_version") or "")
         problems = []

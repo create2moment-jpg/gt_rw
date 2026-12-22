@@ -9,6 +9,7 @@ import { h, rafCoalesce, clamp } from '../core/util.js';
 import { boxCornersBev, pointInBox } from '../core/geometry.js';
 import { palette, withAlpha } from '../core/colors.js';
 import { drawEgoBev, egoOptions, onEgoOptions } from './egoModel.js';
+import { Tags } from './ext/boxDraw.js';
 
 /**
  * @typedef {Object} BevBox
@@ -26,6 +27,15 @@ import { drawEgoBev, egoOptions, onEgoOptions } from './egoModel.js';
  * @property {number} [alpha]
  * @property {any} [pick]      payload passed to onPick/tooltip; omit to make the item non-pickable
  * @property {number} [priority] higher wins when several items are under the cursor
+ * @property {boolean} [halo]   selected: keep the own colour and put a light halo around it (default: the selection colour)
+ * @property {string} [tag]     short text on a plate above the box, drawn over everything
+ * @property {boolean} [top]    draw above the overlay (the points)
+ */
+/**
+ * @typedef {Object} BevArea
+ * @property {'area'} kind closed ground area, e.g. a band
+ * @property {Array<ArrayLike<number>>} points
+ * @property {string} fill
  */
 /**
  * @typedef {Object} BevPoint
@@ -51,6 +61,7 @@ import { drawEgoBev, egoOptions, onEgoOptions } from './egoModel.js';
  * @property {number[]} [dash]
  * @property {number} [alpha]
  * @property {boolean} [arrow]
+ * @property {boolean} [top]    draw above the overlay (the points)
  */
 /**
  * @typedef {Object} BevText
@@ -60,8 +71,10 @@ import { drawEgoBev, egoOptions, onEgoOptions } from './egoModel.js';
  * @property {string} text
  * @property {string} [color]
  * @property {CanvasTextAlign} [align]
+ * @property {boolean} [top]    draw above the overlay (the points)
+ * @property {boolean} [reserve]    the box tags keep clear of this text
  */
-/** @typedef {BevBox | BevPoint | BevLine | BevText} BevItem */
+/** @typedef {BevBox | BevPoint | BevLine | BevText | BevArea} BevItem */
 /** @typedef {{cx: number, cy: number, scale: number}} BevView */
 /**
  * @typedef {Object} BevOptions
@@ -396,9 +409,38 @@ export class BevCanvas {
       ctx.restore();
     }
     this._drawGrid(ctx, pal);
+    this._drawItems(ctx, pal, false);
+    if (this.opts.overlay) {
+      ctx.save();
+      this.opts.overlay(ctx, this);
+      ctx.restore();
+    }
+    this._drawItems(ctx, pal, true);
+    const tags = new Tags(ctx, W, H);
+    for (const it of this.items) {
+      if (it.kind !== 'text' || !it.reserve) continue;
+      const [sx, sy] = this.w2s(it.x, it.y);
+      ctx.save();
+      ctx.font = '11px var(--font-mono, monospace)';
+      const w = Math.ceil(ctx.measureText(it.text).width);
+      ctx.restore();
+      tags.used.push({ x: it.align === 'right' ? sx - w : it.align === 'center' ? sx - w / 2 : sx, y: sy - 11, w, h: 14 });
+    }
+    for (const it of this.items) {
+      if (it.kind !== 'box' || !it.tag) continue;
+      const ys = boxCornersBev(it.center, it.size, it.yaw).map(([x, y]) => this.w2s(x, y));
+      const [cx] = this.w2s(it.center[0], it.center[1]);
+      if (cx > -40 && cx < W + 40) tags.draw(cx, Math.min(...ys.map((p) => p[1])) - 5, it.tag, it.stroke || pal.text);
+    }
+  }
+
+  /** @param {CanvasRenderingContext2D} ctx @param {import('../core/colors.js').Palette} pal @param {boolean} top the items above the overlay, else the others */
+  _drawItems(ctx, pal, top) {
+    const W = this.width, H = this.height;
     const b = this.bounds();
     const margin = 2;
     for (const it of this.items) {
+      if (!!(/** @type {any} */ (it).top) !== top) continue;
       if (it.kind === 'box') {
         const r = Math.hypot(it.size[0], it.size[1]) / 2 + margin;
         if (it.center[0] + r < b.xmin || it.center[0] - r > b.xmax || it.center[1] + r < b.ymin || it.center[1] - r > b.ymax) continue;
@@ -415,12 +457,13 @@ export class BevCanvas {
         ctx.font = '11px var(--font-mono, monospace)';
         ctx.textAlign = it.align || 'left';
         ctx.fillText(it.text, sx, sy);
+      } else if (it.kind === 'area') {
+        ctx.fillStyle = it.fill;
+        ctx.beginPath();
+        it.points.forEach((p, i) => { const [sx, sy] = this.w2s(p[0], p[1]); if (i) ctx.lineTo(sx, sy); else ctx.moveTo(sx, sy); });
+        ctx.closePath();
+        ctx.fill();
       }
-    }
-    if (this.opts.overlay) {
-      ctx.save();
-      this.opts.overlay(ctx, this);
-      ctx.restore();
     }
   }
 
@@ -490,12 +533,17 @@ export class BevCanvas {
     }
     if (it.selected) {
       ctx.lineWidth = (it.width ?? 1.5) + 4;
-      ctx.strokeStyle = withAlpha(pal.select, 0.45);
+      ctx.strokeStyle = it.halo ? withAlpha(pal.hover, 0.9) : withAlpha(pal.select, 0.45);
       ctx.setLineDash([]);
       ctx.stroke();
+      if (it.halo) {               // a gap between the halo and the coloured line keeps the dash readable
+        ctx.lineWidth = (it.width ?? 1.5) + 2;
+        ctx.strokeStyle = pal.bg;
+        ctx.stroke();
+      }
     }
     ctx.lineWidth = it.selected ? (it.width ?? 1.5) + 1 : it.width ?? 1.5;
-    ctx.strokeStyle = it.selected ? pal.select : it.stroke || pal.text;
+    ctx.strokeStyle = it.selected && !it.halo ? pal.select : it.stroke || pal.text;
     ctx.setLineDash(it.dash || []);
     ctx.stroke();
     ctx.setLineDash([]);

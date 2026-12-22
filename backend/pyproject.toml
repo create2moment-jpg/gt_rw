@@ -19,6 +19,7 @@ dependencies = [
 
 [project.scripts]
 gtwb = "gtdebug_backend.server:main"
+gtwb-player = "gtdebug_backend.server:player_main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["gtdebug_backend"]          # includes builtin_plugins/*.toml (data files next to the code)
