@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from sensor_state.sets.text import sensor_set_lines
+
 
 def _mark(r: Mapping[str, Any]) -> str:
     return {True: "confirmed", False: "not confirmed", None: "not tested (too little data)"}[r["confirmed"]]
@@ -19,6 +21,7 @@ def render_weakspots(res: Mapping[str, Any]) -> str:
     out = [f"weak spots of {', '.join(r['run_name'] or r['run_id'][:8] for r in res['runs'])}: {d['labels']} labels in {d['recordings']} recordings, {d['misses']} missed"
            + (f", {d['false_boxes']} false boxes" if d.get("false_boxes") is not None else ""),
            f"find half {d['find_recordings']} recordings, confirm half {d['confirm_recordings']}; at least {s['min_labels']} labels in {s['min_recordings']} recordings"]
+    out += sensor_set_lines(res.get("sensor_set"))
     out += [f"{m['level']}: {m['text']}" for m in res["messages"]]
     if res.get("misses"):
         out += ["", "MISSED (cost = misses above what the same class and distance band have outside the situation; numbers from the confirm half)"]

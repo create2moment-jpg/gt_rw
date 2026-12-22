@@ -19,8 +19,9 @@ import numpy as np
 from sensor_state.core.errors import UsageError
 from sensor_state.metrics import numbers as nb
 from sensor_state.metrics import selection as sel
-from sensor_state.metrics.rows import Run, has_match_set, open_facts, open_run, outside_shared
+from sensor_state.metrics.rows import Run, has_match_set, open_facts, open_run, outside_shared, pick_set
 from sensor_state.questions import ask, stats
+from sensor_state.sets import describe
 from sensor_state.store import catalog_entries, open_existing
 
 SCHEMA_VERSION = "1"
@@ -369,16 +370,17 @@ def _parts(names: Sequence[str], where: Sequence[str], files: Sequence[str | Pat
     return parts + [sel.from_where(w) for w in where]
 
 
-def _facts_select(store: str, parts: Sequence[sel.Selection], select_limit: int) -> dict[str, Any]:
+def _facts_select(store: str, parts: Sequence[sel.Selection], select_limit: int, sensor_set: str | None) -> dict[str, Any]:
     """A complete SELECT on a store WITHOUT a run: it reads ``label_v`` / ``frame_v`` (facts and scene); ``match_v`` and ``box_v`` do not exist."""
-    facts = open_facts(store)
+    facts = open_facts(store, sensor_set=sensor_set)
     text = parts[0].text
     if sel.mentions(text, ("match_v", "box_v", "match", "prediction", "run_frame")):
         raise UsageError("this query reads matches or boxes of a run, and the store has none: add a run and match it first "
                          "(python -m sensor_state add-run / match); queries on facts alone (label_v, frame_v, recording) run without")
-    table = {**sel.run_select(facts.con, text, select_limit), "title": parts[0].title, "purpose": parts[0].purpose, "read": parts[0].read}
+    table = {**sel.run_select(facts.con, text, select_limit, facts.sensor), "title": parts[0].title, "purpose": parts[0].purpose, "read": parts[0].read}
     return _plain({"schema_version": SCHEMA_VERSION, "kind": "table", "store": store, "runs": [],
                    "selection": {"kind": sel.SELECT, "parts": [p.describe() for p in parts]}, "table": table,
+                   "sensor_set": describe([facts.sensor], facts.sensor.current),
                    "messages": [{"level": "note", "text": "this store has no run: the SELECT ran on the facts only (label_v, frame_v)"}]})
 
 
@@ -425,7 +427,7 @@ def _compute(store: str, *, names: Sequence[str] = (), where: Sequence[str] = ()
             filters_dirs: Sequence[str | Path] = (), runs: Sequence[str] = (), score: float | None = None, distance: float = 2.0,
             any_class: bool = False, by: str | None = None, relax: bool = False, list_kind: str | None = None, list_limit: int = 200,
             bands: Sequence[float] = ask.DEFAULT_BANDS, draws: int = stats.DRAWS, seed: int = stats.SEED, select_limit: int = 1000,
-            opened: Sequence[Run] | None = None, _watch: list[Run] | None = None) -> dict[str, Any]:
+            opened: Sequence[Run] | None = None, sensor_set: str | None = None, _watch: list[Run] | None = None) -> dict[str, Any]:
     """The metrics of a selection, as a plain dictionary (the JSON of the command).
 
     ``names``: named filters; ``where``: condition texts; ``files``: selection files (conditions, or one complete SELECT); all
@@ -433,7 +435,8 @@ def _compute(store: str, *, names: Sequence[str] = (), where: Sequence[str] = ()
     newest match set). ``score``: one score limit for P, R, F1 and FP (default: the release rule). ``distance``: the match distance
     in m (the match set must have the rule: 0.5, 1, 2 or 4). ``by``: ``class``, ``distance``, ``recording`` or any column.
     ``list_kind``: misses, false, hits or edge. ``opened``: runs already opened (tests, or a host that keeps connections) instead of
-    opening ``runs`` from the store. Usage errors raise :class:`UsageError` with a message for people."""
+    opening ``runs`` from the store. ``sensor_set``: which sensor set the facts follow (a name, ``own``, ``as-built``; two runs: one set
+    chooses the objects of both, by default the first run's). Usage errors raise :class:`UsageError` with a message for people."""
     if score is not None and not 0.0 <= float(score) <= 1.0:
         raise UsageError("--score is a number from 0 to 1")
     if list_kind is not None and list_kind not in LIST_KINDS:
@@ -451,13 +454,15 @@ def _compute(store: str, *, names: Sequence[str] = (), where: Sequence[str] = ()
     if complete and (len(runs) > 1 or (opened is not None and len(opened) > 1)):
         raise UsageError("a complete SELECT runs on one run")
     if complete and opened is None and not runs and not has_match_set(store):
-        return _facts_select(store, parts, select_limit)
-    opened = list(opened) if opened is not None else [open_run(store, resolve_match_set(store, r) if r is not None else None, k)
+        return _facts_select(store, parts, select_limit, sensor_set)
+    opened = list(opened) if opened is not None else [open_run(store, resolve_match_set(store, r) if r is not None else None, k, sensor_set)
                                                       for k, r in enumerate(runs or [None])]
     if _watch is not None:
         _watch.extend(opened)
     if len(opened) == 2 and opened[0].dataset_version != opened[1].dataset_version:
-        raise UsageError("the two runs were matched to different dataset versions; only runs of the same dataset version can be compared")
+        raise UsageError("the two runs were matched to different dataset versions; only runs of the same dataset version can be compared"
+                         "; the one matched to older scene facts must be matched again (no GPU: `match --run RUN`)")
+    picked = pick_set(opened, sensor_set)
     args: dict[str, Any] = {"score": score, "distance": float(distance), "any_class": any_class, "by": by or "", "bands": tuple(bands),
                             "draws": draws, "seed": seed}
     messages: list[dict[str, str]] = []
@@ -476,8 +481,9 @@ def _compute(store: str, *, names: Sequence[str] = (), where: Sequence[str] = ()
         if rule is None:
             raise UsageError(f"this match set has no rule with {args['distance']:g} m: {match_command(store, first)}")
         _create_match_v(first, rule, score, cut)
-        result["table"] = {**sel.run_select(first.con, complete[0].text, select_limit), "title": complete[0].title,
+        result["table"] = {**sel.run_select(first.con, complete[0].text, select_limit, first.sensor), "title": complete[0].title,
                            "purpose": complete[0].purpose, "read": complete[0].read}
+        result["sensor_set"] = picked.describe()
         result["messages"] = messages
         return _plain(result)
 
@@ -576,5 +582,6 @@ def _compute(store: str, *, names: Sequence[str] = (), where: Sequence[str] = ()
     if list_kind:
         result["list"] = _list(first, mains[0], list_kind, recs, list_limit)
     result["scene"] = first.scene_status(scene) if scene else []
+    result["sensor_set"] = picked.describe()
     result["messages"] = messages
     return _plain(result)

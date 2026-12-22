@@ -24,6 +24,7 @@ from typing import Any
 import duckdb
 
 from sensor_state.core.errors import UsageError
+from sensor_state.sets.apply import NOT_READY, SensorFacts
 from sensor_state.store.duckdb_compat import lock_unavailable_message
 
 CONDITION, SELECT = "condition", "select"
@@ -293,11 +294,21 @@ def explain_label_only(bound: Sequence[Bound]) -> str:
     return f"precision not defined: a false box has no {col or 'such fact'}"
 
 
-def run_select(con: duckdb.DuckDBPyConnection, text: str, limit: int = 1000) -> dict[str, Any]:
-    """Run a complete SELECT (read-only, locked to the store) and return its table, at most ``limit`` rows."""
+def run_select(con: duckdb.DuckDBPyConnection, text: str, limit: int = 1000, sensor: SensorFacts | None = None) -> dict[str, Any]:
+    """Run a complete SELECT (read-only, locked to the store) and return its table, at most ``limit`` rows. ``sensor``: computes the
+    sensor set when the text reads such a column."""
     check_select(con, text)
+    if sensor is not None:
+        sensor.ensure(text)
+    sql = f"SELECT * FROM (\n{text}\n) AS answer LIMIT {int(limit) + 1}"
     try:
-        cur = con.execute(f"SELECT * FROM (\n{text}\n) AS answer LIMIT {int(limit) + 1}")
+        try:
+            cur = con.execute(sql)
+        except duckdb.Error as exc:
+            if sensor is None or NOT_READY not in str(exc):
+                raise
+            sensor.ensure()  # the text reads the columns in a way its words do not show
+            cur = con.execute(sql)
     except duckdb.Error as exc:
         raise UsageError("the SELECT cannot run on this store: " + (str(exc).splitlines() or [""])[0].replace("Binder Error: ", "")) from exc
     rows = cur.fetchall()

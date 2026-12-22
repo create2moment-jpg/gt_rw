@@ -29,8 +29,9 @@ from sensor_state.metrics import selection as sel
 from sensor_state.metrics import why_causes as wc
 from sensor_state.metrics import why_config as cfg
 from sensor_state.metrics.engine import _parts, resolve_match_set
-from sensor_state.metrics.rows import Run, open_run, outside_shared
+from sensor_state.metrics.rows import Run, open_run, outside_shared, pick_set
 from sensor_state.metrics.weakspots import _pairs
+from sensor_state.sets import BORDER_TEXT
 
 SCHEMA_VERSION = "1"
 KINDS = ("misses", "false", "both")
@@ -146,13 +147,16 @@ def _label_kinds(run: Run) -> list[str | None]:
 def compute(store: str, *, names: Sequence[str] = (), where: Sequence[str] = (), files: Sequence[str] = (), filters_dirs: Sequence[str] = (),
             runs: Sequence[str] = (), kind: str = "both", score: float | None = None, distance: float = 2.0, label_kind: str | None = None,
             limits_file: str | None = None, list_id: str | None = None, list_limit: int = 200, opened: Sequence[Run] | None = None,
-            by_class: bool = False, slices_file: str | None = None, slices: Sequence[tuple[str, str]] = ()) -> dict[str, Any]:
+            by_class: bool = False, slices_file: str | None = None, slices: Sequence[tuple[str, str]] = (),
+            sensor_set: str | None = None) -> dict[str, Any]:
     """Why the objects of a selection were missed and why boxes are false, for one run (two: also the change per cause).
 
     The selection is the one of ``metrics`` (``names``, ``where``, ``files``, ``filters_dirs``; nothing: everything). ``score``,
     ``distance`` as in ``metrics``. ``list_id``: also list the objects (or boxes) of one cause, one coarse group, or ``misses`` / ``false``.
     ``opened``: runs already open (tests). ``by_class`` / ``slices_file`` / ``slices``: besides the answer for the selection, one answer for each class and
-    for each (name, condition) on top of the selection, all from ONE calculation (one run only): ``out["slices"]``."""
+    for each (name, condition) on top of the selection, all from ONE calculation (one run only): ``out["slices"]``. ``sensor_set``: a set name, ``own`` or
+    ``as-built``. One run: the choice of the objects and the causes. Two runs: only the choice (default the first run's set); every run is explained
+    with its own set."""
     began = time.monotonic()
     if kind not in KINDS:
         raise UsageError(f"--kind: one of {', '.join(KINDS)}")
@@ -163,19 +167,21 @@ def compute(store: str, *, names: Sequence[str] = (), where: Sequence[str] = (),
     if list_id is not None and list_id not in list_ids():
         raise UsageError(f"--list: choose one of {', '.join(list_ids())}")
     limits, classes = cfg.load(limits_file)
-    model_cameras = cfg.load_cameras(limits_file)
     parts = _parts(names, where, files, filters_dirs)
     if any(p.kind == sel.SELECT for p in parts):
         raise UsageError("a complete SELECT is a table, not a selection: use a condition")
-    opened = list(opened) if opened is not None else [open_run(store, resolve_match_set(store, r) if r is not None else None, k) for k, r in enumerate(runs or [None])]
+    opened = list(opened) if opened is not None else [open_run(store, resolve_match_set(store, r) if r is not None else None, k, sensor_set)
+                                                                      for k, r in enumerate(runs or [None])]
     if len(opened) == 2 and opened[0].dataset_version != opened[1].dataset_version:
-        raise UsageError("the two runs were matched to different dataset versions; only runs of the same dataset version can be compared")
+        raise UsageError("the two runs were matched to different dataset versions; only runs of the same dataset version can be compared"
+                         "; the one matched to older scene facts must be matched again (no GPU: `match --run RUN`)")
     cut = max(r.lowest_stored for r in opened)
     for r in opened:
         if score is not None and score < r.lowest_stored - 1e-12:
             raise UsageError(f"--score {score:g} is below the lowest score the run stored ({r.lowest_stored:g}): boxes under it were never saved")
     messages: list[dict[str, str]] = []
     first = opened[0]
+    picked = pick_set(opened, sensor_set)
     for r in opened:
         r.prepare([sel.bind(r.con, p, r.views) for p in parts])
     boxes_ok = first.box_defined and all(r.box_defined for r in opened)
@@ -183,10 +189,11 @@ def compute(store: str, *, names: Sequence[str] = (), where: Sequence[str] = (),
     if kind in ("false", "both") and not boxes_ok:
         messages.append({"level": "note", "text": sel.explain_label_only(first.bound).replace("precision not defined", "false boxes not defined")})
     chosen: str | None = label_kind
-    camera_ok: list[bool] = []
+    camera_ok: list[tuple[bool, bool]] = []
+    picked.show_own()  # the objects are chosen (``prepare``); from here on every run shows what its own sensors could see
     for r in opened:
-        ok, note = wc.camera_state(r, model_cameras)
-        camera_ok.append(ok)
+        seen, unseen, note = wc.camera_state(r)
+        camera_ok.append((seen, unseen))
         if note:
             messages.append({"level": "warning", "text": note})
     # two runs: the frames both evaluated, the limits of the FIRST run for both, the boxes both models can have (as ``metrics`` counts them)
@@ -218,7 +225,7 @@ def compute(store: str, *, names: Sequence[str] = (), where: Sequence[str] = (),
                 messages.append({"level": "note", "text": f"the labels are of two kinds ({', '.join(str(k) for k in kinds)}); manual and automatic labels are never mixed, "
                                                           f"so this answer uses {chosen} labels. Choose with --label-kind"})
         pair_sets.append(np.unique(np.asarray([x[0] for x in r.con.execute("SELECT DISTINCT object_key FROM ws_pairs WHERE object_key IS NOT NULL").fetchall()], dtype=str)))
-        misses.append(wc.classify_misses(r, "ws_pairs", limits, classes, selection=True, label_kind=chosen, camera_known=camera_ok[k]))
+        misses.append(wc.classify_misses(r, "ws_pairs", wc.limits_of(r, limits), classes, selection=True, label_kind=chosen, camera_known=camera_ok[k][0], unseen_known=camera_ok[k][1]))
         fc = wc.classify_false(r, "ws_pairs", limits, selection=True, label_kind=chosen, cut=cut) if want_false else None
         if fc is not None and outside[k]:
             gone = np.isin(fc.key.astype(str), np.array(sorted(outside[k]), dtype=str))
@@ -245,10 +252,10 @@ def compute(store: str, *, names: Sequence[str] = (), where: Sequence[str] = (),
     out: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "kind": "why", "store": store, "runs": [_run_info(r) for r in opened],
                            "selection": {"kind": sel.CONDITION, "parts": [p.describe() for p in parts]},
                            "settings": {"score": score, "distance_m": distance, "label_kind": chosen, "kind": kind, "limits": limits,
-                                        "model_cameras": "all" if model_cameras is None else list(model_cameras),
                                         "classes": {k: dict(v) for k, v in classes.items()}},
                            "answers": answers, "catalogue": cfg.catalogue(), "areas": {k: {"title": t, "meaning": m} for k, (t, m) in cfg.AREAS.items()},
-                           "coarse": dict(cfg.COARSE), "compare": None, "list": None, "messages": messages}
+                           "coarse": dict(cfg.COARSE), "compare": None, "list": None, "messages": messages,
+                           "sensor_set": picked.describe(), "border": BORDER_TEXT}
     if len(opened) == 2:
         out["compare"] = {"misses": _compare(misses[0], misses[1]) if kind != "false" else None,
                           "false": _compare(falses[0], falses[1]) if want_false and falses[0] is not None and falses[1] is not None else None}

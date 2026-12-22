@@ -24,7 +24,7 @@ python -m sensor_state schema   --json
 python -m sensor_state validate --store <store> [--version ID] --json
 python -m sensor_state combine  --store <store> --versions A B ...
 python -m sensor_state compact  --store <store> [--version ID] [--target-mb 256]
-python -m sensor_state views    --store <store> --dialect duckdb|spark [--per-recording]
+python -m sensor_state views    --store <store> --dialect duckdb|spark [--per-recording] [--sensor-set NAME [--run R] [--recording KEY]]
 python -m sensor_state gc       --store <store> [--dry-run] [--drop-compact]
 python -m sensor_state config   --profile 1v5r --json
 python -m sensor_state metrics  --store <store> [NAME ...] [--where TEXT] [--run NAME] [--distance 0.5|1|2|4] [--relax] [--by FACT]
@@ -69,7 +69,18 @@ python -m sensor_state sets assign --store S --run R --set NAME           # late
 A run's set is, in this order: the one assigned (an append-only catalog entry; the run and its `run_id` do not change),
 the one its config name points to (`1v5r` in the name: `1v5r`; `ground_truth`: `gt_offline`; table in `sets/resolve.py`),
 else `all` with a note. `sets list` and `show` only read. A set says what the sensors could see; it never changes what the
-model computed. Applying a set to the facts (the mask) is a later step.
+model computed.
+
+**Asking with a set.** `metrics`, `ask`, `why`, `weakspots`, `export` and `views` take `--sensor-set NAME|own|as-built` (default `own`: the run's set).
+The camera, radar and lidar columns of `objects` and `label_v` then follow the set; the build is not repeated. Every answer has the field `sensor_set`.
+
+```
+python -m sensor_state metrics --store S --run R --sensor-set 1v5r --where "camera_visibility = 'outside_view'"
+python -m sensor_state why     --store S --run A --run B      # A's set chooses the objects, each run is explained with its own
+```
+
+A sensor that is not in the set is unknown, never 0. Two runs are compared on the same objects, chosen by one set (default: the first run's). An older store without the
+tables per sensor answers "as built" and refuses a named set until the build is run again (it adds only the missing tables). Details: DR-36, `docs/architecture/SENSOR_SETS.md`.
 
 ## Predictions, matching, questions
 

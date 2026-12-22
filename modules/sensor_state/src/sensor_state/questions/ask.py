@@ -21,6 +21,7 @@ from sensor_state import __version__
 from sensor_state.core import keys
 from sensor_state.core.errors import UsageError
 from sensor_state.questions import stats
+from sensor_state.sets import RunName, SensorFacts, align, describe
 from sensor_state.store import open_existing, read_unit
 from sensor_state.store.compact import complete_files
 from sensor_state.store.duckdb_compat import arrow_table
@@ -69,8 +70,9 @@ def _files_view(loc: Any, manifest: Mapping[str, Any], extra: Mapping[str, str])
     return out
 
 
-def connect(location: str, match_set_id: str | None) -> tuple[duckdb.DuckDBPyConnection, dict[str, Any], list[str]]:
-    """A DuckDB connection with the dataset views, the run views, the match views and ``objects_q``."""
+def connect(location: str, match_set_id: str | None, sensor_set: str | None = None) -> tuple[duckdb.DuckDBPyConnection, dict[str, Any], list[str]]:
+    """A DuckDB connection with the dataset views, the run views, the match views and ``objects_q``. ``objects`` shows the run's own sensor
+    set (or ``sensor_set``); call ``info["sensor"].ensure()`` before reading a column that depends on sensors."""
     loc = open_existing(location)
     unit = read_unit(loc, "match", match_set_id)
     if unit is None:
@@ -90,6 +92,7 @@ def connect(location: str, match_set_id: str | None) -> tuple[duckdb.DuckDBPyCon
     for sql in (*view_sql(loc, dataset, "duckdb", complete_files(loc, mm["dataset_version"], dataset)).values(), *_files_view(loc, run, {"run_id": mm["run_id"]}),
                 *_files_view(loc, mm, {"run_id": mm["run_id"], "match_set_id": msid})):
         con.execute(sql)
+    sensor = SensorFacts(con, loc, dataset, mm["run_id"], sensor_set)
     have = {r[0] for r in con.execute("DESCRIBE objects").fetchall()} if _has(con, "objects") else set()
     if "path_distance_m" in have:
         con.execute("CREATE OR REPLACE VIEW objects_q AS SELECT *, 'path' AS path_distance_source FROM objects")
@@ -100,7 +103,7 @@ def connect(location: str, match_set_id: str | None) -> tuple[duckdb.DuckDBPyCon
                     "'x_m' AS path_distance_source FROM objects")
         notes.append("the dataset version has no path_distance_m / path_beyond_m (object_motion before the path extension): distance "
                      "ahead is the forward distance x_m, and extended_share is unknown")
-    return con, {"match_set_id": msid, "match": mm, "dataset": dataset, "run": run, "dataset_version": mm["dataset_version"]}, notes
+    return con, {"match_set_id": msid, "match": mm, "dataset": dataset, "run": run, "dataset_version": mm["dataset_version"], "sensor": sensor}, notes
 
 
 def _has(con: duckdb.DuckDBPyConnection, name: str) -> bool:
@@ -448,8 +451,9 @@ def side_answer(side: Side, recs: Mapping[str, int], draws: int, seed: int, thre
 
 def ask(location: str, question: str, *, match_sets: Sequence[str | None] = (None,), rule: str = "strict",
         operating_point: str = RELEASE, bands: Sequence[float] = DEFAULT_BANDS, draws: int = stats.DRAWS,
-        seed: int = stats.SEED, save: bool = False) -> dict[str, Any]:
-    """Answer one question from one match set, or compare two (paired). ``rule``: id of a rule of the match set."""
+        seed: int = stats.SEED, save: bool = False, sensor_set: str | None = None) -> dict[str, Any]:
+    """Answer one question from one match set, or compare two (paired). ``rule``: id of a rule of the match set. ``sensor_set``: a set name,
+    ``own`` (default; of two runs: the first one's) or ``as-built``."""
     q = QUESTIONS.get(question) or next((x for x in QUESTIONS.values() if x.name == question), None)
     if q is None:
         raise UsageError(f"unknown question '{question}'; choose one of {', '.join(f'{x.id} ({x.name})' for x in QUESTIONS.values())}")
@@ -464,8 +468,12 @@ def ask(location: str, question: str, *, match_sets: Sequence[str | None] = (Non
         raise UsageError("--draws: at least 100")
     sides: list[Side] = []
     notes: list[str] = []
-    for ms in match_sets:
-        con, info, n = connect(location, ms)
+    opened = [connect(location, ms, sensor_set) for ms in match_sets]
+    sensors = [info["sensor"] for _, info, _ in opened]
+    pick = align(sensors, sensor_set)  # two runs: one set chooses the objects of both
+    for f in sensors:
+        f.ensure(sql_text(q.sql))
+    for con, info, n in opened:
         if rule not in info["match"]["rules"]:
             raise UsageError(f"match set {info['match_set_id'][:12]} has no rule '{rule}'; it has {', '.join(sorted(info['match']['rules']))}")
         notes += [x for x in n if x not in notes]
@@ -473,7 +481,7 @@ def ask(location: str, question: str, *, match_sets: Sequence[str | None] = (Non
     if len(sides) == 2:
         if sides[0].info["dataset_version"] != sides[1].info["dataset_version"]:
             raise UsageError("the two match sets are against different dataset versions (other labels): only match sets of the same "
-                             "dataset version can be compared")
+                             "dataset version can be compared; the one matched to older scene facts must be matched again (no GPU: `match --run RUN`)")
         if operating_point == EQUAL_FALSE_ALARMS:
             _check_path_facts(sides[0], sides[1])
     recs = _recordings(sides)
@@ -482,6 +490,8 @@ def ask(location: str, question: str, *, match_sets: Sequence[str | None] = (Non
         "operating_point": operating_point if len(sides) == 2 else RELEASE, "notes": notes,
         "answers": [side_answer(s, recs, draws, seed) for s in sides],
     }
+    names = [RunName(i, s.info["match"]["run_id"], str(s.info["run"].get("run_name", ""))) for i, s in enumerate(sides)]
+    result["sensor_set"] = describe(sensors, pick, names, sensor_set)
     if len(sides) == 2:
         comp = result["comparison"] = compare(sides[0], sides[1], recs, operating_point, draws, seed)
         if operating_point == EQUAL_FALSE_ALARMS and comp.get("threshold_b_median") is not None:  # B: value and interval at that threshold
@@ -495,7 +505,7 @@ def ask(location: str, question: str, *, match_sets: Sequence[str | None] = (Non
         result["notes"].append(f"fewer than {stats.MIN_RECORDINGS} recordings with matching objects: enough_data is false, read the bounds, "
                                 "not a verdict")
     result["answer_id"] = keys.fingerprint("answer", q.id, str(q.version), rule, operating_point, json.dumps([x["match_set_id"] for x in result["answers"]]),
-                                           str(draws), str(seed), json.dumps(list(bands), default=str))
+                                           str(draws), str(seed), json.dumps(list(bands), default=str), *([pick.key] if pick.set is not None else []))
     if save:
         from sensor_state.store import open_store
         from sensor_state.store.formats import get_format

@@ -10,6 +10,8 @@ import pytest
 from metrics_fixtures import real_store
 from why_fixtures import fbox, label, why_run
 
+from sensor_state import app
+from sensor_state.core.errors import UsageError
 from sensor_state.metrics import engine, why
 from sensor_state.metrics import why_causes as wc
 from sensor_state.metrics import why_config as cfg
@@ -32,14 +34,23 @@ def falses(run: Any) -> dict[str, str]:
 
 
 # ---- 1 the cameras of the model
-def test_1_camera_facts_for_every_camera_do_not_tell_what_the_front_camera_sees(tmp_path: Path) -> None:
+def test_1_camera_facts_as_built_for_every_camera_do_not_tell_what_the_front_camera_sees(tmp_path: Path) -> None:
+    """The run's set names its cameras: under it the camera facts are those of the model; the totals of the build are not."""
     st = real_store(tmp_path)
-    out = why.compute(st["store"], runs=[st["match_set_ids"][0]], kind="misses")
-    assert any("camera facts" in m["text"] and "fc1" in m["text"] for m in out["messages"])           # a default build has cameras = [] (all)
+    run = st["match_set_ids"][0]
+    app.sensor_sets(action="assign", store=st["store"], run=st["run_ids"][0], set_name="1v5r")
+    own = why.compute(st["store"], runs=[run], kind="misses")
+    assert not any("camera facts" in m["text"] for m in own["messages"]) and own["sensor_set"]["name"] == "1v5r"
+    out = why.compute(st["store"], runs=[run], kind="misses", sensor_set="as-built")
+    assert any("camera facts" in m["text"] and "fc1" in m["text"] for m in out["messages"])  # a default build has cameras = [] (all)
+    assert "model_cameras" not in out["settings"] and "new model run" in out["border"]
+
+
+def test_1_model_cameras_in_a_limits_file_points_to_the_sensor_sets(tmp_path: Path) -> None:
     f = tmp_path / "l.toml"
     f.write_text('[limits]\nmodel_cameras = "all"\n', encoding="utf-8")
-    out = why.compute(st["store"], runs=[st["match_set_ids"][0]], kind="misses", limits_file=str(f))
-    assert not any("camera facts" in m["text"] for m in out["messages"]) and out["settings"]["model_cameras"] == "all"
+    with pytest.raises(UsageError, match="sensor set"):
+        cfg.load(str(f))
 
 
 def test_1_an_unknown_camera_view_decides_nothing() -> None:

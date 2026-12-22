@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from sensor_state.sets.text import sensor_set_lines
+
 
 def _pct(x: float | None) -> str:
     return "  -" if x is None else f"{100 * x:3.0f}%"
@@ -37,6 +39,7 @@ def render_why(res: Mapping[str, Any]) -> str:
     runs = ", ".join(r["run_name"] or r["run_id"][:8] for r in res["runs"])
     parts = " AND ".join(p["title"] for p in res["selection"]["parts"]) or "everything"
     out = [f"why, run {runs}: selection {parts}; match distance {res['settings']['distance_m']:g} m"]
+    out += sensor_set_lines(res.get("sensor_set"))
     out += [f"{m['level']}: {m['text']}" for m in res["messages"]]
     for a in res["answers"]:
         if len(res["answers"]) > 1:
@@ -55,5 +58,7 @@ def render_why(res: Mapping[str, Any]) -> str:
         lst = res["list"]
         out += ["", f"LIST {lst['id']}: {lst['total']}" + (" (the first ones)" if lst["truncated"] else "")]
         out += [f"    {r['class']:<14}{r['distance_m'] if r['distance_m'] is not None else '-':>6} m  {r['recording_key'][:10]} frame {r['frame_index']}  {r['why']}: {r['detail']}" for r in lst["rows"]]
+    if res.get("border"):
+        out += ["", res["border"]]
     out.append(f"\n{res['seconds']} s")
     return "\n".join(out)

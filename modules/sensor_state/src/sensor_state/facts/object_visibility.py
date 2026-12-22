@@ -124,6 +124,6 @@ SPEC = FactSpec(
         col("hidden_by_traffic_share", "real", "", "0-1, share of the part of the box that the best camera sees (in its image) that nearer labelled boxes cover; union, height counted", f"{_NEED}, or in no image (does not apply)", _C, "C"),
         col("hidden_by_object_key", "text", "", "object_key of the box that covers most; ties: the nearer to the camera", "none covers any part, or see hidden_by_traffic_share", _C, "C"),
         col("confirmed_by_points", "bool", "", "something is there: lidar points >= min_lidar_points, or radar points moved with the object >= min_radar_points. False when a sensor exists and is below its threshold: not confirmed, not 'does not exist'", "neither lidar nor radar available", _C, "C"),
-        col("camera_visibility", "text", "", "visible (= not hidden by a LABELLED box: a wall, vegetation or an unlabelled object can still hide it), partly_visible, hidden_by_traffic, outside_view; checks in this order", _NEED, _C, "C"),
+        col("camera_visibility", "text", "", "visible (= not hidden by a LABELLED box: a wall, vegetation or an unlabelled object can still hide it), partly_visible, hidden_by_traffic, outside_view; checks in this order. Asked with a sensor set that has a camera_range_m: an object with a larger distance_m is outside_view too", _NEED, _C, "C"),
     ),
 )

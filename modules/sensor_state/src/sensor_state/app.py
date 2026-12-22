@@ -763,9 +763,12 @@ def compact(*, store: str, version: str | None = None, target_mb: float = 256.0,
 
 
 @_guard("views")
-def views(*, store: str, dialect: str = "duckdb", version: str | None = None, per_recording: bool = False) -> Result:
+def views(*, store: str, dialect: str = "duckdb", version: str | None = None, per_recording: bool = False, sensor_set: str | None = None,
+          run: str | None = None, recording: str | None = None) -> Result:
     """Write the view definitions of a dataset version (one statement per table) and return them. When the version has a
-    complete compact copy the views read it (same rows, far fewer files); ``per_recording`` reads the original files."""
+    complete compact copy the views read it (same rows, far fewer files); ``per_recording`` reads the original files.
+    With ``sensor_set`` (a name, ``own`` of ``run``, ``as-built``) nothing is written: the statements also have ``sensor_view`` and
+    ``sensor_lines``, ``objects`` follows the set, and ``order`` says in which order to run them; ``recording`` limits them to one recording."""
     if dialect not in DIALECTS:
         raise UsageError(f"unknown dialect '{dialect}'; choose one of {', '.join(DIALECTS)}")
     loc = open_existing(store)
@@ -773,12 +776,42 @@ def views(*, store: str, dialect: str = "duckdb", version: str | None = None, pe
     if unit is None:
         raise UsageError("there is no finished dataset version in this store")
     version_id, manifest = unit
+    if sensor_set is not None:
+        return _sensor_views(loc, version_id, manifest, dialect, per_recording, sensor_set, run, recording)
+    if run is not None or recording is not None:
+        raise UsageError("--run and --recording belong to --sensor-set: name a set, own or as-built")
     copy = None if per_recording else complete_files(loc, version_id, manifest)
     statements = view_sql(loc, manifest, dialect, copy)
     rel = f"datasets/{version_id}/views.{dialect}.sql"
     loc.put_small(loc.path(rel), ("\n".join(statements.values()) + "\n").encode("utf-8"))
     return Result("views", 0, {"dialect": dialect, "dataset_version": version_id, "file": rel, "statements": statements,
                                "compact": copy is not None}, [])
+
+
+def _sensor_views(loc: Any, version_id: str, manifest: Mapping[str, Any], dialect: str, per_recording: bool, asked: str, run: str | None,
+                  recording: str | None) -> Result:
+    """``views --sensor-set``: the one source of the mask SQL for consumers with their own connection (the facts card)."""
+    from sensor_state import sets
+    from sensor_state.sets.mask_sql import Built
+
+    if dialect != "duckdb":
+        raise UsageError("--sensor-set gives DuckDB statements only")
+    run_id = None if run is None else sets.find_run(loc, run)[0]
+    if run_id is None and asked.strip().lower() == "own":
+        raise UsageError("--sensor-set own needs --run: whose own set?")
+    manifest, advice = sets.with_parts(loc, manifest)
+    whole = Built(manifest["files"])
+    if recording is not None:
+        if recording not in manifest["files"].get("recording", {}).get("recordings", {}):
+            raise UsageError("--recording: the dataset version has no such recording")
+        manifest = {**manifest, "files": {g: {**e, "recordings": {k: f for k, f in e["recordings"].items() if k == recording}}
+                                          for g, e in manifest["files"].items()}}
+    chosen = sets.choose(loc, whole, run_id, asked, advice=advice, noted=Built(manifest["files"]))
+    copy = None if per_recording or recording is not None else complete_files(loc, version_id, manifest)
+    statements = sets.view_statements(loc, manifest, view_sql(loc, manifest, dialect, copy), chosen)
+    return Result("views", 0, {"dialect": dialect, "dataset_version": version_id, "file": None, "statements": statements, "order": list(statements),
+                               "compact": copy is not None, "recording": recording,
+                               "sensor_set": {**chosen.values(), "notes": list(chosen.notes), "selection": None}}, [])
 
 
 @_guard("add-run")
@@ -811,31 +844,33 @@ def match(*, store: str, run: str | None = None, dataset_version: str | None = N
 
 @_guard("ask")
 def ask(*, store: str, question: str, match_sets: Sequence[str] = (), rule: str = "strict", operating_point: str = "release",
-        bands: str | None = None, draws: int = 2000, seed: int = 20260101, save: bool = False) -> Result:
+        bands: str | None = None, draws: int = 2000, seed: int = 20260101, save: bool = False,
+        sensor_set: str | None = None) -> Result:
     """Answer one of the first questions from a match set (or compare two match sets, paired over recordings)."""
     from sensor_state.questions import ask as asking
 
     result = asking.ask(store, question, match_sets=list(match_sets) or [None], rule=rule, operating_point=operating_point,
-                        bands=asking.parse_bands(bands), draws=draws, seed=seed, save=save)
+                        bands=asking.parse_bands(bands), draws=draws, seed=seed, save=save, sensor_set=sensor_set)
     return Result("ask", 0, result, [])
 
 
 @_guard("metrics")
 def metrics(*, store: str, names: Sequence[str] = (), where: Sequence[str] = (), files: Sequence[str] = (), filters_dirs: Sequence[str] = (),
             runs: Sequence[str] = (), score: float | None = None, distance: float = 2.0, any_class: bool = False, by: str | None = None,
-            relax: bool = False, list_kind: str | None = None, list_limit: int = 200, timeout_s: float | None = 300.0) -> Result:
+            relax: bool = False, list_kind: str | None = None, list_limit: int = 200, timeout_s: float | None = 300.0,
+            sensor_set: str | None = None) -> Result:
     """Precision, recall, F1, false boxes and AP of a selection of labels and boxes, for one run or two (METRICS.md).
     The result is the answer of :func:`sensor_state.metrics.engine.compute` (schema ``metrics``)."""
     from sensor_state.metrics import engine
 
     result = engine.compute(store, names=names, where=where, files=files, filters_dirs=filters_dirs, runs=runs, score=score, distance=distance,
-                            any_class=any_class, by=by, relax=relax, list_kind=list_kind, list_limit=list_limit, timeout_s=timeout_s)
+                            any_class=any_class, by=by, relax=relax, list_kind=list_kind, list_limit=list_limit, timeout_s=timeout_s, sensor_set=sensor_set)
     return Result("metrics", 0, result, [])
 
 
 @_guard("export")
 def export(*, store: str, out: str | None = None, run: str | None = None, distance: float = 2.0, filters_dirs: Sequence[str] = (),
-           version: str | None = None) -> Result:
+           version: str | None = None, sensor_set: str | None = None) -> Result:
     """Write tables of a store as Parquet files and the metrics of every condition query as one CSV (see ``sensor_state.export``).
     Exit 1 when the files are written but a query failed."""
     from sensor_state import export_tables as exporting
@@ -844,32 +879,35 @@ def export(*, store: str, out: str | None = None, run: str | None = None, distan
     for table in schema().result["tables"].values():
         for c in table["columns"]:
             meanings.setdefault(c["name"], str(c.get("meaning", "")) + (f" [{c['unit']}]" if c.get("unit") else ""))
-    result, problems = exporting.export(store, out=out, run=run, distance=distance, filters_dirs=filters_dirs, version=version, meanings=meanings)
+    result, problems = exporting.export(store, out=out, run=run, distance=distance, filters_dirs=filters_dirs, version=version, meanings=meanings,
+                                        sensor_set=sensor_set)
     return Result("export", EXIT_PROBLEMS if problems else 0, result, problems)
 
 
 @_guard("weakspots")
 def weakspots(*, store: str, runs: Sequence[str] = (), kind: str = "both", top: int = 10, min_labels: int | None = None, min_recordings: int | None = None,
-              score: float | None = None, distance: float = 2.0, label_kind: str | None = None, bands_file: str | None = None) -> Result:
+              score: float | None = None, distance: float = 2.0, label_kind: str | None = None, bands_file: str | None = None,
+              sensor_set: str | None = None) -> Result:
     """The situations that cost the most: misses and false boxes, ranked, confirmed on a second half of the recordings; with two runs also what
     changed and the lists FIXED and BROKEN. The result is the answer of :func:`sensor_state.metrics.weakspots.compute` (schema ``weakspots``)."""
     from sensor_state.metrics import weakspots as ws
 
     result = ws.compute(store, runs=runs, kind=kind, top=top, min_labels=min_labels, min_recordings=min_recordings, score=score, distance=distance,
-                        label_kind=label_kind, bands_file=bands_file)
+                        label_kind=label_kind, bands_file=bands_file, sensor_set=sensor_set)
     return Result("weakspots", 0, result, [])
 
 
 @_guard("why")
 def why(*, store: str, names: Sequence[str] = (), where: Sequence[str] = (), files: Sequence[str] = (), filters_dirs: Sequence[str] = (), runs: Sequence[str] = (),
         kind: str = "both", score: float | None = None, distance: float = 2.0, label_kind: str | None = None, limits_file: str | None = None,
-        list_id: str | None = None, by_class: bool = False, slices_file: str | None = None) -> Result:
+        list_id: str | None = None, by_class: bool = False, slices_file: str | None = None, sensor_set: str | None = None) -> Result:
     """Why objects of a selection were missed and why boxes are false: every one counted once, in the step where it was lost (label, sensor,
     model, tracking). The result is the answer of :func:`sensor_state.metrics.why.compute` (schema ``why``)."""
     from sensor_state.metrics import why as why_mod
 
     result = why_mod.compute(store, names=names, where=where, files=files, filters_dirs=filters_dirs, runs=runs, kind=kind, score=score, distance=distance,
-                             label_kind=label_kind, limits_file=limits_file, list_id=list_id, by_class=by_class, slices_file=slices_file)
+                             label_kind=label_kind, limits_file=limits_file, list_id=list_id, by_class=by_class, slices_file=slices_file,
+                             sensor_set=sensor_set)
     return Result("why", 0, result, [])
 
 

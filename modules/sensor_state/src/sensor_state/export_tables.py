@@ -32,18 +32,20 @@ from sensor_state.core.errors import Problem, UsageError
 from sensor_state.core.redact import safe_error
 from sensor_state.metrics import engine
 from sensor_state.metrics import selection as sel
-from sensor_state.metrics.rows import Run, has_match_set, make_run, open_facts
+from sensor_state.metrics.rows import Run, has_match_set, make_run, open_facts, open_run
 from sensor_state.questions import ask
+from sensor_state.sets import SensorFacts, describe
 from sensor_state.store import open_existing
 
 DEFAULT_DIR = "export"
 METRIC_COLUMNS = ("query", "title", "by", "group", "label_kind", "distance_m", "labels", "tp", "fn", "fp", "recall", "precision", "f1",
-                  "ap_map", "unknown_labels", "unknown_false_boxes", "run_name", "error")
+                  "ap_map", "unknown_labels", "unknown_false_boxes", "run_name", "error", "sensor_set")
 BOX_COLUMNS = ("prediction_key", "recording_key", "frame_key", "prediction_time_ns", "pred_index", "score", "class", "source_class", "x_m",
                "y_m", "z_m", "length_m", "width_m", "height_m", "yaw_deg", "distance_m", "bearing_deg", "vx_m_s", "vy_m_s", "speed_m_s",
                "pred_track_id", "path_status", "path_offset_m", "path_distance_m", "path_beyond_m", "road_place", "lane_rel", "in_ego_path",
                "heading_to_path_deg")
 _MATCH_COLUMNS = {
+    "sensor_set": "the sensor set the camera, radar and lidar values of this row follow ('as built': every sensor the build counted)",
     "match_rule": "rule used for the match columns (strict at --distance)",
     "match_result": "what the match decided: hit, miss, below_score, false, not_supported, ignored; empty = the frame was not evaluated",
     "match_hit": "true when match_result is hit",
@@ -112,24 +114,27 @@ def _write_csv(path: Path, rows: Sequence[Mapping[str, Any]]) -> None:
 
 
 def _metrics(store: str, con: duckdb.DuckDBPyConnection, match_set: str | None, dirs: Sequence[str], distance: float, run_name: str,
-             timeout_s: float, problems: list[Problem]) -> list[dict[str, Any]]:
+             timeout_s: float, problems: list[Problem], sensor: SensorFacts, sensor_set: str | None) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
+    # one locked connection for all queries: the sensor set is computed once
+    shared = open_run(store, match_set, sensor_set=sensor_set) if match_set is not None else None
     for q in (s for s in sel.list_files(dirs) if s.kind == sel.CONDITION):
         got: list[dict[str, Any]] = []
         try:
-            if match_set is None:
+            if shared is None:
+                sensor.ensure(q.text)
                 for by in ("all", "class", "distance"):
                     got += _facts_rows(con, q, by)
             else:
                 for by in ("class", "distance"):
-                    res = engine.compute(store, names=[q.name], filters_dirs=dirs, runs=[match_set], distance=distance, by=by,
-                                         timeout_s=timeout_s)
+                    res = engine.compute(store, names=[q.name], filters_dirs=dirs, opened=[shared], distance=distance, by=by,
+                                         timeout_s=timeout_s, sensor_set=sensor_set)
                     got += _metric_rows(q, res, by, distance, run_name)
         except Exception as exc:  # one query never stops the export
             problems.append(Problem("QUERY_FAILED", q.name, safe_error(exc)))
             got = [{"query": q.name, "title": q.title, "by": "all", "error": safe_error(exc), "run_name": run_name}]
         rows += got
-    return rows
+    return [{**r, "sensor_set": sensor.current.name} for r in rows]
 
 
 def _readme(columns: Mapping[str, Mapping[str, str]], has_run: bool, run_name: str, rule: str, distance: float) -> str:
@@ -147,7 +152,7 @@ def _readme(columns: Mapping[str, Mapping[str, str]], has_run: bool, run_name: s
             "  by / group      all, class, distance (bands 0-20, 20-40, 40-60, 60-80, 80-inf m)",
             "  labels tp fn fp counts of the selection (fp only where boxes have the facts); recall precision f1 ratios, empty = not defined",
             "  ap_map          mean AP over the classes (empty = not available)", "  unknown_*       objects or boxes whose membership is unknown (the range 'if unknown counted')",
-            "  error           the query failed; the text says why", "",
+            "  error           the query failed; the text says why", "  sensor_set      the sensor set the facts follow", "",
             "Examples (DuckDB):",
             "  SELECT class, count(*) FROM 'objects.parquet' WHERE kind = 'object' GROUP BY 1 ORDER BY 2 DESC;",
             "  SELECT road_type, time_of_day, count(*) FROM 'recordings.parquet' GROUP BY ALL;",
@@ -163,9 +168,11 @@ def _describe(con: duckdb.DuckDBPyConnection, path: Path, meaning: Mapping[str, 
 
 
 def export(store: str, *, out: str | None = None, run: str | None = None, distance: float = 2.0, filters_dirs: Sequence[str] = (),
-           version: str | None = None, timeout_s: float = 600.0, with_metrics: bool = True, meanings: Mapping[str, str] | None = None) -> tuple[dict[str, Any], list[Problem]]:
+           version: str | None = None, timeout_s: float = 600.0, with_metrics: bool = True, meanings: Mapping[str, str] | None = None,
+           sensor_set: str | None = None) -> tuple[dict[str, Any], list[Problem]]:
     """Write the export of ``store``. ``run``: run name or id (default: the newest match set; none: facts only).
-    ``meanings``: column name -> text for README.txt (the app passes the ``schema`` command text)."""
+    ``meanings``: column name -> text for README.txt (the app passes the ``schema`` command text). ``sensor_set``: which sensor set the
+    camera, radar and lidar values follow (a name, ``own`` = the run's, ``as-built``)."""
     loc = open_existing(store)
     if not loc.is_local:
         raise UsageError("export reads stores in a local folder only (version 1)")
@@ -182,10 +189,11 @@ def export(store: str, *, out: str | None = None, run: str | None = None, distan
     runobj: Run | None = None
     try:
         if match_set is not None:
-            con, info, notes = ask.connect(store, match_set or None)
+            con, info, notes = ask.connect(store, match_set or None, sensor_set)
+            sensor: SensorFacts = info["sensor"]
             runobj = make_run(con, index=0, store=store, match_set_id=info["match_set_id"], run_id=info["match"]["run_id"],
                               run_name=str(info["run"].get("run_name", "")), dataset_version=info["dataset_version"], match=info["match"],
-                              run=info["run"], lock_folder=None, notes=notes)
+                              run=info["run"], lock_folder=None, notes=notes, sensor=sensor)
             rule = runobj.rule_for(distance)
             if rule is None:
                 raise UsageError(f"this match set has no rule with {distance:g} m (it has {', '.join(f'{d:g}' for d in runobj.distances())}); "
@@ -198,7 +206,7 @@ def export(store: str, *, out: str | None = None, run: str | None = None, distan
             ident = f"{_lit(runobj.run_id)} AS run_id, {_lit(run_name)} AS run_name"
             on = f"m.rule_id = {_lit(rule)}"
             plan = {
-                "objects": f"SELECT o.*, {ident}, {m}, m.prediction_key AS match_prediction_key FROM label_v o "
+                "objects": f"SELECT o.*, {ident}, {_lit(sensor.current.name)} AS sensor_set, {m}, m.prediction_key AS match_prediction_key FROM label_v o "
                            f"LEFT JOIN match m ON m.object_key = o.object_key AND {on}",
                 "boxes": f"SELECT {', '.join('b.' + c for c in BOX_COLUMNS)}, {ident}, {m}, m.object_key AS match_object_key FROM box_v b "
                          f"LEFT JOIN match m ON m.prediction_key = b.prediction_key AND {on}",
@@ -208,13 +216,14 @@ def export(store: str, *, out: str | None = None, run: str | None = None, distan
                 "recordings": "SELECT r.*, s.* EXCLUDE (recording_key) FROM recording r LEFT JOIN recording_scene s ON s.recording_key = r.recording_key",
             }
         else:
-            facts = open_facts(store, version, lock_it=False)
-            con, run_name, rule = facts.con, "", ""
+            facts = open_facts(store, version, lock_it=False, sensor_set=sensor_set)
+            con, run_name, rule, sensor = facts.con, "", "", facts.sensor
             plan = {
-                "objects": "SELECT * FROM label_v",
+                "objects": f"SELECT *, {_lit(sensor.current.name)} AS sensor_set FROM label_v",
                 "frames": "SELECT * FROM frame",
                 "recordings": "SELECT r.*, s.* EXCLUDE (recording_key) FROM recording r LEFT JOIN recording_scene s ON s.recording_key = r.recording_key",
             }
+        sensor.ensure()  # every column is written
         meaning = dict(meanings or {})
         meaning.update(_MATCH_COLUMNS)
         columns: dict[str, dict[str, str]] = {}
@@ -223,7 +232,7 @@ def export(store: str, *, out: str | None = None, run: str | None = None, distan
             tables[name] = {"file": f"{name}.parquet", "rows": _copy(con, select, part)}
             columns[f"{name}.parquet"] = _describe(con, part, meaning)
         if with_metrics:
-            rows = _metrics(store, con, match_set, filters_dirs, distance, run_name, timeout_s, problems)
+            rows = _metrics(store, con, match_set, filters_dirs, distance, run_name, timeout_s, problems, sensor, sensor_set)
             _write_csv(work / "metrics.csv", rows)
             tables["metrics"] = {"file": "metrics.csv", "rows": len(rows)}
         (work / "README.txt").write_text(_readme(columns, runobj is not None, run_name, rule, distance), encoding="utf-8", newline="\n")
@@ -237,6 +246,7 @@ def export(store: str, *, out: str | None = None, run: str | None = None, distan
         shutil.rmtree(work, ignore_errors=True)
     result = {"out": DEFAULT_DIR if out is None else ".", "default_folder": out is None, "run_name": run_name or None, "run_id": runobj.run_id if runobj else None,
               "match_set_id": match_set or None, "rule": rule or None, "distance_m": distance if runobj else None,
-              "tables": tables, "facts_only": runobj is None, "notes": list(runobj.notes) if runobj else []}
+              "tables": tables, "facts_only": runobj is None, "notes": list(runobj.notes) if runobj else [],
+              "sensor_set": describe([sensor], sensor.current)}
     return result, problems
 

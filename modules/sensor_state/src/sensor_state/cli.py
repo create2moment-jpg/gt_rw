@@ -13,6 +13,7 @@ from sensor_state import __version__, app
 from sensor_state.core.errors import EXIT_USAGE, Result
 from sensor_state.core.versions import CONTRACT_VERSION
 from sensor_state.sets.model import BORDER_TEXT
+from sensor_state.sets.text import sensor_set_lines
 
 
 def _envelope(res: Result) -> dict[str, Any]:
@@ -34,7 +35,9 @@ def _text(res: Result) -> str:
     lines = [f"{res.command}: exit code {res.exit_code}"]
     words = res.result.get("contents") if res.command == "list" else None      # the description of a store is a text of its own, the same as README.txt
     for k, v in res.result.items():
-        if words is None or k != "contents":
+        if k == "sensor_set":
+            lines += [f"  {x}" for x in sensor_set_lines(v)]
+        elif words is None or k != "contents":
             lines.append(f"  {k}: {json.dumps(v, sort_keys=True) if isinstance(v, dict | list) else v}")
     if words is not None:
         lines += ["", app.contents_text(words)]
@@ -46,6 +49,11 @@ def _common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--result-file", dest="result_file", metavar="PATH", help="also write that JSON object to this file")
     p.add_argument("--plugin", dest="plugins", action="append", default=[], metavar="NAME",
                    help="switch on a plug-in (module or entry-point name); repeatable. Nothing else is switched on")
+
+
+def _sensor_set_arg(p: argparse.ArgumentParser, default: str = "own: the run's own set; of two runs the first one's chooses the objects") -> None:
+    p.add_argument("--sensor-set", dest="sensor_set", metavar="NAME", help="which cameras, radars and lidar count: a set (see `sets list`), own, or "
+                   f"as-built (the totals of the build). Default: {default}")
 
 
 def _config_args(p: argparse.ArgumentParser) -> None:
@@ -130,6 +138,7 @@ def parser() -> argparse.ArgumentParser:
     ak.add_argument("--bands", help="distance band edges in m, e.g. 0,20,40,60,80,inf")
     ak.add_argument("--draws", type=int, default=2000)
     ak.add_argument("--seed", type=int, default=20260101)
+    _sensor_set_arg(ak)
     ak.add_argument("--save", action="store_true", help="write the answer as a unit of the store")
 
     me = sub.add_parser("metrics", help="precision, recall, F1, false boxes and AP for a selection of labels and boxes (one run, or two to compare)")
@@ -146,6 +155,7 @@ def parser() -> argparse.ArgumentParser:
     me.add_argument("--by", help="split the answer by class, distance, recording or any column")
     me.add_argument("--relax", action="store_true", help="what changes when the match distance changes (0.5, 1, 2, 4 m)")
     me.add_argument("--list", dest="list_kind", choices=("misses", "false", "hits", "edge"), help="list the objects or boxes behind a number")
+    _sensor_set_arg(me)
     me.add_argument("--timeout", type=float, default=300.0, metavar="S", help="stop after S seconds (default 300; 0 = no limit)")
     me.add_argument("--filters-list", dest="filters_list", action="store_true", help="list the named filters and the queries of --filters, then stop")
 
@@ -156,6 +166,7 @@ def parser() -> argparse.ArgumentParser:
     ex.add_argument("--run", help="run name, id or start of an id for the match columns (default: the newest match set; none in the store: facts only)")
     ex.add_argument("--distance", type=float, default=2.0, help="match distance in m of the match columns and the metrics (default 2)")
     ex.add_argument("--filters", dest="filters_dirs", action="append", default=[], metavar="DIR", help="folder with more condition queries (*.sql); repeatable")
+    _sensor_set_arg(ex)
     ex.add_argument("--version", help="dataset version id of a store without a run (default: the newest)")
 
     ws = sub.add_parser("weakspots", help="the situations that cost the most (misses, false boxes), ranked and confirmed on a second half of the recordings")
@@ -169,6 +180,7 @@ def parser() -> argparse.ArgumentParser:
     ws.add_argument("--score", type=float, help="score limit 0..1 (default: the release rule of the match set)")
     ws.add_argument("--distance", type=float, default=2.0, help="match distance in m (default 2)")
     ws.add_argument("--label-kind", dest="label_kind", help="manual or auto (default: the kind with most labels)")
+    _sensor_set_arg(ws)
     ws.add_argument("--bands", dest="bands_file", metavar="FILE.toml", help="your own band edges and limits (see metrics/weakspots_config.py)")
 
     wy = sub.add_parser("why", help="WHY objects are missed and boxes are false: every one in the step where it was lost (label, sensor, model, tracking)")
@@ -184,6 +196,7 @@ def parser() -> argparse.ArgumentParser:
     wy.add_argument("--distance", type=float, default=2.0, help="match distance in m (default 2)")
     wy.add_argument("--label-kind", dest="label_kind", help="manual or auto (default: the kind with most labels)")
     wy.add_argument("--limits", dest="limits_file", metavar="FILE.toml", help="your own limits and sizes per class (see metrics/why_config.py)")
+    _sensor_set_arg(wy, "own: the run's own set. Two runs: the set only chooses the objects, each run is explained with its own")
     wy.add_argument("--by-class", dest="by_class", action="store_true", help="also the answer for every class, from the same calculation (one run)")
     wy.add_argument("--slices-file", dest="slices_file", metavar="FILE.json", help="a list of {\"name\": ..., \"condition\": ...}: one answer each (on top of the selection), from the same calculation (one run)")
     wy.add_argument("--list", dest="list_id", metavar="CAUSE", help="also list the objects or boxes of one cause (id, or score / class / position / nothing, or misses / false)")
@@ -253,6 +266,9 @@ def parser() -> argparse.ArgumentParser:
     w.add_argument("--dialect", choices=("duckdb", "spark"), default="duckdb")
     w.add_argument("--version", help="dataset version id (default: the newest)")
     w.add_argument("--per-recording", dest="per_recording", action="store_true", help="read the original per-recording files even when a compact copy exists")
+    _sensor_set_arg(w, "none, the views are as built and are written to the store. With a set nothing is written; run the statements in the order of `order`")
+    w.add_argument("--run", help="with --sensor-set own: whose own set (run id, start of an id or run name)")
+    w.add_argument("--recording", metavar="KEY", help="with --sensor-set: only the files of this recording")
 
     g = sub.add_parser("gc", help="delete stored objects that no manifest lists (only when you run it)")
     _common(g)
@@ -280,7 +296,8 @@ def _dispatch(a: argparse.Namespace) -> Result:
     if a.command == "doctor":
         return app.doctor(reader=a.reader, data=a.data, recordings=a.recordings, **cfg)
     if a.command == "export":
-        return app.export(store=a.store, out=a.out, run=a.run, distance=a.distance, filters_dirs=a.filters_dirs, version=a.version)
+        return app.export(store=a.store, out=a.out, run=a.run, distance=a.distance, filters_dirs=a.filters_dirs, version=a.version,
+                          sensor_set=a.sensor_set)
     if a.command == "build":
         progress = (lambda e: print(json.dumps(e), file=sys.stderr, flush=True)) if a.progress else None
         return app.build(out=a.out, reader=a.reader, data=a.data, progress=progress, dry_run=a.dry_run, append=a.append, shard=a.shard,
@@ -297,21 +314,22 @@ def _dispatch(a: argparse.Namespace) -> Result:
                          link_max_offset_ms=a.link_max_offset_ms, path_score_min=a.path_score_min, workers=a.workers, plugins=a.plugins)
     if a.command == "metrics":
         return app.metrics(store=a.store, names=a.names, where=a.where, files=a.files, filters_dirs=a.filters_dirs, runs=a.runs, score=a.score,
-                           distance=a.distance, any_class=a.any_class, by=a.by, relax=a.relax, list_kind=a.list_kind, timeout_s=a.timeout)
+                           distance=a.distance, any_class=a.any_class, by=a.by, relax=a.relax, list_kind=a.list_kind, timeout_s=a.timeout,
+                           sensor_set=a.sensor_set)
     if a.command == "weakspots":
         return app.weakspots(store=a.store, runs=a.runs, kind=a.kind, top=a.top, min_labels=a.min_labels, min_recordings=a.min_recordings, score=a.score,
-                             distance=a.distance, label_kind=a.label_kind, bands_file=a.bands_file)
+                             distance=a.distance, label_kind=a.label_kind, bands_file=a.bands_file, sensor_set=a.sensor_set)
     if a.command == "why":
         return app.why(store=a.store, names=a.names, where=a.where, files=a.files, filters_dirs=a.filters_dirs, runs=a.runs, kind=a.kind, score=a.score,
                        distance=a.distance, label_kind=a.label_kind, limits_file=a.limits_file, list_id=a.list_id, by_class=a.by_class,
-                       slices_file=a.slices_file)
+                       slices_file=a.slices_file, sensor_set=a.sensor_set)
     if a.command == "trial":
         return app.trial(reader=a.reader, data=a.data, work=a.work, n_recordings=a.n_recordings, predictions=a.predictions,
                          prediction_reader=a.prediction_reader, limits=a.limits, filters=a.filters, workers=a.workers,
                          skip_doctor_fail=a.skip_doctor_fail, only=a.only, **cfg)
     if a.command == "ask":
         return app.ask(store=a.store, question=a.question, match_sets=a.match_sets, rule=a.rule, operating_point=a.operating_point,
-                       bands=a.bands, draws=a.draws, seed=a.seed, save=a.save)
+                       bands=a.bands, draws=a.draws, seed=a.seed, save=a.save, sensor_set=a.sensor_set)
     if a.command == "compact":
         return app.compact(store=a.store, version=a.version, target_mb=a.target_mb, force=a.force)
     if a.command == "sets":
@@ -324,7 +342,8 @@ def _dispatch(a: argparse.Namespace) -> Result:
     if a.command == "validate":
         return app.validate(store=a.store, version=a.version, plugins=a.plugins)
     if a.command == "views":
-        return app.views(store=a.store, dialect=a.dialect, version=a.version, per_recording=a.per_recording)
+        return app.views(store=a.store, dialect=a.dialect, version=a.version, per_recording=a.per_recording, sensor_set=a.sensor_set,
+                         run=a.run, recording=a.recording)
     if a.command == "gc":
         return app.gc(store=a.store, dry_run=a.dry_run, drop_compact=a.drop_compact)
     if a.command == "capabilities":

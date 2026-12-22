@@ -20,7 +20,6 @@ import numpy as np
 
 from sensor_state.metrics import why_config as cfg
 from sensor_state.metrics.rows import Run
-from sensor_state.store import open_existing, read_unit
 from sensor_state.store.duckdb_compat import arrow_table
 
 UNKNOWN = -1
@@ -100,9 +99,10 @@ def _class_table(classes: Mapping[str, Mapping[str, float]], names: np.ndarray, 
 
 # -------------------------------------------------------------------------------------------------------------------- the misses
 def classify_misses(run: Run, pairs: str, limits: Mapping[str, float], classes: Mapping[str, Mapping[str, float]], *, selection: bool,
-                    label_kind: str | None = None, only: np.ndarray | None = None, camera_known: bool = True) -> Classified:
+                    label_kind: str | None = None, only: np.ndarray | None = None, camera_known: bool = True, unseen_known: bool = True) -> Classified:
     """The cause of every label of ``pairs`` that was not found (its box is missing or under the score limit). ``camera_known``: the camera facts
-    were built for the cameras the model reads (see :func:`camera_state`); when not, what the model's camera sees is unknown. ``selection``: use the
+    describe the cameras the model reads (see :func:`camera_state`); when not, what the model's camera sees is unknown;
+    ``unseen_known`` False: "seen" is known, "outside" and "hidden" are not. ``selection``: use the
     membership of ``sel_l`` (the run was prepared with a selection); otherwise every label is inside. ``label_kind``: only labels of
     this kind (None: all). ``only``: an array of object keys to keep (two runs: the labels both support)."""
     con = run.con
@@ -110,6 +110,14 @@ def classify_misses(run: Run, pairs: str, limits: Mapping[str, float], classes: 
     who = "s.who" if selection else "CAST(TRUE AS BOOLEAN)"
     join_sel = "LEFT JOIN sel_l s ON s.object_key = p.object_key" if selection else ""
     kind_sql = f"AND l.label_kind IS NOT DISTINCT FROM {_q(label_kind)}" if label_kind is not None and "label_kind" in lc else ""
+    # "is the label right" asks for any stored point at the object: lidar and every radar as built, whatever the sensor set leaves out
+    radar_ref, moved_ref = _val(lc, "radar_points", "BIGINT", "l"), _val(lc, "radar_points_moved", "BIGINT", "l")
+    lidar, join_ref = _val(lc, "lidar_points", "BIGINT", "l"), ""
+    if run.sensor is not None and run.sensor.built.has("object_lidar"):
+        lidar, join_ref = "lr.lidar_points", "LEFT JOIN object_lidar lr ON lr.object_key = p.object_key"
+    if run.sensor is not None and run.sensor.built.has("object_radar"):
+        radar_ref, moved_ref = "rr.radar_points", "rr.radar_points_moved"
+        join_ref += " LEFT JOIN object_radar rr ON rr.object_key = p.object_key"
     con.execute(
         "CREATE OR REPLACE TEMP TABLE why_m AS SELECT p.object_key, p.recording_key, p.frame_key, p.prediction_key, p.score, p.lim, "
         "(p.prediction_key IS NOT NULL AND p.score >= p.lim) AS hit, l.class AS cls, l.x_m, l.y_m, l.distance_m, "
@@ -117,9 +125,10 @@ def classify_misses(run: Run, pairs: str, limits: Mapping[str, float], classes: 
         f"{_val(lc, 'track_key', 'VARCHAR', 'l')} AS track_key, {_val(lc, 'frame_time_ns', 'BIGINT', 'l')} AS t, "
         f"{_val(lc, 'frame_index', 'BIGINT', 'l')} AS frame_index, {_val(lc, 'label_kind', 'VARCHAR', 'l')} AS label_kind, "
         f"{_val(lc, 'camera_visibility', 'VARCHAR', 'l')} AS vis, {_val(lc, 'radar_points', 'BIGINT', 'l')} AS radar, "
-        f"{_val(lc, 'radar_points_moved', 'BIGINT', 'l')} AS radar_moved, {_val(lc, 'lidar_points', 'BIGINT', 'l')} AS lidar, "
+        f"{_val(lc, 'radar_points_moved', 'BIGINT', 'l')} AS radar_moved, {lidar} AS lidar, "
+        f"{radar_ref} AS radar_ref, {moved_ref} AS radar_moved_ref, "
         f"{_val(lc, 'track_age_s', 'DOUBLE', 'l')} AS track_age_s, {who} AS who "
-        f"FROM {pairs} p JOIN label_v l ON l.object_key = p.object_key AND l.kind = 'object' {join_sel} "
+        f"FROM {pairs} p JOIN label_v l ON l.object_key = p.object_key AND l.kind = 'object' {join_sel} {join_ref} "
         f"WHERE p.object_key IS NOT NULL {kind_sql}")
     con.execute("CREATE OR REPLACE TEMP TABLE why_hl AS SELECT track_key, t FROM why_m WHERE hit AND track_key IS NOT NULL AND t IS NOT NULL")
     con.execute("CREATE OR REPLACE TEMP TABLE why_rec AS SELECT recording_key, min(frame_time_ns) AS t0, min(frame_index) AS i0, max(frame_index) AS i1 "
@@ -144,7 +153,7 @@ def classify_misses(run: Run, pairs: str, limits: Mapping[str, float], classes: 
         "WHERE NOT m.hit ORDER BY m.object_key"))
     keys = _s(t, "object_key")
     keep = np.ones(keys.size, dtype=bool) if only is None else np.isin(keys.astype(str), only)
-    ex: dict[str, np.ndarray] = {n: _f(t, n) for n in ("x_m", "y_m", "length_m", "width_m", "radar", "radar_moved", "lidar", "track_age_s", "since_start_s", "i0", "i1",
+    ex: dict[str, np.ndarray] = {n: _f(t, n) for n in ("x_m", "y_m", "length_m", "width_m", "radar", "radar_moved", "radar_ref", "radar_moved_ref", "lidar", "track_age_s", "since_start_s", "i0", "i1",
                                                         "track_n", "ago_s", "d_near", "dx", "dy", "lim")}
     ex["vis"] = _s(t, "vis")
     ex["has_box"] = np.asarray([p is not None for p in t.column("prediction_key").to_pylist()], dtype=bool)
@@ -153,11 +162,12 @@ def classify_misses(run: Run, pairs: str, limits: Mapping[str, float], classes: 
     cls = _s(t, "cls")
     out = Classified("misses", keys, _s(t, "recording_key"), _s(t, "frame_key"), _f(t, "frame_index"), _f(t, "t"), cls, _f(t, "distance_m"), _f(t, "score"),
                      _b(t, "who"), _s(t, "label_kind"), np.empty(keys.size, dtype=object), ex)
-    out.cause = _decide_misses(out, limits, classes, _f(t, "frame_index"), camera_known)
+    out.cause = _decide_misses(out, limits, classes, _f(t, "frame_index"), camera_known, unseen_known)
     return _take(out, keep) if not keep.all() else out
 
 
-def _decide_misses(c: Classified, lim: Mapping[str, float], classes: Mapping[str, Mapping[str, float]], frame_index: np.ndarray, camera_known: bool = True) -> np.ndarray:
+def _decide_misses(c: Classified, lim: Mapping[str, float], classes: Mapping[str, Mapping[str, float]], frame_index: np.ndarray, camera_known: bool = True,
+                   unseen_known: bool = True) -> np.ndarray:
     """The order of the checks of ``why_config.CAUSES`` for the misses, written out. The first true condition wins."""
     e, n = c.extra, c.n
     if n == 0:
@@ -169,9 +179,10 @@ def _decide_misses(c: Classified, lim: Mapping[str, float], classes: Mapping[str
     sees = np.full(n, UNKNOWN, dtype=np.int8)
     if camera_known:  # the facts were built for the cameras the model reads; otherwise only the range says something
         sees[np.isin(vis, ("visible", "partly_visible"))] = 1
-        sees[np.isin(vis, ("hidden_by_traffic", "outside_view"))] = 0
+        if unseen_known:
+            sees[np.isin(vis, ("hidden_by_traffic", "outside_view"))] = 0
     sees[far] = 0
-    hidden_reason = camera_known & (vis == "hidden_by_traffic") & ~far
+    hidden_reason = (camera_known and unseen_known) & (vis == "hidden_by_traffic") & ~far
     # radar: the points as counted and the points moved with the object. Known "has" when either reaches the minimum; known "has not" only when BOTH are
     # known and both are below it; a missing count never makes "none".
     a, b = e["radar"], e["radar_moved"]
@@ -179,7 +190,7 @@ def _decide_misses(c: Classified, lim: Mapping[str, float], classes: Mapping[str
     radar = np.full(n, UNKNOWN, dtype=np.int8)
     radar[np.isfinite(a) & np.isfinite(b)] = 0
     radar[np.isfinite(ev) & (ev >= lim["radar_min_points"])] = 1
-    radar_none = np.isfinite(a) & np.isfinite(b) & (a == 0) & (b == 0)
+    radar_none = (e["radar_ref"] == 0) & (e["radar_moved_ref"] == 0)  # every stored radar, also those the set does not have
     found_before = np.isfinite(e["ago_s"]) & (e["ago_s"] <= lim["lost_window_s"])
     # ---- 1 label doubtful
     doubt_range = _class_table(classes, c.cls, "doubt_range_m", cfg.DEFAULT_DOUBT_M)
@@ -347,32 +358,24 @@ def _q(text: str) -> str:
     return "'" + text.replace("'", "''") + "'"
 
 
-def camera_state(run: Run, model_cameras: tuple[str, ...] | None) -> tuple[bool, str]:
-    """Do the camera facts (``camera_visibility``) describe what the MODEL's camera sees? Returns (known, note).
-
-    The facts are built with ``facts.object_camera.cameras``; the dataset manifest says which. Empty means every camera with calibration, so
-    "visible" then means "some camera sees it", which says nothing about a model that reads only the front camera: the view is unknown
-    (the range still counts). ``model_cameras`` None ("all"): a model that reads every camera. A store that cannot be read says nothing (a
-    hand-made run in a test): the facts are taken as they are."""
-    if model_cameras is None:
-        return True, ""
-    try:
-        unit = read_unit(open_existing(run.store), "dataset", run.dataset_version)
-    except Exception:
-        return True, ""
-    if unit is None:
-        return True, ""
-    built = tuple((unit[1].get("config", {}).get("facts.object_camera") or {}).get("cameras") or ())
-    if built and set(built) <= set(model_cameras):
-        return True, ""
-    what = "for every camera" if not built else f"for the cameras {', '.join(built)}"
-    return False, (f"the camera facts of run {run.run_name or run.index} were built {what}, but the model reads {', '.join(model_cameras)} only: what the "
-                   "model's camera sees is not known, so the sensor causes are not told (only the range is). Build the facts with "
-                   f"facts.object_camera.cameras=[{', '.join(chr(34) + c + chr(34) for c in model_cameras)}], or name the cameras of the model with model_cameras in --limits (\"all\" for a model that reads every camera)")
+def camera_state(run: Run) -> tuple[bool, bool, str]:
+    """Do the camera facts (``camera_visibility``) describe what the MODEL's cameras see? Returns (seen is known, not seen is known, note). Yes under a sensor set; for
+    totals as built see :meth:`sensor_state.sets.SensorFacts.camera_view_known`. Hand-made tables are taken as they are."""
+    if run.sensor is None:
+        return True, True, ""
+    seen, unseen, note = run.sensor.camera_view_known()
+    return seen, unseen, f"run {run.run_name or run.index}: {note}" if note else ""
 
 
-def causes_for(run: Run, pairs: str, limits: Mapping[str, float], classes: Mapping[str, Mapping[str, float]], *, kind: str = "misses", camera_known: bool = True) -> dict[str, str]:
+def limits_of(run: Run, limits: Mapping[str, float]) -> dict[str, float]:
+    """The limits with the camera range of the run's sensor set, when it has one."""
+    chosen = run.sensor.current.set if run.sensor is not None else None
+    return dict(limits) if chosen is None or chosen.camera_range_m is None else {**limits, "camera_range_m": chosen.camera_range_m}
+
+
+def causes_for(run: Run, pairs: str, limits: Mapping[str, float], classes: Mapping[str, Mapping[str, float]], *, kind: str = "misses", camera_known: bool = True,
+               unseen_known: bool = True) -> dict[str, str]:
     """key -> cause for every missed label (``misses``) or every false box (``false``) of a pairs table, without a selection. The weak spot
     finder uses it to show the two largest causes of a situation."""
-    c = classify_misses(run, pairs, limits, classes, selection=False, camera_known=camera_known) if kind == "misses" else classify_false(run, pairs, limits, selection=False)
+    c = classify_misses(run, pairs, limits, classes, selection=False, camera_known=camera_known, unseen_known=unseen_known) if kind == "misses" else classify_false(run, pairs, limits, selection=False)
     return dict(zip(c.key.tolist(), c.cause.tolist(), strict=True))

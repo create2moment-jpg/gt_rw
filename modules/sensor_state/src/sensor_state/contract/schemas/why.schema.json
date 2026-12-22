@@ -1,8 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
-  "required": ["schema_version", "kind", "store", "runs", "selection", "settings", "answers", "catalogue", "areas", "coarse", "compare", "list", "messages", "seconds"],
+  "required": ["schema_version", "kind", "store", "runs", "selection", "settings", "answers", "catalogue", "areas", "coarse", "compare", "list", "messages", "seconds", "sensor_set", "border"],
   "properties": {
+    "sensor_set": {"type": ["object", "null"], "required": ["name", "fingerprint", "cameras", "radars", "lidar", "camera_range_m", "radar_max_age_ms", "source", "notes", "selection"],
+      "properties": {"name": {"type": "string"}, "fingerprint": {"type": ["string", "null"]}, "cameras": {"type": ["string", "array"]}, "radars": {"type": ["string", "array"]},
+        "lidar": {"type": "boolean"}, "camera_range_m": {"type": ["number", "null"]}, "radar_max_age_ms": {"type": ["number", "null"]},
+        "source": {"enum": ["asked", "assigned", "config_name", "default", "as_built"]}, "notes": {"type": "array", "items": {"type": "string"}},
+        "selection": {"type": ["object", "null"], "required": ["chosen_by", "same", "text", "runs"], "properties": {"chosen_by": {"enum": ["first_run", "asked"]}, "same": {"type": "boolean"},
+          "text": {"type": "string"}, "runs": {"type": "array", "items": {"type": "object", "required": ["index", "run_id", "run_name", "name", "fingerprint", "source"]}}}}}},
     "schema_version": {"const": "1"},
     "kind": {"const": "why"},
     "store": {"type": "string"},
@@ -21,6 +27,7 @@
     "compare": {"type": ["object", "null"], "properties": {"misses": {"type": ["object", "null"]}, "false": {"type": ["object", "null"]}}},
     "list": {"type": ["object", "null"], "required": ["id", "kind", "total", "truncated", "rows"]},
     "messages": {"type": "array", "items": {"type": "object", "required": ["level", "text"]}},
-    "seconds": {"type": "number"}
+    "seconds": {"type": "number"},
+    "border": {"type": "string"}
   }
 }

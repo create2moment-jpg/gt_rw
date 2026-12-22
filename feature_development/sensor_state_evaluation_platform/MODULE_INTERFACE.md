@@ -479,7 +479,7 @@ dataset instead); files `frames.parquet` lists empty frames too. The labels in t
 All commands: `--json` prints exactly one JSON object to standard output; messages go to standard error.
 
 ```json
-{"tool": "sensor_state", "version": "1.0.0", "contract_version": "1.3", "command": "build",
+{"tool": "sensor_state", "version": "1.0.0", "contract_version": "1.4", "command": "build",
  "ok": true, "exit_code": 0, "result": {}, "problems": [{"code": "NO_RADAR", "where": "recording 3f2a...", "text": "..."}]}
 ```
 
@@ -501,6 +501,7 @@ All commands: `--json` prints exactly one JSON object to standard output; messag
 - `ask --store S --question q1|q2|q3|q7 [--match-set ID [--match-set ID]] [--rule ID] [--operating-point release|equal_false_alarms] [--bands 0,20,40,60,80,inf] [--draws N] [--seed N] [--save]` answers from a match set (two = paired comparison). Contract 1.2.
 
 - `metrics`, `trial`: see 9a.
+- `--sensor-set NAME|own|as-built` on `metrics`, `ask`, `why`, `weakspots`, `export`, `views` (with `--run`, `--recording`): which cameras, radars and lidar count; every answer has the result field `sensor_set`. Fields, errors and the statements for the facts card: `docs/architecture/SENSOR_SETS.md`, "Contract of the mask" (DR-36). Contract 1.4.
 
 Progress: one JSON line per recording on standard error with `--progress`. Stopping is safe at any time.
 

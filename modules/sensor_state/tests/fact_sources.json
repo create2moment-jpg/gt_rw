@@ -1,6 +1,6 @@
 {
   "frame": {
-    "source_sha256": "15817243f75d32fe",
+    "source_sha256": "269be0f76e71a275",
     "version": 1
   },
   "frame_camera": {
@@ -52,7 +52,7 @@
     "version": 1
   },
   "object_visibility": {
-    "source_sha256": "01de3035416924c3",
+    "source_sha256": "e46f1a2d3e6b187f",
     "version": 2
   },
   "recording": {

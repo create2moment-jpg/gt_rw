@@ -82,7 +82,7 @@ SPEC = FactSpec(
         col("ego_x_m", "real", "m", f"car position forward, {_REL}", "no ego sample", _EGO, "B"),
         col("ego_y_m", "real", "m", f"car position left, {_REL}", "no ego sample", _EGO, "B"),
         col("ego_yaw_deg", "real", "deg", f"car heading, {_REL}", "no ego sample", _EGO, "B"),
-        col("radar_points_total", "int", "count", "points in the radar sample", "no radar sample", "radar"),
-        col("lidar_points_total", "int", "count", "points in the lidar sample", "no lidar sample", "lidar"),
+        col("radar_points_total", "int", "count", "points in the radar sample, every radar, whatever the sensor set", "no radar sample", "radar"),
+        col("lidar_points_total", "int", "count", "points in the lidar sample, whatever the sensor set", "no lidar sample", "lidar"),
     ),
 )

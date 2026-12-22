@@ -35,7 +35,7 @@ from sensor_state.metrics import weakspots_config as cfg
 from sensor_state.metrics import why_causes as wc
 from sensor_state.metrics import why_config as wcfg
 from sensor_state.metrics.engine import resolve_match_set
-from sensor_state.metrics.rows import Run, open_run
+from sensor_state.metrics.rows import Run, open_run, pick_set
 from sensor_state.questions import stats
 from sensor_state.store.duckdb_compat import arrow_table
 
@@ -253,8 +253,8 @@ def attach_causes(pop: Pop, run: Run, messages: list[dict[str, str]] | None = No
     causes empty (and says so): the weak spots are never lost because of them."""
     try:
         limits, classes = wcfg.load(None)
-        ok, note = wc.camera_state(run, wcfg.load_cameras(None))
-        got = wc.causes_for(run, "ws_pairs", limits, classes, kind="misses" if pop.kind == "labels" else "false", camera_known=ok)
+        seen, unseen, note = wc.camera_state(run)
+        got = wc.causes_for(run, "ws_pairs", wc.limits_of(run, limits), classes, kind="misses" if pop.kind == "labels" else "false", camera_known=seen, unseen_known=unseen)
         pop.cause = np.array([got.get(str(k), "") for k in pop.key.tolist()], dtype=object)
         if note and messages is not None and not any(m["text"] == note for m in messages):
             messages.append({"level": "note", "text": note})
@@ -692,8 +692,9 @@ def _run_info(r: Run) -> dict[str, Any]:
 
 def compute(store: str, *, runs: Sequence[str] = (), kind: str = "both", top: int = 10, min_labels: int | None = None, min_recordings: int | None = None,
             score: float | None = None, distance: float = 2.0, label_kind: str | None = None, bands_file: str | None = None, draws: int = stats.DRAWS,
-            seed: int = stats.SEED, opened: Sequence[Run] | None = None) -> dict[str, Any]:
-    """The weak spots of one run (two: also what changed). ``opened``: runs already open (tests)."""
+            seed: int = stats.SEED, opened: Sequence[Run] | None = None, sensor_set: str | None = None) -> dict[str, Any]:
+    """The weak spots of one run (two: also what changed). ``opened``: runs already open (tests). ``sensor_set``: a set name, ``own`` or ``as-built``;
+    of two runs one set gives the facts of the situations of both (default the first one's), the causes follow each run's own set."""
     began = time.monotonic()
     if kind not in KINDS:
         raise UsageError(f"--kind: one of {', '.join(KINDS)}")
@@ -709,14 +710,20 @@ def compute(store: str, *, runs: Sequence[str] = (), kind: str = "both", top: in
     if min_recordings is not None:
         limits["min_recordings"] = min_recordings
     p = Params(int(limits["min_labels"]), int(limits["min_recordings"]), top, draws, seed, limits=limits)
-    opened = list(opened) if opened is not None else [open_run(store, resolve_match_set(store, r) if r is not None else None, k) for k, r in enumerate(runs or [None])]
+    opened = list(opened) if opened is not None else [open_run(store, resolve_match_set(store, r) if r is not None else None, k, sensor_set)
+                                                                      for k, r in enumerate(runs or [None])]
     if len(opened) == 2 and opened[0].dataset_version != opened[1].dataset_version:
-        raise UsageError("the two runs were matched to different dataset versions; only runs of the same dataset version can be compared")
+        raise UsageError("the two runs were matched to different dataset versions; only runs of the same dataset version can be compared"
+                         "; the one matched to older scene facts must be matched again (no GPU: `match --run RUN`)")
     messages: list[dict[str, str]] = []
     cut = max(r.lowest_stored for r in opened)
     for r in opened:
         if score is not None and score < r.lowest_stored - 1e-12:
             raise UsageError(f"--score {score:g} is below the lowest score the run stored ({r.lowest_stored:g})")
+    picked = pick_set(opened, sensor_set)
+    for r in opened:
+        if r.sensor is not None:
+            r.sensor.ensure()
     dims = build_dims(opened[0], bands, messages)
     if not any(d.key == "distance_m" for d in dims):
         raise UsageError("the store has no distance_m: nothing to rank")
@@ -729,9 +736,14 @@ def compute(store: str, *, runs: Sequence[str] = (), kind: str = "both", top: in
             raise UsageError(f"this match set has no rule with {distance:g} m (it has: {', '.join(f'{d:g}' for d in r.distances())})")
         _pairs(r, rule, score, cut)
         lp, chosen = gather_labels(r, dims, cut, label_kind, messages)
-        lab_pops.append(attach_causes(lp, r, messages))
+        lab_pops.append(lp)
         if kind in ("false", "both"):
-            box_pops.append(attach_causes(gather_boxes(r, dims, cut), r, messages))
+            box_pops.append(gather_boxes(r, dims, cut))
+    picked.show_own()  # the situations are told; the causes follow what each run's own sensors could see
+    for i, r in enumerate(opened):
+        attach_causes(lab_pops[i], r, messages)
+        if box_pops:
+            attach_causes(box_pops[i], r, messages)
     out: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "kind": "weakspots", "store": store, "runs": [_run_info(r) for r in opened]}
     if len(opened) == 2:
         common = np.intersect1d(lab_pops[0].key.astype(str), lab_pops[1].key.astype(str))
@@ -796,6 +808,7 @@ def compute(store: str, *, runs: Sequence[str] = (), kind: str = "both", top: in
         out["compare"] = cmp
     else:
         out["compare"] = None
+    out["sensor_set"] = picked.describe()
     out["messages"] = messages
     out["seconds"] = round(time.monotonic() - began, 2)
     return _plain(out)

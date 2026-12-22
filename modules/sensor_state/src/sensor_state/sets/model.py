@@ -23,7 +23,7 @@ BORDER_TEXT = (
 
 NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 _SENSOR_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
-_RESERVED = {"con", "prn", "aux", "nul", "as_built", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
+_RESERVED = {"con", "prn", "aux", "nul", "as_built", "as-built", "own", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
 SET_FORMAT = 1
 ALL = "all"
 
@@ -69,8 +69,8 @@ _COUNTS = ("min_lidar_points", "min_radar_points")
 @dataclass(frozen=True)
 class SensorSet:
     """Which sensors count. ``cameras`` and ``radars`` are ``"all"`` or a non-empty sorted tuple of names / ids.
-    ``camera_range_m`` / ``radar_max_age_ms`` ``None`` = no limit of the set (the camera range is then ``distance_m``, the
-    radar history is the build's). Unknown stays unknown: a set never turns a missing sensor into 0."""
+    ``camera_range_m`` / ``radar_max_age_ms`` ``None`` = no limit of the set. An object with ``distance_m`` above
+    ``camera_range_m`` is ``outside_view``. ``radar_max_age_ms`` is compared with ``age_ms``, the time of a point before the label. Unknown stays unknown: a set never turns a missing sensor into 0."""
 
     name: str
     cameras: str | tuple[str, ...]

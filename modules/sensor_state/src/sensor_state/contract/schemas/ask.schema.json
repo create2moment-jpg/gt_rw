@@ -1,8 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
-  "required": ["question", "name", "kind", "rule", "operating_point", "answers", "enough_data", "answer_id", "notes"],
+  "required": ["question", "name", "kind", "rule", "operating_point", "answers", "enough_data", "answer_id", "notes", "sensor_set"],
   "properties": {
+    "sensor_set": {"type": ["object", "null"], "required": ["name", "fingerprint", "cameras", "radars", "lidar", "camera_range_m", "radar_max_age_ms", "source", "notes", "selection"],
+      "properties": {"name": {"type": "string"}, "fingerprint": {"type": ["string", "null"]}, "cameras": {"type": ["string", "array"]}, "radars": {"type": ["string", "array"]},
+        "lidar": {"type": "boolean"}, "camera_range_m": {"type": ["number", "null"]}, "radar_max_age_ms": {"type": ["number", "null"]},
+        "source": {"enum": ["asked", "assigned", "config_name", "default", "as_built"]}, "notes": {"type": "array", "items": {"type": "string"}},
+        "selection": {"type": ["object", "null"], "required": ["chosen_by", "same", "text", "runs"], "properties": {"chosen_by": {"enum": ["first_run", "asked"]}, "same": {"type": "boolean"},
+          "text": {"type": "string"}, "runs": {"type": "array", "items": {"type": "object", "required": ["index", "run_id", "run_name", "name", "fingerprint", "source"]}}}}}},
     "question": {"type": "string"},
     "name": {"type": "string"},
     "title": {"type": "string"},

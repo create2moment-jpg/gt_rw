@@ -6,6 +6,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from sensor_state.sets.text import sensor_set_lines
+
 
 def _n(v: Any, digits: int = 3) -> str:
     return "n/a" if v is None else (f"{v:.{digits}f}" if isinstance(v, float) else str(v))
@@ -169,6 +171,7 @@ def render_text(result: Mapping[str, Any]) -> str:
         lines.append("run: none (facts only)")
     else:
         lines.append("run: " + " | ".join(names) + f"   match set {result['runs'][0]['match_set_id'][:8]}   lowest stored score {result['runs'][0]['lowest_stored_score']:g}")
+    lines += sensor_set_lines(result.get("sensor_set"))
     if result["kind"] == "table":
         t = result["table"]
         lines += [t["title"] or "query", *(["  " + t["purpose"]] if t["purpose"] else []), *_table_lines(t)]

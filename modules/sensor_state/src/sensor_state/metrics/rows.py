@@ -20,6 +20,7 @@ from sensor_state.metrics import numbers as nb
 from sensor_state.metrics import selection as sel
 from sensor_state.metrics.views import create_fact_views, create_views
 from sensor_state.questions import ask
+from sensor_state.sets import Chosen, RunName, SensorFacts, align, describe
 from sensor_state.store import open_existing, read_unit
 from sensor_state.store.compact import complete_files
 from sensor_state.store.duckdb_compat import arrow_table
@@ -71,6 +72,7 @@ class Run:
     bound: list[sel.Bound] = field(default_factory=list)
     box_defined: bool = True
     by: str = ""
+    sensor: SensorFacts | None = None  # None: hand-made tables, whose sensor columns are taken as they are
     _frames: set[str] | None = None
 
     # ---------------------------------------------------------------------------------------------------------- rules
@@ -107,6 +109,8 @@ class Run:
         self.box_defined = all(b.fact_kind != sel.LABEL_ONLY for b in bound)
         self.by = by
         who = sel.combine(bound)
+        if self.sensor is not None:
+            self.sensor.ensure(f"{who} {by}")
         lab_cols = self.views.columns["label_v"]
         box_cols = self.views.columns["box_v"]
         grp_l = f"CAST({_ident(by)} AS VARCHAR)" if by and by not in ("distance",) else "CAST(NULL AS VARCHAR)"
@@ -299,7 +303,7 @@ def outside_shared(runs: Sequence[Run]) -> list[set[str]]:
 
 
 def make_run(con: duckdb.DuckDBPyConnection, *, index: int, store: str, match_set_id: str, run_id: str, run_name: str, dataset_version: str,
-             match: Mapping[str, Any], run: Mapping[str, Any], lock_folder: str | None, notes: Sequence[str] = ()) -> Run:
+             match: Mapping[str, Any], run: Mapping[str, Any], lock_folder: str | None, notes: Sequence[str] = (), sensor: SensorFacts | None = None) -> Run:
     """A :class:`Run` over a connection that already has the tables of the store (``objects``, ``frame``, ``recording``,
     ``prediction``, ``prediction_path``, ``run_frame``, ``match``): the views are made, then the connection is locked to
     ``lock_folder`` (None: not locked, for connections that hold only in-memory tables)."""
@@ -309,18 +313,49 @@ def make_run(con: duckdb.DuckDBPyConnection, *, index: int, store: str, match_se
     low = run.get("limits", {}).get("score_min")
     if low is None:
         low = float(con.execute("SELECT min(score) FROM prediction").fetchone()[0])  # type: ignore[index]
-    return Run(index, store, match_set_id, run_id, run_name, dataset_version, con, match, run, views, float(low), [*notes, *views.notes])
+    return Run(index, store, match_set_id, run_id, run_name, dataset_version, con, match, run, views, float(low), [*notes, *views.notes], sensor=sensor)
 
 
-def open_run(store: str, match_set_id: str | None, index: int = 0) -> Run:
-    """Open a match set: the dataset views and run views of ``questions.ask.connect``, then ours, then lock the connection."""
+def open_run(store: str, match_set_id: str | None, index: int = 0, sensor_set: str | None = None) -> Run:
+    """Open a match set: the dataset views and run views of ``questions.ask.connect``, then ours, then lock the connection. The sensor
+    columns are those of the run's own set (or ``sensor_set``) once ``run.sensor.ensure()`` was called."""
     loc = open_existing(store)
     if not loc.is_local:
         raise UsageError("metrics reads stores in a local folder only (version 1)")
-    con, info, notes = ask.connect(store, match_set_id)
+    con, info, notes = ask.connect(store, match_set_id, sensor_set)
     return make_run(con, index=index, store=store, match_set_id=info["match_set_id"], run_id=info["match"]["run_id"],
                     run_name=str(info["run"].get("run_name", "")), dataset_version=info["dataset_version"], match=info["match"], run=info["run"],
-                    lock_folder=loc.root, notes=notes)
+                    lock_folder=loc.root, notes=notes, sensor=info["sensor"])
+
+
+@dataclass(frozen=True)
+class Picked:
+    """The sensor set that chose the objects of an answer, and how the answer says it."""
+
+    runs: Sequence[Run]
+    pick: Chosen | None
+    asked: str | None
+
+    def describe(self) -> dict[str, Any] | None:
+        """The field ``sensor_set`` (None: hand-made tables). Call it last: computing a set can add notes."""
+        facts = [r.sensor for r in self.runs if r.sensor is not None]
+        if self.pick is None or not facts:
+            return None
+        return describe(facts, self.pick, [RunName(r.index, r.run_id, r.run_name) for r in self.runs], self.asked)
+
+    def show_own(self) -> None:
+        """Two runs, after the objects are chosen: every run shows its own set, for the causes of ``why``."""
+        for r in self.runs:
+            if r.sensor is not None:
+                if len(self.runs) == 2:
+                    r.sensor.select(r.sensor.own)
+                r.sensor.ensure()
+
+
+def pick_set(runs: Sequence[Run], asked: str | None) -> Picked:
+    """One set chooses the objects of every run: ``asked``, else the first run's own (DR-36)."""
+    facts = [r.sensor for r in runs if r.sensor is not None]
+    return Picked(runs, align(facts, asked) if facts and len(facts) == len(runs) else None, asked)
 
 
 def has_match_set(store: str) -> bool:
@@ -336,9 +371,10 @@ class Facts:
     dataset_version: str
     con: duckdb.DuckDBPyConnection
     views: sel.Views
+    sensor: SensorFacts
 
 
-def open_facts(store: str, version: str | None = None, *, lock_it: bool = True) -> Facts:
+def open_facts(store: str, version: str | None = None, *, lock_it: bool = True, sensor_set: str | None = None) -> Facts:
     """The dataset views of the newest (or the given) dataset version, without any run. ``lock_it=False`` for a writer (export)."""
     loc = open_existing(store)
     if not loc.is_local:
@@ -350,7 +386,8 @@ def open_facts(store: str, version: str | None = None, *, lock_it: bool = True) 
     con = duckdb.connect()
     for sql in view_sql(loc, manifest, "duckdb", complete_files(loc, vid, manifest)).values():
         con.execute(sql)
+    sensor = SensorFacts(con, loc, manifest, None, sensor_set)
     views = create_fact_views(con)
     if lock_it:
         sel.lock(con, loc.root)
-    return Facts(store, vid, con, views)
+    return Facts(store, vid, con, views, sensor)

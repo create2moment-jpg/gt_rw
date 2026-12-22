@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 from sensor_state.core.errors import UsageError
@@ -17,6 +17,11 @@ def _quote(text: str) -> str:
     return "'" + text.replace("'", "''") + "'"
 
 
+def data_base(loc: Location) -> str:
+    """What the file names of a manifest are relative to, as SQL reads it (never with a login)."""
+    return (loc.root if loc.is_local else loc.redacted).rstrip("/")
+
+
 def view_sql(loc: Location, manifest: Mapping[str, Any], dialect: str,
              compact: Mapping[str, Sequence[str]] | None = None) -> dict[str, str]:
     """One statement per table of the dataset version, listing exactly the files of the manifest, or, for a table that is
@@ -24,7 +29,7 @@ def view_sql(loc: Location, manifest: Mapping[str, Any], dialect: str,
     The location is the redacted one: login comes from the environment of whoever runs the SQL."""
     if dialect not in DIALECTS:
         raise UsageError(f"unknown dialect '{dialect}'; choose one of {', '.join(DIALECTS)}")
-    base = (loc.root if loc.is_local else loc.redacted).rstrip("/")
+    base = data_base(loc)
     out: dict[str, str] = {}
     for group, entry in sorted(manifest["files"].items()):
         if compact is not None and group in compact:
@@ -45,13 +50,15 @@ def view_sql(loc: Location, manifest: Mapping[str, Any], dialect: str,
     return out
 
 
-def objects_view(manifest: Mapping[str, Any], dialect: str) -> str | None:
+def objects_view(manifest: Mapping[str, Any], dialect: str, sensor_view: str = "",
+                 sensor_columns: Mapping[str, Collection[str]] | None = None) -> str | None:
     """The ready-joined view ``objects``: one row per row of the object table, with every other object-level fact group
     (LEFT JOIN on its key) and the tables of the other levels whose key is a column of the object table (frame,
     recording, track: LEFT JOIN on that key). Made from the manifest and the level registry, so a new object-level fact
     group appears by itself. Key columns appear once. When a later table has a column with a name already taken it is
     renamed ``<level>_<column>`` (other levels) or ``<group>_<column>`` (fact groups); a name that is still taken stops the
-    statement with an error, so a column is never dropped or overwritten silently."""
+    statement with an error, so a column is never dropped or overwritten silently. ``sensor_view``: the object-level relation that
+    gives ``sensor_columns`` (fact group -> columns) instead of these groups (a sensor set, DR-36); names and order stay the same."""
     files = manifest["files"]
     spines = {e["level"]: g for g, e in files.items() if e.get("spine")}
     if "object" not in spines:
@@ -62,7 +69,9 @@ def objects_view(manifest: Mapping[str, Any], dialect: str) -> str | None:
     select, joins = ["o.*"], []
 
     def add(alias: str, group: str, key_col: str, on: str, prefix: str) -> None:
-        joins.append(f"LEFT JOIN {group} AS {alias} ON o.{q(on)} = {alias}.{q(key_col)}")
+        masked = (sensor_columns or {}).get(group, ())
+        if not masked or any(c != key_col and c not in masked for c in files[group]["columns"]):
+            joins.append(f"LEFT JOIN {group} AS {alias} ON o.{q(on)} = {alias}.{q(key_col)}")
         for c in files[group]["columns"]:
             if c == key_col or (c.endswith("_key") and c in names):
                 continue  # a key column is shown once
@@ -70,8 +79,11 @@ def objects_view(manifest: Mapping[str, Any], dialect: str) -> str | None:
             if out in names:
                 raise UsageError(f"the view 'objects' cannot name column '{c}' of '{group}': '{out}' is taken too")
             names.append(out)
-            select.append(f"{alias}.{q(c)}" + (f" AS {q(out)}" if out != c else ""))
+            source = "sv" if c in masked else alias
+            select.append(f"{source}.{q(c)}" + (f" AS {q(out)}" if out != c else ""))
 
+    if sensor_columns:
+        joins.append(f"LEFT JOIN {sensor_view} AS sv ON o.{q('object_key')} = sv.{q('object_key')}")
     n = 0
     for g in sorted(files):  # object-level fact groups
         e = files[g]

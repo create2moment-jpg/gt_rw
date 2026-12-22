@@ -1,4 +1,4 @@
-"""The text of the `sets` command."""
+"""The text of the `sets` command and the lines about the sensor set in other answers."""
 
 from __future__ import annotations
 
@@ -13,6 +13,20 @@ def _sensors(v: Any) -> str:
 def _line(s: Mapping[str, Any]) -> str:
     return (f"{s['name']:<14} cameras: {_sensors(s['cameras'])}; radars: {_sensors(s['radars'])}; lidar: {'yes' if s['lidar'] else 'no'}"
             f"  [{s['origin']}]")
+
+
+def sensor_set_lines(d: Mapping[str, Any] | None) -> list[str]:
+    """Which set answered, for people: the field ``sensor_set`` of an answer (None: hand-made tables, no line)."""
+    if not d:
+        return []
+    limits = [f"camera range {d['camera_range_m']:g} m"] if d["camera_range_m"] is not None else []
+    limits += [f"radar points up to {d['radar_max_age_ms']:g} ms old"] if d["radar_max_age_ms"] is not None else []
+    from_ = "" if d["source"] == "as_built" else f" ({d['source'].replace('_', ' ')})"
+    out = [f"sensor set: {d['name']}{from_}: " + "; ".join([f"cameras {_sensors(d['cameras'])}", f"radars {_sensors(d['radars'])}",
+                                                            "lidar" if d["lidar"] else "no lidar", *limits])]
+    if d["selection"]:
+        out.append("  " + d["selection"]["text"])
+    return out + [f"  note: {n}" for n in d["notes"]]
 
 
 def render_sets(result: Mapping[str, Any]) -> str:

@@ -41,10 +41,6 @@ LIMITS: dict[str, float] = {
     "examples": 5,
 }
 
-# ---- the cameras the model reads (names as in the dataset); "all" for a model that reads every camera (the offline model)
-DEFAULT_MODEL_CAMERAS: tuple[str, ...] = ("fc1",)
-ALL_CAMERAS = "all"
-
 # ---- facts per class: plausible size of a label box and the range in which "no lidar and no radar point at all" is suspicious
 # keys: length_min, length_max, width_min, width_max (m), doubt_range_m. A class that is not listed gets no size check and DEFAULT_DOUBT_M.
 CLASS_FACTS: dict[str, dict[str, float]] = {
@@ -178,22 +174,6 @@ def catalogue() -> list[dict[str, object]]:
     return out
 
 
-def load_cameras(path: str | None) -> tuple[str, ...] | None:
-    """The cameras the model reads: a tuple of names, or None for "all" (a model that reads every camera). ``model_cameras`` in ``[limits]`` of the limits file
-    (a name, a list of names or "all"); the default is the front camera."""
-    if not path:
-        return DEFAULT_MODEL_CAMERAS
-    try:
-        doc = tomllib.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
-        return DEFAULT_MODEL_CAMERAS             # ``load`` names the problem
-    v = doc.get("limits", {}).get("model_cameras", DEFAULT_MODEL_CAMERAS)
-    names = [v] if isinstance(v, str) else list(v)
-    if any(not isinstance(x, str) or not x for x in names) or not names:
-        raise UsageError("--limits: model_cameras is a camera name, a list of names or \"all\"")
-    return None if ALL_CAMERAS in names else tuple(names)
-
-
 def load(path: str | None) -> tuple[dict[str, float], dict[str, dict[str, float]]]:
     """The limits and the facts per class, with the values of a TOML file put over the defaults."""
     limits = dict(LIMITS)
@@ -211,7 +191,8 @@ def load(path: str | None) -> tuple[dict[str, float], dict[str, dict[str, float]
         if key == "limits":
             for k, v in val.items():
                 if k == "model_cameras":
-                    continue                       # text, read by ``load_cameras``
+                    raise UsageError("--limits: model_cameras is gone: which cameras (and radars) a model has is its sensor set; use "
+                                     "`sets assign`, or --sensor-set NAME for one answer")
                 if k not in limits:
                     raise UsageError(f"--limits: unknown limit '{k}'; known: {', '.join(sorted(limits))}")
                 if isinstance(v, bool) or not isinstance(v, int | float):

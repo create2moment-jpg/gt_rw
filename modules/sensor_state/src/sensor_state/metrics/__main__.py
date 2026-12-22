@@ -27,6 +27,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--by")
     p.add_argument("--relax", action="store_true")
     p.add_argument("--list", dest="list_kind", choices=["misses", "false", "hits", "edge"])
+    p.add_argument("--sensor-set", dest="sensor_set", metavar="NAME", help="sensor set: a name, own (default) or as-built")
     p.add_argument("--json", action="store_true")
     p.add_argument("--filters-list", action="store_true", help="list the named filters and queries, then stop")
     a = p.parse_args(argv)
@@ -36,7 +37,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{s.name:<28} {s.kind:<9} {s.title}")
             return 0
         res = compute(a.store, names=a.names, where=a.where, files=a.files, filters_dirs=a.filters, runs=a.runs, score=a.score,
-                      distance=a.distance, any_class=a.any_class, by=a.by, relax=a.relax, list_kind=a.list_kind)
+                      distance=a.distance, any_class=a.any_class, by=a.by, relax=a.relax, list_kind=a.list_kind, sensor_set=a.sensor_set)
     except SensorStateError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return exc.exit_code
