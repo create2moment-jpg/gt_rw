@@ -308,8 +308,9 @@ def base_group(v: Version) -> Group:
 
 
 def joined(v: Version, base: Group) -> list[Group]:
-    """Groups that can be attached to ``base`` rows: their key column is a column of ``base`` (object_key, frame_key, ...)."""
-    return [g for g in v.groups.values() if g is not base and g.key and g.key in base.columns and g.key in g.columns]
+    """Groups that can be attached to ``base`` rows: their key column is a column of ``base`` (object_key, frame_key, ...). Only levels
+    with one row per key: a table per sensor (level camera_part, radar_point, ...) has several and would repeat the objects."""
+    return [g for g in v.groups.values() if g is not base and g.level in _LEVEL_ORDER and g.key and g.key in base.columns and g.key in g.columns]
 
 
 class VersionCache:

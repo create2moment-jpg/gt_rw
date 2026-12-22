@@ -582,3 +582,29 @@ def test_two_first_opens_of_one_version_share_one_object(store):
     finally:
         C.open_version = real
     assert len(seen) == 2 and seen[0] is seen[1] and cache.get(store, None) is cache.get(store, "v1") is seen[0]
+
+
+def test_tables_with_several_rows_per_object_do_not_repeat_objects(tmp_path):
+    """Tables per sensor (DR-34 of the module) have the key of the object and many rows for it: never joined, never offered as columns."""
+    from gtdebug_backend.sensor_state_view.catalog import open_version
+    from gtdebug_backend.sensor_state_view.state import StateReader
+
+    root = tmp_path / "store"
+    root.mkdir()
+
+    def patch(manifest):
+        con = duckdb.connect(":memory:")
+        for group, level, key, extra in (("object_camera_part", "camera_part", "object_key", "camera"), ("frame_radar", "radar_frame", "frame_key", "radar_id")):
+            cols, recs = {key: "text", extra: "text"}, {}
+            for rk in (RK, RK2):
+                keys = [f"{rk[:2]}o{f}{k}" for f in range(3) for k in range(2)] if key == "object_key" else [f"{rk[:2]}f{f}" for f in range(3)]
+                rel = f"datasets/v1/{group}/{rk}.parquet"
+                _write(con, root / rel, cols, [(k, s) for k in keys for s in ("1", "2", "3")])
+                recs[rk] = {"file": rel, "rows": 3 * len(keys)}
+            manifest["files"][group] = {"level": level, "key": key, "columns": cols, "recordings": recs, "complete": True}
+
+    make_store(root, manifest_patch=patch)
+    r = StateReader(open_version(root, None))
+    got = r.frame_facts(RK, "aaf0")
+    assert [o["track_id"] for o in got["objects"]] == ["tid0", "tid1"] and got["total"] == 2
+    assert not {"camera", "radar_id"} & {c.name for c in r.columns} and "lidar_points" in r.by_name

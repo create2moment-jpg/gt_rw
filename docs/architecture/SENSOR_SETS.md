@@ -1,6 +1,6 @@
 # Sensor sets: compute once, mask when asking
 
-Status: adopted 2026-12-22 with the defaults (fc1 counts as one camera; radar rows per point). Step 1 is being built. Sizes and times are estimates.
+Status: adopted 2026-12-22 with the defaults (fc1 counts as one camera; radar rows per point). Steps 1 and 2 are on main (stored format frozen); steps 3 to 6 are being built. Sizes and times are estimates.
 Paths are relative to `modules/sensor_state/src/sensor_state/` unless they start with `tools/`, `backend/` or `sensor_state_loomy/`.
 
 **Answer to the owner:** yes. Store what each camera and each radar point contributes, once. A sensor set is a small file applied when asking. All existing column names keep working and mean "with the chosen set".
@@ -29,10 +29,17 @@ Use new tables on new levels; do not use list columns. The level registry exists
 | `object_camera_part` (`camera_part`: object_key + camera) | object and camera that holds the centre or at least one sample | `camera`, `centre_in_image`, `in_lo`, `in_hi` (bit set of the 125 samples, 63 bits per int), `hid_lo`, `hid_hi` (samples hidden by a labelled box), `hidden_by_object_key` | `cameras_in_view`, `best_camera`, `outside_image_share`, `hidden_by_traffic_share`, `camera_visibility` for any camera subset |
 | `object_radar_point` (`radar_point`: object_key + point number) | radar point inside the box, as counted or moved | `radar_id`, `dt_s`, `age_ms`, `rcs_dbsm`, `snr`, `radial_speed_m_s`, `in_box`, `in_box_moved` | counts, moved counts, scans, sensors, newest age, means, speed difference for any radar subset, any history length, later any point filter |
 | `recording_sensors` (recording) | recording | `cameras`, `radar_ids` (text lists), `has_lidar` | "sensor not there" stays unknown, never 0 |
+| `frame_radar` (`radar_frame`: frame_key + radar_id) | frame and radar with at least one point anywhere in the frame's radar sample | `frame_key` text, `radar_id` int, `n_points` int, `n_scans` int, `newest_dt_s` real, `oldest_dt_s` real (whole cloud; `dt_s` as in `object_radar_point`) | a radar that is silent in one frame is unknown, not 0; the same for an age limit |
+| `frame_camera` (`camera_frame`: frame_key + camera) | frame and camera whose image times the dataset gives | `frame_key` text, `camera` text, `offset_ms` real (image time minus frame time; empty = no image within the window) | a camera without an image in one frame sees nothing we can judge |
+
+**How a mask reads the two tables per frame**
+- **Radar, a list of ids:** radar values are known in a frame when `frame_radar` has a row for at least one listed radar; else unknown (`no_sensor`). With an age limit A, only rows with `-(frame.radar_offset_ms + newest_dt_s * 1000) <= A` count. With `"all"` and no age limit, `frame.radar_offset_ms` not empty is enough, as in the totals.
+- **Camera:** a camera with a row and an empty `offset_ms` does not count in that frame; if none of the set is left, the camera values are unknown. No row at all = the dataset gives no image times: the camera counts, as in the totals. Where an image is missing, a mask therefore differs from the totals on purpose.
+- **A listed sensor that a whole recording lacks** changes no value (the values equal a build with the same names). The answer names it and the number of recordings.
 
 - **Unions in DuckDB:** `bit_or` over the set's cameras, then `bit_count`. The best camera is the highest count, ties broken by first name, as in `object_camera.py:59`.
 - **Occlusion** is computed for every camera with samples. Visibility is under 1 % of a build (DR-24), so the cost is small.
-- **Size for 2 million objects (estimate):** camera parts about 3 million rows, under 150 MB. Radar points 10 to 30 million rows, 0.3 to 1.2 GB, mostly the 128-bit key (DR-04).
+- **Size (measured on 2 short recordings with 248 labels, so only a rough figure):** camera parts about 3 rows and 60 bytes per object; radar points about 100 rows and 1,300 bytes per object (13 bytes per row; the key costs almost nothing). Scaled to 2 million objects: about 6 million rows and 0.12 GB, and about 200 million rows and 2.6 GB. The tables per frame are small: a few rows per frame.
 - **Append and combine:** unchanged. One file per group and recording (DR-01); combine compares group versions (DR-25).
 - **Versioning:** each group starts at version 1. `samples_per_axis` above 5 is refused, because the bit set holds 126 bits.
 - **Rounding:** counts, classes and bit sets are identical. Means and the median can differ in the last digit (numpy against DuckDB), so tests allow 1e-9.
@@ -77,7 +84,7 @@ flowchart LR
 
 - **Where:** `store/views.py:48` joins `sensor_view` in place of the four total groups, with the same column names. `label_v` (`metrics/views.py:112`) and every SQL file stay as they are.
 - **Mechanism:** a TEMP table per connection, so answering never has to write (DECISIONS, "shared read-only service"). An optional cached copy per dataset version and set fingerprint can be prepared by the night.
-- **Cost (estimate):** one aggregation over about 3 million plus 10 to 30 million rows, seconds to a minute once per connection. Step 3 measures it.
+- **Cost (estimate):** one aggregation over about 6 million plus 200 million rows (scaled from the sample) for 2 million objects. Step 3 measures the time.
 - **One source of the SQL:** `views --sensor-set NAME` (`app.py:719`) prints it; the facts card runs that SQL.
 - **Named in every answer:** an envelope field `sensor_set` (name, fingerprint, cameras, radars, lidar, where it came from), one text line, and an export column.
 - **Comparing two models:** objects are selected by one stated set, default the first run's. The answer notes when the second run's set differs. This extends DR-31.
@@ -133,6 +140,6 @@ Steps 1, 3 and 4 touch danger zones named in the module's `AGENTS.md` (levels, s
 ## Open questions
 
 1. **Do the three fc1 crops together cover the whole fc1 image?** Default: yes, fc1 counts as one camera. If not, the crops become named regions in `object_camera_part`, a camera-only recompute with no point data.
-2. **Radar rows per point (0.3 to 1.2 GB, exact for any later point filter and for the median) or per scan (smaller, no point filter)?** Default: per point. This must be settled before step 1 freezes the format.
+2. **Radar rows per point (estimated then as 0.3 to 1.2 GB; measured since: see section 1; exact for any later point filter and for the median) or per scan (smaller, no point filter)?** Default: per point. This must be settled before step 1 freezes the format.
 
 Not verified: what the radar id numbers mean (mounting positions are unknown), and all size and time figures.
