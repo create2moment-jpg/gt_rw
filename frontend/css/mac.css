@@ -264,10 +264,37 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 details > summary { cursor: pointer; }
 
 /* Run Control form (calm layout 2026-12-05): label + control, details behind ⓘ, compute in its own box */
-.lc-title { display: flex; align-items: baseline; gap: 10px; }
-.lc-title h3 { margin: 0; font-size: var(--fs-lg); font-weight: 650; }
+/* one line: what is chosen, and the way to change it (the command, a config) */
+.lc-pick, .lc-cfg-name { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-width: 0; text-align: left; border: 0;
+  border-radius: var(--radius); background: var(--fill); color: var(--text); font: inherit; cursor: pointer; }
+.lc-pick { padding: 10px 14px; }
+.lc-cfg-name { padding: 7px 10px; font-size: var(--fs-sm); }
+.lc-pick:hover, .lc-cfg-name:hover { background: var(--fill-hover); }
+.lc-pick-title { font-size: var(--fs-lg); font-weight: 650; }
+.lc-pick-act { flex: none; color: var(--accent); font-size: var(--fs-sm); }
+.lc-cfg-cur { min-width: 0; overflow-wrap: anywhere; }
+.lc-cfg-panel { display: grid; gap: 6px; margin-top: 4px; }
+.lc-cfg-panel[hidden], .lc-form[hidden] { display: none; }
+.lc-cfg .lc-cfg-list { height: auto; max-height: 260px; padding: 4px; }
+.lc-picker { margin-top: 6px; }
+.lc-cmd { padding: 8px 12px; border: 0; border-radius: var(--radius); }
+.lc-cmdgroup > summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-radius: var(--radius); cursor: pointer; font-size: var(--fs-sm); list-style: none; }
+.lc-cmdgroup > summary:hover { background: var(--fill); }
+.lc-cmdgroup > .lc-cmdlist { padding: 0 0 6px 12px; }
+/* folded parts of the form: a title and, beside it, what is set inside */
+.lc-foldbox { border-top: 0.5px solid var(--border); padding-top: 4px; }
+.lc-foldbox > summary { display: flex; align-items: baseline; gap: 10px; padding: 7px 0; cursor: pointer; list-style: none; }
+.lc-foldbox > summary::-webkit-details-marker, .lc-cmdgroup > summary::-webkit-details-marker { display: none; }
+.lc-foldbox > summary::before, .lc-cmdgroup > summary::before { content: '›'; flex: none; width: 10px; font-size: 16px; line-height: 1; text-align: center; color: var(--text-dim); transition: transform .15s; }
+.lc-cmdgroup > summary > :first-child { flex: 1; }
+.lc-foldbox[open] > summary::before, .lc-cmdgroup[open] > summary::before { transform: rotate(90deg); }
+.lc-fold-title { flex: none; font-weight: 600; font-size: var(--fs-sm); }
+.lc-fold-sum { flex: 1; min-width: 0; text-align: right; color: var(--text-dim); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lc-foldbox[open] > summary > .lc-fold-sum { visibility: hidden; }
+.lc-fold-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 4px 0 10px; }
+/* Start stays in sight while the form scrolls */
+.lc-startbar { position: sticky; bottom: -10px; z-index: 2; background: var(--bg-1); border-top: 0.5px solid var(--border); padding: 10px 0; margin-bottom: -10px; }
 .lc-dur { color: var(--text-dim); font-size: var(--fs-xs); }
-.lc-lead { margin: 2px 0 0; color: var(--text-dim); font-size: var(--fs-sm); line-height: 1.4; }
 .lc-about { font-size: var(--fs-xs); color: var(--text-dim); }
 .lc-about summary { color: var(--accent); cursor: pointer; list-style: none; }
 .lc-about summary::-webkit-details-marker { display: none; }
@@ -285,13 +312,8 @@ details > summary { cursor: pointer; }
 .lc-help { color: var(--text-dim); font-size: var(--fs-xs); line-height: 1.4; background: var(--fill); border-radius: var(--radius-sm); padding: 6px 8px; }
 .lc-def { font-family: var(--font-ui); color: var(--text-faint); margin-top: 3px; }
 .lc-use-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.lc-compute { margin-top: 14px; border: 0.5px solid var(--border-strong); border-radius: var(--radius); padding: 10px 12px 12px; background: var(--fill); }
-.lc-compute-head { font-weight: 600; font-size: var(--fs-sm); display: flex; gap: 8px; align-items: baseline; margin-bottom: 8px; }
 .lc-compute-sub { font-weight: 400; color: var(--text-faint); font-size: var(--fs-xs); }
 .lc-compute-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px 14px; }
-.lc-compute .lc-field { padding-left: 0; }
-.lc-adv { margin-top: 12px; }
-.lc-adv summary { color: var(--accent); }
 .lc-cfg-info { color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
 .lc-cfg-info.warn { white-space: normal; color: var(--warn); }
 /* on / off options: a switch on the label's row */

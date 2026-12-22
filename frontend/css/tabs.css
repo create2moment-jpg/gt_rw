@@ -270,7 +270,7 @@ span.rs-crit { color: var(--err); }
 .lc-cmd.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .lc-cmd-dur { color: var(--text-faint); font-size: var(--fs-xs); text-align: right; min-width: 0; overflow-wrap: anywhere; flex: 0 1 auto; }
 .lc-cmd > :first-child { flex: 1 0 50%; min-width: 0; }
-.lc-form { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.lc-form { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
 .lc-desc { font-size: var(--fs-sm); line-height: 1.4; }
 .lc-needs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .lc-script { font-size: var(--fs-xs); color: var(--text-faint); }
@@ -294,8 +294,7 @@ span.rs-crit { color: var(--err); }
 .lc-req { color: var(--err); }
 .lc-help { font-size: var(--fs-xs); color: var(--text-faint); line-height: 1.35; }
 .lc-def { font-family: var(--font-mono); }
-.lc-adv summary, .lc-procbox summary { cursor: pointer; font-size: var(--fs-sm); color: var(--text-dim); }
-.lc-adv[open] { display: flex; flex-direction: column; gap: 6px; }
+.lc-procbox summary { cursor: pointer; font-size: var(--fs-sm); color: var(--text-dim); }
 .lc-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .lc-warn { font-size: var(--fs-sm); color: var(--warn); border-left: 3px solid var(--warn); padding: 2px 8px; }
 .lc-preview { display: flex; gap: 6px; align-items: flex-start; flex-wrap: wrap; }
@@ -500,7 +499,7 @@ span.rs-crit { color: var(--err); }
 .lc-recent-row.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .lc-recent-off .lc-rs-label { color: var(--text-dim); }
 .lc-rs-main { display: flex; flex-direction: column; min-width: 0; flex: 1; }
-.lc-rs-label { font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lc-rs-label { font-size: var(--fs-sm); overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .lc-rs-meta { font-size: var(--fs-xs); color: var(--text-dim); }
 .lc-rs-why { font-size: var(--fs-xs); color: var(--warn); overflow-wrap: anywhere; }
 .lc-rs-pin, .lc-rs-forget { flex: none; background: none; border: 0; color: var(--text-dim); cursor: pointer; font: inherit; padding: 0 4px; line-height: 1; }

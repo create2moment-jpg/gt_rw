@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import unittest
@@ -789,6 +790,16 @@ class DataSource(unittest.TestCase):
         self.assertEqual(out["state"], "ready", out)
         self.assertEqual(out["result"], {"config": "cfg_a", "root": "/mine", "sha": "abc1234"})
         self.assertEqual(lc.data_source("cfg_a", "/mine", "abc1234", refresh=True)["state"], "probing")   # Check again
+
+    def test_the_lookup_uses_the_model_python_of_the_newest_start(self):
+        lc = L.Launcher(fake_workspace(), own_pgid=-1)
+        self.assertEqual(lc._last_model_python(), "")
+        ids = [c.id for c in LC.CATALOG if "model_env" in c.needs and not c.hidden
+               and any(p.name == "GTVAL_PYTHON" for p in c.params)]
+        lc.remember(ids[0], {"GTVAL_PYTHON": sys.executable})
+        self.assertEqual(lc._last_model_python(), sys.executable)
+        lc.remember(ids[0], {"GTVAL_PYTHON": "/no/such/python"})   # gone: the environment decides
+        self.assertEqual(lc._last_model_python(), "")
 
     def test_a_crashing_probe_does_not_stay_probing(self):
         lc = L.Launcher(fake_workspace(), own_pgid=-1)

@@ -11,6 +11,7 @@ import { createSplit } from '../../components/SplitPane.js';
 import { settings } from '../../core/settings.js';
 import { LauncherApi } from './launcher_api.js';
 import { browseMode } from './launcher_browse_logic.js';
+import { firstCommand, foldSummary, splitFields, topCommands } from './launcher_calm_logic.js';
 import { FACTS_COMMAND, factsUseOf, useSettings } from './scene_facts_logic.js';
 import { SensorStateApi } from './sensor_state_api.js';
 import { openBrowser } from './launcher_browse.js';
@@ -37,7 +38,7 @@ const put = (host, ...parts) => host.append(.../** @type {(Node | string)[]} */ 
 const SOURCE_MEMORY = 'gtwb.launcher.sourceByConfig';
 const SPLIT_MEMORY = 'gtwb.launcher.split';   // form | log width in this browser, used while the Layouts add-on is off
 const FORM_SHARE = { dflt: 0.42, min: 0.2, max: 0.75 };   // keep in step with SPLIT_CATALOG.launcher (layouts_logic.js)
-const RECENT_SHOWN = 5;   // Recent setups listed before "Show all"
+const RECENT_SHOWN = 3;   // Recent setups listed before "Show all"
 
 /** @param {HTMLElement} root @param {AppContext} ctx */
 export function mount(root, ctx) {
@@ -53,6 +54,8 @@ export function mount(root, ctx) {
   ts.recentAll = ts.recentAll || {};      // per command: all setups shown
   ts.recentFocus = ts.recentFocus || {};  // per command: the setup row that is in the tab order
   const api = new LauncherApi(ctx.client.base || '');
+  ts.folds = ts.folds || {};              // per command and part: this part of the form is open
+  let pickerOpen = false;                 // the command list is shown instead of the form
   /** @type {any} */ let cat = null;
   /** @type {any} */ let runsData = null;
   /** @type {ReturnType<typeof setTimeout> | null} */ let runsTimer = null;
@@ -143,7 +146,7 @@ export function mount(root, ctx) {
       return;
     }
     if (disposed) return;
-    if (!selected() && cat.commands.length) ts.command = (cat.commands.find((/** @type {any} */ c) => !c.hidden) || cat.commands[0]).id;
+    if (!selected() && cat.commands.length) ts.command = firstCommand(cat.commands);
     renderState();
     renderCommands();
     renderForm();
@@ -192,14 +195,48 @@ export function mount(root, ctx) {
   };
 
   const renderCommands = () => {
+    // 2026-12-22 (owner: "options appear only if I select something"): one line with the chosen command; a click swaps the form for the
+    // list (the last used first, the others in closed groups), a choice brings the form back
     clear(cmdHost);
-    for (const g of groupCommands(cat.commands)) {
-      cmdHost.append(h('div', { class: 'lc-group' }, g.group),
-        h('div', { class: 'lc-cmdlist', role: 'radiogroup', 'aria-label': g.group }, g.commands.map((c) => h('button', {
-          class: `lc-cmd ${c.id === ts.command ? 'on' : ''}`, role: 'radio', 'aria-checked': c.id === ts.command ? 'true' : 'false',
-          title: c.description, onclick: () => { ts.command = c.id; renderCommands(); renderForm(); },
-        }, h('span', { class: 'lc-cmd-title' }, c.title), h('span', { class: 'lc-cmd-dur' }, c.duration)))));
+    const cur = selected();
+    const open = pickerOpen || !cur;
+    formHost.hidden = open;
+    const show = (/** @type {boolean} */ on) => { pickerOpen = on; renderCommands(); /** @type {HTMLElement | null} */ (cmdHost.querySelector(on ? '.lc-cmd' : '.lc-pick'))?.focus(); };
+    if (cur) {
+      cmdHost.append(h('button', { type: 'button', class: 'lc-pick', 'aria-expanded': open ? 'true' : 'false', title: open ? 'Back to the form (Esc)' : 'Choose another command',
+        onclick: () => show(!open) },
+      h('span', { class: 'lc-pick-title' }, cur.title), h('span', { class: 'lc-pick-act' }, open ? 'Cancel' : 'Change')));
     }
+    if (!open) return;
+    const row = (/** @type {LCommand} */ c) => h('button', {
+      type: 'button', class: `lc-cmd ${c.id === ts.command ? 'on' : ''}`, 'aria-current': c.id === ts.command ? 'true' : null, title: c.description,
+      onclick: () => { ts.command = c.id; renderForm(); show(false); },
+    }, h('span', { class: 'lc-cmd-title' }, c.title), h('span', { class: 'lc-cmd-dur' }, c.duration));
+    const top = topCommands(cat.commands);
+    const list = h('div', { class: 'lc-picker' },
+      h('div', { class: 'lc-group' }, top.label), h('div', { class: 'lc-cmdlist' }, top.commands.map(row)),
+      h('div', { class: 'lc-group' }, 'All commands'),
+      groupCommands(cat.commands).map((g) => h('details', { class: 'lc-cmdgroup', name: 'lc-cmdgroup' },
+        h('summary', null, h('span', null, g.group), h('span', { class: 'lc-cmd-dur' }, String(g.commands.length))),
+        h('div', { class: 'lc-cmdlist' }, g.commands.map(row)))));
+    if (cur) list.addEventListener('keydown', (/** @type {KeyboardEvent} */ e) => { if (e.key === 'Escape') { e.preventDefault(); show(false); } });
+    cmdHost.append(list);
+  };
+
+  /**
+   * A closed part of the form. Its line shows the values that matter while it is closed; open / closed is kept per command.
+   * @param {LCommand} c @param {string} key @param {string} title @param {any[]} params @param {Record<string, string>} v
+   * @param {{all?: boolean}} o @param {...(Node | null)} body
+   */
+  const fold = (c, key, title, params, v, o, ...body) => {
+    const k = `${c.id}.${key}`;
+    const sum = h('span', { class: 'lc-fold-sum' });
+    const el = h('details', { class: 'lc-foldbox', open: !!ts.folds[k], ontoggle: (/** @type {Event} */ e) => {
+      if (e.target === el) ts.folds[k] = /** @type {HTMLDetailsElement} */ (el).open;
+    } }, h('summary', null, h('span', { class: 'lc-fold-title' }, title), sum), h('div', { class: 'lc-fold-body' }, ...body.filter((x) => !!x)));
+    /** @type {any} */ (el)._sync = (/** @type {Record<string, string>} */ now) => { sum.textContent = foldSummary(c, params, now, o); sum.title = foldSummary(c, params, now, { ...o, max: 99 }); };
+    /** @type {any} */ (el)._sync(v);
+    return el;
   };
 
   /**
@@ -210,7 +247,33 @@ export function mount(root, ctx) {
   const configPicker = (id, p, v, set) => {
     const cf = cat.configs;
     const info = h('div', { class: 'lc-cfg-info' });
-    const select = /** @type {HTMLSelectElement} */ (h('select', { id, class: 'select' }));
+    // closed: one line with the full name; open: the filter and the list (favourites first). A click or Enter on a config closes it again.
+    const select = /** @type {HTMLSelectElement} */ (h('select', { class: 'select lc-cfg-list', size: 10, 'aria-label': p.label }));
+    const nameBtn = h('button', { id, type: 'button', class: 'lc-cfg-name', 'aria-expanded': 'false', title: 'Choose another config' });
+    const panel = h('div', { class: 'lc-cfg-panel', hidden: true });
+    const paintName = () => clear(nameBtn).append(h('span', { class: 'lc-cfg-cur' }, select.value || v[p.name] || 'choose a config…'), h('span', { class: 'lc-pick-act' }, panel.hidden ? 'Change' : 'Done'));
+    const openList = (/** @type {boolean} */ on) => {
+      panel.hidden = !on;
+      nameBtn.setAttribute('aria-expanded', on ? 'true' : 'false');
+      if (on) { search.value = ''; fill(''); }
+      paintName();
+      (on ? search : nameBtn).focus();
+      if (on) select.selectedOptions[0]?.scrollIntoView({ block: 'nearest' });
+    };
+    nameBtn.addEventListener('click', () => openList(panel.hidden));
+    panel.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' && e.key !== 'Enter') return;
+      e.preventDefault();
+      const q = search.value.trim().toLowerCase();
+      if (e.key === 'Enter' && e.target === search && q && !select.value.toLowerCase().includes(q)) {   // Enter after typing takes the first match
+        const hit = [...select.options].find((o) => o.value !== v[p.name] && !o.disabled);   // (the list always keeps the current config too)
+        if (!hit) return;
+        select.value = hit.value;
+        select.dispatchEvent(new Event('change'));
+      }
+      openList(false);
+    });
+    select.addEventListener('click', (e) => { if (e.target instanceof HTMLOptionElement) openList(false); });
     const favs = () => /** @type {string[]} */ (settings.get('configs.favorites', []) || []);
     const star = /** @type {HTMLButtonElement} */ (h('button', { type: 'button', class: 'btn lc-cfg-star' }));
     const paintStar = () => {
@@ -221,7 +284,7 @@ export function mount(root, ctx) {
       star.setAttribute('aria-label', star.title);
     };
     star.addEventListener('click', async () => {
-      const cur = select.value;
+      const cur = select.value || v[p.name];
       if (!cur) return;
       const list = favs();
       const next = list.includes(cur) ? list.filter((x) => x !== cur) : [...list, cur];
@@ -244,13 +307,15 @@ export function mount(root, ctx) {
       select.value = cur;
       info.textContent = configInfo(cf, cur) || (cur ? '' : 'choose a config');
       paintStar();
+      paintName();
     };
-    select.addEventListener('change', () => { set(select.value); info.textContent = configInfo(cf, select.value); paintStar(); });
+    select.addEventListener('change', () => { set(select.value); info.textContent = configInfo(cf, select.value); paintStar(); paintName(); });
     const search = /** @type {HTMLInputElement} */ (h('input', { class: 'input lc-cfg-filter', type: 'search', placeholder: `filter ${cf.configs.length} configs…`, spellcheck: 'false', 'aria-label': `${p.label}: filter` }));
     search.addEventListener('input', () => fill(search.value));
     fill('');
     const off = settings.on('configs.favorites', () => { if (select.isConnected) fill(search.value); else off(); });
-    return h('div', { class: 'lc-cfg' }, search, h('div', { class: 'lc-cfg-row' }, select, star), info);
+    panel.append(search, select);
+    return h('div', { class: 'lc-cfg' }, h('div', { class: 'lc-cfg-row' }, nameBtn, star), panel, info);
   };
 
   /** @param {any} p @param {Record<string, string>} v @param {LCommand} c */
@@ -445,8 +510,9 @@ export function mount(root, ctx) {
         h('span', { class: 'lc-src-dot' }),
         h('span', { class: 'lc-src-main' },
           h('span', { class: 'lc-src-title' }, r.title),
-          r.path ? h('span', { class: 'lc-src-path mono', title: r.path }, r.path) : null,
-          h('span', { class: `lc-src-detail tone-${r.tone}` }, r.detail)));
+          on && r.path ? h('span', { class: 'lc-src-path mono', title: r.path }, r.path) : null,
+          on || r.tone === 'ok' ? h('span', { class: `lc-src-detail tone-${r.tone}` }, r.detail) : null));
+      if (!on) b.title = [r.path, r.detail].filter(Boolean).join('\n');   // the others explain themselves on hover and once chosen
       b.addEventListener('click', () => {
         if (on) return;
         const redraw = crossesScene(cur, r.value);   // the Recording fields appear / disappear
@@ -518,6 +584,7 @@ export function mount(root, ctx) {
     for (const el of Array.from(formHost.querySelectorAll('.lc-field'))) {
       el.classList.toggle('changed', ch.has(/** @type {HTMLElement} */ (el).dataset.name || ''));
     }
+    formHost.querySelectorAll('.lc-foldbox').forEach((el) => /** @type {any} */ (el)._sync(v));
     paintMissing();
     paintRecentOn();
   };
@@ -564,7 +631,7 @@ export function mount(root, ctx) {
     if (note && !ts.recentNote[c.id]) note.remove();
   };
 
-  const firstField = () => /** @type {HTMLElement | null} */ (formHost.querySelector('.lc-fields input, .lc-fields select'));
+  const firstField = () => /** @type {HTMLElement | null} */ (formHost.querySelector('.lc-fields .lc-cfg-name, .lc-fields input, .lc-fields select'));
 
   /** @param {string} id */
   const focusRow = (id) => {
@@ -717,13 +784,13 @@ export function mount(root, ctx) {
       recentRows.push({ el: row, s });
       list.append(row);
     });
+    host.hidden = !items.length && !!ans && !ans.error && !ans.reason;   // nothing remembered yet: no empty box
     const body = h('details', { class: 'lc-recent', open, ontoggle: (/** @type {Event} */ e) => { ts.recentOpen = /** @type {HTMLDetailsElement} */ (e.target).open; } },
       h('summary', null, `Recent setups (${items.length})`),
       ans && ans.error ? h('div', { class: 'lc-warn' }, `could not load the recent setups: ${ans.error}`) : null,
       ans && ans.reason ? h('div', { class: 'lc-why' }, ans.reason) : null,
       note ? h('div', { class: 'lc-recent-note', role: 'status' }, note.text, note.notes && note.notes.length ? ` (${note.notes.join(', ')})` : '', ' ',
         ts.undo[c.id] ? h('button', { type: 'button', class: 'lc-save-def', onclick: () => undoLoad(c) }, 'Undo') : null) : null,
-      !items.length && ans && !ans.error && !ans.reason ? h('div', { class: 'lc-why' }, 'none yet: every Start remembers its config, checkpoint and data source here') : null,
       list,
       items.length > RECENT_SHOWN ? h('button', { type: 'button', class: 'lc-more', onclick: () => { ts.recentAll[c.id] = !all; paintRecent(); } },
         all ? 'Show fewer' : `Show all (${items.length})`) : null);
@@ -740,7 +807,7 @@ export function mount(root, ctx) {
     if (!c) { formHost.append(empty('No commands found', 'commands/ is missing in this workspace')); return; }
     const v = initialValues(c, ts.values[c.id]);
     ts.values[c.id] = v;
-    // Compute box: batch size first, then workers; rarely changed compute knobs stay under More options
+    // Compute box: batch size first, then workers; rarely changed compute knobs stay under Options > Advanced
     const compute = c.params.filter((p) => !!/** @type {any} */ (p).setting && !p.advanced)
       .sort((a, b) => Number(b.kind === 'parallel') - Number(a.kind === 'parallel'));
     const sf = sourceFields(c);
@@ -749,6 +816,7 @@ export function mount(root, ctx) {
     const inPanel = (/** @type {any} */ p) => !!sf && !!sf.root && p.name === sf.root && !replacedBy(c, v)[sf.source];
     src = null;
     const basic = c.params.filter((p) => !p.advanced && !/** @type {any} */ (p).setting && !inPanel(p) && fieldShown(p, v));
+    const { main, options } = splitFields(basic);
     const adv = c.params.filter((p) => p.advanced && !inPanel(p) && fieldShown(p, v));
     const dot = c.description.indexOf('. ');
     const lead = dot > 0 ? c.description.slice(0, dot + 1) : c.description;
@@ -758,23 +826,25 @@ export function mount(root, ctx) {
     const startBtn = h('button', { class: 'btn btn-primary', disabled: !cat.can_launch, title: cat.can_launch ? `runs commands/${c.script}` : cat.reason, onclick: () => start(c, v) }, '▶ Start');
     clear(previewHost);
     put(formHost,
-      h('div', { class: 'lc-title' }, h('h3', null, c.title), c.duration ? h('span', { class: 'lc-dur' }, c.duration) : null),
-      h('p', { class: 'lc-lead' }, lead),
-      h('details', { class: 'lc-about' }, h('summary', null, 'About this command'),
+      h('details', { class: 'lc-about' }, h('summary', null, 'About this command', c.duration ? h('span', { class: 'lc-dur' }, ` · ${c.duration}`) : null),
+        h('p', null, lead),
         rest ? h('p', null, rest) : null,
         h('div', { class: 'lc-needs' }, needsText(c.needs).map((n) => badge(n, 'neutral')),
           h('span', { class: 'lc-script mono' }, `commands/${c.script}`))),
       recentEl,
-      h('div', { class: 'lc-fields' }, ...basic.map((p) => field(p, v, c))),
-      compute.length ? h('div', { class: 'lc-compute' },
-        h('div', { class: 'lc-compute-head' }, 'Compute', h('span', { class: 'lc-compute-sub' }, 'your defaults: Settings › Compute')),
+      h('div', { class: 'lc-fields' }, ...main.map((p) => field(p, v, c))),
+      options.length || adv.length ? fold(c, 'options', 'Options', [...options, ...adv], v, {},
+        ...options.map((p) => field(p, v, c)),
+        options.length && adv.length ? fold(c, 'advanced', 'Advanced', adv, v, {}, ...adv.map((p) => field(p, v, c))) : null,
+        ...(options.length ? [] : adv.map((p) => field(p, v, c)))) : null,
+      compute.length ? fold(c, 'compute', 'Compute', compute, v, { all: true },
+        h('div', { class: 'lc-compute-sub' }, 'your defaults: Settings › Compute'),
         h('div', { class: 'lc-compute-grid' }, ...compute.map((p) => field(p, v, c)))) : null,
-      adv.length ? h('details', { class: 'lc-adv' }, h('summary', null, 'More options'), adv.map((p) => field(p, v, c))) : null,
       busy && c.needs.includes('gpu') ? h('div', { class: 'lc-warn' }, `GPU busy: ${busy.title} is running (${busy.name}). Starting another GPU command asks first.`) : null,
-      h('div', { class: 'lc-row' }, startBtn,
+      previewHost,
+      h('div', { class: 'lc-row lc-startbar' }, startBtn,
         h('button', { class: 'btn btn-sm', title: 'back to the defaults (Settings / env.local.sh / built in), not the last run\'s values', onclick: () => { ts.values[c.id] = defaultValues(c); ts.touched[c.id] = true; delete ts.recentNote[c.id]; renderForm(); } }, 'Reset'),
-        h('button', { class: 'btn btn-sm', title: 'the same run as a terminal command (also checks the options)', onclick: () => preview(c, v) }, 'Terminal command')),
-      previewHost);
+        h('button', { class: 'btn btn-sm', title: 'the same run as a terminal command (also checks the options)', onclick: () => preview(c, v) }, 'Terminal command')));
     markChanged();
     if (recentEl) { paintRecent(); fetchSetups(c); }
     // a run already in the form (remembered values, a link into this form): its sensors decide the presets right away,
@@ -797,7 +867,14 @@ export function mount(root, ctx) {
   /** @param {LCommand} c @param {Record<string, string>} v @param {boolean} [force] */
   const start = async (c, v, force = false) => {
     const probs = formProblems(c, v, ts.replay);
-    if (probs.length) { toast(probs.join('; '), 'warn'); return; }
+    if (probs.length) {   // the field to correct may be in a closed part: open the form there
+      toast(probs.join('; '), 'warn');
+      const bad = c.params.find((p) => probs.some((m) => m.startsWith(p.label)));
+      const el = bad && formHost.querySelector(`.lc-field[data-name="${CSS.escape(bad.name)}"]`);
+      for (let d = el && el.closest('details'); d; d = d.parentElement && d.parentElement.closest('details')) d.open = true;
+      if (el) el.scrollIntoView({ block: 'center' });
+      return;
+    }
     if (!force && /h\b/.test(c.duration) && !confirm(`${c.title} takes ${c.duration}. Start it now?`)) return;
     try {
       const r = await api.start(c.id, v, force);

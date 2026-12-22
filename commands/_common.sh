@@ -13,7 +13,10 @@ set -eu
 unset RUN_DIR LOG BUNDLE_DIR EXPORT_RUN_ID 2>/dev/null || true
 # The same for a python that use_workspace_python picked by itself: the workbench hands its environment to the commands
 # of Run Control, and its own .venv (no torch) must not replace the model environment there. A python the user set stays.
-if [ -n "${GTWB_AUTO_PYTHON:-}" ] && [ "${GTVAL_PYTHON:-}" = "$GTWB_AUTO_PYTHON" ]; then unset GTVAL_PYTHON; fi
+case " ${GTWB_LAUNCH_VARS:-} " in
+  *" GTVAL_PYTHON "*) ;;   # chosen in the form (Model Python)
+  *) if [ -n "${GTWB_AUTO_PYTHON:-}" ] && [ "${GTVAL_PYTHON:-}" = "$GTWB_AUTO_PYTHON" ]; then unset GTVAL_PYTHON; fi ;;
+esac
 unset GTWB_AUTO_PYTHON 2>/dev/null || true
 WS="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$WS"

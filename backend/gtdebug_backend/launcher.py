@@ -1321,12 +1321,26 @@ class Launcher:
         threading.Thread(target=self._probe_data_source, args=(key, script, entry), daemon=True).start()
         return dict(entry)
 
+    def _last_model_python(self) -> str:
+        """The "Model Python" of the newest Start that needs the model environment ("" = none, or it is gone). The lookup
+        uses what a Start used; it is read from the form memory, never taken from the request."""
+        mem = self._mem.read()
+        ids = [c.id for c in commands_data().CATALOG if "model_env" in c.needs and c.id in mem["last_at"]]
+        if not ids:
+            return ""
+        value = mem["last"].get(max(ids, key=lambda i: mem["last_at"][i]), {}).get("GTVAL_PYTHON", "").strip()
+        full = _expand(value, self.ws) if value else ""
+        return full if full and os.path.isfile(full) and os.access(full, os.X_OK) else ""
+
     def _probe_data_source(self, key: str, script: str, entry: dict) -> None:
         # the form's values, as a Start passes them: an empty Local data root means the config's own path
         # (env.local.sh's LOCAL_DATA_ROOT is already the form's default, so it is not read a second time)
         env = {k: v for k, v in os.environ.items() if k not in _INHERITED_RUN_VARS}
         env.update(DS_CONFIG=entry["config"], LOCAL_DATA_ROOT=entry["data_root"], SPLIT_SHA=entry["split_sha"],
                    GTWB_LAUNCH_VARS="DS_CONFIG LOCAL_DATA_ROOT SPLIT_SHA")
+        python = self._last_model_python()
+        if python:
+            env.update(GTVAL_PYTHON=python, GTWB_LAUNCH_VARS=env["GTWB_LAUNCH_VARS"] + " GTVAL_PYTHON")
         res: dict = {"state": "error", "config": entry["config"], "data_root": entry["data_root"],
                      "split_sha": entry["split_sha"]}
         try:
