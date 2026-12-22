@@ -10,6 +10,8 @@ import { card, empty, errorBox, badge, toast } from '../../components/ui.js';
 import { settings } from '../../core/settings.js';
 import { LauncherApi } from './launcher_api.js';
 import { browseMode } from './launcher_browse_logic.js';
+import { FACTS_COMMAND, factsUseOf, useSettings } from './scene_facts_logic.js';
+import { SensorStateApi } from './sensor_state_api.js';
 import { openBrowser } from './launcher_browse.js';
 import {
   applySetup, checkpointSuggestions, hasSetups, migrationPayload, pickDefault, roleParams, setupAge, setupLabel, setupMatches,
@@ -1157,7 +1159,8 @@ export function mount(root, ctx) {
   const renderLogHead = () => {
     const r = currentRow();
     // rebuilt only when it changes: the 2 s poll must not close the report menu or move a button under the mouse
-    const sig = r ? [r.name, r.status, r.group, r.export_run, r.plan, (r.report_files || []).join('|'), JSON.stringify(r.capture_info || r.captures || [])].join(';') : '';
+    const use = r && r.command === FACTS_COMMAND && !statusInfo(r.status).live && r.status === 'ok' ? factsUseOf(logPre.textContent || '') : null;   // a finished scene facts build: "Use this store"
+    const sig = r ? [r.name, r.status, r.group, r.export_run, r.plan, use ? use.store : '', (r.report_files || []).join('|'), JSON.stringify(r.capture_info || r.captures || [])].join(';') : '';
     if (logHead.dataset.sig === sig && logHead.childNodes.length) return;
     logHead.dataset.sig = sig;
     clear(logHead);
@@ -1168,6 +1171,10 @@ export function mount(root, ctx) {
       r.plan ? h('span', { class: 'lc-why', title: 'what the capture will process' }, ` · plan: ${r.plan}`) : null,
       r.export_run ? h('button', { class: 'btn btn-sm', onclick: () => openRun(r.export_run, r.opens) }, `Open ${r.export_run} in ${tabName(r.opens)}`) : null,
       ...captureButtons(r, false),
+      use ? h('button', { class: 'btn btn-sm btn-primary', title: `Sets the results store to ${use.store}, the original data folder and the split, as the folder form does`, onclick: async () => {
+        try { await new SensorStateApi(ctx.client.base || '').saveSettings(useSettings(use)); ctx.bus.emit('reload-data'); toast(`Results store: ${use.store}`, 'info'); }
+        catch (err) { toast(String(/** @type {any} */ (err).message || err), 'error'); }
+      } }, 'Use this store') : null,
       (r.report_files || []).length ? h('select', { class: 'select', title: 'validation report files', onchange: (/** @type {Event} */ e) => {
         const p = /** @type {HTMLSelectElement} */ (e.target).value;
         if (p) window.open(api.url('file', { run: r.name, path: p }), '_blank', 'noopener');

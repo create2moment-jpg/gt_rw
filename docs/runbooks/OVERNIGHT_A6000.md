@@ -13,6 +13,10 @@ export NIGHT_BATCH="8"                                    # 6 / 8 / 10 / 12 as y
 ```
 Everything else has a default (`commands/README.md`, section "The night"). For the GT config set `NIGHT_CONFIG=sparse_detection_temporal_ground_truth_loomy`.
 
+### Facts first, without the model (optional)
+The facts of the 350 sequences do not need the checkpoint or the GPU: `sh commands/64_scene_facts.sh` (Run Control: "Build scene facts (no model)")
+can build them days before, on any CPU machine, with the same data folder, store, split, dataset name and version as the night. Scene facts depend on the data only: no checkpoint, no GPU, no torch. Which sensors a model has is chosen when asking (`docs/architecture/SENSOR_SETS.md`, coming next); until then "the camera sees it" means the front camera (`NIGHT_CAMERAS`, default `fc1`, read by the night and by this command alike, so both give the same facts and a later night finds them and computes none again).
+
 ## 2. Rehearse (10-15 minutes), then start in the evening
 ```sh
 sh commands/63_overnight.sh --rehearse     # NIGHT_BATCH recordings, own folders <store>_rehearsal; read its last lines

@@ -13,6 +13,7 @@ import { SensorStateApi } from './sensor_state_api.js';
 import { insertAt } from './cohorts_logic.js';
 import { factMeaning, fullName, plainValue } from './sensor_state_facts.js';
 import { setupForm } from './sensor_state_setup.js';
+import { applyToLauncher as openFactsForm } from './scene_facts_logic.js';
 import { injectSensorStateStyles } from './sensor_state_style.js';
 import { DISTANCES, andText, atDistance, count, fileName, findQueries, forKind, isSelect, refusal, runLabel } from './metrics_logic.js';
 import { resultCards, selectCard } from './metrics_result.js';
@@ -123,7 +124,7 @@ export function createMetricsView(host, ctx) {
     const why = !status.enabled ? 'Sensor state is switched off.' : (status.store && status.store.message) || '';
     clear(host).append(h('div', { class: 'mx' }, h('section', { class: 'mx-card mx-note', style: 'grid-column:1/-1' }, h('h3', null, 'Metrics for any selection'),
       h('p', null, 'Precision, recall and false boxes for exactly the objects you describe in SQL. It needs a sensor state store with a model run in it. ', why),
-      setupForm({ status, api, close: null, saved: () => { ctx.bus.emit('reload-data'); start(); } }))));
+      setupForm({ status, api, buildFacts: (known) => { openFactsForm(ctx.tabState('launcher'), known); ctx.navigate('launcher'); }, close: null, saved: () => { ctx.bus.emit('reload-data'); start(); } }))));
   }
 
   /** The store is fine, but there is nothing to score yet. */

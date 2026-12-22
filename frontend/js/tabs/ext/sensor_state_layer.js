@@ -29,6 +29,7 @@ import { factName, fullName } from './sensor_state_facts.js';
 import { FactsCard } from './sensor_state_card.js';
 import { ObjectTable } from './sensor_state_table.js';
 import { setupForm } from './sensor_state_setup.js';
+import { applyToLauncher as openFactsForm } from './scene_facts_logic.js';
 import { injectSensorStateStyles } from './sensor_state_style.js';
 import { patchRegion } from './sensor_state_patch.js';
 import { filtersToSql } from './metrics_logic.js';
@@ -484,7 +485,7 @@ export function createSensorState(env) {
     setupHost.closest('.tab')?.classList.toggle('setting-up', show && !env.bundle());
     clear(setupHost);
     if (!show) return;
-    setupHost.append(setupForm({ status, api, close: env.bundle() || settings.get('ui.single_tab', '') !== 'player' ? () => toggleSetup(false) : null, saved: async () => {
+    setupHost.append(setupForm({ status, api, buildFacts: (known) => { openFactsForm(ctx.tabState('launcher'), known); ctx.navigate('launcher'); }, close: env.bundle() || settings.get('ui.single_tab', '') !== 'player' ? () => toggleSetup(false) : null, saved: async () => {
       toggleSetup(false);
       cols = null; key = ''; link = null; facts = null; cur = null; note = '';
       ctx.bus.emit('reload-data');                       // the run list and every cache of the browser: the folders may be different ones

@@ -10,6 +10,7 @@ check of a value: raises ``ValueError``, returns the cleaned text).
 """
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from pathlib import Path
 
@@ -211,6 +212,32 @@ CATALOG: tuple[Command, ...] = (
              Param("METRICS_RUN_B", "Run B (compare)", "name", "", advanced=True, help="a second run: the answer is the comparison, B minus A"),
              Param("METRICS_ANY_CLASS", "Any class counts as found", "bool", "0", advanced=True), _P_PY, _P_HB),
             (), "seconds"),
+    Command("scene_facts", "64_scene_facts.sh", "Build scene facts (no model)", "Sensor data (no checkpoint)",
+            "Builds the scene facts of your original data into a results store: per sequence, frame and object, with labels (road "
+            "type, motion, path, radar, lidar and camera facts). They depend on the data only: no checkpoint, no GPU, no torch. "
+            "Check reads the data and prints the plan and what is already in the store, and writes nothing. Try builds a few "
+            "sequences into <folder>_rehearsal and prints size, time and the share of unknown values. Build does all (or the first "
+            "N); starting it again continues and computes only what is missing, and stopping it is safe. A later model run "
+            "(Overnight) finds these facts and does not compute them again. Until the sensor set of a model is chosen when asking, "
+            "'the camera sees it' means the front camera.",
+            (Param("FACTS_MODE", "What to do", "choice", "check", choices=("check", "try", "build"),
+                   labels=("Check (writes nothing)", "Try (a few sequences)", "Build (all sequences)"),
+                   help="start with Check, then Try, then Build"),
+             Param("FACTS_DATA", "Original data folder", "dir", "", required=True, role="data_root",
+                   help="the local Loomy folder (the one with the split folders, or one split folder); read only"),
+             Param("FACTS_STORE", "Results store folder", "path", "", required=True, browse="dirs",
+                   help="a new folder, or the one of an earlier build (it then continues); Try uses <folder>_rehearsal"),
+             Param("FACTS_SPLIT", "Split", "split", "TEST", choices=SPLITS, role="split"),
+             Param("FACTS_SEQUENCES", "Number of sequences", "int", "",
+                   help="build only the first N sequences; empty = all of the split (Try: 3)"),
+             Param("FACTS_WORKERS", "Workers", "parallel", "auto", choices=PARALLEL_CHOICES, advanced=True,
+                   help="processes that compute sequences side by side; auto = the cores and the free memory"),
+             Param("FACTS_GROUPS", "Fact groups", "names", "", advanced=True,
+                   help="empty = all (the default). Names with commas, e.g. object_radar,object_lidar. A store without all groups "
+                        "must be completed later: run again with this field empty"),
+             Param("FACTS_DATASET_NAME", "Dataset name", "name", "dyo_ground_truth", advanced=True),
+             Param("FACTS_DATASET_VERSION", "Dataset version (a number)", "int", "14", advanced=True), _P_PY, _P_HB),
+            (), "minutes to days"),
     Command("fix_classes", "55_fix_bundle_classes.sh", "Repair GT classes of a run", "Sensor data (no checkpoint)",
             "Repairs class ids in an already exported run or capture (the '422 schema_error gt[i].cls' or "
             "'detections[i].cls: expected integer in [0, n)' message): subclass ids get class names.",
@@ -589,4 +616,12 @@ def _radar_filter(text: str) -> str:
     return PF.to_text(PF.parse(text))
 
 
-VALUE_CHECKS = {"radar_filter": _radar_filter}
+def _names(text: str) -> str:
+    """Kind ``names``: words joined by commas (fact groups); ValueError names the problem."""
+    items = [x for x in text.replace(";", ",").replace(" ", ",").split(",") if x]
+    if not items or not all(re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", x) for x in items):
+        raise ValueError("names with letters, digits and _, separated by commas")
+    return ",".join(items)
+
+
+VALUE_CHECKS = {"radar_filter": _radar_filter, "names": _names}

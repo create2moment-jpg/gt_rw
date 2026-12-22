@@ -35,7 +35,8 @@ HASH = re.compile(r"^[0-9a-f]{64}$")
 SEQ_HASH = re.compile(r"^([0-9a-f]{64})(?:_.*)?$", re.IGNORECASE)
 EVALUATE_REL = "xtorch_usecases/src/xtorch_usecases/multimodal/evaluate.py"
 OOM_TEXT = ("out of memory", "outofmemoryerror", "cuda error: out of memory")
-SPLIT_FOLDERS = {"TEST": "test", "VALIDATION": "val", "TRAINING": "train", "TINY_VAL": "tiny_val"}
+SPLIT_FOLDERS = {"TEST": "test", "VALIDATION": "val", "TRAINING": "train", "TINY_VAL": "tiny_val", "TINY_TEST": "tiny_test",
+                 "VAL": "val", "TRAIN": "train"}  # the last two are the names of the Run Control forms
 STOP = threading.Event()
 
 
@@ -68,6 +69,7 @@ class Settings:
     plugin: str = "sensor_state_loomy"
     reader: str = "loomy"
     profile: str = "loomy"
+    groups: list[str] = field(default_factory=list)  # fact groups to build (the engine adds what they need); empty = all (the night always builds all)
     cameras: str = "fc1"  # cameras of the model: only these count as "the camera sees it". Comma separated; "all" = every calibrated camera
     ss_python: str = sys.executable
     eval_python: str = ""
@@ -476,11 +478,17 @@ def classify_chunk(n: Night, cid: str, c: dict[str, Any], accept_short: bool) ->
     return complete, short
 
 
-def doctor_keys(s: Settings, n: Night) -> tuple[list[str], str]:
+def doctor_args(s: Settings) -> list[str]:
+    """Arguments of ``sensor_state doctor`` that list the recordings of a dataset (shared by the night and ``scene_facts.py``)."""
     args = ["doctor", "--plugin", s.plugin, "--reader", s.reader, "--data", s.data, "--profile", s.profile, "--recordings", "--json",
             "--set", f"reader.{s.reader}.split={s.reader_split}", "--set", f"reader.{s.reader}.catalog_name={s.dataset_name}"]
     if s.dataset_version.isdigit():
         args += ["--set", f"reader.{s.reader}.catalog_version={s.dataset_version}"]
+    return args
+
+
+def doctor_keys(s: Settings, n: Night) -> tuple[list[str], str]:
+    args = doctor_args(s)
     rc, doc = n.ss("doctor", args)
     if doc is None:
         return [], f"doctor did not answer (exit {rc}); see {n.work / 'logs' / 'doctor.log'}"
@@ -601,15 +609,25 @@ def write_recordings_file(n: Night, hashes: list[str]) -> Path:
     return p
 
 
-def build_facts(n: Night, hashes: list[str], workers: str) -> int:
-    s = n.s
-    rec = write_recordings_file(n, hashes)
+def facts_build_args(s: Settings, recordings_file: Path | str, workers: str) -> list[str]:
+    """Arguments of ``sensor_state build`` for the scene facts. ONE function for the night and for ``scene_facts.py``: the same
+    settings give the same arguments, so a store built by one is found by the other and nothing is computed twice.
+    ``workers`` and the recordings file do not change a fact; the cameras and the fact groups do."""
     args = ["build", "--plugin", s.plugin, "--reader", s.reader, "--profile", s.profile, "--data", s.data, "--out", s.store,
-            "--recordings", str(rec), "--workers", workers,
+            "--recordings", str(recordings_file), "--workers", workers,
             "--set", f"reader.{s.reader}.split={s.reader_split}", "--set", f"reader.{s.reader}.catalog_name={s.dataset_name}",
             "--set", f"reader.{s.reader}.catalog_version={s.dataset_version}"]
     if s.cameras.strip().lower() != "all":
         args += ["--set", "facts.object_camera.cameras=" + json.dumps([c.strip() for c in s.cameras.split(",") if c.strip()])]
+    if s.groups:
+        args += ["--set", "build.facts=" + json.dumps(list(s.groups))]
+    return args
+
+
+def build_facts(n: Night, hashes: list[str], workers: str) -> int:
+    s = n.s
+    rec = write_recordings_file(n, hashes)
+    args = facts_build_args(s, rec, workers)
     rc, doc = n.ss("build", args)
     warn_if_no_camera(n)
     return rc if doc is not None or rc else 1

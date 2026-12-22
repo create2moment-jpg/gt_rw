@@ -37,6 +37,11 @@ line shows the sight line from the camera. In the image a hidden box is dashed, 
 **Points inside:** *stored* is the value of the store, *in the box* is counted in the box as drawn, *same rule* with the store's enlarged box
 (for lidar without the ground). "Same rule" must agree on original data; the reasons for a difference are listed under the table.
 
+## Building the scene facts without a model
+Run Control: "Build scene facts (no model)" (`commands/64_scene_facts.sh`), also reached by the button "Build scene facts ..." in the card "Results
+store" and in the folder form of the player. Check (writes nothing), Try (a few sequences into `<folder>_rehearsal`), then Build; starting it again
+computes only what is missing. Scene facts depend on the data only: no checkpoint, no GPU, no torch. Which sensors a model has is chosen when asking (`docs/architecture/SENSOR_SETS.md`, coming next); until then "the camera sees it" means the front camera (`NIGHT_CAMERAS`, default `fc1`, read by the night and by this command alike, so both give the same facts and a later night finds them and computes none again). When the build is finished, "Use this store" sets the results store, the original data folder and the split.
+
 ## Several models on one recording
 **Models** in the toolbar draws the stored results of several models into the same views (plugin `task.result_layers`; contract and reasons:
 [docs/architecture/RESULT_LAYERS.md](../docs/architecture/RESULT_LAYERS.md)). A model has one colour and one line style on every recording; the shape says

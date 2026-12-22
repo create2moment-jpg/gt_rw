@@ -33,6 +33,7 @@ SUITES.push('./test_player_fp.js');
 SUITES.push('./test_player_scans.js');
 SUITES.push('./test_launcher.js');
 SUITES.push('./test_launcher_browse.js');
+SUITES.push('./test_scene_facts.js');
 SUITES.push('./test_launcher_setups.js');
 SUITES.push('./test_queries.js');
 SUITES.push('./test_reference_metrics.js');

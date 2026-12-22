@@ -18,6 +18,7 @@ import { plainName } from './result_layers_logic.js';
 import { CatalogueApi, openPicker } from './result_layers_picker.js';
 import { SensorStateApi } from './sensor_state_api.js';
 import { ageText, sizeText } from './storage_logic.js';
+import { applyToLauncher } from './scene_facts_logic.js';
 
 /** @typedef {import('./result_layers_picker.js').Model} Model */
 /** @typedef {{path: string, bytes: number, objects: number, compact: number, export: number, nights: {count: number, bytes: number}, complete: boolean}} StoreScan */
@@ -143,6 +144,20 @@ export function mountResultsStore(host, o) {
     if (!dead) closeDialog = openImportDialog({ base, onDone: () => { void load(); } });
   }
 
+  /** Run Control with "Build scene facts" chosen and the known folders filled in. @param {{store?: string, data?: string, split?: string}} known */
+  function buildFacts(known) {
+    if (closeDialog) closeDialog();
+    applyToLauncher(ctx.tabState('launcher'), known);
+    ctx.navigate('launcher');
+  }
+
+  /** The same, with the folders of the sensor state settings (the card only knows whether the dataset folder is set). @param {string} [store] */
+  async function buildFactsHere(store) {
+    let cfg = /** @type {any} */ ({});
+    try { cfg = ((await new SensorStateApi(base, o.fetchImpl).status(new AbortController().signal)) || {}).settings || {}; } catch { /* the form opens without them */ }
+    buildFacts({ store: store || cfg.store_folder || '', data: cfg.dataset_folder || '', split: cfg.split || '' });
+  }
+
   /** The folders of the sensor state, with the form of the player. */
   async function changeFolder() {
     const [{ setupForm }, { injectSensorStateStyles }] = await Promise.all([import('./sensor_state_setup.js'), import('./sensor_state_style.js')]);
@@ -152,7 +167,7 @@ export function mountResultsStore(host, o) {
     if (dead) return;
     injectSensorStateStyles();
     const box = /** @type {HTMLDialogElement} */ (h('dialog', { class: 'st-dialog sr-dialog', 'aria-label': 'Choose the results store' }));
-    box.append(setupForm({ status, api: state, close: () => box.close(), saved: () => { box.close(); ctx.bus.emit('reload-data'); o.rescan(); void load(); } }));
+    box.append(setupForm({ status, api: state, close: () => box.close(), buildFacts, saved: () => { box.close(); ctx.bus.emit('reload-data'); o.rescan(); void load(); } }));
     box.addEventListener('keydown', (x) => x.stopPropagation());
     box.addEventListener('close', () => { box.remove(); closeDialog = null; });
     document.body.append(box);
@@ -194,7 +209,7 @@ export function mountResultsStore(host, o) {
     if (failure) {
       const p = problemOf(failure);
       host.append(card('Results store', '', [helpButton()], help ? explanation() : null, h('p', { class: 'sr-note', role: 'status' }, p.text),
-        p.action === 'folder' ? button('Choose folder …', () => { void changeFolder(); }, { class: 'btn btn-sm btn-primary' }) : p.action === 'plugin' ? button('Open Solution', () => ctx.navigate('solution')) : button('Try again', () => { void load(); })));
+        p.action === 'folder' ? [button('Choose folder …', () => { void changeFolder(); }, { class: 'btn btn-sm btn-primary' }), ' ', button('Build scene facts …', () => { void buildFactsHere(); }, { title: 'No store yet: build the scene facts of your original data (no model needed)' })] : p.action === 'plugin' ? button('Open Solution', () => ctx.navigate('solution')) : button('Try again', () => { void load(); })));
       return;
     }
     if (!cat || !cat.store) { host.append(card('Results store', '', [], h('p', { class: 'sr-note sr-dim' }, 'Reading the descriptions of the store …'))); return; }
@@ -210,6 +225,8 @@ export function mountResultsStore(host, o) {
       h('h4', null, 'Models'),
       v.models.length ? v.models.map((b) => modelBlock(b)) : h('p', { class: 'sr-note sr-dim' }, 'No model results yet. Add the output folder of an evaluation (from this computer, or downloaded from Azure).'),
       h('div', { class: 'sr-foot' }, h('span', { class: 'sr-dim' }, v.also.length ? `Also here: ${v.also.join(' · ')}. ` : '', 'Cleaning up is not possible from here yet.'), h('span', { class: 'grow' }),
+        button('Build scene facts …', () => { void buildFactsHere(v.path); },
+          { title: v.flow[1].count === 'none yet' ? 'This store has no scene facts yet: build them (no model needed)' : 'Build or complete the scene facts of this store (no model needed)' }),
         button('Add results …', () => { void addResults(); }), button('Change folder …', () => { void changeFolder(); }))));
     editor.restore();
   }

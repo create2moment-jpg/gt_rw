@@ -267,6 +267,22 @@ the Run Control form. Time grows with sequences x frames, and the stage time box
 the log shows its plan and progress, for example
 `capture_standard | ... frame 12/40: seqA/11 (sequence 1/2, frame 12/20 of it; ... ~70 s left)`.
 
+## Scene facts without a model (64_scene_facts.sh)
+
+Builds only the facts of the sequences of a local Loomy folder into a results store (Run Control: "Build scene facts (no model)"; also the button
+"Build scene facts ..." in the Storage card "Results store"). Scene facts depend on the data only: no checkpoint, no GPU, no torch. Which sensors a model has is chosen when asking (`docs/architecture/SENSOR_SETS.md`, coming next); until then "the camera sees it" means the front camera (`NIGHT_CAMERAS`, default `fc1`, read by the night and by this command alike, so both give the same facts and a later night finds them and computes none again).
+
+```sh
+FACTS_DATA=/data/loomy FACTS_STORE=/data/store FACTS_SPLIT=TEST sh commands/64_scene_facts.sh        # check: reads, plans, writes nothing
+FACTS_MODE=try   FACTS_SEQUENCES=3 ... sh commands/64_scene_facts.sh   # a few sequences into <store>_rehearsal: size, time, unknown values
+FACTS_MODE=build ... sh commands/64_scene_facts.sh                     # all (or the first N); again = continue; Ctrl-C is safe
+```
+
+Settings (`FACTS_*`; `FACTS_DATA` and `FACTS_STORE` have no default): `FACTS_MODE` (check | try | build, default check), `FACTS_SPLIT` (TEST),
+`FACTS_SEQUENCES` (empty = all), `FACTS_WORKERS` (auto), `FACTS_GROUPS` (empty = all; a store without all groups must be completed later),
+`FACTS_DATASET_NAME`, `FACTS_DATASET_VERSION` (default 14). The end of the log lists: sequences done, failed with the reason, size, time, the
+share of unknown values per group, and what comes next. When the run is finished, Run Control offers "Use this store".
+
 ## The night: facts, model, matches, tables (63_overnight.sh)
 
 One command for a local Loomy test set (about 350 recordings): facts on the CPU, `evaluate.py` of the project chunk by chunk on the GPU
