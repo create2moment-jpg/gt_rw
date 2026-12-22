@@ -169,7 +169,7 @@ export async function register(base) {
   const STORE = { enabled: true, settings: { store_folder: 'S' }, store: { state: 'ok' } };
   const SETS = [{ match_set_id: 'm1', run_id: 'r1', run_name: 'one', distances: [0.5, 1, 2, 4], score_limit: 0.3, lowest_score: 0.05, any_class: true }, { match_set_id: 'm2', run_id: 'r2', run_name: 'two', distances: [2], score_limit: 0.3, lowest_score: 0.05 }];
 
-  /** @param {{status?: any, overview?: any, run?: (body: any) => Promise<any> | any, state?: any, make?: (host: HTMLElement, ctx: any) => any}} [o] */
+  /** @param {{status?: any, overview?: any, run?: (body: any) => Promise<any> | any, why?: (body: any) => Promise<any> | any, state?: any, make?: (host: HTMLElement, ctx: any) => any}} [o] */
   function view(o = {}) {
     /** @type {{path: string, body: any}[]} */ const calls = [];
     const real = globalThis.fetch;
@@ -184,6 +184,10 @@ export async function register(base) {
       if (path === 'columns') return give({ columns: [] });
       if (path === 'metrics/match') return give({ state: 'idle' });
       if (path === 'metrics/cancel') return give({ cancelled: true });
+      if (path === 'metrics/why') {
+        const got = await (o.why ? o.why(body) : { error: { message: 'no why here' }, status: 400 });
+        return got.error ? give(got, got.status || 400) : give({ answer: got, synthetic: [], cached: false });
+      }
       if (path === 'metrics/run') {
         const got = await (o.run ? o.run(body) : metricsDoc({ text: body.text, distance: body.distance }));
         if (init.signal && init.signal.aborted) throw new DOMException('Aborted', 'AbortError');
@@ -295,6 +299,33 @@ export async function register(base) {
         const a = f.states.player.sensorStateOpen;
         expect([a.recording_key, a.frame_index, a.object_key, a.prediction_key, a.run_id, a.what]).toEqual(['rec', 0, 'o0', 'p0', 'r1', 'misses']);
       } finally { f.done(); }
+    });
+    it('the finer split replaces the coarse bar, a cause lists its objects from why, and a refusal of why leaves the coarse bar', async () => {
+      const causes = [
+        { id: 'score_low', title: 'Score too low', area: 'model', coarse: 'score', n: 12, share: 0.6, ratio: 1, share_all_same_class: 0.6, next: 'Maybe lower the limit.' },
+        { id: 'hidden_from_camera', title: 'Hidden from the camera', area: 'sensor', coarse: 'nothing', n: 8, share: 0.4, ratio: 1, share_all_same_class: 0.4, next: 'Maybe the camera cannot see it.' }];
+      const whyDoc = (/** @type {any} */ body) => ({ kind: 'why', answers: [{ run: 0, misses: { total: 20, unknown: 0, causes }, false: null }], catalogue: causes, coarse: { score: 'score too low', nothing: 'nothing near' }, compare: null,
+        list: body.list ? { id: body.list, kind: 'misses', total: 8, truncated: false, rows: [{ recording_key: 'rec', frame_index: 4, object_key: 'o1', prediction_key: null, class: 'Car', distance_m: 30, score: null, why: 'hidden_from_camera', detail: 'the camera sees nothing' }] } : null, messages: [] });
+      const f = view({ why: whyDoc });
+      try {
+        await until(() => f.host.querySelector('.mx-fine'));
+        expect(f.calls.filter((c) => c.path === 'metrics/why').length).toBe(1);
+        expect(f.host.querySelectorAll('.mx-fine .cause').length).toBe(2);
+        /** @type {HTMLElement} */ (f.host.querySelectorAll('.mx-fine .cause')[1]).click();
+        await until(() => f.host.querySelector('.mx-list tr.go'));
+        const asked = f.calls.filter((c) => c.path === 'metrics/why').pop();
+        expect([asked && asked.body.list, f.runs().filter((r) => r.list).length]).toEqual(['hidden_from_camera', 0]);
+        expect(f.host.querySelector('.mx-list')?.textContent).toContain('Hidden from the camera');
+        expect(f.host.querySelector('.mx-list')?.textContent).toContain('the camera sees nothing');
+      } finally { f.done(); }
+      const g = view();                                                  // why is refused: the coarse bar and the old list stay
+      try {
+        await until(() => g.big().length);
+        await until(() => g.calls.some((c) => c.path === 'metrics/why'));
+        await wait(30);
+        expect(g.host.querySelector('.mx-fine')).toBeNull();
+        expect(!!g.host.querySelector('.mx-why')).toBe(true);
+      } finally { g.done(); }
     });
     it('a run that is not matched yet is named beside the others, with the way to match it', async () => {
       const f = view({ overview: { match_sets: SETS, unmatched: [{ run_id: 'r9', run_name: 'nine' }], module: true } });

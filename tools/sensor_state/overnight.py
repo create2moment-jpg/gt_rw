@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import csv
 import hashlib
 import json
 import os
@@ -753,6 +754,71 @@ def compact_and_export(n: Night, models: list[dict[str, Any]]) -> dict[str, Any]
     return out
 
 
+WHY_COLUMNS = ("scope", "name", "condition", "kind", "total", "cause", "area", "n", "share", "share_all_same_class", "ratio", "recordings", "next")
+WHY_TOP = 10        # weak spots per kind that get their causes
+WHY_BUDGET_S = 1800  # the whole step, one process per model: after this it is stopped and the night is still complete
+
+
+def why_rows(scope: str, name: str, condition: str, answer: dict[str, Any]) -> list[dict[str, Any]]:
+    """One line per cause of one answer (``{"misses": ..., "false": ...}``, an entry of ``answers`` or of ``slices`` of ``why``)."""
+    rows: list[dict[str, Any]] = []
+    for kind in ("misses", "false"):
+        part = answer.get(kind) or {}
+        for c in part.get("causes") or []:
+            rows.append({"scope": scope, "name": name, "condition": condition, "kind": kind, "total": part["total"], "cause": c["id"], "area": c["area"], "n": c["n"],
+                         "share": c["share"], "share_all_same_class": c["share_all_same_class"], "ratio": c["ratio"], "recordings": c["recordings"], "next": c["next"]})
+    return rows
+
+
+def export_target(n: Night, models: list[dict[str, Any]], mdl: dict[str, Any]) -> Path:
+    export_root = Path(n.s.store) / "export"
+    return export_root / mdl["run_name"] if len(models) > 1 or n.s.run_name != Settings.run_name else export_root
+
+
+def write_why(n: Night, mdl: dict[str, Any], weak: dict[str, Any], path: Path) -> None:
+    """``export/why.csv``: why objects were missed and boxes are false, for everything, for each class and for the top weak spots. One process per model
+    (``why --by-class --slices-file``: the objects are classified once), with a time limit. It never stops the night; the same numbers, with a click to the
+    objects, are in the tab Query & Cohorts."""
+    n.status("why")
+    slices = [{"name": str(r.get("title")), "condition": r["condition"], "scope": f"weak_{kind}"} for kind in ("misses", "false")
+              for r in ((weak.get(kind) or {}).get("rows") or [])[:WHY_TOP] if r.get("condition")]
+    todo = n.work / f"why_slices_{mdl['run_name']}.json"
+    try:
+        todo.write_text(json.dumps([{"name": x["name"], "condition": x["condition"]} for x in slices]), encoding="utf-8")
+        rc, doc = n.ss(f"why_{mdl['run_name']}", ["why", "--store", n.s.store, "--run", mdl["run_id"], "--by-class", "--slices-file", str(todo)], timeout_s=WHY_BUDGET_S)
+        res = doc.get("result") if doc is not None and rc == 0 else None
+        if res is None:
+            n.say(f"why of {mdl['run_name']} failed or ran out of time (exit {rc}); the rest is not affected", warn=True)
+            return
+        rows = why_rows("all", "everything", "", (res.get("answers") or [{}])[0])
+        named = res.get("slices") or []
+        by_class = named[: len(named) - len(slices)]
+        for sl in by_class:
+            rows += why_rows("class", sl["name"], sl["condition"], sl)
+        for sl, want in zip(named[len(by_class):], slices, strict=False):
+            rows += why_rows(want["scope"], sl["name"], sl["condition"], sl)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w", encoding="utf-8", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=WHY_COLUMNS)
+            w.writeheader()
+            w.writerows(rows)
+    except Exception as err:                                           # a night is never lost to a table of reasons
+        n.say(f"why of {mdl['run_name']} failed ({type(err).__name__}: {err}); the rest is not affected", warn=True)
+
+
+def why_step(n: Night, models: list[dict[str, Any]]) -> None:
+    """The last, optional step of the night (after the summary is written): ``why.csv`` per model, from the weak spots that were found."""
+    for mdl in models:
+        if not mdl.get("run_id"):
+            continue
+        weak: dict[str, Any] = {}
+        f = n.work / f"ss_weakspots_{mdl['run_name']}.json"
+        if f.is_file():
+            with contextlib.suppress(ValueError, OSError):
+                weak = json.loads(f.read_text(encoding="utf-8")).get("result", {})
+        write_why(n, mdl, weak, export_target(n, models, mdl) / "why.csv")
+
+
 def write_weakspots(path: Path, res: dict[str, Any]) -> None:
     """The ranked list in words; the same list with a click to the objects is in the tab Query & Cohorts, "Weak spots"."""
     lines = ["WEAK SPOTS: situations that cost the most, compared with similar objects (cost = misses or false boxes above them)", ""]
@@ -835,6 +901,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
     n.save()
     if args.export:
         compact_and_export(n, list(n.state["models"].values()))
+        why_step(n, list(n.state["models"].values()))
         return 0
     if "kept" not in n.state:  # decided once, at the first start: a resume must see the same plan
         n.state["kept"] = {}
@@ -1000,6 +1067,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
     if s.rehearse:
         write_measure(n, hashes)
     write_summary(n, extra)
+    why_step(n, list(n.state["models"].values()))
     chunks = n.state["chunks"].values()
     n.status("finished" + ("" if all(c["status"] == "done" for c in chunks) else " WITH PROBLEMS: see summary.txt"))
     if s.rehearse:

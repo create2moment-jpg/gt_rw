@@ -17,6 +17,7 @@ import { injectSensorStateStyles } from './sensor_state_style.js';
 import { DISTANCES, andText, atDistance, count, fileName, findQueries, forKind, isSelect, refusal, runLabel } from './metrics_logic.js';
 import { resultCards, selectCard } from './metrics_result.js';
 import { ResultList } from './metrics_list.js';
+import { fineOf, whyBody } from './metrics_why_logic.js';
 import { injectMetricsStyles } from './metrics_style.js';
 import { createWeakPanel } from './metrics_weak.js';
 
@@ -54,7 +55,7 @@ export function createMetricsView(host, ctx) {
   const purpose = h('p', { class: 'mx-purpose' }), values = h('div', { class: 'mx-keys' }), bar = h('div', { class: 'mx-row' }), knobs = h('div', { class: 'mx-row mx-knobs' });
   const saveHost = h('div', null), progress = h('div', { class: 'mx-prog' }), jobHost = h('div', null), result = h('div', { class: 'mx-out', 'aria-live': 'polite' });
   const sql = /** @type {HTMLTextAreaElement} */ (h('textarea', { class: 'mx-sql', spellcheck: 'false', 'aria-label': 'Condition or SELECT', placeholder: "class = 'PassengerCar' AND distance_m < 40        (empty: everything)" }));
-  const list = new ResultList({ st, ask: ({ swap, ...doc }, signal) => { const b = body(); return api.post('metrics/run', { ...b, by: null, label_kind: kind(), runs: swap ? b.runs.reverse() : b.runs, client: `${me}_list`, ...doc }, signal); }, open, changed: () => { drawResult(); reveal(); } });
+  const list = new ResultList({ st, fine: fineUsable, askFine: askFineList, label: whyLabel, ask: ({ swap, ...doc }, signal) => { const b = body(); return api.post('metrics/run', { ...b, by: null, label_kind: kind(), runs: swap ? b.runs.reverse() : b.runs, client: `${me}_list`, ...doc }, signal); }, open, changed: () => { drawResult(); reveal(); } });
 
   sql.addEventListener('input', () => { st.text = sql.value; st.name = ''; drawPurpose(); drawQueries(); drawBar(); drawKnobs(); });
   sql.addEventListener('keydown', (e) => {
@@ -160,6 +161,51 @@ export function createMetricsView(host, ctx) {
   const kind = () => (st.kind && !/\blabel_kind\b/.test(st.text) ? st.kind : '');
   const body = () => ({ text: st.text, runs: st.b ? [st.a, st.b] : [st.a], score: st.score, distance: st.distance, any_class: st.any, by: st.by, label_kind: st.b ? kind() : '', client: me });      // one run: the answer has every kind
 
+  // ------------------------------------------------------------------ why: the finer split of the missed ones and the false boxes
+  /** @type {{key: string, doc: any} | null} the answer of `why` for the numbers on screen (doc null: it did not come; the coarse bar stays) */ let fineAnswer = null;
+  let fineAsking = '';
+  /** @type {AbortController | null} */ let fineCtl = null;
+  const fineKey = () => `${base()}|${kind()}|${st.distance}`;
+  /** The answer of `why` when it belongs to the numbers on screen. */
+  const fineDoc = () => (fineAnswer && fineAnswer.doc && fineAnswer.key === fineKey() ? fineAnswer.doc : null);
+  /** Is the list of a reason taken from `why`? Only when its total is the count of the numbers on screen. */
+  function fineUsable() {
+    const doc = fineDoc(), a = last && last.out.answer;
+    if (!doc || !a || a.kind !== 'metrics' || (st.list !== 'misses' && st.list !== 'false')) return false;
+    const f = fineOf(doc, st.b && st.run === 'b' ? 1 : 0, st.list), mine = a.answers.find((/** @type {any} */ x) => x.run === (st.b && st.run === 'b' ? 1 : 0)) || a.answers[0];
+    return !!f && !!mine && f.total === (st.list === 'misses' ? mine.counts.fn : mine.counts.fp);
+  }
+  /** @param {string} id a cause or a group */
+  function whyLabel(id) {
+    const doc = fineDoc(), c = doc && doc.catalogue.find((/** @type {any} */ x) => x.id === id);
+    if (c) return { label: c.title, hint: c.next };
+    const g = doc && doc.coarse && doc.coarse[id];
+    return g ? { label: g, hint: '' } : null;
+  }
+  /** @param {string} id @param {boolean} swap @param {AbortSignal} signal */
+  async function askFineList(id, swap, signal) {
+    const b = { ...body(), label_kind: kind() };
+    const out = await api.post('metrics/why', whyBody({ ...b, runs: swap ? [...b.runs].reverse() : b.runs, score: b.score }, `${me}_list`, id), signal);
+    return out.answer.list;
+  }
+  async function askWhy() {
+    const key = fineKey();
+    if (fineAsking === key || (fineAnswer && fineAnswer.key === key) || !last || last.out.answer.kind !== 'metrics') return;
+    if (fineCtl) fineCtl.abort();
+    const mine = (fineCtl = new AbortController());
+    fineAsking = key;
+    try {
+      const out = await api.post('metrics/why', whyBody({ ...body(), label_kind: kind() }, `${me}_why`), mine.signal);
+      if (mine.signal.aborted) return;
+      fineAnswer = { key, doc: out.answer && out.answer.kind === 'why' ? out.answer : null };
+    } catch (err) {
+      if (isAbortError(err) || mine.signal.aborted) return;
+      fineAnswer = { key, doc: null };                                    // no finer split: the coarse one stays, nothing is lost
+    }
+    fineAsking = '';
+    drawResult();
+  }
+
   async function run() {
     const my = ++seq, key = base();
     if (ctl) ctl.abort();
@@ -173,7 +219,7 @@ export function createMetricsView(host, ctx) {
       const out = await api.post('metrics/run', body(), ctl.signal);
       if (my !== seq) return;
       last = { out, base: key };
-      if (out.answer.kind === 'metrics') list.renew();
+      if (out.answer.kind === 'metrics') { list.renew(); askWhy(); }
     } catch (err) {
       if (my !== seq || isAbortError(err)) return;
       if (/** @type {any} */ (err).code !== 'cancelled') refused = refusal(/** @type {any} */ (err), st.text);
@@ -187,7 +233,9 @@ export function createMetricsView(host, ctx) {
     seq++;
     if (ctl) ctl.abort();
     list.stop();
-    for (const client of [me, `${me}_list`]) api.post('metrics/cancel', { client }).catch(() => {});
+    if (fineCtl) fineCtl.abort();
+    fineAsking = '';
+    for (const client of [me, `${me}_list`, `${me}_why`]) api.post('metrics/cancel', { client }).catch(() => {});
     busy = false;
     drawBar();
     drawResult();
@@ -432,12 +480,13 @@ export function createMetricsView(host, ctx) {
     if (!doc) { result.append(h('p', { class: 'mx-purpose' }, busy ? 'Calculating …' : 'Press Run.')); return; }
     result.classList.toggle('mx-old', busy && !fits);                    // numbers of another query are never shown as if they were the new ones
     if (doc.kind === 'table') { result.append(selectCard(doc.table, open)); return; }
-    const cards = resultCards({ doc, synthetic: last ? last.out.synthetic : [], kind: kind(), by: st.by, list: st.list, why: st.why, run: st.run, act: {
+    const cards = resultCards({ doc, synthetic: last ? last.out.synthetic : [], kind: kind(), by: st.by, list: st.list, why: st.why, run: st.run, fine: same ? fineDoc() : null, act: {
       list: (k, why, of) => { if (of && of !== st.run) { st.run = of; list.renew(); } list.show(k, why); toList = true; drawResult(); reveal(); },
       distance: setDistance, near: () => setText(andText(st.text, 'distance_m < 40')), by: (v) => { st.by = v; run(); }, text: setText, match: () => match({ match_set_id: st.a }), open,
     } });
     if (!doc.partial && cards.length > 1) cards.splice(doc.comparison ? 2 : cards.length - 1, 0, list.card(doc));
     result.append(...cards);
+    if (same && !busy) askWhy();
   }
 
   start();
@@ -446,6 +495,7 @@ export function createMetricsView(host, ctx) {
       life.abort();
       document.documentElement.toggleAttribute('data-metrics-view', false);
       if (busy) stop();
+      if (fineCtl) fineCtl.abort();
       if (weak) weak.unmount();
       seq++;
       list.stop();

@@ -15,6 +15,7 @@ from ..api.errors import StoreError
 METRICS = ("-m", "sensor_state", "metrics")
 MATCH = ("-m", "sensor_state", "match")
 WEAKSPOTS = ("-m", "sensor_state", "weakspots")
+WHY = ("-m", "sensor_state", "why")
 
 
 class ModuleMissing(StoreError):

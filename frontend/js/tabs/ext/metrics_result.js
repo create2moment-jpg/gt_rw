@@ -7,6 +7,8 @@ import { h } from '../../core/util.js';
 import { segmented } from '../../components/ui.js';
 import { PALETTE, UNKNOWN_COLOR } from './sensor_state_model.js';
 import { pairBar, rangeBar, relaxCharts, theme } from './metrics_charts.js';
+import { fineCard, changeCard } from './metrics_why.js';
+import { changeRows, fineOf } from './metrics_why_logic.js';
 import { compareLines, count, emptyReason, isEmpty, labelOnlyFact, notes, num, rangeText, relaxRows, signed, unknownShare, whyParts } from './metrics_logic.js';
 
 /**
@@ -19,7 +21,7 @@ import { compareLines, count, emptyReason, isEmpty, labelOnlyFact, notes, num, r
  * @property {() => void} match match again with the four distances
  * @property {(row: any) => void} open open a recording in the player
  */
-/** @typedef {{doc: any, synthetic: string[], kind: string, by: string, list: string, why: string, run: string, act: Actions}} View doc: the module's answer */
+/** @typedef {{doc: any, synthetic: string[], kind: string, by: string, list: string, why: string, run: string, act: Actions, fine?: any, fineNote?: string}} View doc: the module's answer; fine: the answer of `why` for the same selection, when it is there */
 
 /** @param {string} text @param {() => void} fn */
 const link = (text, fn) => h('button', { class: 'mx-link', type: 'button', onclick: fn }, text);
@@ -35,10 +37,10 @@ export function resultCards(v) {
   const { doc } = v, a = doc.answers[0], boxes = a.counts.fp !== null;
   if (isEmpty(a)) return [card('', null, truth(v), emptyNote(v))];
   if (doc.comparison) return /** @type {HTMLElement[]} */ ([card('', null, truth(v), compareTable(v)),
-    h('div', { class: 'mx-two mx-even' }, whyCard(a, v, 'a'), whyCard(doc.answers[1] || a, v, 'b')), relaxCard(v, boxes), groupsCard(a, v, boxes)].filter(Boolean));
+    h('div', { class: 'mx-two mx-even' }, whyCard(a, v, 'a'), whyCard(doc.answers[1] || a, v, 'b')), whyFalse(a, v, 'a'), whyFalse(doc.answers[1] || a, v, 'b'), changes(v), relaxCard(v, boxes), groupsCard(a, v, boxes)].filter(Boolean));
   const top = card('', null, truth(v), tiles(a, v), edge(a, v));
   if (doc.partial) return /** @type {HTMLElement[]} */ ([top, relaxCard(v, boxes)].filter(Boolean));
-  return /** @type {HTMLElement[]} */ ([top, relaxCard(v, boxes), h('div', { class: 'mx-two' }, whyCard(a, v), errorsCard(a)), groupsCard(a, v, boxes)].filter(Boolean));
+  return /** @type {HTMLElement[]} */ ([top, relaxCard(v, boxes), h('div', { class: 'mx-two' }, whyCard(a, v), errorsCard(a)), whyFalse(a, v), groupsCard(a, v, boxes)].filter(Boolean));
 }
 
 /** What was counted, in one line. @param {View} v */
@@ -97,8 +99,21 @@ function edge(a, v) {
     (v.doc.messages || []).some((/** @type {any} */ m) => /^TRY: near/.test(m.text)) && !v.doc.selection.parts.some((/** @type {any} */ p) => /\bdistance_m\b/.test(p.text)) ? link('Fewer unknown: only up to 40 m', v.act.near) : null);
 }
 
+/**
+ * The finer split of the answer of `why` for one run, or null: it is used only when its numbers are exactly the ones of the metrics on screen (same
+ * count of missed objects, or of false boxes), so a stale or differently selected answer never replaces the coarse bar.
+ * @param {any} a @param {View} v @param {'misses' | 'false'} kind @param {string} [run]
+ */
+function fineFor(a, v, kind, run) {
+  const f = v.fine ? fineOf(v.fine, run === 'b' ? 1 : 0, kind) : null;
+  const want = kind === 'misses' ? a.counts.fn : a.counts.fp;
+  return f && f.total === want && !v.doc.partial ? f : null;
+}
+
 /** @param {any} a @param {View} v @param {string} [run] a or b, when two are compared */
 function whyCard(a, v, run) {
+  const fine = fineFor(a, v, 'misses', run);
+  if (fine) return fineCard({ fine, kind: 'misses', run, on: (id) => v.list === 'misses' && v.why === id && (!run || run === v.run), pick: (id) => v.act.list('misses', v.list === 'misses' && v.why === id && (!run || run === v.run) ? '' : id, run) });
   const w = a.why_missed, parts = whyParts(w), th = theme();
   const color = (/** @type {number} */ slot) => `--c:${slot < 0 ? UNKNOWN_COLOR[th] : PALETTE[th][slot]}`;
   const on = (/** @type {string} */ id) => v.list === 'misses' && v.why === id && (!run || run === v.run), title = run ? `Why ${run.toUpperCase()} missed` : 'Why missed';
@@ -106,7 +121,22 @@ function whyCard(a, v, run) {
   if (!w.missed) return card(title, 'nothing was missed');
   return card(title, `${count(w.missed, 'object')}${run ? '' : ', each counted once'}; click to list`,
     h('div', { class: `mx-why${parts.some((p) => on(p.id)) ? ' pick' : ''}` }, parts.map((p) => h('button', { type: 'button', class: on(p.id) ? 'on' : '', style: `${color(p.slot)};flex:${p.share} 1 0`, title: `${p.n} ${p.label}: ${p.hint}`, 'aria-label': `${p.n} ${p.label}`, onclick: pick(p.id) }))),
-    h('div', { class: 'mx-keys' }, parts.map((p) => h('button', { type: 'button', class: on(p.id) ? 'on' : '', style: color(p.slot), title: p.hint, onclick: pick(p.id) }, h('i', null), h('b', null, String(p.n)), p.label, h('span', null, `${Math.round(100 * p.share)} %`)))));
+    h('div', { class: 'mx-keys' }, parts.map((p) => h('button', { type: 'button', class: on(p.id) ? 'on' : '', style: color(p.slot), title: p.hint, onclick: pick(p.id) }, h('i', null), h('b', null, String(p.n)), p.label, h('span', null, `${Math.round(100 * p.share)} %`)))),
+    v.fineNote ? h('p', { class: 'mx-foot' }, v.fineNote) : null);
+}
+
+/** Why boxes are false: only with the finer answer (there is no coarse form of it). @param {any} a @param {View} v @param {string} [run] */
+function whyFalse(a, v, run) {
+  const fine = fineFor(a, v, 'false', run);
+  if (!fine || !fine.total) return null;
+  const on = (/** @type {string} */ id) => v.list === 'false' && v.why === id && (!run || run === v.run);
+  return fineCard({ fine, kind: 'false', run, on, pick: (id) => v.act.list('false', on(id) ? '' : id, run) });
+}
+
+/** The change per cause when two runs are compared. @param {View} v */
+function changes(v) {
+  const rows = v.fine ? changeRows(v.fine, 'misses') : [];
+  return rows.length ? changeCard(rows, 'What changed, by cause') : null;
 }
 
 /** @param {any} a */

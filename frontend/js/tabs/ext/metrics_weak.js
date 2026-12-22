@@ -9,6 +9,7 @@ import { segmented } from '../../components/ui.js';
 import { PALETTE, UNKNOWN_COLOR } from './sensor_state_model.js';
 import { refusal, count, runLabel } from './metrics_logic.js';
 import { theme } from './metrics_charts.js';
+import { causeLine } from './metrics_why_logic.js';
 import { barShare, changeText, clickStep, costScale, costText, detailText, mark, requestOf, summaryText, tabsOf, whyLine, whyOf } from './metrics_weak_logic.js';
 
 const ID = 'metrics-weak-style';
@@ -127,7 +128,8 @@ export function createWeakPanel(o) {
         onkeydown: (/** @type {KeyboardEvent} */ e) => { if (e.key === 'Enter') go(); } },
       h('span', { class: 'wk-rank' }, String(r.rank)),
       h('div', null, h('div', { class: 'wk-title' }, r.title, h('span', { class: `wk-mark${r.confirmed === false ? ' no' : r.confirmed === null ? ' hint' : ''}`, title: m.title }, `${m.sign} ${m.text}`)),
-        h('div', { class: 'wk-sub' }, detailText(r)), kind === 'misses' ? h('div', { class: 'wk-sub' }, `why missed: ${whyLine(r) || 'not known'}`) : null),
+        h('div', { class: 'wk-sub' }, detailText(r)), kind === 'misses' ? h('div', { class: 'wk-sub' }, `why missed: ${whyLine(r) || 'not known'}`) : null,
+        causeLine(r) ? h('div', { class: 'wk-sub wk-causes', title: 'The two largest causes; the finer split is in the metrics view' }, `${kind === 'misses' ? 'largest causes' : 'why false'}: ${causeLine(r)}`) : null),
       h('div', { class: 'wk-cost', title: costText(r) }, h('div', { class: `wk-bar${r.confirmed ? '' : ' faint'}` }, h('i', { style: `width:${Math.round(100 * barShare(r.cost, scale))}%` })), h('b', null, `${r.cost > 0 ? '+' : ''}${Math.round(r.cost)}`)),
       h('div', { class: 'wk-why', title: kind === 'misses' ? why.map((p) => `${p.n} ${p.label}`).join(', ') : '' }, why.map((p) => h('i', { style: `${color(p.slot)};flex:${p.share} 1 0` }))),
       r.also_count ? h('div', { class: 'wk-more wk-sub' }, `${count(r.also_count, 'overlapping situation')} grouped here, for example ${r.also[0]}`) : null,

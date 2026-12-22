@@ -113,6 +113,20 @@ export async function register(base) {
       p.unmount();
       p.el.remove();
     });
+    it('a row shows its two largest causes of why, for the missed ones and for the false boxes', async () => {
+      const causes = [{ id: 'hidden_from_camera', title: 'Hidden from the camera', area: 'sensor', n: 60, share: 0.5 }, { id: 'score_low', title: 'Score too low', area: 'model', n: 30, share: 0.25 }];
+      const a = answer();
+      const { p } = panel({ run: () => ({ answer: { ...a, misses: { rows: [miss({ causes })] }, false: { rows: [{ ...a.false.rows[0], causes: [{ id: 'duplicate', title: 'Duplicate', area: 'model', n: 5, share: 0.5 }] }] } } }) });
+      p.load();
+      await until(() => p.el.querySelector('.wk-row:not(.wk-colhead)'));
+      expect(p.el.querySelector('.wk-causes')?.textContent).toBe('largest causes: Hidden from the camera 50 % (sensor), Score too low 25 % (model)');
+      const tab = [...p.el.querySelectorAll('button')].find((b) => (b.textContent || '').startsWith('False boxes'));
+      /** @type {HTMLElement} */ (tab).click();
+      await until(() => p.el.querySelector('.wk-causes'));
+      expect(p.el.querySelector('.wk-causes')?.textContent).toBe('why false: Duplicate 50 % (model)');
+      p.unmount();
+      p.el.remove();
+    });
     it('the false boxes tab lists false boxes with their rate per 100 frames', async () => {
       const { p } = panel();
       p.load();
