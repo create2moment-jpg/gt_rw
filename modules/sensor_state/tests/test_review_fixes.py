@@ -151,7 +151,9 @@ def _write_manifest(root: Path, m: dict) -> None:
     from sensor_state.store import open_existing, read_unit
 
     loc = open_existing(str(root))
-    version, _ = read_unit(loc, "dataset")
+    unit = read_unit(loc, "dataset")
+    assert unit is not None
+    version = unit[0]
     (root / "datasets" / version / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
 
 

@@ -17,6 +17,7 @@ from typing import Any
 import numpy as np
 from sensor_state.core.model import (
     Calibration,
+    CameraCalibration,
     DatasetInfo,
     EgoState,
     FrameInfo,
@@ -31,8 +32,15 @@ from sensor_state_loomy import pcd
 from sensor_state_loomy.catalog import Catalog
 from sensor_state_loomy.paths import read_bytes
 
-VERSION = "1"
+VERSION = "2"
 CAMERA_TARGETS = ("image_fc1_l2_cnn_wide_v03_a", "image_fc1_l1_wide_v03_a", "image_tv_front_l0_label_v01_a")
+# Cameras with a rectified image and its calibration (the names gt_rw uses for the same streams).
+CAMERA_STREAMS = (("fc1", "image_fc1_l1_wide_v03_a"), ("tv_front", "image_tv_front_l0_label_v01_a"),
+                  ("tv_left", "image_tv_left_l0_label_v01_a"), ("tv_rear", "image_tv_rear_l0_label_v01_a"),
+                  ("tv_right", "image_tv_right_l0_label_v01_a"))
+_CAMERA_MODELS = {"cylinder": "cylinder", "deformed_cylinder": "deformed_cylinder", "pinhole": "pinhole"}
+# sensor axes of the dataset (x forward, y left, z up) -> camera axes (x right, y down, z forward), as columns
+_SENSOR_FROM_CAMERA = np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])
 LIDAR_STREAM = "lidar_motion_compensated_ref_center"
 RADAR_STREAMS = (("gen7", "radar_combined_gen7"), ("gen5", "radar_combined_gen5"))  # gen7 wins when both exist
 ODOMETRY_STREAM = "gt_odometry"
@@ -98,6 +106,26 @@ def _nearest(times: np.ndarray, t: int, window_ns: int) -> int | None:
     return best if abs(int(times[best]) - t) <= window_ns else None
 
 
+def _camera(row: dict[str, Any]) -> CameraCalibration | None:
+    """Calibration of one rectified camera stream; None when it is incomplete or its model is not known (unknown, not
+    guessed). Pose: the calibration of the rectified image, the refined one first."""
+    for prefix in ("xcalib_rectified", "rectified", "syscal"):
+        q, t = row.get(prefix + "_rotation"), row.get(prefix + "_translation")
+        if q and t:
+            break
+    else:
+        return None
+    intr = json.loads(row["rectified_intrinsics"]) if row.get("rectified_intrinsics") else {}
+    model = _CAMERA_MODELS.get(intr.get("model_type", ""))
+    if model is None:
+        return None
+    f, c, size = intr["focal_length"], intr["principal_point"], intr["size"]
+    return CameraCalibration((int(size["width"]), int(size["height"])), (float(f["x"]), float(f["y"])),
+                             (float(c["x"]), float(c["y"])), _quat_matrix(q) @ _SENSOR_FROM_CAMERA,
+                             np.array([t["x"], t["y"], t["z"]], dtype=float), model,
+                             math.radians(float(intr.get("cut_angle_lower") or 0.0)) if model == "deformed_cylinder" else 0.0)
+
+
 class LoomyReader:
     def __init__(self, data: str, split: str, link: LinkConfig, label_stream: str = "label_dyo_ground_truth",
                  task: str = "dyo_ground_truth", dataset_name: str = "", catalog_name: str = "",
@@ -137,6 +165,9 @@ class LoomyReader:
         """Content of one recording: its catalogue row and the samples (with their content digests) of every stream read."""
         rec = self._load(recording_key)
         digest = hashlib.sha256(json.dumps(rec.row, sort_keys=True, default=str).encode())
+        for name, cam in sorted(self.calibration(recording_key).cameras.items()):
+            digest.update(repr((name, cam.image_size_px, cam.focal_px, cam.principal_px, cam.rotation.tolist(),
+                                cam.translation.tolist(), cam.model, cam.cut_angle_rad)).encode())
         for f in rec.frames:
             digest.update(json.dumps([f.time_ns, f.label, f.camera, f.samples], sort_keys=True, default=str).encode())
         return digest.hexdigest()[:32]
@@ -173,7 +204,15 @@ class LoomyReader:
         return RecordingMetadata(fields, extra)
 
     def calibration(self, recording_key: str) -> Calibration:
-        return Calibration(self._load(recording_key).lidar_origin)
+        rec = self._load(recording_key)
+        names = rec.row.get("streams_info") or {}
+        cams = {}
+        for name, stream in CAMERA_STREAMS:
+            row = self._cat.stream(rec.row, stream) if stream in names else None
+            cam = _camera(row) if row else None
+            if cam is not None:
+                cams[name] = cam
+        return Calibration(rec.lidar_origin, cams)
 
     def frames(self, recording_key: str) -> list[FrameInfo]:
         rec = self._load(recording_key)
@@ -184,7 +223,7 @@ class LoomyReader:
             }
             for sensor, s in f.samples.items():
                 offsets[sensor] = None if s is None else (int(s["timestamp"]) - f.time_ns) / 1e6
-            n = {s: (pcd.count_points(str(self._cat.datum_path(f.samples[s]["point_cloud"]))) if f.samples[s] else None)
+            n = {s: None if (d := f.samples[s]) is None else pcd.count_points(str(self._cat.datum_path(d["point_cloud"])))
                  for s in ("radar", "lidar")}
             out.append(FrameInfo(i, f.time_ns, f.labelled, offsets, self._ego(f.samples["ego"]), n))
         return out

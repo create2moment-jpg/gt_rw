@@ -62,7 +62,8 @@ class FsStore:
     def prepare(self, spec: FactSpec, columns: Columns) -> pa.Table:
         return pa.table({c.name: _array(c.type, columns[c.name]) for c in spec.columns})
 
-    def write(self, spec: FactSpec, fingerprint: str, recording_key: str, table: pa.Table) -> dict[str, Any]:
+    def write(self, spec: FactSpec, fingerprint: str, recording_key: str, prepared: pa.Table) -> dict[str, Any]:
+        table = prepared
         path = self._file(fingerprint)
         if not self._dirs_made:
             self.loc.fs.create_dir(self.loc.path("objects"), recursive=True)

@@ -15,6 +15,7 @@ import numpy as np
 
 from sensor_state.core.model import (
     Calibration,
+    CameraCalibration,
     DatasetInfo,
     EgoState,
     FrameInfo,
@@ -49,6 +50,16 @@ def lidar_points(rows: Sequence[Sequence[float]]) -> PointSet:
     return PointSet({"x_m": a[:, 0], "y_m": a[:, 1], "z_m": a[:, 2]})
 
 
+def camera_at(position: tuple[float, float, float] = (0.0, 0.0, 0.0), yaw_deg: float = 0.0, size: tuple[int, int] = (1000, 500),
+              focal: float = 500.0) -> CameraCalibration:
+    """A pinhole camera at ``position`` in the car looking along ``yaw_deg`` (0 = forward, left positive), level.
+    Principal point in the image centre. With the defaults: 90 degrees across, 53 degrees up and down."""
+    a = np.radians(yaw_deg)
+    fwd, left = np.array([np.cos(a), np.sin(a), 0.0]), np.array([-np.sin(a), np.cos(a), 0.0])
+    rot = np.stack([-left, np.array([0.0, 0.0, -1.0]), fwd], axis=1)  # columns: camera x (right), y (down), z (forward) in the car
+    return CameraCalibration(size, (focal, focal), (size[0] / 2, size[1] / 2), rot, np.asarray(position, dtype=float))
+
+
 def box(track: int | None, center: tuple[float, float, float], size: tuple[float, float, float] = (4.0, 2.0, 1.5),
         yaw_rad: float = 0.0, *, kind: str = "object", cls: str | None = "PassengerCar", instance: str | None = None,
         **kw: Any) -> LabelBox:
@@ -76,6 +87,7 @@ class SceneRecording:
     fields: Mapping[str, Sequence[Any]] = field(default_factory=dict)
     extra: Mapping[str, Any] = field(default_factory=dict)
     lidar_origin_m: tuple[float, float, float] | None = (0.0, 0.0, 2.0)
+    cameras: Mapping[str, CameraCalibration] = field(default_factory=dict)  # by name; empty: no camera calibration
     private: Mapping[str, Any] = field(default_factory=dict)  # data a careless reader would leak: never read
 
 
@@ -103,7 +115,9 @@ class SyntheticReader:
         """Follows the content of this recording only: another recording changing does not change it."""
         r = self._recs[recording_key]
         digest = hashlib.sha256(repr((r.key, r.label_kind, r.radar_generation, sorted(r.fields.items(), key=str),
-                                      sorted(r.extra.items(), key=str), r.lidar_origin_m)).encode())
+                                      sorted(r.extra.items(), key=str), r.lidar_origin_m,
+                                      [(k, c.image_size_px, c.focal_px, c.principal_px, c.rotation.tolist(), c.translation.tolist(), c.model)
+                                       for k, c in sorted(r.cameras.items())])).encode())
         for f in r.frames:
             digest.update(repr((f.time_ns, f.labelled, sorted(f.offsets_ms.items()), f.labels,
                                 None if f.ego is None else (f.ego.speed_m_s, f.ego.translation.tolist()),
@@ -121,7 +135,7 @@ class SyntheticReader:
     def frames(self, recording_key: str) -> list[FrameInfo]:
         out = []
         for i, f in enumerate(self._recs[recording_key].frames):
-            offsets = {"camera": 0.0, "radar": 0.0, "lidar": 0.0, "ego": 0.0}
+            offsets: dict[str, float | None] = {"camera": 0.0, "radar": 0.0, "lidar": 0.0, "ego": 0.0}
             if f.radar is None:
                 offsets["radar"] = None
             if f.lidar is None:
@@ -141,7 +155,8 @@ class SyntheticReader:
         return {"radar": f.radar, "lidar": f.lidar}.get(sensor)
 
     def calibration(self, recording_key: str) -> Calibration:
-        return Calibration(self._recs[recording_key].lidar_origin_m)
+        r = self._recs[recording_key]
+        return Calibration(r.lidar_origin_m, dict(r.cameras))
 
 
 def basic_scene() -> list[SceneRecording]:

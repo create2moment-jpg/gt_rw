@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "status",
+    "dataset_version",
+    "combined_from",
+    "recordings"
+  ],
+  "properties": {
+    "status": {
+      "enum": [
+        "combined",
+        "nothing_to_do"
+      ]
+    },
+    "dataset_version": {
+      "type": "string"
+    },
+    "combined_from": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "recordings": {
+      "type": "integer"
+    },
+    "copied_files": {
+      "type": "integer"
+    },
+    "rows": {
+      "type": "object"
+    }
+  }
+}

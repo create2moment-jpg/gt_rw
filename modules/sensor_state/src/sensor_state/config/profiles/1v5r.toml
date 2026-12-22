@@ -1,4 +1,9 @@
 # Profile for the 1v5r dataset (1 camera, 5 radars). Only what differs from default.toml belongs here.
-# Nothing differs yet: the first real 1v5r build decides (interface open point I-2).
 [profile]
 description = "1v5r dataset"
+
+# Only the front camera counts: what the surround cameras see does not help this model. "fc1" is the name the dataset
+# plug-in gives the wide front image; the model's three crops are cut from it, so the model may see a little less at the
+# edges (card S1.6 checks this on real 1v5r data).
+[facts.object_camera]
+cameras = ["fc1"]

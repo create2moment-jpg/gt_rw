@@ -3,7 +3,7 @@
 
 [build]
 reader = ""   # name of the dataset reader, set with --reader or in a profile or file
-facts = ["object_motion", "object_radar", "object_lidar", "object_camera", "object_history"]   # explicit: nothing is added just because it is installed
+facts = ["object_motion", "object_radar", "object_lidar", "object_camera", "object_history", "object_visibility"]   # explicit: nothing is added just because it is installed
 workers = 1   # processes that compute recordings in parallel; 1 = in this process
 
 [link]
@@ -32,6 +32,17 @@ light_values = ["On", "Off"]
 
 [facts.object_motion]
 max_gap_s = 1.5      # no speed when the labels around an object are further apart than this
+ego_min_step_m = 0.5        # ego positions closer than this to the last kept one are dropped from the driven path
+ego_min_length_m = 2.0      # a driven path shorter than this (ego hardly moved) gives no path values
+ambiguity_m = 3.5            # loop or U-turn: parts of the path up to this much farther than the nearest are alternatives; the one that continues from ego's own position wins
+lane_width_m = 3.5           # one fixed lane width for the lane estimate (recorded widths are a later refinement)
+along_deg = 30.0             # an object turned further than this against our road has no lane of ours (road_place "across")
+max_lanes = 3                # lanes to each side that can belong to our road; farther away: road_place "beside"
+no_lane_classes = ["Pedestrian"]   # never in a lane; use in_ego_path for them
+lane_hysteresis_m = 0.25     # distance inside a lane (from the line) needed to change lane state; jitter on the line does not count
+standing_speed_m_s = 0.5     # slower than this: direction is "standing"
+same_deg = 45.0              # travel within this angle of the path direction: same
+oncoming_deg = 135.0         # travel at least this far from the path direction: oncoming; in between: crossing
 
 [facts.object_radar]
 margin_m = 0.3
@@ -45,3 +56,32 @@ origin_min_z_m = 0.5
 min_ray_range_m = 1.5
 front_gap_m = 0.5
 min_rays = 5
+
+[facts.object_camera]
+cameras = []             # names of the cameras that count; empty = every camera with calibration
+samples_per_axis = 5     # box samples per axis (5 -> 125 points) for the share outside the images
+near_m = 0.1             # a point nearer than this to the camera plane, or behind it, is not in the image
+fallback_name = ""            # stand-in camera for a dataset without camera calibration; empty = off (no built-in values). Named "fov:<name>"
+fallback_position_m = [0.0, 0.0, 0.0]   # camera position in the car (x forward, y left, z up)
+fallback_yaw_deg = 0.0       # viewing direction, 0 forward, left positive
+fallback_h_deg = 0.0         # horizontal opening angle (must be set with the name)
+fallback_v_deg = 0.0         # vertical opening angle (must be set with the name)
+
+[facts.object_history]
+min_points = 1           # points in the box that count as evidence of one sensor (radar: as counted or moved)
+
+[facts.object_visibility]   # EXPERIMENTAL (trust C): the camera fallback below must equal the one of object_camera
+samples_per_axis = 5        # as object_camera
+near_m = 0.1                # as object_camera
+min_lidar_points = 5        # lidar points in the box that confirm that something is there
+min_radar_points = 3        # radar points moved with the object that confirm it
+outside_view_share = 0.9    # check 1: this share of the box outside every image -> outside_view
+hidden_traffic_share = 0.8  # check 2: this share of the in-image part hidden by traffic -> hidden_by_traffic
+hidden_traffic_low = 0.2    # check 3: traffic hides less than this and ...
+blocked_share_min = 0.5     # ... lidar_blocked_share is at least this -> hidden_by_other
+partly_share = 0.2          # check 4: outside or hidden share of the whole box at least this -> partly_visible, else visible
+fallback_name = ""            # stand-in camera for a dataset without camera calibration; empty = off (no built-in values). Named "fov:<name>"
+fallback_position_m = [0.0, 0.0, 0.0]   # camera position in the car (x forward, y left, z up)
+fallback_yaw_deg = 0.0       # viewing direction, 0 forward, left positive
+fallback_h_deg = 0.0         # horizontal opening angle (must be set with the name)
+fallback_v_deg = 0.0         # vertical opening angle (must be set with the name)

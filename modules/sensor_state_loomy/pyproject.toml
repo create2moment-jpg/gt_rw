@@ -42,3 +42,10 @@ line-length = 120
 [tool.ruff.lint]
 select = ["F", "E", "W", "B", "I", "UP", "SIM", "RUF"]
 ignore = ["E501", "RUF001", "RUF002", "RUF003"]
+
+# Type checker (Pyrefly), as in sensor_state; that package is found next to this one or installed.
+[tool.pyrefly]
+python-version = "3.12"
+project-includes = ["src", "tests"]
+search-path = ["src", "tests", "../sensor_state/src"]
+ignore-missing-imports = ["numpy", "numpy.*", "pyarrow", "pyarrow.*", "duckdb", "duckdb.*"]

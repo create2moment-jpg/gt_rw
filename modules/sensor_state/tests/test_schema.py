@@ -10,7 +10,7 @@ from helpers import all_specs
 
 INTERFACE = "MODULE_INTERFACE.md"
 TABLES = ["recording", "frame", "object", "track", "object_motion", "object_radar", "object_lidar", "object_camera",
-          "object_history"]
+          "object_history", "object_visibility"]
 
 
 def _find_interface() -> Path | None:
@@ -31,7 +31,7 @@ def _interface_tables(text: str) -> dict[str, list[tuple[str, str]]]:
     return out
 
 
-def test_all_nine_tables_exist():
+def test_all_tables_exist():
     assert sorted(all_specs()) == sorted(TABLES)
 
 
@@ -49,6 +49,7 @@ def test_matches_interface_document():
     path = _find_interface()
     if path is None:
         pytest.skip(f"{INTERFACE} not found (module used outside the repository)")
+    assert path is not None
     doc = _interface_tables(path.read_text(encoding="utf-8"))
     specs = all_specs()
     assert sorted(doc) == sorted(TABLES)
@@ -64,9 +65,5 @@ def test_no_column_looks_like_personal_data():
             assert not (set(c.name.split("_")) & words), c.name
 
 
-def test_not_computed_columns_are_marked():
-    specs = all_specs()
-    assert [c.name for c in specs["object_motion"].columns if not c.computed] == [
-        "direction", "path_offset_m", "heading_to_path_deg", "lane_rel", "entered_ego_lane", "entered_ego_lane_s"]
-    assert all(not c.computed for c in specs["object_camera"].columns[2:])
-    assert all(not c.computed for c in specs["object_history"].columns[2:])
+def test_every_column_is_computed_now():
+    assert [(s.name, c.name) for s in all_specs().values() for c in s.columns if not c.computed] == []

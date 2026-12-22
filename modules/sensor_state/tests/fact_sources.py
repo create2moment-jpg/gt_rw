@@ -13,6 +13,8 @@ HERE = Path(__file__).resolve().parent
 RECORD = HERE / "fact_sources.json"
 SRC = HERE.parent / "src" / "sensor_state"
 SHARED = (SRC / "core" / "common.py", SRC / "facts" / "_geometry.py")
+# helpers only some groups use: their source counts for those groups
+EXTRA = {"object_motion": ("_path.py",), "object_camera": ("_camera.py",), "object_visibility": ("_camera.py",)}
 
 
 def current() -> dict[str, dict[str, object]]:
@@ -22,7 +24,8 @@ def current() -> dict[str, dict[str, object]]:
 
     out: dict[str, dict[str, object]] = {}
     for name, spec in sorted({**facts.discover(), **spine.SPECS}.items()):
-        files = [Path(inspect.getsourcefile(spec.compute) or ""), *SHARED]  # the fact's module and the helpers all use
+        extra = [SRC / "facts" / f for f in EXTRA.get(name, ())]
+        files = [Path(inspect.getsourcefile(spec.compute) or ""), *SHARED, *extra]  # the fact's module and its helpers
         digest = hashlib.sha256()
         for f in files:
             digest.update(f.read_bytes().replace(b"\r\n", b"\n"))

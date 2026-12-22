@@ -15,7 +15,7 @@ from sensor_state.core.errors import Result
 from sensor_state.core.redact import redact_location, scrub
 
 ALL = ["recording", "frame", "object", "track", "object_motion", "object_radar", "object_lidar", "object_camera",
-       "object_history"]
+       "object_history", "object_visibility"]
 
 
 def build(out, overrides=(), **kw) -> Result:
@@ -97,9 +97,9 @@ def test_views_for_duckdb_and_spark_list_every_table_and_work(tmp_path):
     out = tmp_path / "s"
     build(out)
     res = sensor_state.views(store=str(out), dialect="duckdb")
-    assert res.exit_code == 0 and set(res.result["statements"]) == set(ALL)
+    assert res.exit_code == 0 and set(res.result["statements"]) == {*ALL, "objects"}
     f = out / res.result["file"]
-    assert f.exists() and f.read_text(encoding="utf-8").count("CREATE OR REPLACE VIEW") == len(ALL)
+    assert f.exists() and f.read_text(encoding="utf-8").count("CREATE OR REPLACE VIEW") == len(ALL) + 1
     con = duckdb.connect()
     con.execute(f.read_text(encoding="utf-8"))
     assert con.execute("SELECT count(*) FROM object").fetchall()[0][0] == 6

@@ -43,3 +43,10 @@ line-length = 120
 [tool.ruff.lint]
 select = ["F", "E", "W", "B", "I", "UP", "SIM", "RUF"]
 ignore = ["E501", "RUF001", "RUF002", "RUF003"]
+
+# Type checker (Pyrefly): the module brings its own settings, so that it is checked the same way wherever it lives.
+[tool.pyrefly]
+python-version = "3.12"
+project-includes = ["src", "tests"]
+search-path = ["src", "tests"]
+ignore-missing-imports = ["numpy", "numpy.*", "pyarrow", "pyarrow.*", "duckdb", "duckdb.*"]

@@ -151,12 +151,15 @@ writes it to a log.
 | vy_m_s | real | same |
 | speed_m_s | real | |
 | turn_rate_deg_s | real | |
-| direction | text | standing (< 0.5 m/s), same, oncoming, crossing |
-| path_offset_m | real | sideways distance to the path ego really drove, left positive |
-| heading_to_path_deg | real | object direction against that path |
-| lane_rel | int | 0 ego lane, 1 left, -1 right, ...; from `path_offset_m` and lane width (3.5 m if unknown) |
-| entered_ego_lane | bool | has moved from a next lane into the ego lane; unknown if the lane is unknown |
-| entered_ego_lane_s | real | time since then; empty if it never did |
+| direction | text | standing (speed < 0.5 m/s), same, oncoming, crossing: direction of travel against the driven path (45 / 135 degrees); `standing` needs only the speed, the others need speed and path |
+| path_offset_m | real | **estimate**: sideways distance of the box centre to the path ego really drove (polyline of the ego positions of the whole recording, past and future), left positive. Empty with `out_of_path` beyond either end of the path or when ego hardly moved: the path is never extended |
+| heading_to_path_deg | real | box heading minus path direction at the nearest point, -180 to 180 |
+| lane_rel | int | **estimate**, 0 ego lane, 1 left, -1 right, ...: nearest lane from `path_offset_m` and a fixed lane width (3.5 m, parameter; ego lane = offset up to 1.75 m). No component delivers lane information: no map, no lane detector, recorded lane widths are a later refinement |
+| entered_ego_lane | bool | has moved from the next lane into the ego lane (hysteresis 0.25 m); false if it never did; unknown when the path is unknown. Says something about the object only while ego keeps its lane: the path is the one ego really drove, so an ego lane change is part of the path |
+| entered_ego_lane_s | real | time since the entry; empty (does not apply) if it never did |
+| road_place | text | estimate: `lane` (along our road, at most 3 lanes to the side), `across` (turned against our road: crossing road, turning, pulling out), `beside` (farther away, or a class without a lane). `lane_rel` is filled only for `lane` |
+| in_ego_path | bool | the box reaches into the strip one lane wide around the path ego drove, whatever its class or orientation |
+| path_status | text | reason for empty path values: `ok`, `no_sensor` (no ego sample), `no_track` (an ignore region), `out_of_path`. `motion_status` is about the speed only |
 
 ### object_radar
 | Column | Type | Meaning |
@@ -186,9 +189,9 @@ writes it to a log.
 |---|---|---|
 | object_key | text | key |
 | camera_status | text | |
-| cameras_in_view | int | cameras whose image contains the centre |
-| best_camera | text | |
-| outside_image_share | real | 0-1 |
+| cameras_in_view | int | cameras whose image contains the box centre (geometry only: says nothing about occlusion) |
+| best_camera | text | camera whose image holds most of the box; empty (does not apply) when no camera holds any part |
+| outside_image_share | real | 0-1, share of the box volume (sampled on a grid) outside every used image or behind the cameras. Geometry only: a box inside the image can still be hidden by another object |
 
 ### object_history
 | Column | Type | Meaning |
@@ -196,10 +199,21 @@ writes it to a log.
 | object_key | text | key |
 | history_status | text | |
 | track_age_s | real | since the first label |
-| track_gap_s | real | since the previous label |
-| seen_by | text | `radar+lidar`, `radar`, `lidar`, `none`; unknown if one sensor is missing |
+| track_gap_s | real | since the previous label of the track; empty (does not apply) for the first label |
+| seen_by | text | `radar+lidar`, `radar`, `lidar`, `none` (at least 1 point in the box, from `object_radar` / `object_lidar`); unknown if one sensor is missing |
 | seen_again | bool | evidence has returned after at least one frame without any |
-| seen_again_s | real | time since then; empty if never |
+| seen_again_s | real | time since the evidence returned; empty (does not apply) if it did not |
+
+### object_visibility
+**Experimental** (trust C), off in the default fact list. Could the cameras see the object, and if not, why. Outside the field of view is **not** occlusion. Uses `object_camera`, `object_lidar`, `object_radar`; the labellers' value `object.label_occlusion` (unknown for automatic labels) stays separate and is meant to be compared with it.
+| Column | Type | Meaning |
+|---|---|---|
+| object_key | text | key |
+| visibility_status | text | `ok`, `no_sensor` (camera view unknown), `no_track` (ignore region) |
+| hidden_by_traffic_share | real | 0-1, share of the part of the box the best camera sees (in its image) that nearer labelled boxes cover (segment camera to box sample against 3D boxes, union, height counted; own box, boxes of the same track and ignore regions never count). Empty when the box is in no image |
+| hidden_by_object_key | text | the box that covers most (tie: nearer to the camera); empty if none |
+| confirmed_by_points | bool | lidar points >= 5 or radar points moved with the object >= 3 (parameters). False when a sensor exists and is below its threshold (not confirmed is not "does not exist"); unknown when neither sensor is available |
+| camera_visibility | text | `outside_view`, `hidden_by_traffic`, `hidden_by_other` (traffic hides little, `lidar_blocked_share` high: wall, vegetation, unlabelled object), `partly_visible`, `visible`; checks in this order, thresholds are parameters; unknown if the camera view is unknown |
 
 ## 5. Run tables
 
@@ -391,7 +405,7 @@ dataset instead); files `frames.parquet` lists empty frames too. The labels in t
 All commands: `--json` prints exactly one JSON object to standard output; messages go to standard error.
 
 ```json
-{"tool": "sensor_state", "version": "1.0.0", "contract_version": "1.0", "command": "build",
+{"tool": "sensor_state", "version": "1.0.0", "contract_version": "1.1", "command": "build",
  "ok": true, "exit_code": 0, "result": {}, "problems": [{"code": "NO_RADAR", "where": "recording 3f2a...", "text": "..."}]}
 ```
 
@@ -407,6 +421,7 @@ All commands: `--json` prints exactly one JSON object to standard output; messag
 - `--result-file PATH` writes the same JSON object to a file (the gt_rw runner merges error output into standard output).
 - Each command's `result` has a JSON Schema file in the package; contract tests run in this module and in each host (DR-17).
 - `views --dialect duckdb|spark` writes view definitions for all tables of a dataset version or match set.
+- `combine --store S --versions A B [--from-store OTHER] [--prefer V]` writes one new dataset version that is the union of the recordings of A and B (only a manifest; fact files are shared, missing ones are copied in from the other store with a hash check). Refused with the difference named unless the versions are alike (layout, label set, clock, reader and settings, fact group versions and parameters); a recording with different content needs `--prefer`. `build --append [VERSION]` builds and combines with the latest version of the same dataset name and label set. Contract 1.1 (DR-25). `list` shows `recordings` and `combined_from` per version.
 
 Progress: one JSON line per recording on standard error with `--progress`. Stopping is safe at any time.
 

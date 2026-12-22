@@ -5,8 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pyarrow.fs as pafs
 
+import sensor_state
 from sensor_state.readers.synthetic import (
     SceneFrame,
     SceneRecording,
@@ -199,3 +201,56 @@ def all_specs() -> dict[str, Any]:
     from sensor_state.core import spine
 
     return {**facts.discover(), **spine.SPECS}
+
+def numbered_scene(k: str, shift: float = 0.0):
+    s = moving_scene() if int(k, 16) % 2 else lidar_scene()
+    s.key = k * 64
+    if shift:
+        s.frames[0].labels[0] = box(1, (20.0 + shift, 0.0, 0.75))  # a corrected label: other content, same recording
+    return s
+
+
+DT = NS // 2  # 0.5 s between frames
+
+
+def lane_scene(egos, tracks, key="9" * 64):
+    """egos: (x, y, yaw) per frame or None. tracks: {track id or None: {frame: (world x, world y, world yaw)}}.
+    Returns the recording and the list (frame, track) in label order, which is the row order of the tables."""
+    frames, order = [], []
+    for i, e in enumerate(egos):
+        st = None if e is None else ego_at(*e)
+        labels = []
+        for tid, pos in tracks.items():
+            if i in pos:
+                wx, wy, wyaw = pos[i]
+                ref = ego_at(*(e or (0.0, 0.0, 0.0)))
+                c = ref.rotation.T @ (np.array([wx, wy, 0.0]) - ref.translation)
+                labels.append(box(tid, (float(c[0]), float(c[1]), 0.0), yaw_rad=wyaw - (e or (0, 0, 0))[2],
+                                  instance=f"i{tid}-{i}"))
+                order.append((i, tid))
+        frames.append(SceneFrame(NS + i * DT, labels, st))
+    return SceneRecording(key=key, frames=frames), order
+
+
+def rows_of_lane(tmp_path, rec, order, **kw):
+    res = sensor_state.build(out=str(tmp_path / "s"), reader=reader_of(rec), **kw)
+    assert res.exit_code == 0, res.problems
+    return dict(zip(order, joined(tmp_path / "s", "object_motion"), strict=True))
+
+
+STRAIGHT = [(5.0 * i, 0.0, 0.0) for i in range(11)]  # ego drives along world x, 10 m/s, path 0..50 m
+
+
+HIT_R = [(20.0, 0.0, -0.01, 5.0, 20.0, 1, 0.0)]  # one radar point inside the default box at (20, 0)
+HIT_L = [(20.0, 0.0, 0.75)]
+
+
+def history_frame(i, labels, radar="none", lidar="none", dt=NS // 2):
+    """radar / lidar: 'none' sample without points, 'hit' one point in the box, None no sample at all."""
+    r = None if radar is None else radar_points(HIT_R if radar == "hit" else [])
+    li = None if lidar is None else lidar_points(HIT_L if lidar == "hit" else [])
+    return SceneFrame(NS + i * dt, labels, ego_at(), r, li)
+
+
+CUBE = (2.0, 2.0, 2.0)
+OVR = ["facts.object_camera.samples_per_axis=4", "facts.object_visibility.samples_per_axis=4"]

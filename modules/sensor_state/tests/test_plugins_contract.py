@@ -164,7 +164,9 @@ def test_capabilities_names_the_commands_and_versions(capsys):
     cli.main(["capabilities", "--json"])
     env = json.loads(capsys.readouterr().out)
     assert env["command"] == "capabilities" and {"build", "views", "gc", "capabilities"} <= set(env["result"]["commands"])
-    parser_commands = {a for a in cli.parser()._subparsers._group_actions[0].choices}
+    subparsers = cli.parser()._subparsers
+    assert subparsers is not None
+    parser_commands = set(subparsers._group_actions[0].choices or ())
     assert parser_commands == set(env["result"]["commands"])  # the list cannot drift from the real commands
 
 

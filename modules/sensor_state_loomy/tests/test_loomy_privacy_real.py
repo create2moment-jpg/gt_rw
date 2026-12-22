@@ -10,7 +10,7 @@ import pytest
 from helpers import PLUGIN
 from sensor_state import cli
 
-SAMPLE = os.environ.get("SENSOR_STATE_LOOMY_SAMPLE")
+SAMPLE = os.environ.get("SENSOR_STATE_LOOMY_SAMPLE", "")
 
 
 def decoded_values(root: Path):

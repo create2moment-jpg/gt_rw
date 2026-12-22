@@ -57,7 +57,8 @@ def test_usage_dataset_name_and_version_are_settings(tmp_path):
         Catalog(str(root), "train")
     newest = Catalog._find_dataset(root / "val", "val", "dyo", 0)
     assert newest is not None and newest.name == "dyo_val_v3"
-    assert Catalog._find_dataset(root / "val", "val", "dyo", 1).name == "dyo_val_v1"
+    found = Catalog._find_dataset(root / "val", "val", "dyo", 1)
+    assert found is not None and found.name == "dyo_val_v1"
 
 
 def test_no_lake_anywhere_is_a_clean_error_without_the_folder_name(tmp_path):

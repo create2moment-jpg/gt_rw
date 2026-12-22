@@ -5,8 +5,8 @@ Computes, once per dataset, **facts about every labelled object**: what was ther
 Unknown values stay empty; they are never written as 0 or "no".
 
 Part 1 of the module: the fact groups `recording`, `frame`, `object`, `track` (the spine, made by the core),
-`object_motion`, `object_radar`, `object_lidar` (`object_camera` and `object_history` write empty rows marked
-`not_computed`), the object store, and the commands below. The core knows no dataset format: a dataset reader comes
+`object_motion` (speed, lane estimate, direction), `object_radar`, `object_lidar`, `object_camera`, `object_history`,
+and the experimental `object_visibility`, the object store, and the commands below. The core knows no dataset format: a dataset reader comes
 from a plug-in package (see "Plug-ins"); the reader `synthetic` (small scenes made in code) is built in.
 Matching, questions and answers are not part of this step; the layout has places for them (`runs/`, `matches/`,
 `answers/`).
@@ -102,3 +102,65 @@ python -m pytest -p no:cacheprovider tests
 
 Real-data tests live in the plug-in packages. `tests/test_independence.py` runs a copy of this folder alone and a scan for
 supplier names (skipped when `tools/dev/supplier_scan.py` is not found above the module).
+
+## Lane, direction, history, cameras, visibility
+
+*Plug-in API note:* `Calibration` gained the optional field `cameras` (a reader that does not fill it keeps working). The plug-in API number is a single major integer (no minor step exists), so it stays 1; an optional field is not a break.
+
+* **Lane and direction are an estimate** (`object_motion`, DR-23). No component delivers lane information: there is no map and no lane detector.
+  The path is the polyline of the ego positions of the whole recording (past and future); the object centre is projected onto it
+  (`path_offset_m`, left positive) and `lane_rel` is the nearest lane for a fixed width (`lane_width_m`, 3.5 m; recorded widths are a later
+  refinement). Where the path crosses itself (loop, U-turn) the part that continues from ego's own position wins. Beyond either end of the path,
+  or when ego hardly moved, the values are empty with `path_status = out_of_path`; the path is never extended. Only objects along our road have a lane
+  (`road_place = lane`); a car on a crossing road is `across`, a pedestrian `beside`; `in_ego_path` says whether the box is in our way. `entered_ego_lane` says
+  something about the object only while ego keeps its lane: an ego lane change is part of the path. `motion_status` is about the speed,
+  `path_status` about the path values.
+* **History** (`object_history`): track age and gap, `seen_by` and `seen_again(_s)` from the point counts of `object_radar` and `object_lidar`
+  (not counted again; a missing sensor makes `seen_by` unknown). The first label of a track has no gap (empty: does not apply).
+* **Cameras** (`object_camera`): the box is projected into every camera that has calibration (`Calibration.cameras`, an optional field: image
+  size, focal lengths, principal point, pose and the model: pinhole, cylinder or deformed cylinder). **Geometry only: a box inside an image can still be hidden.**
+  `outside_image_share` samples the box on an n x n x n grid (`samples_per_axis`). `cameras` chooses the cameras that count (empty = all with
+  calibration). The dataset plug-in next to this module delivers the calibration of the front and the four surround cameras; the profile `1v5r` counts only the
+  front camera (`fc1`). A dataset without calibration can give one
+  stand-in camera by field of view (`fallback_*` parameters, no built-in values); it is named `fov:<name>` in `best_camera`.
+* **Visibility** (`object_visibility`, **experimental**, trust C; less than 1 % of the build time on real data). It keeps the causes apart: `outside_view` (from `object_camera`), `hidden_by_traffic` (segment camera to box sample
+  against nearer labelled boxes, union, height counted), `hidden_by_other` (traffic hides little, `lidar_blocked_share` high), `partly_visible`, `visible`; the
+  order of the checks and all thresholds are parameters. Limits: lidar and camera sit at different places (near objects can have lidar points and still be hidden from
+  the camera); boxes are bigger than the objects; unlabelled things hide too; label and sensor times differ by some ms. The labellers' value `object.label_occlusion`
+  (unknown for automatic labels) is **not** merged into the computed value: compare them.
+
+## Queries: the view `objects`
+
+`python -m sensor_state views --store S` also writes **`objects`**: one row per row of the object table, with every other object-level fact group
+(LEFT JOIN on `object_key`) and the frame, recording and track columns (LEFT JOIN on their keys), so questions need no joins. It is made from the
+manifest and the level registry: a new object-level fact group appears by itself, a group that was not built is simply not there. Key columns appear once;
+when a later table has a column name that is already taken it becomes `<level>_<column>` (e.g. `track_label_set`) or `<group>_<column>`; nothing is dropped.
+Five example queries (each one is run in `tests/test_objects_view.py`):
+
+```sql
+-- 1. lane and direction (estimate)
+SELECT * FROM objects WHERE class = 'PassengerCar' AND direction = 'oncoming' AND lane_rel = 1 AND distance_m < 40;
+-- 2. outside the camera view, but there are points in the GT box
+SELECT * FROM objects WHERE camera_visibility = 'outside_view' AND confirmed_by_points;
+-- 3. hidden by traffic
+SELECT object_key, hidden_by_object_key, hidden_by_traffic_share FROM objects WHERE camera_visibility = 'hidden_by_traffic';
+-- 4. label occlusion against the computed value (labeller says free, computed says hidden)
+SELECT * FROM objects WHERE label_occlusion < 0.2 AND hidden_by_traffic_share > 0.8;
+-- 5. evidence came back after a loss
+SELECT track_id, seen_again_s FROM objects WHERE seen_again;
+```
+
+## Appending and combining (10 recordings today, 10 more later)
+
+```
+python -m sensor_state build --reader NAME --data <folder1> --out S           # version A
+python -m sensor_state build --reader NAME --data <folder2> --out S --append  # builds B, then writes C = A + B (A and B stay)
+python -m sensor_state combine --store S --versions A B --json                # the same, by hand
+python -m sensor_state combine --store S --from-store OTHER --versions A B    # B is a version of another store: its missing files are copied in
+```
+
+`combine` writes only a manifest: fact files are shared, nothing is recomputed. It refuses (exit 2) unless the versions are alike (layout, label set, clock,
+reader and settings, fact group versions and parameters) and names the difference and the fix. A recording that is in both with the same content is taken once;
+with different content (corrected labels) it is refused unless `--prefer VERSION` is given. `combine(A, B)` equals `combine(B, A)` and has the id of a build of
+all recordings at once. A version used for comparing models never changes: appending makes a new version. `list` shows the number of recordings and `combined_from`
+of each version; `gc` keeps the files of every version; `validate` and `views` work on a combined version.

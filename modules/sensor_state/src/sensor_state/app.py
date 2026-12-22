@@ -42,6 +42,7 @@ from sensor_state.store import (
     collect,
     known_formats,
     open_existing,
+    open_location,
     open_store,
     option_sections,
     read_group,
@@ -49,10 +50,11 @@ from sensor_state.store import (
     view_sql,
 )
 from sensor_state.store import catalog_entries as _catalog
+from sensor_state.store.combine import combine as _combine
 from sensor_state.store.validate import validate_store
 
 Progress = Callable[[dict[str, Any]], None]
-COMMANDS = ("capabilities", "build", "config", "doctor", "gc", "list", "schema", "validate", "views")
+COMMANDS = ("capabilities", "build", "combine", "config", "doctor", "gc", "list", "schema", "validate", "views")
 
 
 def _guard(command: str) -> Callable[[Callable[..., Result]], Callable[..., Result]]:
@@ -223,7 +225,47 @@ def _group_entry(spec: FactSpec, params: Any, results: Sequence[RecordingResult]
 
 
 @_guard("build")
-def build(
+def build(*, append: str | None = None, **kw: Any) -> Result:
+    """``build_only``, then, with ``append`` (``"latest"`` or a version id), combine the result with an earlier version of the
+    same dataset name and label set: one command for "process the new recordings and add them to what is there"."""
+    res = _build(**kw)
+    if append is None or kw.get("dry_run") or res.exit_code not in (0, 1) or "dataset_version" not in res.result:
+        return res
+    loc = open_existing(kw["out"]) if kw.get("out") else None
+    if loc is None:
+        raise UsageError("--append needs --out (the store)")
+    new_id = res.result["dataset_version"]
+    new = read_unit(loc, "dataset", new_id)[1]  # type: ignore[index]
+    same = [e["id"] for e in _catalog(loc, "dataset")
+            if e["id"] != new_id and e.get("dataset_name") == new["dataset_name"] and e.get("label_set") == new["label_set"]]
+    if append != "latest":
+        if not any(e["id"] == append for e in _catalog(loc, "dataset")):
+            raise UsageError(f"--append {append}: there is no such dataset version in this store (the new data is built as version {new_id})")
+        target = append
+    elif same:
+        target = same[-1]
+    else:
+        res.result["append"] = {"status": "nothing_to_append_to", "note": "no earlier version of this dataset name and label set: an ordinary build"}
+        return res
+    combined, problems = _combine(loc, [target, new_id])
+    res.result["append"] = combined
+    res.result["built_version"] = new_id
+    res.result["dataset_version"] = combined["dataset_version"]
+    res.problems += problems
+    return Result("build", EXIT_PROBLEMS if res.problems else 0, res.result, res.problems)
+
+
+@_guard("combine")
+def combine(*, store: str, versions: Sequence[str], from_store: str | None = None, prefer: str | None = None) -> Result:
+    """Write one new dataset version that is the union of ``versions`` (only a manifest; fact files are shared). With
+    ``from_store``, versions that are not in ``store`` are taken from that store and their missing files copied in."""
+    loc = open_location(store) if from_store else open_existing(store)
+    other = open_existing(from_store) if from_store else None
+    result, problems = _combine(loc, list(versions), other=other, prefer=prefer)
+    return Result("combine", EXIT_PROBLEMS if problems else 0, result, problems)
+
+
+def _build(
     *,
     out: str | None = None,
     reader: str | DatasetReader | None = None,
@@ -310,7 +352,8 @@ def build(
         "skipped_recordings": sorted(r.recording_key for r in ordered_results if r.skipped),
         "store": shown,
     }
-    s.store.commit("dataset", version_id, manifest, {"dataset_name": s.dataset.name, "label_set": s.dataset.label_set})
+    s.store.commit("dataset", version_id, manifest, {"dataset_name": s.dataset.name, "label_set": s.dataset.label_set,
+                                                    "recordings": len(infos)})
     wall = time.perf_counter() - t0
     result = {
         "status": "built",
@@ -457,8 +500,7 @@ def list_contents(
     if store is not None:
         loc = open_existing(store)
         unit = read_unit(loc, "dataset", version)
-        res["dataset_versions"] = [{"id": e["id"], "created_utc": e["created_utc"], "dataset_name": e.get("dataset_name", "")}
-                                   for e in _catalog(loc, "dataset")]
+        res["dataset_versions"] = [_version_line(loc, e) for e in _catalog(loc, "dataset")]
         if unit is None:
             res["store"] = {"finished": False}
         else:
@@ -471,6 +513,7 @@ def list_contents(
                 "frame_clock": manifest["frame_clock"],
                 "reader": manifest["reader"],
                 "recordings": manifest["recordings"]["n"],
+                "combined_from": manifest.get("combined_from", []),
                 "created_utc": manifest["created_utc"],
                 "config_hash": manifest["config_hash"],
                 "layout_version": manifest["layout_version"],
@@ -480,6 +523,16 @@ def list_contents(
                            for n, e in manifest["files"].items()},
             }
     return Result("list", 0, res, [])
+
+
+def _version_line(loc: Any, e: Mapping[str, Any]) -> dict[str, Any]:
+    """One dataset version in ``list``: id, time, name, how many recordings, what it was combined from."""
+    n, src = e.get("recordings"), e.get("combined_from")
+    if n is None:  # an entry from before these fields: read its manifest
+        m = read_unit(loc, "dataset", e["id"])[1]  # type: ignore[index]
+        n, src = m["recordings"]["n"], m.get("combined_from", [])
+    return {"id": e["id"], "created_utc": e["created_utc"], "dataset_name": e.get("dataset_name", ""), "recordings": n,
+            "combined_from": src or []}
 
 
 @_guard("schema")
@@ -591,4 +644,4 @@ def read_table(store: str, group: str, version: str | None = None) -> pyarrow.Ta
     return read_group(loc, unit[1], group)
 
 
-__all__ = ["build", "capabilities", "doctor", "gc", "list_contents", "read_table", "schema", "show_config", "validate", "views"]
+__all__ = ["build", "capabilities", "combine", "doctor", "gc", "list_contents", "read_table", "schema", "show_config", "validate", "views"]

@@ -38,7 +38,7 @@ def compute(ctx: Context) -> Columns:
             "object_key": key,
             "frame_key": frame_keys[fi],
             "recording_key": data.recording_key,
-            "track_key": keys.track_key(data.recording_key, data.dataset.label_set, b.track_id) if has_track and b.kind == "object" else None,
+            "track_key": keys.track_key(data.recording_key, data.dataset.label_set, b.track_id) if b.track_id is not None and b.kind == "object" else None,
             "label_set": data.dataset.label_set,
             "track_id": str(b.track_id if has_track else b.instance_id),
             "key_source": "track" if has_track and b.kind == "object" else "instance",

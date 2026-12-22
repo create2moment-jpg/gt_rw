@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from types import SimpleNamespace
+from typing import Any, cast
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -22,7 +23,7 @@ def bare(rows=None, cat=None, **kw) -> LoomyReader:
     r = LoomyReader.__new__(LoomyReader)
     r._issues = {}
     r._rows = rows or []
-    r._cat = cat or SimpleNamespace(fingerprint=lambda: "tables-1")
+    r._cat = cat or cast(Catalog, SimpleNamespace(fingerprint=lambda: "tables-1"))
     r._label_stream, r._task, r._split = kw.get("label_stream", "label_stream_a"), kw.get("task", "task_a"), "train"
     r._dataset_name = kw.get("dataset_name") or f"{r._task}_{r._split}"
     return r
@@ -105,7 +106,7 @@ def _delta_table(root, files):
     log.mkdir(parents=True, exist_ok=True)
     for i, (name, values) in enumerate(files):
         pq.write_table(pa.table({"v": values}), root / name)
-        lines = [{"protocol": {"minReaderVersion": 1}}, {"metaData": {"partitionColumns": [], "schemaString": json.dumps({"fields": []})}}] if i == 0 else []
+        lines: list[dict[str, Any]] = [{"protocol": {"minReaderVersion": 1}}, {"metaData": {"partitionColumns": [], "schemaString": json.dumps({"fields": []})}}] if i == 0 else []
         lines.append({"add": {"path": name, "partitionValues": {}, "size": 10 + i, "modificationTime": 1000 + i}})
         (log / f"{i:020d}.json").write_text("\n".join(json.dumps(x) for x in lines), encoding="utf-8")
 

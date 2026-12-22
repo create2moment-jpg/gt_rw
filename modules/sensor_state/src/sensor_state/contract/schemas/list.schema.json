@@ -29,6 +29,15 @@
         "properties": {
           "id": {
             "type": "string"
+          },
+          "recordings": {
+            "type": "integer"
+          },
+          "combined_from": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       }

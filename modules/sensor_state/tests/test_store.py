@@ -16,7 +16,7 @@ from sensor_state.core.errors import Result
 from sensor_state.readers.synthetic import SceneFrame, SceneRecording, SyntheticReader, box
 
 ALL = ["recording", "frame", "object", "track", "object_motion", "object_radar", "object_lidar", "object_camera",
-       "object_history"]
+       "object_history", "object_visibility"]
 
 
 def scenes():
@@ -62,7 +62,7 @@ def test_first_build_writes_objects_manifest_and_catalog(tmp_path):
     assert m["dataset_version"] == res.result["dataset_version"]
     assert set(m["files"]["object"]["recordings"]) == {"1" * 64, "2" * 64}
     assert m["files"]["object_motion"]["unknown_share"]["direction"] == 1.0
-    assert "entered_ego_lane_s" in m["files"]["object_motion"]["not_computed_columns"]
+    assert m["files"]["object_motion"]["not_computed_columns"] == []
     assert m["reader"]["name"] == "synthetic" and m["store"]["format"] == "parquet"
     assert "path" not in json.dumps(m["config"]).lower()
     assert not (out / "facts").exists() and (out / "store.json").exists() and len(list((out / "catalog").iterdir())) == 1
@@ -86,10 +86,10 @@ def test_version_bump_of_one_group_recomputes_only_that_group(tmp_path):
     first = build(out)
     before = objects(out)
     res = build(out, fact_specs=specs_with(object_lidar={"version": 2}))
-    assert res.result["recomputed"] == ["object_lidar"]
-    assert sorted(res.result["reused"]) == sorted(set(ALL) - {"object_lidar"})
+    assert res.result["recomputed"] == ["object_lidar", "object_history", "object_visibility"]
+    assert sorted(res.result["reused"]) == sorted(set(ALL) - {"object_lidar", "object_history", "object_visibility"})
     new = objects(out) - before
-    assert len(new) == 4  # two recordings, a data file and a small file each
+    assert len(new) == 12  # lidar and history, two recordings, a data file and a small file each
     assert before <= objects(out)  # nothing was deleted or rewritten
     assert manifest(out)["files"]["object_lidar"]["version"] == 2
     old = manifest(out, first.result["dataset_version"])  # the earlier version is still there and still valid
@@ -100,10 +100,10 @@ def test_version_bump_of_one_group_recomputes_only_that_group(tmp_path):
 def test_changed_parameter_recomputes_the_group_and_those_that_need_it(tmp_path):
     build(tmp_path / "s")
     res = build(tmp_path / "s", overrides=["facts.object_radar.margin_m=0.5"])
-    assert res.result["recomputed"] == ["object_radar"]
+    assert res.result["recomputed"] == ["object_radar", "object_history", "object_visibility"]
     res = build(tmp_path / "s", overrides=["facts.object_radar.margin_m=0.5", 'spine.object.light_values=["On"]'])
     assert set(res.result["recomputed"]) == {"object", "object_motion", "object_radar", "object_lidar", "object_camera",
-                                             "object_history"}
+                                             "object_history", "object_visibility"}
 
 
 def test_partial_rebuild_equals_a_fresh_build(tmp_path):
@@ -287,7 +287,9 @@ def test_dry_run_shows_the_plan_and_changes_nothing(tmp_path):
     bumped = build(out, dry_run=True, fact_specs=specs_with(object_lidar={"version": 2}),
                    overrides=["facts.object_radar.margin_m=0.5"])
     why = {g["name"]: g["reason"] for g in bumped.result["groups"] if g["action"] == "compute"}
-    assert why == {"object_lidar": "group version changed (1 -> 2)", "object_radar": "parameters changed: margin_m"}
+    assert why == {"object_lidar": "group version changed (1 -> 2)", "object_radar": "parameters changed: margin_m",
+                   "object_history": "needs object_radar, object_lidar, which is computed again",
+                   "object_visibility": "needs object_lidar, object_radar, which is computed again"}
     assert tree(out) == before and {p: p.stat().st_mtime_ns for p in out.rglob("*") if p.is_file()} == stamps
 
 

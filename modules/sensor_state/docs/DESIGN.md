@@ -191,6 +191,8 @@ row_group_rows = 131072
 
 **Layout (DR-01 to DR-03):** one file per fact group and recording, named by its fingerprint and written once. Dataset versions, runs, match sets and answer sets each have their own manifest, written last, and are listed in an append-only catalog. Nobody reads files by path pattern: use the manifest or `sensor_state views`.
 
+**Appending and combining (DR-25):** a dataset version is only a manifest over shared files, so "10 recordings, then 10 more, possibly from another machine" is `combine`: the union of manifests, written last, with the id of a build of everything at once. `store/combine.py` does it with the store interfaces only (`Location`), checks alikeness first (a refusal names the difference and the fix), copies files from another store before the manifest, and never changes an existing version.
+
 ## 6. Design patterns, and why
 
 | Pattern | Where | What it gives us |

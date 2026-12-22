@@ -64,6 +64,12 @@
     },
     "store": {
       "type": "object"
+    },
+    "append": {
+      "type": "object"
+    },
+    "built_version": {
+      "type": "string"
     }
   },
   "required": [

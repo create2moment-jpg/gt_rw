@@ -62,3 +62,23 @@ def test_matches_the_trial(store):
     assert _sum(rows, "gen7", lo=5) == (20, 1245, 2830)
     assert _sum(rows, "gen5", hi=0.5) == (23, 1633, 1649)
     assert _sum(rows, "gen7", hi=0.5) == (86, 11295, 11265)
+
+
+def test_cameras_and_visibility(store):
+    """Every object has a camera answer; an object straight ahead is in the front image, one behind the car is not."""
+    cam = joined(store, "object_camera")
+    assert {r["camera_status"] for r in cam} == {"ok"}
+    ahead = [r for r in cam if r["x_m"] > 10 and abs(r["y_m"]) < 0.5 * r["x_m"]]
+    assert ahead and all(r["cameras_in_view"] >= 1 for r in ahead)
+    vis = [r for r in joined(store, "object_visibility") if r["kind"] == "object"]
+    assert all(r["camera_visibility"] is not None for r in vis)
+    assert any(r["camera_visibility"] == "hidden_by_traffic" and r["hidden_by_object_key"] for r in vis)
+
+
+def test_only_the_front_camera_counts_for_1v5r(store, tmp_path):
+    res = sensor_state.build(out=str(tmp_path / "s"), reader="loomy", data=SAMPLE, plugins=[PLUGIN], profile="1v5r",
+                             overrides=['build.facts=["object_camera"]'])
+    assert res.exit_code == 0, res.problems
+    cam = joined(tmp_path / "s", "object_camera")
+    assert {r["best_camera"] for r in cam} == {"fc1", None}
+    assert all(r["outside_image_share"] == 1.0 for r in cam if r["x_m"] < -10)

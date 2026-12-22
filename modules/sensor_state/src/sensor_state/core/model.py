@@ -46,8 +46,27 @@ class RecordingMetadata:
 
 
 @dataclass(frozen=True)
+class CameraCalibration:
+    """One camera. ``model``: ``pinhole``; ``cylinder`` (rectified: u is linear in the horizontal angle, v in y over the
+    horizontal distance); ``deformed_cylinder`` (a cylinder up to ``cut_angle_rad`` above and below, a fisheye beyond).
+
+    Camera axes: x right, y down, z forward (along the viewing direction). Pixels: (0, 0) is the top-left corner of the
+    image, the image covers [0, width] x [0, height]. ``rotation`` and ``translation`` take camera coordinates to car
+    coordinates (rear axle on the ground, x forward, y left, z up); ``translation`` is the camera position in the car."""
+
+    image_size_px: tuple[int, int]  # width, height
+    focal_px: tuple[float, float]  # fx, fy
+    principal_px: tuple[float, float]  # cx, cy
+    rotation: np.ndarray  # 3x3, camera -> car
+    translation: np.ndarray  # 3, camera position in car coordinates
+    model: str = "pinhole"
+    cut_angle_rad: float = 0.0  # deformed_cylinder only
+
+
+@dataclass(frozen=True)
 class Calibration:
     lidar_origin_m: tuple[float, float, float] | None = None  # None: not known
+    cameras: Mapping[str, CameraCalibration] = field(default_factory=dict)  # by camera name; empty: not known (added later, optional)
 
 
 @dataclass(frozen=True)

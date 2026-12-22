@@ -67,7 +67,16 @@ def parser() -> argparse.ArgumentParser:
     b.add_argument("--out", help="store: folder or URI (default: store.location of the config)")
     b.add_argument("--workers", type=int, help="processes that compute recordings in parallel (build.workers)")
     b.add_argument("--dry-run", dest="dry_run", action="store_true", help="show the plan as JSON, write nothing")
+    b.add_argument("--append", nargs="?", const="latest", metavar="VERSION",
+                   help="after the build, combine with an earlier version (default: the latest of the same dataset name and label set)")
     b.add_argument("--progress", action="store_true", help="one JSON line per recording on standard error")
+
+    cb = sub.add_parser("combine", help="write one new dataset version that is the union of several (only a manifest)")
+    _common(cb)
+    cb.add_argument("--store", required=True)
+    cb.add_argument("--versions", nargs="+", required=True, metavar="VERSION")
+    cb.add_argument("--from-store", dest="from_store", help="another store: versions not found in --store are taken from it, their files copied in")
+    cb.add_argument("--prefer", metavar="VERSION", help="which version wins for a recording whose content differs")
 
     ls = sub.add_parser("list", help="readers, fact groups, profiles; with --store also what the store holds")
     _common(ls)
@@ -114,7 +123,9 @@ def _dispatch(a: argparse.Namespace) -> Result:
         return app.doctor(reader=a.reader, data=a.data, **cfg)
     if a.command == "build":
         progress = (lambda e: print(json.dumps(e), file=sys.stderr, flush=True)) if a.progress else None
-        return app.build(out=a.out, reader=a.reader, data=a.data, progress=progress, dry_run=a.dry_run, **cfg)
+        return app.build(out=a.out, reader=a.reader, data=a.data, progress=progress, dry_run=a.dry_run, append=a.append, **cfg)
+    if a.command == "combine":
+        return app.combine(store=a.store, versions=a.versions, from_store=a.from_store, prefer=a.prefer)
     if a.command == "list":
         return app.list_contents(store=a.store, version=a.version, plugins=a.plugins)
     if a.command == "schema":
