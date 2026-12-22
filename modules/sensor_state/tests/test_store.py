@@ -15,8 +15,8 @@ from sensor_state.core import spine
 from sensor_state.core.errors import Result
 from sensor_state.readers.synthetic import SceneFrame, SceneRecording, SyntheticReader, box
 
-ALL = ["recording", "frame", "object", "track", "object_motion", "object_radar", "object_lidar", "object_camera",
-       "object_history", "object_visibility"]
+ALL = ["recording", "frame", "object", "track", "object_motion", "object_path", "object_radar", "object_lidar", "object_camera",
+       "object_visibility", "object_history"]
 
 
 def scenes():
@@ -61,10 +61,10 @@ def test_first_build_writes_objects_manifest_and_catalog(tmp_path):
     assert m["files"]["object"]["rows"] == 6 and m["config_hash"] == res.result["config_hash"]
     assert m["dataset_version"] == res.result["dataset_version"]
     assert set(m["files"]["object"]["recordings"]) == {"1" * 64, "2" * 64}
-    assert m["files"]["object_motion"]["unknown_share"]["direction"] == 1.0
-    assert m["files"]["object_motion"]["not_computed_columns"] == []
+    assert m["files"]["object_path"]["unknown_share"]["direction"] == 1.0
+    assert m["files"]["object_motion"]["not_computed_columns"] == [] and m["files"]["object_path"]["not_computed_columns"] == []
     assert m["reader"]["name"] == "synthetic" and m["store"]["format"] == "parquet"
-    assert "path" not in json.dumps(m["config"]).lower()
+    assert "path" not in json.dumps(m["config"]).lower().replace("object_path", "")  # no folder or file path in the stored settings
     assert not (out / "facts").exists() and (out / "store.json").exists() and len(list((out / "catalog").iterdir())) == 1
     # one object per (group, recording), each with its small "finished" file
     assert len([n for n in objects(out) if n.endswith(".parquet")]) == len(ALL) * 2
@@ -86,7 +86,7 @@ def test_version_bump_of_one_group_recomputes_only_that_group(tmp_path):
     first = build(out)
     before = objects(out)
     res = build(out, fact_specs=specs_with(object_lidar={"version": 2}))
-    assert res.result["recomputed"] == ["object_lidar", "object_history", "object_visibility"]
+    assert res.result["recomputed"] == ["object_lidar", "object_visibility", "object_history"]
     assert sorted(res.result["reused"]) == sorted(set(ALL) - {"object_lidar", "object_history", "object_visibility"})
     new = objects(out) - before
     assert len(new) == 12  # lidar and history, two recordings, a data file and a small file each
@@ -100,10 +100,20 @@ def test_version_bump_of_one_group_recomputes_only_that_group(tmp_path):
 def test_changed_parameter_recomputes_the_group_and_those_that_need_it(tmp_path):
     build(tmp_path / "s")
     res = build(tmp_path / "s", overrides=["facts.object_radar.margin_m=0.5"])
-    assert res.result["recomputed"] == ["object_radar", "object_history", "object_visibility"]
+    assert res.result["recomputed"] == ["object_radar", "object_visibility", "object_history"]
     res = build(tmp_path / "s", overrides=["facts.object_radar.margin_m=0.5", 'spine.object.light_values=["On"]'])
-    assert set(res.result["recomputed"]) == {"object", "object_motion", "object_radar", "object_lidar", "object_camera",
-                                             "object_history", "object_visibility"}
+    assert set(res.result["recomputed"]) == {"object", "object_motion", "object_path", "object_radar", "object_lidar",
+                                             "object_camera", "object_history", "object_visibility"}
+
+
+def test_a_lane_rule_recomputes_only_the_path_group(tmp_path):
+    """object_radar needs the speed, not the lane: changing the lane width computes object_path and nothing else."""
+    build(tmp_path / "s")
+    res = build(tmp_path / "s", overrides=["facts.object_path.lane_width_m=3.0"])
+    assert res.result["recomputed"] == ["object_path"]
+    assert sorted(res.result["reused"]) == sorted(set(ALL) - {"object_path"})
+    res = build(tmp_path / "s", overrides=["facts.object_path.lane_width_m=3.0", "facts.object_motion.max_gap_s=1.0"])
+    assert res.result["recomputed"] == ["object_motion", "object_path", "object_radar", "object_visibility", "object_history"]
 
 
 def test_partial_rebuild_equals_a_fresh_build(tmp_path):
@@ -288,8 +298,8 @@ def test_dry_run_shows_the_plan_and_changes_nothing(tmp_path):
                    overrides=["facts.object_radar.margin_m=0.5"])
     why = {g["name"]: g["reason"] for g in bumped.result["groups"] if g["action"] == "compute"}
     assert why == {"object_lidar": "group version changed (1 -> 2)", "object_radar": "parameters changed: margin_m",
-                   "object_history": "needs object_radar, object_lidar, which is computed again",
-                   "object_visibility": "needs object_lidar, object_radar, which is computed again"}
+                   "object_visibility": "needs object_lidar, object_radar, which is computed again",
+                   "object_history": "needs object_radar, object_lidar, object_visibility, which is computed again"}
     assert tree(out) == before and {p: p.stat().st_mtime_ns for p in out.rglob("*") if p.is_file()} == stamps
 
 

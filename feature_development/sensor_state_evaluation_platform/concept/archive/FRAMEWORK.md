@@ -1,6 +1,6 @@
 # Framework design: strong enough for questions we do not know yet
 
-**Status:** concept (2026-12-21), no code. This is the main design document. [CONCEPT.md](CONCEPT.md) says why, [ERROR_BUDGET.md](ERROR_BUDGET.md) and
+**Status:** concept (2026-12-21), no code. This is the main design document. [CONCEPT.md](CONCEPT.md) says why, [ERROR_BUDGET.md](../ERROR_BUDGET.md) and
 [OPTIMIZER.md](OPTIMIZER.md) are two *users* of the framework.
 
 ## 1. The promise, and its limit

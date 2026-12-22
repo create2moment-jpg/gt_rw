@@ -14,8 +14,8 @@ from sensor_state import cli
 from sensor_state.core.errors import Result
 from sensor_state.core.redact import redact_location, scrub
 
-ALL = ["recording", "frame", "object", "track", "object_motion", "object_radar", "object_lidar", "object_camera",
-       "object_history", "object_visibility"]
+ALL = ["recording", "frame", "object", "track", "object_motion", "object_path", "object_radar", "object_lidar", "object_camera",
+       "object_visibility", "object_history"]
 
 
 def build(out, overrides=(), **kw) -> Result:

@@ -106,15 +106,18 @@ def test_no_camera_is_unknown(tmp_path):
     assert row["hidden_by_traffic_share"] is None and row["confirmed_by_points"] is True  # points do not need a camera
 
 
-def test_wall_in_front_is_hidden_by_other(tmp_path):
-    # lidar_scene: 6 of 10 rays stop 5 m in front of the box at 10 m (blocked share 0.6), no labelled box in between
+def test_a_wall_in_front_is_not_a_class_any_more(tmp_path):
+    # lidar_scene: 6 of 10 rays stop 5 m in front of the box at 10 m (blocked share 0.6), no labelled box in between.
+    # Version 2 has no class "hidden_by_other": "visible" means "not hidden by a LABELLED box"
     scene = lidar_scene()
     scene.cameras = {"front": camera_at()}
     res = sensor_state.build(out=str(tmp_path / "s"), reader=reader_of(scene), overrides=['build.facts=["object_visibility"]'])
     assert res.exit_code == 0
     t = table(tmp_path / "s", "object_visibility")
-    assert t["camera_visibility"][0] == "hidden_by_other" and t["hidden_by_traffic_share"][0] == 0.0
-    # the far box (30 m) is behind the near one for the camera: hidden by a labelled box, not "other"
+    assert t["camera_visibility"][0] == "visible" and t["hidden_by_traffic_share"][0] == 0.0
+    assert table(tmp_path / "s", "object_lidar")["lidar_blocked_share"][0] == pytest.approx(0.6)  # still there for whoever wants it
+    assert "hidden_by_other" not in set(t["camera_visibility"])
+    # the far box (30 m) is behind the near one for the camera: hidden by a labelled box
     assert t["camera_visibility"][1] == "hidden_by_traffic" and t["hidden_by_traffic_share"][1] == 1.0
 
 

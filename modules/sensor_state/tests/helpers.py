@@ -235,7 +235,9 @@ def lane_scene(egos, tracks, key="9" * 64):
 def rows_of_lane(tmp_path, rec, order, **kw):
     res = sensor_state.build(out=str(tmp_path / "s"), reader=reader_of(rec), **kw)
     assert res.exit_code == 0, res.problems
-    return dict(zip(order, joined(tmp_path / "s", "object_motion"), strict=True))
+    path = by_track(tmp_path / "s", "object_path")
+    rows = [{**r, **path[r["object_key"]]} for r in joined(tmp_path / "s", "object_motion")]  # speed and path values
+    return dict(zip(order, rows, strict=True))
 
 
 STRAIGHT = [(5.0 * i, 0.0, 0.0) for i in range(11)]  # ego drives along world x, 10 m/s, path 0..50 m

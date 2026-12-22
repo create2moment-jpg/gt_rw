@@ -112,8 +112,8 @@ Each has an owner question or a step where it is solved; none blocks the interfa
 
 | For | Read |
 |---|---|
-| why this matters, for other teams | [concept/VISION.md](concept/VISION.md) |
-| the idea in depth, loops, trust | [concept/CONCEPT.md](concept/CONCEPT.md), [concept/FRAMEWORK.md](concept/FRAMEWORK.md) |
+| why this matters, for other teams | [concept/archive/VISION.md](concept/archive/VISION.md) |
+| the idea in depth, loops, trust | [concept/archive/CONCEPT.md](concept/archive/CONCEPT.md), [concept/archive/FRAMEWORK.md](concept/archive/FRAMEWORK.md) |
 | what is required | [MODULE_REQUIREMENTS.md](MODULE_REQUIREMENTS.md), [W36_TO_W47.md](W36_TO_W47.md) |
 | exact tables and commands | [MODULE_INTERFACE.md](MODULE_INTERFACE.md) |
 | how it is built, binding decisions | [design](../../modules/sensor_state/docs/DESIGN.md), [decisions](../../modules/sensor_state/docs/DECISIONS.md) |

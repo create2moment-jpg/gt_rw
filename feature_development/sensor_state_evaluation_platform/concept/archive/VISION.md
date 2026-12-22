@@ -1,6 +1,6 @@
 # Vision: ask any question about any model
 
-**Status:** idea, for discussion (2026-12-21). Concept with diagrams: [CONCEPT.md](CONCEPT.md). Plan: [PLAN_W47.md](PLAN_W47.md).
+**Status:** idea, for discussion (2026-12-21). Concept with diagrams: [CONCEPT.md](CONCEPT.md). Plan: [PLAN_W47.md](../PLAN_W47.md).
 
 ## The idea
 Every labelled object in our drives becomes a row that describes its situation. Every model adds what it saw for that object. Any question about

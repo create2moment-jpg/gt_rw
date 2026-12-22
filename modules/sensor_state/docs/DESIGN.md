@@ -94,8 +94,9 @@ flowchart LR
     RP["radar points"] --> R
     L --> LI["object_lidar"]
     LP["lidar points"] --> LI
-    M -.-> LA["lane and direction<br/>(next)"]
-    E -.-> LA
+    M --> P["object_path"]
+    E --> P
+    L --> P
 ```
 
 Shape of such a file (example, names may differ slightly in the code):

@@ -1,8 +1,11 @@
 """Fact group `object_visibility` (EXPERIMENTAL): could the cameras see the object, and if not, why.
 
 Keeps the causes apart: outside the field of view is not occlusion. Inputs are the results of `object_camera` (which
-camera sees most, share outside every image), `object_lidar` and `object_radar` (points in the box); only the occlusion
-by other boxes is calculated here. The labellers' occlusion (`object.label_occlusion`) is a separate value and is not
+camera sees most, share outside every image), `object_lidar` and `object_radar` (points in the box, for
+`confirmed_by_points`); only the occlusion by other boxes is calculated here. `visible` means "not hidden by a
+LABELLED box": a wall, vegetation or an unlabelled car can still hide the object (v2 dropped the class `hidden_by_other`,
+which tried to guess that from `lidar_blocked_share`: at long range that signal is always "blocked").
+The labellers' occlusion (`object.label_occlusion`) is a separate value and is not
 merged: the two are meant to be compared.
 
 Hidden by traffic: from the best camera, take the box samples that lie in its image (the same grid as `object_camera`);
@@ -44,21 +47,17 @@ class Params(_camera.FallbackFov):
     min_radar_points: int = 3  # radar points moved with the object that confirm it
     outside_view_share: float = 0.9  # camera_visibility 1: at least this share of the box is outside every image
     hidden_traffic_share: float = 0.8  # 2: at least this share of the in-image part is hidden by traffic
-    hidden_traffic_low: float = 0.2  # 3 (hidden_by_other): traffic hides less than this ...
-    blocked_share_min: float = 0.5  # ... and lidar_blocked_share is at least this
-    partly_share: float = 0.2  # 4: outside or hidden share (of the whole box) at least this: partly_visible; else visible
+    partly_share: float = 0.2  # 3: outside or hidden share (of the whole box) at least this: partly_visible; else visible
 
 
-def _class_of(outside: float, hidden: float | None, blocked: float | None, p: Params) -> str:
-    """The order of the checks is the documentation: outside_view, hidden_by_traffic, hidden_by_other, partly_visible, visible."""
+def _class_of(outside: float, hidden: float | None, p: Params) -> str:
+    """The order of the checks is the documentation: outside_view, hidden_by_traffic, partly_visible, visible."""
     if outside >= p.outside_view_share:
         return "outside_view"
     if hidden is None:
         return "visible" if outside < p.partly_share else "partly_visible"
     if hidden >= p.hidden_traffic_share:
         return "hidden_by_traffic"
-    if hidden < p.hidden_traffic_low and blocked is not None and blocked >= p.blocked_share_min:
-        return "hidden_by_other"
     return "partly_visible" if outside + (1 - outside) * hidden >= p.partly_share else "visible"
 
 
@@ -94,7 +93,7 @@ def compute(ctx: Context) -> Columns:
         elif best is not None:
             cols["visibility_status"][r] = STATUS_NO_SENSOR  # the camera of object_camera is not in this calibration
             continue
-        cols["camera_visibility"][r] = _class_of(outside, hidden, lidar["lidar_blocked_share"][r], p)
+        cols["camera_visibility"][r] = _class_of(outside, hidden, p)
     return cols
 
 
@@ -126,9 +125,9 @@ _C = "object_camera, label boxes, object_lidar, object_radar"
 
 SPEC = FactSpec(
     name="object_visibility",
-    version=1,
+    version=2,
     level="object",
-    description="EXPERIMENTAL: could the cameras see each object, and if not why (outside the view, hidden by traffic, hidden by something else).",
+    description="EXPERIMENTAL: could the cameras see each object, and if not why (outside the view, hidden by a labelled box).",
     needs=("object", "object_camera", "object_lidar", "object_radar"),
     params=Params,
     compute=compute,
@@ -138,6 +137,6 @@ SPEC = FactSpec(
         col("hidden_by_traffic_share", "real", "", "0-1, share of the part of the box that the best camera sees (in its image) that nearer labelled boxes cover; union, height counted", f"{_NEED}, or in no image (does not apply)", _C, "C"),
         col("hidden_by_object_key", "text", "", "object_key of the box that covers most; ties: the nearer to the camera", "none covers any part, or see hidden_by_traffic_share", _C, "C"),
         col("confirmed_by_points", "bool", "", "something is there: lidar points >= min_lidar_points, or radar points moved with the object >= min_radar_points. False when a sensor exists and is below its threshold: not confirmed, not 'does not exist'", "neither lidar nor radar available", _C, "C"),
-        col("camera_visibility", "text", "", "visible, partly_visible, hidden_by_traffic, hidden_by_other (traffic hides little, lidar_blocked_share high: wall, vegetation, unlabelled object), outside_view; checks in this order", _NEED, _C, "C"),
+        col("camera_visibility", "text", "", "visible (= not hidden by a LABELLED box: a wall, vegetation or an unlabelled object can still hide it), partly_visible, hidden_by_traffic, outside_view; checks in this order", _NEED, _C, "C"),
     ),
 )

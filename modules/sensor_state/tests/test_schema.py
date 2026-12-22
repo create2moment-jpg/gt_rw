@@ -9,8 +9,8 @@ import pytest
 from helpers import all_specs
 
 INTERFACE = "MODULE_INTERFACE.md"
-TABLES = ["recording", "frame", "object", "track", "object_motion", "object_radar", "object_lidar", "object_camera",
-          "object_history", "object_visibility"]
+TABLES = ["recording", "frame", "object", "track", "object_motion", "object_path", "object_radar", "object_lidar", "object_camera",
+          "object_visibility", "object_history"]
 
 
 def _find_interface() -> Path | None:

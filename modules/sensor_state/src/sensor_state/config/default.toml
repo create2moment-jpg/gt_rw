@@ -3,7 +3,7 @@
 
 [build]
 reader = ""   # name of the dataset reader, set with --reader or in a profile or file
-facts = ["object_motion", "object_radar", "object_lidar", "object_camera", "object_history", "object_visibility"]   # explicit: nothing is added just because it is installed
+facts = ["object_motion", "object_path", "object_radar", "object_lidar", "object_camera", "object_visibility", "object_history"]   # explicit: nothing is added just because it is installed
 workers = 1   # processes that compute recordings in parallel; 1 = in this process
 
 [link]
@@ -32,21 +32,31 @@ light_values = ["On", "Off"]
 
 [facts.object_motion]
 max_gap_s = 1.5      # no speed when the labels around an object are further apart than this
+
+[facts.object_path]
 ego_min_step_m = 0.5        # ego positions closer than this to the last kept one are dropped from the driven path
-ego_min_length_m = 2.0      # a driven path shorter than this (ego hardly moved) gives no path values
+ego_min_length_m = 2.0      # a driven path shorter than this (ego hardly moved) is no driven path (only the extension remains)
 ambiguity_m = 3.5            # loop or U-turn: parts of the path up to this much farther than the nearest are alternatives; the one that continues from ego's own position wins
 lane_width_m = 3.5           # one fixed lane width for the lane estimate (recorded widths are a later refinement)
 along_deg = 30.0             # an object turned further than this against our road has no lane of ours (road_place "across")
 max_lanes = 3                # lanes to each side that can belong to our road; farther away: road_place "beside"
 no_lane_classes = ["Pedestrian"]   # never in a lane; use in_ego_path for them
+extend_time_s = 1.5          # the path is continued beyond both ends: this many seconds at the speed of ego ...
+extend_min_m = 12.0          # ... at least this long (also when ego stands or never moved) ...
+extend_max_m = 60.0          # ... at most this long ...
+extend_turn_deg = 10.0       # ... and not more than this much turn on a curve. All four 0: no extension (path_beyond_m is then always 0 or empty)
 lane_hysteresis_m = 0.25     # distance inside a lane (from the line) needed to change lane state; jitter on the line does not count
-standing_speed_m_s = 0.5     # slower than this: direction is "standing"
+standing_speed_m_s = 0.5     # first frame of a track: slower than this is "standing"
+standing_stop_m_s = 0.3      # later frames: moving becomes "standing" below this ...
+standing_start_m_s = 0.7      # ... and standing becomes moving at or above this (in between the state stays)
 same_deg = 45.0              # travel within this angle of the path direction: same
 oncoming_deg = 135.0         # travel at least this far from the path direction: oncoming; in between: crossing
 
 [facts.object_radar]
 margin_m = 0.3
 min_points_speed = 2
+radar_offset_m = 6.0         # largest distance of a radar unit from the origin of the car's axes (mounting positions are not known)
+max_view_error_m_s = 1.0     # no radar speed difference when the unknown mounting position could change the expected value by more than this
 
 [facts.object_lidar]
 margin_m = 0.1
@@ -69,6 +79,9 @@ fallback_v_deg = 0.0         # vertical opening angle (must be set with the name
 
 [facts.object_history]
 min_points = 1           # points in the box that count as evidence of one sensor (radar: as counted or moved)
+hidden_share = 0.8       # camera_again: hidden_by_traffic_share at least this = hidden (starts a gap)
+seen_share = 0.5         # ... at most this = seen (ends a gap); in between nothing changes
+outside_share = 0.9      # ... outside_image_share at least this: not in the image, the frame neither starts nor ends a gap
 
 [facts.object_visibility]   # EXPERIMENTAL (trust C): the camera fallback below must equal the one of object_camera
 samples_per_axis = 5        # as object_camera
@@ -77,9 +90,7 @@ min_lidar_points = 5        # lidar points in the box that confirm that somethin
 min_radar_points = 3        # radar points moved with the object that confirm it
 outside_view_share = 0.9    # check 1: this share of the box outside every image -> outside_view
 hidden_traffic_share = 0.8  # check 2: this share of the in-image part hidden by traffic -> hidden_by_traffic
-hidden_traffic_low = 0.2    # check 3: traffic hides less than this and ...
-blocked_share_min = 0.5     # ... lidar_blocked_share is at least this -> hidden_by_other
-partly_share = 0.2          # check 4: outside or hidden share of the whole box at least this -> partly_visible, else visible
+partly_share = 0.2          # check 3: outside or hidden share of the whole box at least this -> partly_visible, else visible
 fallback_name = ""            # stand-in camera for a dataset without camera calibration; empty = off (no built-in values). Named "fov:<name>"
 fallback_position_m = [0.0, 0.0, 0.0]   # camera position in the car (x forward, y left, z up)
 fallback_yaw_deg = 0.0       # viewing direction, 0 forward, left positive

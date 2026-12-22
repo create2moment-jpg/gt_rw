@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 
 import duckdb
-from helpers import CUBE, OVR, STRAIGHT, history_frame, lane_scene, lidar_scene, moving_scene, reader_of, table
+from helpers import CUBE, OVR, STRAIGHT, lane_scene, lidar_scene, moving_scene, reader_of, table
 from helpers import numbered_scene as scene
 
 import sensor_state
@@ -45,7 +45,7 @@ def test_one_row_per_object_and_no_column_lost(tmp_path):
     assert con.sql("SELECT count(*) FROM objects").fetchall()[0][0] == n  # the joins never multiply or drop rows
     got = [c[0] for c in con.sql("DESCRIBE objects").fetchall()]
     assert len(got) == len(set(got))
-    every = [c for g in ("object", "object_motion", "object_radar", "object_lidar", "object_camera", "object_history", "object_visibility", "frame", "recording", "track")
+    every = [c for g in ("object", "object_motion", "object_path", "object_radar", "object_lidar", "object_camera", "object_visibility", "object_history", "frame", "recording", "track")
              for c in table(tmp_path / "s", g)]
     keys = sum(1 for c in every if c.endswith("_key"))
     distinct_keys = len({c for c in every if c.endswith("_key")})
@@ -90,9 +90,9 @@ def _run(tmp_path, rec, facts_, extra=()):
 
 def test_example_lane_and_direction(tmp_path):
     rec, _ = lane_scene(STRAIGHT, {1: {i: (15.0 + 5 * i, 3.5, 0.0) for i in range(8)}, 2: {i: (45.0 - 5 * i, 3.5, math.pi) for i in range(8)}})
-    con = _run(tmp_path, rec, '["object_motion"]')
+    con = _run(tmp_path, rec, '["object_path"]')
     got = con.sql("SELECT DISTINCT track_id FROM objects WHERE class = 'PassengerCar' AND direction = 'oncoming' "
-                  "AND lane_rel = 1 AND distance_m < 40").fetchall()
+                  "AND road_place = 'lane' AND lane_rel = 1 AND distance_m < 40").fetchall()
     assert got == [("2",)]
 
 
@@ -103,12 +103,15 @@ def test_example_outside_view_confirmed_hidden_and_label_occlusion(tmp_path):
                '["object_visibility"]', OVR)
     q = lambda sql: con.sql(sql).fetchall()  # noqa: E731
     assert q("SELECT track_id FROM objects WHERE camera_visibility = 'outside_view' AND confirmed_by_points") == [("3",)]
+    assert q("SELECT track_id FROM objects WHERE camera_visibility = 'outside_view' AND (lidar_points >= 5 OR radar_points_moved >= 3)") == [("3",)]
     assert q("SELECT track_id FROM objects WHERE camera_visibility = 'hidden_by_traffic'") == [("1",)]
     assert q("SELECT track_id FROM objects WHERE label_occlusion < 0.2 AND hidden_by_traffic_share > 0.8") == [("1",)]
 
 
-def test_example_seen_again_after_loss(tmp_path):
-    pattern = [("hit", "none"), ("none", "none"), ("hit", "none")]
-    rec = SceneRecording(key="a" * 64, frames=[history_frame(i, [box(1, (20.0, 0.0, 0.75))], r, li) for i, (r, li) in enumerate(pattern)])
-    con = _run(tmp_path, rec, '["object_history"]')
-    assert con.sql("SELECT seen_again_s FROM objects WHERE seen_again").fetchall() == [(0.0,)]
+def test_example_camera_again_after_traffic(tmp_path):
+    frames = []
+    for i, hidden in enumerate([False, True, True, False]):
+        labels = [box(1, (20.0, 0.0, 0.0), CUBE)] + ([box(2, (10.0, 0.0, 0.0), (2.0, 6.0, 4.0))] if hidden else [])
+        frames.append(SceneFrame(NS + i * NS // 2, labels, ego_at(), radar_points([]), lidar_points([])))
+    con = _run(tmp_path, SceneRecording(key="a" * 64, frames=frames, cameras={"front": camera_at()}), '["object_history"]', OVR)
+    assert con.sql("SELECT track_id, camera_gap_s FROM objects WHERE camera_again AND camera_gap_s >= 0.5").fetchall() == [("1", 1.0)]

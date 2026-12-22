@@ -35,6 +35,8 @@ from sensor_state.facts._geometry import box_coordinates
 class Params:
     margin_m: float = 0.3  # box is enlarged by this on every side, for both counts
     min_points_speed: int = 2  # radar speed difference needs at least this many points
+    radar_offset_m: float = 6.0  # largest distance of a radar unit from the point the car's axes are measured from (mounting positions are not known)
+    max_view_error_m_s: float = 1.0  # no speed difference when the line of sight of an unknown mounting position could be this wrong
 
 
 def _inside(x: np.ndarray, y: np.ndarray, cx: float, cy: float, length: float, width: float, yaw: float,
@@ -97,7 +99,10 @@ def compute(ctx: Context) -> Columns:
         moved = _inside(px - vx * age_s, py - vy * age_s, cx, cy, length, width, b.yaw_rad, params.margin_m)
         cols["radar_points_moved"][row] = int(moved.size)
         dist = math.hypot(cx, cy)
-        if idx.size >= params.min_points_speed and dist > 0:
+        # the radar sees the object from its own place, up to radar_offset_m away from the origin of the car's axes: the line
+        # of sight turns by about offset / d, and the speed across the line of sight leaks into the radial speed
+        view_error = abs(vx * cy - vy * cx) / dist * params.radar_offset_m / dist if dist > 0 else math.inf
+        if idx.size >= params.min_points_speed and dist > 0 and view_error <= params.max_view_error_m_s:
             expected = (vx * cx + vy * cy) / dist
             cols["radar_speed_diff_m_s"][row] = float(np.median(c["radial_speed_m_s"][idx]) - expected)
     return cols
@@ -108,7 +113,7 @@ _NEED = "no radar sample"
 
 SPEC = FactSpec(
     name="object_radar",
-    version=2,
+    version=3,
     level="object",
     description="Radar evidence per object: points as counted, points moved with the object, scans, radars, age.",
     needs=("object", "object_motion"),
@@ -125,6 +130,6 @@ SPEC = FactSpec(
         col("radar_newest_age_ms", "real", "ms", "age of the newest point before the label time (radar sample offset included)", f"{_NEED}, or no point in the box", _R),
         col("radar_rcs_mean_dbsm", "real", "dBsm", "mean radar cross section of the points", f"{_NEED}, or no point in the box", _R),
         col("radar_snr_mean", "real", "unit to be asked", "mean signal to noise (unit open, I-1)", f"{_NEED}, or no point in the box", _R),
-        col("radar_speed_diff_m_s", "real", "m/s", "measured minus expected speed along the line of sight", "too few points, or no speed from the track", _R, "B"),
+        col("radar_speed_diff_m_s", "real", "m/s", "measured minus expected speed along the line of sight", "too few points, no speed from the track, or the object moves so far across the line of sight that the unknown radar position could change the expected value by more than max_view_error_m_s", _R, "B"),
     ),
 )

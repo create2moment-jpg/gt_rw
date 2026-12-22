@@ -1,6 +1,6 @@
 # W47. Performance diagnosis: find where the model loses quality, then decide what to fix ⬜ (owner request 2026-12-21)
 
-**Concept:** [CONCEPT.md](CONCEPT.md) · **One page for other teams:** [VISION.md](VISION.md)
+**Concept:** [CONCEPT.md](archive/CONCEPT.md) · **One page for other teams:** [VISION.md](archive/VISION.md)
 
 **Status:** planning only. No code until the restructuring (decision 0013) is finished (owner 2026-12-21).
 
@@ -226,7 +226,7 @@ So the gap is **real data, a ranked summary and tested causes**, not another met
   - Gap filling and smoothing that look ahead are for offline GT only; for 1v5r use past frames only.
   - *Done when* one table ranks the changes by score gain, and an unchanged copy of the predictions gives exactly the original score.
 - **D3c. Improvement finder** ⬜ (after D3a and D3b) User sets a target and limits; search, confirm on other recordings, check if fixable. Design and stop rules:
-  [OPTIMIZER.md](OPTIMIZER.md).
+  [OPTIMIZER.md](archive/OPTIMIZER.md).
   - *Done when* it finds a planted weakness, reports none on shuffled results, and names one real weak spot that experts had not named.
 - **D4. Cause test for the top 3** ⬜ Sort every miss of a weak spot into the first step where it was lost:
 
@@ -270,8 +270,8 @@ So the gap is **real data, a ranked summary and tested causes**, not another met
   - Keep to SQL that both DuckDB and Databricks understand, and test the question catalogue on both.
 
 **Requirements before code (owner 2026-12-21):** [../MODULE_REQUIREMENTS.md](../MODULE_REQUIREMENTS.md) (agreed), [../MODULE_INTERFACE.md](../MODULE_INTERFACE.md) (in review).
-**Framework first (owner 2026-12-21):** [FRAMEWORK.md](FRAMEWORK.md) sets the design and the order of its parts; fixing single model issues comes later.
-**Foundation (D2):** [STATE_METADATA.md](STATE_METADATA.md), steps M0-M5; properties in [SENSOR_STATE_CATALOGUE.md](SENSOR_STATE_CATALOGUE.md).
+**Framework first (owner 2026-12-21):** [FRAMEWORK.md](archive/FRAMEWORK.md) sets the design and the order of its parts; fixing single model issues comes later.
+**Foundation (D2):** [STATE_METADATA.md](archive/STATE_METADATA.md), steps M0-M5; properties in [SENSOR_STATE_CATALOGUE.md](archive/SENSOR_STATE_CATALOGUE.md).
 **First real question:** [ERROR_BUDGET.md](ERROR_BUDGET.md) on one saved 1v5r run, with the code that exists today. The GT model can follow in parallel with the same steps.
 
 **Order.** Start with the dumps from the existing recompute; Azure (D1 route B) is an option for the full set. No code during the restructuring. After the restructuring: D2 relation-to-ego columns -> D3a with 5 questions -> D3 / D3b -> remaining D2 columns -> D4. D7 follows once

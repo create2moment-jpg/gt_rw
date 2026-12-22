@@ -4,7 +4,7 @@ description: Find where and why a detector (1v5r, GT model, others) loses qualit
 ---
 # Diagnose weak spots
 
-Background: `feature_development/sensor_state_evaluation_platform/concept/ERROR_BUDGET.md`, `concept/OPTIMIZER.md`, `concept/PLAN_W47.md` (D3, D3b, D3c, D4).
+Background: `feature_development/sensor_state_evaluation_platform/concept/ERROR_BUDGET.md`, `concept/archive/OPTIMIZER.md`, `concept/PLAN_W47.md` (D3, D3b, D3c, D4).
 
 ## Loop
 1. **Fix the ruler:** test set (recording list + hash), matching rules, score limit, supported range. Never change them during the loop.

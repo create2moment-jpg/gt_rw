@@ -52,7 +52,7 @@ New columns:
 Why these numbers:
 - The 10 deg limit replaces the review's special case for R < 100 m.
 - Wrong lane among covered objects [Sim, assumed road mix]: motorway 0 %, rural 0.1 %, urban 4.0 % (3.3 % with a 10 m minimum, within noise).
-- Standing ego, straight line of 10 / 12 / 15 m: 3.5 / 3.8 / 4.6 % wrong. 12 m is chosen because the centre of a standing lead car is about 8-10.5 m from the rear axle (estimate). A standing truck ahead stays unknown.
+- Standing ego, straight line of 10 / 12 / 15 m: 3.5 / 3.8 / 4.6 % wrong. 12 m is chosen because the centre of a standing lead car is about 8-10.5 m from the rear axle (estimate). A standing truck ahead would stay unknown, so the near end of the box decides and not its centre (changed at the review of the code).
 - Sample: 58 rows driven (unchanged), 48 newly known, 131 still unknown [S].
 
 **`entered_ego_lane(_s)`, new rule:**

@@ -40,14 +40,14 @@ The scope grew from an evaluation platform to a shared **situation library** for
 | [IMPLEMENTATION_CARDS.md](IMPLEMENTATION_CARDS.md) | **Cards for Copilot:** who does what (Opus / Copilot / review), phases S0-S5, acceptance per card |
 | [W36_TO_W47.md](W36_TO_W47.md) | **W36 to W47, item by item:** nothing of W36 is lost |
 | [MODULE_INTERFACE.md](MODULE_INTERFACE.md) | **Interface** (draft for review): tables, keys, questions, command line, readers |
-| [concept/FRAMEWORK.md](concept/FRAMEWORK.md) | **Main design:** six slots, nine parts, stress test with 24 questions, order |
-| [concept/STATE_METADATA.md](concept/STATE_METADATA.md) | **Foundation:** Loomy metadata joined with the sensor state |
-| [concept/METADATA_CATALOGUE.md](concept/METADATA_CATALOGUE.md) | All metadata found in the code: map, weather, driver, scenarios, labels |
-| [concept/SENSOR_STATE_CATALOGUE.md](concept/SENSOR_STATE_CATALOGUE.md) | All sensor state properties, with a trial on 237 real objects |
+| [concept/archive/FRAMEWORK.md](concept/archive/FRAMEWORK.md) | **Main design:** six slots, nine parts, stress test with 24 questions, order |
+| [concept/archive/STATE_METADATA.md](concept/archive/STATE_METADATA.md) | **Foundation:** Loomy metadata joined with the sensor state |
+| [concept/archive/METADATA_CATALOGUE.md](concept/archive/METADATA_CATALOGUE.md) | All metadata found in the code: map, weather, driver, scenarios, labels |
+| [concept/archive/SENSOR_STATE_CATALOGUE.md](concept/archive/SENSOR_STATE_CATALOGUE.md) | All sensor state properties, with a trial on 237 real objects |
 | [concept/ERROR_BUDGET.md](concept/ERROR_BUDGET.md) | First user of the framework: where 1v5r loses quality and why |
-| [concept/CONCEPT.md](concept/CONCEPT.md) | The idea, block diagrams, traps, stages, open questions |
-| [concept/OPTIMIZER.md](concept/OPTIMIZER.md) | Improvement finder: from a target to the few weak spots worth fixing |
-| [concept/VISION.md](concept/VISION.md) | One page for other teams |
+| [concept/archive/CONCEPT.md](concept/archive/CONCEPT.md) | The idea, block diagrams, traps, stages, open questions |
+| [concept/archive/OPTIMIZER.md](concept/archive/OPTIMIZER.md) | Improvement finder: from a target to the few weak spots worth fixing |
+| [concept/archive/VISION.md](concept/archive/VISION.md) | One page for other teams |
 | [concept/PLAN_W47.md](concept/PLAN_W47.md) | Work items D0-D9; sets the order where it differs from ROADMAP.md |
 
 ## Navigate

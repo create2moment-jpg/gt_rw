@@ -20,7 +20,7 @@ def build(out, *scenes, **kw):
     return res.result["dataset_version"]
 
 
-def tables(out, version, groups=("object", "object_motion", "object_radar", "object_lidar", "object_camera", "object_history", "object_visibility")):
+def tables(out, version, groups=("object", "object_motion", "object_path", "object_radar", "object_lidar", "object_camera", "object_visibility", "object_history")):
     return {g: table(out, g, version) for g in groups}
 
 

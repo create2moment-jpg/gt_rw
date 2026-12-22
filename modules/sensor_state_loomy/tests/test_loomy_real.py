@@ -7,6 +7,7 @@ than 0.5 m/s, without ignore regions.
 from __future__ import annotations
 
 import os
+import shutil
 
 import pytest
 import sensor_state
@@ -73,6 +74,29 @@ def test_cameras_and_visibility(store):
     vis = [r for r in joined(store, "object_visibility") if r["kind"] == "object"]
     assert all(r["camera_visibility"] is not None for r in vis)
     assert any(r["camera_visibility"] == "hidden_by_traffic" and r["hidden_by_object_key"] for r in vis)
+    assert "hidden_by_other" not in {r["camera_visibility"] for r in vis}  # removed in object_visibility v2
+
+
+def test_path_rows_driven_extended_and_out_of_path(store):
+    """The driven rows are those of the version without extension (58), the extension adds 49, 130 stay unknown."""
+    rows = [r for r in joined(store, "object_path") if r["kind"] == "object"]
+    assert len(rows) == 237
+    driven = [r for r in rows if r["path_status"] == "ok" and r["path_beyond_m"] == 0.0]
+    extended = [r for r in rows if r["path_status"] == "ok" and r["path_beyond_m"] > 0.0]
+    out = [r for r in rows if r["path_status"] == "out_of_path"]
+    assert (len(driven), len(extended), len(out)) == (58, 49, 130)
+    assert all(r["path_offset_m"] is None and r["path_distance_m"] is None and r["path_beyond_m"] is None for r in out)
+    assert all(r["path_distance_m"] is not None and r["path_offset_m"] is not None for r in extended)
+    assert all(r["entered_ego_lane"] is None for r in extended)  # the state follows the driven path only
+
+
+def test_a_lane_width_recomputes_only_the_path_group(store, tmp_path):
+    copy = tmp_path / "copy"
+    shutil.copytree(store, copy)
+    res = sensor_state.build(out=str(copy), reader="loomy", data=SAMPLE, plugins=[PLUGIN],
+                             overrides=["facts.object_path.lane_width_m=3.0"])
+    assert res.exit_code == 0, res.problems
+    assert res.result["recomputed"] == ["object_path"]
 
 
 def test_only_the_front_camera_counts_for_1v5r(store, tmp_path):

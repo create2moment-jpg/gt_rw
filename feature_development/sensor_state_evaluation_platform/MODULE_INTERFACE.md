@@ -143,23 +143,34 @@ writes it to a log.
 | track_min_distance_m | real | |
 
 ### object_motion
+Speed over ground from the track (v4: the path columns moved to `object_path`, so a lane rule never recomputes the radar facts that need the speed).
 | Column | Type | Meaning |
 |---|---|---|
 | object_key | text | key |
-| motion_status | text | |
+| motion_status | text | reason for an empty speed |
 | vx_m_s | real | speed over ground from the track, in car directions |
 | vy_m_s | real | same |
 | speed_m_s | real | |
 | turn_rate_deg_s | real | |
-| direction | text | standing (speed < 0.5 m/s), same, oncoming, crossing: direction of travel against the driven path (45 / 135 degrees); `standing` needs only the speed, the others need speed and path |
-| path_offset_m | real | **estimate**: sideways distance of the box centre to the path ego really drove (polyline of the ego positions of the whole recording, past and future), left positive. Empty with `out_of_path` beyond either end of the path or when ego hardly moved: the path is never extended |
+
+### object_path
+Where each object stands against the path ego drove, with a short extension of the path at both ends (DR-27). Needs `object_motion` (speed for `direction`). The joined view `objects` has the same column names as before. **Rule for questions: never use `lane_rel` without `road_place = 'lane' AND` in front.**
+| Column | Type | Meaning |
+|---|---|---|
+| object_key | text | key |
+| path_status | text | reason for empty path values: `ok` (also on the extension), `no_sensor` (no ego sample), `no_track` (an ignore region), `out_of_path` (the path and its extension end before the object, or ego hardly moved and the extension is off). `motion_status` is about the speed only |
+| direction | text | standing, else same, oncoming, crossing: direction of travel against the path (45 / 135 degrees). `standing` needs only the speed and has a hysteresis per track (below 0.3 m/s, back to moving from 0.7 m/s; first frame of a track below 0.5 m/s); a frame without speed keeps the state and is unknown; the others need speed and path |
+| path_offset_m | real | **estimate**: sideways distance of the box centre to the path ego really drove (polyline of the ego positions of the whole recording, past and future) or, beyond either end, to its extension; left positive |
+| path_distance_m | real | arc length of the box along the path minus arc length of ego at this frame (rest since the last kept ego position included); negative = behind. Trust B |
+| path_beyond_m | real | 0 = the foot point is on the driven path; > 0 = metres beyond its end (or before its start) on the extension. Trust C: **gates use `path_beyond_m = 0` only** until the extension is checked on 30 s recordings |
 | heading_to_path_deg | real | box heading minus path direction at the nearest point, -180 to 180 |
-| lane_rel | int | **estimate**, 0 ego lane, 1 left, -1 right, ...: nearest lane from `path_offset_m` and a fixed lane width (3.5 m, parameter; ego lane = offset up to 1.75 m). No component delivers lane information: no map, no lane detector, recorded lane widths are a later refinement |
-| entered_ego_lane | bool | has moved from the next lane into the ego lane (hysteresis 0.25 m); false if it never did; unknown when the path is unknown. Says something about the object only while ego keeps its lane: the path is the one ego really drove, so an ego lane change is part of the path |
+| lane_rel | int | **estimate**, 0 ego lane, 1 left, -1 right, ...: nearest lane from `path_offset_m` and a fixed lane width (3.5 m, parameter; ego lane = offset up to 1.75 m). Only where `road_place = 'lane'`. No component delivers lane information: no map, no lane detector |
+| entered_ego_lane | bool | has moved from the next lane into the ego lane (hysteresis 0.25 m). The state follows `path_offset_m` of the driven path for every heading; true is reported only while `road_place = 'lane'`; false if it never did, or the box is `across` or `beside` with a known path; unknown on the extension and where the path is unknown. Says something about the object only while ego keeps its lane |
 | entered_ego_lane_s | real | time since the entry; empty (does not apply) if it never did |
-| road_place | text | estimate: `lane` (along our road, at most 3 lanes to the side), `across` (turned against our road: crossing road, turning, pulling out), `beside` (farther away, or a class without a lane). `lane_rel` is filled only for `lane` |
+| road_place | text | estimate: `lane` (along our road, at most 3 lanes to the side), `across` (turned against our road: crossing road, turning, pulling out), `beside` (farther away, or a class without a lane) |
 | in_ego_path | bool | the box reaches into the strip one lane wide around the path ego drove, whatever its class or orientation |
-| path_status | text | reason for empty path values: `ok`, `no_sensor` (no ego sample), `no_track` (an ignore region), `out_of_path`. `motion_status` is about the speed only |
+
+Extension: from the last (first) kept ego pose along its yaw with constant curvature (yaw change divided by the distance to the nearest earlier pose at least 1 m away), length `max(12, min(60, 1.5 s * v, 10 deg / |curvature|))` m, `v` from the last (first) two positions; `v < 0.5 m/s` or ego never moved: straight, 12 m. Parameters `extend_time_s, extend_min_m, extend_max_m, extend_turn_deg`, all four 0 = off. The driven path is always tried first, so no value on it changes. A box belongs to the extension when its **near end** does (a truck standing in front of ego: rear at 8 m, centre at 16 m).
 
 ### object_radar
 | Column | Type | Meaning |
@@ -173,7 +184,7 @@ writes it to a log.
 | radar_newest_age_ms | real | |
 | radar_rcs_mean_dbsm | real | |
 | radar_snr_mean | real | unit to be asked |
-| radar_speed_diff_m_s | real | measured minus expected speed along the line of sight |
+| radar_speed_diff_m_s | real | measured minus expected speed along the line of sight. Empty where the unknown radar mounting position could change the expected value by more than `max_view_error_m_s` (1.0): `\|vx*y - vy*x\| / d * radar_offset_m / d` with `radar_offset_m` 6.0 m |
 
 ### object_lidar
 | Column | Type | Meaning |
@@ -201,11 +212,12 @@ writes it to a log.
 | track_age_s | real | since the first label |
 | track_gap_s | real | since the previous label of the track; empty (does not apply) for the first label |
 | seen_by | text | `radar+lidar`, `radar`, `lidar`, `none` (at least 1 point in the box, from `object_radar` / `object_lidar`); unknown if one sensor is missing |
-| seen_again | bool | evidence has returned after at least one frame without any |
-| seen_again_s | real | time since the evidence returned; empty (does not apply) if it did not |
+| camera_again | bool | **experimental**: the camera sees it now (`hidden_by_traffic_share` <= 0.5), after it was seen before and then hidden by traffic (>= 0.8); in between nothing changes. Frames outside the image (`outside_image_share` >= 0.9) neither start nor end a gap; false there. Unknown where the camera view is unknown. A track that starts hidden has no gap |
+| camera_again_s | real | time since it became visible again; empty (does not apply) if `camera_again` is not true |
+| camera_gap_s | real | from the first hidden frame to the first visible frame; empty if not again. No minimum gap in the fact: the query filters it |
 
 ### object_visibility
-**Experimental** (trust C), off in the default fact list. Could the cameras see the object, and if not, why. Outside the field of view is **not** occlusion. Uses `object_camera`, `object_lidar`, `object_radar`; the labellers' value `object.label_occlusion` (unknown for automatic labels) stays separate and is meant to be compared with it.
+**Experimental** (trust C). Could the cameras see the object, and if not, why. Outside the field of view is **not** occlusion. Uses `object_camera`, `object_lidar`, `object_radar`; the labellers' value `object.label_occlusion` (unknown for automatic labels) stays separate and is meant to be compared with it. `visible` means "not hidden by a **labelled** box": a wall, vegetation or an unlabelled car can still hide the object (v2 removed the class `hidden_by_other`).
 | Column | Type | Meaning |
 |---|---|---|
 | object_key | text | key |
@@ -213,7 +225,7 @@ writes it to a log.
 | hidden_by_traffic_share | real | 0-1, share of the part of the box the best camera sees (in its image) that nearer labelled boxes cover (segment camera to box sample against 3D boxes, union, height counted; own box, boxes of the same track and ignore regions never count). Empty when the box is in no image |
 | hidden_by_object_key | text | the box that covers most (tie: nearer to the camera); empty if none |
 | confirmed_by_points | bool | lidar points >= 5 or radar points moved with the object >= 3 (parameters). False when a sensor exists and is below its threshold (not confirmed is not "does not exist"); unknown when neither sensor is available |
-| camera_visibility | text | `outside_view`, `hidden_by_traffic`, `hidden_by_other` (traffic hides little, `lidar_blocked_share` high: wall, vegetation, unlabelled object), `partly_visible`, `visible`; checks in this order, thresholds are parameters; unknown if the camera view is unknown |
+| camera_visibility | text | `outside_view`, `hidden_by_traffic`, `partly_visible`, `visible`; checks in this order, thresholds are parameters; unknown if the camera view is unknown |
 
 ## 5. Run tables
 
@@ -331,16 +343,18 @@ reported objects with missing facts as unknown). This tests the design, not real
 
 | # | about | who | measure |
 |---|---|---|---|
-| 1 | objects | `class='PassengerCar' AND direction='oncoming' AND abs(lane_rel)=1 AND distance_m<40` | recall, position_error, speed_error |
-| 2 | objects | `class='PassengerCar' AND abs(lane_rel)=1 AND abs(heading_to_path_deg)<15 AND distance_m<40` | recall, sideways_share, flipped_share |
-| 3 | objects | `class='PassengerCar' AND lane_rel=0 AND x_m BETWEEN 0 AND 80` | recall, position_error, first_found_s |
+| 1 | objects | `class='PassengerCar' AND direction='oncoming' AND road_place='lane' AND abs(lane_rel)=1 AND distance_m<40` | recall, position_error, speed_error |
+| 2 | objects | `class='PassengerCar' AND road_place='lane' AND abs(lane_rel)=1 AND abs(heading_to_path_deg)<15 AND distance_m<40` | recall, sideways_share, flipped_share |
+| 3 | objects | `class='PassengerCar' AND road_place='lane' AND lane_rel=0 AND path_distance_m BETWEEN 0 AND 80` | recall, position_error, first_found_s |
 | 4 | objects | `abs(ego_yaw_rate_deg_s)>10` | recall, yaw_error, position_error |
-| 5 | objects | `class IN ('Pedestrian','RidableVehicle') AND direction='crossing' AND distance_m<40` | recall, speed_error |
+| 5 | objects | `class IN ('Pedestrian','RidableVehicle') AND speed_m_s>=0.5 AND abs(vy_m_s)>abs(vx_m_s) AND distance_m<40` | recall, speed_error |
 | 6 | objects | `entered_ego_lane AND entered_ego_lane_s<=2` | recall, vy_error |
 | 7 | predictions | `pred_lane_rel=0 AND pred_x_m BETWEEN 0 AND 60` | false_per_hour |
-| 8 | objects | `seen_again` | found_again_s, track_switches |
-| 9 | objects | `class='LargeVehicle' AND abs(lane_rel)=1 AND x_m BETWEEN -10 AND 10` | recall, length_error |
+| 8 | objects | `camera_again AND camera_gap_s>=0.5` | found_again_s, track_switches |
+| 9 | objects | `class='LargeVehicle' AND road_place='lane' AND abs(lane_rel)=1 AND x_m BETWEEN -10 AND 10` | recall, length_error |
 | 10 | objects | `time_of_day='Night' OR precipitation NOT IN ('None','mixed')` | recall, position_error, speed_error |
+
+Rules for these questions (improvements A4): never use `lane_rel` without `road_place='lane' AND` in front (27 instead of 54 unknown on the sample, same hits). Question 5 needs no path and works while ego stands (45 / 135 degrees in car axes). Far, small objects: `height_m/distance_m*57.3` (degrees). Doubtful `label_occlusion`: README query 4.
 
 ## 7. Answer tables
 

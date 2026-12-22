@@ -12,24 +12,28 @@
     "version": 3
   },
   "object_history": {
-    "source_sha256": "9f6190626996688a",
-    "version": 2
+    "source_sha256": "cea17490a2490b7d",
+    "version": 3
   },
   "object_lidar": {
     "source_sha256": "1a09b3e2551001b9",
     "version": 1
   },
   "object_motion": {
-    "source_sha256": "0ad0022d841bbc20",
-    "version": 3
+    "source_sha256": "ab3bd5959ea1cf22",
+    "version": 4
+  },
+  "object_path": {
+    "source_sha256": "e7f7b0eaf478f532",
+    "version": 1
   },
   "object_radar": {
-    "source_sha256": "12cb37fdd0b41f11",
-    "version": 2
+    "source_sha256": "1b035d8736b2dcdb",
+    "version": 3
   },
   "object_visibility": {
-    "source_sha256": "1a3eab40c6d83907",
-    "version": 1
+    "source_sha256": "758d8d0b4f63d3ee",
+    "version": 2
   },
   "recording": {
     "source_sha256": "b72d9370bddad10a",

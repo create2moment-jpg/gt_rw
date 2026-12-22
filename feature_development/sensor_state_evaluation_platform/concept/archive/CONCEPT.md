@@ -1,6 +1,6 @@
 # Concept: the situation library
 
-**Status:** concept, for brainstorming (2026-12-21). No code. Short version for other teams: [VISION.md](VISION.md). Work items: [PLAN_W47.md](PLAN_W47.md).
+**Status:** concept, for brainstorming (2026-12-21). No code. Short version for other teams: [VISION.md](VISION.md). Work items: [PLAN_W47.md](../PLAN_W47.md).
 
 ## 1. The core idea
 We started with "evaluate better". The bigger idea: **the shared asset is not the metric, it is the situation.**

@@ -1,7 +1,7 @@
 # Requirements: sensor state as a self-contained module
 
 **Status:** proposals S-1 to S-6 **agreed by the owner on 2026-12-21**. Next: review of the interface, [MODULE_INTERFACE.md](MODULE_INTERFACE.md); no implementation before that. Working name of the module: `sensor_state`.
-Reasons and background: [concept/FRAMEWORK.md](concept/FRAMEWORK.md). This file replaces the *home* of the platform from 2026-12-12 (inside gt_rw's `evidence/`,
+Reasons and background: [concept/archive/FRAMEWORK.md](concept/archive/FRAMEWORK.md). This file replaces the *home* of the platform from 2026-12-12 (inside gt_rw's `evidence/`,
 design/ARCHITECTURE.md section 8). The requirements R-01 to R-08 in [REQUIREMENTS.md](REQUIREMENTS.md) stay valid; section 8 maps them.
 
 ## 1. Owner request (2026-12-21)
