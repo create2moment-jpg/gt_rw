@@ -1,6 +1,6 @@
 # Sensor sets: compute once, mask when asking
 
-Status: adopted 2026-12-22 with the defaults (fc1 counts as one camera; radar rows per point). Steps 1 and 2 are on main (stored format frozen); steps 3 to 6 are being built. Sizes and times are estimates.
+Status: adopted 2026-12-22 with the defaults (fc1 counts as one camera; radar rows per point). Steps 1 to 4 are built (module side); step 5 is open. Sizes and times are estimates.
 Paths are relative to `modules/sensor_state/src/sensor_state/` unless they start with `tools/`, `backend/` or `sensor_state_loomy/`.
 
 **Answer to the owner:** yes. Store what each camera and each radar point contributes, once. A sensor set is a small file applied when asking. All existing column names keep working and mean "with the chosen set".
@@ -61,8 +61,8 @@ A set is a TOML file, treated like a rule file (values plus a fingerprint, as in
 | `cameras` | `["fc1"]` |
 | `radars` | `"all"` or a list of ids |
 | `lidar` | `false` |
-| `camera_range_m` | empty; uses `distance_m` |
-| `radar_max_age_ms` | empty; this is the history length |
+| `camera_range_m` | empty; compared with `distance_m`: farther away is `outside_view` |
+| `radar_max_age_ms` | empty; this is the history length. Compared with `age_ms`, the time before the **label** (the offset of the radar sample is in it), not with `dt_s` |
 | thresholds | those of `object_visibility.py:48-50,46-47` |
 
 - **Packaged sets:** `all`, `1v5r`, `gt_offline`. Own sets are files in the store's `sets/` folder.
@@ -83,8 +83,9 @@ flowchart LR
 ```
 
 - **Where:** `store/views.py:48` joins `sensor_view` in place of the four total groups, with the same column names. `label_v` (`metrics/views.py:112`) and every SQL file stay as they are.
+- **Built as:** `sets/mask_sql.py` (the SQL), `sets/apply.py` (the set on a connection), DR-36.
 - **Mechanism:** a TEMP table per connection, so answering never has to write (DECISIONS, "shared read-only service"). An optional cached copy per dataset version and set fingerprint can be prepared by the night.
-- **Cost (estimate):** one aggregation over about 6 million plus 200 million rows (scaled from the sample) for 2 million objects. Step 3 measures the time.
+- **Cost (estimate):** one aggregation over about 6 million plus 200 million rows (scaled from the sample) for 2 million objects. Measured on a synthetic store with 160,000 objects, 480,000 camera rows and 14 million radar rows (this PC, DuckDB defaults): 1.2 s for `1v5r` (every radar, no age limit: the radar totals are used and the points are not read), 3 to 4 s for a choice of radars or an age limit, 6 s with 1 GB of memory. It grows with the rows; for 200 million rows expect about a minute.
 - **One source of the SQL:** `views --sensor-set NAME` (`app.py:719`) prints it; the facts card runs that SQL.
 - **Named in every answer:** an envelope field `sensor_set` (name, fingerprint, cameras, radars, lidar, where it came from), one text line, and an export column.
 - **Comparing two models:** objects are selected by one stated set, default the first run's. The answer notes when the second run's set differs. This extends DR-31.
@@ -108,6 +109,7 @@ This text goes into the dropdown's help and every `why` answer.
 
 ## 6. Migration
 
+- **After building again nothing else is needed:** a run matched to the old version takes the new tables when the objects are the same (same fingerprints). Only changed labels or other recordings need `match` again.
 - **Old stores keep working.** Without part tables the totals are used as built, under the pseudo-set `as built`.
 - **Asking an old store for another set is refused** with: "this store holds totals for cameras X only; run Build scene facts again (it adds the missing tables), or ask with 'as built'".
 - **The night:** drop `NIGHT_CAMERAS`; a set per run replaces it.
@@ -143,3 +145,82 @@ Steps 1, 3 and 4 touch danger zones named in the module's `AGENTS.md` (levels, s
 2. **Radar rows per point (estimated then as 0.3 to 1.2 GB; measured since: see section 1; exact for any later point filter and for the median) or per scan (smaller, no point filter)?** Default: per point. This must be settled before step 1 freezes the format.
 
 Not verified: what the radar id numbers mean (mounting positions are unknown), and all size and time figures.
+
+## Contract of the mask
+
+Steps 3 and 4 (CLI contract 1.4, additive except `model_cameras`, see below). Hosts code against this section.
+
+**Option** `--sensor-set VALUE` on `metrics`, `ask`, `why`, `weakspots`, `export`, `views`; in Python the argument `sensor_set=`.
+
+| VALUE | Meaning |
+|---|---|
+| not given, or `own` | the run's own set (`sets assign`, then the config name, then `all` with a note). A store without the tables per sensor: as built, with a note |
+| `NAME` | this packaged set or set of the store |
+| `as-built` (also `as built`) | the totals exactly as the build wrote them |
+
+`views` without the option is what it was (as built, writes its file, no field `sensor_set`). `views --sensor-set own` needs `--run RUN`.
+
+**Field `result.sensor_set`** (inside `result`, not beside it), in every answer of these commands:
+
+```json
+{"name": "1v5r", "fingerprint": "32 hex or null", "cameras": ["fc1"], "radars": "all", "lidar": false,
+ "camera_range_m": null, "radar_max_age_ms": null, "source": "assigned", "notes": ["text for people"], "selection": null}
+```
+
+- `cameras`, `radars`: `"all"` or a list (radars: whole numbers). `fingerprint` is null for as built; `name` is then `as built`.
+- `source`: `asked` (the option named it), `assigned`, `config_name`, `default` (no rule: `all`), `as_built`.
+- `notes`: show them, they are never repeated in `messages`. The tables of the fact groups (`object_radar` ...) stay as built; `objects`, `label_v` and everything on them follow the set.
+- Two runs: the field says which set **chose the objects** (default: the first run's), and `selection` is
+  `{"chosen_by": "first_run" | "asked", "same": bool, "text": "...", "runs": [{"index": 0, "run_id": "...", "run_name": "...", <the fields above without notes and selection>}]}`.
+  `runs[i]` is the run's own set; `why` (and the causes of `weakspots`) explain run i with it. `same` is false when the runs' own sets and the choosing set are not all equal: then show `text`.
+- One run with `--sensor-set NAME`: `why` uses that set for the choice and for the causes.
+
+**`why`**: new key `border` (the text of section 5, show it). `settings.model_cameras` is gone, and `model_cameras` in a limits file is refused (`USAGE`): use a sensor set.
+
+**`export`**: column `sensor_set` in `objects.parquet` and last in `metrics.csv`.
+
+**Errors** (exit code 2, `problems[0].code`, `result` empty):
+
+| Code | When | Text |
+|---|---|---|
+| `SET_UNKNOWN` | no set of that name (also: an assigned set whose file is gone) | names the known sets |
+| `SET_INVALID` | not a usable name, or a broken set file | says which key |
+| `SET_STORE_OLD` | a NAME was asked and no tables per sensor fit the run | "this store holds totals for cameras X only; STEP, or ask with 'as built'". STEP: "run Build scene facts again (it adds the missing tables)", or, when newer facts exist for other recordings or changed labels, "... match this model again (no GPU ...): python -m sensor_state match ...". Show the text as it is |
+
+**Facts card (masked values and one line per sensor).** Run once per recording and set, and cache the text by (dataset version, set fingerprint, recording):
+
+```
+python -m sensor_state views --store S --version V --sensor-set NAME --recording KEY --json
+```
+
+- `result.statements` = name to DuckDB statement, only the files of that recording; run them **in the order of `result.order`** (JSON sorts the names, and a view must come after the views it reads). `result.file` is null: nothing is written. DuckDB only; `--dialect spark` with a set is refused.
+- The statements are `CREATE OR REPLACE VIEW`, so a connection locked to the store folder can run them. Use one connection (or schema) per recording and set.
+- **`sensor_view`**: one row per object, `object_key` and the columns of `object_camera`, `object_radar`, `object_lidar`, `object_visibility`, `object_history` that depend on sensors, same names and types. `SELECT * FROM sensor_view WHERE object_key = ?`. `objects` has the same values with all other columns.
+- **`sensor_lines`**: one row per object and sensor of its recording. `SELECT * FROM sensor_lines WHERE object_key = ? ORDER BY sensor_kind, sensor`. Not there in a store without the tables per sensor.
+
+| Column of `sensor_lines` | Type | Meaning |
+|---|---|---|
+| `object_key` | text | |
+| `sensor_kind`, `sensor` | text | `camera` / `radar` / `lidar`; camera name, radar number, `lidar` |
+| `in_set` | bool | the set counts this sensor |
+| `status` | text | `ok`, or `no_sensor`: in this frame the camera has no image, the radar gave no point anywhere, or there is no lidar sample; the values are then empty |
+| `centre_in_image` | bool | camera: the centre of the box is in the image |
+| `image_share`, `hidden_share` | real | camera: share of the box in its image; share of that part which labelled boxes hide |
+| `hidden_by_object_key` | text | camera: the box that hides most |
+| `points`, `points_moved`, `newest_age_ms` | int, int, real | radar: all stored points of this radar at the object, whatever the set; lidar: only `points` |
+| `points_in_set` | int | radar: those the set counts in `radar_points` (0 when the radar is not in the set) |
+
+The same command without `--recording` gives the views of the whole version; `sensor_view` is then computed at every use, so copy it once into a TEMP table.
+
+**What a set changes in the values**
+
+- Lidar off: every lidar value is unknown (`lidar_status` = `no_sensor`), never 0. `seen_by` needs radar and lidar, so it is unknown too.
+- `camera_range_m`: an object farther away gets `camera_visibility` = `outside_view`; the other camera columns stay geometry.
+- `radar_max_age_ms`: points older than this (`age_ms`, time before the label) do not count.
+- Radars all silent in a frame (no point anywhere in the scene, or none young enough): radar values unknown, not 0. With every radar and no age limit the totals are taken: a radar sample is enough.
+- A camera without an image in the frame does not count; when none of the set has one, the camera values are unknown. So even `all` can differ from the totals there, on purpose.
+- A listed sensor that whole recordings lack changes no value; `notes` say in how many recordings it is missing (only when the question read a sensor column).
+- A store with the tables per sensor but without `frame_radar` / `frame_camera`: the last three points cannot be told, `notes` say so.
+- `camera_again`, `camera_again_s`, `camera_gap_s`: unknown with a note, except when the set's cameras are those of the build: then the stored values are kept, only not in recordings where an image of a camera of the set is missing (the note says in how many). Step 5 fills them.
+- Columns of the frame (`radar_points_total`, `lidar_points_total`, `*_offset_ms`) describe the whole recorded sample and do not follow the set.
+- A stand-in camera (`fov:...`) counts in every set.

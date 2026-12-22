@@ -73,6 +73,7 @@ import { Tags } from './ext/boxDraw.js';
  * @property {CanvasTextAlign} [align]
  * @property {boolean} [top]    draw above the overlay (the points)
  * @property {boolean} [reserve]    the box tags keep clear of this text
+ * @property {number} [minScale]  drawn only when the view shows at least this many pixels per metre (a label that needs room)
  */
 /** @typedef {BevBox | BevPoint | BevLine | BevText | BevArea} BevItem */
 /** @typedef {{cx: number, cy: number, scale: number}} BevView */
@@ -457,6 +458,7 @@ export class BevCanvas {
       } else if (it.kind === 'line') {
         this._drawLine(ctx, it, pal);
       } else if (it.kind === 'text') {
+        if (it.minScale && this.view.scale < it.minScale) continue;
         const [sx, sy] = this.w2s(it.x, it.y);
         if (sx < -50 || sx > W + 50 || sy < -20 || sy > H + 20) continue;
         ctx.fillStyle = it.color || pal.text;

@@ -1,8 +1,8 @@
 """Build the scene facts of a Loomy dataset into a sensor state store: no checkpoint, no torch, no GPU (``commands/64_scene_facts.sh``).
 
 Scene facts depend on the data only (docs/architecture/STORAGE.md section 2). Which sensors a model has is chosen when asking
-(docs/architecture/SENSOR_SETS.md); until then "the camera sees it" counts the front camera (NIGHT_CAMERAS, default fc1, read by
-both this tool and the night). The arguments given to ``python -m sensor_state build`` come from
+(docs/architecture/SENSOR_SETS.md). NIGHT_CAMERAS (default fc1, read by both this tool and the night) only says which
+cameras the as-built totals count. The arguments given to ``python -m sensor_state build`` come from
 ``overnight.facts_build_args``, the function the night uses too: the same settings give the same facts, so a later night
 finds them and computes nothing again.
 
@@ -59,7 +59,7 @@ def settings_from_args(a: argparse.Namespace) -> ov.Settings:
     s.reader_split = ov.SPLIT_FOLDERS.get(s.split, s.split.lower())
     s.dataset_name = a.dataset_name.strip() or s.dataset_name
     s.dataset_version = str(a.dataset_version).strip() or s.dataset_version
-    s.cameras = ov._env("NIGHT_CAMERAS", s.cameras)  # not a form field: the sensor set of a model is chosen when asking; until then the night's value
+    s.cameras = ov._env("NIGHT_CAMERAS", s.cameras)  # not a form field: only the as-built totals count these; the sensor set of a model is chosen when asking
     s.workers = a.workers.strip() or "auto"
     s.groups = parse_groups(a.groups)
     base = a.store.strip()

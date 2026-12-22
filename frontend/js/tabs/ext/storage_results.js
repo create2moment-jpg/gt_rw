@@ -19,6 +19,8 @@ import { CatalogueApi, openPicker } from './result_layers_picker.js';
 import { SensorStateApi } from './sensor_state_api.js';
 import { ageText, sizeText } from './storage_logic.js';
 import { applyToLauncher } from './scene_facts_logic.js';
+import { helpButton, loadSets, oldStoreNote, setSelect } from './sets_ui.js';
+import { runSet } from './sets_logic.js';
 
 /** @typedef {import('./result_layers_picker.js').Model} Model */
 /** @typedef {{path: string, bytes: number, objects: number, compact: number, export: number, nights: {count: number, bytes: number}, complete: boolean}} StoreScan */
@@ -89,6 +91,7 @@ const CSS = `
 .sr-dim { color: var(--text-dim); font-size: var(--fs-sm); } .sr-about { font-size: var(--fs-sm); margin: 2px 0 0 32px; line-height: 1.4; overflow-wrap: anywhere; }
 .sr-import { display: flex; align-items: center; gap: 4px 6px; flex-wrap: wrap; margin: 3px 0 0 32px; font-size: var(--fs-sm); color: var(--text-dim); } .sr-import .grow { flex: 1; } .sr-import .late { color: var(--warn); }
 .sr-import > span + span::before { content: "·"; margin-right: 6px; color: var(--text-dim); } .sr-import b { font-weight: 550; color: var(--text); }
+.sr-set { display: inline-flex; align-items: center; gap: 6px; } .sr-set .select { max-width: 150px; } .sr-setinfo { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0 0 6px 32px; } .sr-setinfo .st-sethelp { flex-basis: 100%; }
 .sr-more { margin-left: 32px; } .sr-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; border-top: 0.5px solid var(--border); padding-top: 10px; } .sr-foot .grow { flex: 1; }
 .sr-path { display: flex; align-items: center; gap: 8px; background: var(--fill); border-radius: 8px; padding: 6px 10px; margin-bottom: 10px; font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .sr-note { line-height: 1.5; margin: 0 0 8px; max-width: 90ch; }
@@ -108,6 +111,8 @@ export function mountResultsStore(host, o) {
   const api = new CatalogueApi(base, o.fetchImpl);
   /** @type {import('./result_layers_picker.js').Catalogue | null} */ let cat = null;
   /** @type {any} */ let failure = null;
+  /** @type {import('./sets_logic.js').Listing | null} the sensor sets and the set of every run */ let sets = null;
+  let assigning = '';
   let dead = false, path = false, help = false;
   const editor = new EditorSlot();
   const open = new Set();
@@ -119,6 +124,17 @@ export function mountResultsStore(host, o) {
 
   async function load() {
     try { cat = await api.catalogue(); failure = null; } catch (err) { if (isAbortError(err)) return; cat = null; failure = err; }
+    if (cat && !failure) sets = await loadSets(new SensorStateApi(base, o.fetchImpl)).catch(() => null);
+    if (!dead) draw();
+  }
+
+  /** The run uses another set from now on (one entry in the catalog of the store; the run and its boxes stay). @param {string} runId @param {string} name */
+  async function assign(runId, name) {
+    assigning = runId;
+    draw();
+    try { sets = { ...(sets || { sets: [], runs: [], parts: null }), ...(await new SensorStateApi(base, o.fetchImpl).post('metrics/sets/assign', { run_id: runId, set: name })) }; toast(`Sensor set ${name} for this import`, 'info'); }
+    catch (err) { toast(/** @type {any} */ (err).message || String(err), 'error'); }
+    assigning = '';
     if (!dead) draw();
   }
 
@@ -197,9 +213,24 @@ export function mountResultsStore(host, o) {
       m.about ? h('div', { class: 'sr-about' }, m.about) : null,
       editor.key === b.key ? h('div', { class: 'sr-more' }, editor.el) : null,
       b.imports.map((i) => [h('div', { class: 'sr-import' }, h('span', null, i.date ? `Import of ${i.date}` : 'Import', i.apart ? [', ', h('b', null, i.apart)] : null), h('span', null, i.text), h('span', { class: i.ready && !i.prepare ? '' : 'late' }, i.state), h('span', null, i.size),
-        i.prepare ? button(i.prepare, () => prepare.ask(i.model.run_id, b.name)) : null, h('i', { class: 'grow' }),
+        i.prepare ? button(i.prepare, () => prepare.ask(i.model.run_id, b.name)) : null, setLine(i.model.run_id), h('i', { class: 'grow' }),
         i.ready ? [button('Show sequences', () => showSequences([i.model.id]), { title: 'The sequences of this import, and the other models there' }),
           button('Scores', () => showScores(i.model.id), { title: 'Precision and recall of this import in Query & Cohorts' })] : null), details ? h('div', { class: 'sr-more' }, detailList(i.model)) : null]));
+  }
+
+  /** The sentence of what a sensor set is not, on request. */
+  function setHelp() {
+    const help = helpButton(sets, '');
+    return h('div', { class: 'sr-setinfo' }, h('span', { class: 'sr-dim' }, 'Each import is read with a sensor set. '), help.button, help.box);
+  }
+
+  /** The sensor set of one import with a dropdown, and where it came from. @param {string} runId */
+  function setLine(runId) {
+    const r = runSet(sets, runId);
+    if (!sets || !r || sets.parts === false) return null;
+    const pick = setSelect(sets, r.set, (v) => { void assign(runId, v); }, { own: false, label: 'Sensor set of this import' });
+    pick.disabled = assigning === runId;
+    return h('span', { class: 'sr-set', title: r.title }, h('span', null, 'Sensor set'), pick, r.problem ? h('span', { class: 'sr-note', role: 'status' }, `Cannot be used: ${r.problem}`) : h('span', { class: 'sr-dim' }, r.text), ...r.notes.map((n) => h('span', { class: 'sr-dim' }, n)));
   }
 
   function draw() {
@@ -223,6 +254,7 @@ export function mountResultsStore(host, o) {
       h('div', { class: 'sr-flow' }, step(v.flow[0]), arrow('→'), step(v.flow[1]), arrow('→'), step(v.flow[2]), arrow('←'), step(v.flow[3])),
       prepare.el,
       h('h4', null, 'Models'),
+      sets && sets.parts === false ? h('p', { class: 'sr-note' }, oldStoreNote(() => { void buildFactsHere(v.path); })) : sets && sets.sets.length ? setHelp() : null,
       v.models.length ? v.models.map((b) => modelBlock(b)) : h('p', { class: 'sr-note sr-dim' }, 'No model results yet. Add the output folder of an evaluation (from this computer, or downloaded from Azure).'),
       h('div', { class: 'sr-foot' }, h('span', { class: 'sr-dim' }, v.also.length ? `Also here: ${v.also.join(' · ')}. ` : '', 'Cleaning up is not possible from here yet.'), h('span', { class: 'grow' }),
         button('Build scene facts …', () => { void buildFactsHere(v.path); },

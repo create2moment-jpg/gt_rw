@@ -16,13 +16,14 @@ from ..api.errors import BadRequest, StoreError
 from . import metrics_cli as CLI
 from . import query_files as FILES
 from . import results as R
-from .catalog import _stamp, default_version
+from . import sets as SETS
+from .catalog import default_version, set_stamp
 from .metrics_run import AnswerCache, Busy, Cancelled, Runner, parse_match
 from .metrics_text import MAX_TEXT, condition_parts, is_select
 from .settings import value
 
 LISTS = ("misses", "false", "hits", "edge")
-FIELDS = {"text", "runs", "score", "distance", "any_class", "by", "list", "label_kind", "client"}
+FIELDS = {"text", "runs", "score", "distance", "any_class", "by", "list", "label_kind", "sensor_set", "client"}
 _COLUMN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 _CLIENT = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 COLUMNS_SQL = ("SELECT table_name, column_name, data_type FROM information_schema.columns "
@@ -90,6 +91,7 @@ class Request:
         self.by = doc.get("by") or ""
         self.list = doc.get("list") or ""
         self.kind = doc.get("label_kind") or ""
+        self.sensor_set = SETS.check_name(doc["sensor_set"]) if doc.get("sensor_set") else ""      # "" = the set of the run itself
         if not isinstance(self.by, str) or (self.by and not _COLUMN.match(self.by)):
             raise BadRequest("by: the name of one fact")
         if self.list and self.list not in LISTS:
@@ -110,7 +112,7 @@ class Request:
                                       "again with this distance; the match set you have stays.", {"match_set_id": r["match_set_id"], "distances": have})
 
     def key(self, root: Path) -> tuple:
-        return (str(root), _stamp(root), tuple(self.runs), self.text, self.score, self.distance, self.any_class, self.by, self.list, self.kind)
+        return (str(root), set_stamp(root), tuple(self.runs), self.text, self.score, self.distance, self.any_class, self.by, self.list, self.kind, self.sensor_set)
 
     def args(self, root: Path) -> list[str]:
         a = [f"--store={root}", *(f"--run={r}" for r in self.runs), f"--distance={self.distance!r}", "--json"]
@@ -118,6 +120,8 @@ class Request:
             a.append(f"--score={self.score!r}")
         if self.any_class:
             a.append("--any-class")
+        if self.sensor_set:
+            a.append(f"--sensor-set={self.sensor_set}")
         if self.select:
             return a
         if self.text:

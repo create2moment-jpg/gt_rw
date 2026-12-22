@@ -8,7 +8,7 @@
 import { toggleMaximize, releaseMaximize, isMaximized } from '../../core/maximize.js';
 import { h, rafCoalesce } from '../../core/util.js';
 import { palette, withAlpha } from '../../core/colors.js';
-import { cameraUV, projectBoxEdges, projectCylindrical, Z_MIN } from '../../core/geometry.js';
+import { cameraUV, projectBoxEdges, projectCylindrical, projectPolyline, Z_MIN } from '../../core/geometry.js';
 import { nearestScreenPoint } from '../../tabs/ext/player_logic.js';
 import { PointSplatter } from './pointSplat.js';
 import { GLPoints } from './glPoints.js';
@@ -191,6 +191,8 @@ export class SensorCamera {
     this.layers = [];
     /** @type {import('../CameraView.js').CamBox[]} */
     this.boxes = [];
+    /** @type {{points: number[][], color: string, width?: number, dash?: number[]}[]} lines on the ground (lane borders), under the boxes */
+    this.ground = [];
     /** @type {{sensor: string, i: number} | null} */
     this.selected = null;
     this.splat = new PointSplatter();
@@ -279,6 +281,12 @@ export class SensorCamera {
     this.layers = layers;
     this.boxes = boxes;
     this.selected = selected;
+    this.requestDraw();
+  }
+
+  /** Lines on the ground of the vehicle frame, drawn under the boxes. @param {{points: number[][], color: string, width?: number, dash?: number[]}[]} lines */
+  setGround(lines) {
+    this.ground = lines;
     this.requestDraw();
   }
 
@@ -498,6 +506,18 @@ export class SensorCamera {
     const tags = new Tags(ctx, this.width, this.height);
     ctx.save();
     ctx.scale(s, s);
+    for (const g of this.view.boxes ? this.ground : []) {
+      ctx.strokeStyle = g.color;
+      ctx.lineWidth = (g.width ?? 1.5) / s;
+      ctx.setLineDash((g.dash || []).map((x) => x / s));
+      ctx.beginPath();
+      for (const run of projectPolyline(g.points, this.cam, 2)) {
+        ctx.moveTo(run[0][0], run[0][1]);
+        for (let i = 1; i < run.length; i++) ctx.lineTo(run[i][0], run[i][1]);
+      }
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
     for (const b of this.view.boxes ? this.boxes : []) {
       const runs = projectBoxEdges(b, this.cam, this.cam === this.native ? 5 : 4);
       if (!runs.length) continue;

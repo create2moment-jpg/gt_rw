@@ -394,3 +394,37 @@ export function quietColors(zs, kind, theme) {
 export function packRGB(c) {
   return ((255 << 24) | (Math.round(c[2]) << 16) | (Math.round(c[1]) << 8) | Math.round(c[0])) >>> 0;
 }
+
+// ---------------------------------------------------------------------------------------------- one answer, one set
+
+/**
+ * Everything on screen that depends on sensors comes from ONE answer of the bundle route: the rows (colours, legend, table, strip, card) and the set
+ * they were made with (names, "of ...", which clouds count). Nothing else may be read from another answer, so two sets can never mix.
+ * @param {{columns: string[], rows: any[][], sensor_set?: any}} doc answer of `bundle` @param {string} asked the set asked for, '' = as built
+ */
+export function sceneView(doc, asked) {
+  const info = asked && doc.sensor_set && doc.sensor_set.name ? doc.sensor_set : null;
+  return { facts: indexFacts(doc), asked: info ? asked : '', info, name: info ? String(info.name) : '' };
+}
+
+/** Whether a sensor of the set counts. @param {any} info the set of the answer, null = as built (everything) @param {'camera' | 'radar' | 'lidar'} kind @param {string} id name of the camera / radar */
+export function inSet(info, kind, id) {
+  if (!info) return true;
+  if (kind === 'lidar') return info.lidar !== false;
+  const v = kind === 'camera' ? info.cameras : info.radars;
+  if (kind === 'radar' && id === COMBINED_RADAR && Array.isArray(v) && v.length) return true;       // one cloud of all radars: it cannot be cut by radar number here, see `partialRadar`
+  return v === undefined || v === 'all' || (Array.isArray(v) && v.map(String).includes(String(id)));
+}
+
+/** The id of the player's cloud that holds the points of all radars together. */
+export const COMBINED_RADAR = 'radar';
+
+/** Whether a radar cloud holds radars the set does not use (the combined cloud under a set with a list of radars): its numbers are of all radars. @param {any} info @param {string} id */
+export function partialRadar(info, id) {
+  return !!info && id === COMBINED_RADAR && Array.isArray(info.radars);
+}
+
+/** The words after "of": the set when there is one, else the cameras the store judged. @param {any} info @param {string[]} judged */
+export function ofText(info, judged) {
+  return info && info.name ? `of ${info.name}` : judged.length ? `of ${judged.map((c) => String(c).replace(/_/g, ' ')).join(', ')}` : '';
+}

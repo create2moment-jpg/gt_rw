@@ -30,7 +30,7 @@ const CSS = `
 const AREA_SLOT = /** @type {Record<string, number>} */ ({ model: 4, sensor: 0, tracking: 2, label: 1, unknown: -1 });
 
 /**
- * @param {{fine: any, kind: 'misses' | 'false', run?: string, on: (id: string) => boolean, pick: (id: string) => void}} o
+ * @param {{fine: any, kind: 'misses' | 'false', run?: string, border?: string, on: (id: string) => boolean, pick: (id: string) => void}} o
  * @returns {HTMLElement}
  */
 export function fineCard(o) {
@@ -61,7 +61,7 @@ export function fineCard(o) {
       h('i'), h('span', null, g.label), h('span', { class: 'cnt' }, String(g.n)), h('span', { class: 'pct' }, `${Math.round(100 * g.share)} %`)), ...g.causes.map((c) => row(c, g))])
     : fine.causes.map((/** @type {any} */ c) => row(c, groups[0]));
   const unknown = fine.unknown ? h('p', { class: 'mx-foot' }, `${count(fine.unknown, unit, misses ? 'objects' : 'boxes')} with unknown membership are not in these numbers.`) : null;
-  return h('section', { class: 'mx-card' }, h('h3', null, title, h('small', null, sub)), bar, h('div', { class: `mx-fine${misses ? '' : ' flat'}` }, body), unknown);
+  return h('section', { class: 'mx-card' }, h('h3', null, title, h('small', null, sub)), bar, h('div', { class: `mx-fine${misses ? '' : ' flat'}` }, body), unknown, o.border ? h('p', { class: 'mx-foot st-border' }, o.border) : null);
 }
 
 /** The change per cause of two runs as a small table. @param {any[]} rows lines of changeRows @param {string} title */

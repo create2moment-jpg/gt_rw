@@ -76,7 +76,7 @@ export function changeText(r) {
 
 /** The request for the backend. @param {{a: string, b: string, kind: string, score: number | null, distance: number}} st @param {number} top @param {string} client */
 export function requestOf(st, top, client) {
-  return { runs: st.b ? [st.a, st.b] : [st.a], kind: 'both', top, label_kind: st.kind || '', score: st.score, distance: st.distance, client };
+  return { runs: st.b ? [st.a, st.b] : [st.a], kind: 'both', top, label_kind: st.kind || '', score: st.score, distance: st.distance, sensor_set: st.set || '', client };
 }
 
 /** The data line above the list. @param {any} doc */

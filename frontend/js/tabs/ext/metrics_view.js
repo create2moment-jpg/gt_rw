@@ -21,6 +21,8 @@ import { ResultList } from './metrics_list.js';
 import { fineOf, whyBody } from './metrics_why_logic.js';
 import { injectMetricsStyles } from './metrics_style.js';
 import { createWeakPanel } from './metrics_weak.js';
+import { chip, helpButton, loadSets, oldStoreNote, setSelect } from './sets_ui.js';
+import { setOrRunChanged, usableSet } from './sets_logic.js';
 
 const HIDE = new Set(['frame_key', 'object_key', 'track_key', 'key_source', 'label_set', 'track_label_set', 'meta_json', 'frame_clock', 'start_ns', 'frame_time_ns', 'track_first_ns', 'track_last_ns',
   'hidden_by_object_key', 'track_track_id', 'track_class', 'kind']);
@@ -33,12 +35,13 @@ export function createMetricsView(host, ctx) {
   document.documentElement.toggleAttribute('data-metrics-view', true);
   const tab = ctx.tabState('cohorts');
   /** What the user chose; it survives a change of tab. */
-  const st = (tab.metrics = Object.assign({ text: '', name: '', a: '', b: '', score: null, distance: 2, any: false, by: 'class', kind: '', mode: 'weak', side: 'queries', list: '', why: '', run: 'a', page: 0, sort: ['', 1], seen: '' }, tab.metrics));
+  const st = (tab.metrics = Object.assign({ text: '', name: '', a: '', b: '', score: null, distance: 2, any: false, by: 'class', kind: '', mode: 'weak', side: 'queries', list: '', why: '', run: 'a', page: 0, sort: ['', 1], seen: '', set: '' }, tab.metrics));
   const api = new SensorStateApi(ctx.client.base || '');
   const life = new AbortController();
   const me = `tab_${Math.random().toString(36).slice(2, 12)}`;
 
   /** @type {any} */ let status = null;
+  /** @type {import('./sets_logic.js').Listing | null} the sensor sets and the set of every run */ let sets = null;
   /** @type {any} runs and match sets */ let have = null;
   /** @type {any[]} */ let queries = [];
   /** @type {string[]} */ let kinds = [];
@@ -73,6 +76,9 @@ export function createMetricsView(host, ctx) {
       const [o, q, v, c, m] = await Promise.all([api.get('metrics', undefined, life.signal), api.get('metrics/queries', undefined, life.signal),
         api.get('values', { column: 'label_kind' }, life.signal).catch(() => ({ values: [] })), api.columns('', life.signal), api.get('metrics/match', undefined, life.signal)]);
       have = o;
+      if (st.set) sets = await loadSets(api, life.signal);            // a set chosen earlier is checked before the first question; else the list never holds anything up
+      else loadSets(api, life.signal).then((l) => { sets = l; if (l && l.sets.length && have && have.match_sets && have.match_sets.length) { drawKnobs(); if (weak && st.mode === 'weak') weak.load(); } }).catch(() => {});
+      st.set = usableSet(sets, st.set);
       queries = q.queries;
       for (const p of q.problems) toast(p, 'warn');
       kinds = (v.values || []).map((/** @type {any} */ x) => x.value).filter((/** @type {any} */ x) => typeof x === 'string' && x);
@@ -91,7 +97,7 @@ export function createMetricsView(host, ctx) {
     sql.value = st.text;
     clear(queryBox).append(h('section', { class: 'mx-card' }, purpose, sql, values, h('div', { style: 'height:8px' }), bar, saveHost, knobs), progress, jobHost, result);
     if (weak) weak.unmount();
-    weak = createWeakPanel({ api, st, sets: () => have.match_sets, life: life.signal, me: `${me}_weak`, kinds: () => kinds, openPlayer: open, restart: start,
+    weak = createWeakPanel({ api, st, setField: () => setField(() => { if (weak) weak.load(); }), sets: () => have.match_sets, life: life.signal, me: `${me}_weak`, kinds: () => kinds, openPlayer: open, restart: start,
       openQuery: ({ text, list: what, run: of }) => { st.mode = 'query'; st.list = what; st.why = ''; st.run = of; toList = true; drawMode(); setText(text); } });
     clear(main).append(modes, queryBox, weak.el);
     clear(host).append(h('div', { class: 'mx' }, side, main));
@@ -116,7 +122,8 @@ export function createMetricsView(host, ctx) {
     if (mode === st.mode) return;
     st.mode = mode;
     drawMode();
-    if (mode === 'weak') { if (weak) weak.load(); } else if (!last) run();
+    drawKnobs();
+    if (mode === 'weak') { if (weak) weak.load(); } else if (!last || setOrRunChanged(busy ? asking : last.base, base())) run();
   }
 
   /** The feature is off, or the store is not there: the same form as in the player. */
@@ -157,10 +164,10 @@ export function createMetricsView(host, ctx) {
   }
 
   /** What the answer depends on; `by` only changes the groups. */
-  const base = () => JSON.stringify([st.text.trim(), st.a, st.b, st.score, st.any, st.b ? kind() : '']);
+  const base = () => JSON.stringify([st.text.trim(), st.a, st.b, st.score, st.any, st.b ? kind() : '', st.set]);
   /** Label kinds are never mixed in one number; a query that names the kind itself decides. */
   const kind = () => (st.kind && !/\blabel_kind\b/.test(st.text) ? st.kind : '');
-  const body = () => ({ text: st.text, runs: st.b ? [st.a, st.b] : [st.a], score: st.score, distance: st.distance, any_class: st.any, by: st.by, label_kind: st.b ? kind() : '', client: me });      // one run: the answer has every kind
+  const body = () => ({ text: st.text, runs: st.b ? [st.a, st.b] : [st.a], score: st.score, distance: st.distance, any_class: st.any, by: st.by, label_kind: st.b ? kind() : '', sensor_set: st.set, client: me });      // one run: the answer has every kind
 
   // ------------------------------------------------------------------ why: the finer split of the missed ones and the false boxes
   /** @type {{key: string, doc: any} | null} the answer of `why` for the numbers on screen (doc null: it did not come; the coarse bar stays) */ let fineAnswer = null;
@@ -427,7 +434,17 @@ export function createMetricsView(host, ctx) {
       st.score !== null ? h('button', { class: 'mx-link', type: 'button', onclick: () => { st.score = null; drawKnobs(); run(); } }, `back to ${rule}`) : '',
       set.any_class && !table ? h('label', { class: 'mx-field', title: 'A box of another class also counts as found' }, h('input', { type: 'checkbox', checked: st.any, onchange: (/** @type {Event} */ e) => { st.any = /** @type {HTMLInputElement} */ (e.target).checked; run(); } }), 'any class') : '',
       h('span', { class: 'grow' }),
+      ...setField(() => { drawKnobs(); run(); }),
       kinds.length > 1 && !table ? h('span', { class: 'mx-field', title: 'How the labels were made. The two kinds are never mixed in one number.' }, 'Labels', segmented(kinds.map((k) => ({ value: k, label: k === 'auto' ? 'automatic' : k })), st.kind, (v) => { st.kind = v; drawKnobs(); if (st.b || busy) run(); else { list.renew(); drawResult(); } }, 'Kind of labels')) : '');
+  }
+
+  /** The dropdown "Sensor set" with its help (and its help text, hidden until asked); on an old store one sentence and the way to the scene facts instead. @param {() => void} changed @returns {any[]} */
+  function setField(changed) {
+    if (sets && sets.parts === false) return [oldStoreNote(() => { openFactsForm(ctx.tabState('launcher'), { store: status.settings.store_folder, data: status.settings.dataset_folder, split: status.settings.split }); ctx.navigate('launcher'); })];
+    if (!sets || !sets.sets.length) return [];
+    const help = helpButton(sets, st.set);
+    return [h('span', { class: 'mx-field mx-setfield', title: 'Which sensors count when an object is asked about' }, h('label', null, 'Sensor set '),
+      setSelect(sets, st.set, (v) => { st.set = v; changed(); }), help.button), help.box];
   }
 
   /** @param {string} [message] @param {boolean} [replace] */
@@ -480,7 +497,7 @@ export function createMetricsView(host, ctx) {
     }
     if (!doc) { result.append(h('p', { class: 'mx-purpose' }, busy ? 'Calculating …' : 'Press Run.')); return; }
     result.classList.toggle('mx-old', busy && !fits);                    // numbers of another query are never shown as if they were the new ones
-    if (doc.kind === 'table') { result.append(selectCard(doc.table, open)); return; }
+    if (doc.kind === 'table') { result.append(h('div', { class: 'mx-truth', style: 'margin:0 0 6px' }, chip(doc.sensor_set)), selectCard(doc.table, open)); return; }
     const cards = resultCards({ doc, synthetic: last ? last.out.synthetic : [], kind: kind(), by: st.by, list: st.list, why: st.why, run: st.run, fine: same ? fineDoc() : null, act: {
       list: (k, why, of) => { if (of && of !== st.run) { st.run = of; list.renew(); } list.show(k, why); toList = true; drawResult(); reveal(); },
       distance: setDistance, near: () => setText(andText(st.text, 'distance_m < 40')), by: (v) => { st.by = v; run(); }, text: setText, match: () => match({ match_set_id: st.a }), open,

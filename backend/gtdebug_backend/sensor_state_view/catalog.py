@@ -307,9 +307,19 @@ def base_group(v: Version) -> Group:
     raise NotFound("this store has no object-level table, so there is nothing to list; build it with the sensor_state command line")
 
 
+# Levels with several rows per key (one row per camera or per radar point of an object, SENSOR_SETS.md section 1): never joined to the object
+# table, or every object would appear once per camera. Their rows are read on their own (``StateReader.parts``). Any other level whose
+# manifest entry says ``within`` is kept out in the same way.
+PART_LEVELS = ("camera_part", "radar_point")
+PART_GROUPS = ("object_camera_part", "object_radar_point")
+
+
+def is_part(g: Group) -> bool:
+    return g.level in PART_LEVELS or g.name in PART_GROUPS
+
+
 def joined(v: Version, base: Group) -> list[Group]:
-    """Groups that can be attached to ``base`` rows: their key column is a column of ``base`` (object_key, frame_key, ...). Only levels
-    with one row per key: a table per sensor (level camera_part, radar_point, ...) has several and would repeat the objects."""
+    """Groups that can be attached to ``base`` rows: their key column is a column of ``base`` (object_key, frame_key, ...), one row per key."""
     return [g for g in v.groups.values() if g is not base and g.level in _LEVEL_ORDER and g.key and g.key in base.columns and g.key in g.columns]
 
 
@@ -342,6 +352,19 @@ class VersionCache:
     def clear(self) -> None:
         with self._lock:
             self._d.clear()
+
+
+def set_stamp(root: Path) -> tuple[int, tuple[tuple[str, int, int], ...]]:
+    """``_stamp`` plus the fingerprint of the own set files (<store>/sets/*.toml: name, time, size): a set file edited by hand changes it,
+    so no kept answer or connection of a set outlives the edit."""
+    files: list[tuple[str, int, int]] = []
+    try:
+        for p in (root / "sets").glob("*.toml"):
+            st = p.stat()
+            files.append((p.name, st.st_mtime_ns, st.st_size))
+    except OSError:
+        pass
+    return _stamp(root), tuple(sorted(files))
 
 
 def _stamp(root: Path) -> int:

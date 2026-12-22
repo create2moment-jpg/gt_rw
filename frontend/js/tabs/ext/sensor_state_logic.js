@@ -27,13 +27,14 @@ export function filterText(f) {
   return f.op === 'unknown' || f.op === 'known' ? `${f.column}:${f.op}` : `${f.column}:${f.op}:${f.value ?? ''}`;
 }
 
-/** Query entries (repeated keys allowed) of a rows request. @param {{version?: string, cols?: string[], filters?: Filter[], sort?: string, dir?: string, offset?: number, limit?: number}} r @returns {Array<[string, string]>} */
+/** Query entries (repeated keys allowed) of a rows request. @param {{version?: string, cols?: string[], filters?: Filter[], sort?: string, dir?: string, offset?: number, limit?: number, sensorSet?: string}} r @returns {Array<[string, string]>} */
 export function rowsQuery(r) {
   /** @type {Array<[string, string]>} */ const q = [];
   if (r.version) q.push(['version', r.version]);
   if (r.cols && r.cols.length) q.push(['cols', r.cols.join(',')]);
   for (const f of r.filters || []) q.push(['f', filterText(f)]);
   if (r.sort) { q.push(['sort', r.sort]); q.push(['dir', r.dir === 'desc' ? 'desc' : 'asc']); }
+  if (r.sensorSet) q.push(['sensor_set', r.sensorSet]);
   q.push(['offset', String(r.offset || 0)]);
   q.push(['limit', String(r.limit || PAGE_SIZE)]);
   return q;

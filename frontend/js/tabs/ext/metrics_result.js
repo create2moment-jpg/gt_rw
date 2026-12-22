@@ -9,6 +9,7 @@ import { PALETTE, UNKNOWN_COLOR } from './sensor_state_model.js';
 import { pairBar, rangeBar, relaxCharts, theme } from './metrics_charts.js';
 import { fineCard, changeCard } from './metrics_why.js';
 import { changeRows, fineOf } from './metrics_why_logic.js';
+import { chip, noDot, selectionLine } from './sets_ui.js';
 import { compareLines, count, emptyReason, isEmpty, labelOnlyFact, notes, num, rangeText, relaxRows, signed, unknownShare, whyParts } from './metrics_logic.js';
 
 /**
@@ -53,6 +54,8 @@ function truth(v) {
     h('span', { title: 'Objects for which the store cannot say whether they belong to the selection. They are in no number, only in the ranges.' },
       share > 0 ? [h('b', null, `${Math.round(100 * share) || '< 1'} %`), ` unknown (${a.unknown.labels} more)`] : 'nothing unknown'),
     v.kind ? h('span', null, `${v.kind === 'auto' ? 'automatic' : v.kind} labels`) : null,
+    chip(doc.sensor_set), selectionLine(doc.sensor_set),
+    ...(((doc.sensor_set && doc.sensor_set.notes) || []).map((/** @type {string} */ n) => h('span', { class: 'dim st-setnote' }, noDot(n)))),
     v.synthetic.length ? h('span', null, h('span', { class: 'badge badge-warn', title: `${v.synthetic.join(' and ')}: made from the labels plus noise, not by a model. The numbers show how this page behaves, not how good a model is.` }, 'synthetic boxes')) : null);
 }
 
@@ -113,7 +116,7 @@ function fineFor(a, v, kind, run) {
 /** @param {any} a @param {View} v @param {string} [run] a or b, when two are compared */
 function whyCard(a, v, run) {
   const fine = fineFor(a, v, 'misses', run);
-  if (fine) return fineCard({ fine, kind: 'misses', run, on: (id) => v.list === 'misses' && v.why === id && (!run || run === v.run), pick: (id) => v.act.list('misses', v.list === 'misses' && v.why === id && (!run || run === v.run) ? '' : id, run) });
+  if (fine) return fineCard({ fine, kind: 'misses', run, border: v.fine && v.fine.border, on: (id) => v.list === 'misses' && v.why === id && (!run || run === v.run), pick: (id) => v.act.list('misses', v.list === 'misses' && v.why === id && (!run || run === v.run) ? '' : id, run) });
   const w = a.why_missed, parts = whyParts(w), th = theme();
   const color = (/** @type {number} */ slot) => `--c:${slot < 0 ? UNKNOWN_COLOR[th] : PALETTE[th][slot]}`;
   const on = (/** @type {string} */ id) => v.list === 'misses' && v.why === id && (!run || run === v.run), title = run ? `Why ${run.toUpperCase()} missed` : 'Why missed';
@@ -130,7 +133,7 @@ function whyFalse(a, v, run) {
   const fine = fineFor(a, v, 'false', run);
   if (!fine || !fine.total) return null;
   const on = (/** @type {string} */ id) => v.list === 'false' && v.why === id && (!run || run === v.run);
-  return fineCard({ fine, kind: 'false', run, on, pick: (id) => v.act.list('false', on(id) ? '' : id, run) });
+  return fineCard({ fine, kind: 'false', run, border: v.fine && v.fine.border, on, pick: (id) => v.act.list('false', on(id) ? '' : id, run) });
 }
 
 /** The change per cause when two runs are compared. @param {View} v */

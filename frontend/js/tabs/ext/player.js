@@ -852,6 +852,7 @@ export function mount(root, ctx) {
         lay.push({ sensor: 'queries', xs: qOverlay.xs, ys: qOverlay.ys, zs: qOverlay.zs, mask: qOverlay.mask, colors: qOverlay.colors, size: 5 });
       }
       for (const L of ssInside) if (onImage(L.from)) lay.push({ sensor: L.sensor, xs: L.xs, ys: L.ys, zs: L.zs, mask: L.mask, colors: L.colors, size: L.extra });
+      cv.setGround(ssScene && ssScene.ground ? ssScene.ground : []);
       cv.setContent(/** @type {any} */ (lay), boxes, selPoint || querySel());
     });
     if (ts.camFocus && !frameCams.some((/** @type {any} */ c) => c.id === ts.camFocus)) ts.camFocus = null;

@@ -21,17 +21,21 @@ import { visibleObjects } from '../../components/scene.js';
 import { SensorStateApi } from './sensor_state_api.js';
 import { errorText, formatCell, pointsInBox, rankCameras, ruleParams, COUNT_RULES } from './sensor_state_logic.js';
 import {
-  CORE_COLUMNS, INSIDE_COLOR, PALETTE, UNKNOWN_COLOR, UNKNOWN_ID, activeFilters, band, boxLook, indexFacts, legendOf, modesFor, numericRange, pairRows, packRGB,
+  CORE_COLUMNS, INSIDE_COLOR, PALETTE, UNKNOWN_COLOR, UNKNOWN_ID, activeFilters, band, boxLook, indexFacts, inSet, legendOf, ofText, partialRadar, sceneView, modesFor, numericRange, pairRows, packRGB,
   passes, extensions, pathInFrame, quietColors, rampPos, loadColumns,
 } from './sensor_state_model.js';
 import { cssRGB } from '../queries_logic.js';
 import { factName, fullName } from './sensor_state_facts.js';
 import { FactsCard } from './sensor_state_card.js';
+import { loadSets } from './sets_ui.js';
+import { contentOf, sourceText, OLD_STORE, applyOutcome, setRefused, usableSet } from './sets_logic.js';
 import { ObjectTable } from './sensor_state_table.js';
 import { setupForm } from './sensor_state_setup.js';
 import { applyToLauncher as openFactsForm } from './scene_facts_logic.js';
 import { injectSensorStateStyles } from './sensor_state_style.js';
 import { patchRegion } from './sensor_state_patch.js';
+import { laneSheet, chooseLanes, acrossNear, rowsAround, NEAR_S, ACROSS_S } from './sensor_state_lanes.js';
+import { laneItems } from './sensor_state_lanes_draw.js';
 import { filtersToSql } from './metrics_logic.js';
 import { TAB_IDS } from '../registry.js';
 
@@ -53,7 +57,7 @@ import { TAB_IDS } from '../registry.js';
 export function createSensorState(env) {
   injectSensorStateStyles();
   const { ctx, ts } = env;
-  const st = (ts.sensorState = ts.sensorState ?? { open: true, mode: 'visibility', path: true, quiet: true, camera: 'auto', table: false,
+  const st = (ts.sensorState = ts.sensorState ?? { open: true, mode: 'visibility', sensorSet: '', path: true, quiet: true, camera: 'auto', table: false,
     filters: { facets: {}, range: { column: 'distance_m', min: '', max: '' } }, tableState: {}, groups: {} });
   const api = new SensorStateApi(ctx.client.base || '');
   const life = new AbortController();
@@ -69,6 +73,13 @@ export function createSensorState(env) {
   let link = null;
   /** @type {ReturnType<typeof indexFacts> | null} */
   let facts = null;
+  /** @type {any} the set the facts were made with (the field `sensor_set` of their answer), null = as built */
+  let setInfo = null;
+  /** @type {import('./sets_logic.js').Listing | null} the sensor sets of the store */
+  let sets = null;
+  let applying = '';                      // the set being prepared while the old view stays ('' = none)
+  let applyTo = 0;                        // counts the requests of a set change: only the last one may swap the view
+  let setNote = '';                       // a chosen set that is gone
   /** @type {Map<string, any>} recordings of the store by key */
   let recordings = new Map();
   /** @type {{bundle: any, facts: any, rows: Row[], rowOf: Map<number, Row>, gtOf: Map<string, number>, at: number} | null} the frame on screen */
@@ -84,6 +95,12 @@ export function createSensorState(env) {
   let shown = null;
   /** @type {{link: any, ext: ReturnType<typeof extensions>} | null} the extension of the path, once per recording */
   let extMemo = null;
+  /** @type {{link: any, sheet: ReturnType<typeof laneSheet>} | null} the borders of the lanes, once per recording */
+  let laneMemo = null;
+  /** @type {{facts: any, at: number, choice: ReturnType<typeof chooseLanes>} | null} how many lanes the frame on screen has */
+  let chosenMemo = null;
+  /** @type {HTMLInputElement | null} the switch of the lanes, which follows the one of the path */
+  let lanesSwitch = null;
 
   const bar = h('div', { class: 'ss-bar', role: 'group', 'aria-label': 'Sensor state', hidden: true });
   // three parts with their own structure: the colour select stays when the legend entries change, and both stay when a note comes and goes
@@ -102,9 +119,9 @@ export function createSensorState(env) {
   const active = () => ready() && st.open && modes.length > 0;
   let settled = false;                    // whether this sequence has facts is known
 
-  const card = new FactsCard(cardHost, { ctx, api, st, theme, env: () => ({ status, cols, link, facts, cur, counts: inside ? inside.counts : {}, recordings, judged: judged() }),
+  const card = new FactsCard(cardHost, { ctx, api, st, theme, env: () => ({ status, cols, link, facts, cur, counts: inside ? inside.counts : {}, recordings, judged: judged(), setInfo, sensorSet: viewSet() }),
     selectKey: (k) => selectKey(k), seek: (stored) => seekStored(stored) });
-  const table = new ObjectTable(tableHost, { ctx, api, st, theme, modes: () => modes, env: () => ({ status, cols, link, facts, cur, recordings }),
+  const table = new ObjectTable(tableHost, { ctx, api, st, theme, modes: () => modes, env: () => ({ status, cols, link, facts, cur, recordings, sensorSet: viewSet() }),
     selectKey: (k) => selectKey(k), seek: (stored, k) => seekStored(stored, k), open: (row) => openElsewhere(row), filtersChanged: () => filtersChanged(), close: () => toggleTable(false) });
 
   // ------------------------------------------------------------------ loading
@@ -125,6 +142,7 @@ export function createSensorState(env) {
       const [c, r] = await Promise.all([api.columns('', life.signal), api.recordings('', life.signal)]);
       cols = c;
       settled = false;
+      loadSets(api, life.signal).then((l) => gotSets(l)).catch(() => {});          // never waited for: the facts do not need the list
       modes = modesFor(c.columns);
       recordings = new Map(r.recordings.map((/** @type {any} */ x) => [x.recording_key, x]));
       if (env.bundle()) onFrame(env.bundle());
@@ -153,6 +171,7 @@ export function createSensorState(env) {
 
   /** @param {any} b @param {string} k */
   async function load(b, k) {
+    const my = applyTo;
     renderBar();
     try {
       const l = await api.get('link', { run: b.run, seq: b.seq }, life.signal);
@@ -163,9 +182,14 @@ export function createSensorState(env) {
         // a number filter of another recording may read a column of the store that is neither core nor the colour mode's: load it too
         if (st.filters.range.column && !have.has(st.filters.range.column)) st.filters.range = { column: have.has('distance_m') ? 'distance_m' : '', min: '', max: '' };
         const want = loadColumns(CORE_COLUMNS, mode(), st.filters, modes, have);
-        const doc = await api.get('bundle', { recording_key: l.recording_key, cols: want.join(',') }, life.signal);
-        if (k !== key) return;
-        facts = indexFacts(doc);
+        const got = await bundleOf(l.recording_key, want, life.signal, st.sensorSet);
+        if (k !== key || my !== applyTo) return;
+        const doc = got.doc;
+        if (got.note) setNote = got.note;
+        const v = sceneView(doc, got.set);
+        facts = v.facts;
+        setInfo = v.info;
+        st.sensorSet = v.asked;
         if (doc.truncated) ctx.bus.emit('toast', { kind: 'warn', message: `This recording has more than ${doc.max_rows} stored objects: the later frames have no colours.` });
       } else note = l.reason || 'No stored facts for this sequence.';
     } catch (err) {
@@ -177,6 +201,64 @@ export function createSensorState(env) {
     if (now) place(now);
     env.relayout();
     renderAll();
+    env.repoint();
+  }
+
+  /** The set the facts on screen were made with ('' = as built). */
+  function viewSet() { return setInfo && setInfo.name ? st.sensorSet : ''; }
+
+  /** The facts of a recording under a set; a set that is gone gives the facts as built and a plain sentence. @param {string} recording @param {string[]} want @param {AbortSignal} signal @param {string} [set] */
+  async function bundleOf(recording, want, signal, set) {
+    try {
+      return { doc: await api.get('bundle', { recording_key: recording, cols: want.join(','), sensor_set: set }, signal), set, note: '' };
+    } catch (err) {
+      if (!set || isAbortError(err) || !setRefused(err)) throw err;
+      return { doc: await api.get('bundle', { recording_key: recording, cols: want.join(','), sensor_set: '' }, signal), set: '', note: 'A set was not found, so all sensors.' };
+    }
+  }
+
+  /** The list of sets came (after the first facts, never before): a set chosen earlier that the store no longer has is dropped. @param {any} l */
+  function gotSets(l) {
+    sets = l;
+    const ok = usableSet(l, st.sensorSet || '');
+    if (ok !== (st.sensorSet || '')) { setNote = 'A set was not found, so all sensors.'; applySet(ok); } else renderBar();
+  }
+
+  /** The user chose another set: the old view stays, with "applying sensor set ...", until the answer for the new one is there; then everything changes at once. @param {string} v */
+  async function applySet(v) {
+    if (v === (st.sensorSet || '')) return;
+    if (!link || !link.ok || !facts) { st.sensorSet = v; applyTo++; key = ''; const b = env.bundle(); if (b) onFrame(b); return; }
+    const was = st.sensorSet, my = ++applyTo, forKey = key;
+    applying = v || 'as built';
+    setNote = '';
+    renderBar();
+    try {
+      const have = new Set(cols.columns.map((/** @type {any} */ c) => c.name));
+      const want = loadColumns(CORE_COLUMNS, mode(), st.filters, modes, have);        // as load() does: the columns of the colour and filters, not every column ever loaded
+      const got = await bundleOf(link.recording_key, want, life.signal, v);
+      if (my !== applyTo) return;
+      const out = applyOutcome(forKey, key, v);
+      if (!out.swap) { applying = ''; st.sensorSet = out.set; key = ''; const b = env.bundle(); if (b) onFrame(b); return; }      // another sequence is on screen: it is loaded with the choice
+      if (got.note) setNote = got.note;
+      const doc = got.doc;
+      const view = sceneView(doc, got.set);
+      facts = view.facts;
+      setInfo = view.info;
+      st.sensorSet = view.asked;
+      cur = null;
+      inside = null;
+      rangeMemo = null;
+      card.forget();
+      const now = env.bundle();
+      if (now) place(now);
+    } catch (err) {
+      if (my !== applyTo || isAbortError(err)) return;
+      if (applyOutcome(forKey, key, v).swap) st.sensorSet = was;
+      ctx.bus.emit('toast', { kind: 'error', message: errorText(err) });
+    }
+    applying = '';
+    renderAll();
+    env.redraw();
     env.repoint();
   }
 
@@ -203,7 +285,7 @@ export function createSensorState(env) {
   async function ensureColumn(m) {
     if (!facts || !link || m.columns.every((c) => facts && facts.columns.has(c))) return;
     const f = facts;
-    const doc = await api.get('bundle', { recording_key: link.recording_key, cols: m.columns.join(',') }, life.signal);
+    const doc = await api.get('bundle', { recording_key: link.recording_key, cols: m.columns.join(','), sensor_set: viewSet() }, life.signal);
     const add = indexFacts(doc);
     for (const [k, r] of add.byKey) { const to = f.byKey.get(k); if (to) for (const c of m.columns) to[c] = r[c]; }
     m.columns.forEach((c) => f.columns.add(c));
@@ -248,8 +330,9 @@ export function createSensorState(env) {
     /** @type {any[]} */ const boxes = [];
     /** @type {any[]} */ const cam = [];
     const deco = pathDecoration(th);
-    bev.push(...deco.bev);
-    const lines = deco.lines;
+    const lane = laneDecoration(pal, gts, row);
+    bev.push(...lane.bev, ...deco.bev);
+    const lines = [...lane.lines, ...deco.lines];
     for (const g of gts) {
       const r = cur.rowOf.get(g.id) || null;
       const isSel = g.id === sel, isHider = g.id === hiderId;
@@ -283,7 +366,7 @@ export function createSensorState(env) {
       lines.push({ points: [from, self.center], color: withAlpha(ink, 0.5), width: 1, dash: [2, 4] });
       lines.push({ points: [self.center, hider.center], color: ink, width: 1.8 });
     }
-    return { bev, boxes, cam, bands: deco.bands, lines };
+    return { bev, boxes, cam, bands: [...lane.bands, ...deco.bands], lines, ground: lane.ground };
   }
 
   /** The predicted box of the metrics view, when its frame is on screen. */
@@ -300,8 +383,38 @@ export function createSensorState(env) {
 
   /** Cameras the store judged the visibility for. @returns {string[]} */
   function judged() {
+    if (setInfo) return Array.isArray(setInfo.cameras) ? setInfo.cameras.map(String) : [];
     const g = cols && cols.groups.find((/** @type {any} */ x) => Array.isArray(x.params && x.params.cameras));
     return g ? g.params.cameras : [];
+  }
+
+  /** The lanes beside our path are shown: the switch is on (it follows the one of the path until it is touched). */
+  const lanesOn = () => st.path && st.lanes !== false;
+
+  /** The extension of the path of the recording on screen, once per recording. */
+  function extOf() {
+    if (!extMemo || extMemo.link !== link) extMemo = { link, ext: extensions(link.ego, link.lane.extend) };
+    return extMemo.ext;
+  }
+
+  /**
+   * The estimated lanes beside our path for this frame (see sensor_state_lanes.js): none when it cannot be told how many there are.
+   * @param {ReturnType<typeof palette>} pal @param {any[]} gts boxes on screen @param {Row | null} sel row of the selected box
+   */
+  function laneDecoration(pal, gts, sel) {
+    const none = { bev: [], lines: [], ground: [], bands: [] };
+    const w = link && link.lane && link.lane.width_m, max = link && link.lane && link.lane.max_lanes;
+    if (!lanesOn() || !cur || !link || !link.ego || !(w > 0) || !(max >= 1) || !facts || !facts.columns.has('road_place') || !facts.columns.has('lane_rel')) return none;
+    if (!laneMemo || laneMemo.link !== link) laneMemo = { link, sheet: laneSheet(link.ego, extOf(), w, max) };
+    const sheet = laneMemo.sheet;
+    const at = link.ego.findIndex((/** @type {any} */ e) => e.frame_index === cur?.at);
+    if (!sheet || at < 0) return none;
+    if (!chosenMemo || chosenMemo.facts !== facts || chosenMemo.at !== at) {
+      chosenMemo = { facts, at, choice: acrossNear(rowsAround(facts.byFrame, link.ego, at, ACROSS_S)) ? null : chooseLanes(rowsAround(facts.byFrame, link.ego, at, NEAR_S), max, link.lane.count) };
+    }
+    if (!chosenMemo.choice) return none;
+    const stress = sel && sel.road_place === 'lane' && Number.isInteger(sel.lane_rel) && sel.lane_rel !== 0 ? sel.lane_rel : null;
+    return laneItems({ sheet, at, choice: chosenMemo.choice, emphasis: stress, ink: pal.textDim, strong: pal.text, boxes: gts.map((g) => g.center) });
   }
 
   /** The path ego drove and the lane band around it (estimates), in the axes of this frame. @param {'dark' | 'light'} th */
@@ -312,8 +425,7 @@ export function createSensorState(env) {
     const w = link && link.lane && link.lane.width_m;
     if (!st.path || !cur || !link || !link.ego || !(w > 0)) return { bev, bands, lines };
     const at = link.ego.findIndex((/** @type {any} */ e) => e.frame_index === cur?.at);
-    if (!extMemo || extMemo.link !== link) extMemo = { link, ext: extensions(link.ego, link.lane.extend) };
-    const p = pathInFrame(link.ego, at, extMemo.ext);
+    const p = pathInFrame(link.ego, at, extOf());
     if (!p) return { bev, bands, lines };
     const ink = PALETTE[th][0];
     // the extension: no centre line, wide dashes, fading out
@@ -357,7 +469,7 @@ export function createSensorState(env) {
     const row = selectedRow(), id = selectedGt();
     if (!active() || !cur || id === null) { inside = null; return []; }
     const clouds = env.clouds();
-    const k = `${cur.bundle.run}|${cur.bundle.seq}|${cur.bundle.index}|${id}|${[...clouds.values()].map((c) => c.n).join()}|${theme()}`;
+    const k = `${cur.bundle.run}|${cur.bundle.seq}|${cur.bundle.index}|${id}|${setInfo ? setInfo.name : ''}|${[...clouds.values()].map((c) => c.n).join()}|${theme()}`;
     if (inside && inside.key === k) return inside.layers;
     const box = (cur.bundle.frame.gt || []).find((/** @type {any} */ g) => g.id === id);
     /** @type {any[]} */ const layers = [];
@@ -365,9 +477,10 @@ export function createSensorState(env) {
     if (box) {
       for (const [sid, cl] of clouds) {
         const kind = cl.header.kind === 'radar' ? 'radar' : 'lidar', rule = COUNT_RULES[kind];
+        if (!inSet(setInfo, kind, sid)) { if (kind === 'lidar') counts[sid] = { kind, off: true }; continue; }    // a sensor the set does not use is not counted
         const params = ruleParams(cols.groups, rule.column);
         const got = pointsInBox({ x: cl.cols.x, y: cl.cols.y, z: cl.cols.z }, box, { margin: params.margin, clearance: rule.clearance ? params.clearance : 0, z: rule.z });
-        counts[sid] = { kind, stored: row ? row[rule.column] : null, count: got.count, ruleCount: params.margin === undefined ? null : got.ruleCount, params, thin: { shown: cl.n, total: cl.header.total } };
+        counts[sid] = { kind, partial: partialRadar(setInfo, sid), stored: row ? row[rule.column] : null, count: got.count, ruleCount: params.margin === undefined ? null : got.ruleCount, params, thin: { shown: cl.n, total: cl.header.total } };
         /** @type {number[]} */ const at = [];
         const mask = got.ruleMask || got.inside;
         for (let i = 0; i < mask.length; i++) if (mask[i]) at.push(i);
@@ -558,12 +671,40 @@ export function createSensorState(env) {
     const metrics = TAB_IDS.includes('cohorts') && !settings.get('ui.single_tab', '');
     if (metrics) kids.push(h('button', { class: 'btn btn-sm', type: 'button', title: 'Precision, recall and false boxes for the objects these filters choose, over all recordings (Query & Cohorts)', onclick: () => toMetrics() }, 'Metrics for this selection'));
     kids.push(
-      lane ? sw('path', 'Our path', `The path we really drove in this recording and a band ${lane} m wide around it. Both are estimates: there is no map and no lane detector.${link.lane.extend ? ' The dotted part beyond the end of the recording is a short extension, a weaker estimate; boxes placed on it are dashed.' : ' The path ends where the recording ends.'}`, () => env.redraw()) : '',
+      lane ? sw('path', 'Our path', `The path we really drove in this recording and a band ${lane} m wide around it. Both are estimates: there is no map and no lane detector.${link.lane.extend ? ' The dotted part beyond the end of the recording is a short extension, a weaker estimate; boxes placed on it are dashed.' : ' The path ends where the recording ends.'}`, () => { if (lanesSwitch) lanesSwitch.disabled = !st.path; env.redraw(); }) : '',
+      lane && link.lane.max_lanes >= 1 ? lanesControl(lane) : '',
       sw('quiet', 'Quiet points', 'Points in grey by height and none in the image, so that the boxes stand out. Off: the point colours of the player.', () => env.repoint()), gear);
     // what the elements and handlers depend on; counts, classes and texts are patched in place, so an open menu and the focus stay
-    patchRegion(partSel, [h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'Colour boxes by'), sel)], [m.id, cats.map((x) => x.id), nums.map((x) => x.id)].join('|'));
+    const setBox = setControl();
+    patchRegion(partSel, [h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'Colour boxes by'), sel), ...setBox.nodes], [m.id, cats.map((x) => x.id), nums.map((x) => x.id), setBox.sig].join('|'));
     patchRegion(partLegend, [leg], /** @type {string} */ (leg.getAttribute('data-k')));
-    patchRegion(partRest, kids.filter(Boolean), [!!away, !!n, !!lane, !!(lane && link.lane.extend), box ? box.tag : '', metrics].join('|'));
+    patchRegion(partRest, kids.filter(Boolean), [!!away, !!n, !!lane, !!(lane && link.lane.extend), !!(lane && link.lane.max_lanes >= 1), box ? box.tag : '', metrics].join('|'));
+  }
+
+  /** The switch "Lanes (estimate)" beside the one of the path. @param {number} width lane width (m) of the store */
+  function lanesControl(width) {
+    const input = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', checked: st.lanes !== false, disabled: !st.path,
+      onchange: () => { st.lanes = input.checked; env.redraw(); } }));
+    lanesSwitch = input;
+    return h('label', { class: 'field ss-switch', title: `The lanes beside our path, only as many as vehicles drive in next to us around this moment. They run parallel to the path we drove, each ${width} m wide: there are no lane markings and no map. Wrong when we change lanes, at ramps and at intersections, and where the real lanes are wider or narrower. Needs "Our path".` },
+      input, h('span', null, 'Lanes (estimate)'));
+  }
+
+  /** The chip "seen with: X" and the switch of the sensor set: one choice for the whole screen (colours, legend, card, table, strip). */
+  function setControl() {
+    const l = sets;
+    if (!l) return { nodes: [], sig: '' };
+    if (l.parts === false || !l.sets.length) return { nodes: [h('span', { class: 'badge badge-neutral st-chip', title: OLD_STORE }, 'seen with: as built')], sig: 'old' };
+    const shown = applying ? (applying === 'as built' ? '' : applying) : st.sensorSet;
+    const info = setInfo;
+    const title = info ? [contentOf(info), sourceText(info.source), ...(info.notes || [])].filter(Boolean).join('\n') : 'The totals as the build wrote them, whatever the model uses';
+    const pick = /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Sensor set', title: 'Which sensors the colours, counts and facts are seen with. A set is not what a model was trained or run with: it only chooses which sensor data count.', onchange: () => applySet(pick.value) },
+      h('option', { value: '' }, 'as built'), l.sets.map((s) => h('option', { value: s.name, title: contentOf(s.values) }, s.name))));
+    pick.value = l.sets.some((s) => s.name === shown) ? shown : '';
+    const nodes = [h('span', { class: 'badge badge-neutral st-chip', title }, `seen with: ${info ? info.name : 'as built'}`), pick];
+    if (applying) nodes.push(h('span', { class: 'dim ss-applying', role: 'status' }, 'applying sensor set …'));
+    if (setNote) nodes.push(h('span', { class: 'dim', role: 'status' }, setNote));
+    return { nodes, sig: `${l.sets.map((s) => s.name)}|${shown}|${info ? info.name : ''}|${applying}|${setNote}` };
   }
 
   /** How many labelled boxes of this frame the filters of the workbench (GT switch, classes, statuses, range, search) keep out of the views. */
@@ -592,14 +733,14 @@ export function createSensorState(env) {
         rows.length > known ? h('span', { class: 'ss-key ss-key-static' }, swatch(UNKNOWN_COLOR[th], true), 'unknown', h('b', null, String(rows.length - known))) : null);
     }
     const chosen = st.filters.facets[m.id] || '';
-    const cams = m.id === 'visibility' ? judged() : [];
+    const cams = m.id === 'visibility' ? judged() : [], ofs = m.id === 'visibility' ? ofText(setInfo, cams) : '';
     const entries = legendOf(m, rows);
-    return h('span', { class: 'ss-legend', role: 'group', 'data-k': `cats:${entries.map((e) => e.id)}:${cams.join()}`, 'aria-label': `Legend: ${m.label}. Click an entry to show only these objects.` }, entries.map((e) => {
+    return h('span', { class: 'ss-legend', role: 'group', 'data-k': `cats:${entries.map((e) => e.id)}:${ofs}`, 'aria-label': `Legend: ${m.label}. Click an entry to show only these objects.` }, entries.map((e) => {
       const color = e.cat ? PALETTE[th][e.cat.color] : UNKNOWN_COLOR[th];
       return h('button', { class: `ss-key${chosen && chosen !== e.id ? ' off' : ''}${chosen === e.id ? ' on' : ''}${e.count ? '' : ' none'}`, type: 'button', 'aria-pressed': String(chosen === e.id),
         title: `${e.count} in this frame. Click: show only these${e.id === UNKNOWN_ID ? ' (the store could not know the value)' : ''}`, onclick: () => toggleFacet(e.id) },
       swatch(color, !!(e.cat ? e.cat.dash : true)), e.label, h('b', null, String(e.count)));
-    }), cams.length ? h('span', { class: 'dim ss-judged', title: `The stored visibility was judged for ${cams.join(', ')} only, whichever camera is on the stage.` }, `of ${cams.map((c) => String(c).replace(/_/g, ' ')).join(', ')}`) : null);
+    }), ofs ? h('span', { class: 'dim ss-judged', title: setInfo ? `Seen with the sensor set ${setInfo.name}: ${contentOf(setInfo)}.` : `The stored visibility was judged for ${cams.join(', ')} only, whichever camera is on the stage.` }, ofs) : null);
   }
 
   /** @param {string} color @param {boolean} dashed */

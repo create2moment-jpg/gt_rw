@@ -38,6 +38,19 @@ def _clean(v: Any) -> Any:
     return str(v)
 
 
+def _lane_count(meta_json: Any) -> int | None:
+    """The one lane count that all frames of a recording agree on, in the text of its meta; None otherwise."""
+    import json
+    try:
+        doc = json.loads(meta_json) if isinstance(meta_json, str) else None
+        counts = doc["map"]["road_lane_count"] if isinstance(doc, dict) else None
+    except (ValueError, KeyError, TypeError):
+        return None
+    if not isinstance(counts, list) or not counts or any(isinstance(c, bool) or not isinstance(c, int) or c < 1 for c in counts):
+        return None
+    return counts[0] if len(set(counts)) == 1 else None
+
+
 class StateReader:
     def __init__(self, version: Version) -> None:
         import duckdb
@@ -160,7 +173,7 @@ class StateReader:
 
     # ------------------------------------------------------------------------------------------------ recordings
     def recordings(self) -> dict[str, Any]:
-        rec = next((g for g in self.v.groups.values() if g.level == "recording" and g.key == "recording_key"), None)
+        rec = next((g for g in self.v.groups.values() if g.level == "recording" and g.key == "recording_key" and g.name != "recording_sensors"), None)   # that one lists the sensors, not the recording
         frame = self._frame_group()
         info: dict[str, dict[str, Any]] = {}
         keys = sorted({*self.base.files, *(rec.files if rec else {}), *(frame.files if frame else {})} - {""})
@@ -185,6 +198,22 @@ class StateReader:
             if "frame_time_ns" in g.columns and g.key == "frame_key" and g.key in g.columns:
                 return g
         return None
+
+    def lane_count(self, recording_key: str) -> int | None:
+        """Number of lanes of the road of a recording as its map says (``map.road_lane_count`` of the recording's meta), only when every
+        frame says the same; None when the store has no meta, a frame has none, or they differ. Nothing is stored or changed."""
+        g = next((x for x in self.v.groups.values() if x.level == "recording" and "meta_json" in x.columns and x.key == "recording_key"), None)
+        if g is None:
+            return None
+        files = self._files(g, recording_key)
+        if not files:
+            return None
+        cur = self.con.cursor()
+        try:
+            row = cur.execute("SELECT meta_json FROM read_parquet(?, union_by_name = true) WHERE recording_key = ? LIMIT 1", [files, recording_key]).fetchone()
+        finally:
+            cur.close()
+        return _lane_count(row[0] if row else None)
 
     def frame(self, recording_key: str, frame_key: str) -> dict[str, Any]:
         g = self._frame_group()

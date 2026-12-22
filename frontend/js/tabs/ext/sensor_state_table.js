@@ -20,6 +20,11 @@ const COLUMNS = [
   { name: 'radar_points' }, { name: 'lidar_points' }, { name: 'in_ego_path', mode: 'in_path' },
 ];
 
+/** The line next to the scope: all recordings is always as built, so say so while a set is chosen. @param {string} scope @param {string} [set] */
+export function scopeNote(scope, set) {
+  return scope === 'all' && set ? 'values as built; for a sensor set use Query & Cohorts' : '';
+}
+
 export class ObjectTable {
   /**
    * @param {HTMLElement} host
@@ -64,7 +69,7 @@ export class ObjectTable {
     const e = this.o.env();
     if (!e.facts || !e.link) return;
     const filters = activeFilters(this.o.st.filters, this.o.modes());
-    const sig = JSON.stringify([this.ts.scope, filters, this.ts.sort, this.ts.dir, this.ts.scope === 'all' ? '' : e.link.recording_key, this.ts.scope === 'frame' && e.cur ? e.cur.at : '']);
+    const sig = JSON.stringify([this.ts.scope === 'all' ? '' : e.sensorSet || '', this.ts.scope, filters, this.ts.sort, this.ts.dir, this.ts.scope === 'all' ? '' : e.link.recording_key, this.ts.scope === 'frame' && e.cur ? e.cur.at : '']);
     if (sig !== this.sig) { this.offset = 0; this.cursor = -1; }
     const changed = sig !== this.sig;
     this.sig = sig;
@@ -98,7 +103,7 @@ export class ObjectTable {
     this.error = '';
     const cols = [...new Set([...this.columns().map((c) => c.name), 'lane_rel', 'path_beyond_m'])].filter((c) => this.o.env().cols.columns.some((/** @type {any} */ x) => x.name === c));
     try {
-      const d = await this.o.api.rows(rowsQuery({ cols, filters, sort: this.ts.sort, dir: this.ts.dir, offset: this.offset }), ctl.signal);
+      const d = await this.o.api.rows(rowsQuery({ cols, filters, sort: this.ts.sort, dir: this.ts.dir, offset: this.offset }), ctl.signal)      // all recordings: never a sensor set, the values are as built;
       if (ctl.signal.aborted) return;
       this.rows = d.rows.map((/** @type {any[]} */ r) => rowObject(d.columns, r));
       this.total = d.total;
@@ -142,14 +147,15 @@ export class ObjectTable {
     const kids = [
       segmented([{ value: 'frame', label: 'This frame' }, { value: 'recording', label: 'This recording' }, { value: 'all', label: 'All recordings', title: 'Every recording of the store, with the same filters' }], this.ts.scope,
         (v) => { this.ts.scope = v; this.rows = []; this.shown = ''; this.render(); }, 'Objects of'),
+      scopeNote(this.ts.scope, e.sensorSet) ? h('span', { class: 'dim ss-scopenote', role: 'status' }, scopeNote(this.ts.scope, e.sensorSet)) : null,
       h('span', { class: 'spacer' }), this.pages,
       h('button', { class: 'btn btn-icon', type: 'button', title: 'Close the table (key o)', 'aria-label': 'Close the table', onclick: () => this.o.close() }, '✕'),
       h('span', { class: 'ss-filters' }, facet('class', 'any class', classes.map((c) => ({ value: c, label: c }))),
         MODES.filter((m) => modes.includes(m)).map((m) => facet(m.id, m.label.toLowerCase(), [...(m.cats || []).filter((c) => !c.legacy || e.facts.rows.some((/** @type {Row} */ r) => m.cat && m.cat(r) === c.id)).map((c) => ({ value: c.id, label: c.label })), { value: UNKNOWN_ID, label: 'unknown' }])), range, num('min'), num('max'))];
     this.renderPages();
     // the elements stay while the options of the menus are the same (the header is drawn again on every frame step): an open menu and the focus survive
-    const sig = [this.ts.scope, ...kids.flatMap((k) => Array.from(k.querySelectorAll ? k.querySelectorAll('select') : [])).map((x) => Array.from(/** @type {HTMLSelectElement} */ (x).options).map((o) => o.value).join(','))].join('|');
-    patchRegion(this.head, kids, sig);
+    const sig = [this.ts.scope, scopeNote(this.ts.scope, e.sensorSet), ...kids.filter(Boolean).flatMap((k) => Array.from(k.querySelectorAll ? k.querySelectorAll('select') : [])).map((x) => Array.from(/** @type {HTMLSelectElement} */ (x).options).map((o) => o.value).join(','))].join('|');
+    patchRegion(this.head, kids.filter(Boolean), sig);
     this.pages = /** @type {HTMLElement} */ (this.head.querySelector('.ss-pages'));
   }
 

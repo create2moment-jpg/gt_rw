@@ -11,11 +11,11 @@ from typing import Any
 
 from ..api.errors import BadRequest
 from . import metrics_cli as CLI
-from .catalog import _stamp
+from .catalog import set_stamp
 from .metrics import Request, client_of
 from .settings import value
 
-FIELDS = {"text", "runs", "kind", "score", "distance", "label_kind", "list", "client"}
+FIELDS = {"text", "runs", "kind", "score", "distance", "label_kind", "list", "sensor_set", "client"}
 KINDS = ("misses", "false", "both")
 _LIST = re.compile(r"^[a-z_]{1,40}$")
 
@@ -26,7 +26,7 @@ class WhyRequest:
         if extra:
             raise BadRequest(f"unknown field {sorted(extra)[0]!r}")
         self.client = client_of(doc)
-        base = Request({k: doc[k] for k in ("text", "runs", "score", "distance", "label_kind", "client") if k in doc}, root)
+        base = Request({k: doc[k] for k in ("text", "runs", "score", "distance", "label_kind", "sensor_set", "client") if k in doc}, root)
         if base.select:
             raise BadRequest("a complete SELECT is a table, not a selection: use a condition")
         self.base = base
@@ -42,7 +42,7 @@ class WhyRequest:
         return self.base.rows
 
     def key(self, root: Path) -> tuple:
-        return ("why", str(root), _stamp(root), tuple(self.base.runs), self.base.text, self.base.score, self.base.distance, self.base.kind, self.kind, self.list)
+        return ("why", str(root), set_stamp(root), tuple(self.base.runs), self.base.text, self.base.score, self.base.distance, self.base.kind, self.base.sensor_set, self.kind, self.list)
 
     def args(self, root: Path) -> list[str]:
         from .metrics_text import condition_parts
@@ -54,6 +54,8 @@ class WhyRequest:
         a += [f"--where={p}" for p in (condition_parts(b.text) if b.text else [])]                  # one argument each: a text that starts with "-" is no option
         if b.kind:
             a.append(f"--label-kind={b.kind}")
+        if b.sensor_set:
+            a.append(f"--sensor-set={b.sensor_set}")
         if self.list:
             a.append(f"--list={self.list}")
         return a

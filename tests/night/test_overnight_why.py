@@ -79,3 +79,30 @@ def test_the_step_reads_the_weak_spots_of_the_night_and_skips_a_model_without_a_
     (tmp_path / "ss_weakspots_m.json").write_text(json.dumps({"result": WEAK}), encoding="utf-8")
     night.why_step(n, [{"run_name": "m", "run_id": "r"}, {"run_name": "none"}])
     assert (len(n.calls) == 1 and (tmp_path / "store" / "export" / "m" / "why.csv").is_file()) or (tmp_path / "store" / "export" / "why.csv").is_file()
+
+
+def test_the_files_of_the_night_name_the_sensor_set_and_its_notes(tmp_path):
+    used = {"name": "all", "source": "default", "cameras": "all", "radars": [1, 2], "lidar": True, "notes": ["config name 'x' is in no rule"]}
+    night.write_weakspots(tmp_path / "weakspots.txt", {**WEAK, "sensor_set": used})
+    text = (tmp_path / "weakspots.txt").read_text(encoding="utf-8")
+    assert "sensor set: all (default): cameras all; radars 1, 2; lidar" in text and "note: config name 'x' is in no rule" in text
+
+    n, plain = Stub(tmp_path), Stub(tmp_path).ss
+
+    def named(name: str, args: list[str], *, timeout_s: int = 0):
+        _, doc = plain(name, args, timeout_s=timeout_s)
+        assert doc is not None
+        return 0, {"result": {**doc["result"], "sensor_set": used}}
+    n.ss = named
+    night.write_why(n, {"run_name": "m", "run_id": "r"}, WEAK, tmp_path / "why.csv")
+    assert {r["sensor_set"] for r in csv.DictReader((tmp_path / "why.csv").open(encoding="utf-8"))} == {"all"}
+
+
+def test_an_unknown_front_camera_points_to_the_sensor_set_of_the_model(tmp_path):
+    folder = tmp_path / "store" / "datasets" / "d"
+    folder.mkdir(parents=True)
+    (folder / "manifest.json").write_text(json.dumps({"created_utc": "1", "files": {"object_camera": {"unknown_share": {"cameras_in_view": 1}}}}), encoding="utf-8")
+    n = Stub(tmp_path)
+    n.s = SimpleNamespace(store=str(tmp_path / "store"), cameras="fc1")
+    night.warn_if_no_camera(n)
+    assert len(n.said) == 1 and "sets assign" in n.said[0] and "Set NIGHT_CAMERAS" not in n.said[0]

@@ -53,8 +53,9 @@ export class SensorStateApi {
   recordings(/** @type {string} */ version, /** @type {AbortSignal} */ signal) { return this.get('recordings', { version }, signal); }
   columns(/** @type {string} */ version, /** @type {AbortSignal} */ signal) { return this.get('columns', { version }, signal); }
   rows(/** @type {Array<[string, string]>} */ query, /** @type {AbortSignal} */ signal) { return this.get('rows', query, signal); }
-  object(/** @type {string} */ version, /** @type {string} */ key, /** @type {string} */ recording, /** @type {AbortSignal} */ signal) {
-    return this.get('object', { version, object_key: key, recording_key: recording }, signal);
+  /** @param {string} version @param {string} key @param {string} recording @param {AbortSignal} signal @param {string} [sensorSet] the facts as this sensor set sees them ('' = as stored) */
+  object(version, key, recording, signal, sensorSet = '') {
+    return this.get('object', { version, object_key: key, recording_key: recording, sensor_set: sensorSet }, signal);
   }
   /** Save the folders and switches (the backend validates them). @param {Record<string, any>} values */
   async saveSettings(values) {

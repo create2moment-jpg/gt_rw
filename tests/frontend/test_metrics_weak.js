@@ -73,7 +73,8 @@ export async function register(base) {
     });
     it('the request has the two runs only when a second one is chosen, and the summary says when it is only a hint', () => {
       expect(L.requestOf({ a: 'm1', b: '', kind: '', score: null, distance: 2 }, 10, 'c').runs).toEqual(['m1']);
-      expect(L.requestOf({ a: 'm1', b: 'm2', kind: 'auto', score: 0.4, distance: 2 }, 10, 'c')).toEqual({ runs: ['m1', 'm2'], kind: 'both', top: 10, label_kind: 'auto', score: 0.4, distance: 2, client: 'c' });
+      expect(L.requestOf({ a: 'm1', b: 'm2', kind: 'auto', score: 0.4, distance: 2 }, 10, 'c')).toEqual({ runs: ['m1', 'm2'], kind: 'both', top: 10, label_kind: 'auto', score: 0.4, distance: 2, sensor_set: '', client: 'c' });
+      expect(L.requestOf({ a: 'm1', b: '', kind: '', score: null, distance: 2, set: '1v5r' }, 10, 'c').sensor_set).toBe('1v5r');
       expect(L.summaryText(answer())).toContain('ranked on 20, confirmed on the other 20');
       expect(L.summaryText(answer({ data: { ...answer().data, hint_only: true, recordings: 2 } }))).toContain('only a hint');
     });

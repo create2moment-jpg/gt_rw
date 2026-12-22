@@ -5,7 +5,7 @@ import bisect
 import threading
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from ..api.errors import BadRequest, NotFound
 from ..guard.singleflight import SingleFlight
@@ -13,8 +13,9 @@ from . import catalog as C
 from . import query as Q
 from . import runs as RUNS
 from . import scene as S
+from .masked import MaskedViews
 from .settings import value
-from .state import EGO, StateReader
+from .state import EGO, StateReader, _clean
 
 BUILD_HELP = ("Build a store with the module's command line: python -m sensor_state build --reader NAME --data <dataset folder> "
               "--out <store folder> (then python -m sensor_state list --store <store folder> --json shows the versions). "
@@ -44,6 +45,7 @@ class View:
         self._versions = C.VersionCache()
         self._readers: OrderedDict[tuple[str, str], StateReader] = OrderedDict()
         self._frames: OrderedDict[tuple[str, str, str], dict[str, Any]] = OrderedDict()
+        self._masked = MaskedViews()
 
     # ------------------------------------------------------------------------------------------------ folders
     def store_root(self) -> Path:
@@ -132,6 +134,7 @@ class View:
         offset, limit = Q.page(_q(q, "offset"), _q(q, "limit"))
         out = r.rows(cols, filters, _q(q, "sort") or None, _q(q, "dir") or None, offset, limit)
         out["version"] = r.v.id
+        self._mask_table(out, r, q)
         return out
 
     def values(self, q: dict) -> dict[str, Any]:
@@ -142,6 +145,13 @@ class View:
         r = self.reader(_q(q, "version") or None)
         rk, fk = self._keys(q)
         out = {"version": r.v.id, "recording_key": rk, "frame_key": fk, **self._frame(r, rk, fk), **r.frame_facts(rk, fk)}
+        if _q(q, "sensor_set"):
+            cols = out["columns"]
+            objects: list[dict[str, Any]] = cast("list[dict[str, Any]]", out["objects"])
+            table: dict[str, Any] = {"columns": cols, "rows": [[o.get(c) for c in cols] for o in objects]}
+            self._mask_table(table, r, q)
+            out["objects"] = [dict(zip(cols, row, strict=True)) for row in table["rows"]]
+            out["sensor_set"] = table.get("sensor_set")
         return out
 
     def bundle(self, q: dict) -> dict[str, Any]:
@@ -151,6 +161,7 @@ class View:
             raise BadRequest("recording_key is required")
         out = r.recording_bundle(rk, [c for c in _q(q, "cols").split(",") if c])
         out["version"] = r.v.id
+        self._mask_table(out, r, q)
         return out
 
     def lookup(self, q: dict) -> dict[str, Any]:
@@ -174,7 +185,56 @@ class View:
             raise BadRequest("object_key is required")
         out = r.object_detail(key, _q(q, "recording_key") or None)
         out["version"] = r.v.id
+        if _q(q, "sensor_set"):
+            self._apply_set(out, r, _q(q, "sensor_set"), _q(q, "run_id"))
         return out
+
+    def _mask_table(self, out: dict[str, Any], r: StateReader, q: dict) -> None:
+        """Replace, in a table answer (columns, rows), the columns the sensor set changes by the values of the sensor view of each recording in it,
+        so that colours, legend, table and card read one set. Adds ``sensor_set``. Nothing happens without ``sensor_set`` in the request."""
+        name = _q(q, "sensor_set")
+        if not name:
+            return
+        cols = out["columns"]
+        if "object_key" not in cols or "recording_key" not in cols:
+            raise BadRequest("a table under a sensor set needs object_key and recording_key")
+        ik, rk = cols.index("object_key"), cols.index("recording_key")
+        info: dict[str, Any] = {}
+        views: dict[str, dict[str, dict[str, Any]]] = {}
+        for rec in sorted({row[rk] for row in out["rows"] if row[rk]}):
+            prepared = self._masked.get(self.store_root(), r.v.id, str(rec), name, _q(q, "run_id"))
+            info = prepared.info
+            views[rec] = prepared.all_rows()
+        for row in out["rows"]:
+            m = views.get(row[rk], {}).get(row[ik])
+            if m is not None:
+                for i, c in enumerate(cols):
+                    if c in m and c != "object_key":
+                        row[i] = _clean(m[c])
+        out["sensor_set"] = info
+
+    def _apply_set(self, out: dict[str, Any], r: StateReader, name: str, run_id: str) -> None:
+        """The facts of the object as the set sees them, and one line per sensor. The values of the columns the set changes replace the stored ones
+        (``masked``); ``changed`` says which differ from the totals as built. Every other value stays as stored."""
+        prepared = self._masked.get(self.store_root(), r.v.id, str(out.get("recording_key") or ""), name, run_id)
+        row = prepared.row(out["object_key"])
+        if row is None:
+            raise NotFound("this object has no row in the sensor view of its recording")
+        masked = {k: _clean(v) for k, v in row.items() if k != "object_key"}
+        for g in out["groups"]:
+            for f in g["facts"]:
+                if f["name"] not in masked:
+                    continue
+                new = masked[f["name"]]
+                f["masked"], f["changed"] = True, new != f["value"]
+                f["value"], f["unknown"] = new, new is None
+                f.pop("reason", None)
+            status = next((f for f in g["facts"] if f["name"].endswith("_status") and f.get("masked") and f["value"] not in (None, "ok")), None)
+            for f in g["facts"]:
+                if f.get("masked") and f["unknown"]:
+                    f["reason"] = f"{status['name']} is {status['value']}" if status else "not known under this set"
+        out["sensor"] = {"set": prepared.info, "lines": [{k: _clean(v) for k, v in ln.items() if k != "object_key"} for ln in prepared.sensor_lines(out["object_key"])],
+                         "has_lines": prepared.lines}
 
     def _frame(self, r: StateReader, recording_key: str, frame_key: str) -> dict[str, Any]:
         k = (r.v.id, recording_key, frame_key)
@@ -225,7 +285,8 @@ class View:
                                "offset_ms": round((times[i] - t) / 1e6, 3)})
         path = next((g.params for g in r.v.groups.values() if "lane_rel" in g.columns), {})
         out.update(ok=bool(frames), recording_key=key, frames=frames, ego=[{k: x.get(k) for k in ("frame_index", "frame_time_ns", *EGO)} for x in rows],
-                   lane={"width_m": path.get("lane_width_m"), "max_lanes": path.get("max_lanes"), "extend": _extension(path)})
+                   lane={"width_m": path.get("lane_width_m"), "max_lanes": path.get("max_lanes"), "extend": _extension(path),
+                         "count": r.lane_count(key)})
         if not frames:
             out["reason"] = f"The recording is in the store, but no frame of this run is within {LINK_MS} ms of a stored frame."
         return out

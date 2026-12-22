@@ -12,11 +12,12 @@ from typing import Any
 from ..api.errors import BadRequest
 from . import metrics_cli as CLI
 from . import results as R
-from .catalog import _stamp
+from . import sets as SETS
+from .catalog import set_stamp
 from .metrics import NoResults, client_of
 from .settings import value
 
-FIELDS = {"runs", "kind", "top", "label_kind", "score", "distance", "client"}
+FIELDS = {"runs", "kind", "top", "label_kind", "score", "distance", "sensor_set", "client"}
 KINDS = ("misses", "false", "both")
 
 
@@ -50,12 +51,13 @@ class WeakRequest:
         if isinstance(dist, bool) or not isinstance(dist, int | float) or not 0.05 <= dist <= 100:
             raise BadRequest("distance is a number from 0.05 to 100")
         self.distance = float(dist)
+        self.sensor_set = SETS.check_name(doc["sensor_set"]) if doc.get("sensor_set") else ""
         self.label_kind = doc.get("label_kind") or ""
         if not isinstance(self.label_kind, str) or not re.fullmatch(r"[A-Za-z0-9_ -]{0,40}", self.label_kind):
             raise BadRequest("label_kind: not a kind of label")
 
     def key(self, root: Path) -> tuple:
-        return ("weak", str(root), _stamp(root), tuple(self.runs), self.kind, self.top, self.score, self.distance, self.label_kind)
+        return ("weak", str(root), set_stamp(root), tuple(self.runs), self.kind, self.top, self.score, self.distance, self.label_kind, self.sensor_set)
 
     def args(self, root: Path) -> list[str]:
         a = [f"--store={root}", *(f"--run={r}" for r in self.runs), f"--kind={self.kind}", f"--top={self.top}", f"--distance={self.distance!r}", "--json"]
@@ -63,6 +65,8 @@ class WeakRequest:
             a.append(f"--score={float(self.score)!r}")
         if self.label_kind:
             a.append(f"--label-kind={self.label_kind}")
+        if self.sensor_set:
+            a.append(f"--sensor-set={self.sensor_set}")
         return a
 
 

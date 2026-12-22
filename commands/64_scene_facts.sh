@@ -1,8 +1,8 @@
 #!/usr/bin/env sh
 # NO checkpoint, NO torch, NO GPU: the SCENE FACTS of a local Loomy dataset (road type, motion, path, radar, lidar, camera facts of
 # every object and frame) into a sensor state store. Scene facts depend on the data only (docs/architecture/STORAGE.md section 2).
-# Which sensors a model has is chosen when asking (docs/architecture/SENSOR_SETS.md); until then "the camera sees it" counts the front
-# camera: NIGHT_CAMERAS (default fc1), the same value the night uses, so both give the same facts.
+# Which sensors a model has is chosen when asking (docs/architecture/SENSOR_SETS.md). NIGHT_CAMERAS (default
+# fc1) only says which cameras the as-built totals count; it is the value the night uses too, so both give the same facts.
 # Calling it again continues and computes only what is missing; Ctrl-C is safe. Never writes into the dataset; sends nothing.
 # A later night (63_overnight.sh) with the same data, store, split, name and version finds these facts and computes none again.
 #   FACTS_MODE=check sh commands/64_scene_facts.sh   only the checks, the plan and what is already there (writes nothing)

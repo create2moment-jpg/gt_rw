@@ -27,6 +27,11 @@ process or writes a file:
   POST metrics/weakspots      {runs: [match set, match set?], kind, top, label_kind, score, distance, client} -> {answer, seconds, cached, synthetic}: the weak spot finder
   POST metrics/why            {text, runs: [match set, match set?], kind, score, distance, label_kind, list, client} -> {answer, seconds, cached, synthetic}: why objects are missed and boxes are false, by cause
   POST metrics/cancel         {client}: stops the calculation of this browser tab
+  metrics/sets                the sensor sets, the set of every run and where it came from (the module's command ``sets list``), and whether the
+                              store holds the part tables (``parts`` False: an old store, every answer is "as built")
+  POST metrics/sets/assign    {run_id, set}: the run uses this set from now on (an entry of the store's catalog; the run does not change); the answer is
+                              the new list. Same guards and the same writer lock as match and import.
+  POST metrics/run, weakspots, why also take ``sensor_set`` (a name; empty = the set of the run itself)
 """
 from __future__ import annotations
 
@@ -36,6 +41,7 @@ import threading
 from ..api.errors import BadRequest, NotFound
 from ..sensor_state_view import metrics as M
 from ..sensor_state_view import service as SV
+from ..sensor_state_view import sets as SETS
 from ..sensor_state_view.metrics_run import Busy
 from ._origin import launch_gate, require_json, strict_guard
 
@@ -76,6 +82,22 @@ def _match_again(app, m: M.Metrics, doc: dict) -> dict:
         if job is not None and job.state()["state"] == "running":
             raise Busy("Results are being added to the store right now; wait for that or stop it first.")
         return m.match_again(doc)
+
+
+def _sets(app) -> SETS.Sets:
+    st = app.ext_state.setdefault(NAME, {})
+    return st.get("sets") or st.setdefault("sets", SETS.Sets())
+
+
+def _assign(app, m: M.Metrics, doc: dict) -> dict:
+    """Change the set of a run. Writes one catalog entry, so it takes the writer lock and waits for neither a match nor an import."""
+    with store_writer(app):
+        job = app.ext_state.get("result_layers", {}).get("import")
+        if job is not None and job.state()["state"] == "running":
+            raise Busy("Results are being added to the store right now; wait for that or stop it first.")
+        if m.match.state()["state"] == "running":
+            raise Busy("A matching is running right now; wait for it or stop it first.")
+        return _sets(app).assign(m._root(), doc)
 
 
 def _view(app) -> SV.View:
@@ -139,6 +161,8 @@ def _metrics_get(app, parts: list[str], query: dict):
         return M.queries()
     if parts == ["match"]:
         return m.match.state()
+    if parts == ["sets"]:
+        return _sets(app).listing(m._root())
     if parts == ["box"]:
         return m.box(*(_first(query, k) or "" for k in ("run_id", "recording_key", "prediction_key")))
     raise NotFound(f"no sensor_state route GET /metrics/{'/'.join(parts)}")
@@ -154,7 +178,7 @@ def _metrics_post(app, parts: list[str], body: bytes | None):
         raise BadRequest("the request must be a JSON object")
     m = _metrics(app)
     fn = {"run": m.run, "columns": m.columns, "weakspots": m.weakspots, "why": m.why, "cancel": m.cancel, "queries": M.save_query, "match": lambda doc: _match_again(app, m, doc),
-          "match/cancel": lambda _doc: m.match.cancel()}.get("/".join(parts))
+          "match/cancel": lambda _doc: m.match.cancel(), "sets/assign": lambda doc: _assign(app, m, doc)}.get("/".join(parts))
     if fn is None:
         raise NotFound(f"no sensor_state route POST /metrics/{'/'.join(parts)}")
     return fn(doc)

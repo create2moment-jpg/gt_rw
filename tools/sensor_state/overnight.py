@@ -70,7 +70,7 @@ class Settings:
     reader: str = "loomy"
     profile: str = "loomy"
     groups: list[str] = field(default_factory=list)  # fact groups to build (the engine adds what they need); empty = all (the night always builds all)
-    cameras: str = "fc1"  # cameras of the model: only these count as "the camera sees it". Comma separated; "all" = every calibrated camera
+    cameras: str = "fc1"  # cameras the as-built totals count (answers use the sensor set of the run instead). Comma separated; "all" = every calibrated camera
     ss_python: str = sys.executable
     eval_python: str = ""
     eval_pythonpath: str = ""
@@ -634,7 +634,7 @@ def build_facts(n: Night, hashes: list[str], workers: str) -> int:
 
 
 def warn_if_no_camera(n: Night) -> None:
-    """A camera name the data does not have leaves every camera fact empty: said aloud, because "why missed" then cannot tell seen from unseen."""
+    """A camera name the data does not have leaves the as-built camera totals empty: said aloud. The answers use the run's sensor set, not these."""
     docs = []
     for f in Path(n.s.store).glob("datasets/*/manifest.json"):
         with contextlib.suppress(OSError, ValueError):
@@ -644,8 +644,8 @@ def warn_if_no_camera(n: Night) -> None:
     newest = max(docs, key=lambda m: str(m.get("created_utc", "")))
     share = ((newest.get("files") or {}).get("object_camera") or {}).get("unknown_share") or {}
     if isinstance(share, dict) and share.get("cameras_in_view") == 1:
-        n.say(f"no object has camera facts: the data has no calibrated camera named '{n.s.cameras}'. Set NIGHT_CAMERAS to the front camera's name "
-              "(or 'all') and build the facts again", warn=True)
+        n.say(f"the as-built camera totals are empty: the data has no calibrated camera named '{n.s.cameras}' (NIGHT_CAMERAS). The answers do not use them, they use "
+              "the sensor set of each run. If that set names the same camera, give the run a set with the right name: python -m sensor_state sets assign", warn=True)
 
 
 def facts_workers(s: Settings) -> str:
@@ -769,10 +769,12 @@ def compact_and_export(n: Night, models: list[dict[str, Any]]) -> dict[str, Any]
                 n.say(f"weak spots of {mdl['run_name']} failed (exit {rc}); the rest is not affected", warn=True)
             else:
                 write_weakspots(target / "weakspots.txt", doc.get("result", {}))
+                for line in sensor_set_text(doc.get("result", {})):
+                    n.say(f"{mdl['run_name']}: {line.strip()}")
     return out
 
 
-WHY_COLUMNS = ("scope", "name", "condition", "kind", "total", "cause", "area", "n", "share", "share_all_same_class", "ratio", "recordings", "next")
+WHY_COLUMNS = ("scope", "name", "condition", "kind", "total", "cause", "area", "n", "share", "share_all_same_class", "ratio", "recordings", "next", "sensor_set")
 WHY_TOP = 10        # weak spots per kind that get their causes
 WHY_BUDGET_S = 1800  # the whole step, one process per model: after this it is stopped and the night is still complete
 
@@ -791,6 +793,16 @@ def why_rows(scope: str, name: str, condition: str, answer: dict[str, Any]) -> l
 def export_target(n: Night, models: list[dict[str, Any]], mdl: dict[str, Any]) -> Path:
     export_root = Path(n.s.store) / "export"
     return export_root / mdl["run_name"] if len(models) > 1 or n.s.run_name != Settings.run_name else export_root
+
+
+def sensor_set_text(res: dict[str, Any]) -> list[str]:
+    """Which sensor set an answer of the module used and its notes, in lines (nothing for an answer without the field)."""
+    d = res.get("sensor_set") or {}
+    if not d:
+        return []
+    show = lambda v: v if isinstance(v, str) else ", ".join(str(x) for x in v or [])  # noqa: E731
+    return [f"sensor set: {d.get('name')} ({str(d.get('source', '')).replace('_', ' ')}): cameras {show(d.get('cameras'))}; radars {show(d.get('radars'))}; "
+            f"{'lidar' if d.get('lidar') else 'no lidar'}", *(f"  note: {x}" for x in d.get("notes") or [])]
 
 
 def write_why(n: Night, mdl: dict[str, Any], weak: dict[str, Any], path: Path) -> None:
@@ -819,7 +831,7 @@ def write_why(n: Night, mdl: dict[str, Any], weak: dict[str, Any], path: Path) -
         with path.open("w", encoding="utf-8", newline="") as f:
             w = csv.DictWriter(f, fieldnames=WHY_COLUMNS)
             w.writeheader()
-            w.writerows(rows)
+            w.writerows({**r, "sensor_set": (res.get("sensor_set") or {}).get("name", "")} for r in rows)
     except Exception as err:                                           # a night is never lost to a table of reasons
         n.say(f"why of {mdl['run_name']} failed ({type(err).__name__}: {err}); the rest is not affected", warn=True)
 
@@ -839,7 +851,7 @@ def why_step(n: Night, models: list[dict[str, Any]]) -> None:
 
 def write_weakspots(path: Path, res: dict[str, Any]) -> None:
     """The ranked list in words; the same list with a click to the objects is in the tab Query & Cohorts, "Weak spots"."""
-    lines = ["WEAK SPOTS: situations that cost the most, compared with similar objects (cost = misses or false boxes above them)", ""]
+    lines = ["WEAK SPOTS: situations that cost the most, compared with similar objects (cost = misses or false boxes above them)", *sensor_set_text(res), ""]
     for kind, head in (("misses", "MISSED OBJECTS"), ("false", "FALSE BOXES")):
         rows = (res.get(kind) or {}).get("rows") or []
         lines += [head] + ([] if rows else ["  nothing to list"])

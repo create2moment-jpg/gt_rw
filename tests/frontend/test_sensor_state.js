@@ -15,6 +15,8 @@ export async function register(base) {
   const A = await import(base + 'js/tabs/ext/sensor_state_api.js');
   const M = await import(base + 'js/tabs/ext/sensor_state_model.js');
   const F = await import(base + 'js/tabs/ext/sensor_state_facts.js');
+  const LN = await import(base + 'js/tabs/ext/sensor_state_lanes.js');
+  const LD = await import(base + 'js/tabs/ext/sensor_state_lanes_draw.js');
   const D = await import(base + 'js/components/ext/boxDraw.js');
   const PB = await import(base + 'js/core/playback.js');
 
@@ -249,6 +251,157 @@ export async function register(base) {
       expect(b.left.every((/** @type {number[]} */ l, /** @type {number} */ i) => Math.abs(Math.hypot(l[0] - b.right[i][0], l[1] - b.right[i][1]) - 3.5) < 1e-6)).toBe(true);
       expect(M.pathInFrame([{ ego_x_m: null, ego_y_m: null, ego_yaw_deg: null }], 0)).toBe(null);
       expect(M.band([[0, 0], [0, 0]], 1).mid.length).toBe(0);
+    });
+  });
+
+  describe('estimated lanes beside our path', () => {
+    const W = 3.5;
+    /** poses on a circle of radius R (left turn positive, negative = right) after a straight start, one per metre */
+    const arc = (/** @type {number} */ R, /** @type {number} */ len, /** @type {number} */ lead = 0) => {
+      /** @type {any[]} */ const out = [];
+      for (let s = -lead; s <= len; s += 1) {
+        if (s <= 0) { out.push({ ego_x_m: s, ego_y_m: 0, ego_yaw_deg: 0 }); continue; }
+        const th = s / R;
+        out.push({ ego_x_m: Math.abs(R) * Math.sin(Math.abs(th)), ego_y_m: R * (1 - Math.cos(th)), ego_yaw_deg: (th * 180) / Math.PI });
+      }
+      return out;
+    };
+    const line = (/** @type {number} */ n) => Array.from({ length: n + 1 }, (_, i) => ({ ego_x_m: i, ego_y_m: 0, ego_yaw_deg: 0 }));
+    const all = (/** @type {any} */ sheet, /** @type {number} */ at, /** @type {1 | -1} */ side, /** @type {number} */ j) => {
+      const win = LN.frameWindow(sheet, at);
+      return LN.borderRuns(sheet, side, j, win);
+    };
+
+    it('on a straight road the borders lie a lane width apart, on both sides, and as far as we drove', () => {
+      const sh = LN.laneSheet(line(100), null, W, 3), at = 10;
+      for (const [side, j, y] of [[1, 1, 5.25], [-1, 1, -5.25], [1, 2, 8.75], [-1, 3, -12.25], [1, 0, 1.75]]) {
+        const runs = all(sh, at, side, j);
+        expect(runs.length).toBe(1);
+        expect(runs[0].ext).toBe(false);
+        expect(runs[0].points.every((/** @type {number[]} */ p) => Math.abs(p[1] - y) < 1e-6)).toBe(true);
+      }
+      const r = all(sh, at, 1, 1)[0].points;
+      expect(Math.round(r[0][0])).toBe(-10);                                                  // behind: only back to where the recording starts
+      expect(Math.round(r[r.length - 1][0])).toBe(90);                                         // ahead: to where the recording ends, never past it
+    });
+    it('only so far ahead and behind as the views show', () => {
+      const sh = LN.laneSheet(line(400), null, W, 1), r = all(sh, 200, 1, 1)[0].points;
+      expect(Math.round(r[r.length - 1][0])).toBe(LN.AHEAD_M);
+      expect(Math.round(r[0][0])).toBe(-LN.BEHIND_M);
+    });
+    it('in a gentle left curve (a highway, radius 500 m) the borders bend with the path: concentric circles', () => {
+      const sh = LN.laneSheet(arc(500, 300), null, W, 3), R = 500;
+      for (const [side, j, d] of [[1, 1, -5.25], [1, 3, -12.25], [-1, 1, 5.25], [-1, 2, 8.75]]) {
+        const pts = all(sh, 0, side, j).flatMap((/** @type {any} */ x) => x.points);
+        expect(pts.length).toBeGreaterThan(50);
+        for (const p of pts) expect(Math.abs(Math.hypot(p[0], p[1] - R) - (R + d)) < 0.05).toBe(true);        // the centre of the curve is at (0, R)
+      }
+    });
+    it('in a right curve the sides swap', () => {
+      const sh = LN.laneSheet(arc(-500, 300), null, W, 2), R = 500;
+      for (const [side, j, d] of [[1, 1, 5.25], [-1, 1, -5.25]]) {
+        const pts = all(sh, 0, side, j).flatMap((/** @type {any} */ x) => x.points);
+        for (const p of pts) expect(Math.abs(Math.hypot(p[0], p[1] + R) - (R + d)) < 0.05).toBe(true);        // the centre is at (0, -R)
+      }
+    });
+    it('on the inside of a tight curve a border that would fold over is left out, the outside stays', () => {
+      const sh = LN.laneSheet(arc(-10, 31, 30), null, W, 3), at = 0;           // radius 10 m to the right, 30 m straight before
+      const inner = (/** @type {number} */ j) => all(sh, at, -1, j).flatMap((/** @type {any} */ x) => x.points);
+      const outer = (/** @type {number} */ j) => all(sh, at, 1, j).flatMap((/** @type {any} */ x) => x.points);
+      expect(Math.max(...inner(1).map((/** @type {number[]} */ p) => p[0])) > 30).toBe(true);            // 5.25 m from the centre of the curve: kept ...
+      expect(inner(2).length).toBeGreaterThan(10);                                                           // ... 8.75 m from a 10 m curve: only the straight part before the bend,
+      expect(inner(2).every((/** @type {number[]} */ p) => p[0] < 32)).toBe(true);                           // none of the folded part
+      expect(outer(3).length).toBeGreaterThan(20);
+      // no border ever runs backwards along the path
+      for (const j of [0, 1, 2, 3]) for (const run of all(sh, at, -1, j)) for (let i = 1; i < run.points.length; i++) {
+        const a = run.points[i - 1], b = run.points[i];
+        expect(Math.hypot(b[0] - a[0], b[1] - a[1]) > 0.2).toBe(true);
+      }
+    });
+    it('the extension is drawn fainter (its own run) and nothing is drawn beyond it', () => {
+      const ext = { before: [], after: Array.from({ length: 13 }, (_, i) => /** @type {[number, number]} */ ([50 + i, 0])) };
+      const sh = LN.laneSheet(line(50), ext, W, 1);
+      const runs = all(sh, 20, 1, 1);
+      expect(runs.map((/** @type {any} */ r) => r.ext).join()).toBe('false,true');
+      const last = runs[1].points[runs[1].points.length - 1];
+      expect(Math.round(last[0])).toBe(42);                                                                  // 62 - 20: the end of the extension
+      expect(runs[0].points[runs[0].points.length - 1][0] <= runs[1].points[0][0] + 1e-9).toBe(true);        // no gap between the two
+    });
+    it('the end of the recording without an extension is the end of the lines', () => {
+      const sh = LN.laneSheet(line(30), { before: [], after: [] }, W, 2);
+      const r = all(sh, 30, 1, 2);
+      expect(r.length).toBe(1);
+      expect(Math.round(r[0].points[r[0].points.length - 1][0])).toBe(0);
+    });
+    it('a frame without a pose has no lanes, and a path that is too short or a width that is missing give no sheet', () => {
+      const poses = line(40).map((p, i) => (i === 5 ? { ...p, ego_yaw_deg: null } : p));
+      const sh = LN.laneSheet(poses, null, W, 1);
+      expect(LN.frameWindow(sh, 5)).toBeNull();
+      expect(LN.frameWindow(sh, 6) === null).toBe(false);
+      expect(LN.laneSheet(line(1), null, W, 1)).toBeNull();
+      expect(LN.laneSheet(line(40), null, null, 1)).toBeNull();
+      expect(LN.laneSheet(line(40), null, W, 0)).toBeNull();
+      expect(LN.laneSheet([{ ego_x_m: null, ego_y_m: null, ego_yaw_deg: null }], null, W, 1)).toBeNull();
+    });
+    it('standing still does not make the borders wobble', () => {
+      const still = [...line(20), ...Array.from({ length: 30 }, (_, i) => ({ ego_x_m: 20 + 0.01 * (i % 2), ego_y_m: 0.01 * (i % 3), ego_yaw_deg: i * 7 })), { ego_x_m: 40, ego_y_m: 0, ego_yaw_deg: 0 }];
+      const sh = LN.laneSheet(still, null, W, 1), pts = all(sh, 0, 1, 1).flatMap((/** @type {any} */ x) => x.points);
+      expect(pts.every((/** @type {number[]} */ p) => Math.abs(p[1] - 5.25) < 0.3)).toBe(true);
+    });
+
+    const lane = (/** @type {number} */ k, /** @type {any} */ more = {}) => ({ road_place: 'lane', lane_rel: k, direction: 'same', ...more });
+    it('lanes are chosen from the vehicles that drive in them, per side, up to the outermost', () => {
+      expect(JSON.stringify(LN.chooseLanes([lane(0), lane(1), lane(2), lane(-1)], 3, null))).toBe('{"left":2,"right":1}');
+      expect(JSON.stringify(LN.chooseLanes([lane(1)], 3, null))).toBe('{"left":1,"right":0}');
+      expect(LN.chooseLanes([lane(0), lane(0)], 3, null)).toBeNull();                                      // only our lane is occupied: nothing to draw
+      expect(LN.chooseLanes([], 3, null)).toBeNull();
+    });
+    it('what is not a lane of our road does not count', () => {
+      const rows = [{ road_place: 'beside', lane_rel: null }, { road_place: 'across', lane_rel: null }, lane(2, { direction: 'oncoming' }), lane(-2, { direction: 'crossing' }), lane(null), { road_place: 'lane', lane_rel: 1.5 }];
+      expect(LN.chooseLanes(rows, 3, null)).toBeNull();
+      expect(JSON.stringify(LN.chooseLanes([lane(1, { direction: null })], 3, null))).toBe('{"left":1,"right":0}');          // unknown direction: it counts
+    });
+    it('the store looks only so far, and the road has no more lanes than it says', () => {
+      expect(JSON.stringify(LN.chooseLanes([lane(5), lane(-4)], 3, null))).toBe('{"left":3,"right":3}');
+      expect(JSON.stringify(LN.chooseLanes([lane(2), lane(-2)], 3, 3))).toBe('{"left":1,"right":1}');        // 3 lanes in all: 1 beside us on each side at most together
+      expect(LN.chooseLanes([lane(1)], 3, 1)).toBeNull();                                                  // a one-lane road has no neighbour
+      expect(JSON.stringify(LN.chooseLanes([lane(1), lane(-1)], 3, null))).toBe('{"left":1,"right":1}');
+      expect(LN.chooseLanes([lane(1)], null, null)).toBeNull();                                            // cannot be told: no lines
+      expect(LN.chooseLanes([lane(1)], undefined, 4)).toBeNull();
+      expect(JSON.stringify(LN.chooseLanes([lane(1)], 3, 'x')) ).toBe('{"left":1,"right":0}');
+    });
+    it('rows come from the seconds around the frame only, and a turning car near us means an intersection', () => {
+      const ego = Array.from({ length: 10 }, (_, i) => ({ frame_index: i, frame_time_ns: i * 1e9 }));
+      const byFrame = new Map(ego.map((e, i) => [i, [{ k: i }]]));
+      expect(LN.rowsAround(byFrame, ego, 5, 2).map((/** @type {any} */ r) => r.k).sort().join()).toBe('3,4,5,6,7');
+      expect(LN.rowsAround(byFrame, ego, 0, 1.5).map((/** @type {any} */ r) => r.k).sort().join()).toBe('0,1');
+      expect(LN.rowsAround(byFrame, [{ frame_index: 0, frame_time_ns: null }], 0, 3).length).toBe(0);
+      expect(LN.acrossNear([{ road_place: 'across', distance_m: 20 }])).toBe(true);
+      expect(LN.acrossNear([{ road_place: 'across', distance_m: 90 }, { road_place: 'lane', distance_m: 5 }])).toBe(false);
+      expect(LN.acrossNear([{ road_place: 'across', distance_m: null }])).toBe(true);                       // unknown distance: better no lines
+    });
+
+    const items = (/** @type {number | null} */ emphasis, /** @type {any} */ choice = { left: 1, right: 1 }, /** @type {any[]} */ boxes = []) =>
+      LD.laneItems({ sheet: LN.laneSheet(line(200), null, W, 3), at: 10, choice, emphasis, ink: '#889', strong: '#fff', boxes });
+    it('quiet borders only: dashed lines, one per border, labelled +1, 0 and -1', () => {
+      const d = items(null);
+      expect(d.bev.filter((/** @type {any} */ i) => i.kind === 'line').length).toBe(2);                    // borders 1 on both sides: border 0 is the band of our path
+      expect(d.bev.every((/** @type {any} */ i) => i.kind !== 'line' || (i.dash && i.width === 1))).toBe(true);
+      expect(d.bev.filter((/** @type {any} */ i) => i.kind === 'text').map((/** @type {any} */ i) => i.text).join()).toBe('-1,0,+1');
+      expect(d.lines.length).toBe(2);
+      expect(d.ground.length).toBe(2);
+      expect(d.bev.some((/** @type {any} */ i) => i.kind === 'area')).toBe(false);
+    });
+    it('the lane of the selected car is stressed and lightly filled; the label of a lane next to a box is left out', () => {
+      const d = items(1);
+      expect(d.bev.filter((/** @type {any} */ i) => i.kind === 'line' && i.width > 1).length).toBe(2);       // both borders of lane +1 (the inner one is the edge of our band)
+      expect(d.bev.filter((/** @type {any} */ i) => i.kind === 'area').length).toBe(1);
+      expect(d.bands.length).toBe(1);
+      const e = items(-1, { left: 2, right: 2 });
+      expect(e.bev.filter((/** @type {any} */ i) => i.kind === 'area').length).toBe(1);
+      expect(items(3, { left: 1, right: 1 }).bev.some((/** @type {any} */ i) => i.kind === 'area')).toBe(false);   // a lane that is not drawn cannot be stressed
+      const crowded = items(null, { left: 1, right: 1 }, [[26, 3.5, 0]]);
+      expect(crowded.bev.filter((/** @type {any} */ i) => i.kind === 'text').map((/** @type {any} */ i) => i.text).join()).toBe('-1,0');
     });
   });
 

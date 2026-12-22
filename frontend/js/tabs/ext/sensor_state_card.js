@@ -7,7 +7,8 @@
 import { h, clear, isAbortError, rafCoalesce } from '../../core/util.js';
 import { palette, withAlpha } from '../../core/colors.js';
 import { claimCheck, errorText, factGroups, formatCell } from './sensor_state_logic.js';
-import { MODES, PALETTE, UNKNOWN_COLOR, boxLook, onExtension, trackSeries } from './sensor_state_model.js';
+import { MODES, PALETTE, UNKNOWN_COLOR, boxLook, ofText, onExtension, trackSeries } from './sensor_state_model.js';
+import { contentOf, sensorRows, splitRows, sourceText } from './sets_logic.js';
 import { GROUPS, OPEN_GROUPS, SKIP, factMeaning, factName, laneText, plainValue } from './sensor_state_facts.js';
 
 /** @typedef {import('./sensor_state_model.js').Row} Row */
@@ -39,6 +40,17 @@ export class FactsCard {
     this.ctl = null;
   }
 
+  /** The set the facts on screen were made with: the screen has one (the bar of the player); '' = as built. */
+  chosen() { return this.o.env().sensorSet || ''; }
+
+  /** The set of the screen changed: nothing of the old set is kept. */
+  forget() {
+    this.cache.clear();
+    this.key = '';
+    this.pending = '';
+    if (this.ctl) this.ctl.abort();
+  }
+
   destroy() {
     if (this.ctl) this.ctl.abort();
     this.strip.destroy();
@@ -47,6 +59,7 @@ export class FactsCard {
   /** @param {number | null} gtId selected box @param {Row | null} row its stored row, null = the store has none */
   render(gtId, row) {
     this.row = row;
+    this.gtId = gtId;
     clear(this.head);
     if (gtId === null || !row) {
       this.key = '';
@@ -86,11 +99,11 @@ export class FactsCard {
     const cat = (MODES[0].cats || []).find((c) => c.id === vis);
     const hider = row.hidden_by_object_key ? e.facts.byKey.get(row.hidden_by_object_key) : null;
     const share = row.hidden_by_traffic_share;
-    const judged = (/** @type {string[]} */ (e.judged || [])).map((c) => String(c).replace(/_/g, ' '));
+    const judged = ofText(e.setInfo, e.judged || []);
     this.head.append(
       h('div', { class: 'ss-title' }, h('span', null, row.class || 'object'), h('span', { class: 'ss-sub mono', title: `track ${row.track_id ?? 'unknown'}` }, row.track_id ? `track …${String(row.track_id).slice(-5)}` : 'no track')),
-      h('div', { class: 'ss-verdict', title: `${factMeaning('camera_visibility')}${judged.length ? ` Judged for ${judged.join(', ')} only.` : ''}` }, h('span', { class: `ss-swatch${look.dash ? ' dashed' : ''}`, style: `--c:${look.color}` }), h('b', null, cat ? cat.label : 'visibility unknown'),
-        judged.length ? h('span', { class: 'dim ss-judged' }, `for ${judged.join(', ')}`) : null,
+      h('div', { class: 'ss-verdict', title: `${factMeaning('camera_visibility')}${e.setInfo ? ` Seen with the sensor set ${e.setInfo.name}.` : judged ? ` Judged ${judged} only.` : ''}` }, h('span', { class: `ss-swatch${look.dash ? ' dashed' : ''}`, style: `--c:${look.color}` }), h('b', null, cat ? cat.label : 'visibility unknown'),
+        judged ? h('span', { class: 'dim ss-judged' }, judged) : null,
         typeof share === 'number' && share > 0 ? h('span', { class: 'dim' }, `${Math.round(share * 100)} % covered`) : null));
     if (hider && share > 0) {
       this.head.append(h('button', { class: 'ss-hider', type: 'button', title: 'Select the box in front (key i)', onclick: () => this.o.selectKey(hider.object_key) },
@@ -110,34 +123,34 @@ export class FactsCard {
     const { counts } = this.o.env();
     const list = Object.values(counts || {});
     if (!this.row || !list.length) return;
-    const checks = list.map((c) => ({ c, r: claimCheck(c.kind, c.stored, { count: c.count, ruleCount: c.ruleCount }, c.params, c.thin) }));
+    const checks = list.map((c) => ({ c, r: c.off ? null : claimCheck(c.kind, c.stored, { count: c.count, ruleCount: c.ruleCount }, c.params, c.thin) }));
     this.claims.append(h('table', { class: 'ss-claim' }, h('thead', null, h('tr', null, h('th', null, 'Points inside'), h('th', { title: 'What the store says' }, 'stored'), h('th', { title: 'Counted here in the box as drawn' }, 'in the box'),
       h('th', { title: 'Counted here with the rule of the store: enlarged box, for lidar without the ground' }, 'same rule'))),
-    h('tbody', null, checks.map(({ c, r }) => h('tr', null, h('td', null, h('span', { class: `ss-dot ss-dot-${c.kind}` }), c.kind),
+    h('tbody', null, checks.map(({ c, r }) => !r ? h('tr', { class: 'ss-off' }, h('td', null, h('span', { class: `ss-dot ss-dot-${c.kind}` }), c.kind), h('td', { colspan: '3', class: 'dim' }, 'not in this set')) : h('tr', null, h('td', null, h('span', { class: `ss-dot ss-dot-${c.kind}` }), c.kind, c.partial ? h('small', { class: 'dim', title: 'The player has one cloud of all radars: this count is of all radars, not only those of the set.' }, ' all radars') : null),
       h('td', r.stored === null ? { class: 'ss-unknown' } : null, r.stored === null ? 'unknown' : String(r.stored)), h('td', null, String(r.drawn)),
       h('td', { class: r.ruleCount === null || r.stored === null ? '' : r.ruleCount === r.stored ? 'ss-ok' : 'ss-diff' }, r.ruleCount === null ? '—' : `${r.ruleCount}${r.stored === null ? '' : r.ruleCount === r.stored ? ' ✓' : ' ≠'}`))))));
-    const why = [...new Set(checks.flatMap(({ r }) => r.reasons))];
+    const why = [...new Set(checks.flatMap(({ r }) => (r ? r.reasons : [])))];
     if (why.length) this.claims.append(h('details', { class: 'ss-why' }, h('summary', null, 'Why the counts differ'), h('ul', null, why.map((x) => h('li', null, x)))));
   }
 
   /** @param {Row} row */
   async loadFacts(row) {
-    const k = row.object_key, same = this.key === k;
+    const k = row.object_key, same = this.key === k, set = this.chosen(), ck = `${k}|${set}`;
     this.key = k;
-    const hit = this.cache.get(k);
+    const hit = this.cache.get(ck);
     if (hit) { this.pending = ''; if (this.ctl) this.ctl.abort(); this.renderFacts(hit); return; }
-    if (same && this.pending === k) return;                      // asked already: a redraw does not start the request again
+    if (same && this.pending === ck) return;                      // asked already: a redraw does not start the request again
     if (this.ctl) this.ctl.abort();
     const ctl = (this.ctl = new AbortController());
-    this.pending = k;
+    this.pending = ck;
     // the facts of the object before are not the facts of this one: say so until the answer comes
     clear(this.facts);
     this.facts.append(h('p', { class: 'ss-hint', role: 'status' }, 'Loading the facts …'));
     const e = this.o.env();
     try {
-      const d = await this.o.api.object('', k, e.link.recording_key, ctl.signal);
+      const d = await this.o.api.object('', k, e.link.recording_key, ctl.signal, set);
       if (this.cache.size >= CACHE) this.cache.delete(this.cache.keys().next().value ?? '');
-      this.cache.set(k, d);
+      this.cache.set(ck, d);
       if (this.key === k) { this.pending = ''; this.renderFacts(d); }
     } catch (err) {
       if (isAbortError(err) || this.key !== k) return;
@@ -151,6 +164,7 @@ export class FactsCard {
   renderFacts(detail) {
     const { st } = this.o, e = this.o.env();
     clear(this.facts);
+    this.facts.append(...this.setPart(detail));
     const order = Object.keys(GROUPS);
     const groups = factGroups(detail).sort((/** @type {any} */ a, /** @type {any} */ b) => (order.indexOf(a.group) + 1 || 99) - (order.indexOf(b.group) + 1 || 99));
     for (const g of groups) {
@@ -164,6 +178,19 @@ export class FactsCard {
     }
   }
 
+  /** The card only names the set (the switch is in the bar of the player), then one line per camera and radar the set counts; the rest is folded. @param {any} detail */
+  setPart(detail) {
+    const info = detail.sensor && detail.sensor.set;
+    if (!info || !this.chosen()) return [];
+    const e = this.o.env();
+    const rows = sensorRows((detail.sensor && detail.sensor.lines) || [], (key) => { const r = e.facts.byKey.get(key); return r ? `${r.class}, ${fmt(r.distance_m, 1)} m` : ''; }), part = splitRows(rows);
+    const line = (/** @type {any} */ r) => h('div', { class: `ss-sline${r.off ? ' off' : ''}`, title: r.title || null }, h('span', null, r.sensor), h('span', null, r.text));
+    const folded = [...(part.absent.length ? [h('div', { class: 'ss-sline' }, h('span', null, 'not in its image'), h('span', null, part.absent.join(', ')))] : []), ...part.rest.map(line)];
+    return [h('div', { class: 'ss-set' }, h('span', { class: 'badge badge-neutral', title: [contentOf(info), sourceText(info.source), ...(info.notes || [])].filter(Boolean).join('\n') }, `seen with: ${info.name}`)),
+      part.on.length ? h('div', { class: 'ss-slines' }, part.on.map(line)) : null,
+      folded.length ? h('details', { class: 'ss-group' }, h('summary', null, 'Other sensors', h('span', { class: 'dim' }, `${folded.length}`)), h('div', { class: 'ss-slines' }, folded)) : null].filter(Boolean);
+  }
+
   /** @param {any} f @param {any} e */
   value(f, e) {
     if (f.unknown && /^entered_ego_lane/.test(f.name) && this.row && onExtension(this.row)) return h('dd', { class: 'ss-unknown', title: 'Only judged beside the path we really drove.' }, 'unknown', h('small', null, 'on the extension'));
@@ -174,7 +201,7 @@ export class FactsCard {
       return h('dd', null, r ? h('button', { class: 'ss-link', type: 'button', onclick: () => this.o.selectKey(r.object_key) }, `${r.class}, ${fmt(r.distance_m, 1)} m`) : f.text);
     }
     if (typeof f.raw === 'number' && /_(share|cover)$/.test(f.name)) return h('dd', null, String(Math.round(f.raw * 100)), h('i', null, '%'));
-    return h('dd', null, String(plainValue(f.text)), f.unit ? h('i', null, f.unit) : null);
+    return h('dd', f.changed ? { class: 'ss-chg', title: 'Differs from the totals as built' } : null, String(plainValue(f.text)), f.unit ? h('i', null, f.unit) : null);
   }
 }
 

@@ -100,6 +100,9 @@ export function injectSensorStateStyles() {
 .ss-strip-canvas { display: block; cursor: pointer; }
 .ss-strip-info { color: var(--text-dim); font-size: var(--fs-xs); margin-top: 4px; min-height: 14px; font-variant-numeric: tabular-nums; }
 .ss-facts { display: flex; flex-direction: column; }
+.ss-set { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 6px 0; } .ss-set .select { max-width: 130px; }
+.ss-slines { display: grid; gap: 2px; padding: 2px 0 6px; font-size: var(--fs-sm); } .ss-sline { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 8px; } .ss-sline span:first-child { color: var(--text-dim); } .ss-sline.off { opacity: .6; }
+.ss-chg { font-weight: 650; }
 .ss-group { border-top: 0.5px solid var(--border); padding: 7px 0; }
 .ss-group summary { cursor: pointer; font-weight: 600; display: flex; list-style: none; }
 .ss-group summary::after { content: "›"; color: var(--text-faint); margin-left: 8px; transition: transform .15s; }

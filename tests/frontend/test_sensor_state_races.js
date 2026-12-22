@@ -169,7 +169,7 @@ export async function register(base) {
       const card = new C.FactsCard(host, { ctx: {}, api: { object: () => new Promise(() => {}) }, st: { groups: {} }, theme: () => 'dark', selectKey() {}, seek() {},
         env: () => ({ facts: { byKey: new Map() }, link: { recording_key: 'r' }, counts: {}, judged: ['fc1'], recordings: new Map(), cur: null }) });
       card.render(1, { object_key: 'k1', class: 'Car', track_id: null, camera_visibility: 'outside_view', distance_m: 11.3 });
-      expect(host.querySelector('.ss-verdict')?.textContent).toContain('for fc1');
+      expect(host.querySelector('.ss-verdict')?.textContent).toContain('of fc1');
       card.destroy();
     });
   });

@@ -84,6 +84,9 @@ const CSS = `
 .mx-scroll { overflow: auto; max-height: 430px; }
 .mx-bar { display: inline-block; vertical-align: middle; width: 64px; height: 5px; border-radius: 3px; background: var(--fill-hover); margin-right: 8px; } .mx-bar i { display: block; height: 100%; border-radius: 3px; background: var(--text-dim); }
 .mx-pair { display: inline-block; vertical-align: middle; width: 160px; height: 14px; }
+.mx-setfield .select { max-width: 150px; } .st-sethelp { flex-basis: 100%; max-width: 90ch; margin: 0; } .st-sethelp[hidden] { display: none; }
+.st-chip { cursor: help; } .st-setnote { font-size: var(--fs-xs); } .mx-selset small { color: var(--text-dim); } .st-oldstore { max-width: 90ch; line-height: 1.4; flex-wrap: wrap; }
+.st-border { max-width: 90ch; }
 .mx-better { font-weight: 650; } .mx-foot { color: var(--text-dim); font-size: var(--fs-xs); margin: 8px 0 0; line-height: 1.5; }
 .mx-note { padding: 18px 20px; } .mx-note h3 { margin: 0 0 6px; font-size: var(--fs-lg); font-weight: 650; }
 .mx-note p { margin: 0 0 10px; color: var(--text-dim); max-width: 74ch; line-height: 1.5; }
