@@ -67,7 +67,14 @@ the totals must equal what the project reports. A difference stops the use of th
 3. A new version number for every change of behaviour.
 4. It passes the shared contract tests (`tests/matcher_contract.py`, card S2.1), which any package can import.
 
-## Open
+## Owner decisions (2026-12-22: "go with the defaults"; can be changed later)
 
-I-4: which score judges a 1v5r release. It decides which matcher is the default for release questions; until then
-`greedy_center_bev`. The interface does not depend on the answer.
+| Question | Decision |
+|---|---|
+| Which score judges a 1v5r release (I-4) | `DetectionMetric`: centre distance on the ground, 2 m, per class. So `greedy_center_bev` with these values is the default rule |
+| At which operating point are gates checked | the release score threshold per class, plus a comparison at equal false alarms per hour |
+| Length and label rate of a test recording | assumed about 28 s at 2 Hz until the target trial (S1.7) measures it |
+| `label_occlusion` | taken as judged from the lidar view; 0 is not a judgement where the box holds no lidar points (unknown) |
+| Sensor facts for false boxes | computed on demand, for false boxes above the release threshold |
+
+The interface does not depend on these answers: they are values of a rule, not code.
