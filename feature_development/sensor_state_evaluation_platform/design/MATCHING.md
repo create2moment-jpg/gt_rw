@@ -71,10 +71,13 @@ the totals must equal what the project reports. A difference stops the use of th
 
 | Question | Decision |
 |---|---|
-| Which score judges a 1v5r release (I-4) | `DetectionMetric`: centre distance on the ground, 2 m, per class. So `greedy_center_bev` with these values is the default rule |
+| Which rule our questions use | centre distance on the ground, 2 m, per class (`greedy_center_bev`) |
+| Which score judges a 1v5r release (I-4) | the project's own `DetectionMetric` score. It is more than the 2 m rule: AP averaged over 0.5, 1, 2 and 4 m, plus attributes and tracking (combined score config `box3d_sequential.yml`). Our 2 m numbers are never called the official score |
 | At which operating point are gates checked | the release score threshold per class, plus a comparison at equal false alarms per hour |
 | Length and label rate of a test recording | assumed about 28 s at 2 Hz until the target trial (S1.7) measures it |
 | `label_occlusion` | taken as judged from the lidar view; 0 is not a judgement where the box holds no lidar points (unknown) |
 | Sensor facts for false boxes | computed on demand, for false boxes above the release threshold |
+
+Tables, statistics and the order of work: [IMPROVEMENTS.md](IMPROVEMENTS.md) B, C and F.
 
 The interface does not depend on these answers: they are values of a rule, not code.
