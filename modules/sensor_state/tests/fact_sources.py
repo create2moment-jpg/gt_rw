@@ -14,7 +14,7 @@ RECORD = HERE / "fact_sources.json"
 SRC = HERE.parent / "src" / "sensor_state"
 SHARED = (SRC / "core" / "common.py", SRC / "facts" / "_geometry.py")
 # helpers only some groups use: their source counts for those groups
-EXTRA = {"object_path": ("_path.py",), "object_camera": ("_camera.py",), "object_visibility": ("_camera.py",)}
+EXTRA = {"frame_scene": ("_scene.py",), "object_path": ("_path.py",), "object_camera": ("_camera.py",), "object_visibility": ("_camera.py",)}
 
 
 def current() -> dict[str, dict[str, object]]:

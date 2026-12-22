@@ -17,7 +17,7 @@ from typing import Any
 from sensor_state.core import planner
 from sensor_state.core.context import Context
 from sensor_state.core.errors import DuplicateKeyError, Problem
-from sensor_state.core.model import DatasetInfo, PointSet, RecordingData, RecordingInfo
+from sensor_state.core.model import DatasetInfo, PointSet, RecordingData, RecordingInfo, SceneSeconds
 from sensor_state.core.redact import safe_error
 from sensor_state.core.spec import Columns, FactSpec
 from sensor_state.ports import DatasetReader, ObjectStore
@@ -69,6 +69,13 @@ def load_recording(reader: DatasetReader, info: RecordingInfo, dataset: DatasetI
             size -= 0 if old is None else sum(a.nbytes for a in old.columns.values())
         return ps
 
+    scene: SceneSeconds | None = None
+    scene_reader = getattr(reader, "scene_seconds", None)  # optional: facts per second (ports.py)
+    if callable(scene_reader):
+        try:
+            scene = scene_reader(key)
+        except Exception as exc:  # a bad scene stream must not cost the recording its other facts
+            scene = SceneSeconds(problem=safe_error(exc))
     return RecordingData(
         info=info,
         metadata=reader.metadata(key),
@@ -77,6 +84,7 @@ def load_recording(reader: DatasetReader, info: RecordingInfo, dataset: DatasetI
         labels=[reader.labels(key, f.index) for f in frames],
         _points=points,
         dataset=dataset,
+        scene=scene,
     )
 
 

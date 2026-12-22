@@ -89,6 +89,32 @@ class FrameInfo:
 
 
 @dataclass(frozen=True)
+class SceneSecond:
+    """One row of a scene stream (about one per second), allowed fields only: never a position, street, city or place.
+    ``time_ns`` is on the clock of the stream (see ``SceneSeconds.same_clock``). ``None`` = the stream gives no value."""
+
+    time_ns: int
+    on_highway: bool | None = None
+    on_ramp: bool | None = None
+    in_tunnel: bool | None = None
+    at_intersection: bool | None = None
+    on_roundabout: bool | None = None
+    road_type: str | None = None
+    ego_speed: float | None = None  # any unit: only used to find the clock shift (correlation), never as a fact
+
+
+@dataclass(frozen=True)
+class SceneSeconds:
+    """The facts per second of one recording. ``same_clock``: the times are on the clock of the frames; False: another clock
+    (for example Unix against TAI), so the fact compares the ego speed to find the shift. ``problem``: the stream was there
+    but could not be read (the rows are then empty)."""
+
+    seconds: tuple[SceneSecond, ...] = ()
+    same_clock: bool = True
+    problem: str = ""
+
+
+@dataclass(frozen=True)
 class LabelBox:
     kind: str  # object, ignore
     label_class: str | None
@@ -129,6 +155,7 @@ class RecordingData:
     labels: list[list[LabelBox]]  # per frame
     _points: PointSource
     dataset: DatasetInfo = field(default_factory=lambda: DatasetInfo("", "", "", "", ()))
+    scene: SceneSeconds | None = None  # facts per second, when the reader has them (None: the dataset has no such stream)
 
     @property
     def recording_key(self) -> str:

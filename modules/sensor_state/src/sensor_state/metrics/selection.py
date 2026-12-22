@@ -31,8 +31,9 @@ SCENE, OBJECT, LABEL_ONLY = "scene", "object", "label_only"
 _KEYS = ("title", "purpose", "by", "needs", "read")
 _NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 _FIRST_WORDS = ("select", "with", "from", "values")
-# What exists only with the facts per second (slice 3): the message says so instead of "unknown column".
-LATER_COLUMNS = ("roundabout_in_s", "roundabout_ago_s", "recording_left_s", "scene_source")
+# What exists only with the facts per second (table frame_scene): the message says so instead of "unknown column".
+LATER_COLUMNS = (*(f"{p}_{w}_s" for p in ("roundabout", "intersection", "ramp", "tunnel") for w in ("in", "ago")), "recording_left_s",
+                 "scene_source", "scene_reason", "clock_shift_s", "clock_corr")
 
 
 @dataclass(frozen=True)
@@ -265,7 +266,8 @@ def bind(con: duckdb.DuckDBPyConnection, part: Selection, views: Views) -> Bound
         if bad:
             if bad in LATER_COLUMNS and not views.has_frame_scene:
                 raise UsageError(f"{where} uses '{bad}', a fact per second of the scene; this store has facts per recording only "
-                                 "(the table frame_scene is made in a later slice)" + (f". It needs: {part.needs}" if part.needs else ""))
+                                 "(it has no table frame_scene: build the dataset version again with this version of the tool, "
+                                 "the group is built by default)" + (f". It needs: {part.needs}" if part.needs else ""))
             near = closest(bad, views)
             raise UsageError(f"{where}: unknown column '{bad}'" + (f"; closest: {', '.join(near)}" if near else "")
                              + (f". It needs: {part.needs}" if part.needs else ""))

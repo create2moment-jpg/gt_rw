@@ -24,6 +24,9 @@ from sensor_state.store import open_existing
 from sensor_state.store.duckdb_compat import arrow_table
 
 MATCH_RESULTS_OUT = ("not_supported", "ignored")  # rows that count nowhere
+CUT_S = 10.0  # frames this close to the end (start) of a recording are counted when a fact "in / ago" is used
+STATUS_WORDS = {"no_stream": "frames of recordings without a scene stream", "unreadable": "frames whose scene stream could not be read",
+                "clock_undecided": "frames whose scene clock could not be fixed", "no_second": "frames with no scene second near them"}
 UNKNOWN_GROUP = "(unknown)"
 NO_BOX_VALUE = "(false boxes: no value)"
 _LANE = ("CASE WHEN road_place IS NULL THEN NULL WHEN road_place = 'lane' THEN CASE WHEN lane_rel IS NULL THEN NULL "
@@ -149,6 +152,39 @@ class Run:
             assert r is not None
             out.append({"part": b.part.label, "recordings": int(r[0]), "recordings_true": int(r[1]), "recordings_unknown": int(r[2]),
                         "frames_true": int(r[3]), "frames_false": int(r[4]), "frames_unknown": int(r[5])})
+        return out
+
+    def second_notes(self, bound: Sequence[sel.Bound]) -> list[str]:
+        """What a reader must know when the selection uses a fact per second (``*_in_s``, ``*_ago_s``): in how many evaluated frames
+        the facts per second are not available (and why, in words), and how many frames are cut off by the end (``_in_s``) or the
+        start (``_ago_s``) of the recording, because there the value 60 can mean "none inside this recording"."""
+        cols = self.views.columns["frame_v"]
+        used = [c for c in sel.LATER_COLUMNS if c in cols and any(sel.mentions(b.part.text, (c,)) for b in bound)]
+        if not used:
+            return []
+        ok = "frame_key IN (SELECT frame_key FROM run_frame WHERE link_status = 'ok')"
+        out: list[str] = []
+        def count(sql: str) -> int:
+            row = self.con.execute(sql).fetchone()
+            return int(row[0]) if row else 0
+
+        total = count(f"SELECT count(*) FROM frame_v WHERE {ok}")
+        if "scene_reason" in cols:
+            rows = self.con.execute(f"SELECT scene_reason, count(*) FROM frame_v WHERE {ok} AND scene_reason IS DISTINCT FROM 'ok' "
+                                    "GROUP BY scene_reason ORDER BY 2 DESC").fetchall()
+            if rows:
+                why = ", ".join(f"{n} {STATUS_WORDS.get(str(k), str(k))}" for k, n in rows)
+                out.append(f"facts per second are not available in {sum(int(n) for _, n in rows)} of {total} evaluated frames ({why}); "
+                           f"{', '.join(used)} is unknown there")
+        if any(c.endswith("_in_s") or c == "recording_left_s" for c in used) and "recording_left_s" in cols:
+            n = count(f"SELECT count(*) FROM frame_v WHERE {ok} AND recording_left_s < {CUT_S}")
+            out.append(f"{n} frames are less than {CUT_S:g} s before the recording ends: an approach cut off there counts as \"not approaching\" "
+                       "(60 means 60 s or more, or none inside this recording)")
+        if any(c.endswith("_ago_s") for c in used):
+            n = count("SELECT count(*) FROM (SELECT frame_key, frame_time_ns - min(frame_time_ns) OVER (PARTITION BY recording_key) AS since "
+                      f"FROM frame_v) WHERE {ok} AND since < {CUT_S * 1e9:.0f}")
+            out.append(f"{n} frames are less than {CUT_S:g} s after the recording starts: what happened before it is not known there "
+                       "(60 means 60 s or more, or none since the start)")
         return out
 
     def frame_info(self, frame_keys: Sequence[str]) -> dict[str, tuple[int | None, int | None]]:

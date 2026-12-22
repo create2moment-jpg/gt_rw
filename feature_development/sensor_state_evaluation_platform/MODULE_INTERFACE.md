@@ -99,6 +99,31 @@ writes it to a log.
 | radar_points_total | int | |
 | lidar_points_total | int | |
 
+### frame_scene
+Facts of the scene per frame (DR-33). Source: the scene stream when the reader has one, else the recording; the group exists in both cases. `X_in_s` = seconds to the next second where X is true (0 = now); `X_ago_s` = since the last one; both at most 60: "60 s or more, or none inside this recording".
+| Column | Type | Meaning |
+|---|---|---|
+| frame_key | text | key |
+| on_highway | bool | per second; without the stream: only yes / only no in the recording, else unknown |
+| on_ramp | bool | same |
+| in_tunnel | bool | same |
+| at_intersection | bool | same |
+| on_roundabout | bool | same |
+| road_type | text | road type of the second; without the stream: the one value of the recording, else unknown |
+| roundabout_in_s | real | seconds until the next roundabout second; unknown: no stream, clock undecided, a second on the way without value, or a gap above 1.5 s |
+| roundabout_ago_s | real | seconds since the last one |
+| intersection_in_s | real | same function for intersections |
+| intersection_ago_s | real | |
+| ramp_in_s | real | same for ramps |
+| ramp_ago_s | real | |
+| tunnel_in_s | real | same for tunnels |
+| tunnel_ago_s | real | |
+| recording_left_s | real | seconds from the frame to the last frame of the recording |
+| scene_source | text | `second` (values from the stream) or `recording` (from the recording as a whole) |
+| scene_reason | text | `ok`, `no_stream`, `unreadable`, `clock_undecided`, `no_second` (no second within 0.6 s of this frame) |
+| clock_shift_s | real | shift added to the stream's times (clock check); unknown if no check was needed or it had no result |
+| clock_corr | real | correlation of the ego speeds at that shift |
+
 ### object
 | Column | Type | Meaning |
 |---|---|---|
@@ -381,7 +406,7 @@ Rules for these questions (improvements A4): never use `lane_rel` without `road_
 
 | Interface | Must deliver |
 |---|---|
-| **Dataset reader** | `describe()` name, version, sensors, `label_set`, `frame_clock` · `fingerprint(recording)` content fingerprint · `recordings()` · `frames(recording)` with all time stamps · `labels(frame)` boxes and ignore regions, **nothing removed** · `ego(frame)` · `points(frame, sensor)` with named columns and units, or "sensor missing" · `calibration(recording)` · `metadata(recording)` without personal data |
+| **Dataset reader** | `describe()` name, version, sensors, `label_set`, `frame_clock` · `fingerprint(recording)` content fingerprint · `recordings()` · `frames(recording)` with all time stamps · `labels(frame)` boxes and ignore regions, **nothing removed** · `ego(frame)` · `points(frame, sensor)` with named columns and units, or "sensor missing" · `calibration(recording)` · `metadata(recording)` without personal data · optional `scene_seconds(recording) -> SceneSeconds | None` (allowed fields only: flags, road type, ego speed for the clock check; never position, street or city; `same_clock` False when the stream has another clock than the frames) |
 | **Prediction reader** | `describe()` run entry with all known limits · `recordings()` · `fingerprint(recording)` · `frames(recording)` time of every evaluated frame, **also empty ones** · `boxes(recording)` all boxes of the recording as columns (one call per recording, not per frame); optional `issues()` |
 | **Fact** | one Python file: spec with `key`, `level`, `scope` and `needs`, plus `compute(ctx)` (DR-05; design section 4). One recording in, one row per key out; inputs are lined up by key by the engine. A row that is missing counts as `not_computed` |
 | **Level** | registry entry: name, key columns, parent level (DR-07) |
@@ -469,7 +494,7 @@ Shared: `class`, `x_m`, `y_m`, `distance_m`, `bearing_deg`, `speed_m_s`, `length
 `frame_index`, `frame_time_ns`, `ego_speed_m_s`, `label_kind`, `time_of_day`, `precipitation`, `is_tunnel`, `is_intersection`, `is_roundabout`, and the scene facts.
 Labels only: `track_key`, `kind`, `lidar_points`, `camera_visibility`, `direction`. Boxes only: `score`, `source_class`, `pred_track_id`, `width_m`, `height_m`, `yaw_deg`, `vx_m_s`, `vy_m_s`.
 Scene facts per recording (from `meta_json` and the yes/no texts): `on_highway`, `on_ramp`, `in_tunnel`, `at_intersection`, `on_roundabout` (true only if all samples say yes, false only if all say no, otherwise unknown), plus plain `lane_count`, `traffic_light`.
-When the table `frame_scene` exists (facts per second, later slice) its values win per frame and `roundabout_in_s`, `roundabout_ago_s`, `recording_left_s`, `scene_source` appear; a frame without a row is unknown.
+When the table `frame_scene` exists (facts per second, DR-33; built by default) its values win per frame (`road_type` too) and `roundabout_in_s`, `roundabout_ago_s`, the same for `intersection`, `ramp`, `tunnel`, `recording_left_s`, `scene_source`, `scene_reason`, `clock_shift_s`, `clock_corr` appear. A frame without a row is unknown. Without the scene stream the values are those of the recording and the `*_in_s` columns are unknown; `metrics` says so in words, and counts the frames that are less than 10 s before the recording ends (`*_in_s`) or after its start (`*_ago_s`).
 A box without path facts stays in `box_v` with unknown values (it is never dropped). `heading_to_path_deg` of boxes comes from `pred_heading_to_path_deg` of the match set (stored since match tables version 2; older match sets: unknown, a note says so).
 
 ### 9a.4 Result of `metrics` (schema `metrics.schema.json`, `schema_version` "1")

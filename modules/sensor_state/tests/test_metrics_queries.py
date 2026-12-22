@@ -79,7 +79,7 @@ def test_the_tracks_lost_example_finds_the_lost_track():
 def test_every_example_runs_on_a_real_store(tmp_path: Path):
     made = real_store(tmp_path)
     for f in FILES:
-        if f.suffix != ".sql" or f.stem == "approaching_roundabout":
+        if f.suffix != ".sql":
             continue
         out = compute(made["store"], files=[f], runs=[made["match_set_ids"][0]])
         assert out["kind"] in ("metrics", "table"), f.name

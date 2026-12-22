@@ -463,17 +463,43 @@ def _plan(s: _Setup, infos: Sequence[Any]) -> Result:
     return Result("build", 0, result, [])
 
 
+def _per_second_words(rd: DatasetReader, recs: Sequence[Any], found: dict[str, int], sample: int) -> str:
+    """Whether facts per second (seconds until / since a roundabout and so on) are available, in words."""
+    no = ("NOT available: the dataset has no scene stream, so roundabout_in_s and the other 'in / ago' columns stay unknown "
+          "(the facts per recording still work)")
+    stream = getattr(rd, "scene_stream_name", None)  # a reader that lists its streams names the one it reads
+    if found and stream:  # no need to read any recording
+        n = int(found.get(stream, 0))
+        if not n:
+            return no
+        return f"available: the stream {stream} is in {n} of {len(recs)} recordings (the clock is checked for each; recordings without it stay unknown)"
+    tried = [r.recording_key for r in recs[:sample]]
+    have = 0
+    for key in tried:
+        try:
+            sc = rd.scene_seconds(key)  # type: ignore[attr-defined]
+            have += bool(sc is not None and sc.seconds)
+        except Exception:
+            pass
+    if not tried or not have:
+        return no
+    return f"available: scene seconds found in {have} of {len(tried)} recordings tried"
+
+
 def dataset_probe(rd: DatasetReader, recs: Sequence[Any], sample: int = 3) -> list[dict[str, Any]]:
     """What a build needs from the data, asked of the reader: which streams exist (a reader that has ``streams()`` tells, as counts
     of recordings per stream name), and whether the calibration can be read (a few recordings are tried). No names, no paths."""
     out: list[dict[str, Any]] = []
     streams = getattr(rd, "streams", None)
+    found: dict[str, int] = {}
     if callable(streams):
         try:
             found = dict(streams())
             out.append({"check": "streams", "ok": bool(found), "detail": ", ".join(f"{k} ({v})" for k, v in sorted(found.items())) or "none"})
         except Exception as exc:
             out.append({"check": "streams", "ok": False, "detail": safe_error(exc)})
+    if callable(getattr(rd, "scene_seconds", None)):  # not blocking: without the stream the facts per second stay unknown
+        out.append({"check": "facts_per_second", "ok": True, "detail": _per_second_words(rd, recs, found, sample)})
     tried = [r.recording_key for r in recs[:sample]]
     cams = lidar = 0
     for key in tried:

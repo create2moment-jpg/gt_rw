@@ -3,6 +3,10 @@
     "source_sha256": "15817243f75d32fe",
     "version": 1
   },
+  "frame_scene": {
+    "source_sha256": "e6bb4b1750b74d9e",
+    "version": 1
+  },
   "object": {
     "source_sha256": "c86d0a968e125519",
     "version": 2

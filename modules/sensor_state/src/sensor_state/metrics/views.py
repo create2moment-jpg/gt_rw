@@ -9,7 +9,8 @@ Scene facts per recording, from data that is stored already: ``on_highway``, ``o
 ``at_intersection``, ``on_roundabout`` (the recording table): true if the recording says only yes, false if only no, otherwise
 unknown (NULL). New names, because ``is_roundabout`` and others already exist as the texts yes / no / mixed. Plain columns:
 ``lane_count`` and ``traffic_light``. When the table ``frame_scene`` (facts per second) exists, its values replace those of the
-recording for the frames it has, and its extra columns (``roundabout_in_s`` ...) appear.
+recording for the frames it has (``road_type`` too), and its extra columns (``roundabout_in_s``, ``roundabout_ago_s``, the same
+for intersection, ramp and tunnel, ``recording_left_s``, ``scene_source``, ``scene_reason`` ...) appear.
 
 The views are built over tables that already exist on the connection (``objects``, ``frame``, ``recording``, ``prediction``,
 ``prediction_path``, ``run_frame``), so they can be tested on small hand-made tables. A box without path facts stays in
@@ -25,7 +26,9 @@ from sensor_state.metrics.selection import Views
 
 SCENE_COLUMNS = ("on_highway", "on_ramp", "in_tunnel", "at_intersection", "on_roundabout")
 PLAIN_SCENE_COLUMNS = ("lane_count", "traffic_light")
-FRAME_SCENE_EXTRA = ("roundabout_in_s", "roundabout_ago_s", "recording_left_s", "scene_source")
+IN_AGO = tuple(f"{p}_{w}_s" for p in ("roundabout", "intersection", "ramp", "tunnel") for w in ("in", "ago"))
+FRAME_SCENE_EXTRA = (*IN_AGO, "recording_left_s", "scene_source", "scene_reason", "clock_shift_s", "clock_corr")
+FRAME_SCENE_REPLACES = ("road_type",)  # text of the recording that the value of the second replaces
 PATH_COLUMNS = ("road_place", "lane_rel", "in_ego_path", "path_distance_m", "path_beyond_m", "path_offset_m", "path_status",
                 "heading_to_path_deg")
 _BOOL_JSON = {"on_highway": "is_highway", "on_ramp": "is_ramp"}
@@ -64,9 +67,24 @@ def _recording_scene(con: duckdb.DuckDBPyConnection, rec: dict[str, str]) -> Non
     con.execute(f"CREATE OR REPLACE VIEW recording_scene AS SELECT {', '.join(sel)} FROM recording")
 
 
-def _scene_select(fs_cols: dict[str, str] | None) -> str:
-    """Select-list pieces for the scene columns; ``s`` = recording_scene, ``fs`` = frame_scene (or None)."""
+def _replaced(fs_cols: dict[str, str] | None, cols: dict[str, str], alias: str) -> str:
+    """``alias.* EXCLUDE (...)``: the recording columns that the value of the second replaces (``road_type``)."""
+    drop = [c for c in FRAME_SCENE_REPLACES if fs_cols is not None and c in fs_cols and c in cols]
+    return f"{alias}.* EXCLUDE ({', '.join(drop)})" if drop else f"{alias}.*"
+
+
+def _recording_part(fs_cols: dict[str, str] | None, rec: dict[str, str]) -> str:
+    drop = ["recording_key", *(c for c in FRAME_SCENE_REPLACES if fs_cols is not None and c in fs_cols and c in rec)]
+    return f"r.* EXCLUDE ({', '.join(drop)})"
+
+
+def _scene_select(fs_cols: dict[str, str] | None, rec_alias: str, rec_cols: dict[str, str]) -> str:
+    """Select-list pieces for the scene columns; ``s`` = recording_scene, ``fs`` = frame_scene (or None), ``rec_alias`` = the table
+    that has the text columns of the recording."""
     parts = []
+    for c in FRAME_SCENE_REPLACES:
+        if fs_cols is not None and c in fs_cols:
+            parts.append(f"CASE WHEN fs.frame_key IS NOT NULL THEN fs.{c} ELSE {rec_alias + '.' + c if c in rec_cols else 'NULL'} END AS {c}")
     for c in SCENE_COLUMNS:
         if fs_cols is not None and c in fs_cols:
             parts.append(f"CASE WHEN fs.frame_key IS NOT NULL THEN fs.{c} ELSE s.{c} END AS {c}")
@@ -87,11 +105,12 @@ def create_views(con: duckdb.DuckDBPyConnection) -> Views:
     rec = _columns(con, "recording")
     _recording_scene(con, rec)
     fs_cols = _columns(con, "frame_scene") if "frame_scene" in have else None
-    scene = _scene_select(fs_cols)
+    obj_cols = _columns(con, "objects")
+    scene_o, scene_r = _scene_select(fs_cols, "o", obj_cols), _scene_select(fs_cols, "r", rec)
     fs_join = lambda key: f"LEFT JOIN frame_scene fs ON fs.frame_key = {key}" if fs_cols is not None else ""  # noqa: E731
-    con.execute(f"CREATE OR REPLACE VIEW label_v AS SELECT o.*, {scene} FROM objects o "
+    con.execute(f"CREATE OR REPLACE VIEW label_v AS SELECT {_replaced(fs_cols, obj_cols, 'o')}, {scene_o} FROM objects o "
                 f"LEFT JOIN recording_scene s ON s.recording_key = o.recording_key {fs_join('o.frame_key')}")
-    con.execute(f"CREATE OR REPLACE VIEW frame_v AS SELECT f.*, r.* EXCLUDE (recording_key), {scene} FROM frame f "
+    con.execute(f"CREATE OR REPLACE VIEW frame_v AS SELECT f.*, {_recording_part(fs_cols, rec)}, {scene_r} FROM frame f "
                 f"LEFT JOIN recording r ON r.recording_key = f.recording_key "
                 f"LEFT JOIN recording_scene s ON s.recording_key = f.recording_key {fs_join('f.frame_key')}")
     notes: list[str] = []
@@ -117,7 +136,7 @@ def create_views(con: duckdb.DuckDBPyConnection) -> Views:
         f"{ppc('pred_road_place', 'VARCHAR')} AS road_place", f"{ppc('pred_lane_rel', 'BIGINT')} AS lane_rel",
         f"{ppc('pred_in_ego_path', 'BOOLEAN')} AS in_ego_path",
         f"{ppc('pred_heading_to_path_deg', 'DOUBLE')} AS heading_to_path_deg",
-        "f.* EXCLUDE (frame_key, recording_key)", "r.* EXCLUDE (recording_key)", scene])
+        "f.* EXCLUDE (frame_key, recording_key)", _recording_part(fs_cols, rec), scene_r])
     pp_join = "LEFT JOIN prediction_path pp ON pp.prediction_key = p.prediction_key" if "prediction_path" in have else ""
     con.execute(f"CREATE OR REPLACE VIEW box_v AS SELECT {box} FROM prediction p {pp_join} "
                 "LEFT JOIN run_frame rf ON rf.recording_key = p.recording_key AND rf.prediction_time_ns = p.prediction_time_ns "

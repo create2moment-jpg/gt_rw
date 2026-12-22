@@ -20,7 +20,7 @@ from sensor_state.store import open_existing
 from sensor_state.store.manifest import catalog_entries, catalog_ids, read_unit
 
 DATA = "scale:6:3:5"  # 6 recordings, 3 frames, 5 objects
-TABLES = ("recording", "frame", "object", "track", "object_motion", "object_radar", "object_lidar", "object_camera",
+TABLES = ("recording", "frame", "object", "track", "frame_scene", "object_motion", "object_radar", "object_lidar", "object_camera",
           "object_history", "object_visibility")
 
 

@@ -9,7 +9,7 @@ import pytest
 from helpers import all_specs
 
 INTERFACE = "MODULE_INTERFACE.md"
-TABLES = ["recording", "frame", "object", "track", "object_motion", "object_path", "object_radar", "object_lidar", "object_camera",
+TABLES = ["recording", "frame", "object", "track", "frame_scene", "object_motion", "object_path", "object_radar", "object_lidar", "object_camera",
           "object_visibility", "object_history"]
 
 

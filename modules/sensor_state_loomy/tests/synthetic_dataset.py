@@ -13,7 +13,7 @@ import pyarrow.parquet as pq
 
 NS = 1_000_000_000
 H = "ab" * 32  # a 64-character hash for the table names
-LABEL_STREAM, ODO_STREAM = "label_dyo_ground_truth", "gt_odometry"
+LABEL_STREAM, ODO_STREAM, SCENE_STREAM = "label_dyo_ground_truth", "gt_odometry", "scene_metadata"
 CARS = ((15.0, 0.0), (30.0, 0.0), (20.0, 3.5))
 
 
@@ -36,8 +36,10 @@ def _label_doc() -> dict:
     return {"common_world_annotation_object": {"boxes3d": boxes, "ignore_regions": []}}
 
 
-def write_dataset(root: Path, recordings: int = 3, frames: int = 8, split: str = "train") -> list[str]:
-    """Write the folder ``root`` (usage folder ``split``); returns the split hashes (the recording keys)."""
+def write_dataset(root: Path, recordings: int = 3, frames: int = 8, split: str = "train", scene: bool = False) -> list[str]:
+    """Write the folder ``root`` (usage folder ``split``); returns the split hashes (the recording keys). ``scene``: also a stream
+    ``scene_metadata`` in the documented schema (one sample per second on a Unix clock; ``ego``, ``scene_map`` with the flags, the road
+    type and, as bait, a street and a position that must never be read), a roundabout in the second second of each recording."""
     usage = root / split
     ds = usage / "dataset" / f"synth_{split}_v1"
     ds.mkdir(parents=True)
@@ -51,6 +53,8 @@ def write_dataset(root: Path, recordings: int = 3, frames: int = 8, split: str =
         keys.append(key)
         info = {LABEL_STREAM: {"stream_type": "LabelStream", "schema_hash": H, "processor_hash": f"p1_{r}"},
                 ODO_STREAM: {"stream_type": "OdoStream", "schema_hash": H, "processor_hash": f"p2_{r}"}}
+        if scene:
+            info[SCENE_STREAM] = {"stream_type": "SceneStream", "schema_hash": H, "processor_hash": f"p3_{r}"}
         rec_rows.append({"split_hash": key, "recording_hash": f"rh{r}", "start_timestamp": r, "streams_info": list(info.items()),
                          "intervals": [{"task": "dyo_ground_truth", "task_info": "manual"}], "time_of_day": ["Night" if r % 2 else "Day"],
                          "map": {"road_type": ["highway" if r % 2 == 0 else "urban"], "is_highway": [r % 2 == 0]}})
@@ -68,6 +72,10 @@ def write_dataset(root: Path, recordings: int = 3, frames: int = 8, split: str =
                              "ego_translation": {"x": 10.0 * (t - NS) / NS, "y": 0.0, "z": 0.0},
                              "ego_velocity": {"x": 10.0, "y": 0.0, "z": 0.0}, "ego_angular_rate": {"x": 0.0, "y": 0.0, "z": 0.0},
                              "ego_acceleration": {"x": 0.0, "y": 0.0, "z": 0.0}})
+    scene_rows = [{"name": "", "timestamp": str(NS * (r + 1) + 37 * NS + k * NS), "processor_hash": f"p3_{r}", "ego": {"speed": 36.0},
+                   "scene_map": {"is_roundabout": k == 1, "is_highway": False, "is_ramp": None, "is_tunnel": False, "is_intersection": False,
+                                 "road_type": "urban", "geo_street": "Bait Street", "loc_lat": 12.5, "loc_lon": 45.5}}
+                  for r in range(recordings) for k in range(4)] if scene else []
     vec = pa.struct([("x", pa.float64()), ("y", pa.float64()), ("z", pa.float64())])
     stream_info = pa.struct([("stream_type", pa.string()), ("schema_hash", pa.string()), ("processor_hash", pa.string())])
     _delta(ds / f"recording_Rec_{H}", pa.table({
@@ -92,4 +100,16 @@ def write_dataset(root: Path, recordings: int = 3, frames: int = 8, split: str =
         "ego_translation": pa.array([r["ego_translation"] for r in odo_rows], vec), "ego_velocity": pa.array([r["ego_velocity"] for r in odo_rows], vec),
         "ego_angular_rate": pa.array([r["ego_angular_rate"] for r in odo_rows], vec),
         "ego_acceleration": pa.array([r["ego_acceleration"] for r in odo_rows], vec)}))
+    if scene:
+        n = recordings
+        _delta(ds / f"stream_SceneStream_{H}", pa.table({"name": [SCENE_STREAM] * n, "sample_type": ["SceneSample"] * n, "sample_schema_hash": [H] * n,
+                                                        "processor_hash": [f"p3_{r}" for r in range(n)], "stream_type": ["SceneStream"] * n}))
+        map_t = pa.struct([("is_roundabout", pa.bool_()), ("is_highway", pa.bool_()), ("is_ramp", pa.bool_()), ("is_tunnel", pa.bool_()),
+                           ("is_intersection", pa.bool_()), ("road_type", pa.string()), ("geo_street", pa.string()), ("loc_lat", pa.float64()),
+                           ("loc_lon", pa.float64())])
+        _delta(ds / f"sample_SceneSample_{H}", pa.table({
+            "name": [x["name"] for x in scene_rows], "timestamp": [x["timestamp"] for x in scene_rows],
+            "processor_hash": [x["processor_hash"] for x in scene_rows],
+            "ego": pa.array([x["ego"] for x in scene_rows], pa.struct([("speed", pa.float64())])),
+            "scene_map": pa.array([x["scene_map"] for x in scene_rows], map_t)}))
     return keys

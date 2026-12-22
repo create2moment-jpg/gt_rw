@@ -467,6 +467,9 @@ def _compute(store: str, *, names: Sequence[str] = (), where: Sequence[str] = ()
     for r in opened:
         r.prepare([sel.bind(r.con, p, r.views) for p in parts], args["by"])
     bound = first.bound
+    for r in opened:
+        for text in r.second_notes(r.bound):
+            _msg(messages, "note", text)
     scene = [b for b in bound if b.fact_kind == sel.SCENE]
     for b in bound:
         if b.mixes_scene:

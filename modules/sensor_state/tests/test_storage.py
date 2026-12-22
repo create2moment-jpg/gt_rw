@@ -14,7 +14,7 @@ from sensor_state import cli
 from sensor_state.core.errors import Result
 from sensor_state.core.redact import redact_location, scrub
 
-ALL = ["recording", "frame", "object", "track", "object_motion", "object_path", "object_radar", "object_lidar", "object_camera",
+ALL = ["recording", "frame", "object", "track", "frame_scene", "object_motion", "object_path", "object_radar", "object_lidar", "object_camera",
        "object_visibility", "object_history"]
 
 

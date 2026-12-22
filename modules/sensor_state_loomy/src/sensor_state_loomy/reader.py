@@ -25,6 +25,8 @@ from sensor_state.core.model import (
     PointSet,
     RecordingInfo,
     RecordingMetadata,
+    SceneSecond,
+    SceneSeconds,
 )
 from sensor_state.core.spec import LinkConfig
 
@@ -44,6 +46,11 @@ _SENSOR_FROM_CAMERA = np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0
 LIDAR_STREAM = "lidar_motion_compensated_ref_center"
 RADAR_STREAMS = (("gen7", "radar_combined_gen7"), ("gen5", "radar_combined_gen5"))  # gen7 wins when both exist
 ODOMETRY_STREAM = "gt_odometry"
+SCENE_STREAM = "scene_metadata"  # one sample per second, times are Unix (the frames are on TAI)
+# Fields of a scene sample that are read (scene_map field -> name of the fact). Everything else, above all the position, street and
+# city of the same sample, is never read.
+_SCENE_FLAGS = {"on_highway": "is_highway", "on_ramp": "is_ramp", "in_tunnel": "is_tunnel", "at_intersection": "is_intersection",
+                "on_roundabout": "is_roundabout"}
 _MIN_SIZE_M = 0.05
 _HASH = re.compile(r"^[0-9a-f]{64}$")
 _LIDAR_FIELDS = {"x_m": "x", "y_m": "y", "z_m": "z"}
@@ -128,6 +135,8 @@ def _camera(row: dict[str, Any]) -> CameraCalibration | None:
 
 
 class LoomyReader:
+    scene_stream_name = SCENE_STREAM  # for the doctor: is the stream there (see ``streams``)
+
     def __init__(self, data: str, split: str, link: LinkConfig, label_stream: str = "label_dyo_ground_truth",
                  task: str = "dyo_ground_truth", dataset_name: str = "", catalog_name: str = "",
                  catalog_version: int = 0, lake_dir: str = "", path_map: str = "") -> None:
@@ -171,6 +180,11 @@ class LoomyReader:
                                 cam.translation.tolist(), cam.model, cam.cut_angle_rad)).encode())
         for f in rec.frames:
             digest.update(json.dumps([f.time_ns, f.label, f.camera, f.samples], sort_keys=True, default=str).encode())
+        if SCENE_STREAM in (rec.row.get("streams_info") or {}):  # only when there is a stream: other fingerprints stay as they were
+            try:
+                digest.update(repr(self.scene_seconds(recording_key)).encode())
+            except Exception:  # the build reports it; the fingerprint must not stop the recording
+                digest.update(b"scene-unreadable")
         return digest.hexdigest()[:32]
 
     def recordings(self) -> list[RecordingInfo]:
@@ -212,6 +226,26 @@ class LoomyReader:
         if mp.get("geo_iso_country_code_alpha2"):
             extra["country_code"] = _safe(mp["geo_iso_country_code_alpha2"])  # a country is allowed, nothing finer
         return RecordingMetadata(fields, extra)
+
+    def scene_seconds(self, recording_key: str) -> SceneSeconds | None:
+        """The scene stream of the recording (one row per second), allowed fields only: flags, road type and the ego speed (the speed
+        only to check the clock). None when the recording has no such stream. The times are Unix, the frames are on another clock, so
+        ``same_clock`` is False and the fact finds the shift."""
+        row = self._by_key[recording_key]
+        if SCENE_STREAM not in (row.get("streams_info") or {}):
+            return None
+        stream = self._cat.stream(row, SCENE_STREAM)
+        if stream is None:
+            return None
+        out = []
+        for s in self._cat.samples(stream):
+            mp = s.get("scene_map") or {}
+            flags = {k: (mp.get(v) if isinstance(mp.get(v), bool) else None) for k, v in _SCENE_FLAGS.items()}
+            road = mp.get("road_type")
+            speed = (s.get("ego") or {}).get("speed")
+            out.append(SceneSecond(int(s["timestamp"]), road_type=road if isinstance(road, str) else None,
+                                   ego_speed=float(speed) if isinstance(speed, int | float) and math.isfinite(speed) else None, **flags))
+        return SceneSeconds(tuple(out), same_clock=False)
 
     def calibration(self, recording_key: str) -> Calibration:
         rec = self._load(recording_key)

@@ -3,7 +3,7 @@
 
 [build]
 reader = ""   # name of the dataset reader, set with --reader or in a profile or file
-facts = ["object_motion", "object_path", "object_radar", "object_lidar", "object_camera", "object_visibility", "object_history"]   # explicit: nothing is added just because it is installed
+facts = ["frame_scene", "object_motion", "object_path", "object_radar", "object_lidar", "object_camera", "object_visibility", "object_history"]   # explicit: nothing is added just because it is installed
 workers = 1   # processes that compute recordings in parallel; 1 = in this process; 0 = automatic (cores and free memory, conservative)
 recording_timeout_s = 7200.0   # in worker processes: a recording that runs longer is ended, tried once more alone, then reported; 0 = no limit
 recycle_after = 50   # a worker process is replaced after this many recordings; 0 = never
@@ -32,6 +32,16 @@ unknown_tokens = ["NotSet"]
 unknown_label_kinds = ["auto"]                          # label kinds whose attribute values are placeholders
 unknown_label_fields = ["occlusion", "truncation"]      # attributes that are unknown for those kinds
 light_values = ["On", "Off"]
+
+[facts.frame_scene]
+nearest_s = 0.6      # a frame takes the nearest second of the scene stream, at most this far away
+max_gap_s = 1.5      # two seconds further apart than this: the way between them is unknown (no "in / ago" value)
+horizon_s = 60.0     # "seconds until / since" is never more than this; the end of the recording gives this value
+clock_shift = "auto" # auto: the clock check finds it per recording (needs changes of speed); a number of seconds such as "37": used for every recording
+max_shift_s = 40     # clock check of the scene stream: shifts from -40 to +40 s are compared
+min_pairs = 10       # clock check: at least this many pairs of ego speeds
+min_corr = 0.8       # clock check: the best shift needs this correlation, or all values per second stay unknown
+margin = 0.05        # clock check: every shift more than 3 s from the best must be lower by this much
 
 [facts.object_motion]
 max_gap_s = 1.5      # no speed when the labels around an object are further apart than this

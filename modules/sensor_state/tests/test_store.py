@@ -15,7 +15,7 @@ from sensor_state.core import spine
 from sensor_state.core.errors import Result
 from sensor_state.readers.synthetic import SceneFrame, SceneRecording, SyntheticReader, box
 
-ALL = ["recording", "frame", "object", "track", "object_motion", "object_path", "object_radar", "object_lidar", "object_camera",
+ALL = ["recording", "frame", "object", "track", "frame_scene", "object_motion", "object_path", "object_radar", "object_lidar", "object_camera",
        "object_visibility", "object_history"]
 
 

@@ -38,6 +38,9 @@ class DatasetReader(Protocol):
     def fingerprint(self, recording_key: str) -> str:
         """Identifies the content of the recording as this reader sees it: when it changes, the facts are computed again."""
 
+    # Optional: ``scene_seconds(recording_key) -> SceneSeconds | None``: the facts per second of the scene (allowed fields only,
+    # never a position, street or city); None when the dataset has no such stream. Used by the fact group ``frame_scene``.
+
     # Optional: ``data_issues(recording_key) -> list[tuple[str, str]]`` (code, plain text) for labels or samples the
     # reader had to leave out or change. The build reports them as problems; it is called after the labels were read.
 

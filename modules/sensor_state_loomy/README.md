@@ -33,3 +33,7 @@ python -m pytest -p no:cacheprovider tests
 Needs `sensor_state` importable (installed, on `PYTHONPATH`, or the folder next to this one). The real-data tests need
 `SENSOR_STATE_LOOMY_SAMPLE` (a Loomy data folder) and are skipped without it. `tests/test_independence.py` runs a copy of
 both folders alone.
+
+## Facts per second
+
+If a recording lists the stream `scene_metadata` in `streams_info`, the reader's `scene_seconds(recording)` returns one `SceneSecond` per sample with the flags (highway, ramp, tunnel, intersection, roundabout), the road type and the ego speed (only used for the clock check); position, street and city of the sample are never read. The stream's times are Unix, the frames' are TAI, so the fact `frame_scene` finds the shift itself. A dataset without the stream (the real sample has none) builds as before; `doctor` says in words that facts per second are not available.

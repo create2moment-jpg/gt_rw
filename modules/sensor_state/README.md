@@ -6,9 +6,10 @@ Unknown values stay empty; they are never written as 0 or "no".
 
 Part 1 of the module: the fact groups `recording`, `frame`, `object`, `track` (the spine, made by the core),
 `object_motion` (speed), `object_path` (lane estimate, direction), `object_radar`, `object_lidar`, `object_camera`, `object_history`,
-and the experimental `object_visibility`, the object store, and the commands below. The core knows no dataset format: a dataset reader comes
+the experimental `object_visibility`, `frame_scene` (facts per second of the scene: highway, ramp, tunnel, intersection, roundabout and "seconds until / since the next roundabout", DR-33), the object store, and the commands below. The core knows no dataset format: a dataset reader comes
 from a plug-in package (see "Plug-ins"); the reader `synthetic` (small scenes made in code) is built in.
 Predictions and matching (`add-run`, `match`, `ask`; see "Predictions, matching, questions" below) are built; the generic question files and all ten starter questions are not.
+  The clock check needs changes of speed. When most recordings agree on one `clock_shift_s`, set it for all: `--set 'facts.frame_scene.clock_shift="37"'` (then steady motorway driving is covered too).
 
 Needs Python 3.12 or newer, `numpy`, `pyarrow`, `duckdb`. Nothing else, no network.
 
@@ -69,6 +70,8 @@ python -m sensor_state ask     --store <store> --question q7 --match-set A --mat
 ## Metrics for a selection, and the trial
 
 `metrics` gives recall, precision, false boxes, F1 and AP for any selection of objects (named filters such as `my_lane`, `highway`, `night`, `near`, or your own SQL in `commands/queries/*.sql`, run with `commands/62_metrics.sh` or the Run Control entry `metrics`), with the range "if unknown counted", and `--relax` shows how the numbers change at 0.5, 1, 2 and 4 m (`docs/CONCEPT.md`, interface: `MODULE_INTERFACE.md` section 9a). A complete SELECT is accepted by `--file`, so no separate `query` command exists. `build --limit-recordings N` (stable by key, mixed over road type and time of day) and `build --recordings FILE` (one split hash per line) build a part of a dataset.
+
+**Facts per second (`frame_scene`, DR-33).** If the reader has a scene stream (`scene_seconds`), every frame gets the flags of its nearest second (at most 0.6 s away) and `roundabout_in_s` / `roundabout_ago_s` (the same for `intersection`, `ramp`, `tunnel`): seconds until the next / since the last second where the flag is true, 0 now, 60 = "60 s or more, or none inside this recording". A second without value on the way, or a gap above 1.5 s, makes the value unknown. If the stream's clock differs from the frames (Unix against TAI), the ego speeds are compared at shifts of -40 to +40 s and the shift is stored in `clock_shift_s`; if it cannot be decided, the values per second stay unknown (`scene_reason`). Without the stream the group still exists: the flags come from the recording (as before), the `*_in_s` columns are unknown. Then `metrics approaching_roundabout` says why in words, and every `metrics` answer that uses such a column says how many frames are less than 10 s before the end of the recording (a roundabout just after the end counts as "not approaching"). `doctor` and `trial` say whether facts per second are available. `--data roundabout` is a synthetic recording with a roundabout (by hand: 20 of 40 frames are 0 to 10 s before it, 20 are in the last 10 s). Stores built before this group exist have no `frame_scene`: build again.
 
 `trial` is the kit for a new machine (doctor, small build, validate, runs, metrics, one report without names or paths): `trial/README.md`, script `trial/run_trial.sh`. It is a folder of this repository; change it here and copy again, never edit the copy.
 

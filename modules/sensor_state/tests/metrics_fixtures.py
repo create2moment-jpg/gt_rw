@@ -154,10 +154,13 @@ def hand_run(cases: Sequence[dict[str, Any]], *, rules: Sequence[str] = ("strict
                           "x_error_m": F, "y_error_m": F, "speed_error_m_s": F, "vx_error_m_s": F, "vy_error_m_s": F, "yaw_error_deg": F,
                           "length_error_m": F}, match_rows)
     if frame_scene is not None:
-        _table(con, "frame_scene", {"frame_key": S, "on_highway": B, "on_ramp": B, "in_tunnel": B, "at_intersection": B, "on_roundabout": B,
-                                    "roundabout_in_s": F, "roundabout_ago_s": F, "recording_left_s": F, "scene_source": S}, [
-            {"frame_key": None, "on_highway": None, "on_ramp": None, "in_tunnel": None, "at_intersection": None, "on_roundabout": None,
-             "roundabout_in_s": None, "roundabout_ago_s": None, "recording_left_s": None, "scene_source": None, **r} for r in frame_scene])
+        scene_f = ("roundabout_in_s", "roundabout_ago_s", "intersection_in_s", "intersection_ago_s", "ramp_in_s", "ramp_ago_s", "tunnel_in_s",
+                   "tunnel_ago_s", "recording_left_s", "clock_shift_s", "clock_corr")
+        scene_b = ("on_highway", "on_ramp", "in_tunnel", "at_intersection", "on_roundabout")
+        _table(con, "frame_scene", {"frame_key": S, **dict.fromkeys(scene_b, B), **dict.fromkeys(scene_f, F), "road_type": S, "scene_source": S,
+                                    "scene_reason": S},
+               [{**dict.fromkeys(("frame_key", *scene_b, *scene_f, "road_type", "scene_source", "scene_reason")), "scene_reason": "ok", **r}
+                for r in frame_scene])
     manifest_rules = {r: {"id": r, "distance_m": RULE_DEFS.get(r, 2.0), "same_class": r != "any_class", "score_min": release_score,
                           "by_class": dict(by_class or {}), "strategy": "greedy_center_bev"} for r in rule_ids}
     match = {"rules": manifest_rules, "run_id": f"run-{run_name}", "dataset_version": "ds", "problems": [],

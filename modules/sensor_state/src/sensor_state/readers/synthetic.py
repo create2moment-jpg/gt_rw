@@ -1,7 +1,7 @@
 """Reader `synthetic`: small scenes made in code, with answers that can be calculated by hand. For tests and demos.
 
 A scene is plain data (``SceneRecording``). ``SyntheticReader`` hands it out through the reader interface.
-``--data NAME`` of the command line picks a built-in scene: ``basic``.
+``--data NAME`` of the command line picks a built-in scene: ``basic``, ``roundabout`` (one recording with facts per second).
 """
 
 from __future__ import annotations
@@ -23,6 +23,8 @@ from sensor_state.core.model import (
     PointSet,
     RecordingInfo,
     RecordingMetadata,
+    SceneSecond,
+    SceneSeconds,
 )
 from sensor_state.core.spec import LinkConfig, NoParams, ReaderSpec
 
@@ -89,6 +91,7 @@ class SceneRecording:
     lidar_origin_m: tuple[float, float, float] | None = (0.0, 0.0, 2.0)
     cameras: Mapping[str, CameraCalibration] = field(default_factory=dict)  # by name; empty: no camera calibration
     private: Mapping[str, Any] = field(default_factory=dict)  # data a careless reader would leak: never read
+    scene: SceneSeconds | None = None  # facts per second; None: the dataset has no scene stream
 
 
 class SyntheticReader:
@@ -101,7 +104,7 @@ class SyntheticReader:
         self._name = name
         digest = hashlib.sha256(version.encode())
         for r in recordings:  # the version follows the content, so a changed scene recomputes the facts
-            digest.update(repr((r.key, r.label_kind, r.radar_generation, sorted(r.fields.items(), key=str))).encode())
+            digest.update(repr((r.key, r.label_kind, r.radar_generation, sorted(r.fields.items(), key=str), r.scene)).encode())
             for f in r.frames:
                 digest.update(repr((f.time_ns, [(b.kind, b.track_id, b.center, b.size, b.yaw_rad) for b in f.labels],
                                     None if f.radar is None else f.radar.n, None if f.lidar is None else f.lidar.n)).encode())
@@ -115,7 +118,7 @@ class SyntheticReader:
         """Follows the content of this recording only: another recording changing does not change it."""
         r = self._recs[recording_key]
         digest = hashlib.sha256(repr((r.key, r.label_kind, r.radar_generation, sorted(r.fields.items(), key=str),
-                                      sorted(r.extra.items(), key=str), r.lidar_origin_m,
+                                      sorted(r.extra.items(), key=str), r.lidar_origin_m, r.scene,
                                       [(k, c.image_size_px, c.focal_px, c.principal_px, c.rotation.tolist(), c.translation.tolist(), c.model)
                                        for k, c in sorted(r.cameras.items())])).encode())
         for f in r.frames:
@@ -157,6 +160,23 @@ class SyntheticReader:
     def calibration(self, recording_key: str) -> Calibration:
         r = self._recs[recording_key]
         return Calibration(r.lidar_origin_m, dict(r.cameras))
+
+    def scene_seconds(self, recording_key: str) -> SceneSeconds | None:
+        return self._recs[recording_key].scene
+
+
+def roundabout_scene() -> list[SceneRecording]:
+    """One recording of 20 s: frames every 0.5 s, a car 20 m ahead, the ego drives at 10 m/s. The scene stream has a second per
+    second (0 to 19) and the ego is on a roundabout in the seconds 12, 13 and 14. By hand: ``roundabout_in_s`` of the frame at t is
+    12 - t before second 12, 0 in the seconds 12 to 14 (frames 12.0 to 14.5), and 60 after it; 20 frames are 0 < in <= 10
+    (t = 2.0 ... 11.5); 20 frames (t >= 10) are less than 10 s before the recording ends."""
+    seconds = tuple(SceneSecond(1_000_000_000 + i * 1_000_000_000, on_highway=False, at_intersection=i == 12,
+                                on_roundabout=12 <= i <= 14, road_type="roundabout" if 12 <= i <= 14 else "urban", ego_speed=10.0)
+                    for i in range(20))
+    frames = [SceneFrame(1_000_000_000 + i * 500_000_000, [box(1, (20.0, 0.0, 0.75))], ego_at(x=5.0 * i, speed=10.0),
+                         radar_points([]), lidar_points([])) for i in range(40)]
+    return [SceneRecording(key="c" * 64, frames=frames, fields={"time_of_day": ["Day"], "is_roundabout": [False, True], "road_type": ["urban", "roundabout"]},
+                           scene=SceneSeconds(seconds))]
 
 
 def basic_scene() -> list[SceneRecording]:
@@ -257,7 +277,7 @@ def _factory(data: str, params: Any, link: LinkConfig) -> Any:
         if not 1 <= len(nums) <= 3 or min(nums) < 1:
             raise ValueError("--data scale:N[:FRAMES[:OBJECTS]] needs whole numbers of at least 1, for example scale:100 or scale:10:3:5")
         return ScaleReader(*nums)
-    scenes = {"basic": basic_scene}
+    scenes = {"basic": basic_scene, "roundabout": roundabout_scene}
     if data not in scenes:
         raise ValueError(f"unknown synthetic scene '{data}', choose one of: {', '.join(scenes)}")
     return SyntheticReader(scenes[data](), name=f"synthetic_{data}", version=f"{VERSION}")
@@ -266,7 +286,7 @@ def _factory(data: str, params: Any, link: LinkConfig) -> Any:
 READER = ReaderSpec(
     name="synthetic",
     version=VERSION,
-    description="Small scenes made in code with answers known by hand (--data basic).",
+    description="Small scenes made in code with answers known by hand (--data basic, --data roundabout).",
     factory=_factory,
     params=NoParams,
 )
