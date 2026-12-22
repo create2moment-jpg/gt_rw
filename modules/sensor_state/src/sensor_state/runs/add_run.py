@@ -29,7 +29,8 @@ def parse_limits(items: Sequence[str]) -> dict[str, float]:
 
 def add_run(store: FactStore, reader: PredictionReader, *, run_name: str = "", model_family: str | None = None,
             config_name: str | None = None, checkpoint_sha256: str | None = None, change_note: str = "",
-            given_limits: Mapping[str, float] | None = None, append: str | None = None) -> tuple[dict[str, Any], list[Problem]]:
+            given_limits: Mapping[str, float] | None = None, append: str | None = None,
+            only: set[str] | None = None) -> tuple[dict[str, Any], list[Problem]]:
     """Write the objects of every recording of ``reader``, then the run manifest. ``append``: ``"latest"`` or a run id of
     the same model (same reader, settings, limits and model facts): the new run lists its recordings too."""
     info = reader.describe()
@@ -45,6 +46,8 @@ def add_run(store: FactStore, reader: PredictionReader, *, run_name: str = "", m
     problems: list[Problem] = []
     objects: dict[str, dict[str, Mapping[str, Any]]] = {}
     for key in reader.recordings():
+        if only is not None and key not in only:
+            continue
         try:
             objects[key] = dict(run_store.import_recording(store, family, reader, key))
         except Exception as exc:

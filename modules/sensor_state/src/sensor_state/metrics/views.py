@@ -19,6 +19,8 @@ The views are built over tables that already exist on the connection (``objects`
 
 from __future__ import annotations
 
+from typing import Any
+
 import duckdb
 
 from sensor_state.core.errors import UsageError
@@ -96,12 +98,11 @@ def _scene_select(fs_cols: dict[str, str] | None, rec_alias: str, rec_cols: dict
     return ", ".join(parts)
 
 
-def create_views(con: duckdb.DuckDBPyConnection) -> Views:
-    """Create ``recording_scene``, ``label_v``, ``box_v`` and ``frame_v`` on ``con`` and describe them."""
-    have = _tables(con)
-    need = {"objects", "frame", "recording", "prediction", "run_frame"} - have
+def _fact_views(con: duckdb.DuckDBPyConnection, have: set[str]) -> tuple[dict[str, str] | None, dict[str, str], Any]:
+    """``recording_scene``, ``label_v`` and ``frame_v``: they need the dataset tables only (no run)."""
+    need = {"objects", "frame", "recording"} - have
     if need:
-        raise UsageError(f"the store has no {', '.join(sorted(need))}: build a dataset version, add a run and match it first")
+        raise UsageError(f"the store has no {', '.join(sorted(need))}: build a dataset version first")
     rec = _columns(con, "recording")
     _recording_scene(con, rec)
     fs_cols = _columns(con, "frame_scene") if "frame_scene" in have else None
@@ -113,6 +114,24 @@ def create_views(con: duckdb.DuckDBPyConnection) -> Views:
     con.execute(f"CREATE OR REPLACE VIEW frame_v AS SELECT f.*, {_recording_part(fs_cols, rec)}, {scene_r} FROM frame f "
                 f"LEFT JOIN recording r ON r.recording_key = f.recording_key "
                 f"LEFT JOIN recording_scene s ON s.recording_key = f.recording_key {fs_join('f.frame_key')}")
+    return fs_cols, rec, fs_join
+
+
+def create_fact_views(con: duckdb.DuckDBPyConnection) -> Views:
+    """The views of a store WITHOUT a run: ``recording_scene``, ``label_v`` and ``frame_v`` (a complete SELECT on facts needs no more)."""
+    fs_cols, _, _ = _fact_views(con, _tables(con))
+    return Views(columns={v: _columns(con, v) for v in ("label_v", "frame_v")}, scene=(*SCENE_COLUMNS, *PLAIN_SCENE_COLUMNS,
+                 *(c for c in FRAME_SCENE_EXTRA if fs_cols and c in fs_cols)), path_columns=PATH_COLUMNS, has_frame_scene=fs_cols is not None)
+
+
+def create_views(con: duckdb.DuckDBPyConnection) -> Views:
+    """Create ``recording_scene``, ``label_v``, ``box_v`` and ``frame_v`` on ``con`` and describe them."""
+    have = _tables(con)
+    need = {"prediction", "run_frame"} - have
+    if need:
+        raise UsageError(f"the store has no {', '.join(sorted(need))}: build a dataset version, add a run and match it first")
+    fs_cols, rec, fs_join = _fact_views(con, have)
+    scene_r = _scene_select(fs_cols, "r", rec)
     notes: list[str] = []
     pp = _columns(con, "prediction_path") if "prediction_path" in have else {}
     if "prediction_path" not in have:

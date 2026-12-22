@@ -60,7 +60,7 @@ from sensor_state.store.combine import combine as _combine
 from sensor_state.store.validate import validate_store
 
 Progress = Callable[[dict[str, Any]], None]
-COMMANDS = ("add-run", "ask", "capabilities", "build", "combine", "compact", "config", "doctor", "gc", "list", "match", "metrics", "schema", "trial",
+COMMANDS = ("add-run", "ask", "capabilities", "build", "combine", "compact", "config", "doctor", "export", "gc", "list", "match", "metrics", "schema", "trial",
             "validate", "views")
 
 
@@ -537,6 +537,7 @@ def doctor(
     plugins: Sequence[str] = (),
     fact_specs: Mapping[str, FactSpec] | None = None,
     reader_specs: Mapping[str, ReaderSpec] | None = None,
+    recordings: bool = False,
 ) -> Result:
     """Check the environment: Python, libraries, plug-ins, readers, fact groups, config and (when given) access to the data."""
     checks: list[dict[str, Any]] = []
@@ -573,6 +574,8 @@ def doctor(
                 rd, _, _ = _open_reader(reader, data, eff, r, plugins)
                 recs = rd.recordings()
                 found["recordings"] = len(recs)
+                if recordings:  # additive: the split-hash keys of the recordings the reader sees, sorted
+                    found["recording_keys"] = sorted(r.recording_key for r in recs)
                 check("data", True, f"{rd.describe().name}: {len(recs)} recording(s)")
                 for c in dataset_probe(rd, recs):
                     check(c["check"], c["ok"], c["detail"])
@@ -708,13 +711,14 @@ def views(*, store: str, dialect: str = "duckdb", version: str | None = None, pe
 def add_run(*, store: str, reader: str | None = None, data: str | None = None, reader_options: Sequence[str] = (),
             limits: Sequence[str] = (), run_name: str = "", model_family: str | None = None, config_name: str | None = None,
             checkpoint_sha256: str | None = None, change_note: str = "", append: str | None = None,
-            plugins: Sequence[str] = ()) -> Result:
+            plugins: Sequence[str] = (), recordings_file: str | None = None) -> Result:
     """Import the saved predictions of a model as a run (primary data); with ``append`` add recordings to a run of the same model."""
     from sensor_state.runs import commands
 
     result, problems = commands.add_run(store=store, reader=reader, data=data, reader_options=reader_options, limits=limits,
                                         run_name=run_name, model_family=model_family, config_name=config_name,
-                                        checkpoint_sha256=checkpoint_sha256, change_note=change_note, append=append, plugins=plugins)
+                                        checkpoint_sha256=checkpoint_sha256, change_note=change_note, append=append, plugins=plugins,
+                                        recordings_file=recordings_file)
     return Result("add-run", EXIT_PROBLEMS if problems else 0, result, problems)
 
 
@@ -753,6 +757,21 @@ def metrics(*, store: str, names: Sequence[str] = (), where: Sequence[str] = (),
     result = engine.compute(store, names=names, where=where, files=files, filters_dirs=filters_dirs, runs=runs, score=score, distance=distance,
                             any_class=any_class, by=by, relax=relax, list_kind=list_kind, list_limit=list_limit, timeout_s=timeout_s)
     return Result("metrics", 0, result, [])
+
+
+@_guard("export")
+def export(*, store: str, out: str | None = None, run: str | None = None, distance: float = 2.0, filters_dirs: Sequence[str] = (),
+           version: str | None = None) -> Result:
+    """Write tables of a store as Parquet files and the metrics of every condition query as one CSV (see ``sensor_state.export``).
+    Exit 1 when the files are written but a query failed."""
+    from sensor_state import export_tables as exporting
+
+    meanings: dict[str, str] = {}
+    for table in schema().result["tables"].values():
+        for c in table["columns"]:
+            meanings.setdefault(c["name"], str(c.get("meaning", "")) + (f" [{c['unit']}]" if c.get("unit") else ""))
+    result, problems = exporting.export(store, out=out, run=run, distance=distance, filters_dirs=filters_dirs, version=version, meanings=meanings)
+    return Result("export", EXIT_PROBLEMS if problems else 0, result, problems)
 
 
 @_guard("trial")

@@ -27,7 +27,8 @@ RULES = {
     "questions": {"core", "ports", "store", "runs", "questions", "top"},
     "metrics": {"core", "store", "questions", "metrics"},  # reads a store through the views of questions; nothing writes
     "trial": {"core", "app", "runtime", "store", "metrics", "questions", "contract", "trial", "top"},  # a script over the commands; reads, writes only its own folder
-    "app": {"core", "ports", "facts", "readers", "store", "config", "plugins", "runtime", "app", "top", "contract", "matching", "runs", "questions", "metrics", "trial"},
+    "export_tables": {"core", "store", "questions", "metrics", "export_tables"},  # reads a store through the metrics views; writes only its own folder
+    "app": {"core", "ports", "facts", "readers", "store", "config", "plugins", "runtime", "app", "top", "contract", "matching", "runs", "questions", "metrics", "trial", "export_tables"},
     "runtime": {"core", "runtime"},
     "plugins": {"core", "config", "facts", "readers", "plugins", "top"},
     "cli": {"core", "app", "cli", "top", "contract", "metrics"},  # metrics: only its text writer and the list of filters

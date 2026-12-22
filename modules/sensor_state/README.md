@@ -17,7 +17,7 @@ Needs Python 3.12 or newer, `numpy`, `pyarrow`, `duckdb`. Nothing else, no netwo
 
 ```
 python -m sensor_state capabilities --json
-python -m sensor_state doctor   --json [--plugin NAME] [--reader NAME --data <folder>]
+python -m sensor_state doctor   --json [--plugin NAME] [--reader NAME --data <folder> [--recordings]]
 python -m sensor_state build    --reader NAME --data <folder> --out <store> [--plugin NAME] [--profile P] [--workers 4|auto] [--shard I/N] [--set facts.object_radar.margin_m=0.3] [--dry-run]
 python -m sensor_state list     --store <store> [--version ID] --json
 python -m sensor_state schema   --json
@@ -28,6 +28,7 @@ python -m sensor_state views    --store <store> --dialect duckdb|spark [--per-re
 python -m sensor_state gc       --store <store> [--dry-run] [--drop-compact]
 python -m sensor_state config   --profile 1v5r --json
 python -m sensor_state metrics  --store <store> [NAME ...] [--where TEXT] [--run NAME] [--distance 0.5|1|2|4] [--relax] [--by FACT]
+python -m sensor_state export   --store <store> [--out DIR] [--run NAME] [--distance 2] [--filters DIR ...] [--version ID] --json
 python -m sensor_state trial    --reader NAME --data <folder> --work <folder> [-n 20] [--predictions <saver folder>]
 ```
 
@@ -37,6 +38,14 @@ again), 4 stopped or failed (run again). `--plugin NAME` works on every command.
 
 The same commands exist as Python functions (`sensor_state.build(...)`, ...) and return a `Result`;
 `sensor_state.read_table(store, "object")` reads one table of the newest dataset version.
+
+## Export for other tools, and the recording list
+
+`export` writes `objects.parquet` (every label with the facts, plus `match_*` and `run_*` columns: the result of the newest match set, or of `--run`, at the strict rule with `--distance` 2 m), `boxes.parquet` (boxes with path facts and result), `frames.parquet`, `recordings.parquet`, `metrics.csv` (every condition query, shipped and in `--filters`, overall and by class and by distance band) and `README.txt` (columns and DuckDB examples). Files are written under a temporary name and renamed, so a stopped export leaves the older files whole. One failing query is a `QUERY_FAILED` row with `error` in `metrics.csv` and a problem (exit 1); the other files are still written. A store without a run gives facts only: no `boxes.parquet`, no `match_*` columns, and `metrics.csv` has object counts only. The default folder is `<store>/export`: `gc`, `validate`, `list`, `views` and `compact` read named folders only and leave it alone.
+
+`doctor --reader NAME --data <folder> --recordings` adds `data.recording_keys` (the sorted recording keys the reader sees) to the result, to split a dataset into shards by key without reading it.
+
+A complete SELECT on facts alone (the `stats_*.sql` files of `commands/queries`) runs with `metrics --file` on a store without a run; it reads `label_v` and `frame_v`. A query that reads `match_v` or `box_v` says it needs a run.
 
 ## Predictions, matching, questions
 

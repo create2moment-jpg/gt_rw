@@ -58,6 +58,7 @@ def parser() -> argparse.ArgumentParser:
     _config_args(d)
     d.add_argument("--reader")
     d.add_argument("--data")
+    d.add_argument("--recordings", action="store_true", help="with --reader and --data: also list the keys of the recordings (data.recording_keys)")
 
     b = sub.add_parser("build", help="compute the facts of a dataset into a store")
     _common(b)
@@ -95,6 +96,8 @@ def parser() -> argparse.ArgumentParser:
     ar.add_argument("--config-name")
     ar.add_argument("--checkpoint-sha256")
     ar.add_argument("--change-note", dest="change_note", default="")
+    ar.add_argument("--recordings", dest="recordings_file", metavar="FILE",
+                    help="import only the recordings listed in FILE (one recording key per line, # comments); the others in the folder are left out")
     ar.add_argument("--append", nargs="?", const="latest", metavar="RUN",
                     help="also list the recordings of an earlier run of the same model (default: the latest)")
 
@@ -138,6 +141,15 @@ def parser() -> argparse.ArgumentParser:
     me.add_argument("--list", dest="list_kind", choices=("misses", "false", "hits", "edge"), help="list the objects or boxes behind a number")
     me.add_argument("--timeout", type=float, default=300.0, metavar="S", help="stop after S seconds (default 300; 0 = no limit)")
     me.add_argument("--filters-list", dest="filters_list", action="store_true", help="list the named filters and the queries of --filters, then stop")
+
+    ex = sub.add_parser("export", help="write the tables of a store as Parquet files and the metrics of every condition query as one CSV")
+    _common(ex)
+    ex.add_argument("--store", required=True)
+    ex.add_argument("--out", help="output folder (default: <store>/export)")
+    ex.add_argument("--run", help="run name, id or start of an id for the match columns (default: the newest match set; none in the store: facts only)")
+    ex.add_argument("--distance", type=float, default=2.0, help="match distance in m of the match columns and the metrics (default 2)")
+    ex.add_argument("--filters", dest="filters_dirs", action="append", default=[], metavar="DIR", help="folder with more condition queries (*.sql); repeatable")
+    ex.add_argument("--version", help="dataset version id of a store without a run (default: the newest)")
 
     tr = sub.add_parser("trial", help="the trial for a new environment: doctor, small build, validate, runs, metrics, one report without names or paths")
     _common(tr)
@@ -206,7 +218,9 @@ def _dispatch(a: argparse.Namespace) -> Result:
     cfg = {"profile": getattr(a, "profile", None), "config_file": getattr(a, "config_file", None), "overrides": overrides,
            "plugins": a.plugins}
     if a.command == "doctor":
-        return app.doctor(reader=a.reader, data=a.data, **cfg)
+        return app.doctor(reader=a.reader, data=a.data, recordings=a.recordings, **cfg)
+    if a.command == "export":
+        return app.export(store=a.store, out=a.out, run=a.run, distance=a.distance, filters_dirs=a.filters_dirs, version=a.version)
     if a.command == "build":
         progress = (lambda e: print(json.dumps(e), file=sys.stderr, flush=True)) if a.progress else None
         return app.build(out=a.out, reader=a.reader, data=a.data, progress=progress, dry_run=a.dry_run, append=a.append, shard=a.shard,
@@ -216,7 +230,8 @@ def _dispatch(a: argparse.Namespace) -> Result:
     if a.command == "add-run":
         return app.add_run(store=a.store, reader=a.reader, data=a.data, reader_options=a.reader_options, limits=a.limits, run_name=a.run_name,
                            model_family=a.model_family, config_name=a.config_name, checkpoint_sha256=a.checkpoint_sha256,
-                           change_note=a.change_note, append=a.append, plugins=a.plugins)
+                           change_note=a.change_note, append=a.append, plugins=a.plugins,
+                           recordings_file=a.recordings_file)
     if a.command == "match":
         return app.match(store=a.store, run=a.run, dataset_version=a.dataset_version, rules_file=a.rules_file, rules=a.rules, matcher=a.matcher,
                          link_max_offset_ms=a.link_max_offset_ms, path_score_min=a.path_score_min, workers=a.workers, plugins=a.plugins)

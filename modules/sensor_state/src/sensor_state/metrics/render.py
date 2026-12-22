@@ -165,7 +165,10 @@ def render_text(result: Mapping[str, Any]) -> str:
     for p in sel_parts:
         if p.get("title") and p["title"] != (p["name"] or p["text"].strip()) and p["name"]:
             lines.append(f"  {p['name']}: {p['title']}" + (f" - {p['purpose']}" if p.get("purpose") else ""))
-    lines.append("run: " + " | ".join(names) + f"   match set {result['runs'][0]['match_set_id'][:8]}   lowest stored score {result['runs'][0]['lowest_stored_score']:g}")
+    if not names:
+        lines.append("run: none (facts only)")
+    else:
+        lines.append("run: " + " | ".join(names) + f"   match set {result['runs'][0]['match_set_id'][:8]}   lowest stored score {result['runs'][0]['lowest_stored_score']:g}")
     if result["kind"] == "table":
         t = result["table"]
         lines += [t["title"] or "query", *(["  " + t["purpose"]] if t["purpose"] else []), *_table_lines(t)]

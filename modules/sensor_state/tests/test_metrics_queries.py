@@ -17,6 +17,8 @@ FILES = sorted(QUERIES.glob("*.sql"))  # the folder is in the repository root: a
 needs_repo = pytest.mark.skipif(not FILES, reason="commands/queries is not next to this module (a copy of the module folder alone)")
 LABEL_ONLY = {"hidden_by_traffic", "outside_camera_but_radar"}
 COMPLETE = {"worst_recordings", "tracks_lost_after_found"}
+FACTS_SELECTS = {"stats_confirmed_by_points", "stats_label_occlusion_vs_computed", "stats_objects_by_class_distance", "stats_points_by_class_distance",
+                  "stats_recordings_overview", "stats_unknown_share", "stats_visibility_by_class_distance"}  # complete SELECTs on facts: test_export_command.py runs them
 
 
 @needs_repo
@@ -28,7 +30,7 @@ def test_the_examples_exist_and_each_has_title_purpose_and_a_way_to_read_the_ans
     for f in FILES:
         s = sel.parse_file(f.read_text(encoding="utf-8"), f.stem, "file")
         assert s.title and s.purpose and s.read, f.name
-        assert (s.kind == sel.SELECT) == (f.stem in COMPLETE), f.name
+        assert (s.kind == sel.SELECT) == (f.stem in COMPLETE | FACTS_SELECTS), f.name
     assert (QUERIES / "README.md").is_file()
 
 
@@ -45,6 +47,8 @@ def hand() -> Run:
 @pytest.mark.parametrize("f", FILES, ids=lambda f: f.stem)
 def test_every_example_runs_on_hand_tables(f: Path):
     if f.suffix != ".sql":
+        return
+    if f.stem in FACTS_SELECTS:  # the hand tables hold few columns; these run on a built store (test_export_command.py)
         return
     out = compute("hand", opened=[hand()], files=[f])
     if f.stem in COMPLETE:

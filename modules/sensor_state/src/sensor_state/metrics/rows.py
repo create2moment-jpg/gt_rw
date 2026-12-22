@@ -18,10 +18,12 @@ import pyarrow.compute as pc
 from sensor_state.core.errors import UsageError
 from sensor_state.metrics import numbers as nb
 from sensor_state.metrics import selection as sel
-from sensor_state.metrics.views import create_views
+from sensor_state.metrics.views import create_fact_views, create_views
 from sensor_state.questions import ask
-from sensor_state.store import open_existing
+from sensor_state.store import open_existing, read_unit
+from sensor_state.store.compact import complete_files
 from sensor_state.store.duckdb_compat import arrow_table
+from sensor_state.store.views import view_sql
 
 MATCH_RESULTS_OUT = ("not_supported", "ignored")  # rows that count nowhere
 CUT_S = 10.0  # frames this close to the end (start) of a recording are counted when a fact "in / ago" is used
@@ -298,3 +300,36 @@ def open_run(store: str, match_set_id: str | None, index: int = 0) -> Run:
     return make_run(con, index=index, store=store, match_set_id=info["match_set_id"], run_id=info["match"]["run_id"],
                     run_name=str(info["run"].get("run_name", "")), dataset_version=info["dataset_version"], match=info["match"], run=info["run"],
                     lock_folder=loc.root, notes=notes)
+
+
+def has_match_set(store: str) -> bool:
+    """True when the store holds at least one match set (a run that was matched)."""
+    return read_unit(open_existing(store), "match", None) is not None
+
+
+@dataclass
+class Facts:
+    """A store without a run, opened for a complete SELECT on facts: ``label_v``, ``frame_v``, ``recording_scene`` and the dataset tables."""
+
+    store: str
+    dataset_version: str
+    con: duckdb.DuckDBPyConnection
+    views: sel.Views
+
+
+def open_facts(store: str, version: str | None = None, *, lock_it: bool = True) -> Facts:
+    """The dataset views of the newest (or the given) dataset version, without any run. ``lock_it=False`` for a writer (export)."""
+    loc = open_existing(store)
+    if not loc.is_local:
+        raise UsageError("metrics reads stores in a local folder only (version 1)")
+    unit = read_unit(loc, "dataset", version)
+    if unit is None:
+        raise UsageError("there is no finished dataset version in this store: build first")
+    vid, manifest = unit
+    con = duckdb.connect()
+    for sql in view_sql(loc, manifest, "duckdb", complete_files(loc, vid, manifest)).values():
+        con.execute(sql)
+    views = create_fact_views(con)
+    if lock_it:
+        sel.lock(con, loc.root)
+    return Facts(store, vid, con, views)

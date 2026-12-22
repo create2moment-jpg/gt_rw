@@ -26,6 +26,20 @@
           }
         }
       }
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "recordings": {
+          "type": "integer"
+        },
+        "recording_keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
     }
   }
 }

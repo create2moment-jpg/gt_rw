@@ -38,7 +38,7 @@ def _exists(location: str) -> bool:
 def add_run(*, store: str, reader: str | None, data: str | None, reader_options: Sequence[str] = (), limits: Sequence[str] = (),
             run_name: str = "", model_family: str | None = None, config_name: str | None = None,
             checkpoint_sha256: str | None = None, change_note: str = "", append: str | None = None,
-            plugins: Sequence[str] = ()) -> tuple[dict[str, Any], list[Problem]]:
+            plugins: Sequence[str] = (), recordings_file: str | None = None) -> tuple[dict[str, Any], list[Problem]]:
     del plugins  # prediction readers of plug-ins are added with readers.register by the host
     available = readers.discover()
     name = reader or DEFAULT_READER
@@ -49,9 +49,15 @@ def add_run(*, store: str, reader: str | None, data: str | None, reader_options:
     spec = available[name]
     params = options.build_params(spec.params, reader_options)
     given = add_run_mod.parse_limits(limits)
+    only: set[str] | None = None
+    if recordings_file is not None:
+        path = Path(recordings_file)
+        if not path.is_file():
+            raise UsageError(f"--recordings: '{recordings_file}' is not a file")
+        only = {ln.split("#")[0].strip() for ln in path.read_text(encoding="utf-8").splitlines() if ln.split("#")[0].strip()}
     src = spec.factory(data, params)
     return add_run_mod.add_run(_store_for(store), src, run_name=run_name, model_family=model_family, config_name=config_name,
-                               checkpoint_sha256=checkpoint_sha256, change_note=change_note, given_limits=given, append=append)
+                               checkpoint_sha256=checkpoint_sha256, change_note=change_note, given_limits=given, append=append, only=only)
 
 
 def load_rules(rules_file: str | None) -> dict[str, Rule]:

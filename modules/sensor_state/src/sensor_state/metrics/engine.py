@@ -19,7 +19,7 @@ import numpy as np
 from sensor_state.core.errors import UsageError
 from sensor_state.metrics import numbers as nb
 from sensor_state.metrics import selection as sel
-from sensor_state.metrics.rows import Run, open_run
+from sensor_state.metrics.rows import Run, has_match_set, open_facts, open_run
 from sensor_state.questions import ask, stats
 from sensor_state.store import catalog_entries, open_existing
 
@@ -361,6 +361,19 @@ def _parts(names: Sequence[str], where: Sequence[str], files: Sequence[str | Pat
     return parts + [sel.from_where(w) for w in where]
 
 
+def _facts_select(store: str, parts: Sequence[sel.Selection], select_limit: int) -> dict[str, Any]:
+    """A complete SELECT on a store WITHOUT a run: it reads ``label_v`` / ``frame_v`` (facts and scene); ``match_v`` and ``box_v`` do not exist."""
+    facts = open_facts(store)
+    text = parts[0].text
+    if sel.mentions(text, ("match_v", "box_v", "match", "prediction", "run_frame")):
+        raise UsageError("this query reads matches or boxes of a run, and the store has none: add a run and match it first "
+                         "(python -m sensor_state add-run / match); queries on facts alone (label_v, frame_v, recording) run without")
+    table = {**sel.run_select(facts.con, text, select_limit), "title": parts[0].title, "purpose": parts[0].purpose, "read": parts[0].read}
+    return _plain({"schema_version": SCHEMA_VERSION, "kind": "table", "store": store, "runs": [],
+                   "selection": {"kind": sel.SELECT, "parts": [p.describe() for p in parts]}, "table": table,
+                   "messages": [{"level": "note", "text": "this store has no run: the SELECT ran on the facts only (label_v, frame_v)"}]})
+
+
 def _create_match_v(run: Run, rule: str, limit: float | None, cut: float) -> None:
     """The view ``match_v`` for complete SELECTs: the pairs of one rule with class, distance, track and ``hit`` at the score limit."""
     default, by_class = run.limit_spec()
@@ -429,6 +442,8 @@ def _compute(store: str, *, names: Sequence[str] = (), where: Sequence[str] = ()
         raise UsageError("a complete SELECT stands alone: it cannot be combined with other parts")
     if complete and (len(runs) > 1 or (opened is not None and len(opened) > 1)):
         raise UsageError("a complete SELECT runs on one run")
+    if complete and opened is None and not runs and not has_match_set(store):
+        return _facts_select(store, parts, select_limit)
     opened = list(opened) if opened is not None else [open_run(store, resolve_match_set(store, r) if r is not None else None, k)
                                                       for k, r in enumerate(runs or [None])]
     if _watch is not None:
