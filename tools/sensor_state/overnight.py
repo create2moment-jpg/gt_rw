@@ -67,6 +67,7 @@ class Settings:
     plugin: str = "sensor_state_loomy"
     reader: str = "loomy"
     profile: str = "loomy"
+    cameras: str = "fc1"  # cameras of the model: only these count as "the camera sees it". Comma separated; "all" = every calibrated camera
     ss_python: str = sys.executable
     eval_python: str = ""
     eval_pythonpath: str = ""
@@ -120,6 +121,7 @@ def settings_from_env(rehearse: bool) -> Settings:
     s.eval_data = _env("NIGHT_EVAL_DATA") or s.data
     s.extra = [x.strip() for x in _env("NIGHT_OVERRIDES").split(";") if x.strip()]
     s.profile = _env("NIGHT_PROFILE", s.profile)
+    s.cameras = _env("NIGHT_CAMERAS", s.cameras)
     s.ss_python = _env("NIGHT_SS_PYTHON", sys.executable)
     s.eval_python = _env("NIGHT_EVAL_PYTHON", s.ss_python)
     s.eval_pythonpath = _env("NIGHT_EVAL_PYTHONPATH")
@@ -605,8 +607,26 @@ def build_facts(n: Night, hashes: list[str], workers: str) -> int:
             "--recordings", str(rec), "--workers", workers,
             "--set", f"reader.{s.reader}.split={s.reader_split}", "--set", f"reader.{s.reader}.catalog_name={s.dataset_name}",
             "--set", f"reader.{s.reader}.catalog_version={s.dataset_version}"]
+    if s.cameras.strip().lower() != "all":
+        args += ["--set", "facts.object_camera.cameras=" + json.dumps([c.strip() for c in s.cameras.split(",") if c.strip()])]
     rc, doc = n.ss("build", args)
+    warn_if_no_camera(n)
     return rc if doc is not None or rc else 1
+
+
+def warn_if_no_camera(n: Night) -> None:
+    """A camera name the data does not have leaves every camera fact empty: said aloud, because "why missed" then cannot tell seen from unseen."""
+    docs = []
+    for f in Path(n.s.store).glob("datasets/*/manifest.json"):
+        with contextlib.suppress(OSError, ValueError):
+            docs.append(json.loads(f.read_text(encoding="utf-8")))
+    if not docs:
+        return
+    newest = max(docs, key=lambda m: str(m.get("created_utc", "")))
+    share = ((newest.get("files") or {}).get("object_camera") or {}).get("unknown_share") or {}
+    if isinstance(share, dict) and share.get("cameras_in_view") == 1:
+        n.say(f"no object has camera facts: the data has no calibrated camera named '{n.s.cameras}'. Set NIGHT_CAMERAS to the front camera's name "
+              "(or 'all') and build the facts again", warn=True)
 
 
 def facts_workers(s: Settings) -> str:
@@ -787,7 +807,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
         hashes = hashes[:max(2, s.batch)]
     n.load()
     shas = {name: sha256_file(path) for name, path in s.checkpoints}
-    sig = {"data": s.data, "config": s.config, "hashes": hashlib.sha256("\n".join(hashes).encode()).hexdigest(), "batch": s.batch,
+    sig = {"data": s.data, "config": s.config, "hashes": hashlib.sha256("\n".join(hashes).encode()).hexdigest(), "batch": s.batch, "cameras": s.cameras,
            "chunk": s.chunk, "split": s.split, "version": s.dataset_version, "ckpts": [[name, shas[name]] for name, _path in s.checkpoints]}
     if s.rehearse and n.state.get("sig") and n.state["sig"] != sig:
         n.say("the settings changed since the last rehearsal: it starts clean")

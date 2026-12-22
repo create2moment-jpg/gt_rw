@@ -144,3 +144,14 @@ def test_a_rehearsal_with_another_batch_starts_clean(tmp_path):
     assert drive(tmp_path, "--rehearse").returncode in (0, 1)
     r = drive(tmp_path, "--rehearse", NIGHT_BATCH="2")
     assert r.returncode in (0, 1) and "starts clean" in r.stdout and "done in" in r.stdout, r.stdout + r.stderr
+
+
+def test_only_the_front_camera_counts_and_a_wrong_name_is_said(tmp_path):
+    # the facts of the first scenario are enough: read them from a rehearsal
+    r = drive(tmp_path, "--rehearse", NIGHT_CAMERAS="no_such_camera")
+    assert r.returncode in (0, 1) and "no calibrated camera named 'no_such_camera'" in r.stdout, r.stdout + r.stderr
+    r = drive(tmp_path, "--rehearse")
+    assert r.returncode in (0, 1) and "no calibrated camera" not in r.stdout, r.stdout + r.stderr
+    store = Path(str(tmp_path / "store with space") + "_rehearsal")
+    newest = max((json.loads(p.read_text(encoding="utf-8")) for p in store.glob("datasets/*/manifest.json")), key=lambda m: m["created_utc"])
+    assert newest["files"]["object_camera"]["params"]["cameras"] == ["fc1"]

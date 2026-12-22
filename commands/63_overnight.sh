@@ -18,6 +18,7 @@
 #   NIGHT_WORKERS         auto (default) or a number: data loader workers of the evaluator and processes of the facts
 #   NIGHT_PARALLEL        0 (default): facts first, then the GPU. 1: facts run beside the GPU (nice; reads the same disk)
 #   NIGHT_CHUNK_TIMEOUT_S default 7200: a chunk that runs longer is stopped, retried once at the end
+#   NIGHT_CAMERAS         cameras of the model, for the facts "the camera sees it" (default fc1, the front camera; "all" = every camera)
 #   NIGHT_RUN_NAME        name of the run (default night). A second model: a new name, the same NIGHT_STORE
 #   NIGHT_MODE            rehearse | night | check (the Run Control form; the flags above do the same)
 . "$(dirname "$0")/_common.sh"
