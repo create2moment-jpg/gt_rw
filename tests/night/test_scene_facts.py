@@ -111,3 +111,40 @@ def test_groups_are_checked_and_wrong_places_are_refused(tmp_path):
     r = run_facts(tmp_path, "build", "--sequences", "0")
     assert r.returncode == 2 and "whole number" in r.stdout
     assert not (SAMPLE / "new_store").exists()
+
+
+# ---- a multi-task dataset (release_multitask): other label stream, several rows per drive, drives without labelled objects
+RELEASE = SAMPLE.parent / "release_multitask"
+needs_release = pytest.mark.skipif(not (RELEASE / "train" / "dataset").is_dir(), reason="the small release sample is not here")
+
+
+@needs_release
+def test_a_multi_task_dataset_uses_its_own_labels_and_only_labelled_sequences(tmp_path):
+    r = run_facts(tmp_path, "build", "--dataset-name", "release_multitask", "--sequences", "1", data=RELEASE)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "labels: label_dyo, 5 sequences have labelled objects (8 are labelled for other tasks only" in r.stdout
+    line = next(x for x in r.stdout.splitlines() if "labelled objects in the store:" in x)
+    assert line.endswith(": 544 in 10 frames") and "SCENE_FACTS_USE " in r.stdout      # the first one of the player's list, not of the key order
+
+
+def test_the_labels_are_chosen_from_what_the_dataset_has():
+    ov = load("overnight")
+    s = ov.Settings()
+    keys, note = ov.use_labels(s, ["a", "b", "c"], {"label_dyo": ["b"], "label_dyo_ground_truth": []})
+    assert keys == ["b"] and s.label_stream == "label_dyo" and "2 are labelled for other tasks" in note
+    keys, note = ov.use_labels(s, ["a", "b"], {"label_dyo": ["b"], "label_dyo_ground_truth": ["a", "b"]})   # the default wins
+    assert keys == ["a", "b"] and s.label_stream == "" and "left out" not in note
+    keys, note = ov.use_labels(s, ["a"], {"label_dyo": [], "label_dyo_ground_truth": []})
+    assert keys == [] and "no sequence of this dataset has labelled objects" in note
+
+
+def test_a_store_without_objects_is_not_called_finished(tmp_path, capsys):
+    load("overnight")
+    sf = load("scene_facts")
+    s = sf.ov.Settings()
+    s.store, s.work = str(tmp_path / "store"), str(tmp_path / "work")
+    (tmp_path / "store" / "datasets" / "x").mkdir(parents=True)
+    (tmp_path / "store" / "datasets" / "x" / "manifest.json").write_text(json.dumps({"files": {"object": {"rows": 0}, "frame": {"rows": 0}}}), encoding="utf-8")
+    assert sf.report(sf.ov.Night(s), "build", ["a"], {"problems": []}, 0, 1.0) == 1
+    out = capsys.readouterr().out
+    assert "NOTHING TO SHOW" in out and "SCENE_FACTS_USE" not in out

@@ -60,6 +60,8 @@ LIDAR_STREAM = "lidar_motion_compensated_ref_center"
 RADAR_STREAMS = ("radar_combined_gen5", "radar_combined_gen7")  # gen7 wins when both exist
 ODOM_STREAM = "gt_odometry"
 LABEL_STREAM = "label_dyo_ground_truth"
+# Every stream with labelled objects -> the task name of its intervals (the release dataset uses label_dyo); the first one present counts.
+LABEL_TASKS = {LABEL_STREAM: "dyo_ground_truth", "label_dyo": "dyo"}
 SYNC_WINDOW_NS = 50_000_000
 
 # 5-class label set boxes_generic_extended_vru_veh_only_5class 1.0.2 (combined/definitions.py:16,23-27); parent
@@ -122,6 +124,23 @@ def pose4(rot: dict, trans: dict) -> list[list[float]]:
 # ---------------------------------------------------------------------------------------------------------------
 
 
+def _dataset_folder(parent: str, split: str) -> str:
+    """The folder ``<name>_<split>_v<N>`` to read: ``dyo_ground_truth_<split>_v1`` when it is there, else the newest version of the
+    only dataset name; several names are refused (nothing is guessed)."""
+    first = f"dyo_ground_truth_{split}_v1"
+    if lexists(os.path.join(parent, first)):
+        return first
+    found: dict[str, int] = {}
+    for name in listdir(parent) if is_dir(parent) else []:
+        m = re.match(rf"^(.+)_{re.escape(split)}_v(\d+)$", name)
+        if m:
+            found[m.group(1)] = max(int(m.group(2)), found.get(m.group(1), 0))
+    if len(found) != 1:
+        raise DatasetError(f"no dataset folder for split '{split}'" if not found else f"several datasets for split '{split}': {', '.join(sorted(found))}")
+    name, version = next(iter(found.items()))
+    return f"{name}_{split}_v{version}"
+
+
 @dataclass
 class SplitLayout:
     data_root: str
@@ -138,12 +157,10 @@ class SplitLayout:
         split_root = str(resolve_link(raw))
         if os.path.normcase(os.path.abspath(split_root)) != os.path.normcase(os.path.abspath(raw)):
             notes.append(f"split '{split}' is a link to '{os.path.basename(split_root)}' (same files)")
-        ds_raw = os.path.join(split_root, "dataset", f"dyo_ground_truth_{split}_v1")
-        if not lexists(ds_raw):
-            raise DatasetError(f"no dataset folder {ds_raw}")
+        ds_raw = os.path.join(split_root, "dataset", _dataset_folder(os.path.join(split_root, "dataset"), split))
         ds = str(resolve_link(ds_raw))
         if os.path.basename(ds) != os.path.basename(ds_raw):
-            notes.append(f"dataset folder dyo_ground_truth_{split}_v1 links to {os.path.basename(ds)}")
+            notes.append(f"dataset folder {os.path.basename(ds_raw)} links to {os.path.basename(ds)}")
         lake = os.path.join(split_root, "data_lake")
         if not is_dir(lake):
             raise DatasetError(f"no data_lake in {split_root}")
@@ -249,9 +266,15 @@ def label_types_for_split(split: str) -> tuple[str, ...]:
     return LABEL_TYPES_PER_SPLIT.get(split, ("manual", "auto"))
 
 
+def label_stream_of(rec: dict) -> str | None:
+    """The stream with the labelled objects of a recording, None when it has none (it is labelled for other tasks only)."""
+    return next((s for s in LABEL_TASKS if s in (rec.get("streams_info") or {})), None)
+
+
 def recording_label_type(rec: dict) -> str | None:
+    task = LABEL_TASKS[label_stream_of(rec) or LABEL_STREAM]
     for iv in rec.get("intervals") or []:
-        if iv.get("task") == "dyo_ground_truth":
+        if iv.get("task") == task:
             return iv.get("task_info")
     return None
 

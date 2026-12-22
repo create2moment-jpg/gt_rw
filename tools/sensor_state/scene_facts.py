@@ -190,6 +190,10 @@ def report(n: ov.Night, mode: str, hashes: list[str], doc: dict[str, Any] | None
             lines.append(f"  groups with missing sequences: {', '.join(failed_groups)}")
     else:
         lines.append("failed: none")
+    rows = {t: int(((manifest or {}).get("files") or {}).get(t, {}).get("rows") or 0) for t in ("object", "frame")}
+    lines.append(f"labelled objects in the store: {rows['object']} in {rows['frame']} frames")
+    if doc is not None and not rows["object"]:
+        lines.append("  NOTHING TO SHOW: no labelled object was found, so this store has no facts. Check the split, the dataset name and version.")
     size = folder_bytes(store) if store.is_dir() else 0
     lines.append(f"size of the store: {fmt_size(size)} ({store})")
     lines.append(f"time: {ov.fmt_s(seconds)}" + (f", about {ov.fmt_s(seconds / max(1, done))} per sequence" if done else ""))
@@ -200,7 +204,7 @@ def report(n: ov.Night, mode: str, hashes: list[str], doc: dict[str, Any] | None
     if done:
         (n.work / "measure.json").write_text(json.dumps({"seconds_per_sequence": round(seconds / done, 2), "mb_per_sequence": round(size / 1e6 / done, 2)}),
                                              encoding="utf-8")
-    ok = doc is not None and not skipped and rc == 0
+    ok = doc is not None and not skipped and rc == 0 and rows["object"] > 0
     if mode == "try":
         lines.append("next: look at the numbers above; if they are fine, run again with the mode 'build' (all sequences, into the result folder without _rehearsal).")
     elif ok:
@@ -210,7 +214,8 @@ def report(n: ov.Night, mode: str, hashes: list[str], doc: dict[str, Any] | None
         lines.append("next: run the same command again; it computes only what is missing. The lines above say what failed.")
     for ln in lines:
         n.say(ln)
-    print(RESULT_TAG + json.dumps({"store": str(store), "data": s.data, "split": s.reader_split}), flush=True)
+    if rows["object"]:
+        print(RESULT_TAG + json.dumps({"store": str(store), "data": s.data, "split": s.reader_split}), flush=True)
     return 0 if ok else 1
 
 
@@ -284,7 +289,8 @@ def _run(a: argparse.Namespace, s: ov.Settings, base_store: str) -> int:
         n.say("only some fact groups are built: this store is incomplete until it is built again with all groups (the night does that too)", warn=True)
     bad, hashes = run_check(n, base_store)
     if not bad:
-        hashes, err = choose(hashes, a.sequences, a.mode)
+        place = {k: i for i, k in enumerate(s.label_order)}  # "the first N" are the first N of the player's list (by time)
+        hashes, err = choose(sorted(hashes, key=lambda k: place.get(k, len(place))), a.sequences, a.mode)
         if err:
             bad.append(err)
     for p in bad:

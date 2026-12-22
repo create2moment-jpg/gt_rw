@@ -31,6 +31,7 @@ from typing import Any
 WS = Path(__file__).resolve().parents[2]
 SS_SRC = WS / "modules" / "sensor_state" / "src"
 LOOMY_SRC = WS / "modules" / "sensor_state_loomy" / "src"
+DEFAULT_LABELS = "label_dyo_ground_truth"  # the reader's default label stream (sensor_state_loomy.Params.label_stream)
 HASH = re.compile(r"^[0-9a-f]{64}$")
 SEQ_HASH = re.compile(r"^([0-9a-f]{64})(?:_.*)?$", re.IGNORECASE)
 EVALUATE_REL = "xtorch_usecases/src/xtorch_usecases/multimodal/evaluate.py"
@@ -69,6 +70,8 @@ class Settings:
     plugin: str = "sensor_state_loomy"
     reader: str = "loomy"
     profile: str = "loomy"
+    label_stream: str = ""  # found in the dataset by ``doctor_keys``; "" = the default of the reader
+    label_order: list[str] = field(default_factory=list)  # the recordings with labelled objects, by time (as the player lists them)
     groups: list[str] = field(default_factory=list)  # fact groups to build (the engine adds what they need); empty = all (the night always builds all)
     cameras: str = "fc1"  # cameras the as-built totals count (answers use the sensor set of the run instead). Comma separated; "all" = every calibrated camera
     ss_python: str = sys.executable
@@ -494,8 +497,28 @@ def doctor_keys(s: Settings, n: Night) -> tuple[list[str], str]:
         return [], f"doctor did not answer (exit {rc}); see {n.work / 'logs' / 'doctor.log'}"
     keys = list((doc.get("result", {}).get("data") or {}).get("recording_keys") or [])
     bad = [f"{p['where']}: {p['text']}" for p in doc.get("problems", [])]
-    keys = [k for k in keys if HASH.match(str(k))]
+    keys = list(dict.fromkeys(k for k in keys if HASH.match(str(k))))  # a multi-task dataset lists a drive once per task
+    labelled = (doc.get("result", {}).get("data") or {}).get("labelled")
+    if isinstance(labelled, dict) and keys:
+        keys, note = use_labels(s, keys, labelled)
+        n.say(note, warn=not keys)
+        if not keys:
+            bad.append(note)
     return keys, "; ".join(bad)
+
+
+def use_labels(s: Settings, keys: list[str], labelled: dict[str, list[str]]) -> tuple[list[str], str]:
+    """The recordings with labelled objects and a line about them; sets ``s.label_stream`` when the dataset does not use the reader's
+    default (which wins when both are there). A multi-task dataset (release_multitask) also holds recordings labelled for other tasks only."""
+    stream = next((name for name in sorted(labelled, key=lambda x: (x != DEFAULT_LABELS, x)) if labelled[name]), "")
+    if not stream:
+        return [], f"no sequence of this dataset has labelled objects (looked for: {', '.join(labelled)})"
+    s.label_stream = "" if stream == DEFAULT_LABELS else stream
+    s.label_order = list(labelled[stream])
+    has = set(s.label_order)
+    use = [k for k in keys if k in has]
+    left = len(keys) - len(use)
+    return use, f"labels: {stream}, {len(use)} sequences have labelled objects" + (f" ({left} are labelled for other tasks only and are left out)" if left else "")
 
 
 def eval_python_report(s: Settings, n: Night) -> tuple[bool, str]:
@@ -617,6 +640,8 @@ def facts_build_args(s: Settings, recordings_file: Path | str, workers: str) -> 
             "--recordings", str(recordings_file), "--workers", workers,
             "--set", f"reader.{s.reader}.split={s.reader_split}", "--set", f"reader.{s.reader}.catalog_name={s.dataset_name}",
             "--set", f"reader.{s.reader}.catalog_version={s.dataset_version}"]
+    if s.label_stream:
+        args += ["--set", f"reader.{s.reader}.label_stream={s.label_stream}"]
     if s.cameras.strip().lower() != "all":
         args += ["--set", "facts.object_camera.cameras=" + json.dumps([c.strip() for c in s.cameras.split(",") if c.strip()])]
     if s.groups:

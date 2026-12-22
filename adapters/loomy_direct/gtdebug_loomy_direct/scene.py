@@ -76,8 +76,8 @@ class SceneReader:
                 out: dict[str, dict[str, Any]] = {}
                 for r in self.catalog.recordings():
                     k = r.get("split_hash")
-                    if isinstance(k, str) and k:
-                        out.setdefault(k, r)
+                    if isinstance(k, str) and k and (k not in out or (dataset.label_stream_of(out[k]) is None and dataset.label_stream_of(r))):
+                        out[k] = r                       # a multi-task dataset has a row per task: the one with labelled objects counts
                 self._by_key = out
             return self._by_key
 
@@ -87,7 +87,8 @@ class SceneReader:
         loaded: set[tuple[str, str]] = set()
         out = []
         for key, row in self.recordings().items():
-            st = self.catalog.stream(row, dataset.LABEL_STREAM)
+            stream = dataset.label_stream_of(row)
+            st = self.catalog.stream(row, stream) if stream else None
             if st is None:
                 continue
             table = (st["sample_type"], st["sample_schema_hash"])
@@ -142,7 +143,7 @@ class SceneReader:
                 return hit
         names = row.get("streams_info") or {}
         radar = next((n for n in reversed(dataset.RADAR_STREAMS) if n in names), "")
-        wanted = [s for _, s in dataset.CAMERAS] + [dataset.LIDAR_STREAM, dataset.LABEL_STREAM, dataset.ODOM_STREAM] + ([radar] if radar else [])
+        wanted = [s for _, s in dataset.CAMERAS] + [dataset.LIDAR_STREAM, dataset.label_stream_of(row) or dataset.LABEL_STREAM, dataset.ODOM_STREAM] + ([radar] if radar else [])
         streams: dict[str, _Stream] = {}
         for n in wanted:
             st = self.catalog.stream(row, n) if n in names else None
@@ -236,7 +237,7 @@ class SceneReader:
         return {**f, "cameras": self.calibration(key, t), "loomy": {"stream_dt_ms": dt, "radar_stream": rec.radar_stream}}
 
     def _frames(self, rec: _Recording) -> dict[int, dict[str, Any]]:
-        labels = rec.streams.get(dataset.LABEL_STREAM)
+        labels = rec.streams.get(dataset.label_stream_of(rec.row) or "")
         manual = dataset.recording_label_type(rec.row) == "manual"
         tracks: dict[str, int] = {}
         first: list[list[float]] | None = None
