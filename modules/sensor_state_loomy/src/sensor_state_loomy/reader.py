@@ -46,6 +46,8 @@ _SENSOR_FROM_CAMERA = np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0
 LIDAR_STREAM = "lidar_motion_compensated_ref_center"
 RADAR_STREAMS = (("gen7", "radar_combined_gen7"), ("gen5", "radar_combined_gen5"))  # gen7 wins when both exist
 ODOMETRY_STREAM = "gt_odometry"
+# Streams with labelled objects -> the task name of their intervals. The first one a dataset has is the one to use.
+LABEL_TASKS = {"label_dyo_ground_truth": "dyo_ground_truth", "label_dyo": "dyo"}
 SCENE_STREAM = "scene_metadata"  # one sample per second, times are Unix (the frames are on TAI)
 # Fields of a scene sample that are read (scene_map field -> name of the fact). Everything else, above all the position, street and
 # city of the same sample, is never read.
@@ -143,7 +145,7 @@ class LoomyReader:
         self._cat = Catalog(data, split, catalog_name, catalog_version, lake_dir, path_map)
         self._split = split
         self._label_stream = label_stream
-        self._task = task
+        self._task = task = LABEL_TASKS.get(label_stream, task) if task in LABEL_TASKS.values() else task  # the task that belongs to the stream
         self._dataset_name = dataset_name or f"{task}_{split}"
         self._window = int(link.max_offset_ms * 1e6)
         self._rows = self._cat.recordings()
@@ -152,7 +154,10 @@ class LoomyReader:
             key = r.get("split_hash")
             if not isinstance(key, str) or not _HASH.match(key):
                 raise ValueError(f"recording number {i} has no valid split hash and is refused")
-            self._by_key.setdefault(key, r)  # a second row with the same key is reported by recordings()
+            if key not in self._by_key or (not self._labelled(self._by_key[key]) and self._labelled(r)):
+                self._by_key[key] = r  # a multi-task dataset has a row per task for the same drive: the one with object labels counts
+        # rows without object labels count once per drive; two labelled rows with one key stay and are reported by recordings()
+        self._rows = [r for r in self._rows if self._labelled(r) or r is self._by_key[r["split_hash"]]]
         self._cache: OrderedDict[str, _Recording] = OrderedDict()
         self._issues: dict[tuple[str, int], tuple[int, int]] = {}  # (recording, frame) -> (left out, size raised)
 
@@ -194,6 +199,15 @@ class LoomyReader:
             gen = next((g for g, s in RADAR_STREAMS if s in (r.get("streams_info") or {})), None)
             out.append(RecordingInfo(r["split_hash"], kind, gen))
         return out
+
+    def _labelled(self, row: dict[str, Any]) -> bool:
+        return self._label_stream in (row.get("streams_info") or {})
+
+    def labelled_recordings(self) -> dict[str, list[str]]:
+        """Label stream of objects -> keys of the recordings that have it (by time), for every stream of ``LABEL_TASKS`` (for the drivers: which
+        stream to use, and which recordings of a multi-task dataset have labelled objects at all)."""
+        rows = self._cat.recordings()
+        return {s: list(dict.fromkeys(r["split_hash"] for r in rows if s in (r.get("streams_info") or {}))) for s in LABEL_TASKS}
 
     def streams(self) -> dict[str, int]:
         """Stream name -> number of recordings that have it (for ``doctor`` and the trial: is the label stream there, is

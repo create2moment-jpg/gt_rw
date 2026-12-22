@@ -580,6 +580,9 @@ def doctor(
                 found["recordings"] = len(recs)
                 if recordings:  # additive: the split-hash keys of the recordings the reader sees, sorted
                     found["recording_keys"] = sorted(r.recording_key for r in recs)
+                    labelled = getattr(rd, "labelled_recordings", None)
+                    if callable(labelled):  # additive: label stream -> keys of the recordings with labelled objects
+                        found["labelled"] = labelled()
                 check("data", True, f"{rd.describe().name}: {len(recs)} recording(s)")
                 for c in dataset_probe(rd, recs):
                     check(c["check"], c["ok"], c["detail"])
