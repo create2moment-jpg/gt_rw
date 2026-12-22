@@ -1,0 +1,261 @@
+"""Metrics for a selection (METRICS.md): what the ``metrics`` routes answer. The numbers come from the sensor_state module, started as its
+own process (``metrics_cli``, ``metrics_run``); here a request is checked, translated into arguments and its answer kept.
+"""
+from __future__ import annotations
+
+import os
+import re
+import tempfile
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from ..api.errors import BadRequest, StoreError
+from . import metrics_cli as CLI
+from . import query_files as FILES
+from . import results as R
+from .catalog import _stamp
+from .metrics_run import AnswerCache, Busy, Cancelled, Runner
+from .metrics_text import MAX_TEXT, condition_parts, is_select
+from .settings import value
+
+LISTS = ("misses", "false", "hits", "edge")
+FIELDS = {"text", "runs", "score", "distance", "any_class", "by", "list", "label_kind", "client"}
+_COLUMN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+_CLIENT = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+COLUMNS_SQL = ("SELECT table_name, column_name, data_type FROM information_schema.columns "
+               "WHERE table_name IN ('label_v', 'box_v', 'frame_v', 'match_v') ORDER BY table_name, ordinal_position")
+
+
+class DistanceMissing(StoreError):
+    status = 409
+    code = "distance_missing"
+
+
+class NoResults(StoreError):
+    status = 409
+    code = "no_match_set"
+
+
+def client_of(doc: dict[str, Any]) -> str:
+    c = doc.get("client", "")
+    if not isinstance(c, str) or not _CLIENT.match(c):
+        raise BadRequest("client: the name of the asking browser tab is missing")
+    return c
+
+
+def _number(doc: dict[str, Any], key: str, lo: float, hi: float) -> float | None:
+    v = doc.get(key)
+    if v is None:
+        return None
+    if isinstance(v, bool) or not isinstance(v, int | float) or not lo <= v <= hi:
+        raise BadRequest(f"{key} is a number from {lo:g} to {hi:g}")
+    return float(v)
+
+
+class Request:
+    """A checked request. ``args`` are its command line arguments (without the text of a complete SELECT, which goes into a file)."""
+
+    def __init__(self, doc: dict[str, Any], root: Path) -> None:
+        extra = set(doc) - FIELDS
+        if extra:
+            raise BadRequest(f"unknown field {sorted(extra)[0]!r}")
+        text = doc.get("text", "")
+        if not isinstance(text, str) or len(text) > MAX_TEXT or "\0" in text:
+            raise BadRequest(f"the query is a text of at most {MAX_TEXT} characters")
+        self.text = text.replace("\r\n", "\n").strip()
+        self.client = client_of(doc)
+        self.select = is_select(self.text)
+        runs = doc.get("runs")
+        if not isinstance(runs, list) or not 1 <= len(runs) <= 2 or not all(isinstance(r, str) for r in runs) or len(set(runs)) != len(runs):
+            raise BadRequest("runs: one match set, or two different ones to compare")
+        sets = {r["match_set_id"]: r for r in R.overview(root)["match_sets"]}
+        if not sets:
+            raise NoResults("This store has no matched run yet, so there is nothing to score.")
+        for r in runs:
+            if r not in sets:
+                raise BadRequest("this match set is not in the store any more; load the list of runs again")
+        self.runs: list[str] = runs[:1] if self.select else runs
+        self.rows = [sets[r] for r in self.runs]
+        self.score = _number(doc, "score", 0.0, 1.0)
+        self.distance = _number(doc, "distance", 0.05, 100.0) or 2.0
+        self.any_class = doc.get("any_class", False) is True
+        self.by = doc.get("by") or ""
+        self.list = doc.get("list") or ""
+        self.kind = doc.get("label_kind") or ""
+        if not isinstance(self.by, str) or (self.by and not _COLUMN.match(self.by)):
+            raise BadRequest("by: the name of one fact")
+        if self.list and self.list not in LISTS:
+            raise BadRequest(f"list: one of {', '.join(LISTS)}")
+        if not isinstance(self.kind, str) or not re.fullmatch(r"[A-Za-z0-9_ -]{0,40}", self.kind):
+            raise BadRequest("label_kind: not a kind of label")
+        self._check_match()
+
+    def _check_match(self) -> None:
+        for r in self.rows:
+            low = r.get("lowest_score")
+            if self.score is not None and low is not None and self.score < low - 1e-12:
+                raise BadRequest(f"{r['run_name']} stored no boxes with a score under {low:g}, so a lower limit would show nothing new. The lowest "
+                                 f"useful limit is {low:g}.", {"lowest_score": low})
+            have = r.get("distances") or []
+            if not self.any_class and have and not any(abs(self.distance - d) < 1e-9 for d in have):
+                raise DistanceMissing(f"{r['run_name']} was not matched with {self.distance:g} m (it has {', '.join(f'{d:g}' for d in have)} m). Match it "
+                                      "again with this distance; the match set you have stays.", {"match_set_id": r["match_set_id"], "distances": have})
+
+    def key(self, root: Path) -> tuple:
+        return (str(root), _stamp(root), tuple(self.runs), self.text, self.score, self.distance, self.any_class, self.by, self.list, self.kind)
+
+    def args(self, root: Path) -> list[str]:
+        a = [f"--store={root}", *(f"--run={r}" for r in self.runs), f"--distance={self.distance!r}", "--json"]
+        if self.score is not None:
+            a.append(f"--score={self.score!r}")
+        if self.any_class:
+            a.append("--any-class")
+        if self.select:
+            return a
+        if self.text:
+            a += [f"--where={p}" for p in condition_parts(self.text)]        # one argument each: a text that starts with "-" is no option
+        if self.kind:
+            a.append(f"--where=label_kind = '{self.kind}'")
+        if self.list:
+            return [*a, f"--list={self.list}"]
+        if self.by:
+            a.append(f"--by={self.by}")
+        return a if self.any_class else [*a, "--relax"]
+
+
+class Metrics:
+    def __init__(self, root: Callable[[], Path]) -> None:
+        self._root = root
+        self._runner = Runner()
+        self._cache = AnswerCache()
+        self.match = MatchJob()
+
+    # ------------------------------------------------------------------------------------------------ what there is
+    def overview(self) -> dict[str, Any]:
+        root = self._root()
+        out = {**R.overview(root), "module": True, "timeout_s": int(value("sensor_state.metrics_timeout_s"))}
+        try:
+            CLI.module_source()
+        except CLI.ModuleMissing as e:
+            out.update(module=False, module_message=e.message)
+        return out
+
+    def columns(self, doc: dict[str, Any]) -> dict[str, Any]:
+        """The facts a condition may use: the columns of the module's own views, and which of them boxes have too."""
+        got = self.run({"text": COLUMNS_SQL, "runs": doc.get("runs"), "client": client_of(doc)})["answer"]["table"]["rows"]
+        views: dict[str, dict[str, str]] = {}
+        for view, name, typ in got:
+            views.setdefault(view, {})[name] = typ
+        label, both, frame = (views.get(v, {}) for v in ("label_v", "box_v", "frame_v"))
+        return {"columns": [{"name": n, "type": t, "of": "scene" if n in frame else "both" if n in both else "label"} for n, t in label.items()],
+                "pairs": list(views.get("match_v", {}))}
+
+    # ------------------------------------------------------------------------------------------------ calculate
+    def run(self, doc: dict[str, Any]) -> dict[str, Any]:
+        root = self._root()
+        q = Request(doc, root)
+        key = q.key(root)
+        hit = self._cache.get(key)
+        if hit is not None:
+            return {**hit, "cached": True}
+        timeout = float(value("sensor_state.metrics_timeout_s"))
+        began = time.monotonic()
+        if q.select:
+            with tempfile.TemporaryDirectory(prefix="gtwb_query_") as tmp:
+                f = Path(tmp) / "query.sql"
+                f.write_text(q.text + "\n", encoding="utf-8", newline="\n")
+                got = self._start(q, key, [*q.args(root), f"--file={f}"], timeout)
+        else:
+            got = self._start(q, key, q.args(root), timeout)
+        if "answer" in got:                                       # somebody else calculated the same while this one waited
+            return {**got, "cached": True}
+        out = {"answer": got, "seconds": round(time.monotonic() - began, 2), "cached": False,
+               "synthetic": [r["run_name"] for r in q.rows if r["synthetic"]]}
+        self._cache.put(key, out)
+        return out
+
+    def _start(self, q: Request, key: tuple, args: list[str], timeout: float) -> Any:
+        return self._runner.run(q.client, CLI.command(CLI.METRICS, *args), timeout, done=lambda: self._cache.get(key))
+
+    def cancel(self, doc: dict[str, Any]) -> dict[str, Any]:
+        return {"cancelled": self._runner.cancel(client_of(doc))}
+
+    def box(self, run_id: str, recording_key: str, prediction_key: str) -> dict[str, Any]:
+        if not all(0 < len(x) <= 128 for x in (run_id, recording_key, prediction_key)):
+            raise BadRequest("run_id, recording_key and prediction_key are required")
+        return R.box(self._root(), run_id, recording_key, prediction_key)
+
+    # ------------------------------------------------------------------------------------------------ match again
+    def match_again(self, doc: dict[str, Any]) -> dict[str, Any]:
+        """Match a run with the four distances. Adds a match set to the store; nothing in it is changed or deleted."""
+        root = self._root()
+        ms, run = doc.get("match_set_id"), doc.get("run_id")
+        if isinstance(ms, str):
+            m = R.manifest(root, "match", ms)
+            run, version, rules = str(m.get("run_id")), str(m.get("dataset_version")), R.rules_with(m)
+        elif isinstance(run, str):
+            version, rules = "", ""
+        else:
+            raise BadRequest("match_set_id or run_id is required")
+        low = R.lowest_score(R.manifest(root, "run", run))
+        args = [f"--store={root}", f"--run={run}", "--json", *([f"--dataset-version={version}"] if version else []), *([f"--path-score-min={low!r}"] if low is not None else [])]
+        return self.match.start(args, rules, 60.0 * float(value("sensor_state.match_timeout_min")))
+
+
+class MatchJob:
+    """One matching at a time, in the background (a large store takes minutes); the browser asks for its state."""
+
+    def __init__(self) -> None:
+        self._runner = Runner()
+        self._lock = threading.Lock()
+        self._state: dict[str, Any] = {"state": "idle"}
+
+    def state(self) -> dict[str, Any]:
+        with self._lock:
+            s = dict(self._state)
+        if s["state"] == "running":
+            s["seconds"] = round(time.time() - s["started"], 1)
+        return s
+
+    def cancel(self) -> dict[str, Any]:
+        self._runner.cancel("match")
+        return self.state()
+
+    def start(self, args: list[str], rules: str, timeout: float) -> dict[str, Any]:
+        CLI.module_source()                                       # refused here, not in the background
+        with self._lock:
+            if self._state["state"] == "running":
+                raise Busy("A matching is already running; wait for it or stop it first.")
+            self._state = {"state": "running", "started": time.time()}
+        threading.Thread(target=self._work, args=(args, rules, timeout), name="sensor-state-match", daemon=True).start()
+        return self.state()
+
+    def _work(self, args: list[str], rules: str, timeout: float) -> None:
+        out: dict[str, Any]
+        try:
+            with tempfile.TemporaryDirectory(prefix="gtwb_match_") as tmp:
+                if rules:
+                    f = os.path.join(tmp, "rules.toml")
+                    Path(f).write_text(rules, encoding="utf-8", newline="\n")
+                    args = [*args, f"--rules={f}"]
+                got = self._runner.run("match", CLI.command(CLI.MATCH, *args), timeout)
+            out = {"state": "done", "match_set_id": got.get("match_set_id")}
+        except Cancelled:
+            out = {"state": "cancelled", "message": "Stopped. The store is as it was."}
+        except StoreError as e:
+            out = {"state": "failed", "message": e.message.replace("sensor_state.metrics_timeout_s", "sensor_state.match_timeout_min")}
+        except Exception as e:                                    # a thread: the browser must learn that it ended
+            out = {"state": "failed", "message": f"{type(e).__name__}: {e}"}
+        with self._lock:
+            self._state = {**out, "seconds": round(time.time() - self._state["started"], 1)}
+
+
+def queries() -> dict[str, Any]:
+    return FILES.listing()
+
+
+def save_query(doc: dict[str, Any]) -> dict[str, Any]:
+    return FILES.save(doc)

@@ -2,7 +2,8 @@
 the link between a sequence of a run and a recording of the store. Off unless the setting ``sensor_state.enabled`` is on (card S4.1,
 design/SCENE_VIEW.md). The original images and points are not served here: the dataset is a run (``sensor_state_view/runs.py``).
 
-GET only. Folders come from the settings; the browser sends keys (version, recording_key, frame_key, object_key), never a path.
+Folders come from the settings; the browser sends keys (version, recording_key, frame_key, object_key), never a path.
+Facts (GET, nothing is written):
   (root)                      {enabled, settings, store, dataset, help}    always answers, also when the feature is off
   versions                    dataset versions of the store (default: newest complete)
   recordings   [version]      recordings with their frame / object counts
@@ -14,12 +15,25 @@ GET only. Folders come from the settings; the browser sends keys (version, recor
   rows         [version, cols=a,b, f=col:op:value (repeated), sort, dir, offset, limit]   one page of the table
   object       version, object_key [recording_key]     all facts of one object, by group, with the reason of every unknown value
   link         run, seq [version]    the recording of a run's sequence, its frames by index, the ego path; {ok: false, reason} when it cannot be matched
+
+Metrics for a selection (``sensor_state_view/metrics.py``); POST takes JSON, and only from this computer (``route_guard``), because it starts a
+process or writes a file:
+  metrics                     runs and match sets of the store, whether the module is there
+  metrics/queries             the query files of commands/queries;  POST {name, text, title, purpose, by, overwrite} saves one there
+  metrics/box  run_id, recording_key, prediction_key      one predicted box, for the player
+  metrics/match               state of the matching;  POST {match_set_id | run_id} starts it, POST metrics/match/cancel stops it
+  POST metrics/run            {text, runs: [match set, match set?], score, distance, any_class, by, list, label_kind, client} -> {answer, seconds, cached, synthetic}
+  POST metrics/columns        {runs, client}: the facts a condition may use (scene | both | label)
+  POST metrics/cancel         {client}: stops the calculation of this browser tab
 """
 from __future__ import annotations
 
+import json
+
 from ..api.errors import BadRequest, NotFound
+from ..sensor_state_view import metrics as M
 from ..sensor_state_view import service as SV
-from ._origin import strict_guard
+from ._origin import launch_gate, require_json, strict_guard
 
 NAME = "sensor_state"
 MULTI = ("f",)      # query keys that arrive as a list when repeated (one f= per filter); see server._extension
@@ -32,6 +46,21 @@ def request_guard(app, method: str, headers) -> None:
     strict_guard(app, headers, "the sensor state view")
 
 
+def route_guard(app, method: str, parts: list[str], headers) -> None:
+    """A POST starts a process or writes a query file: JSON only, and only on a loopback-bound server (or where the owner allowed launching)."""
+    if method in ("POST", "PUT", "DELETE"):
+        require_json(headers, "the sensor state metrics")
+        launch_gate(app, "the sensor state metrics")
+
+
+def _metrics(app) -> M.Metrics:
+    st = app.ext_state.setdefault(NAME, {})
+    m = st.get("metrics")
+    if m is None:
+        m = st.setdefault("metrics", M.Metrics(_view(app).store_root))        # setdefault: two first requests share one
+    return m
+
+
 def _view(app) -> SV.View:
     st = app.ext_state.setdefault(NAME, {})
     v = st.get(_STATE_KEY)
@@ -41,14 +70,17 @@ def _view(app) -> SV.View:
 
 
 def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
+    if method == "POST" and parts[:1] == ["metrics"]:
+        return _metrics_post(app, parts[1:], body)
     if method not in ("GET", "HEAD"):
         raise NotFound(f"no sensor_state route {method} /{'/'.join(parts)} (read only)")
     on = SV.enabled()
     if not parts:
-        base = {"name": NAME, "description": DESCRIPTION, "enabled": on, "routes": ["versions", "recordings", "columns", "rows", "values", "frame", "bundle", "lookup", "object", "link"] if on else []}
+        base = {"name": NAME, "description": DESCRIPTION, "enabled": on, "routes": ["versions", "recordings", "columns", "rows", "values", "frame", "bundle", "lookup", "object", "link", "metrics"] if on else []}
         return {**base, **(_view(app).status() if on else {"settings": SV.settings_doc(), "help": SV.BUILD_HELP})}
-    if not on:
-        raise NotFound("sensor_state is switched off (setting sensor_state.enabled, or the switch in the Sensor Player)")
+    _require_on()
+    if parts[0] == "metrics":
+        return _metrics_get(app, parts[1:], query)
     v = _view(app)
     route = parts[0] if len(parts) == 1 else ""
     if route == "versions":
@@ -75,6 +107,40 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
             raise BadRequest("run and seq are required")
         return v.link(app.store.get(run), seq, _first(query, "version"))
     raise NotFound(f"no sensor_state route {method} /{'/'.join(parts)}")
+
+
+def _require_on() -> None:
+    if not SV.enabled():
+        raise NotFound("sensor_state is switched off (setting sensor_state.enabled, or the switch in the Sensor Player)")
+
+
+def _metrics_get(app, parts: list[str], query: dict):
+    m = _metrics(app)
+    if not parts:
+        return m.overview()
+    if parts == ["queries"]:
+        return M.queries()
+    if parts == ["match"]:
+        return m.match.state()
+    if parts == ["box"]:
+        return m.box(*(_first(query, k) or "" for k in ("run_id", "recording_key", "prediction_key")))
+    raise NotFound(f"no sensor_state route GET /metrics/{'/'.join(parts)}")
+
+
+def _metrics_post(app, parts: list[str], body: bytes | None):
+    _require_on()
+    try:
+        doc = json.loads(body or b"{}")
+    except ValueError as e:
+        raise BadRequest(f"the request is not valid JSON: {str(e)[:120]}") from e
+    if not isinstance(doc, dict):
+        raise BadRequest("the request must be a JSON object")
+    m = _metrics(app)
+    fn = {"run": m.run, "columns": m.columns, "cancel": m.cancel, "queries": M.save_query, "match": m.match_again,
+          "match/cancel": lambda _doc: m.match.cancel()}.get("/".join(parts))
+    if fn is None:
+        raise NotFound(f"no sensor_state route POST /metrics/{'/'.join(parts)}")
+    return fn(doc)
 
 
 def _first(q: dict, k: str) -> str | None:

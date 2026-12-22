@@ -12,6 +12,7 @@ import {
 const STYLE_ID = 'cohorts-ext-style';
 const CSS = `
 .coh { display:flex; flex-direction:column; gap:var(--gap); padding:var(--gap); min-height:0; }
+.coh-source { display:flex; align-items:center; gap:8px; padding:8px 14px 0; font-size:var(--fs-sm); color:var(--text-dim); } .coh-source[hidden] { display:none; }
 .coh-bar { display:flex; flex-wrap:wrap; gap:var(--gap); align-items:center; }
 .coh-split .split-a { padding-right:6px; overflow:auto; }
 .coh-split .split-b { padding-left:6px; }

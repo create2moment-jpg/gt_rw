@@ -7,6 +7,7 @@
  *  - look: colours, dashes and tags of the boxes, the ego path band, the sight line to the box that hides the selected one, and the
  *    points inside the selected box, for the BEV, the 3D view and the cameras (player.js draws them)
  *  - facts card of the selected object (sensor_state_card.js) and the object table (sensor_state_table.js)
+ *  - the way to and from the metrics (Query & Cohorts): a row there opens here, a predicted box is drawn dashed; the filters here become a condition
  *
  * The facts of a whole recording are loaded once, so playing needs no request per frame. Pure logic: sensor_state_model.js.
  */
@@ -30,6 +31,8 @@ import { ObjectTable } from './sensor_state_table.js';
 import { setupForm } from './sensor_state_setup.js';
 import { injectSensorStateStyles } from './sensor_state_style.js';
 import { patchRegion } from './sensor_state_patch.js';
+import { filtersToSql } from './metrics_logic.js';
+import { TAB_IDS } from '../registry.js';
 
 /** @typedef {import('./sensor_state_model.js').Mode} Mode */
 /** @typedef {import('./sensor_state_model.js').Row} Row */
@@ -73,6 +76,11 @@ export function createSensorState(env) {
   let pending = null;
   /** @type {{key: string, layers: any[], counts: Record<string, any>} | null} */
   let inside = null;
+  /** @type {any} a row of the metrics view to open: recording, frame, object, predicted box */
+  let asked = ts.sensorStateOpen || null;
+  ts.sensorStateOpen = null;
+  /** @type {{recording_key: string, frame_index: number, center: number[], size: number[], yaw: number, tag: string, wrong: boolean, run: string, cls: string} | null} the predicted box it named */
+  let shown = null;
   /** @type {{link: any, ext: ReturnType<typeof extensions>} | null} the extension of the path, once per recording */
   let extMemo = null;
 
@@ -119,6 +127,7 @@ export function createSensorState(env) {
       modes = modesFor(c.columns);
       recordings = new Map(r.recordings.map((/** @type {any} */ x) => [x.recording_key, x]));
       if (env.bundle()) onFrame(env.bundle());
+      if (asked) { const a = asked; asked = null; await openAsked(a); }
     } catch (err) {
       if (isAbortError(err)) return;
       if (/** @type {any} */ (err).status === 404 && !status) return;    // the plugin is switched off: the player looks as without it
@@ -178,7 +187,15 @@ export function createSensorState(env) {
     const f = link.frames.find((/** @type {any} */ x) => x.index === b.index);
     const rows = f ? facts.byFrame.get(f.frame_index) || [] : [];
     cur = { bundle: b, facts, rows, ...pairRows(b.frame.gt || [], rows), at: f ? f.frame_index : -1 };
-    if (pending && pending.frame === b.index) { const p = pending; pending = null; selectKey(p.key); }
+    takePending();
+  }
+
+  /** Select the object somebody asked for, once its frame is on screen. */
+  function takePending() {
+    if (!pending || !cur || pending.frame !== cur.bundle.index) return;
+    const p = pending;
+    pending = null;
+    selectKey(p.key);
   }
 
   /** Values of a numeric fact that is not loaded yet. @param {Mode} m */
@@ -247,6 +264,13 @@ export function createSensorState(env) {
       boxes.push({ ...common, color: look.color, fill: look.color, dash: look.dash || undefined });
       cam.push({ ...common, color: look.color, fill: isSel || isHider ? look.color : undefined, dash: camDash || undefined });
     }
+    const box = shownHere();
+    if (box) {
+      const color = box.wrong ? pal.fp : pal.hover, one = { center: box.center, size: box.size, yaw: box.yaw, tag: box.tag, dash: [6, 4], width: 2.2, halo: true };
+      bev.push({ ...one, kind: 'box', stroke: color, fill: withAlpha(color, 0.12), top: true, priority: 1 });
+      boxes.push({ ...one, color, fill: color });
+      cam.push({ ...one, color });
+    }
     // the sight line: from the camera that judged the view, through the box in front, to the selected one
     const hider = hiderId === null ? null : gts.find((g) => g.id === hiderId);
     const self = sel === null ? null : gts.find((g) => g.id === sel);
@@ -259,6 +283,11 @@ export function createSensorState(env) {
       lines.push({ points: [self.center, hider.center], color: ink, width: 1.8 });
     }
     return { bev, boxes, cam, bands: deco.bands, lines };
+  }
+
+  /** The predicted box of the metrics view, when its frame is on screen. */
+  function shownHere() {
+    return shown && cur && link && link.recording_key === shown.recording_key && cur.at === shown.frame_index ? shown : null;
   }
 
   /** @param {string | null | undefined} id */
@@ -366,7 +395,7 @@ export function createSensorState(env) {
     const first = primary && ids.includes(primary) ? primary : ids[0] ?? null;
     const s = ctx.store.getState();
     const b = env.bundle();
-    const g = b && s.selectedGt !== null && s.frame === b.index ? (b.frame.gt || []).find((/** @type {any} */ x) => x.id === s.selectedGt) : null;
+    const g = b && s.selectedGt !== null && s.frame === b.index ? (b.frame.gt || []).find((/** @type {any} */ x) => x.id === s.selectedGt) : shownHere();
     if (!g) return first;
     const rank = rankCameras(g, cams);
     const p = rank.find((r) => r.id === first);
@@ -393,7 +422,31 @@ export function createSensorState(env) {
     ctx.store.set({ frame: f.index, playing: false });
   }
 
-  /** Open a row of another recording: in this run when it has the recording, else in the original data. @param {Row} row */
+  /** A row of the metrics view: its recording and frame, the object selected, its predicted box drawn. @param {any} a */
+  async function openAsked(a) {
+    st.open = true;
+    if (a.prediction_key && a.run_id) {
+      try {
+        const b = await api.get('metrics/box', { run_id: a.run_id, recording_key: a.recording_key, prediction_key: a.prediction_key }, life.signal);
+        const wrong = a.what === 'false';
+        shown = { recording_key: a.recording_key, frame_index: a.frame_index, center: [b.x_m, b.y_m, b.z_m], size: [b.length_m, b.width_m, b.height_m], yaw: (b.yaw_deg * Math.PI) / 180, wrong, run: a.run_name || '', cls: b.class || '',
+          tag: `${wrong ? 'false box' : 'box'} ${Number(b.score).toFixed(2)}` };
+      } catch (err) { if (isAbortError(err)) return; ctx.bus.emit('toast', { kind: 'warn', message: `The box cannot be drawn: ${errorText(err)}` }); }
+    }
+    ctx.store.set({ selectedGt: null, selectedDet: null, selectedQuery: null, selectedTrack: null });
+    await openElsewhere(a);
+    renderAll();
+    env.redraw();
+  }
+
+  /** The filters of this page as a condition of the metrics view. */
+  function toMetrics() {
+    const types = new Map(cols.columns.map((/** @type {any} */ c) => [c.name, c.type])), to = ctx.tabState('cohorts');
+    Object.assign(to, { source: 'sensor_state', metrics: { ...to.metrics, text: filtersToSql(activeFilters(st.filters, modes), (c) => types.get(c)), name: '', list: '', why: '' } });
+    ctx.navigate('cohorts', { playing: false });
+  }
+
+  /** Open a row of another recording: in this run when it has the recording, else in the original data. No frame: the first one. @param {any} row */
   async function openElsewhere(row) {
     if (link && link.ok && row.recording_key === link.recording_key && link.frames.some((/** @type {any} */ x) => x.frame_index === row.frame_index)) { seekStored(row.frame_index, row.object_key); return; }
     for (const run of [ctx.store.getState().run, status && status.original_run]) {
@@ -403,10 +456,12 @@ export function createSensorState(env) {
         const q = (m.sequences || []).find((/** @type {any} */ x) => x.split_sha === row.recording_key);
         if (!q) continue;
         const l = await api.get('link', { run, seq: q.id }, life.signal);
-        const f = l.ok && l.frames.find((/** @type {any} */ x) => x.frame_index === row.frame_index);
+        const timed = l.ok && row.time_ns ? l.ego.find((/** @type {any} */ x) => x.frame_time_ns === row.time_ns) : null, at = row.frame_index ?? (timed ? timed.frame_index : null);
+        const f = l.ok && l.frames.find((/** @type {any} */ x) => at === null || x.frame_index === at);
         if (!f) continue;
-        pending = { key: row.object_key, frame: f.index };
+        pending = row.object_key ? { key: row.object_key, frame: f.index } : null;
         ctx.store.set({ run, seq: q.id, frame: f.index, playing: false });
+        if (link && link.recording_key === row.recording_key) takePending();      // it was on screen already
         return;
       } catch (err) { if (isAbortError(err)) return; }
     }
@@ -495,14 +550,19 @@ export function createSensorState(env) {
     if (n) kids.push(h('button', { class: 'btn btn-sm', type: 'button', title: 'Show every object again', onclick: () => { st.filters.facets = {}; st.filters.range = { ...st.filters.range, min: '', max: '' }; filtersChanged(); } }, `Clear ${n === 1 ? 'filter' : 'filters'}`));
     const sw = (/** @type {'path' | 'quiet'} */ k, /** @type {string} */ label, /** @type {string} */ title, /** @type {() => void} */ fn) => h('label', { class: 'field ss-switch', title },
       h('input', { type: 'checkbox', checked: st[k], onchange: (/** @type {Event} */ e) => { st[k] = /** @type {HTMLInputElement} */ (e.target).checked; fn(); } }), h('span', null, label));
-    const lane = link.lane && link.lane.width_m;
+    const lane = link.lane && link.lane.width_m, box = shownHere();
+    if (box) kids.push(h('span', { class: 'ss-hidden-note', role: 'status', title: `A box of ${box.run}, drawn dashed because the metrics view asked for it.` }, `${box.tag}, ${box.cls}, ${box.run}`,
+      h('button', { class: 'btn btn-sm', type: 'button', onclick: () => ctx.navigate('cohorts') }, 'Back to the metrics'),
+      h('button', { class: 'btn btn-icon', type: 'button', title: 'Hide this box', 'aria-label': 'Hide this box', onclick: () => { shown = null; renderBar(); env.redraw(); } }, '✕')));
+    const metrics = TAB_IDS.includes('cohorts') && !settings.get('ui.single_tab', '');
+    if (metrics) kids.push(h('button', { class: 'btn btn-sm', type: 'button', title: 'Precision, recall and false boxes for the objects these filters choose, over all recordings (Query & Cohorts)', onclick: () => toMetrics() }, 'Metrics for this selection'));
     kids.push(
       lane ? sw('path', 'Our path', `The path we really drove in this recording and a band ${lane} m wide around it. Both are estimates: there is no map and no lane detector.${link.lane.extend ? ' The dotted part beyond the end of the recording is a short extension, a weaker estimate; boxes placed on it are dashed.' : ' The path ends where the recording ends.'}`, () => env.redraw()) : '',
       sw('quiet', 'Quiet points', 'Points in grey by height and none in the image, so that the boxes stand out. Off: the point colours of the player.', () => env.repoint()), gear);
     // what the elements and handlers depend on; counts, classes and texts are patched in place, so an open menu and the focus stay
     patchRegion(partSel, [h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'Colour boxes by'), sel)], [m.id, cats.map((x) => x.id), nums.map((x) => x.id)].join('|'));
     patchRegion(partLegend, [leg], /** @type {string} */ (leg.getAttribute('data-k')));
-    patchRegion(partRest, kids.filter(Boolean), [!!away, !!n, !!lane, !!(lane && link.lane.extend)].join('|'));
+    patchRegion(partRest, kids.filter(Boolean), [!!away, !!n, !!lane, !!(lane && link.lane.extend), box ? box.tag : '', metrics].join('|'));
   }
 
   /** How many labelled boxes of this frame the filters of the workbench (GT switch, classes, statuses, range, search) keep out of the views. */

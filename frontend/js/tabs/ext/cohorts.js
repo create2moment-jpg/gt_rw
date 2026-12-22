@@ -7,6 +7,7 @@
  *    precision, errors, tracking continuity with Wilson CIs; two models on the identical population.
  *  - FP forensics: categories, hypotheses, concentrations by context, representative cases with deep links.
  *  - Saved cohorts: logical datasets (predicate + dataset version).
+ * With the sensor state plug-in there is a second data source: metrics for any selection of the sensor state store (metrics_view.js).
  * Docs: features/query_and_cohorts.md, schemas/evidence_v1.md.
  */
 import { h, clear, downloadBlob } from '../../core/util.js';
@@ -15,6 +16,7 @@ import { EvidenceApi } from './cohorts_api.js';
 import { cohortId, cohortSql, groupExamples, insertAt, toCsv, whereFromSql } from './cohorts_logic.js';
 import { ensureStyle, errorText, forensicsView, metricsView, resultTable, schemaBrowser } from './cohorts_views.js';
 import { createSplit } from '../../components/SplitPane.js';
+import { SensorStateApi } from './sensor_state_api.js';
 
 /** @typedef {import('../registry.js').AppContext} AppContext */
 
@@ -32,11 +34,61 @@ const FP_MODES = [
   { value: 'all', label: 'all FPs of the covered frames' },
 ];
 
+const SOURCE_KEY = 'gtwb.cohorts.source';
+
 /**
+ * The tab: the evidence store as before, or the sensor state store. The choice is remembered in this browser; without the sensor state plug-in
+ * there is no choice and the tab is the evidence view alone.
  * @param {HTMLElement} root
  * @param {AppContext} ctx
  */
 export function mount(root, ctx) {
+  ensureStyle();
+  const st = ctx.tabState('cohorts');
+  try { st.source = st.source || localStorage.getItem(SOURCE_KEY) || 'evidence'; } catch { st.source = st.source || 'evidence'; }
+  const life = new AbortController();
+  const head = h('div', { class: 'coh-source', hidden: true }), body = h('div', { class: 'mx-page' });
+  const page = h('div', { class: 'tab tab-scroll' }, head, body);
+  root.append(page);
+  /** @type {{unmount(): void} | null} */ let view = null;
+  let turn = 0;
+  const show = async () => {
+    const my = ++turn;
+    if (view) view.unmount();
+    view = null;
+    clear(body);
+    if (st.source !== 'sensor_state') { view = mountEvidence(body, ctx); return; }
+    const { createMetricsView } = await import('./metrics_view.js');
+    if (my === turn && !life.signal.aborted) view = createMetricsView(body, ctx);
+  };
+  const choose = (/** @type {string} */ v) => {
+    if (v === st.source) return;
+    st.source = v;
+    try { localStorage.setItem(SOURCE_KEY, v); } catch { /* a browser without storage: the choice lasts until reload */ }
+    drawHead();
+    show();
+  };
+  const drawHead = () => {
+    clear(head).append('Data source', segmented([{ value: 'evidence', label: 'Evidence store', title: 'Materialised runs: SQL, cohorts, FP forensics' },
+      { value: 'sensor_state', label: 'Sensor state', title: 'Stored facts of every object: metrics for any selection' }], st.source, choose, 'Data source'));
+    head.hidden = false;
+  };
+  if (ctx.client && ctx.client.mode !== 'mock') {
+    new SensorStateApi(ctx.client.base || '').status(life.signal).then(drawHead, (/** @type {any} */ err) => {
+      if (life.signal.aborted || err.status !== 404 || st.source !== 'sensor_state') return;       // the plug-in is switched off: the tab as it was before
+      st.source = 'evidence';
+      show();
+    });
+  } else st.source = 'evidence';
+  show();
+  return { unmount() { turn++; life.abort(); if (view) view.unmount(); } };
+}
+
+/**
+ * @param {HTMLElement} root
+ * @param {AppContext} ctx
+ */
+function mountEvidence(root, ctx) {
   ensureStyle();
   const api = new EvidenceApi(ctx.client);
   const st = ctx.tabState('cohorts');
@@ -49,7 +101,7 @@ export function mount(root, ctx) {
 
   const head = h('div', { class: 'coh-bar' });
   const body = h('div', { class: 'coh' });
-  root.append(h('div', { class: 'tab tab-scroll' }, h('div', { class: 'coh' }, head, body)));
+  root.append(h('div', { class: 'coh' }, head, body));
 
   const signal = () => {
     if (ctl) ctl.abort();

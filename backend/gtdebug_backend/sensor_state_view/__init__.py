@@ -12,8 +12,12 @@ Modules (each only imports the ones above it):
   scene       the integration's source of the original data (data module ``scene_source``), opened once
   runs        the original dataset as a run (data module ``runs``, read by the run store)
   service     what the routes answer
+  results     runs, match sets and predicted boxes of the store
+  metrics     metrics for a selection: request checks, answers (``metrics_run``: the one process, cancel, kept answers; ``metrics_cli``: how the
+              module is started; ``metrics_text``: condition or SELECT; ``query_files``: the folder commands/queries)
 
-It does not import the sensor_state module (``modules/README.md``): the only contract is the files and their manifest.
+It does not import the sensor_state module (``modules/README.md``): the only contracts are the files with their manifest and
+the module's command line, started as a separate process.
 """
 from __future__ import annotations
 

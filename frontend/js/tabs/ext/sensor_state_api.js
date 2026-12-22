@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * Client for /api/x/sensor_state/... (backend ext/sensor_state.py, GET only). Keys go out, never paths. Errors become ApiError with the
+ * Client for /api/x/sensor_state/... (backend ext/sensor_state.py, GET; POST only for the metrics). Keys go out, never paths. Errors become ApiError with the
  * backend's plain message (it names the setting to change).
  */
 import { ApiError } from '../../api/client.js';
@@ -29,6 +29,7 @@ export class SensorStateApi {
     if (env && env.message) msg = env.message;
     const err = new ApiError(msg, res.status, url);
     err.code = env ? env.code : null;
+    /** @type {any} */ (err).details = env ? env.details : null;
     return err;
   }
 
@@ -36,6 +37,14 @@ export class SensorStateApi {
   async get(path, params, signal) {
     const url = this.url(path, params);
     const res = await this.fetch(url, { method: 'GET', signal });
+    if (!res.ok) throw await this._fail(res, url);
+    return res.json();
+  }
+
+  /** Calculate or save something (metrics/run, columns, cancel, queries, match). @param {string} path @param {Record<string, any>} doc @param {AbortSignal} [signal] */
+  async post(path, doc, signal) {
+    const url = this.url(path);
+    const res = await this.fetch(url, { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(doc) });
     if (!res.ok) throw await this._fail(res, url);
     return res.json();
   }

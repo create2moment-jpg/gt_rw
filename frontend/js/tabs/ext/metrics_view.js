@@ -1,0 +1,428 @@
+// @ts-check
+/**
+ * Metrics for any selection: the data source "sensor state" of Query & Cohorts (backend ext/sensor_state.py, routes metrics/...). Left the queries of
+ * commands/queries and the facts; right the SQL (a condition gives metrics, a complete SELECT its table), runs, distance and score limit, and the
+ * answer. Asking is this file, texts and numbers are metrics_logic.js, drawing is metrics_result.js, the lists are metrics_list.js.
+ *
+ * One answer is on screen at a time: every request has a number, and an answer that is not the newest one is dropped. A new distance shows its main
+ * numbers at once, from the table of all distances that came with the last answer.
+ */
+import { h, clear, isAbortError } from '../../core/util.js';
+import { segmented, toast } from '../../components/ui.js';
+import { SensorStateApi } from './sensor_state_api.js';
+import { insertAt } from './cohorts_logic.js';
+import { factMeaning, fullName, plainValue } from './sensor_state_facts.js';
+import { setupForm } from './sensor_state_setup.js';
+import { injectSensorStateStyles } from './sensor_state_style.js';
+import { DISTANCES, andText, atDistance, count, fileName, findQueries, forKind, isSelect, refusal, runLabel } from './metrics_logic.js';
+import { resultCards, selectCard } from './metrics_result.js';
+import { ResultList } from './metrics_list.js';
+import { injectMetricsStyles } from './metrics_style.js';
+
+const HIDE = new Set(['frame_key', 'object_key', 'track_key', 'key_source', 'label_set', 'track_label_set', 'meta_json', 'frame_clock', 'start_ns', 'frame_time_ns', 'track_first_ns', 'track_last_ns',
+  'hidden_by_object_key', 'track_track_id', 'track_class', 'kind']);
+const FACT_GROUPS = [['both', 'Objects and boxes', ''], ['scene', 'Scene and recording', ''], ['label', 'Labels only', 'a false box does not have them: recall only']];
+
+/** @param {HTMLElement} host @param {import('../registry.js').AppContext} ctx */
+export function createMetricsView(host, ctx) {
+  injectMetricsStyles();
+  injectSensorStateStyles();
+  document.documentElement.toggleAttribute('data-metrics-view', true);
+  const tab = ctx.tabState('cohorts');
+  /** What the user chose; it survives a change of tab. */
+  const st = (tab.metrics = Object.assign({ text: '', name: '', a: '', b: '', score: null, distance: 2, any: false, by: 'class', kind: '', side: 'queries', list: '', why: '', run: 'a', page: 0, sort: ['', 1], seen: '' }, tab.metrics));
+  const api = new SensorStateApi(ctx.client.base || '');
+  const life = new AbortController();
+  const me = `tab_${Math.random().toString(36).slice(2, 12)}`;
+
+  /** @type {any} */ let status = null;
+  /** @type {any} runs and match sets */ let have = null;
+  /** @type {any[]} */ let queries = [];
+  /** @type {string[]} */ let kinds = [];
+  /** @type {any} columns of the facts with unit and meaning */ let docs = new Map();
+  /** @type {{name: string, type: string, of: string}[] | null} */ let facts = null;
+  /** @type {{out: any, base: string} | null} the newest answer */ let last = null;
+  /** @type {{message: string, steps: import('./metrics_logic.js').Step[]} | null} */ let refused = null;
+  /** @type {any} state of a matching */ let job = null;
+  let seq = 0, busy = false, asking = '', find = '', saving = false, factsFailed = '';
+  /** @type {AbortController | null} */ let ctl = null;
+
+  const side = h('aside', { class: 'mx-side' }), main = h('div', { class: 'mx-main' });
+  const purpose = h('p', { class: 'mx-purpose' }), values = h('div', { class: 'mx-keys' }), bar = h('div', { class: 'mx-row' }), knobs = h('div', { class: 'mx-row mx-knobs' });
+  const saveHost = h('div', null), progress = h('div', { class: 'mx-prog' }), jobHost = h('div', null), result = h('div', { class: 'mx-out', 'aria-live': 'polite' });
+  const sql = /** @type {HTMLTextAreaElement} */ (h('textarea', { class: 'mx-sql', spellcheck: 'false', 'aria-label': 'Condition or SELECT', placeholder: "class = 'PassengerCar' AND distance_m < 40        (empty: everything)" }));
+  const list = new ResultList({ st, ask: ({ swap, ...doc }, signal) => { const b = body(); return api.post('metrics/run', { ...b, by: null, label_kind: kind(), runs: swap ? b.runs.reverse() : b.runs, client: `${me}_list`, ...doc }, signal); }, open, changed: () => { drawResult(); reveal(); } });
+
+  sql.addEventListener('input', () => { st.text = sql.value; st.name = ''; drawPurpose(); drawQueries(); drawBar(); drawKnobs(); });
+  sql.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); run(); }
+    e.stopPropagation();                                   // no shortcuts of the workbench while writing
+  });
+
+  // ------------------------------------------------------------------ start
+  async function start() {
+    clear(host).append(h('div', { class: 'mx' }, h('div', { class: 'mx-main', style: 'grid-column:1/-1' }, h('p', { class: 'mx-purpose' }, 'Looking at the store …'))));
+    try {
+      status = await api.status(life.signal);
+      if (!status.enabled || !status.store || status.store.state !== 'ok') { needSetup(); return; }
+      const [o, q, v, c, m] = await Promise.all([api.get('metrics', undefined, life.signal), api.get('metrics/queries', undefined, life.signal),
+        api.get('values', { column: 'label_kind' }, life.signal).catch(() => ({ values: [] })), api.columns('', life.signal), api.get('metrics/match', undefined, life.signal)]);
+      have = o;
+      queries = q.queries;
+      for (const p of q.problems) toast(p, 'warn');
+      kinds = (v.values || []).map((/** @type {any} */ x) => x.value).filter((/** @type {any} */ x) => typeof x === 'string' && x);
+      docs = new Map(c.columns.map((/** @type {any} */ x) => [x.name, x]));
+      if (m.state === 'running') follow(m);
+    } catch (err) {
+      if (isAbortError(err)) return;
+      problem(refusal(/** @type {any} */ (err), ''));
+      return;
+    }
+    if (!have.module || !have.match_sets.length) { needData(); return; }
+    const ids = have.match_sets.map((/** @type {any} */ m) => m.match_set_id);
+    if (!ids.includes(st.a)) st.a = ids[0];
+    if (!ids.includes(st.b) || st.b === st.a) st.b = '';
+    if (kinds.length > 1 ? !kinds.includes(st.kind) : st.kind) st.kind = kinds.length > 1 ? kinds[0] : '';
+    sql.value = st.text;
+    clear(main).append(h('section', { class: 'mx-card' }, purpose, sql, values, h('div', { style: 'height:8px' }), bar, saveHost, knobs), progress, jobHost, result);
+    clear(host).append(h('div', { class: 'mx' }, side, main));
+    drawSide();
+    drawPurpose();
+    drawBar();
+    drawKnobs();
+    run();
+  }
+
+  /** The feature is off, or the store is not there: the same form as in the player. */
+  function needSetup() {
+    const why = !status.enabled ? 'Sensor state is switched off.' : (status.store && status.store.message) || '';
+    clear(host).append(h('div', { class: 'mx' }, h('section', { class: 'mx-card mx-note', style: 'grid-column:1/-1' }, h('h3', null, 'Metrics for any selection'),
+      h('p', null, 'Precision, recall and false boxes for exactly the objects you describe in SQL. It needs a sensor state store with a model run in it. ', why),
+      setupForm({ status, api, close: null, saved: () => { ctx.bus.emit('reload-data'); start(); } }))));
+  }
+
+  /** The store is fine, but there is nothing to score yet. */
+  function needData() {
+    const folder = status.settings.store_folder, waiting = have.unmatched || [];
+    const item = (/** @type {boolean} */ ok, /** @type {string} */ t) => h('li', null, h('span', { class: ok ? 'ok' : 'no' }, ok ? '✓' : '○'), h('span', null, t));
+    const next = !have.module ? h('p', null, have.module_message)
+      : waiting.length ? [h('p', null, 'Matching compares every box of the run with the labelled objects. It adds to the store and changes nothing in it.'),
+        h('div', { class: 'mx-row' }, waiting.map((/** @type {any} */ r) => h('button', { class: 'btn btn-primary', type: 'button', onclick: () => match({ run_id: r.run_id }) }, `Match ${r.run_name}`)), again())]
+        : [h('p', null, 'Import the saved predictions of a model with the command line of the module, then come back:'),
+          h('code', null, `python -m sensor_state add-run --store "${folder}" --reader project_parquet --data <folder of the saved predictions> --run-name <name>`)];
+    clear(host).append(h('div', { class: 'mx' }, h('div', { class: 'mx-main', style: 'grid-column:1/-1' }, jobHost, h('section', { class: 'mx-card mx-note' }, h('h3', null, 'Nothing to score yet'),
+      h('ul', { class: 'mx-need' }, item(true, 'a store with labelled objects'), item(have.module, 'the sensor_state module, which calculates'), item(waiting.length > 0, 'a model run in the store'), item(false, 'the run matched with the labels')),
+      next, waiting.length && have.module ? null : h('div', { class: 'mx-row' }, again())))));
+  }
+  const again = () => h('button', { class: 'btn', type: 'button', onclick: () => start() }, 'Try again');
+
+  /** @param {{message: string, steps: import('./metrics_logic.js').Step[]}} r */
+  function problem(r) {
+    clear(host).append(h('div', { class: 'mx' }, h('section', { class: 'mx-card mx-note', style: 'grid-column:1/-1', role: 'alert' }, h('h3', null, 'This cannot be shown'), h('p', null, r.message), again())));
+  }
+
+  // ------------------------------------------------------------------ ask
+  let toList = false;
+  /** A number or a reason was clicked: bring its list into view, once it has its rows. */
+  function reveal() {
+    if (!toList || list.loading()) return;
+    toList = false;
+    result.querySelector('.mx-list')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+
+  /** What the answer depends on; `by` only changes the groups. */
+  const base = () => JSON.stringify([st.text.trim(), st.a, st.b, st.score, st.any, st.b ? kind() : '']);
+  /** Label kinds are never mixed in one number; a query that names the kind itself decides. */
+  const kind = () => (st.kind && !/\blabel_kind\b/.test(st.text) ? st.kind : '');
+  const body = () => ({ text: st.text, runs: st.b ? [st.a, st.b] : [st.a], score: st.score, distance: st.distance, any_class: st.any, by: st.by, label_kind: st.b ? kind() : '', client: me });      // one run: the answer has every kind
+
+  async function run() {
+    const my = ++seq, key = base();
+    if (ctl) ctl.abort();
+    ctl = new AbortController();
+    busy = true;
+    asking = key;
+    refused = null;
+    drawBar();
+    drawResult();
+    try {
+      const out = await api.post('metrics/run', body(), ctl.signal);
+      if (my !== seq) return;
+      last = { out, base: key };
+      if (out.answer.kind === 'metrics') list.renew();
+    } catch (err) {
+      if (my !== seq || isAbortError(err)) return;
+      if (/** @type {any} */ (err).code !== 'cancelled') refused = refusal(/** @type {any} */ (err), st.text);
+    }
+    busy = false;
+    drawBar();
+    drawResult();
+  }
+
+  function stop() {
+    seq++;
+    if (ctl) ctl.abort();
+    list.stop();
+    for (const client of [me, `${me}_list`]) api.post('metrics/cancel', { client }).catch(() => {});
+    busy = false;
+    drawBar();
+    drawResult();
+  }
+
+  /** @param {string} text @param {string} [name] */
+  function setText(text, name = '') {
+    st.text = sql.value = text;
+    st.name = name;
+    st.page = 0;
+    clear(values);
+    drawPurpose();
+    drawQueries();
+    drawKnobs();
+    run();
+  }
+
+  /** @param {any} q */
+  function choose(q) {
+    st.by = q.by === 'distance' || q.by === 'class' ? q.by : st.by;
+    st.list = st.why = '';
+    setText(q.text, q.name);
+  }
+
+  /** @param {import('./metrics_logic.js').Step} s */
+  function step(s) {
+    if (s.do === 'distance') setDistance(s.value);
+    else if (s.do === 'score') { st.score = s.value; drawKnobs(); run(); }
+    else if (s.do === 'text') setText(s.value);
+    else if (s.do === 'match') match(s.value);
+    else if (s.do === 'facts') { st.side = 'facts'; drawSide(); }
+    else if (s.do === 'settings') ctx.navigate('settings');
+    else run();
+  }
+
+  /** @param {number} d */
+  function setDistance(d) {
+    if (d === st.distance && !refused) return;
+    st.distance = d;
+    drawKnobs();
+    run();
+  }
+
+  // ------------------------------------------------------------------ match again
+  /** @param {{match_set_id?: string, run_id?: string}} what */
+  async function match(what) {
+    try { follow(await api.post('metrics/match', what)); } catch (err) { toast(refusal(/** @type {any} */ (err), '').message, 'error'); }
+  }
+
+  /** Follow a matching until it ends; then its match set replaces the one of the same run. @param {any} first */
+  async function follow(first) {
+    job = first;
+    drawJob();
+    while (job.state === 'running') {
+      await new Promise((r) => setTimeout(r, 700));
+      if (life.signal.aborted) return;
+      try { job = await api.get('metrics/match', undefined, life.signal); } catch (err) { if (isAbortError(err)) return; continue; }
+      drawJob();
+    }
+    if (job.state !== 'done') return;
+    toast('Matched. The metrics use the new match set.');
+    const old = have ? have.match_sets : [], next = await api.get('metrics', undefined, life.signal).catch(() => null);
+    const made = next && next.match_sets.find((/** @type {any} */ m) => m.match_set_id === job.match_set_id);
+    if (made) for (const k of /** @type {const} */ (['a', 'b'])) if ((old.find((/** @type {any} */ m) => m.match_set_id === st[k]) || {}).run_id === made.run_id) st[k] = made.match_set_id;
+    job = null;
+    drawJob();
+    if (!life.signal.aborted) start();
+  }
+
+  function drawJob() {
+    clear(jobHost);
+    if (!job || job.state === 'done' || job.state === 'idle') return;
+    const running = job.state === 'running';
+    jobHost.append(h('section', { class: 'mx-card mx-job', role: 'status' }, h('span', null, running ? `Matching with 0.5, 1, 2 and 4 m … ${Math.round(job.seconds || 0)} s` : job.message), h('span', { class: 'spacer' }),
+      running ? h('button', { class: 'btn btn-sm', type: 'button', onclick: () => api.post('metrics/match/cancel', {}).catch(() => {}) }, 'Stop')
+        : h('button', { class: 'btn btn-sm', type: 'button', onclick: () => { job = null; drawJob(); } }, 'Close')));
+  }
+
+  // ------------------------------------------------------------------ to the player
+  /** Show a row in the Sensor Player: recording, frame, object, and the box when it has one. @param {any} row @param {string} [what] misses | false | hits | edge */
+  function open(row, what = '') {
+    const run_ = have.match_sets.find((/** @type {any} */ m) => m.match_set_id === (st.b && st.run === 'b' ? st.b : st.a)) || {};
+    ctx.tabState('player').sensorStateOpen = { recording_key: row.recording_key, frame_index: row.frame_index ?? null, time_ns: row.time_ns ?? null, object_key: row.object_key || null, prediction_key: row.prediction_key || null,
+      run_id: run_.run_id, run_name: run_.run_name, what, score: row.score ?? null, class: row.class || '' };
+    ctx.navigate('player', { playing: false });
+  }
+
+  // ------------------------------------------------------------------ left: queries and facts
+  const listing = h('div', { class: 'mx-listing' });
+  function drawSide() {
+    const search = /** @type {HTMLInputElement} */ (h('input', { class: 'input mx-find', type: 'search', value: find, placeholder: st.side === 'facts' ? 'Find a fact' : 'Find a query', 'aria-label': 'Find' }));
+    search.addEventListener('input', () => { find = search.value; drawQueries(); });
+    search.addEventListener('keydown', (e) => e.stopPropagation());
+    clear(side).append(segmented([{ value: 'queries', label: 'Queries' }, { value: 'facts', label: 'Facts', title: 'What a condition can use' }], st.side, (v) => { st.side = v; find = ''; drawSide(); }, 'Queries or facts'), search, listing);
+    drawQueries();
+  }
+
+  function drawQueries() {
+    clear(listing);
+    if (st.side === 'facts') { drawFacts(); return; }
+    const hits = findQueries(queries, find);
+    const group = (/** @type {string} */ title, /** @type {any[]} */ qs) => (qs.length ? [h('div', { class: 'mx-sub' }, title), qs.map((q) => h('div', { class: `mx-q${q.name === st.name ? ' on' : ''}` },
+      h('button', { type: 'button', title: `${q.purpose}\n\n${q.text}`, onclick: () => choose(q) }, q.title),
+      q.kind === 'condition' ? h('button', { type: 'button', class: 'mx-and', title: 'Add to the condition with AND', 'aria-label': `Add ${q.title} with AND`, onclick: () => setText(andText(isSelect(sql.value) ? '' : sql.value, q.text)) }, '+ and') : null))] : []);
+    listing.append(...[...group('Saved', hits.filter((q) => q.own)), ...group('Examples', hits.filter((q) => !q.own && q.kind === 'condition')), ...group('Tables', hits.filter((q) => !q.own && q.kind === 'select'))].flat());
+    if (!hits.length) listing.append(h('p', { class: 'mx-foot' }, queries.length ? 'No query fits.' : 'The folder commands/queries is empty.'));
+  }
+
+  async function drawFacts() {
+    if (!facts) {
+      listing.append(h('p', { class: 'mx-foot' }, factsFailed || 'Reading the facts …'));
+      if (factsFailed) return;
+      factsFailed = '…';
+      try { facts = (await api.post('metrics/columns', { runs: [st.a], client: `${me}_facts` }, life.signal)).columns; factsFailed = ''; } catch (err) { if (isAbortError(err)) return; factsFailed = refusal(/** @type {any} */ (err), '').message; }
+      if (st.side === 'facts') drawQueries();
+      return;
+    }
+    const words = find.toLowerCase();
+    for (const [of, title, hint] of FACT_GROUPS) {
+      const some = facts.filter((f) => f.of === of && !HIDE.has(f.name) && `${f.name} ${fullName(f.name, '')}`.toLowerCase().includes(words)).sort((a, b) => a.name.localeCompare(b.name));
+      if (some.length) listing.append(h('div', { class: 'mx-sub', title: hint || null }, title), hint ? h('p', { class: 'mx-foot', style: 'margin:0 8px 3px' }, hint) : '', ...some.map((f) => {
+        const d = docs.get(f.name) || {};
+        return h('button', { class: 'mx-fact', type: 'button', title: factMeaning(f.name, d.meaning), onclick: () => insert(f) }, h('span', null, f.name), h('small', null, f.type === 'BOOLEAN' ? 'yes / no' : f.type === 'VARCHAR' ? 'text' : d.unit || ''));
+      }));
+    }
+    if (!listing.childNodes.length) listing.append(h('p', { class: 'mx-foot' }, 'No fact fits.'));
+  }
+
+  /** @param {string} text */
+  function write(text) {
+    const r = insertAt(sql.value, sql.selectionStart ?? sql.value.length, sql.selectionEnd ?? sql.value.length, text);
+    st.text = sql.value = r.value;
+    st.name = '';
+    sql.focus();
+    sql.setSelectionRange(r.caret, r.caret);
+    drawPurpose();
+    drawBar();
+  }
+
+  /** Insert a fact; for a text the most frequent values are offered. @param {{name: string, type: string}} f */
+  async function insert(f) {
+    write(f.name);
+    clear(values);
+    if (f.type !== 'VARCHAR') return;
+    try {
+      const v = ((await api.get('values', { column: f.name }, life.signal)).values || []).filter((/** @type {any} */ x) => typeof x.value === 'string').slice(0, 12);
+      clear(values).append(...v.map((/** @type {any} */ x) => h('button', { type: 'button', title: `${count(x.count ?? 0, 'object')}`, onclick: () => { write(`= '${x.value.replace(/'/g, "''")}'`); clear(values); } }, String(plainValue(x.value)))));
+    } catch { /* the name is there; its values are only a help */ }
+  }
+
+  // ------------------------------------------------------------------ right: query, runs, limits
+  function drawPurpose() {
+    const q = queries.find((x) => x.name === st.name), table = isSelect(st.text);
+    clear(purpose).append(...(q ? [h('b', null, q.title), q.purpose ? `: ${q.purpose}` : ''] : !st.text.trim() ? ['Everything is selected. Pick a query, or write a condition as after WHERE.'] : [table ? 'A complete SELECT: its table is shown.' : 'Your condition: metrics for exactly these objects and boxes.']));
+    if (q && q.read) purpose.title = q.read.replace(/\(--list false\)\s*/g, ''); else purpose.removeAttribute('title');
+  }
+
+  function drawBar() {
+    const sets = have.match_sets, table = isSelect(st.text), changed = busy ? asking !== base() : !!last && last.base !== base();
+    const pick = (/** @type {'a' | 'b'} */ k, /** @type {string} */ label) => {
+      const s = /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': label, onchange: () => { st[k] = s.value; if (st.a === st.b) st.b = ''; if (!st.b) st.run = 'a'; facts = null; factsFailed = ''; drawBar(); drawKnobs(); drawQueries(); run(); } },
+        k === 'b' ? h('option', { value: '' }, 'no comparison') : null, sets.filter((/** @type {any} */ m) => k === 'a' || m.match_set_id !== st.a).map((/** @type {any} */ m) => h('option', { value: m.match_set_id }, runLabel(m, sets)))));
+      s.value = st[k];
+      return h('label', { class: 'mx-field' }, label, s);
+    };
+    clear(bar).append(h('button', { class: 'btn btn-primary', type: 'button', title: 'Ctrl+Enter', onclick: run }, 'Run'), busy ? h('button', { class: 'btn', type: 'button', onclick: stop }, 'Stop') : '',
+      changed ? h('span', { class: 'mx-field' }, 'changed, not run yet') : '', h('span', { class: 'grow' }), pick('a', st.b ? 'Run A' : 'Run'), table ? '' : pick('b', 'compare with'),
+      h('button', { class: 'btn', type: 'button', disabled: !st.text.trim(), 'aria-expanded': String(saving), onclick: () => { saving = !saving; drawSave(); } }, 'Save query …'),
+      ...(have.unmatched || []).slice(0, 3).map((/** @type {any} */ r) => h('span', { class: 'mx-field', style: 'flex-basis:100%;justify-content:end' }, `${r.run_name} is not matched yet.`,
+        h('button', { class: 'mx-link', type: 'button', onclick: () => match({ run_id: r.run_id }) }, 'Match it'))));
+    progress.classList.toggle('on', busy);
+  }
+
+  function drawKnobs() {
+    const set = have.match_sets.find((/** @type {any} */ m) => m.match_set_id === st.a) || {}, low = set.lowest_score ?? 0, rule = set.score_limit ?? 0.3, table = isSelect(st.text);
+    const all = [...new Set([...DISTANCES, ...(set.distances || [])])].sort((a, b) => a - b), now = st.score ?? rule;
+    const range = /** @type {HTMLInputElement} */ (h('input', { class: 'range', type: 'range', min: '0', max: '1', step: '0.05', value: String(now), 'aria-label': 'Score limit' }));
+    const box = /** @type {HTMLInputElement} */ (h('input', { class: 'num', type: 'number', min: String(low), max: '1', step: '0.05', value: String(now), 'aria-label': 'Score limit, as a number' }));
+    const take = (/** @type {string} */ v) => { const x = Math.min(1, Math.max(low, Number(v))); if (v.trim() === '' || !Number.isFinite(x) || x === now) { drawKnobs(); return; } st.score = x; drawKnobs(); run(); };
+    range.addEventListener('input', () => { box.value = range.value; });
+    range.addEventListener('change', () => take(range.value));
+    box.addEventListener('change', () => take(box.value));
+    box.addEventListener('keydown', (e) => e.stopPropagation());
+    clear(knobs).append(
+      h('span', { class: 'mx-field', title: 'How close a box must be to an object to count as found' }, 'Within', segmented(all.map((d) => ({ value: String(d), label: `${d} m`, title: (set.distances || []).includes(d) ? '' : 'not matched with this distance yet' })), String(st.distance), (v) => setDistance(Number(v)), 'Match distance')),
+      h('label', { class: 'mx-field', title: `Boxes under this score do not count. The run stored scores from ${low}.` }, 'Score ≥', range, box),
+      st.score !== null ? h('button', { class: 'mx-link', type: 'button', onclick: () => { st.score = null; drawKnobs(); run(); } }, `back to ${rule}`) : '',
+      set.any_class && !table ? h('label', { class: 'mx-field', title: 'A box of another class also counts as found' }, h('input', { type: 'checkbox', checked: st.any, onchange: (/** @type {Event} */ e) => { st.any = /** @type {HTMLInputElement} */ (e.target).checked; run(); } }), 'any class') : '',
+      h('span', { class: 'grow' }),
+      kinds.length > 1 && !table ? h('span', { class: 'mx-field', title: 'How the labels were made. The two kinds are never mixed in one number.' }, 'Labels', segmented(kinds.map((k) => ({ value: k, label: k === 'auto' ? 'automatic' : k })), st.kind, (v) => { st.kind = v; drawKnobs(); if (st.b || busy) run(); else { list.renew(); drawResult(); } }, 'Kind of labels')) : '');
+  }
+
+  /** @param {string} [message] @param {boolean} [replace] */
+  function drawSave(message = '', replace = false) {
+    clear(saveHost);
+    if (!saving) return;
+    const old = queries.find((q) => q.name === st.name && q.own);
+    const title = /** @type {HTMLInputElement} */ (h('input', { class: 'input', value: saveHost.dataset.title || (old && old.title) || '', maxlength: '100', placeholder: 'Cars in my lane' }));
+    const about = /** @type {HTMLInputElement} */ (h('input', { class: 'input', value: saveHost.dataset.about || (old && old.purpose) || '', maxlength: '300', placeholder: 'what it is for (optional)' }));
+    const where = h('p', null);
+    const tell = () => { saveHost.dataset.title = title.value; saveHost.dataset.about = about.value; const n = fileName(title.value); where.textContent = message || (n ? `Saved as commands/queries/${n}.sql; the command line reads it too.` : 'Give it a title.'); };
+    title.addEventListener('input', () => { message = ''; tell(); });
+    about.addEventListener('input', tell);
+    const go = async (/** @type {boolean} */ overwrite) => {
+      const name = fileName(title.value);
+      if (!name) { title.focus(); return; }
+      try {
+        queries = (await api.post('metrics/queries', { name, title: title.value, purpose: about.value, text: st.text, by: st.by === 'recording_key' ? '' : st.by, overwrite })).queries;
+        st.name = name;
+        saving = false;
+        delete saveHost.dataset.title;
+        delete saveHost.dataset.about;
+        toast(`Saved: ${title.value}`);
+        drawSave();
+        drawPurpose();
+        drawQueries();
+        drawBar();
+      } catch (err) { const e = /** @type {any} */ (err); drawSave(String(e.message), !!(e.details && e.details.own)); }
+    };
+    const form = h('form', { class: 'mx-save', onsubmit: (/** @type {Event} */ e) => { e.preventDefault(); go(false); } }, h('label', null, 'Title', title), h('label', null, 'Purpose', about),
+      h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save'), replace ? h('button', { class: 'btn', type: 'button', onclick: () => go(true) }, 'Replace it') : h('button', { class: 'btn', type: 'button', onclick: () => { saving = false; drawSave(); } }, 'Cancel'), where);
+    form.addEventListener('keydown', (e) => e.stopPropagation());
+    saveHost.append(form);
+    tell();
+    if (!message) title.focus();
+  }
+
+  // ------------------------------------------------------------------ the answer
+  function drawResult() {
+    const same = !!last && last.base === base();
+    let doc = last && forKind(last.out.answer, kind());
+    if (doc && same && doc.kind === 'metrics' && doc.operating_point.distance_m !== st.distance) doc = atDistance(doc, st.distance) || doc;
+    const fits = !!doc && same && (doc.kind === 'table' || doc.operating_point.distance_m === st.distance);
+    clear(result).classList.remove('mx-old');
+    if (refused) {
+      const r = refused;
+      result.append(h('section', { class: 'mx-card mx-note', role: 'alert' }, h('h3', null, 'This did not run'), h('p', null, r.message),
+        h('div', { class: 'mx-row' }, r.steps.map((s, i) => h('button', { class: `btn${i ? '' : ' btn-primary'}`, type: 'button', onclick: () => step(s) }, s.label)))));
+      return;
+    }
+    if (!doc) { result.append(h('p', { class: 'mx-purpose' }, busy ? 'Calculating …' : 'Press Run.')); return; }
+    result.classList.toggle('mx-old', busy && !fits);                    // numbers of another query are never shown as if they were the new ones
+    if (doc.kind === 'table') { result.append(selectCard(doc.table, open)); return; }
+    const cards = resultCards({ doc, synthetic: last ? last.out.synthetic : [], kind: kind(), by: st.by, list: st.list, why: st.why, run: st.run, act: {
+      list: (k, why, of) => { if (of && of !== st.run) { st.run = of; list.renew(); } list.show(k, why); toList = true; drawResult(); reveal(); },
+      distance: setDistance, near: () => setText(andText(st.text, 'distance_m < 40')), by: (v) => { st.by = v; run(); }, text: setText, match: () => match({ match_set_id: st.a }), open,
+    } });
+    if (!doc.partial && cards.length > 1) cards.splice(doc.comparison ? 2 : cards.length - 1, 0, list.card(doc));
+    result.append(...cards);
+  }
+
+  start();
+  return {
+    unmount() {
+      life.abort();
+      document.documentElement.toggleAttribute('data-metrics-view', false);
+      if (busy) stop();
+      seq++;
+      list.stop();
+    },
+  };
+}

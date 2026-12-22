@@ -11,6 +11,7 @@ check of a value: raises ``ValueError``, returns the cleaned text).
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 
 from gtdebug_backend.launcher import PARALLEL_CHOICES, Command, Param
 from gtdebug_backend.radar_scans import point_filter as PF
@@ -55,6 +56,18 @@ PARAM_SETTINGS = {"EVAL_PARALLEL": "compute.batch", "SENSOR_PARALLEL": "compute.
 
 SPLITS = ("TEST", "VAL", "TRAIN", "TINY_VAL", "TINY_TEST")
 
+def _query_files() -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The examples of commands/queries (name, title): the folder is the list, so a file you add shows up here."""
+    folder = Path(__file__).resolve().parents[2] / "commands" / "queries"
+    names, labels = [""], ["everything (no selection)"]
+    for f in sorted(folder.glob("*.sql")):
+        title = next((ln.split(":", 1)[1].strip() for ln in f.read_text(encoding="utf-8").splitlines() if ln.startswith("-- title:")), "")
+        names.append(f.stem)
+        labels.append(f"{f.stem}: {title}" if title else f.stem)
+    return tuple(names), tuple(labels)
+
+
+QUERY_CHOICES, QUERY_LABELS = _query_files()
 _P_CONFIG = Param("SENSOR_CONFIG", "Config", "config", CONFIGS[0], choices=CONFIGS,
                   help="model config; decides where Loomy reads from (its definitions.py)", role="config")
 _P_RSPLIT = Param("REMOTE_SPLIT", "Split", "split", "TEST", choices=SPLITS, role="split")
@@ -173,6 +186,31 @@ CATALOG: tuple[Command, ...] = (
     Command("data_checks", "53_data_checks_remote.sh", "Data checks, remote", "Sensor data (no checkpoint)",
             "Validator stages S0 + S1: environment, Loomy data, frame spacing, ego motion, label cap.",
             (_P_CONFIG, _P_RSPLIT, _P_SHA, _P_PY, _P_HB), _MODEL, "minutes"),
+    Command("metrics", "62_metrics.sh", "Metrics of a selection (sensor state)", "Sensor data (no checkpoint)",
+            "Precision, recall, F1, false boxes and AP of the objects and boxes a plain SQL query selects (my lane on the "
+            "highway, near a roundabout, trucks beside us ...), from a sensor state store: no GPU, no model. Choose an example "
+            "of commands/queries (your own .sql files in that folder are listed too), the match distance and the score limit; "
+            "'Show how the match distance changes the numbers' prints the table over 0.5, 1, 2 and 4 m. Two runs are compared "
+            "(B minus A) when Run B is given. The store needs a dataset version, a run and a match set "
+            "(python -m sensor_state build / add-run / match).",
+            (Param("SENSOR_STATE_STORE", "Sensor state store", "dir", "", required=True,
+                   help="the folder the build wrote (also SENSOR_STATE_STORE in env.local.sh)"),
+             Param("METRICS_QUERY", "Query", "choice", "", choices=QUERY_CHOICES, labels=QUERY_LABELS,
+                   help="an example of commands/queries (a plain SQL file with a title and a purpose); empty = everything"),
+             Param("METRICS_DISTANCE", "Match distance (m)", "choice", "2", choices=("0.5", "1", "2", "4"),
+                   help="how close a box must be to its object to count as found"),
+             Param("METRICS_SCORE", "Score limit", "choice", "", choices=("", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9"),
+                   labels=("the release rule of the match set", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9"),
+                   help="empty = the release score of the rule; a score under the lowest the run stored is refused"),
+             Param("METRICS_RELAX", "Show how the match distance changes the numbers", "bool", "0"),
+             Param("METRICS_BY", "Split by", "choice", "", choices=("", "class", "distance", "recording"),
+                   labels=("no split", "class", "distance band", "recording")),
+             Param("METRICS_LIST", "List the objects behind a number", "choice", "", choices=("", "misses", "false", "hits", "edge"),
+                   labels=("no list", "missed objects", "false boxes", "found objects", "found, but across the edge of the selection")),
+             Param("METRICS_RUN", "Run (A)", "name", "", help="run name or id; empty = the newest match set"),
+             Param("METRICS_RUN_B", "Run B (compare)", "name", "", advanced=True, help="a second run: the answer is the comparison, B minus A"),
+             Param("METRICS_ANY_CLASS", "Any class counts as found", "bool", "0", advanced=True), _P_PY, _P_HB),
+            (), "seconds"),
     Command("fix_classes", "55_fix_bundle_classes.sh", "Repair GT classes of a run", "Sensor data (no checkpoint)",
             "Repairs class ids in an already exported run or capture (the '422 schema_error gt[i].cls' or "
             "'detections[i].cls: expected integer in [0, n)' message): subclass ids get class names.",

@@ -1,0 +1,201 @@
+// @ts-check
+/**
+ * The answer of a selection as cards: one line that says what was counted, the main numbers, why objects are missed, what a looser match changes,
+ * the groups; or two runs side by side; or the table of a SELECT. Draws only; what a click does is the view's (`Actions`).
+ */
+import { h } from '../../core/util.js';
+import { segmented } from '../../components/ui.js';
+import { PALETTE, UNKNOWN_COLOR } from './sensor_state_model.js';
+import { pairBar, rangeBar, relaxCharts, theme } from './metrics_charts.js';
+import { compareLines, count, emptyReason, isEmpty, labelOnlyFact, notes, num, rangeText, relaxRows, signed, unknownShare, whyParts } from './metrics_logic.js';
+
+/**
+ * @typedef {Object} Actions
+ * @property {(kind: string, why?: string, run?: string) => void} list show the misses, false boxes ... of run a or b
+ * @property {(d: number) => void} distance
+ * @property {() => void} near only what is closer than 40 m
+ * @property {(by: string) => void} by
+ * @property {(text: string) => void} text run another query
+ * @property {() => void} match match again with the four distances
+ * @property {(row: any) => void} open open a recording in the player
+ */
+/** @typedef {{doc: any, synthetic: string[], kind: string, by: string, list: string, why: string, run: string, act: Actions}} View doc: the module's answer */
+
+/** @param {string} text @param {() => void} fn */
+const link = (text, fn) => h('button', { class: 'mx-link', type: 'button', onclick: fn }, text);
+/** @param {any} text @param {string} [cls] */
+const cell = (text, cls = 'r') => h('td', { class: cls }, text === null || text === undefined ? '–' : text);
+/** @param {string} text @param {string} [title] */
+const right = (text, title) => h('th', { class: 'r', title: title || null }, text);
+/** @param {string} title @param {any} sub @param {...any} kids */
+const card = (title, sub, ...kids) => h('section', { class: 'mx-card' }, title ? h('h3', null, title, sub ? (typeof sub === 'string' ? h('small', null, sub) : sub) : null) : null, kids);
+
+/** @param {View} v @returns {HTMLElement[]} */
+export function resultCards(v) {
+  const { doc } = v, a = doc.answers[0], boxes = a.counts.fp !== null;
+  if (isEmpty(a)) return [card('', null, truth(v), emptyNote(v))];
+  if (doc.comparison) return /** @type {HTMLElement[]} */ ([card('', null, truth(v), compareTable(v)),
+    h('div', { class: 'mx-two mx-even' }, whyCard(a, v, 'a'), whyCard(doc.answers[1] || a, v, 'b')), relaxCard(v, boxes), groupsCard(a, v, boxes)].filter(Boolean));
+  const top = card('', null, truth(v), tiles(a, v), edge(a, v));
+  if (doc.partial) return /** @type {HTMLElement[]} */ ([top, relaxCard(v, boxes)].filter(Boolean));
+  return /** @type {HTMLElement[]} */ ([top, relaxCard(v, boxes), h('div', { class: 'mx-two' }, whyCard(a, v), errorsCard(a)), groupsCard(a, v, boxes)].filter(Boolean));
+}
+
+/** What was counted, in one line. @param {View} v */
+function truth(v) {
+  const { doc } = v, a = doc.answers[0], op = doc.operating_point, share = unknownShare(a), classes = Object.entries(op.score_by_class || {});
+  return h('div', { class: 'mx-truth' },
+    h('span', null, op.any_class ? 'any class' : 'same class', ' within ', h('b', null, `${op.distance_m} m`)),
+    h('span', { title: classes.map(([k, x]) => `${k}: ${x}`).join('\n') || null }, 'score ', h('b', null, `≥ ${num(op.score_limit)}`), op.score_given ? '' : classes.length ? ' (own limits per class)' : ' (release limit)'),
+    h('span', null, h('b', null, count(a.counts.labels, 'object')), ` in ${count(a.counts.recordings, 'recording')}`),
+    h('span', { title: 'Objects for which the store cannot say whether they belong to the selection. They are in no number, only in the ranges.' },
+      share > 0 ? [h('b', null, `${Math.round(100 * share) || '< 1'} %`), ` unknown (${a.unknown.labels} more)`] : 'nothing unknown'),
+    v.kind ? h('span', null, `${v.kind === 'auto' ? 'automatic' : v.kind} labels`) : null,
+    v.synthetic.length ? h('span', null, h('span', { class: 'badge badge-warn', title: `${v.synthetic.join(' and ')}: made from the labels plus noise, not by a model. The numbers show how this page behaves, not how good a model is.` }, 'synthetic boxes')) : null);
+}
+
+/** @param {any} a @param {View} v */
+function tiles(a, v) {
+  const only = labelOnlyFact(v.doc), fb = a.false_boxes, ap = a.ap;
+  /** @param {string} name @param {import('./metrics_logic.js').Ratio} r @param {string} title @param {string} none */
+  const ratio = (name, r, title, none) => h('div', { class: 'mx-tile', title }, h('header', null, name), h('div', { class: `mx-big${r.value === null ? ' none' : ''}` }, num(r.value)),
+    r.value === null ? h('small', null, none) : [rangeBar(r), h('small', null, rangeText(r) ? `${rangeText(r)} if unknown counted` : 'nothing unknown')]);
+  const falseBoxes = fb.value === null ? '–' : fb.value ? h('button', { class: 'mx-link', type: 'button', style: 'letter-spacing:inherit;font-weight:inherit', title: 'List them', onclick: () => v.act.list('false') }, String(fb.value)) : '0';
+  const recall = ratio('Recall', a.recall, 'Of the labelled objects in the selection, the share that was found.', 'No objects here.');
+  if (only) {
+    return h('div', { class: 'mx-tiles mx-tiles-one' }, recall, h('div', { class: 'mx-tile' }, h('header', null, 'Only recall'),
+      h('p', { class: 'mx-foot', style: 'margin:4px 0 0;font-size:var(--fs-sm);max-width:62ch' }, 'Precision, F1, false boxes and AP are not defined here: they need the false boxes of the selection, and a false box has no ', h('span', { class: 'mono' }, only), '. Facts marked "Objects and boxes" give all numbers.')));
+  }
+  const mean = !v.doc.partial && ap && ap.available ? ap.map : null;
+  /** @type {any} */ let apText = 'being calculated';
+  if (!v.doc.partial) {
+    if (mean !== null) apText = [ap.distances.map((/** @type {string} */ d) => num(ap.map_by_distance[d])).join(' · '), h('br'), `at ${ap.distances.join(' / ')} m, scores from ${ap.scores_from}`];
+    else if (v.doc.operating_point.any_class) apText = 'Not given for "any class".';
+    else if (/no lane or path facts/.test(ap.reason)) apText = ['Boxes with low scores have no lane facts in this match set. ', link('Match again', v.act.match)];
+    else apText = ap.available ? `Shown from ${ap.min_labels} objects of one class.` : ap.reason;
+  }
+  return h('div', { class: 'mx-tiles' },
+    ratio('Precision', a.precision, 'Of the boxes in the selection, the share that is right.', 'No boxes here.'),
+    recall,
+    ratio('F1', a.f1, 'Precision and recall in one number (harmonic mean).', 'No objects here.'),
+    h('div', { class: 'mx-tile', title: 'Boxes in the selection that belong to no object.' }, h('header', null, 'False boxes'), h('div', { class: `mx-big${fb.value === null ? ' none' : ''}` }, falseBoxes),
+      h('small', null, [typeof fb.per_100_frames === 'number' ? `${num(fb.per_100_frames, 0)} per 100 frames` : '', fb.high > fb.value ? [h('br'), `up to ${fb.high} if unknown counted`] : null])),
+    h('div', { class: 'mx-tile', title: 'Average precision over all stored scores, with the formula of the project; mean of classes and distances.' }, h('header', null, 'AP'),
+      h('div', { class: `mx-big${mean === null ? ' none' : ''}` }, num(mean)), h('small', null, apText)));
+}
+
+/** @param {any} a @param {View} v */
+function edge(a, v) {
+  if (v.doc.partial) return h('div', { class: 'mx-edge', role: 'status' }, 'Details for this distance are being calculated …');
+  if (!v.doc.selection.parts.some((/** @type {any} */ p) => !/^label_kind = /.test(p.text))) return null;       // everything is selected: there is no edge
+  if (a.counts.fp === null) return null;                                                         // boxes do not know the fact: no box is inside or outside
+  const e = a.edge, item = (/** @type {number} */ n, /** @type {string} */ t) => h('span', null, h('b', null, String(n)), ` ${t}`);
+  return h('div', { class: 'mx-edge', title: 'Pairs that cross the edge of the selection. The object decides: the first kind counts as found, the others count nowhere.' },
+    h('span', null, 'At the edge of the selection:'), item(e.found_box_outside, 'found, but the box is outside'), item(e.box_inside_object_outside, 'box inside, the object outside'), item(e.box_inside_object_unknown, 'box inside, the object unknown'),
+    e.found_box_outside + e.box_inside_object_outside + e.box_inside_object_unknown ? link('Show them', () => v.act.list('edge')) : null,
+    // far objects lie beyond the path we drove, so their lane is unknown: nearer ones have an answer
+    (v.doc.messages || []).some((/** @type {any} */ m) => /^TRY: near/.test(m.text)) && !v.doc.selection.parts.some((/** @type {any} */ p) => /\bdistance_m\b/.test(p.text)) ? link('Fewer unknown: only up to 40 m', v.act.near) : null);
+}
+
+/** @param {any} a @param {View} v @param {string} [run] a or b, when two are compared */
+function whyCard(a, v, run) {
+  const w = a.why_missed, parts = whyParts(w), th = theme();
+  const color = (/** @type {number} */ slot) => `--c:${slot < 0 ? UNKNOWN_COLOR[th] : PALETTE[th][slot]}`;
+  const on = (/** @type {string} */ id) => v.list === 'misses' && v.why === id && (!run || run === v.run), title = run ? `Why ${run.toUpperCase()} missed` : 'Why missed';
+  const pick = (/** @type {string} */ id) => () => v.act.list('misses', on(id) ? '' : id, run);
+  if (!w.missed) return card(title, 'nothing was missed');
+  return card(title, `${count(w.missed, 'object')}${run ? '' : ', each counted once'}; click to list`,
+    h('div', { class: `mx-why${parts.some((p) => on(p.id)) ? ' pick' : ''}` }, parts.map((p) => h('button', { type: 'button', class: on(p.id) ? 'on' : '', style: `${color(p.slot)};flex:${p.share} 1 0`, title: `${p.n} ${p.label}: ${p.hint}`, 'aria-label': `${p.n} ${p.label}`, onclick: pick(p.id) }))),
+    h('div', { class: 'mx-keys' }, parts.map((p) => h('button', { type: 'button', class: on(p.id) ? 'on' : '', style: color(p.slot), title: p.hint, onclick: pick(p.id) }, h('i', null), h('b', null, String(p.n)), p.label, h('span', null, `${Math.round(100 * p.share)} %`)))));
+}
+
+/** @param {any} a */
+function errorsCard(a) {
+  const e = a.errors, dim = (/** @type {string} */ t) => h('span', { class: 'dim' }, t);
+  if (!e.hits) return card('Errors of the found ones', 'none found');
+  const row = (/** @type {string} */ name, /** @type {any} */ q, /** @type {string} */ unit, /** @type {number} */ digits) => (q && q.n ? [h('span', null, name), h('b', null, `${num(q.median, digits)} ${unit}`), dim(`${num(q.p90, digits)} ${unit}`)] : null);
+  const turned = Math.round((e.sideways_share || 0) * (e.n_with_heading || 0));
+  return card('Errors of the found ones', count(e.hits, 'object'),
+    h('div', { class: 'mx-errs' }, dim(''), dim('median'), dim('90 % are below'), row('Position', e.position_m, 'm', 2), row('Heading', e.heading_deg, '°', 1), row('Velocity', e.velocity_m_s, 'm/s', 2)),
+    h('p', { class: 'mx-foot' }, e.n_flipped || turned ? `Heading turned round: ${e.n_flipped}, sideways: ${turned}. The median hides them.` : 'No heading is turned round or sideways.'));
+}
+
+/** @param {View} v @param {boolean} boxes */
+function relaxCard(v, boxes) {
+  const rows = relaxRows(v.doc), title = 'What a looser match changes';
+  if (!rows.length) return v.doc.operating_point.any_class ? card(title, 'needs "same class"') : null;
+  const missing = rows.filter((r) => !r.available).map((r) => r.distance_m);
+  return card(title, `click a distance to use it${v.doc.comparison ? '; run A' : ''}`, relaxCharts(rows, v.doc.operating_point.distance_m, v.act.distance, boxes),
+    missing.length ? h('p', { class: 'mx-foot' }, `Not matched with ${missing.join(' and ')} m yet. `, link('Match again with these distances', v.act.match)) : null,
+    h('details', null, h('summary', null, 'As a table, with the new pairs'),
+      h('div', { class: 'mx-scroll' }, h('table', { class: 'mx-tbl' },
+        h('thead', null, h('tr', null, h('th', null, 'within'), ['found', 'missed', 'false', 'precision', 'recall', 'F1', 'position error', 'newly found', 'in another lane', 'lane unknown', 'changed its box'].map((x) => right(x)))),
+        h('tbody', null, rows.filter((r) => r.available).map((r) => h('tr', null, cell(`${r.distance_m} m`, ''), cell(r.tp), cell(r.fn), cell(boxes ? r.fp : null), cell(num(r.precision)), cell(num(r.recall)), cell(num(r.f1)),
+          cell(r.position_error_m === null ? null : `${num(r.position_error_m)} m`), cell(r.new_hits), cell(r.new_hits_other_lane), cell(r.new_hits_lane_unknown), cell(r.label_changed_box)))))),
+      h('p', { class: 'mx-foot' }, 'A box that only fits a wider limit may belong to the neighbour: 4 m is wider than a lane. "In another lane" and "changed its box" show how often that is so.')));
+}
+
+/** @param {string} by @param {string} g */
+function groupName(by, g) {
+  if (by === 'recording_key') return `${g.slice(0, 10)}…`;
+  const m = by === 'distance' ? /^([\d.]+)-([\d.]+|inf)$/.exec(g) : null;
+  return m ? (m[2] === 'inf' ? `${m[1]} m and more` : `${m[1]} to ${m[2]} m`) : g;
+}
+
+/** @param {any} a @param {View} v @param {boolean} boxes */
+function groupsCard(a, v, boxes) {
+  const all = (a.by || []).filter((/** @type {any} */ r) => r.labels || r.fp), ap = v.by === 'class' && a.ap && a.ap.available ? a.ap.classes : null, recs = v.by === 'recording_key';
+  const rows = v.by === 'distance' ? all.sort((/** @type {any} */ x, /** @type {any} */ y) => (parseFloat(x.group) || 0) - (parseFloat(y.group) || 0)) : all;
+  const bar = (/** @type {number | null} */ x) => cell(x === null ? '–' : [h('span', { class: 'mx-bar', 'aria-hidden': 'true' }, h('i', { style: `width:${100 * x}%` })), num(x)]);
+  const n = notes(v.doc);
+  return h('section', { class: 'mx-card' },
+    h('h3', null, 'By', segmented([{ value: 'class', label: 'Class' }, { value: 'distance', label: 'Distance' }, { value: 'recording_key', label: 'Recording' }], v.by, v.act.by, 'Group by'), v.doc.comparison ? h('small', null, 'run A') : null),
+    h('div', { class: 'mx-scroll' }, h('table', { class: 'mx-tbl' },
+      h('thead', null, h('tr', null, h('th', null, ''), right('objects'), right('found'), right('missed'), boxes ? right('false') : null, right('recall'), boxes ? [right('precision'), right('F1')] : null, ap ? right('AP', 'Mean over the matched distances') : null)),
+      h('tbody', null, rows.map((/** @type {any} */ r) => {
+        const open = () => v.act.open({ recording_key: r.group });
+        return h('tr', recs ? { class: 'go', tabindex: '0', title: `${r.group}: open in the player`, onclick: open, onkeydown: (/** @type {KeyboardEvent} */ e) => { if (e.key === 'Enter') open(); } } : null,
+          cell(groupName(v.by, r.group), ''), cell(r.labels), cell(r.tp), cell(r.fn), boxes ? cell(r.fp) : null, bar(r.recall), boxes ? [bar(r.precision), cell(num(r.f1))] : null,
+          ap ? h('td', { class: 'r', title: ap[r.group] && ap[r.group].mean === null ? `Shown from ${a.ap.min_labels} objects.` : null }, num(ap[r.group] && ap[r.group].mean)) : null);
+      })))),
+    n.length ? h('details', null, h('summary', null, count(n.length, 'note')), n.map((t) => h('p', { class: 'mx-foot' }, t))) : null);
+}
+
+/** @param {View} v */
+function compareTable(v) {
+  const cmp = v.doc.comparison, [ra, rb] = v.doc.runs, rows = cmp.rows, only = labelOnlyFact(v.doc), iv = rows[0].interval || {}, few = !iv.interval;
+  /** @param {any} row @param {any} extra @param {string} head */
+  const block = (row, extra, head) => [h('tr', null, h('td', { colspan: 6, style: 'padding-top:10px;white-space:normal' }, h('b', null, head), row.note ? h('span', { class: 'dim' }, ` ${row.note}.`) : '')),
+    ...compareLines(row, extra).filter((l) => l.a !== null || l.b !== null).map((l) => h('tr', null, cell(l.label, ''),
+      cell(`${num(l.a, l.digits)} ${l.unit}`, `r${l.better === 'a' ? ' mx-better' : ''}`), cell(`${num(l.b, l.digits)} ${l.unit}`, `r${l.better === 'b' ? ' mx-better' : ''}`), cell(signed(l.difference, l.digits)), cell(l.share ? pairBar(l.a, l.b) : '', ''), few ? null : cell(l.interval ? `${signed(l.interval[0], l.digits)} to ${signed(l.interval[1], l.digits)}` : '', '')))];
+  const foot = [`Both on the same ${count(cmp.common.frames, 'frame')} and ${count(cmp.common.labels, 'object')} of the store; errors only where both found the object.`,
+    only ? `Precision is not defined: a false box has no ${only}.` : '',
+    few ? `No interval: it needs ${iv.needed || 20} recordings, here are ${iv.recordings || 0}. Do not read small differences as an improvement.` : 'An interval that contains 0 is no proven difference.',
+    rows[1] ? '"Equal false boxes" moves the score limit of B until it has no more false boxes than A over everything, so a model that only scores higher gains nothing.' : ''];
+  return h('div', null, h('p', { class: 'mx-names' }, '○ A ', h('b', null, ra.run_name), h('span', null, '● B '), h('b', null, rb.run_name), h('small', null, 'the better value is bold')),
+    h('div', { class: 'mx-scroll', style: 'max-height:none' }, h('table', { class: 'mx-tbl' },
+    h('thead', null, h('tr', null, h('th', null, ''), right('A'), right('B'), right('B − A'), h('th', null, '0 to 1'), few ? null : h('th', null, '95 % interval of B − A'))),
+    h('tbody', null, block(rows[0], cmp, 'Same score limit'), rows[1] ? block(rows[1], null, `Equal false boxes (B from score ${num(rows[1].b_limit)})`) : null))),
+  h('p', { class: 'mx-foot' }, foot.filter(Boolean).join(' ')));
+}
+
+/** @param {View} v */
+function emptyNote(v) {
+  const e = emptyReason(v.doc);
+  return h('div', { class: 'mx-note', style: 'padding:6px 0 2px' }, h('h3', null, e.title), h('p', null, e.text),
+    h('div', { class: 'mx-row' }, e.without.map((w) => h('button', { class: 'btn', type: 'button', title: w.text || 'everything', onclick: () => v.act.text(w.text) }, 'Run without ', h('span', { class: 'mono' }, w.part.length > 40 ? `${w.part.slice(0, 40)}…` : w.part)))));
+}
+
+/** The table of a complete SELECT; a row that names a recording opens it. @param {any} t @param {(row: any) => void} open */
+export function selectCard(t, open) {
+  const at = (/** @type {string} */ c) => t.columns.indexOf(c), go = at('recording_key') >= 0;
+  const time = t.columns.findIndex((/** @type {string} */ c) => /_ns$/.test(c));                  // a time of a frame leads to that frame
+  const number = t.columns.map((/** @type {string} */ _c, /** @type {number} */ i) => t.rows.some((/** @type {any[]} */ r) => typeof r[i] === 'number'));
+  const pick = (/** @type {any[]} */ r) => { /** @type {Record<string, any>} */ const o = {}; for (const c of ['recording_key', 'frame_index', 'object_key', 'prediction_key', 'score', 'class']) if (at(c) >= 0) o[c] = r[at(c)]; if (time >= 0) o.time_ns = r[time]; return o; };
+  const text = (/** @type {any} */ x) => (x === null ? h('span', { class: 'dim' }, 'unknown') : typeof x === 'number' && !Number.isInteger(x) ? String(Number(x.toPrecision(5))) : typeof x === 'string' && /^[0-9a-f]{24,}$/.test(x) ? `${x.slice(0, 10)}…` : String(x));
+  return card(count(t.n_rows, 'row'), `${t.truncated ? 'the first ones: add a condition or ORDER BY for others. ' : ''}${go && t.rows.length ? 'Click a row to open it in the player.' : ''}`,
+    t.rows.length ? h('div', { class: 'mx-scroll', style: 'max-height:60vh' }, h('table', { class: 'mx-tbl' },
+      h('thead', null, h('tr', null, t.columns.map((/** @type {string} */ c, /** @type {number} */ i) => h('th', { class: number[i] ? 'r' : '' }, c)))),
+      h('tbody', null, t.rows.map((/** @type {any[]} */ r) => h('tr', go ? { class: 'go', tabindex: '0', onclick: () => open(pick(r)), onkeydown: (/** @type {KeyboardEvent} */ e) => { if (e.key === 'Enter') open(pick(r)); } } : null,
+        r.map((x, i) => h('td', { class: number[i] ? 'r' : '', title: typeof x === 'string' ? x : null }, text(x)))))))) : null);
+}

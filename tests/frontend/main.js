@@ -45,6 +45,7 @@ SUITES.push('./test_negative_effects.js');
 SUITES.push('./test_run_diff.js');
 SUITES.push('./test_sensor_state.js');
 SUITES.push('./test_sensor_state_races.js');
+SUITES.push('./test_metrics.js');
 SUITES.push('./test_mf_bridge.js');
 SUITES.push('./test_nav_reload.js');
 SUITES.push('./test_storage.js');

@@ -51,6 +51,14 @@ SETTINGS: list[dict] = [
      "description": "Most memory the point clouds read from the original dataset may use (about 13 MB per frame). Older frames are "
                     "dropped first; they are read again from the dataset when needed.",
      "group": _G, "owner": OWNER, "locked": True, "apply": "live"},
+    {"key": "sensor_state.metrics_timeout_s", "type": "int", "default": 120, "min": 5, "max": 3600, "unit": "s",
+     "label": "Time limit of the metrics",
+     "description": "How long one calculation in Query & Cohorts (sensor state) may take before it is stopped.",
+     "group": _G, "owner": OWNER, "locked": True, "apply": "live"},
+    {"key": "sensor_state.match_timeout_min", "type": "int", "default": 120, "min": 1, "max": 1440, "unit": "min",
+     "label": "Time limit of matching",
+     "description": "How long \"match again\" in Query & Cohorts (sensor state) may take before it is stopped.",
+     "group": _G, "owner": OWNER, "locked": True, "apply": "live"},
 ]
 
 

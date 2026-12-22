@@ -25,6 +25,10 @@ stored; it computes no fact. What it counts itself (points in the drawn box) is 
 | Objects | table of this frame, this recording or **all recordings** (filtered, sorted and paged by the backend). A click selects the object and jumps to its frame, also in another recording |
 | Section below the views | all cameras, statistics, sensor health, boxes table, as before; computed only while it is open and the player is paused |
 
+**Metrics for this selection** (bar): the filters become a condition in [Query & Cohorts](query_and_cohorts.md), with precision, recall and false boxes over
+all recordings. The other way round, a missed object or a false box clicked there opens here: the object is selected, the predicted box is drawn dashed in the
+camera, 3D and bird's-eye view with its score (red: false box), and the camera that sees it best is on the stage.
+
 Keys: `o` table, `v` next colours, `,` `.` previous / next object by distance, `i` the box in front; the player's own keys are unchanged.
 
 **Hidden by traffic:** the selected box and the box that covers most of it carry a tag, an arrow leads from one to the other, and a dotted
@@ -78,6 +82,7 @@ The exact paths are in `tools/dev/product_export.toml` (`[sets.player]`).
 | Store reader, routes `/api/x/sensor_state/...`, run provider | `backend/gtdebug_backend/sensor_state_view/`, `ext/sensor_state.py` |
 | Contracts `RecordingSource`, `RunProvider` | `backend/gtdebug_backend/api/protocols.py` |
 | Run without a bundle | `backend/gtdebug_backend/store_virtual.py`, hooks in `store.py`, `server.py` |
+| Metrics for a selection (routes `metrics/...`, the module as a process) | `backend/gtdebug_backend/sensor_state_view/metrics*.py`, `query_files.py`, `results.py`; view: [query_and_cohorts.md](query_and_cohorts.md) |
 | Dataset adapter, fast point reader | `integrations/gtwb_integ_ref/scene_source.py`; `scene.py`, `pcd_np.py` of the direct dataset reader |
 | Player layer | `frontend/js/tabs/ext/sensor_state_*.js` (`layer` hooks, `model` pure logic, `card`, `table`, `setup`, `facts` names and meanings), `player_stage.js` (arrangement), `player_buffer.js` (buffering), `components/ext/boxDraw.js` |
 | Tests | `tests/backend/test_sensor_state_view.py`, `test_store_virtual.py`, `test_pcd_np.py` of the direct reader, `tests/integration/test_scene_source.py`, `test_player_export.py`, `tests/frontend/test_sensor_state.js` |

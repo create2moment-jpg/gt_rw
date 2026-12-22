@@ -350,7 +350,7 @@ export function mount(root, ctx) {
       if (!dv) { toast(`Run ${run} is not in any evidence dataset: materialise it in Query & Cohorts (Materialise) first`, 'error'); return; }
       const body = cohortFromFps(items, run, title);
       const c = await eapi.saveCohort(dv, cohortIdFor('fp', idKey), body);
-      Object.assign(ctx.tabState('cohorts'), { dv, view: 'metrics', where: body.where, fpWhere: body.fp_where, fpMode: 'predicate', cohortTitle: title, models: [run, ''] });
+      Object.assign(ctx.tabState('cohorts'), { source: 'evidence', dv, view: 'metrics', where: body.where, fpWhere: body.fp_where, fpMode: 'predicate', cohortTitle: title, models: [run, ''] });
       toast(`Saved cohort ${c.id} (${body.n} FPs${body.truncated ? ', truncated' : ''}) in ${dv}`);
       ctx.navigate('cohorts');
     } catch (e) {

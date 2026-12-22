@@ -40,6 +40,10 @@ export LOCAL_SPLIT="TINY_VAL"       # split for the local commands (tiny_test)
 # export MIRROR_ROOT="/nvme/gt_workbench/data_mirror"   # default <workspace>/artifacts/data_mirror (git-ignored)
 # export MIRROR_CONCURRENCY="16"      # parallel downloads inside Loomy (default 4)
 
+# --- sensor state store (62_metrics.sh): the folder `python -m sensor_state build --out ...` wrote; it needs a run and a match set
+# export SENSOR_STATE_STORE="/data/sensor_state/store"
+# export METRICS_QUERY="my_lane_highway"   # an example of commands/queries (without .sql); several: comma separated
+
 # --- sensor-only commands (no checkpoint)
 export SENSOR_CONFIG="sparse_detection_temporal_1v5r_loomy_trifocal"   # or sparse_detection_temporal_ground_truth_loomy
 export SENSOR_SEQUENCES="1"         # sequences to export: a number (the first N) or comma-separated names;
