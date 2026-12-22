@@ -20,7 +20,7 @@ from gtdebug_backend.settings.registry import SettingsRegistry
 WS = helpers.WS
 EXTENSIONS = {"player", "evidence", "insights", "training", "explain", "live", "recorder", "patches", "featuremaps", "resources",
               "trainprobe", "launcher", "jobs", "update", "aeb", "aeb_review", "radar_attrs", "negative_effects", "run_diff",
-              "sensor_state", "storage", "refpoints", "layouts", "solution"}
+              "sensor_state", "storage", "refpoints", "layouts", "solution", "result_layers"}
 if helpers.INTEGRATION_PRESENT:      # what the integration package adds (absent in the product export)
     EXTENSIONS |= {"mf_bridge"}
 REQUIRED = {"kernel.workbench", "task.det3d", "integ.launcher", "integ.ref", "kernel.solution"}
@@ -66,7 +66,7 @@ def test_settings_and_jobs_come_from_the_manifests_without_errors():
     assert sorted(t for m in rows for t in m.settings) == sorted([*(f"gtdebug_backend.{m}:SETTINGS" for m in (
         "ext.insights", "analysis", "diagnostics.timing", "sensors.health", "launcher", "radar_attrs.settings",
         "negative_effects.settings", "run_diff.settings", "storage.settings", "radar_scans.settings", "refpoints.settings",
-        "layouts.settings", "aeb.settings", "sensor_state_view.settings")), *(["gtwb_integ_ref.configs:SETTINGS", "gtwb_integ_ref.mf_bridge.settings:SETTINGS"] if helpers.INTEGRATION_PRESENT else [])])
+        "layouts.settings", "aeb.settings", "sensor_state_view.settings", "result_layers.settings")), *(["gtwb_integ_ref.configs:SETTINGS", "gtwb_integ_ref.mf_bridge.settings:SETTINGS"] if helpers.INTEGRATION_PRESENT else [])])
     reg = SettingsRegistry()
     assert {"plugins.disabled", "layouts.enabled", "aeb.vehicle_classes", *(["mf.enabled"] if helpers.INTEGRATION_PRESENT else [])} <= set(reg.declarations())
     assert reg.errors == []
@@ -149,7 +149,7 @@ def test_the_plugin_listing(server):
     st, _, body = get("/api/plugins")
     doc = json.loads(body)
     rows = {p["id"]: p for p in doc["plugins"]}
-    assert st == 200 and doc["api_version"] == "1.1" and len(rows) == (26 if helpers.INTEGRATION_PRESENT else 24)
+    assert st == 200 and doc["api_version"] == "1.1" and len(rows) == (27 if helpers.INTEGRATION_PRESENT else 25)
     assert (rows["app.aeb"]["state"], rows["app.aeb"]["usable"]) == ("disabled", False)
     assert (rows["app.aeb_review"]["state"], rows["task.det3d"]["usable"]) == ("disabled", True)
     assert rows["app.demo"]["tabs"] == [{"id": "demo", "label": "Demo", "section": "debug", "module": "tab.js", "title": "", "needs": []}]

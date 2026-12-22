@@ -4,7 +4,7 @@
 id = "player"
 title = "Sensor Player"
 description = "Plays original recordings with the stored facts of every object; nothing else of the workbench is shown"
-plugins = ["sensor.player", "task.sensor_state"]
+plugins = ["sensor.player", "task.sensor_state", "task.result_layers"]
 
 [config]
 ui.single_tab = "player"

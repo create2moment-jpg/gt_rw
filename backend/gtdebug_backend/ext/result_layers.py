@@ -1,0 +1,146 @@
+"""Extension ``result_layers``: the results of several models on one recording, merged for the Sensor Player (docs/architecture/RESULT_LAYERS.md,
+section 8 is the contract of the two GET routes). Part of the sensor state feature: it answers only while ``sensor_state.enabled`` is on.
+
+  GET  layers      recording_key                              the model results that cover the recording, with name, colour, line and role of the model
+  GET  recording   recording_key, layers=id1,id2, distance    their boxes in columns, on the frames and labels of the dataset version
+  GET  catalogue                                              which models were computed for which recording (``result_layers/catalogue.py``)
+  POST display     {models: {model_key: {name, slot, line, role}}}    keeps the look of models (setting ``result_layers.models``)
+  import/...       "Add results" (``result_layers/import_job.py``): GET browse [root, rel], GET state; POST check, start, cancel
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import asdict
+from typing import Any
+
+from .. import launcher as LAUNCHER
+from ..api.errors import BadRequest, NotFound
+from ..result_layers import settings as DISPLAY
+from ..result_layers.catalogue import catalogue
+from ..result_layers.import_job import ImportJob
+from ..result_layers.port import VERSION, ResultLayerProvider
+from ..result_layers.store_provider import StoreLayers, model_key, store_models
+from ..sensor_state_view import results as R
+from ..sensor_state_view import service as SV
+from . import sensor_state as SENSOR_STATE
+from ._origin import launch_gate, require_json, strict_guard
+
+NAME = "result_layers"
+DESCRIPTION = "Result layers: the boxes of several models on one recording, merged in the Sensor Player"
+MAX_BODY = 64 * 1024
+
+
+def request_guard(app, method: str, headers) -> None:
+    """Every route reads folders of this machine: loopback host, same origin, no cross-site (also for GET)."""
+    strict_guard(app, headers, "the result layers")
+
+
+def route_guard(app, method: str, parts: list[str], headers) -> None:
+    """A POST changes a setting or starts an import: JSON only, and only on a loopback-bound server (or where the owner allowed launching)."""
+    if method in ("POST", "PUT", "DELETE"):
+        require_json(headers, "the result layers")
+    if method in ("POST", "PUT", "DELETE") or parts[:2] == ["import", "browse"]:        # the folder list too, as the file browser of Run Control
+        launch_gate(app, "the result layers")
+
+
+def _view(app) -> SV.View:
+    st = app.ext_state.setdefault(NAME, {})
+    return st.get("view") or st.setdefault("view", SV.View())        # setdefault: two first requests share one
+
+
+def _provider(app) -> ResultLayerProvider:
+    st = app.ext_state.setdefault(NAME, {})
+    return st.get("provider") or st.setdefault("provider", StoreLayers(_view(app)))
+
+
+def _import(app) -> ImportJob:
+    st = app.ext_state.setdefault(NAME, {})
+    if "import" not in st:
+        view = _view(app)
+        st.setdefault("import", ImportJob(lambda: LAUNCHER.get(app).browse_roots()["roots"], view.store_root, busy=lambda: match_running(app), on_done=lambda done: _keep_look(view, done)))
+    return st["import"]
+
+
+def match_running(app) -> bool:
+    m = app.ext_state.get(SENSOR_STATE.NAME, {}).get("metrics")
+    return m is not None and m.match.state()["state"] == "running"
+
+
+def _keep_look(view: SV.View, done: dict[str, Any]) -> None:
+    """The name and role of the dialog go to the model; its colour is the one it has, else the next free one."""
+    run_id = str(done["run_id"])
+    key = model_key({**R.manifest(view.store_root(), "run", run_id), "id": run_id})
+    look = DISPLAY.displays([*store_models(view.store_root()), (key, str(done["name"]))])[key]
+    DISPLAY.save({key: {**look, "name": str(done["name"]), "role": done.get("role") or look["role"]}})
+
+
+def _import_route(app, method: str, route: str, query: dict, body: bytes | None) -> dict[str, Any]:
+    job = _import(app)
+    if method in ("GET", "HEAD") and route == "browse":
+        return job.browse(_first(query, "root"), _first(query, "rel"))
+    if method in ("GET", "HEAD") and route == "state":
+        return job.state()
+    if method == "POST" and route == "check":
+        return job.check(_doc(body))
+    if method == "POST" and route == "start":
+        with SENSOR_STATE.store_writer(app):                # one job at a time writes into the store: this one or "match again"
+            return job.start(_doc(body))
+    if method == "POST" and route == "cancel":
+        return job.cancel()
+    raise NotFound(f"no result_layers route {method} /import/{route[:80]}")
+
+
+def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
+    if not SV.enabled():
+        raise NotFound("the result layers belong to the sensor state, which is switched off (setting sensor_state.enabled, or the switch in the Sensor Player)")
+    if parts[:1] == ["import"]:
+        return _import_route(app, method, "/".join(parts[1:]), query, body)
+    if method == "POST" and parts == ["display"]:
+        doc = _doc(body)
+        if set(doc) != {"models"} or not isinstance(doc["models"], dict):
+            raise BadRequest("the request is {models: {model key: {name, slot, line, role}}}")
+        return {"models": DISPLAY.save(doc["models"])}
+    if method in ("GET", "HEAD") and parts == ["catalogue"]:
+        return catalogue(_view(app))
+    if method in ("GET", "HEAD") and parts == ["layers"]:
+        return layers(_provider(app), _first(query, "recording_key"))
+    if method in ("GET", "HEAD") and parts == ["recording"]:
+        return recording(_provider(app), _first(query, "recording_key"), _first(query, "layers"), _first(query, "distance") or "2")
+    raise NotFound(f"no result_layers route {method} /{'/'.join(parts)[:80]}")
+
+
+def layers(provider: ResultLayerProvider, recording_key: str) -> dict[str, Any]:
+    version, rows = provider.layers(recording_key)
+    look = DISPLAY.displays([*provider.models(), *((r.model_key, r.run_name) for r in rows)])
+    return {"version": VERSION, "recording_key": recording_key, "dataset_version": version,
+            "layers": [{**asdict(r), **look[r.model_key], "distances": list(r.distances)} for r in rows]}
+
+
+def recording(provider: ResultLayerProvider, recording_key: str, ids: str, distance: str) -> dict[str, Any]:
+    try:
+        metres = float(distance)
+    except ValueError:
+        raise BadRequest("distance is a number (metres)") from None
+    m = provider.recording(recording_key, [x for x in ids.split(",") if x], metres)
+    return {"version": VERSION, "recording_key": recording_key, "distance": metres, "frames": m.frames, "labels": m.labels,
+            "layers": {k: {"evaluated": v.evaluated, "boxes": v.boxes, "label_state": {"supported": v.label_supported}} for k, v in m.layers.items()},
+            "truncated": m.truncated}
+
+
+def _doc(body: bytes | None) -> dict[str, Any]:
+    if body and len(body) > MAX_BODY:
+        raise BadRequest("the request is too large")
+    try:
+        doc = json.loads(body or b"{}")
+    except ValueError as e:
+        raise BadRequest(f"the request is not valid JSON: {str(e)[:120]}") from e
+    if not isinstance(doc, dict):
+        raise BadRequest("the request must be a JSON object")
+    return doc
+
+
+def _first(q: dict, k: str) -> str:
+    x = q.get(k)
+    if isinstance(x, list):
+        x = x[-1] if x else None
+    return "" if x is None else str(x)

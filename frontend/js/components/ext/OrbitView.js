@@ -37,7 +37,7 @@ const DEFAULT_CAM = { yaw: Math.PI + 0.35, pitch: 0.45, dist: 70, target: /** @t
 export class OrbitView {
   /**
    * @param {HTMLElement} parent
-   * @param {{onPick?: (pick: any) => void, boxesFirst?: () => boolean}} [opts]  boxesFirst: a click inside a box picks the box, not a point in it
+   * @param {{onPick?: (pick: any) => void, boxesFirst?: () => boolean, decorate?: (ctx: CanvasRenderingContext2D, view: OrbitView, project: (p: number[]) => [number, number] | null) => void}} [opts]  decorate: draws over the boxes; boxesFirst: a click inside a box picks the box, not a point in it
    */
   constructor(parent, opts = {}) {
     this.opts = opts;
@@ -326,6 +326,11 @@ export class OrbitView {
     }
     ctx.setLineDash([]);
     later.forEach((f) => f());
+    if (this.opts.decorate) {
+      ctx.save();
+      this.opts.decorate(ctx, this, (p) => { const q = P.project(p[0], p[1], p[2]); return q ? [q[0], q[1]] : null; });
+      ctx.restore();
+    }
     // selected point
     if (this.selected) {
       const L = this.layers.find((x) => x.sensor === this.selected?.sensor);

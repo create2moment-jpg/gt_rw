@@ -668,6 +668,13 @@ def run_chunk(n: Night, mi: int, name: str, ckpt: str, cid: str, hashes: list[st
     return rec
 
 
+def checkpoint_note(s: Any, mdl: dict[str, Any]) -> str:
+    """Change note of the run: the checkpoint file name (no folder), so that night runs can be told apart. The night has no note of its own."""
+    path = next((p for name, p in s.checkpoints if name == mdl.get("name")), "")
+    base = re.split(r"[\\/]", path.strip())[-1] if path else ""
+    return f"checkpoint {base}" if base else ""
+
+
 def ingest_chunk(n: Night, mdl: dict[str, Any], cid: str, ckpt_sha: str, hashes: list[str], tag: str = "") -> bool:
     s = n.s
     dump = n.work / "chunks" / cid / "dump"
@@ -677,6 +684,9 @@ def ingest_chunk(n: Night, mdl: dict[str, Any], cid: str, ckpt_sha: str, hashes:
     rec_file.write_text("\n".join(hashes) + "\n", encoding="utf-8")
     args = ["add-run", "--store", s.store, "--reader", "project_parquet", "--data", str(dump), "--run-name", mdl["run_name"],
             "--limit", f"max_boxes={s.max_boxes}", "--config-name", s.config, "--checkpoint-sha256", ckpt_sha, "--append", "latest", "--recordings", str(rec_file)]
+    note = checkpoint_note(s, mdl)
+    if note:
+        args += ["--change-note", note]
     rc, doc = n.ss(f"addrun_{cid}{tag}", args)
     if doc is None or rc not in (0, 1):
         n.say(f"add-run of {cid} failed (exit {rc}); see logs/addrun_{cid}.log", warn=True)

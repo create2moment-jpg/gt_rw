@@ -1,0 +1,15 @@
+[plugin]
+id = "task.result_layers"
+kind = "task"
+version = "1.0.0"
+api = ">=1,<2"
+description = "Results of several models on one recording, merged in the Sensor Player (works while the sensor state is on)"
+
+[requires]
+plugins = ["task.sensor_state"]
+
+[provides]
+settings = ["gtdebug_backend.result_layers.settings:SETTINGS"]
+
+[provides.routes]
+result_layers = "gtdebug_backend.ext.result_layers"

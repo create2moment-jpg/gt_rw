@@ -85,6 +85,7 @@ import { Tags } from './ext/boxDraw.js';
  * @property {(pick: any) => string | null} [tooltip]
  * @property {(ctx: CanvasRenderingContext2D, bev: BevCanvas) => void} [underlay]
  * @property {(ctx: CanvasRenderingContext2D, bev: BevCanvas) => void} [overlay]
+ * @property {(ctx: CanvasRenderingContext2D, bev: BevCanvas) => void} [decorate]  draws over the boxes
  * @property {boolean} [rings]
  * @property {boolean} [ego] draw the ego vehicle (default: same as rings)
  * @property {string} [ariaLabel]
@@ -416,6 +417,11 @@ export class BevCanvas {
       ctx.restore();
     }
     this._drawItems(ctx, pal, true);
+    if (this.opts.decorate) {
+      ctx.save();
+      this.opts.decorate(ctx, this);
+      ctx.restore();
+    }
     const tags = new Tags(ctx, W, H);
     for (const it of this.items) {
       if (it.kind !== 'text' || !it.reserve) continue;

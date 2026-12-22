@@ -150,7 +150,7 @@ export class SensorCamera {
    * bitmap), up to MAX_CANVAS_PX device pixels wide. Title buttons: focus (onFocus, e.g. this camera alone at full
    * width) and fullscreen (browser fullscreen of this camera; Esc leaves).
    * @param {HTMLElement} parent
-   * @param {{onPick?: (pick: any) => void, onFocus?: (cam: SensorCamera) => void, onResizeStart?: (cam: SensorCamera) => void, onResizeEnd?: (cam: SensorCamera, width: number) => void, boxesFirst?: () => boolean}} [opts]  boxesFirst: a click inside a box picks the box, not a point in it
+   * @param {{onPick?: (pick: any) => void, onFocus?: (cam: SensorCamera) => void, onResizeStart?: (cam: SensorCamera) => void, onResizeEnd?: (cam: SensorCamera, width: number) => void, boxesFirst?: () => boolean, decorate?: (ctx: CanvasRenderingContext2D, view: SensorCamera, project: (p: number[]) => [number, number] | null) => void}} [opts]  decorate: draws over the boxes; boxesFirst: a click inside a box picks the box, not a point in it
    */
   constructor(parent, opts = {}) {
     this.opts = opts;
@@ -536,6 +536,12 @@ export class SensorCamera {
     }
     ctx.restore();
     later.forEach((f) => f());
+    if (this.opts.decorate && this.view.boxes) {
+      const cam = this.cam;
+      ctx.save();
+      this.opts.decorate(ctx, this, (p) => { const q = projectCylindrical(p, cam); return q.front ? [q.u * s, q.v * s] : null; });
+      ctx.restore();
+    }
     this.lastDraw = { image: hasImage, gl: layers.length > 0 && glOk, boxes: boxesDrawn, points: layers.length > 0 };
     if (this.selected) {
       const L = this.layers.find((x) => x.sensor === this.selected?.sensor);

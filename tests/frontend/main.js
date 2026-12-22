@@ -63,6 +63,9 @@ SUITES.push('./test_gadgets_modules.js');
 SUITES.push('./test_chart_lifecycle.js');
 SUITES.push('./test_chart_lifecycle_tabs.js');
 SUITES.push('./test_chart_lifecycle_ext.js');
+SUITES.push('./test_result_layers.js');
+SUITES.push('./test_result_layers_picker.js');
+SUITES.push('./test_result_layers_import.js');
 
 (async () => {
   const out = /** @type {HTMLElement} */ (document.getElementById('results'));

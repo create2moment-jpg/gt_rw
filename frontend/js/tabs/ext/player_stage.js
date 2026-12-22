@@ -8,7 +8,7 @@ import { h } from '../../core/util.js';
 
 /**
  * @typedef {Object} StageEnv set once the views exist (`wire`)
- * @property {any} ss sensor_state_layer.js @property {any} bev @property {any} orbit
+ * @property {any} ss sensor_state_layer.js @property {any} rl result_layers.js (may be missing) @property {any} bev @property {any} orbit
  * @property {HTMLElement} tab @property {HTMLElement} body @property {HTMLElement} main
  * @property {HTMLElement} views the element that holds the views (`main`, or the first pane of a split)
  * @property {() => any} bundle @property {() => {x: number[], y: number[]}} bevExtent
@@ -55,9 +55,11 @@ export function createStage({ ctx, ts, inspector, below }) {
       env = e;
       e.body.insertBefore(e.ss.setupHost, e.main);
       e.body.insertBefore(e.ss.bar, e.main);
+      const layers = e.rl ? [e.rl.bar, e.rl.stripHost] : [];
+      if (e.rl) { e.body.insertBefore(e.rl.bar, e.main); e.body.insertBefore(e.rl.stripHost, more); side.prepend(e.rl.panel); }
       e.body.insertBefore(e.ss.tableHost, more);
-      side.prepend(e.ss.cardHost);
-      [e.body, e.ss.bar, e.ss.setupHost, e.ss.tableHost].forEach((x) => ro.observe(x));
+      side.insertBefore(e.ss.cardHost, e.rl ? e.rl.panel.nextSibling : side.firstChild);
+      [e.body, ...layers, e.ss.bar, e.ss.setupHost, e.ss.tableHost].forEach((x) => ro.observe(x));
     },
 
     /** Switch between the stage and the usual arrangement. */
@@ -78,6 +80,7 @@ export function createStage({ ctx, ts, inspector, below }) {
         requestAnimationFrame(() => { env.bev.fit(env.bevExtent()); stage.showSelected(); });      // a selected object far away stays in view (also after a new mount, e.g. a theme switch)
         if (env.bundle()) { env.renderAll(); env.showBelow(); env.loadSide(); }
       }
+      if (env.rl) env.rl.sync();
       if (!on && env.bundle()) env.syncFocus();                // a selection from the address waited for the answer
       size();
     },

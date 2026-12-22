@@ -30,10 +30,12 @@ process or writes a file:
 from __future__ import annotations
 
 import json
+import threading
 
 from ..api.errors import BadRequest, NotFound
 from ..sensor_state_view import metrics as M
 from ..sensor_state_view import service as SV
+from ..sensor_state_view.metrics_run import Busy
 from ._origin import launch_gate, require_json, strict_guard
 
 NAME = "sensor_state"
@@ -60,6 +62,19 @@ def _metrics(app) -> M.Metrics:
     if m is None:
         m = st.setdefault("metrics", M.Metrics(_view(app).store_root))        # setdefault: two first requests share one
     return m
+
+
+def store_writer(app) -> threading.Lock:
+    """Held while a job that writes into the store is started (match again, the import of result layers), so that only one of them runs."""
+    return app.ext_state.setdefault("sensor_state_writer", threading.Lock())
+
+
+def _match_again(app, m: M.Metrics, doc: dict) -> dict:
+    with store_writer(app):
+        job = app.ext_state.get("result_layers", {}).get("import")
+        if job is not None and job.state()["state"] == "running":
+            raise Busy("Results are being added to the store right now; wait for that or stop it first.")
+        return m.match_again(doc)
 
 
 def _view(app) -> SV.View:
@@ -137,7 +152,7 @@ def _metrics_post(app, parts: list[str], body: bytes | None):
     if not isinstance(doc, dict):
         raise BadRequest("the request must be a JSON object")
     m = _metrics(app)
-    fn = {"run": m.run, "columns": m.columns, "weakspots": m.weakspots, "cancel": m.cancel, "queries": M.save_query, "match": m.match_again,
+    fn = {"run": m.run, "columns": m.columns, "weakspots": m.weakspots, "cancel": m.cancel, "queries": M.save_query, "match": lambda doc: _match_again(app, m, doc),
           "match/cancel": lambda _doc: m.match.cancel()}.get("/".join(parts))
     if fn is None:
         raise NotFound(f"no sensor_state route POST /metrics/{'/'.join(parts)}")

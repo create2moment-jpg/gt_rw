@@ -1,0 +1,421 @@
+// @ts-check
+/**
+ * Result layers of the Sensor Player: the boxes of several models on the recording on screen, merged (docs/architecture/RESULT_LAYERS.md).
+ * Hooks called from player.js, like sensor_state_layer.js, which it needs (recording, frame keys, the stage arrangement).
+ *
+ *  - data: GET layers when the recording changes, GET recording once per recording and match distance; playing needs no request per frame
+ *  - statuses, counts, disagreements: result_layers_logic.js. Drawing: result_layers_draw.js. List, table and card: result_layers_panel.js
+ *  - this file keeps the state (which models, their limits, difference mode, selection) and connects the parts
+ *
+ * Off (the button "Models" in the toolbar) only the list of the models is asked for, nothing is drawn and the player is as before.
+ */
+import { h, isAbortError, rafCoalesce } from '../../core/util.js';
+import { palette } from '../../core/colors.js';
+import { isTypingTarget } from '../../core/keyboard.js';
+import { SensorStateApi } from './sensor_state_api.js';
+import { errorText, rankCameras } from './sensor_state_logic.js';
+import { LABEL, Latest, bitsOf, chooseLayers, clusterFacts, defaultLimits, disagreements, evaluate, frameSummary, keepEvent, makeLayerSet, maskOf, nameLayers, pairFacts, stepDisagreement } from './result_layers_logic.js';
+import { DASHES, SLOT_COLORS, bevOutline, boxOutline, buildScene, drawMarks } from './result_layers_draw.js';
+import { CLUSTER_WORDS, LayersPanel } from './result_layers_panel.js';
+import { patchRegion } from './sensor_state_patch.js';
+import { attachStripEvents, drawStrip, stripInfo } from './result_layers_strip.js';
+import { injectResultLayersStyles } from './result_layers_style.js';
+
+const MAX_LAYERS = 8, FIRST = 4;        // models loaded at once; shown when the button is used for the first time
+
+/** The client of the routes, with the errors of the backend in plain words. */
+class LayersApi extends SensorStateApi {
+  /** @param {string} path @param {any} [params] */
+  url(path, params) { return super.url(path, params).replace('/api/x/sensor_state', '/api/x/result_layers'); }
+}
+
+/**
+ * @param {{ctx: import('../registry.js').AppContext, ts: any, ss: any, bev: any, bundle: () => any, redraw: () => void, repoint: () => void}} env
+ */
+export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }) {
+  injectResultLayersStyles();
+  /** kept while the page lives; results by their run family, which stays when a run grows or the recording changes (the model key is only for the look)
+   * @type {{on: boolean, shown: Record<string, boolean>, limits: Record<string, number>, diff: boolean, solo: string, distance: number, scope: 'common' | 'own'}} */
+  const st = (ts.resultLayers = ts.resultLayers ?? { on: false, shown: {}, limits: {}, diff: false, solo: '', distance: 2, scope: 'common' });
+  const api = new LayersApi(ctx.client.base || '');
+  const life = new AbortController();
+  /** @type {any[]} every model result of this recording, as the route gives them, oldest first */
+  let all = [];
+  /** @type {any[]} those that are loaded and listed (at most 8), with the name and line to show */
+  let infos = [];
+  let stale = true;                       // the list has to be asked for again
+  let absent = 0;                         // chosen models that are not here
+  const latest = new Latest();
+  /** @type {any} answer of the recording route */
+  let rec = null;
+  /** @type {import('./result_layers_logic.js').LayerSet | null} */
+  let set = null;
+  /** @type {import('./result_layers_logic.js').Evaluation | null} */
+  let ev = null;
+  /** @type {import('./result_layers_logic.js').Disagreements | null} */
+  let dis = null;
+  /** @type {any} */
+  let strip = null;
+  let key = '', state = 'idle', message = '';
+  /** @type {Map<string, number>} */ let frameAt = new Map();
+  /** @type {Map<string, number>} */ let labelAt = new Map();
+  /** a chosen box without a label @type {{frame: number, cluster: number} | null} */
+  let cluster = null;
+  /** the models chosen for a recording that is not on screen yet @type {string[] | null} */
+  let wanted = null;
+  /** the event the step keys stand on */
+  let event = -1;
+  let looks = 0;                          // counts the changes of names, colours and lines
+  /** @type {ReturnType<typeof buildScene> | null} */
+  let drawn = null;
+
+  const famOf = (/** @type {any} */ i) => i.family || i.id;
+  const theme = () => /** @type {'dark' | 'light'} */ (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
+  const color = (/** @type {number} */ i) => SLOT_COLORS[theme()][(set ? set.layers[i].info.slot : 0) || 0];
+  const lineOf = (/** @type {number} */ i) => /** @type {any} */ (set ? set.layers[i].info : {}).draw || 'solid';
+  const active = () => st.on && ss.active();
+  const ready = () => active() && !!(set && ev && set.layers.length);
+  const at = () => { const p = ss.place(); return p && p.frameKey !== null ? frameAt.get(p.frameKey) ?? -1 : -1; };
+  const mask = () => (set ? maskOf(set.layers.filter((l) => st.shown[famOf(l.info)]).map((l) => l.index)) : 0);
+  const solo = () => (set ? set.layers.findIndex((l) => famOf(l.info) === st.solo) : -1);
+  const mode = () => (solo() >= 0 ? 'solo' : st.diff ? 'diff' : 'normal');
+
+  // ------------------------------------------------------------------ elements
+  const chip = h('button', { class: 'chip rl-chip', type: 'button', hidden: true, title: 'Boxes of the models that were computed for this recording, merged', onclick: () => toggle() }, 'Models');
+  const bar = h('div', { class: 'rl-bar', role: 'group', 'aria-label': 'Models', hidden: true });
+  const canvas = /** @type {HTMLCanvasElement} */ (h('canvas', { class: 'rl-strip', role: 'img', 'aria-label': 'Found, missed and false boxes of every model per frame, and where the models differ. Click to go there.' }));
+  const info = h('div', { class: 'rl-strip-info' });
+  const stripHost = h('div', { class: 'rl-strip-host', hidden: true }, canvas, info);
+  let hover = -1;
+  let calm = false;                       // whether the points on screen were drawn quieter for the models
+
+  const panel = new LayersPanel({
+    st, color, line: lineOf, base: ctx.client.base || '',
+    env: () => ({ infos, all, absent, set, ev, mask: mask(), frame: at(), solo: solo(), state, message, sel: selection(), rec, labelBox }),
+    show: (k, on) => { st.shown[k] = on; if (!on && st.solo === k) st.solo = ''; changed(); },
+    solo: (k) => { st.solo = st.solo === k ? '' : k; changed(); },
+    limit: (k, v) => { st.limits[k] = v; judge(); },
+    look: (models) => keepLook(models),
+    scope: (v) => { st.scope = v; panel.renderTable(); },
+    recording: () => key,
+    compare: (k, ids) => { wanted = ids; stale = true; if (k === key) load(true); else ss.openRecording(k); },
+    reload: () => { stale = true; load(true); },
+  });
+
+  // ------------------------------------------------------------------ loading
+  function toggle() {
+    st.on = !active();                                      // what the button shows: the models need the stage of the sensor state
+    if (st.on) { ss.open(); load(state === 'error'); } else cluster = null;
+    renderAll();
+    redraw();
+  }
+
+  /** Load what the recording on screen needs. @param {boolean} [again] also when nothing changed */
+  async function load(again = false) {
+    const p = ss.place();
+    if (!p) return;
+    if (p.recording !== key) { key = p.recording; all = []; infos = []; stale = true; clearData(); } else if (!again && !(st.on && state === 'idle')) return;
+    const k = key, newest = latest.start(), distance = st.distance;
+    try {
+      if (st.on) { if (rec && rec.distance !== distance) clearData(); if (!set) state = 'loading'; renderAll(); redraw(); }
+      if (stale) {
+        const known = all.length > 0;
+        const got = await api.get('layers', { recording_key: k }, life.signal);
+        if (!newest()) return;
+        stale = false;
+        all = got.layers;
+        chip.hidden = false;
+        panel.watch();
+        for (const i of all) st.shown[famOf(i)] ??= known;                         // just added: show it
+        if (!all.some((i) => st.shown[famOf(i)])) all.slice(-FIRST).forEach((i) => { st.shown[famOf(i)] = true; });
+      }
+      if (wanted) { for (const i of all) st.shown[famOf(i)] = wanted.includes(i.id); st.solo = ''; }
+      const pick = chooseLayers(all, { wanted, shown: st.shown, max: MAX_LAYERS });
+      absent = pick.missing;
+      wanted = null;
+      infos = pick.list;
+      for (const i of all) if (!infos.includes(i)) st.shown[famOf(i)] = false;
+      if (!infos.some((i) => famOf(i) === st.solo)) st.solo = '';
+      nameAll();
+      chip.textContent = all.length ? `Models (${all.length})` : 'Models';
+      if (!st.on) return;
+      saveLooks();
+      const usable = infos.filter((i) => i.distances.includes(distance));
+      if (!usable.length) { clearData(); state = 'empty'; message = infos.length ? `No model was matched with ${distance} m. Choose another distance above the views.` : ''; renderAll(); redraw(); return; }
+      renderAll();
+      const got = await api.get('recording', { recording_key: k, layers: usable.map((i) => i.id).join(','), distance }, life.signal);
+      if (!newest() || got.distance !== st.distance) return;
+      cluster = null;
+      rec = got;
+      set = makeLayerSet(got, usable.map((i) => ({ ...i, name: i.title })));
+      ev = null;
+      frameAt = new Map(got.frames.map((/** @type {any} */ f, /** @type {number} */ i) => [f.frame_key, i]));
+      labelAt = new Map(got.labels.object_key.map((/** @type {string} */ o, /** @type {number} */ i) => [o, i]));
+      state = 'ready';
+      message = got.truncated ? 'This recording has more boxes than the player can load: its later frames show no model.' : '';
+      changed();
+    } catch (err) {
+      if (isAbortError(err) || !newest()) return;
+      if (/** @type {any} */ (err).status === 404 && !all.length) { chip.hidden = true; return; }        // the plugin is off: the player looks as without it
+      clearData();
+      state = 'error';
+      message = errorText(err);
+      renderAll();
+      redraw();
+    }
+  }
+
+  function clearData() {
+    rec = null; set = null; ev = null; dis = null; strip = null; cluster = null; drawn = null; event = -1; state = 'idle'; message = '';
+  }
+
+  /** The look of the models that was only proposed is kept from the first time they are shown. */
+  function saveLooks() {
+    const fresh = infos.filter((i) => !i.saved);
+    if (fresh.length) api.post('display', { models: Object.fromEntries(fresh.map((i) => [i.model_key, lookOf(i)])) }, life.signal).then(() => fresh.forEach((i) => { i.saved = true; })).catch(() => {});
+  }
+
+  /** Names and lines as shown: two results of one model must be told apart. */
+  function nameAll() {
+    nameLayers(infos).forEach((n, k) => { infos[k].title = n.name; infos[k].draw = n.line; });
+    for (const l of set ? set.layers : []) { const i = infos.find((x) => x.id === l.id); if (i) { l.name = i.title; Object.assign(l.info, i, { name: i.title }); } }
+    looks++;
+  }
+
+  const lookOf = (/** @type {any} */ i) => ({ name: i.name, slot: i.slot, line: i.line, role: i.role });
+
+  /** @param {Record<string, any>} models */
+  async function keepLook(models) {
+    try {
+      const got = await api.post('display', { models }, life.signal);
+      for (const i of all) if (got.models[i.model_key]) { Object.assign(i, got.models[i.model_key], { saved: true }); }
+      nameAll();
+      changed();
+    } catch (err) { if (!isAbortError(err)) ctx.bus.emit('toast', { kind: 'error', message: errorText(err) }); }
+  }
+
+  // ------------------------------------------------------------------ what follows from the state
+  /** Statuses under the limits; the lists that need every frame follow on the next animation frame (the slider stays smooth). */
+  function judge() {
+    if (!set) return;
+    const first = defaultLimits(set);
+    ev = evaluate(set, set.layers.map((l, i) => st.limits[famOf(l.info)] ?? first[i]), ev);
+    redraw();
+    recount();
+  }
+  const recount = rafCoalesce(() => {
+    if (!set || !ev || life.signal.aborted) return;
+    const before = dis;
+    dis = disagreements(set, ev, mask());
+    event = keepEvent(before, event, dis);                        // the limit moved: the same difference, or none
+    const sum = frameSummary(set, ev, mask(), dis);
+    const layers = set.layers;
+    strip = { nFrames: set.nFrames, disagree: sum.disagree, rows: sum.rows.map((r) => ({ ...r, name: layers[r.layer].name, color: color(r.layer), line: lineOf(r.layer) })) };
+    renderBar();
+    renderStrip();
+    panel.renderTable();
+    panel.renderCard();
+  });
+
+  function changed() {
+    event = -1;
+    dis = null;
+    judge();
+    renderAll();
+    redraw();
+  }
+
+  /** Selected object: a label (the selection of the workbench) or a chosen cluster of boxes. @returns {import('./result_layers_draw.js').Selection | null} */
+  function selection() {
+    const f = at();
+    if (!set || f < 0) return null;
+    const p = ss.place(), id = ctx.store.getState().selectedGt;
+    const k = p && id !== null ? p.keyOf(id) : null, l = k ? labelAt.get(k) : undefined;
+    if (l !== undefined) { cluster = null; return set.labels.frame[l] === f ? { kind: 'label', ref: l } : null; }
+    return cluster && cluster.frame === f ? { kind: 'cluster', ref: cluster.cluster } : null;
+  }
+
+  /** @param {number} l */
+  function labelBox(l) {
+    const b = rec.labels;
+    return { center: [b.x[l], b.y[l], b.z[l]], size: [b.l[l], b.w[l], b.h[l]], yaw: b.yaw[l] };
+  }
+
+  // ------------------------------------------------------------------ hooks of the views
+  /** The boxes of the models in the place of the stored facts. @param {any} base what the sensor state draws @returns {any} */
+  function scene(base) {
+    drawn = null;
+    if (!base || !ready() || !set || !ev) return base;
+    const f = at();
+    if (f < 0) return base;                                       // a frame the store does not have: nothing is known here, the labels stay as they were
+    drawn = buildScene({ set, ev, mask: mask(), frame: f, mode: mode(), solo: solo(), sel: selection(), labelBox, color, theme: theme(),
+      dash: (i) => DASHES[lineOf(i)] });
+    const asked = (/** @type {any[]} */ xs) => xs.filter((x) => x.tag && !x.pick);                 // the box the metrics view asked for stays
+    renderFrame();
+    return { bev: [...drawn.bev, ...asked(base.bev)], boxes: [...drawn.boxes, ...asked(base.boxes)], cam: [...drawn.cam, ...asked(base.cam)], bands: [], lines: [] };
+  }
+
+  /** The points step back behind the boxes: half way to the background. @param {Uint32Array | null} colors packed RGBA of the quiet points */
+  function pointColors(colors) {
+    if (!colors || !active()) return colors;
+    const to = theme() === 'light' ? 251 : 14, out = new Uint32Array(colors.length), keep = theme() === 'light' ? 0.6 : 0.52;
+    const f = new Uint8Array(256).map((_, v) => Math.round(to + (v - to) * keep));
+    for (let i = 0; i < out.length; i++) { const v = colors[i]; out[i] = ((v & 0xff000000) | (f[(v >>> 16) & 255] << 16) | (f[(v >>> 8) & 255] << 8) | f[v & 255]) >>> 0; }
+    return out;
+  }
+
+  /** @param {CanvasRenderingContext2D} c @param {any} bv */
+  function drawBev(c, bv) { if (drawn) drawMarks(c, drawn.marks, bevOutline(bv), bv.width, bv.height, { bg: palette().bg, theme: theme() }); }
+  /** @param {CanvasRenderingContext2D} c @param {any} view @param {(p: number[]) => [number, number] | null} project */
+  function drawView(c, view, project) { if (drawn) drawMarks(c, drawn.marks, boxOutline(project), view.width, view.height, { bg: palette().bg, theme: theme() }); }
+
+  /** A click in a view. @param {any} p @returns {boolean} whether it was one of these boxes */
+  function pick(p) {
+    if (!p) { cluster = null; event = -1; return false; }
+    if (p.type !== 'layer' || !set) return false;
+    event = -1;
+    if (p.label !== undefined) { cluster = null; ss.selectObject(set.labels.objectKey[p.label]); } else choose(at(), p.cluster);
+    return true;
+  }
+
+  /** @param {number} frame @param {number} c */
+  function choose(frame, c) {
+    cluster = { frame, cluster: c };
+    ctx.store.set({ selectedGt: null, selectedDet: null, selectedQuery: null, selectedTrack: null });
+    redraw();
+    panel.renderCard();
+  }
+
+  /** @param {any} p */
+  function tooltip(p) {
+    if (!set || !ev) return null;
+    const layers = bitsOf(mask()).map((i) => /** @type {any} */ (set).layers[i]);
+    if (p.label === undefined) {
+      const c = clusterFacts(set, ev, at(), p.cluster, bitsOf(mask())), free = set.labelFree;
+      return [free ? 'Box without a label' : c.falses ? 'False box' : c.cls, ...c.rows.filter((r) => r.score !== null).map((r) => `${set?.layers[r.layer].name}: ${CLUSTER_WORDS[free && r.state === 'false' ? 'box' : r.state]} ${Number(r.score).toFixed(2)}`)].join('\n');
+    }
+    const e = ev;
+    return [set.labels.cls[p.label], ...layers.map((l) => {
+      const s = e.layers[l.index].label[p.label], b = l.pairBox[p.label];
+      return `${l.name}: ${s === LABEL.HIT ? `found ${l.box.score[b].toFixed(2)}` : s === LABEL.MISS_LOW ? `score too low ${l.box.score[b].toFixed(2)}` : s === LABEL.MISS_NONE ? 'missed' : 'not judged'}`;
+    })].join('\n');
+  }
+
+  /** The camera that sees a chosen box without a label best, null = the sensor state decides. @param {any[]} cams @returns {string | null} */
+  function stageCamera(cams) {
+    const s = drawn && ready() ? selection() : null;
+    if (!s || s.kind !== 'cluster' || !drawn || ss.camera() !== 'auto') return null;
+    const m = drawn.bev.find((b) => b.pick && b.pick.cluster === s.ref);
+    const best = m && rankCameras(/** @type {any} */ (m), cams)[0];
+    return best && best.sees ? best.id : null;
+  }
+
+  // ------------------------------------------------------------------ steps through the disagreements
+  /** @param {1 | -1} dir */
+  function step(dir) {
+    if (!set || !dis || !dis.events.length) { ctx.bus.emit('toast', { kind: 'info', message: 'The shown models agree everywhere in this recording.' }); return; }
+    const f = at(), here = event >= 0 && dis.events[event]?.frame === f;
+    const next = here ? stepDisagreement(dis, f, dir, event) : stepDisagreement(dis, dir > 0 ? f - 1 : f + 1, dir);
+    if (next < 0) { ctx.bus.emit('toast', { kind: 'info', message: dir > 0 ? 'This was the last difference of the recording.' : 'This was the first difference of the recording.' }); return; }
+    event = next;
+    const e = dis.events[next];
+    if (e.kind === 'label') { cluster = null; if (e.frame !== f) ctx.store.set({ selectedGt: null, selectedTrack: null }); ss.seekFrame(set.frames[e.frame].frame_key, set.labels.objectKey[e.ref]); } else {
+      choose(e.frame, e.ref);
+      ss.seekFrame(set.frames[e.frame].frame_key);
+      const m = pairFacts(set, /** @type {any} */ (ev), e.frame, { cluster: e.ref }).members[0], v = bev.bounds();
+      if (m && !(m.x > v.xmin && m.x < v.xmax && m.y > v.ymin && m.y < v.ymax)) bev.centerOn(m.x, m.y);
+    }
+    renderBar();
+  }
+
+  /** @param {KeyboardEvent} e */
+  const onKey = (e) => {
+    if (e.key === 'Escape' && cluster && ready() && !isTypingTarget(e.target)) { cluster = null; event = -1; redraw(); renderBar(); return; }       // the workbench clears its own selection
+    if (!ready() || e.ctrlKey || e.metaKey || isTypingTarget(e.target) || e.defaultPrevented) return;
+    const digit = e.altKey && /^Digit([1-8])$/.exec(e.code);
+    if (digit) { const i = infos[Number(digit[1]) - 1]; if (!i) return; st.shown[famOf(i)] = !st.shown[famOf(i)]; changed(); } else if (e.altKey) return;
+    else if (e.key === 'd') { st.diff = !st.diff; st.solo = ''; changed(); } else if (e.key === 'n' || e.key === 'N') step(e.shiftKey ? -1 : 1);
+    else return;
+    e.preventDefault();
+  };
+  window.addEventListener('keydown', onKey);
+
+  // ------------------------------------------------------------------ rendering
+  /** The bar over the views. Its elements stay (an open menu, the focus, a click on its way); only what differs is written. */
+  function renderBar() {
+    const have = [...new Set(infos.flatMap((i) => i.distances))].sort((a, b) => a - b);
+    bar.hidden = !(active() && (set || have.length));
+    if (bar.hidden) return;
+    const free = !!set && set.labelFree, n = dis ? dis.events.length : 0, m = mode(), key2 = (/** @type {string} */ k) => h('kbd', null, k);
+    const item = (/** @type {string} */ cls, /** @type {string} */ text) => h('span', { class: 'rl-key' }, h('i', { class: `rl-pip ${cls}`, 'aria-hidden': 'true' }), text);
+    const known = have.includes(st.distance);
+    const within = /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Match distance', onchange: () => { st.distance = Number(within.value); load(true); } },
+      known ? null : h('option', { value: String(st.distance), disabled: true }, `${st.distance} m (not matched)`), have.map((d) => h('option', { value: String(d) }, `${d} m`))));
+    within.value = String(st.distance);
+    const count = !set ? '' : n ? `${event >= 0 ? `${event + 1} of ` : ''}${n} ${n === 1 ? 'difference' : 'differences'}` : 'no difference';
+    patchRegion(bar, [
+      h('span', { class: 'seg', role: 'radiogroup', 'aria-label': 'What is shown' }, [['normal', 'All objects'], ['diff', 'Differences']].map(([v, t]) => h('button', {
+        class: `seg-btn${m === v ? ' on' : ''}`, type: 'button', role: 'radio', 'aria-checked': String(m === v), title: v === 'diff' ? 'Hide everything the shown models agree on (key d)' : 'Every object; where all models agree only the label is drawn (key d)',
+        onclick: () => { st.diff = v === 'diff'; st.solo = ''; changed(); } }, t))),
+      h('span', { class: 'rl-steps' }, h('button', { class: 'btn btn-icon', type: 'button', title: 'Previous difference (Shift n)', 'aria-label': 'Previous difference', onclick: () => step(-1) }, '‹'),
+        h('span', { role: 'status' }, count),
+        h('button', { class: 'btn btn-icon', type: 'button', title: 'Next difference (key n)', 'aria-label': 'Next difference', onclick: () => step(1) }, '›')),
+      h('label', { class: 'field', title: 'A box finds a label when its centre is nearer than this (on the ground, same class)' }, h('span', { class: 'rl-hint' }, 'match within'), within),
+      h('span', { class: 'spacer' }),
+      h('span', { class: 'rl-legend', 'aria-label': 'Marks' }, item('full', free ? 'has a box' : 'found'), item('half', 'score too low'), item('empty', free ? 'has none' : 'missed'), free ? null : item('cross', 'false box'), item('none', 'not evaluated')),
+      h('span', { class: 'rl-hint' }, key2('n'), ' next ', key2('d'), ' differences')], `${free}|${have}|${known || st.distance}`);
+  }
+
+  /** What is drawn in the strip now, so that a second call for the same frame costs nothing. @type {any[]} */
+  let stripNow = [];
+  function renderStrip() {
+    stripHost.hidden = !(ready() && strip);
+    if (stripHost.hidden) { stripNow = []; return; }
+    const now = [strip, at(), hover, stripHost.clientWidth, theme(), looks];
+    if (now.every((v, i) => v === stripNow[i])) return;
+    stripNow = now;
+    drawStrip(canvas, strip, { width: now[3] - 24, now: now[1], hover });
+    info.textContent = stripInfo(strip, hover >= 0 ? hover : now[1]);
+  }
+
+  /** What follows the frame: the play head, "not evaluated here" and the card. The bar, the list and the scores do not. */
+  function renderFrame() {
+    renderStrip();
+    panel.renderFrame();
+  }
+  const detach = attachStripEvents(canvas, () => strip, { seek: (f) => { if (set) ss.seekFrame(set.frames[f].frame_key); }, hover: (f) => { hover = f; renderStrip(); } });
+  const ro = new ResizeObserver(rafCoalesce(() => renderStrip()));
+  ro.observe(stripHost);
+
+  function renderAll() {
+    const on = active(), why = ss.missing();
+    if (on !== calm) { calm = on; repoint(); }
+    chip.classList.toggle('on', on);
+    chip.setAttribute('aria-pressed', String(on));
+    /** @type {HTMLButtonElement} */ (chip).disabled = !!why;
+    chip.title = why ? `No models here: ${why}` : 'Boxes of the models that were computed for this recording, merged';
+    panel.root.hidden = !on;
+    panel.root.closest('.tab')?.classList.toggle('layers-on', on);
+    renderBar();
+    renderStrip();
+    if (on) panel.render();
+  }
+
+  let synced = '';
+  return {
+    chip, bar, stripHost, panel: panel.root, scene, drawBev, drawView, pointColors, pick, tooltip, stageCamera,
+    /** A new frame, another recording, or the sensor state was switched. A frame alone changes no control: `scene` follows it. */
+    sync() {
+      load();
+      const now = `${active()}|${key}|${ss.missing()}`;
+      if (now !== synced) { synced = now; renderAll(); }
+    },
+    destroy() {
+      life.abort();
+      window.removeEventListener('keydown', onKey);
+      detach();
+      ro.disconnect();
+      panel.destroy();
+    },
+  };
+}

@@ -49,6 +49,7 @@ import { hideUnusedWhere, isHidingUnused, scanToggleState, scanSummaryRows, SCAN
 import { scanTable } from './player_scans.js';
 import { createSplit } from '../../components/SplitPane.js';
 import { createSensorState } from './sensor_state_layer.js';
+import { createResultLayers } from './result_layers.js';
 import { createStage } from './player_stage.js';
 import { layoutCams } from './player_camlayout.js';
 import { aheadOf, createPlayBuffer, isOriginal } from './player_buffer.js';
@@ -166,14 +167,15 @@ export function mount(root, ctx) {
   /** @type {{userMoved: () => void} | null} */
   let fpHook = null;     // set once createFp ran (the BEV may report a view change before)
   const bev = new BevCanvas(bevHost, {
-    onPick: (pick, ev) => (ss.active() && pick && pick.type === 'gt' ? onViewPick(pick) : onBevPick(pick, ev)),
-    tooltip: (p) => (bundle ? pickTooltip(bundle, p) : null),
+    onPick: (pick, ev) => (ss.active() && pick && (pick.type === 'gt' || pick.type === 'layer') ? onViewPick(pick) : onBevPick(pick, ev)),
+    decorate: (c, bv) => rl.drawBev(c, bv),
+    tooltip: (p) => (p.type === 'layer' ? rl.tooltip(p) : bundle ? pickTooltip(bundle, p) : null),
     overlay: (c, bv) => drawBevPoints(c, bv),
     onViewChange: (v) => { ts.bevView = v; if (fpHook) fpHook.userMoved(); },
     ariaLabel: 'Sensor points, bird’s-eye view',
   });
   if (ts.bevView) bev.setView(ts.bevView, { silent: true });
-  const orbit = new OrbitView(orbitHost, { onPick: (p) => onViewPick(p), boxesFirst: () => ss.active() });
+  const orbit = new OrbitView(orbitHost, { onPick: (p) => onViewPick(p), boxesFirst: () => ss.active(), decorate: (c, v, project) => rl.drawView(c, v, project) });
 
   /** @type {SensorCamera[]} */
   let cams = [];
@@ -191,11 +193,14 @@ export function mount(root, ctx) {
   // Sensor state (sensor_state_layer.js): stored facts as box colours, facts card, object table; brings its own arrangement, the stage
   const ss = createSensorState({ ctx, ts, bundle: () => bundle, clouds: () => clouds, redraw: () => { if (bundle) { refreshViews(); bev.requestDraw(); } },
     repoint: () => { invalidateLayers(); if (bundle) { refreshViews(); renderLegends(); bev.requestDraw(); } }, relayout: () => stage.apply() });
+  // Result layers (result_layers.js): the boxes of several models on this recording, while its button is on; needs the sensor state
+  const rl = createResultLayers({ ctx, ts, ss, bev, bundle: () => bundle, redraw: () => { if (bundle) { refreshViews(); bev.requestDraw(); } },
+    repoint: () => { invalidateLayers(); if (bundle) { refreshViews(); bev.requestDraw(); } } });
   const boxTable = new BoxesTable({ ctx, ts, host: boxesHost, bundle: () => bundle, sensors: () => pointSensors(), onPick: (kind) => { selPoint = null; ts.lastPick = kind; } });
   fpHook = fp;
   body.insertBefore(fp.fpBar, main);
-  stage.wire({ ss, bev, orbit, tab, body, main, views: viewsHost, bundle: () => bundle, bevExtent, loadSide: () => loadSide(), showBelow: () => showBelow(), renderAll, refreshViews, primaryCam: primaryCamId, syncFocus: () => fp.sync() });
-  disposers.push(() => ss.destroy(), () => stage.destroy());
+  stage.wire({ ss, rl, bev, orbit, tab, body, main, views: viewsHost, bundle: () => bundle, bevExtent, loadSide: () => loadSide(), showBelow: () => showBelow(), renderAll, refreshViews, primaryCam: primaryCamId, syncFocus: () => fp.sync() });
+  disposers.push(() => rl.destroy(), () => ss.destroy(), () => stage.destroy());
 
   function showBelow() {
     if (!bundle || stage.belowOff()) return;
@@ -228,6 +233,7 @@ export function mount(root, ctx) {
     }
     if (!stage.belowOff()) health.setFrame(b);
     ss.onFrame(b);
+    rl.sync();
     try {
       if (metaRun !== b.run) {
         meta = await apiGet(ctx, `/runs/${enc(b.run)}/sensors`, undefined, { signal });
@@ -455,7 +461,7 @@ export function mount(root, ctx) {
       decInfo.set(sid, dec);
       const rng = ts.colorRange[sid] || {};
       const scale = colorScale(field, cl.cols[field], { lo: rng.lo, hi: rng.hi, mask });
-      const colors = ss.pointColors(cl) || packColorsFast(cl.cols[field], scale);
+      const colors = rl.pointColors(ss.pointColors(cl)) || packColorsFast(cl.cols[field], scale);
       const sizes = ts.sizeBy !== 'none' && cl.cols[ts.sizeBy] ? pointSizes(cl.cols[ts.sizeBy], ts.pointSize, 3) : null;
       L = { mask, colors, sizes, scale, field, full, counts: { afterTab, afterSettings, drawn: dec.kept, cap: max,
         strategy: String(settings.get('player.decimation', 'range-stratified')), decimated: dec.decimated } };
@@ -607,7 +613,7 @@ export function mount(root, ctx) {
     const s = ctx.store.getState();
     const vis = visibleObjects(bundle, s);
     const qo = computeQueryOverlay();
-    ssScene = ss.scene(vis.gts);
+    ssScene = rl.scene(ss.scene(vis.gts));
     ssInside = ss.insideLayers();
     ss.countsChanged();
     const plain = ssScene ? { ...vis, gts: [] } : vis;            // the sensor state draws the labelled boxes itself
@@ -771,6 +777,7 @@ export function mount(root, ctx) {
   /** @param {any} p */
   function onViewPick(p) {
     p = ss.resolvePick(p);
+    if (rl.pick(p)) return;
     if (p && p.type === 'point' && p.sensor === 'queries') {
       if (qOverlay && qOverlay.slots[p.i] !== undefined) { selPoint = null; applyPick(ctx, qOverlay.qb, { type: 'query', id: qOverlay.slots[p.i] }); refreshViews(); }
       return;
@@ -802,7 +809,7 @@ export function mount(root, ctx) {
       cams = [];
       clear(camHost);
       for (let k = 0; k < frameCams.length; k++) {
-        cams.push(new SensorCamera(camHost, { onPick: (p) => onViewPick(p), boxesFirst: () => ss.active(), onFocus: (cv) => {
+        cams.push(new SensorCamera(camHost, { onPick: (p) => onViewPick(p), boxesFirst: () => ss.active(), decorate: (c, v, project) => rl.drawView(c, v, project), onFocus: (cv) => {
           const id = cv.native && cv.native.id;
           ts.camFocus = ts.camFocus === id ? null : id;
           applyCamLayout();
@@ -829,7 +836,7 @@ export function mount(root, ctx) {
     }
     const s = ctx.store.getState();
     const boxes = ssScene ? [...frameCameraBoxes(bundle, s, { ...vis, gts: [] }), ...ssScene.cam] : frameCameraBoxes(bundle, s, vis);
-    if (stage.on) stage.camId = ss.stageCamera(frameCams, primaryCamId());
+    if (stage.on) stage.camId = rl.stageCamera(frameCams) ?? ss.stageCamera(frameCams, primaryCamId());
     cams.forEach((cv, k) => {
       const cam = frameCams[k];
       if (!stage.camShown(cam.id)) return;
@@ -906,7 +913,7 @@ export function mount(root, ctx) {
 
   function renderToolbar() {
     clear(toolbar);
-    toolbar.append(h('span', { class: 'player-title' }, labelText('player', 'Sensor Player')), ss.chip, decBadge, health.chip);
+    toolbar.append(h('span', { class: 'player-title' }, labelText('player', 'Sensor Player')), ss.chip, rl.chip, decBadge, health.chip);
     adv(health.chip);
     if (!meta) return;
     const pal = palette();

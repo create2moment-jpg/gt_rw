@@ -649,6 +649,18 @@ export function createSensorState(env) {
   return {
     bar, chip, tableButton, setupHost, cardHost, tableHost,
     active, onFrame,
+    /** Which recording and stored frame is on screen, for the result layers (null while it is not known). */
+    place: () => (ready() && cur ? { recording: link.recording_key, frameKey: (link.frames.find((/** @type {any} */ f) => f.index === cur?.bundle.index) || {}).frame_key || null, keyOf: (/** @type {number} */ id) => cur?.rowOf.get(id)?.object_key ?? null } : null),
+    /** Go to a stored frame by its key and select an object there. @param {string} frameKey @param {string} [objectKey] */
+    seekFrame(frameKey, objectKey) { const f = link && link.frames.find((/** @type {any} */ x) => x.frame_key === frameKey); if (f) seekStored(f.frame_index, objectKey); return f ? f.index : null; },
+    /** Select an object of the frame on screen by its stored key. */
+    selectObject: selectKey,
+    /** Show the stored facts (never hides them). */
+    open() { if (st.open) return; st.open = true; env.relayout(); renderAll(); env.repoint(); },
+    /** Why the sequence on screen has no stored facts, '' while it has or while that is not known. */
+    missing: () => (settled && !ready() ? note || 'No stored facts for this sequence.' : ''),
+    /** Open the first frame of a stored recording. @param {string} recording */
+    openRecording: (recording) => openElsewhere({ recording_key: recording }),
     /** The layer decides how the views move on a selection: while it is active, and while it is not yet known whether it will be. */
     ownsViews: () => active() || (st.open && !settled), scene, pointColors, insideLayers, countsChanged, resolvePick, stageCamera,
     /** The camera of the stage was chosen in the player. @param {string} id */

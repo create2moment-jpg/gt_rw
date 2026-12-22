@@ -1,7 +1,7 @@
 # Comparing N model results on one sequence: design and build plan
 
 
-Status: adopted 2026-12-22 with the defaults of section 7; step 1 is being built. Frozen contract of step 1: section 8.
+Status: adopted 2026-12-22 with the defaults of section 7; steps 1 to 3 are built (player, differences, import, picker). Frozen contract of step 1: section 8.
 
 ## 1. Where we are
 
@@ -171,3 +171,17 @@ Rules: a box with label >= 0 is the pair of that label in this layer at this dis
 score >= the limit of the layer, else the label is a MISS "score too low". A label without a pair is a MISS. A box with label -1 and
 score >= limit is FALSE. A frame that is not evaluated has no misses. `cluster` joins boxes of different layers that mean the same thing (section 3),
 also without labels; clusters are formed at the lowest stored scores and stay when limits move. Car coordinates of the frame as in the player.
+
+Additions to version 1 (only new fields and routes, the fields above are unchanged):
+- `labels` also has `x, y, z, l, w, h, yaw`: the box of the label, in the axes and units of the layer boxes (metres, yaw in radians).
+- `layers` also has `saved` (the look of the model is stored, not only proposed) and `meta` (what is known about the model and the run).
+- `layers` also has `family` (the run family: the identity of a layer, it stays when a run grows; `model_key` is only for name, colour, line and role) and
+  `release_base` (the limit of the classes a per-class `release_score` does not name). Of a family the newest run that covers the recording counts, and of
+  that run the newest match set, here and in `catalogue`.
+- Common ground is also a common range and common classes: a false box where another chosen model could not have one is left out and reported. The
+  paired comparison of the module (`metrics/engine.py`, two runs) cuts only the labels so; its false boxes are not cut to the shared range yet.
+- Not counted: a box with `supported` 0, a label with `label_state.supported` 0 or `ignore` 1 together with its box, a frame with `evaluated` 0.
+- A chosen layer that was not matched at `distance` gives 409 `distance_missing` with its distances. With more than 120,000 boxes the later frames are
+  given as not evaluated and `truncated` is true.
+- `POST display {models: {model_key: {name, slot, line, role}}}` keeps the look of a model; `import/...` belongs to "Add results"; `GET catalogue` lists
+  which models were computed for which recording.

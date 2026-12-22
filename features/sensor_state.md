@@ -37,6 +37,25 @@ line shows the sight line from the camera. In the image a hidden box is dashed, 
 **Points inside:** *stored* is the value of the store, *in the box* is counted in the box as drawn, *same rule* with the store's enlarged box
 (for lidar without the ground). "Same rule" must agree on original data; the reasons for a difference are listed under the table.
 
+## Several models on one recording
+**Models** in the toolbar draws the stored results of several models into the same views (plugin `task.result_layers`; contract and reasons:
+[docs/architecture/RESULT_LAYERS.md](../docs/architecture/RESULT_LAYERS.md)). A model has one colour and one line style on every recording; the shape says
+what happened:
+
+| On screen | Means |
+|---|---|
+| white box | label. Thin and quiet: every shown model found it, so the boxes of the models are not drawn. A stroke through it: nobody found it |
+| label in dashes | no shown model evaluated this frame or covers the object: nobody missed it |
+| pips above a label | one per model, always in the order of the list: filled = found, half = its score is under the limit, ring = nothing there, bar = the model did not evaluate this frame or does not cover it |
+| box in the colour of a model | drawn only where the models differ, for the model on **Solo** and for the selected object |
+| cross at the corner | false box (no label within the match distance). Pips on it: these models have it too, so the label is worth a look |
+
+**Differences** (`d`) hides what the models agree on, `n` / `Shift n` goes to the next / previous difference, `Alt 1` ... `Alt 8` shows or hides a model. A click on an
+object opens its card: a close-up from above, score, distance and heading error of every model, and the distance between the models. *Score from* is the
+limit of one model; it changes only what counts, the pairs stay as the store matched them. **This sequence** counts on common ground (frames and labels
+that every shown model covers) and says what was left out; an offline model is marked, because it sees more than an online one. A recording without
+labels has *agree* and *differ*, never found or missed. **Choose** lists the recordings with the models computed for them, **Add results** imports a saver folder.
+
 ## The original dataset as a run
 Nothing is converted or copied. `original.<split>` is a read-only run with the manifest, frames, point tensors and images of a bundle, made on
 demand (`backend/gtdebug_backend/store_virtual.py`). So the player, camera views, 3D and playback need no second path.
