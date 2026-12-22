@@ -164,6 +164,23 @@ def parser() -> argparse.ArgumentParser:
     ws.add_argument("--label-kind", dest="label_kind", help="manual or auto (default: the kind with most labels)")
     ws.add_argument("--bands", dest="bands_file", metavar="FILE.toml", help="your own band edges and limits (see metrics/weakspots_config.py)")
 
+    wy = sub.add_parser("why", help="WHY objects are missed and boxes are false: every one in the step where it was lost (label, sensor, model, tracking)")
+    _common(wy)
+    wy.add_argument("--store", required=True)
+    wy.add_argument("names", nargs="*", metavar="NAME", help="named filters (see metrics --filters-list); all parts are joined with AND")
+    wy.add_argument("--where", action="append", default=[], metavar="TEXT", help="a condition, a yes/no SQL expression on the columns of labels and boxes; repeatable")
+    wy.add_argument("--file", dest="files", action="append", default=[], metavar="FILE.sql", help="a selection file with a condition; repeatable")
+    wy.add_argument("--filters", dest="filters_dirs", action="append", default=[], metavar="DIR", help="folder with more named filters (*.sql); repeatable")
+    wy.add_argument("--run", dest="runs", action="append", default=[], metavar="NAME_OR_ID", help="run name, id or start of an id; twice = the change per cause")
+    wy.add_argument("--kind", choices=("misses", "false", "both"), default="both")
+    wy.add_argument("--score", type=float, help="score limit 0..1 (default: the release rule of the match set)")
+    wy.add_argument("--distance", type=float, default=2.0, help="match distance in m (default 2)")
+    wy.add_argument("--label-kind", dest="label_kind", help="manual or auto (default: the kind with most labels)")
+    wy.add_argument("--limits", dest="limits_file", metavar="FILE.toml", help="your own limits and sizes per class (see metrics/why_config.py)")
+    wy.add_argument("--by-class", dest="by_class", action="store_true", help="also the answer for every class, from the same calculation (one run)")
+    wy.add_argument("--slices-file", dest="slices_file", metavar="FILE.json", help="a list of {\"name\": ..., \"condition\": ...}: one answer each (on top of the selection), from the same calculation (one run)")
+    wy.add_argument("--list", dest="list_id", metavar="CAUSE", help="also list the objects or boxes of one cause (id, or score / class / position / nothing, or misses / false)")
+
     tr = sub.add_parser("trial", help="the trial for a new environment: doctor, small build, validate, runs, metrics, one report without names or paths")
     _common(tr)
     _config_args(tr)
@@ -254,6 +271,10 @@ def _dispatch(a: argparse.Namespace) -> Result:
     if a.command == "weakspots":
         return app.weakspots(store=a.store, runs=a.runs, kind=a.kind, top=a.top, min_labels=a.min_labels, min_recordings=a.min_recordings, score=a.score,
                              distance=a.distance, label_kind=a.label_kind, bands_file=a.bands_file)
+    if a.command == "why":
+        return app.why(store=a.store, names=a.names, where=a.where, files=a.files, filters_dirs=a.filters_dirs, runs=a.runs, kind=a.kind, score=a.score,
+                       distance=a.distance, label_kind=a.label_kind, limits_file=a.limits_file, list_id=a.list_id, by_class=a.by_class,
+                       slices_file=a.slices_file)
     if a.command == "trial":
         return app.trial(reader=a.reader, data=a.data, work=a.work, n_recordings=a.n_recordings, predictions=a.predictions,
                          prediction_reader=a.prediction_reader, limits=a.limits, filters=a.filters, workers=a.workers,
@@ -315,6 +336,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         from sensor_state.metrics.weakspots_text import render_weakspots
 
         print(render_weakspots(res.result))
+    elif res.command == "why" and res.result:
+        from sensor_state.metrics.why_text import render_why
+
+        print(render_why(res.result))
     elif res.command == "trial" and res.result.get("text"):
         print(res.result["text"])
     else:

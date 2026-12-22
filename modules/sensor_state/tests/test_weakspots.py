@@ -172,3 +172,30 @@ def test_command_json_text_and_capabilities(tmp_path, capsys):
     assert cli.main(["weakspots", "--store", st, "--min-labels", "5", "--kind", "misses"]) == 0
     assert "weak spots of" in capsys.readouterr().out
     assert "weakspots" in sensor_state.capabilities().result["commands"]
+
+
+def test_a_row_carries_its_two_largest_causes_of_why(planted):
+    """The finer split (why_config.CAUSES): at most two per row, the largest first, counts of the same events as the coarse "why"."""
+    from sensor_state.metrics import why_config as wcfg
+
+    _, res = planted
+    for kind in ("misses", "false"):
+        for r in res[kind]["rows"]:
+            c = r["causes"]
+            assert 1 <= len(c) <= 2 and c == sorted(c, key=lambda x: -x["n"])
+            assert all(x["id"] in wcfg.BY_ID and wcfg.BY_ID[x["id"]].kind == kind and x["area"] == wcfg.BY_ID[x["id"]].area for x in c)
+            assert sum(x["n"] for x in c) <= (r["events_all"])
+    hidden = next(r for r in res["misses"]["rows"] if r["class"] == "PassengerCar" and "20 to 40" in r["title"])
+    assert all(e["cause"] in wcfg.MISS_IDS for e in hidden["examples"])
+
+
+def test_a_failure_of_the_causes_never_loses_the_weak_spots(monkeypatch):
+    from sensor_state.metrics import why_causes as wc
+
+    def boom(*a, **k):
+        raise RuntimeError("no causes today")
+
+    monkeypatch.setattr(wc, "causes_for", boom)
+    res = w.compute("x", opened=[planted_run()], top=5)
+    assert res["misses"]["rows"] and all(r["causes"] == [] for r in res["misses"]["rows"])
+    assert any("finer causes" in m["text"] for m in res["messages"])

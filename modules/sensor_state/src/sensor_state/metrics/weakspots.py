@@ -32,6 +32,8 @@ import numpy as np
 
 from sensor_state.core.errors import UsageError
 from sensor_state.metrics import weakspots_config as cfg
+from sensor_state.metrics import why_causes as wc
+from sensor_state.metrics import why_config as wcfg
 from sensor_state.metrics.engine import resolve_match_set
 from sensor_state.metrics.rows import Run, open_run
 from sensor_state.questions import stats
@@ -161,6 +163,7 @@ class Pop:
     time_ns: np.ndarray  # int64 (boxes)
     n_bands: int = 0
     dist_dim: int = 0
+    cause: np.ndarray | None = None  # object: the cause of each event (why_config.CAUSES), '' for hits; set after gathering
 
     @property
     def n(self) -> int:
@@ -168,17 +171,18 @@ class Pop:
 
     def take(self, mask: np.ndarray) -> Pop:
         return Pop(self.kind, self.dims, self.classes, self.recs, self.rec[mask], self.cls[mask], self.band[mask], self.codes[:, mask], self.event[mask],
-                   self.key[mask], self.frame[mask], self.dist[mask], self.why[mask], self.track[mask], self.time_ns[mask], self.n_bands, self.dist_dim)
+                   self.key[mask], self.frame[mask], self.dist[mask], self.why[mask], self.track[mask], self.time_ns[mask], self.n_bands, self.dist_dim,
+                   None if self.cause is None else self.cause[mask])
 
     def with_event(self, event: np.ndarray, why: np.ndarray) -> Pop:
         return Pop(self.kind, self.dims, self.classes, self.recs, self.rec, self.cls, self.band, self.codes, event, self.key, self.frame, self.dist, why,
-                   self.track, self.time_ns, self.n_bands, self.dist_dim)
+                   self.track, self.time_ns, self.n_bands, self.dist_dim, self.cause)
 
 
-def _limit_sql(run: Run, score: float | None, cut: float) -> str:
+def _limit_sql(run: Run, score: float | None, cut: float, spec: tuple[float, Mapping[str, float]] | None = None) -> str:
     if score is not None:
         return repr(float(score))
-    default, by_class = run.limit_spec()
+    default, by_class = spec or run.limit_spec()
     cases = " ".join(f"WHEN {_q(c)} THEN {max(v, cut)!r}" for c, v in by_class.items())
     base = repr(max(default, cut))
     return f"CASE coalesce(l.class, b.class) {cases} ELSE {base} END" if cases else base
@@ -192,11 +196,21 @@ def _strs(t: Any, name: str) -> np.ndarray:
     return np.asarray(t.column(name).to_pylist(), dtype=object)
 
 
-def _pairs(run: Run, rule: str, score: float | None, cut: float) -> None:
+def _pairs(run: Run, rule: str, score: float | None, cut: float, spec: tuple[float, Mapping[str, float]] | None = None, frames: set[str] | None = None) -> None:
+    """The pairs of one rule with the score limit of every row (``lim``). Boxes under ``cut`` do not exist (as ``numbers.apply_cut``): a label paired with one
+    has no box, a box without a label is gone. ``spec``: the limits of another run (the first one of two). ``frames``: only these frames count."""
     run.con.execute(
         "CREATE OR REPLACE TEMP TABLE ws_pairs AS SELECT m.recording_key, m.frame_key, m.object_key, m.prediction_key, m.score, "
-        f"{_limit_sql(run, score, cut)} AS lim FROM match m LEFT JOIN label_v l ON l.object_key = m.object_key AND l.kind = 'object' "
+        f"{_limit_sql(run, score, cut, spec)} AS lim FROM match m LEFT JOIN label_v l ON l.object_key = m.object_key AND l.kind = 'object' "
         f"LEFT JOIN box_v b ON b.prediction_key = m.prediction_key WHERE m.rule_id = {_q(rule)} AND m.result NOT IN ('not_supported', 'ignored')")
+    con = run.con
+    c = repr(float(cut))
+    con.execute(f"DELETE FROM ws_pairs WHERE object_key IS NULL AND score < {c}")
+    con.execute(f"UPDATE ws_pairs SET prediction_key = NULL, score = NULL WHERE object_key IS NOT NULL AND prediction_key IS NOT NULL AND score < {c}")
+    if frames is not None:
+        con.execute("CREATE OR REPLACE TEMP TABLE ws_frames(frame_key VARCHAR)")
+        con.executemany("INSERT INTO ws_frames VALUES (?)", [[k] for k in sorted(frames)])
+        con.execute("DELETE FROM ws_pairs WHERE frame_key NOT IN (SELECT frame_key FROM ws_frames)")
 
 
 def _band_index(dims: list[Dim]) -> int:
@@ -232,6 +246,23 @@ def gather_labels(run: Run, dims: list[Dim], cut: float, label_kind: str | None,
         "SELECT w.*, CASE WHEN _hit THEN '' WHEN _has_box THEN 'score' WHEN y.near_class THEN 'class' WHEN y.near_pos THEN 'position' ELSE 'nothing' END AS _why "
         f"FROM (SELECT * FROM ws_lab {where}) w LEFT JOIN ws_why y ON y.k = w._obj ORDER BY w._obj"))
     return _pop("labels", dims, t, "_obj", ~_col(t, "_hit", bool), None), chosen
+
+
+def attach_causes(pop: Pop, run: Run, messages: list[dict[str, str]] | None = None) -> Pop:
+    """Put the cause of every miss (labels) or false box (boxes) on the population: the finer split of ``why`` (``why_causes``). A failure leaves the
+    causes empty (and says so): the weak spots are never lost because of them."""
+    try:
+        limits, classes = wcfg.load(None)
+        ok, note = wc.camera_state(run, wcfg.load_cameras(None))
+        got = wc.causes_for(run, "ws_pairs", limits, classes, kind="misses" if pop.kind == "labels" else "false", camera_known=ok)
+        pop.cause = np.array([got.get(str(k), "") for k in pop.key.tolist()], dtype=object)
+        if note and messages is not None and not any(m["text"] == note for m in messages):
+            messages.append({"level": "note", "text": note})
+    except Exception as exc:
+        pop.cause = None
+        if messages is not None:
+            messages.append({"level": "warning", "text": f"the finer causes (why) could not be worked out and are left out: {type(exc).__name__}: {exc}"})
+    return pop
 
 
 def gather_boxes(run: Run, dims: list[Dim], cut: float) -> Pop:
@@ -511,6 +542,16 @@ def _why_counts(pop: Pop, mask: np.ndarray) -> dict[str, int]:
     return {k: int((w == k).sum()) for k in ("score", "class", "position", "nothing")}
 
 
+def _cause_counts(pop: Pop, mask: np.ndarray) -> list[dict[str, Any]]:
+    """The two largest causes of the events of a situation (``why``), each with its count and share."""
+    if pop.cause is None:
+        return []
+    c = pop.cause[mask & pop.event]
+    ids, n = np.unique(c[c != ""], return_counts=True) if c.size else (np.array([]), np.array([]))
+    order = np.argsort(-n, kind="stable")[:2]
+    return [{"id": str(ids[i]), "title": wcfg.BY_ID[str(ids[i])].title, "area": wcfg.BY_ID[str(ids[i])].area, "n": int(n[i]), "share": _round(float(n[i]) / c.size)} for i in order]
+
+
 def _examples(pop: Pop, mask: np.ndarray, how_many: int, run: Run) -> list[dict[str, Any]]:
     idx = np.flatnonzero(mask & pop.event)
     if not idx.size:
@@ -526,6 +567,8 @@ def _examples(pop: Pop, mask: np.ndarray, how_many: int, run: Run) -> list[dict[
                 "distance_m": _round(float(pop.dist[i]), 1)}
         if pop.kind == "labels":
             item["why"] = str(pop.why[i])
+        if pop.cause is not None:
+            item["cause"] = str(pop.cause[i])
         out.append(item)
     return out
 
@@ -567,11 +610,11 @@ def weak_rows(pop: Pop, run: Run, half: np.ndarray, split: bool, frames_by_rec: 
             "examples": _examples(pop, mask, int(p.limits["examples"]), run)}
         if pop.kind == "labels":
             row.update(recall=_round(1 - rate) if rate is not None else None, recall_similar=_round(1 - similar) if similar is not None else None,
-                       misses=int(e_s), why=_why_counts(pop, mask),
+                       misses=int(e_s), why=_why_counts(pop, mask), causes=_cause_counts(pop, mask),
                        gain_recall_points=_round(100 * cost / max(1.0, float(totals["n"][show].sum())), 2))
         else:
             ep = _episodes(pop, mask & pop.event & show_rows[pop.rec])
-            row.update(false_share=_round(rate), false_share_similar=_round(similar), false_boxes=int(e_s), boxes=int(n_s),
+            row.update(false_share=_round(rate), false_share_similar=_round(similar), false_boxes=int(e_s), boxes=int(n_s), causes=_cause_counts(pop, mask),
                        per_100_frames=_round(100 * e_s / frames, 2) if frames else None, episodes=ep["episodes"], episodes_note=ep["note"],
                        share_of_all_false=_round(e_s / float(totals["m"][show].sum()), 4) if totals["m"][show].sum() else None)
         if row["confirmed"] or (row["cost"] or 0) > 0:  # a guess that costs nothing on the confirm half is only noise
@@ -686,9 +729,9 @@ def compute(store: str, *, runs: Sequence[str] = (), kind: str = "both", top: in
             raise UsageError(f"this match set has no rule with {distance:g} m (it has: {', '.join(f'{d:g}' for d in r.distances())})")
         _pairs(r, rule, score, cut)
         lp, chosen = gather_labels(r, dims, cut, label_kind, messages)
-        lab_pops.append(lp)
+        lab_pops.append(attach_causes(lp, r, messages))
         if kind in ("false", "both"):
-            box_pops.append(gather_boxes(r, dims, cut))
+            box_pops.append(attach_causes(gather_boxes(r, dims, cut), r, messages))
     out: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "kind": "weakspots", "store": store, "runs": [_run_info(r) for r in opened]}
     if len(opened) == 2:
         common = np.intersect1d(lab_pops[0].key.astype(str), lab_pops[1].key.astype(str))

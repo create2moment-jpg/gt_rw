@@ -19,7 +19,7 @@ import numpy as np
 from sensor_state.core.errors import UsageError
 from sensor_state.metrics import numbers as nb
 from sensor_state.metrics import selection as sel
-from sensor_state.metrics.rows import Run, has_match_set, open_facts, open_run
+from sensor_state.metrics.rows import Run, has_match_set, open_facts, open_run, outside_shared
 from sensor_state.questions import ask, stats
 from sensor_state.store import catalog_entries, open_existing
 
@@ -82,6 +82,14 @@ def _plain(v: Any) -> Any:
 def _msg(messages: list[dict[str, str]], level: str, text: str) -> None:
     if not any(m["text"] == text for m in messages):
         messages.append({"level": level, "text": text})
+
+
+def _drop_outside(rows: nb.Rows, keys: set[str]) -> tuple[nb.Rows, int]:
+    """Without the boxes that have no label and lie outside what both runs support (``rows.outside_shared``), and how many were left out."""
+    if not keys:
+        return rows, 0
+    gone = rows.is_box & ~rows.is_label & np.isin(rows.prediction_key.astype(str), np.array(sorted(keys), dtype=str))
+    return rows.take(~gone), int(gone.sum())
 
 
 def _keep(rows: nb.Rows, frames: set[str] | None) -> nb.Rows:
@@ -509,7 +517,10 @@ def _compute(store: str, *, names: Sequence[str] = (), where: Sequence[str] = ()
                                       f"frames count. Recordings only in A: {len(only_a)}, only in B: {len(only_b)}")
     spec = first.limit_spec()
     pers: list[dict[float, nb.Rows]] = []
-    for r in opened:
+    # boxes outside what both models support are no false boxes of the wider one (the labels there are not supported by the narrower one)
+    outside = outside_shared(opened) if len(opened) == 2 else [set(), set()]
+    left_out = [0, 0]
+    for ri, r in enumerate(opened):
         per: dict[float, nb.Rows] = {}
         for d in ([args["distance"]] if any_class else sorted({*nb.AP_DISTANCES, args["distance"]})):
             rule = r.rule_for(d, any_class)
@@ -519,8 +530,13 @@ def _compute(store: str, *, names: Sequence[str] = (), where: Sequence[str] = ()
                     raise UsageError(f"this match set has no rule with {d:g} m" + (" and any class" if any_class else "")
                                      + f" (distances it has: {have}); to get it: {match_command(store, r)}")
                 continue
-            per[d] = _keep(r.fetch_rows(rule, rec_index, score, cut, args["bands"], spec), frames_keep)
+            per[d], gone = _drop_outside(_keep(r.fetch_rows(rule, rec_index, score, cut, args["bands"], spec), frames_keep), outside[ri])
+            if d == args["distance"]:
+                left_out[ri] = gone
         pers.append(per)
+    if any(left_out):
+        _msg(messages, "note", f"boxes outside the range or the classes both models support are no false boxes: {left_out[0]} of A and {left_out[1]} of B "
+                               "were left out (the other model could not have found anything there)")
     common: dict[str, Any] = {}
     if len(opened) == 2:  # only labels both runs support
         sets = [set(p[args["distance"]].object_key[p[args["distance"]].is_label].tolist()) for p in pers]

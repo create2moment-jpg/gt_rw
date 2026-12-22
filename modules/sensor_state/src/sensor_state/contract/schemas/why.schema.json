@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["schema_version", "kind", "store", "runs", "selection", "settings", "answers", "catalogue", "areas", "coarse", "compare", "list", "messages", "seconds"],
+  "properties": {
+    "schema_version": {"const": "1"},
+    "kind": {"const": "why"},
+    "store": {"type": "string"},
+    "runs": {"type": "array", "items": {"type": "object", "required": ["index", "run_name", "run_id", "match_set_id", "dataset_version", "recordings"]}},
+    "selection": {"type": "object", "required": ["kind", "parts"]},
+    "settings": {"type": "object", "required": ["score", "distance_m", "label_kind", "kind", "limits", "classes"]},
+    "answers": {"type": "array", "items": {"type": "object", "required": ["run", "run_name", "label_kind", "misses", "false"],
+      "properties": {
+        "misses": {"type": ["object", "null"], "required": ["total", "unknown", "causes", "areas", "groups", "classes"],
+          "properties": {"causes": {"type": "array", "items": {"type": "object", "required": ["id", "step", "title", "area", "coarse", "n", "share", "recordings", "share_all_same_class", "ratio", "next", "examples"]}}}},
+        "false": {"type": ["object", "null"], "required": ["total", "unknown", "causes", "areas", "classes"],
+          "properties": {"causes": {"type": "array", "items": {"type": "object", "required": ["id", "step", "title", "area", "n", "share", "recordings", "share_all_same_class", "ratio", "next", "examples"]}}}}}}},
+    "catalogue": {"type": "array", "items": {"type": "object", "required": ["id", "kind", "step", "title", "area", "coarse", "rule", "next"]}},
+    "areas": {"type": "object"},
+    "coarse": {"type": "object"},
+    "compare": {"type": ["object", "null"], "properties": {"misses": {"type": ["object", "null"]}, "false": {"type": ["object", "null"]}}},
+    "list": {"type": ["object", "null"], "required": ["id", "kind", "total", "truncated", "rows"]},
+    "messages": {"type": "array", "items": {"type": "object", "required": ["level", "text"]}},
+    "seconds": {"type": "number"}
+  }
+}

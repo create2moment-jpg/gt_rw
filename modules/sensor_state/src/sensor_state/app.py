@@ -61,7 +61,7 @@ from sensor_state.store.validate import validate_store
 
 Progress = Callable[[dict[str, Any]], None]
 COMMANDS = ("add-run", "ask", "capabilities", "build", "combine", "compact", "config", "doctor", "export", "gc", "list", "match", "metrics", "schema", "trial",
-            "validate", "views", "weakspots")
+            "validate", "views", "weakspots", "why")
 
 
 def _guard(command: str) -> Callable[[Callable[..., Result]], Callable[..., Result]]:
@@ -784,6 +784,19 @@ def weakspots(*, store: str, runs: Sequence[str] = (), kind: str = "both", top: 
     result = ws.compute(store, runs=runs, kind=kind, top=top, min_labels=min_labels, min_recordings=min_recordings, score=score, distance=distance,
                         label_kind=label_kind, bands_file=bands_file)
     return Result("weakspots", 0, result, [])
+
+
+@_guard("why")
+def why(*, store: str, names: Sequence[str] = (), where: Sequence[str] = (), files: Sequence[str] = (), filters_dirs: Sequence[str] = (), runs: Sequence[str] = (),
+        kind: str = "both", score: float | None = None, distance: float = 2.0, label_kind: str | None = None, limits_file: str | None = None,
+        list_id: str | None = None, by_class: bool = False, slices_file: str | None = None) -> Result:
+    """Why objects of a selection were missed and why boxes are false: every one counted once, in the step where it was lost (label, sensor,
+    model, tracking). The result is the answer of :func:`sensor_state.metrics.why.compute` (schema ``why``)."""
+    from sensor_state.metrics import why as why_mod
+
+    result = why_mod.compute(store, names=names, where=where, files=files, filters_dirs=filters_dirs, runs=runs, kind=kind, score=score, distance=distance,
+                             label_kind=label_kind, limits_file=limits_file, list_id=list_id, by_class=by_class, slices_file=slices_file)
+    return Result("why", 0, result, [])
 
 
 @_guard("trial")

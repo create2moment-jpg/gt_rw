@@ -277,6 +277,27 @@ def band_names(distance: np.ndarray, bands: Sequence[float]) -> np.ndarray:
     return np.asarray([label if o else names[i] for o, i in zip(outside.tolist(), idx.tolist(), strict=True)], dtype=object)
 
 
+def outside_shared(runs: Sequence[Run]) -> list[set[str]]:
+    """Two runs are compared on what BOTH models support: the labels (a label outside the range or class list of a model is ``not_supported`` for it) and
+    the boxes. A model with a wider range, or more classes, delivers boxes where the other cannot: without a label there they would count as false boxes
+    for the wider model only. Returns, per run, the keys of the boxes outside the shared range or the shared classes (a limit that one run does not
+    know is taken from the other; neither knows: no limit)."""
+    lims = [dict(r.run.get("limits") or {}) for r in runs]
+    conds: list[str] = []
+    for name, col, op, pick in (("range_x_min_m", "x_m", "<", max), ("range_x_max_m", "x_m", ">", min), ("range_y_min_m", "y_m", "<", max), ("range_y_max_m", "y_m", ">", min)):
+        known = [float(x[name]) for x in lims if x.get(name) is not None]
+        if known:
+            conds.append(f"{col} {op} {pick(known)!r}")
+    lists = [set(map(str, x["classes"])) for x in lims if x.get("classes") is not None]
+    if lists:
+        shared = set.intersection(*lists)
+        conds.append("class NOT IN (" + ", ".join("'" + c.replace("'", "''") + "'" for c in sorted(shared)) + ")" if shared else "TRUE")
+    if not conds:
+        return [set() for _ in runs]
+    sql = "SELECT prediction_key FROM box_v WHERE " + " OR ".join(f"({c})" for c in conds)
+    return [{str(k[0]) for k in r.con.execute(sql).fetchall()} for r in runs]
+
+
 def make_run(con: duckdb.DuckDBPyConnection, *, index: int, store: str, match_set_id: str, run_id: str, run_name: str, dataset_version: str,
              match: Mapping[str, Any], run: Mapping[str, Any], lock_folder: str | None, notes: Sequence[str] = ()) -> Run:
     """A :class:`Run` over a connection that already has the tables of the store (``objects``, ``frame``, ``recording``,
