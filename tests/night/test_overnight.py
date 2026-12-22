@@ -116,3 +116,31 @@ def test_complete_recordings_are_not_run_twice(tmp_path):
     line = next(ln for ln in (Path(str(tmp_path / "store with space") + ".night") / "summary.txt").read_text(encoding="utf-8").splitlines()
                 if ln.startswith("RECORDINGS"))
     assert "2 complete" in line, line
+
+
+def test_a_second_model_goes_into_the_same_store_and_finished_recordings_are_kept(tmp_path):
+    big = {"NIGHT_BATCH": "2", "NIGHT_CHUNK": "2"}
+    assert drive(tmp_path, **big).returncode in (0, 1)
+    b = tmp_path / "b.ckpt"
+    b.write_bytes(b"another checkpoint")
+    # the same run name with another checkpoint must not look finished
+    r = drive(tmp_path, NIGHT_CHECKPOINT=str(b), **big)
+    assert r.returncode == 2 and "NIGHT_RUN_NAME" in r.stdout and "ckpts" in r.stdout, r.stdout
+    r = drive(tmp_path, NIGHT_CHECKPOINT=str(b), NIGHT_RUN_NAME="model_b", **big)
+    assert r.returncode in (0, 1) and "done in" in r.stdout, r.stdout + r.stderr
+    store = tmp_path / "store with space"
+    runs = [json.loads(p.read_text(encoding="utf-8")) for p in store.glob("runs/*/manifest.json")]
+    assert {m["run_name"] for m in runs} == {"night", "model_b"} and len({m["checkpoint_sha256"] for m in runs}) == 2
+    assert (store / "export" / "metrics.csv").is_file() and (store / "export" / "model_b" / "metrics.csv").is_file()
+    # the same model again under a third name and with another batch: nothing is evaluated, the results stay
+    r = drive(tmp_path, NIGHT_CHECKPOINT=str(b), NIGHT_RUN_NAME="again", NIGHT_BATCH="1", NIGHT_CHUNK="1")
+    assert r.returncode in (0, 1) and "2 of 2 recordings have results" in r.stdout and "done in" not in r.stdout, r.stdout + r.stderr
+    assert len(list(store.glob("runs/*/manifest.json"))) == len(runs)
+    assert "matching was already done" in r.stdout and "WARNING" not in r.stdout, r.stdout
+    assert "2 recordings were already in the store" in (tmp_path / "store with space.night_again" / "summary.txt").read_text(encoding="utf-8")
+
+
+def test_a_rehearsal_with_another_batch_starts_clean(tmp_path):
+    assert drive(tmp_path, "--rehearse").returncode in (0, 1)
+    r = drive(tmp_path, "--rehearse", NIGHT_BATCH="2")
+    assert r.returncode in (0, 1) and "starts clean" in r.stdout and "done in" in r.stdout, r.stdout + r.stderr

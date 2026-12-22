@@ -56,3 +56,11 @@ directory (it writes `outputs/composed_config.yaml` there, never into the projec
 dataset keys, `loomy_data_config.recordings={Usage.TEST: [hashes]}` (the chunk), `batch_size_val`, `num_workers_val`, `trainer.devices=1`,
 `visualization_config.enable_writer=False`, `eval_config.eval_run_info_databricks_sync=False`, `eval_config.enable_databricks_views=False`, and
 the saver (`prediction_saver_callback_config.enabled/confidence_threshold/dump_dir`). Extra overrides: `NIGHT_OVERRIDES="key=value;key=value"`.
+
+## A second model on another night
+Keep `NIGHT_STORE`, change `NIGHT_CHECKPOINT` and give the run a new name: `export NIGHT_RUN_NAME="model_b"`. Both models then lie in one store and can be
+compared. State and logs: `<NIGHT_STORE>.night_model_b`, tables: `<NIGHT_STORE>/export/model_b`. With the same name the night stops and says so.
+The facts are not computed again.
+
+More recordings of the same model later: also a new run name. Recordings with stored results of the same checkpoint, config and box limit are kept and not
+evaluated again. Another batch size alone changes nothing in the store; try batch sizes with `--rehearse`, which starts clean when a setting changes.

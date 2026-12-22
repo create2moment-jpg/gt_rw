@@ -141,8 +141,9 @@ def settings_from_env(rehearse: bool) -> Settings:
         s.checkpoints.append((_slug(s.run_name), one))
     base = Path(s.store) if s.store else Path("night_store")
     suffix = "_rehearsal" if rehearse else ""
-    s.store = str(base) + suffix
-    s.work = _env("NIGHT_WORK") or (str(base) + ".night")
+    named = "" if s.run_name == Settings.run_name else "_" + _slug(s.run_name)  # every run name has its own work folder; the store is shared
+    s.store = str(base) + (named + suffix if rehearse else "")
+    s.work = _env("NIGHT_WORK") or (str(base) + ".night" + named)
     s.work = s.work + suffix
     return s
 
@@ -554,6 +555,35 @@ def run_check(n: Night) -> tuple[list[str], list[str]]:
 
 
 # ------------------------------------------------------------------------------------------------ the steps
+def stored_results(s: Settings, sha: str) -> tuple[set[str], str]:
+    """Recordings the store already holds for this model (checkpoint, config, box limit) and its newest run ("" = none).
+    ``add-run`` refuses a second, different result of the same recording and model, so these are kept and not evaluated again."""
+    recs: set[str] = set()
+    newest = ("", "")
+    for f in Path(s.store).glob("runs/*/manifest.json"):
+        try:
+            m = json.loads(f.read_text(encoding="utf-8"))
+            if (m.get("checkpoint_sha256"), m.get("config_name"), int((m.get("limits") or {}).get("max_boxes") or 0)) != (sha, s.config, int(s.max_boxes)):
+                continue
+            recs |= set(m["files"]["prediction"]["recordings"])
+            newest = max(newest, (str(m.get("created_utc", "")), str(m["run_id"])))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return recs, newest[1]
+
+
+def clear_rehearsal(n: Night) -> None:
+    """A rehearsal with other settings (batch, checkpoint) starts clean. Only folders this driver made itself are removed."""
+    work, store = Path(n.s.work), Path(n.s.store)
+    if not (n.s.rehearse and work.name.endswith("_rehearsal") and store.name.endswith("_rehearsal") and n.state.get("sig")):
+        return
+    if (store / "store.json").is_file() and not store.is_symlink():
+        shutil.rmtree(store)
+    for sub in ("chunks", "logs"):
+        shutil.rmtree(work / sub, ignore_errors=True)
+    n.state = {}
+
+
 def plan_chunks(hashes: list[str], batch: int, chunk: int) -> list[list[str]]:
     size = max(batch, round(chunk / batch) * batch) if chunk > 0 else batch * 5
     out = [hashes[i:i + size] for i in range(0, len(hashes), size)]
@@ -650,6 +680,10 @@ def finish_model(n: Night, mdl: dict[str, Any], multi: bool) -> dict[str, Any]:
         info["match"] = "failed"
         return info
     r = doc.get("result", {})
+    if r.get("status") == "nothing_to_do":  # a resume, or a model whose results were all kept: the match set is there, no counts are given
+        info["match"] = "was already done"
+        n.say(f"{mdl['run_name']}: matching was already done")
+        return info
     linked, unlinked = int(r.get("frames_linked", 0)), int(r.get("frames_not_linked", 0))
     info.update(frames_linked=linked, frames_not_linked=unlinked, labelled_not_evaluated=r.get("labelled_frames_not_evaluated"),
                 recordings_without_predictions=r.get("dataset_recordings_without_predictions"))
@@ -669,7 +703,7 @@ def compact_and_export(n: Night, models: list[dict[str, Any]]) -> dict[str, Any]
         n.say("compact failed (the store works without it)", warn=True)
     export_root = Path(s.store) / "export"
     for mdl in models:
-        target = export_root / mdl["run_name"] if len(models) > 1 else export_root
+        target = export_root / mdl["run_name"] if len(models) > 1 or s.run_name != Settings.run_name else export_root
         args = ["export", "--store", s.store, "--out", str(target), "--filters", s.queries]
         if mdl.get("run_id"):
             args += ["--run", mdl["run_id"]]
@@ -711,6 +745,8 @@ def write_summary(n: Night, extra: dict[str, Any]) -> None:
     lines = [f"overnight summary ({'rehearsal' if n.s.rehearse else 'night'})  elapsed {fmt_s(time.time() - n.t0)}",
              f"chunks: {len(done)} done, {len(bad)} not done of {len(chunks)}",
              f"frames evaluated: {sum(c.get('frames', 0) for c in chunks.values())}, boxes: {sum(c.get('boxes', 0) for c in chunks.values())}"]
+    lines += [f"{name}: {len(kept)} recordings were already in the store for this checkpoint and were kept, not evaluated again"
+              for name, kept in st.get("kept", {}).items() if kept]
     for k, v in sorted(bad.items()):
         lines.append(f"  NOT DONE {k}: {v['status']} (exit {v.get('exit')}, {v.get('reason') or 'no reason'}), missing "
                      f"{len(v.get('missing', []))} of {v.get('recordings')} recordings; log: chunks/{k}/log.txt")
@@ -750,12 +786,16 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
     if s.rehearse:
         hashes = hashes[:max(2, s.batch)]
     n.load()
+    shas = {name: sha256_file(path) for name, path in s.checkpoints}
     sig = {"data": s.data, "config": s.config, "hashes": hashlib.sha256("\n".join(hashes).encode()).hexdigest(), "batch": s.batch,
-           "chunk": s.chunk, "split": s.split, "version": s.dataset_version, "ckpts": [c[0] for c in s.checkpoints]}
+           "chunk": s.chunk, "split": s.split, "version": s.dataset_version, "ckpts": [[name, shas[name]] for name, _path in s.checkpoints]}
+    if s.rehearse and n.state.get("sig") and n.state["sig"] != sig:
+        n.say("the settings changed since the last rehearsal: it starts clean")
+        clear_rehearsal(n)
     if n.state.get("sig") and n.state["sig"] != sig:
         diff = [k for k in sig if n.state["sig"].get(k) != sig[k]]
-        n.say(f"the work folder {n.work} belongs to another setting ({', '.join(diff)} differ). Use another NIGHT_STORE or "
-              "NIGHT_RUN_NAME, or delete that folder and the store to start again", warn=True)
+        n.say(f"the work folder {n.work} belongs to another setting ({', '.join(diff)} differ from its first start). Give this run its own "
+              "NIGHT_RUN_NAME and keep NIGHT_STORE: the models then lie side by side, and what a model has already finished is not evaluated again", warn=True)
         return 2
     n.state.setdefault("sig", sig)
     n.state["n_recordings"] = len(hashes)
@@ -766,6 +806,17 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
     if args.export:
         compact_and_export(n, list(n.state["models"].values()))
         return 0
+    if "kept" not in n.state:  # decided once, at the first start: a resume must see the same plan
+        n.state["kept"] = {}
+        for name, _path in s.checkpoints:
+            have, run_id = stored_results(s, shas[name])
+            n.state["kept"][name] = sorted(have & set(hashes))
+            if have:
+                n.state["models"][name] = {"run_name": f"{s.run_name}_{name}" if len(s.checkpoints) > 1 else s.run_name, "name": name, "run_id": run_id}
+        n.save()
+    for name, kept in n.state["kept"].items():
+        if kept:
+            n.say(f"{name}: {len(kept)} of {len(hashes)} recordings have results of this checkpoint in the store; they are kept, not evaluated again")
     n.say(f"plan: {len(hashes)} recordings, {len(plan)} chunk(s) of about {len(plan[0])} per model, batch {s.batch}, "
           f"{len(s.checkpoints)} model(s), facts {'parallel' if s.parallel else 'first'}")
 
@@ -792,12 +843,12 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
     if STOP.is_set():
         return stopped(n)
 
-    shas = {name: sha256_file(path) for name, path in s.checkpoints}
     for name, _path in s.checkpoints:
         n.state["models"].setdefault(name, {"run_name": f"{s.run_name}_{name}" if len(s.checkpoints) > 1 else s.run_name, "name": name})
     jobs: list[tuple[int, str, str, str, list[str]]] = []
     for mi, (name, path) in enumerate(s.checkpoints):
-        for ci, hs in enumerate(plan):
+        kept_now = set(n.state["kept"].get(name, []))
+        for ci, hs in enumerate(plan_chunks([h for h in hashes if h not in kept_now], s.batch, s.chunk)):
             jobs.append((mi, name, path, f"{name}_c{ci:03d}", hs))
 
     def facts_ready() -> bool:
