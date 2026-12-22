@@ -18,6 +18,7 @@ import { DISTANCES, andText, atDistance, count, fileName, findQueries, forKind, 
 import { resultCards, selectCard } from './metrics_result.js';
 import { ResultList } from './metrics_list.js';
 import { injectMetricsStyles } from './metrics_style.js';
+import { createWeakPanel } from './metrics_weak.js';
 
 const HIDE = new Set(['frame_key', 'object_key', 'track_key', 'key_source', 'label_set', 'track_label_set', 'meta_json', 'frame_clock', 'start_ns', 'frame_time_ns', 'track_first_ns', 'track_last_ns',
   'hidden_by_object_key', 'track_track_id', 'track_class', 'kind']);
@@ -30,7 +31,7 @@ export function createMetricsView(host, ctx) {
   document.documentElement.toggleAttribute('data-metrics-view', true);
   const tab = ctx.tabState('cohorts');
   /** What the user chose; it survives a change of tab. */
-  const st = (tab.metrics = Object.assign({ text: '', name: '', a: '', b: '', score: null, distance: 2, any: false, by: 'class', kind: '', side: 'queries', list: '', why: '', run: 'a', page: 0, sort: ['', 1], seen: '' }, tab.metrics));
+  const st = (tab.metrics = Object.assign({ text: '', name: '', a: '', b: '', score: null, distance: 2, any: false, by: 'class', kind: '', mode: 'weak', side: 'queries', list: '', why: '', run: 'a', page: 0, sort: ['', 1], seen: '' }, tab.metrics));
   const api = new SensorStateApi(ctx.client.base || '');
   const life = new AbortController();
   const me = `tab_${Math.random().toString(36).slice(2, 12)}`;
@@ -44,6 +45,8 @@ export function createMetricsView(host, ctx) {
   /** @type {{out: any, base: string} | null} the newest answer */ let last = null;
   /** @type {{message: string, steps: import('./metrics_logic.js').Step[]} | null} */ let refused = null;
   /** @type {any} state of a matching */ let job = null;
+  /** @type {ReturnType<typeof createWeakPanel> | null} */ let weak = null;
+  const modes = h('div', { class: 'mx-row' }), queryBox = h('div', { class: 'mx-main' });
   let seq = 0, busy = false, asking = '', find = '', saving = false, factsFailed = '';
   /** @type {AbortController | null} */ let ctl = null;
 
@@ -84,13 +87,34 @@ export function createMetricsView(host, ctx) {
     if (!ids.includes(st.b) || st.b === st.a) st.b = '';
     if (kinds.length > 1 ? !kinds.includes(st.kind) : st.kind) st.kind = kinds.length > 1 ? kinds[0] : '';
     sql.value = st.text;
-    clear(main).append(h('section', { class: 'mx-card' }, purpose, sql, values, h('div', { style: 'height:8px' }), bar, saveHost, knobs), progress, jobHost, result);
+    clear(queryBox).append(h('section', { class: 'mx-card' }, purpose, sql, values, h('div', { style: 'height:8px' }), bar, saveHost, knobs), progress, jobHost, result);
+    if (weak) weak.unmount();
+    weak = createWeakPanel({ api, st, sets: () => have.match_sets, life: life.signal, me: `${me}_weak`, kinds: () => kinds, openPlayer: open, restart: start,
+      openQuery: ({ text, list: what, run: of }) => { st.mode = 'query'; st.list = what; st.why = ''; st.run = of; toList = true; drawMode(); setText(text); } });
+    clear(main).append(modes, queryBox, weak.el);
     clear(host).append(h('div', { class: 'mx' }, side, main));
     drawSide();
     drawPurpose();
     drawBar();
     drawKnobs();
-    run();
+    drawMode();
+    if (st.mode === 'query') run(); else weak.load();
+  }
+
+  /** Weak spots or a query of your own: the two views of the same runs. */
+  function drawMode() {
+    queryBox.hidden = st.mode !== 'query';
+    if (weak) weak.el.hidden = st.mode !== 'weak';
+    clear(modes).append(segmented([{ value: 'weak', label: 'Weak spots', title: 'The situations that cost the most, without writing a query' }, { value: 'query', label: 'Query', title: 'Metrics for any condition you write' }],
+      st.mode, (v) => showMode(v), 'View'));
+  }
+
+  /** @param {string} mode */
+  function showMode(mode) {
+    if (mode === st.mode) return;
+    st.mode = mode;
+    drawMode();
+    if (mode === 'weak') { if (weak) weak.load(); } else if (!last) run();
   }
 
   /** The feature is off, or the store is not there: the same form as in the player. */
@@ -183,6 +207,7 @@ export function createMetricsView(host, ctx) {
 
   /** @param {any} q */
   function choose(q) {
+    if (st.mode !== 'query') { st.mode = 'query'; drawMode(); }
     st.by = q.by === 'distance' || q.by === 'class' ? q.by : st.by;
     st.list = st.why = '';
     setText(q.text, q.name);
@@ -421,6 +446,7 @@ export function createMetricsView(host, ctx) {
       life.abort();
       document.documentElement.toggleAttribute('data-metrics-view', false);
       if (busy) stop();
+      if (weak) weak.unmount();
       seq++;
       list.stop();
     },

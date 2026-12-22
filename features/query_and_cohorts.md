@@ -129,7 +129,7 @@ extraction, matching, evaluation, enrichment and analysis do not know which one 
 
 ## Related
 - [sensor_state.md](sensor_state.md) (the store and the player), `commands/queries/README.md` (query files), `feature_development/sensor_state_evaluation_platform/design/METRICS.md` (formulas)
-- Code of the sensor state source: `frontend/js/tabs/ext/metrics_{view,result,list,charts,logic,style}.js`, `backend/gtdebug_backend/sensor_state_view/{metrics,metrics_run,metrics_cli,metrics_text,query_files,results}.py`; tests `tests/backend/test_sensor_state_metrics.py`, `tests/frontend/test_metrics.js`
+- Code of the sensor state source: `frontend/js/tabs/ext/metrics_{view,result,list,charts,logic,style,weak,weak_logic}.js`, `backend/gtdebug_backend/sensor_state_view/{metrics,metrics_run,metrics_cli,metrics_text,metrics_weak,query_files,results}.py`; tests `tests/backend/test_sensor_state_metrics.py`, `tests/frontend/test_metrics.js`, `tests/backend/test_sensor_state_weakspots.py`, `tests/frontend/test_metrics_weak.js`; the first view of the sensor state source is **Weak spots** (`sensor_state weakspots`): the situations that cost the most, confirmed on a second half of the recordings, a click opens the condition in the query view with its list
 - `schemas/evidence_v1.md` (tables, columns, units, versions), `backend/gtdebug_backend/evidence/` (code), `backend/gtdebug_backend/ext/evidence.py` (routes)
 - `docs/research/briefs/sensor_state_evaluation_platform_prompt.md`, `docs/architecture/EVIDENCE_PLATFORM_DESIGN.md` §3
 - `docs/ground_truth/deep_dives/DD-07_evaluation_pipeline.md` (metric definitions mirrored)

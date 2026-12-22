@@ -185,6 +185,10 @@ class Metrics:
     def _start(self, q: Request, key: tuple, args: list[str], timeout: float) -> Any:
         return self._runner.run(q.client, CLI.command(CLI.METRICS, *args), timeout, done=lambda: self._cache.get(key))
 
+    def weakspots(self, doc: dict[str, Any]) -> dict[str, Any]:
+        from . import metrics_weak
+        return metrics_weak.run(self, doc)
+
     def cancel(self, doc: dict[str, Any]) -> dict[str, Any]:
         return {"cancelled": self._runner.cancel(client_of(doc))}
 

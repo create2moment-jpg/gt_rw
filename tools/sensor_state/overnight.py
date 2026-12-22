@@ -679,7 +679,28 @@ def compact_and_export(n: Night, models: list[dict[str, Any]]) -> dict[str, Any]
             n.say(f"export of {mdl['run_name']} failed (exit {rc}); redo it with: sh commands/63_overnight.sh --export", warn=True)
         elif rc == 1:
             n.say(f"export of {mdl['run_name']}: some queries failed (see metrics.csv column error)", warn=True)
+        if mdl.get("run_id"):
+            n.status("weak spots")
+            rc, doc = n.ss(f"weakspots_{mdl['run_name']}", ["weakspots", "--store", s.store, "--run", mdl["run_id"]])
+            if doc is None or rc != 0:
+                n.say(f"weak spots of {mdl['run_name']} failed (exit {rc}); the rest is not affected", warn=True)
+            else:
+                write_weakspots(target / "weakspots.txt", doc.get("result", {}))
     return out
+
+
+def write_weakspots(path: Path, res: dict[str, Any]) -> None:
+    """The ranked list in words; the same list with a click to the objects is in the tab Query & Cohorts, "Weak spots"."""
+    lines = ["WEAK SPOTS: situations that cost the most, compared with similar objects (cost = misses or false boxes above them)", ""]
+    for kind, head in (("misses", "MISSED OBJECTS"), ("false", "FALSE BOXES")):
+        rows = (res.get(kind) or {}).get("rows") or []
+        lines += [head] + ([] if rows else ["  nothing to list"])
+        for i, r in enumerate(rows, 1):
+            mark = {True: "confirmed", False: "not confirmed: a guess"}.get(r.get("confirmed"), "too few recordings: only a hint")
+            lines += [f"  {i:>2}. {r.get('title')}   cost +{r.get('cost')}   [{mark}]", f"      {r.get('condition')}"]
+        lines.append("")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines), encoding="utf-8")
 
 
 def write_summary(n: Night, extra: dict[str, Any]) -> None:

@@ -191,7 +191,7 @@ export async function register(base) {
       }
       throw new Error(`unexpected request ${url}`);
     });
-    const states = /** @type {Record<string, any>} */ ({ cohorts: { metrics: o.state } });
+    const states = /** @type {Record<string, any>} */ ({ cohorts: { metrics: { mode: 'query', ...o.state } } });
     /** @type {string[]} */ const went = [];
     const ctx = { client: { base: '' }, store: S.createStore({}), bus: { emit() {}, on() { return () => {}; } }, tabState: (/** @type {string} */ id) => (states[id] = states[id] || {}), navigate: (/** @type {string} */ t) => went.push(t) };
     const host = document.createElement('div');

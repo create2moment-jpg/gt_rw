@@ -24,6 +24,7 @@ process or writes a file:
   metrics/match               state of the matching;  POST {match_set_id | run_id} starts it, POST metrics/match/cancel stops it
   POST metrics/run            {text, runs: [match set, match set?], score, distance, any_class, by, list, label_kind, client} -> {answer, seconds, cached, synthetic}
   POST metrics/columns        {runs, client}: the facts a condition may use (scene | both | label)
+  POST metrics/weakspots      {runs: [match set, match set?], kind, top, label_kind, score, distance, client} -> {answer, seconds, cached, synthetic}: the weak spot finder
   POST metrics/cancel         {client}: stops the calculation of this browser tab
 """
 from __future__ import annotations
@@ -136,7 +137,7 @@ def _metrics_post(app, parts: list[str], body: bytes | None):
     if not isinstance(doc, dict):
         raise BadRequest("the request must be a JSON object")
     m = _metrics(app)
-    fn = {"run": m.run, "columns": m.columns, "cancel": m.cancel, "queries": M.save_query, "match": m.match_again,
+    fn = {"run": m.run, "columns": m.columns, "weakspots": m.weakspots, "cancel": m.cancel, "queries": M.save_query, "match": m.match_again,
           "match/cancel": lambda _doc: m.match.cancel()}.get("/".join(parts))
     if fn is None:
         raise NotFound(f"no sensor_state route POST /metrics/{'/'.join(parts)}")
