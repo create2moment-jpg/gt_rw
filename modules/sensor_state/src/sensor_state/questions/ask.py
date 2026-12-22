@@ -23,6 +23,7 @@ from sensor_state.core.errors import UsageError
 from sensor_state.questions import stats
 from sensor_state.store import open_existing, read_unit
 from sensor_state.store.compact import complete_files
+from sensor_state.store.duckdb_compat import arrow_table
 from sensor_state.store.views import view_sql
 
 DEFAULT_BANDS = (0.0, 20.0, 40.0, 60.0, 80.0, float("inf"))
@@ -108,7 +109,7 @@ def _has(con: duckdb.DuckDBPyConnection, name: str) -> bool:
 
 def _rows(con: duckdb.DuckDBPyConnection, q: Question, rule: str) -> dict[str, np.ndarray]:
     try:
-        table = con.sql(sql_text(q.sql), params={"rule": rule}).to_arrow_table()
+        table = arrow_table(con.sql(sql_text(q.sql), params={"rule": rule}))
     except duckdb.Error as exc:
         raise UsageError(f"question {q.id} ({q.name}) cannot run on this store: {str(exc).splitlines()[0]}") from exc
     return {n: np.asarray(table.column(n).to_pylist(), dtype=object) for n in table.column_names}

@@ -1,0 +1,264 @@
+"""One run (a match set) opened for ``metrics``: the locked connection, the selection tables and the rows of a rule.
+
+The selection is evaluated once on the labels and once on the boxes into two temporary tables (``sel_l``, ``sel_b``); the rows
+of every rule then join them to the ``match`` table (METRICS.md section 8: "match first, select afterwards").
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+import duckdb
+import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
+
+from sensor_state.core.errors import UsageError
+from sensor_state.metrics import numbers as nb
+from sensor_state.metrics import selection as sel
+from sensor_state.metrics.views import create_views
+from sensor_state.questions import ask
+from sensor_state.store import open_existing
+from sensor_state.store.duckdb_compat import arrow_table
+
+MATCH_RESULTS_OUT = ("not_supported", "ignored")  # rows that count nowhere
+UNKNOWN_GROUP = "(unknown)"
+NO_BOX_VALUE = "(false boxes: no value)"
+_LANE = ("CASE WHEN road_place IS NULL THEN NULL WHEN road_place = 'lane' THEN CASE WHEN lane_rel IS NULL THEN NULL "
+         "ELSE 'lane' || CAST(lane_rel AS VARCHAR) END ELSE road_place END")
+
+
+def _f(t: pa.Table, name: str) -> np.ndarray:
+    return pc.fill_null(t.column(name).cast(pa.float64()), float("nan")).to_numpy(zero_copy_only=False).astype(np.float64)
+
+
+def _s(t: pa.Table, name: str) -> np.ndarray:
+    return np.asarray(pc.fill_null(t.column(name).cast(pa.string()), "").to_pylist(), dtype=object)
+
+
+def _tri(t: pa.Table, name: str) -> np.ndarray:
+    col = t.column(name)
+    return pc.fill_null(col.cast(pa.int8()), -1).to_numpy(zero_copy_only=False).astype(np.int8)
+
+
+def _strings_or_none(t: pa.Table, name: str) -> np.ndarray:
+    return np.asarray(t.column(name).cast(pa.string()).to_pylist(), dtype=object)
+
+
+@dataclass
+class Run:
+    """A match set with its connection. Build with :func:`open_run`."""
+
+    index: int
+    store: str
+    match_set_id: str
+    run_id: str
+    run_name: str
+    dataset_version: str
+    con: duckdb.DuckDBPyConnection
+    match: Mapping[str, Any]
+    run: Mapping[str, Any]
+    views: sel.Views
+    lowest_stored: float
+    notes: list[str] = field(default_factory=list)
+    bound: list[sel.Bound] = field(default_factory=list)
+    box_defined: bool = True
+    by: str = ""
+    _frames: set[str] | None = None
+
+    # ---------------------------------------------------------------------------------------------------------- rules
+    @property
+    def rules(self) -> Mapping[str, Mapping[str, Any]]:
+        return self.match["rules"]
+
+    def rule_for(self, distance: float, any_class: bool = False) -> str | None:
+        """The rule that has this distance (and the class condition). Rules with the same distance and class condition give the
+        same pairs (one matching pass), so the first by name order with ``strict`` first is taken."""
+        names = sorted(self.rules, key=lambda n: (n != "strict", n))
+        for n in names:
+            r = self.rules[n]
+            if abs(float(r["distance_m"]) - float(distance)) < 1e-9 and bool(r["same_class"]) != any_class:
+                return n
+        return None
+
+    def distances(self) -> list[float]:
+        return sorted({float(r["distance_m"]) for r in self.rules.values() if r["same_class"]})
+
+    def release_rule(self) -> Mapping[str, Any]:
+        return self.rules.get("strict") or self.rules[sorted(self.rules)[0]]
+
+    def limit_spec(self) -> tuple[float, dict[str, float]]:
+        """The default score limit and the limit per class of the release rule (never below the lowest stored score)."""
+        r = self.release_rule()
+        base = r.get("score_min")
+        return (self.lowest_stored if base is None else float(base)), {str(k): float(v) for k, v in (r.get("by_class") or {}).items()}
+
+    # ------------------------------------------------------------------------------------------------------ selection
+    def prepare(self, bound: Sequence[sel.Bound], by: str = "") -> None:
+        """Evaluate the selection on all labels and all boxes into temporary tables."""
+        self.bound = list(bound)
+        self.box_defined = all(b.fact_kind != sel.LABEL_ONLY for b in bound)
+        self.by = by
+        who = sel.combine(bound)
+        lab_cols = self.views.columns["label_v"]
+        box_cols = self.views.columns["box_v"]
+        grp_l = f"CAST({_ident(by)} AS VARCHAR)" if by and by not in ("distance",) else "CAST(NULL AS VARCHAR)"
+        grp_b = grp_l if by in box_cols else "CAST(NULL AS VARCHAR)"
+        lane = _LANE if {"road_place", "lane_rel"} <= set(lab_cols) else "CAST(NULL AS VARCHAR)"
+        lane_b = _LANE if {"road_place", "lane_rel"} <= set(box_cols) else "CAST(NULL AS VARCHAR)"
+        self.con.execute(f"CREATE OR REPLACE TEMP TABLE sel_l AS SELECT object_key, frame_key, class, distance_m, x_m, y_m, "
+                         f"({who}) AS who, {grp_l} AS grp, {lane} AS lane FROM label_v WHERE kind = 'object'")
+        bwho = who if self.box_defined else "CAST(NULL AS BOOLEAN)"
+        self.con.execute(f"CREATE OR REPLACE TEMP TABLE sel_b AS SELECT prediction_key, frame_key, class, distance_m, x_m, y_m, score, "
+                         f"({bwho}) AS who, {grp_b} AS grp, {lane_b} AS lane FROM box_v")
+
+    # --------------------------------------------------------------------------------------------------------- frames
+    def evaluated_frames(self) -> set[str]:
+        if self._frames is None:
+            self._frames = {r[0] for r in self.con.execute("SELECT frame_key FROM run_frame WHERE link_status = 'ok'").fetchall()}
+        return self._frames
+
+    def recordings(self) -> list[str]:
+        return sorted(r[0] for r in self.con.execute("SELECT DISTINCT recording_key FROM run_frame").fetchall())
+
+    def count_frames(self, scene: Sequence[sel.Bound], frames: set[str] | None = None) -> dict[str | None, int]:
+        """Evaluated frames where every scene part is true, per label kind (None = the kinds of recordings that give none)."""
+        cond = sel.combine(scene) if scene else "TRUE"
+        self.con.execute("CREATE OR REPLACE TEMP TABLE keep_frames(frame_key VARCHAR)")
+        if frames is not None:
+            self.con.executemany("INSERT INTO keep_frames VALUES (?)", [[k] for k in sorted(frames)])
+        restrict = "AND f.frame_key IN (SELECT frame_key FROM keep_frames)" if frames is not None else ""
+        rows = self.con.execute(f"SELECT f.label_kind, count(*) FROM frame_v f WHERE f.frame_key IN "
+                                f"(SELECT frame_key FROM run_frame WHERE link_status = 'ok') AND ({cond}) IS TRUE {restrict} "
+                                "GROUP BY f.label_kind").fetchall()
+        return {r[0]: int(r[1]) for r in rows}
+
+    def scene_status(self, scene: Sequence[sel.Bound]) -> list[dict[str, Any]]:
+        """For each scene part: how many recordings of the run have frames where it is true, false, unknown."""
+        out = []
+        for b in scene:
+            cond = f"({b.part.text}\n)"
+            r = self.con.execute(
+                "SELECT count(DISTINCT recording_key), "
+                f"count(DISTINCT recording_key) FILTER (WHERE {cond} IS TRUE), "
+                f"count(DISTINCT recording_key) FILTER (WHERE {cond} IS NULL), count(*) FILTER (WHERE {cond} IS TRUE), "
+                f"count(*) FILTER (WHERE {cond} IS FALSE), count(*) FILTER (WHERE {cond} IS NULL) "
+                "FROM frame_v WHERE frame_key IN (SELECT frame_key FROM run_frame WHERE link_status = 'ok')").fetchone()
+            assert r is not None
+            out.append({"part": b.part.label, "recordings": int(r[0]), "recordings_true": int(r[1]), "recordings_unknown": int(r[2]),
+                        "frames_true": int(r[3]), "frames_false": int(r[4]), "frames_unknown": int(r[5])})
+        return out
+
+    def frame_info(self, frame_keys: Sequence[str]) -> dict[str, tuple[int | None, int | None]]:
+        if not frame_keys:
+            return {}
+        self.con.execute("CREATE OR REPLACE TEMP TABLE want_frames(frame_key VARCHAR)")
+        self.con.executemany("INSERT INTO want_frames VALUES (?)", [[k] for k in sorted(set(frame_keys))])
+        r = self.con.execute("SELECT frame_key, frame_index, frame_time_ns FROM frame WHERE frame_key IN (SELECT frame_key FROM want_frames)").fetchall()
+        return {a: (b, c) for a, b, c in r}
+
+    # ----------------------------------------------------------------------------------------------------------- rows
+    def fetch_rows(self, rule_id: str, rec_index: Mapping[str, int], limit: float | None, cut: float,
+                   bands: Sequence[float] = ask.DEFAULT_BANDS, spec: tuple[float, Mapping[str, float]] | None = None) -> nb.Rows:
+        """The rows of one rule with the selection joined. ``limit``: one score limit for everything, or None for the limit
+        of the release rule by class (or ``spec``: a default and a limit per class, e.g. of the other run). ``cut``: boxes under it are dropped (see :func:`numbers.apply_cut`)."""
+        t = arrow_table(self.con.sql(
+            "SELECT m.recording_key, m.frame_key, m.object_key, m.prediction_key, m.score, m.x_error_m, m.y_error_m, m.yaw_error_deg, "
+            "m.vx_error_m_s, m.vy_error_m_s, l.class AS lclass, l.distance_m AS ldist, l.who AS lwho, l.grp AS lgrp, l.lane AS llane, "
+            "b.class AS bclass, b.distance_m AS bdist, b.who AS bwho, b.grp AS bgrp, b.lane AS blane, r.label_kind "
+            "FROM match m LEFT JOIN sel_l l ON l.object_key = m.object_key LEFT JOIN sel_b b ON b.prediction_key = m.prediction_key "
+            "LEFT JOIN recording r ON r.recording_key = m.recording_key "
+            "WHERE m.rule_id = ? AND m.result NOT IN ('not_supported', 'ignored') AND (m.object_key IS NULL OR l.object_key IS NOT NULL) "
+            "ORDER BY m.recording_key, m.frame_key, m.object_key, m.prediction_key", params=[rule_id]))
+        n = t.num_rows
+        okey, pkey = _s(t, "object_key"), _s(t, "prediction_key")
+        is_label, is_box = okey != "", pkey != ""
+        lwho, bwho = _tri(t, "lwho"), _tri(t, "bwho")
+        label_in = np.where(is_label, lwho, nb.OUT).astype(np.int8)
+        box_in = np.where(is_box, bwho, nb.OUT).astype(np.int8)
+        cls = np.where(is_label, _strings_or_none(t, "lclass"), _strings_or_none(t, "bclass")).astype(object)
+        dist = np.where(is_label, _f(t, "ldist"), _f(t, "bdist"))
+        if self.by == "distance":
+            group = band_names(dist, bands)
+        elif self.by:
+            lg, bg = _s(t, "lgrp"), _s(t, "bgrp")
+            has_box_by = self.by in self.views.columns["box_v"]
+            group = np.where(is_label, np.where(lg == "", UNKNOWN_GROUP, lg), np.where(bg == "", UNKNOWN_GROUP if has_box_by else NO_BOX_VALUE, bg)).astype(object)
+        else:
+            group = np.full(n, "", dtype=object)
+        rec = np.asarray([rec_index[k] for k in _s(t, "recording_key").tolist()], dtype=np.int64)
+        rows = nb.Rows(
+            recording=rec, frame_key=_s(t, "frame_key"), object_key=okey, prediction_key=pkey, is_label=is_label, is_box=is_box,
+            score=_f(t, "score"), label_in=label_in, box_in=box_in, cls=cls, distance=dist, group=group,
+            label_kind=_strings_or_none(t, "label_kind"),
+            label_lane=nb.blank(_strings_or_none(t, "llane"), ~is_label),
+            box_lane=nb.blank(_strings_or_none(t, "blane"), ~is_box),
+            pos_err=np.hypot(_f(t, "x_error_m"), _f(t, "y_error_m")), yaw_err=np.abs(_f(t, "yaw_error_deg")),
+            vel_err=np.hypot(_f(t, "vx_error_m_s"), _f(t, "vy_error_m_s")), limit=np.zeros(n),
+            near_class=np.zeros(n, dtype=bool), near_pos=np.zeros(n, dtype=bool))
+        rows = nb.apply_cut(rows, cut)
+        if limit is not None:
+            lim = np.full(rows.n, float(limit))
+        else:
+            default, by_class = spec or self.limit_spec()
+            lim = nb.limit_for(rows.cls, default, by_class, cut)
+        rows = rows.replace(limit=np.maximum(lim, cut) if rows.n else lim)
+        return rows.replace(**self._near(rule_id, rows, cut))
+
+    def _near(self, rule_id: str, rows: nb.Rows, cut: float) -> dict[str, np.ndarray]:
+        """Why-missed helper: for each label inside, is there a box of another class within 2 m, of its class within 4 m."""
+        flags = {k: np.zeros(rows.n, dtype=bool) for k in ("near_class", "near_pos")}
+        need = rows.is_label & (rows.label_in == nb.IN) & ~rows.is_box
+        if not need.any():
+            return flags
+        r = self.con.execute(
+            f"SELECT l.object_key, bool_or(b.class <> l.class AND sqrt((b.x_m - l.x_m)^2 + (b.y_m - l.y_m)^2) <= {nb.WHY_CLASS_M}), "
+            f"bool_or(b.class = l.class AND sqrt((b.x_m - l.x_m)^2 + (b.y_m - l.y_m)^2) <= {nb.WHY_POSITION_M}) "
+            "FROM match m JOIN sel_l l ON l.object_key = m.object_key JOIN sel_b b ON b.frame_key = l.frame_key "
+            "WHERE m.rule_id = ? AND l.who IS TRUE AND b.score >= ? GROUP BY l.object_key", [rule_id, cut]).fetchall()
+        known = {k: (bool(a), bool(b)) for k, a, b in r}
+        keys = rows.object_key.tolist()
+        flags["near_class"] = np.array([known.get(k, (False, False))[0] for k in keys], dtype=bool) & need
+        flags["near_pos"] = np.array([known.get(k, (False, False))[1] for k in keys], dtype=bool) & need
+        return flags
+
+
+def _ident(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def band_names(distance: np.ndarray, bands: Sequence[float]) -> np.ndarray:
+    """The band of each distance. A distance outside the bands (or unknown) is NOT put into the first or last band."""
+    edges = np.asarray(bands, dtype=np.float64)
+    names = [f"{edges[i]:g}-{'inf' if np.isinf(edges[i + 1]) else format(edges[i + 1], 'g')}" for i in range(len(edges) - 1)]
+    idx = np.searchsorted(edges, np.nan_to_num(distance, nan=-1.0), side="right") - 1
+    outside = ~np.isfinite(distance) | (distance < edges[0]) | (distance >= edges[-1])
+    label = f"outside {edges[0]:g}-{'inf' if np.isinf(edges[-1]) else format(edges[-1], 'g')} m"
+    return np.asarray([label if o else names[i] for o, i in zip(outside.tolist(), idx.tolist(), strict=True)], dtype=object)
+
+
+def make_run(con: duckdb.DuckDBPyConnection, *, index: int, store: str, match_set_id: str, run_id: str, run_name: str, dataset_version: str,
+             match: Mapping[str, Any], run: Mapping[str, Any], lock_folder: str | None, notes: Sequence[str] = ()) -> Run:
+    """A :class:`Run` over a connection that already has the tables of the store (``objects``, ``frame``, ``recording``,
+    ``prediction``, ``prediction_path``, ``run_frame``, ``match``): the views are made, then the connection is locked to
+    ``lock_folder`` (None: not locked, for connections that hold only in-memory tables)."""
+    views = create_views(con)
+    if lock_folder is not None:
+        sel.lock(con, lock_folder)
+    low = run.get("limits", {}).get("score_min")
+    if low is None:
+        low = float(con.execute("SELECT min(score) FROM prediction").fetchone()[0])  # type: ignore[index]
+    return Run(index, store, match_set_id, run_id, run_name, dataset_version, con, match, run, views, float(low), [*notes, *views.notes])
+
+
+def open_run(store: str, match_set_id: str | None, index: int = 0) -> Run:
+    """Open a match set: the dataset views and run views of ``questions.ask.connect``, then ours, then lock the connection."""
+    loc = open_existing(store)
+    if not loc.is_local:
+        raise UsageError("metrics reads stores in a local folder only (version 1)")
+    con, info, notes = ask.connect(store, match_set_id)
+    return make_run(con, index=index, store=store, match_set_id=info["match_set_id"], run_id=info["match"]["run_id"],
+                    run_name=str(info["run"].get("run_name", "")), dataset_version=info["dataset_version"], match=info["match"], run=info["run"],
+                    lock_folder=loc.root, notes=notes)

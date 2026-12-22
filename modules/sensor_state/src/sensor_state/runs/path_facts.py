@@ -48,7 +48,8 @@ def prediction_path(poses: FramePoses, frame_pos: np.ndarray, selected: np.ndarr
     status = np.full(n, NOT_COMPUTED, dtype=object)
     cols: dict[str, Any] = {"pred_path_offset_m": np.full(n, np.nan), "pred_path_distance_m": np.full(n, np.nan),
                             "pred_path_beyond_m": np.full(n, np.nan), "pred_road_place": np.full(n, None, dtype=object),
-                            "pred_lane_rel": np.full(n, None, dtype=object), "pred_in_ego_path": np.full(n, None, dtype=object)}
+                            "pred_lane_rel": np.full(n, None, dtype=object), "pred_in_ego_path": np.full(n, None, dtype=object),
+                            "pred_heading_to_path_deg": np.full(n, np.nan)}
     todo = np.flatnonzero(selected & (frame_pos >= 0))
     known = np.isfinite(poses.x_m) & np.isfinite(poses.y_m) & np.isfinite(poses.yaw_deg)
     has_pose = known[frame_pos[todo]] if todo.size else np.zeros(0, dtype=bool)
@@ -72,5 +73,6 @@ def prediction_path(poses: FramePoses, frame_pos: np.ndarray, selected: np.ndarr
         cols["pred_road_place"][use] = np.asarray(res.road_place, dtype=object)
         cols["pred_lane_rel"][use] = np.asarray(res.lane_rel, dtype=object)
         cols["pred_in_ego_path"][use] = np.asarray(res.in_path, dtype=object)
+        cols["pred_heading_to_path_deg"][use] = res.heading_deg
     cols["pred_path_status"] = status
     return cols

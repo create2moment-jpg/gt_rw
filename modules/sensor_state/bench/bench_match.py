@@ -6,7 +6,8 @@ separate processes so that the peak memory of each is its own:
 
     python bench_match.py prepare STORE N          make the N-recording dataset version
     python bench_match.py addrun  STORE            add the synthetic run (up to ~220 boxes per frame)
-    python bench_match.py match   STORE WORKERS    match it with the three packaged rules
+    python bench_match.py match   STORE WORKERS [PATH_SCORE_MIN]   match it with the packaged rules (path facts of boxes from that
+                                                   score up; default: the lowest stored score, DR-32)
 """
 
 from __future__ import annotations
@@ -113,16 +114,16 @@ def addrun(store: str) -> None:
           f"in {dt:.1f} s; peak {peak_mb():.0f} MB")
 
 
-def match(store: str, workers: int) -> None:
+def match(store: str, workers: int, path_score_min: float | None = None) -> None:
     from sensor_state.runs import commands
 
     t0 = time.perf_counter()
-    res, problems = commands.match(store=store, run=None, dataset_version=None, rules_file=None, workers=workers)
+    res, problems = commands.match(store=store, run=None, dataset_version=None, rules_file=None, workers=workers, path_score_min=path_score_min)
     dt = time.perf_counter() - t0
-    print(f"match: {res['recordings']} recordings, workers={workers}, {dt:.1f} s, results {res['results']}, problems {len(problems)}; "
+    print(f"match: {res['recordings']} recordings, workers={workers}, path_score_min={path_score_min}, {dt:.1f} s, results {res['results']}, problems {len(problems)}; "
           f"peak {peak_mb():.0f} MB (this process)")
 
 
 if __name__ == "__main__":
     {"prepare": lambda a: prepare(a[0], int(a[1])), "addrun": lambda a: addrun(a[0]),
-     "match": lambda a: match(a[0], int(a[1]))}[sys.argv[1]](sys.argv[2:])
+     "match": lambda a: match(a[0], int(a[1]), float(a[2]) if len(a) > 2 else None)}[sys.argv[1]](sys.argv[2:])

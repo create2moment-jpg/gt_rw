@@ -57,8 +57,12 @@ Source: the parameter class `BBox3DPredictionAndGroundtruthSaverParams` (`enable
 | What does the error budget say? | misses: almost found (relaxed rule) vs never seen; with/without sensor evidence |
 | Gaps of the product | every question that could not be asked, every fact that was missing or wrong |
 
+## How to run it now
+The trial is one script with a one-page README: `modules/sensor_state/trial/README.md` (copy `sensor_state` and `sensor_state_loomy`, run `run_trial.sh`, send back `report.txt`). The concept is in `modules/sensor_state/docs/CONCEPT.md`. The steps table above is the manual form of what the script does.
+
 ## Known limits of the trial
 - The saver keeps at most 224 boxes per frame, needs one GPU and writes no ignore regions (they come from the facts).
-- Run, match and ask need `add-run`, `match`, `ask` of contract 1.2 (built). The questions 1, 2, 3, 7 exist; the others do not yet.
-- Facts that are not built yet stay empty (`not_computed`): camera view, history, lane and direction (cards S1.1-S1.3). Questions that need them say "unknown".
+- Lane, direction, camera view and history facts exist now (cards S1.1-S1.3 done); they stay unknown where a recording lacks the input, and the report shows the unknown share per column.
+- The 1v5r test set is streamed from the remote catalog and is not mounted: it must be converted for offline use (or mounted from a datastore) before the trial can read it; the reader's `lake_dir` and `path_map` settings handle a moved data lake.
 - Objects outside the model range count as `not_supported`, not as misses, once the run's range is known (from the saver's manifest or `--limit`).
+- Not verified: Python 3.12 and duckdb 1.2.x (tested with 3.13 and duckdb 2.0); the saver override names were read from code, not run.

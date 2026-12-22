@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["verdict", "steps", "report_files"],
+  "properties": {
+    "verdict": {"type": "string"},
+    "steps": {"type": "object"},
+    "report_files": {"type": "array", "items": {"type": "string"}},
+    "text": {"type": "string"}
+  }
+}

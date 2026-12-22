@@ -420,9 +420,87 @@ All commands: `--json` prints exactly one JSON object to standard output; messag
 - `match --store S [--run ID] [--dataset-version ID] [--rules FILE] [--rule ID]... [--matcher NAME] [--link-max-offset-ms X] [--path-score-min X] [--workers N]` writes a match set: one object per recording and table, parallel by recording, the manifest last; a stopped match continues, a second call does nothing. Matchers of plug-ins need `--plugin`. Contract 1.2.
 - `ask --store S --question q1|q2|q3|q7 [--match-set ID [--match-set ID]] [--rule ID] [--operating-point release|equal_false_alarms] [--bands 0,20,40,60,80,inf] [--draws N] [--seed N] [--save]` answers from a match set (two = paired comparison). Contract 1.2.
 
+- `metrics`, `trial`: see 9a.
+
 Progress: one JSON line per recording on standard error with `--progress`. Stopping is safe at any time.
 
 **Python:** `build(...)`, `add_run(...)`, `match(...)`, `ask(...)` (module `sensor_state.app`),, `open_store(path)` with the same names, inputs and results as the command line.
+
+## 9a. Metrics: scores for a selection
+
+Binding design: `design/METRICS.md` (section 0 wins). Code: `modules/sensor_state/src/sensor_state/metrics/`. Schema: `contract/schemas/metrics.schema.json`; `sensor_state.metrics.engine.compute(...)` returns the dictionary of the command (`app.metrics(...)`). Examples of selection files: `commands/queries/`, run with `commands/62_metrics.sh` or the Run Control entry `metrics`.
+
+### 9a.1 Command `metrics`
+
+```
+sensor-state metrics --store STORE [NAME ...] [--where TEXT]... [--file FILE.sql]... [--filters DIR]...
+                     [--run NAME_OR_ID [--run NAME_OR_ID]] [--score S] [--distance M] [--any-class]
+                     [--by FACT] [--relax] [--list misses|false|hits|edge] [--json] [--filters-list]
+```
+
+- `NAME`: a shipped filter (`highway`, `in_our_way`, `my_lane`, `near`, `next_lane`, `night`, `oncoming`, `rain`) or a `NAME.sql` in a `--filters` folder (the folder wins).
+- `--where TEXT`, `--file`: more parts. All parts are joined with AND. A file with a complete SELECT stands alone (no other part).
+- `--run`: one run gives one answer, two runs give the comparison (difference is B minus A). Default: the newest match set.
+- `--score`: score limit; default the release rule `strict` (per class from `by_class`); a limit below the lowest stored score of the run is refused. The path facts of a match set are made down to `path_score_min`, which defaults to the lowest stored score of the run (DR-32).
+- `--distance`: match distance (0.5, 1, 2, 4 m): the rule with that distance. `--any-class` uses the rule `any_class`; refused with `class` in a part or in `--by`.
+- `--relax`: the table over all distances of the match set, one table per label kind; missing distances come with the `match` command that makes them.
+- `--timeout S` (default 300, 0 = none) interrupts the database queries and stops with exit 2.
+- `--filters-list` prints the filters as text (`name`, kind, title); it refuses `--json`.
+- Exit codes: as in section 9 (2 for a bad selection, an unknown column with the closest names, a score below the lowest stored).
+
+### 9a.2 Selection file
+
+A selection file is plain SQL with a comment header. Keys: `-- title:`, `-- purpose:`, `-- by:` (default `--by`), `-- needs:` (what must exist, e.g. facts per second), `-- read:` (how to read the answer). Further lines of a value start with `--` and two spaces.
+The rest of the file is either one condition (the text after WHERE) or one complete SELECT (starts with SELECT, WITH, FROM or VALUES).
+
+Safety (checked by the database, not by text matching):
+
+1. The connection is locked: `allowed_directories = [store folder]`, `enable_external_access = false`, `lock_configuration = true`. The views of the store still read; reading or writing elsewhere, `ATTACH`, `COPY`, `SET` are refused.
+2. A condition is put into `SELECT 1 FROM v WHERE (TEXT\n)` and parsed with `json_serialize_sql`: exactly one SELECT statement, no set operation, GROUP BY, ORDER BY, LIMIT, CTE, HAVING, QUALIFY, no sub-query; aggregates and window functions are refused by the WHERE clause itself.
+3. A condition is bound to three views, `label_v`, `box_v`, `frame_v`. Its kind follows from where it binds: scene (all three), object (labels and boxes), label only (`lidar_points`, `camera_visibility`, `direction`, `track_key`): recall only, with the message `precision not defined: a false box has no lidar_points`. `score` alone is refused ("use --score"). A non-yes/no result is refused.
+4. A complete SELECT reads `match_v` (the pairs of one rule with `class`, `distance_m`, `track_key`, `frame_time_ns`, `hit` at the score limit) and the views; at most 1000 rows are returned (`truncated`).
+
+Unknown is never outside: `NOT (x)` on an unknown fact stays unknown; unknown membership gives the range "if unknown counted".
+
+### 9a.3 Views (read only, created per run in memory)
+
+`label_v` (objects, kind `object`), `box_v` (predictions of the run with the facts of `prediction_path` and the frame), `frame_v`. Same column names for the same fact.
+Shared: `class`, `x_m`, `y_m`, `distance_m`, `bearing_deg`, `speed_m_s`, `length_m`, `road_place`, `lane_rel`, `in_ego_path`, `path_distance_m`, `path_beyond_m`, `path_status`, `heading_to_path_deg`,
+`frame_index`, `frame_time_ns`, `ego_speed_m_s`, `label_kind`, `time_of_day`, `precipitation`, `is_tunnel`, `is_intersection`, `is_roundabout`, and the scene facts.
+Labels only: `track_key`, `kind`, `lidar_points`, `camera_visibility`, `direction`. Boxes only: `score`, `source_class`, `pred_track_id`, `width_m`, `height_m`, `yaw_deg`, `vx_m_s`, `vy_m_s`.
+Scene facts per recording (from `meta_json` and the yes/no texts): `on_highway`, `on_ramp`, `in_tunnel`, `at_intersection`, `on_roundabout` (true only if all samples say yes, false only if all say no, otherwise unknown), plus plain `lane_count`, `traffic_light`.
+When the table `frame_scene` exists (facts per second, later slice) its values win per frame and `roundabout_in_s`, `roundabout_ago_s`, `recording_left_s`, `scene_source` appear; a frame without a row is unknown.
+A box without path facts stays in `box_v` with unknown values (it is never dropped). `heading_to_path_deg` of boxes comes from `pred_heading_to_path_deg` of the match set (stored since match tables version 2; older match sets: unknown, a note says so).
+
+### 9a.4 Result of `metrics` (schema `metrics.schema.json`, `schema_version` "1")
+
+| Key | Content |
+|---|---|
+| `kind` | `metrics`, or `table` for a complete SELECT |
+| `store`, `runs[]` | store, per run: `index`, `run_name`, `run_id`, `match_set_id`, `dataset_version`, `lowest_stored_score`, `recordings`, `distances`, `rules`, `problems` |
+| `selection` | `kind`, `parts[]` (`name`, `title`, `purpose`, `by`, `kind`, `needs`, `read`, `source`, `text`) |
+| `operating_point` | `score_limit`, `score_given`, `score_by_class`, `distance_m`, `any_class`, `rule`, `lowest_stored_score`, `cut_score` |
+| `answers[]` | one per run and label kind (manual and auto labels are never mixed): `run`, `label_kind`, `rule`, `counts`, `recall`, `precision`, `f1`, `false_boxes`, `edge`, `unknown`, `interval`, `errors`, `why_missed`, `ap`, `by[]`, `empty_reason` |
+| `comparison` | with two runs: `difference_is` = "B minus A", `common` (frames, labels, recordings), `cut_score`, `rows[]` ("same score limit", "equal false boxes"; each with `a`, `b`, `difference` per measure with `better` and `higher_is_better`, `interval`, `a_limit`, `b_limit`, `note`) |
+| `comparisons[]` | with two runs: one comparison per label kind (each as `comparison`, plus `label_kind`); `comparison` is also given, the same object, only when there is one kind. AP of a comparison only when both runs give AP for that kind, else `ap.reason` and `ap.hint` |
+| `relax` | `tables[]` (per label kind: rows per distance: `tp`, `fn`, `fp`, precision, recall, F1, `new_hits`, `new_hits_other_lane`, `new_hits_lane_unknown`, `label_changed_box`, `position_error_m`, `available`), `missing_distances`, `hint` |
+| `list` | `kind`, `total`, `truncated`, `rows[]` (keys of recording, frame, object or box, class, distance, score, why) |
+| `table` | complete SELECT: `title`, `read`, `columns`, `rows`, `n_rows`, `truncated` |
+| `messages[]` | `level` (note, warning, error) and `text`, for people: failed recordings, recordings not in the run, empty reasons, hints |
+
+`recall`, `precision`, `f1`: `value`, `low`, `high` (range if unknown counted; `null` when not defined, never 0). `counts`: `labels`, `tp`, `fn`, `fp` (`null` for a label-only selection), `unknown_hits`, `unknown_misses`, `unknown_false`, `recordings`.
+`interval`: 95 % paired bootstrap over recordings at the same score limit as the value, `null` below 20 recordings (`recordings`, `needed` are given).
+`ap`: `available`, `reason`, `hint`, `scores_from`, per class and distance (shown only for classes with 20 or more labels), `map_by_distance`, `map`, `distances`, `missing_distances`. AP is refused with `--any-class`, with a label-only part and when a part needs path facts of boxes the match set does not hold (the hint names `--path-score-min`).
+
+### 9a.5 What the metrics mean (short)
+
+- Match first, select afterwards. A pair is a hit when its score is at least the limit (the column `result` is used only to drop `not_supported` and `ignored`). The label decides TP and FN, the box decides FP. Pairs across the edge of a selection are counted apart in `edge`.
+- AP is exactly the project accumulation (sorted by score, equal scores by `prediction_key`; precision at 101 recall points, 0 beyond the reached recall; `(mean(max(p - 0.1, 0)) over recall > 0.1) / 0.9`).
+- Compared runs use the same dataset version and the frames and labels both evaluated; both are cut at the higher of the two lowest stored scores.
+
+### 9a.6 Command `trial`
+
+`sensor-state trial --reader R --data D --work W [-n N] [--predictions P [--prediction-reader R2]] [--limit NAME=VALUE]... [--filter NAME]... [--workers N|auto] [--only STEP]` runs doctor, build (N recordings, stable choice mixed over road type and time of day), validate, add-run and match (only with predictions), metrics, and writes `W/report.txt` and `W/report.json` (schema `trial.schema.json`). Every step is repeatable and continues where it stopped. The report holds no recording names, keys or paths, and names the version it ran with (package version and a content hash of each `sensor_state*` folder). Kit: `modules/sensor_state/trial/` (README, `run_trial.sh`). `build` also takes `--limit-recordings N` and `--recordings FILE` (one split hash per line).
 
 ## 10. Hosts
 

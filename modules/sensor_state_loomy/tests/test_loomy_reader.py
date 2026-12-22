@@ -47,7 +47,7 @@ def test_a_wrong_data_folder_is_a_clean_usage_error(tmp_path):
 # -- settings: label stream, task, dataset name ---------------------------------------------------------------------------
 def test_reader_settings_are_in_the_config_and_have_no_gt_task_hard_coded():
     values = sensor_state.show_config(plugins=[PLUGIN]).result["values"]["reader.loomy"]
-    assert set(values) == {"split", "catalog_name", "catalog_version", "label_stream", "task", "dataset_name"} == set(Params.__dataclass_fields__)
+    assert set(values) == {"split", "catalog_name", "catalog_version", "label_stream", "task", "dataset_name", "lake_dir", "path_map"} == set(Params.__dataclass_fields__)
     other = sensor_state.show_config(plugins=[PLUGIN], overrides=["reader.loomy.task=other_task"]).result["values"]
     assert other["reader.loomy"]["task"] == "other_task"
 

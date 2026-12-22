@@ -21,11 +21,13 @@ class Params:
     label_stream: str = "label_dyo_ground_truth"  # the stream whose labels are the facts (and whose times are the frames)
     task: str = "dyo_ground_truth"  # task name in the recordings' intervals (tells manual from automatic labels)
     dataset_name: str = ""  # empty: "<task>_<split>"
+    lake_dir: str = ""  # folder of the data lake when it is not next to the split (a mounted or copied lake); flat or nested by 4 characters
+    path_map: str = ""  # OLD=NEW[;OLD=NEW]: stored file paths that start with OLD are read from NEW (the data is mounted elsewhere)
 
 
 def _factory(data: str, params: Params, link: LinkConfig) -> Any:
     return LoomyReader(data, params.split, link, params.label_stream, params.task, params.dataset_name, params.catalog_name,
-                       params.catalog_version)
+                       params.catalog_version, params.lake_dir, params.path_map)
 
 
 READER = ReaderSpec(

@@ -67,6 +67,9 @@ def parser() -> argparse.ArgumentParser:
     b.add_argument("--out", help="store: folder or URI (default: store.location of the config)")
     b.add_argument("--workers", help="processes that compute recordings in parallel (build.workers): a number, or `auto` (cores and free memory)")
     b.add_argument("--shard", metavar="I/N", help="build only part I of N of the recordings (split by recording key, parts counted from 0); `combine` joins the parts")
+    b.add_argument("--limit-recordings", dest="limit_recordings", type=int, metavar="N",
+                   help="build only N recordings: a stable choice by key, mixed over road type and time of day when the dataset tells them")
+    b.add_argument("--recordings", dest="recordings_file", metavar="FILE", help="build only the recordings listed in FILE (one split hash per line, # comments)")
     b.add_argument("--dry-run", dest="dry_run", action="store_true", help="show the plan as JSON, write nothing")
     b.add_argument("--append", nargs="?", const="latest", metavar="VERSION",
                    help="after the build, combine with an earlier version (default: the latest of the same dataset name and label set)")
@@ -104,7 +107,7 @@ def parser() -> argparse.ArgumentParser:
     mt.add_argument("--rule", dest="rules", action="append", default=[], metavar="ID", help="use only this rule (repeatable)")
     mt.add_argument("--matcher", help="matcher (default: greedy_center_bev)")
     mt.add_argument("--link-max-offset-ms", dest="link_max_offset_ms", type=float, help="how far a frame of the model may be from a dataset frame")
-    mt.add_argument("--path-score-min", dest="path_score_min", type=float, help="lowest score that gets path facts (default: the lowest rule score)")
+    mt.add_argument("--path-score-min", dest="path_score_min", type=float, help="lowest score that gets path facts (default: the lowest score the run stored, so every box has them)")
     mt.add_argument("--workers", type=lambda v: 0 if v == "auto" else int(v), default=1, metavar="N", help="processes, one recording each: a number, or `auto` (cores and free memory)")
 
     ak = sub.add_parser("ask", help="answer a question from a match set (or compare two)")
@@ -118,6 +121,38 @@ def parser() -> argparse.ArgumentParser:
     ak.add_argument("--draws", type=int, default=2000)
     ak.add_argument("--seed", type=int, default=20260101)
     ak.add_argument("--save", action="store_true", help="write the answer as a unit of the store")
+
+    me = sub.add_parser("metrics", help="precision, recall, F1, false boxes and AP for a selection of labels and boxes (one run, or two to compare)")
+    _common(me)
+    me.add_argument("--store", required=True)
+    me.add_argument("names", nargs="*", metavar="NAME", help="named filters (see --filters-list); all parts are joined with AND")
+    me.add_argument("--where", action="append", default=[], metavar="TEXT", help="a condition, a yes/no SQL expression on the columns of labels and boxes; repeatable")
+    me.add_argument("--file", dest="files", action="append", default=[], metavar="FILE.sql", help="a selection file: a condition, or one complete SELECT; repeatable")
+    me.add_argument("--filters", dest="filters_dirs", action="append", default=[], metavar="DIR", help="folder with more named filters and queries (*.sql); repeatable")
+    me.add_argument("--run", dest="runs", action="append", default=[], metavar="NAME_OR_ID", help="run name, id or start of an id; twice = compare (default: the newest match set)")
+    me.add_argument("--score", type=float, help="score limit 0..1 (default: the release rule of the match set)")
+    me.add_argument("--distance", type=float, default=2.0, help="match distance in m: 0.5, 1, 2 or 4 (default 2)")
+    me.add_argument("--any-class", dest="any_class", action="store_true", help="a box of any class counts as found (rule any_class)")
+    me.add_argument("--by", help="split the answer by class, distance, recording or any column")
+    me.add_argument("--relax", action="store_true", help="what changes when the match distance changes (0.5, 1, 2, 4 m)")
+    me.add_argument("--list", dest="list_kind", choices=("misses", "false", "hits", "edge"), help="list the objects or boxes behind a number")
+    me.add_argument("--timeout", type=float, default=300.0, metavar="S", help="stop after S seconds (default 300; 0 = no limit)")
+    me.add_argument("--filters-list", dest="filters_list", action="store_true", help="list the named filters and the queries of --filters, then stop")
+
+    tr = sub.add_parser("trial", help="the trial for a new environment: doctor, small build, validate, runs, metrics, one report without names or paths")
+    _common(tr)
+    _config_args(tr)
+    tr.add_argument("--reader", help="dataset reader (see `list`)")
+    tr.add_argument("--data", help="dataset folder")
+    tr.add_argument("--work", required=True, metavar="DIR", help="folder for the store and the report (the trial continues where it stopped)")
+    tr.add_argument("-n", "--recordings", dest="n_recordings", type=int, default=20, metavar="N", help="recordings of the first build (default 20)")
+    tr.add_argument("--predictions", metavar="DIR", help="folder of the saved predictions (optional; without it only facts)")
+    tr.add_argument("--prediction-reader", dest="prediction_reader", help="reader of the predictions (default project_parquet)")
+    tr.add_argument("--limit", dest="limits", action="append", default=[], metavar="NAME=VALUE", help="limit of the model, as in add-run (score_min=0.05 ...)")
+    tr.add_argument("--filter", dest="filters", action="append", default=[], metavar="NAME", help="named filter for the metrics (repeatable; default: a few)")
+    tr.add_argument("--workers", help="build workers: a number or `auto`")
+    tr.add_argument("--skip-doctor-fail", dest="skip_doctor_fail", action="store_true", help="go on although the checks found a problem")
+    tr.add_argument("--only", choices=("doctor", "build", "validate", "run", "metrics", "report"), help="do only this step (and the report)")
 
     cp = sub.add_parser("compact", help="write a read-optimised copy of a dataset version (a few big files per table; derived data)")
     _common(cp)
@@ -174,7 +209,8 @@ def _dispatch(a: argparse.Namespace) -> Result:
         return app.doctor(reader=a.reader, data=a.data, **cfg)
     if a.command == "build":
         progress = (lambda e: print(json.dumps(e), file=sys.stderr, flush=True)) if a.progress else None
-        return app.build(out=a.out, reader=a.reader, data=a.data, progress=progress, dry_run=a.dry_run, append=a.append, shard=a.shard, **cfg)
+        return app.build(out=a.out, reader=a.reader, data=a.data, progress=progress, dry_run=a.dry_run, append=a.append, shard=a.shard,
+                         limit_recordings=a.limit_recordings, recordings_file=a.recordings_file, **cfg)
     if a.command == "combine":
         return app.combine(store=a.store, versions=a.versions, from_store=a.from_store, prefer=a.prefer)
     if a.command == "add-run":
@@ -184,6 +220,13 @@ def _dispatch(a: argparse.Namespace) -> Result:
     if a.command == "match":
         return app.match(store=a.store, run=a.run, dataset_version=a.dataset_version, rules_file=a.rules_file, rules=a.rules, matcher=a.matcher,
                          link_max_offset_ms=a.link_max_offset_ms, path_score_min=a.path_score_min, workers=a.workers, plugins=a.plugins)
+    if a.command == "metrics":
+        return app.metrics(store=a.store, names=a.names, where=a.where, files=a.files, filters_dirs=a.filters_dirs, runs=a.runs, score=a.score,
+                           distance=a.distance, any_class=a.any_class, by=a.by, relax=a.relax, list_kind=a.list_kind, timeout_s=a.timeout)
+    if a.command == "trial":
+        return app.trial(reader=a.reader, data=a.data, work=a.work, n_recordings=a.n_recordings, predictions=a.predictions,
+                         prediction_reader=a.prediction_reader, limits=a.limits, filters=a.filters, workers=a.workers,
+                         skip_doctor_fail=a.skip_doctor_fail, only=a.only, **cfg)
     if a.command == "ask":
         return app.ask(store=a.store, question=a.question, match_sets=a.match_sets, rule=a.rule, operating_point=a.operating_point,
                        bands=a.bands, draws=a.draws, seed=a.seed, save=a.save)
@@ -204,16 +247,41 @@ def _dispatch(a: argparse.Namespace) -> Result:
     return app.show_config(**cfg)
 
 
+def _filters_list(args: argparse.Namespace) -> int:
+    """``metrics --filters-list``: the named filters and queries, as text (the folder is the list; nothing is opened)."""
+    from sensor_state.metrics.selection import list_files
+
+    if args.json:
+        print("error: --filters-list prints text only; read the folder for a list in a program", file=sys.stderr)
+        return EXIT_USAGE
+    try:
+        files = list_files(args.filters_dirs)
+    except Exception as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    for f in files:
+        print(f"{f.name:<28} {'table' if f.kind == 'select' else 'metrics':<8} {f.title}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     try:
         args = parser().parse_args(argv)
     except SystemExit as exc:  # argparse: wrong use -> exit code 2, nothing written; --help / --version -> 0
         return int(exc.code) if isinstance(exc.code, int) else EXIT_USAGE
+    if args.command == "metrics" and args.filters_list:
+        return _filters_list(args)
     res = _dispatch(args)
     if args.result_file:
         Path(args.result_file).write_text(json.dumps(_envelope(res), sort_keys=True), encoding="utf-8")
     if args.json:
         print(json.dumps(_envelope(res), sort_keys=True))
+    elif res.command == "metrics" and res.result:
+        from sensor_state.metrics.render import render_text
+
+        print(render_text(res.result))
+    elif res.command == "trial" and res.result.get("text"):
+        print(res.result["text"])
     else:
         print(_text(res))
     for p in res.problems:

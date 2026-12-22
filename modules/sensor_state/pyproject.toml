@@ -7,7 +7,7 @@ requires-python = ">=3.12"
 dependencies = [
     "numpy>=2.0",
     "pyarrow>=17",
-    "duckdb>=1.0",
+    "duckdb>=1.2.2",  # what the target project asks for; metrics needs SET allowed_directories (believed 1.1+; doctor probes it)
 ]
 
 [project.optional-dependencies]
@@ -29,7 +29,7 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-sensor_state = ["config/*.toml", "config/profiles/*.toml", "contract/schemas/*.json", "questions/sql/*.sql"]
+sensor_state = ["config/*.toml", "config/profiles/*.toml", "contract/schemas/*.json", "questions/sql/*.sql", "metrics/filters/*.sql"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

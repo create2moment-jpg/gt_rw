@@ -25,6 +25,18 @@ distance_m = 2.0
 same_class = true
 score_min = "run"
 
+[rule.near05m]
+description = "0.5 m on the ground, same class, score 0.3 (for the match-distance control of `metrics`)"
+distance_m = 0.5
+same_class = true
+score_min = 0.3
+
+[rule.near1m]
+description = "1 m on the ground, same class, score 0.3"
+distance_m = 1.0
+same_class = true
+score_min = 0.3
+
 [rule.far4m]
 description = "4 m on the ground, same class, score 0.3"
 distance_m = 4.0

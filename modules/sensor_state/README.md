@@ -26,6 +26,8 @@ python -m sensor_state compact  --store <store> [--version ID] [--target-mb 256]
 python -m sensor_state views    --store <store> --dialect duckdb|spark [--per-recording]
 python -m sensor_state gc       --store <store> [--dry-run] [--drop-compact]
 python -m sensor_state config   --profile 1v5r --json
+python -m sensor_state metrics  --store <store> [NAME ...] [--where TEXT] [--run NAME] [--distance 0.5|1|2|4] [--relax] [--by FACT]
+python -m sensor_state trial    --reader NAME --data <folder> --work <folder> [-n 20] [--predictions <saver folder>]
 ```
 
 Every command prints exactly one JSON object with `--json` (also to a file with `--result-file PATH`). Exit codes: 0
@@ -63,6 +65,12 @@ python -m sensor_state ask     --store <store> --question q7 --match-set A --mat
   is decoded once per frame and only for groups that declare the sensor.
 * Nothing is deleted by a build. `gc` deletes the objects that no dataset version lists (`--dry-run` shows them).
 * Readers of the data use the manifest or the generated views (`views`), never a path pattern.
+
+## Metrics for a selection, and the trial
+
+`metrics` gives recall, precision, false boxes, F1 and AP for any selection of objects (named filters such as `my_lane`, `highway`, `night`, `near`, or your own SQL in `commands/queries/*.sql`, run with `commands/62_metrics.sh` or the Run Control entry `metrics`), with the range "if unknown counted", and `--relax` shows how the numbers change at 0.5, 1, 2 and 4 m (`docs/CONCEPT.md`, interface: `MODULE_INTERFACE.md` section 9a). A complete SELECT is accepted by `--file`, so no separate `query` command exists. `build --limit-recordings N` (stable by key, mixed over road type and time of day) and `build --recordings FILE` (one split hash per line) build a part of a dataset.
+
+`trial` is the kit for a new machine (doctor, small build, validate, runs, metrics, one report without names or paths): `trial/README.md`, script `trial/run_trial.sh`. It is a folder of this repository; change it here and copy again, never edit the copy.
 
 ## Where the store is
 
@@ -205,5 +213,6 @@ Design for 1000 test recordings of about 40 frames with 50 objects each, and a l
   (`gc --drop-compact` all of them). The copy's manifest notes the sha256 of every part; `validate` checks them (`HASH_MISMATCH`, or `COMPACT_UNVERIFIED` for a copy
   written without hashes) and `compact` writes such a copy again without `--force`. `compact` itself checks every source file against the dataset manifest and
   refuses (exit 2, nothing copied from it) a file that differs, so a damaged recording never ends up in a copy that looks complete.
+* **Path facts of boxes.** `match` makes them for every stored box from the lowest stored score (DR-32); `python bench/bench_match.py match STORE 2 0.3` against `... match STORE 2` on 100 synthetic recordings (896000 boxes): 56.6 s and 55.4 s, so no extra cost with the packaged rules (their `low_score` rule asks for the lowest score anyway).
 * **Measuring.** `python tests/scale.py [--n 100 1000] [--workers auto]` builds a synthetic store in two shards, combines, compacts and prints the time and peak
   memory of every step and of one question with 5 joins (not part of the test run). Numbers: `docs/DESIGN.md` section 5b.

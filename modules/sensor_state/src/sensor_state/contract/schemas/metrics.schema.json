@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["schema_version", "kind", "store", "runs", "selection", "messages"],
+  "properties": {
+    "schema_version": {"const": "1"},
+    "kind": {"enum": ["metrics", "table"]},
+    "store": {"type": "string"},
+    "runs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["index", "run_name", "run_id", "match_set_id", "dataset_version", "lowest_stored_score", "recordings", "distances", "problems"],
+        "properties": {
+          "index": {"type": "integer"},
+          "run_name": {"type": ["string", "null"]},
+          "run_id": {"type": "string"},
+          "match_set_id": {"type": "string"},
+          "dataset_version": {"type": "string"},
+          "lowest_stored_score": {"type": ["number", "null"]},
+          "recordings": {"type": "integer"},
+          "distances": {"type": "array", "items": {"type": "number"}},
+          "rules": {"type": "array"},
+          "problems": {"type": "array", "items": {"type": "object"}}
+        }
+      }
+    },
+    "selection": {
+      "type": "object",
+      "required": ["kind", "parts"],
+      "properties": {
+        "kind": {"enum": ["condition", "select"]},
+        "parts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "title", "purpose", "kind", "source", "text"],
+            "properties": {
+              "name": {"type": "string"}, "title": {"type": "string"}, "purpose": {"type": "string"}, "by": {"type": "string"},
+              "kind": {"enum": ["condition", "select"]}, "needs": {"type": "string"}, "read": {"type": "string"},
+              "source": {"type": "string"}, "text": {"type": "string"}
+            }
+          }
+        }
+      }
+    },
+    "operating_point": {
+      "type": "object",
+      "required": ["score_limit", "score_given", "distance_m", "any_class", "rule", "lowest_stored_score", "cut_score"],
+      "properties": {
+        "score_limit": {"type": ["number", "null"]},
+        "score_given": {"type": "boolean"},
+        "score_by_class": {"type": ["object", "null"]},
+        "distance_m": {"type": "number"},
+        "any_class": {"type": "boolean"},
+        "rule": {"type": "string"},
+        "lowest_stored_score": {"type": ["number", "null"]},
+        "cut_score": {"type": ["number", "null"]}
+      }
+    },
+    "answers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["run", "label_kind", "rule", "counts", "recall", "precision", "f1", "false_boxes", "edge", "unknown", "interval", "errors", "why_missed", "ap"],
+        "properties": {
+          "run": {"type": "integer"},
+          "label_kind": {"type": ["string", "null"]},
+          "rule": {"type": "string"},
+          "counts": {
+            "type": "object",
+            "required": ["labels", "tp", "fn", "fp", "unknown_hits", "unknown_misses", "unknown_false", "recordings"],
+            "properties": {
+              "labels": {"type": "integer"}, "tp": {"type": "integer"}, "fn": {"type": "integer"}, "fp": {"type": ["integer", "null"]},
+              "unknown_hits": {"type": "integer"}, "unknown_misses": {"type": "integer"}, "unknown_false": {"type": ["integer", "null"]},
+              "recordings": {"type": "integer"}
+            }
+          },
+          "recall": {"type": "object", "required": ["value", "low", "high"], "properties": {"value": {"type": ["number", "null"]}, "low": {"type": ["number", "null"]}, "high": {"type": ["number", "null"]}}},
+          "precision": {"type": "object", "required": ["value", "low", "high"], "properties": {"value": {"type": ["number", "null"]}, "low": {"type": ["number", "null"]}, "high": {"type": ["number", "null"]}}},
+          "f1": {"type": "object", "required": ["value", "low", "high"], "properties": {"value": {"type": ["number", "null"]}, "low": {"type": ["number", "null"]}, "high": {"type": ["number", "null"]}}},
+          "false_boxes": {"type": "object"},
+          "edge": {"type": "object"},
+          "unknown": {"type": "object"},
+          "interval": {"type": "object"},
+          "errors": {"type": "object"},
+          "why_missed": {"type": "object"},
+          "ap": {"type": "object", "required": ["available"], "properties": {"available": {"type": "boolean"}, "reason": {"type": "string"}, "hint": {"type": "string"}}},
+          "by": {"type": "array", "items": {"type": "object", "required": ["group"], "properties": {"group": {"type": "string"}}}},
+          "empty_reason": {"type": ["string", "null"]}
+        }
+      }
+    },
+    "comparison": {
+      "type": "object",
+      "required": ["difference_is", "common", "rows"],
+      "properties": {
+        "difference_is": {"const": "B minus A"},
+        "common": {"type": "object"},
+        "cut_score": {"type": ["number", "null"]},
+        "rows": {"type": "array", "items": {"type": "object", "required": ["title", "a", "b", "difference"], "properties": {"title": {"type": "string"}}}}
+      }
+    },
+    "relax": {
+      "type": "object",
+      "required": ["tables", "missing_distances", "hint"],
+      "properties": {
+        "tables": {"type": "array", "items": {"type": "object", "required": ["label_kind", "rows"], "properties": {"rows": {"type": "array", "items": {"type": "object", "required": ["distance_m", "available"]}}}}},
+        "missing_distances": {"type": "array", "items": {"type": "number"}},
+        "hint": {"type": "string"}
+      }
+    },
+    "list": {
+      "type": "object",
+      "required": ["kind", "total", "truncated", "rows"],
+      "properties": {"kind": {"type": "string"}, "total": {"type": "integer"}, "truncated": {"type": "boolean"}, "rows": {"type": "array", "items": {"type": "object"}}}
+    },
+    "table": {
+      "type": "object",
+      "required": ["columns", "rows"],
+      "properties": {"title": {"type": "string"}, "read": {"type": "string"}, "columns": {"type": "array", "items": {"type": "string"}}, "rows": {"type": "array"}, "n_rows": {"type": "integer"}, "truncated": {"type": "boolean"}}
+    },
+    "scene": {"type": "array"},
+    "messages": {
+      "type": "array",
+      "items": {"type": "object", "required": ["level", "text"], "properties": {"level": {"enum": ["note", "warning", "error"]}, "text": {"type": "string"}}}
+    }
+  }
+}

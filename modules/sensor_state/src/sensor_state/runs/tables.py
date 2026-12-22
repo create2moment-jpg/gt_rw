@@ -13,7 +13,7 @@ from sensor_state.core.context import Context
 from sensor_state.core.spec import Column, FactSpec
 
 PREDICTION_VERSION = 1
-MATCH_TABLES_VERSION = 1
+MATCH_TABLES_VERSION = 2  # 2: pred_heading_to_path_deg; the default lowest score with path facts is the lowest stored score
 
 
 def _never_compute(_: Context):  # pragma: no cover - the tables are written by commands
@@ -108,6 +108,7 @@ PREDICTION_PATH = _spec("prediction_path", "prediction_key", "prediction",
         col("pred_road_place", "text", "", "lane, across, beside: as road_place of the labels", "see status", "derived", "B"),
         col("pred_lane_rel", "int", "", "lane estimate as lane_rel of the labels; only where pred_road_place is lane", "see status", "derived", "B"),
         col("pred_in_ego_path", "bool", "", "the box reaches into the strip one lane wide around the driven path", "see status", "derived", "B"),
+        col("pred_heading_to_path_deg", "real", "deg", "box heading minus path direction at the nearest point, -180 to 180 (as heading_to_path_deg of the labels)", "see status", "derived", "B"),
     ), MATCH_TABLES_VERSION)
 
 SPECS = {s.name: s for s in (PREDICTION, PREDICTION_FRAME, RUN_FRAME, MATCH, PREDICTION_PATH)}

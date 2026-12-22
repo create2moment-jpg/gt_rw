@@ -19,6 +19,29 @@ class CatalogError(ValueError):
     pass
 
 
+def _parse_map(text: str):
+    """``OLD=NEW``: a stored path that starts with OLD is read from NEW instead (a mount of the data under another folder).
+    Several pairs are separated by ``;``. Nothing is guessed: no pair, no change."""
+    pairs = []
+    for item in (text or "").split(";"):
+        if item.strip():
+            old, sep, new = item.partition("=")
+            if not sep or not old.strip():
+                raise CatalogError(f"path_map '{item}' is not OLD=NEW")
+            pairs.append((old.strip().replace("\\", "/"), new.strip()))
+    if not pairs:
+        return None
+
+    def mapped(p: Path) -> Path:
+        s = p.as_posix()
+        for old, new in pairs:
+            if s.startswith(old):
+                return Path(new + s[len(old):])
+        return p
+
+    return mapped
+
+
 def _stored_path(datum: dict[str, Any]) -> Path | None:
     """The file location the catalog stores for a datum (``{"file_path": ...}``), absolute or relative; never printed."""
     try:
@@ -30,7 +53,8 @@ def _stored_path(datum: dict[str, Any]) -> Path | None:
 
 
 class Catalog:
-    def __init__(self, data: str, split: str, name: str = "", version: int = 0) -> None:
+    def __init__(self, data: str, split: str, name: str = "", version: int = 0, lake_dir: str = "", path_map: str = "") -> None:
+        self._map = _parse_map(path_map)
         base = Path(data)
         split_root = resolve_link(base / split) if is_dir(base / split) or (base / split).exists() else base
         if not is_dir(split_root / "dataset"):
@@ -42,7 +66,7 @@ class Catalog:
         self._split_root = split_root
         # Raw data: the lake of the usage folder (a plain dataset), or the lake at the root of a local mirror, where the
         # catalog stores absolute paths; ``datum_path`` prefers the location stored in the catalog.
-        lakes = [split_root / "data_lake", split_root.parent / "data_lake"]
+        lakes = [*([Path(lake_dir)] if lake_dir else []), split_root / "data_lake", split_root.parent / "data_lake"]
         found = [p for p in lakes if is_dir(p)]
         self.lake = found[0] if found else lakes[0]
         self._lakes = found
@@ -116,11 +140,19 @@ class Catalog:
         if ext is None:
             raise CatalogError(f"unknown data type '{datum.get('data_type')}'")
         stored = _stored_path(datum)
+        if stored is not None and self._map:
+            mapped = self._map(stored)
+            if is_file(mapped):
+                return mapped
         if stored is not None and is_file(stored):
             return stored
+        digest = str(datum["digest"])
         for lake in self._lakes or [self.lake]:
-            if is_file(lake / f"{datum['digest']}.{ext}"):
-                return lake / f"{datum['digest']}.{ext}"
+            if is_file(lake / f"{digest}.{ext}"):
+                return lake / f"{digest}.{ext}"
+            nested = lake.joinpath(*digest[:4], f"{digest}.{ext}")  # the offline conversion nests the lake by the first 4 characters
+            if len(digest) >= 4 and is_file(nested):
+                return nested
         if stored is not None:  # a relative location is read against the folders above the data
             for parent in self._split_root.parents:
                 if is_file(parent / stored):

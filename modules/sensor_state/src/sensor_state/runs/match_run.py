@@ -408,10 +408,9 @@ def run_match(location: str, *, run_id: str | None, dataset_version: str | None,
         raise UsageError("one match set uses one matcher; run match once per matcher")
     matcher_name = next(iter({r.strategy for r in resolved.values()})) or matcher
     link_ms = float(link_max_offset_ms if link_max_offset_ms is not None else dataset.get("base", {}).get("link", {}).get("max_offset_ms", 50.0))
-    # path facts are needed for every box any rule can count: the lowest of the rule limits, per class ones included
-    pmin = float(path_score_min if path_score_min is not None
-                 else max(float(score_min), min(v for r in resolved.values()
-                                                for v in (r.score_min if r.score_min is not None else score_min, *r.score_min_by_class.values()))))
+    # path facts for every stored box by default: lane facts then exist for the false boxes of every score limit (AP, equal false
+    # alarms, any selection by lane). A higher --path-score-min saves time and is written into the match set.
+    pmin = float(path_score_min if path_score_min is not None else score_min)
     job = Job(location, did, rid, tuple({**r.fingerprint_doc(), "strategy": r.strategy} for r in resolved.values()), matcher_name,
               tuple(plugins), link_ms, pmin)
     s = make_setup(job)

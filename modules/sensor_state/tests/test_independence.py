@@ -44,6 +44,7 @@ def test_the_supplier_scan_finds_nothing_in_this_module(tmp_path):
         pytest.skip("tools/dev/supplier_scan.py not found above this module")
     copy = tmp_path / "scan" / "sensor_state"
     shutil.copytree(ROOT, copy, ignore=IGNORE)  # docs are written by the coordinator and may name the supplier
+    (copy / "trial" / "README.md").unlink()  # the kit's README must name the dataset plug-in folder it asks to copy; no code does
     done = subprocess.run([sys.executable, "-B", str(scanner), "--root", str(copy.parent), "--plain", "--json", "-"],
                           capture_output=True, text=True, timeout=120)
     report = json.loads(done.stdout[done.stdout.index("{"):])

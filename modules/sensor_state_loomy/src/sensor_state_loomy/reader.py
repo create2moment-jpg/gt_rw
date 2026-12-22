@@ -130,8 +130,8 @@ def _camera(row: dict[str, Any]) -> CameraCalibration | None:
 class LoomyReader:
     def __init__(self, data: str, split: str, link: LinkConfig, label_stream: str = "label_dyo_ground_truth",
                  task: str = "dyo_ground_truth", dataset_name: str = "", catalog_name: str = "",
-                 catalog_version: int = 0) -> None:
-        self._cat = Catalog(data, split, catalog_name, catalog_version)
+                 catalog_version: int = 0, lake_dir: str = "", path_map: str = "") -> None:
+        self._cat = Catalog(data, split, catalog_name, catalog_version, lake_dir, path_map)
         self._split = split
         self._label_stream = label_stream
         self._task = task
@@ -180,6 +180,15 @@ class LoomyReader:
             gen = next((g for g, s in RADAR_STREAMS if s in (r.get("streams_info") or {})), None)
             out.append(RecordingInfo(r["split_hash"], kind, gen))
         return out
+
+    def streams(self) -> dict[str, int]:
+        """Stream name -> number of recordings that have it (for ``doctor`` and the trial: is the label stream there, is
+        ``scene_metadata``?). Names of streams only; nothing that identifies a recording."""
+        counts: dict[str, int] = {}
+        for r in self._rows:
+            for name in (r.get("streams_info") or {}):
+                counts[str(name)] = counts.get(str(name), 0) + 1
+        return counts
 
     def metadata(self, recording_key: str) -> RecordingMetadata:
         r = self._by_key[recording_key]

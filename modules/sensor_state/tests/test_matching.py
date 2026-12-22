@@ -40,7 +40,7 @@ def test_nan_distance_never_pairs():
 
 def test_rules_parse_check_and_fingerprint():
     rules = default_rules()
-    assert set(rules) == {"strict", "low_score", "far4m", "any_class"}
+    assert set(rules) == {"strict", "low_score", "near05m", "near1m", "far4m", "any_class"}
     assert rules["strict"].limit(0.05, "PassengerCar") == 0.3 and rules["low_score"].limit(0.05, None) == 0.05
     assert rules["strict"].limit(0.5, None) == 0.5, "a limit below what the run stored cannot be met: the run's minimum"
     assert rules["strict"].pairing_key() == (rules["any_class"].pairing_key()[0], 2.0, True)

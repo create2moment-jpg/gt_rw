@@ -33,10 +33,14 @@ def test_m2_equal_false_alarms_refuses_what_it_cannot_see(tmp_path: Path):
     store = make_store(tmp_path, [scene(0), scene(1)])
     a = write_preds(tmp_path / "a", frames_of(2, 12, lambda i, f: lead_boxes(0.9, (1, 3))))  # finds car 1 only: recall 12 / 24
     b = write_preds(tmp_path / "b", frames_of(2, 12, lambda i, f: [*lead_boxes(0.15, (1, 2, 3)), pbox(10.0, 0.0, 0.2, track=99)]))
-    # strict limit 0.3 and the default path score limit 0.3: the false box at 0.2 has no path facts, so B would look free of false alarms
-    ma, mb = run_and_match(store, a, "A", path_score_min=None), run_and_match(store, b, "B", path_score_min=None)
+    # a path score limit of 0.3 (asked for): the false box at 0.2 has no path facts, so B would look free of false alarms
+    ma, mb = run_and_match(store, a, "A", path_score_min=0.3), run_and_match(store, b, "B", path_score_min=0.3)
     with pytest.raises(Exception, match=r"--path-score-min 0\.05"):
         ask(store, "q3", match_sets=[ma, mb], rule="strict", operating_point="equal_false_alarms", draws=200)
+    # the default is the lowest stored score: the refusal does not arise in the normal case (DR-32)
+    ma, mb = run_and_match(store, a, "A", path_score_min=None), run_and_match(store, b, "B", path_score_min=None)
+    assert read_unit(open_existing(store), "match")[1]["path"]["score_min"] == pytest.approx(0.05)  # type: ignore[index]
+    assert ask(store, "q3", match_sets=[ma, mb], rule="strict", operating_point="equal_false_alarms", draws=200)["comparison"]["threshold_b_median"]
     # with path facts for every stored box: B needs a threshold of 0.21 (above its false box), where its cars (0.15) are gone
     ma, mb = run_and_match(store, a, "A", path_score_min=0.05), run_and_match(store, b, "B", path_score_min=0.05)
     c = ask(store, "q3", match_sets=[ma, mb], rule="strict", operating_point="equal_false_alarms", draws=200)["comparison"]
@@ -44,14 +48,14 @@ def test_m2_equal_false_alarms_refuses_what_it_cannot_see(tmp_path: Path):
     assert c["difference"] == pytest.approx(c["a"]) and c["p_a_better"] == 1.0
 
 
-def test_m2_path_facts_reach_down_to_the_lowest_class_limit(tmp_path: Path):
+def test_m2_path_facts_reach_down_to_the_lowest_class_limit_or_below(tmp_path: Path):
     rules = tmp_path / "rules.toml"
     rules.write_text('[rule.cls]\ndistance_m = 2.0\nsame_class = true\nscore_min = 0.3\nscore_min_by_class = { Pedestrian = 0.1 }\n', encoding="utf-8")
     store = make_store(tmp_path, [scene(0)])
     ped = pbox(10.0, 0.0, 0.2, track=5, cls="Pedestrian", length=0.8, width=0.8)  # a false pedestrian in our lane, counted from 0.1
     ms = run_and_match(store, write_preds(tmp_path / "p", frames_of(1, 12, lambda i, f: [*lead_boxes(), ped])), "A",
                        path_score_min=None, rules=("cls",), rules_file=str(rules))
-    assert read_unit(open_existing(store), "match")[1]["path"]["score_min"] == pytest.approx(0.1)  # type: ignore[index]
+    assert read_unit(open_existing(store), "match")[1]["path"]["score_min"] == pytest.approx(0.05)  # type: ignore[index]  # the lowest stored score (DR-32)
     a = ask(store, "q7", match_sets=[ms], rule="cls", draws=200)["answers"][0]
     assert a["episodes"] == 1 and a["value"] == pytest.approx(1 / HOUR_12_FRAMES) and a["unknown_share"] == 0.0
 

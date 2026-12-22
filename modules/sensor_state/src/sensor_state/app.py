@@ -14,6 +14,7 @@ import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import duckdb
@@ -22,7 +23,7 @@ import pyarrow
 
 from sensor_state import __version__, config, facts, readers
 from sensor_state import plugins as plugin_api
-from sensor_state.core import engine, keys, planner, spine
+from sensor_state.core import choose, engine, keys, planner, spine
 from sensor_state.core.engine import RecordingResult
 from sensor_state.core.errors import (
     EXIT_PROBLEMS,
@@ -44,6 +45,7 @@ from sensor_state.store import (
     collect,
     compact_version,
     complete_files,
+    duckdb_compat,
     known_formats,
     open_existing,
     open_location,
@@ -58,7 +60,8 @@ from sensor_state.store.combine import combine as _combine
 from sensor_state.store.validate import validate_store
 
 Progress = Callable[[dict[str, Any]], None]
-COMMANDS = ("add-run", "ask", "capabilities", "build", "combine", "compact", "config", "doctor", "gc", "list", "match", "schema", "validate", "views")
+COMMANDS = ("add-run", "ask", "capabilities", "build", "combine", "compact", "config", "doctor", "gc", "list", "match", "metrics", "schema", "trial",
+            "validate", "views")
 
 
 def _guard(command: str) -> Callable[[Callable[..., Result]], Callable[..., Result]]:
@@ -281,13 +284,16 @@ def _build(
     progress: Progress | None = None,
     dry_run: bool = False,
     shard: str | None = None,
+    limit_recordings: int | None = None,
+    recordings_file: str | None = None,
     fact_specs: Mapping[str, FactSpec] | None = None,
     reader_specs: Mapping[str, ReaderSpec] | None = None,
 ) -> Result:
     """Compute the fact groups of a dataset into the store at ``out`` (a path or URI; default: ``store.location``).
     Only the (group, recording) objects that are missing are computed, so a stopped build continues where it stopped.
     With ``dry_run`` nothing is written: the result is the plan. With ``shard`` ``"I/N"`` only the recordings of part I of N
-    are built (stable split by recording key; ``combine`` joins the parts)."""
+    are built (stable split by recording key; ``combine`` joins the parts). ``recordings_file`` (one split hash per line) keeps only
+    those recordings; ``limit_recordings`` keeps N of them, mixed over road type and time of day (``core/choose.py``)."""
     s = _setup(out=out, reader=reader, data=data, profile=profile, config_file=config_file, overrides=overrides,
                plugins=plugins, fact_specs=fact_specs, reader_specs=reader_specs)
     infos = s.reader.recordings()
@@ -295,6 +301,11 @@ def _build(
     part = parse_shard(shard)
     if part is not None:
         infos = [i for i in infos if shard_of(i.recording_key, part[1]) == part[0]]
+    not_found = 0
+    if recordings_file:
+        infos, not_found = choose.from_file(infos, choose.parse_keys(_read_keys_file(recordings_file)))
+    if limit_recordings is not None:
+        infos = choose.limit(infos, limit_recordings, getattr(s.reader, "metadata", None))
     names = [x.name for x in s.ordered]
     if dry_run:
         return _plan(s, infos)
@@ -383,11 +394,20 @@ def _build(
     }
     if part is not None:
         result["shard"] = {"index": part[0], "of": part[1]}
+    if limit_recordings is not None or recordings_file:
+        result["chosen"] = {"limit": limit_recordings, "from_file": bool(recordings_file), "keys_not_in_dataset": not_found}
     if peak_worker_mb is not None:
         result["peak_worker_mb"] = peak_worker_mb
     if frames:
         result["seconds_per_frame"] = round(wall / frames, 4)
     return Result("build", EXIT_PROBLEMS if problems else 0, result, problems)
+
+
+def _read_keys_file(path: str) -> str:
+    p = Path(path)
+    if not p.is_file():
+        raise UsageError("--recordings: the file does not exist")
+    return p.read_text(encoding="utf-8")
 
 
 def _lost(key: str, names: Sequence[str], failure: Failure | None) -> RecordingResult:
@@ -443,6 +463,34 @@ def _plan(s: _Setup, infos: Sequence[Any]) -> Result:
     return Result("build", 0, result, [])
 
 
+def dataset_probe(rd: DatasetReader, recs: Sequence[Any], sample: int = 3) -> list[dict[str, Any]]:
+    """What a build needs from the data, asked of the reader: which streams exist (a reader that has ``streams()`` tells, as counts
+    of recordings per stream name), and whether the calibration can be read (a few recordings are tried). No names, no paths."""
+    out: list[dict[str, Any]] = []
+    streams = getattr(rd, "streams", None)
+    if callable(streams):
+        try:
+            found = dict(streams())
+            out.append({"check": "streams", "ok": bool(found), "detail": ", ".join(f"{k} ({v})" for k, v in sorted(found.items())) or "none"})
+        except Exception as exc:
+            out.append({"check": "streams", "ok": False, "detail": safe_error(exc)})
+    tried = [r.recording_key for r in recs[:sample]]
+    cams = lidar = 0
+    for key in tried:
+        try:
+            cal = rd.calibration(key)
+            cams += bool(cal.cameras)
+            lidar += cal.lidar_origin_m is not None
+        except Exception:
+            pass
+    if tried:
+        found_any = bool(cams or lidar)
+        out.append({"check": "calibration", "ok": True,  # not blocking: the facts that need it stay unknown, the report says so
+                    "detail": ("" if found_any else "WARNING: none found; ") + f"of {len(tried)} recordings tried: cameras known in {cams}, "
+                              f"lidar position known in {lidar}" + ("" if cams else " (without cameras the camera facts stay unknown)")})
+    return out
+
+
 def _latest_files(store: FactStore) -> dict[str, Any]:
     loc = getattr(store, "loc", None)
     unit = read_unit(loc, "dataset") if loc is not None and loc.exists(loc.root) else None
@@ -466,6 +514,7 @@ def doctor(
 ) -> Result:
     """Check the environment: Python, libraries, plug-ins, readers, fact groups, config and (when given) access to the data."""
     checks: list[dict[str, Any]] = []
+    found: dict[str, Any] = {}
 
     def check(name: str, ok: bool, detail: str) -> None:
         checks.append({"check": name, "ok": ok, "detail": detail})
@@ -473,6 +522,8 @@ def doctor(
     check("python", sys.version_info >= (3, 12), platform.python_version())
     for lib, mod in (("numpy", numpy), ("pyarrow", pyarrow), ("duckdb", duckdb)):
         check(lib, True, str(mod.__version__))
+    for name, p in duckdb_compat.probe().items():  # by feature, not by version number: says exactly what this DuckDB lacks
+        check(f"duckdb feature {name}", p["ok"], p["detail"] if p["ok"] else f"missing ({p['detail']}); needed for: {p['needed_for']}")
     try:
         f, r = _registries(fact_specs, reader_specs, plugins, config_file, overrides)
     except SensorStateError as exc:
@@ -495,12 +546,15 @@ def doctor(
             if data:
                 rd, _, _ = _open_reader(reader, data, eff, r, plugins)
                 recs = rd.recordings()
+                found["recordings"] = len(recs)
                 check("data", True, f"{rd.describe().name}: {len(recs)} recording(s)")
+                for c in dataset_probe(rd, recs):
+                    check(c["check"], c["ok"], c["detail"])
         except SensorStateError as exc:
             check("config" if not data else "data", False, scrub(str(exc)))
     bad = [c for c in checks if not c["ok"]]
     problems = [Problem("CHECK_FAILED", c["check"], c["detail"]) for c in bad]
-    return Result("doctor", EXIT_PROBLEMS if bad else 0, {"checks": checks}, problems)
+    return Result("doctor", EXIT_PROBLEMS if bad else 0, {"checks": checks, **({"data": found} if found else {})}, problems)
 
 
 @_guard("list")
@@ -662,6 +716,27 @@ def ask(*, store: str, question: str, match_sets: Sequence[str] = (), rule: str 
     return Result("ask", 0, result, [])
 
 
+@_guard("metrics")
+def metrics(*, store: str, names: Sequence[str] = (), where: Sequence[str] = (), files: Sequence[str] = (), filters_dirs: Sequence[str] = (),
+            runs: Sequence[str] = (), score: float | None = None, distance: float = 2.0, any_class: bool = False, by: str | None = None,
+            relax: bool = False, list_kind: str | None = None, list_limit: int = 200, timeout_s: float | None = 300.0) -> Result:
+    """Precision, recall, F1, false boxes and AP of a selection of labels and boxes, for one run or two (METRICS.md).
+    The result is the answer of :func:`sensor_state.metrics.engine.compute` (schema ``metrics``)."""
+    from sensor_state.metrics import engine
+
+    result = engine.compute(store, names=names, where=where, files=files, filters_dirs=filters_dirs, runs=runs, score=score, distance=distance,
+                            any_class=any_class, by=by, relax=relax, list_kind=list_kind, list_limit=list_limit, timeout_s=timeout_s)
+    return Result("metrics", 0, result, [])
+
+
+@_guard("trial")
+def trial(**kw: Any) -> Result:
+    """The trial run for a new environment (``sensor_state.trial``): doctor, small build, validate, runs, metrics, one report file."""
+    from sensor_state.trial import run
+
+    return run.trial(**kw)
+
+
 @_guard("gc")
 def gc(*, store: str, dry_run: bool = False, drop_compact: bool = False) -> Result:
     """Delete the stored objects that no manifest lists and the compact copies that are incomplete or belong to no version
@@ -723,4 +798,5 @@ def read_table(store: str, group: str, version: str | None = None) -> pyarrow.Ta
     return read_group(loc, unit[1], group)
 
 
-__all__ = ["build", "capabilities", "combine", "compact", "doctor", "gc", "list_contents", "read_table", "schema", "show_config", "validate", "views"]
+__all__ = ["build", "capabilities", "combine", "compact", "doctor", "gc", "list_contents", "metrics", "read_table", "schema", "show_config", "trial",
+           "validate", "views"]
