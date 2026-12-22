@@ -42,6 +42,10 @@ line shows the sight line from the camera. In the image a hidden box is dashed, 
 [docs/architecture/RESULT_LAYERS.md](../docs/architecture/RESULT_LAYERS.md)). A model has one colour and one line style on every recording; the shape says
 what happened:
 
+**Choose …** opens the list of all sequences: each with road type, time of day, weather and labelled time as far as the scene facts have them (search by these words
+or by a pasted key), and beside it the models with role, date, config, checkpoint and your own note. *full* = the model ran on every frame, *not ready* = its
+boxes are in the store but not connected with the labels (**Prepare** does that). What is not recorded about a model is said once, under *Details*.
+
 | On screen | Means |
 |---|---|
 | white box | label. Thin and quiet: every shown model found it, so the boxes of the models are not drawn. A stroke through it: nobody found it |

@@ -297,7 +297,7 @@ export function createMetricsView(host, ctx) {
       drawJob();
     }
     if (job.state !== 'done') return;
-    toast('Matched. The metrics use the new match set.');
+    toast(job.note ? `Matched, with a note: ${job.note}` : 'Matched. The metrics use the new match set.', job.note ? 'warn' : 'info');
     const old = have ? have.match_sets : [], next = await api.get('metrics', undefined, life.signal).catch(() => null);
     const made = next && next.match_sets.find((/** @type {any} */ m) => m.match_set_id === job.match_set_id);
     if (made) for (const k of /** @type {const} */ (['a', 'b'])) if ((old.find((/** @type {any} */ m) => m.match_set_id === st[k]) || {}).run_id === made.run_id) st[k] = made.match_set_id;

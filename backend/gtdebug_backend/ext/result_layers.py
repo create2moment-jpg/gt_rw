@@ -4,7 +4,9 @@ section 8 is the contract of the two GET routes). Part of the sensor state featu
   GET  layers      recording_key                              the model results that cover the recording, with name, colour, line and role of the model
   GET  recording   recording_key, layers=id1,id2, distance    their boxes in columns, on the frames and labels of the dataset version
   GET  catalogue                                              which models were computed for which recording (``result_layers/catalogue.py``)
-  POST display     {models: {model_key: {name, slot, line, role}}}    keeps the look of models (setting ``result_layers.models``)
+                                                              and what the store holds; it answers also before there are scene facts
+  POST display     {models: {model_key: {name, slot, line, role, about}}}    keeps the look of models (setting ``result_layers.models``); send only
+                                                              what changed: the rest stays as stored, or as it was proposed
   import/...       "Add results" (``result_layers/import_job.py``): GET browse [root, rel], GET state; POST check, start, cancel
 """
 from __future__ import annotations
@@ -71,7 +73,7 @@ def _keep_look(view: SV.View, done: dict[str, Any]) -> None:
     run_id = str(done["run_id"])
     key = model_key({**R.manifest(view.store_root(), "run", run_id), "id": run_id})
     look = DISPLAY.displays([*store_models(view.store_root()), (key, str(done["name"]))])[key]
-    DISPLAY.save({key: {**look, "name": str(done["name"]), "role": done.get("role") or look["role"]}})
+    DISPLAY.save({key: {"name": str(done["name"]), **({"role": done["role"]} if done.get("role") else {})}}, {key: look})
 
 
 def _import_route(app, method: str, route: str, query: dict, body: bytes | None) -> dict[str, Any]:
@@ -92,14 +94,19 @@ def _import_route(app, method: str, route: str, query: dict, body: bytes | None)
 
 def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
     if not SV.enabled():
-        raise NotFound("the result layers belong to the sensor state, which is switched off (setting sensor_state.enabled, or the switch in the Sensor Player)")
+        raise NotFound("the result layers belong to the sensor state, which is switched off (setting sensor_state.enabled, or the switch in the Sensor Player)",
+                       {"fix": "set sensor_state.enabled"})
     if parts[:1] == ["import"]:
         return _import_route(app, method, "/".join(parts[1:]), query, body)
     if method == "POST" and parts == ["display"]:
         doc = _doc(body)
         if set(doc) != {"models"} or not isinstance(doc["models"], dict):
-            raise BadRequest("the request is {models: {model key: {name, slot, line, role}}}")
-        return {"models": DISPLAY.save(doc["models"])}
+            raise BadRequest("the request is {models: {model key: {name, slot, line, role, about}}}")
+        try:
+            proposed = DISPLAY.displays(store_models(_view(app).store_root()))
+        except (BadRequest, NotFound):
+            proposed = {}                                       # no store to propose a look from: the request has to say everything
+        return {"models": DISPLAY.save(doc["models"], proposed)}
     if method in ("GET", "HEAD") and parts == ["catalogue"]:
         return catalogue(_view(app))
     if method in ("GET", "HEAD") and parts == ["layers"]:

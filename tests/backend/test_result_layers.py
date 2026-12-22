@@ -138,6 +138,30 @@ def test_the_look_of_a_model_is_given_once_and_kept(env, store):
         env.post("display", doc={"models": {"../x": {"name": "x", "slot": 1, "line": "solid", "role": ""}}})
 
 
+def test_the_words_about_a_model_survive_a_new_colour(env, store):
+    rk = recordings(store)[0]
+    a = env.get("layers", recording_key=rk)["layers"][0]
+    look = {k: a[k] for k in ("name", "slot", "line", "role")}
+    assert a["about"] == ""
+    env.post("display", doc={"models": {a["model_key"]: {**look, "about": "  trained with\n more rain "}}})
+    env.post("display", doc={"models": {a["model_key"]: {**look, "slot": 6}}})
+    b = env.get("layers", recording_key=rk)["layers"][0]
+    assert (b["about"], b["slot"]) == ("trained with more rain", 6)
+    env.post("display", doc={"models": {a["model_key"]: {"about": ""}}})                         # only what changes has to be sent
+    assert (env.get("layers", recording_key=rk)["layers"][0]["about"], env.get("layers", recording_key=rk)["layers"][0]["slot"]) == ("", 6)
+    with pytest.raises(BadRequest):
+        env.post("display", doc={"models": {a["model_key"]: {**look, "about": "x" * 301}}})
+
+
+def test_a_page_sends_what_it_changed_and_overwrites_nothing_newer(env, store):
+    a = env.get("layers", recording_key=recordings(store)[0])["layers"][1]
+    assert env.post("display", doc={"models": {a["model_key"]: {}}})["models"][a["model_key"]] == {k: a[k] for k in ("name", "slot", "line", "role", "about")}      # as proposed
+    env.post("display", doc={"models": {a["model_key"]: {"about": "newer"}}})
+    env.post("display", doc={"models": {a["model_key"]: {"slot": 7}}})                         # an old page
+    got = env.post("display", doc={"models": {a["model_key"]: {}}})["models"][a["model_key"]]
+    assert (got["about"], got["slot"], got["name"]) == ("newer", 7, a["name"])
+
+
 def test_bad_ids_and_distances_are_refused(env, store, tmp_path):
     rk = recordings(store)[0]
     ids = [x["id"] for x in env.get("layers", recording_key=rk)["layers"]]

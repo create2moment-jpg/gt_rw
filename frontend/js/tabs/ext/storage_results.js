@@ -1,0 +1,226 @@
+// @ts-check
+/**
+ * Storage tab, the card "Results store" (docs/architecture/STORAGE.md section 4): where the scene facts, the boxes of the models and their matching
+ * are, how they belong together, and which model is ready to compare. Read only; nothing is deleted from here.
+ *
+ *     const card = mountResultsStore(host, { ctx, scan, rescan, fetchImpl? })      -> { update(), destroy() }
+ *   scan()     the last size scan of the tab (`inventory.results_store`), null while there is none; call card.update() when it changed
+ *   rescan()   the folder is another one now: measure again
+ *
+ * Every number comes from one request, GET /api/x/result_layers/catalogue (sizes from the manifests of the store); only the line "Also here" and the
+ * size on disk come from the scan. `storeView` turns both into what the card says and needs no page (tests/frontend/test_storage_results.js).
+ */
+import { h, clear, copyText, isAbortError } from '../../core/util.js';
+import { toast } from '../../components/ui.js';
+import { SLOT_COLORS } from './result_layers_draw.js';
+import { EditorSlot, createPrepare, detailList, explanation, injectModelStyles, lineSwatch, lookEditor, metaText, modelNames, NOT_RECORDED, outsideText, plural, rowMeta, waitingOf } from './result_layers_model.js';
+import { plainName } from './result_layers_logic.js';
+import { CatalogueApi, openPicker } from './result_layers_picker.js';
+import { SensorStateApi } from './sensor_state_api.js';
+import { ageText, sizeText } from './storage_logic.js';
+
+/** @typedef {import('./result_layers_picker.js').Model} Model */
+/** @typedef {{path: string, bytes: number, objects: number, compact: number, export: number, nights: {count: number, bytes: number}, complete: boolean}} StoreScan */
+/** @typedef {{title: string, count: string, size: string, keep: string, strong?: boolean}} FlowStep */
+/** @typedef {{model: Model, apart: string, date: string, ready: boolean, text: string, state: string, size: string, prepare: string}} ImportLine */
+/** @typedef {{key: string, name: string, line: string, model: Model, known: string[], imports: ImportLine[]}} ModelBlock */
+
+// ------------------------------------------------------------------------------------------------ logic (no page needed)
+/** Why there is no list, and what helps. @param {any} err @returns {{text: string, action: 'folder' | 'plugin' | 'again'}} */
+export function problemOf(err) {
+  if (err && err.fix === 'set sensor_state.enabled') return { text: 'No results store is chosen yet. It is one folder with what the models produced and with the facts of your sequences.', action: 'folder' };
+  if (err && err.fix === 'set sensor_state.store_folder') return { text: /does not exist/.test(err.message) ? 'The folder of the results store is not there any more. Choose where it is now.' : 'No results store is chosen yet. It is one folder with what the models produced and with the facts of your sequences.', action: 'folder' };
+  if (err && err.status === 404) return { text: 'Comparing models is switched off, so the results store is not shown. Switch on the plug-ins "task.sensor_state" and "task.result_layers" on the page Solution, then reload the page.', action: 'plugin' };
+  return { text: `The results store cannot be read: ${(err && err.message) || err}`, action: 'again' };
+}
+
+/** @param {Model} m @param {string} apart @param {boolean} facts there are scene facts @returns {ImportLine} */
+function importLine(m, apart, facts) {
+  const n = m.imported ?? m.n_recordings, late = waitingOf(m), ready = m.state === 'ready', low = metaText(m, 'lowest_score');
+  const text = [low === NOT_RECORDED ? '' : `lowest score ${low}`, `boxes for ${plural(n, 'sequence')}`].filter(Boolean).join(' · ');
+  const state = [ready ? (m.n_recordings < n ? `${m.n_recordings} ready to compare` : n === 1 ? 'ready to compare' : 'all ready to compare') : !facts ? 'not ready: no scene facts yet' : late ? 'not ready: labels not connected' : 'not ready', facts ? outsideText(m) : ''].filter(Boolean).join(', ');
+  return { model: m, apart, date: metaText(m, 'created_utc') === NOT_RECORDED ? '' : metaText(m, 'created_utc'), ready, text, state, size: sizeText(m.bytes ?? null),
+    prepare: !facts || !late ? '' : ready ? `Prepare the other ${late}` : 'Prepare now' };
+}
+
+/**
+ * What the card says. @param {import('./result_layers_picker.js').Catalogue} cat @param {StoreScan | null} scan @param {number} [now] ms
+ * @returns {{name: string, path: string, rehearsal: boolean, subtitle: string, flow: FlowStep[], models: ModelBlock[], also: string[], measured: boolean}}
+ */
+export function storeView(cat, scan, now = Date.now()) {
+  const s = /** @type {import('./result_layers_picker.js').StoreDoc} */ (cat.store), f = s.facts, names = modelNames(cat.models), ready = cat.models.filter((m) => m.state === 'ready' && m.n_recordings > 0 && !waitingOf(m)).length;
+  /** @type {Map<string, ModelBlock>} */ const blocks = new Map();
+  for (const m of [...cat.models].reverse()) {                              // the newest first
+    const shown = /** @type {{line: string, apart: string}} */ (names.get(m.id));
+    let b = blocks.get(m.model_key);
+    if (!b) {
+      b = { key: m.model_key, name: plainName(m), line: m.line, model: m, known: rowMeta(m).filter((x) => x.key !== 'created_utc').map((x) => x.text), imports: [] };
+      blocks.set(m.model_key, b);
+    }
+    b.imports.push(importLine(m, shown.apart, !!f));
+  }
+  const used = (f ? f.bytes : 0) + s.bytes.boxes + s.bytes.matching, spare = scan && scan.complete ? scan.objects - used : 0;
+  const also = !scan ? [] : [scan.compact ? `fast copy ${sizeText(scan.compact)}` : '', scan.export ? `export ${sizeText(scan.export)}` : '',
+    scan.nights.count ? `${plural(scan.nights.count, 'night work folder')} beside it ${sizeText(scan.nights.bytes)}` : '', spare > 0 ? `older versions and unused files ${sizeText(spare)}` : ''].filter(Boolean);
+  return {
+    name: s.name, path: s.path, rehearsal: s.rehearsal, measured: !!scan,
+    subtitle: [scan ? `${sizeText(scan.bytes)} on disk${scan.complete ? '' : ' or more (not measured completely)'}` : 'size on disk not measured yet', s.changed_utc ? `changed ${ageText(s.changed_utc, now)}` : ''].filter(Boolean).join(' · '),
+    flow: [
+      { title: 'Original data', count: s.dataset_folder ? (f && f.dataset_name) || 'folder is set' : 'folder not set', size: '', keep: 'yours: only read, never copied' },
+      { title: 'Scene facts', count: f ? [plural(f.recordings, 'sequence'), f.frames ? plural(f.frames, 'frame') : ''].filter(Boolean).join(', ') : 'none yet', size: f ? sizeText(f.bytes) : '', keep: f && !f.complete ? 'not complete: some sequences were left out' : 'with the labels; made again on the CPU' },
+      { title: 'Matching', count: cat.models.length ? `${ready} of ${plural(cat.models.length, 'import')} ready` : 'nothing to match yet', size: s.bytes.matching ? sizeText(s.bytes.matching) : '', keep: 'connects boxes with labels; made again on the CPU' },
+      { title: 'Model boxes', count: cat.models.length ? plural(blocks.size, 'model') : 'none yet', size: s.bytes.boxes ? sizeText(s.bytes.boxes) : '', keep: 'keep: a loss means a new GPU run', strong: true },
+    ],
+    models: [...blocks.values()], also,
+  };
+}
+
+// ------------------------------------------------------------------------------------------------ the card
+const STYLE_ID = 'storage-results-styles';
+const CSS = `
+.sr-flow { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr); gap: 8px; align-items: stretch; margin: 2px 0 14px; }
+.sr-step { background: var(--fill); border-radius: 10px; padding: 9px 12px; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.sr-step b { font-weight: 650; } .sr-step span { overflow-wrap: anywhere; } .sr-step small { color: var(--text-dim); font-size: var(--fs-sm); line-height: 1.35; margin-top: 2px; } .sr-step.strong small { color: var(--text); font-weight: 550; }
+.sr-arrow { align-self: center; color: var(--text-dim); font-size: 16px; }
+.sr h4 { margin: 0 0 2px; font-size: var(--fs-md); font-weight: 650; }
+.sr-model { padding: 9px 0; border-top: 0.5px solid var(--border); }
+.sr-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } .sr-head b { font-weight: 600; } .sr-head .grow { flex: 1; }
+.sr-dim { color: var(--text-dim); font-size: var(--fs-sm); } .sr-about { font-size: var(--fs-sm); margin: 2px 0 0 32px; line-height: 1.4; overflow-wrap: anywhere; }
+.sr-import { display: flex; align-items: center; gap: 4px 6px; flex-wrap: wrap; margin: 3px 0 0 32px; font-size: var(--fs-sm); color: var(--text-dim); } .sr-import .grow { flex: 1; } .sr-import .late { color: var(--warn); }
+.sr-import > span + span::before { content: "·"; margin-right: 6px; color: var(--text-dim); } .sr-import b { font-weight: 550; color: var(--text); }
+.sr-more { margin-left: 32px; } .sr-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; border-top: 0.5px solid var(--border); padding-top: 10px; } .sr-foot .grow { flex: 1; }
+.sr-path { display: flex; align-items: center; gap: 8px; background: var(--fill); border-radius: 8px; padding: 6px 10px; margin-bottom: 10px; font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.sr-note { line-height: 1.5; margin: 0 0 8px; max-width: 90ch; }
+.st-dialog.sr-dialog { padding: 0; border: 0; background: none; width: min(640px, 92vw); }
+.sr .rlm-explain, .sr .rlm-prepare { margin-bottom: 10px; }
+@media (max-width: 900px) { .sr-flow { grid-template-columns: minmax(0, 1fr); } .sr-arrow { display: none; } }
+`;
+
+/**
+ * @param {HTMLElement} host
+ * @param {{ctx: import('../registry.js').AppContext, scan: () => StoreScan | null, rescan: () => void, fetchImpl?: typeof fetch}} o
+ */
+export function mountResultsStore(host, o) {
+  const { ctx } = o, base = ctx.client.base || '';
+  injectModelStyles();
+  if (!document.getElementById(STYLE_ID)) document.head.append(h('style', { id: STYLE_ID }, CSS));
+  const api = new CatalogueApi(base, o.fetchImpl);
+  /** @type {import('./result_layers_picker.js').Catalogue | null} */ let cat = null;
+  /** @type {any} */ let failure = null;
+  let dead = false, path = false, help = false;
+  const editor = new EditorSlot();
+  const open = new Set();
+  /** @type {(() => void) | null} */ let closeDialog = null;
+  /** @type {(() => void) | null} */ let unwatch = null;
+  const prepare = createPrepare({ base, fetchImpl: o.fetchImpl, done: () => { void load(); } });
+  const button = (/** @type {string} */ text, /** @type {() => void} */ onclick, /** @type {any} */ more = {}) => h('button', { class: 'btn btn-sm', type: 'button', onclick, ...more }, text);
+  const color = (/** @type {number} */ slot) => SLOT_COLORS[document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'][slot % 8];
+
+  async function load() {
+    try { cat = await api.catalogue(); failure = null; } catch (err) { if (isAbortError(err)) return; cat = null; failure = err; }
+    if (!dead) draw();
+  }
+
+  // ------------------------------------------------------------------ where the buttons go
+  /** The sequences of a model, in the picker; "Compare selected" there opens the player. @param {string[]} ids */
+  function showSequences(ids) {
+    closeDialog = openPicker({ base, fetchImpl: o.fetchImpl, selected: ids, onlyTicked: true, colorOf: color, onLook: () => { void load(); }, onClose: () => { closeDialog = null; },
+      onCompare: (recording, layers) => {
+        Object.assign(ctx.tabState('player'), { sensorStateOpen: { recording_key: recording }, resultLayersOpen: { recording, ids: layers } });
+        ctx.navigate('player', { playing: false });
+      } });
+  }
+
+  /** The scores of an import, in Query & Cohorts. @param {string} id */
+  function showScores(id) {
+    const to = ctx.tabState('cohorts');
+    Object.assign(to, { source: 'sensor_state', metrics: { ...to.metrics, a: id, b: '', mode: 'query', text: '', name: '', list: '', why: '' } });
+    ctx.navigate('cohorts', { playing: false });
+  }
+
+  async function addResults() {
+    const { openImportDialog } = await import('./result_layers_import.js');
+    if (!dead) closeDialog = openImportDialog({ base, onDone: () => { void load(); } });
+  }
+
+  /** The folders of the sensor state, with the form of the player. */
+  async function changeFolder() {
+    const [{ setupForm }, { injectSensorStateStyles }] = await Promise.all([import('./sensor_state_setup.js'), import('./sensor_state_style.js')]);
+    const state = new SensorStateApi(base, o.fetchImpl);
+    let status = null;
+    try { status = await state.status(new AbortController().signal); } catch (err) { toast(/** @type {any} */ (err).message, 'error'); return; }
+    if (dead) return;
+    injectSensorStateStyles();
+    const box = /** @type {HTMLDialogElement} */ (h('dialog', { class: 'st-dialog sr-dialog', 'aria-label': 'Choose the results store' }));
+    box.append(setupForm({ status, api: state, close: () => box.close(), saved: () => { box.close(); ctx.bus.emit('reload-data'); o.rescan(); void load(); } }));
+    box.addEventListener('keydown', (x) => x.stopPropagation());
+    box.addEventListener('close', () => { box.remove(); closeDialog = null; });
+    document.body.append(box);
+    closeDialog = () => box.close();
+    box.showModal();
+  }
+
+  // ------------------------------------------------------------------ drawing
+  const helpButton = () => h('button', { class: 'btn btn-icon rlm-help', type: 'button', title: 'What is stored, in one minute', 'aria-label': 'What is stored', 'aria-expanded': String(help), onclick: () => { help = !help; draw(); } }, '?');
+  const card = (/** @type {any} */ title, /** @type {string} */ sub, /** @type {any[]} */ actions, /** @type {any[]} */ ...body) => h('section', { class: 'card sr' },
+    h('header', { class: 'card-head' }, h('h3', { class: 'card-title' }, title), h('span', { class: 'card-sub' }, sub), h('div', { class: 'card-actions' }, ...actions)), h('div', { class: 'card-body' }, body));
+
+  /** @param {ModelBlock} b */
+  function openEditor(b) {
+    editor.open(b.key, lookEditor(b.model, { base, fetchImpl: o.fetchImpl, close: () => { editor.close(); draw(); }, saved: () => { editor.close(); void load(); } }));
+  }
+
+  /** @param {ModelBlock} b */
+  function modelBlock(b) {
+    const m = b.model, details = open.has(b.key);
+    return h('div', { class: 'sr-model', dataset: { model: b.key } },
+      h('div', { class: 'sr-head' }, lineSwatch(color(m.slot), b.line), h('b', null, b.name), m.role ? h('span', { class: 'rlm-role' }, m.role) : null,
+        m.synthetic ? h('span', { class: 'rlm-tag', title: 'Made from the labels with known noise, not a real model' }, 'synthetic') : null,
+        h('button', { class: 'btn btn-icon', type: 'button', title: 'Name, role and a note about this model', 'aria-label': `Edit ${b.name}`, 'aria-expanded': String(editor.key === b.key), onclick: () => { if (editor.key === b.key) editor.close(); else openEditor(b); draw(); } }, '✎'),
+        h('span', { class: 'sr-dim' }, b.known.join(' · ')), h('span', { class: 'grow' }),
+        button(details ? 'Hide details' : 'Details', () => { if (details) open.delete(b.key); else open.add(b.key); draw(); }, { 'aria-expanded': String(details) })),
+      m.about ? h('div', { class: 'sr-about' }, m.about) : null,
+      editor.key === b.key ? h('div', { class: 'sr-more' }, editor.el) : null,
+      b.imports.map((i) => [h('div', { class: 'sr-import' }, h('span', null, i.date ? `Import of ${i.date}` : 'Import', i.apart ? [', ', h('b', null, i.apart)] : null), h('span', null, i.text), h('span', { class: i.ready && !i.prepare ? '' : 'late' }, i.state), h('span', null, i.size),
+        i.prepare ? button(i.prepare, () => prepare.ask(i.model.run_id, b.name)) : null, h('i', { class: 'grow' }),
+        i.ready ? [button('Show sequences', () => showSequences([i.model.id]), { title: 'The sequences of this import, and the other models there' }),
+          button('Scores', () => showScores(i.model.id), { title: 'Precision and recall of this import in Query & Cohorts' })] : null), details ? h('div', { class: 'sr-more' }, detailList(i.model)) : null]));
+  }
+
+  function draw() {
+    if (dead) return;
+    editor.hold();
+    clear(host);
+    if (failure) {
+      const p = problemOf(failure);
+      host.append(card('Results store', '', [helpButton()], help ? explanation() : null, h('p', { class: 'sr-note', role: 'status' }, p.text),
+        p.action === 'folder' ? button('Choose folder …', () => { void changeFolder(); }, { class: 'btn btn-sm btn-primary' }) : p.action === 'plugin' ? button('Open Solution', () => ctx.navigate('solution')) : button('Try again', () => { void load(); })));
+      return;
+    }
+    if (!cat || !cat.store) { host.append(card('Results store', '', [], h('p', { class: 'sr-note sr-dim' }, 'Reading the descriptions of the store …'))); return; }
+    const v = storeView(cat, o.scan());
+    const step = (/** @type {FlowStep} */ s) => h('div', { class: `sr-step${s.strong ? ' strong' : ''}` }, h('b', null, s.title), h('span', null, s.count, s.size ? ` · ${s.size}` : ''), h('small', null, s.keep));
+    const arrow = (/** @type {string} */ t) => h('span', { class: 'sr-arrow', 'aria-hidden': 'true' }, t);
+    host.append(card([`Results store: ${v.name}`, v.rehearsal ? h('span', { class: 'rlm-tag', style: 'margin-left:8px' }, 'rehearsal') : null], v.subtitle,
+      [h('button', { class: 'btn btn-icon', type: 'button', title: v.path, 'aria-label': 'Show the folder', 'aria-expanded': String(path), onclick: () => { path = !path; draw(); } }, 'ⓘ'), helpButton()],
+      path ? h('div', { class: 'sr-path' }, h('span', { class: 'mono' }, v.path), button('Copy', async () => { toast(await copyText(v.path) ? 'Folder copied' : 'Copy is not available here: select the text.', 'info'); })) : null,
+      help ? explanation() : null,
+      h('div', { class: 'sr-flow' }, step(v.flow[0]), arrow('→'), step(v.flow[1]), arrow('→'), step(v.flow[2]), arrow('←'), step(v.flow[3])),
+      prepare.el,
+      h('h4', null, 'Models'),
+      v.models.length ? v.models.map((b) => modelBlock(b)) : h('p', { class: 'sr-note sr-dim' }, 'No model results yet. Add the output folder of an evaluation (from this computer, or downloaded from Azure).'),
+      h('div', { class: 'sr-foot' }, h('span', { class: 'sr-dim' }, v.also.length ? `Also here: ${v.also.join(' · ')}. ` : '', 'Cleaning up is not possible from here yet.'), h('span', { class: 'grow' }),
+        button('Add results …', () => { void addResults(); }), button('Change folder …', () => { void changeFolder(); }))));
+    editor.restore();
+  }
+
+  draw();
+  void load();
+  void prepare.watch();
+  void import('./result_layers_import.js').then(({ watchImport }) => { if (!dead) unwatch = watchImport({ base, fetchImpl: o.fetchImpl, onDone: () => { void load(); } }); });
+  return {
+    /** The size scan has new numbers. */
+    update() { draw(); },
+    destroy() { dead = true; if (closeDialog) closeDialog(); if (unwatch) unwatch(); prepare.destroy(); clear(host); },
+  };
+}

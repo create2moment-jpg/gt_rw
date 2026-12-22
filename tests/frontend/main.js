@@ -67,6 +67,7 @@ SUITES.push('./test_chart_lifecycle_ext.js');
 SUITES.push('./test_result_layers.js');
 SUITES.push('./test_result_layers_picker.js');
 SUITES.push('./test_result_layers_import.js');
+SUITES.push('./test_storage_results.js');
 
 (async () => {
   const out = /** @type {HTMLElement} */ (document.getElementById('results'));

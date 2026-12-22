@@ -1,6 +1,6 @@
 # Storage: how it is organised and shown
 
-Status: adopted 2026-12-22. Steps 1 and 2 are done. `LW/` means the branch `result-layers` (comparing models), until it is merged.
+Status: adopted 2026-12-22. Steps 1 to 5 are built; steps 6 (words in the other tabs) and 7 (README after every command) are open.
 
 ## 1. Explanation in one minute (text for the tool and README.txt)
 

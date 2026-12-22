@@ -6,7 +6,14 @@
 
 Tab **Storage** (Workbench section), setting `storage.enabled` (default on; off = the routes answer 404). The workbench works the same without it.
 
+## The results store
+The card **Results store** shows the one folder with the scene facts, the boxes of the models and their matching ([STORAGE.md](../docs/architecture/STORAGE.md)): original data → scene facts → matching ← model boxes, with counts and sizes, then one block per model with a line per import. *not ready* means that the boxes are not connected with the labels yet; **Prepare** does that (it asks first; do not start it while a night run adds sequences). **Show sequences** opens the list of the player with this model ticked, **Scores** opens Query & Cohorts, the pencil keeps name, role and a note of up to 300 characters on this computer. **?** explains the store in one minute, **ⓘ** shows the folder. Nothing is deleted from here.
+
+The numbers come from the descriptions in the store (`GET /api/x/result_layers/catalogue`, one request). Only the size on disk and the line *Also here* (fast copy, export, night work folders beside the store, older versions and unused files) come from the scan, which gives the store a fifth of its time limit; a store inside `artifacts/` is not counted there a second time. Without a store, without scene facts or with the plug-in off, the card says what is missing and opens the place to fix it.
+
 ## What uses space
+A **capture** is a deep recording of one model on a few sequences, made with this tool (a run bundle; the routes and settings still say *run*).
+
 The tab measures the runs folder of the workbench (the folder it lists, `--runs-dir`, default `artifacts/runs`) with a **background scan** (button *Scan now*; the first visit starts one). A scan is bounded (`storage.scan_timeout_s`, default 120 s): runs it did not reach show "not measured". The result is kept, so the tab opens at once.
 
 Per run: size split into **tensors**, **sensor points** and **patches** (both live inside the tensor blobs, so they are *estimated* from a sample of the tensor indexes), **camera images**, **frames** (detections, GT, calibration), **manifest**, **recorder** files and **other**; created time; last opened (see limits); checkpoint, config, capture level, frames and sequences; pinned / protected. Totals per part and **per checkpoint**.

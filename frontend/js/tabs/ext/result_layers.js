@@ -63,6 +63,9 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
   let cluster = null;
   /** the models chosen for a recording that is not on screen yet @type {string[] | null} */
   let wanted = null;
+  /** models chosen on another page (the card "Results store") for a recording that this player opens now @type {{recording: string, ids: string[]} | null} */
+  let handed = ts.resultLayersOpen || null;
+  ts.resultLayersOpen = null;
   /** the event the step keys stand on */
   let event = -1;
   let looks = 0;                          // counts the changes of names, colours and lines
@@ -115,6 +118,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     const p = ss.place();
     if (!p) return;
     if (p.recording !== key) { key = p.recording; all = []; infos = []; stale = true; clearData(); } else if (!again && !(st.on && state === 'idle')) return;
+    if (handed && handed.recording === key) { wanted = handed.ids; handed = null; stale = true; st.on = true; ss.open(); }
     const k = key, newest = latest.start(), distance = st.distance;
     try {
       if (st.on) { if (rec && rec.distance !== distance) clearData(); if (!set) state = 'loading'; renderAll(); redraw(); }
@@ -170,9 +174,9 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
   }
 
   /** The look of the models that was only proposed is kept from the first time they are shown. */
-  function saveLooks() {
+  function saveLooks() {                  // no field is sent: the server keeps what it proposed, or what another page stored since
     const fresh = infos.filter((i) => !i.saved);
-    if (fresh.length) api.post('display', { models: Object.fromEntries(fresh.map((i) => [i.model_key, lookOf(i)])) }, life.signal).then(() => fresh.forEach((i) => { i.saved = true; })).catch(() => {});
+    if (fresh.length) api.post('display', { models: Object.fromEntries(fresh.map((i) => [i.model_key, {}])) }, life.signal).then(() => fresh.forEach((i) => { i.saved = true; })).catch(() => {});
   }
 
   /** Names and lines as shown: two results of one model must be told apart. */
@@ -182,9 +186,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     looks++;
   }
 
-  const lookOf = (/** @type {any} */ i) => ({ name: i.name, slot: i.slot, line: i.line, role: i.role });
-
-  /** @param {Record<string, any>} models */
+  /** @param {Record<string, any>} models only the fields that were changed: the server fills the rest, so that an old page overwrites nothing */
   async function keepLook(models) {
     try {
       const got = await api.post('display', { models }, life.signal);

@@ -2,8 +2,11 @@
 recording, one on the first recording only (with metadata), one imported and not matched, and a model matched twice (one row, the newest set)."""
 from __future__ import annotations
 
+import ast
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -11,7 +14,9 @@ from pathlib import Path
 import helpers
 import pytest
 from gtdebug_backend.result_layers import catalogue as CAT
+from gtdebug_backend.result_layers import sequence_words as WORDS
 from gtdebug_backend.result_layers.store_provider import StoreLayers
+from gtdebug_backend.sensor_state_view import metrics_run as RUN
 from gtdebug_backend.sensor_state_view import results as R
 from gtdebug_backend.sensor_state_view.service import View
 from gtdebug_backend.settings import registry as REG
@@ -135,7 +140,7 @@ def test_second_call_is_cached_and_follows_the_look(tmp_path, store):
         v = View()
         first = CAT.catalogue(v, stub)
         again = CAT.catalogue(v, lambda ms: {k: {**d, "role": "offline"} for k, d in stub(ms).items()})
-        assert again["recordings"] is first["recordings"] and all(m["role"] == "offline" for m in again["models"]) and len(CAT._cache) == 1
+        assert again["recordings"] == first["recordings"] and all(m["role"] == "offline" for m in again["models"]) and len(CAT._cache) == 1
     finally:
         REG.set_registry(prev)
 
@@ -160,11 +165,11 @@ def test_chain_of_three_with_a_monkeypatched_store(monkeypatch):
     runs["run3"]["appended_from"] = ["run2"]                      # the chain is followed: run3 names only run2
     match = {"id": "ms1", "run_id": "run1", "rules": {"strict": {"same_class": True, "score_min": 0.4, "distance_m": 2.0}}, "files": {}}
     entries = {"run": [{"id": i} for i in runs], "match": [{"id": "ms1", "dataset_version": "V"}]}
-    monkeypatch.setattr(CAT.R, "_entries", lambda root, kind: entries[kind])
-    monkeypatch.setattr(CAT.R, "manifest", lambda root, kind, i: match if kind == "match" else runs[i])
-    monkeypatch.setattr(CAT, "_paths", lambda root, manifest, table: ["x.parquet"])
-    reader = type("Rd", (), {"v": type("V", (), {"root": Path("."), "id": "V"})()})()
-    rows = CAT._models(reader)
+    monkeypatch.setattr(CAT.R, "_catalog", lambda root: [])
+    monkeypatch.setattr(CAT.R, "_entries", lambda root, kind, catalog=None: entries[kind])
+    monkeypatch.setattr(CAT.R, "brief", lambda root, e, kind: match if kind == "match" else {**runs[e["id"]], "id": e["id"]})
+    monkeypatch.setattr(CAT.R, "parts", lambda root, e, kind: {"run_frame": {"k": []}})
+    rows = CAT._models(Path("."), "V")
     assert [(r["run"]["id"], r["match"] and r["match"]["id"], r["newer"]) for r in rows] == [("run3", "ms1", True), ("run6", None, False)]
 
 
@@ -194,3 +199,132 @@ def test_matching_an_older_run_again_loses_no_recording(tmp_path):
         assert [[x.id for x in layers.layers(k)[1]] for k in keys[:2]] == [[ids[1]], [ids[1]]]
     finally:
         REG.set_registry(prev)
+
+
+# ---------------------------------------------------------------------------------------------------- what the store holds (STORAGE.md)
+def catalogue_of(tmp_path, root: Path) -> dict:
+    prev = REG.set_registry(REG.SettingsRegistry(str(WS), env={"GTWB_SENSOR_STATE_ENABLED": "1", "GTWB_SENSOR_STATE_STORE_FOLDER": str(root)}, user_file=str(tmp_path / "u.toml")))
+    CAT._cache.clear()
+    try:
+        return CAT.catalogue(View(), stub)
+    finally:
+        REG.set_registry(prev)
+
+
+def test_the_catalogue_and_the_list_command_say_the_same(tmp_path, store):
+    """Same imports, same state, same number of sequences, same bytes: the screen and README.txt are two views of one description."""
+    env = {**os.environ, "PYTHONPATH": str(SRC), "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+    p = subprocess.run([sys.executable, "-B", "-m", "sensor_state", "list", "--store", str(store), "--json"], env=env, capture_output=True, text=True, timeout=120, check=True)
+    told, doc = json.loads(p.stdout)["result"]["contents"], catalogue_of(tmp_path, store)
+    mine = {m["run_id"]: (m["imported"], m["bytes"], m["n_recordings"] if m["state"] == "ready" else None) for m in doc["models"]}
+    assert mine == {i["id"]: (i["sequences"], i["bytes"], i["ready"] and i["ready"]["sequences"]) for m in told["models"] for i in m["imports"]} and len(mine) == 5
+    facts = next(f for f in told["scene_facts"] if f["newest_complete"])
+    mine_facts = doc["store"]["facts"]
+    assert (mine_facts["id"], mine_facts["recordings"], mine_facts["frames"], mine_facts["bytes"]) == (facts["id"], facts["sequences"], facts["frames"], facts["bytes"])
+    assert doc["store"]["bytes"]["boxes"] == told["sizes"]["model_boxes"] and 0 < doc["store"]["bytes"]["matching"] <= told["sizes"]["matching"]
+
+
+def test_a_sequence_says_what_it_is_and_which_models_wait_for_matching(tmp_path, store):
+    doc = catalogue_of(tmp_path, store)
+    rows = {r["recording_key"]: r for r in doc["recordings"]}
+    keys = recordings(store)
+    assert doc["words"] == "ready" and all({"day", "changing daylight"} & set(r["words"]) and r["labelled_frames"] > 0 for r in rows.values())
+    c, d, e = (by_name(doc, n)["id"] for n in ("model_c", "model_d", "model_e"))
+    assert rows[keys[0]]["waiting"] == [c, e] and rows[keys[1]]["waiting"] == [c, d, e]
+
+
+def test_models_are_listed_before_there_are_scene_facts(tmp_path, store):
+    root = tmp_path / "bare_rehearsal"
+    for d in ("catalog", "runs"):
+        shutil.copytree(store / d, root / d)
+    for p in (root / "catalog").glob("*.json"):
+        if json.loads(p.read_text(encoding="utf-8"))["kind"] != "run":
+            p.unlink()
+    doc = catalogue_of(tmp_path, root)
+    assert doc["dataset_version"] is None and doc["store"]["facts"] is None and doc["store"]["rehearsal"] and doc["words"] == "none" and doc["recordings"] == []
+    assert len(doc["models"]) == 5 and {m["state"] for m in doc["models"]} == {"not_matched"}
+    (tmp_path / "empty").mkdir()
+    assert catalogue_of(tmp_path, tmp_path / "empty")["models"] == []
+
+
+def test_two_separate_imports_of_one_model_are_two_rows_and_the_newest_counts_per_sequence(tmp_path):
+    root = tmp_path / "store"
+    cli("build", "--reader", "synthetic", "--data", "basic", "--out", str(root), "--workers", "1")
+    keys = recordings(root)[:2]
+    for n, k in enumerate(keys):
+        (tmp_path / f"k{n}.txt").write_text(k + "\n", encoding="utf-8")
+    (tmp_path / "r.toml").write_text(RULES.format(s=0.3), encoding="utf-8")
+    for n in range(2):                                                    # no --append: the same model, two imports beside each other
+        cli("add-run", "--store", str(root), "--data", str(root), "--reader", "synthetic", "--run-name", "m", "--recordings", str(tmp_path / f"k{n}.txt"))
+        cli("match", "--store", str(root), "--rules", str(tmp_path / "r.toml"), "--workers", "1")
+    doc = catalogue_of(tmp_path, root)
+    assert len(doc["models"]) == 2 and len({m["family"] for m in doc["models"]}) == 1
+    rows = {r["recording_key"]: r["layers"] for r in doc["recordings"]}
+    assert [list(rows[k]) for k in keys] == [[m["id"]] for m in doc["models"]]
+    (tmp_path / "both.txt").write_text("\n".join(keys) + "\n", encoding="utf-8")
+    cli("add-run", "--store", str(root), "--data", str(root), "--reader", "synthetic", "--run-name", "m", "--recordings", str(tmp_path / "both.txt"))
+    cli("match", "--store", str(root), "--rules", str(tmp_path / "r.toml"), "--workers", "1")
+    doc = catalogue_of(tmp_path, root)
+    ids, rows = [m["id"] for m in doc["models"]], {r["recording_key"]: r for r in doc["recordings"]}
+    assert len(ids) == 3 and [(list(rows[k]["layers"]), rows[k]["replaced"]) for k in keys] == [([ids[2]], [ids[0]]), ([ids[2]], [ids[1]])]
+
+
+def test_no_page_request_opens_a_data_file_or_reads_a_manifest_twice(tmp_path, store, monkeypatch):
+    doc = catalogue_of(tmp_path, store)
+    monkeypatch.setattr(CAT.R, "_manifest_of", lambda *a: pytest.fail("a manifest was read again"))
+    assert catalogue_of(tmp_path, store)["models"] == doc["models"]
+
+
+@pytest.mark.parametrize(("row", "roads", "words"), [
+    ({"road_type": "urban", "time_of_day": "Day", "precipitation": "None", "sky": "Overcast", "atmosphere": None}, None, ["urban", "day", "overcast"]),
+    ({"road_type": "mixed", "time_of_day": "Night", "precipitation": "Rain", "sky": "NotSet", "atmosphere": "Clear"}, ["rural", "Highway"], ["highway", "rural", "night", "rain"]),
+    ({"road_type": "mixed", "time_of_day": "mixed", "precipitation": "mixed", "sky": "mixed"}, None, ["several road types", "changing daylight", "changing weather"]),
+    ({"precipitation": "None", "sky": "Clear"}, None, ["clear"]), ({"precipitation": "None"}, None, ["dry"]), ({"road_type": "", "time_of_day": 3}, None, []),
+])
+def test_words_of_a_sequence(row, roads, words):
+    assert WORDS.words_of(row, roads)["words"] == words
+
+
+def test_the_tool_and_the_readme_explain_the_store_with_the_same_words():
+    """The page cannot import the module: its text is a copy, and this keeps the two the same."""
+    js = (WS / "frontend" / "js" / "tabs" / "ext" / "result_layers_model.js").read_text(encoding="utf-8")
+    block = js[js.index("export const ONE_MINUTE = ["):]
+    shown = re.findall(r"^  '(.*)',$", block[:block.index("];")], flags=re.MULTILINE)
+    tree = ast.parse((SRC / "sensor_state" / "store" / "describe.py").read_text(encoding="utf-8"))
+    told = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "ONE_MINUTE")
+    assert [t.replace(" \u2013 ", " - ") for t in shown] == list(told)
+
+
+def test_boxes_of_a_sequence_without_scene_facts_do_not_wait_for_ever(tmp_path):
+    """An import of two sequences, facts of one: after the matching (which ends with 1) nothing waits, one is told as not in the facts."""
+    big, root = tmp_path / "big", tmp_path / "store"
+    cli("build", "--reader", "synthetic", "--data", "basic", "--out", str(big), "--workers", "1")
+    keys = recordings(big)[:2]
+    (tmp_path / "one.txt").write_text(keys[0] + "\n", encoding="utf-8")
+    (tmp_path / "two.txt").write_text("\n".join(keys) + "\n", encoding="utf-8")
+    cli("build", "--reader", "synthetic", "--data", "basic", "--out", str(root), "--workers", "1", "--recordings", str(tmp_path / "one.txt"))
+    cli("add-run", "--store", str(root), "--data", str(big), "--reader", "synthetic", "--run-name", "m", "--recordings", str(tmp_path / "two.txt"))
+    m = catalogue_of(tmp_path, root)["models"][0]
+    assert (m["state"], m["imported"], m["waiting"], m["not_in_facts"]) == ("not_matched", 2, 1, 1)
+    env = {**os.environ, "PYTHONPATH": str(SRC), "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+    p = subprocess.run([sys.executable, "-B", "-m", "sensor_state", "match", "--store", str(root), "--workers", "1", "--json"], env=env, capture_output=True, text=True, timeout=120, check=False)
+    assert p.returncode == 1 and RUN.parse_match(1, p.stdout.encode(), b"")["note"]
+    m = catalogue_of(tmp_path, root)["models"][0]
+    assert (m["state"], m["n_recordings"], m["waiting"], m["not_in_facts"]) == ("ready", 1, 0, 1)
+    p = subprocess.run([sys.executable, "-B", "-m", "sensor_state", "list", "--store", str(root), "--json"], env=env, capture_output=True, text=True, timeout=120, check=True)
+    assert json.loads(p.stdout)["result"]["contents"]["models"][0]["imports"][0]["ready"]["sequences"] == 1
+
+
+def test_a_failed_read_of_the_words_is_tried_again_after_a_while(tmp_path, monkeypatch):
+    answers = [OSError("busy"), {"k": {"words": ["urban"]}}]
+
+    def read(*a):
+        x = answers.pop(0)
+        if isinstance(x, Exception):
+            raise x
+        return x
+    monkeypatch.setattr(WORDS, "read", read)
+    w = WORDS.Words(wait_s=5.0)
+    assert [w.get(tmp_path, "v", {}, {})[1] for _ in range(2)] == ["failed", "failed"] and len(answers) == 1
+    monkeypatch.setattr(WORDS, "RETRY_S", 0.0)
+    assert w.get(tmp_path, "v", {}, {}) == ({"k": {"words": ["urban"]}}, "ready")

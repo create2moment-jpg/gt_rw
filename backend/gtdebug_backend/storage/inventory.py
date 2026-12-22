@@ -17,11 +17,27 @@ from typing import Any
 
 from ..store import RUN_ID_RE
 from . import ops
-from .sizes import HEAVY, PARTS, checkpoint_files, walk_size
+from .sizes import HEAVY, PARTS, checkpoint_files, same_folder, walk_size
 from .state import State
 
-RUNS_SHARE = 0.7          # of the time limit for the runs; the rest for caches and checkpoint folders
+RUNS_SHARE = 0.6          # of the time limit for the runs
+STORE_SHARE = 0.2         # for the results store (many small files); the rest for caches and checkpoint folders
 MIN_OTHER_S = 3.0
+
+# What the folders of ``artifacts/`` hold, one true sentence each. A folder that is not named here says only that it is read-only.
+ARTIFACTS = {
+    "aeb": "results of the AEB simulator",
+    "bench": "results of speed measurements",
+    "command_runs": "logs and settings of the commands started in Run Control",
+    "data_mirror": "local copy of original data, made by the data mirror command",
+    "evidence": "tables that Query & Cohorts made from captures; they can be made again from them",
+    "jobs": "state of background jobs of the workbench",
+    "mf_bridge": "files of the Model Forensic add-on",
+    "screenshots": "pictures of the workbench",
+    "sensor_state": "results stores that were put into the workspace",
+    "storage": "pins and notes of this tab",
+    "training": "training logs for the tab Training & Loss",
+}
 
 
 @dataclass
@@ -35,6 +51,7 @@ class ScanParams:
     checkpoint_roots: list[str] = field(default_factory=list)
     mf_cache_dir: str = ""
     cache_root: str = ""
+    results_store: str = ""      # the folder of the sensor state store, '' = none chosen
     loaded: Callable[[], list[str]] = lambda: []
 
 
@@ -115,7 +132,7 @@ def disk_info(p: ScanParams) -> dict:
     return {"path": p.root, "total": du.total, "free": du.free, "warn_free_gb": p.warn_free_gb, "low": du.free < p.warn_free_gb * 2**30}
 
 
-def _children(path: str, deadline: float, skip: str = "") -> list[dict]:
+def _children(path: str, deadline: float, skip: str = "", store: str = "") -> list[dict]:
     out = []
     try:
         names = sorted(os.listdir(path))
@@ -125,9 +142,33 @@ def _children(path: str, deadline: float, skip: str = "") -> list[dict]:
         full = os.path.join(path, n)
         if os.path.realpath(full) == skip or os.path.islink(full) or not os.path.isdir(full):
             continue
-        w = walk_size(full, deadline)
+        if store and same_folder(full, store):
+            continue                                  # it has its own card
+        w = walk_size(full, deadline, skip=store)
         out.append({"name": n, "path": full, "bytes": w.bytes, "complete": w.complete})
     return out
+
+
+def results_store(p: ScanParams, deadline: float) -> dict | None:
+    """Read-only: what the results store takes on the disk, with the copies that can be made again and the work folders of night runs beside it.
+    None without a store. What is in it comes from its own descriptions (``result_layers/catalogue.py``), not from this walk."""
+    root = p.results_store.rstrip("/\\")
+    if not root or not os.path.isdir(os.path.join(root, "catalog")):
+        return None
+    parts = {}
+    for name in ("compact", "export"):
+        parts[name] = walk_size(os.path.join(root, name), deadline)
+    objects = walk_size(os.path.join(root, "objects"), deadline)
+    small = [walk_size(os.path.join(root, n), deadline) for n in ("catalog", "datasets", "runs", "matches")]
+    parent, prefix = os.path.dirname(os.path.abspath(root)), f"{os.path.basename(root)}.night".lower()
+    try:
+        nights = [n for n in sorted(os.listdir(parent)) if n.lower().startswith(prefix) and os.path.isdir(os.path.join(parent, n))]
+    except OSError:
+        nights = []
+    work = [walk_size(os.path.join(parent, n), deadline) for n in nights]
+    every = [*parts.values(), objects, *small]
+    return {"path": root, "bytes": sum(w.bytes for w in every), "objects": objects.bytes, "compact": parts["compact"].bytes, "export": parts["export"].bytes,
+            "nights": {"count": len(nights), "bytes": sum(w.bytes for w in work)}, "complete": all(w.complete for w in [*every, *work])}
 
 
 def other_locations(p: ScanParams, deadline: float) -> dict:
@@ -140,8 +181,9 @@ def other_locations(p: ScanParams, deadline: float) -> dict:
             caches.append({**c, "kind": "data cache", "clear_scope": clear,
                            "what": "persistent results tier and jobs cache (regenerable)" if clear else "data cache folder (read-only here)"})
     arts = os.path.join(p.workspace, "artifacts")
-    for c in _children(arts, deadline, skip=os.path.realpath(p.root)):
-        caches.append({**c, "kind": "workspace artifacts", "clear_scope": "", "what": "workspace folder (read-only here)"})
+    for c in _children(arts, deadline, skip=os.path.realpath(p.root), store=p.results_store):
+        what = ARTIFACTS.get(c["name"])
+        caches.append({**c, "kind": "workspace artifacts", "clear_scope": "", "what": f"{what} (read-only here)" if what else "workspace folder (read-only here)"})
     ck = [checkpoint_files(r, deadline) for r in p.checkpoint_roots]
     mf = None
     if p.mf_cache_dir:
@@ -167,11 +209,12 @@ def build(p: ScanParams, progress: Callable[[int, int], None] | None = None) -> 
         runs.append(run_entry(p, n, run_deadline, pins, opened, refs))
         if progress:
             progress(i + 1, len(names))
-    other_deadline = max(run_deadline, time.monotonic()) + max(MIN_OTHER_S, p.timeout_s * (1 - RUNS_SHARE))
+    store = results_store(p, max(run_deadline, time.monotonic()) + max(MIN_OTHER_S, p.timeout_s * STORE_SHARE))
+    other_deadline = max(run_deadline, time.monotonic()) + max(MIN_OTHER_S, p.timeout_s * (1 - RUNS_SHARE - STORE_SHARE))
     other = other_locations(p, other_deadline)
-    complete = all(r.get("measured") for r in runs) and all(c["complete"] for c in other["caches"])
+    complete = all(r.get("measured") for r in runs) and all(c["complete"] for c in other["caches"]) and (store is None or store["complete"])
     return {"root": p.root, "scanned": _iso(time.time()), "elapsed_s": round(time.monotonic() - t0, 2), "complete": complete, "state_problem": problem,
-            "runs": runs, "totals": totals(runs), "by_checkpoint": by_checkpoint(runs), "disk": disk_info(p), **other}
+            "runs": runs, "totals": totals(runs), "by_checkpoint": by_checkpoint(runs), "disk": disk_info(p), "results_store": store, **other}
 
 
 class Scanner:

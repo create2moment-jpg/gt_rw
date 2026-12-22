@@ -1,12 +1,14 @@
 // @ts-check
 /**
- * Storage tab (backend ext/storage.py, features/storage.md): what uses disk space, and a safe way to give it back. Runs with a size bar per part,
+ * Storage tab (backend ext/storage.py, features/storage.md): what uses disk space, and a safe way to give it back. The results store (read only, its
+ * card is storage_results.js); captures (the run bundles of the workbench; "run" in the code) with a size bar per part,
  * pin / move to trash / restore / slim, the trash with "Empty trash" (explicit confirmation naming count and size), totals, free space and the
  * read-only caches and checkpoint folders. Built with DOM nodes and text nodes only. Pure logic: storage_logic.js; client: storage_api.js.
  */
 import { h, clear, isAbortError } from '../../core/util.js';
 import { card, empty, errorBox, loading, badge, toast } from '../../components/ui.js';
 import { StorageApi } from './storage_api.js';
+import { mountResultsStore } from './storage_results.js';
 import { PARTS, ageText, breakdown, diskView, emptyConfirm, locationRows, rowActions, runRows, scanText, sizeText, slimConfirm, sortRows } from './storage_logic.js';
 
 /** @typedef {import('../registry.js').AppContext} AppContext */
@@ -25,11 +27,12 @@ export function mount(root, ctx) {
   /** @type {AbortController | null} */ let ctl = null;
   let disposed = false;
 
-  const body = h('div', { class: 'st-main' });
+  const top = h('div', null), resultsHost = h('div', null), body = h('div', null);        // the card in the middle keeps its state when the rest is drawn again
   const dialog = /** @type {HTMLDialogElement} */ (h('dialog', { class: 'st-dialog', 'aria-label': 'Confirm' }));
-  root.append(h('div', { class: 'tab st-tab' }, h('div', { class: 'tab-body tab-scroll' }, body, dialog)));
+  root.append(h('div', { class: 'tab st-tab' }, h('div', { class: 'tab-body tab-scroll' }, h('div', { class: 'st-main' }, top, resultsHost, body), dialog)));
 
   const stopTimer = () => { if (timer) { clearTimeout(timer); timer = null; } };
+  const results = mountResultsStore(resultsHost, { ctx, scan: () => (doc && doc.inventory && doc.inventory.results_store) || null, rescan: () => { startScan(); } });
   /** @param {any} e */
   const msg = (e) => (e instanceof Error ? e.message : String(e));
   const refreshOthers = () => { if (ctx.bus && ctx.bus.emit) ctx.bus.emit('runs-refresh', {}); };
@@ -60,8 +63,8 @@ export function mount(root, ctx) {
     let prev;
     try { prev = await api.slimPreview(r.id); } catch (e) { toast(msg(e), 'error'); return; }
     const c = slimConfirm(r.id, prev);
-    if (!c.ok) { toast('Nothing to remove from this run.', 'warn'); return; }
-    confirmDialog('Slim this run?', c.text, `Slim, free ${sizeText(prev.bytes)}`, () => act(() => api.slim(r.id, c.token, force), `${r.id} slimmed`));
+    if (!c.ok) { toast('Nothing to remove from this capture.', 'warn'); return; }
+    confirmDialog('Slim this capture?', c.text, `Slim, free ${sizeText(prev.bytes)}`, () => act(() => api.slim(r.id, c.token, force), `${r.id} slimmed`));
   }
 
   async function emptyTrash() {
@@ -75,7 +78,7 @@ export function mount(root, ctx) {
   /** A run that looks live: only after an explicit warning. @param {any} r @param {boolean} [doSlim] */
   function forceAct(r, doSlim = false) {
     const warn = `${r.id} looks like a capture that is still writing (${r.protected.join('; ')}). Only continue if you know that capture has stopped; removing a running capture breaks it.`;
-    if (doSlim) { confirmDialog('Force: slim this run?', warn, 'Continue to the slim confirmation', async () => { setTimeout(() => { slim(r, true); }, 0); }); return; }   // next tick: confirmDialog's finally closes this dialog first
+    if (doSlim) { confirmDialog('Force: slim this capture?', warn, 'Continue to the slim confirmation', async () => { setTimeout(() => { slim(r, true); }, 0); }); return; }   // next tick: confirmDialog's finally closes this dialog first
     confirmDialog('Force: move to the trash?', warn, 'Move to trash anyway', () => act(() => api.trash(r.id, true), `${r.id} moved to the trash`));
   }
 
@@ -88,12 +91,12 @@ export function mount(root, ctx) {
 
   const runsCard = () => {
     const rows = sortRows(runRows(doc), ts.sortKey, ts.desc);
-    const sel = /** @type {HTMLSelectElement} */ (h('select', { class: 'input', 'aria-label': 'sort runs', onchange: () => { ts.sortKey = sel.value; draw(); } },
+    const sel = /** @type {HTMLSelectElement} */ (h('select', { class: 'input', 'aria-label': 'sort captures', onchange: () => { ts.sortKey = sel.value; draw(); } },
       [['size', 'size'], ['created', 'created'], ['opened', 'last opened'], ['name', 'name']].map(([v, l]) => h('option', { value: v, selected: v === ts.sortKey }, l))));
     const dir = h('button', { class: 'btn btn-sm', type: 'button', title: 'reverse the order', onclick: () => { ts.desc = !ts.desc; draw(); } }, ts.desc ? 'descending' : 'ascending');
     const legendRow = h('div', { class: 'st-legend' }, PARTS.map((p) => h('span', { class: 'st-legend-item', title: p.title }, h('span', { class: `st-swatch st-seg-${p.id}` }), p.label)));
     const list = h('div', { class: 'st-runs' });
-    if (!rows.length) list.append(empty('No runs measured yet.', 'Press "Scan now" to measure the runs folder.'));
+    if (!rows.length) list.append(empty('No captures measured yet.', 'Press "Scan now" to measure their folder.'));
     for (const r of rows) {
       const a = rowActions(r);
       list.append(h('div', { class: 'st-run', 'data-run': r.id },
@@ -105,18 +108,18 @@ export function mount(root, ctx) {
         h('div', { class: 'st-actions' },
           h('button', { class: 'btn btn-sm', type: 'button', onclick: () => { act(() => api.pin(r.id, !r.pinned), r.pinned ? `${r.id} unpinned` : `${r.id} pinned`); } }, r.pinned ? 'Unpin' : 'Pin'),
           h('button', { class: 'btn btn-sm', type: 'button', disabled: !a.trash, title: a.why || 'Move to the trash (restorable until the trash is emptied)', onclick: () => { act(() => api.trash(r.id), `${r.id} moved to the trash`); } }, 'Move to trash'),
-          a.force ? h('button', { class: 'btn btn-sm rs-danger', type: 'button', title: 'The run looks live. Only if you know the capture has stopped.', onclick: () => { forceAct(r); } }, 'Force trash…') : null,
-          a.force && r.saves ? h('button', { class: 'btn btn-sm rs-danger', type: 'button', title: 'The run looks live. Only if you know the capture has stopped.', onclick: () => { forceAct(r, true); } }, 'Force slim…') : null,
+          a.force ? h('button', { class: 'btn btn-sm rs-danger', type: 'button', title: 'The capture looks live. Only if you know that it has stopped.', onclick: () => { forceAct(r); } }, 'Force trash…') : null,
+          a.force && r.saves ? h('button', { class: 'btn btn-sm rs-danger', type: 'button', title: 'The capture looks live. Only if you know that it has stopped.', onclick: () => { forceAct(r, true); } }, 'Force slim…') : null,
           h('button', { class: 'btn btn-sm', type: 'button', disabled: !a.slim, title: a.why || (r.saves ? `Remove tensors and camera images, keep detections and GT: frees ${sizeText(r.saves)}` : 'Nothing to slim'), onclick: () => { slim(r); } }, r.saves ? `Slim (frees ${sizeText(r.saves)})` : 'Slim'))));
     }
-    return card('Runs', [h('div', { class: 'st-sortrow' }, 'Sort by ', sel, ' ', dir), legendRow, list], { subtitle: `${rows.length} run(s) in the runs folder` });
+    return card('Captures', [h('p', { class: 'hint' }, 'Deep recordings of one model on a few sequences, made with this tool: boxes, and what happened inside the model.'), h('div', { class: 'st-sortrow' }, 'Sort by ', sel, ' ', dir), legendRow, list], { subtitle: `${rows.length} capture${rows.length === 1 ? '' : 's'}` });
   };
 
   const checkpointCard = () => {
     const inv = doc && doc.inventory;
     const cps = inv ? inv.by_checkpoint || [] : [];
-    return card('By checkpoint', cps.length ? h('div', null, cps.map((/** @type {any} */ c) => h('div', { class: 'st-cp' }, h('span', { class: 'mono' }, c.checkpoint), ` ${sizeText(c.bytes)} in ${c.runs} run(s)`))) : empty('No runs.'),
-      { subtitle: 'which checkpoint the runs came from' });
+    return card('By checkpoint', cps.length ? h('div', null, cps.map((/** @type {any} */ c) => h('div', { class: 'st-cp' }, h('span', { class: 'mono' }, c.checkpoint), ` ${sizeText(c.bytes)} in ${c.runs} capture${c.runs === 1 ? '' : 's'}`))) : empty('No captures.'),
+      { subtitle: 'which checkpoint the captures came from' });
   };
 
   const trashCard = () => {
@@ -127,7 +130,7 @@ export function mount(root, ctx) {
       list.append(h('div', { class: 'st-trash-row' }, h('b', { class: 'mono' }, i.run_id), ` ${sizeText(i.bytes)} · trashed ${ageText(i.trashed)} `,
         h('button', { class: 'btn btn-sm', type: 'button', onclick: () => { act(() => api.restore(i.trash_id), `${i.run_id} restored`); } }, 'Restore')));
     }
-    return card('Trash', [list, h('div', { class: 'hint' }, 'A trashed run is not listed by the other tabs. Emptying the trash deletes it permanently.')],
+    return card('Trash', [list, h('div', { class: 'hint' }, 'A trashed capture is not listed by the other tabs. Emptying the trash deletes it permanently.')],
       { subtitle: `${t.count} item(s), ${sizeText(t.bytes)}`, actions: [h('button', { class: 'btn btn-sm rs-danger', type: 'button', disabled: !t.count, onclick: () => { emptyTrash(); } }, 'Empty trash…')] });
   };
 
@@ -151,7 +154,7 @@ export function mount(root, ctx) {
     const parts = inv ? inv.totals.parts : {};
     return card('Storage', [
       h('div', { class: d.low ? 'st-status st-low' : 'st-status', role: 'status' }, d.text, d.low ? ` — ${d.warn}` : ''),
-      inv ? h('div', null, `${inv.totals.runs} run(s) use ${sizeText(inv.totals.bytes)}`, inv.totals.unmeasured ? ` (${inv.totals.unmeasured} not measured)` : '') : null,
+      inv ? h('div', null, `${inv.totals.runs} capture${inv.totals.runs === 1 ? '' : 's'} use ${sizeText(inv.totals.bytes)}`, inv.totals.unmeasured ? ` (${inv.totals.unmeasured} not measured)` : '') : null,
       inv ? h('div', { class: 'st-legend' }, PARTS.filter((p) => parts[p.id]).map((p) => h('span', { class: 'st-legend-item', title: p.title }, h('span', { class: `st-swatch st-seg-${p.id}` }), `${p.label} ${sizeText(parts[p.id])}`))) : null,
       h('div', { class: 'hint' }, scanText(scan, inv)),
       h('div', null, h('button', { class: 'btn btn-sm btn-primary', type: 'button', disabled: !!running, onclick: () => { startScan(); } }, running ? 'Scanning…' : 'Scan now')),
@@ -159,10 +162,13 @@ export function mount(root, ctx) {
   };
 
   function draw() {
+    clear(top);
     clear(body);
+    results.update();
     if (failure) { body.append(errorBox(failure, () => { load(); })); return; }
     if (!doc) { body.append(loading('Reading the storage inventory')); return; }
-    body.append(headCard(), runsCard(), checkpointCard(), trashCard(), locationsCard());
+    top.append(headCard());
+    body.append(runsCard(), checkpointCard(), trashCard(), locationsCard());
   }
 
   function follow() {
@@ -201,6 +207,7 @@ export function mount(root, ctx) {
       disposed = true;
       stopTimer();
       if (ctl) ctl.abort();
+      results.destroy();
       clear(root);
     },
   };

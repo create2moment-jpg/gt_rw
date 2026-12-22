@@ -17,6 +17,7 @@ import pyarrow.parquet as pq
 import pytest
 from gtdebug_backend.api.errors import BadRequest, Forbidden
 from gtdebug_backend.result_layers import import_job as J
+from gtdebug_backend.sensor_state_view import catalog as CAT
 from gtdebug_backend.sensor_state_view import metrics_cli as CLI
 from gtdebug_backend.sensor_state_view.metrics_run import Busy
 
@@ -282,7 +283,7 @@ def test_import_per_chunk_then_match_and_repeat(env: Env) -> None:
     a = c[0]["args"]
     assert "--append=latest" in a and "--config-name=cfg" in a and "--limit=max_boxes=224" in a and "--change-note=first" in a
     assert not any(x.startswith("--model-family") for x in a) and f"--store={env.store}" in a
-    assert "--run=run1" in c[2]["args"]
+    assert "--run=run1" in c[2]["args"] and f"--dataset-version={CAT.default_version(env.store)}" in c[2]["args"]        # the facts the tool shows
     env.job.start(env.doc("night", limits={"max_boxes": 224}, config_name="cfg", change_note="first"))        # harmless to repeat
     assert env.wait()["state"] == "done" and len(env.calls()) == 6
 
@@ -362,7 +363,6 @@ def _real_store(tmp: Path) -> tuple[Path, dict[str, list[int]]]:
     import shutil
     store = tmp / "my store" / "s"
     shutil.copytree(SAMPLE, store)
-    from gtdebug_backend.sensor_state_view import catalog as CAT
     v = CAT.open_version(store, None)
     import duckdb
     times: dict[str, list[int]] = {}

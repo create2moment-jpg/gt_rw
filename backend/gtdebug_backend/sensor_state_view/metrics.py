@@ -16,8 +16,8 @@ from ..api.errors import BadRequest, StoreError
 from . import metrics_cli as CLI
 from . import query_files as FILES
 from . import results as R
-from .catalog import _stamp
-from .metrics_run import AnswerCache, Busy, Cancelled, Runner
+from .catalog import _stamp, default_version
+from .metrics_run import AnswerCache, Busy, Cancelled, Runner, parse_match
 from .metrics_text import MAX_TEXT, condition_parts, is_select
 from .settings import value
 
@@ -210,7 +210,7 @@ class Metrics:
             m = R.manifest(root, "match", ms)
             run, version, rules = str(m.get("run_id")), str(m.get("dataset_version")), R.rules_with(m)
         elif isinstance(run, str):
-            version, rules = "", ""
+            version, rules = default_version(root) or "", ""      # the scene facts the tool shows; the newest ones may not be complete
         else:
             raise BadRequest("match_set_id or run_id is required")
         low = R.lowest_score(R.manifest(root, "run", run))
@@ -254,8 +254,8 @@ class MatchJob:
                     f = os.path.join(tmp, "rules.toml")
                     Path(f).write_text(rules, encoding="utf-8", newline="\n")
                     args = [*args, f"--rules={f}"]
-                got = self._runner.run("match", CLI.command(CLI.MATCH, *args), timeout)
-            out = {"state": "done", "match_set_id": got.get("match_set_id")}
+                got = self._runner.run("match", CLI.command(CLI.MATCH, *args), timeout, read=parse_match)
+            out = {"state": "done", "match_set_id": got.get("match_set_id"), **({"note": got["note"]} if got.get("note") else {})}
         except Cancelled:
             out = {"state": "cancelled", "message": "Stopped. The store is as it was."}
         except StoreError as e:

@@ -681,7 +681,8 @@ class ImportJob:
                 if not run_id:
                     raise StoreError("The module returned no run; nothing was added.")
                 self._set(step=len(s.plan), text="Matching at 0.5, 1, 2 and 4 m", warnings=warnings[:10])
-                res, texts = self._call(CLI.command(CLI.MATCH, f"--store={root}", f"--run={run_id}", "--workers=auto", "--json"), deadline)
+                facts = CAT.default_version(root)                    # the scene facts the tool shows, not simply the newest ones
+                res, texts = self._call(CLI.command(CLI.MATCH, f"--store={root}", f"--run={run_id}", *([f"--dataset-version={facts}"] if facts else []), "--workers=auto", "--json"), deadline)
             warnings += [t for t in texts if t not in warnings]
             sid = str(res.get("match_set_id") or "")
             failed: list[str] = []

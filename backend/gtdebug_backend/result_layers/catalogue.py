@@ -1,14 +1,20 @@
-"""Which model results exist for which recordings (the list behind "pick a sequence, then choose the models to compare"). Read only.
+"""Which model results exist for which recordings, and what the results store holds (the list behind "pick a sequence, then choose the models
+to compare", and the card "Results store" of the Storage tab; docs/architecture/STORAGE.md). Read only.
 
     catalogue(view: View, displays=DISPLAY.displays) -> dict          one answer for the whole store, cached until the catalog folder changes
 
-    {"version": 1, "dataset_version": D,
-     "models": [{"id":        match set id of the newest usable match set of the model (= the layer id of the ``layers`` route), or the run id when
+    {"version": 1, "dataset_version": D or null (no scene facts yet),
+     "models": [{"id":        match set id of the newest usable match set of the import (= the layer id of the ``layers`` route), or the run id when
                               the run is not matched yet,
-                 "run_id", "model_key", "name", "role", "slot", "line",          name / colour / line / role as ``settings.displays`` gives them
+                 "run_id", "model_key", "name", "role", "slot", "line", "about",   the look of the model as ``settings.displays`` gives it
                  "state": "ready" | "not_matched",      not_matched: imported, but no match set on this dataset version: listed, cannot be compared
                  "note": text or null,                  e.g. "not matched yet", "newer sequences are not matched yet"
                  "n_recordings": int,                   recordings the model evaluated (ready: with a linked frame; not_matched: stored per run)
+                 "imported": int | null,                recordings of the import ("boxes for N sequences")
+                 "waiting": int,                        recordings of the import that are in the scene facts and not matched yet (matching helps)
+                 "not_in_facts": int,                   recordings of the import that the scene facts do not have (matching does not help)
+                 "bytes", "matching_bytes": int,        size of its boxes and of its matching, from the manifests
+                 "family", "limits",                    the run family and the limits the boxes were saved with
                  "synthetic": bool,
                  "distances": [m, ...],                 the distances the match set has (empty when not matched)
                  "release_limit": number | null,        the one score limit shown first; per-class release scores are NOT used here
@@ -16,34 +22,44 @@
                  "meta": {"model_family", "config_name", "checkpoint_sha256" (12 characters), "change_note", "created_utc", "source_kind",
                           "lowest_score", "max_boxes", "sensors", "training_step", "training_data"}     a missing value is null = "not recorded"
                 }],
-     "recordings": [{"recording_key", "frames": int | null, "labelled": bool, "layers": {model id: evaluated frames}}]}   only ready models in ``layers``
+     "recordings": [{"recording_key", "frames": int | null, "labelled": bool, "layers": {model id: evaluated frames},      only ready models in ``layers``
+                     "waiting": [model id, ...],        only when there are some: the boxes are imported, but not matched yet
+                     "replaced": [model id, ...],       only when there are some: matched too, but a newer import of the same family counts here
+                     "words": [...], "labelled_s", "labelled_frames"}],      road type, time of day, weather (``sequence_words.py``), when known
+     "words": "ready" | "reading" | "failed" | "none",  reading: ask again in a moment, the words are not there yet
+     "store": {"name", "path", "rehearsal": bool, "changed_utc", "dataset_folder": bool,
+               "facts": {"id", "created_utc", "dataset_name", "recordings", "frames", "bytes", "complete"} | null,
+               "bytes": {"boxes", "matching"}}}         what the listed imports use; a file that serves two of them counts once
 
-    One query per model on its ``run_frame`` files (grouped by recording), never one per recording: 1000 recordings x 10 models are 10 queries.
-    Only what the player shows already: recording keys and counts, no names, places or paths. Stdlib and the store reader only.
+    One row per import: the newest run of an append chain. Everything but the words comes from the catalog and the manifests: no data file is opened,
+    and a manifest is read once per id. Only what the player shows already: recording keys and counts, no names or places of recordings.
 """
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from ..api.errors import BadRequest, NotFound
+from ..guard.singleflight import SingleFlight
 from ..sensor_state_view import results as R
-from ..sensor_state_view.catalog import _file_entries, _stamp
-from ..sensor_state_view.safepath import inside
-from ..sensor_state_view.service import View
-from ..sensor_state_view.state import StateReader
+from ..sensor_state_view.catalog import _stamp, check_layout, default_version, nothing_left_out
+from ..sensor_state_view.service import View, settings_doc
 from . import settings as DISPLAY
 from .port import VERSION
-from .store_provider import StoreLayers, model_key, store_models
+from .sequence_words import Words
+from .store_provider import family_of, model_key, store_models
 
 MAX_TEXT = 200
 SHORT_SHA = 12
+BOX_TABLES = ("prediction", "prediction_frame")
 _CACHE_SIZE = 3
 _lock = threading.Lock()
-_cache: dict[tuple, tuple[dict[str, Any], list[tuple[str, str]]]] = {}      # the answer, and the models of the store the colours are proposed over
-_EVALUATED = ("SELECT recording_key, count(*) FROM read_parquet(?, union_by_name = true) "
-              "WHERE frame_key IS NOT NULL AND link_status <> 'no_frame' GROUP BY recording_key")
+_flights = SingleFlight(timeout_s=120.0)
+_cache: dict[tuple, tuple[dict[str, Any], list[tuple[str, str]], dict[str, Any]]] = {}      # the answer, the models of the store (colours are proposed over them), what the words need
+_words = Words()
 Displays = Callable[[list[tuple[str, str]]], dict[str, dict[str, Any]]]
 
 
@@ -75,25 +91,19 @@ def meta_of(run: dict[str, Any]) -> dict[str, Any]:
             "training_data": _text(run.get("training_data") if run.get("training_data") is not None else model.get("training_data"))}
 
 
-def _paths(root: Any, manifest: dict[str, Any], table: str) -> list[str]:
-    files = manifest.get("files")
-    entry = files.get(table) if isinstance(files, dict) else None
-    paths = [inside(root, rel) for _k, rel, _n in _file_entries(entry or {})]
-    return [p.as_posix() for p in paths if p.is_file()]
+def _rows_per(files: R.Parts, table: str) -> dict[str, int]:
+    return {rk: sum(p.rows for p in ps) for rk, ps in files.get(table, {}).items() if rk}
 
 
-def _per_recording(reader: StateReader, group: Any) -> dict[str, int]:
-    """Rows per recording of a table group: the stored counts, else one grouped query (compacted copies hold several recordings per file)."""
-    if group is None:
-        return {}
-    known = {k: v for k, v in group.rows.items() if k}
-    if known and "" not in group.rows and sum(known.values()) > 0:
-        return known
-    files = [p.as_posix() for p in group.all_files()]
-    if not files:
-        return {}
-    rows = StoreLayers._sql(reader, "SELECT recording_key, count(*) FROM read_parquet(?, union_by_name = true) GROUP BY recording_key", [files])
-    return {str(k): int(n) for k, n in rows if k}
+def _sizes(files: R.Parts, tables: Iterable[str] | None = None) -> dict[str, int]:
+    """file -> bytes, each file once."""
+    return {p.file: p.bytes for t in (files if tables is None else tables) for ps in files.get(t, {}).values() for p in ps}
+
+
+def _count(manifest: dict[str, Any]) -> int | None:
+    recs = manifest.get("recordings")
+    n = _number(recs.get("n")) if isinstance(recs, dict) else None
+    return None if n is None else int(n)
 
 
 def _chain(runs: dict[str, dict[str, Any]], rid: str) -> set[str]:
@@ -109,42 +119,45 @@ def _chain(runs: dict[str, dict[str, Any]], rid: str) -> set[str]:
     return seen
 
 
-def _models(reader: StateReader) -> list[dict[str, Any]]:
-    """One row per model: the newest run of an append chain (an earlier run that a later one names in ``appended_from`` is superseded and not listed),
+def _models(root: Path, version: str | None) -> list[dict[str, Any]]:
+    """One row per import: the newest run of an append chain (an earlier run that a later one names in ``appended_from`` is superseded and not listed),
     with the usable match set of its chain on this dataset version that is nearest to it (of the same run the newest one; as ``StoreLayers._sets``), else "not matched". Oldest first."""
-    root = reader.v.root
+    catalog = R._catalog(root)
+    run_entries = {e["id"]: e for e in R._entries(root, "run", catalog)}
     runs: dict[str, dict[str, Any]] = {}
-    for e in R._entries(root, "run"):
+    for rid, e in run_entries.items():
         try:
-            runs[e["id"]] = {**R.manifest(root, "run", e["id"]), "id": e["id"]}
+            runs[rid] = R.brief(root, e, "run")
         except (BadRequest, NotFound):
             continue                                    # a damaged run hides only itself
     superseded = {x for r in runs.values() for x in r.get("appended_from") or [] if isinstance(x, str)}
-    heads: dict[str, str] = {}                          # run family -> newest head (entries are oldest first)
-    for rid, run in runs.items():
-        if rid not in superseded:
-            heads[str(run.get("run_family_id") or rid)] = rid
-    sets: list[tuple[dict[str, Any], dict[str, Any]]] = []       # usable match sets, newest first
-    for e in reversed(R._entries(root, "match")):
-        if e.get("dataset_version") != reader.v.id:
+    sets: list[tuple[dict[str, Any], dict[str, Any]]] = []       # match sets on this dataset version, newest first
+    for e in reversed(R._entries(root, "match", catalog)):
+        if version is None or e.get("dataset_version") != version:
             continue
         try:
-            match = {**R.manifest(root, "match", e["id"]), "id": e["id"]}
-            if _paths(root, match, "run_frame") and any(isinstance(r, dict) and r.get("same_class") for r in (match.get("rules") or {}).values()):
-                sets.append((match, runs.get(str(match.get("run_id") or ""), {})))
+            match = R.brief(root, e, "match")
+            if str(match.get("run_id") or "") in runs and any(isinstance(r, dict) and r.get("same_class") for r in (match.get("rules") or {}).values()):
+                sets.append((match, e))
         except (BadRequest, NotFound, AttributeError):
             continue
     age = {rid: n for n, rid in enumerate(runs)}
     out: list[dict[str, Any]] = []
-    for head_id in heads.values():
-        chain = _chain(runs, head_id)
-        near = [(m, r) for m, r in sets if r and r["id"] in chain]
-        got = max(near, key=lambda x: age[x[1]["id"]]) if near else None        # the first of equal ones: the newest set
-        if got is None:
-            out.append({"run": runs[head_id], "match": None, "newer": False})
-        else:
-            out.append({"run": runs[head_id], "match": got[0], "match_run": got[1], "newer": got[1]["id"] != head_id})
-    return out
+    taken: set[str] = set()                             # a match set belongs to one row, also when two chains began with the same run
+    for rid in reversed([r for r in runs if r not in superseded]):
+        chain = _chain(runs, rid)
+        row: dict[str, Any] = {"run": runs[rid], "entry": run_entries[rid], "match": None, "newer": False}
+        for match, e in sorted((s for s in sets if str(s[0]["run_id"]) in chain and s[0]["id"] not in taken), key=lambda s: -age[str(s[0]["run_id"])]):
+            try:
+                files = R.parts(root, e, "match")
+            except (BadRequest, NotFound):
+                continue
+            if files.get("run_frame"):                  # the first of equal ones: the newest set
+                taken.add(match["id"])
+                row.update(match=match, files=files, match_run=runs[str(match["run_id"])], order=age[str(match["run_id"])], newer=str(match["run_id"]) != rid)
+                break
+        out.append(row)
+    return out[::-1]
 
 
 def _release(match: dict[str, Any], run: dict[str, Any]) -> tuple[float | None, bool]:
@@ -158,51 +171,112 @@ def _release(match: dict[str, Any], run: dict[str, Any]) -> tuple[float | None, 
     return (max(floor, float(base)) if base is not None else None), bool(strict.get("by_class"))
 
 
-def build(reader: StateReader, displays: Displays = DISPLAY.displays) -> dict[str, Any]:
-    root = reader.v.root
-    rows = _models(reader)
+def _facts(root: Path, version: str | None) -> tuple[dict[str, Any] | None, R.Parts, dict[str, dict[str, Any]]]:
+    """(what is told about the scene facts, their files, group -> columns) of the version the tool uses."""
+    e = next((x for x in R._entries(root, "dataset") if x["id"] == version), None)
+    if e is None:
+        return None, {}, {}
+    files = R.parts(root, e, "dataset")
+    # the manifest without its file lists still has to say which columns a group has: they decide what may be asked
+    told = R._summary(root, e, "dataset", lambda m: {"complete": nothing_left_out(m), "columns": {g: x.get("columns") or {} for g, x in (m.get("files") or {}).items()
+                                                                                                   if isinstance(x, dict)}}, "groups")
+    m = R.brief(root, e, "dataset")
+    n = _count(m)
+    doc = {"id": e["id"], "created_utc": _text(m.get("created_utc")), "dataset_name": _text(m.get("dataset_name")),
+           "recordings": n if n is not None else len(files.get("recording") or files.get("frame") or {}), "frames": sum(_rows_per(files, "frame").values()) or None,
+           "bytes": sum(_sizes(files).values()), "complete": told["complete"]}
+    return doc, files, told["columns"]
+
+
+def build(root: Path, displays: Displays = DISPLAY.displays) -> tuple[dict[str, Any], dict[str, Any]]:
+    """(the answer without the words, what is needed to read the words)."""
+    check_layout(root)
+    version = default_version(root)
+    facts, files, columns = _facts(root, version)
+    rows = _models(root, version)
     look = displays([*store_models(root), *((model_key(r["run"]), str(r["run"].get("run_name") or r["run"]["id"][:12])) for r in rows)])
-    frame_group = reader._frame_group()
-    frames, objects = _per_recording(reader, frame_group), _per_recording(reader, reader.base)
     models: list[dict[str, Any]] = []
-    evaluated: dict[str, dict[str, int]] = {}
+    evaluated: dict[tuple[str, str], tuple[int, str, int]] = {}         # (family, recording) -> (order of the run, layer, frames)
+    waiting: dict[str, list[str]] = {}
+    covered: dict[str, list[str]] = {}                                  # recording -> every import that is matched there
+    frames, objects = _rows_per(files, "frame"), _rows_per(files, "object")
+    known = set(frames) | set(objects)
+    boxes: dict[str, int] = {}
+    matching: dict[str, int] = {}
     for r in rows:
         run, match = r["run"], r["match"]
-        key = model_key(run)
-        base = {"run_id": run["id"], "model_key": key, **look[key], "synthetic": run.get("source_kind") == "synthetic", "meta": meta_of(run)}
+        key, family = model_key(run), family_of(run)
+        try:
+            own = R.parts(root, r["entry"], "run")
+        except (BadRequest, NotFound):
+            continue
+        size = _sizes(own, BOX_TABLES)
+        mine = {rk for rk in own.get("prediction_frame") or own.get("prediction") or {} if rk}
+        boxes.update(size)
+        base = {"run_id": run["id"], "model_key": key, **look[key], "synthetic": run.get("source_kind") == "synthetic", "meta": meta_of(run),
+                "family": family, "imported": _count(run), "not_in_facts": len(mine - known), "bytes": sum(size.values()), "matching_bytes": 0,
+                "limits": {k: v for k, v in (run.get("limits") or {}).items() if v is not None}}
         base.pop("saved", None)
         if match is None:
-            n = _number((run.get("recordings") or {}).get("n")) if isinstance(run.get("recordings"), dict) else None
-            models.append({"id": run["id"], "state": "not_matched", "note": "not matched yet", "n_recordings": int(n or 0), "distances": [],
+            models.append({"id": run["id"], "state": "not_matched", "note": "not matched yet", "n_recordings": _count(run) or 0, "distances": [],
                            "release_limit": None, "release_limit_per_class": False, **base})
-            continue
-        got = {str(k): int(n) for k, n in StoreLayers._sql(reader, _EVALUATED, [_paths(root, match, "run_frame")]) if k}
-        evaluated[match["id"]] = got
-        limit, per_class = _release(match, r.get("match_run") or run)
-        models.append({"id": match["id"], "state": "ready", "note": "newer sequences are not matched yet" if r["newer"] else None,
-                       "n_recordings": sum(1 for n in got.values() if n > 0), "distances": R.distances(match), "release_limit": limit,
-                       "release_limit_per_class": per_class, **base})
-    keys = sorted(set(frames) | set(objects))
-    recs = [{"recording_key": k, "frames": frames.get(k), "labelled": objects.get(k, 0) > 0,
-             "layers": {m: n[k] for m, n in evaluated.items() if n.get(k, 0) > 0}} for k in keys]
-    return {"version": VERSION, "dataset_version": reader.v.id, "models": models, "recordings": recs}
+            got: dict[str, int] = {}
+        else:
+            got = {rk: sum(p.linked for p in ps) for rk, ps in r["files"]["run_frame"].items() if rk}
+            for rk, n in got.items():
+                if n <= 0:
+                    continue
+                covered.setdefault(rk, []).append(match["id"])
+                if r["order"] >= evaluated.get((family, rk), (-1, "", 0))[0]:            # of a run family the newest run counts, as in the ``layers`` route
+                    evaluated[(family, rk)] = (r["order"], match["id"], n)
+            used = _sizes(r["files"])
+            matching.update(used)
+            limit, per_class = _release(match, r["match_run"])
+            models.append({"id": match["id"], "state": "ready", "note": "newer sequences are not matched yet" if r["newer"] else None,
+                           "n_recordings": sum(1 for n in got.values() if n > 0), "distances": R.distances(match), "release_limit": limit,
+                           "release_limit_per_class": per_class, **base, "matching_bytes": sum(used.values())})
+        late = (mine & known) - set(got)
+        models[-1]["waiting"] = len(late)
+        for rk in late:
+            waiting.setdefault(rk, []).append(models[-1]["id"])
+    layers: dict[str, dict[str, int]] = {}
+    for (_family, rk), (_order, layer, n) in evaluated.items():
+        layers.setdefault(rk, {})[layer] = n
+    replaced = {rk: old for rk, ids in covered.items() if (old := [i for i in ids if i not in layers.get(rk, {})])}
+    recs = [{"recording_key": k, "frames": frames.get(k), "labelled": objects.get(k, 0) > 0, "layers": layers.get(k, {}),
+             **({"waiting": waiting[k]} if k in waiting else {}),
+             **({"replaced": replaced[k]} if k in replaced else {})} for k in sorted(known)]
+    changed = _stamp(root)
+    store = {"name": root.name, "path": str(root), "rehearsal": root.name.lower().endswith("_rehearsal"),
+             "changed_utc": datetime.fromtimestamp(changed / 1e9, UTC).isoformat(timespec="seconds") if changed else None,
+             "facts": facts, "bytes": {"boxes": sum(boxes.values()), "matching": sum(matching.values())}}
+    return ({"version": VERSION, "dataset_version": version, "models": models, "recordings": recs, "store": store},
+            {"version": version, "files": {t: files[t] for t in ("recording", "frame_scene") if t in files}, "columns": columns})
 
 
 def catalogue(view: View, displays: Displays = DISPLAY.displays) -> dict[str, Any]:
-    """The answer described in the header. The models' look (colour, role) is read every time (it is cheap and the owner can change it);
-    the store scan is kept until the catalog folder changes."""
-    reader = view.reader(None)
-    key = (str(reader.v.root), reader.v.id, _stamp(reader.v.root))
+    """The answer described in the header. The models' look (colour, role, about) is read every time (it is cheap and the owner can change it);
+    the rest is kept until the catalog folder changes."""
+    root = view.store_root()
+    key = (str(root), _stamp(root))
     with _lock:
         hit = _cache.get(key)
     if hit is None:
-        got = build(reader, displays)
-        with _lock:
-            _cache[key] = (got, store_models(reader.v.root))
-            while len(_cache) > _CACHE_SIZE:
-                _cache.pop(next(iter(_cache)))
-        return got
-    doc, known = hit
+        def make() -> tuple[dict[str, Any], list[tuple[str, str]], dict[str, Any]]:
+            doc, ask = build(root, displays)
+            got = (doc, store_models(root), ask)
+            with _lock:
+                _cache[key] = got
+                while len(_cache) > _CACHE_SIZE:
+                    _cache.pop(next(iter(_cache)))
+            return got
+        hit = _flights.do(key, make)
+    doc, known, ask = hit
     look = displays([*known, *((m["model_key"], m["name"]) for m in doc["models"])])
-    return {**doc, "models": [{**m, **{k: v for k, v in look[m["model_key"]].items() if k != "saved"}} for m in doc["models"]]}
-
+    out = {**doc, "models": [{**m, **{k: v for k, v in look[m["model_key"]].items() if k != "saved"}} for m in doc["models"]],
+           "store": {**doc["store"], "dataset_folder": bool(settings_doc()["dataset_folder"].strip())}, "words": "none"}
+    if ask["version"] is not None:
+        words, out["words"] = _words.get(root, ask["version"], ask["files"], ask["columns"])
+        if words:
+            out["recordings"] = [{**r, **words.get(r["recording_key"], {})} for r in doc["recordings"]]
+    return out

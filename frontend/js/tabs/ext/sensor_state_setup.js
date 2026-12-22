@@ -12,7 +12,7 @@ export function setupForm(o) {
     const input = /** @type {HTMLInputElement} */ (h('input', { type: 'text', class: 'input', value: value || '', placeholder: ph, spellcheck: 'false', autocomplete: 'off' }));
     return { input, row: h('label', { class: 'ss-form-row' }, h('span', null, h('b', null, label), h('small', null, hint)), input) };
   };
-  const store = field('Sensor state store', 'The folder with catalog and datasets in it: the stored facts of every object.', cfg.store_folder, 'folder on this computer');
+  const store = field('Results store', 'The folder with catalog and objects in it: scene facts and model boxes.', cfg.store_folder, 'folder on this computer');
   const data = field('Original dataset', 'Its recordings are played from here. Read only, nothing is copied.', cfg.dataset_folder, 'folder on this computer');
   const split = field('Split', 'Part of the dataset the store was built from.', cfg.split || 'train', 'train');
   const msg = h('div', { class: 'ss-form-msg', role: 'status' });

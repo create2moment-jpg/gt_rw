@@ -20,6 +20,7 @@
  *   clusterFacts(set, ev, frame, cluster, layers) -> what every layer has at a chosen box without a label (card, tooltip)
  *   keepEvent(before, index, after)              the same disagreement in a new list, or -1
  *   nameLayers(infos)                            names and lines that tell two results of one model apart
+ *   plainName(info)                              the name of a model, or config and checkpoint for a name like "night"
  *   chooseLayers(all, o)                         which results are loaded when there are more than the player can show
  *   class Latest                                 only the newest of several requests counts
  *   maskOf(indices), popcount(mask), hasBit(mask, i), bitsOf(mask)   mask helpers
@@ -657,13 +658,23 @@ const limitWords = (l) => {
   return { range: `x ${f(r.x0)} to ${f(r.x1)} m, y ${f(r.y0)} to ${f(r.y1)} m`, classes: r.classes ? `${r.classes.size} classes: ${[...r.classes].sort().join(', ')}` : 'classes not known', score: `from ${(l || {}).score_min ?? '?'}`, boxes: `${(l || {}).max_boxes ?? '?'} boxes` };
 };
 
+/** Names that say nothing about the model (the same list as `describe.py` of the module). */
+const GENERIC_NAMES = new Set(['', 'night', 'run', 'model', 'test', 'default']);
+/** The name of a model: as given, or config and checkpoint when the name says nothing ("night"). @param {any} i */
+export function plainName(i) {
+  const name = String(i.name || '').trim(), m = i.meta || {};
+  if (!GENERIC_NAMES.has(name.toLowerCase())) return name;
+  const parts = [m.config_name, m.checkpoint_sha256 ? `checkpoint ${String(m.checkpoint_sha256).slice(0, 8)}` : ''].filter(Boolean);
+  return parts.length ? parts.join(' + ') : name || i.id;
+}
+
 /**
  * Name and line to show per result. Name, colour and line belong to the model; two results of one model (imported with other limits) get what differs
  * between them, else their number, behind the name, and different lines. @param {LayerInfo[]} infos @returns {{name: string, line: string}[]}
  */
 export function nameLayers(infos) {
   return infos.map((i) => {
-    const name = i.name || i.id, line = i.line || 'solid', twins = i.model_key ? infos.filter((x) => x.model_key === i.model_key) : [i];
+    const name = plainName(i), line = i.line || 'solid', twins = i.model_key ? infos.filter((x) => x.model_key === i.model_key) : [i];
     if (twins.length < 2) return { name, line };
     const nth = twins.indexOf(i), mine = limitWords(i.limits), words = twins.map((t) => limitWords(t.limits));
     const part = /** @type {const} */ (['range', 'score', 'boxes', 'classes']).find((k) => new Set(words.map((w) => w[k])).size === twins.length);

@@ -82,7 +82,15 @@ class Version:
 
     @property
     def complete(self) -> bool:
-        return not self.problems and all(g.complete and not g.failed for g in self.groups.values())
+        return nothing_left_out(self.manifest) and not any(g.missing for g in self.groups.values())
+
+
+def nothing_left_out(manifest: dict[str, Any]) -> bool:
+    """Whether a dataset version has every recording in every group. Only what was left out counts: the notes of the reader in ``problems`` (a label
+    whose size was raised, ...) do not. The same rule as in ``sensor_state/store/describe.py``."""
+    files = manifest.get("files")
+    return (isinstance(files, dict) and bool(files) and not manifest.get("failed_recordings") and not manifest.get("skipped_recordings")
+            and all(isinstance(e, dict) and e.get("complete", True) and not e.get("failed_recordings") for e in files.values()))
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -202,6 +210,14 @@ def _group(root: Path, name: str, entry: dict[str, Any], problems: list[str]) ->
     return g
 
 
+def default_version(root: Path, entries: list[dict[str, Any]] | None = None) -> str | None:
+    """The dataset version (scene facts) the tool uses when none is named: the newest complete one, else the newest; None without any."""
+    entries = list_versions(root) if entries is None else entries
+    if not entries:
+        return None
+    return next((e["id"] for e in reversed(entries) if _is_complete(root, e)), entries[-1]["id"])
+
+
 def open_version(root: Path, version: str | None) -> Version:
     """The named dataset version, or the newest complete one (else the newest). ``NotFound`` / ``BadRequest`` carry a plain fix."""
     check_layout(root)
@@ -214,8 +230,7 @@ def open_version(root: Path, version: str | None) -> Version:
             raise NotFound(f"the store has no dataset version {version!r}")
         chosen = version
     else:
-        complete = [e["id"] for e in entries if _is_complete(root, e)]
-        chosen = (complete or [entries[-1]["id"]])[-1]
+        chosen = str(default_version(root, entries))
     entry = next(e for e in entries if e["id"] == chosen)
     rel = safe_rel(entry.get("manifest") or f"datasets/{chosen}/manifest.json")
     manifest = _read_json(inside(root, rel))
@@ -237,12 +252,9 @@ def open_version(root: Path, version: str | None) -> Version:
 
 def _is_complete(root: Path, entry: dict[str, Any]) -> bool:
     try:
-        m = _read_json(inside(root, safe_rel(entry.get("manifest") or f"datasets/{entry['id']}/manifest.json")))
+        return nothing_left_out(_read_json(inside(root, safe_rel(entry.get("manifest") or f"datasets/{entry['id']}/manifest.json"))))
     except (BadRequest, NotFound):
         return False
-    files = m.get("files")
-    return (isinstance(files, dict) and bool(files) and not m.get("problems")
-            and all(isinstance(e, dict) and e.get("complete", True) and not e.get("failed_recordings") for e in files.values()))
 
 
 def version_summary(root: Path, entry: dict[str, Any]) -> dict[str, Any]:

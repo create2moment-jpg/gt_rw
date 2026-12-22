@@ -120,3 +120,17 @@ def test_four_hundred_entries_are_listed_within_a_time_limit(tmp_path, monkeypat
     t = time.perf_counter()
     R.overview(tmp_path)
     assert len(reads) == 500 and time.perf_counter() - t < 15
+
+
+def test_a_note_of_the_reader_does_not_make_the_newest_scene_facts_incomplete(tmp_path):
+    """A small clean version, then a large one with a note, then one that left a recording out: the large one is used."""
+    from gtdebug_backend.sensor_state_view import catalog as C
+    more = {"small": {}, "large": {"problems": [{"code": "LABEL_SIZE_RAISED", "text": "2 labels"}]}, "part": {"skipped_recordings": ["k"]}}
+    for n, (vid, extra) in enumerate(more.items()):
+        (tmp_path / "datasets" / vid).mkdir(parents=True)
+        (tmp_path / "catalog").mkdir(exist_ok=True)
+        doc = {"files": {"object": {"level": "object", "key": "object_key", "columns": {"object_key": "text"}, "recordings": {}, "complete": True}}, **extra}
+        (tmp_path / "datasets" / vid / "manifest.json").write_text(json.dumps(doc))
+        (tmp_path / "catalog" / f"{n}-dataset-{vid}.json").write_text(json.dumps({"kind": "dataset", "id": vid, "created_utc": f"2026-12-2{n}"}))
+    assert C.default_version(tmp_path) == "large" and C.open_version(tmp_path, None).id == "large"
+    assert [C.open_version(tmp_path, v).complete for v in more] == [True, True, False]

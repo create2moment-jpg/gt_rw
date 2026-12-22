@@ -85,7 +85,7 @@ export async function register(base) {
       expect(c.ok).toBe(true);
       expect(c.token).toBe('abc');
       expect(c.ids).toEqual(['a__20260101T000000', 'b__20260101T000000']);
-      expect(c.text).toContain('2 trashed runs');
+      expect(c.text).toContain('2 trashed captures');
       expect(c.text).toContain('a, b');
       const inc = L.emptyConfirm({ count: 2, bytes: 5, token: '', complete: false, items });
       expect(inc.ok).toBe(false);
@@ -170,7 +170,7 @@ export async function register(base) {
       await withTab((u, o) => { if (o && o.method === 'POST') posts.push(u); return jsonRes(DOC); }, async (root) => {
         await wait(() => root.querySelectorAll('.st-run').length === 3);
         expect(Array.from(root.querySelectorAll('.st-run')).map((e) => /** @type {HTMLElement} */ (e).dataset.run)).toEqual(['big', 'pinned_run', 'small']);
-        expect(root.textContent).toContain('free on the runs drive: 5.0 GB');
+        expect(root.textContent).toContain('free on the drive of the captures: 5.0 GB');
         expect(root.textContent).toContain('below the warning threshold of 20 GB');
         expect(root.querySelectorAll('.st-run[data-run="big"] .st-seg').length).toBe(5);
         const pinnedRow = /** @type {HTMLElement} */ (root.querySelector('.st-run[data-run="pinned_run"]'));
@@ -203,7 +203,7 @@ export async function register(base) {
         button(root, 'Empty trash').click();
         await wait(() => !!root.querySelector('dialog[open]'));
         const dlg = /** @type {HTMLDialogElement} */ (root.querySelector('dialog'));
-        expect(dlg.textContent).toContain('Permanently delete 1 trashed run (4.0 KB): old');
+        expect(dlg.textContent).toContain('Permanently delete 1 trashed capture (4.0 KB): old');
         expect(dlg.textContent).toContain('cannot be undone');
         expect(posts.map((p) => p[1])).toEqual(['{}']);                      // only the preview so far
         button(dlg, 'Cancel').click();

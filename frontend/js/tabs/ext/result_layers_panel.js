@@ -9,6 +9,7 @@ import { segmented } from '../../components/ui.js';
 import { patchRegion } from './sensor_state_patch.js';
 import { BOX, LABEL, bitsOf, clusterFacts, labelFreeSummary, limitFor, pairFacts, popcount, sequenceCounts } from './result_layers_logic.js';
 import { DASHES, SLOT_COLORS, drawCloseup } from './result_layers_draw.js';
+import { MAX_ABOUT, lineSwatch, shortDate } from './result_layers_model.js';
 
 const ROLES = [['', 'no role'], ['online', 'online'], ['offline', 'offline'], ['reference', 'reference']];
 const LINES = [['solid', 'solid line'], ['dashed', 'dashed'], ['dotted', 'dotted'], ['dashdot', 'dash and dot']];
@@ -22,17 +23,6 @@ const GONE = 'not evaluated here', NBSP = '\u00a0';        // never empty: the r
 const RAD = 180 / Math.PI;
 const num = (/** @type {number | null} */ v) => (v === null ? '–' : v.toFixed(2));
 const plural = (/** @type {number} */ n, /** @type {string} */ one, /** @type {string} */ many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
-/** Line of a model: hue and dash. @param {string} color @param {string} line */
-export function lineSwatch(color, line) {
-  const dash = { dashed: '6 3', dotted: '1.6 2.8', dashdot: '7 2.6 1.6 2.6' }[line];
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  for (const [k, v] of Object.entries({ width: '24', height: '10', viewBox: '0 0 24 10', class: 'rl-swatch', 'aria-hidden': 'true' })) svg.setAttribute(k, v);
-  const l = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-  for (const [k, v] of Object.entries({ x1: '1', x2: '23', y1: '5', y2: '5', stroke: color, 'stroke-width': '3', ...(dash ? { 'stroke-dasharray': dash } : {}) })) l.setAttribute(k, v);
-  svg.append(l);
-  return svg;
-}
 
 /**
  * @typedef {Object} PanelEnv
@@ -100,18 +90,10 @@ export class LayersPanel {
 
   /** The list of every recording with the models that were computed for it (result_layers_picker.js). */
   async choose() {
-    const { mountPicker } = await import('./result_layers_picker.js');
+    const { openPicker } = await import('./result_layers_picker.js');
     const e = this.o.env(), th = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
-    const host = h('div', { class: 'rl-dialog-body' });
-    const box = /** @type {HTMLDialogElement} */ (h('dialog', { class: 'rl-dialog', 'aria-label': 'Choose the models to compare' },
-      h('div', { class: 'rl-head' }, h('b', null, 'Compare models'), h('span', { class: 'spacer' }), h('button', { class: 'btn btn-icon', type: 'button', 'aria-label': 'Close', title: 'Close (Esc)', onclick: () => box.close() }, '✕')), host));
-    box.addEventListener('keydown', (x) => x.stopPropagation());        // the shortcuts of the workbench stay out, and Esc closes the dialog
-    document.body.append(box);
-    const picker = mountPicker(host, { base: this.o.base, current: this.o.recording(), selected: e.infos.filter((i) => this.o.st.shown[fam(i)]).map((i) => i.id), colorOf: (s) => SLOT_COLORS[th][s],
-      onCompare: (key, ids) => { box.close(); this.o.compare(key, ids); } });
-    this.close = () => box.close();
-    box.addEventListener('close', () => { picker.destroy(); box.remove(); this.close = null; });
-    box.showModal();
+    this.close = openPicker({ base: this.o.base, current: this.o.recording(), selected: e.infos.filter((i) => this.o.st.shown[fam(i)]).map((i) => i.id), colorOf: (s) => SLOT_COLORS[th][s],
+      onCompare: (key, ids) => this.o.compare(key, ids), onLook: () => this.o.reload(), onClose: () => { this.close = null; } });
   }
 
   renderList() {
@@ -165,24 +147,25 @@ export class LayersPanel {
   /** @param {any} i */
   metaText(i) {
     const m = i.meta || {};
-    return [i.title || i.name, ...META.filter(([k]) => m[k] !== null && m[k] !== undefined).map(([k, t]) => `${t}: ${m[k]}`)].join('\n');
+    return [i.title || i.name, i.about || '', ...META.filter(([k]) => m[k] !== null && m[k] !== undefined).map(([k, t]) => `${t}: ${k === 'created_utc' ? shortDate(m[k]) : m[k]}`)].filter(Boolean).join('\n');
   }
 
   /** Name, colour, line and role of one model, and what is recorded about it. @param {any} i */
   editor(i) {
-    const save = (/** @type {any} */ x) => this.o.look({ [i.model_key]: { name: i.name, slot: i.slot, line: i.line, role: i.role, ...x } });
+    const save = (/** @type {any} */ x) => this.o.look({ [i.model_key]: x });
     const th = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
     const name = /** @type {HTMLInputElement} */ (h('input', { class: 'input', type: 'text', value: i.name, maxlength: '60', 'aria-label': 'Name', onchange: () => { if (name.value.trim()) save({ name: name.value.trim() }); } }));
+    const about = /** @type {HTMLTextAreaElement} */ (h('textarea', { class: 'input', rows: '2', value: i.about || '', maxlength: String(MAX_ABOUT), placeholder: 'What is special about this model', 'aria-label': 'About this model', onchange: () => save({ about: about.value }) }));
     const pick = (/** @type {string} */ k, /** @type {string[][]} */ options, /** @type {string} */ label) => {
       const s = /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': label, onchange: () => save({ [k]: s.value }) }, options.map(([v, t]) => h('option', { value: v }, t))));
       s.value = i[k];
       return s;
     };
     const m = i.meta || {};
-    return h('div', { class: 'rl-edit' }, name,
+    return h('div', { class: 'rl-edit' }, name, about,
       h('div', { class: 'rl-slots', role: 'radiogroup', 'aria-label': 'Colour' }, SLOT_COLORS[th].map((c, n) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(n === i.slot), 'aria-label': `Colour ${n + 1}`, class: n === i.slot ? 'on' : '', style: `background:${c}`, onclick: () => save({ slot: n }) }))),
       h('div', { class: 'rl-edit-row' }, pick('line', LINES, 'Line'), pick('role', ROLES, 'Role')),
-      h('dl', { class: 'ss-kv' }, META.flatMap(([k, t]) => [h('dt', null, t), h('dd', m[k] === null || m[k] === undefined ? { class: 'ss-unknown' } : null, m[k] === null || m[k] === undefined ? 'not recorded' : String(m[k]).replace('T', ' ').replace('+00:00', ' UTC'))])));
+      h('dl', { class: 'ss-kv' }, META.flatMap(([k, t]) => [h('dt', null, t), h('dd', m[k] === null || m[k] === undefined ? { class: 'ss-unknown' } : null, m[k] === null || m[k] === undefined ? 'not recorded' : k === 'created_utc' ? shortDate(m[k]) : String(m[k]))])));
   }
 
   // ------------------------------------------------------------------ scores of the sequence

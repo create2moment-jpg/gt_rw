@@ -29,6 +29,10 @@ def is_link_entry(e: os.DirEntry) -> bool:
         return True
 
 
+def same_folder(a: str, b: str) -> bool:
+    return os.path.basename(a).lower() == os.path.basename(b).lower() and os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
+
 @dataclass
 class Walk:
     bytes: int = 0
@@ -36,8 +40,9 @@ class Walk:
     complete: bool = True
 
 
-def walk_size(path: str, deadline: float | None = None, max_depth: int = 64) -> Walk:
-    """Sum of the file sizes below ``path`` (links counted as links, not followed)."""
+def walk_size(path: str, deadline: float | None = None, max_depth: int = 64, skip: str = "") -> Walk:
+    """Sum of the file sizes below ``path`` (links counted as links, not followed). ``skip``: a folder below it that is measured elsewhere
+    (its real path)."""
     w = Walk()
     stack = [(path, 0)]
     while stack:
@@ -56,7 +61,7 @@ def walk_size(path: str, deadline: float | None = None, max_depth: int = 64) -> 
                         w.bytes += e.stat(follow_symlinks=False).st_size
                         w.files += 1
                     elif e.is_dir(follow_symlinks=False):
-                        if depth < max_depth:
+                        if depth < max_depth and not (skip and same_folder(e.path, skip)):
                             stack.append((e.path, depth + 1))
                     else:
                         w.bytes += e.stat(follow_symlinks=False).st_size

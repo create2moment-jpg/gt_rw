@@ -261,6 +261,16 @@ def test_answers_with_and_without_the_envelope_of_the_main_command_line():
         RUN.parse(0, b"hello", b"")
 
 
+def test_a_matching_that_ends_with_a_problem_but_wrote_its_match_set_is_done_with_a_note():
+    doc = {"exit_code": 1, "result": {"match_set_id": "m9"}, "problems": [{"text": "1 recording(s) of the run are not in the dataset version"}]}
+    assert RUN.parse_match(1, json.dumps(doc).encode(), b"") == {"match_set_id": "m9", "note": "1 recording(s) of the run are not in the dataset version"}
+    for code, bad in ((1, {**doc, "result": {}}), (2, doc)):
+        with pytest.raises(StoreError):
+            RUN.parse_match(code, json.dumps(bad).encode(), b"")
+    with pytest.raises(StoreError):
+        RUN.parse(1, json.dumps(doc).encode(), b"")                                # every other command: 1 stays an error
+
+
 # ------------------------------------------------------------------------------------------------ one at a time, kept, cancelled
 
 

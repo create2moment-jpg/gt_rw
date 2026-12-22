@@ -130,6 +130,26 @@ def test_caches_and_checkpoint_folders_are_listed_read_only(env):
     assert res["checkpoint_roots"][0]["bytes"] == 50 and res["checkpoint_roots"][1]["exists"] is False and res["mf"]["bytes"] == 50
 
 
+def test_the_results_store_is_measured_once_with_its_copies_and_night_folders(env):
+    """A store inside the artifacts folder is not counted there again; a folder without a catalog is no store."""
+    arts = env["tmp"] / "ws" / "artifacts" / "sensor_state"
+    store = arts / "my_results"
+    for name, n in (("catalog", 1), ("objects", 1000), ("compact", 200), ("export", 30)):
+        (store / name).mkdir(parents=True)
+        (store / name / "x").write_bytes(b"1" * n)
+    for name, n in (("my_results.night", 40), ("my_results.night_b", 5), ("other.night", 7)):
+        (arts / name).mkdir()
+        (arts / name / "x").write_bytes(b"1" * n)
+    p = INV.ScanParams(root=env["runs"], sessions_root=None, state=_ws_state(env), workspace=env["ws"], results_store=str(store))
+    res = INV.build(p)
+    got = res["results_store"]
+    assert (got["bytes"], got["objects"], got["compact"], got["export"], got["nights"], got["complete"]) == (1231, 1000, 200, 30, {"count": 2, "bytes": 45}, True)
+    c = next(x for x in res["caches"] if x["name"] == "sensor_state")
+    assert c["bytes"] == 40 + 5 + 7 and c["what"].startswith("results stores")
+    p.results_store = str(env["tmp"])
+    assert INV.build(p)["results_store"] is None and res["complete"]
+
+
 # ------------------------------------------------------------------------------------------------ pins, protection, trash
 
 

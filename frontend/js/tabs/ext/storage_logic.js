@@ -89,13 +89,13 @@ export function diskView(doc) {
   const d = doc && doc.disk;
   if (!d || typeof d.free !== 'number') return { text: 'free space unknown', low: false };
   const used = typeof d.total === 'number' && d.total > 0 ? ` of ${sizeText(d.total)}` : '';
-  return { text: `free on the runs drive: ${sizeText(d.free)}${used}`, low: !!d.low, warn: `below the warning threshold of ${d.warn_free_gb} GB` };
+  return { text: `free on the drive of the captures: ${sizeText(d.free)}${used}`, low: !!d.low, warn: `below the warning threshold of ${d.warn_free_gb} GB` };
 }
 
 /** @param {any} scan the scan block */
 export function scanText(scan, inv) {
   if (!scan || scan.state === 'idle') return 'not scanned yet';
-  if (scan.state === 'running') return `scanning ${scan.progress ? `${scan.progress.done}/${scan.progress.total} runs` : ''}`.trim();
+  if (scan.state === 'running') return `scanning ${scan.progress ? `${scan.progress.done}/${scan.progress.total} captures` : ''}`.trim();
   if (scan.state === 'failed') return `scan failed: ${scan.error}`;
   if (inv) return `scanned ${ageText(inv.scanned)} in ${inv.elapsed_s} s${inv.complete ? '' : ' (time limit reached: some sizes are not measured)'}`;
   return 'done';
@@ -106,8 +106,8 @@ export function emptyConfirm(p) {
   if (!p || !p.count) return { ok: false, text: 'The trash is empty.', token: '', ids: [] };
   const names = (p.items || []).map((/** @type {any} */ i) => i.run_id).join(', ');
   const ids = (p.items || []).map((/** @type {any} */ i) => i.trash_id);
-  if (p.complete === false) return { ok: false, token: '', ids, text: `The size of some of ${p.count} trashed runs (${names}) could not be measured completely: nothing can be deleted now.` };
-  return { ok: true, token: p.token, ids, text: `Permanently delete ${p.count} trashed run${p.count === 1 ? '' : 's'} (${sizeText(p.bytes)}): ${names}? This cannot be undone.` };
+  if (p.complete === false) return { ok: false, token: '', ids, text: `The size of some of ${p.count} trashed captures (${names}) could not be measured completely: nothing can be deleted now.` };
+  return { ok: true, token: p.token, ids, text: `Permanently delete ${p.count} trashed capture${p.count === 1 ? '' : 's'} (${sizeText(p.bytes)}): ${names}? This cannot be undone.` };
 }
 
 /** @param {string} runId @param {any} prev slim_preview */

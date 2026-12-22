@@ -84,8 +84,10 @@ class Runner:
                 self._cv.notify_all()
             return t is not None
 
-    def run(self, client: str, argv: list[str], timeout: float, done: Callable[[], Any | None] = lambda: None) -> Any:
-        """The JSON the command prints. ``done``: asked again when the slot is free (somebody may have calculated the same)."""
+    def run(self, client: str, argv: list[str], timeout: float, done: Callable[[], Any | None] = lambda: None,
+            read: Callable[[int, bytes, bytes], Any] | None = None) -> Any:
+        """The JSON the command prints. ``done``: asked again when the slot is free (somebody may have calculated the same). ``read``: how the
+        finished command is understood (``parse``)."""
         env = CLI.environment()
         t = _Ticket(client)
         with self._cv:
@@ -107,7 +109,7 @@ class Runner:
             self._busy = t
         try:
             have = done()
-            return have if have is not None else self._start(t, argv, env, timeout)
+            return have if have is not None else self._start(t, argv, env, timeout, read or parse)
         finally:
             with self._cv:
                 self._busy = None
@@ -118,7 +120,7 @@ class Runner:
         if self._latest.get(t.client) is t:
             del self._latest[t.client]
 
-    def _start(self, t: _Ticket, argv: list[str], env: dict[str, str], timeout: float) -> Any:
+    def _start(self, t: _Ticket, argv: list[str], env: dict[str, str], timeout: float, read: Callable[[int, bytes, bytes], Any]) -> Any:
         proc = procrun.start(argv, env=env, stdout=procrun.PIPE, stderr=procrun.PIPE)
         with self._cv:                                # a cancel that came while the process started
             t.proc = proc
@@ -133,7 +135,23 @@ class Runner:
                           "the time limit of the metrics in the settings (sensor_state.metrics_timeout_s).") from None
         if t.cancelled:
             raise Cancelled("cancelled")
-        return parse(proc.returncode, out, err)
+        return read(proc.returncode, out, err)
+
+
+def parse_match(code: int, out: bytes, err: bytes) -> dict[str, Any]:
+    """The answer of ``match``. It ends with 1 when some recordings had a problem (they are not in the scene facts, or failed), but it has written the
+    match set of the others: that is a result, with what the module said as ``note``."""
+    if code == 1:
+        try:
+            doc = json.loads(out)
+        except ValueError:
+            doc = None
+        result = doc.get("result") if isinstance(doc, dict) else None
+        if isinstance(doc, dict) and isinstance(result, dict) and result.get("match_set_id"):
+            said = [str(p.get("text", "")) for p in doc.get("problems") or [] if isinstance(p, dict)]
+            more = f" (and {len(said) - 3} more)" if len(said) > 3 else ""
+            return {**result, "note": " ".join(x for x in said[:3] if x) + more}
+    return parse(code, out, err)
 
 
 def parse(code: int, out: bytes, err: bytes) -> Any:

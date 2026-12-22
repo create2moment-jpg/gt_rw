@@ -1,10 +1,10 @@
 """Extension 'storage': what uses disk space (runs, caches, checkpoints) and a safe way to give it back (decision 0011).
 
 Routes (/api/x/storage/...). Only the runs folder of the workbench (``app.store.runs_dir``) is ever changed; caches, workspace folders,
-checkpoint folders and the Model Forensic download folder are listed read-only.
+checkpoint folders, the results store and the Model Forensic download folder are listed read-only.
   GET   (root)                      {name, enabled, routes}; always answers
   GET   inventory                   the last scan: runs (size per part, checkpoint, pinned / protected), totals, per checkpoint, caches,
-                                    checkpoint folders, free disk space; plus {scan: {state, progress}} and the live trash list
+                                    checkpoint folders, free disk space, the results store with its copies and night work folders; plus {scan: {state, progress}} and the live trash list
   POST  scan                        start the background size scan (one at a time, time-bounded; 202-style status in the body)
   GET   disk                        free / total of the runs drive and the warning threshold (cheap)
   POST  pin                         {run_id, pinned: bool, note?}
@@ -132,6 +132,11 @@ def _cache_root() -> str:
         return ""
 
 
+def _results_store() -> str:
+    """The folder of the results store, read-only; '' while the sensor state is off or no folder is chosen."""
+    return str(_setting("sensor_state.store_folder", "") or "").strip() if _setting("sensor_state.enabled", False) else ""
+
+
 def _loaded(app) -> list[str]:
     st = app.store
     lock = getattr(st, "_lock", None)
@@ -148,7 +153,7 @@ def _params(app) -> INV.ScanParams:
                           workspace=app.workspace_root, timeout_s=float(_setting("storage.scan_timeout_s", 120)),
                           warn_free_gb=float(_setting("storage.warn_free_gb", 20.0)),
                           checkpoint_roots=[str(r) for r in roots if isinstance(r, str) and r][:20], mf_cache_dir=_mf_cache(app),
-                          cache_root=_cache_root(), loaded=lambda: _loaded(app))
+                          cache_root=_cache_root(), results_store=_results_store(), loaded=lambda: _loaded(app))
 
 
 def _scanner(app) -> INV.Scanner:

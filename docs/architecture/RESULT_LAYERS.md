@@ -183,5 +183,13 @@ Additions to version 1 (only new fields and routes, the fields above are unchang
 - Not counted: a box with `supported` 0, a label with `label_state.supported` 0 or `ignore` 1 together with its box, a frame with `evaluated` 0.
 - A chosen layer that was not matched at `distance` gives 409 `distance_missing` with its distances. With more than 120,000 boxes the later frames are
   given as not evaluated and `truncated` is true.
-- `POST display {models: {model_key: {name, slot, line, role}}}` keeps the look of a model; `import/...` belongs to "Add results"; `GET catalogue` lists
-  which models were computed for which recording.
+- `POST display {models: {model_key: {name, slot, line, role, about}}}` keeps the look of a model. Send only the fields that changed: the rest stays as
+  stored, or as proposed while nothing is stored, so neither a new colour nor an old page erases `about` (at most 300 characters, kept on this computer). `layers` and `catalogue` give `about` back. `import/...` belongs to "Add results".
+- `GET catalogue` lists which models were computed for which recording, one row per import (the newest run of an append chain; two separate imports of one
+  family are two rows, and per recording only the newest counts, as above). It answers also before there are scene facts (`dataset_version` null, every
+  model `not_matched`). Added for docs/architecture/STORAGE.md: per model `about`, `family`, `limits`, `imported`, `waiting`, `not_in_facts`, `bytes`, `matching_bytes`; per recording
+  `waiting` (imports whose boxes are not matched yet; only recordings of the scene facts), `replaced` (imports that a newer one of their family takes over) and `words`, `labelled_s`, `labelled_frames` (road type, time of day, weather, labelled time; never
+  a place, a street or a vehicle); at the top `words` (`ready`, `reading`: ask again in a moment, `failed`, `none`) and `store` (name, path, scene facts in use,
+  sizes from the manifests). The full shape is in the header of `result_layers/catalogue.py`. No data file is opened in the request: `evaluated frames`
+  are the rows of `run_frame` with a frame key, from its manifest; the words are read once per dataset version on a thread of their own.
+- An error of these routes names in `details.fix` the setting that is missing (`set sensor_state.enabled`, `set sensor_state.store_folder`).

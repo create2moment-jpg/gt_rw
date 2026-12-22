@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import json
 import threading
+from collections import OrderedDict
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from ..api.errors import BadRequest, NotFound
 from .catalog import ID_RE, _file_entries, _read_json
@@ -35,8 +36,11 @@ def _entries(root: Path, kind: str, catalog: list[dict[str, Any]] | None = None)
     return [e for e in (_catalog(root) if catalog is None else catalog) if e.get("kind") == kind]
 
 
+_FOLDERS = {"run": "runs", "match": "matches", "dataset": "datasets"}
+
+
 def _manifest_of(root: Path, e: dict[str, Any], kind: str) -> dict[str, Any]:
-    folder = "matches" if kind == "match" else "runs"
+    folder = _FOLDERS[kind]
     return _read_json(inside(root, safe_rel(e.get("manifest") or f"{folder}/{e['id']}/manifest.json")))
 
 
@@ -55,8 +59,8 @@ _cache: dict[tuple[str, str, str], dict[str, Any]] = {}
 _cache_lock = threading.Lock()
 
 
-def _summary(root: Path, e: dict[str, Any], kind: str, build: Callable[[dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
-    key = (root.resolve().as_posix(), kind, e["id"])
+def _summary(root: Path, e: dict[str, Any], kind: str, build: Callable[[dict[str, Any]], dict[str, Any]], what: str = "") -> dict[str, Any]:
+    key = (root.resolve().as_posix(), f"{kind}{what}", e["id"])
     with _cache_lock:
         hit = _cache.get(key)
     if hit is not None:
@@ -66,6 +70,53 @@ def _summary(root: Path, e: dict[str, Any], kind: str, build: Callable[[dict[str
         while len(_cache) >= _CACHE_MAX:
             _cache.pop(next(iter(_cache)))
         _cache[key] = out
+    return out
+
+
+def brief(root: Path, e: dict[str, Any], kind: str) -> dict[str, Any]:
+    """The manifest of a catalog entry (with ``id``) without its file lists, which are nearly all of its size; read once per id. Do not change it."""
+    return _summary(root, e, kind, lambda m: {**{k: v for k, v in m.items() if k != "files"}, "id": e["id"]}, "brief")
+
+
+class Part(NamedTuple):
+    """One data file of a manifest table for one recording ("" = several)."""
+    file: str
+    rows: int
+    bytes: int
+    linked: int                 # rows with a ``frame_key`` (all rows where the manifest does not tell): the evaluated frames of ``run_frame``
+
+
+Parts = dict[str, dict[str, list[Part]]]       # table -> recording key -> files
+_PARTS_MAX = 64                                # about 1 MB each for 1000 recordings
+_parts: OrderedDict[tuple[str, str, str], Parts] = OrderedDict()
+
+
+def parts(root: Path, e: dict[str, Any], kind: str) -> Parts:
+    """The data files a manifest names, from the manifest alone (no data file is opened or looked at)."""
+    key = (root.resolve().as_posix(), kind, e["id"])
+    with _cache_lock:
+        hit = _parts.get(key)
+        if hit is not None:
+            _parts.move_to_end(key)
+            return hit
+    files = _manifest_of(root, e, kind).get("files")
+    out: Parts = {}
+    for table, entry in (files.items() if isinstance(files, dict) else ()):
+        if not isinstance(entry, dict):
+            continue
+        recs = entry["recordings"] if isinstance(entry.get("recordings"), dict) else {}
+        rows_of: dict[str, list[Part]] = out.setdefault(str(table), {})
+        for rk, rel, rows in _file_entries(entry):
+            found = recs.get(rk)
+            rec: dict[str, Any] = found if isinstance(found, dict) else {}
+            unknown = rec.get("unknown_share")
+            share = unknown.get("frame_key") if isinstance(unknown, dict) else None
+            linked = round(rows * (1.0 - share)) if isinstance(share, int | float) else rows
+            rows_of.setdefault(rk, []).append(Part(str(rel), rows, rec["bytes"] if isinstance(rec.get("bytes"), int) else 0, linked))
+    with _cache_lock:
+        _parts[key] = out
+        while len(_parts) > _PARTS_MAX:
+            _parts.popitem(last=False)
     return out
 
 

@@ -1,7 +1,7 @@
-"""The look of a model in the player: name, colour, line and role, kept per model (not per run), so that a colour means the same model on every
-recording and after every import. One text (JSON) per model in the setting ``result_layers.models``. Stdlib only.
+"""The look of a model in the player: name, colour, line, role and a few words about it, kept per model (not per run), so that a colour means the same
+model on every recording and after every import. One text (JSON) per model in the setting ``result_layers.models``. Stdlib only.
 
-For the import: ``save({model_key: {name, slot, line, role}})`` and ``displays([(model_key, name)])`` (what a model gets by itself)."""
+For the import: ``save({model_key: {name, slot, line, role, about}})`` (what is left out stays as it is stored) and ``displays([(model_key, name)])`` (what a model gets by itself)."""
 from __future__ import annotations
 
 import json
@@ -18,14 +18,15 @@ SLOTS = 8
 LINES = ("solid", "dashed", "dotted", "dashdot")
 ROLES = ("", "online", "offline", "reference")
 MAX_NAME = 60
+MAX_ABOUT = 300
 MAX_MODELS = 200
 _MODEL = re.compile(r"^[A-Za-z0-9_.:-]{1,160}$")
 _lock = threading.Lock()
 
 
 def checked(d: Mapping[str, Any]) -> dict[str, Any]:
-    """name, slot, line and role of a model, or ``BadRequest`` with the reason."""
-    name, slot, line, role = d.get("name"), d.get("slot"), d.get("line"), d.get("role", "")
+    """name, slot, line, role and about of a model, or ``BadRequest`` with the reason."""
+    name, slot, line, role, about = d.get("name"), d.get("slot"), d.get("line"), d.get("role", ""), d.get("about", "")
     if not isinstance(name, str) or not name.strip() or len(name) > MAX_NAME or not name.isprintable():
         raise BadRequest(f"name: a text of 1 to {MAX_NAME} characters")
     if isinstance(slot, bool) or not isinstance(slot, int) or not 0 <= slot < SLOTS:
@@ -34,7 +35,10 @@ def checked(d: Mapping[str, Any]) -> dict[str, Any]:
         raise BadRequest(f"line: one of {', '.join(LINES)}")
     if role not in ROLES:
         raise BadRequest("role: online, offline, reference or empty")
-    return {"name": name.strip(), "slot": slot, "line": line, "role": role}
+    about = " ".join(about.split()) if isinstance(about, str) else None
+    if about is None or len(about) > MAX_ABOUT or not about.isprintable():
+        raise BadRequest(f"about: a text of at most {MAX_ABOUT} characters")
+    return {"name": name.strip(), "slot": slot, "line": line, "role": role, "about": about}
 
 
 def _entry(text: object) -> tuple[str, dict[str, Any]] | None:
@@ -58,7 +62,7 @@ def _models(value: object, get: Any) -> str | None:
 SETTINGS: list[dict] = [
     {"key": KEY, "type": "list", "items": "str", "default": [], "label": "Models in the player", "group": "advanced", "owner": OWNER,
      "locked": True, "validate": _models,
-     "description": "Name, colour, line and role of every model whose results were shown in the Sensor Player. The player writes it; change a "
+     "description": "Name, colour, line, role and description (about) of every model whose results were shown in the Sensor Player. The player writes it; change a "
                     "model there (Models, the pencil in its row). An empty list gives every model the next free colour again."},
 ]
 
@@ -88,18 +92,20 @@ def displays(models: Iterable[tuple[str, str]]) -> dict[str, dict[str, Any]]:
         slot = min(range(SLOTS), key=lambda s: (used.count(s), s))
         used.append(slot)
         plain = "".join(c for c in name if c.isprintable())[:MAX_NAME].strip()
-        out[key] = {"name": plain or key[:12], "slot": slot, "line": LINES[slot % len(LINES)], "role": guess_role(name), "saved": False}
+        out[key] = {"name": plain or key[:12], "slot": slot, "line": LINES[slot % len(LINES)], "role": guess_role(name), "about": "", "saved": False}
     return out
 
 
-def save(models: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Keep the look of these models; the others stay as they are."""
+def save(models: Mapping[str, Mapping[str, Any]], proposed: Mapping[str, Mapping[str, Any]] | None = None) -> dict[str, dict[str, Any]]:
+    """Keep the look of these models; the others stay as they are. What is left out of a model stays as it is stored (a new colour keeps its "about"),
+    or is as ``proposed`` while nothing is stored. Gives the whole look of each."""
     from ..settings.registry import registry
     if not models or len(models) > MAX_MODELS or not all(isinstance(k, str) and _MODEL.match(k) and isinstance(v, Mapping) for k, v in models.items()):
-        raise BadRequest("models: name, slot, line and role of each model, by its model key")
-    new = {k: checked(v) for k, v in models.items()}
+        raise BadRequest("models: name, slot, line, role and about of each model, by its model key")
     with _lock:
-        rows = {**_stored(), **new}
+        stored = _stored()
+        new = {k: checked({**(proposed or {}).get(k, {}), **stored.get(k, {}), **v}) for k, v in models.items()}
+        rows = {**stored, **new}
         if len(rows) > MAX_MODELS:
             raise BadRequest(f"at most {MAX_MODELS} models are kept; clear the setting {KEY} to start again")
         registry().set_values({KEY: [json.dumps({"model_key": k, **v}, ensure_ascii=False, sort_keys=True) for k, v in rows.items()]})

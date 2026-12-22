@@ -62,7 +62,7 @@ def store_models(root: Path) -> list[tuple[str, str]]:
     out: dict[str, str] = {}
     for e in R._entries(root, "run"):
         try:
-            run = {**R._manifest_of(root, e, "run"), "id": e["id"]}
+            run = R.brief(root, e, "run")
         except (BadRequest, NotFound):
             continue                              # one damaged run hides only itself
         out.setdefault(model_key(run), str(run.get("run_name") or run["id"][:12]))
@@ -108,16 +108,19 @@ class StoreLayers:
         it, and of that run the newest match set. Matching an older run again therefore never hides the recordings or boxes of a later one."""
         root = reader.v.root
         catalog = R._catalog(root)
-        age = {e["id"]: n for n, e in enumerate(R._entries(root, "run", catalog))}
+        runs = {e["id"]: e for e in R._entries(root, "run", catalog)}
+        age = {rid: n for n, rid in enumerate(runs)}
         newest: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
         for e in R._entries(root, "match", catalog):
             if e.get("dataset_version") != reader.v.id:
                 continue
             try:
-                match = {**R.manifest(root, "match", e["id"]), "id": e["id"]}
+                match = self._cut(root, e, "match", rk)
                 run_id = str(match.get("run_id") or "")
-                run = {**R.manifest(root, "run", run_id), "id": run_id}
-                if not (self._files(root, match, "run_frame", rk) and self._files(root, match, "match", rk) and self._files(root, run, "prediction", rk)):
+                if run_id not in runs or not (self._files(root, match, "run_frame", rk) and self._files(root, match, "match", rk)):
+                    continue
+                run = self._cut(root, runs[run_id], "run", rk)
+                if not self._files(root, run, "prediction", rk):
                     continue
             except (BadRequest, NotFound):
                 continue                          # one damaged run hides only itself
@@ -125,6 +128,13 @@ class StoreLayers:
             if before is None or age.get(run_id, -1) >= age.get(before[0]["id"], -1):
                 newest[family_of(run)] = (run, match)                           # takes the place, the order stays
         return list(newest.values())
+
+    @staticmethod
+    def _cut(root: Path, e: dict[str, Any], kind: str, rk: str) -> dict[str, Any]:
+        """The manifest of a catalog entry with the files of one recording only (it is not read again for the next recording)."""
+        files = {table: {"files": [{"recording_key": k, "file": p.file, "rows": p.rows} for k in ("", rk) for p in recs.get(k, [])]}
+                 for table, recs in R.parts(root, e, kind).items()}
+        return {**R.brief(root, e, kind), "files": files}
 
     @staticmethod
     def _files(root: Path, manifest: dict[str, Any], table: str, rk: str) -> list[str]:
