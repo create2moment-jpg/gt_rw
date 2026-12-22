@@ -10,7 +10,6 @@
 # Without a name the metrics of everything are printed. Everything else is passed on to `sensor_state metrics` (see --help).
 . "$(dirname "$0")/_common.sh"
 use_workspace_python
-need SENSOR_STATE_STORE
 QUERIES="$WS/commands/queries"
 
 if [ "${1:-}" = "--list" ]; then
@@ -22,6 +21,7 @@ if [ "${1:-}" = "--list" ]; then
   done
   exit 0
 fi
+need SENSOR_STATE_STORE
 
 # examples named in METRICS_QUERY (comma or space separated) go in front, as NAME parts: a file of commands/queries wins over a
 # shipped filter of the same name; an unknown name is refused by the program with the closest names
