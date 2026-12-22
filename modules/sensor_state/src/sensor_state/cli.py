@@ -28,9 +28,15 @@ def _envelope(res: Result) -> dict[str, Any]:
 
 
 def _text(res: Result) -> str:
+    if res.command == "list" and "item" in res.result:
+        return "\n".join(f"{k}: {json.dumps(v, sort_keys=True) if isinstance(v, dict | list) else v}" for k, v in res.result["item"].items())
     lines = [f"{res.command}: exit code {res.exit_code}"]
+    words = res.result.get("contents") if res.command == "list" else None      # the description of a store is a text of its own, the same as README.txt
     for k, v in res.result.items():
-        lines.append(f"  {k}: {json.dumps(v, sort_keys=True) if isinstance(v, dict | list) else v}")
+        if words is None or k != "contents":
+            lines.append(f"  {k}: {json.dumps(v, sort_keys=True) if isinstance(v, dict | list) else v}")
+    if words is not None:
+        lines += ["", app.contents_text(words)]
     return "\n".join(lines)
 
 
@@ -207,6 +213,8 @@ def parser() -> argparse.ArgumentParser:
     _common(ls)
     ls.add_argument("--store")
     ls.add_argument("--version", help="dataset version id (default: the newest)")
+    ls.add_argument("--item", metavar="ID", help="with --store: only this one (scene facts, import or matching), by its id or the first characters of it")
+    ls.add_argument("--readme", action="store_true", help="with --store: also write README.txt at the top of the store (a README of your own is kept)")
 
     s = sub.add_parser("schema", help="tables and columns with units and meaning")
     _common(s)
@@ -285,7 +293,7 @@ def _dispatch(a: argparse.Namespace) -> Result:
     if a.command == "compact":
         return app.compact(store=a.store, version=a.version, target_mb=a.target_mb, force=a.force)
     if a.command == "list":
-        return app.list_contents(store=a.store, version=a.version, plugins=a.plugins)
+        return app.list_contents(store=a.store, version=a.version, item=a.item, readme=a.readme, plugins=a.plugins)
     if a.command == "schema":
         return app.schema(table=a.table, plugins=a.plugins)
     if a.command == "validate":

@@ -17,6 +17,7 @@ from sensor_state import app, cli
 from sensor_state.metrics import selection as sel
 
 QUERIES = Path(__file__).resolve().parents[3] / "commands" / "queries"
+needs_repo = pytest.mark.skipif(not QUERIES.is_dir(), reason="commands/queries is not next to this module (a copy of the module folder alone)")
 
 
 @pytest.fixture()
@@ -116,6 +117,7 @@ def test_export_is_a_command(capsys: pytest.CaptureFixture[str]):
 
 
 # ---------------------------------------------------------------------------------------------------- doctor --recordings
+@needs_repo
 def test_doctor_lists_the_recording_keys_only_when_asked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
     plain = app.doctor(reader="synthetic", data="basic")
     assert "recordings" in plain.result["data"] and "recording_keys" not in plain.result["data"]
@@ -133,6 +135,7 @@ def _stats() -> list[Path]:
     return sorted(QUERIES.glob("stats_*.sql"))
 
 
+@needs_repo
 def test_there_are_seven_stats_queries():
     assert [p.name for p in _stats()] == ["stats_confirmed_by_points.sql", "stats_label_occlusion_vs_computed.sql", "stats_objects_by_class_distance.sql",
                                           "stats_points_by_class_distance.sql", "stats_recordings_overview.sql", "stats_unknown_share.sql",
@@ -154,16 +157,19 @@ def test_a_stats_query_runs_on_a_store_without_a_run(path: Path, facts_store: st
     assert "facts only" in capsys.readouterr().out
 
 
+@needs_repo
 def test_a_query_on_matches_without_a_run_says_what_to_do(facts_store: str):
     res = app.metrics(store=facts_store, files=[str(QUERIES / "worst_recordings.sql")])
     assert res.exit_code == 2 and "add a run" in res.problems[0].text
 
 
+@needs_repo
 def test_the_stats_queries_also_run_with_a_run(run_store: str):
     for p in _stats():
         assert app.metrics(store=run_store, files=[str(p)]).exit_code == 0, p.name
 
 
+@needs_repo
 def test_every_file_of_the_queries_folder_parses():
     files = sel.list_files([QUERIES], shipped=False)
     assert len(files) >= len(list(QUERIES.glob("*.sql")))

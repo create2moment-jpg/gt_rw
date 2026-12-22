@@ -4,7 +4,8 @@
 into the README. Both only read: a store that is being written is read as far as it is finished (a unit counts when its catalog
 entry exists, one that cannot be read just now is counted, not fatal). The text has no path, no sequence list and no import history.
 ``write_readme()`` writes ``README.txt`` through a temporary name of its own and one rename; a README that this tool did not write is
-kept. Nothing calls it by itself. As a module: ``python -m sensor_state.store.describe STORE [--write]``.
+kept. ``sensor_state list --store STORE`` prints the text and ``--readme`` writes it; no other command does.
+As a module: ``python -m sensor_state.store.describe STORE [--write]``.
 """
 
 from __future__ import annotations
@@ -92,6 +93,16 @@ def _sequences(manifest: dict[str, Any], table: str | None = None) -> int | None
     return len(rec) if isinstance(rec, dict) else None
 
 
+def _linked(manifest: dict[str, Any]) -> int | None:
+    """Sequences of a matching with at least one frame of the scene facts: one that the facts do not have is in it, but with no such frame."""
+    table = (manifest.get("files") or {}).get("run_frame") if isinstance(manifest.get("files"), dict) else None
+    recs = table.get("recordings") if isinstance(table, dict) else None
+    if not isinstance(recs, dict):
+        return _sequences(manifest, "match")
+    none = [r for r in recs.values() if isinstance(r, dict) and (not r.get("rows") or (r.get("unknown_share") or {}).get("frame_key") == 1.0)]
+    return len(recs) - len(none)
+
+
 def _date(text: Any) -> str | None:
     try:
         d = datetime.fromisoformat(str(text))
@@ -104,8 +115,11 @@ def _short(value: Any) -> str | None:
     return str(value)[:8] if isinstance(value, str) and value else None
 
 
-def _scene_facts(loc: Location) -> tuple[list[dict[str, Any]], int]:
-    rows, unreadable = [], 0
+def _scene_facts(loc: Location) -> tuple[list[dict[str, Any]], int, dict[str, int]]:
+    """(versions, unreadable, bytes of their files: one file may serve several versions)."""
+    rows: list[dict[str, Any]] = []
+    files: dict[str, int] = {}
+    unreadable = 0
     for ident in _ids(loc, "dataset"):
         m = _unit(loc, "dataset", ident)
         if m is None:
@@ -113,7 +127,7 @@ def _scene_facts(loc: Location) -> tuple[list[dict[str, Any]], int]:
             continue
         groups = m.get("files") if isinstance(m.get("files"), dict) else {}
         failed = len(m.get("failed_recordings") or []) + len(m.get("skipped_recordings") or [])
-        complete = not failed and all(isinstance(g, dict) and g.get("complete", True) for g in groups.values())
+        complete = bool(groups) and not failed and all(isinstance(g, dict) and g.get("complete", True) and not g.get("failed_recordings") for g in groups.values())
         frames = (groups.get("frame") or {}).get("rows") if isinstance(groups.get("frame"), dict) else None
         rows.append({
             "id": ident, "short": ident[:8], "date": _date(m.get("created_utc")), "created_utc": m.get("created_utc"),
@@ -122,12 +136,32 @@ def _scene_facts(loc: Location) -> tuple[list[dict[str, Any]], int]:
             "labels": m.get("label_set") if isinstance(m.get("label_set"), str) else None,
             "complete": complete, "left_out": failed, "bytes": sum(_bytes(m).values()), "newest": False, "newest_complete": False,
         })
+        files.update(_bytes(m))
     if rows:
         rows[-1]["newest"] = True
         done = [r for r in rows if r["complete"]]
         if done:
             done[-1]["newest_complete"] = True
-    return rows, unreadable
+    return rows, unreadable, files
+
+
+def _used(facts: list[dict[str, Any]]) -> str | None:
+    """The scene facts the tool uses: the newest complete ones, else the newest."""
+    return next((f["id"] for f in facts if f["newest_complete"]), facts[-1]["id"] if facts else None)
+
+
+def _nearest(runs: dict[str, dict[str, Any]], head: str, matching: list[dict[str, Any]], facts: str | None) -> dict[str, Any] | None:
+    """The matching that makes an import ready: on the scene facts in use, of the import itself, else of the import it continues."""
+    seen: set[str] = set()
+    level = [head]
+    while level:
+        for x in reversed(matching):
+            if x["_run"] in level and x["_facts"] == facts:
+                return x
+        seen.update(level)
+        before = [y for r in level for y in (runs.get(r, {}).get("appended_from") or []) if isinstance(y, str)]
+        level = [y for y in dict.fromkeys(before) if y not in seen]
+    return None
 
 
 def _model_name(run_name: Any, config: str | None, checkpoint: str | None) -> str:
@@ -138,8 +172,8 @@ def _model_name(run_name: Any, config: str | None, checkpoint: str | None) -> st
     return " + ".join(parts) if parts else "unnamed model"
 
 
-def _models(loc: Location) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, dict[str, int]]:
-    """(models, matching, unreadable, bytes of model boxes by file)."""
+def _models(loc: Location, used: str | None) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, dict[str, int], dict[str, int]]:
+    """(models, matching, unreadable, bytes of model boxes by file, bytes of matching by file); ``used``: the scene facts in use."""
     unreadable = 0
     runs: dict[str, dict[str, Any]] = {}
     for ident in _ids(loc, "run"):
@@ -150,16 +184,19 @@ def _models(loc: Location) -> tuple[list[dict[str, Any]], list[dict[str, Any]], 
             runs[ident] = m
     continued = {x for m in runs.values() for x in (m.get("appended_from") if isinstance(m.get("appended_from"), list) else [])}
     matching: list[dict[str, Any]] = []
+    match_bytes: dict[str, int] = {}
     for ident in _ids(loc, "match"):
         m = _unit(loc, "match", ident)
         if m is None:
             unreadable += 1
             continue
+        match_bytes.update(_bytes(m))
         rules = m.get("rules") if isinstance(m.get("rules"), dict) else {}
         matcher = m.get("matcher") if isinstance(m.get("matcher"), dict) else {}
         matching.append({
             "id": ident, "short": ident[:8], "date": _date(m.get("created_utc")), "import": _short(m.get("run_id")), "_run": m.get("run_id"),
-            "scene_facts": _short(m.get("dataset_version")), "sequences": _sequences(m, "match"), "matcher": matcher.get("name"),
+            "_facts": m.get("dataset_version"),
+            "scene_facts": _short(m.get("dataset_version")), "sequences": _linked(m), "matcher": matcher.get("name"),
             "rules": sorted(str(r) for r in rules), "bytes": sum(_bytes(m).values()),
         })
     all_bytes: dict[str, int] = {}
@@ -173,8 +210,7 @@ def _models(loc: Location) -> tuple[list[dict[str, Any]], list[dict[str, Any]], 
         key = ("model", f"{config}|{sha}") if config or sha else ("family", str(m.get("run_family_id") or ident))
         limits = m.get("limits") if isinstance(m.get("limits"), dict) else {}
         score, boxes = limits.get("score_min"), limits.get("max_boxes")
-        ready = [x for x in matching if x["_run"] == ident]
-        newest = ready[-1] if ready else None
+        newest = _nearest(runs, ident, matching, used)
         n = _sequences(m, "prediction")
         imp = {
             "id": ident, "short": ident[:8], "date": _date(m.get("created_utc")), "created_utc": m.get("created_utc"), "sequences": n,
@@ -193,8 +229,8 @@ def _models(loc: Location) -> tuple[list[dict[str, Any]], list[dict[str, Any]], 
         model["imports"].sort(key=lambda i: str(i["created_utc"] or ""))
     out.sort(key=lambda mo: str(mo["imports"][-1]["created_utc"] or ""), reverse=True)
     for x in matching:
-        del x["_run"]
-    return out, matching, unreadable, all_bytes
+        del x["_run"], x["_facts"]
+    return out, matching, unreadable, all_bytes, match_bytes
 
 
 def contents(location: str | Location) -> dict[str, Any]:
@@ -204,12 +240,11 @@ def contents(location: str | Location) -> dict[str, Any]:
     if not loc.exists(loc.root):
         raise UsageError("the store location does not exist")
     layout = check_layout(loc)
-    facts, bad_facts = _scene_facts(loc) if layout else ([], 0)
-    models, matching, bad_runs, box_bytes = _models(loc) if layout else ([], [], 0, {})
+    facts, bad_facts, fact_bytes = _scene_facts(loc) if layout else ([], 0, {})
+    models, matching, bad_runs, box_bytes, match_bytes = _models(loc, _used(facts)) if layout else ([], [], 0, {}, {})
     return {
         "name": loc.root.rstrip("/").rsplit("/", 1)[-1], "scene_facts": facts, "models": models, "matching": matching,
-        "sizes": {"scene_facts": sum(f["bytes"] for f in facts), "model_boxes": sum(box_bytes.values()),
-                  "matching": sum(x["bytes"] for x in matching)},
+        "sizes": {"scene_facts": sum(fact_bytes.values()), "model_boxes": sum(box_bytes.values()), "matching": sum(match_bytes.values())},
         "unreadable": bad_facts + bad_runs,
     }
 
@@ -228,6 +263,17 @@ def human_size(n: int | None) -> str:
 
 def _count(n: int | None, word: str) -> str:
     return NOT_RECORDED if n is None else f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def item(doc: dict[str, Any], ident: str) -> dict[str, Any]:
+    """One thing of ``contents()`` by the first characters of its id (as printed, 8 characters): ``{"kind", ...}``. A model is found by its import."""
+    found: list[dict[str, Any]] = [{"kind": "scene facts", **f} for f in doc["scene_facts"]]
+    found += [{"kind": "import", "model": m["name"], "config": m["config"], "checkpoint": m["checkpoint"], **i} for m in doc["models"] for i in m["imports"]]
+    found += [{"kind": "matching", **x} for x in doc["matching"]]
+    hits = [x for x in found if ident and x["id"].startswith(ident)]
+    if len(hits) != 1:
+        raise UsageError(f"{ident[:80]!r} names {'more than one thing' if hits else 'nothing'} in this store; the ids are printed by `list --store`")
+    return hits[0]
 
 
 def _wrap(text: str, indent: str = "", more: str | None = None) -> list[str]:
@@ -273,7 +319,7 @@ def render_text(doc: dict[str, Any]) -> str:
             out.append(f"          what changed: {i['what_changed'] or NOT_RECORDED}")
             r = i["ready"]
             if r is None:
-                out.append("          NOT READY to compare: the boxes are not connected with the labels yet (matching has not been made).")
+                out.append("          NOT READY to compare: the boxes are not connected with the labels yet (no matching on the scene facts in use).")
             else:
                 of = "" if i["sequences"] is None or r["sequences"] is None else f" of {i['sequences']}"
                 out += _wrap(f"ready to compare: {r['sequences'] if r['sequences'] is not None else NOT_RECORDED}{of} sequences "

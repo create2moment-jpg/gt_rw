@@ -128,3 +128,43 @@ def test_run_as_a_module_prints_or_writes(store, capsys):
     assert D.main([str(store), "--write"]) == 0
     assert json.loads(capsys.readouterr().out) == {"readme": "written"}
     assert D.main([str(store.parent / "nope")]) == 2
+
+
+def test_an_import_that_grew_is_ready_with_the_matching_of_the_step_before_it(store):
+    unit(store, "run", "r4" + "0" * 30, 0, {"run_name": "night", "config_name": "config_a", "checkpoint_sha256": "ab" * 32, "run_family_id": "fam1",
+                                           "created_utc": "2026-12-10T10:00:00+00:00", "recordings": {"n": 3}, "appended_from": ["r2" + "0" * 30],
+                                           "files": {"prediction": table("p", [5, 5, 5])}}, "140000")
+    got = D.contents(str(store))["models"][0]["imports"]
+    assert [(i["short"], i["sequences"], i["ready"]["sequences"]) for i in got] == [("r4000000", 3, 1)]
+    assert "ready to compare: 1 of 3 sequences" in D.render_text(D.contents(str(store)))
+
+
+def test_a_matching_on_older_scene_facts_does_not_make_an_import_ready_and_shared_files_count_once(store):
+    unit(store, "dataset", "f" * 32, 0, {"dataset_name": "train_set", "created_utc": "2026-12-21T10:00:00+00:00", "recordings": {"n": 3},
+                                         "files": {"frame": table("f", [100, 200, 300])}}, "150000")
+    doc = D.contents(str(store))
+    assert all(i["ready"] is None for m in doc["models"] for i in m["imports"])
+    assert doc["sizes"]["scene_facts"] == 6630 and doc["scene_facts"][-1]["newest_complete"]
+
+
+def test_one_item_by_the_start_of_its_id(store):
+    doc = D.contents(str(store))
+    assert D.item(doc, "r2")["kind"] == "import" and D.item(doc, "r2")["config"] == "config_a"
+    assert D.item(doc, "dddddddd")["kind"] == "scene facts" and D.item(doc, "mmmm")["kind"] == "matching"
+    for bad in ("r", "zz", ""):
+        with pytest.raises(UsageError):
+            D.item(doc, bad)
+
+
+def test_a_note_of_the_reader_is_not_incomplete_and_a_failed_recording_of_a_group_is(store):
+    for n, extra in enumerate(({"problems": [{"code": "LABELS_LEFT_OUT"}]}, {"files": {"frame": {**table("f", [100]), "failed_recordings": ["x"]}}})):
+        unit(store, "dataset", str(n) * 32, 0, {"dataset_name": "t", "created_utc": f"2026-12-2{n + 1}T10:00:00+00:00", "recordings": {"n": 3}, "files": {"frame": table("f", [100])}, **extra}, f"16000{n}")
+    assert [(f["short"], f["complete"], f["newest_complete"]) for f in D.contents(str(store))["scene_facts"]][-2:] == [("00000000", True, True), ("11111111", False, False)]
+
+
+def test_ready_counts_only_sequences_that_have_frames_of_the_scene_facts(store):
+    run_frame = table("n", [5, 5])
+    run_frame["recordings"]["rec1"]["unknown_share"] = {"frame_key": 1.0}
+    unit(store, "match", "c" * 32, 0, {"run_id": "r2" + "0" * 30, "dataset_version": "d" * 32, "recordings": {"n": 2}, "rules": {"strict": {}},
+                                       "created_utc": "2026-12-12T10:00:00+00:00", "files": {"run_frame": run_frame}}, "170000")
+    assert D.item(D.contents(str(store)), "r2")["ready"] == {"matching": "cccccccc", "scene_facts": "dddddddd", "sequences": 1}

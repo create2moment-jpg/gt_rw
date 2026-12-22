@@ -45,6 +45,7 @@ from sensor_state.store import (
     collect,
     compact_version,
     complete_files,
+    describe,
     duckdb_compat,
     known_formats,
     open_existing,
@@ -591,12 +592,17 @@ def list_contents(
     *,
     store: str | None = None,
     version: str | None = None,
+    item: str | None = None,
+    readme: bool = False,
     plugins: Sequence[str] = (),
     fact_specs: Mapping[str, FactSpec] | None = None,
     reader_specs: Mapping[str, ReaderSpec] | None = None,
 ) -> Result:
-    """Without a store: readers, fact groups and profiles that exist. With a store: its dataset versions and what the
-    newest (or the named) one holds."""
+    """Without a store: readers, fact groups and profiles that exist. With a store: its dataset versions, what the newest (or the
+    named) one holds, and ``contents`` (scene facts, models with imports, matching, sizes). ``item``: one of these by its id;
+    ``readme``: also write ``README.txt`` at the top of the store (the only thing `list` ever writes)."""
+    if store is None and (item is not None or readme):
+        raise UsageError("--item and --readme describe a store: name it with --store")
     f, r = _registries(fact_specs, reader_specs, plugins)
     res: dict[str, Any] = {
         "readers": {n: {"version": s.version, "description": s.description} for n, s in sorted(r.items())},
@@ -629,7 +635,17 @@ def list_contents(
                                "recordings": len(e["recordings"]), "not_computed_columns": e["not_computed_columns"]}
                            for n, e in manifest["files"].items()},
             }
+        res["contents"] = describe.contents(loc)
+        if item is not None:
+            res["item"] = describe.item(res["contents"], item)
+        if readme:
+            res["readme"] = describe.write_readme(loc)
     return Result("list", 0, res, [])
+
+
+def contents_text(contents: Mapping[str, Any]) -> str:
+    """``contents`` of `list` as the text of ``README.txt``."""
+    return describe.render_text(dict(contents)).rstrip()
 
 
 def _version_line(loc: Any, e: Mapping[str, Any]) -> dict[str, Any]:

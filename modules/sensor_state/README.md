@@ -19,7 +19,7 @@ Needs Python 3.12 or newer, `numpy`, `pyarrow`, `duckdb`. Nothing else, no netwo
 python -m sensor_state capabilities --json
 python -m sensor_state doctor   --json [--plugin NAME] [--reader NAME --data <folder> [--recordings]]
 python -m sensor_state build    --reader NAME --data <folder> --out <store> [--plugin NAME] [--profile P] [--workers 4|auto] [--shard I/N] [--set facts.object_radar.margin_m=0.3] [--dry-run]
-python -m sensor_state list     --store <store> [--version ID] --json
+python -m sensor_state list     --store <store> [--version ID] [--item ID] [--readme] [--json]
 python -m sensor_state schema   --json
 python -m sensor_state validate --store <store> [--version ID] --json
 python -m sensor_state combine  --store <store> --versions A B ...
@@ -44,6 +44,8 @@ The same commands exist as Python functions (`sensor_state.build(...)`, ...) and
 ## Export for other tools, and the recording list
 
 `export` writes `objects.parquet` (every label with the facts, plus `match_*` and `run_*` columns: the result of the newest match set, or of `--run`, at the strict rule with `--distance` 2 m), `boxes.parquet` (boxes with path facts and result), `frames.parquet`, `recordings.parquet`, `metrics.csv` (every condition query, shipped and in `--filters`, overall and by class and by distance band) and `README.txt` (columns and DuckDB examples). Files are written under a temporary name and renamed, so a stopped export leaves the older files whole. One failing query is a `QUERY_FAILED` row with `error` in `metrics.csv` and a problem (exit 1); the other files are still written. A store without a run gives facts only: no `boxes.parquet`, no `match_*` columns, and `metrics.csv` has object counts only. The default folder is `<store>/export`: `gc`, `validate`, `list`, `views` and `compact` read named folders only and leave it alone.
+
+`list --store <store>` describes the store in plain words: scene facts, models with their imports, matching, sizes (from the manifests). `--json` has the same as `result.contents`, beside the keys that were there before. `--item ID` shows one of them by its id (or the first characters of it), `--readme` also writes the text as `README.txt` at the top of the store; a README of your own is kept, and nothing else is written.
 
 `doctor --reader NAME --data <folder> --recordings` adds `data.recording_keys` (the sorted recording keys the reader sees) to the result, to split a dataset into shards by key without reading it.
 

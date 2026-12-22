@@ -52,6 +52,61 @@
           "type": "boolean"
         }
       }
+    },
+    "contents": {
+      "type": "object",
+      "required": [
+        "scene_facts",
+        "models",
+        "matching",
+        "sizes"
+      ],
+      "properties": {
+        "scene_facts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id"
+            ]
+          }
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "imports"
+            ]
+          }
+        },
+        "matching": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id"
+            ]
+          }
+        },
+        "sizes": {
+          "type": "object"
+        }
+      }
+    },
+    "item": {
+      "type": "object",
+      "required": [
+        "kind",
+        "id"
+      ]
+    },
+    "readme": {
+      "enum": [
+        "written",
+        "kept"
+      ]
     }
   }
 }

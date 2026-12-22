@@ -28,6 +28,7 @@ from sensor_state.readers.synthetic import (
 
 NS = 1_000_000_000
 QUERIES = Path(__file__).resolve().parents[3] / "commands" / "queries"
+needs_repo = pytest.mark.skipif(not QUERIES.is_dir(), reason="commands/queries is not next to this module (a copy of the module folder alone)")
 
 
 def scene_of(frame_times_s: list[float], seconds: SceneSeconds | None, *, speeds: list[float] | None = None, **fields: Any) -> SceneRecording:
@@ -208,6 +209,7 @@ def matched(tmp_path: Path, reader: Any) -> tuple[str, str]:
     return store, m.result["match_set_id"]
 
 
+@needs_repo
 def test_metrics_approaching_a_roundabout_on_the_synthetic_scene(tmp_path):
     store, ms = matched(tmp_path, reader_of(*roundabout_scene()))
     out = compute(store, files=[QUERIES / "approaching_roundabout.sql"], runs=[ms])
@@ -221,6 +223,7 @@ def test_metrics_approaching_a_roundabout_on_the_synthetic_scene(tmp_path):
     assert ago["answers"][0]["counts"]["labels"] == 5 and any("after the recording starts" in m["text"] for m in ago["messages"])
 
 
+@needs_repo
 def test_on_ramp_counts_the_frames_on_the_ramp(tmp_path):
     rec = roundabout_scene()[0]
     seconds = tuple(SceneSecond(s.time_ns, on_ramp=s.time_ns in (5 * NS, 6 * NS), ego_speed=10.0) for s in (rec.scene.seconds if rec.scene else ()))
@@ -229,6 +232,7 @@ def test_on_ramp_counts_the_frames_on_the_ramp(tmp_path):
     assert out["answers"][0]["counts"]["labels"] == 4  # the frames at 4.0 to 5.5 s after the start take second 5 or 6 (a tie takes the earlier)
 
 
+@needs_repo
 def test_metrics_without_the_stream_says_why_the_values_are_unknown(tmp_path):
     store, ms = matched(tmp_path, reader_of(scene_of([0.5 * i for i in range(8)], None, is_roundabout=[False])))
     out = compute(store, files=[QUERIES / "approaching_roundabout.sql"], runs=[ms])
@@ -238,6 +242,7 @@ def test_metrics_without_the_stream_says_why_the_values_are_unknown(tmp_path):
     assert "facts per second are not available in 8 of 8 evaluated frames" in texts and "without a scene stream" in texts
 
 
+@needs_repo
 def test_a_store_made_before_the_group_exists_refuses_with_a_clear_message(tmp_path):
     made = real_store(tmp_path)  # built with the default groups: has frame_scene
     out = compute(made["store"], files=[QUERIES / "approaching_roundabout.sql"], runs=[made["match_set_ids"][0]])

@@ -444,8 +444,8 @@ def run_match(location: str, *, run_id: str | None, dataset_version: str | None,
     files = {t: group_entry(t, {r: o.files[t] for r, o in sorted(outcomes.items())}) for t in ("run_frame", "match", "prediction_path")}
     missing = sorted(r for r, o in outcomes.items() if not o.in_dataset)
     if missing:
-        problems.append(Problem("RECORDING_NOT_IN_DATASET", "", f"{len(missing)} recording(s) of the run are not in the dataset version: "
-                                                                  "their frames are no_frame, nothing is matched"))
+        problems.append(Problem("RECORDING_NOT_IN_DATASET", "", f"{len(missing)} sequence(s) of this model have no scene facts, so they could not "
+                                                                  "be compared with labels; the others are ready"))
     wasted = sorted(r for r in dataset["files"]["frame"]["recordings"] if r not in outcomes)
     totals: dict[str, dict[str, int]] = {rid_: defaultdict(int) for rid_ in resolved}
     for o in outcomes.values():

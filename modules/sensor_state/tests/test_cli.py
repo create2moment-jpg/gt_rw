@@ -68,3 +68,17 @@ def test_python_m_entry_point(tmp_path):
     p = subprocess.run([sys.executable, "-B", "-m", "sensor_state", "schema", "--json"], capture_output=True, text=True,
                        env={"PYTHONPATH": SRC, "SYSTEMROOT": __import__("os").environ.get("SYSTEMROOT", "")}, check=False)
     assert p.returncode == 0 and json.loads(p.stdout)["command"] == "schema"
+
+
+def test_list_describes_the_store_beside_its_older_keys_and_writes_a_readme_only_when_asked(capsys, tmp_path):
+    out = str(tmp_path / "s")
+    sensor_state.build(out=out, reader="synthetic", data="basic")
+    code, env, _ = run(capsys, "list", "--store", out, "--json")
+    r = env["result"]
+    assert code == 0 and {"readers", "fact_groups", "profiles", "dataset_versions", "store"} <= set(r) and "readme" not in r
+    assert r["contents"]["scene_facts"][0]["id"] == r["store"]["dataset_version"] and not (tmp_path / "s" / "README.txt").exists()
+    code, env, _ = run(capsys, "list", "--store", out, "--readme", "--item", r["store"]["dataset_version"][:8], "--json")
+    assert code == 0 and env["result"]["readme"] == "written" and env["result"]["item"]["kind"] == "scene facts"
+    assert cli.main(["list", "--store", out]) == 0
+    assert (tmp_path / "s" / "README.txt").read_text(encoding="utf-8").rstrip() in capsys.readouterr().out.replace("\r\n", "\n")
+    assert run(capsys, "list", "--readme", "--json")[0] == 2 and run(capsys, "list", "--store", out, "--item", "nope", "--json")[0] == 2
