@@ -9,6 +9,7 @@ Use: `python -m sensor_state.metrics --store STORE --file commands/queries/my_la
 or text: `--where "road_place = 'lane' AND lane_rel = 0"`. Several parts are joined with AND. Unknown facts widen the range, they never count as outside.
 
 Complete SELECTs (`worst_recordings`, `tracks_lost_after_found`) stand alone and read the view `match_v` (pairs of one rule with `hit` at the score limit).
+The `stats_*` files are complete SELECTs on the facts (`label_v`, `frame_v`): they need a dataset version only and run on a store without a run.
 `approaching_roundabout` and `approaching_intersection` use facts per second (table `frame_scene`: `roundabout_in_s`, `intersection_in_s`, the same
 `_ago_s`, for ramp and tunnel too, `recording_left_s`): they need a store built with this version of the tool and, for values, a dataset with a scene
 stream; without the stream the values are unknown and the output says why. The output also counts the frames that are less than 10 s before the end

@@ -381,6 +381,28 @@ CATALOG: tuple[Command, ...] = (
              Param("LOCAL_DATA_ROOT", "Local data root", "dir", "", advanced=True, role="data_root",
                    help="with Data = local: replaces the config's local_dataset_basepath"),
              _P_PY, _P_HB), _GPU, "minutes", "detections"),
+    Command("overnight", "63_overnight.sh", "Overnight: facts, model, matches, tables", "Model evaluation (checkpoint)",
+            "One job for a local Loomy test set: facts of every recording (CPU), the model's predictions chunk by chunk (GPU), "
+            "run import, matching, compact store and Parquet tables for analysis. Choose Rehearse first (a few recordings, "
+            "10-15 minutes, prints the settings the evaluator resolved and the peak GPU memory), then Night. Starting it again "
+            "continues; finished chunks are not repeated. Guide: docs/runbooks/OVERNIGHT_A6000.md.",
+            (Param("NIGHT_MODE", "What to do", "choice", "rehearse", choices=("rehearse", "night", "check"),
+                   labels=("Rehearse (a few recordings, own folders)", "Night (all recordings)", "Only the checks and the estimate")),
+             Param("NIGHT_DATA", "Dataset folder", "dir", "", required=True, role="data_root",
+                   help="the local Loomy folder (read only)"),
+             Param("NIGHT_STORE", "Result folder (new)", "dir", "", required=True,
+                   help="the sensor state store; the tables are in its export folder; the rehearsal uses <folder>_rehearsal"),
+             Param("NIGHT_CONFIG", "Config", "config", CONFIGS[0], choices=CONFIGS, role="config"),
+             Param("NIGHT_CHECKPOINT", "Checkpoint", "file", "", role="checkpoint",
+                   help="empty = TRIFOCAL_CHECKPOINT_PATH / GT_CHECKPOINT_PATH from env.local.sh, by config"),
+             Param("NIGHT_BATCH", "Batch (recordings at once)", "int", "8"),
+             Param("NIGHT_CHUNK", "Recordings per evaluator run", "int", "25",
+                   help="rounded to a multiple of the batch; a crash costs one chunk"),
+             Param("NIGHT_DATASET_VERSION", "Dataset version (a number)", "int", "14"),
+             Param("NIGHT_PARALLEL", "Facts beside the GPU run", "bool", "0", advanced=True,
+                   help="off (default): facts first, then the GPU. On: both at once (more CPU and disk load)"),
+             Param("NIGHT_RUN_NAME", "Run name", "name", "night", advanced=True), _P_PY, _P_HB),
+            _GPU, "hours"),
     Command("live_server", "26_live_server.sh", "What-if model server", "Model evaluation (checkpoint)",
             "Head-only recompute with the real model (W19): caches the head inputs of the chosen sequences / frames "
             "(the encoders run once), then the What-if tab (engine: model server) re-runs only the fusion head per "

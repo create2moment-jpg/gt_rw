@@ -1,0 +1,58 @@
+# The night on the A6000: facts, model, matches, tables
+
+One command, from a local Loomy test set (about 350 recordings) to a store you can ask questions the next morning. It never
+writes into the dataset or the project and sends nothing anywhere.
+
+## 1. Set (once, in `commands/env.local.sh`)
+```sh
+export NIGHT_DATA="/path/to/the/loomy/test/folder"        # read only
+export NIGHT_STORE="/path/to/a/NEW/result/folder"         # state and chunks: <NIGHT_STORE>.night
+export NIGHT_CHECKPOINT="/path/to/model.ckpt"             # or TRIFOCAL_CHECKPOINT_PATH as for 25_eval_capture.sh
+export NIGHT_DATASET_VERSION="14"                         # a number (your dataset version); NIGHT_DATASET_NAME defaults to dyo_ground_truth
+export NIGHT_BATCH="8"                                    # 6 / 8 / 10 / 12 as you like
+```
+Everything else has a default (`commands/README.md`, section "The night"). For the GT config set `NIGHT_CONFIG=sparse_detection_temporal_ground_truth_loomy`.
+
+## 2. Rehearse (10-15 minutes), then start in the evening
+```sh
+sh commands/63_overnight.sh --rehearse     # NIGHT_BATCH recordings, own folders <store>_rehearsal; read its last lines
+sh commands/63_overnight.sh --check        # paths, GPU, disk, dataset readable, split hashes found, estimate from the rehearsal
+sh commands/63_overnight.sh                # the night (detached over SSH; a dropped connection does not stop it)
+```
+The rehearsal prints the settings the evaluator resolved (bev layout, run mode): look at the bev layout and detection ranges once and
+compare with a cloud run's `composed_config.yaml`; if they differ, set `NIGHT_ENVIRONMENT` / `NIGHT_OVERRIDES` (see the end), and ask.
+It also prints the peak GPU memory, frames per second and the facts time. Rehearse with `NIGHT_BATCH=1` once in another `NIGHT_STORE` if you
+want to see that a batch does not change the boxes (compare the two with `62_metrics.sh`).
+
+## 3. In the night and in the morning
+```sh
+sh commands/63_overnight.sh --status       # one line; also <NIGHT_STORE>.night/status.txt
+sh commands/70_session.sh list             # the detached job; attach <name> | stop <name>
+```
+Stop it any time (Ctrl-C or `stop`); the same command again continues. A chunk that fails (crash, out of GPU memory: retried at once
+with half the batch, longer than `NIGHT_CHUNK_TIMEOUT_S`, saver wrote fewer recordings than asked) is logged, retried once at the end and
+named in `<NIGHT_STORE>.night/summary.txt`. Read that file first, including every WARNING (for example "frames do not link to facts by time").
+Logs: `<NIGHT_STORE>.night/chunks/<chunk>/log.txt`, `logs/`, `night.log`. Redo only compact and export: `sh commands/63_overnight.sh --export`.
+
+## 4. Analyse: three ways
+1. **Query & Cohorts tab** (`sh commands/60_workbench.sh`, setting the sensor state store to `NIGHT_STORE`): pick a query, the match distance, the score limit.
+2. **`62_metrics.sh`**: `SENSOR_STATE_STORE=$NIGHT_STORE METRICS_QUERY=night sh commands/62_metrics.sh --relax` (how the numbers change with the
+   match distance); `sh commands/62_metrics.sh --list`. The statistics of the sensor state itself (no model needed): `METRICS_QUERY=stats_unknown_share`,
+   `stats_objects_by_class_distance`, `stats_visibility_by_class_distance`, `stats_points_by_class_distance`, `stats_confirmed_by_points`,
+   `stats_recordings_overview`, `stats_label_occlusion_vs_computed`. Your own `.sql` file in `commands/queries/` shows up everywhere.
+3. **DuckDB or a notebook on `NIGHT_STORE/export/`** (the "Databricks-like" way): `objects.parquet`, `boxes.parquet`, `frames.parquet`,
+   `recordings.parquet`, `metrics.csv`, and `README.txt` with the columns and five example queries.
+   ```sh
+   pip install duckdb   # once, if you use it outside the workspace
+   duckdb -c "SELECT class, count(*) n, avg(match_hit::int) recall FROM 'export/objects.parquet' GROUP BY 1 ORDER BY n DESC"
+   ```
+   DuckDB's own local web UI (`duckdb -ui`) loads an extension from the internet at its first start; use the plain shell or a notebook if the
+   machine must stay offline.
+
+## What the evaluator is asked (one chunk)
+`evaluate.py --config_name C --run_mode LONG --environment AZURE --output_folder <chunk>/out --overrides ...`, started with the chunk folder as working
+directory (it writes `outputs/composed_config.yaml` there, never into the project). Overrides: `runtime_environment=LOCAL` (no cloud logging; the
+`--environment LOCAL` of the owner's script would also shrink the GT config's BEV layout and images, `environment.py:100-137`), the local
+dataset keys, `loomy_data_config.recordings={Usage.TEST: [hashes]}` (the chunk), `batch_size_val`, `num_workers_val`, `trainer.devices=1`,
+`visualization_config.enable_writer=False`, `eval_config.eval_run_info_databricks_sync=False`, `eval_config.enable_databricks_views=False`, and
+the saver (`prediction_saver_callback_config.enabled/confidence_threshold/dump_dir`). Extra overrides: `NIGHT_OVERRIDES="key=value;key=value"`.

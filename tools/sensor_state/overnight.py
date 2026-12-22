@@ -1,0 +1,964 @@
+"""The overnight job: facts, evaluation in chunks, run import, matching, export (``commands/63_overnight.sh`` starts it).
+
+Standard library only (a saver folder is checked with pyarrow when the sensor_state python has it, which it always does).
+All settings are environment variables ``NIGHT_*`` (see ``docs/runbooks/OVERNIGHT_A6000.md``); the script sets the paths.
+It writes only below NIGHT_STORE and its work folder, never into the dataset or the reference project, and sends nothing.
+
+Steps: check -> facts (CPU) -> evaluation chunk by chunk (GPU) -> add-run per chunk -> match -> compact -> export.
+Resumable: ``state.json`` in the work folder; a finished chunk is never repeated. A failed chunk is logged, retried once at the
+end and named in the summary; the night never stops for it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+WS = Path(__file__).resolve().parents[2]
+SS_SRC = WS / "modules" / "sensor_state" / "src"
+LOOMY_SRC = WS / "modules" / "sensor_state_loomy" / "src"
+HASH = re.compile(r"^[0-9a-f]{64}$")
+SEQ_HASH = re.compile(r"^([0-9a-f]{64})(?:_.*)?$", re.IGNORECASE)
+EVALUATE_REL = "xtorch_usecases/src/xtorch_usecases/multimodal/evaluate.py"
+OOM_TEXT = ("out of memory", "outofmemoryerror", "cuda error: out of memory")
+SPLIT_FOLDERS = {"TEST": "test", "VALIDATION": "val", "TRAINING": "train", "TINY_VAL": "tiny_val"}
+STOP = threading.Event()
+
+
+# ------------------------------------------------------------------------------------------------ settings
+@dataclass
+class Settings:
+    data: str = ""
+    config: str = "sparse_detection_temporal_1v5r_loomy_trifocal"
+    checkpoints: list[tuple[str, str]] = field(default_factory=list)  # (name, path)
+    store: str = ""
+    work: str = ""
+    dataset_name: str = "dyo_ground_truth"
+    dataset_version: str = "14"
+    split: str = "TEST"
+    reader_split: str = ""
+    chunk: int = 25
+    batch: int = 8
+    workers: str = "auto"
+    run_name: str = "night"
+    parallel: bool = False
+    chunk_timeout_s: int = 7200
+    score_min: float = 0.05
+    max_boxes: int = 224
+    short_pct: float = 2.0  # a recording with more labelled frames missing than this (or any at its end) is caught up with batch 1
+    environment: str = "AZURE"
+    runtime: str = "LOCAL"
+    input_folder: str = ""
+    eval_data: str = ""
+    extra: list[str] = field(default_factory=list)
+    plugin: str = "sensor_state_loomy"
+    reader: str = "loomy"
+    profile: str = "loomy"
+    ss_python: str = sys.executable
+    eval_python: str = ""
+    eval_pythonpath: str = ""
+    reference: str = ""
+    evaluator: str = ""  # test hook: a script that stands in for evaluate.py
+    rehearse: bool = False
+    queries: str = str(WS / "commands" / "queries")
+
+
+def _env(name: str, default: str = "") -> str:
+    return os.environ.get(name, default).strip()
+
+
+def _int(name: str, default: int) -> int:
+    raw = _env(name)
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        raise SystemExit(f"{name} must be a whole number (got '{raw}')") from None
+
+
+def settings_from_env(rehearse: bool) -> Settings:
+    s = Settings()
+    s.data = _env("NIGHT_DATA")
+    s.config = _env("NIGHT_CONFIG", s.config)
+    s.store = _env("NIGHT_STORE")
+    s.dataset_name = _env("NIGHT_DATASET_NAME", s.dataset_name)
+    s.dataset_version = _env("NIGHT_DATASET_VERSION", s.dataset_version)
+    s.split = _env("NIGHT_SPLIT", s.split).upper()
+    s.reader_split = _env("NIGHT_READER_SPLIT") or SPLIT_FOLDERS.get(s.split, s.split.lower())
+    s.chunk = _int("NIGHT_CHUNK", s.chunk)
+    s.batch = _int("NIGHT_BATCH", s.batch)
+    s.workers = _env("NIGHT_WORKERS", "auto") or "auto"
+    s.run_name = _env("NIGHT_RUN_NAME", s.run_name)
+    s.parallel = _env("NIGHT_PARALLEL", "0") in ("1", "yes", "on")
+    s.chunk_timeout_s = _int("NIGHT_CHUNK_TIMEOUT_S", s.chunk_timeout_s)
+    s.max_boxes = _int("NIGHT_MAX_BOXES", s.max_boxes)
+    try:
+        s.score_min = float(_env("NIGHT_SCORE_MIN", str(s.score_min)))
+    except ValueError:
+        raise SystemExit("NIGHT_SCORE_MIN must be a number") from None
+    try:
+        s.short_pct = float(_env("NIGHT_SHORT_PCT", str(s.short_pct)))
+    except ValueError:
+        raise SystemExit("NIGHT_SHORT_PCT must be a number") from None
+    s.environment = _env("NIGHT_ENVIRONMENT", s.environment)
+    s.runtime = _env("NIGHT_RUNTIME", s.runtime)
+    s.input_folder = _env("NIGHT_INPUT")
+    s.eval_data = _env("NIGHT_EVAL_DATA") or s.data
+    s.extra = [x.strip() for x in _env("NIGHT_OVERRIDES").split(";") if x.strip()]
+    s.profile = _env("NIGHT_PROFILE", s.profile)
+    s.ss_python = _env("NIGHT_SS_PYTHON", sys.executable)
+    s.eval_python = _env("NIGHT_EVAL_PYTHON", s.ss_python)
+    s.eval_pythonpath = _env("NIGHT_EVAL_PYTHONPATH")
+    s.reference = _env("NIGHT_REFERENCE")
+    s.evaluator = _env("NIGHT_EVALUATOR")
+    s.rehearse = rehearse
+    cks = _env("NIGHT_CHECKPOINTS")
+    one = _env("NIGHT_CHECKPOINT")
+    if cks:
+        for part in cks.split(";"):
+            part = part.strip()
+            if not part:
+                continue
+            name, sep, path = part.partition("=")
+            if not sep:
+                name, path = Path(part).stem, part
+            s.checkpoints.append((_slug(name), path.strip()))
+    elif one:
+        s.checkpoints.append((_slug(s.run_name), one))
+    base = Path(s.store) if s.store else Path("night_store")
+    suffix = "_rehearsal" if rehearse else ""
+    s.store = str(base) + suffix
+    s.work = _env("NIGHT_WORK") or (str(base) + ".night")
+    s.work = s.work + suffix
+    return s
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", text).strip("._") or "model"
+
+
+# ------------------------------------------------------------------------------------------------ small helpers
+class Night:
+    def __init__(self, s: Settings) -> None:
+        self.s = s
+        self.work = Path(s.work)
+        self.work.mkdir(parents=True, exist_ok=True)
+        self.log = self.work / "night.log"
+        self.state_file = self.work / "state.json"
+        self.state: dict[str, Any] = {}
+        self.warnings: list[str] = []
+        self.t0 = time.time()
+        self.gpu_peak_mb = 0
+        self.child: subprocess.Popen[Any] | None = None
+        self.frame_times: dict[str, list[int]] | None = None
+
+    # -- output
+    def say(self, text: str, warn: bool = False) -> None:
+        line = f"{time.strftime('%H:%M:%S')} {'WARNING ' if warn else ''}{text}"
+        print(line, flush=True)
+        with self.log.open("a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+        if warn:
+            self.warnings.append(text)
+
+    def status(self, text: str) -> None:
+        (self.work / "status.txt").write_text(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n", encoding="utf-8")
+        self.say("STATUS " + text)
+
+    # -- state
+    def load(self) -> None:
+        if self.state_file.is_file():
+            try:
+                self.state = json.loads(self.state_file.read_text(encoding="utf-8"))
+            except ValueError:
+                self.state = {}
+
+    def save(self) -> None:
+        tmp = self.state_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.state, indent=1, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, self.state_file)
+
+    # -- processes
+    def env_for_ss(self) -> dict[str, str]:
+        env = dict(os.environ)
+        pp = os.pathsep.join([str(SS_SRC), str(LOOMY_SRC)])
+        env["PYTHONPATH"] = pp + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        return env
+
+    def run_proc(self, cmd: list[str], log_path: Path, *, env: dict[str, str], cwd: Path, timeout_s: int = 0,
+                 poll_gpu: bool = False) -> tuple[int, str]:
+        """Run ``cmd`` with its output in ``log_path``; returns (exit code, reason). Reason: '' | 'timeout' | 'stopped'."""
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with log_path.open("ab") as out:
+            out.write(("+ " + " ".join(cmd) + "\n").encode())
+            out.flush()
+            kw: dict[str, Any] = {"start_new_session": True} if os.name == "posix" else {}
+            proc = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, env=env, cwd=str(cwd), **kw)
+            self.child = proc
+            start = time.time()
+            last_gpu = 0.0
+            reason = ""
+            while proc.poll() is None:
+                if STOP.is_set():
+                    reason = "stopped"
+                    break
+                if timeout_s and time.time() - start > timeout_s:
+                    reason = "timeout"
+                    break
+                if poll_gpu and time.time() - last_gpu > 5:
+                    last_gpu = time.time()
+                    self.gpu_peak_mb = max(self.gpu_peak_mb, gpu_used_mb())
+                time.sleep(0.2)
+            if reason:
+                terminate(proc)
+            self.child = None
+            return (proc.returncode if proc.returncode is not None else -1), reason
+
+    def ss(self, name: str, args: list[str], *, timeout_s: int = 0) -> tuple[int, dict[str, Any] | None]:
+        """One ``python -m sensor_state`` command; returns (exit code, the result envelope or None)."""
+        res_file = self.work / f"ss_{name}.json"
+        res_file.unlink(missing_ok=True)
+        cmd = [self.s.ss_python, "-B", "-m", "sensor_state", *args, "--result-file", str(res_file)]
+        rc, why = self.run_proc(cmd, self.work / "logs" / f"{name}.log", env=self.env_for_ss(), cwd=WS, timeout_s=timeout_s)
+        doc = None
+        if res_file.is_file():
+            try:
+                doc = json.loads(res_file.read_text(encoding="utf-8"))
+            except ValueError:
+                doc = None
+        if why:
+            rc = 4
+        return rc, doc
+
+
+def terminate(proc: subprocess.Popen[Any]) -> None:
+    try:
+        if os.name == "posix":
+            os.killpg(proc.pid, signal.SIGTERM)
+        else:
+            proc.terminate()
+        try:
+            proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            if os.name == "posix":
+                os.killpg(proc.pid, signal.SIGKILL)
+            else:
+                proc.kill()
+            proc.wait(timeout=20)
+    except (ProcessLookupError, PermissionError, OSError):
+        pass
+
+
+def gpu_used_mb() -> int:
+    exe = shutil.which("nvidia-smi")
+    if not exe:
+        return 0
+    try:
+        out = subprocess.run([exe, "--query-gpu=memory.used", "--format=csv,noheader,nounits"], capture_output=True,
+                             text=True, timeout=10, check=False).stdout
+        return max((int(x) for x in out.split() if x.isdigit()), default=0)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return 0
+
+
+def sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 22), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def fmt_s(sec: float) -> str:
+    sec = int(sec)
+    return f"{sec // 3600}h{sec % 3600 // 60:02d}m" if sec >= 3600 else f"{sec // 60}m{sec % 60:02d}s"
+
+
+def free_gb(path: str) -> float:
+    p = Path(path)
+    while not p.exists() and p != p.parent:
+        p = p.parent
+    return shutil.disk_usage(p).free / 1e9
+
+
+# ------------------------------------------------------------------------------------------------ the evaluate command
+def usage_dict(split: str, value: str) -> str:
+    return "{Usage." + split + ": " + value + "}"
+
+
+def evaluate_overrides(s: Settings, hashes: list[str], dump_dir: str, ckpt: str, batch: int, workers: int) -> list[str]:
+    """The dotted overrides of one chunk (reasons: docs/runbooks/OVERNIGHT_A6000.md and the report of the build)."""
+    quoted = ", ".join(f'"{h}"' for h in hashes)
+    saver = "task_configs.sparse_detection.prediction_saver_callback_config"
+    out = [
+        "run_mode=LONG",
+        f"runtime_environment={s.runtime}",
+        "loomy_data_config.use_local_dataset=True",
+        f"loomy_data_config.local_dataset_basepath={s.eval_data}",
+        f"loomy_data_config.local_dataset_name={s.dataset_name}",
+        f"loomy_data_config.local_dataset_version={usage_dict(s.split, s.dataset_version)}",
+        f"loomy_data_config.recordings={{Usage.{s.split}: [{quoted}]}}",
+        f"loomy_data_config.batch_size_val={batch}",
+        f"loomy_data_config.num_workers_val={workers}",
+        f"eval_config.checkpoint={ckpt}",
+        "eval_config.try_find_best_ckpt=False",
+        f"ckpt_name={Path(ckpt).name}",
+        "trainer.devices=1",
+        "visualization_config.enable_writer=False",
+        "eval_config.eval_run_info_databricks_sync=False",
+        "eval_config.enable_databricks_views=False",
+        f"{saver}.enabled=true",
+        f"{saver}.confidence_threshold={s.score_min}",
+        f"{saver}.dump_dir={dump_dir}",
+        f"{saver}.dump_ground_truth=false",
+        *s.extra,
+    ]
+    return out
+
+
+def evaluate_command(s: Settings, hashes: list[str], out_dir: str, dump_dir: str, ckpt: str, batch: int, workers: int) -> list[str]:
+    if s.evaluator:
+        head = [s.eval_python, "-B", s.evaluator]
+    else:
+        head = [s.eval_python, "-B", str(Path(s.reference) / EVALUATE_REL)]
+    cmd = [*head, "--config_name", s.config, "--run_mode", "LONG", "--environment", s.environment, "--output_folder", out_dir]
+    if s.input_folder:
+        cmd += ["--input_folder", s.input_folder]
+    return [*cmd, "--overrides", *evaluate_overrides(s, hashes, dump_dir, ckpt, batch, workers)]
+
+
+def eval_env(s: Settings) -> dict[str, str]:
+    """Environment of the evaluator: nothing for the cloud, nothing sent anywhere."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("MLFLOW_", "AZUREML_", "WANDB_", "DATABRICKS_"))}
+    env.update(PYTHONDONTWRITEBYTECODE="1", WANDB_MODE="disabled", HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", PYTHONUNBUFFERED="1")
+    if s.eval_pythonpath:
+        env["PYTHONPATH"] = s.eval_pythonpath
+    if s.reference:
+        env["GTDEBUG_REFERENCE_PATH"] = s.reference
+    return env
+
+
+def resolved_geometry(composed: Path) -> list[str]:
+    """Lines of the evaluator's composed_config.yaml that tell the geometry (no yaml library: plain line scan)."""
+    if not composed.is_file():
+        return ["composed_config.yaml not found"]
+    want = re.compile(r"^\s*(runtime_environment|run_mode|x_min|x_max|y_min|y_max|x_res|y_res|batch_size_val|num_workers_val|"
+                      r"use_local_dataset|bev_layout|local_dataset_version|detection_range\w*|point_cloud_range\w*)\s*:")
+    hits: list[str] = []
+    for line in composed.read_text(encoding="utf-8", errors="replace").splitlines():
+        if want.match(line):
+            hits.append(line.strip())
+        if len(hits) >= 40:
+            break
+    return hits or ["(no geometry lines found)"]
+
+
+# ------------------------------------------------------------------------------------------------ checks
+def check_saver_folder(dump: Path, expected: list[str]) -> dict[str, Any]:
+    """Did the saver write frames for every expected recording? Its errors are only logged, so this is the real test."""
+    res: dict[str, Any] = {"ok": False, "missing": list(expected), "foreign": 0, "frames": 0, "boxes": 0, "per_recording": {}, "note": ""}
+    if not (dump / "frames.parquet").is_file() or not (dump / "predictions.parquet").is_file():
+        res["note"] = "the saver folder has no frames.parquet / predictions.parquet (the saver writes only at the end; its errors are only logged)"
+        return res
+    try:
+        import pyarrow.parquet as pq
+    except ImportError:
+        res["note"] = "pyarrow is missing: the saver folder could not be checked"
+        res["ok"] = True
+        res["missing"] = []
+        return res
+    frames = pq.read_table(dump / "frames.parquet", columns=["sequence_id"]).column("sequence_id").to_pylist()
+    boxes = pq.ParquetFile(dump / "predictions.parquet").metadata.num_rows
+    counts: dict[str, int] = {}
+    foreign = 0
+    for seq in frames:
+        m = SEQ_HASH.match(str(seq))
+        if m and m.group(1).lower() in expected:
+            counts[m.group(1).lower()] = counts.get(m.group(1).lower(), 0) + 1
+        else:
+            foreign += 1
+    res.update(frames=sum(counts.values()), boxes=boxes, foreign=foreign, per_recording=counts,
+               missing=[h for h in expected if counts.get(h, 0) == 0])
+    res["ok"] = not res["missing"] and boxes > 0
+    if boxes == 0:
+        res["note"] = "the saver wrote no box at all"
+    return res
+
+
+def saver_times(dump: Path, expected: list[str]) -> dict[str, list[int]]:
+    """Frame times (ns) the saver wrote, per expected recording."""
+    import pyarrow.parquet as pq
+
+    tab = pq.read_table(dump / "frames.parquet", columns=["sequence_id", "frame_id"])
+    out: dict[str, list[int]] = {}
+    for seq, ts in zip(tab.column("sequence_id").to_pylist(), tab.column("frame_id").to_pylist(), strict=True):
+        m = SEQ_HASH.match(str(seq))
+        if m and m.group(1).lower() in expected:
+            out.setdefault(m.group(1).lower(), []).append(int(ts))
+    return {k: sorted(v) for k, v in out.items()}
+
+
+def missing_frames(expected: list[int], got: list[int], tol_ns: int = 50_000_000) -> tuple[int, bool]:
+    """Labelled frames (times) with no saver frame within the window, and whether the LAST labelled frame is one of them."""
+    import bisect
+
+    def has(t: int) -> bool:
+        i = bisect.bisect_left(got, t)
+        return any(0 <= j < len(got) and abs(got[j] - t) <= tol_ns for j in (i - 1, i))
+
+    flags = [not has(t) for t in expected]
+    return sum(flags), bool(flags and flags[-1])
+
+
+FRAME_TIMES_CODE = (
+    "import json,sys,sensor_state\n"
+    "t=sensor_state.read_table(sys.argv[1],'frame').select(['recording_key','frame_time_ns','labelled']).to_pylist()\n"
+    "o={}\n"
+    "for r in t:\n"
+    "    if r['labelled']: o.setdefault(r['recording_key'],[]).append(int(r['frame_time_ns']))\n"
+    "json.dump({k:sorted(v) for k,v in o.items()},open(sys.argv[2],'w'))\n")
+
+
+def load_frame_times(n: Night) -> dict[str, list[int]] | None:
+    """Labelled frame times per recording from the facts of the store (None: could not be read)."""
+    if n.frame_times is not None:
+        return n.frame_times
+    out = n.work / "frame_times.json"
+    out.unlink(missing_ok=True)
+    rc, _ = n.run_proc([n.s.ss_python, "-B", "-c", FRAME_TIMES_CODE, n.s.store, str(out)], n.work / "logs" / "frame_times.log",
+                       env=n.env_for_ss(), cwd=WS)
+    if rc != 0 or not out.is_file():
+        n.say("the labelled frames could not be read from the facts: completeness of the recordings is NOT checked", warn=True)
+        return None
+    n.frame_times = {k: list(v) for k, v in json.loads(out.read_text(encoding="utf-8")).items()}
+    return n.frame_times
+
+
+def classify_chunk(n: Night, cid: str, c: dict[str, Any], accept_short: bool) -> tuple[list[str], dict[str, int]]:
+    """(recordings to add now, recordings that lack frames -> {hash: frames missing}) of a finished chunk."""
+    dump = n.work / "chunks" / cid / "dump"
+    hashes = [h for h in c.get("hashes", []) if h not in c.get("missing", [])]
+    ft = load_frame_times(n)
+    if ft is None:
+        return hashes, {}
+    got = saver_times(dump, hashes)
+    complete: list[str] = []
+    short: dict[str, int] = {}
+    for h in hashes:
+        exp = ft.get(h, [])
+        miss, tail = missing_frames(exp, got.get(h, []))
+        is_short = bool(exp) and (tail or miss / len(exp) * 100 > n.s.short_pct)
+        if is_short and not accept_short:
+            short[h] = miss
+        else:
+            complete.append(h)
+            if miss:
+                short[h] = miss  # accepted as it is
+    return complete, short
+
+
+def doctor_keys(s: Settings, n: Night) -> tuple[list[str], str]:
+    args = ["doctor", "--plugin", s.plugin, "--reader", s.reader, "--data", s.data, "--profile", s.profile, "--recordings", "--json",
+            "--set", f"reader.{s.reader}.split={s.reader_split}", "--set", f"reader.{s.reader}.catalog_name={s.dataset_name}"]
+    if s.dataset_version.isdigit():
+        args += ["--set", f"reader.{s.reader}.catalog_version={s.dataset_version}"]
+    rc, doc = n.ss("doctor", args)
+    if doc is None:
+        return [], f"doctor did not answer (exit {rc}); see {n.work / 'logs' / 'doctor.log'}"
+    keys = list((doc.get("result", {}).get("data") or {}).get("recording_keys") or [])
+    bad = [f"{p['where']}: {p['text']}" for p in doc.get("problems", [])]
+    keys = [k for k in keys if HASH.match(str(k))]
+    return keys, "; ".join(bad)
+
+
+def eval_python_report(s: Settings, n: Night) -> tuple[bool, str]:
+    """GPU visible and torch version in the evaluator's python (not with the test hook)."""
+    if s.evaluator:
+        return True, "test evaluator (no GPU check)"
+    code = "import torch;print(torch.__version__, torch.cuda.is_available(), torch.cuda.device_count(), " \
+           "torch.cuda.get_device_name(0) if torch.cuda.is_available() else '-')"
+    try:
+        r = subprocess.run([s.eval_python, "-c", code], capture_output=True, text=True, timeout=180, env=eval_env(s), check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, f"cannot start the model python: {exc}"
+    if r.returncode != 0:
+        return False, "the model python cannot import torch: " + r.stderr.strip()[-200:]
+    parts = r.stdout.strip().split(None, 3)
+    ok = len(parts) >= 3 and parts[1] == "True"
+    return ok, f"torch {parts[0]}, GPU visible: {parts[1]}, devices {parts[2]}" + (f", {parts[3]}" if len(parts) > 3 else "")
+
+
+def run_check(n: Night) -> tuple[list[str], list[str]]:
+    """Returns (problems, hashes). Problems stop the night; warnings are only said."""
+    s = n.s
+    bad: list[str] = []
+    if not s.data or not Path(s.data).is_dir():
+        bad.append("NIGHT_DATA is not a folder")
+    if not s.checkpoints:
+        bad.append("set NIGHT_CHECKPOINT (or NIGHT_CHECKPOINTS=name=path;name=path)")
+    for name, path in s.checkpoints:
+        if not Path(path).is_file():
+            bad.append(f"checkpoint '{name}': not a file")
+    if not s.store or s.store in (".", "/"):
+        bad.append("set NIGHT_STORE (a new folder for the results)")
+    if not s.dataset_version.isdigit():
+        bad.append("NIGHT_DATASET_VERSION must be a number (a 'latest' would ask Azure ML for the version: evaluate.py "
+                   "-> pipeline_info_helpers.py:75-78 -> general.py:186-190)")
+    if s.batch < 1:
+        bad.append("NIGHT_BATCH must be at least 1")
+    if not s.evaluator:
+        ev = Path(s.reference) / EVALUATE_REL if s.reference else None
+        if ev is None or not ev.is_file():
+            bad.append("the reference project (evaluate.py) was not found: set GTDEBUG_REFERENCE_PATH or config/reference_project.local.toml")
+    for p in (s.data, s.store):
+        if p and Path(p).resolve() in (WS, Path(s.reference).resolve() if s.reference else WS):
+            bad.append("the store must be its own new folder")
+    if s.reference and s.store and str(Path(s.store).resolve()).startswith(str(Path(s.reference).resolve())):
+        bad.append("NIGHT_STORE is inside the reference project, which must stay unchanged")
+    ok, text = eval_python_report(s, n)
+    n.say(f"check model python: {text}", warn=not ok)
+    if not ok:
+        bad.append("no GPU visible to the model python" if "torch" in text and "False" in text else text)
+    for label, path in (("store", s.store), ("work folder", s.work)):
+        n.say(f"check free disk at the {label}: {free_gb(path):.0f} GB")
+    hashes: list[str] = []
+    if s.data and Path(s.data).is_dir():
+        hashes, why = doctor_keys(s, n)
+        if not hashes:
+            bad.append("the dataset cannot be read by the sensor_state reader or has no recordings" + (f": {why}" if why else ""))
+        else:
+            n.say(f"check dataset: {len(hashes)} recordings with split hash found" + (f" ({why})" if why else ""))
+    est = Path(s.work.removesuffix("_rehearsal") + "_rehearsal") / "measure.json"
+    if est.is_file() and hashes:
+        m = json.loads(est.read_text(encoding="utf-8"))
+        n.say(f"estimate from the rehearsal: evaluation about {fmt_s(m['eval_s_per_recording'] * len(hashes) * len(s.checkpoints))}, "
+              f"facts about {fmt_s(m['facts_s_per_recording'] * len(hashes))}, disk about {m['mb_per_recording'] * len(hashes) / 1000:.1f} GB")
+    elif hashes:
+        n.say("estimate: none yet; run the rehearsal first (--rehearse) and it is printed here")
+    return bad, hashes
+
+
+# ------------------------------------------------------------------------------------------------ the steps
+def plan_chunks(hashes: list[str], batch: int, chunk: int) -> list[list[str]]:
+    size = max(batch, round(chunk / batch) * batch) if chunk > 0 else batch * 5
+    out = [hashes[i:i + size] for i in range(0, len(hashes), size)]
+    if len(out) > 1 and len(out[-1]) < max(1, batch // 2):  # a tiny rest would waste a start-up: join it to the chunk before
+        out[-2] += out.pop()
+    return out
+
+
+def write_recordings_file(n: Night, hashes: list[str]) -> Path:
+    p = n.work / "recordings.txt"
+    p.write_text("\n".join(hashes) + "\n", encoding="utf-8")
+    return p
+
+
+def build_facts(n: Night, hashes: list[str], workers: str) -> int:
+    s = n.s
+    rec = write_recordings_file(n, hashes)
+    args = ["build", "--plugin", s.plugin, "--reader", s.reader, "--profile", s.profile, "--data", s.data, "--out", s.store,
+            "--recordings", str(rec), "--workers", workers,
+            "--set", f"reader.{s.reader}.split={s.reader_split}", "--set", f"reader.{s.reader}.catalog_name={s.dataset_name}",
+            "--set", f"reader.{s.reader}.catalog_version={s.dataset_version}"]
+    rc, doc = n.ss("build", args)
+    return rc if doc is not None or rc else 1
+
+
+def facts_workers(s: Settings) -> str:
+    if s.workers != "auto":
+        return s.workers
+    cpus = os.cpu_count() or 2
+    return str(max(1, min(8, cpus // (4 if s.parallel else 2))))
+
+
+def loader_workers(s: Settings) -> int:
+    if s.workers != "auto":
+        return int(s.workers) if s.workers.isdigit() else 4
+    return max(1, min(12, (os.cpu_count() or 2) // 2))
+
+
+def run_chunk(n: Night, mi: int, name: str, ckpt: str, cid: str, hashes: list[str], batch: int, workers: int = 0) -> dict[str, Any]:
+    """One evaluation of ``hashes`` into its own folders. Returns the chunk record fields."""
+    s = n.s
+    cdir = n.work / "chunks" / cid
+    shutil.rmtree(cdir, ignore_errors=True)  # a half chunk of an earlier stop is thrown away, never mixed in
+    out, dump = cdir / "out", cdir / "dump"
+    out.mkdir(parents=True)
+    dump.mkdir(parents=True)
+    cmd = evaluate_command(s, hashes, str(out), str(dump), ckpt, batch, workers or loader_workers(s))
+    n.gpu_peak_mb = 0
+    t = time.time()
+    rc, why = n.run_proc(cmd, cdir / "log.txt", env=eval_env(s), cwd=cdir, timeout_s=s.chunk_timeout_s, poll_gpu=True)
+    secs = time.time() - t
+    rec: dict[str, Any] = {"seconds": round(secs, 1), "batch": batch, "exit": rc, "reason": why, "gpu_peak_mb": n.gpu_peak_mb,
+                           "recordings": len(hashes)}
+    tail = ""
+    with contextlib.suppress(OSError):
+        tail = (cdir / "log.txt").read_text(encoding="utf-8", errors="replace")[-20000:].lower()
+    rec["oom"] = any(t_ in tail for t_ in OOM_TEXT) and (rc != 0 or bool(why))
+    chk = check_saver_folder(dump, hashes) if rc == 0 else {"ok": False, "missing": list(hashes), "foreign": 0, "frames": 0, "boxes": 0, "note": ""}
+    rec.update(frames=chk["frames"], boxes=chk["boxes"], foreign=chk["foreign"], missing=chk["missing"], note=chk["note"])
+    rec["status"] = "stopped" if why == "stopped" else "timeout" if why == "timeout" else "done" if chk["ok"] and rc == 0 else \
+        "incomplete" if rc == 0 and chk["frames"] else "failed"
+    return rec
+
+
+def ingest_chunk(n: Night, mdl: dict[str, Any], cid: str, ckpt_sha: str, hashes: list[str], tag: str = "") -> bool:
+    s = n.s
+    dump = n.work / "chunks" / cid / "dump"
+    if not hashes:
+        return True
+    rec_file = n.work / "chunks" / cid / f"add_run{tag}.txt"
+    rec_file.write_text("\n".join(hashes) + "\n", encoding="utf-8")
+    args = ["add-run", "--store", s.store, "--reader", "project_parquet", "--data", str(dump), "--run-name", mdl["run_name"],
+            "--limit", f"max_boxes={s.max_boxes}", "--config-name", s.config, "--checkpoint-sha256", ckpt_sha, "--append", "latest", "--recordings", str(rec_file)]
+    rc, doc = n.ss(f"addrun_{cid}{tag}", args)
+    if doc is None or rc not in (0, 1):
+        n.say(f"add-run of {cid} failed (exit {rc}); see logs/addrun_{cid}.log", warn=True)
+        return False
+    res = doc.get("result", {})
+    mdl["run_id"] = res.get("run_id", mdl.get("run_id"))
+    return True
+
+
+def finish_model(n: Night, mdl: dict[str, Any], multi: bool) -> dict[str, Any]:
+    """match, export for one model. Returns facts for the summary."""
+    s = n.s
+    info: dict[str, Any] = {"run_name": mdl["run_name"]}
+    if not mdl.get("run_id"):
+        n.say(f"{mdl['run_name']}: no predictions were imported: no matching, export has facts only", warn=True)
+        return info
+    args = ["match", "--store", s.store, "--run", mdl["run_id"], "--workers", facts_workers(s) if s.workers == "auto" else s.workers]
+    rc, doc = n.ss(f"match_{mdl['run_name']}", args)
+    if doc is None or rc > 1:
+        n.say(f"match of {mdl['run_name']} failed (exit {rc}); see logs", warn=True)
+        info["match"] = "failed"
+        return info
+    r = doc.get("result", {})
+    linked, unlinked = int(r.get("frames_linked", 0)), int(r.get("frames_not_linked", 0))
+    info.update(frames_linked=linked, frames_not_linked=unlinked, labelled_not_evaluated=r.get("labelled_frames_not_evaluated"),
+                recordings_without_predictions=r.get("dataset_recordings_without_predictions"))
+    if linked + unlinked and unlinked / (linked + unlinked) > 0.02:
+        n.say(f"{mdl['run_name']}: {unlinked} of {linked + unlinked} evaluated frames do NOT link to a fact frame by time; "
+              "the numbers of this run cover fewer frames than evaluated. Check the clock offset (match --link-max-offset-ms)", warn=True)
+    if not linked:
+        n.say(f"{mdl['run_name']}: NO frame links to the facts: predictions and facts do not belong together", warn=True)
+    return info
+
+
+def compact_and_export(n: Night, models: list[dict[str, Any]]) -> dict[str, Any]:
+    s = n.s
+    out: dict[str, Any] = {}
+    rc, _ = n.ss("compact", ["compact", "--store", s.store])
+    if rc > 1:
+        n.say("compact failed (the store works without it)", warn=True)
+    export_root = Path(s.store) / "export"
+    for mdl in models:
+        target = export_root / mdl["run_name"] if len(models) > 1 else export_root
+        args = ["export", "--store", s.store, "--out", str(target), "--filters", s.queries]
+        if mdl.get("run_id"):
+            args += ["--run", mdl["run_id"]]
+        rc, doc = n.ss(f"export_{mdl['run_name']}", args)
+        out[mdl["run_name"]] = {"exit": rc, "folder": str(target)}
+        if doc is None or rc > 1:
+            n.say(f"export of {mdl['run_name']} failed (exit {rc}); redo it with: sh commands/63_overnight.sh --export", warn=True)
+        elif rc == 1:
+            n.say(f"export of {mdl['run_name']}: some queries failed (see metrics.csv column error)", warn=True)
+    return out
+
+
+def write_summary(n: Night, extra: dict[str, Any]) -> None:
+    st = n.state
+    chunks = st.get("chunks", {})
+    done = [c for c in chunks.values() if c["status"] == "done"]
+    bad = {k: v for k, v in chunks.items() if v["status"] != "done"}
+    lines = [f"overnight summary ({'rehearsal' if n.s.rehearse else 'night'})  elapsed {fmt_s(time.time() - n.t0)}",
+             f"chunks: {len(done)} done, {len(bad)} not done of {len(chunks)}",
+             f"frames evaluated: {sum(c.get('frames', 0) for c in chunks.values())}, boxes: {sum(c.get('boxes', 0) for c in chunks.values())}"]
+    for k, v in sorted(bad.items()):
+        lines.append(f"  NOT DONE {k}: {v['status']} (exit {v.get('exit')}, {v.get('reason') or 'no reason'}), missing "
+                     f"{len(v.get('missing', []))} of {v.get('recordings')} recordings; log: chunks/{k}/log.txt")
+    for k, v in sorted(chunks.items()):
+        if v.get("oom_retry"):
+            lines.append(f"  {k}: ran out of GPU memory, retried with batch {v['batch']}")
+        if v.get("foreign"):
+            lines.append(f"  {k}: {v['foreign']} frames of recordings not asked for (dummy frames of an incomplete batch?), ignored by the match")
+    if "recs" in st or st.get("chunks"):
+        for model, recs in sorted(st.get("recs", {}).items()):
+            cnt = {k: sum(1 for v in recs.values() if v["status"] == k) for k in ("complete", "caught_up", "fewer")}
+            failed = max(0, st.get("n_recordings", len(recs)) - len(recs))
+            lost = sum(v["missing"] for v in recs.values() if v["status"] == "fewer")
+            lines.append(f"RECORDINGS {model}: {cnt['complete']} complete, {cnt['caught_up']} caught up with batch 1, {cnt['fewer']} with fewer "
+                         f"frames, {failed} failed; labelled frames not evaluated: {lost} (plus those of the failed recordings)")
+    lines.append(f"peak GPU memory: {max([c.get('gpu_peak_mb', 0) for c in chunks.values()] or [0])} MB")
+    for k, v in extra.items():
+        lines.append(f"{k}: {json.dumps(v, sort_keys=True)}")
+    for w in n.warnings:
+        lines.append("WARNING " + w)
+    text = "\n".join(lines) + "\n"
+    (n.work / "summary.txt").write_text(text, encoding="utf-8")
+    print(text, flush=True)
+
+
+# ------------------------------------------------------------------------------------------------ the night
+def main_run(n: Night, args: argparse.Namespace) -> int:
+    s = n.s
+    problems, hashes = run_check(n)
+    if problems:
+        for p in problems:
+            n.say("CHECK FAILED: " + p, warn=True)
+        return 2
+    if args.check:
+        n.say("check passed")
+        return 0
+    if s.rehearse:
+        hashes = hashes[:max(2, s.batch)]
+    n.load()
+    sig = {"data": s.data, "config": s.config, "hashes": hashlib.sha256("\n".join(hashes).encode()).hexdigest(), "batch": s.batch,
+           "chunk": s.chunk, "split": s.split, "version": s.dataset_version, "ckpts": [c[0] for c in s.checkpoints]}
+    if n.state.get("sig") and n.state["sig"] != sig:
+        diff = [k for k in sig if n.state["sig"].get(k) != sig[k]]
+        n.say(f"the work folder {n.work} belongs to another setting ({', '.join(diff)} differ). Use another NIGHT_STORE or "
+              "NIGHT_RUN_NAME, or delete that folder and the store to start again", warn=True)
+        return 2
+    n.state.setdefault("sig", sig)
+    n.state["n_recordings"] = len(hashes)
+    n.state.setdefault("chunks", {})
+    n.state.setdefault("models", {})
+    plan = plan_chunks(hashes, s.batch, s.chunk)
+    n.save()
+    if args.export:
+        compact_and_export(n, list(n.state["models"].values()))
+        return 0
+    n.say(f"plan: {len(hashes)} recordings, {len(plan)} chunk(s) of about {len(plan[0])} per model, batch {s.batch}, "
+          f"{len(s.checkpoints)} model(s), facts {'parallel' if s.parallel else 'first'}")
+
+    facts_proc: dict[str, Any] = {}
+    fw = facts_workers(s)
+
+    def facts_now() -> int:
+        n.status("facts: building")
+        t = time.time()
+        rc = build_facts(n, hashes, fw)
+        n.state["facts"] = {"exit": rc, "seconds": round(time.time() - t, 1), "done": rc in (0, 1)}
+        n.save()
+        if rc == 1:
+            n.say("facts: some recordings or groups are incomplete (see logs/build.log); the night goes on", warn=True)
+        elif rc:
+            n.say(f"facts failed (exit {rc}); one more try at the end", warn=True)
+        return rc
+
+    if s.parallel:
+        facts_proc["thread"] = threading.Thread(target=facts_now, daemon=True)
+        facts_proc["thread"].start()
+    elif not n.state.get("facts", {}).get("done"):
+        facts_now()
+    if STOP.is_set():
+        return stopped(n)
+
+    shas = {name: sha256_file(path) for name, path in s.checkpoints}
+    for name, _path in s.checkpoints:
+        n.state["models"].setdefault(name, {"run_name": f"{s.run_name}_{name}" if len(s.checkpoints) > 1 else s.run_name, "name": name})
+    jobs: list[tuple[int, str, str, str, list[str]]] = []
+    for mi, (name, path) in enumerate(s.checkpoints):
+        for ci, hs in enumerate(plan):
+            jobs.append((mi, name, path, f"{name}_c{ci:03d}", hs))
+
+    def facts_ready() -> bool:
+        t = facts_proc.get("thread")
+        return not (t and t.is_alive()) and bool(n.state.get("facts", {}).get("done"))
+
+    def ingest_pending() -> None:
+        if not facts_ready():
+            return
+        recs = n.state.setdefault("recs", {})
+        for cid, c in n.state["chunks"].items():
+            if c["status"] in ("done", "incomplete") and not c.get("ingested") and c.get("frames"):
+                model = c["model"]
+                mrec = recs.setdefault(model, {})
+                catch = "_catch" in cid
+                complete, short = classify_chunk(n, cid, c, accept_short=catch)
+                for h in complete:
+                    miss = short.get(h, 0)
+                    if mrec.get(h, {}).get("status") in ("complete", "caught_up", "fewer"):
+                        continue
+                    mrec[h] = {"status": ("fewer" if miss else "caught_up") if catch else ("fewer" if miss else "complete"),
+                               "missing": miss, "chunk": cid}
+                for h, miss in short.items():
+                    if h not in complete:
+                        mrec[h] = {"status": "pending_catchup", "missing": miss, "chunk": cid}
+                if short:
+                    n.say(f"{cid}: {sum(1 for h in short if h not in complete)} recording(s) lack frames (tail of the chunk?): "
+                          "they are evaluated again with batch 1 at the end", warn=not catch)
+                c["ingested"] = ingest_chunk(n, n.state["models"][model], cid, shas[model], complete)
+                n.save()
+
+    def do_job(job: tuple[int, str, str, str, list[str]], hs: list[str], retry: bool, batch_now: int = 0, workers: int = 0) -> None:
+        mi, name, path, cid, _ = job
+        batch = batch_now or s.batch
+        rec = run_chunk(n, mi, name, path, cid, hs, batch, workers)
+        if rec["oom"] and batch > 1 and not STOP.is_set():
+            batch = max(1, batch // 2)
+            n.say(f"{cid}: GPU out of memory; once more with batch {batch}", warn=True)
+            rec = run_chunk(n, mi, name, path, cid, hs, batch, workers)
+            rec["oom_retry"] = True
+        old = n.state["chunks"].get(cid, {})
+        rec.update(model=name, ingested=False, attempts=old.get("attempts", 0) + 1, hashes=hs)
+        n.state["chunks"][cid] = rec
+        n.save()
+        if rec["status"] != "done":
+            n.say(f"{cid}: {rec['status']} (exit {rec['exit']}, {rec['reason'] or 'see log'}); missing {len(rec['missing'])} of "
+                  f"{len(hs)} recordings. {rec['note']}", warn=True)
+        else:
+            n.say(f"{cid}: done in {fmt_s(rec['seconds'])}, {rec['frames']} frames, peak GPU {rec['gpu_peak_mb']} MB")
+        if rec.get("foreign"):
+            n.say(f"{cid}: the saver wrote {rec['foreign']} frames of recordings that were not asked for (ignored)", warn=True)
+        ingest_pending()
+
+    todo = [j for j in jobs if n.state["chunks"].get(j[3], {}).get("status") != "done"]
+    total = len(jobs)
+    for job in todo:
+        if STOP.is_set():
+            return stopped(n)
+        done = sum(1 for c in n.state["chunks"].values() if c["status"] == "done")
+        n.status(f"evaluation: chunk {job[3]} ({done}/{total} done, {sum(1 for c in n.state['chunks'].values() if c['status'] not in ('done',))} failed)")
+        do_job(job, job[4], retry=False)
+    # one more try for what failed, only the recordings that are missing
+    for job in jobs:
+        c = n.state["chunks"].get(job[3], {})
+        if c.get("status") in ("failed", "incomplete", "timeout") and c.get("attempts", 1) < 2 and not STOP.is_set():
+            miss = c.get("missing") or job[4]
+            n.status(f"retry of {job[3]} ({len(miss)} recordings)")
+            if c.get("status") == "incomplete":  # keep the first part: the retry gets its own chunk id
+                rid = job[3] + "_retry"
+                do_job((job[0], job[1], job[2], rid, miss), miss, retry=True)
+                n.state["chunks"][rid]["attempts"] = 2
+                c["attempts"] = 2
+                if n.state["chunks"][rid]["status"] == "done":
+                    c["missing_recovered"] = True
+            else:
+                do_job(job, job[4], retry=True)
+                n.state["chunks"][job[3]]["attempts"] = 2
+            n.save()
+    if STOP.is_set():
+        return stopped(n)
+    t = facts_proc.get("thread")
+    if t:
+        n.status("waiting for the facts")
+        while t.is_alive() and not STOP.is_set():
+            t.join(timeout=5)
+    if not n.state.get("facts", {}).get("done") and not STOP.is_set():
+        n.say("facts: the last try", warn=True)
+        facts_now()
+    ingest_pending()
+    for name, path in s.checkpoints:
+        pend = [h for h, v in n.state.get("recs", {}).get(name, {}).items() if v["status"] == "pending_catchup"]
+        for ci, hs in enumerate(plan_chunks(pend, 1, s.chunk)):
+            cid = f"{name}_catch{ci:03d}"
+            if STOP.is_set():
+                return stopped(n)
+            if n.state["chunks"].get(cid, {}).get("status") == "done":
+                continue
+            n.status(f"catch-up with batch 1: {cid} ({len(hs)} recordings)")
+            do_job((0, name, path, cid, hs), hs, retry=False, batch_now=1, workers=1)
+    ingest_pending()
+    # what is still not added (its catch-up failed): add the first result as it is, named as "fewer"
+    for name, recs_m in n.state.get("recs", {}).items():
+        by_chunk: dict[str, list[str]] = {}
+        for h, v in recs_m.items():
+            if v["status"] == "pending_catchup":
+                by_chunk.setdefault(v["chunk"], []).append(h)
+        for cid, hs in by_chunk.items():
+            if ingest_chunk(n, n.state["models"][name], cid, shas[name], hs, tag="_asis"):
+                for h in hs:
+                    recs_m[h]["status"] = "fewer"
+        n.save()
+    n.status("matching")
+    extra: dict[str, Any] = {}
+    for mdl in n.state["models"].values():
+        extra[mdl["run_name"]] = finish_model(n, mdl, len(s.checkpoints) > 1)
+    n.save()
+    n.status("compact and export")
+    extra["export"] = compact_and_export(n, list(n.state["models"].values()))
+    if s.rehearse:
+        write_measure(n, hashes)
+    write_summary(n, extra)
+    chunks = n.state["chunks"].values()
+    n.status("finished" + ("" if all(c["status"] == "done" for c in chunks) else " WITH PROBLEMS: see summary.txt"))
+    if s.rehearse:
+        first = next(iter(n.state["chunks"].values()), {})
+        n.say("resolved settings of the evaluator (compare with a cloud run: bev layout, ranges): ")
+        for ln in resolved_geometry(n.work / "chunks" / sorted(n.state["chunks"])[0] / "outputs" / "composed_config.yaml"):
+            n.say("   " + ln)
+        del first
+    return 0 if all(c["status"] == "done" for c in chunks) and not n.warnings else 1
+
+
+def write_measure(n: Night, hashes: list[str]) -> None:
+    chunks = list(n.state["chunks"].values())
+    frames = sum(c.get("frames", 0) for c in chunks)
+    secs = sum(c.get("seconds", 0) for c in chunks)
+    size = sum(f.stat().st_size for f in Path(n.s.store).rglob("*") if f.is_file()) / 1e6
+    fs = float(n.state.get("facts", {}).get("seconds", 0))
+    m = {"recordings": len(hashes), "frames": frames, "eval_s_per_recording": secs / max(1, len(hashes)),
+         "facts_s_per_recording": fs / max(1, len(hashes)), "mb_per_recording": size / max(1, len(hashes)),
+         "peak_gpu_mb": max([c.get("gpu_peak_mb", 0) for c in chunks] or [0])}
+    (n.work / "measure.json").write_text(json.dumps(m, indent=1), encoding="utf-8")
+    fps = frames / secs if secs else 0
+    n.say(f"rehearsal: {len(hashes)} recordings, {frames} frames in {fmt_s(secs)} ({fps:.2f} frames/s incl. start-up), peak GPU "
+          f"{m['peak_gpu_mb']} MB, facts {fmt_s(fs)}. For 'the night' (all recordings) see the estimate printed by the next --check")
+
+
+def stopped(n: Night) -> int:
+    n.status("stopped: run the same command again to continue")
+    n.save()
+    write_summary(n, {})
+    return 130
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="overnight", description=__doc__.split("\n")[0])
+    ap.add_argument("--rehearse", action="store_true", help="the same on a few recordings, into <store>_rehearsal")
+    ap.add_argument("--check", action="store_true", help="only the checks")
+    ap.add_argument("--export", action="store_true", help="only redo compact and export of the finished store")
+    ap.add_argument("--status", action="store_true", help="print the status line and stop")
+    a = ap.parse_args(argv)
+    s = settings_from_env(a.rehearse)
+    if a.status:
+        f = Path(s.work) / "status.txt"
+        print(f.read_text(encoding="utf-8").strip() if f.is_file() else "no status yet")
+        return 0
+    n = Night(s)
+
+    def handler(signum: int, _frame: Any) -> None:
+        STOP.set()
+        if n.child is not None:
+            terminate(n.child)
+
+    signal.signal(signal.SIGINT, handler)
+    signal.signal(signal.SIGTERM, handler)
+    try:
+        return main_run(n, a)
+    except Exception as exc:  # the night never ends with a traceback that hides what was done
+        n.say(f"unexpected error: {type(exc).__name__}: {exc}; finished work is kept, run again to continue", warn=True)
+        n.save()
+        return 3
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

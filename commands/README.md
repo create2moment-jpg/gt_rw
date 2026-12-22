@@ -267,6 +267,25 @@ the Run Control form. Time grows with sequences x frames, and the stage time box
 the log shows its plan and progress, for example
 `capture_standard | ... frame 12/40: seqA/11 (sequence 1/2, frame 12/20 of it; ... ~70 s left)`.
 
+## The night: facts, model, matches, tables (63_overnight.sh)
+
+One command for a local Loomy test set (about 350 recordings): facts on the CPU, `evaluate.py` of the project chunk by chunk on the GPU
+with the prediction saver, `add-run` per chunk, `match`, `compact`, `export`. Result: `NIGHT_STORE` (Query & Cohorts tab,
+`62_metrics.sh`) and `NIGHT_STORE/export/` (Parquet tables + `metrics.csv` for DuckDB or a notebook). Guide:
+`docs/runbooks/OVERNIGHT_A6000.md`.
+
+```sh
+sh commands/63_overnight.sh --rehearse      # first: a few recordings, 10-15 minutes, own folders (<store>_rehearsal)
+sh commands/63_overnight.sh                 # the night; again = continue, finished chunks are not repeated
+sh commands/63_overnight.sh --check | --status | --export
+```
+
+Settings (all `NIGHT_*`, in `env.local.sh`; `NIGHT_DATA` and `NIGHT_STORE` have no default): `NIGHT_CHECKPOINT` (default as
+`25_eval_capture.sh`), `NIGHT_CHECKPOINTS` ("name=path;name=path": several models one after another), `NIGHT_CONFIG`,
+`NIGHT_DATASET_NAME`, `NIGHT_DATASET_VERSION` (a number, default 14), `NIGHT_SPLIT`, `NIGHT_BATCH` (default 8), `NIGHT_CHUNK` (25, rounded to a
+multiple of the batch), `NIGHT_WORKERS`, `NIGHT_PARALLEL` (0: facts first; 1: facts beside the GPU), `NIGHT_CHUNK_TIMEOUT_S`,
+`NIGHT_RUN_NAME`. Runs detached over SSH like the other long commands (`GTWB_DETACH`).
+
 ## Anywhere, no GPU
 
 These commands help with setup:

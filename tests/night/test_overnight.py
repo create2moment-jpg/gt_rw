@@ -1,0 +1,118 @@
+"""The overnight driver with a fake evaluator on the small real sample (read only). Slow parts run once per scenario."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+WS = Path(__file__).resolve().parents[2]
+DRIVER = WS / "tools" / "sensor_state" / "overnight.py"
+FAKE = Path(__file__).with_name("fake_evaluator.py")
+SAMPLE = Path(os.environ.get("NIGHT_TEST_SAMPLE", "C:/Users/aneesh/work/projects/collection/project/xtorch_usecases/tests/"
+                              "xtorch_usecases_tests/test_data/multimodal/dyo_ground_truth_loomy"))
+pytestmark = pytest.mark.skipif(not (SAMPLE / "train").is_dir(), reason="the small Loomy sample is not here")
+
+
+def env_for(tmp: Path, **extra: str) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("NIGHT_", "FAKE_"))}
+    pp = os.pathsep.join([str(WS / "modules" / "sensor_state" / "src"), str(WS / "modules" / "sensor_state_loomy" / "src"),
+                          str(WS / "modules" / "sensor_state" / "tests")])
+    env.update(NIGHT_DATA=str(SAMPLE), NIGHT_STORE=str(tmp / "store with space"), NIGHT_CHECKPOINT=str(tmp / "ck.ckpt"),
+               NIGHT_SPLIT="TRAINING", NIGHT_DATASET_VERSION="1", NIGHT_BATCH="1", NIGHT_CHUNK="1", NIGHT_WORKERS="1",
+               NIGHT_EVALUATOR=str(FAKE), NIGHT_EVAL_PYTHONPATH=pp, NIGHT_REFERENCE="", FAKE_STATE=str(tmp / "fake"),
+               PYTHONPATH=pp, NIGHT_SS_PYTHON=sys.executable, NIGHT_EVAL_PYTHON=sys.executable)
+    env.update(extra)
+    return env
+
+
+def drive(tmp: Path, *flags: str, **extra: str) -> subprocess.CompletedProcess[str]:
+    (tmp / "ck.ckpt").write_bytes(b"checkpoint")
+    return subprocess.run([sys.executable, "-I", "-B", str(DRIVER), *flags], env=env_for(tmp, **extra), capture_output=True, text=True,
+                          timeout=900, check=False)
+
+
+def state(tmp: Path) -> dict:
+    return json.loads((Path(str(tmp / "store with space") + ".night") / "state.json").read_text(encoding="utf-8"))
+
+
+def test_full_night_with_a_crash_a_missing_recording_and_a_resume(tmp_path):
+    # the first chunk crashes once, the second loses its recording once: both are retried at the end and named nowhere as failed
+    r0 = drive(tmp_path, "--check")
+    assert r0.returncode == 0, r0.stdout + r0.stderr
+    keys = [ln for ln in r0.stdout.splitlines() if "recordings with split hash" in ln]
+    assert keys and "2 recordings" in keys[0]
+    r = drive(tmp_path, FAKE_CRASH="0", FAKE_DROP="b")
+    assert r.returncode in (0, 1), r.stdout + r.stderr
+    st = state(tmp_path)
+    chunks = st["chunks"]
+    assert len(chunks) >= 2
+    assert all(c["status"] == "done" for k, c in chunks.items() if not k.endswith("_retry")) or any(k.endswith("_retry") for k in chunks)
+    assert any(c["attempts"] == 2 for c in chunks.values()), "a failed chunk is retried once"
+    store = Path(str(tmp_path / "store with space"))
+    assert (store / "export" / "objects.parquet").is_file() and (store / "export" / "metrics.csv").is_file()
+    assert (Path(str(store) + ".night") / "summary.txt").is_file()
+    argv = json.loads(next((Path(str(store) + ".night") / "chunks").glob("*/argv.json")).read_text())
+    assert "--run_mode" in argv and "LONG" in argv and "visualization_config.enable_writer=False" in argv
+    assert any(a.startswith("loomy_data_config.recordings={Usage.TRAINING: [") for a in argv)
+    # resume: nothing is evaluated again
+    marks = sorted(p.name for p in (tmp_path / "fake" / "marks").iterdir())
+    r2 = drive(tmp_path)
+    assert r2.returncode in (0, 1)
+    assert "done in" not in r2.stdout, "finished chunks must not run again"
+    assert sorted(p.name for p in (tmp_path / "fake" / "marks").iterdir()) == marks
+
+
+def test_oom_is_retried_with_half_the_batch(tmp_path):
+    r = drive(tmp_path, NIGHT_BATCH="2", NIGHT_CHUNK="2", FAKE_OOM="0")
+    assert r.returncode in (0, 1), r.stdout + r.stderr
+    chunks = state(tmp_path)["chunks"]
+    assert len(chunks) == 1
+    c = next(iter(chunks.values()))
+    assert c["status"] == "done" and c["oom_retry"] and c["batch"] == 1
+
+
+def test_rehearsal_uses_its_own_folders_and_prints_the_resolved_settings(tmp_path):
+    r = drive(tmp_path, "--rehearse")
+    assert r.returncode in (0, 1), r.stdout + r.stderr
+    assert Path(str(tmp_path / "store with space") + "_rehearsal").is_dir()
+    assert not (tmp_path / "store with space").exists()
+    assert "bev_layout" in r.stdout and "rehearsal:" in r.stdout
+
+
+def test_wrong_setting_stops_before_anything_runs(tmp_path):
+    r = drive(tmp_path, NIGHT_DATASET_VERSION="latest")
+    assert r.returncode == 2 and "must be a number" in r.stdout
+    assert not (tmp_path / "store with space").exists()
+
+
+def test_lost_tail_is_caught_up_with_batch_one_and_a_permanent_shortfall_is_named(tmp_path):
+    # one chunk (batch 2): recording "0" loses its last frames only with batch > 1 (caught up), "b" always (named as fewer)
+    r = drive(tmp_path, NIGHT_BATCH="2", NIGHT_CHUNK="2", FAKE_TAIL="0", FAKE_SHORT="b")
+    assert r.returncode in (0, 1), r.stdout + r.stderr
+    st = state(tmp_path)
+    recs = next(iter(st["recs"].values()))
+    by = {h[0]: v for h, v in recs.items()}
+    assert by["0"]["status"] == "caught_up", recs
+    assert by["b"]["status"] == "fewer" and by["b"]["missing"] > 0, recs
+    catch = [k for k in st["chunks"] if "_catch" in k]
+    assert catch, "a catch-up chunk ran"
+    argv = json.loads((Path(str(tmp_path / "store with space") + ".night") / "chunks" / catch[0] / "argv.json").read_text())
+    assert any(a.endswith("batch_size_val=1") or "batch_size_val=1" in a for a in argv)
+    text = (Path(str(tmp_path / "store with space") + ".night") / "summary.txt").read_text(encoding="utf-8")
+    line = next(ln for ln in text.splitlines() if ln.startswith("RECORDINGS"))
+    assert "1 caught up" in line and "1 with fewer" in line and "0 failed" in line, line
+
+
+def test_complete_recordings_are_not_run_twice(tmp_path):
+    r = drive(tmp_path, NIGHT_BATCH="2", NIGHT_CHUNK="2")
+    assert r.returncode in (0, 1), r.stdout + r.stderr
+    st = state(tmp_path)
+    assert not [k for k in st["chunks"] if "_catch" in k]
+    line = next(ln for ln in (Path(str(tmp_path / "store with space") + ".night") / "summary.txt").read_text(encoding="utf-8").splitlines()
+                if ln.startswith("RECORDINGS"))
+    assert "2 complete" in line, line

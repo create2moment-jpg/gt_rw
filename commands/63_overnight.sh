@@ -1,0 +1,74 @@
+#!/usr/bin/env sh
+# GPU, WITH checkpoint, local Loomy test set: ONE command for the night. Facts of every recording (CPU), the model's
+# predictions (evaluate.py of the project, chunk by chunk), matching, a compact store and tables for analysis.
+# Result: NIGHT_STORE (the sensor state store: Query & Cohorts tab, 62_metrics.sh) and NIGHT_STORE/export/ (Parquet + metrics.csv).
+# Guide: docs/runbooks/OVERNIGHT_A6000.md. Never writes into the dataset or the project; nothing is sent anywhere.
+#   sh commands/63_overnight.sh --rehearse    first, 10-15 minutes, a few recordings, into <NIGHT_STORE>_rehearsal
+#   sh commands/63_overnight.sh               the night (calling it again continues; finished chunks are not repeated)
+#   sh commands/63_overnight.sh --check       only the checks and the estimate        --status  the status line
+#   sh commands/63_overnight.sh --export      redo compact and export
+# Settings (commands/env.local.sh or the environment; the first two have no default):
+#   NIGHT_DATA            the local Loomy folder (the one with the usage folders, or the usage folder itself)
+#   NIGHT_STORE           NEW result folder (state and chunks: <NIGHT_STORE>.night)
+#   NIGHT_CHECKPOINT      default TRIFOCAL_CHECKPOINT_PATH / GT_CHECKPOINT_PATH by NIGHT_CONFIG (as 25_eval_capture.sh)
+#   NIGHT_CHECKPOINTS     several models one after another: "name=path;name=path" (replaces NIGHT_CHECKPOINT)
+#   NIGHT_CONFIG          default sparse_detection_temporal_1v5r_loomy_trifocal
+#   NIGHT_DATASET_NAME    default dyo_ground_truth        NIGHT_DATASET_VERSION  a number, default 14   NIGHT_SPLIT  default TEST
+#   NIGHT_BATCH           recordings per forward (default 8)       NIGHT_CHUNK  recordings per evaluator run (default 25, rounded to a multiple of the batch)
+#   NIGHT_WORKERS         auto (default) or a number: data loader workers of the evaluator and processes of the facts
+#   NIGHT_PARALLEL        0 (default): facts first, then the GPU. 1: facts run beside the GPU (nice; reads the same disk)
+#   NIGHT_CHUNK_TIMEOUT_S default 7200: a chunk that runs longer is stopped, retried once at the end
+#   NIGHT_RUN_NAME        name of the run (default night)
+#   NIGHT_MODE            rehearse | night | check (the Run Control form; the flags above do the same)
+. "$(dirname "$0")/_common.sh"
+use_workspace_python
+SS_PY="$GTVAL_PYTHON"
+
+_flag=""
+if [ $# -gt 0 ]; then
+  case "$1" in
+    --rehearse|--check|--export|--status) _flag="$1"; shift ;;
+  esac
+fi
+if [ -z "$_flag" ] && [ -n "${GTWB_LAUNCH_JOB:-}" ]; then   # started from Run Control: the form's choice (default: the rehearsal)
+  case "${NIGHT_MODE:-rehearse}" in
+    rehearse) _flag="--rehearse" ;;
+    night) _flag="" ;;
+    check) _flag="--check" ;;
+    *) echo "$(basename "$0"): NIGHT_MODE must be rehearse, night or check" >&2; exit 2 ;;
+  esac
+fi
+need NIGHT_DATA
+need NIGHT_STORE
+NIGHT_CONFIG="${NIGHT_CONFIG:-sparse_detection_temporal_1v5r_loomy_trifocal}"
+case "$NIGHT_CONFIG" in
+  *ground_truth*) _ck="${NIGHT_CHECKPOINT:-${GT_CHECKPOINT_PATH:-}}" ;;
+  *) _ck="${NIGHT_CHECKPOINT:-${TRIFOCAL_CHECKPOINT_PATH:-}}" ;;
+esac
+if [ -z "${NIGHT_CHECKPOINTS:-}" ] && [ -z "$_ck" ]; then
+  echo "$(basename "$0"): set NIGHT_CHECKPOINT (or TRIFOCAL_CHECKPOINT_PATH / GT_CHECKPOINT_PATH) in commands/env.local.sh" >&2
+  exit 2
+fi
+export NIGHT_CHECKPOINT="$_ck" NIGHT_CONFIG
+
+if [ -n "${NIGHT_EVALUATOR:-}" ]; then   # test hook: a script that stands in for evaluate.py (no torch needed)
+  _evpy="$SS_PY"
+  _pp=""
+  _ref=""
+else
+  if [ "$_flag" != "--status" ] && [ "$_flag" != "--export" ]; then
+    GTVAL_PYTHON=""
+    use_model_python
+    _evpy="$GTVAL_PYTHON"
+  else
+    _evpy="$SS_PY"
+  fi
+  _ref="$(reference_path)"
+  [ -n "$_ref" ] || { echo "$(basename "$0"): set the reference path (config/reference_project.local.toml or GTDEBUG_REFERENCE_PATH)" >&2; exit 2; }
+  _pp="$(capture_pythonpath "$_ref")"
+fi
+export NIGHT_SS_PYTHON="$SS_PY" NIGHT_EVAL_PYTHON="$_evpy" NIGHT_EVAL_PYTHONPATH="$_pp" NIGHT_REFERENCE="$_ref"
+HEARTBEAT_S=0   # the driver prints its own status lines
+start_run
+echo "+ python tools/sensor_state/overnight.py $_flag" | tee -a "$LOG"
+logged "$SS_PY" -I -B "$WS/tools/sensor_state/overnight.py" $_flag

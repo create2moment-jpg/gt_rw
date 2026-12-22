@@ -69,15 +69,20 @@ class Request:
         self.client = client_of(doc)
         self.select = is_select(self.text)
         runs = doc.get("runs")
-        if not isinstance(runs, list) or not 1 <= len(runs) <= 2 or not all(isinstance(r, str) for r in runs) or len(set(runs)) != len(runs):
-            raise BadRequest("runs: one match set, or two different ones to compare")
         sets = {r["match_set_id"]: r for r in R.overview(root)["match_sets"]}
-        if not sets:
-            raise NoResults("This store has no matched run yet, so there is nothing to score.")
-        for r in runs:
-            if r not in sets:
-                raise BadRequest("this match set is not in the store any more; load the list of runs again")
-        self.runs: list[str] = runs[:1] if self.select else runs
+        self.runs: list[str]
+        if self.select and not sets and (runs is None or runs == []):
+            self.runs = []                       # a complete SELECT on facts needs no run: the module runs it on the facts alone
+        else:
+            if not isinstance(runs, list) or not 1 <= len(runs) <= 2 or not all(isinstance(r, str) for r in runs) or len(set(runs)) != len(runs):
+                raise BadRequest("runs: one match set, or two different ones to compare")
+            if not sets:
+                raise NoResults("This store has no matched run yet, so there is nothing to score. A complete SELECT on facts "
+                                "(for example the stats_ queries) runs without one.")
+            for r in runs:
+                if r not in sets:
+                    raise BadRequest("this match set is not in the store any more; load the list of runs again")
+            self.runs = runs[:1] if self.select else runs
         self.rows = [sets[r] for r in self.runs]
         self.score = _number(doc, "score", 0.0, 1.0)
         self.distance = _number(doc, "distance", 0.05, 100.0) or 2.0

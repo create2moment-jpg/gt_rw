@@ -2,7 +2,8 @@
 # Precision, recall, F1, false boxes and AP of a SELECTION of objects and boxes, from a sensor state store (no GPU, no model).
 # The selection is a plain SQL file of commands/queries/ (METRICS_QUERY = its name without .sql; several names separated by
 # commas or spaces are joined with AND) or any text of your own after the script's arguments (--where "TEXT").
-# Needs SENSOR_STATE_STORE (the store folder) in commands/env.local.sh; the store must hold a dataset version, a run and a match set.
+# Needs SENSOR_STATE_STORE (the store folder) in commands/env.local.sh. Conditions, filters and queries that read match_v / box_v need a run
+# and a match set; the stats_*.sql files (complete SELECTs on the facts, METRICS_QUERY=stats_unknown_share) need only a dataset version.
 #   METRICS_QUERY=my_lane_highway sh commands/62_metrics.sh         # one example of the folder (or give the name first)
 #   METRICS_QUERY=night METRICS_DISTANCE=1 sh commands/62_metrics.sh --relax
 #   sh commands/62_metrics.sh --list                                # the examples and their purpose
