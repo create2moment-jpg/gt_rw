@@ -11,6 +11,10 @@ set -eu
 # every script gets its own run folder: never inherit one from the process that started it (e.g. the workbench run
 # by 60_workbench.sh starting a command from Run Control, or a terminal inside a run)
 unset RUN_DIR LOG BUNDLE_DIR EXPORT_RUN_ID 2>/dev/null || true
+# The same for a python that use_workspace_python picked by itself: the workbench hands its environment to the commands
+# of Run Control, and its own .venv (no torch) must not replace the model environment there. A python the user set stays.
+if [ -n "${GTWB_AUTO_PYTHON:-}" ] && [ "${GTVAL_PYTHON:-}" = "$GTWB_AUTO_PYTHON" ]; then unset GTVAL_PYTHON; fi
+unset GTWB_AUTO_PYTHON 2>/dev/null || true
 WS="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$WS"
 # Values chosen in the workbench's Run Control tab (names in GTWB_LAUNCH_VARS) win over env.local.sh.
@@ -44,7 +48,11 @@ workspace_python() {
 }
 
 use_workspace_python() {
-  GTVAL_PYTHON="${GTVAL_PYTHON:-$(workspace_python)}"
+  if [ -z "${GTVAL_PYTHON:-}" ]; then
+    GTVAL_PYTHON="$(workspace_python)"
+    GTWB_AUTO_PYTHON="$GTVAL_PYTHON"      # picked here, not by the user: a command started from this process picks again
+    export GTWB_AUTO_PYTHON
+  fi
   export GTVAL_PYTHON
 }
 

@@ -197,6 +197,7 @@ export const SPLIT_CATALOG = {
     { name: 'prompts', label: 'Prompts list | detail', axis: 'width', dflt: 0.5, min: 0.2, max: 0.8 },
     { name: 'chat', label: 'Chat | context', axis: 'width', dflt: 0.5, min: 0.2, max: 0.8 },
   ],
+  launcher: [{ name: 'main', label: 'Start a command | log (form share)', axis: 'width', dflt: 0.42, min: 0.2, max: 0.75 }],
   cohorts: [{ name: 'sql', label: 'Schema | editor (schema share)', axis: 'width', dflt: 0.2, min: 0.1, max: 0.5 }],
 };
 

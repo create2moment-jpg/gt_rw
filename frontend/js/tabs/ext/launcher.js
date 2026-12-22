@@ -7,6 +7,7 @@
  */
 import { h, clear } from '../../core/util.js';
 import { card, empty, errorBox, badge, toast } from '../../components/ui.js';
+import { createSplit } from '../../components/SplitPane.js';
 import { settings } from '../../core/settings.js';
 import { LauncherApi } from './launcher_api.js';
 import { browseMode } from './launcher_browse_logic.js';
@@ -34,6 +35,8 @@ const put = (host, ...parts) => host.append(.../** @type {(Node | string)[]} */ 
 // The Source last used with each config now lives on the workbench machine (form_memory.json, shown in the catalog as
 // source_by_config); this browser's old copy is moved there once (migrateSources) and then removed.
 const SOURCE_MEMORY = 'gtwb.launcher.sourceByConfig';
+const SPLIT_MEMORY = 'gtwb.launcher.split';   // form | log width in this browser, used while the Layouts add-on is off
+const FORM_SHARE = { dflt: 0.42, min: 0.2, max: 0.75 };   // keep in step with SPLIT_CATALOG.launcher (layouts_logic.js)
 const RECENT_SHOWN = 5;   // Recent setups listed before "Show all"
 
 /** @param {HTMLElement} root @param {AppContext} ctx */
@@ -99,12 +102,28 @@ export function mount(root, ctx) {
 
   // 2026-12-05: what you do most comes first: start a command and watch its log side by side; the run history
   // below shows the latest few (all of them on "Show all", a search or a filter)
+  // The divider between them is always there: its place is kept in the layout when layouts are on, else in this browser.
+  const lay = ctx.layout ? ctx.layout('launcher') : null;
+  const layoutOn = !!(lay && lay.enabled);
+  const savedShare = () => {
+    if (lay && layoutOn) return lay.split('main', FORM_SHARE.dflt);
+    try { return Number(localStorage.getItem(SPLIT_MEMORY)) || FORM_SHARE.dflt; } catch { return FORM_SHARE.dflt; }
+  };
+  const top = createSplit({
+    first: card('Start a command', h('div', null, cmdHost, formHost)),
+    second: h('div', { class: 'lc-right' },
+      card('Log', h('div', null, logHead, logPre), { kind: 'observation',
+        actions: [h('label', { class: 'lc-check', title: 'keep scrolled to the newest line' }, followBox, ' follow')] })),
+    direction: 'row', fraction: savedShare(), defaultFraction: FORM_SHARE.dflt, min: FORM_SHARE.min, max: FORM_SHARE.max,
+    label: 'Start a command and log: resize',
+    onCommit: (f) => {
+      if (lay && layoutOn) lay.setSplit('main', f);
+      else try { localStorage.setItem(SPLIT_MEMORY, String(f)); } catch { /* private window: lasts until reload */ }
+    },
+  });
+  top.el.classList.add('lc-grid-top');
   const body = h('div', { class: 'tab-body tab-scroll' },
-    h('div', { class: 'lc-grid lc-grid-top' },
-      card('Start a command', h('div', null, cmdHost, formHost)),
-      h('div', { class: 'lc-right' },
-        card('Log', h('div', null, logHead, logPre), { kind: 'observation',
-          actions: [h('label', { class: 'lc-check', title: 'keep scrolled to the newest line' }, followBox, ' follow')] }))),
+    top.el,
     card('Runs', h('div', null, runsHead, runsHost, delDialog), { subtitle: 'started here or in a terminal' }),
     procDetails);
   root.append(h('div', { class: 'tab launcher' }, toolbar, body));

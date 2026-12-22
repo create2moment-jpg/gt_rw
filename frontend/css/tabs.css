@@ -259,9 +259,6 @@ span.rs-crit { color: var(--err); }
 .launcher .lc-state { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
 .launcher .lc-why { color: var(--text-dim); font-size: var(--fs-xs); }
 .launcher .lc-check { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-sm); color: var(--text-dim); cursor: pointer; }
-/* two columns when there is room, stacked otherwise (the tab width depends on the nav and inspector, not the viewport) */
-.lc-grid { display: flex; flex-wrap: wrap; gap: var(--gap); align-items: flex-start; }
-.lc-grid > .card { flex: 1 1 320px; max-width: 440px; min-width: 0; }
 .lc-right { flex: 999 1 460px; display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
 .launcher .state-hint { overflow-wrap: anywhere; }
 .lc-group { font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .04em; color: var(--text-faint); margin: 8px 0 3px; }
@@ -271,12 +268,13 @@ span.rs-crit { color: var(--err); }
   border-radius: var(--radius-sm); background: transparent; color: var(--text); font: var(--fs-sm) var(--font-ui); cursor: pointer; }
 .lc-cmd:hover { background: var(--hover-ink); }
 .lc-cmd.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
-.lc-cmd-dur { color: var(--text-faint); font-size: var(--fs-xs); white-space: nowrap; }
+.lc-cmd-dur { color: var(--text-faint); font-size: var(--fs-xs); text-align: right; min-width: 0; overflow-wrap: anywhere; flex: 0 1 auto; }
+.lc-cmd > :first-child { flex: 1 0 50%; min-width: 0; }
 .lc-form { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
 .lc-desc { font-size: var(--fs-sm); line-height: 1.4; }
 .lc-needs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .lc-script { font-size: var(--fs-xs); color: var(--text-faint); }
-.lc-field { display: grid; grid-template-columns: 1fr; gap: 2px; }
+.lc-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }   /* minmax: a long config line must not widen the form */
 .lc-field label { font-size: var(--fs-sm); color: var(--text-dim); }
 .lc-field .input, .lc-field .select { width: 100%; box-sizing: border-box; }
 .lc-field.changed label { color: var(--accent); }
@@ -285,7 +283,7 @@ span.rs-crit { color: var(--err); }
 .lc-save-def:hover { text-decoration: underline; }
 .lc-locked .lc-locked-v { font-size: var(--fs-sm); color: var(--text-dim); padding: 3px 0; font-style: italic; }
 .lc-cfg { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
-.lc-cfg .select, .lc-cfg .input { width: 100%; min-width: 0; }
+.lc-cfg .select, .lc-cfg .input { width: 100%; max-width: none; min-width: 0; }
 .lc-cfg-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
 .lc-cfg-star { min-width: 2.2em; font-size: 1.05em; line-height: 1; }
 .lc-cfg-star[aria-pressed="true"] { color: var(--accent); }
@@ -437,8 +435,12 @@ span.rs-crit { color: var(--err); }
 /* Run Control (2026-12-05): the page does not scroll; three panes scroll on their own:
    Start a command (left) | Log (right) in the upper part, Runs below */
 .tab.launcher > .tab-body { display: flex; flex-direction: column; overflow: hidden; gap: var(--gap); }
-.lc-grid.lc-grid-top { display: grid; grid-template-columns: minmax(320px, 440px) minmax(0, 1fr); align-items: stretch;
-  flex: 0 0 auto; height: 55%; min-height: 300px; margin: 0; }
+/* the upper part is a SplitPane (inline geometry, hence !important): drag the divider for the width of the form */
+.lc-grid-top { flex: 0 0 auto; height: 55% !important; min-height: 300px !important; margin: 0; }
+.lc-grid-top > .card { min-width: 280px !important; }
+.lc-grid-top > .split-handle { background: transparent; border-radius: 4px; }
+.lc-grid-top > .split-handle::after { content: ''; display: block; width: 2px; height: 48px; margin: 0 auto; position: relative; top: calc(50% - 24px);
+  border-radius: 2px; background: var(--border-strong); }
 .lc-grid-top > .card, .lc-grid-top > .lc-right > .card,
 .tab.launcher > .tab-body > .card { display: flex; flex-direction: column; min-height: 0; margin: 0; max-width: none; overflow: hidden; }
 .lc-grid-top > .lc-right { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -458,7 +460,9 @@ span.rs-crit { color: var(--err); }
 /* small windows: one column and the page scrolls again */
 @media (max-width: 1000px), (max-height: 640px) {
   .tab.launcher > .tab-body { display: block; overflow-y: auto; }
-  .lc-grid.lc-grid-top { grid-template-columns: minmax(0, 1fr); height: auto; margin-bottom: var(--gap); }
+  .lc-grid-top { display: block !important; height: auto !important; margin-bottom: var(--gap); }
+  .lc-grid-top > .split-handle { display: none; }
+  .lc-grid-top > .lc-right { margin-top: var(--gap); }
   .lc-grid-top > .card > .card-body { overflow: visible; }
   .lc-grid-top .lc-log { height: 55vh; flex: none; }
   .tab.launcher > .tab-body > .card { display: block; }
@@ -479,7 +483,7 @@ span.rs-crit { color: var(--err); }
 .lc-src-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .lc-src-title { font-weight: 600; }
 .lc-src-path { font-size: var(--fs-xs); color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lc-src-detail { font-size: var(--fs-sm); color: var(--text-dim); }
+.lc-src-detail { font-size: var(--fs-sm); color: var(--text-dim); overflow-wrap: anywhere; }
 .lc-src-detail.tone-ok { color: var(--tp); }
 .lc-src-detail.tone-warn { color: var(--warn); }
 .lc-src-root { margin: 4px 0 0 20px; }
