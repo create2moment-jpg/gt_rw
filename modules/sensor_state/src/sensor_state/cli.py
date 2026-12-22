@@ -151,6 +151,19 @@ def parser() -> argparse.ArgumentParser:
     ex.add_argument("--filters", dest="filters_dirs", action="append", default=[], metavar="DIR", help="folder with more condition queries (*.sql); repeatable")
     ex.add_argument("--version", help="dataset version id of a store without a run (default: the newest)")
 
+    ws = sub.add_parser("weakspots", help="the situations that cost the most (misses, false boxes), ranked and confirmed on a second half of the recordings")
+    _common(ws)
+    ws.add_argument("--store", required=True)
+    ws.add_argument("--run", dest="runs", action="append", default=[], metavar="NAME_OR_ID", help="run name, id or start of an id; twice = what got better, worse, fixed, broken")
+    ws.add_argument("--kind", choices=("misses", "false", "both"), default="both")
+    ws.add_argument("--top", type=int, default=10, help="situations per list (default 10)")
+    ws.add_argument("--min-labels", dest="min_labels", type=int, help="a situation needs this many labels (default 30)")
+    ws.add_argument("--min-recordings", dest="min_recordings", type=int, help="... in this many recordings (default 10); fewer in the store: only a hint")
+    ws.add_argument("--score", type=float, help="score limit 0..1 (default: the release rule of the match set)")
+    ws.add_argument("--distance", type=float, default=2.0, help="match distance in m (default 2)")
+    ws.add_argument("--label-kind", dest="label_kind", help="manual or auto (default: the kind with most labels)")
+    ws.add_argument("--bands", dest="bands_file", metavar="FILE.toml", help="your own band edges and limits (see metrics/weakspots_config.py)")
+
     tr = sub.add_parser("trial", help="the trial for a new environment: doctor, small build, validate, runs, metrics, one report without names or paths")
     _common(tr)
     _config_args(tr)
@@ -238,6 +251,9 @@ def _dispatch(a: argparse.Namespace) -> Result:
     if a.command == "metrics":
         return app.metrics(store=a.store, names=a.names, where=a.where, files=a.files, filters_dirs=a.filters_dirs, runs=a.runs, score=a.score,
                            distance=a.distance, any_class=a.any_class, by=a.by, relax=a.relax, list_kind=a.list_kind, timeout_s=a.timeout)
+    if a.command == "weakspots":
+        return app.weakspots(store=a.store, runs=a.runs, kind=a.kind, top=a.top, min_labels=a.min_labels, min_recordings=a.min_recordings, score=a.score,
+                             distance=a.distance, label_kind=a.label_kind, bands_file=a.bands_file)
     if a.command == "trial":
         return app.trial(reader=a.reader, data=a.data, work=a.work, n_recordings=a.n_recordings, predictions=a.predictions,
                          prediction_reader=a.prediction_reader, limits=a.limits, filters=a.filters, workers=a.workers,
@@ -295,6 +311,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         from sensor_state.metrics.render import render_text
 
         print(render_text(res.result))
+    elif res.command == "weakspots" and res.result:
+        from sensor_state.metrics.weakspots_text import render_weakspots
+
+        print(render_weakspots(res.result))
     elif res.command == "trial" and res.result.get("text"):
         print(res.result["text"])
     else:

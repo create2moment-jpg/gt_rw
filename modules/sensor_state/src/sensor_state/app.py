@@ -61,7 +61,7 @@ from sensor_state.store.validate import validate_store
 
 Progress = Callable[[dict[str, Any]], None]
 COMMANDS = ("add-run", "ask", "capabilities", "build", "combine", "compact", "config", "doctor", "export", "gc", "list", "match", "metrics", "schema", "trial",
-            "validate", "views")
+            "validate", "views", "weakspots")
 
 
 def _guard(command: str) -> Callable[[Callable[..., Result]], Callable[..., Result]]:
@@ -772,6 +772,18 @@ def export(*, store: str, out: str | None = None, run: str | None = None, distan
             meanings.setdefault(c["name"], str(c.get("meaning", "")) + (f" [{c['unit']}]" if c.get("unit") else ""))
     result, problems = exporting.export(store, out=out, run=run, distance=distance, filters_dirs=filters_dirs, version=version, meanings=meanings)
     return Result("export", EXIT_PROBLEMS if problems else 0, result, problems)
+
+
+@_guard("weakspots")
+def weakspots(*, store: str, runs: Sequence[str] = (), kind: str = "both", top: int = 10, min_labels: int | None = None, min_recordings: int | None = None,
+              score: float | None = None, distance: float = 2.0, label_kind: str | None = None, bands_file: str | None = None) -> Result:
+    """The situations that cost the most: misses and false boxes, ranked, confirmed on a second half of the recordings; with two runs also what
+    changed and the lists FIXED and BROKEN. The result is the answer of :func:`sensor_state.metrics.weakspots.compute` (schema ``weakspots``)."""
+    from sensor_state.metrics import weakspots as ws
+
+    result = ws.compute(store, runs=runs, kind=kind, top=top, min_labels=min_labels, min_recordings=min_recordings, score=score, distance=distance,
+                        label_kind=label_kind, bands_file=bands_file)
+    return Result("weakspots", 0, result, [])
 
 
 @_guard("trial")

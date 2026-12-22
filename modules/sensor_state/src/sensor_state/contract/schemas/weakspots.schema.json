@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["schema_version", "kind", "store", "runs", "settings", "data", "classes", "misses", "false", "compare", "messages", "seconds"],
+  "properties": {
+    "schema_version": {"const": "1"},
+    "kind": {"const": "weakspots"},
+    "store": {"type": "string"},
+    "runs": {"type": "array", "items": {"type": "object", "required": ["index", "run_name", "run_id", "match_set_id", "dataset_version", "recordings"]}},
+    "settings": {"type": "object", "required": ["min_labels", "min_recordings", "top", "distance_m", "kind", "facts_tried", "facts_of_boxes"]},
+    "data": {"type": "object", "required": ["recordings", "find_recordings", "confirm_recordings", "hint_only", "labels", "misses", "frames"]},
+    "classes": {"type": "array", "items": {"type": "object", "required": ["class", "title", "labels", "misses", "recall"]}},
+    "misses": {"type": ["object", "null"], "properties": {"rows": {"type": "array", "items": {"type": "object", "required": ["rank", "title", "condition", "class", "facts", "cost", "cost_interval", "confirmed", "n", "events_all", "recordings", "recall", "recall_similar", "why", "examples", "also"]}}, "situations_tested": {"type": "integer"}, "frames": {"type": "integer"}}},
+    "false": {"type": ["object", "null"], "properties": {"rows": {"type": "array", "items": {"type": "object", "required": ["rank", "title", "condition", "class", "facts", "cost", "cost_interval", "confirmed", "n", "events_all", "recordings", "false_boxes", "per_100_frames", "share_of_all_false", "episodes", "examples", "also"]}}}},
+    "compare": {"type": ["object", "null"], "properties": {"misses": {"type": ["object", "null"]}, "false": {"type": ["object", "null"]}}},
+    "messages": {"type": "array", "items": {"type": "object", "required": ["level", "text"]}},
+    "seconds": {"type": "number"}
+  }
+}
