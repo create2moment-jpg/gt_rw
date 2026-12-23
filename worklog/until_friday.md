@@ -46,6 +46,10 @@ Not planned: parameter tuning, pass / fail limits (the owner sets none yet), any
 - One session at a time: write your start and end below; if another one is marked as running for less than 5 hours, end at once.
 
 ## Owner feedback (newest first)
+- 2026-12-23 11:00: facts finished on the A6000; next is the rehearsal of the release model. Owner's needs from the same talk, in this order:
+  1. Delete one model (boxes, matching, exports) from a store, never the scene facts: CLI and Results store card. Folders are separate already (runs/, matches/, export/); objects by gc.
+  2. New sequences for a model that was evaluated before: only the new ones are evaluated (proven: 2 kept, 3 evaluated), but with the SAME run name the night stops ("belongs to another setting"). A grown set of recordings must simply continue.
+  3. Later the lidar (GT) model on the SAME release data, to compare radar and lidar. The GT configs read label_dyo_ground_truth and another task mapping; the project defines RELEASE_MULTITASK_DATASET_CONFIG but no run config uses it. Needs overrides from our side and a check of the label kinds (GT config keeps manual labels only in TEST).
 - 2026-12-23 10:20: Build again: the same 16 failed (the A6000 did not have 7f87487 yet), and no play button after a build with failures: button fixed, the log now names the version.
 - 2026-12-23 09:40: build of 340 sequences: 324 done, 16 failed with a shared label id; fixed in 7f87487. Next on the A6000: update, Build again (16 left), then the rehearsal with the release checkpoint. Not reported yet.
 
