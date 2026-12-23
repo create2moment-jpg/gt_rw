@@ -25,6 +25,13 @@
 .topbar .field .select { max-width: 180px; min-width: 0; text-overflow: ellipsis; }
 .frame-info.play-info:empty { display: none; }
 [data-no-model] .topbar .needs-model { display: none; }   /* sensor data without a model */
+/* a tab without a frame, or no capture at all: nothing to step through, to inspect or to mark (main.js syncFrames) */
+[data-no-frames] .topbar .needs-frames, [data-no-frames] .inspector, [data-no-frames] .bottombar { display: none; }
+[data-no-frames] .app { --inspector-w: 0px; --bottombar-h: 0px; }
+.topbar .field[hidden] { display: none; }
+/* Overview on the results store (tabs/overview.js): the run selector and the config chip name a capture, not the model that is shown */
+[data-store-subject] .topbar .run-field, [data-store-subject] .topbar .cfg-chip { display: none; }
+html:not([data-developer]) .topbar .pbar-info { display: none; }   /* load times and bytes: developer mode */
 [data-single-tab] .app { --nav-w: 0px; --inspector-w: 0px; }                        /* one purpose (setting ui.single_tab): no sidebar */
 [data-single-tab] .sidenav, [data-single-tab] .inspector, [data-single-tab] .topbar .needs-model, [data-single-tab] .topbar .pbar-info, [data-single-tab] .player-title { display: none; }
 [data-single-tab] .topbar .brand-name { display: inline; color: var(--text); }

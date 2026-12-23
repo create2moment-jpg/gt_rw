@@ -10,6 +10,7 @@
  * With the sensor state plug-in there is a second data source: metrics for any selection of the sensor state store (metrics_view.js).
  * Docs: features/query_and_cohorts.md, schemas/evidence_v1.md.
  */
+import { nextEmpty } from '../_shared.js';
 import { h, clear, downloadBlob } from '../../core/util.js';
 import { segmented, toast, empty } from '../../components/ui.js';
 import { EvidenceApi } from './cohorts_api.js';
@@ -45,7 +46,7 @@ const SOURCE_KEY = 'gtwb.cohorts.source';
 export function mount(root, ctx) {
   ensureStyle();
   const st = ctx.tabState('cohorts');
-  try { st.source = st.source || localStorage.getItem(SOURCE_KEY) || 'evidence'; } catch { st.source = st.source || 'evidence'; }
+  try { st.source = st.source || localStorage.getItem(SOURCE_KEY) || ''; } catch { st.source = st.source || ''; }
   const life = new AbortController();
   const head = h('div', { class: 'coh-source', hidden: true }), body = h('div', { class: 'mx-page' });
   const page = h('div', { class: 'tab tab-scroll' }, head, body);
@@ -74,14 +75,38 @@ export function mount(root, ctx) {
     head.hidden = false;
   };
   if (ctx.client && ctx.client.mode !== 'mock') {
-    new SensorStateApi(ctx.client.base || '').status(life.signal).then(drawHead, (/** @type {any} */ err) => {
+    const api = new SensorStateApi(ctx.client.base || '');
+    api.status(life.signal).then(drawHead, (/** @type {any} */ err) => {
       if (life.signal.aborted || err.status !== 404 || st.source !== 'sensor_state') return;       // the plug-in is switched off: the tab as it was before
       st.source = 'evidence';
       show();
     });
+    // nothing chosen yet in this browser: a store with a matched model opens on its results, else the evidence store (not remembered)
+    if (!st.source) {
+      body.append(h('div', { class: 'coh-meta' }, 'Looking at the store …'));
+      defaultSource(api, life.signal).then((source) => { if (life.signal.aborted) return; st.source = st.source || source; if (!head.hidden) drawHead(); show(); });
+      return { unmount() { turn++; life.abort(); if (view) view.unmount(); } };
+    }
   } else st.source = 'evidence';
   show();
   return { unmount() { turn++; life.abort(); if (view) view.unmount(); } };
+}
+
+/** The source a browser starts with: the sensor state when the store has a matched model. A store that does not answer counts as none. @param {SensorStateApi} api @param {AbortSignal} signal */
+export async function defaultSource(api, signal) {
+  const limit = new AbortController();
+  const stop = () => limit.abort();
+  signal.addEventListener('abort', stop);
+  const timer = setTimeout(stop, 15000);
+  try {
+    const got = await api.get('metrics', undefined, limit.signal);
+    return got && Array.isArray(got.match_sets) && got.match_sets.length ? 'sensor_state' : 'evidence';
+  } catch {
+    return 'evidence';
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', stop);
+  }
 }
 
 /**
@@ -158,13 +183,12 @@ function mountEvidence(root, ctx) {
         h('select', { class: 'select', onchange: async (/** @type {Event} */ e) => { st.dv = /** @type {HTMLSelectElement} */ (e.target).value; await loadDataset(); } },
           data.datasets.map((d) => h('option', { value: d.dataset_version, selected: d.dataset_version === st.dv ? true : null },
             `${d.dataset_version} (${(d.models || []).length} models, ${d.num_frames ?? '?'} frames)`)))),
-      segmented(VIEWS, st.view, (v) => { st.view = v; render(); }, 'Query & Cohorts view'),
+      segmented(VIEWS, st.view, (v) => { st.view = v; render(); }, 'Weak spots & queries view'),
       h('span', { class: 'spacer' }),
       materializeForm());
     clear(body);
     if (!st.dv) {
-      body.append(empty('No evidence dataset materialised yet',
-        'Materialise runs with the form above, or: py -3.13 -I -B backend\\gtdebug_backend\\evidence\\__main__.py materialize --runs <run ids> --dataset-version <id>'));
+      body.append(nextEmpty(ctx, 'evidence'));
       return;
     }
     if (st.view === 'sql') body.append(sqlView());

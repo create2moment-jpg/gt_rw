@@ -14,7 +14,7 @@ import { browseMode } from './launcher_browse_logic.js';
 import { firstCommand, listedCommands, foldSummary, problemParam, rowText, runRows, splitFields } from './launcher_calm_logic.js';
 import { closeLine, line, lineId, recentCheckpoints, showProblem } from './launcher_card.js';
 import { commandPicker, goalLine } from './launcher_picker.js';
-import { developerMode } from '../../core/mode.js';
+import { developerMode, DEVELOPER_KEY } from '../../core/mode.js';
 import { FACTS_COMMAND, buildValues, liveBuild, valuesOfRun } from './scene_facts_logic.js';
 import { NIGHT_COMMAND, modelValues } from './overnight_logic.js';
 import { createNextSteps } from './next_steps.js';
@@ -100,7 +100,7 @@ export function mount(root, ctx) {
   const runsHead = h('div', { class: 'lc-runs-head' }, runSearch, chipHost, bulkHost, h('span', { class: 'spacer' }), foldBtn);
   const delDialog = /** @type {HTMLDialogElement} */ (h('dialog', { class: 'lc-dialog', 'aria-label': 'Delete runs' }));
   const logHead = h('div', { class: 'lc-loghead' });
-  const logPre = h('pre', { class: 'lc-log', tabindex: '0', 'aria-label': 'run log' });
+  const logPre = h('pre', { class: 'lc-log', tabindex: '0', 'aria-label': 'run log', hidden: true });   // no empty black box before a run is chosen
   let logCut = false;                       // the log on the page lacks its older lines
   const toEnd = () => { if (ts.follow && !logSearch.active()) logPre.scrollTop = logPre.scrollHeight; };
   const logSearch = createLogSearch({ pre: logPre, state: ts, cut: () => logCut, onClear: () => toEnd() });
@@ -202,6 +202,11 @@ export function mount(root, ctx) {
   const renderState = () => {
     clear(stateHost);
     if (!cat) return;
+    // user mode: nothing while commands can be started; else one plain sentence. The details are for developer mode.
+    if (!developerMode()) {
+      if (!cat.can_launch) stateHost.append(h('span', { class: 'lc-why' }, `Commands cannot be started from this page: ${cat.reason}`));
+      return;
+    }
     put(stateHost, cat.can_launch ? badge('starting commands: on', 'tp') : badge('starting commands: off', 'warn', cat.reason),
       cat.can_launch ? null : h('span', { class: 'lc-why' }, cat.reason),
       h('span', { class: 'lc-why', title: cat.runs_root }, cat.env_local ? ' · defaults from commands/env.local.sh' : ' · no commands/env.local.sh (script defaults)'));
@@ -1111,7 +1116,7 @@ export function mount(root, ctx) {
     }
     clear(runsHost);
     if (!all.length) {
-      runsHost.append(empty('No runs yet', `run folders appear in ${runsData.root}`));
+      runsHost.append(empty('No runs yet', developerMode() ? `run folders appear in ${runsData.root}` : 'The commands you start, and their logs, are listed here.'));
       return;
     }
     const sortTh = (/** @type {string} */ key, /** @type {string} */ label, /** @type {string} */ cls = '') => {
@@ -1393,6 +1398,7 @@ export function mount(root, ctx) {
 
   const renderLogHead = () => {
     const r = currentRow();
+    logPre.hidden = !r;
     // rebuilt only when it changes: the 2 s poll must not close the report menu or move a button under the mouse
     const next = steps.of(r, () => logPre.textContent || '', allRows());   // what a scene facts run or a night leads to
     const sig = r ? [r.name, r.status, r.group, r.export_run, r.plan, next ? `${next.sig}${!!(cat && cat.can_launch)}` : '', (r.report_files || []).join('|'), JSON.stringify(r.capture_info || r.captures || [])].join(';') : '';
@@ -1400,7 +1406,7 @@ export function mount(root, ctx) {
     logHead.dataset.sig = sig;
     clear(logHead);
     clear(logNext).hidden = true;
-    if (!r) { logHead.append(h('span', { class: 'lc-why' }, 'select a run')); return; }
+    if (!r) { logHead.append(h('span', { class: 'lc-why' }, 'Choose a run to see its log')); return; }
     const si = statusInfo(r.status);
     put(logHead, next && next.status ? badge(next.status, next.kind) : badge(si.label, si.kind), h('span', { class: 'mono lc-runname' }, ` ${r.name}`),
       r.group ? h('span', { class: 'lc-why' }, ` · group ${r.group}`) : null,
@@ -1566,12 +1572,15 @@ export function mount(root, ctx) {
     }
   };
 
+  renderLogHead();
+  const offMode = settings.on(DEVELOPER_KEY, () => { renderState(); if (runsData) renderRuns(); });
   loadCatalog();
   loadRuns();
 
   return {
     unmount() {
       disposed = true;
+      offMode();
       steps.unmount();
       browseClose();
       if (srcTimer) clearTimeout(srcTimer);

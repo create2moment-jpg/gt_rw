@@ -14,7 +14,7 @@ import { createChart } from '../components/charts.js';
 import { card, kv, empty, segmented, legend, badge } from '../components/ui.js';
 import { frameBevItems, queryPoints, queryTrajectory, pickTooltip } from '../components/scene.js';
 import { decoderEvolutionCard, queryOriginCard } from '../components/evidence.js';
-import { watchFrame, stateOverlay, applyPick } from './_shared.js';
+import { watchFrame, stateOverlay, nextEmpty, applyPick } from './_shared.js';
 import { groupRangeText } from '../core/profile.js';
 import { SLOT_STATES, buildSlotRows, filterSlots, radarProposal, radarProposalText, selectedGroups, slotCounts, toggleGroup } from './queries_logic.js';
 import { slotColor } from '../core/colors.js';
@@ -62,7 +62,7 @@ export function mount(root, ctx) {
     h('div', { class: 'q-left' }, h('div', { class: 'panel q-bev' }, bevHost), h('div', { class: 'panel q-table' }, tableHost)),
     h('div', { class: 'panel q-side' }, side));
   root.append(h('div', { class: 'tab queries' }, toolbar, body));
-  const overlay = stateOverlay(body, () => watcher.reload());
+  const overlay = stateOverlay(body, () => watcher.reload(), () => nextEmpty(ctx, 'capture'));
 
   const bev = new BevCanvas(bevHost, {
     onPick: (p) => applyPick(ctx, bundle, p),

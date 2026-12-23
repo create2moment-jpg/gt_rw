@@ -13,7 +13,7 @@ export function reportRequest(st, client) {
 export const reportKey = (st) => JSON.stringify([st.a, st.b, st.set || '']);
 
 /** @param {{match_set_id: string, run_name: string}[]} sets @param {string} id */
-const nameOf = (sets, id) => (sets.find((m) => m.match_set_id === id) || { run_name: 'this run' }).run_name;
+const nameOf = (sets, id) => { const m = /** @type {any} */ (sets.find((x) => x.match_set_id === id)); return m ? m.label || m.run_name : 'this run'; };
 
 /** The run the page is about. @param {{a: string, b: string}} st @param {any[]} sets */
 export const reportRun = (st, sets) => nameOf(sets, st.b || st.a);

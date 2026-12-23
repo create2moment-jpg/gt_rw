@@ -11,7 +11,7 @@ import { palette, withAlpha } from '../core/colors.js';
 import { BevCanvas } from '../components/BevCanvas.js';
 import { DataTable } from '../components/DataTable.js';
 import { empty, segmented, legend, asyncRegion, isMissingFrame } from '../components/ui.js';
-import { applyPick, statusBadge } from './_shared.js';
+import { applyPick, statusBadge, nextEmpty } from './_shared.js';
 import { configLabel, runConfigDiff, sameConfig } from '../core/profile.js';
 import { mountRunDiff } from './ext/run_diff.js';
 
@@ -188,8 +188,13 @@ export function mount(root, ctx) {
   /** The runs with the same frames as buttons, instead of a dead end. @param {string} run @param {string | null} why @param {AbortSignal} signal */
   const chooseB = async (run, why, signal) => {
     const list = await ctx.data.client.comparable(run, { signal });
+    if (!list.length && !why) {
+      const only = nextEmpty(ctx, 'second-capture');
+      only.setAttribute('data-role', 'choose-b');
+      return only;
+    }
     return h('div', { class: 'state', 'data-role': 'choose-b' },
-      h('div', { class: 'state-title' }, why || 'Choose a run to compare with'),
+      h('div', { class: 'state-title' }, why || 'Choose a second capture'),
       h('div', { class: 'state-hint' }, list.length ? `These runs have frames in common with ${run}:` : `No other run has frames in common with ${run}. Capture the same recording with the other checkpoint or setting first.`),
       ...list.slice(0, 8).map((/** @type {any} */ r) => h('button', { class: 'btn', title: r.config_name || '', onclick: () => ctx.store.set({ runB: r.run_id, ...(r.sequences.includes(ctx.store.getState().seq) ? {} : { seq: r.sequences[0] }) }) },
         `${r.run_id} · ${r.frames} frames${r.same_task ? '' : ' · other task'}`)));
@@ -197,7 +202,9 @@ export function mount(root, ctx) {
 
   const load = () => region.run(async (signal) => {
     const s = ctx.store.getState();
-    if (!s.run || !s.seq) return empty('No run selected');
+    body.classList.toggle('cmp-none', !s.run);
+    head.hidden = !s.run;
+    if (!s.run || !s.seq) return nextEmpty(ctx, 'capture');
     if (!s.runB || s.runB === s.run) {
       state = null;
       bevA.setItems([]);

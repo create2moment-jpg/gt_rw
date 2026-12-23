@@ -19,7 +19,7 @@ import { palette, statusColor } from '../../core/colors.js';
 import { card, empty, errorBox, loading, badge, kv, simpleTable, segmented, toast } from '../../components/ui.js';
 import { samplingCard } from '../../components/evidence.js';
 import { className } from '../../core/frameIndex.js';
-import { watchFrame, stateOverlay, applyPick, slotBadge } from '../_shared.js';
+import { watchFrame, stateOverlay, nextEmpty, applyPick, slotBadge } from '../_shared.js';
 import { ExplainApi } from './explain_api.js';
 import {
   ablationRows, cutPosition, deepLinkPatch, factorRows, fpList, groupTotals, kindClass, kindCounts, lineageNodes,
@@ -55,7 +55,7 @@ export function mount(root, ctx) {
   const grid = h('div', { class: 'xp-grid' }, timeline, side);
   const body = h('div', { class: 'tab-body tab-scroll' }, head, grid);
   root.append(h('div', { class: 'tab explain' }, toolbar, body));
-  const overlay = stateOverlay(body, () => watcher.reload());
+  const overlay = stateOverlay(body, () => watcher.reload(), () => nextEmpty(ctx, 'capture'));
 
   const th = () => {
     const f = ctx.store.getState().filters;
@@ -347,7 +347,7 @@ export function mount(root, ctx) {
     const eapi = new EvidenceApi(ctx.client);
     try {
       const dv = datasetForRun(await eapi.datasets(), run);
-      if (!dv) { toast(`Run ${run} is not in any evidence dataset: materialise it in Query & Cohorts (Materialise) first`, 'error'); return; }
+      if (!dv) { toast(`Run ${run} is not in any evidence dataset: materialise it in Weak spots & queries (Materialise) first`, 'error'); return; }
       const body = cohortFromFps(items, run, title);
       const c = await eapi.saveCohort(dv, cohortIdFor('fp', idKey), body);
       Object.assign(ctx.tabState('cohorts'), { source: 'evidence', dv, view: 'metrics', where: body.where, fpWhere: body.fp_where, fpMode: 'predicate', cohortTitle: title, models: [run, ''] });
@@ -381,7 +381,7 @@ export function mount(root, ctx) {
           h('span', { class: r.kind === 'measured' ? '' : 'xp-hypothesis-text' }, r.top), r.shared.join(', ') || '—', r.sensor, r.group,
           ...(rows.some((x) => x.planted) ? [r.planted || '—'] : [])]), { cls: 'compact' }) : empty('No other FPs in this run'),
         h('div', { class: 'xp-sim-actions' },
-          h('button', { class: 'btn btn-sm btn-primary', title: 'Save this FP and its similar FPs as a cohort (Query & Cohorts)', onclick: () => openCohort(b.run, cohortItems, `FPs similar to ${b.seq}/${b.index} det ${det.id}`, `similar_${b.seq}_${b.index}_${det.id}`) },
+          h('button', { class: 'btn btn-sm btn-primary', title: 'Save this FP and its similar FPs as a cohort (Weak spots & queries)', onclick: () => openCohort(b.run, cohortItems, `FPs similar to ${b.seq}/${b.index} det ${det.id}`, `similar_${b.seq}_${b.index}_${det.id}`) },
             `Open as cohort (${cohortItems.length})`),
           h('button', { class: 'btn btn-sm', title: 'FP clusters of the run (Sparse Internals, run aggregates)', onclick: () => { ctx.tabState('internals').view = 'run'; ctx.navigate('internals'); } }, 'FP clusters →')),
         h('div', { class: 'hint' }, `Distance = weighted factor-vector cosine, top-factor match, sensor shares and key measured values (weights ${Object.entries(res.weights || {}).map(([k, v]) => `${k} ${v}`).join(', ')}); features/fp_population.md.`)].filter(Boolean));

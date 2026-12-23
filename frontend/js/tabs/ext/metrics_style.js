@@ -40,6 +40,7 @@ const CSS = `
 @media (prefers-reduced-motion: reduce) { .mx-prog.on::after { animation: none; width: 100%; opacity: .5; } }
 .mx-old { opacity: .45; } .mx-main > div:empty:not(.mx-prog) { display: none; }
 .mx-out { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.mx-identity { margin: 0 0 4px; font-size: var(--fs-sm); user-select: text; overflow-wrap: anywhere; }
 .mx-truth { font-size: var(--fs-sm); color: var(--text-dim); display: flex; flex-wrap: wrap; gap: 3px 0; align-items: center; margin-bottom: 12px; }
 .mx-truth > span:not(:last-child)::after { content: '·'; margin: 0 7px; color: var(--text-faint); }
 .mx-truth b { color: var(--text); font-weight: 600; }

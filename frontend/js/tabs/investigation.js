@@ -17,7 +17,7 @@ import { palette, statusColor } from '../core/colors.js';
 import { DataTable } from '../components/DataTable.js';
 import { card, kv, empty, badge, hypBadge, segmented, selectEl, loading, errorBox, evidenceText, noteBadge } from '../components/ui.js';
 import { decoderEvolutionCard, sensorContributionCard, samplingCard, attentionCard, queryOriginCard } from '../components/evidence.js';
-import { watchFrame, stateOverlay, applyPick, setVerdict, verdictKey, statusBadge, slotBadge } from './_shared.js';
+import { watchFrame, stateOverlay, nextEmpty, applyPick, setVerdict, verdictKey, statusBadge, slotBadge } from './_shared.js';
 import { memorySlot, noteFor, hasLineage } from '../core/profile.js';
 
 /** @typedef {import('./registry.js').AppContext} AppContext */
@@ -43,7 +43,7 @@ export function mount(root, ctx) {
   const evHost = h('div', { class: 'evidence', 'aria-live': 'polite' });
   const body = h('div', { class: 'tab-body inv-body' }, h('div', { class: 'inv-list panel' }, listHost), h('div', { class: 'inv-evidence panel' }, evHost));
   root.append(h('div', { class: 'tab investigation' }, head, body));
-  const overlay = stateOverlay(body, () => watcher.reload());
+  const overlay = stateOverlay(body, () => watcher.reload(), () => nextEmpty(ctx, 'capture'));
 
   /** @type {DataTable<any>} */
   const table = new DataTable(listHost, {

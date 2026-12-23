@@ -18,7 +18,7 @@ import { applyGrid, gridKey, isSurround, layoutSwitch, onLayoutChange } from '..
 import { createChart } from '../../components/charts.js';
 import { card, empty, errorBox, kv, badge } from '../../components/ui.js';
 import { frameBevItems, frameCameraBoxes, visibleObjects, featureMapUnderlay, pickTooltip } from '../../components/scene.js';
-import { watchFrame, stateOverlay, applyPick } from '../_shared.js';
+import { watchFrame, stateOverlay, nextEmpty, applyPick } from '../_shared.js';
 import { featureMapsApi } from './featuremaps_api.js';
 import {
   mapCatalog, pickDefaultMap, summarize, cameraGrid, cameraCellRect, cameraCellAt, bevGeometry, worldToBevCell, bevCellCenter, deltaReasonText,
@@ -118,7 +118,7 @@ export function mount(root, ctx) {
   const body = h('div', { class: 'tab-body tab-scroll fm-body' },
     h('div', { class: 'fm-main' }, viewHost, sideHost), stripHost, seqHost);
   root.append(h('div', { class: 'tab featuremaps' }, toolbarHost, body));
-  const overlay = stateOverlay(body, () => watcher.reload());
+  const overlay = stateOverlay(body, () => watcher.reload(), () => nextEmpty(ctx, 'capture'));
 
   const setView = (/** @type {typeof view} */ v) => {
     if (view) {

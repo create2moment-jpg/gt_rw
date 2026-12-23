@@ -16,6 +16,7 @@ import { selectEl } from '../../components/ui.js';
 import { withAlpha, palette, rampRGB } from '../../core/colors.js';
 import { isTypingTarget } from '../../core/keyboard.js';
 import { settings } from '../../core/settings.js';
+import { developerMode } from '../../core/mode.js';
 import { defaultFilters } from '../../core/filters.js';
 import { visibleObjects } from '../../components/scene.js';
 import { SensorStateApi } from './sensor_state_api.js';
@@ -160,6 +161,8 @@ export function createSensorState(env) {
 
   function setupReason() {
     if (!status.enabled) return 'Sensor state is switched off.';
+    // a folder that is simply not set: one plain sentence; the backend's text with its terminal commands is for developer mode
+    if (!developerMode() && !String((status.settings && status.settings.store_folder) || '').trim()) return 'The results store folder is not set.';
     return (status.store && status.store.message) || 'The sensor state store is not set.';
   }
 
@@ -689,7 +692,7 @@ export function createSensorState(env) {
       h('button', { class: 'btn btn-icon', type: 'button', title: 'Hide this box', 'aria-label': 'Hide this box', onclick: () => { shown = null; renderBar(); env.redraw(); } }, '✕')));
     if (fromMetrics) kids.push(backButton());
     const metrics = TAB_IDS.includes('cohorts') && !settings.get('ui.single_tab', '');
-    if (metrics) kids.push(h('button', { class: 'btn btn-sm', type: 'button', title: 'Precision, recall and false boxes for the objects these filters choose, over all recordings (Query & Cohorts)', onclick: () => toMetrics() }, 'Metrics for this selection'));
+    if (metrics) kids.push(h('button', { class: 'btn btn-sm', type: 'button', title: 'Precision, recall and false boxes for the objects these filters choose, over all recordings (Weak spots & queries)', onclick: () => toMetrics() }, 'Metrics for this selection'));
     kids.push(
       lane ? sw('path', 'Our path', `The path we really drove in this recording and a band ${lane} m wide around it. Both are estimates: there is no map and no lane detector.${link.lane.extend ? ' The dotted part beyond the end of the recording is a short extension, a weaker estimate; boxes placed on it are dashed.' : ' The path ends where the recording ends.'}`, () => { if (lanesSwitch) lanesSwitch.disabled = !st.path; env.redraw(); }) : '',
       lane && link.lane.max_lanes >= 1 ? lanesControl(lane) : '',

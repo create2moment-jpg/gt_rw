@@ -16,7 +16,7 @@ import { card, empty, errorBox, loading, segmented, kv, simpleTable, badge, toas
 import { createChart } from '../../components/charts.js';
 import { BevCanvas } from '../../components/BevCanvas.js';
 import { frameBevItems } from '../../components/scene.js';
-import { watchFrame, stateOverlay, applyPick } from '../_shared.js';
+import { watchFrame, stateOverlay, nextEmpty, applyPick } from '../_shared.js';
 import { ExplainApi } from './explain_api.js';
 import { jobLabel, jobProgressText } from '../../api/jobs.js';
 import { funnelView, groupColor } from './explain_views.js';
@@ -48,7 +48,7 @@ export function mount(root, ctx) {
   const content = h('div', { class: 'xi-grid' });
   const body = h('div', { class: 'tab-body tab-scroll' }, content);
   root.append(h('div', { class: 'tab internals' }, toolbar, body));
-  const overlay = stateOverlay(body, () => watcher.reload());
+  const overlay = stateOverlay(body, () => watcher.reload(), () => nextEmpty(ctx, 'capture'));
   const th = () => { const f = ctx.store.getState().filters; return { score_thr: f.scoreThr, dist_thr: f.distThr }; };
 
   const renderToolbar = () => {
@@ -170,7 +170,7 @@ export function mount(root, ctx) {
     const eapi = new EvidenceApi(ctx.client);
     try {
       const dv = datasetForRun(await eapi.datasets(), run);
-      if (!dv) { toast(`Run ${run} is not in any evidence dataset: materialise it in Query & Cohorts first`, 'error'); return; }
+      if (!dv) { toast(`Run ${run} is not in any evidence dataset: materialise it in Weak spots & queries first`, 'error'); return; }
       const title = `FP cluster ${row.rank}: ${row.label}`;
       const body = cohortFromFps(row.members, run, title);
       const c = await eapi.saveCohort(dv, cohortIdFor('fp_cluster', `${run}_${row.id}`), body);
@@ -206,7 +206,7 @@ export function mount(root, ctx) {
           `${Math.round(100 * (r.measured || 0))}%`, h('span', { class: 'hint' }, r.context),
           h('span', { style: 'display:inline-flex;flex-wrap:wrap;gap:2px 8px' }, ...r.examples.map((/** @type {any} */ e) => h('button', { class: 'link', title: `${e.why}: open in FP Backtrace`, onclick: () => ctx.navigate('explain', e.patch) }, e.why.split(' ')[0]))),
           ...(P ? [r.planted ? `${r.planted}${r.purity !== null ? ` (purity ${Math.round(100 * r.purity)}%)` : ''}` : '—'] : []),
-          h('button', { class: 'btn btn-sm', title: 'Save the cluster\'s FPs as a cohort (Query & Cohorts)', onclick: () => clusterCohort(b.run, r) }, 'cohort')]), { cls: 'compact' })) : empty('No FPs'),
+          h('button', { class: 'btn btn-sm', title: 'Save the cluster\'s FPs as a cohort (Weak spots & queries)', onclick: () => clusterCohort(b.run, r) }, 'cohort')]), { cls: 'compact' })) : empty('No FPs'),
         h('div', { class: 'hint' }, `Signatures: ${res.signature_version}, ${res.cache && res.cache.hit ? 'cached' : 'computed'}. Clusters = (top factor, dominant sensor, slot group, near-GT bucket) groups merged by average signature distance; examples: highest score, longest-lived, median score, typical. features/fp_population.md.`)].filter(Boolean));
     }).catch((err) => {
       if (isAbortError(err)) return;

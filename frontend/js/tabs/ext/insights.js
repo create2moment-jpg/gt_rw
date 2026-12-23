@@ -19,6 +19,7 @@ import {
   healthStatus, filterPrompts, isDeepLink, extractPlaceholders, filterLabelRows, labelsCsv, reasonChips, labelSummary,
 } from './insights_logic.js';
 import { InsightsApi } from './insights_api.js';
+import { nextEmpty } from '../_shared.js';
 import { jobProgressText } from '../../api/jobs.js';
 import { createSplit } from '../../components/SplitPane.js';
 
@@ -340,7 +341,7 @@ export function mount(root, ctx) {
 
   const labelsView = () => {
     const s = ctx.store.getState();
-    if (!s.run) return empty('No run selected', 'Choose a run in the top bar.');
+    if (!s.run) return nextEmpty(ctx, 'capture');
     const lab = ts.labels;
     if (!lab || lab.run !== s.run) {
       loadLabels();
@@ -594,7 +595,7 @@ export function mount(root, ctx) {
       body.append(empty('Insights needs the workbench backend', 'The page runs on the mock data service. Start backend/run_backend.py and open the workbench from it.'));
       return;
     }
-    if (!ctx.store.getState().run && ts.view !== 'prompts') body.append(h('div', { class: 'hint' }, 'No run selected: choose a run in the top bar to run studies or build a context.'));
+    if (!ctx.store.getState().run && ts.view !== 'prompts') body.append(h('div', { class: 'hint' }, 'No capture yet: studies and contexts are made from one.'));
     const v = ts.view;
     body.append(v === 'studies' ? studiesView() : v === 'findings' ? findingsView() : v === 'labels' ? labelsView() : v === 'prompts' ? promptsView() : chatView());
   };

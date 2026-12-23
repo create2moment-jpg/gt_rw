@@ -21,6 +21,7 @@ import { palette } from '../core/colors.js';
  * @property {Series[]} series
  * @property {boolean} [stacked]
  * @property {boolean} [horizontal]
+ * @property {number} [ticks]  y grid lines above zero (default 4); fewer for a chart only a few lines high
  * @property {number} [yMax]
  * @property {(v: number) => string} [fmt]
  * @property {string} [yLabel]
@@ -38,6 +39,7 @@ import { palette } from '../core/colors.js';
  * @property {boolean} [points]
  * @property {Series[]} [right] series on a right axis
  * @property {(v: number) => string} [fmtRight]
+ * @property {boolean} [slots]  points at the centres of as many equal slots as a bar chart of the same width uses, so the two line up
  */
 /**
  * @typedef {Object} HeatSpec
@@ -169,8 +171,9 @@ export function drawBars(ctx, W, H, spec) {
   ctx.textAlign = 'right';
   ctx.lineWidth = 1;
   ctx.beginPath();
-  for (let k = 0; k <= 4; k++) {
-    const v = (yMax * k) / 4;
+  const ticks = spec.ticks || 4;
+  for (let k = 0; k <= ticks; k++) {
+    const v = (yMax * k) / ticks;
     const y = Math.round(top + plotH - (v / yMax) * plotH) + 0.5;
     ctx.moveTo(left, y);
     ctx.lineTo(W - 4, y);
@@ -227,10 +230,10 @@ export function drawLines(ctx, W, H, spec) {
   const yMin = spec.yMin ?? (Number.isFinite(lo) ? Math.min(0, lo) : 0);
   const yMax = spec.yMax ?? (Number.isFinite(hi) ? niceMax(hi) : 1);
   const left = 34, bottom = 18, top = 8;
-  const right = spec.right && spec.right.length ? 34 : 8;
+  const right = spec.right && spec.right.length ? 34 : spec.slots ? 6 : 8;
   const plotW = W - left - right;
   const plotH = H - top - bottom;
-  const X = (/** @type {number} */ i) => left + (n === 1 ? plotW / 2 : (i / (n - 1)) * plotW);
+  const X = (/** @type {number} */ i) => left + (spec.slots ? ((i + 0.5) / n) * plotW : n === 1 ? plotW / 2 : (i / (n - 1)) * plotW);
   const Y = (/** @type {number} */ v) => top + plotH - ((v - yMin) / (yMax - yMin || 1)) * plotH;
   ctx.font = '10px var(--font-mono, monospace)';
   ctx.strokeStyle = pal.grid;

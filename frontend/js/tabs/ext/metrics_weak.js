@@ -11,7 +11,7 @@ import { refusal, count, runLabel } from './metrics_logic.js';
 import { theme } from './metrics_charts.js';
 import { causeLine } from './metrics_why_logic.js';
 import { chip, selectionLine } from './sets_ui.js';
-import { barShare, changeText, clickStep, messagesOf, costScale, costText, detailText, mark, requestOf, summaryText, tabsOf, whyLine, whyOf } from './metrics_weak_logic.js';
+import { barShare, changeText, clickStep, messagesOf, costScale, costText, detailText, mark, noRowsText, requestOf, summaryText, tabsOf, whyLine, whyOf } from './metrics_weak_logic.js';
 
 const ID = 'metrics-weak-style';
 const CSS = `
@@ -103,7 +103,13 @@ export function createWeakPanel(o) {
     if (failed) { card.append(h('div', { class: 'mx-note', role: 'alert' }, h('p', null, failed.message), h('div', { class: 'mx-row' }, failed.steps.slice(0, 2).map((/** @type {any} */ s, /** @type {number} */ i) => h('button', { class: `btn${i ? '' : ' btn-primary'}`, type: 'button', onclick: () => load(true) }, i ? s.label : 'Try again')))));  return; }
     if (!doc) { card.append(h('p', { class: 'wk-sum', role: 'status' }, busy ? 'Looking for the situations that cost the most … a large store takes a minute.' : 'Nothing calculated yet.')); card.append(h('div', { class: 'mx-prog on' })); return; }
     const tabs = tabsOf(doc);
+    if (st.weakTab) { tab = st.weakTab; st.weakTab = ''; }        // another page asked for one list, once (Overview: "Show what got worse")
     if (!tabs.some((t) => t.id === tab)) tab = tabs.length ? tabs[0].id : '';
+    const sets = o.sets();
+    [st.a, st.b].filter(Boolean).forEach((id, i) => {
+      const m = sets.find((x) => x.match_set_id === id);
+      if (m && m.who) card.append(h('p', { class: 'mx-identity' }, i ? 'compared with ' : '', m.who));
+    });
     card.append(h('p', { class: 'wk-sum' }, summaryText(doc), ' ', chip(doc.sensor_set), ' ', selectionLine(doc.sensor_set)));
     for (const n of (doc.sensor_set && doc.sensor_set.notes) || []) card.append(h('p', { class: 'wk-note', role: 'status' }, n));
     for (const m of messagesOf(doc)) card.append(h('p', { class: 'wk-note', role: m.level === 'warning' ? 'alert' : 'status' }, m.text));
@@ -117,7 +123,7 @@ export function createWeakPanel(o) {
 
   /** @param {any[]} rows @param {'misses' | 'false'} kind */
   function list(rows, kind) {
-    if (!rows.length) return h('p', { class: 'wk-sum' }, `No situation has enough ${kind === 'misses' ? 'labels' : 'boxes'} (the minimum is ${doc.settings.min_labels} in ${doc.data.hint_only ? 'any' : doc.settings.min_recordings} recordings) and costs something.`);
+    if (!rows.length) return h('p', { class: 'wk-sum' }, noRowsText(doc, kind));
     const scale = costScale(rows), th = theme();
     const color = (/** @type {number} */ slot) => `--c:${slot < 0 ? UNKNOWN_COLOR[th] : PALETTE[th][slot]}`;
     const head = h('li', { class: 'wk-row wk-colhead', 'aria-hidden': 'true' }, h('span'), h('span', null, 'Situation'), h('span', null, kind === 'misses' ? 'Cost: misses above similar objects' : 'Cost: false boxes above similar boxes'), h('span', null, kind === 'misses' ? 'Why missed' : ''));

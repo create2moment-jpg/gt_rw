@@ -22,7 +22,7 @@ import { compareLines, count, emptyReason, isEmpty, labelOnlyFact, notes, num, r
  * @property {() => void} match match again with the four distances
  * @property {(row: any) => void} open open a recording in the player
  */
-/** @typedef {{doc: any, synthetic: string[], kind: string, by: string, list: string, why: string, run: string, act: Actions, fine?: any, fineNote?: string}} View doc: the module's answer; fine: the answer of `why` for the same selection, when it is there */
+/** @typedef {{doc: any, synthetic: string[], kind: string, by: string, list: string, why: string, run: string, act: Actions, fine?: any, fineNote?: string, who?: string[], names?: string[], roles?: string[]}} View doc: the module's answer; fine: the answer of `why` for the same selection, when it is there; who / names: identity line and name of run A and B (identity.js); roles: what A and B are ("reference", "selected") */
 
 /** @param {string} text @param {() => void} fn */
 const link = (text, fn) => h('button', { class: 'mx-link', type: 'button', onclick: fn }, text);
@@ -36,24 +36,40 @@ const card = (title, sub, ...kids) => h('section', { class: 'mx-card' }, title ?
 /** @param {View} v @returns {HTMLElement[]} */
 export function resultCards(v) {
   const { doc } = v, a = doc.answers[0], boxes = a.counts.fp !== null;
-  if (isEmpty(a)) return [card('', null, truth(v), emptyNote(v))];
-  if (doc.comparison) return /** @type {HTMLElement[]} */ ([card('', null, truth(v), compareTable(v)),
+  if (isEmpty(a)) return [card('', null, who(v), truth(v), emptyNote(v))];
+  if (doc.comparison) return /** @type {HTMLElement[]} */ ([card('', null, who(v), truth(v), compareTable(v)),
     h('div', { class: 'mx-two mx-even' }, whyCard(a, v, 'a'), whyCard(doc.answers[1] || a, v, 'b')), whyFalse(a, v, 'a'), whyFalse(doc.answers[1] || a, v, 'b'), changes(v), relaxCard(v, boxes), groupsCard(a, v, boxes)].filter(Boolean));
-  const top = card('', null, truth(v), tiles(a, v), edge(a, v));
+  const top = card('', null, who(v), truth(v), tiles(a, v), edge(a, v));
   if (doc.partial) return /** @type {HTMLElement[]} */ ([top, relaxCard(v, boxes)].filter(Boolean));
   return /** @type {HTMLElement[]} */ ([top, relaxCard(v, boxes), h('div', { class: 'mx-two' }, whyCard(a, v), errorsCard(a)), whyFalse(a, v), groupsCard(a, v, boxes)].filter(Boolean));
 }
 
-/** What was counted, in one line. @param {View} v */
-function truth(v) {
+/** The line of what was counted and the five numbers, as the Overview shows them too: the page says the matching rule in its own identity line. @param {View} v */
+export function headline(v) {
+  const a = v.doc.answers[0];
+  return isEmpty(a) ? [truth(v, false), emptyNote(v)] : [truth(v, false), tiles(a, v)];
+}
+
+/** Two runs side by side, for a page that shows the comparison outside this view. @param {View} v */
+export function comparisonTable(v) {
+  return compareTable(v);
+}
+
+/** Which model the numbers are of; a second line for the one compared with. @param {View} v */
+function who(v) {
+  return (v.who || []).filter(Boolean).map((text, i) => h('p', { class: 'mx-identity' }, i ? 'compared with ' : '', text));
+}
+
+/** What was counted, in one line. @param {View} v @param {boolean} [rule] say the matching rule and the label kind */
+function truth(v, rule = true) {
   const { doc } = v, a = doc.answers[0], op = doc.operating_point, share = unknownShare(a), classes = Object.entries(op.score_by_class || {});
   return h('div', { class: 'mx-truth' },
-    h('span', null, op.any_class ? 'any class' : 'same class', ' within ', h('b', null, `${op.distance_m} m`)),
-    h('span', { title: classes.map(([k, x]) => `${k}: ${x}`).join('\n') || null }, 'score ', h('b', null, `≥ ${num(op.score_limit)}`), op.score_given ? '' : classes.length ? ' (own limits per class)' : ' (release limit)'),
+    rule ? h('span', null, op.any_class ? 'any class' : 'same class', ' within ', h('b', null, `${op.distance_m} m`)) : null,
+    rule ? h('span', { title: classes.map(([k, x]) => `${k}: ${x}`).join('\n') || null }, 'score ', h('b', null, `≥ ${num(op.score_limit)}`), op.score_given ? '' : classes.length ? ' (own limits per class)' : ' (release limit)') : null,
     h('span', null, h('b', null, count(a.counts.labels, 'object')), ` in ${count(a.counts.recordings, 'recording')}`),
     h('span', { title: 'Objects for which the store cannot say whether they belong to the selection. They are in no number, only in the ranges.' },
       share > 0 ? [h('b', null, `${Math.round(100 * share) || '< 1'} %`), ` unknown (${a.unknown.labels} more)`] : 'nothing unknown'),
-    v.kind ? h('span', null, `${v.kind === 'auto' ? 'automatic' : v.kind} labels`) : null,
+    rule && v.kind ? h('span', null, `${v.kind === 'auto' ? 'automatic' : v.kind} labels`) : null,
     chip(doc.sensor_set), selectionLine(doc.sensor_set),
     ...(((doc.sensor_set && doc.sensor_set.notes) || []).map((/** @type {string} */ n) => h('span', { class: 'dim st-setnote' }, noDot(n)))),
     v.synthetic.length ? h('span', null, h('span', { class: 'badge badge-warn', title: `${v.synthetic.join(' and ')}: made from the labels plus noise, not by a model. The numbers show how this page behaves, not how good a model is.` }, 'synthetic boxes')) : null);
@@ -205,9 +221,10 @@ function compareTable(v) {
     only ? `Precision is not defined: a false box has no ${only}.` : '',
     few ? `No interval: it needs ${iv.needed || 20} recordings, here are ${iv.recordings || 0}. Do not read small differences as an improvement.` : 'An interval that contains 0 is no proven difference.',
     rows[1] ? '"Equal false boxes" moves the score limit of B until it has no more false boxes than A over everything, so a model that only scores higher gains nothing.' : ''];
-  return h('div', null, h('p', { class: 'mx-names' }, '○ A ', h('b', null, ra.run_name), h('span', null, '● B '), h('b', null, rb.run_name), h('small', null, 'the better value is bold')),
+  const side = (/** @type {number} */ i) => `${'AB'[i]}${v.roles ? ` · ${v.roles[i]}` : ''}`;
+  return h('div', null, h('p', { class: 'mx-names' }, `○ ${side(0)} `, h('b', null, (v.names && v.names[0]) || ra.run_name), h('span', null, `● ${side(1)} `), h('b', null, (v.names && v.names[1]) || rb.run_name), h('small', null, 'the better value is bold')),
     h('div', { class: 'mx-scroll', style: 'max-height:none' }, h('table', { class: 'mx-tbl' },
-    h('thead', null, h('tr', null, h('th', null, ''), right('A'), right('B'), right('B − A'), h('th', null, '0 to 1'), few ? null : h('th', null, '95 % interval of B − A'))),
+    h('thead', null, h('tr', null, h('th', null, ''), right(side(0)), right(side(1)), right('B − A'), h('th', null, '0 to 1'), few ? null : h('th', null, '95 % interval of B − A'))),
     h('tbody', null, block(rows[0], cmp, 'Same score limit'), rows[1] ? block(rows[1], null, `Equal false boxes (B from score ${num(rows[1].b_limit)})`) : null))),
   h('p', { class: 'mx-foot' }, foot.filter(Boolean).join(' ')));
 }

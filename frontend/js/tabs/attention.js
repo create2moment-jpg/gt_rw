@@ -11,7 +11,7 @@ import { createChart } from '../components/charts.js';
 import { card, empty, segmented } from '../components/ui.js';
 import { frameBevItems, pickTooltip } from '../components/scene.js';
 import { attentionCard } from '../components/evidence.js';
-import { watchFrame, stateOverlay, applyPick } from './_shared.js';
+import { watchFrame, stateOverlay, nextEmpty, applyPick } from './_shared.js';
 import { tabGate } from './registry.js';
 
 /** @typedef {import('./registry.js').AppContext} AppContext */
@@ -48,7 +48,7 @@ export function mount(root, ctx) {
     h('div', { class: 'att-top' }, h('div', { class: 'panel att-bev' }, bevHost), h('div', { class: 'panel att-side' }, side)),
     h('div', { class: 'att-bottom' }, bottom));
   root.append(h('div', { class: 'tab attention' }, toolbar, body));
-  const overlay = stateOverlay(body, () => watcher.reload());
+  const overlay = stateOverlay(body, () => watcher.reload(), () => nextEmpty(ctx, 'capture'));
   const bev = new BevCanvas(bevHost, {
     onPick: (p) => applyPick(ctx, bundle, p), tooltip: (p) => (bundle ? pickTooltip(bundle, p) : null),
     onViewChange: (v) => { ts.view = v; },

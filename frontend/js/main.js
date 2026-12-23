@@ -4,6 +4,7 @@
  * transport / layer / thresholds), left navigation, lazily mounted tabs, right inspector, bottom
  * frame timeline, keyboard shortcuts, playback and selection-follow on frame change.
  */
+import { emptyRunsPatch } from './core/nav_valid.js';
 import { developerMode, DEVELOPER_KEY } from './core/mode.js';
 import { h, clear, debounce, isAbortError, copyText } from './core/util.js';
 import { createStore } from './core/store.js';
@@ -20,7 +21,7 @@ import { invalidatePalette, palette } from './core/colors.js';
 import { installShortcuts } from './core/keyboard.js';
 import { createClientFromLocation } from './api/client.js';
 import { DataService } from './api/data.js';
-import { TABS, TAB_IDS, DEFAULT_TAB, tabDef, navSections, tabGate } from './tabs/registry.js';
+import { TABS, TAB_IDS, DEFAULT_TAB, tabDef, navSections, tabGate, usesFrames } from './tabs/registry.js';
 import { probeTabs } from './tabs/probe.js';
 import { CTX_API_VERSION, applyPlugins, offCard, offPlugin, routableTabs } from './tabs/plugins.js';
 import { mountInspector } from './components/Inspector.js';
@@ -59,8 +60,9 @@ function resolveTheme(pref) {
   try { return matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'; } catch { return 'dark'; }
 }
 
-/** W25 appearance.*: density on <html>, emoji labels. */
+/** W25 appearance.*: density on <html>, emoji labels; developer mode also shows the technical chips (css/layout.css). */
 function applyAppearance() {
+  document.documentElement.toggleAttribute('data-developer', developerMode());
   setEgoOptions({ style: String(settings.get('appearance.ego_style', 'car')), dims: settings.get('appearance.ego_dims', []), origin: String(settings.get('appearance.ego_origin', 'rear_axle')) });
   document.documentElement.dataset.density = String(settings.get('appearance.density', 'normal'));
   setEmoji(settings.get('appearance.emoji', 'off') === 'on');
@@ -210,7 +212,7 @@ async function boot() {
   const cfgChip = h('span', { class: 'cfg-chip needs-model', title: 'config_name · task_id of run A' }, '');
   const modeBadge = client.mode === 'mock' ? badge('MOCK', 'warn', 'Synthetic data generated in the browser') : badge('API', 'tp', `Backend ${client.base || location.origin} ${client.health && client.health.version ? 'v' + client.health.version : ''}`);
   const themeBtn = h('button', { class: 'btn btn-icon', title: 'Toggle theme (t)', 'aria-label': 'Toggle theme' }, '◐');
-  const camDockBtn = h('button', { class: 'btn btn-icon', title: 'Camera dock: FC1 image of the current frame on every tab (c)', 'aria-label': 'Toggle camera dock' }, '📷');
+  const camDockBtn = h('button', { class: 'btn btn-icon needs-frames', title: 'Camera dock: FC1 image of the current frame on every tab (c)', 'aria-label': 'Toggle camera dock' }, '📷');
   const reloadBtn = h('button', { class: 'btn btn-icon', title: 'Reload data: scan the runs again and reload the current view (Shift+R). The backend keeps running; the selected run, sequence and frame stay.', 'aria-label': 'Reload data', 'data-role': 'reload-data', onclick: () => { reloadAll(); } }, '⟳');
   const helpBtn = h('button', { class: 'btn btn-icon', title: 'Keyboard shortcuts (?)', 'aria-label': 'Keyboard shortcuts' }, '?');
   const healthSlot = h('span', { class: 'health-slot' });
@@ -235,19 +237,20 @@ async function boot() {
 
   // the version of the running server, always in sight: a screenshot then says which state it shows (owner request 2026-12-23)
   const code = client.health && client.health.code, version = (code && code.running_version) || '';
+  const runField = h('label', { class: 'field run-field' }, h('span', { class: 'fb-label' }, 'run'), runSel);
   topbar.append(
     h('div', { class: 'brand', title: `GT Observability Workbench${version ? ` ${version} (${code.running_commit})` : ''}` }, h('span', { class: 'brand-mark' }, 'GT'), h('span', { class: 'brand-name' }, single ? tabDef(single).label : 'Observability Workbench'), version ? h('span', { class: 'brand-ver' }, version) : null),
     healthSlot,
-    h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'run'), runSel),
+    runField,
     cfgChip,
-    h('label', { class: 'field needs-model' }, h('span', { class: 'fb-label' }, 'B'), runBSel),
-    h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'seq'), seqSel),
-    h('span', { class: 'seq-nav' },
+    h('label', { class: 'field needs-model needs-frames' }, h('span', { class: 'fb-label' }, 'B'), runBSel),
+    h('label', { class: 'field needs-frames' }, h('span', { class: 'fb-label' }, 'seq'), seqSel),
+    h('span', { class: 'seq-nav needs-frames' },
       btn('‹', 'Previous sequence', () => stepSeq(-1)),
       btn('›', 'Next sequence', () => stepSeq(1)),
       btn('🎲', 'Random sequence (another scene each click)', () => stepSeq(0)),
       seqCopyBtn, shaCopyBtn),
-    h('div', { class: 'transport' },
+    h('div', { class: 'transport needs-frames' },
       btn('⏮', 'First frame (Home)', () => stepTo('first')),
       btn('◀', 'Previous frame (←)', () => step(-1)),
       playBtn,
@@ -255,9 +258,9 @@ async function boot() {
       btn('▶▏', 'Next frame (→)', () => step(1)),
       btn('⏭', 'Last frame (End)', () => stepTo('last')),
       slider, frameInput, frameInfo, playInfo),
-    h('label', { class: 'field needs-model' }, h('span', { class: 'fb-label' }, 'layer'), layerSeg),
-    h('label', { class: 'field needs-model' }, h('span', { class: 'fb-label' }, 'score≥'), scoreInput),
-    h('label', { class: 'field needs-model' }, h('span', { class: 'fb-label' }, 'dist<'), distInput),
+    h('label', { class: 'field needs-model needs-frames' }, h('span', { class: 'fb-label' }, 'layer'), layerSeg),
+    h('label', { class: 'field needs-model needs-frames' }, h('span', { class: 'fb-label' }, 'score≥'), scoreInput),
+    h('label', { class: 'field needs-model needs-frames' }, h('span', { class: 'fb-label' }, 'dist<'), distInput),
     h('span', { class: 'spacer' }),
   );
   if (layoutMgr) { try { topbar.append(layoutMgr.switcher()); } catch (err) { console.error('layout switcher failed', err); } }
@@ -279,6 +282,12 @@ async function boot() {
 
   /** @type {any[]} */
   let runs = [];
+  let runsListed = false;      // the list was read at least once: only then does "empty" say that a remembered run is gone
+  /** Hide the frame controls on a tab without a frame, and everywhere while there is no capture (css/layout.css, data-no-frames). */
+  const syncFrames = () => {
+    document.documentElement.toggleAttribute('data-no-frames', !usesFrames(store.getState().tab) || runs.length === 0);
+    runField.hidden = runs.length === 0;
+  };
   /** @type {any} */
   let manifest = null;
   let runBDefaulted = false;
@@ -432,7 +441,11 @@ async function boot() {
   // ---------------- runs / manifest validation ----------------
   const ensureValid = async () => {
     const s = store.getState();
-    if (!runs.length) return;
+    if (!runs.length) {
+      const gone = emptyRunsPatch(s, runsListed);
+      if (gone) { manifest = null; store.set(gone); updateTopbar(); }
+      return;
+    }
     const valid = runs.filter((r) => !r.error);
     if (!s.run || !valid.some((r) => r.run_id === s.run)) {
       if (valid.length) store.set({ run: valid[0].run_id });
@@ -487,6 +500,7 @@ async function boot() {
   try {
     runs = await client.runs();
     if (!Array.isArray(runs)) runs = [];
+    else runsListed = true;
   } catch (err) {
     runs = [];
     clear(workspace);
@@ -506,24 +520,36 @@ async function boot() {
   try { navClosed = new Set(JSON.parse(localStorage.getItem(NAV_CLOSED_KEY) || '[]')); } catch { /* private window etc. */ }
   const saveNavClosed = () => { try { localStorage.setItem(NAV_CLOSED_KEY, JSON.stringify([...navClosed])); } catch { /* optional */ } };
   const keyHint = (/** @type {string} */ k) => (k ? ` (${k})` : '');
-  for (const { section, tabs } of navSections()) {
-    const box = h('div', { class: `nav-sec${section.bottom ? ' nav-sec-bottom' : ''}`, dataset: { sec: section.id } });
-    const head = h('button', {
-      class: 'nav-sec-head', 'aria-expanded': 'true', title: `${section.label}: show / hide`,
-      onclick: () => {
-        if (navClosed.has(section.id)) navClosed.delete(section.id); else navClosed.add(section.id);
-        saveNavClosed();
-        updateNav();
-      },
-    }, h('span', { class: 'nav-sec-emoji', 'aria-hidden': 'true' }, section.emoji), h('span', { class: 'nav-sec-label' }, section.label),
-    h('span', { class: 'nav-sec-chev', 'aria-hidden': 'true' }, '›'));
-    const items = h('div', { class: 'nav-sec-items', role: 'group', 'aria-label': section.label },
-      tabs.map((t) => h('button', { class: 'nav-btn', dataset: { tab: t.id }, title: `${t.title}${keyHint(t.key)}`, onclick: () => store.set({ tab: t.id }) },
-        h('span', { class: 'nav-ico', 'aria-hidden': 'true' }), h('span', { class: 'nav-label' }, t.label),
-        t.key ? h('kbd', { class: 'nav-key' }, t.key) : null)));
-    box.append(head, items);
-    nav.append(box);
-  }
+  // "More tools" (user mode) starts closed; opening it is remembered
+  const NAV_MORE_KEY = 'gtwb.nav.more';
+  let moreOpen = false;
+  try { moreOpen = localStorage.getItem(NAV_MORE_KEY) === 'open'; } catch { /* private window etc. */ }
+  const isClosed = (/** @type {string} */ id) => (id === 'more' ? !moreOpen : navClosed.has(id));
+  const toggleSection = (/** @type {string} */ id) => {
+    if (id === 'more') { moreOpen = !moreOpen; try { localStorage.setItem(NAV_MORE_KEY, moreOpen ? 'open' : 'closed'); } catch { /* optional */ } } else {
+      if (navClosed.has(id)) navClosed.delete(id); else navClosed.add(id);
+      saveNavClosed();
+    }
+    updateNav();
+  };
+  /** One button per tab, made once: moving it keeps what probes and layouts put on it. @type {Map<string, HTMLElement>} */
+  const navButtons = new Map(navSections(true).flatMap((g) => g.tabs).map((t, i) => [t.id,
+    h('button', { class: 'nav-btn', dataset: { tab: t.id, navI: String(i) }, title: `${t.title}${keyHint(t.key)}`, onclick: () => store.set({ tab: t.id }) },
+      h('span', { class: 'nav-ico', 'aria-hidden': 'true' }), h('span', { class: 'nav-label' }, t.label),
+      t.key ? h('kbd', { class: 'nav-key' }, t.key) : null)]));
+  /** Sections for the mode. A layout that lists its own tabs has made the choice already: no "More tools" then. */
+  const arrangeNav = () => {
+    const own = layoutMgr && Array.isArray(layoutMgr.active()?.tabs);
+    const boxes = navSections(developerMode() || !!own).map(({ section, tabs }) => {
+      const head = h('button', { class: 'nav-sec-head', 'aria-expanded': 'true', title: `${section.label}: show / hide`, onclick: () => toggleSection(section.id) },
+        h('span', { class: 'nav-sec-emoji', 'aria-hidden': 'true' }, section.emoji), h('span', { class: 'nav-sec-label' }, section.label),
+        h('span', { class: 'nav-sec-chev', 'aria-hidden': 'true' }, '›'));
+      const items = h('div', { class: 'nav-sec-items', role: 'group', 'aria-label': section.label }, tabs.map((t) => navButtons.get(t.id)));
+      return h('div', { class: `nav-sec${section.bottom ? ' nav-sec-bottom' : ''}`, dataset: { sec: section.id } }, head, items);
+    });
+    nav.replaceChildren(...boxes);
+  };
+  arrangeNav();
   // Optional add-ons (TabDef.probe): hidden until the backend says they are available (tabs/probe.js)
   probeTabs(nav, TABS, client).then((shown) => {
     // a layout's start tab that an add-on probe found unavailable: open the first usable tab of the layout instead
@@ -562,20 +588,28 @@ async function boot() {
     for (const box of Array.from(nav.querySelectorAll('.nav-sec'))) {
       const el = /** @type {HTMLElement} */ (box);
       const holdsOpenTab = Boolean(el.querySelector(`.nav-btn[data-tab="${CSS.escape(s.tab)}"]`));
-      const closed = navClosed.has(el.dataset.sec || '') && !holdsOpenTab;
+      const closed = isClosed(el.dataset.sec || '') && !holdsOpenTab;
       el.classList.toggle('closed', closed);
       el.querySelector('.nav-sec-head')?.setAttribute('aria-expanded', closed ? 'false' : 'true');
     }
+    syncFrames();
     document.title = `${offPlugin(s.tab) ? 'Switched off' : tabLabel(p, s.tab, tabDef(s.tab).label)} · Workbench`;
   };
   refreshNav = updateNav;
   store.subscribe(() => updateNav(), (s) => [s.run]);
+  const rearrangeNav = () => {
+    arrangeNav();
+    if (layoutMgr) { try { layoutMgr.applyNav(); } catch (err) { console.error('layouts: sidebar not adapted', err); } }
+    updateNav();
+  };
+  settings.on(DEVELOPER_KEY, () => rearrangeNav());
   /** @type {{id: string, inst: import('./tabs/registry.js').TabInstance} | null} */
   let current = null;
   let token = 0;
   /** @param {string} id */
   const showTab = async (id) => {
     const my = ++token;
+    syncFrames();
     if (current) {
       try { current.inst.unmount(); } catch (e) { console.error(e); }
       current = null;
@@ -607,7 +641,7 @@ async function boot() {
     updateNav();
   };
   store.subscribe(() => showTab(store.getState().tab), (s) => [s.tab]);
-  if (layoutMgr) layoutMgr.onSwitch(() => showTab(store.getState().tab));   // open tabs rebuild their panels and splits from the new layout
+  if (layoutMgr) layoutMgr.onSwitch(() => { rearrangeNav(); showTab(store.getState().tab); });   // open tabs rebuild their panels and splits from the new layout
   updateNav();
   showTab(store.getState().tab);
 
@@ -902,12 +936,14 @@ async function boot() {
     const fresh = !!(e && e.fresh);
     try {
       const r = fresh ? await reloadData({ client, data, frameBuffer }) : await client.runs({ cache: false });
-      if (Array.isArray(r)) runs = r;
+      if (Array.isArray(r)) { runs = r; runsListed = true; }
     } catch (err) {
       if (e && e.run) bus.emit('toast', { kind: 'error', message: `Cannot open ${e.run}: ${/** @type {any} */ (err).message || err}` });
       return;
     }
     if (fresh) profiles.clear();
+    if (!runs.length) await ensureValid();
+    syncFrames();
     updateTopbar();
     const row = e && e.run ? runs.find((x) => x.run_id === e.run) : null;
     if (row && !row.error) {
@@ -926,8 +962,10 @@ async function boot() {
     reloadBtn.setAttribute('disabled', '');
     try {
       runs = await reloadData({ client, data, frameBuffer });
+      runsListed = true;
       profiles.clear();
       await ensureValid();
+      syncFrames();
       updateTopbar();
       refreshNav();
       learnProfile(store.getState().run);

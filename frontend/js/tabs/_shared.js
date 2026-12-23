@@ -9,6 +9,9 @@ import { DET_STATUSES, GT_STATUSES } from '../core/filters.js';
 import { palette, statusColor, classColor } from '../core/colors.js';
 import { loading, empty, errorBox, chips, segmented, badge, slotKindBadge } from '../components/ui.js';
 import { groupOfSlot, groupRangeText, slotTypeOptions } from '../core/profile.js';
+import { developerMode } from '../core/mode.js';
+import { openCommand } from './ext/open_command.js';
+import { openPaths } from './settings_paths_logic.js';
 
 /** @typedef {import('./registry.js').AppContext} AppContext */
 /** @typedef {import('../api/data.js').FrameBundle} FrameBundle */
@@ -66,13 +69,36 @@ export function watchFrame(ctx, onLoad, opts = {}) {
   };
 }
 
+export const EVIDENCE_COMMAND = 'py -3.13 -I -B backend\\gtdebug_backend\\evidence\\__main__.py materialize --runs <run ids> --dataset-version <id>';
+
+/**
+ * An empty page that leads on: what is missing, what it is, and the button to the page that makes it. No command line in user mode.
+ * @param {AppContext} ctx @param {'capture' | 'playback' | 'second-capture' | 'evidence'} what
+ */
+export function nextEmpty(ctx, what) {
+  const go = (/** @type {string} */ text, /** @type {() => void} */ fn, primary = true) => h('button', { class: `btn${primary ? ' btn-primary' : ''}`, type: 'button', onclick: fn }, text);
+  const evaluate = () => go('Evaluate a checkpoint', () => openCommand(ctx, 'eval_capture'));
+  const [title, hint, extra] = {
+    capture: ['No capture yet', 'A capture is a deep recording of one model on a few sequences.', [evaluate()]],
+    playback: ['Nothing to play yet', 'Set the folder of the original data, or build scene facts.',
+      [go('Set the folders', () => openPaths(ctx)), go('Build scene facts', () => openCommand(ctx, 'scene_facts'), false)]],
+    'second-capture': ['Choose a second capture', 'Compare shows two captures on the same frame.', [evaluate()]],
+    evidence: ['No evidence dataset yet', 'It is made from captures.',
+      developerMode() ? [h('details', { class: 'next-empty-cli' }, h('summary', null, 'Terminal command'), h('code', null, EVIDENCE_COMMAND))] : []],
+  }[what];
+  const el = empty(/** @type {string} */ (title), /** @type {string} */ (hint));
+  if (/** @type {any[]} */ (extra).length) el.append(h('div', { class: 'next-empty-actions' }, extra));
+  return el;
+}
+
 /**
  * Overlay element that renders loading / empty / error states over a tab body while keeping
  * stale content visible during quick frame changes.
  * @param {HTMLElement} host positioned container
  * @param {() => void} [retry]
+ * @param {() => HTMLElement} [emptyNode] what is shown when there is no run or sequence; the tabs pass nextEmpty
  */
-export function stateOverlay(host, retry) {
+export function stateOverlay(host, retry, emptyNode = () => empty('No run / sequence selected', 'Pick a run at the top.')) {
   const el = h('div', { class: 'overlay', hidden: true });
   host.appendChild(el);
   /** @type {any} */ let timer = null;
@@ -100,7 +126,7 @@ export function stateOverlay(host, retry) {
       }
       hasContent = false;
       clear(el);
-      el.append(st === 'empty' ? empty('No run / sequence selected', 'Pick a run in the top bar (or open with ?mock=1).') : errorBox(err, retry));
+      el.append(st === 'empty' ? emptyNode() : errorBox(err, retry));
       el.hidden = false;
     },
   };

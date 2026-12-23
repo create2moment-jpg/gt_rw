@@ -364,9 +364,27 @@ export async function register(base) {
         expect(f.host.textContent).toContain('Dataset version');
       } finally { f.done(); if (before === null) localStorage.removeItem('gtwb.cohorts.source'); else localStorage.setItem('gtwb.cohorts.source', before); }
     });
-    it('the choice is remembered and the other view is taken down', async () => {
+    it('nothing chosen yet and a matched model in the store: the sensor state opens, and that is not remembered as a choice', async () => {
       const before = localStorage.getItem('gtwb.cohorts.source');
       localStorage.removeItem('gtwb.cohorts.source');
+      const f = page({});
+      try {
+        await until(() => f.big().length);
+        expect(localStorage.getItem('gtwb.cohorts.source')).toBeNull();
+      } finally { f.done(); if (before === null) localStorage.removeItem('gtwb.cohorts.source'); else localStorage.setItem('gtwb.cohorts.source', before); }
+    });
+    it('the evidence store without a dataset says what it is made from', async () => {
+      const before = localStorage.getItem('gtwb.cohorts.source');
+      localStorage.setItem('gtwb.cohorts.source', 'evidence');
+      const f = view({ status: 404, make: (/** @type {HTMLElement} */ host, /** @type {any} */ ctx) => { ctx.client = { base: '', mode: 'api', _send: async () => ({ datasets: [] }) }; return tab.mount(host, ctx); } });
+      try {
+        await until(() => (f.host.textContent || '').includes('No evidence dataset yet'));
+        expect(f.host.textContent).toContain('It is made from captures.');
+      } finally { f.done(); if (before === null) localStorage.removeItem('gtwb.cohorts.source'); else localStorage.setItem('gtwb.cohorts.source', before); }
+    });
+    it('the choice is remembered and the other view is taken down', async () => {
+      const before = localStorage.getItem('gtwb.cohorts.source');
+      localStorage.setItem('gtwb.cohorts.source', 'evidence');
       const f = page({});
       try {
         await until(() => !(/** @type {HTMLElement} */ (f.host.querySelector('.coh-source')).hidden));

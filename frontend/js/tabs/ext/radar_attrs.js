@@ -14,6 +14,7 @@ import { createChart } from '../../components/charts.js';
 import { DataTable } from '../../components/DataTable.js';
 import { ScatterPlot } from '../../components/ext/ScatterPlot.js';
 import { RadarAttrsApi } from './radar_attrs_api.js';
+import { nextEmpty } from '../_shared.js';
 import {
   DEBUG_LABEL, DEFAULT_VIEWS, HYPOTHESIS_LABEL, binRows, distAttrs, distSpec, fmt, groupOptions, candidateLines, noteItems, parseSelection, pct,
   featureTitle, playerPatch, pointsQuery, presetRows, rankingMarkdown, rankingRows, scatterData, summaryBody, summaryKey, trackNames, trackSpec,
@@ -242,7 +243,7 @@ export function mount(root, ctx) {
   function render() {
     destroyLive();
     clear(main);
-    if (!run()) { main.append(empty('No run selected', 'Choose a run in the header.')); return; }
+    if (!run()) { main.append(nextEmpty(ctx, 'capture')); return; }
     if (cat && !cat.sensors.length) { main.append(empty('No radar sensor', 'This run has no radar point sensor to analyse.')); return; }
     if (!doc) return;
     const views = /** @type {Record<string, () => Node>} */ ({ ranking: rankingView, dist: distView, scatter: scatterView, presets: presetView, track: trackView });

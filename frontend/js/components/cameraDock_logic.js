@@ -98,7 +98,7 @@ export function chooseCamera(cameras, preferred) {
 
 /**
  * Whether the dock is on screen.
- * @param {{enabled: boolean, tab: string, run: string | null, seq: string | null, maximized?: boolean, covered?: boolean}} s  covered: a camera gadget of the tab's rail shows the image
+ * @param {{enabled: boolean, tab: string, run: string | null, seq: string | null, maximized?: boolean, covered?: boolean, noFrames?: boolean}} s  covered: a camera gadget of the tab's rail shows the image; noFrames: the shell shows no frame here (registry TabDef.frames)
  * @returns {{show: boolean, reason: 'off' | 'no-run' | 'own-camera' | 'covered' | 'no-frame' | 'maximized' | 'ok'}}
  */
 export function dockVisibility(s) {
@@ -106,7 +106,7 @@ export function dockVisibility(s) {
   if (!s.run || !s.seq) return { show: false, reason: 'no-run' };
   if (OWN_CAMERA_TABS.includes(s.tab)) return { show: false, reason: 'own-camera' };
   if (s.covered) return { show: false, reason: 'covered' };
-  if (NO_FRAME_TABS.includes(s.tab)) return { show: false, reason: 'no-frame' };
+  if (s.noFrames || NO_FRAME_TABS.includes(s.tab)) return { show: false, reason: 'no-frame' };
   if (s.maximized) return { show: false, reason: 'maximized' };
   return { show: true, reason: 'ok' };
 }

@@ -1,0 +1,39 @@
+// @ts-check
+/** Overview: where a click leads. The other pages are told through their remembered state, as the next-step bar of Run Control does. */
+import { toast } from '../components/ui.js';
+import { worstSequence } from './overview_logic.js';
+import { forKind, refusal } from './ext/metrics_logic.js';
+import { showRecording } from './ext/scene_facts_open.js';
+import { SensorStateApi } from './ext/sensor_state_api.js';
+import { isAbortError } from '../core/util.js';
+
+/** @typedef {import('./registry.js').AppContext} AppContext */
+
+/**
+ * The weak spots or the query view of a model in "Weak spots & queries".
+ * @param {AppContext} ctx @param {{a: string, b?: string | null, mode: 'weak' | 'query', kind?: string, text?: string, list?: string, why?: string,
+ *   run?: 'a' | 'b', weakTab?: string}} o why: one reason of the misses; run: whose list, of two
+ */
+export function openCohorts(ctx, { a, b = null, mode, kind = '', text = '', list = '', why = '', run = 'a', weakTab = '' }) {
+  const tab = ctx.tabState('cohorts');
+  tab.source = 'sensor_state';
+  tab.metrics = { ...(tab.metrics || {}), a, b: b || '', mode, weakTab, text, name: '', list, why, run: b ? run : 'a', page: 0, score: null, distance: 2, any: false, kind, set: '' };
+  ctx.navigate('cohorts');
+}
+
+/**
+ * The player on the recording in which this model misses the most. Asked only on the click.
+ * @param {AppContext} ctx @param {string} model match set id @param {string} [kind] label kind shown @param {string} [client] @param {AbortSignal} [signal]
+ */
+export async function openWorstSequence(ctx, model, kind = '', client = 'overview_worst', signal = undefined) {
+  const api = new SensorStateApi(ctx.client.base || '');
+  try {
+    const got = await api.post('metrics/run', { text: '', runs: [model], score: null, distance: 2, any_class: false, by: 'recording_key', label_kind: '', sensor_set: '', client }, signal);
+    const doc = forKind(got.answer, kind);
+    const key = worstSequence(doc && doc.answers && doc.answers[0]);
+    if (!key) { toast('No sequence has a missed object.', 'info'); return; }
+    await showRecording(ctx, key, api);
+  } catch (err) {
+    if (!isAbortError(err)) toast(refusal(/** @type {any} */ (err), '').message, 'error');
+  }
+}

@@ -95,7 +95,7 @@ export class LayoutManager {
   /** @param {HTMLElement} nav */
   attachNav(nav) {
     this.nav = nav;
-    Array.from(nav.querySelectorAll('.nav-btn')).forEach((b, i) => { /** @type {HTMLElement} */ (b).dataset.navI = String(i); });
+    Array.from(nav.querySelectorAll('.nav-btn')).forEach((b, i) => { const el = /** @type {HTMLElement} */ (b); if (!el.dataset.navI) el.dataset.navI = String(i); });
     this.applyNav();
   }
 

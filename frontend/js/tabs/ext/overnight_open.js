@@ -47,7 +47,7 @@ export function createNightNext(ctx, host, api = new SensorStateApi(ctx.client.b
       const can = host.canStart();
       return [
         ...next.steps.flatMap(({ step, label }, i) => (step === 'results'
-          ? [h('button', { type: 'button', class: 'btn btn-primary', title: 'Opens the situations that cost this model the most, in Query & Cohorts', onclick: () => open(/** @type {NightUse} */ (next.open)) }, label),
+          ? [h('button', { type: 'button', class: 'btn btn-primary', title: 'Opens the situations that cost this model the most, in Weak spots & queries', onclick: () => open(/** @type {NightUse} */ (next.open)) }, label),
             reportOf(run, /** @type {NightUse} */ (next.open))]
           : h('button', { type: 'button', class: `btn ${i ? '' : 'btn-primary'}`, disabled: !can.ok, title: can.ok ? TITLES[step] : can.why,
             onclick: () => once(() => host.night(run, step === 'continue' ? next.mode : step)) }, label))),
@@ -67,7 +67,7 @@ async function findResults(use, api) {
   if (!st.store || st.store.state !== 'ok') throw new Error((st.store && st.store.message) || 'the store cannot be read');
   const have = await api.get('metrics', undefined, never);
   const set = matchSetOf(have.match_sets, use.runs, use.ids);
-  if (!set) throw new Error(`the store ${use.store} has no matched results of the run '${use.runs.join("', '")}'${have.match_sets.length ? `, only of '${[...new Set(have.match_sets.map((/** @type {any} */ m) => m.run_name))].join("', '")}'. Open Query & Cohorts to see them` : ''}`);
+  if (!set) throw new Error(`the store ${use.store} has no matched results of the run '${use.runs.join("', '")}'${have.match_sets.length ? `, only of '${[...new Set(have.match_sets.map((/** @type {any} */ m) => m.run_name))].join("', '")}'. Open Weak spots & queries to see them` : ''}`);
   return set;
 }
 

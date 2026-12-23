@@ -15,7 +15,7 @@ import { card, empty, errorBox, loading, badge, kv, simpleTable, toast } from '.
 import { BevCanvas } from '../../components/BevCanvas.js';
 import { createChart } from '../../components/charts.js';
 import { className, frameList } from '../../core/frameIndex.js';
-import { watchFrame, stateOverlay, applyPick } from '../_shared.js';
+import { watchFrame, stateOverlay, nextEmpty, applyPick } from '../_shared.js';
 import { LiveApi } from './whatif_api.js';
 import * as W from './whatif_logic.js';
 
@@ -65,7 +65,7 @@ export function mount(root, ctx) {
   const right = h('div', { class: 'wi-right' });
   const body = h('div', { class: 'tab-body tab-scroll' }, h('div', { class: 'wi-grid' }, left, right));
   root.append(h('div', { class: 'tab whatif' }, toolbar, body));
-  const overlay = stateOverlay(body, () => watcher.reload());
+  const overlay = stateOverlay(body, () => watcher.reload(), () => nextEmpty(ctx, 'capture'));
   const bevHost = h('div', { class: 'wi-bev' });
   bev = new BevCanvas(bevHost, {
     ariaLabel: 'What-if BEV: baseline (dashed) vs intervened boxes',

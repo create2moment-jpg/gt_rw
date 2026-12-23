@@ -11,7 +11,7 @@ import { card, empty, segmented, badge, noteBadge } from '../components/ui.js';
 import { noteFor, perPoint, reducePoints, samplingPoints } from '../core/profile.js';
 import { createChart } from '../components/charts.js';
 import { samplingCard, sensorContributionCard, decoderEvolutionCard } from '../components/evidence.js';
-import { watchFrame, stateOverlay, applyPick, slotBadge } from './_shared.js';
+import { watchFrame, stateOverlay, nextEmpty, applyPick, slotBadge } from './_shared.js';
 import { patchPanelCard, patchesRelevant } from './ext/patches.js';
 
 /** @typedef {import('./registry.js').AppContext} AppContext */
@@ -44,7 +44,7 @@ export function mount(root, ctx) {
   const content = h('div', { class: 'micro-grid' });
   const body = h('div', { class: 'tab-body tab-scroll' }, content);
   root.append(h('div', { class: 'tab microscope' }, toolbar, body));
-  const overlay = stateOverlay(body, () => watcher.reload());
+  const overlay = stateOverlay(body, () => watcher.reload(), () => nextEmpty(ctx, 'capture'));
 
   const renderToolbar = () => {
     clear(toolbar);

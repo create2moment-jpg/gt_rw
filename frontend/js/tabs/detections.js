@@ -12,7 +12,7 @@ import { CameraView } from '../components/CameraView.js';
 import { DataTable } from '../components/DataTable.js';
 import { legend, segmented } from '../components/ui.js';
 import { frameBevItems, frameCameraBoxes, pickTooltip, visibleObjects, bevFeatureMaps, featureMapUnderlay, auxDetections, auxBevItems, auxCameraItems } from '../components/scene.js';
-import { watchFrame, stateOverlay, applyPick, filterBar } from './_shared.js';
+import { watchFrame, stateOverlay, nextEmpty, applyPick, filterBar } from './_shared.js';
 import { applyGrid, gridKey, layoutSwitch, onLayoutChange } from '../components/cameraLayout.js';
 import { createSplit } from '../components/SplitPane.js';
 
@@ -63,7 +63,7 @@ export function mount(root, ctx) {
   } else body.append(main, tableBox);
   const tab = h('div', { class: 'tab detections' }, h('div', { class: 'tab-head' }, fb.root), toolbarHost, body);
   root.append(tab);
-  const overlay = stateOverlay(body, () => watcher.reload());
+  const overlay = stateOverlay(body, () => watcher.reload(), () => nextEmpty(ctx, 'capture'));
 
   /** @type {((ctx: CanvasRenderingContext2D, bev: BevCanvas) => void) | undefined} */
   let underlay;

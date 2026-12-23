@@ -22,6 +22,8 @@ import { fineOf, whyBody } from './metrics_why_logic.js';
 import { injectMetricsStyles } from './metrics_style.js';
 import { createReportButton } from './metrics_report.js';
 import { createWeakPanel } from './metrics_weak.js';
+import { CatalogueApi } from './result_layers_picker.js';
+import { labelSets } from './identity.js';
 import { chip, helpButton, loadSets, oldStoreNote, setSelect } from './sets_ui.js';
 import { setOrRunChanged, usableSet } from './sets_logic.js';
 
@@ -112,6 +114,18 @@ export function createMetricsView(host, ctx) {
     drawKnobs();
     drawMode();
     if (st.mode === 'query') run(); else weak.load();
+    nameModels();
+  }
+
+  /** The names of the models, as Storage and the Overview say them. Never holds anything up; without the catalogue the run names stay. */
+  async function nameModels() {
+    if (ctx.client.mode !== 'api') return;
+    const catalogue = await new CatalogueApi(ctx.client.base || '', (u, o) => fetch(u, { ...o, signal: life.signal })).catalogue().catch(() => null);
+    if (!catalogue || life.signal.aborted || !have || !weak) return;
+    labelSets(have.match_sets, catalogue);
+    drawKnobs();
+    if (st.mode === 'weak') weak.load(); else drawResult();
+    if (report) report.draw();
   }
 
   /** Weak spots or a query of your own: the two views of the same runs. */
@@ -510,7 +524,8 @@ export function createMetricsView(host, ctx) {
     if (!doc) { result.append(h('p', { class: 'mx-purpose' }, busy ? 'Calculating …' : 'Press Run.')); return; }
     result.classList.toggle('mx-old', busy && !fits);                    // numbers of another query are never shown as if they were the new ones
     if (doc.kind === 'table') { result.append(h('div', { class: 'mx-truth', style: 'margin:0 0 6px' }, chip(doc.sensor_set)), selectCard(doc.table, open)); return; }
-    const cards = resultCards({ doc, synthetic: last ? last.out.synthetic : [], kind: kind(), by: st.by, list: st.list, why: st.why, run: st.run, fine: same ? fineDoc() : null, act: {
+    const chosen = [st.a, st.b].filter(Boolean).map((id) => (have && have.match_sets.find((/** @type {any} */ m) => m.match_set_id === id)) || {});
+    const cards = resultCards({ who: chosen.map((m) => m.who || ''), names: chosen.map((m) => m.label || ''), doc, synthetic: last ? last.out.synthetic : [], kind: kind(), by: st.by, list: st.list, why: st.why, run: st.run, fine: same ? fineDoc() : null, act: {
       list: (k, why, of) => { if (of && of !== st.run) { st.run = of; list.renew(); } list.show(k, why); toList = true; drawResult(); reveal(); },
       distance: setDistance, near: () => setText(andText(st.text, 'distance_m < 40')), by: (v) => { st.by = v; run(); }, text: setText, match: () => match({ match_set_id: st.a }), open,
     } });

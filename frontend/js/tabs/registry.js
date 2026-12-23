@@ -63,6 +63,8 @@ import { gate } from '../core/profile.js';
  * @property {{panels?: string[], splits?: string[]}} [layout]  panel and split names this tab saves through ctx.layout (documentation for the Layouts section; the tab decides what it draws)
  * @property {string[]} [needs]  capability tokens the run's profile must provide (core/profile.js CAPABILITY_REASONS); missing ones dim the nav entry and the tab shows why
  * @property {string} [probe]  optional add-on: a GET url answering {available: boolean}; the nav entry stays hidden until it says true (main.js)
+ * @property {boolean} [daily]  true: part of the daily path, shown in user mode; the other tabs sit in "More tools" (navSections)
+ * @property {boolean} [frames]  false: the tab shows no single frame, so the frame controls, inspector, timeline and camera dock are hidden (default true)
  */
 
 /**
@@ -87,18 +89,18 @@ export const SECTIONS = [
  */
 export const NAV_ORDER = [
   'launcher',
-  'overview', 'detections', 'tracking', 'compare', 'negative_effects', 'recorder',
+  'overview', 'cohorts', 'detections', 'tracking', 'compare', 'negative_effects', 'recorder',
   'investigation', 'explain', 'whatif', 'internals', 'insights', 'aeb',
   'queries', 'learned-vs-tracked', 'refpoints', 'microscope', 'attention', 'featuremaps',
-  'player', 'radar_attrs', 'cohorts',
+  'player', 'radar_attrs',
   'training', 'trainprobe', 'mf_bridge',
   'settings', 'solution', 'resources', 'storage', 'diagnostics', 'sessions',
 ];
 
 /** @type {TabDef[]} */
 export const TABS = [
-  { id: 'overview', section: 'results', label: 'Overview', short: 'OV', key: '1', title: 'Run metadata, per-class TP/FP/FN, calibration, worst frames', load: () => import('./overview.js') },
-  { id: 'detections', section: 'results', label: 'Detections', short: 'DT', key: '2', title: 'BEV + camera views with TP/FP/FN colouring and filters', load: () => import('./detections.js') },
+  { id: 'overview', daily: true, frames: false, section: 'results', label: 'Overview', short: 'OV', key: '1', title: 'How good a model is, where it is weak and why; comparison of two models; details of a capture', load: () => import('./overview.js') },
+  { id: 'detections', daily: true, section: 'results', label: 'Detections', short: 'DT', key: '2', title: 'BEV + camera views with TP/FP/FN colouring and filters', load: () => import('./detections.js') },
   { id: 'investigation', section: 'debug', label: 'FP / FN Investigation', short: 'FX', key: '3', title: 'Ranked errors with evidence cards', load: () => import('./investigation.js') },
   { id: 'queries', section: 'model', label: 'Queries', short: 'QY', key: '4', title: 'All query slots by slot group, coverage of learned reference points', load: () => import('./queries.js') },
   // The id stays 'learned-vs-tracked' for URL compatibility; the nav label comes from the run's slot groups (profile.tabLabel).
@@ -108,17 +110,17 @@ export const TABS = [
   { id: 'featuremaps', section: 'model', label: 'Feature maps', short: 'FM', key: '', title: 'Encoder feature-map norms (fm.*) per sensor: camera overlays, BEV maps, multiscale, change vs previous frame, sequence statistics', load: () => import('./ext/featuremaps.js') },
   { id: 'tracking', needs: ['temporal_memory'], section: 'results', label: 'Tracking', short: 'TR', key: '8', title: 'Tracks x frames: births, deaths, evictions, ID switches', load: () => import('./tracking.js') },
   { id: 'compare', section: 'results', label: 'Compare', short: 'CP', key: '9', title: 'Run A vs run B on the same frame', load: () => import('./compare.js') },
-  { id: 'sessions', section: 'workbench', label: 'Sessions', short: 'SS', key: '0', title: 'Save / load / export investigations', load: () => import('./sessions.js') },
+  { id: 'sessions', frames: false, section: 'workbench', label: 'Sessions', short: 'SS', key: '0', title: 'Save / load / export investigations', load: () => import('./sessions.js') },
   // Extension tabs (one module per feature in js/tabs/ext/, built independently; backend routes under /api/x/<name>/)
-  { id: 'mf_bridge', section: 'training', label: 'Model Forensic', short: 'MF', key: '', probe: '/api/x/mf_bridge/status', probeKey: 'enabled', title: 'Optional add-on: download an Azure ML run\'s checkpoint and composed config with your Model Forensic tool and use them for a recompute; when Model Forensic is not found the tab is its Setup (hidden only when switched off in Settings)', load: () => import('./ext/mf_bridge.js') },
-  { id: 'storage', section: 'workbench', label: 'Storage', short: 'ST', key: '', probe: '/api/x/storage', title: 'What uses disk space: the results store with its models, captures by part, caches and checkpoint folders (read-only); pin, move to trash, restore, slim a capture, empty the trash', load: () => import('./ext/storage.js') },
-  { id: 'launcher', section: 'run', label: 'Run Control', short: 'RC', key: '', title: 'Start the commands (sensor export, validation, checks) with their options, follow progress and logs, stop runs, see every workspace process - no terminal needed', load: () => import('./ext/launcher.js') },
-  { id: 'player', section: 'data', label: 'Sensor Player', short: 'SP', key: '', title: 'Sensor data player: radar/lidar points, properties, 3D labels, interpretation hints', load: () => import('./ext/player.js') },
+  { id: 'mf_bridge', frames: false, section: 'training', label: 'Model Forensic', short: 'MF', key: '', probe: '/api/x/mf_bridge/status', probeKey: 'enabled', title: 'Optional add-on: download an Azure ML run\'s checkpoint and composed config with your Model Forensic tool and use them for a recompute; when Model Forensic is not found the tab is its Setup (hidden only when switched off in Settings)', load: () => import('./ext/mf_bridge.js') },
+  { id: 'storage', daily: true, frames: false, section: 'workbench', label: 'Storage', short: 'ST', key: '', probe: '/api/x/storage', title: 'What uses disk space: the results store with its models, captures by part, caches and checkpoint folders (read-only); pin, move to trash, restore, slim a capture, empty the trash', load: () => import('./ext/storage.js') },
+  { id: 'launcher', daily: true, frames: false, section: 'run', label: 'Run Control', short: 'RC', key: '', title: 'Start the commands (sensor export, validation, checks) with their options, follow progress and logs, stop runs, see every workspace process - no terminal needed', load: () => import('./ext/launcher.js') },
+  { id: 'player', daily: true, section: 'data', label: 'Sensor Player', short: 'SP', key: '', title: 'Sensor data player: radar/lidar points, properties, 3D labels, interpretation hints', load: () => import('./ext/player.js') },
   { id: 'radar_attrs', section: 'data', label: 'Radar attributes', short: 'RA', key: '', title: 'Which radar attributes separate water spray and vegetation false positives from real objects: ranking, distributions, scatter, per-track series, hypothesis presets (capture-only debug fields included)', load: () => import('./ext/radar_attrs.js') },
-  { id: 'cohorts', section: 'data', label: 'Query & Cohorts', short: 'QC', key: '', title: 'SQL over object/frame/track state and evaluation records; cohort metrics; FP forensics', load: () => import('./ext/cohorts.js') },
+  { id: 'cohorts', daily: true, frames: false, section: 'results', label: 'Weak spots & queries', short: 'QC', key: '', title: 'Where the models are weak, metrics for any selection, SQL and cohorts', load: () => import('./ext/cohorts.js') },
   { id: 'insights', section: 'debug', label: 'Insights & AI', short: 'AI', key: '', title: 'Automated studies with findings and hints; local AI assistant with a prompt library', load: () => import('./ext/insights.js') },
   { id: 'aeb', section: 'debug', label: 'AEB simulator', short: 'AB', key: '', title: 'AEB SURROGATE simulator (not the production AEB): run an AEB on the model predictions without ground truth, report whether it activates and why; screening of many runs with false activations per hour / km and a review queue', load: () => import('./ext/aeb.js') },
-  { id: 'training', section: 'training', label: 'Training & Loss', short: 'TL', key: '', title: 'Loss balancing study: sub-losses, uncertainty weights, effective weights, schedule', load: () => import('./ext/training.js') },
+  { id: 'training', frames: false, section: 'training', label: 'Training & Loss', short: 'TL', key: '', title: 'Loss balancing study: sub-losses, uncertainty weights, effective weights, schedule', load: () => import('./ext/training.js') },
   { id: 'explain', section: 'debug', label: 'FP Backtrace', short: 'FB', key: '', title: 'Explain one detection: evidence chain from outcome back to queries, sensors, matching and memory; ranked contributing factors', load: () => import('./ext/explain.js') },
   { id: 'internals', section: 'debug', label: 'Sparse Internals', short: 'SI', key: '', title: 'Sparse-head internals: Hungarian assignment, top-k funnel, memory keep, DN replay; run aggregates', load: () => import('./ext/internals.js') },
   { id: 'whatif', section: 'debug', label: 'What-if', short: 'WI', key: '', title: 'Live what-if replay: drop sensors, clear memory, move/inject queries, thresholds, stride, pose/calibration, attention blocks; result + diff vs baseline', load: () => import('./ext/whatif.js') },
@@ -126,19 +128,34 @@ export const TABS = [
   { id: 'refpoints', section: 'model', label: 'Ref points', short: 'RP', key: '', title: 'Where the queries sit in the ego frame: distribution of the reference points (q.ref_point) per slot group (all, learned, tracked, radar) for the whole run or one sequence; bird\'s-eye heatmap with the FOV sectors, range / azimuth / z histograms, percentiles, per-sequence overview', load: () => import('./ext/refpoints.js') },
   { id: 'recorder', section: 'results', label: 'Flight Recorder', short: 'FR', key: '', title: 'Flight recorder: trigger events across a long or GT-less run, windows, per-trigger stats; follow a run that is still being written', load: () => import('./ext/recorder.js') },
   { id: 'trainprobe', section: 'training', label: 'Training timeline', short: 'TT', key: '', title: 'Training probe: probe bundles over training steps with the loss curves, metric-over-steps, per-object evolution, when learned / when an FP appeared, step A vs B trace diff', load: () => import('./ext/trainprobe.js') },
-  { id: 'solution', section: 'workbench', label: 'Solution', short: 'SO', key: '', title: 'Active solution, plugins on / off, the settings in effect and where each comes from, problems with their fixes', load: () => import('./ext/solution.js') },
-  { id: 'resources', section: 'workbench', label: 'Resources', short: 'RS', key: '', title: 'Data cache and resource management: disk / RAM / browser usage per layer and run, prefetch, limits, clear with dry run, pins', load: () => import('./ext/resources.js') },
-  { id: 'settings', section: 'workbench', label: 'Settings', short: 'ST', key: '', title: 'Every tunable parameter in one place: search, groups, source layer (default / auto hardware / config / user / env / run), reset, use auto, export / import', load: () => import('./settings.js') },
-  { id: 'diagnostics', section: 'workbench', label: 'Diagnostics', short: 'DG', key: '', title: 'Live health: backend, extensions, runs, real-data sanity, resources, latency, integrations, guard, this browser; self-test and export', load: () => import('./diagnostics.js') },
+  { id: 'solution', frames: false, section: 'workbench', label: 'Solution', short: 'SO', key: '', title: 'Active solution, plugins on / off, the settings in effect and where each comes from, problems with their fixes', load: () => import('./ext/solution.js') },
+  { id: 'resources', frames: false, section: 'workbench', label: 'Resources', short: 'RS', key: '', title: 'Data cache and resource management: disk / RAM / browser usage per layer and run, prefetch, limits, clear with dry run, pins', load: () => import('./ext/resources.js') },
+  { id: 'settings', daily: true, frames: false, section: 'workbench', label: 'Settings', short: 'ST', key: '', title: 'Every tunable parameter in one place: search, groups, source layer (default / auto hardware / config / user / env / run), reset, use auto, export / import', load: () => import('./settings.js') },
+  { id: 'diagnostics', frames: false, section: 'workbench', label: 'Diagnostics', short: 'DG', key: '', title: 'Live health: backend, extensions, runs, real-data sanity, resources, latency, integrations, guard, this browser; self-test and export', load: () => import('./diagnostics.js') },
 ];
 
 export const TAB_IDS = TABS.map((t) => t.id);
 
-/** Tabs of each section in sidebar order (sections without tabs are left out). @returns {{section: SectionDef, tabs: TabDef[]}[]} */
-export function navSections() {
+/** Whether a tab works on one frame (TabDef.frames); a tab that is not in the table (a plugin tab added later is) counts as one that does. @param {string} id */
+export function usesFrames(id) {
+  return TABS.find((t) => t.id === id)?.frames !== false;
+}
+
+/** The section of user mode that holds every tab outside the daily path; it starts closed. @type {SectionDef} */
+export const MORE_SECTION = { id: 'more', label: 'More tools', emoji: '🗂️' };
+
+/**
+ * Tabs of each section in sidebar order (sections without tabs are left out). In user mode only the daily tabs stay in their sections; all
+ * others, plugin tabs included, follow in one last section "More tools". It only decides what is shown. @param {boolean} [developer]
+ * @returns {{section: SectionDef, tabs: TabDef[]}[]}
+ */
+export function navSections(developer = true) {
   const rank = (/** @type {TabDef} */ t) => { const i = NAV_ORDER.indexOf(t.id); return i < 0 ? 1e6 + TABS.indexOf(t) : i; };
-  return SECTIONS.map((section) => ({ section, tabs: TABS.filter((t) => t.section === section.id).sort((a, b) => rank(a) - rank(b)) }))
-    .filter((g) => g.tabs.length);
+  const all = SECTIONS.map((section) => ({ section, tabs: TABS.filter((t) => t.section === section.id).sort((a, b) => rank(a) - rank(b)) }));
+  if (developer) return all.filter((g) => g.tabs.length);
+  const shown = all.map((g) => ({ section: g.section, tabs: g.tabs.filter((t) => t.daily) }));
+  const rest = all.flatMap((g) => g.tabs.filter((t) => !t.daily));
+  return [...shown, { section: MORE_SECTION, tabs: rest }].filter((g) => g.tabs.length);
 }
 export const DEFAULT_TAB = 'overview';
 

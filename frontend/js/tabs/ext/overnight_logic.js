@@ -149,7 +149,7 @@ export function nightNext(run, logText = '', rows = []) {
   next.kind = words ? 'warn' : 'tp';
   if (out.matched) next.open = nightStore(run.facts, out.runs, out.ids);
   if (next.open) next.steps.push({ step: 'results', label: 'Show results' });
-  else if (out.matched) next.hint = 'To see them: open Query & Cohorts, data source Sensor state, and choose the results store of this run.';
+  else if (out.matched) next.hint = 'To see them: open Weak spots & queries, data source Sensor state, and choose the results store of this run.';
   if (out.unfinishedParts) offer('continue', 'Continue', again);
   else if (mode === 'rehearse' && out.matched) offer('night', 'Run the night', 'To run all: set "What to do" to Night in the form, then Start.');
   return next;

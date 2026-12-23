@@ -240,7 +240,7 @@ export function mountResultsStore(host, o) {
       b.imports.map((i) => [h('div', { class: 'sr-import' }, h('span', null, i.date ? `Import of ${i.date}` : 'Import', i.apart ? [', ', h('b', null, i.apart)] : null), h('span', null, i.text), h('span', { class: i.ready && !i.prepare ? '' : 'late' }, i.state), olderNote(i.model.matched_version), h('span', null, i.size),
         i.prepare ? button(i.prepare, () => prepare.ask(i.model.run_id, b.name)) : null, setLine(i.model.run_id), h('i', { class: 'grow' }),
         i.ready ? [button('Show sequences', () => showSequences([i.model.id]), { title: 'The sequences of this import, and the other models there' }),
-          button('Scores', () => showScores(i.model.id), { title: 'Precision and recall of this import in Query & Cohorts' })] : null), details ? h('div', { class: 'sr-more' }, detailList(i.model)) : null]));
+          button('Scores', () => showScores(i.model.id), { title: 'Precision and recall of this import in Weak spots & queries' })] : null), details ? h('div', { class: 'sr-more' }, detailList(i.model)) : null]));
   }
 
   /** @param {string | null | undefined} matched */

@@ -125,7 +125,7 @@ export async function register(base) {
     it('the table of all recordings is as built and says so only while a set is chosen', async () => {
       const T = await import(base + 'js/tabs/ext/sensor_state_table.js');
       const Lg = await import(base + 'js/tabs/ext/sensor_state_logic.js');
-      expect(T.scopeNote('all', '1v5r')).toBe('values as built; for a sensor set use Query & Cohorts');
+      expect(T.scopeNote('all', '1v5r')).toBe('values as built; for a sensor set use Weak spots & queries');
       expect([T.scopeNote('all', ''), T.scopeNote('recording', '1v5r'), T.scopeNote('frame', '1v5r')]).toEqual(['', '', '']);
       expect(Lg.rowsQuery({ cols: ['a'], offset: 0 }).some(([k]) => k === 'sensor_set')).toBe(false);
     });

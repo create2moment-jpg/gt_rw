@@ -22,7 +22,7 @@ import { createChart } from '../../components/charts.js';
 import { card, kv, selectEl, segmented, empty, errorBox, badge, loading } from '../../components/ui.js';
 import { frameBevItems, frameCameraBoxes, pickTooltip, visibleObjects } from '../../components/scene.js';
 import { OVERLAY_MODES, buildSlotRows, cssRGB, overlaySlots, selectedGroups, slotPositions } from '../queries_logic.js';
-import { watchFrame, stateOverlay, applyPick } from '../_shared.js';
+import { watchFrame, stateOverlay, nextEmpty, applyPick } from '../_shared.js';
 import { OrbitView } from '../../components/ext/OrbitView.js';
 import { SensorCamera, preloadImage, imageReady } from '../../components/ext/SensorCamera.js';
 import { isSurround, layoutSwitch, onLayoutChange } from '../../components/cameraLayout.js';
@@ -154,7 +154,7 @@ export function mount(root, ctx) {
   disposers.push(() => mainRo.disconnect(), () => { releaseMaximize(bevHost); releaseMaximize(orbitHost); });
   const tab = h('div', { class: 'tab player' }, h('div', { class: 'tab-head' }, toolbar), h('div', { class: 'tab-toolbar' }, filterHost), body);
   root.append(tab);
-  const overlay = stateOverlay(body, () => watcher.reload());
+  const overlay = stateOverlay(body, () => watcher.reload(), () => nextEmpty(ctx, 'playback'));
   const decBadge = h('span', { class: 'badge badge-warn dec-badge', hidden: true }, 'decimated');
 
   // ------------------------------------------------------------------ views

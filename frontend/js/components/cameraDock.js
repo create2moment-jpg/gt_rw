@@ -81,11 +81,12 @@ export function mountCameraDock(parent, ctx) {
 
   const enabled = () => get('enabled', true) !== false;
   const maximized = () => document.documentElement.classList.contains('has-maximized');
+  const noFrames = () => document.documentElement.hasAttribute('data-no-frames');   // main.js sets it before the tab is drawn
   let covered = false;   // a camera gadget on the tab's rail shows the image (bus 'gadgets-shown'); the dock steps aside, key c still toggles the setting
 
   function visible() {
     const s = store.getState();
-    return dockVisibility({ enabled: enabled(), tab: s.tab, run: s.run, seq: s.seq, maximized: maximized(), covered }).show;
+    return dockVisibility({ enabled: enabled(), tab: s.tab, run: s.run, seq: s.seq, maximized: maximized(), covered, noFrames: noFrames() }).show;
   }
 
   /** @param {string} text */
@@ -302,7 +303,7 @@ export function mountCameraDock(parent, ctx) {
       const on = !enabled();
       void put('enabled', on);
       const s = store.getState();
-      const v = dockVisibility({ enabled: on, tab: s.tab, run: s.run, seq: s.seq, maximized: maximized(), covered });
+      const v = dockVisibility({ enabled: on, tab: s.tab, run: s.run, seq: s.seq, maximized: maximized(), covered, noFrames: noFrames() });
       bus.emit('toast', { kind: 'info', message: !on ? 'camera dock off' : v.show ? 'camera dock on' : 'camera dock on (shown on frame tabs; hidden here)' });
     },
     dispose: () => {

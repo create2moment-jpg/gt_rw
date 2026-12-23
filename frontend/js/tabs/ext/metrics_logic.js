@@ -254,8 +254,9 @@ export function labelOnlyFact(doc) {
   return '';
 }
 
-/** What a run is called in the menus: with the matching when there are several of one name. @param {any} m a match set @param {any[]} all */
+/** What a run is called in the menus: its model's name (identity.js labelSets), else its run name, with the matching when there are several of one name. @param {any} m a match set @param {any[]} all */
 export function runLabel(m, all) {
+  if (m.label) return m.label;
   if (all.filter((x) => x.run_name === m.run_name).length < 2) return m.run_name;
   return `${m.run_name} · ${(m.distances || []).join('/')} m, ${String(m.created_utc || '').slice(5, 16).replace('T', ' ')}`;
 }

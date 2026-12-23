@@ -14,7 +14,7 @@ import { card, kv, empty, selectEl } from '../components/ui.js';
 import { frameBevItems, queryPoints, pickTooltip } from '../components/scene.js';
 import { defaultGroupPair, groupRangeText, perPoint, reducePoints, sensorView } from '../core/profile.js';
 import { tabGate } from './registry.js';
-import { watchFrame, stateOverlay, applyPick } from './_shared.js';
+import { watchFrame, stateOverlay, nextEmpty, applyPick } from './_shared.js';
 
 /** @typedef {import('./registry.js').AppContext} AppContext */
 /** @typedef {import('../api/data.js').FrameBundle} FrameBundle */
@@ -57,7 +57,7 @@ export function mount(root, ctx) {
     h('div', { class: 'panel lvt-col' }, titleB, h('div', { class: 'lvt-bev' }, hostB), statsB));
   const body = h('div', { class: 'tab-body lvt-body' }, gatedHost, cols, h('div', { class: 'lvt-charts' }, charts));
   root.append(h('div', { class: 'tab lvt tab-scroll' }, body));
-  const overlay = stateOverlay(body, () => watcher.reload());
+  const overlay = stateOverlay(body, () => watcher.reload(), () => nextEmpty(ctx, 'capture'));
 
   let syncing = false;
   /** @type {BevCanvas} */

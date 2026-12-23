@@ -64,6 +64,7 @@ export async function register(base) {
     it('hides on tabs without a frame, when off, without run, and while maximised', () => {
       expect(L.dockVisibility({ ...base0, tab: 'settings' }).reason).toBe('no-frame');
       expect(L.dockVisibility({ ...base0, tab: 'launcher' }).show).toBe(false);
+      expect(L.dockVisibility({ ...base0, noFrames: true }).reason).toBe('no-frame');   // the shell shows no frame on this tab
       expect(L.dockVisibility({ ...base0, enabled: false }).reason).toBe('off');
       expect(L.dockVisibility({ ...base0, run: null }).reason).toBe('no-run');
       expect(L.dockVisibility({ ...base0, seq: null }).reason).toBe('no-run');

@@ -45,7 +45,7 @@ export function createNextSteps(ctx, host) {
     icon(run) {
       const stored = factsOpen(run), results = nightOpen(run);
       return stored ? { title: 'open these scene facts in the Sensor Player', go: () => { facts.open(stored); } }
-        : results ? { title: 'show the results of this run in Query & Cohorts', go: () => { night.openRow(run, results); } } : null;
+        : results ? { title: 'show the results of this run in Weak spots & queries', go: () => { night.openRow(run, results); } } : null;
     },
   };
 }

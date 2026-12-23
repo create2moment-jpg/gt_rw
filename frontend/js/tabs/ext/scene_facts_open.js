@@ -49,10 +49,7 @@ export function createFactsNext(ctx, host) {
 export async function openFactsInPlayer(ctx, use, api = new SensorStateApi(ctx.client.base || '')) {
   try {
     await api.saveSettings(useSettings(use));
-    const target = await firstFacts(ctx, api);
-    // the player opens a stored recording this way already (a row of the metrics view does): first frame with facts, the layer switched on
-    ctx.tabState('player').sensorStateOpen = { recording_key: target.recording };
-    ctx.bus.emit('runs-refresh', { run: target.run, seq: target.seq, tab: 'player', fresh: true });
+    await toPlayer(ctx, api);
     return true;
   } catch (err) {
     toast(`Cannot open the facts in the player: ${/** @type {any} */ (err).message || err}`, 'error');
@@ -60,13 +57,35 @@ export async function openFactsInPlayer(ctx, use, api = new SensorStateApi(ctx.c
   }
 }
 
-/** The run of the original data and its first sequence with facts; throws the reason when there is none. @param {import('../registry.js').AppContext} ctx @param {SensorStateApi} api */
-async function firstFacts(ctx, api) {
+/**
+ * The player on a stored recording of the current store (null: the first one that has facts). Nothing is saved.
+ * @param {import('../registry.js').AppContext} ctx @param {string | null} [recording] @param {SensorStateApi} [api] @returns {Promise<boolean>}
+ */
+export async function showRecording(ctx, recording = null, api = new SensorStateApi(ctx.client.base || '')) {
+  try {
+    await toPlayer(ctx, api, recording);
+    return true;
+  } catch (err) {
+    toast(`Cannot open it in the player: ${/** @type {any} */ (err).message || err}`, 'error');
+    return false;
+  }
+}
+
+/** @param {import('../registry.js').AppContext} ctx @param {SensorStateApi} api @param {string | null} [recording] */
+async function toPlayer(ctx, api, recording = null) {
+  const target = await findSequence(ctx, api, recording);
+  // the player opens a stored recording this way already (a row of the metrics view does): first frame with facts, the layer switched on
+  ctx.tabState('player').sensorStateOpen = { recording_key: target.recording };
+  ctx.bus.emit('runs-refresh', { run: target.run, seq: target.seq, tab: 'player', fresh: true });
+}
+
+/** The run of the original data and the sequence of a recording (null: the first with facts); throws the reason when there is none. @param {import('../registry.js').AppContext} ctx @param {SensorStateApi} api @param {string | null} recording */
+async function findSequence(ctx, api, recording) {
   const never = new AbortController().signal;
   const st = await api.status(never);
   if (!st.store || st.store.state !== 'ok') throw new Error((st.store && st.store.message) || 'the store cannot be read');
   if (!st.original_run) throw new Error((st.dataset && st.dataset.state !== 'set' && st.dataset.message) || 'the original data is not on offer: set its folder and split in the Sensor state settings of the player');
-  const { recordings } = await api.recordings('', never);
+  const { recordings } = recording ? { recordings: [{ recording_key: recording, objects: 1 }] } : await api.recordings('', never);
   ctx.data.clearCaches();          // the run original.<split> may have been another dataset a moment ago
   ctx.client.invalidate();
   const manifest = await ctx.data.manifest(st.original_run);

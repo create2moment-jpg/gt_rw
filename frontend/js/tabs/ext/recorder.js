@@ -12,6 +12,7 @@ import { h, clear, isAbortError } from '../../core/util.js';
 import { palette, withAlpha } from '../../core/colors.js';
 import { card, empty, errorBox, loading, badge, chips, toast } from '../../components/ui.js';
 import { RecorderApi } from './recorder_api.js';
+import { nextEmpty } from '../_shared.js';
 import {
   TRIGGER_LABEL, buildAxis, emptyFollow, eventPatch, filterEvents, fmtValue, laneIds, levelRuns, mergeTail,
   nearestEvent, newestFrame, posOf, posToPx, pxToPos, statsRows, triggerColor, triggerCounts, windowSpans,
@@ -85,7 +86,7 @@ export function mount(root, ctx) {
     renderToolbar();
     clear(head);
     if (!run) {
-      head.append(empty('No run selected', 'Pick a run in the header.'));
+      head.append(nextEmpty(ctx, 'capture'));
       draw();
       return;
     }

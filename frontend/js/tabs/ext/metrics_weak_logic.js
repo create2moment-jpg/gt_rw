@@ -16,6 +16,11 @@ export function tabsOf(doc) {
   return out;
 }
 
+/** Why a list has no row, in the words of both views. @param {any} doc the answer @param {'misses' | 'false'} kind */
+export function noRowsText(doc, kind) {
+  return `No situation has enough ${kind === 'misses' ? 'labels' : 'boxes'} (the minimum is ${doc.settings.min_labels} in ${doc.data.hint_only ? 'any' : doc.settings.min_recordings} recordings) and costs something.`;
+}
+
 /** The largest cost of a list, the length of a full bar. @param {any[]} rows */
 export function costScale(rows) {
   return Math.max(1, ...rows.map((r) => (Number.isFinite(r.cost) ? r.cost : 0)));

@@ -152,6 +152,7 @@ h2 { font-size: var(--fs-lg); font-weight: 650; letter-spacing: -0.01em; }
 .nav-sec[data-sec="data"] { --sec-tint: #30b0c7; }
 .nav-sec[data-sec="training"] { --sec-tint: #30d158; }
 .nav-sec[data-sec="workbench"] { --sec-tint: #8e8e93; }
+.nav-sec[data-sec="more"] { --sec-tint: #8e8e93; }
 .nav-ico {
   width: 22px; height: 22px; border-radius: 6px;
   background: var(--sec-tint); color: #fff; font: 700 9px/1 var(--font-ui); letter-spacing: 0;
@@ -371,6 +372,10 @@ details > summary { cursor: pointer; }
   .nav-sec:first-child .nav-sec-head { display: none; }
   .nav-sec-bottom { border-top: 0; padding-top: 0; }
   .nav-btn { justify-content: center; padding: 5px 0; gap: 0; }
+  /* "More tools" (user mode) stays closed here too: its header is a small row of dots that opens it */
+  .nav-sec[data-sec="more"].closed .nav-sec-items { display: none; }
+  .nav-sec[data-sec="more"] .nav-sec-head { display: flex; justify-content: center; height: auto; margin: 4px 0 0; padding: 4px 0; background: transparent; pointer-events: auto; }
+  .nav-sec[data-sec="more"] .nav-sec-head::after { content: '•••'; font-size: 11px; color: var(--text-dim); }
 }
 
 /* sentence case everywhere: section titles, stat labels, table headers, Run Control groups */

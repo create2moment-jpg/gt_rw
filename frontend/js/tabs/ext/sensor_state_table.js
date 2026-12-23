@@ -22,7 +22,7 @@ const COLUMNS = [
 
 /** The line next to the scope: all recordings is always as built, so say so while a set is chosen. @param {string} scope @param {string} [set] */
 export function scopeNote(scope, set) {
-  return scope === 'all' && set ? 'values as built; for a sensor set use Query & Cohorts' : '';
+  return scope === 'all' && set ? 'values as built; for a sensor set use Weak spots & queries' : '';
 }
 
 export class ObjectTable {
