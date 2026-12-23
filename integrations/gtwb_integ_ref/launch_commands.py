@@ -93,6 +93,8 @@ _P_SEED = Param("SENSOR_SEED", "Loomy seed", "int", "", advanced=True, max_value
 _P_FORCE = Param("FORCE_EXPORT", "Export again (ignore an identical earlier export)", "bool", "")
 _P_LROOT = Param("LOCAL_DATA_ROOT", "Local data root", "dir", "",
                  help="optional: replaces the config's local_dataset_basepath", role="data_root")
+LABELS = ("auto", "label_dyo", "label_dyo_ground_truth")
+LABEL_NAMES = ("Automatic", "Release labels (label_dyo)", "Ground truth labels (label_dyo_ground_truth)")
 _TESTDATA = "artifacts/data/dyo_ground_truth_loomy"
 _P_TESTDATA = Param("LOCAL_DATA_ROOT", "Test data folder", "dir", _TESTDATA,
                     help="the copy made by 'Prepare local test data'")
@@ -247,6 +249,8 @@ CATALOG: tuple[Command, ...] = (
              Param("FACTS_GROUPS", "Fact groups", "names", "", advanced=True,
                    help="empty = all (the default). Names with commas, e.g. object_radar,object_lidar. A store without all groups "
                         "must be completed later: run again with this field empty"),
+             Param("FACTS_LABELS", "Labels", "choice", "auto", choices=LABELS, labels=LABEL_NAMES,
+                   help="which labels count as the truth. Automatic takes what the dataset has (the log says which); with both, the ground truth labels"),
              Param("FACTS_DATASET_NAME", "Dataset name", "name", "dyo_ground_truth", advanced=True),
              Param("FACTS_DATASET_VERSION", "Dataset version (a number)", "int", "14", advanced=True), _P_PY, _P_HB),
             (), "minutes to days",
@@ -450,6 +454,8 @@ CATALOG: tuple[Command, ...] = (
              Param("NIGHT_BATCH", "Batch (recordings at once)", "int", "8"),
              Param("NIGHT_CHUNK", "Recordings per evaluator run", "int", "25",
                    help="rounded to a multiple of the batch; a crash costs one chunk"),
+             Param("NIGHT_LABELS", "Labels", "choice", "auto", choices=LABELS, labels=LABEL_NAMES,
+                   help="which labels count as the truth. Automatic takes what the dataset has (the log says which); with both, the ground truth labels"),
              Param("NIGHT_DATASET_NAME", "Dataset name", "name", "dyo_ground_truth",
                    help="as in the dataset folder: <name>_<split>_v<version>, e.g. release_multitask"),
              Param("NIGHT_DATASET_VERSION", "Dataset version (a number)", "int", "14"),
@@ -654,16 +660,16 @@ BY_ID = {c.id: c for c in CATALOG}
 # command -> what its row in the Runs table says about the run's options (name on the row -> parameter): the next step after
 # a run (check, try or build; which store) without reading its log. Only what the launch record holds, never a secret.
 RUN_FACTS = {"scene_facts": {"mode": "FACTS_MODE", "store": "FACTS_STORE", "data": "FACTS_DATA", "split": "FACTS_SPLIT",
-                             "sequences": "FACTS_SEQUENCES", "name": "FACTS_DATASET_NAME", "version": "FACTS_DATASET_VERSION"},
+                             "sequences": "FACTS_SEQUENCES", "name": "FACTS_DATASET_NAME", "version": "FACTS_DATASET_VERSION", "labels": "FACTS_LABELS"},
              "overnight": {"mode": "NIGHT_MODE", "store": "NIGHT_STORE", "data": "NIGHT_DATA", "split": "NIGHT_SPLIT",
-                           "name": "NIGHT_DATASET_NAME", "version": "NIGHT_DATASET_VERSION", "run": "NIGHT_RUN_NAME"}}
+                           "name": "NIGHT_DATASET_NAME", "version": "NIGHT_DATASET_VERSION", "labels": "NIGHT_LABELS", "run": "NIGHT_RUN_NAME"}}
 # the same names from command.txt of a run started in a terminal: the command line of 64_scene_facts.sh (in its order), and the
 # "# NIGHT_..." lines 63_overnight.sh writes there (its settings are environment variables, not arguments)
 RUN_FACTS_LINE = {
     "scene_facts": re.compile(
         r"scene_facts\.py --mode (?P<mode>check|try|build) --data (?P<data>.+?) --store (?P<store>.+?) --split (?P<split>\S+) "
-        r"--dataset-name (?P<name>.*?) --dataset-version (?P<version>.*?) --sequences (?P<sequences>.*?) ?--groups "),
-    "overnight": re.compile("".join(rf"^# {n}=(?P<{g}>.*)\n" for g, n in RUN_FACTS["overnight"].items()), re.M),
+        r"--dataset-name (?P<name>.*?) --dataset-version (?P<version>.*?) (?:--labels (?P<labels>\S+) )?--sequences (?P<sequences>.*?) ?--groups "),
+    "overnight": re.compile("".join(rf"(?:^# {n}=(?P<{g}>.*)\n)?" if g == "labels" else rf"^# {n}=(?P<{g}>.*)\n" for g, n in RUN_FACTS["overnight"].items()), re.M),
 }
 
 

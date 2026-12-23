@@ -90,7 +90,7 @@ def test_the_night_finds_the_facts_and_computes_nothing_again(built, monkeypatch
 def test_the_same_settings_give_the_same_arguments(monkeypatch):
     monkeypatch.delenv("NIGHT_CAMERAS", raising=False)
     ov, sf = load("overnight"), load("scene_facts")
-    a = sf.argparse.Namespace(mode="build", data="D", store="S", split="VAL", dataset_name="dyo_ground_truth", dataset_version="14",
+    a = sf.argparse.Namespace(mode="build", data="D", store="S", split="VAL", dataset_name="dyo_ground_truth", dataset_version="14", labels="auto",
                               groups="", workers="3", python="")
     s1 = sf.settings_from_args(a)
     s2 = ov.Settings(data="D", store="S", split="VALIDATION", reader_split="val", dataset_version="14", cameras="fc1", workers="3")
@@ -137,6 +137,12 @@ def test_the_labels_are_chosen_from_what_the_dataset_has():
     assert keys == ["b"] and s.label_stream == "label_dyo" and "2 are labelled for other tasks" in note
     keys, note = ov.use_labels(s, ["a", "b"], {"label_dyo": ["b"], "label_dyo_ground_truth": ["a", "b"]})   # the default wins
     assert keys == ["a", "b"] and s.label_stream == "" and "left out" not in note
+    s.labels = "label_dyo"   # chosen: it wins over the default, and a dataset without it is an error
+    keys, note = ov.use_labels(s, ["a", "b"], {"label_dyo": ["b"], "label_dyo_ground_truth": ["a", "b"]})
+    assert keys == ["b"] and s.label_stream == "label_dyo" and "(chosen)" in note
+    keys, note = ov.use_labels(s, ["a"], {"label_dyo": [], "label_dyo_ground_truth": ["a"]})
+    assert keys == [] and "it has: label_dyo_ground_truth" in note
+    s.labels = "auto"
     keys, note = ov.use_labels(s, ["a"], {"label_dyo": [], "label_dyo_ground_truth": []})
     assert keys == [] and "no sequence of this dataset has labelled objects" in note
 

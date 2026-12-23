@@ -32,7 +32,8 @@ export async function register(base) {
     });
     it('the values of the build go into the form, set to Rehearse; config and checkpoint stay', () => {
       const m = N.modelValues({ NIGHT_MODE: 'night', NIGHT_CONFIG: 'c', NIGHT_CHECKPOINT: '/k', NIGHT_BATCH: '4', NIGHT_DATASET_NAME: 'old' }, FACTS, null);
-      expect(m.values).toEqual({ NIGHT_MODE: 'rehearse', NIGHT_CONFIG: 'c', NIGHT_CHECKPOINT: '/k', NIGHT_BATCH: '4', NIGHT_DATASET_NAME: 'release', NIGHT_DATA: '/d', NIGHT_STORE: '/s', NIGHT_SPLIT: 'TRAIN', NIGHT_DATASET_VERSION: '3' });
+      expect(m.values).toEqual({ NIGHT_MODE: 'rehearse', NIGHT_CONFIG: 'c', NIGHT_CHECKPOINT: '/k', NIGHT_BATCH: '4', NIGHT_DATASET_NAME: 'release', NIGHT_DATA: '/d', NIGHT_STORE: '/s', NIGHT_SPLIT: 'TRAIN', NIGHT_DATASET_VERSION: '3', NIGHT_LABELS: 'auto' });
+      expect(N.modelValues({ NIGHT_LABELS: 'auto' }, { ...FACTS, labels: 'label_dyo' }, null).values.NIGHT_LABELS).toBe('label_dyo');
       expect(m.missing).toEqual([]);
     });
     it('a run that says less: what its log knows, and what is missing by name', () => {

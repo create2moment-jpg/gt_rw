@@ -14,6 +14,7 @@
 #   NIGHT_CHECKPOINTS     several models one after another: "name=path;name=path" (replaces NIGHT_CHECKPOINT)
 #   NIGHT_CONFIG          default sparse_detection_temporal_1v5r_loomy_trifocal
 #   NIGHT_DATASET_NAME    default dyo_ground_truth        NIGHT_DATASET_VERSION  a number, default 14   NIGHT_SPLIT  default TEST
+#   NIGHT_LABELS          auto (default) | label_dyo | label_dyo_ground_truth: the labels that count as the truth (as in the scene facts)
 #   NIGHT_BATCH           recordings per forward (default 8)       NIGHT_CHUNK  recordings per evaluator run (default 25, rounded to a multiple of the batch)
 #   NIGHT_WORKERS         auto (default) or a number: data loader workers of the evaluator and processes of the facts
 #   NIGHT_PARALLEL        0 (default): facts first, then the GPU. 1: facts run beside the GPU (nice; reads the same disk)
@@ -76,8 +77,8 @@ start_run
 case "$_flag" in "") _what=night ;; *) _what="${_flag#--}" ;; esac
 {
   printf '# NIGHT_MODE=%s\n# NIGHT_STORE=%s\n# NIGHT_DATA=%s\n# NIGHT_SPLIT=%s\n' "$_what" "$NIGHT_STORE" "$NIGHT_DATA" "${NIGHT_SPLIT:-TEST}"
-  printf '# NIGHT_DATASET_NAME=%s\n# NIGHT_DATASET_VERSION=%s\n# NIGHT_RUN_NAME=%s\n' \
-    "${NIGHT_DATASET_NAME:-dyo_ground_truth}" "${NIGHT_DATASET_VERSION:-14}" "${NIGHT_RUN_NAME:-night}"
+  printf '# NIGHT_DATASET_NAME=%s\n# NIGHT_DATASET_VERSION=%s\n# NIGHT_LABELS=%s\n# NIGHT_RUN_NAME=%s\n' \
+    "${NIGHT_DATASET_NAME:-dyo_ground_truth}" "${NIGHT_DATASET_VERSION:-14}" "${NIGHT_LABELS:-auto}" "${NIGHT_RUN_NAME:-night}"
 } >> "$RUN_DIR/command.txt"
 echo "+ python tools/sensor_state/overnight.py $_flag" | tee -a "$LOG"
 logged "$SS_PY" -I -B "$WS/tools/sensor_state/overnight.py" $_flag

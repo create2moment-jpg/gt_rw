@@ -143,6 +143,17 @@ def test_a_second_model_goes_into_the_same_store_and_finished_recordings_are_kep
     assert "2 recordings were already in the store" in (tmp_path / "store with space.night_again" / "summary.txt").read_text(encoding="utf-8")
 
 
+def test_other_recordings_under_the_same_run_name_go_on(tmp_path):
+    big = {"NIGHT_BATCH": "2", "NIGHT_CHUNK": "2"}
+    assert drive(tmp_path, **big).returncode in (0, 1)
+    p, st = Path(str(tmp_path / "store with space") + ".night") / "state.json", state(tmp_path)
+    st["sig"]["hashes"] = "the set of last week"
+    p.write_text(json.dumps(st), encoding="utf-8")
+    r = drive(tmp_path, **big)
+    assert r.returncode in (0, 1) and "the set of recordings changed" in r.stdout, r.stdout + r.stderr
+    assert "2 of 2 recordings have results" in r.stdout and "done in" not in r.stdout, r.stdout
+
+
 def test_a_rehearsal_with_another_batch_starts_clean(tmp_path):
     assert drive(tmp_path, "--rehearse").returncode in (0, 1)
     r = drive(tmp_path, "--rehearse", NIGHT_BATCH="2")

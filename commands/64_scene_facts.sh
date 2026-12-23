@@ -13,6 +13,7 @@
 #   FACTS_STORE           the results store folder (new, or an earlier one: the build continues)
 #   FACTS_SPLIT           TEST (default) | VAL | TRAIN | TINY_VAL | TINY_TEST
 #   FACTS_DATASET_NAME    default dyo_ground_truth        FACTS_DATASET_VERSION  a number, default 14
+#   FACTS_LABELS          auto (default: what the dataset has) | label_dyo | label_dyo_ground_truth: the labels that count as the truth
 #   FACTS_SEQUENCES       build only the first N sequences (empty = all)
 #   FACTS_GROUPS          fact groups, comma separated (empty = all; a group's prerequisites are added by themselves).
 #                         A store without all groups must be completed later: run again with the groups empty.
@@ -36,5 +37,6 @@ echo "+ python tools/sensor_state/scene_facts.py --mode $_mode" | tee -a "$LOG"
 logged "$GTVAL_PYTHON" -I -B "$WS/tools/sensor_state/scene_facts.py" --mode "$_mode" \
   --data "$FACTS_DATA" --store "$FACTS_STORE" --split "${FACTS_SPLIT:-TEST}" \
   --dataset-name "${FACTS_DATASET_NAME:-dyo_ground_truth}" --dataset-version "${FACTS_DATASET_VERSION:-14}" \
+  --labels "${FACTS_LABELS:-auto}" \
   --sequences "${FACTS_SEQUENCES:-}" --groups "${FACTS_GROUPS:-}" \
   --workers "${FACTS_WORKERS:-auto}" --python "$GTVAL_PYTHON"

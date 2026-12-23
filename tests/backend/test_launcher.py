@@ -754,17 +754,17 @@ class RunManager(unittest.TestCase):
         lc = L.Launcher(root, own_pgid=-1)
         shutil.copy(os.path.join(WS, "commands", "64_scene_facts.sh"), os.path.join(root, "commands"))
         params = {"FACTS_MODE": "check", "FACTS_STORE": "/res/store", "FACTS_DATA": "/data/set", "FACTS_SPLIT": "TEST", "FACTS_SEQUENCES": "",
-                  "FACTS_DATASET_NAME": "set_a", "FACTS_DATASET_VERSION": "14", "FACTS_WORKERS": "4", "NOT_A_PARAMETER": "x"}
+                  "FACTS_DATASET_NAME": "set_a", "FACTS_DATASET_VERSION": "14", "FACTS_LABELS": "label_dyo", "FACTS_WORKERS": "4", "NOT_A_PARAMETER": "x"}
         mine = self._facts_run(lc, root, "20260101_000005_64_scene_facts", params)
         term = self._facts_run(lc, root, "20260101_000006_64_scene_facts", None)
         other = os.path.basename(self._finished_run(lc, root, "20260101_000007_00_dry_run"))
         rows = {r["name"]: r for r in lc.runs()["runs"]}
-        self.assertEqual(rows[mine]["facts"], {"mode": "check", "store": "/res/store", "data": "/data/set", "split": "TEST", "sequences": "", "name": "set_a", "version": "14"})
+        self.assertEqual(rows[mine]["facts"], {"mode": "check", "store": "/res/store", "data": "/data/set", "split": "TEST", "sequences": "", "name": "set_a", "version": "14", "labels": "label_dyo"})
         self.assertNotIn("facts", rows[term])                                  # no launch record and no command line
         with open(os.path.join(WS, "commands", "64_scene_facts.sh"), encoding="utf-8") as f:
             script = f.read()
-        order = re.findall(r" (--(?:mode|data|store|split|dataset-name|dataset-version|sequences|groups)) \"", script)
-        self.assertEqual(order, ["--mode", "--data", "--store", "--split", "--dataset-name", "--dataset-version", "--sequences", "--groups"])   # what the pattern reads
+        order = re.findall(r" (--(?:mode|data|store|split|dataset-name|dataset-version|labels|sequences|groups)) \"", script)
+        self.assertEqual(order, ["--mode", "--data", "--store", "--split", "--dataset-name", "--dataset-version", "--labels", "--sequences", "--groups"])   # what the pattern reads
         for seqs in ("", "5"):
             with open(os.path.join(lc.runs_root(), term, "command.txt"), "w", encoding="utf-8") as f:
                 f.write(f"python -I -B /ws/tools/sensor_state/scene_facts.py --mode try --data /data/my set --store /res/store --split TEST "
@@ -1003,16 +1003,27 @@ class NightForm(unittest.TestCase):
         lc = L.Launcher(root, own_pgid=-1)
         d = os.path.join(lc.runs_root(), "20260101_000008_63_overnight")
         os.makedirs(d)
-        want = {"mode": "rehearse", "store": "/res/my store", "data": "/data/set", "split": "TEST", "name": "set_a", "version": "14", "run": "night"}
+        want = {"mode": "rehearse", "store": "/res/my store", "data": "/data/set", "split": "TEST", "name": "set_a", "version": "14", "labels": "label_dyo", "run": "night"}
         with open(os.path.join(d, "command.txt"), "w", encoding="utf-8") as f:
             f.write("".join(f"# {n}={want[g]}\n" for g, n in LC.RUN_FACTS["overnight"].items()) + "python -I -B /ws/tools/sensor_state/overnight.py --rehearse\n")
         shutil.copy(os.path.join(WS, "commands", "63_overnight.sh"), os.path.join(root, "commands"))
         self.assertEqual(lc.runs()["runs"][0]["facts"], want)
 
+    def test_runs_of_before_and_after_the_labels_setting_are_read(self):
+        new = "scene_facts.py --mode build --data /d --store /s --split TEST --dataset-name n --dataset-version 14 --labels label_dyo --sequences  --groups  --workers"
+        for line, labels in ((new, "label_dyo"), (new.replace("--labels label_dyo ", ""), None)):
+            m = LC.RUN_FACTS_LINE["scene_facts"].search(line)
+            assert m
+            self.assertEqual((m["version"], m["labels"], m["sequences"]), ("14", labels, ""))
+        old = "".join(f"# {n}=x\n" for g, n in LC.RUN_FACTS["overnight"].items() if g != "labels")
+        m = LC.RUN_FACTS_LINE["overnight"].search(old)
+        assert m
+        self.assertIsNone(m["labels"])
+
     def test_the_night_can_name_everything_the_scene_facts_were_built_with(self):
         def names(cid, prefix):
             return {p.name.removeprefix(prefix) for p in LC.BY_ID[cid].params if p.name.startswith(prefix)}
-        need = {"DATA", "STORE", "SPLIT", "DATASET_NAME", "DATASET_VERSION"}   # one missing: the night would not find the facts
+        need = {"DATA", "STORE", "SPLIT", "DATASET_NAME", "DATASET_VERSION", "LABELS"}   # one missing: the night would not find the facts
         self.assertLessEqual(need, names("scene_facts", "FACTS_"))
         self.assertLessEqual(need, names("overnight", "NIGHT_"))
 

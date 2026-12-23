@@ -59,6 +59,7 @@ def settings_from_args(a: argparse.Namespace) -> ov.Settings:
     s.reader_split = ov.SPLIT_FOLDERS.get(s.split, s.split.lower())
     s.dataset_name = a.dataset_name.strip() or s.dataset_name
     s.dataset_version = str(a.dataset_version).strip() or s.dataset_version
+    s.labels = a.labels.strip() or "auto"
     s.cameras = ov._env("NIGHT_CAMERAS", s.cameras)  # not a form field: only the as-built totals count these; the sensor set of a model is chosen when asking
     s.workers = a.workers.strip() or "auto"
     s.groups = parse_groups(a.groups)
@@ -252,6 +253,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--split", default="TEST")
     ap.add_argument("--dataset-name", default="dyo_ground_truth")
     ap.add_argument("--dataset-version", default="14")
+    ap.add_argument("--labels", default="auto", help="auto, or the label stream that counts (label_dyo, label_dyo_ground_truth)")
     ap.add_argument("--sequences", default="", help="build only the first N sequences (empty = all)")
     ap.add_argument("--groups", default="", help="fact groups, comma separated (empty = all)")
     ap.add_argument("--workers", default="auto")

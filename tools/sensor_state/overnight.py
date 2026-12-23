@@ -73,6 +73,7 @@ class Settings:
     plugin: str = "sensor_state_loomy"
     reader: str = "loomy"
     profile: str = "loomy"
+    labels: str = "auto"  # which labels count: auto, or the name of a label stream of the dataset
     label_stream: str = ""  # found in the dataset by ``doctor_keys``; "" = the default of the reader
     label_order: list[str] = field(default_factory=list)  # the recordings with labelled objects, by time (as the player lists them)
     groups: list[str] = field(default_factory=list)  # fact groups to build (the engine adds what they need); empty = all (the night always builds all)
@@ -107,6 +108,7 @@ def settings_from_env(rehearse: bool) -> Settings:
     s.store = _env("NIGHT_STORE")
     s.dataset_name = _env("NIGHT_DATASET_NAME", s.dataset_name)
     s.dataset_version = _env("NIGHT_DATASET_VERSION", s.dataset_version)
+    s.labels = _env("NIGHT_LABELS", s.labels) or "auto"
     s.split = _env("NIGHT_SPLIT", s.split).upper()
     s.split = {"VAL": "VALIDATION", "TRAIN": "TRAINING"}.get(s.split, s.split)  # the forms' names -> the names of the evaluator's Usage
     s.reader_split = _env("NIGHT_READER_SPLIT") or SPLIT_FOLDERS.get(s.split, s.split.lower())
@@ -612,8 +614,12 @@ def doctor_keys(s: Settings, n: Night) -> tuple[list[str], str]:
 
 def use_labels(s: Settings, keys: list[str], labelled: dict[str, list[str]]) -> tuple[list[str], str]:
     """The recordings with labelled objects and a line about them; sets ``s.label_stream`` when the dataset does not use the reader's
-    default (which wins when both are there). A multi-task dataset (release_multitask) also holds recordings labelled for other tasks only."""
-    stream = next((name for name in sorted(labelled, key=lambda x: (x != DEFAULT_LABELS, x)) if labelled[name]), "")
+    default (which wins when both are there). A multi-task dataset (release_multitask) also holds recordings labelled for other tasks only.
+    ``s.labels`` names one stream instead: then only that one counts, and a dataset without it is an error, not a silent switch."""
+    there = [name for name, k in labelled.items() if k]
+    if s.labels != "auto" and s.labels not in there:
+        return [], f"this dataset has no objects with the labels '{s.labels}'" + (f"; it has: {', '.join(there)}. Choose Labels = Automatic or one of these" if there else "")
+    stream = s.labels if s.labels != "auto" else next((name for name in sorted(labelled, key=lambda x: (x != DEFAULT_LABELS, x)) if labelled[name]), "")
     if not stream:
         return [], f"no sequence of this dataset has labelled objects (looked for: {', '.join(labelled)})"
     s.label_stream = "" if stream == DEFAULT_LABELS else stream
@@ -621,7 +627,7 @@ def use_labels(s: Settings, keys: list[str], labelled: dict[str, list[str]]) -> 
     has = set(s.label_order)
     use = [k for k in keys if k in has]
     left = len(keys) - len(use)
-    return use, f"labels: {stream}, {len(use)} sequences have labelled objects" + (f" ({left} are labelled for other tasks only and are left out)" if left else "")
+    return use, f"labels: {stream}{'' if s.labels == 'auto' else ' (chosen)'}, {len(use)} sequences have labelled objects" + (f" ({left} are labelled for other tasks only and are left out)" if left else "")
 
 
 def eval_python_report(s: Settings, n: Night) -> tuple[bool, str]:
@@ -1116,12 +1122,18 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
     n.load()
     shas = {name: sha256_file(path) for name, path in s.checkpoints}
     sig = {"data": s.data, "config": s.config, "hashes": hashlib.sha256("\n".join(hashes).encode()).hexdigest(), "batch": s.batch, "cameras": s.cameras,
-           "chunk": s.chunk, "split": s.split, "version": s.dataset_version, "ckpts": [[name, shas[name]] for name, _path in s.checkpoints]}
+           "chunk": s.chunk, "split": s.split, "version": s.dataset_version, "ckpts": [[name, shas[name]] for name, _path in s.checkpoints],
+           **({} if s.labels == "auto" else {"labels": s.labels})}  # only when chosen: a night started before this setting goes on
     if s.rehearse and n.state.get("sig") and n.state["sig"] != sig:
         n.say("the settings changed since the last rehearsal: it starts clean")
         clear_rehearsal(n)
     if n.state.get("sig") and n.state["sig"] != sig:
-        diff = [k for k in sig if n.state["sig"].get(k) != sig[k]]
+        diff = sorted(k for k in {*sig, *n.state["sig"]} if n.state["sig"].get(k) != sig.get(k))
+        if diff == ["hashes"]:  # new (or fewer) recordings, everything else the same: a new round; what the store has of this model is kept below
+            n.say("the set of recordings changed since the last start: only recordings without results of this model are evaluated")
+            n.state = {}
+    if n.state.get("sig") and n.state["sig"] != sig:
+        diff = sorted(k for k in {*sig, *n.state["sig"]} if n.state["sig"].get(k) != sig.get(k))
         n.say(f"the work folder {n.work} belongs to another setting ({', '.join(diff)} differ from its first start). Give this run its own "
               "NIGHT_RUN_NAME and keep NIGHT_STORE: the models then lie side by side, and what a model has already finished is not evaluated again", warn=True)
         return 2

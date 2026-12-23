@@ -34,7 +34,7 @@ export function modelValues(values, facts, use) {
   const f = facts || {}, u = use || { store: '', data: '', split: '' };
   const known = /** @type {[string, string, string][]} */ ([
     ['NIGHT_DATA', 'Dataset folder', f.data || u.data], ['NIGHT_STORE', 'Results store folder', f.store || u.store], ['NIGHT_SPLIT', 'Split', formSplit(f.split || u.split)],
-    ['NIGHT_DATASET_NAME', 'Dataset name', f.name || ''], ['NIGHT_DATASET_VERSION', 'Dataset version', f.version || '']]);
+    ['NIGHT_DATASET_NAME', 'Dataset name', f.name || ''], ['NIGHT_DATASET_VERSION', 'Dataset version', f.version || ''], ['NIGHT_LABELS', 'Labels', f.labels || 'auto']]);
   /** @type {Record<string, string>} */ const out = { ...values, NIGHT_MODE: 'rehearse' };
   for (const [name, , v] of known) if (v) out[name] = v;
   return { values: out, missing: known.filter((k) => !k[2]).map((k) => k[1]) };

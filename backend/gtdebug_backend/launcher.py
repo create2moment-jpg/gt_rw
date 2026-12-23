@@ -1031,7 +1031,7 @@ class Launcher:
         names of the row as groups); None when the command has no pattern or the line does not fit."""
         pattern = (getattr(commands_data(), "RUN_FACTS_LINE", None) or {}).get(command)
         m = pattern.search(_read_head(os.path.join(d, "command.txt"))) if pattern is not None else None
-        return {k: v.strip() for k, v in m.groupdict().items()} if m else None
+        return {k: v.strip() for k, v in m.groupdict().items() if v is not None} if m else None
 
     def run_values(self, name: str) -> dict:
         """The options a run was started with, for the form: only parameters its command still has."""
