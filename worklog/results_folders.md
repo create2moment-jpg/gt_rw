@@ -40,3 +40,7 @@ Tags, training run id, checkpoint name: append-only catalog entries of kind `lab
 **Must be proven:** base checksums equal; base really not writable (Windows: ACL, the folder attribute does not block; Linux: chmod, not root) and any write below the base fails in the test; two processes on one base; deleting a results folder leaves the rest; radar and lidar runs keep their own sensor sets; a linked folder gives the same numbers as one combined store.
 **Left out:** remote bases, chains of links, several bases in one view, moving old runs automatically, a delete button.
 **Open:** radar and lidar evaluations need the same label set to be compared; check before step 3.
+
+## Log
+- 2026-12-23: step 1 built (893 module tests, 38 on Linux with a base that is really not writable). Review: 3 P1 (gc through a linked `objects/`, answers on another version than the pin, a second take-run can destroy a file), 5 P2, 8 P3; being fixed in GT_results_wt. Then main, then step 2 (night), then **checkpoint by run id** (owner's go given 2026-12-23), with step 4 (labels) as its store part.
+- 2026-12-23: review points fixed; 917 module tests on Windows, results folder tests on Linux; step 1 on main. Next: step 2 and the checkpoint by run id, worktree GT_night_wt.
