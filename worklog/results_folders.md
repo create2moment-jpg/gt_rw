@@ -44,3 +44,21 @@ Tags, training run id, checkpoint name: append-only catalog entries of kind `lab
 ## Log
 - 2026-12-23: step 1 built (893 module tests, 38 on Linux with a base that is really not writable). Review: 3 P1 (gc through a linked `objects/`, answers on another version than the pin, a second take-run can destroy a file), 5 P2, 8 P3; being fixed in GT_results_wt. Then main, then step 2 (night), then **checkpoint by run id** (owner's go given 2026-12-23), with step 4 (labels) as its store part.
 - 2026-12-23: review points fixed; 917 module tests on Windows, results folder tests on Linux; step 1 on main. Next: step 2 and the checkpoint by run id, worktree GT_night_wt.
+
+## Next action (ready to start; worktree GT_night_wt, branch night-run-id, base ebb962e)
+Owner's go is given for both. One developer (Opus), stage only, then independent review.
+
+**A. The night writes into a results folder (step 2).**
+- Form and `NIGHT_BASE` ("Sensor state, read-only"); with it, `NIGHT_STORE` is the results folder of this model: `link` first, no build and no compact in the base. Without `NIGHT_BASE` exactly as today.
+- The base lacks sequences of the dataset: stop before the GPU with the count and "Build the scene facts first"; a newer version of the base that has them moves the pin and says so.
+- Rehearsal: own folder `<results>_rehearsal`, linked to the same base.
+- "Add a model" after a build proposes base = that store and results = `<store>_results/<run name>`; changing it stays possible. "Show results" opens the results folder (the GUI must read a linked folder; the base comes from the setting or the form, never from link.json alone).
+- Take over an earlier run: a button on a combined store, `take-run`, no GPU.
+
+**B. Checkpoint by run id.**
+- Form: "Training run id" + "Checkpoint" (default `last.ckpt`, else a choice from the run's files) or a local file as today. Uses the MF bridge as it is: `resolve`, `downloads` (checkpoint_only), `list` / `download_files`. No guard is loosened, no new way to start MF, confirmation stays.
+- Not downloaded yet: one button "Download checkpoint", progress, then the form is filled; Start stays off until the file is there. MF not set up: one sentence and a link to its card.
+- Stored with the results as catalog entry `label` (module command `label`): training run id, checkpoint file name, tags; the sha256 is in the run already. Same run id and name with another sha256: said before the start and in the results.
+- Shown as short run id + checkpoint in the identity line (GUI worktree: tabs/ext/identity.js), model picker, player, report, exports.
+
+**Then step 3** (combined view of several results folders, `--results`), then lidar on the release data.
