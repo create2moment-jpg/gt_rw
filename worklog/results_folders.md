@@ -45,7 +45,7 @@ Tags, training run id, checkpoint name: append-only catalog entries of kind `lab
 - 2026-12-23: step 1 built (893 module tests, 38 on Linux with a base that is really not writable). Review: 3 P1 (gc through a linked `objects/`, answers on another version than the pin, a second take-run can destroy a file), 5 P2, 8 P3; being fixed in GT_results_wt. Then main, then step 2 (night), then **checkpoint by run id** (owner's go given 2026-12-23), with step 4 (labels) as its store part.
 - 2026-12-23: review points fixed; 917 module tests on Windows, results folder tests on Linux; step 1 on main. Next: step 2 and the checkpoint by run id, worktree GT_night_wt.
 
-## Next action (ready to start; worktree GT_night_wt, branch night-run-id, base ebb962e)
+## Next action (ready to start; worktree GT_night_wt, branch night-run-id, base 8767103; the new GUI is merged, so identity.js is on main)
 Owner's go is given for both. One developer (Opus), stage only, then independent review.
 
 **A. The night writes into a results folder (step 2).**
@@ -62,3 +62,4 @@ Owner's go is given for both. One developer (Opus), stage only, then independent
 - Shown as short run id + checkpoint in the identity line (GUI worktree: tabs/ext/identity.js), model picker, player, report, exports.
 
 **Then step 3** (combined view of several results folders, `--results`), then lidar on the release data.
+- 2026-12-23 18:35: GUI on main (v5.329); parts A and B started in GT_night_wt (Opus developer, stage only), then independent review.
