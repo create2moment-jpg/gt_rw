@@ -5,6 +5,8 @@ All settings are environment variables ``NIGHT_*`` (see ``docs/runbooks/OVERNIGH
 It writes only below NIGHT_STORE and its work folder, never into the dataset or the reference project, and sends nothing.
 
 Steps: check -> facts (CPU) -> evaluation chunk by chunk (GPU) -> add-run per chunk -> match -> compact -> export.
+With NIGHT_BASE the scene facts are only read from that store: NIGHT_STORE is a results folder linked to it (this model's boxes, matches, tables
+and work files), and nothing is built, compacted or written in the base.
 Resumable: ``state.json`` in the work folder; a finished chunk is never repeated. A failed chunk is logged, retried once at the
 end and named in the summary; the night never stops for it.
 """
@@ -24,7 +26,8 @@ import subprocess
 import sys
 import threading
 import time
-from dataclasses import dataclass, field
+from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -50,8 +53,11 @@ class Settings:
     data: str = ""
     config: str = "sparse_detection_temporal_1v5r_loomy_trifocal"
     checkpoints: list[tuple[str, str]] = field(default_factory=list)  # (name, path)
+    training_run: str = ""  # the id of the training run the checkpoint is from; "" = not said
     store: str = ""
+    base: str = ""  # the store with the scene facts, only read; "" = the store builds and holds its own
     work: str = ""
+    measured: str = ""  # the work folder of the rehearsal, where ``measure.json`` is
     dataset_name: str = "dyo_ground_truth"
     dataset_version: str = "14"
     split: str = "TEST"
@@ -106,6 +112,8 @@ def settings_from_env(rehearse: bool) -> Settings:
     s.data = _env("NIGHT_DATA")
     s.config = _env("NIGHT_CONFIG", s.config)
     s.store = _env("NIGHT_STORE")
+    s.base = _env("NIGHT_BASE")
+    s.training_run = _env("NIGHT_TRAINING_RUN")
     s.dataset_name = _env("NIGHT_DATASET_NAME", s.dataset_name)
     s.dataset_version = _env("NIGHT_DATASET_VERSION", s.dataset_version)
     s.labels = _env("NIGHT_LABELS", s.labels) or "auto"
@@ -140,6 +148,9 @@ def settings_from_env(rehearse: bool) -> Settings:
     s.reference = _env("NIGHT_REFERENCE")
     s.evaluator = _env("NIGHT_EVALUATOR")
     s.rehearse = rehearse
+    named = "" if s.run_name == Settings.run_name else "_" + _slug(s.run_name)  # every run name has its own work folder; the store is shared
+    if s.base and not named and s.store:  # the results folder names the model: one field to fill, not two
+        s.run_name = _slug(Path(s.store).name)
     cks = _env("NIGHT_CHECKPOINTS")
     one = _env("NIGHT_CHECKPOINT")
     if cks:
@@ -155,9 +166,15 @@ def settings_from_env(rehearse: bool) -> Settings:
         s.checkpoints.append((_slug(s.run_name), one))
     base = Path(s.store) if s.store else Path("night_store")
     suffix = "_rehearsal" if rehearse else ""
-    named = "" if s.run_name == Settings.run_name else "_" + _slug(s.run_name)  # every run name has its own work folder; the store is shared
+    if s.base:  # a results folder belongs to one model and holds its work files too: deleting the folder deletes all of the model
+        s.store = str(base) + suffix
+        own = _env("NIGHT_WORK")
+        s.work = own + suffix if own else str(Path(s.store) / ("night" + named))
+        s.measured = own + "_rehearsal" if own else str(Path(str(base) + "_rehearsal") / ("night" + named))
+        return s
     s.store = str(base) + (named + suffix if rehearse else "")
     s.work = _env("NIGHT_WORK") or (str(base) + ".night" + named)
+    s.measured = s.work + "_rehearsal"
     s.work = s.work + suffix
     return s
 
@@ -193,6 +210,9 @@ class Night:
         self.gpu_peak_mb = 0
         self.child: subprocess.Popen[Any] | None = None
         self.frame_times: dict[str, list[int]] | None = None
+        self.facts_thread: threading.Thread | None = None  # builds the scene facts beside the GPU (NIGHT_PARALLEL)
+        self.facts_note = ""  # what the summary says about the scene facts of NIGHT_BASE
+        self.same_name = ""  # another checkpoint with the same training run id and file name has results
 
     # -- output
     def say(self, text: str, warn: bool = False) -> None:
@@ -258,7 +278,9 @@ class Night:
             return (proc.returncode if proc.returncode is not None else -1), reason
 
     def ss(self, name: str, args: list[str], *, timeout_s: int = 0) -> tuple[int, dict[str, Any] | None]:
-        """One ``python -m sensor_state`` command; returns (exit code, the result envelope or None)."""
+        """One ``python -m sensor_state`` command; returns (exit code, the result envelope or None). In a results folder every command gets the base."""
+        if self.s.base and "--store" in args and "--base" not in args:
+            args = [*args, "--base", self.s.base]
         res_file = self.work / f"ss_{name}.json"
         res_file.unlink(missing_ok=True)
         cmd = [self.s.ss_python, "-B", "-m", "sensor_state", *args, "--result-file", str(res_file)]
@@ -541,7 +563,7 @@ def missing_frames(expected: list[int], got: list[int], tol_ns: int = 50_000_000
 
 FRAME_TIMES_CODE = (
     "import json,sys,sensor_state\n"
-    "t=sensor_state.read_table(sys.argv[1],'frame').select(['recording_key','frame_time_ns','labelled']).to_pylist()\n"
+    "t=sensor_state.read_table(sys.argv[1],'frame',base=sys.argv[3] or None).select(['recording_key','frame_time_ns','labelled']).to_pylist()\n"
     "o={}\n"
     "for r in t:\n"
     "    if r['labelled']: o.setdefault(r['recording_key'],[]).append(int(r['frame_time_ns']))\n"
@@ -554,7 +576,7 @@ def load_frame_times(n: Night) -> dict[str, list[int]] | None:
         return n.frame_times
     out = n.work / "frame_times.json"
     out.unlink(missing_ok=True)
-    rc, _ = n.run_proc([n.s.ss_python, "-B", "-c", FRAME_TIMES_CODE, n.s.store, str(out)], n.work / "logs" / "frame_times.log",
+    rc, _ = n.run_proc([n.s.ss_python, "-B", "-c", FRAME_TIMES_CODE, n.s.store, str(out), n.s.base], n.work / "logs" / "frame_times.log",
                        env=n.env_for_ss(), cwd=WS)
     if rc != 0 or not out.is_file():
         n.say("the labelled frames could not be read from the facts: completeness of the recordings is NOT checked", warn=True)
@@ -647,6 +669,268 @@ def eval_python_report(s: Settings, n: Night) -> tuple[bool, str]:
     return ok, f"torch {parts[0]}, GPU visible: {parts[1]}, devices {parts[2]}" + (f", {parts[3]}" if len(parts) > 3 else "")
 
 
+# ------------------------------------------------------------------------------------------------ the scene facts of another store (NIGHT_BASE)
+BASE_LABEL = "Sensor state, read-only (NIGHT_BASE)"
+_DATASET_ENTRY = re.compile(r"^\d{8}T\d{6}\d*Z-dataset-([0-9a-f]{32})\.json$")
+
+
+def is_below(path: str, folder: str) -> bool:
+    """Is ``path`` this folder or inside it? Links are followed, and a folder with two names (two mounts) is recognised."""
+    at, root = Path(path).resolve(), Path(folder).resolve()
+    for p in (at, *at.parents):
+        with contextlib.suppress(OSError):  # not there (yet)
+            if os.path.samefile(p, root):
+                return True
+    return root == at or root in at.parents
+
+
+def link_into(folder: str, base: str) -> str:
+    """The first entry below ``folder`` that is a link into ``base``; "" = none. The night, and the module it calls, write into many folders of the
+    results (night, export, catalog, runs, matches, ...): all of them are looked at, so no list of names can miss one. Links are not followed further."""
+    for here, dirs, files in os.walk(folder):
+        real = os.path.realpath(here)
+        for name in (*dirs, *files):
+            p = os.path.join(here, name)
+            if (os.path.islink(p) or (name in dirs and os.path.realpath(p) != os.path.join(real, name))) and is_below(p, base):  # second: a Windows junction
+                return p
+    return ""
+
+
+def place_problem(s: Settings) -> str:
+    """Why nothing may be written with these folders; "" = fine. Asked before the first file is written."""
+    if not s.base:
+        return ""
+    if not s.store or s.store in (".", "/"):
+        return "set NIGHT_STORE (the results folder of this model)"
+    night = s.store.removesuffix("_rehearsal") if s.rehearse else s.store  # a rehearsal says it too, not only the night after it
+    if any(is_below(x, s.base) for x in (night, s.store, s.work)) or any(is_below(s.base, x) for x in (night, night + "_rehearsal")):
+        return ("the results folder of the model and the scene facts must be apart, not one inside the other: choose another Results folder "
+                f"(NIGHT_STORE), for example {Path(s.base).resolve()}_results/<run name>")
+    if link := next((x for folder in dict.fromkeys((night, s.store, s.work)) if (x := link_into(folder, s.base))), ""):
+        return f"{link} is a link into the scene facts, and the night would write there: remove this link, or choose another Results folder (NIGHT_STORE)"
+    return ""
+
+
+def base_versions(base: str) -> list[str]:
+    """Ids of the finished dataset versions of a store, newest first."""
+    found = [m.group(1) for f in sorted((Path(base) / "catalog").glob("*.json"), key=lambda f: f.name) if (m := _DATASET_ENTRY.match(f.name))]
+    return list(dict.fromkeys(reversed(found)))
+
+
+def linked_version(store: str) -> str:
+    """The dataset version a results folder works on; "" = it is not linked (or the link is damaged, which ``link`` repairs)."""
+    try:
+        pin = json.loads((Path(store) / "link.json").read_text(encoding="utf-8"))["base"]["dataset_version"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+    return pin if isinstance(pin, str) and re.fullmatch(r"[0-9a-f]{32}", pin) else ""
+
+
+def _number(value: Any) -> str:
+    """A dataset version as text: 14, "14" and "014" are the same; "" = not said."""
+    text = "" if value is None else str(value).strip()
+    return str(int(text)) if text.isdecimal() else text
+
+
+def night_groups(n: Night, hashes: list[str]) -> tuple[list[str], str]:
+    """(the fact groups a night without NIGHT_BASE would build, problem). Asked from the module: the plan of that build for one sequence, nothing is written."""
+    one = n.work / "one_recording.txt"
+    one.write_text(hashes[0] + "\n", encoding="utf-8")
+    rc, doc = n.ss("groups", [*facts_build_args(replace(n.s, store=n.s.base), one, "1"), "--dry-run"])
+    names = [str(g["name"]) for g in ((doc or {}).get("result") or {}).get("groups") or []]
+    return names, "" if names else f"the fact groups that are needed could not be listed (exit {rc}); see {n.work / 'logs' / 'groups.log'}"
+
+
+FAILED_SHARE = 0.05  # so many recordings of a fact group may have failed in the build; more is a fault of the build, not of a recording
+
+
+def accepted_failures(entry: dict[str, Any]) -> set[str]:
+    """The recordings a fact group tried and could not build, when they are few: a broken recording must not stop every night. They have no result."""
+    failed = set(entry.get("failed_recordings") or ())
+    return failed if len(failed) <= FAILED_SHARE * (len(failed) + len(entry["recordings"])) else set()
+
+
+def lack_text(lack: dict[str, int], failed: set[str], total: int) -> str:
+    """Which fact groups are missing, for how many sequences."""
+    shown = [f"{g} (for {k} of {total} sequences{', it failed when they were built' if g in failed else ''})" for g, k in list(lack.items())[:4]]
+    return ", ".join(shown) + (f" and {len(lack) - 4} more" if len(lack) > 4 else "")
+
+
+def pick_version(s: Settings, hashes: list[str], groups: Sequence[str] = ()) -> tuple[str, str, str]:
+    """(dataset version of the base to use, problem, note). Only versions of the same dataset, dataset version and labels count, and of these only
+    complete ones: every sequence in ``frame`` and in every one of ``groups``; a few that failed in the build are accepted and named. The one the
+    results folder works on stays, else the one with the fewest failed, else the newest."""
+    stream, need = s.label_stream or DEFAULT_LABELS, list(dict.fromkeys(("frame", *groups)))
+    want = (s.dataset_name.strip(), _number(s.dataset_version))
+    pin, labels_there, data_there = linked_version(s.store), set(), []
+    have: dict[str, dict[str, int]] = {}  # version -> group -> how many sequences it lacks; newest first
+    failed: dict[str, set[str]] = {}
+    without: dict[str, set[str]] = {}  # version -> sequences accepted although they failed in the build
+    unsaid: set[str] = set()  # versions whose dataset cannot be compared
+    for vid in base_versions(s.base):
+        try:
+            m = json.loads((Path(s.base) / "datasets" / vid / "manifest.json").read_text(encoding="utf-8"))
+            labels, files = str(m["label_set"]).split(":")[0], m["files"]
+            params = (m.get("base") or {}).get("reader_params") or {}
+            given = (str(params.get("catalog_name") or "").strip(), _number(params.get("catalog_version")))
+            there = {g: set(files[g]["recordings"]) if g in files else set() for g in need}
+            few = {g: (accepted_failures(files[g]) & set(hashes)) - there[g] if g in files else set() for g in need}
+            broken = {g for g in need if g in files and set(files[g].get("failed_recordings") or ()) & set(hashes)}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+        if any(a and b and a != b for a, b in zip(want, given, strict=True)):
+            data_there.append(f"{given[0] or want[0]} version {given[1] or '(not said)'}")
+            continue
+        if labels != stream:
+            labels_there.add(labels)
+            continue
+        if not all((*want, *given)):
+            unsaid.add(vid)
+        have[vid] = {g: k for g in need if (k := sum(1 for h in hashes if h not in there[g] and h not in few[g]))}
+        failed[vid] = broken
+        without[vid] = set().union(*few.values())
+    full = [v for v, lack in have.items() if not lack]
+    full = [v for v in full if v not in unsaid] or full
+    if not full:
+        if not have and labels_there:
+            return "", f"the scene facts of {s.base} use the labels {', '.join(sorted(labels_there))}, this run uses {stream}: choose the same Labels, or build the scene facts with these labels", ""
+        if not have and data_there:
+            return "", (f"the scene facts are of {', '.join(dict.fromkeys(data_there))}, this run uses {want[0]} version {want[1]}: build the scene facts for it, or correct "
+                        "Dataset version (or Dataset name)"), ""
+        best = min(have, key=lambda v: (have[v].get("frame", 0), len(have[v]), sum(have[v].values())), default="")
+        lack = have[best] if best else {"frame": len(hashes)}
+        if "frame" in lack:
+            return "", (f"{lack['frame']} of {len(hashes)} sequences have no scene facts in {s.base}. Build the scene facts first (Run Control > Build scene facts, same data and "
+                        "store), then start this again"), ""
+        return "", (f"the scene facts in {s.base} are not complete, missing: {lack_text(lack, failed[best], len(hashes))}. Build the scene facts first (Run Control > Build scene "
+                    "facts, same data and store, Fact groups empty = all; only what is missing is computed), then start this again"), ""
+    best_there = min(len(without[v]) for v in full)
+    use = pin if pin in full and len(without[pin]) == best_there else next(v for v in full if len(without[v]) == best_there)
+    notes = []
+    if pin and use != pin:
+        notes.append(f"this results folder moves from version {pin[:8]} of the scene facts to {use[:8]}, which has {'more' if without[use] else 'all'} sequences; the results are matched again")
+    elif pin and use != next(iter(have)):
+        notes.append(f"the base has newer scene facts; this results folder stays on version {use[:8]}, which has the same sequences")
+    if without[use]:
+        notes.append(f"{len(without[use])} of {len(hashes)} sequences failed when the scene facts were built ({', '.join(sorted(h[:8] for h in without[use])[:5])}"
+                     f"{' ...' if len(without[use]) > 5 else ''}): they are missing from some or all numbers; Build scene facts tries them again")
+    if use in unsaid:
+        notes.append(f"version {use[:8]} is used; whether it is of {want[0] or 'this dataset'} version {want[1] or '(not set)'} could not be checked, because "
+                     f"{'the scene facts do not say it' if all(want) else 'Dataset name or Dataset version is empty'}")
+    return use, "", "; ".join(notes)
+
+
+def base_problems(s: Settings) -> list[str]:
+    """What is wrong with the folders of NIGHT_BASE and NIGHT_STORE, before the dataset is read."""
+    store = Path(s.store)
+    if not s.base:
+        if s.store and (store / "link.json").exists():
+            return [f"{s.store} is a results folder of one model: fill the field {BASE_LABEL} with the store of its scene facts"]
+        return []
+    bad: list[str] = []
+    if not (Path(s.base) / "store.json").is_file():
+        bad.append(f"no scene facts in {s.base}: choose the store of a finished 'Build scene facts' in the field {BASE_LABEL}")
+    elif (Path(s.base) / "link.json").exists():
+        bad.append(f"{s.base} is a results folder of another model: choose the store with the scene facts in the field {BASE_LABEL}")
+    if base_versions(s.store):
+        bad.append(f"{s.store} has scene facts of its own: choose a new Results folder (NIGHT_STORE) for this model")
+    return bad
+
+
+def link_base(n: Night, version: str) -> bool:
+    """Make NIGHT_STORE a results folder of the base on this dataset version. False: it was refused, and why was said."""
+    rc, doc = n.ss("link", ["link", "--store", n.s.store, "--base", n.s.base, "--dataset-version", version])
+    if doc is not None and rc == 0:
+        n.say(f"scene facts: read from {n.s.base}, version {version[:8]}; the results of this model go into {n.s.store}")
+        return True
+    why = "; ".join(str(p.get("text")) for p in (doc or {}).get("problems", []) if isinstance(p, dict))
+    n.say(f"the results folder cannot use these scene facts: {why or f'exit {rc}, see logs/link.log'}", warn=True)
+    return False
+
+
+# the same rules as the command ``label`` of the module
+_TRAINING_RUN = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}:)?[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+_CHECKPOINT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.=+-]{0,191}")
+
+
+def training_problems(s: Settings) -> list[str]:
+    if not s.training_run:
+        return []
+    if not _TRAINING_RUN.fullmatch(s.training_run):
+        return ["Training run id: letters, digits, _ . - only (optionally <workspace>:<run id>)"]
+    if len(s.checkpoints) > 1:
+        return ["a training run id belongs to one checkpoint: use NIGHT_CHECKPOINT, or empty NIGHT_TRAINING_RUN"]
+    names = [Path(path).name for _name, path in s.checkpoints]
+    return [f"the checkpoint file '{x}' has a name that cannot be noted: letters, digits, _ . = + - only" for x in names if not _CHECKPOINT_NAME.fullmatch(x)]
+
+
+def other_files(s: Settings, file_name: str, sha: str) -> dict[str, str]:
+    """Hash -> folder of results of another file with the same training run id and file name (a training that went on writes ``last.ckpt`` again).
+    Looked at: this results folder, the folders beside it, and the store with the scene facts."""
+    folders = [Path(s.store)]
+    if s.base:
+        with contextlib.suppress(OSError):
+            folders += sorted(p.parent for p in Path(s.store).parent.glob("*/link.json"))
+        folders.append(Path(s.base))
+    found: dict[str, str] = {}
+    for folder in dict.fromkeys(folders):
+        for f in sorted(folder.glob("catalog/*-label-*.json")):
+            try:
+                e = json.loads(f.read_text(encoding="utf-8"))
+                if (str(e.get("training_run")).rpartition(":")[2], e.get("checkpoint_name")) != (s.training_run.rpartition(":")[2], file_name):
+                    continue
+                m = json.loads((folder / "runs" / str(e["run_id"]) / "manifest.json").read_text(encoding="utf-8"))
+                if m.get("checkpoint_sha256") and m["checkpoint_sha256"] != sha:
+                    found.setdefault(str(m["checkpoint_sha256"]), folder.name)
+            except (OSError, ValueError, KeyError, AttributeError):
+                continue
+    return found
+
+
+def same_name_text(s: Settings, shas: dict[str, str]) -> str:
+    """"" or: which other file with this training run id and file name has results already."""
+    if not s.training_run:
+        return ""
+    name, path = s.checkpoints[0]
+    file_name = Path(path).name
+    others = other_files(s, file_name, shas[name])
+    return (f"another {file_name} of this training run was evaluated before ({', '.join(f'{sha[:12]} in {folder}' for sha, folder in others.items())}); "
+            f"this one is {shas[name][:12]}") if others else ""
+
+
+class CheckpointChanged(Exception):
+    """The checkpoint file is not the one this night began with."""
+
+
+def same_checkpoint(s: Settings, path: str, sha: str, cid: str) -> None:
+    """Raises ``CheckpointChanged`` when the file has other bytes now: the results are stored under ``sha`` and must be of that file."""
+    try:
+        now = sha256_file(path)
+    except OSError:
+        now = ""
+    if now == sha:
+        return
+    other = "a new Results folder (NIGHT_STORE)" if s.base else "a new run name (NIGHT_RUN_NAME)"
+    raise CheckpointChanged(
+        f"the checkpoint file {Path(path).name} is another one now: the night began with {sha[:12]}, {f'now it is {now[:12]}' if now else 'now it cannot be read'}. "
+        f"{cid} was not imported; the parts finished before are valid and kept. Next: put the file {sha[:12]} back and start again, only what is missing is evaluated. "
+        f"To evaluate the new file, choose {other}. A training that is still going writes last.ckpt again: copy the file first")
+
+
+def label_model(n: Night, mdl: dict[str, Any]) -> None:
+    """Note the training run id and the file name with the results (command ``label``). A failure costs the note, not the night."""
+    s = n.s
+    if not s.training_run or not mdl.get("run_id"):
+        return
+    path = next((p for name, p in s.checkpoints if name == mdl.get("name")), "")
+    args = ["label", "--store", s.store, "--run", mdl["run_id"], "--training-run", s.training_run, "--checkpoint-name", Path(path).name]
+    if n.same_name:
+        args += ["--remark", n.same_name[:300]]
+    rc, _doc = n.ss(f"label_{mdl['run_name']}", args)
+    if rc:
+        n.say(f"{mdl['run_name']}: the training run id could not be noted (exit {rc}); see logs. Start the night again: only what is missing is done", warn=True)
+
+
 def run_check(n: Night) -> tuple[list[str], list[str]]:
     """Returns (problems, hashes). Problems stop the night; warnings are only said."""
     s = n.s
@@ -658,8 +942,10 @@ def run_check(n: Night) -> tuple[list[str], list[str]]:
     for name, path in s.checkpoints:
         if not Path(path).is_file():
             bad.append(f"checkpoint '{name}': not a file")
+    bad += training_problems(s)
     if not s.store or s.store in (".", "/"):
         bad.append("set NIGHT_STORE (a new folder for the results)")
+    bad += base_problems(s)
     if not s.dataset_version.isdigit():
         bad.append("NIGHT_DATASET_VERSION must be a number (a 'latest' would ask Azure ML for the version: evaluate.py "
                    "-> pipeline_info_helpers.py:75-78 -> general.py:186-190)")
@@ -688,7 +974,7 @@ def run_check(n: Night) -> tuple[list[str], list[str]]:
             bad.append("the dataset cannot be read by the sensor_state reader or has no recordings" + (f": {why}" if why else ""))
         else:
             n.say(f"check dataset: {len(hashes)} recordings with split hash found" + (f" ({why})" if why else ""))
-    est = Path(s.work.removesuffix("_rehearsal") + "_rehearsal") / "measure.json"
+    est = Path(s.measured or s.work.removesuffix("_rehearsal") + "_rehearsal") / "measure.json"
     if est.is_file() and hashes:
         m = json.loads(est.read_text(encoding="utf-8"))
         n.say(f"estimate from the rehearsal: evaluation about {fmt_s(m['eval_s_per_recording'] * len(hashes) * len(s.checkpoints))}, "
@@ -719,10 +1005,17 @@ def stored_results(s: Settings, sha: str) -> tuple[set[str], str]:
 def clear_rehearsal(n: Night) -> None:
     """A rehearsal with other settings (batch, checkpoint) starts clean. Only folders this driver made itself are removed."""
     work, store = Path(n.s.work), Path(n.s.store)
-    if not (n.s.rehearse and work.name.endswith("_rehearsal") and store.name.endswith("_rehearsal") and n.state.get("sig")):
+    inside = work.parent == store  # a results folder: the log and the measured times stay
+    if not (n.s.rehearse and (inside or work.name.endswith("_rehearsal")) and store.name.endswith("_rehearsal") and n.state.get("sig")):
         return
     if (store / "store.json").is_file() and not store.is_symlink():
-        shutil.rmtree(store)
+        for x in store.iterdir() if inside else ():
+            if x.is_symlink() or not x.is_dir():
+                x.unlink()
+            elif x != work:
+                shutil.rmtree(x)
+        if not inside:
+            shutil.rmtree(store)
     for sub in ("chunks", "logs"):
         shutil.rmtree(work / sub, ignore_errors=True)
     n.state = {}
@@ -916,9 +1209,10 @@ def finish_model(n: Night, mdl: dict[str, Any], multi: bool) -> dict[str, Any]:
 def compact_and_export(n: Night, models: list[dict[str, Any]]) -> dict[str, Any]:
     s = n.s
     out: dict[str, Any] = {}
-    rc, _ = n.ss("compact", ["compact", "--store", s.store])
-    if rc > 1:
-        n.say("compact failed (the store works without it)", warn=True)
+    if not s.base:  # the read-optimised copy is one of the scene facts: it belongs to the base
+        rc, _ = n.ss("compact", ["compact", "--store", s.store])
+        if rc > 1:
+            n.say("compact failed (the store works without it)", warn=True)
     export_root = Path(s.store) / "export"
     for mdl in models:
         target = export_root / mdl["run_name"] if len(models) > 1 or s.run_name != Settings.run_name else export_root
@@ -1073,7 +1367,8 @@ def write_summary(n: Night, extra: dict[str, Any], ended: bool = True) -> None:
     bad = {k: v for k, v in chunks.items() if v["status"] != "done"}
     lines = [f"overnight summary ({'rehearsal' if n.s.rehearse else 'night'})  elapsed {fmt_s(time.time() - n.t0)}",
              f"chunks: {len(done)} done, {len(bad)} not done of {len(chunks)}",
-             f"frames evaluated: {sum(c.get('frames', 0) for c in chunks.values())}, boxes: {sum(c.get('boxes', 0) for c in chunks.values())}"]
+             f"frames evaluated: {sum(c.get('frames', 0) for c in chunks.values())}, boxes: {sum(c.get('boxes', 0) for c in chunks.values())}",
+             *st.get("notes", [])]
     lines += [f"{name}: {len(kept)} recordings were already in the store for this checkpoint and were kept, not evaluated again"
               for name, kept in st.get("kept", {}).items() if kept]
     for k, v in sorted(bad.items()):
@@ -1111,17 +1406,31 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
     s = n.s
     n.say(f"workbench version {version_text()}")
     problems, hashes = run_check(n)
+    version, todo = "", hashes[:max(2, s.batch)] if s.rehearse else hashes
+    if s.base and hashes and not problems:
+        groups, why = night_groups(n, hashes)
+        if not why:
+            version, why, n.facts_note = pick_version(s, todo, groups)
+        problems += [why] if why else []
+        if n.facts_note:
+            n.say(f"scene facts: {n.facts_note}")
+        if s.rehearse and not why and (rest := pick_version(s, hashes, groups)[1]):
+            n.say(f"note: enough for this rehearsal, but not for the night: {rest}")
     if problems:
         for p in problems:
             n.say("CHECK FAILED: " + p, warn=True)
         return 2
+    shas = {name: sha256_file(path) for name, path in s.checkpoints} if s.training_run or not args.check else {}
+    n.same_name = same_name_text(s, shas)
+    if n.same_name:
+        n.say("note: " + n.same_name)
+    if s.training_run:
+        n.say(f"training run {s.training_run}: the id is noted as given, it is not checked here that the checkpoint is from it")
     if args.check:
         n.say("check passed")
         return 0
-    if s.rehearse:
-        hashes = hashes[:max(2, s.batch)]
+    hashes = todo
     n.load()
-    shas = {name: sha256_file(path) for name, path in s.checkpoints}
     sig = {"data": s.data, "config": s.config, "hashes": hashlib.sha256("\n".join(hashes).encode()).hexdigest(), "batch": s.batch, "cameras": s.cameras,
            "chunk": s.chunk, "split": s.split, "version": s.dataset_version, "ckpts": [[name, shas[name]] for name, _path in s.checkpoints],
            **({} if s.labels == "auto" else {"labels": s.labels})}  # only when chosen: a night started before this setting goes on
@@ -1135,11 +1444,20 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
             n.state = {}
     if n.state.get("sig") and n.state["sig"] != sig:
         diff = sorted(k for k in {*sig, *n.state["sig"]} if n.state["sig"].get(k) != sig.get(k))
+        if s.base:
+            n.say(f"the results folder {s.store} belongs to another model or setting ({', '.join(diff)} differ from its first start). Choose a new Results folder "
+                  "(NIGHT_STORE) for this one; the scene facts are shared, nothing is computed again", warn=True)
+            return 2
         n.say(f"the work folder {n.work} belongs to another setting ({', '.join(diff)} differ from its first start). Give this run its own "
               "NIGHT_RUN_NAME and keep NIGHT_STORE: the models then lie side by side, and what a model has already finished is not evaluated again", warn=True)
         return 2
+    if s.base and not link_base(n, version):
+        return 2
     n.state.setdefault("sig", sig)
     n.state["n_recordings"] = len(hashes)
+    n.state["notes"] = [*([f"scene facts: {n.facts_note}"] if n.facts_note else []),   # for the summary; of this start, not of an earlier one
+                        *([f"training run {s.training_run}, checkpoint {Path(s.checkpoints[0][1]).name}"] if s.training_run and s.checkpoints else []),
+                        *([f"note: {n.same_name}"] if n.same_name else [])]
     n.state.setdefault("chunks", {})
     n.state.setdefault("models", {})
     plan = plan_chunks(hashes, s.batch, s.chunk)
@@ -1161,7 +1479,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
         if kept:
             n.say(f"{name}: {len(kept)} of {len(hashes)} recordings have results of this checkpoint in the store; they are kept, not evaluated again")
     n.say(f"plan: {len(hashes)} recordings, {len(plan)} chunk(s) of about {len(plan[0])} per model, batch {s.batch}, "
-          f"{len(s.checkpoints)} model(s), facts {'parallel' if s.parallel else 'first'}")
+          f"{len(s.checkpoints)} model(s), facts {'from the read-only store' if s.base else 'parallel' if s.parallel else 'first'}")
 
     facts_proc: dict[str, Any] = {}
     fw = facts_workers(s)
@@ -1178,8 +1496,10 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
             n.say(f"facts failed (exit {rc}); one more try at the end", warn=True)
         return rc
 
-    if s.parallel:
-        facts_proc["thread"] = threading.Thread(target=facts_now, daemon=True)
+    if s.base:
+        n.state["facts"] = {"exit": 0, "seconds": 0.0, "done": True}
+    elif s.parallel:
+        facts_proc["thread"] = n.facts_thread = threading.Thread(target=facts_now, daemon=True)
         facts_proc["thread"].start()
     elif not n.state.get("facts", {}).get("done"):
         facts_now()
@@ -1226,11 +1546,18 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
     def do_job(job: tuple[int, str, str, str, list[str]], hs: list[str], retry: bool, batch_now: int = 0, workers: int = 0) -> None:
         mi, name, path, cid, _ = job
         batch = batch_now or s.batch
-        rec = run_chunk(n, mi, name, path, cid, hs, batch, workers)
+
+        def evaluate(size: int) -> dict[str, Any]:
+            same_checkpoint(s, path, shas[name], cid)
+            got = run_chunk(n, mi, name, path, cid, hs, size, workers)
+            same_checkpoint(s, path, shas[name], cid)  # replaced meanwhile: which of the two files was read is not known
+            return got
+
+        rec = evaluate(batch)
         if rec["oom"] and batch > 1 and not STOP.is_set():
             batch = max(1, batch // 2)
             n.say(f"{cid}: GPU out of memory; once more with batch {batch}", warn=True)
-            rec = run_chunk(n, mi, name, path, cid, hs, batch, workers)
+            rec = evaluate(batch)
             rec["oom_retry"] = True
         old = n.state["chunks"].get(cid, {})
         if weights_text(rec) and weights_by_model(n.state["chunks"]).get(name) != weights_text(rec):  # said once per model, not per chunk
@@ -1317,9 +1644,10 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
     n.status("matching")
     extra: dict[str, Any] = {}
     for mdl in n.state["models"].values():
+        label_model(n, mdl)
         extra[mdl["run_name"]] = finish_model(n, mdl, len(s.checkpoints) > 1)
     n.save()
-    n.status("compact and export")
+    n.status("export" if s.base else "compact and export")
     extra["export"] = compact_and_export(n, list(n.state["models"].values()))
     if s.rehearse:
         write_measure(n, hashes)
@@ -1373,6 +1701,9 @@ def main(argv: list[str] | None = None) -> int:
         f = Path(s.work) / "status.txt"
         print(f.read_text(encoding="utf-8").strip() if f.is_file() else "no status yet")
         return 0
+    if why := place_problem(s):
+        print("CHECK FAILED: " + why, flush=True)
+        return 2
     n = Night(s)
 
     def handler(signum: int, _frame: Any) -> None:
@@ -1384,6 +1715,15 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, handler)
     try:
         return main_run(n, a)
+    except CheckpointChanged as exc:
+        STOP.set()  # also ends a build of the scene facts beside it; the next start goes on with it
+        if n.facts_thread is not None:
+            n.facts_thread.join(timeout=60)
+        n.say(str(exc), warn=True)
+        n.status("stopped: the checkpoint file was replaced")
+        n.save()
+        write_summary(n, {}, ended=False)
+        return 1
     except Exception as exc:  # the night never ends with a traceback that hides what was done
         n.say(f"unexpected error: {type(exc).__name__}: {exc}; finished work is kept, run again to continue", warn=True)
         n.save()

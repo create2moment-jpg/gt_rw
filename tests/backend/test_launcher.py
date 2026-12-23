@@ -890,7 +890,7 @@ class StoreInUse(unittest.TestCase):
     def setUp(self) -> None:
         self.root = fake_workspace()
         self.lc = L.Launcher(self.root, own_pgid=-1)
-        for name in ("63_overnight.sh", "64_scene_facts.sh"):
+        for name in ("63_overnight.sh", "64_scene_facts.sh", "65_take_run.sh"):
             shutil.copy(os.path.join(WS, "commands", name), os.path.join(self.root, "commands"))
         self.data = tmpdir()
         self.store = os.path.join(tmpdir(), "store")
@@ -990,6 +990,8 @@ class StoreInUse(unittest.TestCase):
         self.assertEqual([of("overnight", m, "night") for m in ("rehearse", "night", "check", "export", "status")], ["/s_rehearsal", "/s", "/s", "/s", ""])
         self.assertEqual(of("overnight", "rehearse", "model_b"), "/s_model_b_rehearsal")
         self.assertEqual([LC.written_store("overnight", {"mode": "rehearse", "store": s}) for s in ("/s/", "/")], ["/s_rehearsal", "/_rehearsal"])
+        linked = {"store": "/r/model_b", "base": "/s", "run": "model_b"}   # a results folder belongs to one model
+        self.assertEqual([LC.written_store("overnight", {**linked, "mode": m}) for m in ("rehearse", "night", "status")], ["/r/model_b_rehearsal", "/r/model_b", ""])
         self.assertEqual(LC.written_store("scene_facts", {"mode": "try", "store": "/s/"}), "/s/_rehearsal")   # that script appends to the text
         self.assertEqual(LC.written_store("metrics", {"store": "/s"}), "")
 
@@ -1003,7 +1005,7 @@ class NightForm(unittest.TestCase):
         lc = L.Launcher(root, own_pgid=-1)
         d = os.path.join(lc.runs_root(), "20260101_000008_63_overnight")
         os.makedirs(d)
-        want = {"mode": "rehearse", "store": "/res/my store", "data": "/data/set", "split": "TEST", "name": "set_a", "version": "14", "labels": "label_dyo", "run": "night"}
+        want = {"mode": "rehearse", "store": "/res/my store", "data": "/data/set", "split": "TEST", "name": "set_a", "version": "14", "labels": "label_dyo", "run": "night", "base": "/res/facts"}
         with open(os.path.join(d, "command.txt"), "w", encoding="utf-8") as f:
             f.write("".join(f"# {n}={want[g]}\n" for g, n in LC.RUN_FACTS["overnight"].items()) + "python -I -B /ws/tools/sensor_state/overnight.py --rehearse\n")
         shutil.copy(os.path.join(WS, "commands", "63_overnight.sh"), os.path.join(root, "commands"))
@@ -1015,10 +1017,30 @@ class NightForm(unittest.TestCase):
             m = LC.RUN_FACTS_LINE["scene_facts"].search(line)
             assert m
             self.assertEqual((m["version"], m["labels"], m["sequences"]), ("14", labels, ""))
-        old = "".join(f"# {n}=x\n" for g, n in LC.RUN_FACTS["overnight"].items() if g != "labels")
+        old = "".join(f"# {n}=x\n" for g, n in LC.RUN_FACTS["overnight"].items() if g not in ("labels", "base"))
         m = LC.RUN_FACTS_LINE["overnight"].search(old)
         assert m
         self.assertIsNone(m["labels"])
+        self.assertIsNone(m["base"])
+
+    def test_taking_a_run_over_checks_its_fields_and_says_what_it_worked_on(self):
+        root = fake_workspace()
+        shutil.copy(os.path.join(WS, "commands", "65_take_run.sh"), os.path.join(root, "commands"))
+        lc = L.Launcher(root, own_pgid=-1)
+        store = os.path.join(root, "store").replace(os.sep, "/")
+        os.makedirs(store)
+        good = {"TAKE_FROM": store, "TAKE_RUN": "0a" * 16, "TAKE_STORE": store + "_results/b", "TAKE_BASE": store}
+        _c, _argv, env = lc.build("take_run", good)
+        self.assertEqual({k: env[k] for k in ("TAKE_MODE", *good)}, {"TAKE_MODE": "take", **good})
+        self.assertEqual(lc.build("take_run", {**good, "TAKE_MODE": "match", "TAKE_FROM": ""})[2]["TAKE_FROM"], "")   # not needed any more
+        for bad in ({"TAKE_RUN": "--base=/etc"}, {"TAKE_RUN": "a b"}, {"TAKE_RUN": ""}, {"TAKE_STORE": "/x\n/y"}, {"TAKE_MODE": "delete"}, {"TAKE_FROM": ""}, {"TAKE_BASE": ""}, {"TAKE_BASE": store + "/gone"}):
+            with self.assertRaises(BadRequest, msg=str(bad)):
+                lc.build("take_run", {**good, **bad})
+        self.assertEqual(LC.written_store("take_run", {"mode": "take", "store": "/s_results/b/", "base": "/s"}), "/s_results/b")
+        line = "python -I -B /ws/tools/sensor_state/take_run.py --mode take --run r1 --store /s results/b --base /s --from /s --python /v/python"
+        m = LC.RUN_FACTS_LINE["take_run"].search(line)
+        assert m
+        self.assertEqual(m.groupdict(), {"mode": "take", "run": "r1", "store": "/s results/b", "base": "/s", "from": "/s"})
 
     def test_the_night_can_name_everything_the_scene_facts_were_built_with(self):
         def names(cid, prefix):
@@ -1026,6 +1048,20 @@ class NightForm(unittest.TestCase):
         need = {"DATA", "STORE", "SPLIT", "DATASET_NAME", "DATASET_VERSION", "LABELS"}   # one missing: the night would not find the facts
         self.assertLessEqual(need, names("scene_facts", "FACTS_"))
         self.assertLessEqual(need, names("overnight", "NIGHT_"))
+
+    def test_the_training_run_id_of_the_night_is_checked(self):
+        """It comes from the browser and is written into the results: only a run id as Model Forensic takes it."""
+        p = next(x for x in LC.BY_ID["overnight"].params if x.name == "NIGHT_TRAINING_RUN")
+        check = LC.VALUE_CHECKS[p.kind]
+        for good in ("lane_v7", "workspace:3f9a12c0-4b7e"):
+            self.assertEqual(check(good), good)
+        for bad in ("../x", "a/b", "a b", "-x", "--store=x", "x;y", "$(x)", "a:b:c", "a\nb", "x" * 129):
+            with self.assertRaises(ValueError, msg=bad):
+                check(bad)
+        from gtwb_integ_ref.mf_bridge.runs import RUN_ID_RE
+        self.assertEqual(LC.TRAINING_RUN_RE.pattern, RUN_ID_RE.pattern)
+        with open(os.path.join(WS, "tools", "sensor_state", "overnight.py"), encoding="utf-8") as fh:
+            self.assertIn(RUN_ID_RE.pattern, fh.read())   # the night runs without the workbench: its own copy
 
 
 CFG = LC.CONFIGS[0]

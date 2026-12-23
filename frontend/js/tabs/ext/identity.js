@@ -3,7 +3,7 @@
  * One identity for a model, used wherever a number about it is shown: what it is called, which checkpoint and config, which data, and how boxes
  * and labels were matched. Parts that are not known are left out, never "unknown". No DOM. Tests: tests/frontend/test_identity.js.
  */
-import { plainName } from './result_layers_logic.js';
+import { checkpointWords, otherFileWords, plainName } from './result_layers_logic.js';
 
 /** @typedef {{dataset_name?: string | null, version?: string | null, sequences?: number | null}} DataFacts */
 /** @typedef {{kind?: string, distance_m?: number | null, score_limit?: number | null, any_class?: boolean}} OperatingPoint */
@@ -42,12 +42,13 @@ export function modelName(m, all = []) {
  * @param {any[]} [all] every model of the catalogue @returns {{label: string, value: string}[]}
  */
 export function identityParts(m, facts = {}, op = null, all = []) {
-  const meta = m.meta || {}, sha = meta.checkpoint_sha256 ? `checkpoint ${String(meta.checkpoint_sha256).slice(0, 12)}` : '', config = meta.config_name || '';
+  const meta = m.meta || {}, sha = checkpointWords(meta), config = meta.config_name || '';
   /** @type {[string, string][]} */ const out = [];
   if (isGeneric(m)) {                       // the name is made of config and checkpoint: said once
     out.push(['config', config], ['checkpoint', sha]);
     if (all.some((x) => x !== m && plainName(x) === plainName(m))) out.push(['imported', dateWords(meta.created_utc, true)]);
   } else out.push(['model', modelName(m, all)], ['checkpoint', sha], ['config', config]);
+  out.push(['warning', otherFileWords(meta)]);
   const data = [facts.dataset_name || '', facts.version ? `version ${facts.version.slice(0, 8)}` : ''].filter(Boolean).join(', ');
   out.push(['data', data ? `data ${data}` : ''], ['sequences', typeof facts.sequences === 'number' ? `${facts.sequences.toLocaleString('en-US')} sequence${facts.sequences === 1 ? '' : 's'}` : '']);
   if (op) {

@@ -38,6 +38,11 @@ SETTINGS: list[dict] = [
                     "Build one with the module's command line: python -m sensor_state build --reader NAME --data <dataset folder> "
                     "--out <this folder>.",
      "group": _G, "owner": OWNER, "locked": True, "validate": _folder("store folder")},
+    {"key": "sensor_state.results_folder", "type": "str", "default": "", "label": "Results folder of one model",
+     "description": "The folder with the results of one model that was run on the scene facts of the store folder ('Sensor state, read-only' in Run "
+                    "Control). Read for its runs and matches; the scene facts still come from the store folder. Empty: the results in the store folder. "
+                    "'Show results' in Run Control sets it.",
+     "group": _G, "owner": OWNER, "locked": True, "validate": _folder("results folder")},
     {"key": "sensor_state.dataset_folder", "type": "str", "default": "", "label": "Original dataset folder",
      "description": "The folder of the original dataset the store was built from. Its recordings appear as the run original.<split>; images "
                     "and points are read when a frame is shown (nothing is copied). Read only. Without it the facts still work on run "

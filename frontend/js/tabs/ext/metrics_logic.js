@@ -149,6 +149,12 @@ export function findQueries(list, find) {
   return list.filter((q) => { const t = `${q.title} ${q.purpose} ${q.name} ${q.text}`.toLowerCase(); return words.every((w) => t.includes(w)); });
 }
 
+/** The command that imports the saved boxes of a model into the open store; a results folder needs the store with its scene facts too. @param {any} settings sensor_state.* */
+export function importCommand(settings) {
+  const own = String((settings && settings.results_folder) || '').trim(), store = String((settings && settings.store_folder) || '').trim();
+  return `python -m sensor_state add-run --store "${own || store}"${own ? ` --base "${store}"` : ''} --reader project_parquet --data <folder of the saved predictions> --run-name <name>`;
+}
+
 /** A file name from a title. @param {string} title */
 export function fileName(title) {
   const n = title.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');

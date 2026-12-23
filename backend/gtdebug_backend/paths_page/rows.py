@@ -180,4 +180,6 @@ def check_store(folder: str) -> dict:
     got = check_dataset(folder)
     if got["state"] == "found" and not os.path.isdir(os.path.join(folder, "catalog")):
         return _check("wrong", "This folder is not a results store (it has no catalog folder).")
+    if got["state"] == "found" and os.path.isfile(os.path.join(folder, "link.json")):
+        return _check("wrong", "This is the results folder of one model. Choose the store with the scene facts here; 'Show results' in Run Control opens the model.")
     return got

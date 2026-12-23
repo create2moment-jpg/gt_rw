@@ -46,6 +46,7 @@ from .. import launcher_browse as LB
 from .. import procrun
 from ..api.errors import BadRequest, Forbidden, NotFound, StoreError
 from ..sensor_state_view import catalog as CAT
+from ..sensor_state_view import linked as LK
 from ..sensor_state_view import metrics_cli as CLI
 from ..sensor_state_view import results as R
 from ..sensor_state_view.metrics_run import Busy
@@ -309,7 +310,7 @@ def read_store(root: Path, problems: list[dict[str, str]]) -> StoreFacts | None:
         return None
     keys = {k for k in g.files if k}
     if "" in g.files and {"recording_key"} <= set(g.columns):
-        con = _connect([root])
+        con = _connect(LK.folders(root))
         try:
             keys |= {str(r[0]) for r in con.execute("SELECT DISTINCT recording_key FROM read_parquet(?)", [[p.as_posix() for p in g.files[""]]]).fetchall()}
         except Exception:
@@ -329,7 +330,7 @@ def link_share(store: StoreFacts, chunks: list[Chunk], keys: Sequence[str]) -> t
         if not files or chunk is None:
             continue
         try:
-            con = _connect([store.root])
+            con = _connect(LK.folders(store.root))
             try:
                 theirs = sorted(int(r[0]) for r in con.execute("SELECT frame_time_ns FROM read_parquet(?) WHERE labelled AND recording_key = ?", [[p.as_posix() for p in files], key]).fetchall())
             finally:
@@ -682,7 +683,7 @@ class ImportJob:
                     raise StoreError("The module returned no run; nothing was added.")
                 self._set(step=len(s.plan), text="Matching at 0.5, 1, 2 and 4 m", warnings=warnings[:10])
                 facts = CAT.default_version(root)                    # the scene facts the tool shows, not simply the newest ones
-                res, texts = self._call(CLI.command(CLI.MATCH, f"--store={root}", f"--run={run_id}", *([f"--dataset-version={facts}"] if facts else []), "--workers=auto", "--json"), deadline)
+                res, texts = self._call(CLI.command(CLI.MATCH, *LK.store_args(root), f"--run={run_id}", *([f"--dataset-version={facts}"] if facts else []), "--workers=auto", "--json"), deadline)
             warnings += [t for t in texts if t not in warnings]
             sid = str(res.get("match_set_id") or "")
             failed: list[str] = []
@@ -721,7 +722,7 @@ class ImportJob:
 
     @staticmethod
     def _add_args(root: Path, chunk: Chunk, recordings: Path, form: Form, ident: Identity, limits: dict[str, float]) -> list[str]:
-        a = [f"--store={root}", "--reader=project_parquet", f"--data={chunk.path}", f"--recordings={recordings}", f"--run-name={form.name}",
+        a = [*LK.store_args(root), "--reader=project_parquet", f"--data={chunk.path}", f"--recordings={recordings}", f"--run-name={form.name}",
              "--append=latest", "--json"]
         if ident.sha:
             a.append(f"--checkpoint-sha256={ident.sha}")

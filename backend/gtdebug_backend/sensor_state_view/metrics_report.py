@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from ..api.errors import BadRequest, StoreError
+from . import linked as LK
 from . import metrics_cli as CLI
 from . import results as R
 from . import sets as SETS
@@ -46,7 +47,7 @@ class ReportRequest:
         return ("report", str(root), set_stamp(root), self.run, self.baseline, self.sensor_set, timeout)  # more time can give a page with more parts
 
     def args(self, root: Path, timeout: float) -> list[str]:
-        a = [f"--store={root}", f"--run={self.run}", f"--baseline={self.baseline or 'none'}", "--no-file", f"--timeout={CALC_SHARE * timeout:g}", "--json"]
+        a = [*LK.store_args(root), f"--run={self.run}", f"--baseline={self.baseline or 'none'}", "--no-file", f"--timeout={CALC_SHARE * timeout:g}", "--json"]
         return [*a, f"--sensor-set={self.sensor_set}"] if self.sensor_set else a
 
 

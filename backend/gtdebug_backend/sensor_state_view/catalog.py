@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from ..api.errors import BadRequest, NotFound
+from . import linked as LK
 from .safepath import inside, safe_rel
 
 LAYOUT_MAJOR = "2"
@@ -118,7 +119,15 @@ def check_layout(root: Path) -> None:
 
 
 def list_versions(root: Path) -> list[dict[str, Any]]:
-    """Catalog entries of kind ``dataset``, newest last: ``{id, created_utc, dataset_name, label_set, manifest}``."""
+    """Catalog entries of kind ``dataset``, newest last: ``{id, created_utc, dataset_name, label_set, manifest}``. A results folder has one: the
+    version of the scene facts it works on."""
+    pin = LK.pinned(root)
+    if pin is not None:
+        got = [e for e in list_versions(LK.facts_root(root)) if e["id"] == pin]
+        if not got:
+            raise BadRequest(f"The results folder {root.name} belongs to other scene facts (version {pin[:8]}) than the sensor state store folder of the settings "
+                             "holds. Open it with 'Show results' of its run in Run Control, which sets both folders.", {"fix": "set sensor_state.store_folder"})
+        return got
     folder = root / "catalog"
     if not folder.is_dir():
         return []
@@ -234,7 +243,8 @@ def open_version(root: Path, version: str | None) -> Version:
         chosen = str(default_version(root, entries))
     entry = next(e for e in entries if e["id"] == chosen)
     rel = safe_rel(entry.get("manifest") or f"datasets/{chosen}/manifest.json")
-    manifest = _read_json(inside(root, rel))
+    facts = LK.facts_root(root)
+    manifest = _read_json(inside(facts, rel))
     files = manifest.get("files")
     if not isinstance(files, dict) or not files:
         raise BadRequest("the manifest of this dataset version lists no fact groups; build the store again")
@@ -242,7 +252,7 @@ def open_version(root: Path, version: str | None) -> Version:
     groups: dict[str, Group] = {}
     for name, e in files.items():
         if isinstance(name, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", name) and isinstance(e, dict):
-            g = _group(root, name, e, problems)
+            g = _group(facts, name, e, problems)
             if g is not None:
                 groups[name] = g
     for g in groups.values():
@@ -253,7 +263,7 @@ def open_version(root: Path, version: str | None) -> Version:
 
 def _is_complete(root: Path, entry: dict[str, Any]) -> bool:
     try:
-        return nothing_left_out(_read_json(inside(root, safe_rel(entry.get("manifest") or f"datasets/{entry['id']}/manifest.json"))))
+        return nothing_left_out(_read_json(inside(LK.facts_root(root), safe_rel(entry.get("manifest") or f"datasets/{entry['id']}/manifest.json"))))
     except (BadRequest, NotFound):
         return False
 
@@ -263,7 +273,7 @@ def version_summary(root: Path, entry: dict[str, Any]) -> dict[str, Any]:
     out = {"id": entry["id"], "created_utc": entry.get("created_utc"), "dataset_name": entry.get("dataset_name"),
            "label_set": entry.get("label_set"), "complete": False, "recordings": None, "objects": None, "groups": []}
     try:
-        m = _read_json(inside(root, safe_rel(entry.get("manifest") or f"datasets/{entry['id']}/manifest.json")))
+        m = _read_json(inside(LK.facts_root(root), safe_rel(entry.get("manifest") or f"datasets/{entry['id']}/manifest.json")))
     except (BadRequest, NotFound) as e:
         out["problem"] = e.message
         return out
@@ -368,9 +378,14 @@ def set_stamp(root: Path) -> tuple[int, tuple[tuple[str, int, int], ...]]:
     return _stamp(root), tuple(sorted(files))
 
 
-def _stamp(root: Path) -> int:
-    """Changes when a version is added to the store (the catalog folder's time), so 'newest' is never stale."""
+def changed_ns(root: Path) -> int:
+    """When something was last added to the store (the catalog folder's time); 0 without a catalog."""
     try:
         return os.stat(root / "catalog").st_mtime_ns
     except OSError:
         return 0
+
+
+def _stamp(root: Path) -> int:
+    """Changes when a version is added to the store (``changed_ns``) or a results folder is linked again, so 'newest' is never stale."""
+    return changed_ns(root) + LK.link_stamp(root)

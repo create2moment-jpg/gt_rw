@@ -149,7 +149,7 @@ RECENT_MAX = M.RECENT_MAX
 # Recent setups (owner request 2026-12-06: "store recent config / checkpoints / database path (local / azure) .. to load
 # the last one"): a setup is the combination of these roles of a command's parameters, recorded at every Start.
 SETUP_ROLES = ("config", "checkpoint", "source", "split", "data_root", "split_sha", "scene_file")
-CARD_ROLES = ("mode", "store")   # roles that are not part of a setup: "What to do" and the results store of the run card
+CARD_ROLES = ("mode", "store", "training_run")   # roles that are not part of a setup: "What to do", the results store and the training run of the run card
 
 
 

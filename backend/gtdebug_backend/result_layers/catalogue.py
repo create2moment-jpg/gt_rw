@@ -21,7 +21,8 @@ to compare", and the card "Results store" of the Storage tab; docs/architecture/
                  "release_limit": number | null,        the one score limit shown first; per-class release scores are NOT used here
                  "release_limit_per_class": bool,       true when the match set has per-class limits and only one number is given in release_limit
                  "meta": {"model_family", "config_name", "checkpoint_sha256" (12 characters), "change_note", "created_utc", "source_kind",
-                          "lowest_score", "max_boxes", "sensors", "training_step", "training_data"}     a missing value is null = "not recorded"
+                          "lowest_score", "max_boxes", "sensors", "training_step", "training_data",
+                          "training_run", "checkpoint_name", "tags", "remark" (noted beside the run, ``labels.py``), "other_file": bool}     a missing value is null = "not recorded"
                 }],
      "recordings": [{"recording_key", "frames": int | null, "labelled": bool, "layers": {model id: evaluated frames},      only ready models in ``layers``
                      "waiting": [model id, ...],        only when there are some: the boxes are imported, but not matched yet
@@ -47,8 +48,10 @@ from ..api.errors import BadRequest, NotFound
 from ..guard.singleflight import SingleFlight
 from ..resources.registry import MappingCache
 from ..sensor_state_view import results as R
-from ..sensor_state_view.catalog import _stamp, check_layout, default_version, nothing_left_out
+from ..sensor_state_view.catalog import _stamp, changed_ns, check_layout, default_version, nothing_left_out
+from ..sensor_state_view.linked import facts_root, is_linked
 from ..sensor_state_view.service import View, settings_doc
+from . import labels as LABELS
 from . import settings as DISPLAY
 from .port import VERSION
 from .sequence_words import Words
@@ -133,6 +136,7 @@ def _models(root: Path, version: str | None) -> list[dict[str, Any]]:
             runs[rid] = R.brief(root, e, "run")
         except (BadRequest, NotFound):
             continue                                    # a damaged run hides only itself
+    said = LABELS.notes(catalog, runs)
     superseded = {x for r in runs.values() for x in r.get("appended_from") or [] if isinstance(x, str)}
     before: dict[str, str] = {}                         # run -> the dataset version of its newest match set, whichever that is
     sets: list[tuple[dict[str, Any], dict[str, Any]]] = []       # match sets on this dataset version, newest first
@@ -152,7 +156,7 @@ def _models(root: Path, version: str | None) -> list[dict[str, Any]]:
     taken: set[str] = set()                             # a match set belongs to one row, also when two chains began with the same run
     for rid in reversed([r for r in runs if r not in superseded]):
         chain = _chain(runs, rid)
-        row: dict[str, Any] = {"run": runs[rid], "entry": run_entries[rid], "match": None, "newer": False,
+        row: dict[str, Any] = {"run": runs[rid], "said": said[rid], "entry": run_entries[rid], "match": None, "newer": False,
                                "matched_version": next((before[r] for r in sorted(chain, key=lambda r: -age[r]) if r in before), None)}
         for match, e in sorted((s for s in sets if str(s[0]["run_id"]) in chain and s[0]["id"] not in taken), key=lambda s: -age[str(s[0]["run_id"])]):
             try:
@@ -220,7 +224,7 @@ def build(root: Path, displays: Displays = DISPLAY.displays) -> tuple[dict[str, 
         size = _sizes(own, BOX_TABLES)
         mine = {rk for rk in own.get("prediction_frame") or own.get("prediction") or {} if rk}
         boxes.update(size)
-        base = {"run_id": run["id"], "model_key": key, **look[key], "synthetic": run.get("source_kind") == "synthetic", "meta": meta_of(run),
+        base = {"run_id": run["id"], "model_key": key, **look[key], "synthetic": run.get("source_kind") == "synthetic", "meta": {**meta_of(run), **r["said"]},
                 "family": family, "imported": _count(run), "not_in_facts": len(mine - known), "matched_version": r["matched_version"], "bytes": sum(size.values()), "matching_bytes": 0,
                 "limits": {k: v for k, v in (run.get("limits") or {}).items() if v is not None}}
         base.pop("saved", None)
@@ -253,10 +257,11 @@ def build(root: Path, displays: Displays = DISPLAY.displays) -> tuple[dict[str, 
     recs = [{"recording_key": k, "frames": frames.get(k), "labelled": objects.get(k, 0) > 0, "layers": layers.get(k, {}),
              **({"waiting": waiting[k]} if k in waiting else {}),
              **({"replaced": replaced[k]} if k in replaced else {})} for k in sorted(known)]
-    changed = _stamp(root)
+    changed = changed_ns(root)
     store = {"name": root.name, "path": str(root), "rehearsal": root.name.lower().endswith("_rehearsal"),
              "changed_utc": datetime.fromtimestamp(changed / 1e9, UTC).isoformat(timespec="seconds") if changed else None,
-             "facts": facts, "bytes": {"boxes": sum(boxes.values()), "matching": sum(matching.values())}}
+             "facts": facts, "bytes": {"boxes": sum(boxes.values()), "matching": sum(matching.values())},
+             **({"facts_path": str(facts_root(root))} if is_linked(root) else {})}
     return ({"version": VERSION, "dataset_version": version, "models": models, "recordings": recs, "store": store},
             {"version": version, "files": {t: files[t] for t in ("recording", "frame_scene") if t in files}, "columns": columns})
 

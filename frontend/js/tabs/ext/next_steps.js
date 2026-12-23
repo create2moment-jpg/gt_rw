@@ -7,6 +7,7 @@ import { factsDone, factsEnded, factsNext, factsOpen, factsPill } from './scene_
 import { createFactsNext } from './scene_facts_open.js';
 import { NIGHT_COMMAND, nightNext, nightOpen, nightPill } from './overnight_logic.js';
 import { createNightNext } from './overnight_open.js';
+import { TAKE_COMMAND, takeNext, takeOpen } from './take_run_logic.js';
 import { h } from '../../core/util.js';
 import { statusInfo } from './launcher_logic.js';
 import { needsProject, openPaths } from '../settings_paths_logic.js';
@@ -26,6 +27,10 @@ export function createNextSteps(ctx, host) {
       const next = nightNext(run, text(), rows);
       return next && { status: next.status, kind: next.kind, said: next.said, sig: JSON.stringify(next), actions: () => night.actions(run, next) };
     }
+    if (run && run.command === TAKE_COMMAND) {
+      const next = takeNext(run, text());
+      return next && { status: next.status, kind: next.kind, said: next.said, sig: JSON.stringify(next), actions: () => night.actions(run, next) };
+    }
     return null;
   };
   return {
@@ -43,7 +48,7 @@ export function createNextSteps(ctx, host) {
     pill: (run) => factsPill(run) || nightPill(run),
     /** @param {any} run @returns {{title: string, go: () => void} | null} */
     icon(run) {
-      const stored = factsOpen(run), results = nightOpen(run);
+      const stored = factsOpen(run), results = nightOpen(run) || takeOpen(run);
       return stored ? { title: 'open these scene facts in the Sensor Player', go: () => { facts.open(stored); } }
         : results ? { title: 'show the results of this run in Weak spots & queries', go: () => { night.openRow(run, results); } } : null;
     },

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from ..api.errors import BadRequest
+from . import linked as LK
 from . import metrics_cli as CLI
 from . import results as R
 from . import sets as SETS
@@ -60,7 +61,7 @@ class WeakRequest:
         return ("weak", str(root), set_stamp(root), tuple(self.runs), self.kind, self.top, self.score, self.distance, self.label_kind, self.sensor_set)
 
     def args(self, root: Path) -> list[str]:
-        a = [f"--store={root}", *(f"--run={r}" for r in self.runs), f"--kind={self.kind}", f"--top={self.top}", f"--distance={self.distance!r}", "--json"]
+        a = [*LK.store_args(root), *(f"--run={r}" for r in self.runs), f"--kind={self.kind}", f"--top={self.top}", f"--distance={self.distance!r}", "--json"]
         if self.score is not None:
             a.append(f"--score={float(self.score)!r}")
         if self.label_kind:

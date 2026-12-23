@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from ..api.errors import BadRequest, StoreError
+from . import linked as LK
 from . import metrics_cli as CLI
 from . import query_files as FILES
 from . import results as R
@@ -115,7 +116,7 @@ class Request:
         return (str(root), set_stamp(root), tuple(self.runs), self.text, self.score, self.distance, self.any_class, self.by, self.list, self.kind, self.sensor_set)
 
     def args(self, root: Path) -> list[str]:
-        a = [f"--store={root}", *(f"--run={r}" for r in self.runs), f"--distance={self.distance!r}", "--json"]
+        a = [*LK.store_args(root), *(f"--run={r}" for r in self.runs), f"--distance={self.distance!r}", "--json"]
         if self.score is not None:
             a.append(f"--score={self.score!r}")
         if self.any_class:
@@ -222,7 +223,7 @@ class Metrics:
         else:
             raise BadRequest("match_set_id or run_id is required")
         low = R.lowest_score(R.manifest(root, "run", run))
-        args = [f"--store={root}", f"--run={run}", "--json", *([f"--dataset-version={version}"] if version else []), *([f"--path-score-min={low!r}"] if low is not None else [])]
+        args = [*LK.store_args(root), f"--run={run}", "--json", *([f"--dataset-version={version}"] if version else []), *([f"--path-score-min={low!r}"] if low is not None else [])]
         return self.match.start(args, rules, 60.0 * float(value("sensor_state.match_timeout_min")))
 
 

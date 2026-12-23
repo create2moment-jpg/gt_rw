@@ -13,6 +13,7 @@ from typing import Any
 
 from .. import procrun
 from ..api.errors import BadRequest, NotFound, StoreError
+from . import linked as LK
 from . import metrics_cli as CLI
 from . import results as R
 from .catalog import ID_RE, set_stamp
@@ -38,7 +39,7 @@ def check_name(name: Any, what: str = "sensor_set") -> str:
 def call(action: str, root: Path, *args: str) -> dict[str, Any]:
     """The JSON answer of ``sensor_state sets ACTION --store ROOT ...``; the message of the module reaches the reader when it refuses."""
     CLI.module_source()
-    argv = CLI.command(CLI.SETS, action, f"--store={root}", *args, "--json")
+    argv = CLI.command(CLI.SETS, action, *LK.store_args(root), *args, "--json")
     try:
         done = procrun.run(argv, timeout=TIMEOUT_S, env=CLI.environment(), text=False)
     except procrun.TimeoutExpired:

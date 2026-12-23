@@ -19,15 +19,16 @@ const POLL_MS = 5000;
 const SLOW_MS = 5000;
 export const STORE_TIMEOUT_MS = 60000;
 
-/** The commands that run now; an unreadable list counts as none. @param {LauncherApi} api @param {AbortSignal} signal */
-async function liveRuns(api, signal) {
+/** The commands that run and ran; an unreadable list counts as none. @param {LauncherApi} api @param {AbortSignal} signal */
+async function runRows(api, signal) {
   try {
     const got = await api.runs({ signal });
-    return withJobs(got.runs || [], got.jobs || []).filter((r) => statusInfo(r.status).live);
+    return withJobs(got.runs || [], got.jobs || []);
   } catch {
     return [];
   }
 }
+const isLive = (/** @type {any} */ r) => statusInfo(r.status).live;
 
 /**
  * What the page is drawn from. A part that cannot be read is null or says why; the store has a time limit, so a slow disk ends in words.
@@ -59,9 +60,9 @@ async function loadInput(ctx, signal) {
       }
       return { status, statusError, catalogue, catalogueError };
     })();
-    const [got, runs, live] = await Promise.all([store, ctx.client.runs({ signal }).catch(() => []), liveRuns(new LauncherApi(base), signal)]);
+    const [got, runs, rows] = await Promise.all([store, ctx.client.runs({ signal }).catch(() => []), runRows(new LauncherApi(base), signal)]);
     const captures = (runs || []).filter((/** @type {any} */ r) => r.source_kind !== 'original' && !r.error);
-    return { ...got, captures, live };
+    return { ...got, captures, rows, live: rows.filter(isLive) };
   } finally {
     clearTimeout(timer);
     signal.removeEventListener('abort', stop);
@@ -146,10 +147,10 @@ export function mount(root, ctx) {
       if (disposed || !input) return;
       if (typeof document !== 'undefined' && document.hidden) { schedule(); return; }
       const my = turn;
-      const live = await liveRuns(new LauncherApi(ctx.client.base || ''), /** @type {AbortController} */ (ctl).signal);
+      const rows = await runRows(new LauncherApi(ctx.client.base || ''), /** @type {AbortController} */ (ctl).signal), live = rows.filter(isLive);
       if (disposed || my !== turn) return;
       const before = input.live;
-      input = { ...input, live };
+      input = { ...input, rows, live };
       if (before.length && before.some((r) => !live.some((x) => x.name === r.name))) { load(); return; }
       if (!before.length && live.length) drawHead(overviewState({ ...input, choice: state }));
       schedule();

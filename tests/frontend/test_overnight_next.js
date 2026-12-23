@@ -32,13 +32,16 @@ export async function register(base) {
     });
     it('the values of the build go into the form, set to Rehearse; config and checkpoint stay', () => {
       const m = N.modelValues({ NIGHT_MODE: 'night', NIGHT_CONFIG: 'c', NIGHT_CHECKPOINT: '/k', NIGHT_BATCH: '4', NIGHT_DATASET_NAME: 'old' }, FACTS, null);
-      expect(m.values).toEqual({ NIGHT_MODE: 'rehearse', NIGHT_CONFIG: 'c', NIGHT_CHECKPOINT: '/k', NIGHT_BATCH: '4', NIGHT_DATASET_NAME: 'release', NIGHT_DATA: '/d', NIGHT_STORE: '/s', NIGHT_SPLIT: 'TRAIN', NIGHT_DATASET_VERSION: '3', NIGHT_LABELS: 'auto' });
+      expect(m.values).toEqual({ NIGHT_MODE: 'rehearse', NIGHT_CONFIG: 'c', NIGHT_CHECKPOINT: '/k', NIGHT_BATCH: '4', NIGHT_DATASET_NAME: 'release', NIGHT_DATA: '/d', NIGHT_BASE: '/s', NIGHT_STORE: '/s_results/model_1', NIGHT_RUN_NAME: 'night', NIGHT_SPLIT: 'TRAIN', NIGHT_DATASET_VERSION: '3', NIGHT_LABELS: 'auto' });
       expect(N.modelValues({ NIGHT_LABELS: 'auto' }, { ...FACTS, labels: 'label_dyo' }, null).values.NIGHT_LABELS).toBe('label_dyo');
       expect(m.missing).toEqual([]);
+      expect(N.modelValues({ NIGHT_RUN_NAME: 'radar' }, FACTS, null).values.NIGHT_STORE).toBe('/s_results/radar');
+      const rows = [{ facts: { store: '/s_results/model_1/' } }, { facts: { store: '/other/model_2' } }, {}];   // a folder in use is not proposed again
+      expect(N.modelValues({}, { ...FACTS, store: '/s/' }, null, rows).values.NIGHT_STORE).toBe('/s_results/model_2');
     });
     it('a run that says less: what its log knows, and what is missing by name', () => {
       const m = N.modelValues({ NIGHT_DATASET_NAME: 'old' }, undefined, { store: '/s', data: '/d', split: 'val' });
-      expect(`${m.values.NIGHT_STORE}|${m.values.NIGHT_SPLIT}|${m.values.NIGHT_DATASET_NAME}`).toBe('/s|VAL|old');
+      expect(`${m.values.NIGHT_BASE}|${m.values.NIGHT_SPLIT}|${m.values.NIGHT_DATASET_NAME}`).toBe('/s|VAL|old');
       expect(m.missing).toEqual(['Dataset name', 'Dataset version']);
     });
   });
@@ -52,6 +55,11 @@ export async function register(base) {
       expect(N.nightStore({ ...NIGHT, mode: 'rehearse', run: 'model_b' }).store).toBe('/s_model_b_rehearsal');
       expect(N.nightStore({ ...NIGHT, run: 'model_b' }).store).toBe('/s');
       expect(N.nightStore({ ...NIGHT, mode: 'rehearse', store: '/s/' }).store).toBe('/s_rehearsal');
+    });
+    it('a results folder: its name is the run, the scene facts stay where they are', () => {
+      const f = { ...NIGHT, store: '/s_results/model_b', base: '/s' };
+      expect(N.nightStore(f)).toEqual({ store: '/s_results/model_b', base: '/s', data: '/d', split: 'test', runs: ['model_b'] });
+      expect(N.nightStore({ ...f, mode: 'rehearse' })).toEqual({ store: '/s_results/model_b_rehearsal', base: '/s', data: '/d', split: 'test', runs: ['model_b'] });
     });
     it('a night: only its results; a check: nothing evaluated yet, then Rehearse', () => {
       expect(steps(N.nightNext(run('night'), log()))).toBe('Show results');

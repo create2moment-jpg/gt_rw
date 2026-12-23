@@ -9,8 +9,8 @@ import { FACTS_COMMAND, bareFolder, formSplit, sameFolder, splitFolder } from '.
 export const NIGHT_COMMAND = 'overnight';
 const FIRST_RUN_NAME = 'night';   // the default of NIGHT_RUN_NAME: its folders carry no name
 
-/** @typedef {import('./scene_facts_logic.js').FactsUse & {runs: string[], ids?: string[]}} NightUse a store with its dataset, and the names (and ids, from the log) of the model runs in it */
-/** @typedef {'results' | 'night' | 'rehearse' | 'continue'} NightStep */
+/** @typedef {import('./scene_facts_logic.js').FactsUse & {base?: string, runs: string[], ids?: string[]}} NightUse a store with its dataset, and the names (and ids, from the log) of the model runs in it; ``base``: the store with its scene facts when it is a results folder */
+/** @typedef {'results' | 'night' | 'rehearse' | 'continue' | 'match'} NightStep */
 /**
  * @typedef {Object} NightNext
  * @property {string} mode rehearse | night | check | export, '' = not known
@@ -25,18 +25,31 @@ const FIRST_RUN_NAME = 'night';   // the default of NIGHT_RUN_NAME: its folders 
 
 // ------------------------------------------------------------------ from the facts to the model
 /**
- * The form of the night for a finished scene facts build: the same data, store, split, dataset name and version (with these the night finds the
- * facts), set to Rehearse. Config and checkpoint stay as they are in the form. ``missing``: what the run does not say.
- * @param {Record<string, string>} values the form as it is @param {any} facts the options of the build (its row) @param {{store: string, data: string, split: string} | null} use from its log
+ * Where a new model goes: the scene facts are only read, and the model has a folder of its own beside them. The folder name is the name of the run.
+ * @param {string} store the store with the scene facts @param {string} [name] a run name typed before @param {any[]} [rows] the runs table: a folder in use is not proposed
+ * @returns {Record<string, string>}
+ */
+export function modelFolders(store, name = '', rows = []) {
+  const home = `${bareFolder(store)}_results/`, used = (/** @type {string} */ n) => (rows || []).some((r) => r && r.facts && sameFolder(r.facts.store, home + n));
+  let own = name && name !== FIRST_RUN_NAME && !used(name) ? name : '';
+  for (let i = 1; !own; i += 1) if (!used(`model_${i}`)) own = `model_${i}`;
+  return { NIGHT_BASE: store, NIGHT_STORE: home + own, NIGHT_RUN_NAME: FIRST_RUN_NAME };
+}
+
+/**
+ * The form of the night for a finished scene facts build: the same data, split, dataset name and version, its store as the scene facts that are
+ * only read, and a results folder for the new model; set to Rehearse. Config and checkpoint stay as they are in the form. ``missing``: what the run does not say.
+ * @param {Record<string, string>} values the form as it is @param {any} facts the options of the build (its row) @param {{store: string, data: string, split: string} | null} use from its log @param {any[]} [rows] the runs table
  * @returns {{values: Record<string, string>, missing: string[]}}
  */
-export function modelValues(values, facts, use) {
+export function modelValues(values, facts, use, rows = []) {
   const f = facts || {}, u = use || { store: '', data: '', split: '' };
   const known = /** @type {[string, string, string][]} */ ([
-    ['NIGHT_DATA', 'Dataset folder', f.data || u.data], ['NIGHT_STORE', 'Results store folder', f.store || u.store], ['NIGHT_SPLIT', 'Split', formSplit(f.split || u.split)],
+    ['NIGHT_DATA', 'Dataset folder', f.data || u.data], ['NIGHT_BASE', 'Sensor state, read-only', f.store || u.store], ['NIGHT_SPLIT', 'Split', formSplit(f.split || u.split)],
     ['NIGHT_DATASET_NAME', 'Dataset name', f.name || ''], ['NIGHT_DATASET_VERSION', 'Dataset version', f.version || ''], ['NIGHT_LABELS', 'Labels', f.labels || 'auto']]);
   /** @type {Record<string, string>} */ const out = { ...values, NIGHT_MODE: 'rehearse' };
   for (const [name, , v] of known) if (v) out[name] = v;
+  if (f.store || u.store) Object.assign(out, modelFolders(f.store || u.store, values.NIGHT_RUN_NAME, rows));
   return { values: out, missing: known.filter((k) => !k[2]).map((k) => k[1]) };
 }
 
@@ -48,6 +61,11 @@ export function modelValues(values, facts, use) {
 export function nightStore(facts, runs = [], ids = []) {
   if (!facts || !facts.store) return null;
   const name = String(facts.run || FIRST_RUN_NAME);
+  const base = bareFolder(facts.base || '');
+  if (base) {   // a results folder names its model, also in its rehearsal
+    const folder = bareFolder(facts.store), named = name === FIRST_RUN_NAME ? folder.split(/[\\/]/).pop() || name : name;
+    return { store: `${folder}${facts.mode === 'rehearse' ? '_rehearsal' : ''}`, base, data: String(facts.data || ''), split: splitFolder(facts.split), runs: runs.length ? runs : [named], ...(ids.length ? { ids } : {}) };
+  }
   const own = name === FIRST_RUN_NAME ? '' : `_${name.replace(/^[._]+|[._]+$/g, '')}`;
   return { store: `${bareFolder(facts.store)}${facts.mode === 'rehearse' ? `${own}_rehearsal` : ''}`, data: String(facts.data || ''), split: splitFolder(facts.split), runs: runs.length ? runs : [name],
     ...(ids.length ? { ids } : {}) };

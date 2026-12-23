@@ -12,6 +12,9 @@ Browse, and "Use suggested" when a candidate is found (model project: the neares
 | Model Python | user settings file, `paths.var.GTVAL_PYTHON` |
 | Dataset folder, results store | the settings `sensor_state.dataset_folder`, `sensor_state.store_folder` |
 
+Saving another results store closes the results folder of one model that is open (`sensor_state.results_folder`) when its scene facts are not in the new store,
+and says so. A folder that does not exist changes nothing else.
+
 Saving the model project also stores it as `paths.var.GTDEBUG_REFERENCE_PATH`, so commands started here use it even when the shell or
 `env.local.sh` sets `GTDEBUG_REFERENCE_PATH`; in a terminal the variable still wins. The stored folder counts only while it equals the
 config file and `evaluate.py` is still there. Model Python is given only to commands that need the model environment (the overnight run

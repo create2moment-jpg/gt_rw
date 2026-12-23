@@ -135,8 +135,11 @@ def _cache_root() -> str:
 
 
 def _results_store() -> str:
-    """The folder of the results store, read-only; '' while the sensor state is off or no folder is chosen."""
-    return str(_setting("sensor_state.store_folder", "") or "").strip() if _setting("sensor_state.enabled", False) else ""
+    """The folder the card "Results store" shows, read-only: the results folder of one model when one is open, else the store; '' while the sensor state is
+    off or no folder is chosen."""
+    if not _setting("sensor_state.enabled", False):
+        return ""
+    return str(_setting("sensor_state.results_folder", "") or _setting("sensor_state.store_folder", "") or "").strip()
 
 
 def _loaded(app) -> list[str]:

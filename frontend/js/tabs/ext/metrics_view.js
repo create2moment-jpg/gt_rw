@@ -15,7 +15,7 @@ import { factMeaning, fullName, plainValue } from './sensor_state_facts.js';
 import { setupForm } from './sensor_state_setup.js';
 import { applyToLauncher as openFactsForm } from './scene_facts_logic.js';
 import { injectSensorStateStyles } from './sensor_state_style.js';
-import { DISTANCES, andText, atDistance, count, fileName, findQueries, forKind, isSelect, refusal, runLabel } from './metrics_logic.js';
+import { DISTANCES, andText, atDistance, count, fileName, findQueries, forKind, importCommand, isSelect, refusal, runLabel } from './metrics_logic.js';
 import { resultCards, selectCard } from './metrics_result.js';
 import { ResultList } from './metrics_list.js';
 import { fineOf, whyBody } from './metrics_why_logic.js';
@@ -156,13 +156,13 @@ export function createMetricsView(host, ctx) {
 
   /** The store is fine, but there is nothing to score yet. */
   function needData() {
-    const folder = status.settings.store_folder, waiting = have.unmatched || [];
+    const waiting = have.unmatched || [];
     const item = (/** @type {boolean} */ ok, /** @type {string} */ t) => h('li', null, h('span', { class: ok ? 'ok' : 'no' }, ok ? '✓' : '○'), h('span', null, t));
     const next = !have.module ? h('p', null, have.module_message)
       : waiting.length ? [h('p', null, 'Matching compares every box of the run with the labelled objects. It adds to the store and changes nothing in it.'),
         h('div', { class: 'mx-row' }, waiting.map((/** @type {any} */ r) => h('button', { class: 'btn btn-primary', type: 'button', onclick: () => match({ run_id: r.run_id }) }, `Match ${r.run_name}`)), again())]
         : [h('p', null, 'Import the saved predictions of a model with the command line of the module, then come back:'),
-          h('code', null, `python -m sensor_state add-run --store "${folder}" --reader project_parquet --data <folder of the saved predictions> --run-name <name>`)];
+          h('code', null, importCommand(status.settings))];
     clear(host).append(h('div', { class: 'mx' }, h('div', { class: 'mx-main', style: 'grid-column:1/-1' }, jobHost, h('section', { class: 'mx-card mx-note' }, h('h3', null, 'Nothing to score yet'),
       h('ul', { class: 'mx-need' }, item(true, 'a store with labelled objects'), item(have.module, 'the sensor_state module, which calculates'), item(waiting.length > 0, 'a model run in the store'), item(false, 'the run matched with the labels')),
       next, waiting.length && have.module ? null : h('div', { class: 'mx-row' }, again())))));

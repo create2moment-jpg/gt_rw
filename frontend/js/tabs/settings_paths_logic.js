@@ -42,6 +42,19 @@ const NEEDS_PROJECT = /reference project \(evaluate\.py\) was not found|set the 
 /** Does this log say that the model project folder is missing or wrong? @param {string} log */
 export const needsProject = (log) => NEEDS_PROJECT.test(String(log || ''));
 
+/**
+ * Another results store: the results folder of one model that is open stays only when it belongs to the new store (its scene facts are in it).
+ * @param {string} folder @param {{key: string, put: (patch: Record<string, any>) => Promise<any>, status: () => Promise<any>}} o ``key`` the setting of the store
+ * @returns {Promise<string>} what else was changed, '' = nothing
+ */
+export async function saveStore(folder, o) {
+  await o.put({ [o.key]: folder.trim() });
+  const store = ((await o.status()) || {}).store;
+  if (!store || store.results !== 'other') return '';
+  await o.put({ 'sensor_state.results_folder': '' });
+  return 'The results folder of one model that was open belongs to another store and is closed now.';
+}
+
 /** Open Settings on this page. @param {{tabState: (id: string) => any, navigate: (tab: string) => void}} ctx */
 export function openPaths(ctx) {
   Object.assign(ctx.tabState('settings'), { cat: 'paths', q: '' });

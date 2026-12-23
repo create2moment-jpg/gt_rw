@@ -14,6 +14,7 @@ from typing import Any
 
 from .. import procrun
 from ..api.errors import BadRequest, StoreError
+from . import linked as LK
 from . import metrics_cli as CLI
 from .catalog import ID_RE, set_stamp
 from .metrics_run import parse
@@ -93,7 +94,7 @@ class MaskedViews:
     def _make(self, root: Path, version: str, recording: str, name: str, run_id: str) -> Prepared:
         import duckdb
         CLI.module_source()
-        args = [f"--store={root}", f"--version={version}", f"--sensor-set={name}", f"--recording={recording}", "--json"]
+        args = [*LK.store_args(root), f"--version={version}", f"--sensor-set={name}", f"--recording={recording}", "--json"]
         if name == "own":
             if not run_id:
                 raise BadRequest("the set of the model's own needs the run: run_id")
@@ -109,7 +110,7 @@ class MaskedViews:
             raise StoreError("The sensor_state module did not give the statements of the sensor view. Is its version older than the workbench?")
         con = duckdb.connect(":memory:", config={"threads": 1, "memory_limit": "256MB", "autoinstall_known_extensions": False, "autoload_known_extensions": False})
         try:
-            con.execute("SET allowed_directories = ?", [[root.resolve().as_posix()]])
+            con.execute("SET allowed_directories = ?", [[p.resolve().as_posix() for p in LK.folders(root)]])
             con.execute("SET enable_external_access = false")
             for n in order:
                 con.execute(statements[n])

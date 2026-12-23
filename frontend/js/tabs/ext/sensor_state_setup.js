@@ -14,6 +14,7 @@ export function setupForm(o) {
     return { input, row: h('label', { class: 'ss-form-row' }, h('span', null, h('b', null, label), h('small', null, hint)), input) };
   };
   const store = field('Results store', 'The folder with catalog and objects in it: scene facts and model boxes.', cfg.store_folder, 'folder on this computer');
+  const results = field('Results folder of one model', 'Only for a model run with "Sensor state, read-only". Empty: the results in the store above.', cfg.results_folder, 'empty = none');
   const data = field('Original dataset', 'Its recordings are played from here. Read only, nothing is copied.', cfg.dataset_folder, 'folder on this computer');
   const split = field('Split', 'Part of the dataset the store was built from.', cfg.split || 'train', 'train');
   const msg = h('div', { class: 'ss-form-msg', role: 'status' });
@@ -32,7 +33,7 @@ export function setupForm(o) {
     msg.append('Checking the folders …');
     try {
       const strip = (/** @type {HTMLInputElement} */ i) => i.value.trim().replace(/^"(.*)"$/, '$1');     // a path copied from the file manager comes in quotes
-      await o.api.saveSettings({ 'sensor_state.enabled': true, 'sensor_state.store_folder': strip(store.input), 'sensor_state.dataset_folder': strip(data.input), 'sensor_state.split': strip(split.input) || 'train' });
+      await o.api.saveSettings({ 'sensor_state.enabled': true, 'sensor_state.store_folder': strip(store.input), 'sensor_state.results_folder': strip(results.input), 'sensor_state.dataset_folder': strip(data.input), 'sensor_state.split': strip(split.input) || 'train' });
       const bad = problem(await o.api.status(new AbortController().signal));
       if (!bad) { o.saved(); return; }
       msg.textContent = bad;
@@ -41,7 +42,7 @@ export function setupForm(o) {
   } },
   h('div', { class: 'ss-title' }, 'Sensor state'),
   h('p', { class: 'dim' }, 'Shows the stored facts of every labelled object (visibility, lane, points per sensor) on the original recordings.'),
-  store.row, data.row, split.row, msg,
+  store.row, results.row, data.row, split.row, msg,
   h('details', { class: 'ss-why' }, h('summary', null, 'No store yet?'), h('p', null, 'Build one from the dataset with the sensor_state command line, then enter its folder above:'),
     h('code', null, 'python -m sensor_state build --plugin NAME --reader NAME --data <dataset folder> --out <store folder>')),
   h('div', { class: 'ss-form-actions' }, facts, o.close ? h('button', { class: 'btn', type: 'button', onclick: () => o.close && o.close() }, 'Cancel') : null, save));

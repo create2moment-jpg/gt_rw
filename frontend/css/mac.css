@@ -319,6 +319,11 @@ details > summary { cursor: pointer; }
 .lc-ck-recents { display: grid; gap: 1px; margin-top: 6px; }
 .lc-ck-recents[hidden] { display: none; }
 .lc-ck-head { color: var(--text-dim); font-size: var(--fs-xs); }
+.lc-training { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-top: 6px; overflow-wrap: anywhere; }
+.lc-training[hidden] { display: none; }
+.lc-training .select { max-width: 100%; min-width: 0; }
+.lc-training .btn { flex: none; white-space: nowrap; }
+.lc-training-text { color: var(--text-dim); font-size: var(--fs-sm); }
 .lc-ck-recent { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; width: 100%; padding: 5px 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text);
   font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; }
 .lc-ck-recent:hover, .lc-ck-recent:focus-visible { background: var(--fill); }

@@ -28,6 +28,15 @@ export async function register(base) {
       expect(L.mfCheck({ enabled: true, found: true, available: true, runnable: true, needs_confirm: true, confirmed: false }).state).toBe('wrong');
       expect(L.mfCheck({ enabled: true, found: true, available: true, runnable: true }).state).toBe('found');
     });
+    it('another store closes the results folder of one model only when it belongs elsewhere', async () => {
+      const saved = async (/** @type {string} */ results) => {
+        /** @type {any[]} */ const puts = [];
+        const said = await L.saveStore(' /new ', { key: 'sensor_state.store_folder', put: async (/** @type {any} */ p) => puts.push(p), status: async () => ({ store: { results } }) });
+        return [puts, !!said];
+      };
+      expect(await saved('other')).toEqual([[{ 'sensor_state.store_folder': '/new' }, { 'sensor_state.results_folder': '' }], true]);
+      for (const r of ['same', 'unknown', '']) expect(await saved(r)).toEqual([[{ 'sensor_state.store_folder': '/new' }], false]);
+    });
     it('search matches name, text, value and source; the losing places are named', () => {
       const rows = [{ name: 'NIGHT_DATA', help: 'dataset', value: '/d', source: 'shell', layers: [{ source: 'shell', value: '/d' }], own: false },
         { name: 'MY_X', help: 'own', value: '1', source: 'Settings', layers: [{ source: 'Settings', value: '1' }, { source: 'env.local.sh', value: '2' }], own: true }];

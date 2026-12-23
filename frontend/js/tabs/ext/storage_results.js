@@ -20,6 +20,8 @@ import { SensorStateApi } from './sensor_state_api.js';
 import { ageText, sizeText } from './storage_logic.js';
 import { applyToLauncher } from './scene_facts_logic.js';
 import { helpButton, loadSets, oldStoreNote, setSelect } from './sets_ui.js';
+import { TAKE_COMMAND, takeValues } from './take_run_logic.js';
+import { openCommand } from './open_command.js';
 import { runSet } from './sets_logic.js';
 import { olderText, versionsLine } from './dataset_versions_logic.js';
 
@@ -33,7 +35,12 @@ import { olderText, versionsLine } from './dataset_versions_logic.js';
 /** Why there is no list, and what helps. @param {any} err @returns {{text: string, action: 'folder' | 'plugin' | 'again'}} */
 export function problemOf(err) {
   if (err && err.fix === 'set sensor_state.enabled') return { text: 'No results store is chosen yet. It is one folder with what the models produced and with the facts of your sequences.', action: 'folder' };
-  if (err && err.fix === 'set sensor_state.store_folder') return { text: /does not exist/.test(err.message) ? 'The folder of the results store is not there any more. Choose where it is now.' : 'No results store is chosen yet. It is one folder with what the models produced and with the facts of your sequences.', action: 'folder' };
+  if (err && err.fix === 'set sensor_state.store_folder') {
+    const said = String(err.message || ''), gone = /does not exist/.test(said) && !/results folder/i.test(said);   // a results folder that needs another store says which
+    return { text: gone ? 'The folder of the results store is not there any more. Choose where it is now.' : said && !/\bnot set\b/.test(said) ? said
+      : 'No results store is chosen yet. It is one folder with what the models produced and with the facts of your sequences.', action: 'folder' };
+  }
+  if (err && err.fix === 'set sensor_state.results_folder') return { text: err.message, action: 'folder' };
   if (err && err.status === 404) return { text: 'Comparing models is switched off, so the results store is not shown. Switch on the plug-ins "task.sensor_state" and "task.result_layers" on the page Solution, then reload the page.', action: 'plugin' };
   return { text: `The results store cannot be read: ${(err && err.message) || err}`, action: 'again' };
 }
@@ -173,6 +180,12 @@ export function mountResultsStore(host, o) {
       } });
   }
 
+  /** A run of a store that several models share gets its own folder: the form in Run Control, nothing is started. @param {ModelBlock} b @param {string} runId */
+  function ownFolder(b, runId) {
+    const store = cat && cat.store;
+    if (store) openCommand(ctx, TAKE_COMMAND, takeValues(store.path, { run_id: runId, name: b.name }));
+  }
+
   /** The scores of an import, in Query & Cohorts. @param {string} id */
   function showScores(id) {
     const to = ctx.tabState('cohorts');
@@ -191,6 +204,9 @@ export function mountResultsStore(host, o) {
     applyToLauncher(ctx.tabState('launcher'), known);
     ctx.navigate('launcher');
   }
+
+  /** The store with the scene facts: not the folder on this card when that is the results folder of one model. */
+  const factsPath = () => (cat && cat.store ? cat.store.facts_path || cat.store.path : '');
 
   /** The same, with the folders of the sensor state settings (the card only knows whether the dataset folder is set). @param {string} [store] */
   async function buildFactsHere(store) {
@@ -240,7 +256,8 @@ export function mountResultsStore(host, o) {
       b.imports.map((i) => [h('div', { class: 'sr-import' }, h('span', null, i.date ? `Import of ${i.date}` : 'Import', i.apart ? [', ', h('b', null, i.apart)] : null), h('span', null, i.text), h('span', { class: i.ready && !i.prepare ? '' : 'late' }, i.state), olderNote(i.model.matched_version), h('span', null, i.size),
         i.prepare ? button(i.prepare, () => prepare.ask(i.model.run_id, b.name)) : null, setLine(i.model.run_id), h('i', { class: 'grow' }),
         i.ready ? [button('Show sequences', () => showSequences([i.model.id]), { title: 'The sequences of this import, and the other models there' }),
-          button('Scores', () => showScores(i.model.id), { title: 'Precision and recall of this import in Weak spots & queries' })] : null), details ? h('div', { class: 'sr-more' }, detailList(i.model)) : null]));
+          button('Scores', () => showScores(i.model.id), { title: 'Precision and recall of this import in Weak spots & queries' })] : null,
+        cat && cat.store && cat.store.facts && !cat.store.facts_path && !cat.store.rehearsal ? button('Own folder …', () => ownFolder(b, i.model.run_id), { title: 'Copies this run into a results folder of its own, so that it can be deleted alone. No GPU; nothing starts yet' }) : null), details ? h('div', { class: 'sr-more' }, detailList(i.model)) : null]));
   }
 
   /** @param {string | null | undefined} matched */
@@ -286,10 +303,10 @@ export function mountResultsStore(host, o) {
       versionsPart(),
       prepare.el,
       h('h4', null, 'Models'),
-      sets && sets.parts === false ? h('p', { class: 'sr-note' }, oldStoreNote(() => { void buildFactsHere(v.path); })) : sets && sets.sets.length ? setHelp() : null,
+      sets && sets.parts === false ? h('p', { class: 'sr-note' }, oldStoreNote(() => { void buildFactsHere(factsPath()); })) : sets && sets.sets.length ? setHelp() : null,
       v.models.length ? v.models.map((b) => modelBlock(b)) : h('p', { class: 'sr-note sr-dim' }, 'No model results yet. Add the output folder of an evaluation (from this computer, or downloaded from Azure).'),
       h('div', { class: 'sr-foot' }, h('span', { class: 'sr-dim' }, v.also.length ? `Also here: ${v.also.join(' · ')}. ` : '', 'Cleaning up is not possible from here yet.'), h('span', { class: 'grow' }),
-        button('Build scene facts …', () => { void buildFactsHere(v.path); },
+        button('Build scene facts …', () => { void buildFactsHere(factsPath()); },
           { title: v.flow[1].count === 'none yet' ? 'This store has no scene facts yet: build them (no model needed)' : 'Build or complete the scene facts of this store (no model needed)' }),
         button('Add results …', () => { void addResults(); }), button('Change folder …', () => { void changeFolder(); }))));
     editor.restore();

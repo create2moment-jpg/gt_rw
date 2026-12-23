@@ -50,9 +50,10 @@ export function factsUseOf(text) {
   } catch { return null; }
 }
 
-/** The settings "Open in player" saves (through the same route as the folder form). @param {{store: string, data: string, split: string}} use */
+/** The settings "Open in player" and "Show results" save (through the same route as the folder form). ``base``: ``store`` is the results folder of one model, and the
+ *  scene facts are there. @param {{store: string, data: string, split: string, base?: string}} use */
 export function useSettings(use) {
-  /** @type {Record<string, any>} */ const v = { 'sensor_state.enabled': true, 'sensor_state.store_folder': use.store };
+  /** @type {Record<string, any>} */ const v = { 'sensor_state.enabled': true, 'sensor_state.store_folder': use.base || use.store, 'sensor_state.results_folder': use.base ? use.store : '' };
   if (use.data) v['sensor_state.dataset_folder'] = use.data;
   if (use.split) v['sensor_state.split'] = use.split;
   return v;

@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from ..api.errors import BadRequest, NotFound
+from . import linked as LK
 from . import query as Q
 from .catalog import TYPES, Group, Version, base_group, columns_of, joined
 
@@ -65,8 +66,8 @@ class StateReader:
         self.con = duckdb.connect(":memory:", config={
             "threads": THREADS, "memory_limit": MEMORY_LIMIT, "autoinstall_known_extensions": False,
             "autoload_known_extensions": False})
-        # from here on the connection may read nothing but the store folder (and cannot be set back)
-        self.con.execute("SET allowed_directories = ?", [[version.root.resolve().as_posix()]])
+        # from here on the connection may read nothing but the store folder and the scene facts it is linked to (and cannot be set back)
+        self.con.execute("SET allowed_directories = ?", [[p.resolve().as_posix() for p in LK.folders(version.root)]])
         self.con.execute("SET enable_external_access = false")
 
     # ------------------------------------------------------------------------------------------------ columns

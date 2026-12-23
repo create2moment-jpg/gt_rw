@@ -11,11 +11,12 @@ import { useSettings } from './scene_facts_logic.js';
 import { createReportButton } from './metrics_report.js';
 import { oneAtATime } from './scene_facts_open.js';
 import { matchSetOf, nightNext } from './overnight_logic.js';
+import { takeNext } from './take_run_logic.js';
 
 /** @typedef {import('./overnight_logic.js').NightUse} NightUse */
 
 const TITLES = { night: 'Starts the night with the options of this rehearsal, on all recordings', rehearse: 'Starts the rehearsal with the options of this check: a few recordings, own folders',
-  continue: 'Starts the same run again: what is finished is not repeated' };
+  continue: 'Starts the same run again: what is finished is not repeated', match: 'Compares the boxes of this run with the scene facts of the folder. No GPU, the model does not run again' };
 
 /**
  * @param {import('../registry.js').AppContext} ctx
@@ -39,7 +40,7 @@ export function createNightNext(ctx, host, api = new SensorStateApi(ctx.client.b
     /** The open icon of a row: several checkpoints and kept results have other run names than the options say, so its log is asked first. @param {any} run @param {NightUse} use from its options */
     openRow: (run, use) => once(async () => {
       const text = await host.logText(run.name).catch(() => '');   // no log: the name of the options; openResults says when it is not there
-      const next = nightNext(run, text);
+      const next = nightNext(run, text) || takeNext(run, text);
       await openResults(ctx, (next && next.open) || use, api);
     }),
     /** @param {any} run @param {import('./overnight_logic.js').NightNext} next @returns {HTMLElement[]} */

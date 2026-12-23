@@ -48,8 +48,13 @@ export async function register(base) {
       expect(v.models.length).toBe(1);
       expect(v.models[0].imports.map((i) => i.apart.includes('40 m'))).toEqual([true, false]);
     });
+    it('a results folder that needs another store says so, not "no store is chosen"', () => {
+      const other = 'the results folder works on scene facts that are not in this store: choose the store it was made with';
+      expect(S.problemOf({ status: 400, fix: 'set sensor_state.store_folder', message: other })).toEqual({ text: other, action: 'folder' });
+      expect(S.problemOf({ status: 400, fix: 'set sensor_state.store_folder', message: 'The sensor state store folder is not set. Choose it.' }).text).toContain('No results store is chosen yet');
+    });
     it('why there is no list', () => {
-      expect(S.problemOf({ status: 400, fix: 'set sensor_state.store_folder', message: 'x' }).action).toBe('folder');
+      expect(S.problemOf({ status: 400, fix: 'set sensor_state.store_folder', message: 'x' })).toEqual({ text: 'x', action: 'folder' });
       expect(S.problemOf({ status: 404, fix: 'set sensor_state.store_folder', message: 'does not exist here' }).text).toContain('not there any more');
       expect(S.problemOf({ status: 404, fix: 'set sensor_state.enabled', message: 'x' }).action).toBe('folder');
       expect(S.problemOf({ status: 404, fix: '', message: 'no route' }).action).toBe('plugin');

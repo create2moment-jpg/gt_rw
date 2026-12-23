@@ -660,11 +660,32 @@ const limitWords = (l) => {
 
 /** Names that say nothing about the model (the same list as `describe.py` of the module). */
 const GENERIC_NAMES = new Set(['', 'night', 'run', 'model', 'test', 'default']);
+
+/** The id of a training run as it is shown: without its workspace, a uuid by its first part, another long one cut (as `short_run` of the module). @param {any} id */
+export function shortRun(id) {
+  const s = String(id || '').split(':').pop() || '';
+  if (/^[0-9a-f]{8}-?[0-9a-f-]{20,}$/.test(s)) return s.slice(0, 8);
+  return s.length <= 24 ? s : `${s.slice(0, 23)}…`;
+}
+
+/**
+ * The checkpoint in words: "training 3f9a12c0, last.ckpt (0123456789ab)" when its training is noted, else "checkpoint 0123456789ab"; '' = not known.
+ * The hash is always there: two files can have one name. @param {any} meta @param {number} [n] characters of the hash
+ */
+export function checkpointWords(meta, n = 12) {
+  const m = meta || {}, sha = m.checkpoint_sha256 ? String(m.checkpoint_sha256).slice(0, n) : '';
+  if (m.training_run) return `training ${shortRun(m.training_run)}, ${m.checkpoint_name || 'checkpoint'}${sha ? ` (${sha})` : ''}`;
+  return sha ? `checkpoint ${sha}` : '';
+}
+
+/** Said when another checkpoint file with the same training run id and name has results in the same store. @param {any} meta */
+export const otherFileWords = (meta) => (meta && meta.other_file ? `another ${meta.checkpoint_name} of this training is in this store` : '');
+
 /** The name of a model: as given, or config and checkpoint when the name says nothing ("night"). @param {any} i */
 export function plainName(i) {
   const name = String(i.name || '').trim(), m = i.meta || {};
   if (!GENERIC_NAMES.has(name.toLowerCase())) return name;
-  const parts = [m.config_name, m.checkpoint_sha256 ? `checkpoint ${String(m.checkpoint_sha256).slice(0, 8)}` : ''].filter(Boolean);
+  const parts = [m.config_name, checkpointWords(m, 8)].filter(Boolean);
   return parts.length ? parts.join(' + ') : name || i.id;
 }
 

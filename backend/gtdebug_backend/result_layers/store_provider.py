@@ -23,6 +23,7 @@ from ..sensor_state_view.safepath import inside
 from ..sensor_state_view.service import View
 from ..sensor_state_view.state import StateReader
 from . import merge
+from .labels import NOTHING, notes_of
 from .port import BOX_COLUMNS, MAX_LAYERS, LayerInfo, LayerRecording, Merged
 
 MAX_BOXES = 120_000            # of all chosen layers together (60 frames x 8 layers x 224 boxes fit)
@@ -79,6 +80,7 @@ class StoreLayers:
         self._cache: OrderedDict[tuple, Merged] = OrderedDict()
         self._reg = MappingCache("result_layers.merged", self._cache, max_items=CACHE, lock=self._lock)
         self._known: tuple[tuple, list[tuple[str, str]]] | None = None
+        self._noted: tuple[tuple, dict[str, dict[str, Any]]] | None = None
 
     # ------------------------------------------------------------------------------------------------ which layers there are
     def layers(self, recording_key: str) -> tuple[str, list[LayerInfo]]:
@@ -97,6 +99,17 @@ class StoreLayers:
         got = store_models(root)
         with self._lock:
             self._known = (key, got)
+        return got
+
+    def _said(self, root: Path) -> dict[str, dict[str, Any]]:
+        """run id -> what is noted about it beside the run (``labels.py``)."""
+        key = (str(root), _stamp(root))
+        with self._lock:
+            if self._noted is not None and self._noted[0] == key:
+                return self._noted[1]
+        got = notes_of(root)
+        with self._lock:
+            self._noted = (key, got)
         return got
 
     @staticmethod
@@ -158,7 +171,7 @@ class StoreLayers:
         release: float | dict[str, float] = {**dict.fromkeys(limits.get("classes") or [], base), **by_class} if by_class else base
         n = self._sql(reader, f"SELECT count(*) FROM read_parquet(?) WHERE {_LINKED}", [self._files(reader.v.root, match, "run_frame", rk), rk])[0][0]
         return LayerInfo(match["id"], run["id"], str(run.get("run_name") or run["id"][:12]), model_key(run), floor, release, tuple(R.distances(match)), limits,
-                         int(n), run.get("source_kind") == "synthetic", meta_of(run),
+                         int(n), run.get("source_kind") == "synthetic", {**meta_of(run), **self._said(reader.v.root).get(run["id"], NOTHING)},
                          family_of(run), base)
 
     @staticmethod

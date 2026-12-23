@@ -90,7 +90,43 @@ dataset keys, `loomy_data_config.recordings={Usage.TEST: [hashes]}` (the chunk; 
 the saver (`prediction_saver_callback_config.enabled/confidence_threshold/dump_dir`). Extra overrides: `NIGHT_OVERRIDES="key=value;key=value"`
 (they come last and win).
 
-## A second model on another night
+## Several models on the same scene facts: one folder per model
+Build the scene facts once (Run Control: "Build scene facts", or `64_scene_facts.sh`). Then every model gets its own results folder, and the store with the
+scene facts is only read:
+```sh
+export NIGHT_BASE="/data/store"                    # the scene facts, never written
+export NIGHT_STORE="/data/store_results/model_b"   # this model: boxes, matches, tables, logs. The folder name is the run name
+```
+**Add a model** (after a finished build) fills both. The state and logs are in `<NIGHT_STORE>/night`, the rehearsal is in `<NIGHT_STORE>_rehearsal`. Deleting a
+model = deleting its folder. **Show results** opens the folder in the GUI. Before the GPU starts, the night checks the scene facts, and says what is wrong and what to do:
+- They must be of the same dataset (`NIGHT_DATASET_NAME`), dataset version (`NIGHT_DATASET_VERSION`) and labels. When one of these is not known, the check says
+  which version of the scene facts is used.
+- They must have every sequence in every fact group that a night would build. A sequence that failed in the build counts as missing. When another version of the
+  scene facts in this store is complete, the folder moves to it and says so.
+- Nothing in the results folder may be a link into the store with the scene facts.
+
+An earlier model that is in a shared store: **Own folder ...** beside it (Storage > Results store), or Run Control > "Take over an earlier model run"
+(`65_take_run.sh`). It copies the run, no GPU. If it was matched to other scene facts, the end of the log offers **Match again (CPU)**.
+
+## Which training is it: the training run id
+Run Control > Overnight > Checkpoint: type the **Training run id**; the form takes its `last.ckpt` (or the one you choose) and downloads it when you press the button.
+In a terminal give both, the file must already be here:
+```sh
+export NIGHT_TRAINING_RUN="workspace:run_id"       # noted with the results, nothing is downloaded
+export NIGHT_CHECKPOINT="/path/to/last.ckpt"
+```
+The results, the report and the exports then name the training and the file beside the hash. If another file of the same name of this training was evaluated before
+(in this folder, in a results folder beside it, or in the base), the check says so before the GPU starts. It is a note, not a stop: read it, then decide.
+The id is noted **as given, not checked**: only the form in Run Control makes sure that the file is from that training. In a terminal, check it yourself.
+
+**The checkpoint file must stay the same during the night** (with and without `NIGHT_BASE`). A training that is still going writes `last.ckpt` again: copy the file
+first and use the copy. Before and after every part the night compares the file; when it is another one, that part is not imported and the night stops and names
+both hashes. The parts before are valid. Put the first file back and start again (only what is missing is evaluated), or evaluate the new file in a new results folder.
+
+An earlier run without a note: `python -m sensor_state label --store <folder> --run <run> --training-run <id> --checkpoint-name last.ckpt` (add `--base <store>` for a
+results folder).
+
+## A second model in the same store (without `NIGHT_BASE`)
 Keep `NIGHT_STORE`, change `NIGHT_CHECKPOINT` and give the run a new name: `export NIGHT_RUN_NAME="model_b"`. Both models then lie in one store and can be
 compared. State and logs: `<NIGHT_STORE>.night_model_b`, tables: `<NIGHT_STORE>/export/model_b`. With the same name the night stops and says so.
 The facts are not computed again.

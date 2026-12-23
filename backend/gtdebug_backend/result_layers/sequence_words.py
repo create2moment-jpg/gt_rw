@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from ..sensor_state_view import results as R
+from ..sensor_state_view.linked import facts_root
 from ..sensor_state_view.safepath import inside
 
 LOG = logging.getLogger(__name__)
@@ -56,6 +57,7 @@ def words_of(row: dict[str, Any], roads: list[str] | None = None) -> dict[str, A
 def read(root: Path, files: R.Parts, columns: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """Recording key -> ``words_of``, from the files of a dataset version (``columns``: group -> its columns, as the manifest says)."""
     import duckdb
+    root = facts_root(root)
     have = [c for c in _COLUMNS if c in columns.get("recording", {})]
     paths = [inside(root, p.file).as_posix() for ps in files.get("recording", {}).values() for p in ps]
     if not have or not paths:

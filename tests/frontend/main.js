@@ -36,6 +36,8 @@ SUITES.push('./test_launcher.js');
 SUITES.push('./test_launcher_browse.js');
 SUITES.push('./test_scene_facts.js');
 SUITES.push('./test_overnight_next.js');
+SUITES.push('./test_take_run.js');
+SUITES.push('./test_training_run.js');
 SUITES.push('./test_launcher_setups.js');
 SUITES.push('./test_launcher_calm.js');
 SUITES.push('./test_log_search.js');

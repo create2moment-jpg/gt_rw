@@ -10,6 +10,7 @@ from typing import Any, NamedTuple
 
 from ..api.errors import BadRequest, NotFound
 from ..resources.registry import MappingCache
+from . import linked as LK
 from .catalog import ID_RE, _file_entries, _read_json
 from .safepath import inside, safe_rel
 
@@ -33,7 +34,10 @@ def _catalog(root: Path) -> list[dict[str, Any]]:
 
 
 def _entries(root: Path, kind: str, catalog: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
-    """Catalog entries of one kind, oldest first; ``catalog`` is a list already read by ``_catalog``."""
+    """Catalog entries of one kind, oldest first; ``catalog`` is a list already read by ``_catalog``. The scene facts
+    of a results folder are entries of the store it is linked to."""
+    if kind == "dataset" and catalog is None:
+        root = LK.facts_root(root)
     return [e for e in (_catalog(root) if catalog is None else catalog) if e.get("kind") == kind]
 
 
@@ -42,7 +46,7 @@ _FOLDERS = {"run": "runs", "match": "matches", "dataset": "datasets"}
 
 def _manifest_of(root: Path, e: dict[str, Any], kind: str) -> dict[str, Any]:
     folder = _FOLDERS[kind]
-    return _read_json(inside(root, safe_rel(e.get("manifest") or f"{folder}/{e['id']}/manifest.json")))
+    return _read_json(inside(LK.facts_root(root) if kind == "dataset" else root, safe_rel(e.get("manifest") or f"{folder}/{e['id']}/manifest.json")))
 
 
 def manifest(root: Path, kind: str, ident: str) -> dict[str, Any]:

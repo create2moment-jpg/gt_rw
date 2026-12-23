@@ -13,7 +13,7 @@ import { MAX_ABOUT, lineSwatch, shortDate } from './result_layers_model.js';
 
 const ROLES = [['', 'no role'], ['online', 'online'], ['offline', 'offline'], ['reference', 'reference']];
 const LINES = [['solid', 'solid line'], ['dashed', 'dashed'], ['dotted', 'dotted'], ['dashdot', 'dash and dot']];
-const META = [['model_family', 'model'], ['config_name', 'config'], ['checkpoint_sha256', 'checkpoint'], ['training_step', 'training step'], ['training_data', 'trained on'], ['sensors', 'sensors'],
+const META = [['model_family', 'model'], ['config_name', 'config'], ['checkpoint_sha256', 'checkpoint'], ['training_run', 'training run'], ['checkpoint_name', 'checkpoint file'], ['tags', 'tags'], ['remark', 'remark'], ['training_step', 'training step'], ['training_data', 'trained on'], ['sensors', 'sensors'],
   ['change_note', 'note'], ['created_utc', 'added'], ['source_kind', 'source'], ['lowest_score', 'lowest stored score'], ['max_boxes', 'most boxes per frame']];
 /** What a model has at a chosen box without a label (`clusterFacts`); 'box' = the same without labels. @type {Record<string, string>} */
 export const CLUSTER_WORDS = { hit: 'found the label', false: 'false box', box: 'has a box', low: 'score too low', out: 'not counted', none: 'no box', range: 'out of its range', gap: 'not evaluated' };

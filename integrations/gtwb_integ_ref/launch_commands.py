@@ -450,11 +450,16 @@ CATALOG: tuple[Command, ...] = (
              Param("NIGHT_DATA", "Dataset folder", "dir", "", required=True, role="data_root",
                    help="the local Loomy folder (read only)"),
              Param("NIGHT_STORE", "Results store folder", "path", "", required=True, browse="dirs", role="store",
-                   help="new, or the store of your scene facts: they are found and not computed again (same data, split, name and version). The tables are in its export folder; the rehearsal uses <folder>_rehearsal"),
+                   help="with 'Sensor state, read-only': a folder of its own for this model, its last part is the name of the model; delete the folder to delete the model. "
+                        "Without: new, or the store of your scene facts: they are found and not computed again (same data, split, name and version). The tables are in its export folder; the rehearsal uses <folder>_rehearsal"),
+             Param("NIGHT_BASE", "Sensor state, read-only", "dir", "",
+                   help="the store of a finished 'Build scene facts'. It is only read, and the results of this model go into their own folder. Empty = facts and results share one store"),
              Param("NIGHT_CONFIG", "Config", "config", CONFIGS[0], choices=CONFIGS, role="config"),
              Param("NIGHT_SPLIT", "Split", "split", "TEST", choices=SPLITS, role="split"),
              Param("NIGHT_CHECKPOINT", "Checkpoint", "file", "", role="checkpoint",
                    help="empty = TRIFOCAL_CHECKPOINT_PATH / GT_CHECKPOINT_PATH from env.local.sh, by config"),
+             Param("NIGHT_TRAINING_RUN", "Training run id", "training_run", "", role="training_run",
+                   help="the training the checkpoint is from (Azure ML job name). It is noted with the results. Empty = a file of your own, below"),
              Param("NIGHT_BATCH", "Batch (recordings at once)", "int", "8"),
              Param("NIGHT_CHUNK", "Recordings per evaluator run", "int", "25",
                    help="rounded to a multiple of the batch; a crash costs one chunk"),
@@ -470,6 +475,21 @@ CATALOG: tuple[Command, ...] = (
             daily=True,
             goal="The whole test set in one job: facts, model results, matches and tables",
             keywords="night batch all predictions matching export parquet tables a6000"),
+    Command("take_run", "65_take_run.sh", "Take over an earlier model run", "Model evaluation (checkpoint)",
+            "Gives a model run that is in a shared results store a results folder of its own: its boxes, matches and sensor set are copied, "
+            "and the scene facts are only read from their store. No GPU, the model does not run again, and the store it comes from stays as it "
+            "is. A run that was matched to other scene facts is taken over too; then 'Match again' compares its boxes with these (CPU).",
+            (Param("TAKE_MODE", "What to do", "choice", "take", role="mode", choices=("take", "match"),
+                   labels=("Take the run over", "Match again (CPU, the run is in its folder)")),
+             Param("TAKE_FROM", "Store that has the run", "dir", "", required=True, when="TAKE_MODE=take", help="only read"),
+             Param("TAKE_RUN", "Run", "name", "", required=True, help="its run name or run id ('Own folder' in Storage fills it)"),
+             Param("TAKE_STORE", "Results folder of this run", "path", "", required=True, browse="dirs", role="store",
+                   help="a new folder beside the store, for example <store>_results/<run name>; delete it to delete the model"),
+             Param("TAKE_BASE", "Sensor state, read-only", "dir", "", required=True,
+                   help="the store with the scene facts; often the store that has the run"), _P_PY, _P_HB),
+            (), "minutes",
+            goal="An earlier model run in a folder of its own, no GPU",
+            keywords="take over run results folder copy separate model match again"),
     Command("live_server", "26_live_server.sh", "What-if model server", "Model evaluation (checkpoint)",
             "Head-only recompute with the real model (W19): caches the head inputs of the chosen sequences / frames "
             "(the encoders run once), then the What-if tab (engine: model server) re-runs only the fusion head per "
@@ -667,14 +687,16 @@ BY_ID = {c.id: c for c in CATALOG}
 RUN_FACTS = {"scene_facts": {"mode": "FACTS_MODE", "store": "FACTS_STORE", "data": "FACTS_DATA", "split": "FACTS_SPLIT",
                              "sequences": "FACTS_SEQUENCES", "name": "FACTS_DATASET_NAME", "version": "FACTS_DATASET_VERSION", "labels": "FACTS_LABELS"},
              "overnight": {"mode": "NIGHT_MODE", "store": "NIGHT_STORE", "data": "NIGHT_DATA", "split": "NIGHT_SPLIT",
-                           "name": "NIGHT_DATASET_NAME", "version": "NIGHT_DATASET_VERSION", "labels": "NIGHT_LABELS", "run": "NIGHT_RUN_NAME"}}
+                           "name": "NIGHT_DATASET_NAME", "version": "NIGHT_DATASET_VERSION", "labels": "NIGHT_LABELS", "run": "NIGHT_RUN_NAME", "base": "NIGHT_BASE"},
+             "take_run": {"mode": "TAKE_MODE", "from": "TAKE_FROM", "store": "TAKE_STORE", "run": "TAKE_RUN", "base": "TAKE_BASE"}}
 # the same names from command.txt of a run started in a terminal: the command line of 64_scene_facts.sh (in its order), and the
 # "# NIGHT_..." lines 63_overnight.sh writes there (its settings are environment variables, not arguments)
 RUN_FACTS_LINE = {
     "scene_facts": re.compile(
         r"scene_facts\.py --mode (?P<mode>check|try|build) --data (?P<data>.+?) --store (?P<store>.+?) --split (?P<split>\S+) "
         r"--dataset-name (?P<name>.*?) --dataset-version (?P<version>.*?) (?:--labels (?P<labels>\S+) )?--sequences (?P<sequences>.*?) ?--groups "),
-    "overnight": re.compile("".join(rf"(?:^# {n}=(?P<{g}>.*)\n)?" if g == "labels" else rf"^# {n}=(?P<{g}>.*)\n" for g, n in RUN_FACTS["overnight"].items()), re.M),
+    "overnight": re.compile("".join(rf"(?:^# {n}=(?P<{g}>.*)\n)?" if g in ("labels", "base") else rf"^# {n}=(?P<{g}>.*)\n" for g, n in RUN_FACTS["overnight"].items()), re.M),
+    "take_run": re.compile(r"take_run\.py --mode (?P<mode>take|match) --run (?P<run>\S+) --store (?P<store>.+?) --base (?P<base>.+?) --from (?P<from>.*?) ?--python "),
 }
 
 
@@ -686,7 +708,11 @@ def written_store(command: str, facts: dict[str, str]) -> str:
         return ""
     if command == "scene_facts":
         return store + ("_rehearsal" if mode == "try" else "")
+    if command == "take_run":
+        return store.rstrip("/\\") or "/"
     store = store.rstrip("/\\") or "/"   # the driver's Path() drops a slash at the end; scene_facts.py appends to the text as it is
+    if facts.get("base", "").strip():   # a results folder belongs to one model: its rehearsal has no run name
+        return store + ("_rehearsal" if mode == "rehearse" else "")
     named = facts.get("run", "").strip("._")   # as in tools/sensor_state/overnight.py (settings_from_env): the rehearsal of a named run has its own folder
     return store + ((f"_{named}" if named not in ("", "night") else "") + "_rehearsal" if mode == "rehearse" else "")
 
@@ -707,4 +733,15 @@ def _names(text: str) -> str:
     return ",".join(items)
 
 
-VALUE_CHECKS = {"radar_filter": _radar_filter, "names": _names}
+TRAINING_RUN_RE = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}:)?[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+
+
+def _training_run(text: str) -> str:
+    """Kind ``training_run``: a run id as Model Forensic takes it. The same rule as the bridge's ``RUN_ID_RE``, which is optional and is
+    not imported here (tests/backend/test_launcher.py compares the two); ValueError names the problem."""
+    if not TRAINING_RUN_RE.fullmatch(text):
+        raise ValueError("letters, digits, _ . - only (optionally <workspace>:<run id>), at most 128 characters")
+    return text
+
+
+VALUE_CHECKS = {"radar_filter": _radar_filter, "names": _names, "training_run": _training_run}

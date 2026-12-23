@@ -31,15 +31,28 @@ night: `overnight_{logic,open}.js`).
   player saves the store, dataset folder and split and opens the original data at the first sequence that has facts. While a build of the same
   store runs, a check or a try offers no second build and names the running one; after it, the check says so and offers Open in player. A run
   started in a terminal has no saved options: its row knows the mode and the store from its command line, and the text says what to set in the form.
-- **From the facts to the model**: a finished build also offers **Add a model**. It opens "Overnight" with the data folder, results store, split, dataset
-  name and version of that build, set to Rehearse, and starts nothing: choose the config and the checkpoint, then Start. What an old run does not say is
+- **From the facts to the model**: a finished build also offers **Add a model**. It opens "Overnight" with the data folder, split, dataset
+  name and version of that build, its store as **Sensor state, read-only** and `<store>_results/model_1` (the next free number, or the run name typed before) as
+  the results folder of the new model, set to Rehearse, and starts nothing: choose the config and the checkpoint, then Start. What an old run does not say is
   named above the form.
+- **Checkpoint by training run id** (Overnight): type the **Training run id** and the form takes `last.ckpt` of that training, or another checkpoint of it that you
+  choose. Not on this machine yet: **Download checkpoint** (only the checkpoint; "Another checkpoint ..." lists the others), with progress and Cancel; the form is
+  filled when it is there. Start stays off until the file in the form is a checkpoint of that training. **Continue** and **Run the night** wait up to 15 s for that
+  look (also after the page was loaded again) and say why when they do not start. Leave the id empty to use any local file, as before.
+  Model Forensic missing or not confirmed: one sentence and **Open Model Forensic**; its confirmation and its limits are the same as on its own page
+  (`features/mf_bridge.md`). The id and the file name are stored with the results: the line under the model picker, the picker, the player, the report and the
+  exports read "training 3f9a12c0, last.ckpt (hash)". Another file with the same training and name (the training went on) is said by the check before the GPU
+  starts, in the summary and in the results. Code: `training_run.js`, `training_run_logic.js`; tests: `tests/frontend/test_training_run.js`.
 - **After "Overnight"**: a check reads "checked, nothing evaluated yet" and offers **Rehearse**. A rehearsal says what came out (sequences, frames, frames
   linked to the facts, kept and failed ones; a stopped one says how many parts are done) and offers **Show results** and **Run the night** (same options; it asks first, because it takes hours). A night offers
   **Show results**. That button sets the results store, dataset folder and split and opens Query & Cohorts at the weak spots of that model run.
   Beside it, **Report** makes the page about that run, as the button of the same name in Query & Cohorts does (it sets the same store first). A run
   that ended with problems or was stopped says so, names the first problem (a click shows its line in the log) and offers **Continue**; after a failed
   check there is nothing to continue, only the form to correct. The row of a night that ended with a warning still reads "failed" (exit code 1).
+- **One folder per model**: with "Sensor state, read-only" the scene facts are never written, and everything of the model is in its results folder: deleting the folder
+  deletes the model. "Show results" opens that folder (setting `sensor_state.results_folder`; the scene facts still come from `sensor_state.store_folder`, never from
+  the path in the folder's `link.json`). **Take over an earlier model run** copies a run out of a shared store into a folder of its own, without a GPU; when it was
+  matched to other scene facts (exit code 1), the end of the log offers **Match again (CPU)** (`take_run_logic.js`).
 - **One store, one run**: Start refuses a scene facts build or try and an overnight run when a live run writes to the same results store (they share work
   files), and names that run. Other stores can run side by side; a scene facts check writes nothing and is always allowed.
 - **The end of the log** says what came out ("5 of 5 sequences · 5849 labelled objects") with the next step as a button beside it; the ▶ of the row in the

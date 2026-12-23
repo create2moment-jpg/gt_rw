@@ -5,7 +5,7 @@
  * explanation of the store in one minute (docs/architecture/STORAGE.md section 1). The first part is pure and needs no page.
  */
 import { h, clear } from '../../core/util.js';
-import { nameLayers, plainName } from './result_layers_logic.js';
+import { checkpointWords, nameLayers, otherFileWords, plainName } from './result_layers_logic.js';
 import { SensorStateApi } from './sensor_state_api.js';
 
 export const NOT_RECORDED = 'not recorded';
@@ -16,6 +16,7 @@ const ROLES = [['', 'no role'], ['online', 'online'], ['offline', 'offline'], ['
 /** What is recorded about a model, in the order shown. `row`: in the row of the model, when it is known; everything is in Details. */
 export const META_FIELDS = /** @type {const} */ ([
   { key: 'created_utc', label: 'Imported', row: true }, { key: 'config_name', label: 'Config', row: true }, { key: 'checkpoint_sha256', label: 'Checkpoint', row: true },
+  { key: 'training_run', label: 'Training run', row: false }, { key: 'checkpoint_name', label: 'Checkpoint file', row: false }, { key: 'tags', label: 'Tags', row: true }, { key: 'remark', label: 'Remark', row: false },
   { key: 'model_family', label: 'Model family', row: false }, { key: 'change_note', label: 'What changed', row: false }, { key: 'lowest_score', label: 'Lowest score', row: false },
   { key: 'max_boxes', label: 'Most boxes per frame', row: false }, { key: 'sensors', label: 'Sensors', row: false }, { key: 'training_step', label: 'Training step', row: false },
   { key: 'training_data', label: 'Training data', row: false }, { key: 'source_kind', label: 'Source', row: false },
@@ -54,9 +55,11 @@ export function metaText(m, key) {
 
 /** What the row of a model says: only what is known, and not again what its name says already. @param {any} m @returns {{key: string, text: string}[]} */
 export function rowMeta(m) {
-  const short = (/** @type {string} */ k, /** @type {string} */ v) => (k === 'checkpoint_sha256' ? `checkpoint ${v.slice(0, 8)}` : k === 'config_name' ? `config ${v}` : v);
+  const short = (/** @type {string} */ k, /** @type {string} */ v) => (k === 'checkpoint_sha256' ? checkpointWords(m.meta, 8) : k === 'config_name' ? `config ${v}` : v);
   const told = plainName(m) !== String(m.name || '').trim();                 // a name like "night" is shown as config + checkpoint
-  return META_FIELDS.filter((f) => f.row && !(told && f.key !== 'created_utc')).map((f) => ({ key: f.key, text: metaText(m, f.key) })).filter((x) => x.text !== NOT_RECORDED).map((x) => ({ key: x.key, text: short(x.key, x.text) }));
+  const said = META_FIELDS.filter((f) => f.row && !(told && ['config_name', 'checkpoint_sha256'].includes(f.key))).map((f) => ({ key: f.key, text: metaText(m, f.key) })).filter((x) => x.text !== NOT_RECORDED)
+    .map((x) => ({ key: x.key, text: short(x.key, x.text) }));
+  return otherFileWords(m.meta) ? [...said, { key: 'other_file', text: otherFileWords(m.meta) }] : said;
 }
 
 /**

@@ -9,7 +9,7 @@ import { settings } from '../core/settings.js';
 import { developerMode, DEVELOPER_KEY } from '../core/mode.js';
 import { LauncherApi } from './ext/launcher_api.js';
 import { openBrowser } from './ext/launcher_browse.js';
-import { checkBadge, filterVariables, losingText, mfCheck } from './settings_paths_logic.js';
+import { checkBadge, filterVariables, losingText, mfCheck, saveStore } from './settings_paths_logic.js';
 
 /** @typedef {import('./registry.js').AppContext} AppContext */
 
@@ -91,7 +91,10 @@ export function createPathsPage(ctx, rerender) {
       pathRow({ key: 'python', label: 'Model Python', about: 'python of the model environment (bin/python of its venv).', row: data.python, kind: 'python', put: post('python') }),
       mf ? mfRow() : null,
       data.dataset && pathRow({ key: 'dataset', label: 'Dataset folder', about: 'The original dataset the Sensor Player reads.', row: data.dataset, kind: 'dir', put: setting(data.dataset.setting) }),
-      data.store && pathRow({ key: 'store', label: 'Results store', about: 'The store that the Sensor Player and Weak spots & queries read.', row: data.store, kind: 'dir', put: setting(data.store.setting) }));
+      data.store && pathRow({ key: 'store', label: 'Results store', about: 'The store that the Sensor Player and Weak spots & queries read.', row: data.store, kind: 'dir', put: async (v) => {
+        const also = await saveStore(v, { key: data.store.setting, put: (patch) => settings.put(patch), status: () => call('GET', 'status', undefined) });
+        if (also) say(also, 'info');
+      } }));
   };
 
   const variables = () => {

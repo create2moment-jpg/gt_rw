@@ -7,6 +7,7 @@
  */
 import { changedParams, fieldShown } from './launcher_logic.js';
 import { SOURCE_NAMES } from './launcher_setups_logic.js';
+import { trainingText } from './training_run_logic.js';
 
 /** @typedef {import('./launcher_logic.js').LCommand} LCommand */
 
@@ -111,7 +112,7 @@ export function runRows(cmd, v) {
   for (const p of all) {
     if (!fieldShown(p, v)) continue;
     const plain = !p.advanced && !p.setting;
-    if (p.role === 'config' || p.role === 'checkpoint' || p.role === 'mode') {
+    if (p.role === 'config' || p.role === 'checkpoint' || p.role === 'training_run' || p.role === 'mode') {
       const line = p.role === 'config' ? config : p.role === 'mode' ? mode : checkpoint;
       if (!line.params.length) line.label = p.label;
       line.params.push(p);
@@ -177,7 +178,11 @@ export function rowText(cmd, row, v, warns = {}) {
   let text, title;
   if (missing && ps.length === 1) { text = 'Required'; title = first.help || ''; }
   else if (row.key === 'config') { text = x || 'Choose a config'; title = text; }
-  else if (row.key === 'checkpoint') { text = pathTail(x, 2) || 'Default checkpoint'; title = x || first.help || ''; }
+  else if (row.key === 'checkpoint') {
+    const tr = ps.find((p) => p.role === 'training_run'), run = tr ? val(tr) : '';
+    text = run ? trainingText(run, x) : pathTail(x, 2) || 'Default checkpoint';
+    title = run ? every() : x || first.help || '';
+  }
   else if (row.key === 'data') { text = dataText(ps, val); title = every(); }
   else if (row.key === 'amount') {
     const isSeq = (/** @type {any} */ p) => p.kind === 'sequences' || /_SEQUENCES$/.test(p.name);

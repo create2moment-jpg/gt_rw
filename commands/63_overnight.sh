@@ -10,7 +10,10 @@
 # Settings (commands/env.local.sh or the environment; the first two have no default):
 #   NIGHT_DATA            the local Loomy folder (the one with the usage folders, or the usage folder itself)
 #   NIGHT_STORE           NEW result folder (state and chunks: <NIGHT_STORE>.night)
+#   NIGHT_BASE            optional: the store with the finished scene facts (64_scene_facts.sh). It is only read; NIGHT_STORE is then the
+#                         results folder of this one model (its name is the run name) and holds everything of it, also the work files
 #   NIGHT_CHECKPOINT      default TRIFOCAL_CHECKPOINT_PATH / GT_CHECKPOINT_PATH by NIGHT_CONFIG (as 25_eval_capture.sh)
+#   NIGHT_TRAINING_RUN    optional: the id of the training run NIGHT_CHECKPOINT is from. It is noted with the results (id and file name)
 #   NIGHT_CHECKPOINTS     several models one after another: "name=path;name=path" (replaces NIGHT_CHECKPOINT)
 #   NIGHT_CONFIG          default sparse_detection_temporal_1v5r_loomy_trifocal
 #   NIGHT_DATASET_NAME    default dyo_ground_truth        NIGHT_DATASET_VERSION  a number, default 14   NIGHT_SPLIT  default TEST
@@ -55,6 +58,10 @@ if [ -z "${NIGHT_CHECKPOINTS:-}" ] && [ -z "$_ck" ]; then
   echo "$(basename "$0"): set NIGHT_CHECKPOINT (or TRIFOCAL_CHECKPOINT_PATH / GT_CHECKPOINT_PATH) in commands/env.local.sh" >&2
   exit 2
 fi
+if [ -n "${NIGHT_TRAINING_RUN:-}" ] && [ -z "${NIGHT_CHECKPOINT:-}" ]; then   # never the default checkpoint under the name of a training
+  echo "$(basename "$0"): choose the checkpoint of training run $NIGHT_TRAINING_RUN (Checkpoint / NIGHT_CHECKPOINT), or empty Training run id" >&2
+  exit 2
+fi
 export NIGHT_CHECKPOINT="$_ck" NIGHT_CONFIG
 
 if [ -n "${NIGHT_EVALUATOR:-}" ]; then   # test hook: a script that stands in for evaluate.py (no torch needed)
@@ -80,8 +87,8 @@ start_run
 case "$_flag" in "") _what=night ;; *) _what="${_flag#--}" ;; esac
 {
   printf '# NIGHT_MODE=%s\n# NIGHT_STORE=%s\n# NIGHT_DATA=%s\n# NIGHT_SPLIT=%s\n' "$_what" "$NIGHT_STORE" "$NIGHT_DATA" "${NIGHT_SPLIT:-TEST}"
-  printf '# NIGHT_DATASET_NAME=%s\n# NIGHT_DATASET_VERSION=%s\n# NIGHT_LABELS=%s\n# NIGHT_RUN_NAME=%s\n' \
-    "${NIGHT_DATASET_NAME:-dyo_ground_truth}" "${NIGHT_DATASET_VERSION:-14}" "${NIGHT_LABELS:-auto}" "${NIGHT_RUN_NAME:-night}"
+  printf '# NIGHT_DATASET_NAME=%s\n# NIGHT_DATASET_VERSION=%s\n# NIGHT_LABELS=%s\n# NIGHT_RUN_NAME=%s\n# NIGHT_BASE=%s\n' \
+    "${NIGHT_DATASET_NAME:-dyo_ground_truth}" "${NIGHT_DATASET_VERSION:-14}" "${NIGHT_LABELS:-auto}" "${NIGHT_RUN_NAME:-night}" "${NIGHT_BASE:-}"
 } >> "$RUN_DIR/command.txt"
 echo "+ python tools/sensor_state/overnight.py $_flag" | tee -a "$LOG"
 logged "$SS_PY" -I -B "$WS/tools/sensor_state/overnight.py" $_flag

@@ -41,6 +41,10 @@ export async function register(base) {
   const layerModule = await import(base + 'js/tabs/ext/sensor_state_layer.js');
 
   describe('metrics: numbers', () => {
+    it('the suggested import goes into the results folder that is open, with the store of its scene facts', () => {
+      expect(L.importCommand({ store_folder: '/s', results_folder: '' })).toContain('add-run --store "/s" --reader');
+      expect(L.importCommand({ store_folder: '/s', results_folder: '/s_results/m' })).toContain('add-run --store "/s_results/m" --base "/s" --reader');
+    });
     it('the ranges are those of the design table (METRICS.md section 2: 1 found, 1 missed, 1 false, 1 unknown hit)', () => {
       const r = L.ratios({ tp: 1, fn: 1, fp: 1, unknown_hits: 1, unknown_misses: 0, unknown_false: 0 }, true);
       expect(r.recall.value).toBe(0.5);

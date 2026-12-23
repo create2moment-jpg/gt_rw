@@ -300,7 +300,18 @@ Settings (all `NIGHT_*`, in `env.local.sh`; `NIGHT_DATA` and `NIGHT_STORE` have 
 `25_eval_capture.sh`), `NIGHT_CHECKPOINTS` ("name=path;name=path": several models one after another), `NIGHT_CONFIG`,
 `NIGHT_DATASET_NAME`, `NIGHT_DATASET_VERSION` (a number, default 14), `NIGHT_SPLIT`, `NIGHT_BATCH` (default 8), `NIGHT_CHUNK` (25, rounded to a
 multiple of the batch), `NIGHT_WORKERS`, `NIGHT_PARALLEL` (0: facts first; 1: facts beside the GPU), `NIGHT_CHUNK_TIMEOUT_S`,
-`NIGHT_RUN_NAME`. Runs detached over SSH like the other long commands (`GTWB_DETACH`).
+`NIGHT_RUN_NAME`, `NIGHT_BASE` (a store with finished scene facts of the same dataset version, only read; `NIGHT_STORE` is then the results folder of this one model), `NIGHT_TRAINING_RUN` (the training run id of `NIGHT_CHECKPOINT`,
+noted with the results; downloads nothing). Runs detached over SSH like the other long commands (`GTWB_DETACH`).
+
+## A model run in a folder of its own (65_take_run.sh)
+
+Copies a run with its matches and sensor set out of a shared store into a results folder (Run Control: "Take over an earlier model run"; Storage: "Own folder ...").
+No GPU; the store it comes from and the scene facts are only read.
+
+```sh
+TAKE_FROM=/data/store TAKE_RUN=model_b TAKE_STORE=/data/store_results/model_b TAKE_BASE=/data/store sh commands/65_take_run.sh
+TAKE_MODE=match ... sh commands/65_take_run.sh      # after exit code 1: compare its boxes with these scene facts (CPU)
+```
 
 ## Anywhere, no GPU
 

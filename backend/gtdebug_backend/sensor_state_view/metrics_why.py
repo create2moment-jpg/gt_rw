@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from ..api.errors import BadRequest
+from . import linked as LK
 from . import metrics_cli as CLI
 from .catalog import set_stamp
 from .metrics import Request, client_of
@@ -48,7 +49,7 @@ class WhyRequest:
         from .metrics_text import condition_parts
 
         b = self.base
-        a = [f"--store={root}", *(f"--run={r}" for r in b.runs), f"--kind={self.kind}", f"--distance={b.distance!r}", "--json"]
+        a = [*LK.store_args(root), *(f"--run={r}" for r in b.runs), f"--kind={self.kind}", f"--distance={b.distance!r}", "--json"]
         if b.score is not None:
             a.append(f"--score={b.score!r}")
         a += [f"--where={p}" for p in (condition_parts(b.text) if b.text else [])]                  # one argument each: a text that starts with "-" is no option

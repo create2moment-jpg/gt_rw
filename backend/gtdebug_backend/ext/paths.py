@@ -16,12 +16,14 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Callable
+from pathlib import Path
 
 from .. import launcher as L
 from .. import launcher_memory as M
 from ..paths_page import rows as PR
 from ..paths_page import variables as V
 from ..plugins import registry
+from ..sensor_state_view.linked import belongs
 from ..settings import registry as R
 from ..store import BadRequest, Forbidden, NotFound
 from ._origin import LOOPBACK_BIND, launch_gate, require_json, strict_guard
@@ -65,6 +67,17 @@ def _project_check(lc: L.Launcher, folder: str, marker: str) -> dict:
 
 def _python_check(lc: L.Launcher, path: str) -> dict:
     return _timed(lc, [("file", path)], lambda: PR.check_python(path))
+
+
+def _results_of(lc: L.Launcher, store: str, results: str) -> str:
+    """The open results folder of one model: "" = none, "same" = its scene facts are in ``store``, "other" = they are not, "unknown" = the store
+    cannot be looked at (no answer in time, or no such folder: perhaps only a typing mistake), so nothing is decided."""
+    if not results:
+        return ""
+    states = lc.path_states([("dir", p) for p in (store, results) if p])
+    if "unknown" in states.values() or (store and states[("dir", store)] != "ok"):
+        return "unknown"
+    return "same" if store and belongs(Path(results), Path(store)) else "other"
 
 
 def _project_row(lc: L.Launcher, info, env_local: dict, stored: str) -> dict | None:
@@ -121,7 +134,8 @@ def status(app) -> dict:
             return _timed(lc, items, lambda: check(folder))
 
         hint = next((v for v in _last_used(mem, [(c, f[fact]) for c, f in facts.items() if fact in f]) if timed(v)["state"] == "found"), "")
-        folders[key] = {"value": value, "setting": setting, "check": timed(value), "suggested": hint if hint != value else ""}
+        extra = {"results": _results_of(lc, value, str(reg.get("sensor_state.results_folder", "") or "").strip())} if key == "store" else {}
+        folders[key] = {"value": value, "setting": setting, "check": timed(value), "suggested": hint if hint != value else "", **extra}
 
     declared = [*V.KNOWN, *(info.KNOWN if info else ())]
     params = {p.name: p for c in data.CATALOG for p in c.params if not p.name.startswith("ARG:")}

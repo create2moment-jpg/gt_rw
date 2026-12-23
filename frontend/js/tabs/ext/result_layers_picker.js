@@ -23,14 +23,15 @@ import { EditorSlot, META_FIELDS, createPrepare, detailList, explanation, inject
 import { injectResultLayersStyles } from './result_layers_style.js';
 
 /** @typedef {{model_family: string | null, config_name: string | null, checkpoint_sha256: string | null, change_note: string | null, created_utc: string | null,
- *   source_kind: string | null, lowest_score: number | null, max_boxes: number | null, sensors: string | null, training_step: string | null, training_data: string | null}} Meta */
+ *   source_kind: string | null, lowest_score: number | null, max_boxes: number | null, sensors: string | null, training_step: string | null, training_data: string | null,
+ *   training_run?: string | null, checkpoint_name?: string | null, tags?: string | null, remark?: string | null, other_file?: boolean}} Meta */
 /** @typedef {{id: string, run_id: string, model_key: string, name: string, role: string, slot: number, line: string, about?: string, state: 'ready' | 'not_matched', note: string | null,
  *   n_recordings: number, imported?: number | null, waiting?: number, not_in_facts?: number, matched_version?: string | null, bytes?: number, matching_bytes?: number, family?: string, limits?: any, distances: number[], release_limit: number | null,
  *   release_limit_per_class: boolean, synthetic?: boolean, meta: Meta}} Model */
 /** @typedef {{recording_key: string, frames: number | null, labelled: boolean, layers: Record<string, number>, waiting?: string[], replaced?: string[], words?: string[], labelled_s?: number | null,
  *   labelled_frames?: number | null}} Rec */
 /** @typedef {{name: string, path: string, rehearsal: boolean, changed_utc: string | null, dataset_folder: boolean, bytes: {boxes: number, matching: number},
- *   facts: {id: string, created_utc: string | null, dataset_name: string | null, recordings: number, frames: number | null, bytes: number, complete: boolean} | null}} StoreDoc */
+ *   facts: {id: string, created_utc: string | null, dataset_name: string | null, recordings: number, frames: number | null, bytes: number, complete: boolean} | null, facts_path?: string}} StoreDoc  facts_path: only of a results folder, the store with its scene facts */
 /** @typedef {{version?: number, dataset_version?: string | null, models: Model[], recordings: Rec[], words?: string, store?: StoreDoc}} Catalogue */
 /** @typedef {{rec: Rec, n: number}} SeqRow  n = models that computed this sequence */
 /** @typedef {{model: Model, here: 'here' | 'absent' | 'waiting' | 'replaced' | 'unmatched', evaluated: number, rec: Rec | undefined, selected: boolean}} ModelRow

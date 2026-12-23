@@ -27,7 +27,9 @@ export async function register(base) {
       const log = '12:00:01 something\n12:00:02 SCENE_FACTS_USE {"store": "/a", "data": "/d1", "split": "test"}\n12:05:00 SCENE_FACTS_USE {"store": "/b", "data": "/d", "split": "train"}\n';
       const use = F.factsUseOf(log);
       expect(use.store).toBe('/b');
-      expect(JSON.stringify(F.useSettings(use))).toBe(JSON.stringify({ 'sensor_state.enabled': true, 'sensor_state.store_folder': '/b', 'sensor_state.dataset_folder': '/d', 'sensor_state.split': 'train' }));
+      expect(JSON.stringify(F.useSettings(use))).toBe(JSON.stringify({ 'sensor_state.enabled': true, 'sensor_state.store_folder': '/b', 'sensor_state.results_folder': '', 'sensor_state.dataset_folder': '/d', 'sensor_state.split': 'train' }));
+      const one = F.useSettings({ store: '/b_results/model_1', base: '/b', data: '', split: '' });   // the results folder of one model: the scene facts stay where they are
+      expect(one).toEqual({ 'sensor_state.enabled': true, 'sensor_state.store_folder': '/b', 'sensor_state.results_folder': '/b_results/model_1' });
       expect(F.factsUseOf('no such line')).toBe(null);
       expect(F.factsUseOf('SCENE_FACTS_USE {broken')).toBe(null);
     });

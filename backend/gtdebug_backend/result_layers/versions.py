@@ -16,6 +16,7 @@ from ..guard.singleflight import SingleFlight
 from ..resources.registry import MappingCache
 from ..sensor_state_view import metrics_cli as CLI
 from ..sensor_state_view.catalog import _stamp, check_layout, list_versions
+from ..sensor_state_view.linked import store_args
 from ..sensor_state_view.metrics_run import Runner
 from ..sensor_state_view.service import View
 
@@ -36,7 +37,7 @@ def _ask(root: Path, *args: str) -> dict[str, Any]:
         return hit
 
     def make() -> dict[str, Any]:
-        got = _runner.run(" ".join(("versions", str(root), *args)), CLI.command(CLI.VERSIONS, f"--store={root}", "--json", *args), TIMEOUT_S)
+        got = _runner.run(" ".join(("versions", str(root), *args)), CLI.command(CLI.VERSIONS, *store_args(root), "--json", *args), TIMEOUT_S)
         with _lock:
             _cache[key] = got
         _reg.added(key)

@@ -17,7 +17,9 @@ import { commandPicker, goalLine } from './launcher_picker.js';
 import { developerMode, DEVELOPER_KEY } from '../../core/mode.js';
 import { FACTS_COMMAND, buildValues, liveBuild, valuesOfRun } from './scene_facts_logic.js';
 import { NIGHT_COMMAND, modelValues } from './overnight_logic.js';
+import { TAKE_COMMAND } from './take_run_logic.js';
 import { createNextSteps } from './next_steps.js';
+import { createTrainingRun } from './training_run.js';
 import { createLogSearch } from './log_search.js';
 import { openBrowser } from './launcher_browse.js';
 import {
@@ -460,7 +462,7 @@ export function mount(root, ctx) {
     const now = () => ts.values[c.id] || v;
     const recents = inLine && p.role === 'checkpoint' ? recentCheckpoints(() => knownCheckpoints(p, now(), c), () => String(now()[p.name] || '').trim(),
       (path) => writePath(id, path, inLine.close)) : null;
-    return h('div', { class: `lc-field lc-k-${p.kind}`, dataset: { name: p.name } }, head, input, gone, helpBox,
+    return h('div', { class: `lc-field lc-k-${p.kind}`, dataset: { name: p.name } }, head, input, p.role === 'training_run' ? training.el : null, gone, helpBox,
       p.setting ? saveDefault(p, v) : null, recents);
   };
 
@@ -468,6 +470,29 @@ export function mount(root, ctx) {
   const knownCheckpoints = (p, v, c) => {
     const rp = roleParams(c);
     return checkpointSuggestions(p, setupsOf(c.id), rp.config ? v[rp.config.name] || '' : '');
+  };
+
+  // "Training run id": the checkpoint of the form is taken from that training run (training_run.js)
+  const roleOf = (/** @type {string} */ role) => { const c = selected(); return c ? /** @type {any[]} */ (c.params).find((p) => p.role === role) : null; };
+  const roleValue = (/** @type {string} */ role) => { const p = roleOf(role); return p ? String((ts.values[ts.command] || {})[p.name] || '').trim() : ''; };
+  const training = createTrainingRun(ctx, {
+    run: () => roleValue('training_run'),
+    file: () => roleValue('checkpoint'),
+    fill: (path) => {
+      const p = roleOf('checkpoint'), input = p && formHost.querySelector(`.lc-field[data-name="${CSS.escape(p.name)}"] input`);
+      if (!(input instanceof HTMLInputElement)) return;
+      input.value = path;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    },
+    changed: () => { syncRows(); paintStart(); },
+  });
+  /** Start is off while the checkpoint of the training run is not there. */
+  const paintStart = () => {
+    const b = /** @type {HTMLButtonElement | null} */ (formHost.querySelector('.lc-startbar .btn-primary')), c = selected();
+    if (!b || !c || !cat || !cat.can_launch) return;
+    const why = training.blocked();
+    b.disabled = !!why;
+    b.title = why ? `Training run id: ${why}` : `runs commands/${c.script}`;
   };
 
   /** A path chosen with a button goes the same way as typing: values, changed marker, Source. @param {string} id @param {string} path @param {(() => void) | null} close */
@@ -488,6 +513,8 @@ export function mount(root, ctx) {
     /** @type {Record<string, string>} */ const out = {};
     const sf = sourceFields(c);
     const source = sf ? v[sf.source] || 'remote' : '';
+    const tr = roleOf('training_run');
+    if (tr && String(v[tr.name] || '').trim() && training.blocked()) out[tr.name] = 'Start is off until its checkpoint is here';
     for (const p of /** @type {any[]} */ (c.params)) {
       if (p.role === 'checkpoint' || (p.role === 'data_root' && (!sf || source === 'local'))) out[p.name] = missingText(c, v, p.name, p.role);
     }
@@ -522,7 +549,8 @@ export function mount(root, ctx) {
   const rowBody = (c, row, v, inPanel) => {
     if (row.key !== 'options') {
       const close = { close: () => closeLine(lineId(c.id, row.key)) };
-      const fields = row.params.filter((p) => !inPanel(p)).map((p) => field(p, v, c, close));
+      const order = row.key === 'checkpoint' ? [...row.params].sort((a, b) => Number(b.role === 'training_run') - Number(a.role === 'training_run')) : row.params;   // the training first, its file below
+      const fields = order.filter((p) => !inPanel(p)).map((p) => field(p, v, c, close));
       return row.key === 'amount' ? [h('div', { class: 'lc-compute-grid' }, ...fields)] : fields;
     }
     const compute = row.params.filter(isCompute).sort(byParallel);
@@ -695,6 +723,8 @@ export function mount(root, ctx) {
       el.classList.toggle('changed', ch.has(/** @type {HTMLElement} */ (el).dataset.name || ''));
     }
     paintMissing();
+    training.sync();
+    paintStart();
     formHost.querySelectorAll('.lc-foldbox').forEach((el) => /** @type {any} */ (el)._sync(v));
     paintRecentOn();
   };
@@ -1011,7 +1041,8 @@ export function mount(root, ctx) {
 
   /** @param {LCommand} c @param {Record<string, string>} v @param {boolean} [force] */
   const start = async (c, v, force = false) => {
-    const probs = formProblems(c, v, ts.replay);
+    const probs = formProblems(c, v, ts.replay), notYet = roleOf('training_run') ? training.blocked() : '';
+    if (notYet) probs.push(`Training run id: ${notYet}`);
     if (probs.length) {   // the field to correct may be in a closed part: open the form there
       toast(probs.join('; '), 'warn');
       const hit = problemParam(c.params.filter((p) => fieldShown(p, v)), probs);
@@ -1451,7 +1482,7 @@ export function mount(root, ctx) {
   const addModel = (r, use) => {
     /** @type {string[]} */ let missing = [];
     const c = fillForm(NIGHT_COMMAND, (cmd) => {
-      const m = modelValues(initialValues(cmd, ts.values[cmd.id]), r.facts, use);
+      const m = modelValues(initialValues(cmd, ts.values[cmd.id]), r.facts, use, allRows());
       missing = m.missing;
       return m.values;
     });
@@ -1462,12 +1493,18 @@ export function mount(root, ctx) {
     document.getElementById(lineId(c.id, 'config'))?.focus();
   };
 
-  /** The command of that run once more, in this mode, through the form's own Start (its checks and questions). @param {any} r @param {string} mode */
+  /** The command of that run (the night, or taking a run over) once more, in this mode, through the form's own Start (its checks and questions). @param {any} r @param {string} mode */
   const startNight = async (r, mode) => {
     /** @type {any} */ let got;
     try { got = await api.runValues(r.name); } catch (err) { toast(/** @type {any} */ (err).message || String(err), 'error'); return; }
-    const c = fillForm(NIGHT_COMMAND, (cmd) => valuesOfRun(defaultValues(cmd), got.values, { NIGHT_MODE: mode }));
-    if (c) await start(c, ts.values[c.id]);
+    const take = r.command === TAKE_COMMAND;
+    const c = fillForm(take ? TAKE_COMMAND : NIGHT_COMMAND, (cmd) => valuesOfRun(defaultValues(cmd), got.values, { [take ? 'TAKE_MODE' : 'NIGHT_MODE']: mode }));
+    if (!c) return;
+    const asked = JSON.stringify(ts.values[c.id]), why = await training.ready();   // after a reload nothing is known about its training run yet
+    if (disposed) return;
+    if (why) { toast(`Not started. Training run id: ${why}`, 'warn'); return; }
+    if (ts.command !== c.id || JSON.stringify(ts.values[c.id]) !== asked) { toast('Not started: the form was changed meanwhile. Check it, then press Start.', 'warn'); return; }
+    await start(c, ts.values[c.id]);
   };
 
   /** Bring the first line with this text into view; only the log scrolls. @param {string} text */
@@ -1582,6 +1619,7 @@ export function mount(root, ctx) {
       disposed = true;
       offMode();
       steps.unmount();
+      training.unmount();
       browseClose();
       if (srcTimer) clearTimeout(srcTimer);
       if (runsTimer) clearTimeout(runsTimer);

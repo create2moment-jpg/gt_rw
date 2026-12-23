@@ -10,6 +10,7 @@ from typing import Any, cast
 from ..api.errors import BadRequest, NotFound
 from ..guard.singleflight import SingleFlight
 from . import catalog as C
+from . import linked as LK
 from . import query as Q
 from . import runs as RUNS
 from . import scene as S
@@ -28,7 +29,7 @@ _flights = SingleFlight(timeout_s=120.0)
 
 def settings_doc() -> dict[str, Any]:
     return {"enabled": bool(value("sensor_state.enabled")), "store_folder": str(value("sensor_state.store_folder") or ""),
-            "dataset_folder": str(value("sensor_state.dataset_folder") or ""), "split": str(value("sensor_state.split") or ""),
+            "results_folder": str(value("sensor_state.results_folder") or ""), "dataset_folder": str(value("sensor_state.dataset_folder") or ""), "split": str(value("sensor_state.split") or ""),
             "cache_mb": int(value("sensor_state.cache_mb"))}
 
 
@@ -49,6 +50,7 @@ class View:
 
     # ------------------------------------------------------------------------------------------------ folders
     def store_root(self) -> Path:
+        """Where the runs and match sets are read: the results folder of one model when one is open, else the store itself (``linked.py``)."""
         folder = str(value("sensor_state.store_folder") or "").strip()
         if not folder:
             raise BadRequest("The sensor state store folder is not set. Enter it in the Sensor state settings of the player (the folder that contains "
@@ -57,7 +59,17 @@ class View:
         if not p.is_dir():
             raise NotFound(f"The sensor state store folder {folder!r} does not exist here. Correct it in the Sensor state settings of the player. "
                            + BUILD_HELP, {"fix": "set sensor_state.store_folder"})
-        return p
+        results = str(value("sensor_state.results_folder") or "").strip()
+        if not results:
+            return p
+        own = Path(results)
+        if not own.is_dir():
+            raise NotFound(f"The results folder {results!r} does not exist here (any more). Open another model with 'Show results' in Run Control, or empty the "
+                           "field Results folder in the Sensor state settings of the player.", {"fix": "set sensor_state.results_folder"})
+        if not LK.is_linked(own):
+            raise BadRequest(f"{results!r} is no results folder (it has no link to scene facts). Empty the field Results folder in the Sensor state settings of the "
+                             "player, or choose the folder of a model run that used 'Sensor state, read-only'.", {"fix": "set sensor_state.results_folder"})
+        return own
 
     def reader(self, version: str | None) -> StateReader:
         root = self.store_root()
