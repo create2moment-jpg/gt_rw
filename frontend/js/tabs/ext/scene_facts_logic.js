@@ -133,7 +133,7 @@ export function factsNext(run, logText = '', rows = []) {
 
 /** The next step from the run alone. @param {any} run @param {string} logText @returns {FactsNext | null} */
 function nextOf(run, logText) {
-  if (!run || run.command !== FACTS_COMMAND || run.status !== 'ok') return null;
+  if (!factsEnded(run)) return null;
   const text = String(logText || '');
   const known = !!(run.facts && run.facts.store && run.facts.data) && run.rerun !== false && !run.is_job;   // its options are saved: not for a run of a terminal
   const said = /--mode (check|try|build)\b/.exec(text);
@@ -155,7 +155,17 @@ function nextOf(run, logText) {
     return { mode, status: n ? `tried on ${n} sequence${n === 1 ? '' : 's'}` : 'tried on a few sequences',
       build: known ? (run.facts.sequences ? 'Build' : 'Build all') : '', open: store, hint: known ? '' : byHand };
   }
+  if (run.status !== 'ok') {   // some sequences failed: the others are in the store and can be looked at
+    const s = [...text.matchAll(/sequences done: (\d+) of (\d+)/g)].pop(), use = factsUseOf(text);
+    if (mode !== 'build' || !s || !Number(s[1]) || !use) return null;
+    return { mode, status: `built, ${Number(s[2]) - Number(s[1])} sequences failed`, build: known ? 'Try the rest again' : '', open: use, hint: '', model: true };
+  }
   return store ? { mode, status: '', build: '', open: store, hint: '', model: mode === 'build' } : null;
+}
+
+/** A scene facts run that came to its end: finished, or finished with some sequences that failed (exit code 1). @param {any} run */
+export function factsEnded(run) {
+  return !!run && run.command === FACTS_COMMAND && (run.status === 'ok' || (run.status === 'failed' && run.exit_code === 1));
 }
 
 /** What a finished build or try made, in words, from its log: "5 of 5 sequences · 5849 labelled objects"; '' = the log does not say. @param {string} text */
@@ -184,7 +194,7 @@ export function factsPill(run) {
 
 /** The store the runs table opens for a finished try or build; null = nothing to open. @param {any} run @returns {FactsUse | null} */
 export function factsOpen(run) {
-  const mode = run && run.command === FACTS_COMMAND && run.status === 'ok' && run.facts ? run.facts.mode : '';
+  const mode = factsEnded(run) && run.facts ? run.facts.mode : '';
   return mode === 'try' || mode === 'build' ? factsStore(run.facts) : null;
 }
 

@@ -69,6 +69,16 @@ export async function register(base) {
       expect(F.factsNext(run('', { facts: undefined }), 'an old log')).toBe(null);
       expect(F.factsNext(run('', { facts: undefined }), USE).open).toBeTruthy();                     // the first lines of a long log are gone
     });
+    it('a build with some failed sequences still opens the others and offers the rest', () => {
+      const bad = { ...run('build'), status: 'failed', exit_code: 1 };
+      const log = `sequences done: 324 of 340\nfailed: 16 sequence(s)\nlabelled objects in the store: 511213 in 19722 frames\n${USE}`;
+      const n = F.factsNext(bad, log);
+      expect(`${n.status}|${n.build}|${n.open.store}|${n.model}`).toBe(`built, 16 sequences failed|Try the rest again|${F.factsUseOf(USE).store}|true`);
+      expect(F.factsOpen(bad)).toBeTruthy();
+      expect(F.factsNext(bad, 'sequences done: 0 of 340')).toBe(null);                          // nothing was built
+      expect(F.factsNext({ ...bad, exit_code: 2 }, log)).toBe(null);                            // the check failed: it never started
+      expect(F.factsOpen({ ...bad, exit_code: 2 })).toBe(null);
+    });
     it('a check whose store is being built, or was built since, does not start a second build', () => {
       const old = run('check', { name: 'c', started: 10 });
       const build = (/** @type {any} */ o) => run('build', { name: 'b', started: 20, ...o });

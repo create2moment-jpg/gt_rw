@@ -160,6 +160,15 @@ def settings_from_env(rehearse: bool) -> Settings:
     return s
 
 
+def version_text() -> str:
+    """Which version of the workbench runs ("7f87487"), for the first lines of a log; "unknown" without git."""
+    try:
+        r = subprocess.run(["git", "-C", str(WS), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else "unknown"
+
+
 def _slug(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]+", "_", text).strip("._") or "model"
 
@@ -1089,6 +1098,7 @@ def write_summary(n: Night, extra: dict[str, Any], ended: bool = True) -> None:
 # ------------------------------------------------------------------------------------------------ the night
 def main_run(n: Night, args: argparse.Namespace) -> int:
     s = n.s
+    n.say(f"workbench version {version_text()}")
     problems, hashes = run_check(n)
     if problems:
         for p in problems:

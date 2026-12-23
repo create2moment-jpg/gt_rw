@@ -290,6 +290,7 @@ def _run(a: argparse.Namespace, s: ov.Settings, base_store: str) -> int:
 
     signal.signal(signal.SIGINT, handler)
     signal.signal(signal.SIGTERM, handler)
+    n.say(f"workbench version {ov.version_text()}")
     n.say(f"mode {a.mode}: dataset {s.data}, split {s.split}, store {s.store}, "
           f"groups {', '.join(s.groups) if s.groups else 'all'}")
     if s.groups:

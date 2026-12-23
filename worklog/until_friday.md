@@ -46,6 +46,7 @@ Not planned: parameter tuning, pass / fail limits (the owner sets none yet), any
 - One session at a time: write your start and end below; if another one is marked as running for less than 5 hours, end at once.
 
 ## Owner feedback (newest first)
+- 2026-12-23 10:20: Build again: the same 16 failed (the A6000 did not have 7f87487 yet), and no play button after a build with failures: button fixed, the log now names the version.
 - 2026-12-23 09:40: build of 340 sequences: 324 done, 16 failed with a shared label id; fixed in 7f87487. Next on the A6000: update, Build again (16 left), then the rehearsal with the release checkpoint. Not reported yet.
 
 ## Log
