@@ -151,3 +151,11 @@ def test_a_store_without_objects_is_not_called_finished(tmp_path, capsys):
     assert sf.report(sf.ov.Night(s), "build", ["a"], {"problems": []}, 0, 1.0) == 1
     out = capsys.readouterr().out
     assert "NOTHING TO SHOW" in out and "SCENE_FACTS_USE" not in out
+
+
+def test_the_form_names_of_the_splits_become_the_evaluators(monkeypatch):
+    ov = load("overnight")
+    for form, usage, folder in (("TRAIN", "TRAINING", "train"), ("VAL", "VALIDATION", "val"), ("TEST", "TEST", "test")):
+        monkeypatch.setenv("NIGHT_SPLIT", form)
+        s = ov.settings_from_env(False)
+        assert (s.split, s.reader_split) == (usage, folder)

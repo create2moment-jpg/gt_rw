@@ -884,6 +884,15 @@ class DataSource(unittest.TestCase):
         self.assertEqual(lc._ds["k"]["state"], "error")
 
 
+class NightForm(unittest.TestCase):
+    def test_the_night_can_name_everything_the_scene_facts_were_built_with(self):
+        def names(cid, prefix):
+            return {p.name.removeprefix(prefix) for p in LC.BY_ID[cid].params if p.name.startswith(prefix)}
+        need = {"DATA", "STORE", "SPLIT", "DATASET_NAME", "DATASET_VERSION"}   # one missing: the night would not find the facts
+        self.assertLessEqual(need, names("scene_facts", "FACTS_"))
+        self.assertLessEqual(need, names("overnight", "NIGHT_"))
+
+
 CFG = LC.CONFIGS[0]
 
 

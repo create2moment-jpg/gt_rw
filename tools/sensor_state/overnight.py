@@ -105,6 +105,7 @@ def settings_from_env(rehearse: bool) -> Settings:
     s.dataset_name = _env("NIGHT_DATASET_NAME", s.dataset_name)
     s.dataset_version = _env("NIGHT_DATASET_VERSION", s.dataset_version)
     s.split = _env("NIGHT_SPLIT", s.split).upper()
+    s.split = {"VAL": "VALIDATION", "TRAIN": "TRAINING"}.get(s.split, s.split)  # the forms' names -> the names of the evaluator's Usage
     s.reader_split = _env("NIGHT_READER_SPLIT") or SPLIT_FOLDERS.get(s.split, s.split.lower())
     s.chunk = _int("NIGHT_CHUNK", s.chunk)
     s.batch = _int("NIGHT_BATCH", s.batch)
