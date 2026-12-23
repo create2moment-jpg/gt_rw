@@ -11,7 +11,7 @@ import json
 import math
 import re
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -68,6 +68,27 @@ _MAP_KEYS = ("has_lane_change", "has_traffic_signal", "has_traffic_signs", "has_
 _EGO_KEYS = ("accel_long_avg", "accel_long_min", "accel_long_max", "accel_lat_avg", "accel_lat_min", "accel_lat_max",
              "yaw_rate_avg", "yaw_rate_min", "yaw_rate_max", "steering_angle_avg", "steering_angle_min",
              "steering_angle_max", "speed_avg", "speed_min", "speed_max", "direction")
+
+
+def _own_ids(boxes: list[LabelBox]) -> tuple[list[LabelBox], int, int]:
+    """Labels of one frame, each with an id of its own: (labels, exact copies dropped, labels that shared an id). Two different boxes with one id
+    (several ignore regions of one track, a labelling slip) are both real: the first keeps the id and the track, the next ones are named
+    ``<id>#2``, ``#3`` and have no track, because a track cannot be in two places at once."""
+    seen: dict[tuple[str, str], list[LabelBox]] = {}
+    out: list[LabelBox] = []
+    twice = shared = 0
+    for b in boxes:
+        name = str(b.track_id if b.track_id is not None else b.instance_id)
+        same = seen.setdefault((b.kind, name), [])
+        if any(replace(b, instance_id=o.instance_id) == o for o in same):
+            twice += 1
+            continue
+        same.append(b)
+        if len(same) > 1:
+            shared += 1
+            b = replace(b, track_id=None, instance_id=f"{name}#{len(same)}")
+        out.append(b)
+    return out, twice, shared
 
 
 def _safe(v: Any) -> Any:
@@ -159,7 +180,7 @@ class LoomyReader:
         # rows without object labels count once per drive; two labelled rows with one key stay and are reported by recordings()
         self._rows = [r for r in self._rows if self._labelled(r) or r is self._by_key[r["split_hash"]]]
         self._cache: OrderedDict[str, _Recording] = OrderedDict()
-        self._issues: dict[tuple[str, int], tuple[int, int]] = {}  # (recording, frame) -> (left out, size raised)
+        self._issues: dict[tuple[str, int], tuple[int, int, int, int]] = {}  # (recording, frame) -> (left out, size raised, same label twice, shared id)
 
     # -- reader interface --------------------------------------------------------------------------------------
     def describe(self) -> DatasetInfo:
@@ -326,18 +347,22 @@ class LoomyReader:
                 else:
                     out.append(box)
                     raised += any(abs(float(d)) < _MIN_SIZE_M for d in b["dimensions"][:3])
-        self._issues[(recording_key, frame_index)] = (left_out, raised)  # per frame: reading twice does not count twice
+        out, twice, shared = _own_ids(out)
+        self._issues[(recording_key, frame_index)] = (left_out, raised, twice, shared)  # per frame: reading twice does not count twice
         return out
 
     def data_issues(self, recording_key: str) -> list[tuple[str, str]]:
         """Labels left out and sizes raised in the frames read so far (reported by the build as problems)."""
-        left_out = sum(v[0] for k, v in self._issues.items() if k[0] == recording_key)
-        raised = sum(v[1] for k, v in self._issues.items() if k[0] == recording_key)
+        left_out, raised, twice, shared = (sum(v[i] for k, v in self._issues.items() if k[0] == recording_key) for i in range(4))
         out = []
         if left_out:
             out.append(("LABELS_LEFT_OUT", f"{left_out} label(s) have no position matrix or no dimensions and are not in the tables"))
         if raised:
             out.append(("LABEL_SIZE_RAISED", f"{raised} label(s) have a side shorter than {_MIN_SIZE_M} m; it was set to {_MIN_SIZE_M} m"))
+        if twice:
+            out.append(("LABEL_TWICE", f"{twice} label(s) are in their frame twice, exactly alike; one of each is kept"))
+        if shared:
+            out.append(("LABEL_ID_SHARED", f"{shared} label(s) have the id of another label of their frame; they are kept, with an id of their own and without the track"))
         return out
 
     def points(self, recording_key: str, frame_index: int, sensor: str) -> PointSet | None:

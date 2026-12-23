@@ -88,7 +88,7 @@ def _box(**kw):
 def test_boxes_without_matrix_or_dimensions_are_left_out_and_tiny_sizes_are_raised_and_both_are_reported():
     r = bare()
     doc = {"common_world_annotation_object": {"boxes3d": [_box(), _box(iso_vehicle_T_iso_box=None), _box(dimensions=None),
-                                                            _box(dimensions=[0.0, 2.0, 1.5])],
+                                                            _box(dimensions=[0.0, 2.0, 1.5], per_sequence_track_id=4)],
                                               "ignore_regions": [_box(), _box(dimensions=[])]}}
     out = r._boxes(doc, "r1", 0)
     assert len(out) == 3 and [b.kind for b in out].count("ignore") == 1
@@ -133,3 +133,21 @@ def test_catalog_fingerprint_changes_with_a_new_delta_commit_and_the_recording_f
     v = r.describe().version
     _delta_table(t, [("a.parquet", [1]), ("b.parquet", [2]), ("c.parquet", [3])])
     assert r.describe().version != v
+
+
+def _at(x, **kw):
+    return _box(iso_vehicle_T_iso_box={"internal_matrix": [[1, 0, 0, x], [0, 1, 0, 0], [0, 0, 1, 1], [0, 0, 0, 1]]}, **kw)
+
+
+def test_labels_that_share_an_id_are_kept_with_ids_of_their_own_and_an_exact_copy_counts_once():
+    r = bare()
+    doc = {"common_world_annotation_object": {"boxes3d": [_at(5), _at(5, instance_id="i-2"), _at(9), _at(12, per_sequence_track_id=8)],
+                                              "ignore_regions": [_at(20), _at(21), _at(22)]}}
+    out = r._boxes(doc, "r1", 0)
+    assert [(b.kind, b.center[0], b.track_id) for b in out] == [("object", 5, 3), ("object", 9, None), ("object", 12, 8),
+                                                                ("ignore", 20, 3), ("ignore", 21, None), ("ignore", 22, None)]
+    assert [b.instance_id for b in out if b.track_id is None] == ["3#2", "3#2", "3#3"]
+    names = [(b.kind, b.track_id if b.track_id is not None else b.instance_id) for b in out]
+    assert len(set(names)) == len(names)          # what the object key is made of
+    issues = dict(r.data_issues("r1"))
+    assert issues["LABEL_TWICE"].startswith("1 label(s)") and issues["LABEL_ID_SHARED"].startswith("3 label(s)")
