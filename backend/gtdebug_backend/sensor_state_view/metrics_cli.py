@@ -18,6 +18,7 @@ WEAKSPOTS = ("-m", "sensor_state", "weakspots")
 WHY = ("-m", "sensor_state", "why")
 REPORT = ("-m", "sensor_state", "report")
 SETS = ("-m", "sensor_state", "sets")
+VERSIONS = ("-m", "sensor_state", "versions")
 VIEWS = ("-m", "sensor_state", "views")
 
 

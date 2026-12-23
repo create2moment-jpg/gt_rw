@@ -74,6 +74,7 @@ SUITES.push('./test_result_layers.js');
 SUITES.push('./test_result_layers_picker.js');
 SUITES.push('./test_result_layers_import.js');
 SUITES.push('./test_storage_results.js');
+SUITES.push('./test_dataset_versions.js');
 
 (async () => {
   const out = /** @type {HTMLElement} */ (document.getElementById('results'));

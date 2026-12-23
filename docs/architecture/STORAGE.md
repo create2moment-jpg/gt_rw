@@ -50,6 +50,10 @@ my_results/
   compact/ export/                    faster copy, tables for other tools
 ```
 
+`names/` appears when a store from before December 2026 is used again: small notes that say under which older name a result is stored
+(DR-39 of the module). A new dataset version adds a description in `datasets/` and only the data files of sequences that changed; the card
+shows one line and "What changed" when versions differ in their data.
+
 README rules:
 - First the one-minute text, then three lists: scene facts, models with imports, matching.
 - A folder name is never printed beside a size or a delete rule, because all data is in `objects/` (`modules/sensor_state/src/sensor_state/store/store.py:52,88`).

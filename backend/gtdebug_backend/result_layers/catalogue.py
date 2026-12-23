@@ -16,6 +16,7 @@ to compare", and the card "Results store" of the Storage tab; docs/architecture/
                  "bytes", "matching_bytes": int,        size of its boxes and of its matching, from the manifests
                  "family", "limits",                    the run family and the limits the boxes were saved with
                  "synthetic": bool,
+                 "matched_version": id or null,         the dataset version of the match set, or, when it is not matched on this one, of its newest match set
                  "distances": [m, ...],                 the distances the match set has (empty when not matched)
                  "release_limit": number | null,        the one score limit shown first; per-class release scores are NOT used here
                  "release_limit_per_class": bool,       true when the match set has per-class limits and only one number is given in release_limit
@@ -133,8 +134,11 @@ def _models(root: Path, version: str | None) -> list[dict[str, Any]]:
         except (BadRequest, NotFound):
             continue                                    # a damaged run hides only itself
     superseded = {x for r in runs.values() for x in r.get("appended_from") or [] if isinstance(x, str)}
+    before: dict[str, str] = {}                         # run -> the dataset version of its newest match set, whichever that is
     sets: list[tuple[dict[str, Any], dict[str, Any]]] = []       # match sets on this dataset version, newest first
     for e in reversed(R._entries(root, "match", catalog)):
+        if isinstance(e.get("dataset_version"), str):
+            before.setdefault(str(e.get("run_id")), e["dataset_version"])
         if version is None or e.get("dataset_version") != version:
             continue
         try:
@@ -148,7 +152,8 @@ def _models(root: Path, version: str | None) -> list[dict[str, Any]]:
     taken: set[str] = set()                             # a match set belongs to one row, also when two chains began with the same run
     for rid in reversed([r for r in runs if r not in superseded]):
         chain = _chain(runs, rid)
-        row: dict[str, Any] = {"run": runs[rid], "entry": run_entries[rid], "match": None, "newer": False}
+        row: dict[str, Any] = {"run": runs[rid], "entry": run_entries[rid], "match": None, "newer": False,
+                               "matched_version": next((before[r] for r in sorted(chain, key=lambda r: -age[r]) if r in before), None)}
         for match, e in sorted((s for s in sets if str(s[0]["run_id"]) in chain and s[0]["id"] not in taken), key=lambda s: -age[str(s[0]["run_id"])]):
             try:
                 files = R.parts(root, e, "match")
@@ -156,7 +161,7 @@ def _models(root: Path, version: str | None) -> list[dict[str, Any]]:
                 continue
             if files.get("run_frame"):                  # the first of equal ones: the newest set
                 taken.add(match["id"])
-                row.update(match=match, files=files, match_run=runs[str(match["run_id"])], order=age[str(match["run_id"])], newer=str(match["run_id"]) != rid)
+                row.update(matched_version=version, match=match, files=files, match_run=runs[str(match["run_id"])], order=age[str(match["run_id"])], newer=str(match["run_id"]) != rid)
                 break
         out.append(row)
     return out[::-1]
@@ -216,7 +221,7 @@ def build(root: Path, displays: Displays = DISPLAY.displays) -> tuple[dict[str, 
         mine = {rk for rk in own.get("prediction_frame") or own.get("prediction") or {} if rk}
         boxes.update(size)
         base = {"run_id": run["id"], "model_key": key, **look[key], "synthetic": run.get("source_kind") == "synthetic", "meta": meta_of(run),
-                "family": family, "imported": _count(run), "not_in_facts": len(mine - known), "bytes": sum(size.values()), "matching_bytes": 0,
+                "family": family, "imported": _count(run), "not_in_facts": len(mine - known), "matched_version": r["matched_version"], "bytes": sum(size.values()), "matching_bytes": 0,
                 "limits": {k: v for k, v in (run.get("limits") or {}).items() if v is not None}}
         base.pop("saved", None)
         if match is None:

@@ -25,7 +25,7 @@ import { injectResultLayersStyles } from './result_layers_style.js';
 /** @typedef {{model_family: string | null, config_name: string | null, checkpoint_sha256: string | null, change_note: string | null, created_utc: string | null,
  *   source_kind: string | null, lowest_score: number | null, max_boxes: number | null, sensors: string | null, training_step: string | null, training_data: string | null}} Meta */
 /** @typedef {{id: string, run_id: string, model_key: string, name: string, role: string, slot: number, line: string, about?: string, state: 'ready' | 'not_matched', note: string | null,
- *   n_recordings: number, imported?: number | null, waiting?: number, not_in_facts?: number, bytes?: number, matching_bytes?: number, family?: string, limits?: any, distances: number[], release_limit: number | null,
+ *   n_recordings: number, imported?: number | null, waiting?: number, not_in_facts?: number, matched_version?: string | null, bytes?: number, matching_bytes?: number, family?: string, limits?: any, distances: number[], release_limit: number | null,
  *   release_limit_per_class: boolean, synthetic?: boolean, meta: Meta}} Model */
 /** @typedef {{recording_key: string, frames: number | null, labelled: boolean, layers: Record<string, number>, waiting?: string[], replaced?: string[], words?: string[], labelled_s?: number | null,
  *   labelled_frames?: number | null}} Rec */
@@ -137,7 +137,14 @@ export class CatalogueApi {
 
   /** An error has `status` and `fix` (what the backend says has to be set). @returns {Promise<Catalogue>} */
   async catalogue() {
-    const res = await this.fetch(`${this.base}/api/x/result_layers/catalogue`, { cache: 'no-store' });
+    const data = await this.get('catalogue');
+    if (!data || !Array.isArray(data.models) || !Array.isArray(data.recordings)) throw new Error('The model list has an unexpected shape.');
+    return data;
+  }
+
+  /** @param {string} route a GET route of the result layers @returns {Promise<any>} */
+  async get(route) {
+    const res = await this.fetch(`${this.base}/api/x/result_layers/${route}`, { cache: 'no-store' });
     const text = await res.text();
     /** @type {any} */ let data = null;
     try { data = text ? JSON.parse(text) : null; } catch { data = null; }
@@ -145,7 +152,6 @@ export class CatalogueApi {
       const env = (data && data.error) || {};
       throw Object.assign(new Error(env.message || `${res.status} ${res.statusText}`), { status: res.status, fix: (env.details && env.details.fix) || '' });
     }
-    if (!data || !Array.isArray(data.models) || !Array.isArray(data.recordings)) throw new Error('The model list has an unexpected shape.');
     return data;
   }
 }

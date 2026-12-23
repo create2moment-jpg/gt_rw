@@ -21,6 +21,7 @@ import { ageText, sizeText } from './storage_logic.js';
 import { applyToLauncher } from './scene_facts_logic.js';
 import { helpButton, loadSets, oldStoreNote, setSelect } from './sets_ui.js';
 import { runSet } from './sets_logic.js';
+import { olderText, versionsLine } from './dataset_versions_logic.js';
 
 /** @typedef {import('./result_layers_picker.js').Model} Model */
 /** @typedef {{path: string, bytes: number, objects: number, compact: number, export: number, nights: {count: number, bytes: number}, complete: boolean}} StoreScan */
@@ -112,6 +113,8 @@ export function mountResultsStore(host, o) {
   /** @type {import('./result_layers_picker.js').Catalogue | null} */ let cat = null;
   /** @type {any} */ let failure = null;
   /** @type {import('./sets_logic.js').Listing | null} the sensor sets and the set of every run */ let sets = null;
+  /** @type {import('./dataset_versions_logic.js').DataVersion[] | null} only when the store has several with other data */ let versions = null;
+  /** @type {string[] | null} what changed between the two newest, once asked for */ let changed = null;
   let assigning = '';
   let dead = false, path = false, help = false;
   const editor = new EditorSlot();
@@ -124,8 +127,30 @@ export function mountResultsStore(host, o) {
 
   async function load() {
     try { cat = await api.catalogue(); failure = null; } catch (err) { if (isAbortError(err)) return; cat = null; failure = err; }
+    if (cat && !failure) void loadVersions();
     if (cat && !failure) sets = await loadSets(new SensorStateApi(base, o.fetchImpl)).catch(() => null);
     if (!dead) draw();
+  }
+
+  /** After the card is there: the first time the module compares the descriptions of the versions, which takes a moment. */
+  async function loadVersions() {
+    const got = await api.get('versions').catch(() => null);
+    versions = got && Array.isArray(got.versions) ? got.versions : null;
+    changed = null;
+    if (!dead && versions && versions.length) draw();
+  }
+
+  async function showChanges() {
+    changed = ['Comparing the two versions …'];
+    draw();
+    try { changed = (await api.get('changes')).changes.words; } catch (err) { changed = [`Cannot be compared: ${/** @type {any} */ (err).message || err}`]; }
+    if (!dead) draw();
+  }
+
+  function versionsPart() {
+    const line = versionsLine(versions);
+    return !line ? null : h('div', { class: 'sr-note' }, h('span', { class: 'sr-dim' }, line, ' '),
+      changed ? h('div', { role: 'status' }, changed.map((t) => h('div', null, t))) : button('What changed', () => { void showChanges(); }));
   }
 
   /** The run uses another set from now on (one entry in the catalog of the store; the run and its boxes stay). @param {string} runId @param {string} name */
@@ -212,10 +237,16 @@ export function mountResultsStore(host, o) {
         button(details ? 'Hide details' : 'Details', () => { if (details) open.delete(b.key); else open.add(b.key); draw(); }, { 'aria-expanded': String(details) })),
       m.about ? h('div', { class: 'sr-about' }, m.about) : null,
       editor.key === b.key ? h('div', { class: 'sr-more' }, editor.el) : null,
-      b.imports.map((i) => [h('div', { class: 'sr-import' }, h('span', null, i.date ? `Import of ${i.date}` : 'Import', i.apart ? [', ', h('b', null, i.apart)] : null), h('span', null, i.text), h('span', { class: i.ready && !i.prepare ? '' : 'late' }, i.state), h('span', null, i.size),
+      b.imports.map((i) => [h('div', { class: 'sr-import' }, h('span', null, i.date ? `Import of ${i.date}` : 'Import', i.apart ? [', ', h('b', null, i.apart)] : null), h('span', null, i.text), h('span', { class: i.ready && !i.prepare ? '' : 'late' }, i.state), olderNote(i.model.matched_version), h('span', null, i.size),
         i.prepare ? button(i.prepare, () => prepare.ask(i.model.run_id, b.name)) : null, setLine(i.model.run_id), h('i', { class: 'grow' }),
         i.ready ? [button('Show sequences', () => showSequences([i.model.id]), { title: 'The sequences of this import, and the other models there' }),
           button('Scores', () => showScores(i.model.id), { title: 'Precision and recall of this import in Query & Cohorts' })] : null), details ? h('div', { class: 'sr-more' }, detailList(i.model)) : null]));
+  }
+
+  /** @param {string | null | undefined} matched */
+  function olderNote(matched) {
+    const text = olderText(versions, matched);
+    return text ? h('span', { title: 'Prepare connects the saved boxes with the labels of the newest data. If sensor data changed too, the model has to run again.' }, text) : null;
   }
 
   /** The sentence of what a sensor set is not, on request. */
@@ -252,6 +283,7 @@ export function mountResultsStore(host, o) {
       path ? h('div', { class: 'sr-path' }, h('span', { class: 'mono' }, v.path), button('Copy', async () => { toast(await copyText(v.path) ? 'Folder copied' : 'Copy is not available here: select the text.', 'info'); })) : null,
       help ? explanation() : null,
       h('div', { class: 'sr-flow' }, step(v.flow[0]), arrow('→'), step(v.flow[1]), arrow('→'), step(v.flow[2]), arrow('←'), step(v.flow[3])),
+      versionsPart(),
       prepare.el,
       h('h4', null, 'Models'),
       sets && sets.parts === false ? h('p', { class: 'sr-note' }, oldStoreNote(() => { void buildFactsHere(v.path); })) : sets && sets.sets.length ? setHelp() : null,
