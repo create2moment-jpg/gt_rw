@@ -4,19 +4,17 @@ Owner request 2026-12-23: improve over the next sessions, do not use up all toke
 
 **Goal by Friday:** the owner evaluates the release model on 340 sequences on the A6000 and gets, without help: right numbers, the weak spots, the reasons, a page to send on, and a comparison with the next model or the next dataset version.
 
-## Token plan (weekly limit, resets Friday 20:00 local)
-| Session (local time) | Topic | Stop at, weekly |
+## Plan (changed 2026-12-23 11:00: value decides, not the budget)
+Owner: "is this really valuable to burn 50 % of the weekly budget", "don't just do things because you can". The earlier plan of five sessions up to 99 % is dropped.
+
+| What | When | Why |
 |---|---|---|
-| 1. Wed 10:00, in the main chat | Dataset versions | 58 % |
-| 2. Wed evening, in the main chat (the owner writes "session 2") | Tracking results; full Linux test run | 70 % |
-| 3. Thu 13:00 | What the owner found with the real model; official project score | 80 % |
-| 4. Thu 23:30 | Size: 340 sequences and more; full tests Windows and Linux | 90 % |
-| 5. Fri 11:00 | Guide, loose ends, closing report | 98 % |
+| Dataset versions (topic 1) | running, main chat | saves an hour of computing per dataset version; the owner asked for it |
+| Findings with the real model (topic 0) | as soon as there is feedback; Thu 13:00 by itself, ends at once without feedback | the only source that shows what is really missing |
+| Topics 2 to 5 | **not started** until a real result asks for them | tracking needs right base numbers first; size is seen on the A6000 with 340 sequences; the guide is for when colleagues use the tool |
 
-One session per 5-hour window: a full window is about 13 % of the weekly limit (measured in the night of 12-23: 63 % of a window = 8 % weekly), so five sessions of about 11 % fill the week without hitting the 5-hour limit. Starts lie more than 5 hours apart, so every session has a fresh window. Sessions 3 to 5 start by themselves (Scheduled in the app); 1 and 2 could not be scheduled (refused by the permission check).
-
-Rules: read the usage first (get_usage). At the stop value, or at 90 % of the 5-hour limit: finish the step, test, commit, update this file, end. The 5-hour limit is shared with the owner's own chat: when he is active (new feedback, a running main chat), stop at 70 % of it. A session that finds the topic done takes the next one, within its own stop value.
-Fable only for a design question that would be expensive to get wrong; Opus for hard code and review; Sonnet for the rest. One builder and one independent reviewer per topic are enough.
+Before anything new: which decision or which step of the owner gets better by it, and how does he notice? No good answer: do not build it.
+Read the usage before larger steps and stop at 75 % of the 5-hour limit. Fable only for a design question that would be expensive to get wrong; one builder and one independent reviewer are enough.
 
 ## Load on the Windows PC (16 GB memory, 4 cores; it must never hang or switch off)
 - One heavy thing at a time: a full test run, a synthetic store, a WSL run or a building agent with tests. Never two together. At most 2 agents at once, and only one of them runs tests.
