@@ -39,6 +39,7 @@ from sensor_state.metrics.label_kind import kind_in_use
 from sensor_state.metrics.rows import Run, open_run, pick_set
 from sensor_state.questions import stats
 from sensor_state.store.duckdb_compat import arrow_table
+from sensor_state.store.location import Location
 
 SCHEMA_VERSION = "1"
 KINDS = ("misses", "false", "both")
@@ -687,7 +688,7 @@ def _run_info(r: Run) -> dict[str, Any]:
             "lowest_stored_score": r.lowest_stored, "recordings": len(r.recordings())}
 
 
-def compute(store: str, *, runs: Sequence[str] = (), kind: str = "both", top: int = 10, min_labels: int | None = None, min_recordings: int | None = None,
+def compute(store: str | Location, *, runs: Sequence[str] = (), kind: str = "both", top: int = 10, min_labels: int | None = None, min_recordings: int | None = None,
             score: float | None = None, distance: float = 2.0, label_kind: str | None = None, bands_file: str | None = None, draws: int = stats.DRAWS,
             seed: int = stats.SEED, opened: Sequence[Run] | None = None, sensor_set: str | None = None) -> dict[str, Any]:
     """The weak spots of one run (two: also what changed). ``opened``: runs already open (tests). ``sensor_set``: a set name, ``own`` or ``as-built``;
@@ -712,7 +713,7 @@ def compute(store: str, *, runs: Sequence[str] = (), kind: str = "both", top: in
     if len(opened) == 2 and opened[0].dataset_version != opened[1].dataset_version:
         raise UsageError("the two runs were matched to different dataset versions; only runs of the same dataset version can be compared"
                          "; the one matched to older scene facts must be matched again (no GPU: `match --run RUN`)")
-    messages: list[dict[str, str]] = []
+    messages: list[dict[str, str]] = [{"level": "note", "text": opened[0].version_note}] if opened[0].version_note else []
     cut = max(r.lowest_stored for r in opened)
     for r in opened:
         if score is not None and score < r.lowest_stored - 1e-12:
@@ -747,7 +748,7 @@ def compute(store: str, *, runs: Sequence[str] = (), kind: str = "both", top: in
         attach_causes(lab_pops[i], r, messages)
         if box_pops:
             attach_causes(box_pops[i], r, messages)
-    out: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "kind": "weakspots", "store": store, "runs": [_run_info(r) for r in opened]}
+    out: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "kind": "weakspots", "store": str(store), "runs": [_run_info(r) for r in opened]}
     if len(opened) == 2:
         common = np.intersect1d(lab_pops[0].key.astype(str), lab_pops[1].key.astype(str))
         if common.size == 0:

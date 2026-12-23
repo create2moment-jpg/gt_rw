@@ -28,7 +28,7 @@ import pyarrow.parquet as pq
 from sensor_state.core.errors import UsageError
 from sensor_state.core.versions import LAYOUT_VERSION
 from sensor_state.store.location import Location
-from sensor_state.store.manifest import safe_rel
+from sensor_state.store.manifest import home, safe_rel
 
 COMPACT_DIR = "compact"
 DEFAULT_TARGET_MB = 256
@@ -54,6 +54,7 @@ def complete_files(loc: Location, version_id: str, manifest: Mapping[str, Any]) 
     """Table -> files (relative to the store) of the compact copy of this dataset version, or None when there is no
     complete copy: the manifest of the copy is there, names this version, and every table has the rows of the dataset
     manifest in files of the noted size. Nothing is read from the data files."""
+    loc = home(loc, manifest)
     doc = _read_manifest(loc, version_id)
     if doc is None or doc.get("dataset_version") != version_id or doc.get("layout_version") != LAYOUT_VERSION:
         return None
@@ -77,11 +78,21 @@ def complete_files(loc: Location, version_id: str, manifest: Mapping[str, Any]) 
     return out
 
 
+def copy_note(loc: Location, version_id: str, manifest: Mapping[str, Any]) -> str | None:
+    """For a results folder: the base has a compact copy of this version that cannot be used, so the originals are read. Said, never repaired:
+    nothing is written to the base."""
+    if not loc.links or complete_files(loc, version_id, manifest) is not None or not home(loc, manifest).exists(home(loc, manifest).path(compact_rel(version_id))):
+        return None
+    return ("the compact copy of the scene facts in the base is incomplete or damaged: the original files are read (slower, same numbers). "
+            "Its owner should run compact on the base")
+
+
 def copy_problems(loc: Location, version_id: str, manifest: Mapping[str, Any]) -> list[tuple[str, str, str]]:
     """(code, where, text) for a complete-looking copy whose files cannot be trusted: a part whose sha256 differs from the one noted
     when it was written (damage that keeps the size), or a copy written before the hashes were noted. Reads every part of the copy,
     so it belongs to ``validate`` and ``compact``, not to every query. An incomplete copy is not used by anybody: no problem."""
     files = complete_files(loc, version_id, manifest)
+    loc = home(loc, manifest)
     doc = _read_manifest(loc, version_id)
     if files is None or doc is None:
         return []

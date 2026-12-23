@@ -19,9 +19,12 @@ DEFAULT_READER = "project_parquet"
 DEFAULT_MATCHER = "greedy_center_bev"
 
 
-def _store_for(location: str):
+def _store_for(location: str, base: str | None = None):
     """A store for new runs: the table format of the newest dataset version of the store, else parquet with its defaults."""
-    loc = open_existing(location) if _exists(location) else None
+    there = _exists(location)
+    if base is not None and not there:
+        raise UsageError("--base belongs to a results folder, and --store does not exist: use link first")
+    loc = open_existing(location, base=base) if there else None
     unit = read_unit(loc, "dataset") if loc is not None else None
     store_doc = unit[1].get("store", {}) if unit else {}
     fmt = get_format(store_doc.get("format", "parquet"))
@@ -38,7 +41,7 @@ def _exists(location: str) -> bool:
 def add_run(*, store: str, reader: str | None, data: str | None, reader_options: Sequence[str] = (), limits: Sequence[str] = (),
             run_name: str = "", model_family: str | None = None, config_name: str | None = None,
             checkpoint_sha256: str | None = None, change_note: str = "", append: str | None = None,
-            plugins: Sequence[str] = (), recordings_file: str | None = None) -> tuple[dict[str, Any], list[Problem]]:
+            plugins: Sequence[str] = (), recordings_file: str | None = None, base: str | None = None) -> tuple[dict[str, Any], list[Problem]]:
     del plugins  # prediction readers of plug-ins are added with readers.register by the host
     available = readers.discover()
     name = reader or DEFAULT_READER
@@ -56,7 +59,7 @@ def add_run(*, store: str, reader: str | None, data: str | None, reader_options:
             raise UsageError(f"--recordings: '{recordings_file}' is not a file")
         only = {ln.split("#")[0].strip() for ln in path.read_text(encoding="utf-8").splitlines() if ln.split("#")[0].strip()}
     src = spec.factory(data, params)
-    return add_run_mod.add_run(_store_for(store), src, run_name=run_name, model_family=model_family, config_name=config_name,
+    return add_run_mod.add_run(_store_for(store, base), src, run_name=run_name, model_family=model_family, config_name=config_name,
                                checkpoint_sha256=checkpoint_sha256, change_note=change_note, given_limits=given, append=append, only=only)
 
 
@@ -74,7 +77,7 @@ def load_rules(rules_file: str | None) -> dict[str, Rule]:
 
 def match(*, store: str, run: str | None, dataset_version: str | None, rules_file: str | None, rule_ids: Sequence[str] = (),
           matcher: str | None = None, link_max_offset_ms: float | None = None, path_score_min: float | None = None,
-          workers: int = 1, plugins: Sequence[str] = ()) -> tuple[dict[str, Any], list[Problem]]:
+          workers: int = 1, plugins: Sequence[str] = (), base: str | None = None) -> tuple[dict[str, Any], list[Problem]]:
     registry.load(plugins)
     rules = load_rules(rules_file)
     if rule_ids:
@@ -83,4 +86,4 @@ def match(*, store: str, run: str | None, dataset_version: str | None, rules_fil
             raise UsageError(f"unknown rule(s) {', '.join(missing)}; the rules are {', '.join(sorted(rules))}")
         rules = {k: v for k, v in rules.items() if k in rule_ids}
     return match_run.run_match(store, run_id=run, dataset_version=dataset_version, rules=rules, matcher=matcher or DEFAULT_MATCHER,
-                               plugins=plugins, link_max_offset_ms=link_max_offset_ms, path_score_min=path_score_min, workers=workers)
+                               plugins=plugins, link_max_offset_ms=link_max_offset_ms, path_score_min=path_score_min, workers=workers, base=base)

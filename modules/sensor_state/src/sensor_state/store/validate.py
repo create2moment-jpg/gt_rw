@@ -12,9 +12,10 @@ from sensor_state.core.errors import Problem
 from sensor_state.core.levels import levels
 from sensor_state.core.spec import FactSpec
 from sensor_state.store.compact import copy_problems
+from sensor_state.store.duckdb_compat import connect
 from sensor_state.store.formats import get_format
 from sensor_state.store.location import Location
-from sensor_state.store.manifest import read_unit, safe_rel
+from sensor_state.store.manifest import home, read_unit, safe_rel
 from sensor_state.store.store import arrow_schema
 
 _STATUS = {"ok", "no_sensor", "no_track", "out_of_path", "not_computed", "error"}
@@ -59,7 +60,7 @@ def validate_store(loc: Location, specs: Mapping[str, FactSpec], version: str | 
         return [Problem("UNFINISHED_STORE", "store", "there is no finished dataset version in the catalog")], {"finished": False}
     version_id, manifest = unit
     fmt = get_format(manifest.get("store", {}).get("format", "parquet"))
-    con = duckdb.connect()
+    con = connect()
     checked: dict[str, int] = {}
     keys_of: dict[str, set[Any]] = {}
     key_columns: dict[str, str] = {}
@@ -73,7 +74,7 @@ def validate_store(loc: Location, specs: Mapping[str, FactSpec], version: str | 
         spec = specs.get(group)
         for rec, f in sorted(entry["recordings"].items()):
             where = f"{group}, recording {rec[:12]}"
-            path = loc.path(safe_rel(f["file"]))
+            path = home(loc, manifest).path(safe_rel(f["file"]))
             if not loc.is_file(path):
                 problems.append(Problem("MISSING_FILE", where, "the file listed in the manifest does not exist"))
                 continue
@@ -123,6 +124,7 @@ def validate_store(loc: Location, specs: Mapping[str, FactSpec], version: str | 
             continue
         if keys_of[group] != keys_of[spine]:
             problems.append(Problem("ROW_SET", group, f"{len(keys_of[group] ^ keys_of[spine])} key(s) differ from the rows of '{spine}'"))
-    problems += [Problem(code, where, text) for code, where, text in copy_problems(loc, version_id, manifest)]
+    owner = " (on the base, by its owner: a results folder never changes it)" if loc.links else ""
+    problems += [Problem(code, where, text + owner) for code, where, text in copy_problems(loc, version_id, manifest)]
     summary = {"finished": True, "dataset_version": version_id, "tables": checked, "dataset_name": manifest["dataset_name"]}
     return problems, summary

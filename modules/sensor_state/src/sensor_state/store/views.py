@@ -8,7 +8,7 @@ from typing import Any
 from sensor_state.core.errors import UsageError
 from sensor_state.core.levels import get_level, levels
 from sensor_state.store.location import Location
-from sensor_state.store.manifest import safe_rel
+from sensor_state.store.manifest import home, safe_rel
 
 DIALECTS = ("duckdb", "spark")
 
@@ -29,7 +29,7 @@ def view_sql(loc: Location, manifest: Mapping[str, Any], dialect: str,
     The location is the redacted one: login comes from the environment of whoever runs the SQL."""
     if dialect not in DIALECTS:
         raise UsageError(f"unknown dialect '{dialect}'; choose one of {', '.join(DIALECTS)}")
-    base = data_base(loc)
+    base = data_base(home(loc, manifest))
     out: dict[str, str] = {}
     for group, entry in sorted(manifest["files"].items()):
         if compact is not None and group in compact:

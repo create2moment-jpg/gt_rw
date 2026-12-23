@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "status",
+    "base"
+  ],
+  "properties": {
+    "status": {
+      "enum": [
+        "linked",
+        "moved",
+        "nothing_to_do"
+      ]
+    },
+    "base": {
+      "type": "object",
+      "required": [
+        "path",
+        "dataset_version",
+        "dataset_name",
+        "label_set",
+        "recordings"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "dataset_version": {
+          "type": "string"
+        },
+        "dataset_name": {
+          "type": "string"
+        },
+        "label_set": {
+          "type": "string"
+        },
+        "recordings": {
+          "type": "integer"
+        }
+      }
+    },
+    "previous_dataset_version": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "match_again": {
+      "type": "boolean"
+    },
+    "note": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  }
+}

@@ -44,6 +44,7 @@ from sensor_state.runtime import resources
 from sensor_state.runtime.pool import Failure, WorkerPool
 from sensor_state.store import (
     DIALECTS,
+    Location,
     append_catalog,
     collect,
     compact_version,
@@ -51,22 +52,28 @@ from sensor_state.store import (
     describe,
     duckdb_compat,
     known_formats,
+    link_store,
+    newer_note,
     open_existing,
     open_location,
     open_store,
     option_sections,
     read_group,
     read_unit,
+    refuse_below_base,
+    refuse_link,
     view_sql,
 )
 from sensor_state.store import catalog_entries as _catalog
 from sensor_state.store.combine import combine as _combine
+from sensor_state.store.compact import copy_note
+from sensor_state.store.link import LinkError, LinkVersionError
 from sensor_state.store.validate import validate_store
 from sensor_state.store.versions import changes, list_versions, render_versions
 
 Progress = Callable[[dict[str, Any]], None]
-COMMANDS = ("add-run", "ask", "capabilities", "build", "combine", "compact", "config", "doctor", "export", "gc", "list", "match", "metrics", "report", "schema", "sets", "trial",
-            "validate", "versions", "views", "weakspots", "why")
+COMMANDS = ("add-run", "ask", "capabilities", "build", "combine", "compact", "config", "doctor", "export", "gc", "link", "list", "match", "metrics", "report", "schema", "sets", "take-run",
+            "trial", "validate", "versions", "views", "weakspots", "why")
 
 
 def _guard(command: str) -> Callable[[Callable[..., Result]], Callable[..., Result]]:
@@ -78,7 +85,7 @@ def _guard(command: str) -> Callable[[Callable[..., Result]], Callable[..., Resu
             try:
                 return fn(*args, **kw)
             except SensorStateError as exc:
-                return Result(command, exc.exit_code, {}, [Problem(exc.code, "", scrub(str(exc)))])
+                return Result(command, exc.exit_code, {}, [Problem(exc.code, str(getattr(exc, "where", "")), scrub(str(exc)))])
             except KeyboardInterrupt:
                 return Result(command, EXIT_STOPPED, {}, [Problem("STOPPED", "", "stopped; finished work is kept, run again to continue")])
             except Exception as exc:
@@ -87,6 +94,11 @@ def _guard(command: str) -> Callable[[Callable[..., Result]], Callable[..., Resu
         return run
 
     return deco
+
+
+def _at(store: str, base: str | None) -> str | Location:
+    """What the reading functions take: the store as named, or, with ``base``, the results folder opened with that base."""
+    return store if base is None else open_existing(store, base=base)
 
 
 def _registries(fact_specs: Mapping[str, FactSpec] | None, reader_specs: Mapping[str, ReaderSpec] | None,
@@ -151,7 +163,9 @@ def _open_store(eff: config.Effective, location: str | None) -> FactStore:
     """The store chosen by ``[store]`` and ``[store.<format>]``; ``location`` (``--out``) wins over store.location."""
     sc = eff.section("store")
     options = eff.section(f"store.{sc.format}") if f"store.{sc.format}" in eff.classes else None
-    return open_store(location or sc.location, fmt=sc.format, options=options)
+    store = open_store(location or sc.location, fmt=sc.format, options=options)
+    refuse_link(store.loc, "build")
+    return store
 
 
 @dataclasses.dataclass
@@ -348,8 +362,10 @@ def build(*, append: str | None = None, **kw: Any) -> Result:
 def combine(*, store: str, versions: Sequence[str], from_store: str | None = None, prefer: str | None = None) -> Result:
     """Write one new dataset version that is the union of ``versions`` (only a manifest; fact files are shared). With
     ``from_store``, versions that are not in ``store`` are taken from that store and their missing files copied in."""
-    loc = open_location(store) if from_store else open_existing(store)
-    other = open_existing(from_store) if from_store else None
+    loc = open_location(store) if from_store else open_existing(store, linked=False)
+    other = open_existing(from_store, linked=False) if from_store else None
+    for place in (loc, *([other] if other else [])):
+        refuse_link(place, "combine")
     result, problems = _combine(loc, list(versions), other=other, prefer=prefer)
     return Result("combine", EXIT_PROBLEMS if problems else 0, result, problems)
 
@@ -698,6 +714,7 @@ def list_contents(
     version: str | None = None,
     item: str | None = None,
     readme: bool = False,
+    base: str | None = None,
     plugins: Sequence[str] = (),
     fact_specs: Mapping[str, FactSpec] | None = None,
     reader_specs: Mapping[str, ReaderSpec] | None = None,
@@ -715,7 +732,7 @@ def list_contents(
         "profiles": config.packaged_profiles(),
     }
     if store is not None:
-        loc = open_existing(store)
+        loc = open_existing(store, base=base)
         unit = read_unit(loc, "dataset", version)
         res["dataset_versions"] = [_version_line(loc, e) for e in _catalog(loc, "dataset")]
         if unit is None:
@@ -740,6 +757,8 @@ def list_contents(
                            for n, e in manifest["files"].items()},
             }
         res["contents"] = describe.contents(loc)
+        if loc.links:
+            res["link"] = {"dataset_version": loc.pinned, "note": newer_note(loc)}
         if item is not None:
             res["item"] = describe.item(res["contents"], item)
         if readme:
@@ -753,10 +772,10 @@ def contents_text(contents: Mapping[str, Any]) -> str:
 
 
 @_guard("versions")
-def versions(*, store: str, compare: Sequence[str] | None = None) -> Result:
+def versions(*, store: str, compare: Sequence[str] | None = None, base: str | None = None) -> Result:
     """The dataset versions of a store that differ in their data, newest first. ``compare``: what changed
     between two of them (ids or their first characters, the older one first; empty: the two newest that differ)."""
-    loc = open_existing(store)
+    loc = open_existing(store, base=base)
     if compare is None:
         return Result("versions", 0, {"versions": list_versions(loc)}, [])
     if len(compare) not in (0, 2):
@@ -804,14 +823,14 @@ def schema(*, table: str | None = None, plugins: Sequence[str] = (),
 
 @_guard("sets")
 def sensor_sets(*, action: str, store: str | None = None, name: str | None = None, run: str | None = None, set_name: str | None = None,
-         from_name: str | None = None, new_name: str | None = None) -> Result:
+         from_name: str | None = None, new_name: str | None = None, base: str | None = None) -> Result:
     """Named sensor sets and which run uses which. ``list`` and ``show`` only read (a store is optional: without it the packaged
     sets); ``assign`` appends one catalog entry (the run and its id stay); ``new`` copies a set to ``<store>/sets/NAME.toml``."""
     from sensor_state import sets as sensor_sets_pkg
 
     if action not in ("list", "show", "assign", "new"):
         raise UsageError(f"unknown action '{action}'; choose list, show, assign or new")
-    loc = open_existing(store) if store is not None else None
+    loc = open_existing(store, base=base) if store is not None else None
     border = sensor_sets_pkg.BORDER_TEXT
 
     def packed(s: Any) -> dict[str, Any]:
@@ -858,11 +877,11 @@ def sensor_sets(*, action: str, store: str | None = None, name: str | None = Non
 
 
 @_guard("validate")
-def validate(*, store: str, version: str | None = None, plugins: Sequence[str] = (),
+def validate(*, store: str, version: str | None = None, base: str | None = None, plugins: Sequence[str] = (),
              fact_specs: Mapping[str, FactSpec] | None = None) -> Result:
     """Check a dataset version: files listed in the manifest and their hashes, columns, unique keys, complete rows."""
     f, _ = _registries(fact_specs, None, plugins)
-    problems, summary = validate_store(open_existing(store), f, version)
+    problems, summary = validate_store(open_existing(store, base=base), f, version)
     return Result("validate", EXIT_PROBLEMS if problems else 0, summary, problems)
 
 
@@ -870,7 +889,8 @@ def validate(*, store: str, version: str | None = None, plugins: Sequence[str] =
 def compact(*, store: str, version: str | None = None, target_mb: float = 256.0, force: bool = False) -> Result:
     """Write the read-optimised copy of a dataset version (a few big files per table, derived data; DR-26). ``views`` uses
     it when it is complete. The per-recording files stay the truth."""
-    loc = open_existing(store)
+    loc = open_existing(store, linked=False)
+    refuse_link(loc, "compact")
     unit = read_unit(loc, "dataset", version)
     if unit is None:
         raise UsageError("there is no finished dataset version in this store")
@@ -881,14 +901,15 @@ def compact(*, store: str, version: str | None = None, target_mb: float = 256.0,
 
 @_guard("views")
 def views(*, store: str, dialect: str = "duckdb", version: str | None = None, per_recording: bool = False, sensor_set: str | None = None,
-          run: str | None = None, recording: str | None = None) -> Result:
+          run: str | None = None, recording: str | None = None, base: str | None = None) -> Result:
     """Write the view definitions of a dataset version (one statement per table) and return them. When the version has a
     complete compact copy the views read it (same rows, far fewer files); ``per_recording`` reads the original files.
     With ``sensor_set`` (a name, ``own`` of ``run``, ``as-built``) nothing is written: the statements also have ``sensor_view`` and
-    ``sensor_lines``, ``objects`` follows the set, and ``order`` says in which order to run them; ``recording`` limits them to one recording."""
+    ``sensor_lines``, ``objects`` follows the set, and ``order`` says in which order to run them; ``recording`` limits them to one recording.
+    Of a results folder the statements are only returned (``file`` is None)."""
     if dialect not in DIALECTS:
         raise UsageError(f"unknown dialect '{dialect}'; choose one of {', '.join(DIALECTS)}")
-    loc = open_existing(store)
+    loc = open_existing(store, base=base)
     unit = read_unit(loc, "dataset", version)
     if unit is None:
         raise UsageError("there is no finished dataset version in this store")
@@ -899,6 +920,9 @@ def views(*, store: str, dialect: str = "duckdb", version: str | None = None, pe
         raise UsageError("--run and --recording belong to --sensor-set: name a set, own or as-built")
     copy = None if per_recording else complete_files(loc, version_id, manifest)
     statements = view_sql(loc, manifest, dialect, copy)
+    if loc.links:
+        return Result("views", 0, {"dialect": dialect, "dataset_version": version_id, "file": None, "statements": statements, "compact": copy is not None,
+                                   "notes": [n for n in [None if per_recording else copy_note(loc, version_id, manifest)] if n]}, [])
     rel = f"datasets/{version_id}/views.{dialect}.sql"
     loc.put_small(loc.path(rel), ("\n".join(statements.values()) + "\n").encode("utf-8"))
     return Result("views", 0, {"dialect": dialect, "dataset_version": version_id, "file": rel, "statements": statements,
@@ -935,38 +959,38 @@ def _sensor_views(loc: Any, version_id: str, manifest: Mapping[str, Any], dialec
 def add_run(*, store: str, reader: str | None = None, data: str | None = None, reader_options: Sequence[str] = (),
             limits: Sequence[str] = (), run_name: str = "", model_family: str | None = None, config_name: str | None = None,
             checkpoint_sha256: str | None = None, change_note: str = "", append: str | None = None,
-            plugins: Sequence[str] = (), recordings_file: str | None = None) -> Result:
+            plugins: Sequence[str] = (), recordings_file: str | None = None, base: str | None = None) -> Result:
     """Import the saved predictions of a model as a run (primary data); with ``append`` add recordings to a run of the same model."""
     from sensor_state.runs import commands
 
     result, problems = commands.add_run(store=store, reader=reader, data=data, reader_options=reader_options, limits=limits,
                                         run_name=run_name, model_family=model_family, config_name=config_name,
                                         checkpoint_sha256=checkpoint_sha256, change_note=change_note, append=append, plugins=plugins,
-                                        recordings_file=recordings_file)
+                                        recordings_file=recordings_file, base=base)
     return Result("add-run", EXIT_PROBLEMS if problems else 0, result, problems)
 
 
 @_guard("match")
 def match(*, store: str, run: str | None = None, dataset_version: str | None = None, rules_file: str | None = None,
           rules: Sequence[str] = (), matcher: str | None = None, link_max_offset_ms: float | None = None,
-          path_score_min: float | None = None, workers: int = 1, plugins: Sequence[str] = ()) -> Result:
+          path_score_min: float | None = None, workers: int = 1, plugins: Sequence[str] = (), base: str | None = None) -> Result:
     """Match a run to a dataset version with rules; writes the match set (matches, run frames, path facts of the boxes)."""
     from sensor_state.runs import commands
 
     result, problems = commands.match(store=store, run=run, dataset_version=dataset_version, rules_file=rules_file, rule_ids=rules,
                                       matcher=matcher, link_max_offset_ms=link_max_offset_ms, path_score_min=path_score_min,
-                                      workers=workers, plugins=plugins)
+                                      workers=workers, plugins=plugins, base=base)
     return Result("match", EXIT_PROBLEMS if problems else 0, result, problems)
 
 
 @_guard("ask")
 def ask(*, store: str, question: str, match_sets: Sequence[str] = (), rule: str = "strict", operating_point: str = "release",
         bands: str | None = None, draws: int = 2000, seed: int = 20260101, save: bool = False,
-        sensor_set: str | None = None) -> Result:
+        sensor_set: str | None = None, base: str | None = None) -> Result:
     """Answer one of the first questions from a match set (or compare two match sets, paired over recordings)."""
     from sensor_state.questions import ask as asking
 
-    result = asking.ask(store, question, match_sets=list(match_sets) or [None], rule=rule, operating_point=operating_point,
+    result = asking.ask(_at(store, base), question, match_sets=list(match_sets) or [None], rule=rule, operating_point=operating_point,
                         bands=asking.parse_bands(bands), draws=draws, seed=seed, save=save, sensor_set=sensor_set)
     return Result("ask", 0, result, [])
 
@@ -975,19 +999,19 @@ def ask(*, store: str, question: str, match_sets: Sequence[str] = (), rule: str 
 def metrics(*, store: str, names: Sequence[str] = (), where: Sequence[str] = (), files: Sequence[str] = (), filters_dirs: Sequence[str] = (),
             runs: Sequence[str] = (), score: float | None = None, distance: float = 2.0, any_class: bool = False, by: str | None = None,
             relax: bool = False, list_kind: str | None = None, list_limit: int = 200, timeout_s: float | None = 300.0,
-            sensor_set: str | None = None) -> Result:
+            sensor_set: str | None = None, base: str | None = None) -> Result:
     """Precision, recall, F1, false boxes and AP of a selection of labels and boxes, for one run or two (METRICS.md).
     The result is the answer of :func:`sensor_state.metrics.engine.compute` (schema ``metrics``)."""
     from sensor_state.metrics import engine
 
-    result = engine.compute(store, names=names, where=where, files=files, filters_dirs=filters_dirs, runs=runs, score=score, distance=distance,
+    result = engine.compute(_at(store, base), names=names, where=where, files=files, filters_dirs=filters_dirs, runs=runs, score=score, distance=distance,
                             any_class=any_class, by=by, relax=relax, list_kind=list_kind, list_limit=list_limit, timeout_s=timeout_s, sensor_set=sensor_set)
     return Result("metrics", 0, result, [])
 
 
 @_guard("export")
 def export(*, store: str, out: str | None = None, run: str | None = None, distance: float = 2.0, filters_dirs: Sequence[str] = (),
-           version: str | None = None, sensor_set: str | None = None) -> Result:
+           version: str | None = None, sensor_set: str | None = None, base: str | None = None) -> Result:
     """Write tables of a store as Parquet files and the metrics of every condition query as one CSV (see ``sensor_state.export``).
     Exit 1 when the files are written but a query failed."""
     from sensor_state import export_tables as exporting
@@ -996,7 +1020,7 @@ def export(*, store: str, out: str | None = None, run: str | None = None, distan
     for table in schema().result["tables"].values():
         for c in table["columns"]:
             meanings.setdefault(c["name"], str(c.get("meaning", "")) + (f" [{c['unit']}]" if c.get("unit") else ""))
-    result, problems = exporting.export(store, out=out, run=run, distance=distance, filters_dirs=filters_dirs, version=version, meanings=meanings,
+    result, problems = exporting.export(_at(store, base), out=out, run=run, distance=distance, filters_dirs=filters_dirs, version=version, meanings=meanings,
                                         sensor_set=sensor_set)
     return Result("export", EXIT_PROBLEMS if problems else 0, result, problems)
 
@@ -1004,12 +1028,12 @@ def export(*, store: str, out: str | None = None, run: str | None = None, distan
 @_guard("weakspots")
 def weakspots(*, store: str, runs: Sequence[str] = (), kind: str = "both", top: int = 10, min_labels: int | None = None, min_recordings: int | None = None,
               score: float | None = None, distance: float = 2.0, label_kind: str | None = None, bands_file: str | None = None,
-              sensor_set: str | None = None) -> Result:
+              sensor_set: str | None = None, base: str | None = None) -> Result:
     """The situations that cost the most: misses and false boxes, ranked, confirmed on a second half of the recordings; with two runs also what
     changed and the lists FIXED and BROKEN. The result is the answer of :func:`sensor_state.metrics.weakspots.compute` (schema ``weakspots``)."""
     from sensor_state.metrics import weakspots as ws
 
-    result = ws.compute(store, runs=runs, kind=kind, top=top, min_labels=min_labels, min_recordings=min_recordings, score=score, distance=distance,
+    result = ws.compute(_at(store, base), runs=runs, kind=kind, top=top, min_labels=min_labels, min_recordings=min_recordings, score=score, distance=distance,
                         label_kind=label_kind, bands_file=bands_file, sensor_set=sensor_set)
     return Result("weakspots", 0, result, [])
 
@@ -1017,12 +1041,13 @@ def weakspots(*, store: str, runs: Sequence[str] = (), kind: str = "both", top: 
 @_guard("why")
 def why(*, store: str, names: Sequence[str] = (), where: Sequence[str] = (), files: Sequence[str] = (), filters_dirs: Sequence[str] = (), runs: Sequence[str] = (),
         kind: str = "both", score: float | None = None, distance: float = 2.0, label_kind: str | None = None, limits_file: str | None = None,
-        list_id: str | None = None, by_class: bool = False, slices_file: str | None = None, sensor_set: str | None = None) -> Result:
+        list_id: str | None = None, by_class: bool = False, slices_file: str | None = None, sensor_set: str | None = None,
+        base: str | None = None) -> Result:
     """Why objects of a selection were missed and why boxes are false: every one counted once, in the step where it was lost (label, sensor,
     model, tracking). The result is the answer of :func:`sensor_state.metrics.why.compute` (schema ``why``)."""
     from sensor_state.metrics import why as why_mod
 
-    result = why_mod.compute(store, names=names, where=where, files=files, filters_dirs=filters_dirs, runs=runs, kind=kind, score=score, distance=distance,
+    result = why_mod.compute(_at(store, base), names=names, where=where, files=files, filters_dirs=filters_dirs, runs=runs, kind=kind, score=score, distance=distance,
                              label_kind=label_kind, limits_file=limits_file, list_id=list_id, by_class=by_class, slices_file=slices_file,
                              sensor_set=sensor_set)
     return Result("why", 0, result, [])
@@ -1030,7 +1055,8 @@ def why(*, store: str, names: Sequence[str] = (), where: Sequence[str] = (), fil
 
 @_guard("report")
 def report(*, store: str, run: str | None = None, baseline: str | None = "auto", out: str | None = None, no_file: bool = False, weakspots_file: str | None = None,
-           why_file: str | None = None, top: int = 5, sensor_set: str | None = None, timeout_s: float | None = 800.0) -> Result:
+           why_file: str | None = None, top: int = 5, sensor_set: str | None = None, timeout_s: float | None = 800.0,
+           base: str | None = None) -> Result:
     """One page (HTML) about one run, for a colleague: what was evaluated, the numbers with intervals, weak spots, causes, the difference to one other model
     (``sensor_state.report``). ``weakspots_file``, ``why_file``: results of those commands made earlier (``--result-file``), used when they fit.
     ``timeout_s``: of the whole page (0: no limit); a part that is not ready then is missing on it. Exit 1 when the page is made but a part of it is missing."""
@@ -1039,12 +1065,15 @@ def report(*, store: str, run: str | None = None, baseline: str | None = "auto",
     if out is not None and no_file:
         raise UsageError("--out and --no-file cannot be combined")
     began = time.monotonic()
-    data, problems = page.collect(store, run=run, baseline=baseline, sensor_set=sensor_set, weak=_earlier(weakspots_file, "--weakspots-file"),
+    place = _at(store, base)
+    if not no_file:
+        refuse_below_base(open_existing(place), out or str(Path(open_existing(place).root) / "export"))
+    data, problems = page.collect(place, run=run, baseline=baseline, sensor_set=sensor_set, weak=_earlier(weakspots_file, "--weakspots-file"),
                                   why=_earlier(why_file, "--why-file"), top=top, timeout_s=timeout_s)
     text = page.render(data)
     target: Path | None = None
     if not no_file:
-        target = Path(out) if out else Path(open_existing(store).root) / "export" / "report.html"
+        target = Path(out) if out else Path(open_existing(place).root) / "export" / "report.html"
         page.write(text, target)
     result = {"schema_version": page.SCHEMA_VERSION, "kind": "report", "file": target.name if target else None, "bytes": len(text.encode("utf-8")),
               "html": text if no_file else None, "data": data, "seconds": round(time.monotonic() - began, 2)}
@@ -1074,11 +1103,56 @@ def trial(**kw: Any) -> Result:
     return run.trial(**kw)
 
 
+@_guard("link")
+def link(*, store: str, base: str | None = None, dataset_version: str | None = None) -> Result:
+    """Make ``store`` a results folder of ``base``: runs, match sets and sensor sets go into it, the scene facts stay in the base, which is only read
+    (``sensor_state.store.link``). Called again it moves the folder to another base or ``dataset_version`` (an id or ``latest``); its runs stay."""
+    return Result("link", 0, link_store(store, base=base, dataset_version=dataset_version), [])
+
+
+@_guard("take-run")
+def take_run(*, from_store: str, run: str, store: str, base: str | None = None) -> Result:
+    """Copy a run (name, id or start of an id) with its match sets and its sensor set from any store into the results folder ``store``: same ids,
+    ``from_store`` is only read. Exit 1: the run is there, but match sets stayed behind (their dataset version is not in the base, or a file is
+    damaged) and it has none on the dataset version of the folder."""
+    from sensor_state import sets
+    from sensor_state.runs.take_run import take_run as take
+
+    dst = open_existing(store, base=base)
+    if not dst.links:
+        raise UsageError("take-run copies into a results folder, and --store is none: use link first")
+    try:
+        src = open_existing(from_store)
+    except LinkVersionError:
+        raise
+    except LinkError:  # a results folder whose base is not here: its runs are complete without it
+        src = open_existing(from_store, linked=False)
+    entry = sets.find_run(src, run)[1]
+    result, problems = take(src, dst, entry, sets.take_assignment(src, dst, entry["id"]))
+    return Result("take-run", EXIT_PROBLEMS if problems else 0, {**result, "sensor_set": sets.assigned_set(dst, entry["id"])}, problems)
+
+
+def refuse_result_file(command: str, path: str, *, store: str | None, base: str | None) -> Result | None:
+    """The result file of the command line may not be written into the base of a results folder. None: it is not; a store that cannot be opened is
+    the matter of the command itself."""
+    try:
+        if store is None:
+            return None
+        loc = dataclasses.replace(open_location(store), links=(open_location(base),)) if command == "link" and base else open_existing(store, base=base)
+    except (SensorStateError, OSError, ValueError):
+        return None
+    try:
+        refuse_below_base(loc, path, "--result-file")
+    except LinkError as exc:
+        return Result(command, exc.exit_code, {}, [Problem(exc.code, exc.where, str(exc))])
+    return None
+
+
 @_guard("gc")
 def gc(*, store: str, dry_run: bool = False, drop_compact: bool = False) -> Result:
     """Delete the stored objects that no manifest lists and the compact copies that are incomplete or belong to no version
     (``drop_compact``: all copies). Only when asked; ``dry_run`` lists them and deletes nothing."""
-    return Result("gc", 0, collect(open_existing(store), dry_run, drop_compact), [])
+    return Result("gc", 0, collect(open_existing(store, linked=False), dry_run, drop_compact), [])
 
 
 @_guard("capabilities")
@@ -1135,5 +1209,5 @@ def read_table(store: str, group: str, version: str | None = None) -> pyarrow.Ta
     return read_group(loc, unit[1], group)
 
 
-__all__ = ["build", "capabilities", "combine", "compact", "doctor", "gc", "list_contents", "metrics", "read_table", "schema", "show_config", "trial",
-           "validate", "views"]
+__all__ = ["build", "capabilities", "combine", "compact", "doctor", "gc", "link", "list_contents", "metrics", "read_table", "schema", "show_config",
+           "take_run", "trial", "validate", "views"]

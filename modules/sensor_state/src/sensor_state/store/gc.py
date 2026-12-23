@@ -10,6 +10,7 @@ from typing import Any
 import pyarrow.fs as pafs
 
 from sensor_state.store.compact import COMPACT_DIR
+from sensor_state.store.link import check_own_folders
 from sensor_state.store.location import Location
 from sensor_state.store.manifest import NAMES_DIR, UNIT_DIRS, catalog_ids, check_layout
 
@@ -47,6 +48,7 @@ def collect(loc: Location, dry_run: bool, drop_compact: bool = False) -> dict[st
     """Delete the objects (data file and small file) that no manifest of any unit lists, and the compact copies that are
     incomplete or have no dataset version (all of them with ``drop_compact``). ``dry_run``: only list them."""
     check_layout(loc)
+    check_own_folders(loc)
     copies = _compact_unused(loc, drop_compact)
     if not dry_run:
         for name, _ in copies:

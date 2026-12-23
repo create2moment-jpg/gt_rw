@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "status",
+    "run_id",
+    "match_sets"
+  ],
+  "properties": {
+    "status": {
+      "enum": [
+        "taken",
+        "nothing_to_do"
+      ]
+    },
+    "run_id": {
+      "type": "string"
+    },
+    "run_name": {
+      "type": "string"
+    },
+    "recordings": {
+      "type": "integer"
+    },
+    "copied_files": {
+      "type": "integer"
+    },
+    "match_sets": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "dataset_versions_missing": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "sensor_set": {
+      "type": [
+        "object",
+        "null"
+      ]
+    }
+  }
+}

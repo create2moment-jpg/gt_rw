@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -21,6 +21,28 @@ OLD_MANIFEST = "manifest.json"  # the layout of part 1: one file per group
 UNIT_DIRS = {"dataset": "datasets", "run": "runs", "match": "matches", "answer": "answers"}
 _BAD_PATH = re.compile(r"^/|(^|/)\.\.(/|$)|\\|:")
 _ARROW = {"text": pa.string(), "int": pa.int64(), "real": pa.float64(), "bool": pa.bool_()}
+
+
+def holder(loc: Location, kind: str) -> Location:
+    """Where the units of one kind are: the dataset versions of a results folder are in its base, everything else is its own."""
+    return loc.links[0] if loc.links and kind == "dataset" else loc
+
+
+def home(loc: Location, manifest: Mapping[str, Any]) -> Location:
+    """The folder that the file names of this manifest are relative to. A manifest without its id is refused in a results folder: its
+    files would be looked for in the wrong place."""
+    if not loc.links:
+        return loc
+    kind = manifest.get("kind", "dataset")
+    if kind == "dataset" and not manifest.get("dataset_version"):
+        raise ValueError("a manifest without its dataset_version: which folder has its files is not known")
+    return holder(loc, kind)
+
+
+def put_marker(loc: Location) -> None:
+    """Make the folder a store of this layout, if it is not one yet."""
+    if not check_layout(loc):
+        loc.put_small(loc.path(MARKER), json.dumps({"layout_version": LAYOUT_VERSION}).encode("utf-8"))
 
 
 def check_layout(loc: Location) -> bool:
@@ -65,14 +87,16 @@ def _catalog_files(loc: Location, kind: str | None) -> list[tuple[str, str, str]
     """(kind, id, path) of the finished units, oldest first, from the file names alone: one listing, no file is read."""
     from pyarrow import fs as pafs
 
+    if kind == "dataset":
+        loc = holder(loc, kind)
     infos = loc.fs.get_file_info(pafs.FileSelector(loc.path("catalog"), allow_not_found=True))
     out = []
     for info in sorted((i for i in infos if i.base_name.endswith(".json")), key=lambda i: i.base_name):
         m = _CATALOG_FILE.match(info.base_name)
         if m is not None and (kind is None or m["kind"] == kind):
             out.append((m["kind"], m["id"], info.path))
-    last = {i: path for k, i, path in out if k == "dataset"}  # a dataset version that was entered again counts once, at its newest entry
-    return [x for x in out if x[0] != "dataset" or last[x[1]] == x[2]]
+    last = {(k, i): path for k, i, path in out}  # a unit that was entered again (made the newest, or by two processes at once) counts once, at its newest entry
+    return [x for x in out if x[0] not in UNIT_DIRS or last[x[:2]] == x[2]]
 
 
 def catalog_ids(loc: Location, kind: str) -> list[str]:
@@ -83,6 +107,16 @@ def catalog_ids(loc: Location, kind: str) -> list[str]:
 def catalog_entries(loc: Location, kind: str | None = None) -> list[dict[str, Any]]:
     """The finished units, oldest first. One small file each; nothing is ever rewritten."""
     return [json.loads(loc.read_bytes(path).decode("utf-8")) for _, _, path in _catalog_files(loc, kind)]
+
+
+def newest_match(loc: Location, run_ids: Collection[str] | None = None) -> str | None:
+    """The match set that answers when none is named: the newest one (of these runs). In a results folder one on the dataset version it is pinned to
+    goes before a newer one on another version. None: there is none."""
+    if run_ids is None and not loc.pinned:
+        return next(reversed(catalog_ids(loc, "match")), None)
+    mine = [e for e in catalog_entries(loc, "match") if run_ids is None or e["run_id"] in run_ids]
+    on_pin = [e for e in mine if loc.pinned and e.get("dataset_version") == loc.pinned]
+    return (on_pin or mine)[-1]["id"] if mine else None
 
 
 def append_catalog(loc: Location, kind: str, unit_id: str, fields: Mapping[str, Any]) -> dict[str, Any]:
@@ -99,21 +133,25 @@ def append_catalog(loc: Location, kind: str, unit_id: str, fields: Mapping[str, 
 
 
 def read_unit(loc: Location, kind: str, unit_id: str | None = None) -> tuple[str, dict[str, Any]] | None:
-    """(id, manifest) of a unit: the one named, or the newest of its kind; None when there is none."""
+    """(id, manifest) of a unit: the one named, or the newest of its kind (in a results folder the dataset version it is pinned to);
+    None when there is none."""
     check_layout(loc)
     ids = catalog_ids(loc, kind)
+    if unit_id is None and kind == "dataset" and loc.pinned:
+        unit_id = loc.pinned
     if unit_id is None:
         if not ids:
             return None
         unit_id = ids[-1]
     elif unit_id not in ids:
         raise UsageError(f"there is no {kind} '{unit_id}' in the catalog of this store")
-    return unit_id, read_json(loc, f"{UNIT_DIRS[kind]}/{unit_id}/manifest.json")
+    return unit_id, read_json(holder(loc, kind), f"{UNIT_DIRS[kind]}/{unit_id}/manifest.json")
 
 
 def read_group(loc: Location, manifest: Mapping[str, Any], group: str) -> pa.Table:
     """All rows of one group of a dataset version: the files of its recordings, in the order of the recording keys."""
     entry = manifest["files"][group]
+    loc = home(loc, manifest)
     fmt = get_format(manifest.get("store", {}).get("format", "parquet"))
     tables = [fmt.read(loc.fs, loc.path(safe_rel(e["file"]))) for _, e in sorted(entry["recordings"].items())]
     if not tables:

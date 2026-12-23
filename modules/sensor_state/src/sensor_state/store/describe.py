@@ -21,8 +21,9 @@ from datetime import datetime
 from typing import Any
 
 from sensor_state.core.errors import EXIT_OK, EXIT_USAGE, UsageError
-from sensor_state.store.location import Location, open_location
-from sensor_state.store.manifest import UNIT_DIRS, catalog_ids, check_layout, read_json
+from sensor_state.store.location import Location
+from sensor_state.store.manifest import UNIT_DIRS, catalog_ids, check_layout, holder, read_json
+from sensor_state.store.store import open_existing
 
 README = "README.txt"
 FIRST_LINE = "RESULTS STORE - this file is written by the sensor_state tool and is made again when the store changes."
@@ -59,7 +60,7 @@ FOLDERS = (
 def _unit(loc: Location, kind: str, ident: str) -> dict[str, Any] | None:
     """The manifest of a finished unit, or None when it cannot be read now (it may be written at this moment)."""
     try:
-        return read_json(loc, f"{UNIT_DIRS[kind]}/{ident}/manifest.json")
+        return read_json(holder(loc, kind), f"{UNIT_DIRS[kind]}/{ident}/manifest.json")
     except (UsageError, OSError, ValueError):
         return None
 
@@ -120,7 +121,7 @@ def _scene_facts(loc: Location) -> tuple[list[dict[str, Any]], int, dict[str, in
     rows: list[dict[str, Any]] = []
     files: dict[str, int] = {}
     unreadable = 0
-    for ident in _ids(loc, "dataset"):
+    for ident in [loc.pinned] if loc.pinned else _ids(loc, "dataset"):  # a results folder works on one version
         m = _unit(loc, "dataset", ident)
         if m is None:
             unreadable += 1
@@ -236,9 +237,7 @@ def _models(loc: Location, used: str | None) -> tuple[list[dict[str, Any]], list
 def contents(location: str | Location) -> dict[str, Any]:
     """What a store holds, as plain data: ``scene_facts``, ``models`` (each with its newest ``imports``), ``matching``, ``sizes`` (bytes)
     and ``unreadable`` (units that could not be read at this moment). A path or a store that has nothing yet gives empty lists."""
-    loc = location if isinstance(location, Location) else open_location(location)
-    if not loc.exists(loc.root):
-        raise UsageError("the store location does not exist")
+    loc = open_existing(location)
     layout = check_layout(loc)
     facts, bad_facts, fact_bytes = _scene_facts(loc) if layout else ([], 0, {})
     models, matching, bad_runs, box_bytes, match_bytes = _models(loc, _used(facts)) if layout else ([], [], 0, {}, {})
@@ -246,6 +245,7 @@ def contents(location: str | Location) -> dict[str, Any]:
         "name": loc.root.rstrip("/").rsplit("/", 1)[-1], "scene_facts": facts, "models": models, "matching": matching,
         "sizes": {"scene_facts": sum(fact_bytes.values()), "model_boxes": sum(box_bytes.values()), "matching": sum(match_bytes.values())},
         "unreadable": bad_facts + bad_runs,
+        **({"base": {"name": loc.links[0].root.rsplit("/", 1)[-1], "dataset_version": loc.pinned}} if loc.links else {}),
     }
 
 
@@ -285,6 +285,9 @@ def render_text(doc: dict[str, Any]) -> str:
     out = [FIRST_LINE, ""]
     for line in ONE_MINUTE:
         out += _wrap(line)
+    if "base" in doc:
+        out += ["", *_wrap(f"THIS IS A RESULTS FOLDER: the scene facts below are not in it, they are in the store {doc['base']['name']!r}, which is only read. "
+                           "Deleting this folder deletes the runs in it and nothing else.")]
     out += ["", *DIAGRAM, "", "FOLDERS (data is only in objects/; keep and copy the store as a whole)"]
     out += [f"  {name:<36}{what}" for name, what in FOLDERS]
     out += ["", "SCENE FACTS - what is true in each sequence, with the labels", "  (a sequence is one continuous piece of a drive)"]
@@ -356,7 +359,7 @@ def _is_ours(loc: Location, path: str) -> bool:
 def write_readme(location: str | Location) -> str:
     """Write ``README.txt`` at the top of the store: ``written``, or ``kept`` when a README that is not ours is there. The text goes to
     a temporary name that no other writer uses, then one rename (an object store: one put)."""
-    loc = location if isinstance(location, Location) else open_location(location)
+    loc = open_existing(location)
     text = render_text(contents(loc)).encode("utf-8")
     target = loc.path(README)
     if loc.exists(target) and not _is_ours(loc, target):

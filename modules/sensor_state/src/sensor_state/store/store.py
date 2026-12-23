@@ -13,10 +13,10 @@ import pyarrow as pa
 
 from sensor_state.core.errors import UsageError
 from sensor_state.core.spec import Columns, FactSpec
-from sensor_state.core.versions import LAYOUT_VERSION
 from sensor_state.store.formats import TableFormat, get_format
+from sensor_state.store.link import LINK_FILE, attach, check_own_folders
 from sensor_state.store.location import Location, open_location
-from sensor_state.store.manifest import MARKER, NAMES_DIR, UNIT_DIRS, append_catalog, catalog_ids, check_layout
+from sensor_state.store.manifest import NAMES_DIR, UNIT_DIRS, append_catalog, catalog_ids, check_layout, put_marker
 
 _ARROW = {"text": pa.string(), "int": pa.int64(), "real": pa.float64(), "bool": pa.bool_()}
 
@@ -124,26 +124,31 @@ class FsStore:
 
     def commit(self, kind: str, unit_id: str, manifest: Mapping[str, Any], summary: Mapping[str, Any]) -> None:
         """Manifest first, then the catalog entry: only then is the unit visible. Nothing is rewritten."""
-        if not check_layout(self.loc):
-            self.loc.put_small(self.loc.path(MARKER), json.dumps({"layout_version": LAYOUT_VERSION}).encode("utf-8"))
+        put_marker(self.loc)
         rel = f"{UNIT_DIRS[kind]}/{unit_id}/manifest.json"
         self.loc.put_small(self.loc.path(rel), json.dumps(manifest, sort_keys=True, **_layout(manifest)).encode("utf-8"))
         append_catalog(self.loc, kind, unit_id, {"manifest": rel, **summary})
 
 
-def open_store(location: str, *, fmt: str, options: Any) -> FsStore:
-    """The store for a build. Nothing is created before the first object is written."""
+def open_store(location: str | Location, *, fmt: str, options: Any) -> FsStore:
+    """The store for a build. Nothing is created before the first object is written. Of a results folder: the folder alone, so
+    nothing that writes knows the base."""
     table_format = get_format(fmt)
     table_format.check(options)
-    loc = open_location(location)
+    loc = location.own if isinstance(location, Location) else open_location(location)
     check_layout(loc)
+    if loc.exists(loc.path(LINK_FILE)):
+        check_own_folders(loc)
     return FsStore(loc, table_format, options)
 
 
-def open_existing(location: str) -> Location:
-    """A store that must exist (for ``list``, ``validate``, ``views`` and ``gc``)."""
+def open_existing(location: str | Location, *, base: str | None = None, linked: bool = True) -> Location:
+    """A store that must exist, for everything that reads. A results folder (``link.json``) is opened with its base; ``base`` wins over the
+    path in that file. ``linked=False``: the folder alone (``gc``). A location that is open already is returned as it is."""
+    if isinstance(location, Location):
+        return location
     loc = open_location(location)
     if not loc.exists(loc.root):
         raise UsageError(f"store location '{loc.redacted}' does not exist")
     check_layout(loc)
-    return loc
+    return attach(loc, base) if linked else loc

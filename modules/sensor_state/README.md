@@ -23,6 +23,8 @@ python -m sensor_state list     --store <store> [--version ID] [--item ID] [--re
 python -m sensor_state schema   --json
 python -m sensor_state validate --store <store> [--version ID] --json
 python -m sensor_state combine  --store <store> --versions A B ...
+python -m sensor_state link     --store <results folder> --base <store> [--dataset-version ID|latest]
+python -m sensor_state take-run --from <store> --run RUN --store <results folder> [--base <store>]
 python -m sensor_state compact  --store <store> [--version ID] [--target-mb 256]
 python -m sensor_state views    --store <store> --dialect duckdb|spark [--per-recording] [--sensor-set NAME [--run R] [--recording KEY]]
 python -m sensor_state gc       --store <store> [--dry-run] [--drop-compact]
@@ -251,6 +253,35 @@ reader and settings, fact group versions and parameters) and names the differenc
 with different content (corrected labels) it is refused unless `--prefer VERSION` is given. `combine(A, B)` equals `combine(B, A)` and has the id of a build of
 all recordings at once. A version used for comparing models never changes: appending makes a new version. `list` shows the number of recordings and `combined_from`
 of each version; `gc` keeps the files of every version; `validate` and `views` work on a combined version.
+
+## One results folder per model
+
+The scene facts are built once in a base store and then only read. Every model gets a folder of its own for its runs, match sets, sensor sets and exports;
+deleting a model is deleting its folder.
+
+```
+python -m sensor_state link     --store R/model_a --base S                          # once: makes the folder, pinned to the newest dataset version of S
+python -m sensor_state add-run  --store R/model_a --data <predictions> --run-name model_a
+python -m sensor_state match    --store R/model_a                                   # the newest run, or --run ID
+python -m sensor_state metrics  --store R/model_a                                   # every reading command works on the folder
+python -m sensor_state take-run --from OLD --run model_b --store R/model_b          # a run that is in another store: same ids, no GPU
+python -m sensor_state link     --store R/model_a --dataset-version latest          # S has newer scene facts: move, then match again (no GPU)
+```
+
+* `link.json` in the folder notes the dataset version (what decides) and the path of the base (a hint, relative to the folder). When the base has moved, give
+  `--base` (it wins for that command) or run `link` again with it. A base without the noted version is refused. Local folders only. A base on a network
+  share is not opened from `link.json` alone, unless the folder is on the same share: give `--base` with every command.
+* Numbers come from the newest match set on the noted version. When a run has none, its newest one answers and a note names both versions. A match set named
+  by its id is used as asked.
+* `link` on a folder whose `link.json` is lost or damaged takes the version of its newest match set; when that is not possible it says so (`note`, `match_again`).
+* A results folder shows its own runs only; two runs are compared when both are in it. Sensor sets of the base can be used, a set of the folder wins.
+* Nothing is written into the base: `views` only returns its text, an incomplete `compact` copy of the base is not used and not repaired (its owner runs
+  `compact`), and `--out` inside the base is refused. `build`, `combine` and `compact` refuse a results folder; `gc` cleans the folder only.
+  A store whose `objects/` (or another folder of it) is a link to a place outside is refused by `gc`, and by everything in a results folder.
+* `take-run` checks the hash of every file. The run comes first, then each match set on its own: one that is damaged, or whose dataset version the base lacks,
+  stays behind. Exit 1 only when the folder then has none on its version (run `match`, no GPU), else a note. A second call does nothing; a stopped one goes on.
+  A sensor set of the same name with other values is refused, so no other run changes; the message has the commands that rename it.
+* Known limit: `sets list` reads the catalog again for every run, so it gets slow in a store with very many runs (not only in results folders).
 
 ## A new version of the dataset
 

@@ -22,8 +22,9 @@ from sensor_state.metrics.views import create_fact_views, create_views
 from sensor_state.questions import ask
 from sensor_state.sets import Chosen, RunName, SensorFacts, align, describe
 from sensor_state.store import open_existing, read_unit
-from sensor_state.store.compact import complete_files
-from sensor_state.store.duckdb_compat import arrow_table
+from sensor_state.store.compact import complete_files, copy_note
+from sensor_state.store.duckdb_compat import arrow_table, connect
+from sensor_state.store.location import Location
 from sensor_state.store.views import view_sql
 
 MATCH_RESULTS_OUT = ("not_supported", "ignored")  # rows that count nowhere
@@ -73,6 +74,7 @@ class Run:
     box_defined: bool = True
     by: str = ""
     sensor: SensorFacts | None = None  # None: hand-made tables, whose sensor columns are taken as they are
+    version_note: str | None = None  # results folder: these numbers are on another dataset version than the one it works on
     _frames: set[str] | None = None
 
     # ---------------------------------------------------------------------------------------------------------- rules
@@ -302,30 +304,32 @@ def outside_shared(runs: Sequence[Run]) -> list[set[str]]:
     return [{str(k[0]) for k in r.con.execute(sql).fetchall()} for r in runs]
 
 
-def make_run(con: duckdb.DuckDBPyConnection, *, index: int, store: str, match_set_id: str, run_id: str, run_name: str, dataset_version: str,
-             match: Mapping[str, Any], run: Mapping[str, Any], lock_folder: str | None, notes: Sequence[str] = (), sensor: SensorFacts | None = None) -> Run:
+def make_run(con: duckdb.DuckDBPyConnection, *, index: int, store: str | Location, match_set_id: str, run_id: str, run_name: str, dataset_version: str,
+             match: Mapping[str, Any], run: Mapping[str, Any], lock_folder: str | Sequence[str] | None, notes: Sequence[str] = (), sensor: SensorFacts | None = None,
+             version_note: str | None = None) -> Run:
     """A :class:`Run` over a connection that already has the tables of the store (``objects``, ``frame``, ``recording``,
     ``prediction``, ``prediction_path``, ``run_frame``, ``match``): the views are made, then the connection is locked to
-    ``lock_folder`` (None: not locked, for connections that hold only in-memory tables)."""
+    ``lock_folder`` (one or several; None: not locked, for connections that hold only in-memory tables)."""
     views = create_views(con)
     if lock_folder is not None:
-        sel.lock(con, lock_folder)
+        sel.lock(con, *([lock_folder] if isinstance(lock_folder, str) else lock_folder))
     low = run.get("limits", {}).get("score_min")
     if low is None:
         low = float(con.execute("SELECT min(score) FROM prediction").fetchone()[0])  # type: ignore[index]
-    return Run(index, store, match_set_id, run_id, run_name, dataset_version, con, match, run, views, float(low), [*notes, *views.notes], sensor=sensor)
+    return Run(index, str(store), match_set_id, run_id, run_name, dataset_version, con, match, run, views, float(low), [*notes, *views.notes], sensor=sensor,
+               version_note=version_note)
 
 
-def open_run(store: str, match_set_id: str | None, index: int = 0, sensor_set: str | None = None) -> Run:
+def open_run(store: str | Location, match_set_id: str | None, index: int = 0, sensor_set: str | None = None) -> Run:
     """Open a match set: the dataset views and run views of ``questions.ask.connect``, then ours, then lock the connection. The sensor
     columns are those of the run's own set (or ``sensor_set``) once ``run.sensor.ensure()`` was called."""
     loc = open_existing(store)
     if not loc.is_local:
         raise UsageError("metrics reads stores in a local folder only (version 1)")
     con, info, notes = ask.connect(store, match_set_id, sensor_set)
-    return make_run(con, index=index, store=store, match_set_id=info["match_set_id"], run_id=info["match"]["run_id"],
+    return make_run(con, index=index, version_note=info["version_note"], store=store, match_set_id=info["match_set_id"], run_id=info["match"]["run_id"],
                     run_name=str(info["run"].get("run_name", "")), dataset_version=info["dataset_version"], match=info["match"], run=info["run"],
-                    lock_folder=loc.root, notes=notes, sensor=info["sensor"])
+                    lock_folder=loc.roots, notes=notes, sensor=info["sensor"])
 
 
 @dataclass(frozen=True)
@@ -358,7 +362,7 @@ def pick_set(runs: Sequence[Run], asked: str | None) -> Picked:
     return Picked(runs, align(facts, asked) if facts and len(facts) == len(runs) else None, asked)
 
 
-def has_match_set(store: str) -> bool:
+def has_match_set(store: str | Location) -> bool:
     """True when the store holds at least one match set (a run that was matched)."""
     return read_unit(open_existing(store), "match", None) is not None
 
@@ -372,9 +376,10 @@ class Facts:
     con: duckdb.DuckDBPyConnection
     views: sel.Views
     sensor: SensorFacts
+    notes: tuple[str, ...] = ()
 
 
-def open_facts(store: str, version: str | None = None, *, lock_it: bool = True, sensor_set: str | None = None) -> Facts:
+def open_facts(store: str | Location, version: str | None = None, *, lock_it: bool = True, sensor_set: str | None = None) -> Facts:
     """The dataset views of the newest (or the given) dataset version, without any run. ``lock_it=False`` for a writer (export)."""
     loc = open_existing(store)
     if not loc.is_local:
@@ -383,11 +388,12 @@ def open_facts(store: str, version: str | None = None, *, lock_it: bool = True, 
     if unit is None:
         raise UsageError("there is no finished dataset version in this store: build first")
     vid, manifest = unit
-    con = duckdb.connect()
+    con = connect()
     for sql in view_sql(loc, manifest, "duckdb", complete_files(loc, vid, manifest)).values():
         con.execute(sql)
     sensor = SensorFacts(con, loc, manifest, None, sensor_set)
     views = create_fact_views(con)
     if lock_it:
-        sel.lock(con, loc.root)
-    return Facts(store, vid, con, views, sensor)
+        sel.lock(con, *loc.roots)
+    note = copy_note(loc, vid, manifest)
+    return Facts(str(store), vid, con, views, sensor, (note,) if note else ())

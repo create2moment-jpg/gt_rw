@@ -35,7 +35,7 @@ from sensor_state.metrics import selection as sel
 from sensor_state.metrics.rows import Run, has_match_set, make_run, open_facts, open_run
 from sensor_state.questions import ask
 from sensor_state.sets import SensorFacts, describe
-from sensor_state.store import open_existing
+from sensor_state.store import Location, open_existing, refuse_below_base
 
 DEFAULT_DIR = "export"
 METRIC_COLUMNS = ("query", "title", "by", "group", "label_kind", "distance_m", "labels", "tp", "fn", "fp", "recall", "precision", "f1",
@@ -113,7 +113,7 @@ def _write_csv(path: Path, rows: Sequence[Mapping[str, Any]]) -> None:
             w.writerow([_num(r.get(c)) for c in METRIC_COLUMNS])
 
 
-def _metrics(store: str, con: duckdb.DuckDBPyConnection, match_set: str | None, dirs: Sequence[str], distance: float, run_name: str,
+def _metrics(store: str | Location, con: duckdb.DuckDBPyConnection, match_set: str | None, dirs: Sequence[str], distance: float, run_name: str,
              timeout_s: float, problems: list[Problem], sensor: SensorFacts, sensor_set: str | None) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     # one locked connection for all queries: the sensor set is computed once
@@ -167,7 +167,7 @@ def _describe(con: duckdb.DuckDBPyConnection, path: Path, meaning: Mapping[str, 
     return {r[0]: f"{r[1]}|{meaning.get(r[0], '')}" for r in rows}
 
 
-def export(store: str, *, out: str | None = None, run: str | None = None, distance: float = 2.0, filters_dirs: Sequence[str] = (),
+def export(store: str | Location, *, out: str | None = None, run: str | None = None, distance: float = 2.0, filters_dirs: Sequence[str] = (),
            version: str | None = None, timeout_s: float = 600.0, with_metrics: bool = True, meanings: Mapping[str, str] | None = None,
            sensor_set: str | None = None) -> tuple[dict[str, Any], list[Problem]]:
     """Write the export of ``store``. ``run``: run name or id (default: the newest match set; none: facts only).
@@ -180,6 +180,7 @@ def export(store: str, *, out: str | None = None, run: str | None = None, distan
     if match_set is None and has_match_set(store) and version is None:
         match_set = ""  # the newest
     target = Path(out) if out else Path(loc.root) / DEFAULT_DIR
+    refuse_below_base(loc, str(target))
     target.mkdir(parents=True, exist_ok=True)
     work = target / f".writing_{os.getpid()}"
     shutil.rmtree(work, ignore_errors=True)

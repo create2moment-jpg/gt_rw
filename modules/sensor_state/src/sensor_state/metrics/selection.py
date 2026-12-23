@@ -171,12 +171,12 @@ def list_files(dirs: Sequence[str | Path] = (), *, shipped: bool = True) -> list
 
 
 # ---------------------------------------------------------------------------------------------------------------------- lock
-def lock(con: duckdb.DuckDBPyConnection, folder: str | Path) -> None:
-    """Allow the store folder only, switch off the rest of the file system and the network, then freeze the settings.
+def lock(con: duckdb.DuckDBPyConnection, *folders: str | Path) -> None:
+    """Allow the store folder only (of a results folder: also its base), switch off the rest of the file system and the network, then freeze the settings.
     The views of the store keep reading; reading or writing elsewhere and unlocking are refused."""
-    root = Path(folder).resolve().as_posix().replace("'", "''")
+    roots = ", ".join("'" + Path(f).resolve().as_posix().replace("'", "''") + "'" for f in folders)
     try:
-        con.execute(f"SET allowed_directories=['{root}']")
+        con.execute(f"SET allowed_directories=[{roots}]")
         con.execute("SET enable_external_access=false")
         con.execute("SET lock_configuration=true")
     except duckdb.Error as exc:

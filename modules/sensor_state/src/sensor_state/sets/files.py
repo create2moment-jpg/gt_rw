@@ -35,12 +35,17 @@ def _store_path(loc: Location, name: str) -> str:
     return loc.path(SETS_DIR, f"{check_name(name)}.toml")
 
 
+def read_set_file(loc: Location, name: str) -> bytes | None:
+    """The file of the store's own set, or None. A results folder also uses the sets of its base; a set of its own wins."""
+    return next((x.read_bytes(_store_path(x, name)) for x in (loc.own, *loc.links) if x.is_file(_store_path(x, name))), None)
+
+
 def store_names(loc: Location | None) -> list[str]:
     """Names of the set files in the store (every ``*.toml`` of ``sets/``; an unusable file name is not listed)."""
     if loc is None:
         return []
-    infos = loc.fs.get_file_info(pafs.FileSelector(loc.path(SETS_DIR), allow_not_found=True))
-    names = (i.base_name[:-5] for i in infos if i.type == pafs.FileType.File and i.base_name.endswith(".toml"))
+    infos = [i for x in (loc.own, *loc.links) for i in x.fs.get_file_info(pafs.FileSelector(x.path(SETS_DIR), allow_not_found=True))]
+    names = {i.base_name[:-5] for i in infos if i.type == pafs.FileType.File and i.base_name.endswith(".toml")}
     out = []
     for n in names:
         try:
@@ -55,8 +60,9 @@ def load_set(name: str, loc: Location | None = None) -> LoadedSet:
     check_name(name)
     if name in packaged_names():
         return LoadedSet(_packaged(name), "packaged")
-    if loc is not None and name in store_names(loc):
-        return LoadedSet(parse_set(loc.read_bytes(_store_path(loc, name)).decode("utf-8", errors="replace"), name), "store")
+    data = read_set_file(loc, name) if loc is not None else None
+    if data is not None:
+        return LoadedSet(parse_set(data.decode("utf-8", errors="replace"), name), "store")
     known = [*packaged_names(), *store_names(loc)]
     raise UnknownSet(f"there is no sensor set '{name}'; known: {', '.join(known)}")
 
@@ -89,3 +95,17 @@ def new_set(loc: Location, base: str, name: str, description: str = "") -> Loade
     parse_set(copy.to_toml(), name)  # what is written can be read again
     loc.put_small(_store_path(loc, name), copy.to_toml().encode("utf-8"))
     return LoadedSet(copy, "store")
+
+
+def check_same_set(loc: Location, name: str, data: bytes, run_id: str) -> None:
+    """Refuse a set file of another store when this one (or its base) has another set of that name: the runs that use it would change."""
+    here = read_set_file(loc, name)
+    if here is not None and here != data and parse_set(here.decode("utf-8", errors="replace"), name).fingerprint != parse_set(data.decode("utf-8", errors="replace"), name).fingerprint:
+        raise SetError(f"this results folder, or its base, has another sensor set '{name}', and its runs must not change: give the set a new name in the "
+                       f"store the run comes from (sets new --from {name} --name NEW, then sets assign --run {run_id} --set NEW) and take the run again")
+
+
+def put_set_file(loc: Location, name: str, data: bytes) -> None:
+    """Take a set file of another store into this one, unless there is one of that name (see :func:`check_same_set`)."""
+    if read_set_file(loc, name) is None:
+        loc.put_small(_store_path(loc, name), data)

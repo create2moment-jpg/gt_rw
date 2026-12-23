@@ -16,9 +16,10 @@ import duckdb
 import pyarrow as pa
 
 from sensor_state.core.errors import UsageError
+from sensor_state.store.duckdb_compat import connect
 from sensor_state.store.formats import get_format
 from sensor_state.store.location import Location
-from sensor_state.store.manifest import catalog_ids, read_unit, safe_rel
+from sensor_state.store.manifest import catalog_ids, home, read_unit, safe_rel
 
 MAX_VERSIONS = 50  # the newest ones are looked at
 # A label "moved" when it is off by this much. Less changes nothing that is measured: the smallest match distance is 0.5 m, and labels that are
@@ -188,13 +189,13 @@ def changes(loc: Location, old: str | None = None, new: str | None = None) -> di
     def table(m: Mapping[str, Any], group: str, rec: str) -> pa.Table | None:
         e = _groups(m).get(group, {}).get("recordings", {}).get(rec)
         fmt = get_format((m.get("store") or {}).get("format", "parquet"))
-        return None if e is None else fmt.read(loc.fs, loc.path(safe_rel(e["file"])))
+        return None if e is None else fmt.read(loc.fs, home(loc, m).path(safe_rel(e["file"])))
 
     labels: dict[str, Counter[str]] = {}
     kinds: Counter[tuple[str, str]] = Counter()
     n = Counter(new=len(b - a), gone=len(a - b), changed=0, same=0, not_compared=0)
     same_labels = 0
-    con = duckdb.connect(":memory:", config={"threads": 2})
+    con = connect(threads=2)
     try:
         for rec in sorted(a & b):
             differ = _differs(mo, mn, groups, rec)

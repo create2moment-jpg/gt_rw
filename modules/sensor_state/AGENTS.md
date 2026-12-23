@@ -4,7 +4,7 @@ Applies to `modules/sensor_state` and its plug-in packages `modules/sensor_state
 
 | Read first | Why |
 |---|---|
-| `docs/DECISIONS.md` | binding decisions DR-01 to DR-38; a change needs a new record |
+| `docs/DECISIONS.md` | binding decisions DR-01 to DR-43; a change needs a new record |
 | `docs/DESIGN.md` | building blocks, plug-ins, config, storage |
 | `../../feature_development/sensor_state_evaluation_platform/MODULE_INTERFACE.md` | tables, keys, commands |
 | `../../feature_development/sensor_state_evaluation_platform/IMPLEMENTATION_CARDS.md` | what to build next, who, acceptance |

@@ -25,7 +25,7 @@ from sensor_state.sets.files import load_set
 from sensor_state.sets.model import ALL, SensorSet, SetError
 from sensor_state.sets.resolve import DEFAULT_SET, resolve
 from sensor_state.store.location import Location
-from sensor_state.store.manifest import catalog_entries, read_unit, safe_rel
+from sensor_state.store.manifest import catalog_entries, home, read_unit, safe_rel
 from sensor_state.store.views import data_base, objects_view, view_sql
 
 OWN, AS_BUILT, AS_BUILT_NAME = "own", "as-built", "as built"
@@ -143,7 +143,7 @@ class SensorFacts:
         manifest, self.advice = with_parts(loc, manifest)
         self.con, self.loc, self.manifest, self.run_id = con, loc, manifest, run_id
         self.built = ms.Built(manifest["files"])
-        for sql in view_sql(loc, {"files": {g: e for g, e in manifest["files"].items() if own_files.get(g) is not e}}, "duckdb").values():
+        for sql in view_sql(loc, {"dataset_version": manifest.get("dataset_version"), "files": {g: e for g, e in manifest["files"].items() if own_files.get(g) is not e}}, "duckdb").values():
             con.execute(sql)  # the tables per sensor that a newer version lends
         self._ready: dict[str, str] = {}  # fingerprint -> TEMP table
         self._extra: dict[str, tuple[str, ...]] = {}  # fingerprint -> notes found while computing
@@ -205,7 +205,7 @@ class SensorFacts:
 
     def _batches(self, s: SensorSet) -> Iterator[dict[str, str]]:
         """Table -> its files of a few recordings. The files per recording are read, not the compact copy: only they can be split."""
-        base, files = data_base(self.loc), self.manifest["files"]
+        base, files = data_base(home(self.loc, self.manifest)), self.manifest["files"]
         names = [t for t in ms.tables_read(s, self.built) if t in files]
         weigh = [t for t in names if t in ("object", "object_camera_part", "object_radar_point")]
         batch: list[str] = []

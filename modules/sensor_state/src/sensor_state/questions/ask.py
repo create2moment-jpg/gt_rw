@@ -22,9 +22,10 @@ from sensor_state.core import keys
 from sensor_state.core.errors import UsageError
 from sensor_state.questions import stats
 from sensor_state.sets import RunName, SensorFacts, align, describe
-from sensor_state.store import open_existing, read_unit
-from sensor_state.store.compact import complete_files
+from sensor_state.store import Location, newest_match, open_existing, read_unit, version_note
+from sensor_state.store.compact import complete_files, copy_note
 from sensor_state.store.duckdb_compat import arrow_table
+from sensor_state.store.duckdb_compat import connect as new_connection
 from sensor_state.store.views import view_sql
 
 DEFAULT_BANDS = (0.0, 20.0, 40.0, 60.0, 80.0, float("inf"))
@@ -70,18 +71,19 @@ def _files_view(loc: Any, manifest: Mapping[str, Any], extra: Mapping[str, str])
     return out
 
 
-def connect(location: str, match_set_id: str | None, sensor_set: str | None = None) -> tuple[duckdb.DuckDBPyConnection, dict[str, Any], list[str]]:
+def connect(location: str | Location, match_set_id: str | None, sensor_set: str | None = None) -> tuple[duckdb.DuckDBPyConnection, dict[str, Any], list[str]]:
     """A DuckDB connection with the dataset views, the run views, the match views and ``objects_q``. ``objects`` shows the run's own sensor
     set (or ``sensor_set``); call ``info["sensor"].ensure()`` before reading a column that depends on sensors."""
     loc = open_existing(location)
-    unit = read_unit(loc, "match", match_set_id)
-    if unit is None:
+    msid = match_set_id or newest_match(loc)
+    if msid is None:
         raise UsageError("there is no match set in this store: use match first")
-    msid, mm = unit
+    mm = read_unit(loc, "match", msid)[1]  # type: ignore[index]
     dataset = read_unit(loc, "dataset", mm["dataset_version"])[1]  # type: ignore[index]
     run = read_unit(loc, "run", mm["run_id"])[1]  # type: ignore[index]
-    con = duckdb.connect()
-    notes: list[str] = []
+    con = new_connection()
+    other_version = version_note(loc, mm["dataset_version"])
+    notes = [n for n in (other_version, copy_note(loc, mm["dataset_version"], dataset)) if n]
     failed = mm.get("failed_recordings") or []
     if failed:
         notes.append(f"match set {msid[:12]}: {len(failed)} of {len(failed) + int(mm['recordings']['n'])} recordings failed in match and are "
@@ -103,7 +105,8 @@ def connect(location: str, match_set_id: str | None, sensor_set: str | None = No
                     "'x_m' AS path_distance_source FROM objects")
         notes.append("the dataset version has no path_distance_m / path_beyond_m (object_motion before the path extension): distance "
                      "ahead is the forward distance x_m, and extended_share is unknown")
-    return con, {"match_set_id": msid, "match": mm, "dataset": dataset, "run": run, "dataset_version": mm["dataset_version"], "sensor": sensor}, notes
+    return con, {"match_set_id": msid, "match": mm, "dataset": dataset, "run": run, "dataset_version": mm["dataset_version"], "sensor": sensor,
+                 "version_note": other_version}, notes
 
 
 def _has(con: duckdb.DuckDBPyConnection, name: str) -> bool:
@@ -449,7 +452,7 @@ def side_answer(side: Side, recs: Mapping[str, int], draws: int, seed: int, thre
     return out
 
 
-def ask(location: str, question: str, *, match_sets: Sequence[str | None] = (None,), rule: str = "strict",
+def ask(location: str | Location, question: str, *, match_sets: Sequence[str | None] = (None,), rule: str = "strict",
         operating_point: str = RELEASE, bands: Sequence[float] = DEFAULT_BANDS, draws: int = stats.DRAWS,
         seed: int = stats.SEED, save: bool = False, sensor_set: str | None = None) -> dict[str, Any]:
     """Answer one question from one match set, or compare two (paired). ``rule``: id of a rule of the match set. ``sensor_set``: a set name,

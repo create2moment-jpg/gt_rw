@@ -17,11 +17,13 @@ from sensor_state.sets.resolve import (
     CONFIG_NAME_TABLE,
     Resolved,
     assign,
+    assigned_set,
     assignment_of,
     assignments,
     find_run,
     latest_assignment,
     resolve,
+    take_assignment,
 )
 
 __all__ = [
@@ -39,6 +41,7 @@ __all__ = [
     "UnknownSet",
     "align",
     "assign",
+    "assigned_set",
     "assignment_of",
     "assignments",
     "check_name",
@@ -53,6 +56,7 @@ __all__ = [
     "parse_set",
     "resolve",
     "store_names",
+    "take_assignment",
     "view_statements",
     "with_parts",
 ]

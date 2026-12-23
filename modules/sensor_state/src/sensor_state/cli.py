@@ -56,6 +56,10 @@ def _sensor_set_arg(p: argparse.ArgumentParser, default: str = "own: the run's o
                    f"as-built (the totals of the build). Default: {default}")
 
 
+def _base_arg(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--base", metavar="STORE", help="of a results folder: where the store with the scene facts is (default: the path noted by `link`)")
+
+
 def _config_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--profile", help="named profile (1v5r, gt)")
     p.add_argument("--config", dest="config_file", help="TOML file with your own values")
@@ -101,6 +105,7 @@ def parser() -> argparse.ArgumentParser:
     ar = sub.add_parser("add-run", help="import saved predictions of a model as a run (or add recordings to a run)")
     _common(ar)
     ar.add_argument("--store", required=True)
+    _base_arg(ar)
     ar.add_argument("--reader", help="prediction reader (default: project_parquet)")
     ar.add_argument("--data", help="folder of the saved predictions (synthetic reader: the store that holds the labels)")
     ar.add_argument("--option", dest="reader_options", action="append", default=[], metavar="KEY=VALUE", help="option of the reader (repeatable)")
@@ -119,6 +124,7 @@ def parser() -> argparse.ArgumentParser:
     mt = sub.add_parser("match", help="match a run to a dataset version with rules")
     _common(mt)
     mt.add_argument("--store", required=True)
+    _base_arg(mt)
     mt.add_argument("--run", help="run id (default: the newest)")
     mt.add_argument("--dataset-version", dest="dataset_version", help="dataset version id (default: the newest)")
     mt.add_argument("--rules", dest="rules_file", help="TOML file with [rule.NAME] tables (default: the packaged rules)")
@@ -131,6 +137,7 @@ def parser() -> argparse.ArgumentParser:
     ak = sub.add_parser("ask", help="answer a question from a match set (or compare two)")
     _common(ak)
     ak.add_argument("--store", required=True)
+    _base_arg(ak)
     ak.add_argument("--question", required=True, help="q1, q2, q3, q7 (or the name)")
     ak.add_argument("--match-set", dest="match_sets", action="append", default=[], metavar="ID", help="match set; twice = compare (default: the newest)")
     ak.add_argument("--rule", default="strict")
@@ -144,6 +151,7 @@ def parser() -> argparse.ArgumentParser:
     me = sub.add_parser("metrics", help="precision, recall, F1, false boxes and AP for a selection of labels and boxes (one run, or two to compare)")
     _common(me)
     me.add_argument("--store", required=True)
+    _base_arg(me)
     me.add_argument("names", nargs="*", metavar="NAME", help="named filters (see --filters-list); all parts are joined with AND")
     me.add_argument("--where", action="append", default=[], metavar="TEXT", help="a condition, a yes/no SQL expression on the columns of labels and boxes; repeatable")
     me.add_argument("--file", dest="files", action="append", default=[], metavar="FILE.sql", help="a selection file: a condition, or one complete SELECT; repeatable")
@@ -162,6 +170,7 @@ def parser() -> argparse.ArgumentParser:
     ex = sub.add_parser("export", help="write the tables of a store as Parquet files and the metrics of every condition query as one CSV")
     _common(ex)
     ex.add_argument("--store", required=True)
+    _base_arg(ex)
     ex.add_argument("--out", help="output folder (default: <store>/export)")
     ex.add_argument("--run", help="run name, id or start of an id for the match columns (default: the newest match set; none in the store: facts only)")
     ex.add_argument("--distance", type=float, default=2.0, help="match distance in m of the match columns and the metrics (default 2)")
@@ -172,6 +181,7 @@ def parser() -> argparse.ArgumentParser:
     ws = sub.add_parser("weakspots", help="the situations that cost the most (misses, false boxes), ranked and confirmed on a second half of the recordings")
     _common(ws)
     ws.add_argument("--store", required=True)
+    _base_arg(ws)
     ws.add_argument("--run", dest="runs", action="append", default=[], metavar="NAME_OR_ID", help="run name, id or start of an id; twice = what got better, worse, fixed, broken")
     ws.add_argument("--kind", choices=("misses", "false", "both"), default="both")
     ws.add_argument("--top", type=int, default=10, help="situations per list (default 10)")
@@ -186,6 +196,7 @@ def parser() -> argparse.ArgumentParser:
     wy = sub.add_parser("why", help="WHY objects are missed and boxes are false: every one in the step where it was lost (label, sensor, model, tracking)")
     _common(wy)
     wy.add_argument("--store", required=True)
+    _base_arg(wy)
     wy.add_argument("names", nargs="*", metavar="NAME", help="named filters (see metrics --filters-list); all parts are joined with AND")
     wy.add_argument("--where", action="append", default=[], metavar="TEXT", help="a condition, a yes/no SQL expression on the columns of labels and boxes; repeatable")
     wy.add_argument("--file", dest="files", action="append", default=[], metavar="FILE.sql", help="a selection file with a condition; repeatable")
@@ -204,6 +215,7 @@ def parser() -> argparse.ArgumentParser:
     rp = sub.add_parser("report", help="one page (HTML) about one run for a colleague: what was evaluated, the numbers, weak spots, causes, the difference to one other model")
     _common(rp)
     rp.add_argument("--store", required=True)
+    _base_arg(rp)
     rp.add_argument("--run", metavar="NAME_OR_ID", help="run name, id or start of an id (default: the newest match set)")
     rp.add_argument("--baseline", default="auto", metavar="NAME_OR_ID", help="the other model to compare with; auto: the one other model of the store, if there is exactly one; none")
     rp.add_argument("--out", metavar="FILE", help="the page (default: <store>/export/report.html)")
@@ -236,6 +248,20 @@ def parser() -> argparse.ArgumentParser:
     cp.add_argument("--target-mb", dest="target_mb", type=float, default=256.0, help="size of a file of the copy in MB of source data (default 256)")
     cp.add_argument("--force", action="store_true", help="write the copy again even if a complete one exists")
 
+    lk = sub.add_parser("link", help="make a results folder: runs go into it, the scene facts stay in a base store that is only read")
+    _common(lk)
+    lk.add_argument("--store", required=True, metavar="RESULTS", help="the results folder (made when it does not exist)")
+    lk.add_argument("--base", metavar="STORE", help="the store with the scene facts (may be left out for a folder that is linked already)")
+    lk.add_argument("--dataset-version", dest="dataset_version", metavar="ID",
+                    help="the version to work on, or `latest` (default: the one the folder has, else the newest)")
+
+    tk = sub.add_parser("take-run", help="copy a run with its match sets and sensor set from another store into a results folder (same ids)")
+    _common(tk)
+    tk.add_argument("--from", dest="from_store", required=True, metavar="STORE", help="the store that has the run; only read")
+    tk.add_argument("--run", required=True, metavar="NAME_OR_ID", help="run id, start of an id or run name")
+    tk.add_argument("--store", required=True, metavar="RESULTS", help="the results folder (see `link`)")
+    _base_arg(tk)
+
     st = sub.add_parser("sets", help="named sensor sets (which cameras, radars and lidar count) and which run uses which",
                         description="Named sensor sets and which run uses which.\n\n" + BORDER_TEXT,
                         formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -248,6 +274,7 @@ def parser() -> argparse.ArgumentParser:
                                formatter_class=argparse.RawDescriptionHelpFormatter)
         _common(sp)
         sp.add_argument("--store", help="store folder or URI" + ("" if action in ("list", "show") else " (required)"))
+        _base_arg(sp)
         if action == "show":
             sp.add_argument("name", metavar="NAME")
         if action == "assign":
@@ -260,6 +287,7 @@ def parser() -> argparse.ArgumentParser:
     ls = sub.add_parser("list", help="readers, fact groups, profiles; with --store also what the store holds")
     _common(ls)
     ls.add_argument("--store")
+    _base_arg(ls)
     ls.add_argument("--version", help="dataset version id (default: the newest)")
     ls.add_argument("--item", metavar="ID", help="with --store: only this one (scene facts, import or matching), by its id or the first characters of it")
     ls.add_argument("--readme", action="store_true", help="with --store: also write README.txt at the top of the store (a README of your own is kept)")
@@ -267,6 +295,7 @@ def parser() -> argparse.ArgumentParser:
     vs = sub.add_parser("versions", help="the dataset versions of a store that differ in their data, and what changed between two of them")
     _common(vs)
     vs.add_argument("--store", required=True)
+    _base_arg(vs)
     vs.add_argument("--changes", nargs="*", metavar="VERSION", help="what changed between two versions, the older one first (ids or their first characters; "
                     "none named: the two newest that differ)")
 
@@ -277,11 +306,13 @@ def parser() -> argparse.ArgumentParser:
     v = sub.add_parser("validate", help="check a store")
     _common(v)
     v.add_argument("--store", required=True)
+    _base_arg(v)
     v.add_argument("--version", help="dataset version id (default: the newest)")
 
     w = sub.add_parser("views", help="write the view definitions of a dataset version (DuckDB or Spark SQL)")
     _common(w)
     w.add_argument("--store", required=True)
+    _base_arg(w)
     w.add_argument("--dialect", choices=("duckdb", "spark"), default="duckdb")
     w.add_argument("--version", help="dataset version id (default: the newest)")
     w.add_argument("--per-recording", dest="per_recording", action="store_true", help="read the original per-recording files even when a compact copy exists")
@@ -312,11 +343,16 @@ def _dispatch(a: argparse.Namespace) -> Result:
         overrides.append(f"build.workers={n}")
     cfg = {"profile": getattr(a, "profile", None), "config_file": getattr(a, "config_file", None), "overrides": overrides,
            "plugins": a.plugins}
+    base = {"base": getattr(a, "base", None)}
+    if a.command == "link":
+        return app.link(store=a.store, dataset_version=a.dataset_version, **base)
+    if a.command == "take-run":
+        return app.take_run(from_store=a.from_store, run=a.run, store=a.store, **base)
     if a.command == "doctor":
         return app.doctor(reader=a.reader, data=a.data, recordings=a.recordings, **cfg)
     if a.command == "export":
         return app.export(store=a.store, out=a.out, run=a.run, distance=a.distance, filters_dirs=a.filters_dirs, version=a.version,
-                          sensor_set=a.sensor_set)
+                          sensor_set=a.sensor_set, **base)
     if a.command == "build":
         def progress(e: dict[str, Any]) -> None:
             if a.progress:
@@ -332,47 +368,47 @@ def _dispatch(a: argparse.Namespace) -> Result:
         return app.add_run(store=a.store, reader=a.reader, data=a.data, reader_options=a.reader_options, limits=a.limits, run_name=a.run_name,
                            model_family=a.model_family, config_name=a.config_name, checkpoint_sha256=a.checkpoint_sha256,
                            change_note=a.change_note, append=a.append, plugins=a.plugins,
-                           recordings_file=a.recordings_file)
+                           recordings_file=a.recordings_file, **base)
     if a.command == "match":
         return app.match(store=a.store, run=a.run, dataset_version=a.dataset_version, rules_file=a.rules_file, rules=a.rules, matcher=a.matcher,
-                         link_max_offset_ms=a.link_max_offset_ms, path_score_min=a.path_score_min, workers=a.workers, plugins=a.plugins)
+                         link_max_offset_ms=a.link_max_offset_ms, path_score_min=a.path_score_min, workers=a.workers, plugins=a.plugins, **base)
     if a.command == "metrics":
         return app.metrics(store=a.store, names=a.names, where=a.where, files=a.files, filters_dirs=a.filters_dirs, runs=a.runs, score=a.score,
                            distance=a.distance, any_class=a.any_class, by=a.by, relax=a.relax, list_kind=a.list_kind, timeout_s=a.timeout,
-                           sensor_set=a.sensor_set)
+                           sensor_set=a.sensor_set, **base)
     if a.command == "weakspots":
         return app.weakspots(store=a.store, runs=a.runs, kind=a.kind, top=a.top, min_labels=a.min_labels, min_recordings=a.min_recordings, score=a.score,
-                             distance=a.distance, label_kind=a.label_kind, bands_file=a.bands_file, sensor_set=a.sensor_set)
+                             distance=a.distance, label_kind=a.label_kind, bands_file=a.bands_file, sensor_set=a.sensor_set, **base)
     if a.command == "why":
         return app.why(store=a.store, names=a.names, where=a.where, files=a.files, filters_dirs=a.filters_dirs, runs=a.runs, kind=a.kind, score=a.score,
                        distance=a.distance, label_kind=a.label_kind, limits_file=a.limits_file, list_id=a.list_id, by_class=a.by_class,
-                       slices_file=a.slices_file, sensor_set=a.sensor_set)
+                       slices_file=a.slices_file, sensor_set=a.sensor_set, **base)
     if a.command == "report":
         return app.report(store=a.store, run=a.run, baseline=a.baseline, out=a.out, no_file=a.no_file, weakspots_file=a.weakspots_file, why_file=a.why_file,
-                          top=a.top, sensor_set=a.sensor_set, timeout_s=a.timeout)
+                          top=a.top, sensor_set=a.sensor_set, timeout_s=a.timeout, **base)
     if a.command == "trial":
         return app.trial(reader=a.reader, data=a.data, work=a.work, n_recordings=a.n_recordings, predictions=a.predictions,
                          prediction_reader=a.prediction_reader, limits=a.limits, filters=a.filters, workers=a.workers,
                          skip_doctor_fail=a.skip_doctor_fail, only=a.only, **cfg)
     if a.command == "ask":
         return app.ask(store=a.store, question=a.question, match_sets=a.match_sets, rule=a.rule, operating_point=a.operating_point,
-                       bands=a.bands, draws=a.draws, seed=a.seed, save=a.save, sensor_set=a.sensor_set)
+                       bands=a.bands, draws=a.draws, seed=a.seed, save=a.save, sensor_set=a.sensor_set, **base)
     if a.command == "compact":
         return app.compact(store=a.store, version=a.version, target_mb=a.target_mb, force=a.force)
     if a.command == "sets":
         return app.sensor_sets(action=a.sets_action, store=a.store, name=getattr(a, "name", None), run=getattr(a, "run", None),
-                        set_name=getattr(a, "set_name", None), from_name=getattr(a, "from_name", None), new_name=getattr(a, "new_name", None))
+                        set_name=getattr(a, "set_name", None), from_name=getattr(a, "from_name", None), new_name=getattr(a, "new_name", None), **base)
     if a.command == "list":
-        return app.list_contents(store=a.store, version=a.version, item=a.item, readme=a.readme, plugins=a.plugins)
+        return app.list_contents(store=a.store, version=a.version, item=a.item, readme=a.readme, plugins=a.plugins, **base)
     if a.command == "versions":
-        return app.versions(store=a.store, compare=a.changes)
+        return app.versions(store=a.store, compare=a.changes, **base)
     if a.command == "schema":
         return app.schema(table=a.table, plugins=a.plugins)
     if a.command == "validate":
-        return app.validate(store=a.store, version=a.version, plugins=a.plugins)
+        return app.validate(store=a.store, version=a.version, plugins=a.plugins, **base)
     if a.command == "views":
         return app.views(store=a.store, dialect=a.dialect, version=a.version, per_recording=a.per_recording, sensor_set=a.sensor_set,
-                         run=a.run, recording=a.recording)
+                         run=a.run, recording=a.recording, **base)
     if a.command == "gc":
         return app.gc(store=a.store, dry_run=a.dry_run, drop_compact=a.drop_compact)
     if a.command == "capabilities":
@@ -404,8 +440,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return int(exc.code) if isinstance(exc.code, int) else EXIT_USAGE
     if args.command == "metrics" and args.filters_list:
         return _filters_list(args)
-    res = _dispatch(args)
-    if args.result_file:
+    refused = app.refuse_result_file(args.command, args.result_file, store=getattr(args, "store", None), base=getattr(args, "base", None)) if args.result_file else None
+    res = refused or _dispatch(args)
+    if args.result_file and refused is None:
         Path(args.result_file).write_text(json.dumps(_envelope(res), sort_keys=True), encoding="utf-8")
     if args.json:
         print(json.dumps(_envelope(res), sort_keys=True))

@@ -33,6 +33,7 @@ from sensor_state.metrics.label_kind import kind_in_use
 from sensor_state.metrics.rows import Run, open_run, outside_shared, pick_set
 from sensor_state.metrics.weakspots import _pairs
 from sensor_state.sets import BORDER_TEXT
+from sensor_state.store.location import Location
 
 SCHEMA_VERSION = "1"
 KINDS = ("misses", "false", "both")
@@ -137,7 +138,7 @@ def _run_info(r: Run) -> dict[str, Any]:
             "lowest_stored_score": r.lowest_stored, "recordings": len(r.recordings())}
 
 
-def compute(store: str, *, names: Sequence[str] = (), where: Sequence[str] = (), files: Sequence[str] = (), filters_dirs: Sequence[str] = (),
+def compute(store: str | Location, *, names: Sequence[str] = (), where: Sequence[str] = (), files: Sequence[str] = (), filters_dirs: Sequence[str] = (),
             runs: Sequence[str] = (), kind: str = "both", score: float | None = None, distance: float = 2.0, label_kind: str | None = None,
             limits_file: str | None = None, list_id: str | None = None, list_limit: int = 200, opened: Sequence[Run] | None = None,
             by_class: bool = False, slices_file: str | None = None, slices: Sequence[tuple[str, str]] = (),
@@ -172,7 +173,7 @@ def compute(store: str, *, names: Sequence[str] = (), where: Sequence[str] = (),
     for r in opened:
         if score is not None and score < r.lowest_stored - 1e-12:
             raise UsageError(f"--score {score:g} is below the lowest score the run stored ({r.lowest_stored:g}): boxes under it were never saved")
-    messages: list[dict[str, str]] = []
+    messages: list[dict[str, str]] = [{"level": "note", "text": opened[0].version_note}] if opened[0].version_note else []
     first = opened[0]
     picked = pick_set(opened, sensor_set)
     for r in opened:
@@ -241,7 +242,7 @@ def compute(store: str, *, names: Sequence[str] = (), where: Sequence[str] = (),
     if want_false and not wc.have_box_points(first):
         messages.append({"level": "note", "text": "the points inside predicted boxes are not stored (needs points in the box): false boxes that no check explains stay "
                                                   "\"cannot be said\", and \"on something real without a label\" is not told yet"})
-    out: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "kind": "why", "store": store, "runs": [_run_info(r) for r in opened],
+    out: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "kind": "why", "store": str(store), "runs": [_run_info(r) for r in opened],
                            "selection": {"kind": sel.CONDITION, "parts": [p.describe() for p in parts]},
                            "settings": {"score": score, "distance_m": distance, "label_kind": chosen, "kind": kind, "limits": limits,
                                         "classes": {k: dict(v) for k, v in classes.items()}},

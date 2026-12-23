@@ -8,8 +8,12 @@ get. Nothing is visible until the manifest and the catalog entry are written, la
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
+import os
 import re
+import secrets
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -101,7 +105,7 @@ def _group_entry(src: Mapping[str, Any], recs: dict[str, Any], failed: set[str])
             "recordings": dict(sorted(recs.items()))}
 
 
-class _Objects:
+class Objects:
     """The size of every file in ``objects/`` of one store from ONE listing (not one call per object: with 10^5 recordings
     that is the difference between seconds and hours on object storage)."""
 
@@ -117,30 +121,47 @@ class _Objects:
         return self.sizes.get(name) == size and f"{name.rsplit('.', 1)[0]}.json" in self.sizes
 
 
-def _copy_object(src: Location, dst: Location, f: Mapping[str, Any], here: _Objects) -> bool:
-    """Copy the data file of one object and then its small file; the hash is checked while copying. True when copied."""
-    rel = safe_rel(f["file"])
-    meta_rel = rel.rsplit(".", 1)[0] + ".json"
-    if here.finished(rel, f["bytes"]):
-        return False
-    import hashlib
-
+def _copy(src: Location, rel: str, dst: Location, out: str) -> str:
+    """Copy one file and return the sha256 of what was read."""
     h = hashlib.sha256()
-    dst.fs.create_dir(dst.path("objects"), recursive=True)
-    out = dst.path(rel)
     with src.fs.open_input_stream(src.path(rel)) as source, dst.fs.open_output_stream(out) as sink:
         while block := source.read(1 << 20):
             h.update(block)
             sink.write(block)
-    if h.hexdigest() != f["sha256"]:
-        dst.fs.delete_file(out)
-        raise UsageError(f"cannot combine: the file {rel} of the other store differs from its manifest (damaged); "
-                         "nothing was added. Build that version again, then combine.")
+    return h.hexdigest()
+
+
+def copy_object(src: Location, dst: Location, f: Mapping[str, Any], here: Objects, *,
+                refusal: str = "cannot combine: the file {file} of the other store differs from its manifest (damaged); "
+                               "nothing was added. Build that version again, then combine.") -> bool:
+    """Copy the data file of one object and then its small file. True when copied. The file gets its name only after its hash was checked, so a
+    damaged source never touches a file that is there. ``refusal``: the text of the error for a damaged file."""
+    rel = safe_rel(f["file"])
+    meta_rel = rel.rsplit(".", 1)[0] + ".json"
+    if here.finished(rel, f["bytes"]):
+        return False
+    dst.fs.create_dir(dst.path("objects"), recursive=True)
+    out = dst.path(rel)
+    if dst.is_local:
+        tmp = f"{out}.{secrets.token_hex(4)}.partial"  # a name of its own: another process may copy the same file now
+        try:
+            if _copy(src, rel, dst, tmp) != f["sha256"]:
+                raise UsageError(refusal.format(file=rel))
+            try:
+                os.replace(tmp, out)
+            except OSError:  # Windows: another process has the file open or puts it there now; the same content is as good
+                if not dst.is_file(out) or dst.sha256(out) != f["sha256"]:
+                    raise
+        finally:
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
+    elif src.sha256(src.path(rel)) != f["sha256"] or _copy(src, rel, dst, out) != f["sha256"]:  # object storage has no rename: checked before it is written
+        raise UsageError(refusal.format(file=rel))
     dst.put_small(dst.path(meta_rel), src.read_bytes(src.path(meta_rel)))  # last: only now is the object finished
     return True
 
 
-def _check_here(here: _Objects, f: Mapping[str, Any], vid: str) -> None:
+def _check_here(here: Objects, f: Mapping[str, Any], vid: str) -> None:
     rel = safe_rel(f["file"])
     if not here.finished(rel, f["bytes"]):
         raise UsageError(f"cannot combine: file {rel} of version {vid[:12]} is missing or damaged in this store; "
@@ -187,13 +208,13 @@ def combine(loc: Location, versions: Sequence[str], *, other: Location | None = 
     chosen, failed = _union(pairs, prefer)
     where = {v: p for v, _, p in ms}
     copied = 0
-    listing_here = _Objects(loc)
+    listing_here = Objects(loc)
     for recs in chosen.values():  # files first (the missing ones are copied), manifest and catalog last
         for vid, f in recs.values():
             if where[vid] is loc:
                 _check_here(listing_here, f, vid)
             else:
-                copied += _copy_object(where[vid], loc, f, listing_here)
+                copied += copy_object(where[vid], loc, f, listing_here)
     first = pairs[0][1]
     files = {g: _group_entry(first["files"][g], {r: f for r, (_, f) in recs.items()}, failed[g]) for g, recs in sorted(chosen.items())}
     skipped = set().union(*(set(m.get("skipped_recordings", [])) for _, m in pairs)) - set.intersection(

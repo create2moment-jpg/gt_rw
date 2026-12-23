@@ -1,7 +1,7 @@
 """sensor_state: facts about every labelled object (what was there, what each sensor could see).
 
 Python interface (same names, inputs and results as the command line, see ``docs/DESIGN.md``):
-``build``, ``add_run``, ``match``, ``ask``, ``combine``, ``compact``, ``doctor``, ``export``, ``list_contents``, ``schema``, ``sensor_sets``, ``validate``, ``show_config``, ``views``, ``gc``, ``capabilities``.
+``build``, ``add_run``, ``match``, ``ask``, ``combine``, ``compact``, ``doctor``, ``export``, ``link``, ``list_contents``, ``schema``, ``sensor_sets``, ``take_run``, ``validate``, ``show_config``, ``views``, ``gc``, ``capabilities``.
 Each returns a :class:`Result`; ``read_table`` returns one table of a dataset version.
 """
 
@@ -19,12 +19,14 @@ from sensor_state.app import (
     doctor,
     export,
     gc,
+    link,
     list_contents,
     match,
     read_table,
     schema,
     sensor_sets,
     show_config,
+    take_run,
     validate,
     versions,
     views,
@@ -54,12 +56,14 @@ __all__ = [
     "doctor",
     "export",
     "gc",
+    "link",
     "list_contents",
     "match",
     "read_table",
     "schema",
     "sensor_sets",
     "show_config",
+    "take_run",
     "validate",
     "versions",
     "views",

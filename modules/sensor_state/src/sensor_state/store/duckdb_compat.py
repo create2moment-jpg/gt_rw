@@ -15,11 +15,20 @@ on a DuckDB older than the one in the workspace**; the probes below are the real
 
 from __future__ import annotations
 
+import os
+import secrets
+import tempfile
 from typing import Any
 
 import duckdb
 
 from sensor_state.core.errors import UsageError
+
+
+def connect(**config: Any) -> duckdb.DuckDBPyConnection:
+    """A connection in memory. What does not fit goes to a new folder in the temp folder of the system (DuckDB makes it when needed and removes it
+    on close), not to the working folder, which can be a store. The lock of ``metrics`` lets a query into that folder, so it is never shared."""
+    return duckdb.connect(config={"temp_directory": os.path.join(tempfile.gettempdir(), f"duckdb_{os.getpid()}_{secrets.token_hex(4)}"), **config})
 
 
 def arrow_table(result: Any) -> Any:

@@ -18,7 +18,7 @@ from sensor_state.metrics.rows import Run, open_run, pick_set
 from sensor_state.questions import stats
 from sensor_state.report import shape
 from sensor_state.report.deadline import Deadline
-from sensor_state.store import catalog_entries, open_existing, read_unit
+from sensor_state.store import Location, catalog_entries, open_existing, read_unit
 
 DISTANCE_M = 2.0
 LEVEL = 0.95
@@ -75,7 +75,7 @@ def _model_name(run: Run) -> dict[str, Any]:
             "change_note": shape.clean(m.get("change_note")) or None, "checkpoint": str(m["checkpoint_sha256"])[:12] if m.get("checkpoint_sha256") else None}
 
 
-def _dataset(store: str, run: Run) -> dict[str, Any]:
+def _dataset(store: str | Location, run: Run) -> dict[str, Any]:
     unit = read_unit(open_existing(store), "dataset", run.dataset_version)
     man = unit[1] if unit else {}
     params = (man.get("reader") or {}).get("params") or (man.get("base") or {}).get("reader_params") or {}
@@ -96,7 +96,7 @@ def _sensor_set(d: Mapping[str, Any] | None) -> dict[str, Any] | None:
 
 
 # ---------------------------------------------------------------------------------------------------------------- the other model
-def _others(store: str, run: Run) -> tuple[list[str], int]:
+def _others(store: str | Location, run: Run) -> tuple[list[str], int]:
     """(newest match set of every other run family on the same dataset version, how many other families have a match set at all)."""
     loc = open_existing(store)
     family = {e["id"]: e.get("run_family_id") or e["id"] for e in catalog_entries(loc, "run")}
@@ -113,7 +113,7 @@ def _others(store: str, run: Run) -> tuple[list[str], int]:
     return list(same.values()), len(every)
 
 
-def _compare(store: str, run: Run, baseline: str | None, sensor_set: str | None, deadline: Deadline, page_point: Mapping[str, Any],
+def _compare(store: str | Location, run: Run, baseline: str | None, sensor_set: str | None, deadline: Deadline, page_point: Mapping[str, Any],
              notes: list[dict[str, str]], keys: list[str]) -> dict[str, Any] | None:
     if baseline is None or baseline == NONE:
         return None
@@ -153,7 +153,7 @@ def _compare(store: str, run: Run, baseline: str | None, sensor_set: str | None,
 
 
 # ---------------------------------------------------------------------------------------------------------------------- the page
-def collect(store: str, *, run: str | None = None, baseline: str | None = AUTO, sensor_set: str | None = None, weak: Mapping[str, Any] | None = None,
+def collect(store: str | Location, *, run: str | None = None, baseline: str | None = AUTO, sensor_set: str | None = None, weak: Mapping[str, Any] | None = None,
             why: Mapping[str, Any] | None = None, top: int = 5, timeout_s: float | None = TIMEOUT_S) -> tuple[dict[str, Any], list[Problem]]:
     """The data of the page about one run (schema ``report``, field ``data``) and the parts that could not be made.
 
@@ -172,7 +172,7 @@ def collect(store: str, *, run: str | None = None, baseline: str | None = AUTO, 
     if rule is None:
         raise UsageError(f"this match set has no rule with {DISTANCE_M:g} m: {engine.match_command(store, me)}")
     keys = me.recordings()
-    roots = (store, str(open_existing(store).root))
+    roots = (str(store), *open_existing(store).roots)
     problems: list[Problem] = []
     notes: list[dict[str, str]] = []
     covered = coverage(me, rule)  # before the limit: short, and needed for any page

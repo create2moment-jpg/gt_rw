@@ -40,7 +40,7 @@ from sensor_state.runtime.pool import Failure, WorkerPool
 from sensor_state.runtime.resources import auto_workers
 from sensor_state.store import open_existing, open_store, read_unit
 from sensor_state.store.formats import get_format
-from sensor_state.store.manifest import safe_rel
+from sensor_state.store.manifest import home, safe_rel
 
 MOTION_GROUP = "object_motion"  # label speed
 PATH_GROUP = path_facts.PATH_GROUP
@@ -58,6 +58,7 @@ class Job:
     plugins: tuple[str, ...]
     link_max_offset_ms: float
     path_score_min: float
+    base: str | None = None  # of a results folder: the caller's path of the base
 
 
 @dataclass
@@ -81,7 +82,7 @@ def _rule_from_doc(doc: Mapping[str, Any]) -> Rule:
 
 def make_setup(job: Job) -> Setup:
     registry.load(job.plugins)
-    loc = open_existing(job.location)
+    loc = open_existing(job.location, base=job.base)
     dataset = read_unit(loc, "dataset", job.dataset_version)[1]  # type: ignore[index]
     run = read_unit(loc, "run", job.run_id)[1]  # type: ignore[index]
     fmt = get_format(dataset.get("store", {}).get("format", "parquet"))
@@ -109,7 +110,7 @@ def _read(s: Setup, manifest: Mapping[str, Any], group: str, recording_key: str)
     if rec is None:
         return None
     fmt = get_format(manifest.get("store", {}).get("format", "parquet"))
-    return fmt.read(s.loc.fs, s.loc.path(safe_rel(rec["file"])))
+    return fmt.read(s.loc.fs, home(s.loc, manifest).path(safe_rel(rec["file"])))
 
 
 def _arr(t: pa.Table, name: str, dtype: Any = np.float64) -> np.ndarray:
@@ -381,8 +382,8 @@ def _work(job: Job, rec: str) -> Outcome:
 
 def run_match(location: str, *, run_id: str | None, dataset_version: str | None, rules: Mapping[str, Rule], matcher: str,
               plugins: Sequence[str] = (), link_max_offset_ms: float | None = None, path_score_min: float | None = None,
-              workers: int = 1) -> tuple[dict[str, Any], list[Problem]]:
-    loc = open_existing(location)
+              workers: int = 1, base: str | None = None) -> tuple[dict[str, Any], list[Problem]]:
+    loc = open_existing(location, base=base)
     run_unit = read_unit(loc, "run", run_id)
     dataset_unit = read_unit(loc, "dataset", dataset_version)
     if run_unit is None:
@@ -412,7 +413,7 @@ def run_match(location: str, *, run_id: str | None, dataset_version: str | None,
     # alarms, any selection by lane). A higher --path-score-min saves time and is written into the match set.
     pmin = float(path_score_min if path_score_min is not None else score_min)
     job = Job(location, did, rid, tuple({**r.fingerprint_doc(), "strategy": r.strategy} for r in resolved.values()), matcher_name,
-              tuple(plugins), link_ms, pmin)
+              tuple(plugins), link_ms, pmin, base)
     s = make_setup(job)
     sid = match_set_id(rid, did, s.base_doc)
     if s.store.catalog_has("match", sid):

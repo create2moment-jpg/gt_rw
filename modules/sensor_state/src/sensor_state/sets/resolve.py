@@ -4,12 +4,13 @@ the run nor its id (DR-08)."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
 from sensor_state.core.errors import UsageError
-from sensor_state.sets.files import LoadedSet, load_set
-from sensor_state.sets.model import SensorSet
+from sensor_state.sets.files import LoadedSet, check_same_set, load_set, put_set_file, read_set_file
+from sensor_state.sets.model import SensorSet, SetError
 from sensor_state.store.location import Location
 from sensor_state.store.manifest import append_catalog, catalog_entries, check_layout, read_json
 
@@ -129,3 +130,38 @@ def assign(loc: Location, run: str, set_name: str) -> dict[str, Any]:
     loaded: LoadedSet = load_set(set_name, loc)
     return append_catalog(loc, ASSIGN_KIND, run_id, {"run_id": run_id, "set": loaded.set.name, "set_fingerprint": loaded.set.fingerprint,
                                                      "set_origin": loaded.origin})
+
+
+def take_assignment(src: Location, dst: Location, run_id: str) -> Callable[[], bool]:
+    """Give ``dst`` the set that is assigned to the run in ``src`` (also one taken over from an earlier run), with the file of the store's own
+    set. Now it is only checked: a set that cannot be read, or another set of the same name in ``dst``, is refused. The returned function writes, and
+    says whether it wrote. An assignment that ``dst`` has already stays."""
+    found = assignment_of(src, run_id)
+    if found is None or latest_assignment(dst, run_id) is not None:
+        return lambda: False
+    given = {k: found[1].get(k) for k in ("set", "set_fingerprint", "set_origin")}
+    name = str(found[1].get("set"))
+    data = read_set_file(src, name) if load_set(name, src).origin == "store" else None
+    if data is not None:
+        check_same_set(dst, name, data, run_id)
+
+    def put() -> bool:
+        if data is not None:
+            put_set_file(dst, name, data)
+        append_catalog(dst, ASSIGN_KIND, run_id, {"run_id": run_id, **given})
+        return True
+
+    return put
+
+
+def assigned_set(loc: Location, run_id: str) -> dict[str, Any] | None:
+    """The assigned set that this store really uses for the run; None: none was assigned."""
+    found = assignment_of(loc, run_id)
+    if found is None:
+        return None
+    name = str(found[1].get("set"))
+    try:
+        loaded = load_set(name, loc)
+    except SetError as exc:
+        return {"set": name, "fingerprint": None, "origin": None, "problem": str(exc)}
+    return {"set": name, "fingerprint": loaded.set.fingerprint, "origin": loaded.origin}

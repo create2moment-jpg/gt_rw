@@ -12,7 +12,7 @@ import os
 import re
 import secrets
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pyarrow.fs as pafs
@@ -35,6 +35,21 @@ class Location:
     fs: pafs.FileSystem
     root: str  # path of the store inside ``fs``
     redacted: str  # what may be shown and stored: no user info, no query string
+    links: tuple[Location, ...] = ()  # a results folder: the base that has its dataset versions (store/link.py); only read
+    pinned: str | None = None  # with links: the dataset version of the base this folder works on
+
+    def __str__(self) -> str:
+        return self.redacted
+
+    @property
+    def own(self) -> Location:
+        """This folder alone, without what it is linked to: what is written or deleted goes here."""
+        return replace(self, links=(), pinned=None) if self.links else self
+
+    @property
+    def roots(self) -> tuple[str, ...]:
+        """Every folder a reader of this location needs."""
+        return (self.root, *(x.root for x in self.links))
 
     @property
     def is_local(self) -> bool:

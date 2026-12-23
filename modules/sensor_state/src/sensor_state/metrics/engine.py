@@ -23,7 +23,7 @@ from sensor_state.metrics import selection as sel
 from sensor_state.metrics.rows import Run, band_names, has_match_set, open_facts, open_run, outside_shared, pick_set
 from sensor_state.questions import ask, stats
 from sensor_state.sets import describe
-from sensor_state.store import catalog_entries, open_existing
+from sensor_state.store import Location, catalog_entries, newest_match, open_existing
 
 SCHEMA_VERSION = "1"
 LIST_KINDS = ("misses", "false", "hits", "edge")
@@ -32,17 +32,18 @@ HIGHER_IS_BETTER = {"recall": True, "precision": True, "f1": True, "fp": False, 
 
 
 # ----------------------------------------------------------------------------------------------------------------- run names
-def resolve_match_set(store: str, text: str | None) -> str | None:
-    """A match set id from a run name, a run id, a match set id, or the start of an id. None: the newest match set.
+def resolve_match_set(store: str | Location, text: str | None) -> str | None:
+    """A match set id from a run name, a run id, a match set id, or the start of an id; of a run :func:`newest_match`. None: the newest match set.
     A name that fits several runs is refused with the list."""
     if text is None:
         return None
     loc = open_existing(store)
     matches = catalog_entries(loc, "match")
     runs = {e["id"]: e for e in catalog_entries(loc, "run")}
-    exact = [m for m in matches if text in (m["id"], m["run_id"])]
-    if exact:
-        return exact[-1]["id"]
+    if any(m["id"] == text for m in matches):
+        return text
+    if (exact := newest_match(loc, {text})) is not None:
+        return exact
     named = {rid for rid, e in runs.items() if e.get("run_name") == text}
     if len(named) > 1:
         listing = "; ".join(f"{rid[:12]} ({str(runs[rid].get('created_utc', ''))[:19]})" for rid in sorted(named))
@@ -50,9 +51,8 @@ def resolve_match_set(store: str, text: str | None) -> str | None:
     ids = named or {rid for rid in runs if rid.startswith(text)}
     by_match = {m["id"] for m in matches if m["id"].startswith(text)}
     if len(ids) == 1:
-        found = [m for m in matches if m["run_id"] in ids]
-        if found:
-            return found[-1]["id"]
+        if (found := newest_match(loc, ids)) is not None:
+            return found
         raise UsageError(f"run '{text}' has no match set yet: use match first")
     if len(by_match) == 1:
         return next(iter(by_match))
@@ -63,10 +63,11 @@ def resolve_match_set(store: str, text: str | None) -> str | None:
 
 
 # --------------------------------------------------------------------------------------------------------------------- helpers
-def match_command(store: str, run: Run) -> str:
+def match_command(store: str | Location, run: Run) -> str:
     """The ``match`` command that repairs a match set: the packaged rules (they have 0.5, 1, 2 and 4 m) and path facts for every
     stored box. With a rule file of your own, add ``--rules FILE``."""
-    return f"sensor-state match --store {store} --run {run.run_id} --path-score-min {run.lowest_stored:g}"
+    base = f" --base {store.links[0].root}" if isinstance(store, Location) and store.links else ""  # opened with a base the caller named
+    return f"sensor-state match --store {store}{base} --run {run.run_id} --path-score-min {run.lowest_stored:g}"
 
 
 def _plain(v: Any) -> Any:
@@ -139,7 +140,7 @@ def _groups(rows: nb.Rows, box_defined: bool, interval: Callable[[nb.Rows], dict
     return sorted(out, key=lambda x: (-x["labels"], x["group"]))
 
 
-def _ap_block(store: str, run: Run, per_distance: Mapping[float, nb.Rows], *, any_class: bool, uses_path: bool, with_ap: bool = True) -> dict[str, Any]:
+def _ap_block(store: str | Location, run: Run, per_distance: Mapping[float, nb.Rows], *, any_class: bool, uses_path: bool, with_ap: bool = True) -> dict[str, Any]:
     low = run.lowest_stored
     base: dict[str, Any] = {"available": False, "reason": "", "scores_from": low, "hint": ""}
     if not with_ap:
@@ -172,7 +173,7 @@ def _empty_reason(scene_status: Sequence[Mapping[str, Any]]) -> str:
                                     for s in scene_status)
 
 
-def _answers(store: str, run: Run, per_distance: Mapping[float, nb.Rows], recs: Sequence[str], *, args: Mapping[str, Any],
+def _answers(store: str | Location, run: Run, per_distance: Mapping[float, nb.Rows], recs: Sequence[str], *, args: Mapping[str, Any],
              frames_by_kind: Mapping[Any, int], scene_status: Sequence[Mapping[str, Any]], messages: list[dict[str, str]]) -> list[dict[str, Any]]:
     """One answer per label kind (manual and automatic labels are never mixed in one number)."""
     main = per_distance[args["distance"]]
@@ -336,7 +337,7 @@ def _kinds(rows: nb.Rows) -> list[str | None]:
     return list(kinds) if len(kinds) > 1 else [None]
 
 
-def _relax(store: str, run: Run, per_distance: Mapping[float, nb.Rows], box_defined: bool) -> dict[str, Any]:
+def _relax(store: str | Location, run: Run, per_distance: Mapping[float, nb.Rows], box_defined: bool) -> dict[str, Any]:
     """One table per label kind (manual and automatic labels are never mixed in one number)."""
     missing = [d for d in nb.AP_DISTANCES if d not in per_distance]
     tables = []
@@ -359,7 +360,7 @@ def _relax(store: str, run: Run, per_distance: Mapping[float, nb.Rows], box_defi
 DEFAULT_TIMEOUT_S = 300.0
 
 
-def compute(store: str, *args: Any, timeout_s: float | None = DEFAULT_TIMEOUT_S, **kw: Any) -> dict[str, Any]:
+def compute(store: str | Location, *args: Any, timeout_s: float | None = DEFAULT_TIMEOUT_S, **kw: Any) -> dict[str, Any]:
     """:func:`_compute` with a time limit: after ``timeout_s`` seconds (None or 0: no limit) the running DuckDB queries are interrupted
     and a usage error says so (a query that runs long is mostly a selection that is too wide or a very large store)."""
     if not timeout_s or timeout_s <= 0:
@@ -397,7 +398,7 @@ def _parts(names: Sequence[str], where: Sequence[str], files: Sequence[str | Pat
     return parts + [sel.from_where(w) for w in where]
 
 
-def _facts_select(store: str, parts: Sequence[sel.Selection], select_limit: int, sensor_set: str | None) -> dict[str, Any]:
+def _facts_select(store: str | Location, parts: Sequence[sel.Selection], select_limit: int, sensor_set: str | None) -> dict[str, Any]:
     """A complete SELECT on a store WITHOUT a run: it reads ``label_v`` / ``frame_v`` (facts and scene); ``match_v`` and ``box_v`` do not exist."""
     facts = open_facts(store, sensor_set=sensor_set)
     text = parts[0].text
@@ -405,10 +406,11 @@ def _facts_select(store: str, parts: Sequence[sel.Selection], select_limit: int,
         raise UsageError("this query reads matches or boxes of a run, and the store has none: add a run and match it first "
                          "(python -m sensor_state add-run / match); queries on facts alone (label_v, frame_v, recording) run without")
     table = {**sel.run_select(facts.con, text, select_limit, facts.sensor), "title": parts[0].title, "purpose": parts[0].purpose, "read": parts[0].read}
-    return _plain({"schema_version": SCHEMA_VERSION, "kind": "table", "store": store, "runs": [],
+    return _plain({"schema_version": SCHEMA_VERSION, "kind": "table", "store": str(store), "runs": [],
                    "selection": {"kind": sel.SELECT, "parts": [p.describe() for p in parts]}, "table": table,
                    "sensor_set": describe([facts.sensor], facts.sensor.current),
-                   "messages": [{"level": "note", "text": "this store has no run: the SELECT ran on the facts only (label_v, frame_v)"}]})
+                   "messages": [{"level": "note", "text": "this store has no run: the SELECT ran on the facts only (label_v, frame_v)"},
+                                *({"level": "note", "text": n} for n in facts.notes)]})
 
 
 def _create_match_v(run: Run, rule: str, limit: float | None, cut: float) -> None:
@@ -450,7 +452,7 @@ def _run_messages(r: Run, two: bool, messages: list[dict[str, str]]) -> None:
         _msg(messages, "note", n_)
 
 
-def _compute(store: str, *, names: Sequence[str] = (), where: Sequence[str] = (), files: Sequence[str | Path] = (),
+def _compute(store: str | Location, *, names: Sequence[str] = (), where: Sequence[str] = (), files: Sequence[str | Path] = (),
             filters_dirs: Sequence[str | Path] = (), runs: Sequence[str] = (), score: float | None = None, distance: float = 2.0,
             any_class: bool = False, by: str | None = None, relax: bool = False, list_kind: str | None = None, list_limit: int = 200,
             bands: Sequence[float] = ask.DEFAULT_BANDS, draws: int = stats.DRAWS, seed: int = stats.SEED, select_limit: int = 1000,
@@ -498,7 +500,7 @@ def _compute(store: str, *, names: Sequence[str] = (), where: Sequence[str] = ()
     first = opened[0]
     for r in opened:
         _run_messages(r, len(opened) == 2, messages)
-    result: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "kind": "table" if complete else "metrics", "store": store,
+    result: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "kind": "table" if complete else "metrics", "store": str(store),
                               "runs": [_run_info(r) for r in opened],
                               "selection": {"kind": sel.SELECT if complete else sel.CONDITION, "parts": [p.describe() for p in parts]}}
     for r in opened:
