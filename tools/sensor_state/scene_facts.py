@@ -181,11 +181,17 @@ def report(n: ov.Night, mode: str, hashes: list[str], doc: dict[str, Any] | None
     done = 0 if doc is None else len(hashes) - len(skipped)
     lines = [f"sequences done: {done} of {len(hashes)}"]
     if skipped or problems or doc is None:
-        lines.append(f"failed: {len(skipped)} sequence(s)" + ("" if doc is not None else "; the build did not answer: " + log_tail(n, "build")))
-        for p in problems[:10]:
+        notes = [p for p in problems if p.get("code") in ov.NOTES]  # said about sequences that are in the store
+        real = [p for p in problems if p.get("code") not in ov.NOTES]
+        lines.append((f"failed: {len(skipped)} sequence(s)" if skipped or real or doc is None else "failed: none")
+                     + ("" if doc is not None else "; the build did not answer: " + log_tail(n, "build")))
+        for p in real[:10]:
             lines.append(f"  {p.get('where') or p.get('code', '')}: {p.get('text', '')}")
-        if len(problems) > 10:
-            lines.append(f"  and {len(problems) - 10} more (see {n.work / 'logs' / 'build.log'})")
+        if len(real) > 10:
+            lines.append(f"  and {len(real) - 10} more (see {n.work / 'logs' / 'build.log'})")
+        for code, text in ov.NOTES.items():
+            if n_seq := sum(1 for p in notes if p.get("code") == code):
+                lines.append(f"note: in {n_seq} sequence(s) {text} (nothing to do; details in {n.work / 'logs' / 'build.log'})")
         if failed_groups:
             lines.append(f"  groups with missing sequences: {', '.join(failed_groups)}")
     else:
@@ -204,7 +210,8 @@ def report(n: ov.Night, mode: str, hashes: list[str], doc: dict[str, Any] | None
     if done:
         (n.work / "measure.json").write_text(json.dumps({"seconds_per_sequence": round(seconds / done, 2), "mb_per_sequence": round(size / 1e6 / done, 2)}),
                                              encoding="utf-8")
-    ok = doc is not None and not skipped and rc == 0 and rows["object"] > 0
+    real = [p for p in problems if p.get("code") not in ov.NOTES]
+    ok = doc is not None and not skipped and not real and rc in (0, 1) and rows["object"] > 0  # 1 = the build has something to say; a note is no failure
     if mode == "try":
         lines.append("next: look at the numbers above; if they are fine, run again with the mode 'build' (all sequences, into the result folder without _rehearsal).")
     elif ok:

@@ -253,7 +253,8 @@ export function indexFacts(doc) {
 const SAME_PLACE_M = 0.05;
 
 /**
- * Which stored row belongs to which box of a frame: by the original track number, else by the same centre.
+ * Which stored row belongs to which box of a frame: by the original track number, else by the same centre (also when several boxes of a frame
+ * carry one track number: the store keeps the number for the first of them only).
  * @param {any[]} gts boxes of the frame @param {Row[]} rows stored rows of the frame
  * @returns {{rowOf: Map<number, Row>, gtOf: Map<string, number>}} box id -> row, object key -> box id
  */
@@ -264,8 +265,9 @@ export function pairRows(gts, rows) {
   const gtOf = new Map();
   const byTrack = new Map(rows.filter((r) => r.track_id !== null && r.track_id !== undefined).map((r) => [String(r.track_id), r]));
   for (const g of gts) {
+    const here = (/** @type {Row} */ x) => Number.isFinite(x.x_m) && Math.hypot(x.x_m - g.center[0], x.y_m - g.center[1]) < SAME_PLACE_M;
     let r = g.source_track_id !== null && g.source_track_id !== undefined ? byTrack.get(String(g.source_track_id)) : undefined;
-    if (!r) r = rows.find((x) => !gtOf.has(x.object_key) && Number.isFinite(x.x_m) && Math.hypot(x.x_m - g.center[0], x.y_m - g.center[1]) < SAME_PLACE_M);
+    if (!r || gtOf.has(r.object_key) || !here(r)) r = rows.find((x) => !gtOf.has(x.object_key) && here(x)) || r;
     if (r && !gtOf.has(r.object_key)) { rowOf.set(g.id, r); gtOf.set(r.object_key, g.id); }
   }
   return { rowOf, gtOf };

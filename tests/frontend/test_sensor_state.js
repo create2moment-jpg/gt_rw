@@ -219,6 +219,12 @@ export async function register(base) {
       const p = M.pairRows(gts, facts.byFrame.get(0));
       expect([p.rowOf.get(7).object_key, p.rowOf.get(8).object_key, p.rowOf.has(9), p.gtOf.get('b0')].join()).toBe('a0,b0,false,8');
     });
+    it('boxes that carry one track number each meet the row at their own place', () => {
+      const f = M.indexFacts({ columns: ['object_key', 'frame_index', 'track_id', 'x_m', 'y_m'], rows: [['a', 0, '3', 5, 0], ['a2', 0, '3#2', 9, 0], ['ign', 0, '3', 20, 0]] });
+      const gts = [{ id: 1, source_track_id: '3', center: [9, 0, 1] }, { id: 2, source_track_id: '3', center: [5, 0, 1] }, { id: 3, source_track_id: null, center: [20, 0, 1] }];
+      const p = M.pairRows(gts, f.byFrame.get(0));
+      expect([1, 2, 3].map((i) => p.rowOf.get(i).object_key).join()).toBe('a2,a,ign');
+    });
     it('the extension of the path is separate from the path, short, follows the curve, and is absent for older stores', () => {
       const E = { min_m: 12, max_m: 60, time_s: 1.5, turn_deg: 10, path_min_m: 2 };
       const line = [0, 1, 2].map((i) => ({ ego_x_m: i * 5, ego_y_m: 0, ego_yaw_deg: 0, frame_time_ns: i * 5e8 }));       // 10 m/s: 15 m

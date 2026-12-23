@@ -159,3 +159,21 @@ def test_the_form_names_of_the_splits_become_the_evaluators(monkeypatch):
         monkeypatch.setenv("NIGHT_SPLIT", form)
         s = ov.settings_from_env(False)
         assert (s.split, s.reader_split) == (usage, folder)
+
+
+def test_a_note_about_labels_is_not_a_failure_and_a_failed_sequence_is(tmp_path, capsys):
+    load("overnight")
+    sf = load("scene_facts")
+    s = sf.ov.Settings()
+    s.store, s.work = str(tmp_path / "store"), str(tmp_path / "work")
+    folder = tmp_path / "store" / "datasets" / "x"
+    folder.mkdir(parents=True)
+    doc = {"files": {"object": {"rows": 7}, "frame": {"rows": 2}}, "skipped_recordings": []}
+    (folder / "manifest.json").write_text(json.dumps(doc), encoding="utf-8")
+    note = {"code": "LABEL_ID_SHARED", "where": "recording a", "text": "2 label(s) ..."}
+    assert sf.report(sf.ov.Night(s), "build", ["a", "b"], {"problems": [note]}, 1, 1.0) == 0
+    out = capsys.readouterr().out
+    assert "failed: none" in out and "note: in 1 sequence(s) some labels share an id" in out and "SCENE_FACTS_USE" in out
+    bad = {"code": "GROUP_FAILED", "where": "recording b, object", "text": "ValueError"}
+    assert sf.report(sf.ov.Night(s), "build", ["a", "b"], {"problems": [note, bad]}, 1, 1.0) == 1
+    assert "recording b, object: ValueError" in capsys.readouterr().out

@@ -31,6 +31,9 @@ from typing import Any
 WS = Path(__file__).resolve().parents[2]
 SS_SRC = WS / "modules" / "sensor_state" / "src"
 LOOMY_SRC = WS / "modules" / "sensor_state_loomy" / "src"
+# what the reader left out or changed, per sequence: the sequence is complete, so these are not failures
+NOTES = {"LABELS_LEFT_OUT": "some labels have no position or size and were left out", "LABEL_SIZE_RAISED": "some labels have a side of almost zero, which was set to the minimum",
+         "LABEL_TWICE": "some labels are there twice, exactly alike, and count once", "LABEL_ID_SHARED": "some labels share an id; both are kept"}
 DEFAULT_LABELS = "label_dyo_ground_truth"  # the reader's default label stream (sensor_state_loomy.Params.label_stream)
 HASH = re.compile(r"^[0-9a-f]{64}$")
 SEQ_HASH = re.compile(r"^([0-9a-f]{64})(?:_.*)?$", re.IGNORECASE)
@@ -742,6 +745,12 @@ def build_facts(n: Night, hashes: list[str], workers: str) -> int:
     args = facts_build_args(s, rec, workers)
     rc, doc = n.ss("build", args)
     warn_if_no_camera(n)
+    problems = [p for p in (doc or {}).get("problems", []) if isinstance(p, dict)]
+    if rc == 1 and problems and all(p.get("code") in NOTES for p in problems):
+        for code, text in NOTES.items():
+            if k := sum(1 for p in problems if p.get("code") == code):
+                n.say(f"note: in {k} recording(s) {text} (nothing to do)")
+        return 0
     return rc if doc is not None or rc else 1
 
 
