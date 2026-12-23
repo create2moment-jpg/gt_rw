@@ -196,7 +196,7 @@ supplier names (skipped when `tools/dev/supplier_scan.py` is not found above the
   The geometry is one pure function, `facts/_path.py: path_facts`, which predicted boxes use as well.
 * **History** (`object_history`): track age and gap, `seen_by` from the point counts of `object_radar` and `object_lidar` (not counted again; a missing sensor
   makes `seen_by` unknown), and `camera_again(_s)`, `camera_gap_s`: the camera sees the object again after traffic hid it (`hidden_by_traffic_share` of
-  `object_visibility`; hidden at 0.8, seen at 0.5; frames outside the image change nothing). The fact has no minimum gap: filter `camera_gap_s`. The first label of a track has no gap (empty: does not apply).
+  `object_visibility`; hidden at 0.8, seen at 0.5; frames outside the image change nothing; under a sensor set: for the cameras of the set). The fact has no minimum gap: filter `camera_gap_s`. The first label of a track has no gap (empty: does not apply).
 * **Cameras** (`object_camera`): the box is projected into every camera that has calibration (`Calibration.cameras`, an optional field: image
   size, focal lengths, principal point, pose and the model: pinhole, cylinder or deformed cylinder). **Geometry only: a box inside an image can still be hidden.**
   `outside_image_share` samples the box on an n x n x n grid (`samples_per_axis`). `cameras` chooses the cameras that count (empty = all with

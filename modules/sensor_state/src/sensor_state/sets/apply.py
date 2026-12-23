@@ -32,8 +32,6 @@ OWN, AS_BUILT, AS_BUILT_NAME = "own", "as-built", "as built"
 BATCH_ROWS = 4_000_000  # rows of the tables per sensor in one step
 BATCH_RECORDINGS = 200
 NOT_READY = "SENSOR_SET_NOT_READY: "
-AGAIN_NOTE = "camera_again, camera_again_s and camera_gap_s are unknown under this set (they are stored for the cameras of the build only)"
-
 SILENT_NOTE = ("this store does not tell which radar was silent and which camera had no image in a frame: there the values read as 0 or outside the "
                "view, not as unknown; run Build scene facts again to add the two small tables")
 
@@ -129,9 +127,7 @@ def choose(loc: Location, built: ms.Built, run: str | None, asked: str | None, *
 
 def _with_notes(c: Chosen, built: ms.Built) -> Chosen:
     notes = list(c.notes)
-    if c.set is not None and "object_history" in built.files and not built.same_cameras(c.set):
-        notes.append(AGAIN_NOTE)
-    elif c.set is not None and "object_history" in built.files and built.images_missing:
+    if c.set is not None and "object_history" in built.files and built.images_missing:
         notes.append(f"camera images are missing in {built.images_missing} of {len(built.files['frame_camera']['recordings'])} recordings: where the camera "
                      "belongs to this set, camera_again, camera_again_s and camera_gap_s are unknown for that recording; everywhere else they are known")
     if c.set is not None and not built.equals(c.set) and not all(built.has(g) for g in ms.FRAME_TABLES):

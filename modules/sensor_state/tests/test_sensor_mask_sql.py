@@ -6,19 +6,30 @@ import math
 from typing import Any
 
 import duckdb
+import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from helpers import moving_scene, table, tree
+from helpers import NS, moving_scene, table, tree
 from test_sensor_parts import build, busy_scene, only_cameras, two_camera_scene, with_radars
 
 import sensor_state
+from sensor_state.readers.synthetic import (
+    SceneFrame,
+    SceneRecording,
+    box,
+    camera_at,
+    ego_at,
+    lidar_points,
+    radar_points,
+)
 from sensor_state.sets import SensorFacts, SensorSet, choose, mask_sql
 from sensor_state.sets import apply as sets_apply
 from sensor_state.sets.apply import NOT_READY
 from sensor_state.store import open_existing, read_unit, view_sql
 
 AGAIN = set(mask_sql.CAMERA_AGAIN)
+CUBE = (2.0, 2.0, 2.0)
 
 
 def _dataset(store: str) -> dict[str, Any]:
@@ -117,9 +128,8 @@ def test_a_camera_set_equals_a_build_with_these_cameras_in_every_column(tmp_path
     build(tmp_path / "s", scene(), second)
     build(tmp_path / "one", scene(), second, overrides=only_cameras(*names))
     con, facts = opened(tmp_path / "s", cameras=names)
-    same(objects(con), as_built(tmp_path / "one"), skip=AGAIN)
-    assert con.execute("SELECT count(camera_again) FROM objects").fetchall() == [(0,)]  # unknown under a set
-    assert any("camera_again" in n for n in facts.notes(facts.current))
+    same(objects(con), as_built(tmp_path / "one"))
+    assert not any("camera_again" in n for n in facts.notes(facts.current))
 
 
 @pytest.mark.parametrize(("scene", "ids"), [(moving_scene, (2,)), (moving_scene, (1, 3)), (busy_scene, (1,)), (busy_scene, (2, 4))])
@@ -173,6 +183,36 @@ def test_a_camera_without_an_image_in_the_frame_does_not_count(tmp_path):
     assert values_of(opened(tmp_path / "s", extra=extra, cameras=("b_front",))[0], look, car) == [("no_sensor", None, None, None, None)]
 
 
+def _passing_trucks(seed, frames=60):
+    """Two cameras side by side, three tracks at different ranges, a truck that hides them now and then, frames without a label and out of the image."""
+    rng = np.random.default_rng(seed)
+    out = []
+    for i in range(frames):
+        labels = [box(t, (20.0 + 4 * t, 12.0 * t if rng.random() < 0.15 else 0.4 * t, 0.0), CUBE) for t in (1, 2, 3) if rng.random() < 0.9]
+        if rng.random() < 0.6:
+            labels.append(box(9, (10.0, float(rng.uniform(-3.5, 3.5)), 0.0), (2.0, float(rng.uniform(1.0, 6.0)), 4.0)))
+        out.append(SceneFrame(NS + i * NS // 2, labels, ego_at(), radar_points([]), lidar_points([])))
+    return SceneRecording(key=f"{seed}" * 64, frames=out, cameras={"left": camera_at((0.0, 3.0, 0.0)), "right": camera_at((0.0, -3.0, 0.0))})
+
+
+def test_camera_again_of_another_camera_set_is_that_of_a_build_with_these_cameras(tmp_path):
+    """The state over the frames, in SQL, against the loop of the fact: long tracks that are hidden, seen, half hidden and out of the image."""
+    scenes = [_passing_trucks(s) for s in (1, 2)]
+    build(tmp_path / "s", *scenes)
+    for names in (("left",), ("right",)):
+        build(tmp_path / names[0], *scenes, overrides=only_cameras(*names))
+        want = as_built(tmp_path / names[0])
+        same(objects(opened(tmp_path / "s", cameras=names)[0]), want)
+        at = [n for n, _ in want[0]].index("camera_again")
+        assert len({r[at + 2] for r in want[1]}) > 4 and {r[at] for r in want[1]} >= {True, False}  # several gaps, of different length
+
+
+def test_the_computed_state_equals_the_stored_one_of_the_build(tmp_path, exact, monkeypatch):
+    build(tmp_path / "s", _passing_trucks(3))
+    monkeypatch.setattr(mask_sql.Built, "same_cameras", lambda self, s: False)
+    same(objects(opened(tmp_path / "s")[0]), as_built(tmp_path / "s"))
+
+
 def test_camera_again_is_lost_only_in_the_recording_with_a_missing_image_of_the_set(tmp_path):
     other = two_camera_scene()
     other.key = "8" * 64
@@ -185,7 +225,7 @@ def test_camera_again_is_lost_only_in_the_recording_with_a_missing_image_of_the_
         extra = camera_frames(tmp_path / "s", rows)
         entry = next(iter(extra["frame_camera"]["recordings"].values()))
         extra["frame_camera"]["recordings"] = {"7" * 64: entry}
-        con, facts = opened(tmp_path / "s", extra=extra, cameras=("b_front",), **kw)
+        con, facts = opened(tmp_path / "s", extra=extra, **{"cameras": ("b_front",), **kw})
         got = con.execute("SELECT recording_key[:1], count(camera_again) FROM objects GROUP BY 1 ORDER BY 1").fetchall()
         return dict(got), [n for n in facts.notes(facts.current) if "camera_again" in n]
     every, none = known([(frame["7" * 64], "b_front", 1.0), (frame["7" * 64], "a_side", 1.0)])
@@ -193,6 +233,9 @@ def test_camera_again_is_lost_only_in_the_recording_with_a_missing_image_of_the_
     lost, note = known([(frame["7" * 64], "b_front", None), (frame["7" * 64], "a_side", 1.0)])
     assert lost == {"7": 0, "8": every["8"]} and len(note) == 1 and "images are missing in 1 of 1" in note[0]
     assert known([(frame["7" * 64], "b_front", 1.0), (frame["7" * 64], "a_side", None)])[0] == every  # not a camera of the set
+    # computed for other cameras than those of the build: the same rule
+    lost, note = known([(frame["7" * 64], "b_front", 1.0), (frame["7" * 64], "a_side", None)], cameras=("a_side",))
+    assert lost["7"] == 0 and lost["8"] > 0 and len(note) == 1 and "images are missing in 1 of 1" in note[0]
 
 
 def test_the_camera_range_ends_the_view_and_the_thresholds_are_those_of_the_set(tmp_path):

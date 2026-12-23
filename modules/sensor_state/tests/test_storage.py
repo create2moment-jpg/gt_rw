@@ -147,6 +147,30 @@ def test_redaction_helpers():
     assert scrub("cannot open 'abfs://u:pw@h/p?sig=S' (x)") == "cannot open 'abfs://h/p' (x)"
 
 
+@pytest.mark.parametrize(("text", "want"), [
+    ("cannot open 'E:/Max Muster/night store/x.parquet' (gone)", "cannot open 'x.parquet' (gone)"),
+    ("cannot open /data/Max Muster/a, b/x.parquet: no such file", "cannot open x.parquet: no such file"),
+    ("read \\\\?\\D:\\Max Muster\\a b\\x.json, \\\\server\\Max Muster\\y.json", "read x.json, y.json"),
+    (repr("D:\\Max Muster\\a b\\x.json"), "'x.json'"),
+    ("D:/Muster's data/x.json", "x.json"),
+    ("store E:/Max Muster/s1 to /srv/Max Muster/s2 --out D:/Max Muster/", "store s1 to s2 --out <path>"),
+    ("/data/Max Muster/run 1/2/x.csv and/or E:/a b/y.csv", "x.csv and/or y.csv"),
+])
+def test_a_path_with_spaces_goes_whole(text, want):
+    assert scrub(text) == want
+
+
+@pytest.mark.parametrize("text", ["precision and/or recall", "1/2 of the boxes, 3 / 4", "on 2026/12/23 or 23/12/2026", "10 m/s, 3 m/s² and 36 km/h", "AP over 0.5 / 1 / 2 m",
+                                  "use /tmp for 10 m/s", "a //x and /verbose", "ratio 16:9/4", "n/a", "checkpoint a.ckpt", "~/x"])
+def test_a_normal_sentence_stays(text):
+    assert scrub(text) == text
+    assert scrub(f"read E:/a b/x.csv, {text}") == f"read x.csv, {text}"
+
+
+def test_words_behind_a_folder_without_an_ending_stay():
+    assert scrub("store E:/Max Muster/s1 has 1/2 and/or 10 m/s") == "store s1 has 1/2 and/or 10 m/s"
+
+
 def test_planted_uri_secrets_appear_in_no_output_and_no_file(tmp_path, capsys):
     guarded(tmp_path)
     uri = "guard://user:PLANTPW@acct.dfs.core.windows.net/ss/v1?sig=PLANTSIG&se=2099"

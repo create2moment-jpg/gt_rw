@@ -84,7 +84,8 @@ class Built:
         return sum((r.get("unknown_share", {}).get("offset_ms") or 0.0) > 0.0 for r in recs.values())
 
     def same_cameras(self, s: SensorSet) -> bool:
-        """The totals count the cameras of this set, so the stored ``camera_again`` is right in every recording whose images are all there."""
+        """The totals count the cameras of this set, so the stored ``camera_again`` is right in every recording whose images are all there.
+        For other cameras it is computed again (``_again_ctes``)."""
         part = self.params("object_camera_part")
         groups = [g for g in ("object_camera", "object_visibility") if g in self.files]
         return s.cameras == self.cameras and all(self.params(g).get(k) == part.get(k) for g in groups for k in _PROJECTION)
@@ -112,7 +113,7 @@ NEEDED: dict[str, dict[str, str]] = {
     "object_history": {"object_key": "text", "camera_again": "bool", "camera_again_s": "real", "camera_gap_s": "real"},
     "frame_camera": {"frame_key": "text", "camera": "text", "offset_ms": "real"},
     "frame_radar": {"frame_key": "text", "radar_id": "int", "newest_dt_s": "real"},
-    "frame": {"frame_key": "text", "recording_key": "text", "radar_offset_ms": "real", "lidar_offset_ms": "real"},
+    "frame": {"frame_key": "text", "recording_key": "text", "frame_time_ns": "int", "radar_offset_ms": "real", "lidar_offset_ms": "real"},
     "recording_sensors": {"recording_key": "text", "cameras": "text", "radar_ids": "text", "has_lidar": "bool"},
     "object_camera_part": {"object_key": "text", "camera": "text", "centre_in_image": "bool", "in_lo": "int", "in_hi": "int", "hid_lo": "int",
                            "hid_hi": "int", "hidden_by_object_key": "text"},
@@ -203,6 +204,27 @@ def _visibility(s: SensorSet) -> str:
             f"WHEN outside + (1 - outside) * hidden >= {t.partly_share!r} THEN 'partly_visible' ELSE 'visible' END")
 
 
+def _again_ctes(built: Built) -> str:
+    """CTEs after ``j``: ``again`` has ``camera_again``, ``camera_again_s`` and ``camera_gap_s`` of every object with a track, for the cameras of the set.
+    The rule of ``facts/object_history.py``, with its parameters: a gap runs from the first hidden frame after a seen one to the next seen frame; a frame
+    between the limits, outside the image or with an unknown view changes nothing. One sort of the labels per track."""
+    p = {"hidden_share": 0.8, "seen_share": 0.5, "outside_share": 0.9, **built.params("object_history")}
+    inside = f"outside < {float(p['outside_share'])!r}"
+    rows = "PARTITION BY track_key ORDER BY t, object_key ROWS BETWEEN UNBOUNDED PRECEDING AND"
+    last = lambda when, value: f"last_value(CASE WHEN {when} THEN {value} END IGNORE NULLS) OVER ({rows} CURRENT ROW)"  # noqa: E731
+    return (
+        # inside: in the image (NULL: view unknown); sees: TRUE seen, FALSE hidden, NULL changes nothing
+        f", h1 AS (SELECT object_key, track_key, t, CASE WHEN NOT {inside} THEN FALSE WHEN hidden IS NOT NULL THEN TRUE END AS inside, "
+        f"CASE WHEN NOT {inside} THEN NULL WHEN hidden <= {float(p['seen_share'])!r} THEN TRUE WHEN hidden >= {float(p['hidden_share'])!r} THEN FALSE END AS sees "
+        "FROM (SELECT * REPLACE (CASE WHEN camera_on THEN outside END AS outside) FROM j) WHERE kind = 'object' AND track_key IS NOT NULL AND images_there), "
+        f"h2 AS (SELECT *, last_value(sees IGNORE NULLS) OVER ({rows} 1 PRECEDING) AS before, coalesce(bool_or(sees) OVER ({rows} 1 PRECEDING), FALSE) AS ever FROM h1), "
+        f"h3 AS (SELECT *, sees AND NOT before AND ever AS back, {last('NOT sees AND before', 't')} AS hidden_at FROM h2), "
+        f"h4 AS (SELECT *, CASE WHEN inside THEN coalesce({last('back OR NOT sees', 'sees')}, FALSE) ELSE inside END AS is_again, {last('back', 't')} AS back_at, "
+        f"{last('back', '(t - hidden_at) / 1e9')} AS gap FROM h3), "
+        "again AS (SELECT object_key, is_again AS camera_again, CASE WHEN is_again THEN (t - back_at) / 1e9 END AS camera_again_s, "
+        "CASE WHEN is_again THEN gap END AS camera_gap_s FROM h4) ")
+
+
 def sensor_view_sql(s: SensorSet, built: Built, tables: Mapping[str, str] | None = None) -> str:
     """The SELECT of ``sensor_view`` for a set. ``tables``: table name -> what to read instead of the view of that name (the files of
     a few recordings, say); a group without files is an empty table."""
@@ -212,6 +234,7 @@ def sensor_view_sql(s: SensorSet, built: Built, tables: Mapping[str, str] | None
     radar_cte, radar_join, radar = _radar_ctes(s, built, t)
     lidar = {c: f"l.{c}" if s.lidar else "'no_sensor'" if c == "lidar_status" else "NULL" for c in _LIDAR}
     again = built.same_cameras(s)
+    compute_again = not again and "object_history" in built.files
     camera_known = _not_failed("o.recording_key", built.failed("object_camera_part", "recording_sensors", "frame_camera"))
     radar_known = _not_failed("o.recording_key", built.failed("object_radar_point", "recording_sensors", "frame_radar"))
     heard = _has_any("s.radar_ids", s.radars)
@@ -229,10 +252,10 @@ def sensor_view_sql(s: SensorSet, built: Built, tables: Mapping[str, str] | None
         f"WHERE {_camera_filter(s, 'a.camera')} AND (i.frame_key IS NULL OR i.offset_ms IS NOT NULL)), "
         f"blind AS (SELECT DISTINCT f.recording_key FROM {t['frame_camera']} i JOIN {t['frame']} f ON f.frame_key = i.frame_key "
         f"WHERE i.offset_ms IS NULL AND {_camera_filter(s, 'i.camera')}), "
-        "o AS (SELECT o.object_key, o.frame_key, o.kind, o.track_key, o.x_m, o.y_m, o.distance_m AS dist, m.vx_m_s AS vx, m.vy_m_s AS vy, "
+        "o AS (SELECT o.object_key, o.frame_key, o.kind, o.track_key, f.frame_time_ns AS t, o.recording_key NOT IN (SELECT recording_key FROM blind) AS images_there, o.x_m, o.y_m, o.distance_m AS dist, m.vx_m_s AS vx, m.vy_m_s AS vy, "
         + ", ".join(f"{e} AS {c}" for c, e in lidar.items()) + ", "
         # a state over the frames of a track: one missing image makes it unknown in the whole recording
-        + (", ".join(f"CASE WHEN o.recording_key NOT IN (SELECT recording_key FROM blind) THEN h.{c} END AS {c}" for c in CAMERA_AGAIN) if again else ", ".join(f"NULL AS {c}" for c in CAMERA_AGAIN)) + ", "
+        + "".join(f"CASE WHEN o.recording_key NOT IN (SELECT recording_key FROM blind) THEN h.{c} END AS {c}, " for c in CAMERA_AGAIN if again) +
         f"{camera_known} AS camera_known, {radar_known} AS radar_known, "
         f"({camera_known} AND o.frame_key IN (SELECT frame_key FROM cams)) AS camera_on, "
         f"coalesce({radar_known} AND f.radar_offset_ms IS NOT NULL AND s.radar_ids IS NOT NULL AND {heard}, FALSE) AS radar_on "
@@ -246,12 +269,12 @@ def sensor_view_sql(s: SensorSet, built: Built, tables: Mapping[str, str] | None
         "FROM c GROUP BY object_key), "
         "best AS (SELECT object_key, camera, n_in, n_hid, hidden_by_object_key FROM c WHERE n_in > 0 "
         "QUALIFY row_number() OVER (PARTITION BY object_key ORDER BY n_in DESC, camera) = 1)" + radar_cte +
-        ", j AS (SELECT o.object_key, o.kind, o.track_key, o.dist, o.camera_known, o.camera_on, "
-        + ", ".join(f"o.{c}" for c in (*_LIDAR, *CAMERA_AGAIN)) + ", best.camera AS best, coalesce(seen.centres, 0) AS centres, "
+        f", j AS {'MATERIALIZED ' if compute_again else ''}(SELECT o.object_key, o.kind, o.track_key, o.t, o.images_there, o.dist, o.camera_known, o.camera_on, "
+        + ", ".join(f"o.{c}" for c in (*_LIDAR, *(CAMERA_AGAIN if again else ()))) + ", best.camera AS best, coalesce(seen.centres, 0) AS centres, "
         f"1.0::DOUBLE - coalesce(seen.n_union, 0) / {float(n_samples)!r}::DOUBLE AS outside, "
         "CASE WHEN o.kind = 'object' AND o.camera_on THEN best.n_hid / best.n_in::DOUBLE END AS hidden, best.hidden_by_object_key AS hider, "
         + ", ".join(f"{e} AS {c}" for c, e in radar.items()) +
-        f" FROM o LEFT JOIN seen ON seen.object_key = o.object_key LEFT JOIN best ON best.object_key = o.object_key {radar_join}) ")
+        f" FROM o LEFT JOIN seen ON seen.object_key = o.object_key LEFT JOIN best ON best.object_key = o.object_key {radar_join}) " + (_again_ctes(built) if compute_again else ""))
     evidence = f"(greatest(radar_points, coalesce(radar_points_moved, 0)) >= {need})", f"(lidar_points >= {need})"
     seen_by = (f"CASE WHEN radar_points IS NULL OR lidar_points IS NULL THEN NULL WHEN {evidence[0]} AND {evidence[1]} THEN 'radar+lidar' "
                f"WHEN {evidence[0]} THEN 'radar' WHEN {evidence[1]} THEN 'lidar' ELSE 'none' END")
@@ -271,7 +294,7 @@ def sensor_view_sql(s: SensorSet, built: Built, tables: Mapping[str, str] | None
         **{c: c for c in (*_RADAR, *_LIDAR, *CAMERA_AGAIN)},
     }
     shown = [f"CAST({values[c]} AS {typ}) AS {c}" for cols in built.columns().values() for c, typ in cols.items()]
-    return f"{ctes}SELECT {', '.join(['object_key', *shown])} FROM j"
+    return f"{ctes}SELECT {', '.join(['object_key', *shown])} FROM j{' LEFT JOIN again USING (object_key)' if compute_again else ''}"
 
 
 def as_built_sql(built: Built) -> str:

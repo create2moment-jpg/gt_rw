@@ -53,6 +53,9 @@ Arrows mean "knows about". They only point down: the core knows nobody, and plug
 | `facts/` | one calculation per file | read files or write tables |
 | `readers/` | turn one format into the common form | calculate facts, remove labels |
 | `store/` | write and read tables safely | know what the columns mean |
+| `sets/` | which sensors count when asking (one place makes the SQL) | change stored facts |
+| `metrics/` | numbers, weak spots and causes of a run | write into the store |
+| `report/` | one page about a run from those numbers (`collect` the data, `render` the HTML) | calculate a number of its own; be imported by anything but `app.py` |
 | `config/` | load, merge and check settings | contain paths of a machine |
 | `app.py` | the only place that connects everything | contain calculations |
 | `cli.py` | commands and JSON output | contain logic |

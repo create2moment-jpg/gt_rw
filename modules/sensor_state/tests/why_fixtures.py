@@ -38,7 +38,7 @@ def fbox(name: str, *, rec: str = "r1", frame: int = 20, cls: str = "PassengerCa
 
 
 def why_run(labels: Sequence[dict[str, Any]], boxes: Sequence[dict[str, Any]] = (), *, recs: Sequence[str] = ("r1",), name: str = "A", index: int = 0,
-            release_score: float = 0.3, score_min: float = 0.05, kinds: Mapping[str, str] | None = None) -> Run:
+            release_score: float = 0.3, score_min: float = 0.05, kinds: Mapping[str, str | None] | None = None) -> Run:
     """A :class:`Run`. Keys: label ``{rec}-f{frame}-{name}``, box of a label ``...-pb``, false box ``{rec}-f{frame}-{name}``."""
     con = duckdb.connect()
     kinds = dict(kinds or {})

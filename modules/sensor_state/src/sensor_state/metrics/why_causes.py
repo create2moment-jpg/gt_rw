@@ -244,6 +244,15 @@ def _boxes(run: Run, pairs: str) -> None:
         f"FROM {pairs} p JOIN box_v b ON b.prediction_key = p.prediction_key WHERE p.prediction_key IS NOT NULL AND p.score >= p.lim")
 
 
+def label_kinds(run: Run) -> list[str | None]:
+    """The kinds of the labels in ``ws_pairs``, the one with most labels first; None = not known."""
+    if "label_kind" not in _cols(run, "label_v"):
+        return [None]
+    rows = run.con.execute("SELECT l.label_kind, count(*) c FROM ws_pairs p JOIN label_v l ON l.object_key = p.object_key AND l.kind = 'object' "
+                           "GROUP BY 1 ORDER BY c DESC, 1").fetchall()
+    return [r[0] for r in rows] or [None]
+
+
 def classify_false(run: Run, pairs: str, limits: Mapping[str, float], *, selection: bool, only: np.ndarray | None = None, label_kind: str | None = None,
                    cut: float = 0.0) -> Classified:
     """The cause of every false box at its score limit (a box that belongs to no label). ``label_kind``: only boxes of recordings with this kind of

@@ -62,6 +62,11 @@ def block_words(b: Mapping[str, Any]) -> str:
     return "labels (" + ", ".join(f"{count(k['labels'])} {names.get(k['kind'], k['kind'])}" for k in kinds) + ")"
 
 
+def used_words(kind: str | None, kinds: Sequence[Mapping[str, Any]]) -> str:
+    """The labels of the sections 3 and 4: one kind, or all of them when known and unknown kinds are counted together."""
+    return kind_words(kind) if kind is not None else block_words({"label_kind": None, "label_kinds": kinds})
+
+
 def _cap(text: str) -> str:
     return text[:1].upper() + text[1:]
 
@@ -210,7 +215,7 @@ def _weak(d: Mapping[str, Any]) -> str:
     w, title = d["weak"], "Weak spots"
     if (gone := _missing(w)) is not None:
         return _section(3, title, gone)
-    source = f"From the {kind_words(w['label_kind'])}" + ("; the false boxes are from all evaluated frames, with either kind of label." if len(d["label_kinds"]) > 1 else ".")
+    source = f"From the {used_words(w['label_kind'], d['label_kinds'])}."
     how = ("" if w["hint_only"] else " Found on one half of the sequences and checked on the other half: cost, rates and false boxes are from the second half, the last numbers of a row "
            "(objects or boxes, sequences) from both.")
     out = [_p("Situations where the model misses more objects, or makes more false boxes, than it does for similar objects (same class, same distance band). "
@@ -229,7 +234,7 @@ def _why(d: Mapping[str, Any]) -> str:
     y, title = d["why"], "Why objects are missed and why boxes are false"
     if (gone := _missing(y)) is not None:
         return _section(4, title, gone)
-    out = [_p(f"Every missed object and every false box is counted once, in the first step where it was lost. From the {kind_words(y['label_kind'])}.")]
+    out = [_p(f"Every missed object and every false box is counted once, in the first step where it was lost. From the {used_words(y['label_kind'], d['label_kinds'])}.")]
     for key, head in (("misses", "Missed objects"), ("false", "False boxes")):
         p = y[key]
         if p is None:

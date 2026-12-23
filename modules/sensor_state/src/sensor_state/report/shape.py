@@ -8,6 +8,7 @@ from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 from sensor_state.core.redact import scrub
+from sensor_state.metrics.label_kind import kind_in_use
 from sensor_state.metrics.weakspots_config import CLASS_WORDS
 from sensor_state.questions import stats
 
@@ -15,8 +16,6 @@ SCHEMA_VERSION = "1"
 RATIOS = ("recall", "precision", "f1")
 KIND_WORDS = {"auto": "automatic labels", "manual": "manual labels"}
 _NO_NAME = ("None", "", "unknown", "(unknown)")
-# from the start of a path to its last separator on the line: a folder name can hold a space, so rather too much text goes than half a name stays
-_FOLDERS = re.compile(r'(?:\\\\\?\\)?(?:(?<!\w)[A-Za-z]:[\\/]|\\\\(?=\w)|(?<![\w.:/\\~-])/(?=[^\s/"<>|][^/"<>|\n]*/))[^"<>|\n]*[\\/]')
 _HEX = re.compile(r"\b[0-9a-fA-F]{12,}\b")
 _SHORT_ID = re.compile(r"\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*[0-9])[0-9a-f]{8,}\b")
 # said by the page in its own words, or a list of recordings: never copied from the messages of an answer
@@ -27,7 +26,7 @@ _SAID_ELSEWHERE = re.compile(r"recordings failed|recordings of the dataset versi
 # ------------------------------------------------------------------------------------------------------------------------ texts
 def clean(text: Any) -> str:
     """Free text that may leave the program: no path, no user info of an address, no long id."""
-    return _HEX.sub("(id)", scrub(_FOLDERS.sub("", str(text or "")))).strip()
+    return _HEX.sub("(id)", scrub(str(text or ""))).strip()
 
 
 def clean_message(text: Any, keys: Collection[str] = (), roots: Collection[str] = ()) -> str:
@@ -150,13 +149,13 @@ def why_part(res: Mapping[str, Any]) -> dict[str, Any]:
 def usable(res: Mapping[str, Any] | None, kind: str, match_set_id: str, *, label_kinds: Sequence[Mapping[str, Any]] | None, sensor_set: str | None,
            top: int) -> bool:
     """May an answer made earlier be used on the page? Only when it is about this match set alone, with the rules of the page, all objects the same
-    sensor set, and the label kind these commands choose themselves (the one with most labels). ``label_kinds`` None: not known, so not checked."""
+    sensor set, and the label kind these commands choose themselves (``kind_in_use``). ``label_kinds`` None: not known, so not checked."""
     if not res or res.get("kind") != kind or [r.get("match_set_id") for r in res.get("runs", [])] != [match_set_id]:
         return False
     s = res.get("settings", {})
     if s.get("score") is not None or s.get("distance_m") != 2.0 or s.get("kind") != "both":
         return False
-    if label_kinds is not None and s.get("label_kind") != (label_kinds[0]["kind"] if label_kinds else None):
+    if label_kinds is not None and s.get("label_kind") != kind_in_use([k["kind"] for k in label_kinds])[0]:
         return False
     if ((res.get("sensor_set") or {}).get("name")) != sensor_set:
         return False
@@ -258,13 +257,9 @@ def limits(data: Mapping[str, Any]) -> list[str]:
     if unknown_kind:
         out.append(f"For {_count(unknown_kind, 'object', 'objects')} it is not known whether the label is manual or automatic."
                    + (" They are in no precision, recall or F1." if len(kinds) > 1 else ""))
-    if len(kinds) == 1 and len(data["label_kinds"]) > 1:
-        largest = data["label_kinds"][0]["kind"]  # what weakspots and why choose
-        out.append(f"Missed objects in section 3 and all causes in section 4 use only the {KIND_WORDS.get(str(largest), 'labels of unknown kind')}.")
     if len(kinds) > 1:
         used = KIND_WORDS.get(str(why.get("label_kind") or data["weak"].get("label_kind") or kinds[0]), "labels of one kind")
-        out.append(f"Automatic and manual labels are never mixed in one precision, recall or F1. Missed objects in section 3 and all causes in section 4 use the {used} only (the kind with more "
-                   "objects). The false boxes in section 3 are from all evaluated frames.")
+        out.append(f"Automatic and manual labels are never mixed in one precision, recall or F1. Sections 3 and 4 use the {used} only (the kind with more objects).")
     if kinds == ["auto"]:
         out.append("All labels are automatic. A wrong label counts as a mistake of the model, or hides one.")
     out.append(f"An interval covers the choice of sequences only. In sections 2 and 5 there is none with fewer than {stats.MIN_RECORDINGS} sequences. The intervals of the weak "

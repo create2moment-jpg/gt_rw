@@ -280,8 +280,10 @@ def test_the_label_kind_comes_from_the_counted_labels_and_unknown_is_said():
 def test_what_the_label_kinds_mean_is_in_the_last_section(small):
     data, _ = collect(small["store"], run="A", baseline="none")
     data["metrics"][0]["label_kind"], data["label_kinds"] = None, [{"kind": "auto", "labels": 24}, {"kind": None, "labels": 12}]
+    data["weak"]["label_kind"] = data["why"]["label_kind"] = None
     said = " ".join(shape.limits(data))
-    assert "For 12 objects it is not known whether the label is manual or automatic." in said and "use only the automatic labels" in said and "All labels are automatic" not in said
+    assert "For 12 objects it is not known whether the label is manual or automatic." in said and "Sections 3 and 4 use" not in said and "All labels are automatic" not in said
+    assert render(data).count("From the labels (24 automatic, 12 of unknown kind).") == 2  # the sections 3 and 4 count what section 2 counts
     data["metrics"][0]["label_kind"], data["label_kinds"] = "auto", [{"kind": "auto", "labels": 24}]
     assert "All labels are automatic" in " ".join(shape.limits(data))
 

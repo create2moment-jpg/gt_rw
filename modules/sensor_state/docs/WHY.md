@@ -12,7 +12,7 @@ The selection is the one of `metrics` (named filters, `--where`, nothing = every
 
 `--by-class` and `--slices-file` (a JSON list of `{"name", "condition"}`) give one more answer per class or condition, all from one calculation of one run (`slices[]`); the night run uses them.
 
-Two runs count what `metrics` counts: the frames both evaluated, the labels both support, the score limits of the first run for both, boxes under the higher lowest stored score left out, and boxes outside the range or classes both models support are no false boxes (their number is in a message).
+Two runs count what `metrics` counts: the frames both evaluated, the labels both support, the score limits of the first run for both, boxes under the higher lowest stored score left out, and boxes outside the range or classes both models support are no false boxes (their number is in a message). The label kind is decided once, from the first run, and used for both.
 
 ## The rules
 

@@ -44,13 +44,16 @@ def _weak(**o: Any) -> dict[str, Any]:
 
 def test_an_earlier_answer_is_used_only_for_the_same_run_and_rules():
     def ok(res: Any, label_kind: str | None = "auto", sensor_set: str = "1v5r") -> bool:
-        kinds = [{"kind": label_kind, "labels": 9}, {"kind": None, "labels": 2}]  # weakspots and why take the kind with most labels
+        kinds = [{"kind": label_kind, "labels": 9}, {"kind": "manual" if label_kind == "auto" else "auto", "labels": 2}]  # weakspots and why take the kind with most labels
         return shape.usable(res, "weakspots", "m", label_kinds=kinds, sensor_set=sensor_set, top=5)
 
     assert ok(_weak()) and not ok({}) and not ok(None)
     assert not ok(_weak(runs=[{"match_set_id": "other"}])) and not ok(_weak(runs=[{"match_set_id": "m"}, {"match_set_id": "n"}]))
     assert not ok(_weak(), label_kind="manual") and not ok(_weak(), sensor_set="all") and not ok(_weak(settings={**_weak()["settings"], "top": 3}))
     assert not ok(_weak(settings={**_weak()["settings"], "score": 0.5})) and not ok(_weak(kind="why"))
+    mixed = [{"kind": "auto", "labels": 9}, {"kind": None, "labels": 2}]  # one known kind and unknown ones: all are counted together, and no kind is named
+    both = _weak(settings={**_weak()["settings"], "label_kind": None})
+    assert [shape.usable(x, "weakspots", "m", label_kinds=mixed, sensor_set="1v5r", top=5) for x in (_weak(), both)] == [False, True]
 
 
 def test_only_the_listed_fields_of_a_weak_spot_reach_the_page():

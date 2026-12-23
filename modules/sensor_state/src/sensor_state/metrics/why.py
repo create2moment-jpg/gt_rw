@@ -29,6 +29,7 @@ from sensor_state.metrics import selection as sel
 from sensor_state.metrics import why_causes as wc
 from sensor_state.metrics import why_config as cfg
 from sensor_state.metrics.engine import _parts, resolve_match_set
+from sensor_state.metrics.label_kind import kind_in_use
 from sensor_state.metrics.rows import Run, open_run, outside_shared, pick_set
 from sensor_state.metrics.weakspots import _pairs
 from sensor_state.sets import BORDER_TEXT
@@ -136,14 +137,6 @@ def _run_info(r: Run) -> dict[str, Any]:
             "lowest_stored_score": r.lowest_stored, "recordings": len(r.recordings())}
 
 
-def _label_kinds(run: Run) -> list[str | None]:
-    if "label_kind" not in run.views.columns["label_v"]:
-        return [None]
-    rows = run.con.execute("SELECT l.label_kind, count(*) c FROM ws_pairs p JOIN label_v l ON l.object_key = p.object_key AND l.kind = 'object' "
-                           "GROUP BY 1 ORDER BY c DESC, 1").fetchall()
-    return [r[0] for r in rows] or [None]
-
-
 def compute(store: str, *, names: Sequence[str] = (), where: Sequence[str] = (), files: Sequence[str] = (), filters_dirs: Sequence[str] = (),
             runs: Sequence[str] = (), kind: str = "both", score: float | None = None, distance: float = 2.0, label_kind: str | None = None,
             limits_file: str | None = None, list_id: str | None = None, list_limit: int = 200, opened: Sequence[Run] | None = None,
@@ -188,7 +181,8 @@ def compute(store: str, *, names: Sequence[str] = (), where: Sequence[str] = (),
     want_false = kind in ("false", "both") and boxes_ok
     if kind in ("false", "both") and not boxes_ok:
         messages.append({"level": "note", "text": sel.explain_label_only(first.bound).replace("precision not defined", "false boxes not defined")})
-    chosen: str | None = label_kind
+    chosen: str | None = None
+    only: str | None = None
     camera_ok: list[tuple[bool, bool]] = []
     picked.show_own()  # the objects are chosen (``prepare``); from here on every run shows what its own sensors could see
     for r in opened:
@@ -217,16 +211,14 @@ def compute(store: str, *, names: Sequence[str] = (), where: Sequence[str] = (),
             raise UsageError(f"this match set has no rule with {distance:g} m (it has: {', '.join(f'{d:g}' for d in r.distances())})")
         _pairs(r, rule, score, cut, spec if len(opened) == 2 else None, frames_keep)
         if r is first:
-            kinds = _label_kinds(r)
-            if label_kind is not None and label_kind not in [k for k in kinds if k is not None]:
-                raise UsageError(f"there are no {label_kind} labels in this run (it has: {', '.join(str(k) for k in kinds if k) or 'none'})")
-            chosen = label_kind if label_kind is not None else kinds[0]
+            kinds = wc.label_kinds(r)
+            chosen, only = kind_in_use(kinds, label_kind or None)
             if len([k for k in kinds if k is not None]) > 1:
                 messages.append({"level": "note", "text": f"the labels are of two kinds ({', '.join(str(k) for k in kinds)}); manual and automatic labels are never mixed, "
                                                           f"so this answer uses {chosen} labels" + ("" if label_kind else ". Choose with --label-kind")})
         pair_sets.append(np.unique(np.asarray([x[0] for x in r.con.execute("SELECT DISTINCT object_key FROM ws_pairs WHERE object_key IS NOT NULL").fetchall()], dtype=str)))
-        misses.append(wc.classify_misses(r, "ws_pairs", wc.limits_of(r, limits), classes, selection=True, label_kind=chosen, camera_known=camera_ok[k][0], unseen_known=camera_ok[k][1]))
-        fc = wc.classify_false(r, "ws_pairs", limits, selection=True, label_kind=chosen, cut=cut) if want_false else None
+        misses.append(wc.classify_misses(r, "ws_pairs", wc.limits_of(r, limits), classes, selection=True, label_kind=only, camera_known=camera_ok[k][0], unseen_known=camera_ok[k][1]))
+        fc = wc.classify_false(r, "ws_pairs", limits, selection=True, label_kind=only, cut=cut) if want_false else None
         if fc is not None and outside[k]:
             gone = np.isin(fc.key.astype(str), np.array(sorted(outside[k]), dtype=str))
             left_out[k] = int((gone & (fc.who == 1)).sum())

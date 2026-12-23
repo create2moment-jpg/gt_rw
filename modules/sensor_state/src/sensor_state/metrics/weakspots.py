@@ -35,6 +35,7 @@ from sensor_state.metrics import weakspots_config as cfg
 from sensor_state.metrics import why_causes as wc
 from sensor_state.metrics import why_config as wcfg
 from sensor_state.metrics.engine import resolve_match_set
+from sensor_state.metrics.label_kind import kind_in_use
 from sensor_state.metrics.rows import Run, open_run, pick_set
 from sensor_state.questions import stats
 from sensor_state.store.duckdb_compat import arrow_table
@@ -220,22 +221,15 @@ def _band_index(dims: list[Dim]) -> int:
     raise UsageError("the weak spot finder needs distance_m")
 
 
-def gather_labels(run: Run, dims: list[Dim], cut: float, label_kind: str | None, messages: list[dict[str, str]]) -> tuple[Pop, str | None]:
-    """All labels of the run with their fact codes, hit or miss at the score limit, and why a miss was missed."""
+def gather_labels(run: Run, dims: list[Dim], cut: float, only: str | None) -> Pop:
+    """The labels of the run with their fact codes, hit or miss at the score limit, and why a miss was missed. ``only``: see ``label_kind.kind_in_use``."""
     con = run.con
     codes = ", ".join(f"{d.code_sql()} AS c{i}" for i, d in enumerate(dims))
     con.execute(f"CREATE OR REPLACE TEMP TABLE ws_lab AS WITH d AS (SELECT object_key AS _k, \"class\" AS _cls, label_kind AS _kind, distance_m AS _dist, {codes} "
                 "FROM label_v WHERE kind = 'object') SELECT p.recording_key AS _rec, p.frame_key AS _frame, p.object_key AS _obj, "
                 "(p.prediction_key IS NOT NULL) AS _has_box, (p.prediction_key IS NOT NULL AND p.score >= p.lim) AS _hit, d.* EXCLUDE (_k) "
                 "FROM ws_pairs p JOIN d ON d._k = p.object_key WHERE p.object_key IS NOT NULL ORDER BY p.object_key")
-    kinds = [r[0] for r in con.execute("SELECT _kind, count(*) c FROM ws_lab GROUP BY 1 ORDER BY c DESC, 1").fetchall()]
-    chosen = label_kind if label_kind else (kinds[0] if kinds else None)
-    if label_kind and label_kind not in kinds:
-        raise UsageError(f"there are no {label_kind} labels in this run (it has: {', '.join(str(k) for k in kinds) or 'none'})")
-    if len([k for k in kinds if k is not None]) > 1:
-        messages.append({"level": "note", "text": f"the labels are of two kinds ({', '.join(str(k) for k in kinds)}); manual and automatic labels are never mixed, "
-                                                  f"so this list uses {chosen} labels" + ("" if label_kind else ". Choose with --label-kind")})
-    where = "WHERE _kind IS NOT DISTINCT FROM " + (_q(chosen) if chosen is not None else "NULL") if kinds else ""
+    where = f"WHERE _kind = {_q(only)}" if only is not None else ""
     cut_sql = repr(float(cut))
     con.execute("CREATE OR REPLACE TEMP TABLE ws_why AS SELECT m._obj AS k, "
                 "bool_or(b.class <> l.class AND sqrt((b.x_m - l.x_m)^2 + (b.y_m - l.y_m)^2) <= 2.0) AS near_class, "
@@ -245,7 +239,7 @@ def gather_labels(run: Run, dims: list[Dim], cut: float, label_kind: str | None,
     t = arrow_table(con.sql(
         "SELECT w.*, CASE WHEN _hit THEN '' WHEN _has_box THEN 'score' WHEN y.near_class THEN 'class' WHEN y.near_pos THEN 'position' ELSE 'nothing' END AS _why "
         f"FROM (SELECT * FROM ws_lab {where}) w LEFT JOIN ws_why y ON y.k = w._obj ORDER BY w._obj"))
-    return _pop("labels", dims, t, "_obj", ~_col(t, "_hit", bool), None), chosen
+    return _pop("labels", dims, t, "_obj", ~_col(t, "_hit", bool), None)
 
 
 def attach_causes(pop: Pop, run: Run, messages: list[dict[str, str]] | None = None) -> Pop:
@@ -265,15 +259,18 @@ def attach_causes(pop: Pop, run: Run, messages: list[dict[str, str]] | None = No
     return pop
 
 
-def gather_boxes(run: Run, dims: list[Dim], cut: float) -> Pop:
-    """The boxes counted at the score limit (found or false) with the facts a box has; event = false box."""
+def gather_boxes(run: Run, dims: list[Dim], only: str | None) -> Pop:
+    """The boxes counted at the score limit (found or false) with the facts a box has; event = false box. ``only``: the boxes of the
+    recordings with this kind of labels, as in ``gather_labels``."""
     bdims = [d for d in dims if d.boxes]
     con = run.con
+    of_kind = f"AND p.recording_key IN (SELECT recording_key FROM recording WHERE label_kind = {_q(only)}) " if only is not None else ""
     codes = ", ".join(f"{d.code_sql()} AS c{i}" for i, d in enumerate(bdims))
     t = arrow_table(con.sql(
         f"WITH d AS (SELECT prediction_key AS _k, \"class\" AS _cls, distance_m AS _dist, pred_track_id AS _track, prediction_time_ns AS _t, {codes} FROM box_v) "
         "SELECT p.recording_key AS _rec, p.frame_key AS _frame, p.prediction_key AS _pk, (p.object_key IS NULL) AS _fp, d.* EXCLUDE (_k) "
-        "FROM ws_pairs p JOIN d ON d._k = p.prediction_key WHERE p.prediction_key IS NOT NULL AND p.score >= p.lim ORDER BY p.prediction_key"))
+        "FROM ws_pairs p JOIN d ON d._k = p.prediction_key WHERE p.prediction_key IS NOT NULL AND p.score >= p.lim "
+        f"{of_kind}ORDER BY p.prediction_key"))
     return _pop("boxes", bdims, t, "_pk", _col(t, "_fp", bool), None)
 
 
@@ -730,15 +727,21 @@ def compute(store: str, *, runs: Sequence[str] = (), kind: str = "both", top: in
     lab_pops: list[Pop] = []
     box_pops: list[Pop] = []
     chosen: str | None = None
+    only: str | None = None
     for r in opened:
         rule = r.rule_for(distance, False)
         if rule is None:
             raise UsageError(f"this match set has no rule with {distance:g} m (it has: {', '.join(f'{d:g}' for d in r.distances())})")
         _pairs(r, rule, score, cut)
-        lp, chosen = gather_labels(r, dims, cut, label_kind, messages)
-        lab_pops.append(lp)
+        if r is opened[0]:  # once, for both runs: the false boxes of two runs come from the same recordings
+            kinds = wc.label_kinds(r)
+            chosen, only = kind_in_use(kinds, label_kind or None)
+            if len([k for k in kinds if k is not None]) > 1:
+                messages.append({"level": "note", "text": f"the labels are of two kinds ({', '.join(str(k) for k in kinds)}); manual and automatic labels are never mixed, "
+                                                          f"so this list uses {chosen} labels" + ("" if label_kind else ". Choose with --label-kind")})
+        lab_pops.append(gather_labels(r, dims, cut, only))
         if kind in ("false", "both"):
-            box_pops.append(gather_boxes(r, dims, cut))
+            box_pops.append(gather_boxes(r, dims, only))
     picked.show_own()  # the situations are told; the causes follow what each run's own sensors could see
     for i, r in enumerate(opened):
         attach_causes(lab_pops[i], r, messages)
