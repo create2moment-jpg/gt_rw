@@ -35,6 +35,7 @@ from sensor_state.metrics import selection as sel
 from sensor_state.metrics.rows import Run, has_match_set, make_run, open_facts, open_run
 from sensor_state.questions import ask
 from sensor_state.sets import SensorFacts, describe
+from sensor_state.sets.label import label_lines, label_of
 from sensor_state.store import Location, open_existing, refuse_below_base
 
 DEFAULT_DIR = "export"
@@ -137,11 +138,11 @@ def _metrics(store: str | Location, con: duckdb.DuckDBPyConnection, match_set: s
     return [{**r, "sensor_set": sensor.current.name} for r in rows]
 
 
-def _readme(columns: Mapping[str, Mapping[str, str]], has_run: bool, run_name: str, rule: str, distance: float) -> str:
+def _readme(columns: Mapping[str, Mapping[str, str]], has_run: bool, run_name: str, rule: str, distance: float, said: Sequence[str] = ()) -> str:
     out = ["sensor_state export", "",
            "Parquet files and one CSV; read them with DuckDB, pandas, Spark. Unknown values are empty (NULL), never 0 or no.", ""]
     if has_run:
-        out += [f"Run: {run_name or '(unnamed)'}; match columns use the rule '{rule}' (match distance {distance:g} m).", ""]
+        out += [f"Run: {run_name or '(unnamed)'}; match columns use the rule '{rule}' (match distance {distance:g} m).", *said, ""]
     else:
         out += ["This store has no run: there are no boxes.parquet and no match_* columns; metrics.csv holds counts of objects only.", ""]
     for table, cols in columns.items():
@@ -236,7 +237,8 @@ def export(store: str | Location, *, out: str | None = None, run: str | None = N
             rows = _metrics(store, con, match_set, filters_dirs, distance, run_name, timeout_s, problems, sensor, sensor_set)
             _write_csv(work / "metrics.csv", rows)
             tables["metrics"] = {"file": "metrics.csv", "rows": len(rows)}
-        (work / "README.txt").write_text(_readme(columns, runobj is not None, run_name, rule, distance), encoding="utf-8", newline="\n")
+        said = label_lines(label_of(open_existing(store), runobj.run_id)) if runobj else []
+        (work / "README.txt").write_text(_readme(columns, runobj is not None, run_name, rule, distance, said), encoding="utf-8", newline="\n")
         for p in sorted(work.iterdir()):  # rename last: a stopped export leaves the old files whole
             os.replace(p, target / p.name)
         if runobj is None:

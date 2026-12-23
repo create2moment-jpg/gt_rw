@@ -132,6 +132,27 @@ def append_catalog(loc: Location, kind: str, unit_id: str, fields: Mapping[str, 
     return entry
 
 
+def nearest_entry(loc: Location, kind: str, run_id: str) -> tuple[str, dict[str, Any]] | None:
+    """(run id, newest catalog entry of ``kind``) that holds for a run: its own, else the one of the nearest run it was appended from
+    (``add-run --append`` gives a longer run a new id; it is the same model)."""
+    of = {e["run_id"]: e for e in catalog_entries(loc, kind) if isinstance(e.get("run_id"), str)}  # oldest first: the newest stays
+    level, seen = [run_id], set()
+    while of and level:
+        for r in level:
+            if r in of:
+                return r, of[r]
+        seen.update(level)
+        before = [x for r in level for x in (_run_manifest(loc, r).get("appended_from") or []) if isinstance(x, str)]
+        level = [x for x in dict.fromkeys(before) if x not in seen]
+    return None
+
+
+def _run_manifest(loc: Location, run_id: str) -> dict[str, Any]:
+    """The manifest of a run; empty when an earlier run is not in this store any more."""
+    rel = f"runs/{run_id}/manifest.json"
+    return read_json(loc, rel) if loc.is_file(loc.path(rel)) else {}
+
+
 def read_unit(loc: Location, kind: str, unit_id: str | None = None) -> tuple[str, dict[str, Any]] | None:
     """(id, manifest) of a unit: the one named, or the newest of its kind (in a results folder the dataset version it is pinned to);
     None when there is none."""

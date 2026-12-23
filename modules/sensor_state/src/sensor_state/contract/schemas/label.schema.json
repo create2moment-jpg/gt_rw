@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "status",
+    "run_id",
+    "label"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "status": {
+      "enum": [
+        "written",
+        "nothing_to_do"
+      ]
+    },
+    "run_id": {
+      "type": "string"
+    },
+    "label": {
+      "type": "object",
+      "description": "everything that is noted about the run now; it is no part of the run and not of its id",
+      "required": [
+        "training_run",
+        "checkpoint_name",
+        "tags",
+        "remark"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "training_run": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "id of the training run, optionally <workspace>:<run id>"
+        },
+        "checkpoint_name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "name of the checkpoint file, without its folder"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "remark": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

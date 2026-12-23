@@ -72,7 +72,7 @@ from sensor_state.store.validate import validate_store
 from sensor_state.store.versions import changes, list_versions, render_versions
 
 Progress = Callable[[dict[str, Any]], None]
-COMMANDS = ("add-run", "ask", "capabilities", "build", "combine", "compact", "config", "doctor", "export", "gc", "link", "list", "match", "metrics", "report", "schema", "sets", "take-run",
+COMMANDS = ("add-run", "ask", "capabilities", "build", "combine", "compact", "config", "doctor", "export", "gc", "label", "link", "list", "match", "metrics", "report", "schema", "sets", "take-run",
             "trial", "validate", "versions", "views", "weakspots", "why")
 
 
@@ -1112,11 +1112,12 @@ def link(*, store: str, base: str | None = None, dataset_version: str | None = N
 
 @_guard("take-run")
 def take_run(*, from_store: str, run: str, store: str, base: str | None = None) -> Result:
-    """Copy a run (name, id or start of an id) with its match sets and its sensor set from any store into the results folder ``store``: same ids,
+    """Copy a run (name, id or start of an id) with its match sets, its sensor set and its label from any store into the results folder ``store``: same ids,
     ``from_store`` is only read. Exit 1: the run is there, but match sets stayed behind (their dataset version is not in the base, or a file is
     damaged) and it has none on the dataset version of the folder."""
     from sensor_state import sets
     from sensor_state.runs.take_run import take_run as take
+    from sensor_state.sets.label import take_label
 
     dst = open_existing(store, base=base)
     if not dst.links:
@@ -1129,7 +1130,19 @@ def take_run(*, from_store: str, run: str, store: str, base: str | None = None) 
         src = open_existing(from_store, linked=False)
     entry = sets.find_run(src, run)[1]
     result, problems = take(src, dst, entry, sets.take_assignment(src, dst, entry["id"]))
+    if take_label(src, dst, entry["id"]) and result["status"] == "nothing_to_do":
+        result["status"] = "taken"
     return Result("take-run", EXIT_PROBLEMS if problems else 0, {**result, "sensor_set": sets.assigned_set(dst, entry["id"])}, problems)
+
+
+@_guard("label")
+def label(*, store: str, run: str, training_run: str | None = None, checkpoint_name: str | None = None, tags: Sequence[str] | None = None,
+          remark: str | None = None, base: str | None = None) -> Result:
+    """Note which training and checkpoint file a run (name, id or start of an id) comes from, its tags and a remark: one catalog entry, the run and its id
+    stay (``sensor_state.sets.label``). A given value replaces the earlier one."""
+    from sensor_state.sets.label import label as note
+
+    return Result("label", 0, note(open_existing(store, base=base), run, training_run=training_run, checkpoint_name=checkpoint_name, tags=tags, remark=remark), [])
 
 
 def refuse_result_file(command: str, path: str, *, store: str | None, base: str | None) -> Result | None:
@@ -1198,9 +1211,10 @@ def show_config(
     return Result("config", 0, {**shown, "config_hash": eff.hash(), "profiles": config.packaged_profiles()}, [])
 
 
-def read_table(store: str, group: str, version: str | None = None) -> pyarrow.Table:
-    """All rows of one table of a dataset version (the newest unless ``version`` is given), read through its manifest."""
-    loc = open_existing(store)
+def read_table(store: str, group: str, version: str | None = None, *, base: str | None = None) -> pyarrow.Table:
+    """All rows of one table of a dataset version (the newest unless ``version`` is given), read through its manifest. ``base``: for a results
+    folder, where the store with its scene facts is (as ``--base`` of the commands); without it the place in its link is used."""
+    loc = open_existing(store, base=base)
     unit = read_unit(loc, "dataset", version)
     if unit is None:
         raise UsageError("there is no finished dataset version in this store")

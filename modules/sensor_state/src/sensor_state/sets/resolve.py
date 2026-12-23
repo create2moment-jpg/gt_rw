@@ -12,7 +12,7 @@ from sensor_state.core.errors import UsageError
 from sensor_state.sets.files import LoadedSet, check_same_set, load_set, put_set_file, read_set_file
 from sensor_state.sets.model import SensorSet, SetError
 from sensor_state.store.location import Location
-from sensor_state.store.manifest import append_catalog, catalog_entries, check_layout, read_json
+from sensor_state.store.manifest import append_catalog, catalog_entries, check_layout, nearest_entry, read_json
 
 ASSIGN_KIND = "setassign"  # catalog entries of this kind are ignored by everything that asks for another kind
 DEFAULT_SET = "all"
@@ -65,22 +65,7 @@ def latest_assignment(loc: Location, run_id: str) -> dict[str, Any] | None:
 def assignment_of(loc: Location, run_id: str) -> tuple[str, dict[str, Any]] | None:
     """(run id, entry) of the assignment that holds for a run: its own, else the one of the nearest run it was appended from
     (``add-run --append`` gives a longer run a new id; it is the same model)."""
-    level, seen = [run_id], set()
-    while level:
-        for r in level:
-            hit = latest_assignment(loc, r)
-            if hit is not None:
-                return r, hit
-        seen.update(level)
-        before = [x for r in level for x in (_run_manifest(loc, r).get("appended_from") or []) if isinstance(x, str)]
-        level = [x for x in dict.fromkeys(before) if x not in seen]
-    return None
-
-
-def _run_manifest(loc: Location, run_id: str) -> dict[str, Any]:
-    """The manifest of a run; empty when an earlier run is not in this store any more."""
-    rel = f"runs/{run_id}/manifest.json"
-    return read_json(loc, rel) if loc.is_file(loc.path(rel)) else {}
+    return nearest_entry(loc, ASSIGN_KIND, run_id)
 
 
 def assignments(loc: Location) -> dict[str, dict[str, Any]]:

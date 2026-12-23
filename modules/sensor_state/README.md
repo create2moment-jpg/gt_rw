@@ -25,6 +25,7 @@ python -m sensor_state validate --store <store> [--version ID] --json
 python -m sensor_state combine  --store <store> --versions A B ...
 python -m sensor_state link     --store <results folder> --base <store> [--dataset-version ID|latest]
 python -m sensor_state take-run --from <store> --run RUN --store <results folder> [--base <store>]
+python -m sensor_state label    --store <store> --run RUN [--training-run ID --checkpoint-name FILE] [--tag TEXT ...] [--remark TEXT]
 python -m sensor_state compact  --store <store> [--version ID] [--target-mb 256]
 python -m sensor_state views    --store <store> --dialect duckdb|spark [--per-recording] [--sensor-set NAME [--run R] [--recording KEY]]
 python -m sensor_state gc       --store <store> [--dry-run] [--drop-compact]
@@ -42,7 +43,7 @@ done, 1 done with problems, 2 wrong use or input, 3 versions do not fit (e.g. a 
 again), 4 stopped or failed (run again). `--plugin NAME` works on every command.
 
 The same commands exist as Python functions (`sensor_state.build(...)`, ...) and return a `Result`;
-`sensor_state.read_table(store, "object")` reads one table of the newest dataset version.
+`sensor_state.read_table(store, "object")` reads one table of the newest dataset version (a results folder: `base="..."` says where its scene facts are, as `--base`).
 
 ## Export for other tools, and the recording list
 

@@ -104,8 +104,11 @@ def _names(v: Any) -> str:
 
 
 def checkpoint(m: Mapping[str, Any]) -> str:
-    """``checkpoint x.ckpt (3f9a12c04b7e)``: the note of the import (a night writes the file name there) and the start of the hash."""
+    """``training run r1, last.ckpt (3f9a12c04b7e)`` when that is noted, else ``checkpoint x.ckpt (3f9a12c04b7e)``: the note of the import (a night writes
+    the file name there) and the start of the hash."""
     note, sha = m["change_note"], m["checkpoint"]
+    if m["training_run"]:
+        note = f"training run {m['training_run']}, {m['checkpoint_name']}"
     if note:
         return f"{note} ({sha})" if sha else str(note)
     return f"checkpoint {sha}" if sha else "checkpoint not known"
@@ -114,6 +117,10 @@ def checkpoint(m: Mapping[str, Any]) -> str:
 def _about(d: Mapping[str, Any]) -> str:
     m, c, r, ds, s = d["model"], d["coverage"], d["rules"], d["dataset"], d["sensor_set"]
     rows = [("Model", " · ".join(x for x in (m["run_name"], f"config {m['config_name']}" if m["config_name"] else "config not known", checkpoint(m)) if x))]
+    if m["tags"]:
+        rows.append(("Tags", ", ".join(m["tags"])))
+    if m["remark"]:
+        rows.append(("Remark", m["remark"]))
     if s:
         text = f"{s['name']} ({SOURCES.get(s['source'], s['source'])}): cameras {_names(s['cameras'])}; radars {_names(s['radars'])}; {'lidar' if s['lidar'] else 'no lidar'}"
         rows.append(("Sensor set", "; ".join([text, *s["notes"]])))

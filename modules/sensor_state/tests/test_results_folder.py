@@ -24,6 +24,7 @@ from sensor_state.core.errors import UsageError
 from sensor_state.metrics.selection import run_select
 from sensor_state.runs import take_run as take_mod
 from sensor_state.store import catalog_entries, link_store, open_existing, read_unit
+from sensor_state.store.location import open_location
 from sensor_state.store.manifest import home
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
@@ -918,3 +919,49 @@ def test_two_takes_at_once_show_the_run_once(tmp_path, made):
     contents = ok(sensor_state.list_contents(store=str(folder)))["contents"]
     assert len(contents["models"][0]["imports"]) == 1 and len(contents["matching"]) == 1
     assert ok(app.metrics(store=str(folder), runs=["A"]))["answers"] and not list((folder / "objects").glob("*.partial"))
+
+
+def test_a_table_is_read_from_the_base_that_is_given_not_from_the_place_in_the_link(tmp_path, made):
+    folder, moved = tmp_path / "m", tmp_path / "moved"
+    shutil.copytree(made["base"], tmp_path / "base")
+    ok(app.link(store=str(folder), base=str(tmp_path / "base")))
+    (tmp_path / "base").rename(moved)
+    with pytest.raises(UsageError):
+        sensor_state.read_table(str(folder), "frame")
+    assert sensor_state.read_table(str(folder), "frame", base=str(moved)).num_rows == sensor_state.read_table(str(made["base"]), "frame").num_rows
+
+
+@pytest.mark.parametrize(("there", "fails"), [(b"same", False), (b"other", True), (None, True)])
+def test_a_denied_rename_counts_only_when_the_very_same_file_is_there(tmp_path, monkeypatch, there, fails):
+    """Windows denies a rename while another process puts the same file."""
+    loc, target = open_location(str(tmp_path)), tmp_path / "x.json"
+    if there is not None:
+        target.write_bytes(there)
+
+    def denied(*_a: Any) -> None:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr("sensor_state.store.location.os.replace", denied)
+    if fails:
+        with pytest.raises(PermissionError):
+            loc.put_small(loc.path("x.json"), b"same")
+    else:
+        loc.put_small(loc.path("x.json"), b"same")
+    assert not list(tmp_path.glob("*.partial")) and (target.read_bytes() if there is not None else None) == there
+
+
+@pytest.mark.parametrize("error", [PermissionError("the target cannot be read"), OSError("disk full")])
+def test_every_other_failure_of_a_put_is_still_an_error(tmp_path, monkeypatch, error):
+    loc = open_location(str(tmp_path))
+    (tmp_path / "x.json").write_bytes(b"same")
+
+    def denied(*_a: Any) -> None:
+        raise PermissionError("denied") if isinstance(error, PermissionError) else error
+
+    def unreadable(*_a: Any) -> bytes:
+        raise error
+
+    monkeypatch.setattr("sensor_state.store.location.os.replace", denied)
+    monkeypatch.setattr(type(loc), "read_bytes", unreadable)
+    with pytest.raises(OSError, match=str(error)):
+        loc.put_small(loc.path("x.json"), b"same")

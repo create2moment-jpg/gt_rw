@@ -18,6 +18,7 @@ from sensor_state.metrics.rows import Run, open_run, pick_set
 from sensor_state.questions import stats
 from sensor_state.report import shape
 from sensor_state.report.deadline import Deadline
+from sensor_state.sets.label import label_of, short_run
 from sensor_state.store import Location, catalog_entries, open_existing, read_unit
 
 DISTANCE_M = 2.0
@@ -62,17 +63,19 @@ def coverage(run: Run, rule: str) -> dict[str, int]:
         "boxes": _one(run, f"SELECT count(*) FROM prediction WHERE {known} AND {ok}")}
 
 
-def _model(run: Run) -> dict[str, Any]:
+def _model(run: Run, store: str | Location) -> dict[str, Any]:
     m = run.run
     lim = m.get("limits") or {}
-    return {**_model_name(run), "model_family": shape.clean(m.get("model_family")) or None, "score_min": run.lowest_stored, "max_boxes": lim.get("max_boxes"),
+    return {**_model_name(run, store), "model_family": shape.clean(m.get("model_family")) or None, "score_min": run.lowest_stored, "max_boxes": lim.get("max_boxes"),
             "classes": [str(c) for c in lim.get("classes") or []], "unknown_limits": [str(x) for x in m.get("unknown_limits") or []]}
 
 
-def _model_name(run: Run) -> dict[str, Any]:
-    m = run.run
+def _model_name(run: Run, store: str | Location) -> dict[str, Any]:
+    m, said = run.run, label_of(open_existing(store), run.run_id)
     return {"run_name": shape.clean(run.run_name) or "(no name)", "config_name": shape.clean(m.get("config_name")) or None,
-            "change_note": shape.clean(m.get("change_note")) or None, "checkpoint": str(m["checkpoint_sha256"])[:12] if m.get("checkpoint_sha256") else None}
+            "change_note": shape.clean(m.get("change_note")) or None, "checkpoint": str(m["checkpoint_sha256"])[:12] if m.get("checkpoint_sha256") else None,
+            "training_run": shape.clean(short_run(said["training_run"])) or None, "checkpoint_name": shape.clean(said["checkpoint_name"]) or None,
+            "tags": [shape.clean(t) for t in said["tags"]], "remark": shape.clean(said["remark"]) or None}
 
 
 def _dataset(store: str | Location, run: Run) -> dict[str, Any]:
@@ -130,7 +133,7 @@ def _compare(store: str | Location, run: Run, baseline: str | None, sensor_set: 
         other_id = str(engine.resolve_match_set(store, baseline))
     deadline.check()
     other = deadline.watch(open_run(store, other_id, 0, sensor_set))
-    out["other"] = _model_name(other)
+    out["other"] = _model_name(other, store)
     if other.dataset_version != run.dataset_version:
         out["skipped"] = OTHER_VERSION
         return out
@@ -229,7 +232,7 @@ def collect(store: str | Location, *, run: str | None = None, baseline: str | No
             notes += shape.notes_of(first["messages"], keys, roots=roots)
         data: dict[str, Any] = {
             "schema_version": shape.SCHEMA_VERSION, "kind": "report", "made_utc": datetime.now(UTC).isoformat(timespec="minutes"), "tool_version": __version__,
-            "model": _model(me), "sensor_set": _sensor_set(sensors), "dataset": _dataset(store, me), "coverage": covered, "rules": _rules(me, point),
+            "model": _model(me, store), "sensor_set": _sensor_set(sensors), "dataset": _dataset(store, me), "coverage": covered, "rules": _rules(me, point),
             "label_kinds": label_kinds or [], "metrics": shape.metric_blocks(first) if made else first, "weak": part("weak spots", make_weak), "why": part("causes", make_why)}
         cmp = part("comparison", lambda: _compare(store, me, baseline, sensor_set, deadline, point, notes, keys))
     if cmp is not None and "missing" in cmp:

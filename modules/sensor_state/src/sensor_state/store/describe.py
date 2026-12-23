@@ -22,7 +22,7 @@ from typing import Any
 
 from sensor_state.core.errors import EXIT_OK, EXIT_USAGE, UsageError
 from sensor_state.store.location import Location
-from sensor_state.store.manifest import UNIT_DIRS, catalog_ids, check_layout, holder, read_json
+from sensor_state.store.manifest import UNIT_DIRS, catalog_ids, check_layout, holder, nearest_entry, read_json
 from sensor_state.store.store import open_existing
 
 README = "README.txt"
@@ -173,6 +173,12 @@ def _model_name(run_name: Any, config: str | None, checkpoint: str | None) -> st
     return " + ".join(parts) if parts else "unnamed model"
 
 
+def _label(loc: Location, ident: str) -> dict[str, Any] | None:
+    """What is noted about the run (command ``label``); None: nothing."""
+    found = nearest_entry(loc, "label", ident)
+    return {k: found[1].get(k) for k in ("training_run", "checkpoint_name", "tags", "remark")} if found else None
+
+
 def _models(loc: Location, used: str | None) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, dict[str, int], dict[str, int]]:
     """(models, matching, unreadable, bytes of model boxes by file, bytes of matching by file); ``used``: the scene facts in use."""
     unreadable = 0
@@ -217,7 +223,7 @@ def _models(loc: Location, used: str | None) -> tuple[list[dict[str, Any]], list
             "id": ident, "short": ident[:8], "date": _date(m.get("created_utc")), "created_utc": m.get("created_utc"), "sequences": n,
             "lowest_score": float(score) if isinstance(score, int | float) else None, "max_boxes": boxes if isinstance(boxes, int) else None,
             "what_changed": m.get("change_note") if isinstance(m.get("change_note"), str) and m.get("change_note") else None,
-            "synthetic": m.get("source_kind") == "synthetic", "bytes": sum(_bytes(m, _RUN_TABLES).values()),
+            "label": _label(loc, ident), "synthetic": m.get("source_kind") == "synthetic", "bytes": sum(_bytes(m, _RUN_TABLES).values()),
             "ready": ({"matching": newest["short"], "scene_facts": newest["scene_facts"], "sequences": newest["sequences"]} if newest else None),
         }
         model = models.setdefault(key, {"name": None, "config": config, "checkpoint": _short(sha), "family": m.get("model_family"),
@@ -320,6 +326,11 @@ def render_text(doc: dict[str, Any]) -> str:
             out += _wrap(f"import {i['short']}  {i['date'] or NOT_RECORDED}, boxes for {_count(i['sequences'], 'sequence')}, "
                          f"lowest score {score}, maximum boxes {boxes}, {human_size(i['bytes'])}", "      ", "          ")
             out.append(f"          what changed: {i['what_changed'] or NOT_RECORDED}")
+            said = i["label"] or {}
+            for text in (f"training run {said['training_run']}, checkpoint file {said['checkpoint_name']}" if said.get("training_run") else "",
+                         f"tags: {', '.join(said['tags'])}" if said.get("tags") else "", f"remark: {said['remark']}" if said.get("remark") else ""):
+                if text:
+                    out += _wrap(text, "          ", "          ")
             r = i["ready"]
             if r is None:
                 out.append("          NOT READY to compare: the boxes are not connected with the labels yet (no matching on the scene facts in use).")

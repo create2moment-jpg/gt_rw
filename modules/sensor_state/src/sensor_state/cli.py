@@ -262,6 +262,16 @@ def parser() -> argparse.ArgumentParser:
     tk.add_argument("--store", required=True, metavar="RESULTS", help="the results folder (see `link`)")
     _base_arg(tk)
 
+    la = sub.add_parser("label", help="note which training and checkpoint file a run comes from, its tags and a remark (the run and its id stay)")
+    _common(la)
+    la.add_argument("--store", required=True)
+    la.add_argument("--run", required=True, metavar="NAME_OR_ID", help="run id, start of an id or run name")
+    la.add_argument("--training-run", dest="training_run", metavar="ID", help="id of the training run the checkpoint is from; needs --checkpoint-name")
+    la.add_argument("--checkpoint-name", dest="checkpoint_name", metavar="FILE", help="file name of the checkpoint, without its folder")
+    la.add_argument("--tag", dest="tags", action="append", metavar="TEXT", help="a tag (repeatable); the given tags replace the earlier ones, --tag \"\" removes them")
+    la.add_argument("--remark", metavar="TEXT", help="one line that is shown beside the model")
+    _base_arg(la)
+
     st = sub.add_parser("sets", help="named sensor sets (which cameras, radars and lidar count) and which run uses which",
                         description="Named sensor sets and which run uses which.\n\n" + BORDER_TEXT,
                         formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -348,6 +358,8 @@ def _dispatch(a: argparse.Namespace) -> Result:
         return app.link(store=a.store, dataset_version=a.dataset_version, **base)
     if a.command == "take-run":
         return app.take_run(from_store=a.from_store, run=a.run, store=a.store, **base)
+    if a.command == "label":
+        return app.label(store=a.store, run=a.run, training_run=a.training_run, checkpoint_name=a.checkpoint_name, tags=a.tags, remark=a.remark, **base)
     if a.command == "doctor":
         return app.doctor(reader=a.reader, data=a.data, recordings=a.recordings, **cfg)
     if a.command == "export":

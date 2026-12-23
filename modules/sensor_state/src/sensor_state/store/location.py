@@ -74,7 +74,8 @@ class Location:
 
     def put_small(self, path: str, data: bytes) -> None:
         """Write a small file (manifest, catalog entry, sidecar) so that nobody ever reads half of it. Local folder:
-        a temporary file and one rename. Object storage: one plain put, which is atomic there."""
+        a temporary file and one rename. Object storage: one plain put, which is atomic there. Windows denies the rename while another process
+        puts the same file: when that file is there with exactly these bytes, the work is done; anything else is an error as before."""
         parent = path.rsplit("/", 1)[0]
         self.fs.create_dir(parent, recursive=True)
         if self.is_local:
@@ -82,10 +83,11 @@ class Location:
             try:
                 self.write_bytes(tmp, data)
                 os.replace(tmp, path)
-            except OSError:
+            except OSError as exc:
                 with contextlib.suppress(OSError):
                     os.remove(tmp)
-                raise
+                if not isinstance(exc, PermissionError) or not os.path.isfile(path) or self.read_bytes(path) != data:
+                    raise
         else:
             self.write_bytes(path, data)
 
