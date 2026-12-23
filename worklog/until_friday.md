@@ -1,20 +1,26 @@
 # Until Friday 2026-12-25: take the tool as far as it goes, within a token plan
 
-Owner request 2026-12-23: improve over the next sessions, do not use up all tokens, plan the use until Friday. No questions needed for decisions inside this plan ("don't wait for my ok").
+Owner request 2026-12-23: improve over the next sessions, do not use up all tokens, plan the use until Friday. No questions needed for decisions inside this plan ("don't wait for my ok"). Later the same day: automatic sessions approved, up to 99 % of the weekly limit, "don't overload the Windows machine".
 
 **Goal by Friday:** the owner evaluates the release model on 340 sequences on the A6000 and gets, without help: right numbers, the weak spots, the reasons, a page to send on, and a comparison with the next model or the next dataset version.
 
 ## Token plan (weekly limit, resets Friday 20:00 local)
 | Session (local time) | Topic | Stop at, weekly |
 |---|---|---|
-| 1. Wed 14:00 | Dataset versions | 52 % |
-| 2. Wed 23:30 | Tracking results; full Linux test run | 60 % |
-| 3. Thu 13:00 | What the owner found with the real model; official project score | 67 % |
-| 4. Thu 23:30 | Size: 340 sequences and more; full tests Windows and Linux | 75 % |
-| 5. Fri 11:00 | Guide, loose ends, closing report | 80 % |
+| 1. Wed 14:00 | Dataset versions | 58 % |
+| 2. Wed 23:30 | Tracking results; full Linux test run | 70 % |
+| 3. Thu 13:00 | What the owner found with the real model; official project score | 80 % |
+| 4. Thu 23:30 | Size: 340 sequences and more; full tests Windows and Linux | 90 % |
+| 5. Fri 11:00 | Guide, loose ends, closing report | 98 % |
 
-Rules: read the usage first (get_usage). At the stop value, or at 75 % of the 5-hour limit: finish the step, test, commit, update this file, end. The rest (20 %) belongs to the owner. A session that finds the topic done takes the next one, within its own stop value.
+Rules: read the usage first (get_usage). At the stop value, or at 90 % of the 5-hour limit: finish the step, test, commit, update this file, end. The 5-hour limit is shared with the owner's own chat: when he is active (new feedback, a running main chat), stop at 70 % of it. A session that finds the topic done takes the next one, within its own stop value.
 Fable only for a design question that would be expensive to get wrong; Opus for hard code and review; Sonnet for the rest. One builder and one independent reviewer per topic are enough.
+
+## Load on the Windows PC (16 GB memory, 4 cores; it must never hang or switch off)
+- One heavy thing at a time: a full test run, a synthetic store, a WSL run or a building agent with tests. Never two together. At most 2 agents at once, and only one of them runs tests.
+- Before every heavy step: at least 4 GB of memory and 20 GB of disk free, else wait or make it smaller. Stop it when free memory falls below 1.5 GB.
+- Heavy commands run with low priority (`start /low`, `nice`) and with at most 2 worker processes. Linux tests in WSL only when nothing else runs.
+- At the end of a session: own servers, headless browsers and test processes stopped by pid, own temp folders of that session removed where allowed. Never stop or restart anything else, never change power settings.
 
 ## Topics
 **0. Always first: what the owner reported since the last session** (the chat of the main session, new photos are not visible to other sessions: look at "Owner feedback" below). A real failure on the A6000 beats every topic.
@@ -36,6 +42,7 @@ Not planned: parameter tuning, pass / fail limits (the owner sets none yet), any
 - Small tests by day, full suites at night. Local data only proves that the code runs: no conclusions about the model.
 - Long jobs survive a dropped SSH connection; everything can be done from the GUI; short plain English; calm look; modular, no feature creep.
 - Release test data: <reference project>/xtorch_usecases/tests/xtorch_usecases_tests/test_data/multimodal/release_multitask, split TRAIN, version 1, 5 labelled sequences. A stand-in for the model: tests/night/fake_evaluator.py (for release data with "label_dyo", "dyo").
+- Push only what is tested and reviewed. If the hook, a guard or a permission check says no: do not work around it, note it for the owner and go on with something else.
 - One session at a time: write your start and end below; if another one is marked as running for less than 5 hours, end at once.
 
 ## Owner feedback (newest first)
