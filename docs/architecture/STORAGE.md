@@ -1,6 +1,6 @@
 # Storage: how it is organised and shown
 
-Status: adopted 2026-12-22. Steps 1 to 5 are built; steps 6 (words in the other tabs) and 7 (README after every command) are open.
+Status: adopted 2026-12-22. Steps 1 to 5 are built. Open: step 6 in part (the form of the night still says "Run name", three texts of the metrics say "match set") and step 7 (README after every command; until then `list --readme`).
 
 ## 1. Explanation in one minute (text for the tool and README.txt)
 
@@ -134,7 +134,7 @@ Two places, one catalogue route.
 | 6 | Words and word list. "Run name" becomes "Model name" with the help text "Keep the same name to continue a stopped night". | labels; `integrations/gtwb_integ_ref/launch_commands.py:404`; `metrics_view.js:349-361`; `features/sensor_state.md` | half a day | Sonnet | no "match set" or "split SHA" in visible labels |
 | 7 | Automatic README after each writing command. Only after the nights are finished. | `cli.py`, `docs/DECISIONS.md` | 30 lines | Sonnet, Opus reviews | a write error leaves the exit code unchanged |
 
-`tools/sensor_state/overnight.py` has uncommitted changes in all three checkouts. Merge it by hand, main first, with no night running. Until the layers lines for `--change-note` are in, "what changed" reads "not recorded".
+The night passes `--change-note`; for a model that was imported without one, "what changed" reads "not recorded".
 
 ## 8. Not built
 

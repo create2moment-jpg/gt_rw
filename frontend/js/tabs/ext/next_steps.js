@@ -14,6 +14,8 @@ import { createNightNext } from './overnight_open.js';
 export function createNextSteps(ctx, host) {
   const facts = createFactsNext(ctx, host), night = createNightNext(ctx, host);
   return {
+    /** The tab closes. */
+    unmount: () => night.unmount(),
     /** @param {any} run @param {() => string} text its log (read only for these commands) @param {any[]} rows @returns {Step | null} */
     of(run, text, rows) {
       if (run && run.command === FACTS_COMMAND && run.status === 'ok') {

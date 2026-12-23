@@ -1570,6 +1570,7 @@ export function mount(root, ctx) {
   return {
     unmount() {
       disposed = true;
+      steps.unmount();
       browseClose();
       if (srcTimer) clearTimeout(srcTimer);
       if (runsTimer) clearTimeout(runsTimer);

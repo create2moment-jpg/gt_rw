@@ -325,6 +325,8 @@ span.rs-crit { color: var(--err); }
 /* the end of the log: what came out and the next step */
 .lc-lognext { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 2px 0; }
 .lc-lognext[hidden] { display: none; }
+.lc-lognext .mx-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }   /* the button "Report" (metrics_report.js) */
+.lc-lognext .mx-purpose { color: var(--text-dim); font-size: var(--fs-sm); }
 .lc-lognext .lc-problem { flex: 1 1 100%; text-align: left; overflow-wrap: anywhere; }
 .lc-log .lc-here { background: var(--fill-hover); box-shadow: inset 3px 0 0 var(--warn, var(--accent)); }
 .lc-lognext-t { flex: 1 1 auto; min-width: 0; color: var(--text); font-size: var(--fs-sm); font-weight: 600; }

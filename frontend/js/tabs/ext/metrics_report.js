@@ -8,10 +8,11 @@ import { refusal } from './metrics_logic.js';
 import { reportKey, reportRequest, reportRun, reportTitle } from './metrics_report_logic.js';
 
 /**
- * @param {{api: any, st: any, sets: () => any[], me: string}} o
+ * @param {{api: any, st: any, sets: () => any[], me: string, prepare?: () => Promise<void>}} o `prepare`: before the page is asked for, where the run
+ * must be found first (it fills `st` and what `sets` gives; what it throws is shown as the reason)
  * @returns {{el: HTMLElement, draw: () => void, unmount: () => void}} `draw`: after the choice of the runs changed
  */
-export function createReportButton({ api, st, sets, me }) {
+export function createReportButton({ api, st, sets, me, prepare }) {
   const el = h('div', { class: 'mx-row', style: 'margin-left:auto', 'aria-live': 'polite' });
   /** @type {AbortController | null} */ let ctl = null;
   /** @type {{url: string, name: string, run: string, key: string} | null} */ let page = null;
@@ -24,11 +25,14 @@ export function createReportButton({ api, st, sets, me }) {
   }
 
   async function make() {
-    const mine = (ctl = new AbortController()), key = reportKey(st), run = reportRun(st, sets());
+    const mine = (ctl = new AbortController());
     forget();
     error = '';
     draw();
     try {
+      if (prepare) await prepare();
+      if (ctl !== mine) return;
+      const key = reportKey(st), run = reportRun(st, sets());
       const got = await api.post('metrics/report', reportRequest(st, me), mine.signal);
       if (ctl !== mine) return;
       page = { url: URL.createObjectURL(new Blob([got.html], { type: 'text/html;charset=utf-8' })), name: got.name, run, key };

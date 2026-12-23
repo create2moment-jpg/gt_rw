@@ -1,6 +1,6 @@
 # Sensor sets: compute once, mask when asking
 
-Status: adopted 2026-12-22 with the defaults (fc1 counts as one camera; radar rows per point). Steps 1 to 4 are built (module side); step 5 is open. Sizes and times are estimates.
+Status: adopted 2026-12-22 with the defaults (fc1 counts as one camera; radar rows per point). Steps 1 to 6 are built, except a stored copy of the answers ("Prepare" in section 4): answering never writes (DR-36). Sizes and times are estimates.
 Paths are relative to `modules/sensor_state/src/sensor_state/` unless they start with `tools/`, `backend/` or `sensor_state_loomy/`.
 
 **Answer to the owner:** yes. Store what each camera and each radar point contributes, once. A sensor set is a small file applied when asking. All existing column names keep working and mean "with the chosen set".
@@ -50,7 +50,6 @@ Use new tables on new levels; do not use list columns. The level registry exists
 | Lane, path, direction | computed from labels and the ego path (DR-23); the column doc says "independent of sensors" |
 | Speed difference | follows the chosen points, but the line of sight is still taken from the car's origin (`object_radar.py:38-39,107-112`); stays trust B |
 | Box margins, `near_m`, link window | geometry stays a build parameter |
-| `camera_again*` | a state over frames; unknown under a set until step 5, with a note |
 
 ## 2. Sensor set
 
@@ -125,7 +124,7 @@ This text goes into the dropdown's help and every `why` answer.
 | 2 | Set files, loader, fingerprint, run-to-set catalog entry, `sets list/show/assign` | new package `sets/`, `config/sensor_sets/` | Sonnet, after 1, parallel to 3 | assign twice: latest wins, run manifest bytes unchanged |
 | 3 | Mask SQL and `sensor_view` in `objects` | `sets/mask_sql.py`, `store/views.py` | Sonnet, Opus review | **proof:** mask `{fc1}` equals the build with `cameras=["fc1"]` in every column (ints, text, bool identical; reals 1e-9); timing in `tests/scale.py` |
 | 4 | `--sensor-set` on metrics, ask, why, weak spots, export; the envelope field; the comparison rule | `metrics/*.py`, `questions/ask.py`, `export_tables.py`, `contract/` | Sonnet, after 2 and 3 | two runs with different sets: same object count; `why` per own set |
-| 5 | `camera_again` under a set, sharing one function with the fact | `facts/object_history.py`, `sets/` | Sonnet, parallel to 4 | equals the build with `cameras=["fc1"]` |
+| 5 | `camera_again` under a set (built as SQL in the mask, not as one function with the fact; a test compares the two) | `sets/mask_sql.py` | Sonnet, parallel to 4 | equals the build with `cameras=["fc1"]` |
 | 6 | GUI and night | backend `sensor_state_view/`, frontend, `tools/sensor_state/` | Sonnet, parallel to 4 and 5, with the colleague | old store shows "as built"; new store switches set |
 
 Steps 1, 3 and 4 touch danger zones named in the module's `AGENTS.md` (levels, store views, CLI contract), so each needs a decision record.
@@ -221,6 +220,6 @@ The same command without `--recording` gives the views of the whole version; `se
 - A camera without an image in the frame does not count; when none of the set has one, the camera values are unknown. So even `all` can differ from the totals there, on purpose.
 - A listed sensor that whole recordings lack changes no value; `notes` say in how many recordings it is missing (only when the question read a sensor column).
 - A store with the tables per sensor but without `frame_radar` / `frame_camera`: the last three points cannot be told, `notes` say so.
-- `camera_again`, `camera_again_s`, `camera_gap_s`: unknown with a note, except when the set's cameras are those of the build: then the stored values are kept, only not in recordings where an image of a camera of the set is missing (the note says in how many). Step 5 fills them.
+- `camera_again`, `camera_again_s`, `camera_gap_s`: computed for the cameras of the set from the tables per sensor, with the limits of the build (`object_history`); when the set's cameras are those of the build, the stored values are taken. Unknown in a recording where an image of a camera of the set is missing (the note says in how many). `camera_range_m` does not change them.
 - Columns of the frame (`radar_points_total`, `lidar_points_total`, `*_offset_ms`) describe the whole recorded sample and do not follow the set.
 - A stand-in camera (`fov:...`) counts in every set.

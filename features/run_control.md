@@ -36,7 +36,8 @@ night: `overnight_{logic,open}.js`).
   named above the form.
 - **After "Overnight"**: a check reads "checked, nothing evaluated yet" and offers **Rehearse**. A rehearsal says what came out (sequences, frames, frames
   linked to the facts, kept and failed ones; a stopped one says how many parts are done) and offers **Show results** and **Run the night** (same options; it asks first, because it takes hours). A night offers
-  **Show results**. That button sets the results store, dataset folder and split and opens Query & Cohorts at the weak spots of that model run. A run
+  **Show results**. That button sets the results store, dataset folder and split and opens Query & Cohorts at the weak spots of that model run.
+  Beside it, **Report** makes the page about that run, as the button of the same name in Query & Cohorts does (it sets the same store first). A run
   that ended with problems or was stopped says so, names the first problem (a click shows its line in the log) and offers **Continue**; after a failed
   check there is nothing to continue, only the form to correct. The row of a night that ended with a warning still reads "failed" (exit code 1).
 - **One store, one run**: Start refuses a scene facts build or try and an overnight run when a live run writes to the same results store (they share work
@@ -254,6 +255,6 @@ over HTTP with the Origin check.
 `tests/frontend/test_launcher.js`: the pure logic and the API client.
 `tests/frontend/test_launcher_calm.js`: the run card (which line holds which field, what a closed line says), the search, and the drawing of a line
 and of the command list. `tests/frontend/test_scene_facts.js`: the next step after a scene facts run and Open in player. `tests/frontend/test_overnight_next.js`: Add a
-model, the next step after a night, Show results.
+model, the next step after a night, Show results, Report.
 `tests/frontend/test_launcher_browse.js`: the file browser's logic (paths, breadcrumbs, start folders, checkpoint
 names, which rows can be picked) and its API URLs.

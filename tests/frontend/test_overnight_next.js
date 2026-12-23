@@ -160,6 +160,28 @@ export async function register(base) {
         expect(f.done.includes('cohorts')).toBe(false);
       }
     });
+    it('"Report" beside "Show results": the page of that run by the route of Query & Cohorts; it survives a redraw; a failure says why; not for a check', async () => {
+      /** @type {any[]} */ const asked = [];
+      const until = async (/** @type {() => any} */ c) => { for (let i = 0; i < 200 && !c(); i++) await new Promise((r) => { setTimeout(r, 10); }); expect(!!c()).toBe(true); };
+      const f = fake({ post: async (/** @type {string} */ path, /** @type {any} */ body) => { asked.push([path, body.run, body.baseline]); return { html: '<p>x</p>', name: 'report_night.html' }; } });
+      const night = O.createNightNext(f.ctx, /** @type {any} */ ({ canStart: () => ({ ok: true, why: '' }) }), f.api);
+      const r = run('rehearse'), next = N.nightNext(r, log());
+      const [show, el, more] = night.actions(r, next);
+      expect(`${show.textContent}|${el.textContent}|${more.textContent}|${el.querySelector('.btn-primary')}`).toBe('Show results|Report|Run the night|null');
+      el.querySelector('button').click();
+      await until(() => el.querySelector('a'));
+      expect(`${f.done}|${JSON.stringify(asked)}`).toBe('/s_rehearsal|[["metrics/report","m1",""]]');
+      expect(el.textContent).toContain('Report of night is ready.');
+      expect(night.actions(r, next)[1]).toBe(el);
+      const other = night.actions({ ...r, name: 'n2' }, next)[1];
+      expect(other === el).toBe(false);
+      f.api.status = async () => ({ store: { state: 'problem', message: 'gone' } });
+      other.querySelector('button').click();
+      await until(() => other.querySelector('[role=alert]'));
+      expect(`${other.querySelector('[role=alert]').textContent}|${asked.length}`).toBe('gone|1');
+      expect(night.actions(run('check'), N.nightNext(run('check'), '')).map((/** @type {any} */ x) => x.textContent).join()).toBe('Rehearse');
+      night.unmount();
+    });
     it('the buttons start the run in the right mode; the problem leads to its line', async () => {
       const f = fake();
       /** @type {string[]} */ const got = [];
