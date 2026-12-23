@@ -2,7 +2,8 @@
 
 Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py` (mechanism: gates, runner, form memory) and `integrations/gtwb_integ_ref/launch_commands.py` (the command table, read by name through the plugin manifest), routes `ext/launcher.py`
 (`/api/x/launcher/`). Frontend `frontend/js/tabs/ext/launcher{,_api,_logic}.js`, the card's lines `launcher_card.js` and the command list `launcher_picker.js`
-(both with the pure logic in `launcher_calm_logic.js`), the next step after scene facts `scene_facts_{logic,open}.js`.
+(both with the pure logic in `launcher_calm_logic.js`), the next step after a run `next_steps.js` (scene facts: `scene_facts_{logic,open}.js`, the
+night: `overnight_{logic,open}.js`).
 
 ## What it answers
 - Can I start a sensor export, a data check or a model validation from the workbench, without a terminal?
@@ -19,16 +20,27 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py` 
 - **Finding a command**: "Change" opens the list with the search box "What do you want to do?". Type what you want ("play", "facts",
   "recompute", "night"): one list, best match first; arrow keys move, Enter takes the first or the focused one, Esc clears the text and then
   closes. Each command says in one line what you get (`goal`) and has more search words (`keywords`), both in the command table.
-- **The run card**: commands with a Config (Evaluate, sensor data, mirror, data checks, Overnight, What-if server, batch-size bench) show one
-  closed line per thing a run is about: Recent setups, Config, Checkpoint, Data, Amount, Options, and required folders. Each line shows its
+- **The run card**: commands with a Config (Evaluate, sensor data, mirror, data checks, Overnight, What-if server, batch-size bench) or with a
+  results store (Build scene facts) show one closed line per thing a run is about: Recent setups, What to do, Config, Checkpoint, Data, Results
+  store, Amount, Options, and required folders. Each line shows its
   value; a click opens its editor and closes the others. A file that is gone, a source without the split and an empty required field are said on
-  the line. Start with a wrong value opens the line, marks the field and shows the message under it. Commands with a preset or without a
-  Config keep the plain form.
+  the line. Start with a wrong value opens the line, marks the field and shows the message under it. Commands with a preset, or with
+  neither a Config nor a results store, keep the plain form.
 - **After "Build scene facts"**: a finished check reads "checked" (not "finished") and offers **Build now**, which starts the build with the
   options of that run; a try offers **Open in player** and **Build all**; a build offers **Open in player**. Open in
   player saves the store, dataset folder and split and opens the original data at the first sequence that has facts. While a build of the same
   store runs, a check or a try offers no second build and names the running one; after it, the check says so and offers Open in player. A run
   started in a terminal has no saved options: its row knows the mode and the store from its command line, and the text says what to set in the form.
+- **From the facts to the model**: a finished build also offers **Add a model**. It opens "Overnight" with the data folder, results store, split, dataset
+  name and version of that build, set to Rehearse, and starts nothing: choose the config and the checkpoint, then Start. What an old run does not say is
+  named above the form.
+- **After "Overnight"**: a check reads "checked, nothing evaluated yet" and offers **Rehearse**. A rehearsal says what came out (sequences, frames, frames
+  linked to the facts, kept and failed ones; a stopped one says how many parts are done) and offers **Show results** and **Run the night** (same options; it asks first, because it takes hours). A night offers
+  **Show results**. That button sets the results store, dataset folder and split and opens Query & Cohorts at the weak spots of that model run. A run
+  that ended with problems or was stopped says so, names the first problem (a click shows its line in the log) and offers **Continue**; after a failed
+  check there is nothing to continue, only the form to correct. The row of a night that ended with a warning still reads "failed" (exit code 1).
+- **One store, one run**: Start refuses a scene facts build or try and an overnight run when a live run writes to the same results store (they share work
+  files), and names that run. Other stores can run side by side; a scene facts check writes nothing and is always allowed.
 - **The end of the log** says what came out ("5 of 5 sequences · 5849 labelled objects") with the next step as a button beside it; the ▶ of the row in the
   Runs table does the same.
 - **Search the log**: the field in the head of the Log card marks the matches; Enter / Shift+Enter step through them, Esc clears, "only matches" hides the
@@ -207,7 +219,7 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py` 
 - Only the commands in the catalog can be started; there is no free command line and no shell between the form and
   the script. The workbench's own process group is never stopped.
 - On Windows the tab lists runs and logs, but starting is off (POSIX process groups are needed).
-- The options of a run (`run_values`, and the store and dataset paths in `facts` of a scene facts row) pass the gate of the Recent setups: only on
+- The options of a run (`run_values`, and the store and dataset paths in `facts` of a scene facts or overnight row) pass the gate of the Recent setups: only on
   a loopback-bound workbench (or `GTWB_ALLOW_LAUNCH=1`); `run_values` also refuses cross-origin requests. Elsewhere a row says only the mode.
 - File browser (`browse_roots`, `browse`, `checkpoints`): reads names, sizes and times only, never file contents. A
   folder can be listed only when its real path is inside an allowed root (see File browser): `..`, absolute paths
@@ -241,6 +253,7 @@ over HTTP with the Origin check.
 
 `tests/frontend/test_launcher.js`: the pure logic and the API client.
 `tests/frontend/test_launcher_calm.js`: the run card (which line holds which field, what a closed line says), the search, and the drawing of a line
-and of the command list. `tests/frontend/test_scene_facts.js`: the next step after a scene facts run and Open in player.
+and of the command list. `tests/frontend/test_scene_facts.js`: the next step after a scene facts run and Open in player. `tests/frontend/test_overnight_next.js`: Add a
+model, the next step after a night, Show results.
 `tests/frontend/test_launcher_browse.js`: the file browser's logic (paths, breadcrumbs, start folders, checkpoint
 names, which rows can be picked) and its API URLs.

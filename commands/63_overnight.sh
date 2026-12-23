@@ -72,5 +72,12 @@ fi
 export NIGHT_SS_PYTHON="$SS_PY" NIGHT_EVAL_PYTHON="$_evpy" NIGHT_EVAL_PYTHONPATH="$_pp" NIGHT_REFERENCE="$_ref"
 HEARTBEAT_S=0   # the driver prints its own status lines
 start_run
+# what this run works on, for Run Control: a run started in a terminal has no saved options (RUN_FACTS_LINE of the command table reads these lines)
+case "$_flag" in "") _what=night ;; *) _what="${_flag#--}" ;; esac
+{
+  printf '# NIGHT_MODE=%s\n# NIGHT_STORE=%s\n# NIGHT_DATA=%s\n# NIGHT_SPLIT=%s\n' "$_what" "$NIGHT_STORE" "$NIGHT_DATA" "${NIGHT_SPLIT:-TEST}"
+  printf '# NIGHT_DATASET_NAME=%s\n# NIGHT_DATASET_VERSION=%s\n# NIGHT_RUN_NAME=%s\n' \
+    "${NIGHT_DATASET_NAME:-dyo_ground_truth}" "${NIGHT_DATASET_VERSION:-14}" "${NIGHT_RUN_NAME:-night}"
+} >> "$RUN_DIR/command.txt"
 echo "+ python tools/sensor_state/overnight.py $_flag" | tee -a "$LOG"
 logged "$SS_PY" -I -B "$WS/tools/sensor_state/overnight.py" $_flag

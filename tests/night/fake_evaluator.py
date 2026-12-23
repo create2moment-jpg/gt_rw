@@ -2,6 +2,8 @@
 (``write_saver_folder`` of the sensor_state tests) from the labels of the dataset, so that facts and predictions link.
 Test switches (environment): FAKE_STATE (marker folder), FAKE_CRASH / FAKE_DROP / FAKE_OOM (hash prefixes, first attempt only),
 FAKE_FOREIGN (add a frame of a recording nobody asked for),
+FAKE_TWICE (hash prefix: its frames also come from a second recording, as another task of the config would give them),
+FAKE_LATE (hash prefix: exit 1 after the folder is written), FAKE_MISSING_KEYS (that many weights are not in the checkpoint),
 FAKE_TAIL (hash prefixes that lose their last 2 frames when batch > 1), FAKE_SHORT (the same, whatever the batch)."""
 
 from __future__ import annotations
@@ -41,6 +43,10 @@ def main() -> int:
     if first_time("crash", os.environ.get("FAKE_CRASH", "")):
         print("Traceback: boom")
         return 1
+    lost = int(os.environ.get("FAKE_MISSING_KEYS", "0"))
+    if lost:  # the line of xtorch/training/checkpoint/loading.py
+        print("2026-01-01 00:00:00 xtorch.training.checkpoint.loading[1][MainThread] INFO Missing key(s) in state_dict: "
+              + ", ".join(f'"_model.head.{i}.weight"' for i in range(lost)) + ". ")
     dropped = os.environ.get("FAKE_DROP", "")
     drop = first_time("drop", dropped)
     from run_sources import pbox, write_saver_folder
@@ -49,16 +55,21 @@ def main() -> int:
     from sensor_state_loomy.reader import LoomyReader
 
     p = Params()
+    # as the project reads them: the recordings always under TEST, the split from predict_usage, the version under that split
+    assert kv["loomy_data_config.recordings"].startswith("{Usage.TEST: ["), kv["loomy_data_config.recordings"]
+    split = kv.get("loomy_data_config.predict_usage", "TEST")
     version_text = kv["loomy_data_config.local_dataset_version"]
-    m = re.search(r"Usage\.(\w+): (\d+)", version_text)
+    m = re.search(rf"Usage\.{split}: (\d+)", version_text)
     assert m is not None, version_text
-    split, version = m.group(1), int(m.group(2))
+    version = int(m.group(1))
     folder = {"TRAINING": "train", "TEST": "test"}.get(split, split.lower())
     rd = LoomyReader(kv["loomy_data_config.local_dataset_basepath"], folder, LinkConfig(), p.label_stream, p.task, "",
                      kv["loomy_data_config.local_dataset_name"], version, "", "")
     seqs: dict[str, list] = {}
     for h in hashes:
         if drop and h.startswith(dropped.split(",")[0]):
+            continue
+        if os.environ.get("FAKE_LEAVE") and h.startswith(os.environ["FAKE_LEAVE"]):   # left out always, as a recording without the task
             continue
         listing = []
         for fr in rd.frames(h):
@@ -74,10 +85,17 @@ def main() -> int:
         if (tail and batch > 1 and h.startswith(tail)) or (short and h.startswith(short)):
             listing = listing[:-2]
         seqs[h + "_rec1"] = listing
+        twice = os.environ.get("FAKE_TWICE", "")
+        if twice and h.startswith(twice):
+            seqs[h + "_rec2"] = listing
     if os.environ.get("FAKE_FOREIGN"):
         seqs["f" * 64 + "_x"] = [(1, [])]
     dump = kv["task_configs.sparse_detection.prediction_saver_callback_config.dump_dir"]
     write_saver_folder(Path(dump), seqs, threshold=float(kv["task_configs.sparse_detection.prediction_saver_callback_config.confidence_threshold"]))
+    late = os.environ.get("FAKE_LATE", "")
+    if late and any(h.startswith(late) for h in hashes):
+        print("Traceback: the metrics of the project failed")
+        return 1
     print("fake evaluation done", len(seqs))
     return 0
 

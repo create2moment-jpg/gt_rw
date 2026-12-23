@@ -51,6 +51,7 @@ boxes, AP and errors for exactly these; it is SQL, no AI.
 | Why are objects missed | the bar: score too low, wrong class, too far off, nothing near. Each miss counts once, in this order; a click lists them |
 | See one | click a row of the list: the player opens at its frame with the object selected and the predicted box dashed, with its score. **Back to the metrics** returns to the same list |
 | Compare two runs | **compare with**: same frames, same labels, at the same score limit and at equal false boxes. The better value is bold; an interval needs 20 recordings |
+| Automatic or manual labels | **Labels**, in Weak spots and in Query (only when the store has both) |
 | Keep a query | **Save query**: `commands/queries/<name>.sql`, the folder the command line reads too |
 
 **How to read it**
@@ -128,11 +129,13 @@ extraction, matching, evaluation, enrichment and analysis do not know which one 
   new materialisation builds the DuckDB views (p95 ~0.1-0.3 s). Each query costs ~2 ms fixed overhead (SQLite 0.2 ms).
 
 ## Why missed (finer)
+**Report** (right of "Weak spots | Query") makes one page about the chosen run, or about the "compare with" run against run A: Open it, or Save it for a colleague. It is a file of its own without recording names; nothing is written into the store. The night writes the same page as `export/report.html`.
+
 In the result view the card "Why missed" shows the finer split of the module command `why` under the four old groups (score too low, wrong class, too far off, nothing near): each cause with count, share, share among all objects of the same classes, who has to act (label, sensor, model, tracking) and, when opened, one sentence on what to look at next. A click on a group or a cause lists its objects and opens the player. False boxes get their own card. The weak spot rows show their two largest causes. If the module cannot answer `why`, the old coarse bar stays. Causes, order and limits: `modules/sensor_state/docs/WHY.md`. The night run writes `export/why.csv`.
 
 ## Related
 - [sensor_state.md](sensor_state.md) (the store and the player), `commands/queries/README.md` (query files), `feature_development/sensor_state_evaluation_platform/design/METRICS.md` (formulas)
-- Code of the sensor state source: `frontend/js/tabs/ext/metrics_{view,result,list,charts,logic,style,weak,weak_logic,why,why_logic}.js`, `backend/gtdebug_backend/sensor_state_view/{metrics,metrics_run,metrics_cli,metrics_text,metrics_weak,metrics_why,query_files,results}.py`; tests `tests/backend/test_sensor_state_metrics.py`, `tests/frontend/test_metrics.js`, `tests/backend/test_sensor_state_weakspots.py`, `tests/frontend/test_metrics_weak.js`, `tests/backend/test_sensor_state_why.py`, `tests/frontend/test_metrics_why.js`; the first view of the sensor state source is **Weak spots** (`sensor_state weakspots`): the situations that cost the most, confirmed on a second half of the recordings, a click opens the condition in the query view with its list
+- Code of the sensor state source: `frontend/js/tabs/ext/metrics_{view,result,list,charts,logic,style,weak,weak_logic,why,why_logic,report,report_logic}.js`, `backend/gtdebug_backend/sensor_state_view/{metrics,metrics_run,metrics_cli,metrics_text,metrics_weak,metrics_why,query_files,results}.py`; tests `tests/backend/test_sensor_state_metrics.py`, `tests/frontend/test_metrics.js`, `tests/backend/test_sensor_state_weakspots.py`, `tests/frontend/test_metrics_weak.js`, `tests/backend/test_sensor_state_why.py`, `tests/frontend/test_metrics_why.js`; the first view of the sensor state source is **Weak spots** (`sensor_state weakspots`): the situations that cost the most, confirmed on a second half of the recordings, a click opens the condition in the query view with its list
 - `schemas/evidence_v1.md` (tables, columns, units, versions), `backend/gtdebug_backend/evidence/` (code), `backend/gtdebug_backend/ext/evidence.py` (routes)
 - `docs/research/briefs/sensor_state_evaluation_platform_prompt.md`, `docs/architecture/EVIDENCE_PLATFORM_DESIGN.md` §3
 - `docs/ground_truth/deep_dives/DD-07_evaluation_pipeline.md` (metric definitions mirrored)

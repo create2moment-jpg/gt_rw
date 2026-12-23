@@ -20,6 +20,7 @@ import { resultCards, selectCard } from './metrics_result.js';
 import { ResultList } from './metrics_list.js';
 import { fineOf, whyBody } from './metrics_why_logic.js';
 import { injectMetricsStyles } from './metrics_style.js';
+import { createReportButton } from './metrics_report.js';
 import { createWeakPanel } from './metrics_weak.js';
 import { chip, helpButton, loadSets, oldStoreNote, setSelect } from './sets_ui.js';
 import { setOrRunChanged, usableSet } from './sets_logic.js';
@@ -51,6 +52,7 @@ export function createMetricsView(host, ctx) {
   /** @type {{message: string, steps: import('./metrics_logic.js').Step[]} | null} */ let refused = null;
   /** @type {any} state of a matching */ let job = null;
   /** @type {ReturnType<typeof createWeakPanel> | null} */ let weak = null;
+  /** @type {ReturnType<typeof createReportButton> | null} */ let report = null;
   const modes = h('div', { class: 'mx-row' }), queryBox = h('div', { class: 'mx-main' });
   let seq = 0, busy = false, asking = '', find = '', saving = false, factsFailed = '';
   /** @type {AbortController | null} */ let ctl = null;
@@ -61,6 +63,7 @@ export function createMetricsView(host, ctx) {
   const sql = /** @type {HTMLTextAreaElement} */ (h('textarea', { class: 'mx-sql', spellcheck: 'false', 'aria-label': 'Condition or SELECT', placeholder: "class = 'PassengerCar' AND distance_m < 40        (empty: everything)" }));
   const list = new ResultList({ st, fine: fineUsable, askFine: askFineList, label: whyLabel, ask: ({ swap, ...doc }, signal) => { const b = body(); return api.post('metrics/run', { ...b, by: null, label_kind: kind(), runs: swap ? b.runs.reverse() : b.runs, client: `${me}_list`, ...doc }, signal); }, open, changed: () => { drawResult(); reveal(); } });
 
+  main.addEventListener('change', () => { if (report) report.draw(); });        // another run or sensor set, in either view: the page shown is not about it
   sql.addEventListener('input', () => { st.text = sql.value; st.name = ''; drawPurpose(); drawQueries(); drawBar(); drawKnobs(); });
   sql.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); run(); }
@@ -97,8 +100,10 @@ export function createMetricsView(host, ctx) {
     sql.value = st.text;
     clear(queryBox).append(h('section', { class: 'mx-card' }, purpose, sql, values, h('div', { style: 'height:8px' }), bar, saveHost, knobs), progress, jobHost, result);
     if (weak) weak.unmount();
-    weak = createWeakPanel({ api, st, setField: () => setField(() => { if (weak) weak.load(); }), sets: () => have.match_sets, life: life.signal, me: `${me}_weak`, kinds: () => kinds, openPlayer: open, restart: start,
+    weak = createWeakPanel({ api, st, setField: () => setField(() => { if (weak) weak.load(); }), sets: () => have.match_sets, life: life.signal, me: `${me}_weak`, kindField, openPlayer: open, restart: start,
       openQuery: ({ text, list: what, run: of }) => { st.mode = 'query'; st.list = what; st.why = ''; st.run = of; toList = true; drawMode(); setText(text); } });
+    if (report) report.unmount();
+    report = createReportButton({ api, st, sets: () => have.match_sets, me: `${me}_report` });
     clear(main).append(modes, queryBox, weak.el);
     clear(host).append(h('div', { class: 'mx' }, side, main));
     drawSide();
@@ -114,7 +119,8 @@ export function createMetricsView(host, ctx) {
     queryBox.hidden = st.mode !== 'query';
     if (weak) weak.el.hidden = st.mode !== 'weak';
     clear(modes).append(segmented([{ value: 'weak', label: 'Weak spots', title: 'The situations that cost the most, without writing a query' }, { value: 'query', label: 'Query', title: 'Metrics for any condition you write' }],
-      st.mode, (v) => showMode(v), 'View'));
+      st.mode, (v) => showMode(v), 'View'), report ? report.el : '');
+    if (report) report.draw();
   }
 
   /** @param {string} mode */
@@ -435,7 +441,13 @@ export function createMetricsView(host, ctx) {
       set.any_class && !table ? h('label', { class: 'mx-field', title: 'A box of another class also counts as found' }, h('input', { type: 'checkbox', checked: st.any, onchange: (/** @type {Event} */ e) => { st.any = /** @type {HTMLInputElement} */ (e.target).checked; run(); } }), 'any class') : '',
       h('span', { class: 'grow' }),
       ...setField(() => { drawKnobs(); run(); }),
-      kinds.length > 1 && !table ? h('span', { class: 'mx-field', title: 'How the labels were made. The two kinds are never mixed in one number.' }, 'Labels', segmented(kinds.map((k) => ({ value: k, label: k === 'auto' ? 'automatic' : k })), st.kind, (v) => { st.kind = v; drawKnobs(); if (st.b || busy) run(); else { list.renew(); drawResult(); } }, 'Kind of labels')) : '');
+      (!table && kindField(() => { drawKnobs(); if (st.b || busy) run(); else { list.renew(); drawResult(); } })) || '');
+  }
+
+  /** The switch between automatic and manual labels, null when the store has one kind. @param {() => void} changed */
+  function kindField(changed) {
+    return kinds.length > 1 ? h('span', { class: 'mx-field', title: 'How the labels were made. The two kinds are never mixed in one number.' }, 'Labels',
+      segmented(kinds.map((k) => ({ value: k, label: k === 'auto' ? 'automatic' : k })), st.kind, (v) => { st.kind = v; changed(); }, 'Kind of labels')) : null;
   }
 
   /** The dropdown "Sensor set" with its help (and its help text, hidden until asked); on an old store one sentence and the way to the scene facts instead. @param {() => void} changed @returns {any[]} */
@@ -515,6 +527,7 @@ export function createMetricsView(host, ctx) {
       if (busy) stop();
       if (fineCtl) fineCtl.abort();
       if (weak) weak.unmount();
+      if (report) report.unmount();
       seq++;
       list.stop();
     },

@@ -6,7 +6,7 @@ The mechanism that checks and starts them (gates, process runner, form memory) s
 
 Contract read by the launcher: ``CATALOG``, ``BY_ID``, ``FIXED_SOURCE``, ``SOURCE_NAMES``, ``VALIDATION_CAPTURES``,
 ``CAPTURE_PREFERENCE``, ``DATA_SOURCE_SCRIPT``, ``DATA_SOURCE_TAG``, ``PARAM_SETTINGS``, ``VALUE_CHECKS`` (kind ->
-check of a value: raises ``ValueError``, returns the cleaned text) and ``RUN_FACTS``, ``RUN_FACTS_LINE`` (optional).
+check of a value: raises ``ValueError``, returns the cleaned text) and ``RUN_FACTS``, ``RUN_FACTS_LINE``, ``written_store`` (optional).
 """
 from __future__ import annotations
 
@@ -232,12 +232,12 @@ CATALOG: tuple[Command, ...] = (
             "N); starting it again continues and computes only what is missing, and stopping it is safe. A later model run "
             "(Overnight) finds these facts and does not compute them again. Until the sensor set of a model is chosen when asking, "
             "'the camera sees it' means the front camera.",
-            (Param("FACTS_MODE", "What to do", "choice", "check", choices=("check", "try", "build"),
+            (Param("FACTS_MODE", "What to do", "choice", "check", role="mode", choices=("check", "try", "build"),
                    labels=("Check (writes nothing)", "Try (a few sequences)", "Build (all sequences)"),
                    help="start with Check, then Try, then Build"),
              Param("FACTS_DATA", "Original data folder", "dir", "", required=True, role="data_root",
                    help="the local Loomy folder (the one with the split folders, or one split folder); read only"),
-             Param("FACTS_STORE", "Results store folder", "path", "", required=True, browse="dirs",
+             Param("FACTS_STORE", "Results store folder", "path", "", required=True, browse="dirs", role="store",
                    help="a new folder, or the one of an earlier build (it then continues); Try uses <folder>_rehearsal"),
              Param("FACTS_SPLIT", "Split", "split", "TEST", choices=SPLITS, role="split"),
              Param("FACTS_SEQUENCES", "Number of sequences", "int", "",
@@ -437,11 +437,11 @@ CATALOG: tuple[Command, ...] = (
             "run import, matching, compact store and Parquet tables for analysis. Choose Rehearse first (a few recordings, "
             "10-15 minutes, prints the settings the evaluator resolved and the peak GPU memory), then Night. Starting it again "
             "continues; finished chunks are not repeated. Guide: docs/runbooks/OVERNIGHT_A6000.md.",
-            (Param("NIGHT_MODE", "What to do", "choice", "rehearse", choices=("rehearse", "night", "check"),
+            (Param("NIGHT_MODE", "What to do", "choice", "rehearse", role="mode", choices=("rehearse", "night", "check"),
                    labels=("Rehearse (a few recordings, own folders)", "Night (all recordings)", "Only the checks and the estimate")),
              Param("NIGHT_DATA", "Dataset folder", "dir", "", required=True, role="data_root",
                    help="the local Loomy folder (read only)"),
-             Param("NIGHT_STORE", "Results store folder", "path", "", required=True,
+             Param("NIGHT_STORE", "Results store folder", "path", "", required=True, browse="dirs", role="store",
                    help="new, or the store of your scene facts: they are found and not computed again (same data, split, name and version). The tables are in its export folder; the rehearsal uses <folder>_rehearsal"),
              Param("NIGHT_CONFIG", "Config", "config", CONFIGS[0], choices=CONFIGS, role="config"),
              Param("NIGHT_SPLIT", "Split", "split", "TEST", choices=SPLITS, role="split"),
@@ -654,11 +654,30 @@ BY_ID = {c.id: c for c in CATALOG}
 # command -> what its row in the Runs table says about the run's options (name on the row -> parameter): the next step after
 # a run (check, try or build; which store) without reading its log. Only what the launch record holds, never a secret.
 RUN_FACTS = {"scene_facts": {"mode": "FACTS_MODE", "store": "FACTS_STORE", "data": "FACTS_DATA", "split": "FACTS_SPLIT",
-                             "sequences": "FACTS_SEQUENCES"}}
-# the same names from the command line of a run started in a terminal (command.txt; the order is that of 64_scene_facts.sh)
-RUN_FACTS_LINE = {"scene_facts": re.compile(
-    r"scene_facts\.py --mode (?P<mode>check|try|build) --data (?P<data>.+?) --store (?P<store>.+?) --split (?P<split>\S+) "
-    r"--dataset-name .*? --sequences (?P<sequences>.*?) ?--groups ")}
+                             "sequences": "FACTS_SEQUENCES", "name": "FACTS_DATASET_NAME", "version": "FACTS_DATASET_VERSION"},
+             "overnight": {"mode": "NIGHT_MODE", "store": "NIGHT_STORE", "data": "NIGHT_DATA", "split": "NIGHT_SPLIT",
+                           "name": "NIGHT_DATASET_NAME", "version": "NIGHT_DATASET_VERSION", "run": "NIGHT_RUN_NAME"}}
+# the same names from command.txt of a run started in a terminal: the command line of 64_scene_facts.sh (in its order), and the
+# "# NIGHT_..." lines 63_overnight.sh writes there (its settings are environment variables, not arguments)
+RUN_FACTS_LINE = {
+    "scene_facts": re.compile(
+        r"scene_facts\.py --mode (?P<mode>check|try|build) --data (?P<data>.+?) --store (?P<store>.+?) --split (?P<split>\S+) "
+        r"--dataset-name (?P<name>.*?) --dataset-version (?P<version>.*?) --sequences (?P<sequences>.*?) ?--groups "),
+    "overnight": re.compile("".join(rf"^# {n}=(?P<{g}>.*)\n" for g, n in RUN_FACTS["overnight"].items()), re.M),
+}
+
+
+def written_store(command: str, facts: dict[str, str]) -> str:
+    """The results store a run writes to ("" = none), from its ``RUN_FACTS`` values. Two live runs on one store share its work files, so
+    the launcher refuses the second one. A scene facts check writes nothing; a try and a rehearsal have a store of their own."""
+    store, mode = facts.get("store", "").strip(), facts.get("mode", "")
+    if not store or command not in RUN_FACTS or mode == "status" or (command == "scene_facts" and mode not in ("try", "build")):
+        return ""
+    if command == "scene_facts":
+        return store + ("_rehearsal" if mode == "try" else "")
+    store = store.rstrip("/\\") or "/"   # the driver's Path() drops a slash at the end; scene_facts.py appends to the text as it is
+    named = facts.get("run", "").strip("._")   # as in tools/sensor_state/overnight.py (settings_from_env): the rehearsal of a named run has its own folder
+    return store + ((f"_{named}" if named not in ("", "night") else "") + "_rehearsal" if mode == "rehearse" else "")
 
 DATA_SOURCE_SCRIPT = "17_data_source.sh"
 DATA_SOURCE_TAG = "GTDEBUG_DATA_SOURCE "

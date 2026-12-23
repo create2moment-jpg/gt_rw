@@ -14,8 +14,9 @@ import { browseMode } from './launcher_browse_logic.js';
 import { firstCommand, foldSummary, problemParam, rowText, runRows, splitFields } from './launcher_calm_logic.js';
 import { closeLine, line, lineId, recentCheckpoints, showProblem } from './launcher_card.js';
 import { commandPicker, goalLine } from './launcher_picker.js';
-import { FACTS_COMMAND, buildValues, factsDone, factsNext, factsOpen, factsPill, liveBuild } from './scene_facts_logic.js';
-import { createFactsNext } from './scene_facts_open.js';
+import { FACTS_COMMAND, buildValues, liveBuild, valuesOfRun } from './scene_facts_logic.js';
+import { NIGHT_COMMAND, modelValues } from './overnight_logic.js';
+import { createNextSteps } from './next_steps.js';
 import { createLogSearch } from './log_search.js';
 import { openBrowser } from './launcher_browse.js';
 import {
@@ -23,7 +24,7 @@ import {
 } from './launcher_setups_logic.js';
 import {
   RUN_FILTERS, filterRuns, fmtSize, progressFrac, relTime, sortRuns, statusCounts,
-  busyGpu, captureChoices, captureMeta, changedParams, configInfo, configOptions, crossesScene, defaultValues, fieldShown, fmtDuration, presetLabel, replacedBy, replayRunsToLoad, runChoices, suggestions, formProblems, initialValues, logLineKind, needsText,
+  startQuestion, busyGpu, captureChoices, captureMeta, changedParams, configInfo, configOptions, crossesScene, defaultValues, fieldShown, fmtDuration, presetLabel, replacedBy, replayRunsToLoad, runChoices, suggestions, formProblems, initialValues, logLineKind, needsText,
   progressText, runElapsed, runOfJob, sourceFields, sourceRows, statusInfo, withJobs,
 } from './launcher_logic.js';
 
@@ -1010,7 +1011,8 @@ export function mount(root, ctx) {
       if (hit) showProblem(formHost, hit.param.name, hit.message);
       return;
     }
-    if (!force && /h\b/.test(c.duration) && !confirm(`${c.title} takes ${c.duration}. Start it now?`)) return;
+    const ask = force ? '' : startQuestion(c, v);
+    if (ask && !confirm(ask)) return;
     try {
       const r = await api.start(c.id, v, force);
       toast(`started ${c.title} (group ${r.group})`);
@@ -1124,8 +1126,8 @@ export function mount(root, ctx) {
       h('button', { class: `lc-icon ${cls}`, type: 'button', title, 'aria-label': title, onclick: (/** @type {Event} */ e) => { e.stopPropagation(); fn(); } }, label);
     const body = rows.flatMap((/** @type {any} */ r) => {
       const si = statusInfo(r.status);
-      const pill = factsPill(r) || { label: si.label, kind: si.kind, title: r.exit_code !== null && r.exit_code !== undefined ? `exit ${r.exit_code}` : si.label };
-      const stored = factsOpen(r);
+      const pill = steps.pill(r) || { label: si.label, kind: si.kind, title: r.exit_code !== null && r.exit_code !== undefined ? `exit ${r.exit_code}` : si.label };
+      const stored = steps.icon(r);
       const open = unfolded.has(r.name);
       const fold = h('button', { class: 'lc-fold', type: 'button', 'aria-expanded': open ? 'true' : 'false', title: open ? 'fold' : 'unfold: details of this run',
         'aria-label': `${open ? 'fold' : 'unfold'} ${r.name}`,
@@ -1137,7 +1139,7 @@ export function mount(root, ctx) {
         onchange: (/** @type {Event} */ e) => { if (/** @type {HTMLInputElement} */ (e.target).checked) picked.add(r.name); else picked.delete(r.name); savePicked(); renderRuns(); } }) : null;
       const outputs = [];
       if (r.export_run) outputs.push(icon('▶', `open ${r.export_run} in ${tabName(r.opens)}`, () => openRun(r.export_run, r.opens), 'lc-icon-go'));
-      if (stored) outputs.push(icon('▶', 'open these scene facts in the Sensor Player', () => facts.open(stored), 'lc-icon-go'));
+      if (stored) outputs.push(icon('▶', stored.title, stored.go, 'lc-icon-go'));
       outputs.push(...captureButtons(r, true));
       const acts = [];
       if (r.rerun && !si.live) acts.push(icon('↻', 'run again with the same options', () => rerunRun(r)));
@@ -1390,15 +1392,15 @@ export function mount(root, ctx) {
   const renderLogHead = () => {
     const r = currentRow();
     // rebuilt only when it changes: the 2 s poll must not close the report menu or move a button under the mouse
-    const next = r && r.command === FACTS_COMMAND && r.status === 'ok' ? factsNext(r, logPre.textContent || '', allRows()) : null;   // what a finished scene facts run leads to
-    const sig = r ? [r.name, r.status, r.group, r.export_run, r.plan, next ? JSON.stringify([next, factsDone(logPre.textContent || ''), !!(cat && cat.can_launch)]) : '', (r.report_files || []).join('|'), JSON.stringify(r.capture_info || r.captures || [])].join(';') : '';
+    const next = steps.of(r, () => logPre.textContent || '', allRows());   // what a scene facts run or a night leads to
+    const sig = r ? [r.name, r.status, r.group, r.export_run, r.plan, next ? `${next.sig}${!!(cat && cat.can_launch)}` : '', (r.report_files || []).join('|'), JSON.stringify(r.capture_info || r.captures || [])].join(';') : '';
     if (logHead.dataset.sig === sig && logHead.childNodes.length) return;
     logHead.dataset.sig = sig;
     clear(logHead);
     clear(logNext).hidden = true;
     if (!r) { logHead.append(h('span', { class: 'lc-why' }, 'select a run')); return; }
     const si = statusInfo(r.status);
-    put(logHead, next && next.status ? badge(next.status, next.mode === 'check' ? 'neutral' : si.kind) : badge(si.label, si.kind), h('span', { class: 'mono lc-runname' }, ` ${r.name}`),
+    put(logHead, next && next.status ? badge(next.status, next.kind) : badge(si.label, si.kind), h('span', { class: 'mono lc-runname' }, ` ${r.name}`),
       r.group ? h('span', { class: 'lc-why' }, ` · group ${r.group}`) : null,
       r.plan ? h('span', { class: 'lc-why', title: 'what the capture will process' }, ` · plan: ${r.plan}`) : null,
       (r.report_files || []).length ? h('select', { class: 'select', title: 'validation report files', onchange: (/** @type {Event} */ e) => {
@@ -1407,18 +1409,67 @@ export function mount(root, ctx) {
         /** @type {HTMLSelectElement} */ (e.target).value = '';
       } }, h('option', { value: '' }, `report (${r.report_files.length} files)…`), r.report_files.map((/** @type {string} */ f) => h('option', { value: f }, f))) : null);
     // the next step stands where the eye is when a run ends: under its last line (owner request 2026-12-23)
-    const steps = [r.export_run ? h('button', { class: 'btn btn-primary', type: 'button', title: r.export_run, onclick: () => openRun(r.export_run, r.opens) }, `Open in ${tabName(r.opens)}`) : null,
-      ...captureButtons(r, false), ...(next ? facts.actions(r, next) : [])].filter((x) => !!x);
-    if (steps.length) {
-      const said = next ? factsDone(logPre.textContent || '') || next.status : si.live ? 'The run so far' : r.status === 'ok' ? 'The result is ready' : `The run is ${si.label}; what it wrote so far`;
-      put(logNext, h('span', { class: 'lc-lognext-t' }, said), ...steps);
+    const buttons = [r.export_run ? h('button', { class: 'btn btn-primary', type: 'button', title: r.export_run, onclick: () => openRun(r.export_run, r.opens) }, `Open in ${tabName(r.opens)}`) : null,
+      ...captureButtons(r, false), ...(next ? next.actions() : [])].filter((x) => !!x);
+    if (buttons.length || (next && next.said)) {
+      const said = next ? next.said : si.live ? 'The run so far' : r.status === 'ok' ? 'The result is ready' : `The run is ${si.label}; what it wrote so far`;
+      put(logNext, h('span', { class: 'lc-lognext-t' }, said), ...buttons);
       logNext.hidden = false;
     }
     toEnd();
   };
 
-  // ------------------------------------------------------------------ the next step after "Build scene facts"
-  const facts = createFactsNext(ctx, { canStart: () => ({ ok: !!(cat && cat.can_launch), why: cat ? cat.reason : '' }), build: (r) => buildFacts(r) });
+  // ------------------------------------------------------------------ the next step after "Build scene facts" and after a night
+  const steps = createNextSteps(ctx, { canStart: () => ({ ok: !!(cat && cat.can_launch), why: cat ? cat.reason : '' }), build: (r) => buildFacts(r),
+    addModel: (r, use) => addModel(r, use), night: (r, mode) => startNight(r, mode), showLine: (text) => showLogLine(text),
+    logText: async (name) => (await api.log(name, -1)).text || '' });
+
+  /** Show a command's form with these values; nothing is started. @param {string} id @param {(c: LCommand) => Record<string, string>} values @returns {LCommand | null} */
+  const fillForm = (id, values) => {
+    const c = cat && cat.commands.find((/** @type {LCommand} */ x) => x.id === id);
+    if (!c || disposed) return null;
+    ts.command = c.id;
+    ts.values[c.id] = values(c);
+    ts.touched[c.id] = true;
+    delete ts.undo[c.id];
+    delete ts.recentNote[c.id];
+    pickerOpen = false;
+    renderCommands();
+    renderForm();
+    return c;
+  };
+
+  /** From the scene facts to a model: the form of the night with the values of that build. @param {any} r @param {import('./scene_facts_logic.js').FactsUse} use */
+  const addModel = (r, use) => {
+    /** @type {string[]} */ let missing = [];
+    const c = fillForm(NIGHT_COMMAND, (cmd) => {
+      const m = modelValues(initialValues(cmd, ts.values[cmd.id]), r.facts, use);
+      missing = m.missing;
+      return m.values;
+    });
+    if (!c) { toast('The command "Overnight" is not there', 'error'); return; }
+    ts.recentNote[c.id] = { text: `Filled from your scene facts. Choose the config and the checkpoint, then Start.${missing.length ? ` That run does not say: ${missing.join(', ')}. Check ${missing.length === 1 ? 'it' : 'them'} here.` : ''}` };
+    renderForm();
+    formHost.scrollIntoView({ block: 'nearest' });
+    document.getElementById(lineId(c.id, 'config'))?.focus();
+  };
+
+  /** The command of that run once more, in this mode, through the form's own Start (its checks and questions). @param {any} r @param {string} mode */
+  const startNight = async (r, mode) => {
+    /** @type {any} */ let got;
+    try { got = await api.runValues(r.name); } catch (err) { toast(/** @type {any} */ (err).message || String(err), 'error'); return; }
+    const c = fillForm(NIGHT_COMMAND, (cmd) => valuesOfRun(defaultValues(cmd), got.values, { NIGHT_MODE: mode }));
+    if (c) await start(c, ts.values[c.id]);
+  };
+
+  /** Bring the first line with this text into view; only the log scrolls. @param {string} text */
+  const showLogLine = (text) => {
+    const el = /** @type {HTMLElement[]} */ ([...logPre.children]).find((x) => (x.textContent || '').includes(text));
+    if (!el) return;
+    logPre.querySelectorAll('.lc-here').forEach((x) => x.classList.remove('lc-here'));
+    el.classList.add('lc-here');
+    logPre.scrollTop += el.getBoundingClientRect().top - logPre.getBoundingClientRect().top - logPre.clientHeight / 3;
+  };
 
   /** The values of that run go into the form with What to do = Build, and the form's own Start follows (its checks and questions). @param {any} r */
   const buildFacts = async (r) => {
@@ -1434,15 +1485,8 @@ export function mount(root, ctx) {
       loadRuns();
       return;
     }
-    const c = cat && cat.commands.find((/** @type {LCommand} */ x) => x.id === FACTS_COMMAND);
-    if (!c || disposed) return;
-    ts.command = c.id;
-    ts.values[c.id] = buildValues(defaultValues(c), got.values);
-    ts.touched[c.id] = true;
-    pickerOpen = false;
-    renderCommands();
-    renderForm();
-    await start(c, ts.values[c.id]);
+    const c = fillForm(FACTS_COMMAND, (cmd) => buildValues(defaultValues(cmd), got.values));
+    if (c) await start(c, ts.values[c.id]);
   };
 
   /** @param {string} text */
@@ -1487,7 +1531,7 @@ export function mount(root, ctx) {
       if (r.truncated) appendLines('… (older lines not shown)');
       appendLines(r.text);
       logOffset = r.offset;
-      renderLogHead();   // the next step of a scene facts run is read from its log
+      renderLogHead();   // the next step of a run is read from its log
     } catch (err) {
       if (/** @type {any} */ (err).name === 'AbortError') return;
       if (run === logRun && !logPre.childNodes.length) logPre.append(h('span', { class: 'll ll-err' }, String(/** @type {any} */ (err).message)));

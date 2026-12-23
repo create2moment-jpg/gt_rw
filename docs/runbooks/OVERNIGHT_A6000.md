@@ -11,7 +11,30 @@ export NIGHT_CHECKPOINT="/path/to/model.ckpt"             # or TRIFOCAL_CHECKPOI
 export NIGHT_DATASET_VERSION="14"                         # a number (your dataset version); NIGHT_DATASET_NAME defaults to dyo_ground_truth
 export NIGHT_BATCH="8"                                    # 6 / 8 / 10 / 12 as you like
 ```
+From the GUI: Run Control, "Overnight: facts, model, matches, tables". After a finished scene facts build the button **Add a model** fills that form; choose
+config and checkpoint, Start (Rehearse), then **Show results** or **Run the night** at the end of the log. In the morning **Show results** again, or **Continue**.
+
 Everything else has a default (`commands/README.md`, section "The night"). For the GT config set `NIGHT_CONFIG=sparse_detection_temporal_ground_truth_loomy`.
+
+### The release config
+Dataset folder: the one with the usage folders of `release_multitask`. In the form: Config `release_temporal_1v5r_trifocal`, Dataset name `release_multitask`,
+Dataset version `1` (yours), Checkpoint = the **release** checkpoint. In the shell:
+```sh
+export NIGHT_CONFIG="release_temporal_1v5r_trifocal"
+export NIGHT_DATASET_NAME="release_multitask"
+export NIGHT_DATASET_VERSION="1"
+export NIGHT_CHECKPOINT="/path/to/release.ckpt"           # set it: the default (TRIFOCAL_CHECKPOINT_PATH) is the detection-only model
+```
+Only the detection runs: the occupancy task is switched off (`task_configs.occupancy=null`), its weights in the checkpoint are ignored. Only recordings that belong to the
+detection task are used. Rehearse first and look at:
+- no line "the checkpoint does not fit the config". It means that weights were missing: the numbers are not those of the trained model.
+- no line "holds N of M recordings twice". It means that another task of the config still runs: `NIGHT_OVERRIDES="task_configs.<task>=null"`, then start again.
+- "RECORDINGS ... complete" for all of them, and evaluated frames that link to the facts.
+- the peak GPU memory: it is higher than for the detection-only config.
+- no line "the evaluator failed ... after all predictions were written". The predictions are good, only the project's own metrics are missing; the reason is in the chunk's `log.txt`.
+
+Update the workbench before a night starts or after it has ended, not in between. If a started night says "belongs to another setting" after an update, give it a new
+`NIGHT_RUN_NAME`; what is in the store stays.
 
 ### Facts first, without the model (optional)
 The facts of the 350 sequences do not need the checkpoint or the GPU: `sh commands/64_scene_facts.sh` (Run Control: "Build scene facts (no model)")
@@ -34,12 +57,16 @@ sh commands/63_overnight.sh --status       # one line; also <NIGHT_STORE>.night/
 sh commands/70_session.sh list             # the detached job; attach <name> | stop <name>
 ```
 Stop it any time (Ctrl-C or `stop`); the same command again continues. A chunk that fails (crash, out of GPU memory: retried at once
-with half the batch, longer than `NIGHT_CHUNK_TIMEOUT_S`, saver wrote fewer recordings than asked) is logged, retried once at the end and
-named in `<NIGHT_STORE>.night/summary.txt`. Read that file first, including every WARNING (for example "frames do not link to facts by time").
+with half the batch, longer than `NIGHT_CHUNK_TIMEOUT_S`, saver wrote fewer recordings than asked) is logged, retried once at the end (not when the same
+data came twice: the same settings give the same) and named in `<NIGHT_STORE>.night/summary.txt`. Read that file first, including every WARNING (for example "frames do not link to facts by time").
 Logs: `<NIGHT_STORE>.night/chunks/<chunk>/log.txt`, `logs/`, `night.log`. Redo only compact and export: `sh commands/63_overnight.sh --export`.
 
-## 4. Analyse: three ways
-1. **Query & Cohorts tab** (`sh commands/60_workbench.sh`, setting the sensor state store to `NIGHT_STORE`): pick a query, the match distance, the score limit.
+## 4. Analyse: read the page first, then three ways
+**`NIGHT_STORE/export/report.html`** (a second model: `export/<NIGHT_RUN_NAME>/report.html`) is one page for a colleague: what was evaluated, the numbers
+with their intervals, weak spots, causes, the difference to the other model, and what the page cannot tell. Open it in a browser, print it or send it on; it
+holds no recording names. Again, or with another model beside it: the button **Report** in Query & Cohorts, or `python -m sensor_state report`.
+
+1. **Query & Cohorts tab** (`sh commands/60_workbench.sh`; **Show results** of the run in Run Control sets the store, by hand: sensor state store = `NIGHT_STORE`): pick a query, the match distance, the score limit.
 2. **`62_metrics.sh`**: `SENSOR_STATE_STORE=$NIGHT_STORE METRICS_QUERY=night sh commands/62_metrics.sh --relax` (how the numbers change with the
    match distance); `sh commands/62_metrics.sh --list`. The statistics of the sensor state itself (no model needed): `METRICS_QUERY=stats_unknown_share`,
    `stats_objects_by_class_distance`, `stats_visibility_by_class_distance`, `stats_points_by_class_distance`, `stats_confirmed_by_points`,
@@ -57,9 +84,11 @@ Logs: `<NIGHT_STORE>.night/chunks/<chunk>/log.txt`, `logs/`, `night.log`. Redo o
 `evaluate.py --config_name C --run_mode LONG --environment AZURE --output_folder <chunk>/out --overrides ...`, started with the chunk folder as working
 directory (it writes `outputs/composed_config.yaml` there, never into the project). Overrides: `runtime_environment=LOCAL` (no cloud logging; the
 `--environment LOCAL` of the owner's script would also shrink the GT config's BEV layout and images, `environment.py:100-137`), the local
-dataset keys, `loomy_data_config.recordings={Usage.TEST: [hashes]}` (the chunk), `batch_size_val`, `num_workers_val`, `trainer.devices=1`,
+dataset keys, `loomy_data_config.recordings={Usage.TEST: [hashes]}` (the chunk; always `TEST`, another split is named by `loomy_data_config.predict_usage`),
+`task_configs.occupancy=null` (detection only), `enable_debug_data_logging=false` (it would upload), `batch_size_val`, `num_workers_val`, `trainer.devices=1`,
 `visualization_config.enable_writer=False`, `eval_config.eval_run_info_databricks_sync=False`, `eval_config.enable_databricks_views=False`, and
-the saver (`prediction_saver_callback_config.enabled/confidence_threshold/dump_dir`). Extra overrides: `NIGHT_OVERRIDES="key=value;key=value"`.
+the saver (`prediction_saver_callback_config.enabled/confidence_threshold/dump_dir`). Extra overrides: `NIGHT_OVERRIDES="key=value;key=value"`
+(they come last and win).
 
 ## A second model on another night
 Keep `NIGHT_STORE`, change `NIGHT_CHECKPOINT` and give the run a new name: `export NIGHT_RUN_NAME="model_b"`. Both models then lie in one store and can be

@@ -27,7 +27,7 @@ stored; it computes no fact. What it counts itself (points in the drawn box) is 
 
 **Metrics for this selection** (bar): the filters become a condition in [Query & Cohorts](query_and_cohorts.md), with precision, recall and false boxes over
 all recordings. The other way round, a missed object or a false box clicked there opens here: the object is selected, the predicted box is drawn dashed in the
-camera, 3D and bird's-eye view with its score (red: false box), and the camera that sees it best is on the stage.
+camera, 3D and bird's-eye view with its score (red: false box), and the camera that sees it best is on the stage. "Back to the metrics" stays in the bar, also while **Models** is on.
 
 Keys: `o` table, `v` next colours, `,` `.` previous / next object by distance, `i` the box in front; the player's own keys are unchanged.
 
@@ -40,7 +40,8 @@ line shows the sight line from the camera. In the image a hidden box is dashed, 
 ## Building the scene facts without a model
 Run Control: "Build scene facts (no model)" (`commands/64_scene_facts.sh`), also reached by the button "Build scene facts ..." in the card "Results
 store" and in the folder form of the player. Check (writes nothing), Try (a few sequences into `<folder>_rehearsal`), then Build; starting it again
-computes only what is missing. Scene facts depend on the data only: no checkpoint, no GPU, no torch. Which sensors a model has is chosen when asking (`docs/architecture/SENSOR_SETS.md`, coming next); until then "the camera sees it" means the front camera (`NIGHT_CAMERAS`, default `fc1`, read by the night and by this command alike, so both give the same facts and a later night finds them and computes none again). A finished check offers "Build now", a try "Build all"; a finished try or build offers "Open in player", which sets the results store, the original data folder and the split and opens the first sequence that has facts. On a sequence without facts the bar of the player has the button "Go to a sequence with facts".
+computes only what is missing. Scene facts depend on the data only: no checkpoint, no GPU, no torch. Which sensors a model has is chosen when asking (`docs/architecture/SENSOR_SETS.md`, coming next); until then "the camera sees it" means the front camera (`NIGHT_CAMERAS`, default `fc1`, read by the night and by this command alike, so both give the same facts and a later night finds them and computes none again). A finished check offers "Build now", a try "Build all"; a finished try or build offers "Open in player", which sets the results store, the original data folder and the split and opens the first sequence that has facts. Beside it, "Add a model" fills the form of a model run on
+these facts (Rehearse first); after it, "Show results" opens the weak spots in Query & Cohorts ([run_control.md](run_control.md)). On a sequence without facts the bar of the player has the button "Go to a sequence with facts".
 
 ## Several models on one recording
 **Models** in the toolbar draws the stored results of several models into the same views (plugin `task.result_layers`; contract and reasons:

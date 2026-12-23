@@ -208,8 +208,8 @@ def report(n: ov.Night, mode: str, hashes: list[str], doc: dict[str, Any] | None
     if mode == "try":
         lines.append("next: look at the numbers above; if they are fine, run again with the mode 'build' (all sequences, into the result folder without _rehearsal).")
     elif ok:
-        lines.append("next: 'Open in player' (Run Control, below this log, or the play button of the run) shows the facts; a model run (sh commands/63_overnight.sh, "
-                     "same dataset folder and result folder) finds these facts and computes none of them again.")
+        lines.append("next: 'Open in player' (Run Control, below this log, or the play button of the run) shows the facts; 'Add a model' fills the form of a model run "
+                     "(terminal: sh commands/63_overnight.sh, same dataset folder and result folder). It finds these facts and computes none of them again.")
     else:
         lines.append("next: run the same command again; it computes only what is missing. The lines above say what failed.")
     for ln in lines:

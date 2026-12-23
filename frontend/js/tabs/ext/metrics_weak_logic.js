@@ -79,6 +79,12 @@ export function requestOf(st, top, client) {
   return { runs: st.b ? [st.a, st.b] : [st.a], kind: 'both', top, label_kind: st.kind || '', score: st.score, distance: st.distance, sensor_set: st.set || '', client };
 }
 
+/** The notes of an answer, each once: with two runs the module says some of them per run. @param {any} doc @returns {{level: string, text: string}[]} */
+export function messagesOf(doc) {
+  const all = doc.messages || [];
+  return all.filter((/** @type {any} */ m, /** @type {number} */ i) => all.findIndex((/** @type {any} */ x) => x.text === m.text) === i);
+}
+
 /** The data line above the list. @param {any} doc */
 export function summaryText(doc) {
   const d = doc.data;

@@ -35,6 +35,8 @@ from ..storage.state import State, StateError
 from ..store import BadRequest, NotFound
 from ._origin import launch_gate, require_json, same_origin_guard
 
+INV.ARTIFACTS.setdefault("mf_bridge", "files of the Model Forensic add-on")   # named here: the storage package knows no add-on
+
 NAME = "storage"
 DESCRIPTION = "Storage: size of every run by part, caches and checkpoints (read-only), pin, move to trash / restore / empty, slim a run"
 SUBJECT = "the Storage tab"

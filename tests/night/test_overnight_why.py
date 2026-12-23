@@ -17,6 +17,36 @@ sys.modules[spec.name] = night
 spec.loader.exec_module(night)
 
 
+def summary(tmp: Path, state: dict, ended: bool = True) -> str:
+    n = SimpleNamespace(state=state, s=SimpleNamespace(rehearse=False), t0=0.0, warnings=[], work=tmp)
+    night.write_summary(n, {}, ended)
+    return next(ln for ln in (tmp / "summary.txt").read_text(encoding="utf-8").splitlines() if ln.startswith("RECORDINGS"))
+
+
+def test_recordings_kept_or_not_reached_did_not_fail(tmp_path):
+    done = {"status": "complete", "missing": 0}
+    state = {"n_recordings": 6, "kept": {"m": ["a", "b", "c"]}, "recs": {"m": {"d": done, "e": done}}, "chunks": {}}
+    assert "2 complete" in summary(tmp_path, state) and " 1 failed" in summary(tmp_path, state)
+    stopped = summary(tmp_path, state, ended=False)
+    assert " 1 not evaluated yet" in stopped and "failed" not in stopped
+    nothing = {"n_recordings": 6, "chunks": {"m_c000": {"status": "failed", "model": "m"}}}      # every chunk failed: no recs at all
+    assert " 6 failed" in summary(tmp_path, nothing)
+
+
+def test_the_launcher_and_the_driver_mean_the_same_folder(monkeypatch):
+    for part in ("backend", "integrations"):      # no installed package needed: this checkout is the one that is tested
+        monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / part))
+    from gtwb_integ_ref import launch_commands as commands
+
+    for store in ("/res/store", "/res/store/"):
+        for run in ("night", "model_b"):
+            monkeypatch.setenv("NIGHT_STORE", store)
+            monkeypatch.setenv("NIGHT_RUN_NAME", run)
+            for mode in ("rehearse", "night"):
+                got = commands.written_store("overnight", {"mode": mode, "store": store, "run": run})
+                assert Path(got) == Path(night.settings_from_env(mode == "rehearse").store)
+
+
 def cause(i: str, n: int) -> dict:
     return {"id": i, "area": "model", "n": n, "share": n / 10, "share_all_same_class": 0.5, "ratio": 1.0, "recordings": 2, "next": "Maybe look."}
 

@@ -15,6 +15,7 @@ from typing import Any
 
 from ..api.errors import BadRequest, NotFound
 from ..guard.singleflight import SingleFlight
+from ..resources.registry import MappingCache
 from ..sensor_state_view import results as R
 from ..sensor_state_view.catalog import ID_RE, _file_entries, _stamp
 from ..sensor_state_view.metrics import DistanceMissing
@@ -74,8 +75,9 @@ class StoreLayers:
 
     def __init__(self, view: View) -> None:
         self._view = view
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._cache: OrderedDict[tuple, Merged] = OrderedDict()
+        self._reg = MappingCache("result_layers.merged", self._cache, max_items=CACHE, lock=self._lock)
         self._known: tuple[tuple, list[tuple[str, str]]] | None = None
 
     # ------------------------------------------------------------------------------------------------ which layers there are
@@ -182,14 +184,14 @@ class StoreLayers:
         key = (str(reader.v.root), reader.v.id, _stamp(reader.v.root), rk, tuple(ids), d)
         with self._lock:
             hit = self._cache.get(key)
+            self._reg.touch(hit is not None)
             if hit is not None:
                 self._cache.move_to_end(key)
                 return hit
         got = _flights.do(("layers", *key), lambda: self._read(reader, rk, ids, d))
         with self._lock:
             self._cache[key] = got
-            while len(self._cache) > CACHE:
-                self._cache.popitem(last=False)
+        self._reg.added(key)
         return got
 
     def _read(self, reader: StateReader, rk: str, ids: list[str], distance: float) -> Merged:

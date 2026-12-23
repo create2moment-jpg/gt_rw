@@ -86,6 +86,21 @@ export async function register(base) {
       expect(C.runRows(cmd('x', { params: [P({ name: 'A' })] }), {})).toBe(null);
       expect(C.runRows(cmd('x', { params: [P({ name: 'C', kind: 'config', role: 'config' }), P({ name: 'PRE', kind: 'preset' })] }), {})).toBe(null);
     });
+    it('a form without a config but with a results store: what to do, original data, results store, amount, options', () => {
+      const c = cmd('scene_facts', { params: [P({ name: 'FACTS_MODE', label: 'What to do', kind: 'choice', role: 'mode', choices: ['check', 'try', 'build'], labels: ['Check', 'Try', 'Build'], default: 'check' }),
+        P({ name: 'FACTS_DATA', label: 'Original data folder', kind: 'dir', role: 'data_root', required: true }), P({ name: 'FACTS_STORE', label: 'Results store folder', kind: 'path', role: 'store', required: true }),
+        P({ name: 'FACTS_SPLIT', label: 'Split', kind: 'split', role: 'split', default: 'TEST' }), P({ name: 'FACTS_SEQUENCES', label: 'Number of sequences', kind: 'int' }),
+        P({ name: 'FACTS_DATASET_NAME', label: 'Dataset name', kind: 'name', default: 'a', advanced: true })] });
+      expect(C.runRows(c, vals(c)).map((/** @type {any} */ r) => r.label).join()).toBe('What to do,Original data,Results store,Amount,Options');
+      expect(says(c, 'data').warn).toBe('Required');
+      expect(says(c, 'store').text).toBe('Required');
+      const v = { FACTS_DATA: '/d/set', FACTS_STORE: '/r/store', FACTS_DATASET_NAME: 'b' };
+      expect(['mode', 'data', 'store', 'amount', 'options'].map((k) => says(c, k, v).text).join('|')).toBe('Check|TEST · folder set|store|all sequences|Dataset name: b');
+      expect(says(c, 'amount', { FACTS_MODE: 'try' }).text).toBe('a few sequences');
+      expect(says(c, 'amount', { FACTS_SEQUENCES: '7' }).text).toBe('7 sequences');
+      const n = cmd('overnight', { params: [P({ name: 'C', label: 'Config', kind: 'config', role: 'config' }), ...c.params] });
+      expect(keys(C.runRows(n, vals(n)))).toBe('mode,config,data,store,amount,options');
+    });
     it('config, checkpoint, data, amount, options in this order', () => {
       expect(keys(C.runRows(EVAL, vals(EVAL)))).toBe('config,checkpoint,data,amount,options');
       expect(keys(C.runRows(SENSORS, vals(SENSORS)))).toBe('config,data,amount,options');

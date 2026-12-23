@@ -11,7 +11,7 @@ import { refusal, count, runLabel } from './metrics_logic.js';
 import { theme } from './metrics_charts.js';
 import { causeLine } from './metrics_why_logic.js';
 import { chip, selectionLine } from './sets_ui.js';
-import { barShare, changeText, clickStep, costScale, costText, detailText, mark, requestOf, summaryText, tabsOf, whyLine, whyOf } from './metrics_weak_logic.js';
+import { barShare, changeText, clickStep, messagesOf, costScale, costText, detailText, mark, requestOf, summaryText, tabsOf, whyLine, whyOf } from './metrics_weak_logic.js';
 
 const ID = 'metrics-weak-style';
 const CSS = `
@@ -43,7 +43,7 @@ const CSS = `
 `;
 
 /**
- * @param {{api: any, st: any, setField?: () => any[], sets: () => any[], life: AbortSignal, me: string, kinds: () => string[], openQuery: (step: {text: string, list: string, run: string}) => void, openPlayer: (row: any, what: string) => void, restart: () => void}} o
+ * @param {{api: any, st: any, setField?: () => any[], sets: () => any[], life: AbortSignal, me: string, kindField?: (changed: () => void) => HTMLElement | null, openQuery: (step: {text: string, list: string, run: string}) => void, openPlayer: (row: any, what: string) => void, restart: () => void}} o
  */
 export function createWeakPanel(o) {
   if (!document.getElementById(ID)) document.head.appendChild(h('style', { id: ID }, CSS));
@@ -96,7 +96,7 @@ export function createWeakPanel(o) {
 
   function draw() {
     clear(el);
-    const head = h('div', { class: 'wk-head' }, h('h3', null, 'Weak spots'), h('span', { class: 'grow' }), ...(o.setField ? o.setField() : []), picker('a', st.b ? 'Run A' : 'Run'), picker('b', 'compare with'),
+    const head = h('div', { class: 'wk-head' }, h('h3', null, 'Weak spots'), h('span', { class: 'grow' }), ...(o.setField ? o.setField() : []), o.kindField ? o.kindField(() => load()) : null, picker('a', st.b ? 'Run A' : 'Run'), picker('b', 'compare with'),
       h('button', { class: 'btn', type: 'button', onclick: () => load(true) }, busy ? 'Calculating …' : 'Calculate again'), busy ? h('button', { class: 'btn', type: 'button', onclick: () => { stop(); draw(); } }, 'Stop') : null);
     const card = h('section', { class: 'mx-card' }, head);
     el.append(card);
@@ -106,7 +106,7 @@ export function createWeakPanel(o) {
     if (!tabs.some((t) => t.id === tab)) tab = tabs.length ? tabs[0].id : '';
     card.append(h('p', { class: 'wk-sum' }, summaryText(doc), ' ', chip(doc.sensor_set), ' ', selectionLine(doc.sensor_set)));
     for (const n of (doc.sensor_set && doc.sensor_set.notes) || []) card.append(h('p', { class: 'wk-note', role: 'status' }, n));
-    for (const m of doc.messages || []) card.append(h('p', { class: 'wk-note', role: m.level === 'warning' ? 'alert' : 'status' }, m.text));
+    for (const m of messagesOf(doc)) card.append(h('p', { class: 'wk-note', role: m.level === 'warning' ? 'alert' : 'status' }, m.text));
     if (tabs.length > 1) card.append(h('div', { class: 'mx-row', style: 'margin-bottom:6px' }, segmented(tabs.map((t) => ({ value: t.id, label: `${t.label} ${t.n}` })), tab, (v) => { tab = v; draw(); }, 'Which list')));
     card.classList.toggle('mx-old', busy);
     if (tab === 'misses' || tab === 'false') card.append(list(doc[tab].rows, /** @type {'misses' | 'false'} */ (tab)), legend(tab === 'misses'));

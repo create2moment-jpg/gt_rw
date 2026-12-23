@@ -364,8 +364,9 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
         h('button', { class: 'btn btn-icon', type: 'button', title: 'Next difference (key n)', 'aria-label': 'Next difference', onclick: () => step(1) }, '›')),
       h('label', { class: 'field', title: 'A box finds a label when its centre is nearer than this (on the ground, same class)' }, h('span', { class: 'rl-hint' }, 'match within'), within),
       h('span', { class: 'spacer' }),
+      ss.back(),
       h('span', { class: 'rl-legend', 'aria-label': 'Marks' }, item('full', free ? 'has a box' : 'found'), item('half', 'score too low'), item('empty', free ? 'has none' : 'missed'), free ? null : item('cross', 'false box'), item('none', 'not evaluated')),
-      h('span', { class: 'rl-hint' }, key2('n'), ' next ', key2('d'), ' differences')], `${free}|${have}|${known || st.distance}`);
+      h('span', { class: 'rl-hint' }, key2('n'), ' next ', key2('d'), ' differences')].filter((x) => !!x), `${free}|${have}|${known || st.distance}`);
   }
 
   /** What is drawn in the strip now, so that a second call for the same frame costs nothing. @type {any[]} */

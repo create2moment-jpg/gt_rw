@@ -55,10 +55,11 @@ def test_full_night_with_a_crash_a_missing_recording_and_a_resume(tmp_path):
     assert any(c["attempts"] == 2 for c in chunks.values()), "a failed chunk is retried once"
     store = Path(str(tmp_path / "store with space"))
     assert (store / "export" / "objects.parquet").is_file() and (store / "export" / "metrics.csv").is_file()
+    assert (store / "export" / "report.html").is_file()
     assert (Path(str(store) + ".night") / "summary.txt").is_file()
     argv = json.loads(next((Path(str(store) + ".night") / "chunks").glob("*/argv.json")).read_text())
     assert "--run_mode" in argv and "LONG" in argv and "visualization_config.enable_writer=False" in argv
-    assert any(a.startswith("loomy_data_config.recordings={Usage.TRAINING: [") for a in argv)
+    assert any(a.startswith("loomy_data_config.recordings={Usage.TEST: [") for a in argv) and "loomy_data_config.predict_usage=TRAINING" in argv
     # resume: nothing is evaluated again
     marks = sorted(p.name for p in (tmp_path / "fake" / "marks").iterdir())
     r2 = drive(tmp_path)
@@ -137,6 +138,8 @@ def test_a_second_model_goes_into_the_same_store_and_finished_recordings_are_kep
     assert r.returncode in (0, 1) and "2 of 2 recordings have results" in r.stdout and "done in" not in r.stdout, r.stdout + r.stderr
     assert len(list(store.glob("runs/*/manifest.json"))) == len(runs)
     assert "matching was already done" in r.stdout and "WARNING" not in r.stdout, r.stdout
+    kept = next(m["run_id"] for m in runs if m["run_name"] == "model_b")
+    assert f'"run_id": "{kept}", "run_name": "again"' in r.stdout, "the summary names the stored run, so that its results can be opened"
     assert "2 recordings were already in the store" in (tmp_path / "store with space.night_again" / "summary.txt").read_text(encoding="utf-8")
 
 
@@ -155,3 +158,40 @@ def test_only_the_front_camera_counts_and_a_wrong_name_is_said(tmp_path):
     store = Path(str(tmp_path / "store with space") + "_rehearsal")
     newest = max((json.loads(p.read_text(encoding="utf-8")) for p in store.glob("datasets/*/manifest.json")), key=lambda m: m["created_utc"])
     assert newest["files"]["object_camera"]["params"]["cameras"] == ["fc1"]
+
+
+def test_doubled_data_is_never_imported_and_a_late_failure_and_missing_weights_are_said(tmp_path):
+    # recording "0" comes twice (not imported, not tried again), the metrics fail after "b" was written (used), two weights are missing
+    flags = {"FAKE_TWICE": "0", "FAKE_LATE": "b", "FAKE_MISSING_KEYS": "2"}
+    r = drive(tmp_path, **flags)
+    assert r.returncode == 1, r.stdout + r.stderr
+    st = state(tmp_path)
+    by = {c["hashes"][0][0]: c for c in st["chunks"].values()}
+    assert by["0"]["status"] == "failed" and by["0"]["mixed"] and by["0"]["attempts"] == 1 and not by["0"]["ingested"]
+    assert by["b"]["status"] == "done" and by["b"]["late_failure"] and by["b"]["exit"] == 1 and by["b"]["ingested"]
+    runs = [json.loads(p.read_text(encoding="utf-8")) for p in (tmp_path / "store with space").glob("runs/*/manifest.json")]
+    stored = {h[0] for m in runs for h in m["files"]["prediction"]["recordings"]}
+    assert stored == {"b"}
+    text = (Path(str(tmp_path / "store with space") + ".night") / "summary.txt").read_text(encoding="utf-8")
+    assert "task_configs.<task>=null" in text and "the predictions are used" in text and "CHECKPOINT night: the checkpoint does not fit" in text
+    assert r.stdout.count("WARNING night: the checkpoint does not fit") == 2, "once in the log, once in the summary, not per chunk"
+    end = next(ln for ln in r.stdout.splitlines() if "STATUS finished" in ln)
+    assert "WITH PROBLEMS" in end and "2 weights were not loaded" in end
+    # the same command again: the same settings would give the same
+    again = drive(tmp_path, **flags)
+    assert again.returncode == 1 and "not evaluated again" in again.stdout, again.stdout + again.stderr
+    assert {c["hashes"][0][0]: c["attempts"] for c in state(tmp_path)["chunks"].values()} == {"0": 1, "b": 1}
+    # with the other task switched off it runs and is added
+    fixed = drive(tmp_path, NIGHT_OVERRIDES="task_configs.gmd=null")
+    assert fixed.returncode in (0, 1), fixed.stdout + fixed.stderr
+    assert {c["hashes"][0][0]: c["status"] for c in state(tmp_path)["chunks"].values()} == {"0": "done", "b": "done"}
+
+
+def test_a_recording_the_project_leaves_out_costs_one_retry_not_the_whole_chunk_on_every_start(tmp_path):
+    flags = {"NIGHT_BATCH": "2", "NIGHT_CHUNK": "2", "FAKE_LEAVE": "b"}
+    assert drive(tmp_path, **flags).returncode == 1
+    st = state(tmp_path)
+    first = next(c for k, c in st["chunks"].items() if not k.endswith("_retry"))
+    assert first["status"] == "incomplete" and first["attempts"] == 2 and [h[0] for h in first["missing"]] == ["b"]
+    again = drive(tmp_path, **flags)
+    assert again.returncode == 1 and "evaluation: chunk" not in again.stdout and "retry of" not in again.stdout, again.stdout

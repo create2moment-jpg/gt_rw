@@ -197,6 +197,10 @@ class Metrics:
         from . import metrics_why
         return metrics_why.run(self, doc)
 
+    def report(self, doc: dict[str, Any]) -> dict[str, Any]:
+        from . import metrics_report
+        return metrics_report.run(self, doc)
+
     def cancel(self, doc: dict[str, Any]) -> dict[str, Any]:
         return {"cancelled": self._runner.cancel(client_of(doc))}
 

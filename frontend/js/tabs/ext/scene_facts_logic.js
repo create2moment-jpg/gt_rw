@@ -66,10 +66,11 @@ export function useSettings(use) {
  * @property {string} build label of the button that starts the build with the run's values, '' = no such button
  * @property {FactsUse | null} open what "Open in player" shows, null = nothing to open
  * @property {string} hint what to do by hand when there is no button
+ * @property {boolean} [model] a finished build: the next step is a model run on this store (overnight_logic.js modelValues)
  */
 
 /** The dataset's folder name of a Run Control split ("TEST" -> "test"). @param {string} split */
-const splitFolder = (split) => String(split || '').trim().toLowerCase();
+export const splitFolder = (split) => (formSplit(split) || String(split || '').trim()).toLowerCase();
 
 /**
  * The store a run wrote to (or checked), from the options on its row; null when they are not known. A try has its own store beside the real one.
@@ -87,11 +88,16 @@ function planOf(text) {
   return m ? { chosen: Number(m[1]), todo: Number(m[2]) } : null;
 }
 
+/** A folder without the slash at its end; the root stays. @param {any} s */
+export const bareFolder = (s) => String(s || '').trim().replace(/(?!^)[\\/]+$/, '');
+
+/** The same folder, written with or without a slash at its end? An empty one is never the same. @param {any} a @param {any} b */
+export function sameFolder(a, b) {
+  return !!bareFolder(a) && bareFolder(a) === bareFolder(b);
+}
+
 /** The builds of a store among the rows of the runs table. @param {string} store @param {any[]} rows */
-const buildsOf = (store, rows) => {
-  const path = (/** @type {any} */ s) => String(s || '').trim().replace(/(?!^)\/+$/, '');
-  return path(store) ? (rows || []).filter((r) => r && r.command === FACTS_COMMAND && r.facts && r.facts.mode === 'build' && path(r.facts.store) === path(store)) : [];
-};
+const buildsOf = (store, rows) => (rows || []).filter((r) => r && r.command === FACTS_COMMAND && r.facts && r.facts.mode === 'build' && sameFolder(r.facts.store, store));
 
 /** The build of this store that is running now (a second one would use the same work files), else null. @param {string} store @param {any[]} rows */
 export function liveBuild(store, rows) {
@@ -149,7 +155,7 @@ function nextOf(run, logText) {
     return { mode, status: n ? `tried on ${n} sequence${n === 1 ? '' : 's'}` : 'tried on a few sequences',
       build: known ? (run.facts.sequences ? 'Build' : 'Build all') : '', open: store, hint: known ? '' : byHand };
   }
-  return store ? { mode, status: '', build: '', open: store, hint: '' } : null;
+  return store ? { mode, status: '', build: '', open: store, hint: '', model: mode === 'build' } : null;
 }
 
 /** What a finished build or try made, in words, from its log: "5 of 5 sequences · 5849 labelled objects"; '' = the log does not say. @param {string} text */
@@ -159,13 +165,16 @@ export function factsDone(text) {
   return s ? `${s[1]} of ${s[2]} sequences${n ? ` · ${n[1]} labelled objects` : ''}` : '';
 }
 
-/** The form values that build what a check or a try looked at: that run's values over the defaults, with the mode Build.
- * @param {Record<string, string>} defaults every field of the form @param {Record<string, string>} values */
-export function buildValues(defaults, values) {
+/** The form values of a run started before: its values over the defaults (only fields the form has), then what is different this time.
+ * @param {Record<string, string>} defaults every field of the form @param {Record<string, string>} values @param {Record<string, string>} change */
+export function valuesOfRun(defaults, values, change) {
   const out = { ...defaults };
   for (const k of Object.keys(out)) if (typeof values[k] === 'string') out[k] = values[k];
-  return { ...out, FACTS_MODE: 'build' };
+  return { ...out, ...change };
 }
+
+/** The form values that build what a check or a try looked at. @param {Record<string, string>} defaults @param {Record<string, string>} values */
+export const buildValues = (defaults, values) => valuesOfRun(defaults, values, { FACTS_MODE: 'build' });
 
 /** The status pill of a finished check in the runs table; null = the usual one. @param {any} run */
 export function factsPill(run) {

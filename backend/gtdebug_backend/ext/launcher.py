@@ -10,9 +10,9 @@ Routes
   POST start                       {"command", "params", "force": false} -> {"job", "group", "terminal"}
   GET  runs?limit=50               run folders (newest first; terminal and workbench runs) with status, group,
                                    progress, exported run, report files; plus jobs without a run folder yet. A run
-                                   whose command asks for it (RUN_FACTS of the command table: scene_facts) carries
-                                   "facts": {"mode", "store", "data", "split", "sequences"} from its launch record, or
-                                   from its command line when it was started in a terminal; only "mode" when the setups
+                                   whose command asks for it (RUN_FACTS of the command table: scene_facts, overnight)
+                                   carries "facts": {"mode", "store", "data", "split", "name", "version", ...} from its launch
+                                   record, or from its command.txt when it was started in a terminal; only "mode" when the setups
                                    gate is closed. Jobs carry it too
   GET  log?run=<name>&offset=-1    log.txt from offset (-1 = the last 256 KB) -> {"text", "offset", "size"}
   GET  job?id=<job>                console output of a job started here (before its run folder exists)

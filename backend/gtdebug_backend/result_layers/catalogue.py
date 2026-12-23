@@ -44,6 +44,7 @@ from typing import Any
 
 from ..api.errors import BadRequest, NotFound
 from ..guard.singleflight import SingleFlight
+from ..resources.registry import MappingCache
 from ..sensor_state_view import results as R
 from ..sensor_state_view.catalog import _stamp, check_layout, default_version, nothing_left_out
 from ..sensor_state_view.service import View, settings_doc
@@ -56,9 +57,10 @@ MAX_TEXT = 200
 SHORT_SHA = 12
 BOX_TABLES = ("prediction", "prediction_frame")
 _CACHE_SIZE = 3
-_lock = threading.Lock()
+_lock = threading.RLock()
 _flights = SingleFlight(timeout_s=120.0)
 _cache: dict[tuple, tuple[dict[str, Any], list[tuple[str, str]], dict[str, Any]]] = {}      # the answer, the models of the store (colours are proposed over them), what the words need
+_reg = MappingCache("result_layers.catalogue", _cache, max_items=_CACHE_SIZE, lock=_lock)
 _words = Words()
 Displays = Callable[[list[tuple[str, str]]], dict[str, dict[str, Any]]]
 
@@ -261,14 +263,14 @@ def catalogue(view: View, displays: Displays = DISPLAY.displays) -> dict[str, An
     key = (str(root), _stamp(root))
     with _lock:
         hit = _cache.get(key)
+    _reg.touch(hit is not None)
     if hit is None:
         def make() -> tuple[dict[str, Any], list[tuple[str, str]], dict[str, Any]]:
             doc, ask = build(root, displays)
             got = (doc, store_models(root), ask)
             with _lock:
                 _cache[key] = got
-                while len(_cache) > _CACHE_SIZE:
-                    _cache.pop(next(iter(_cache)))
+            _reg.added(key)
             return got
         hit = _flights.do(key, make)
     doc, known, ask = hit

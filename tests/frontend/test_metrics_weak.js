@@ -32,6 +32,10 @@ export async function register(base) {
   const W = await import(base + 'js/tabs/ext/metrics_weak.js');
 
   describe('weak spots: shaping the answer', () => {
+    it('a note the module says for both runs is shown once', () => {
+      expect(L.messagesOf({ messages: [{ level: 'note', text: 'a' }, { level: 'note', text: 'b' }, { level: 'note', text: 'a' }] }).map((/** @type {any} */ m) => m.text).join()).toBe('a,b');
+      expect(L.messagesOf({}).length).toBe(0);
+    });
     it('tabs: misses and false boxes always, better or worse and fixed or broken only with two runs', () => {
       expect(L.tabsOf(answer()).map((/** @type {any} */ t) => t.id)).toEqual(['misses', 'false']);
       const cmp = { misses: { rows: [{ verdict: 'better' }, { verdict: 'no clear change' }], fixed_broken: { fixed: { total: 5 }, broken: { total: 2 } } } };

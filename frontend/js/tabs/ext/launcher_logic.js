@@ -185,6 +185,13 @@ const STATUS = {
   unknown: { label: 'unknown', kind: 'neutral', live: false, emoji: '❔' },
 };
 
+/** The question before a start that takes hours ('' = none); of a command with "What to do" only its night takes that long. @param {LCommand} cmd @param {Record<string, string>} v */
+export function startQuestion(cmd, v) {
+  const mode = /** @type {any[]} */ (cmd.params || []).find((p) => p.role === 'mode');
+  const long = mode && /\bhours\b/.test(cmd.duration || '') ? v[mode.name] === 'night' : /h\b/.test(cmd.duration || '');
+  return long ? `${cmd.title} takes ${cmd.duration}. Start it now?` : '';
+}
+
 /** @param {string} status @returns {{label: string, kind: string, live: boolean, emoji: string}} */
 export function statusInfo(status) {
   return /** @type {any} */ (STATUS)[status] || { label: status || '?', kind: 'neutral', live: false, emoji: '❔' };

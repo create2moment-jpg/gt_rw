@@ -32,7 +32,6 @@ ARTIFACTS = {
     "data_mirror": "local copy of original data, made by the data mirror command",
     "evidence": "tables that Query & Cohorts made from captures; they can be made again from them",
     "jobs": "state of background jobs of the workbench",
-    "mf_bridge": "files of the Model Forensic add-on",
     "screenshots": "pictures of the workbench",
     "sensor_state": "results stores that were put into the workspace",
     "storage": "pins and notes of this tab",

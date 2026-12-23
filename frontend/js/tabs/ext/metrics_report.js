@@ -1,0 +1,65 @@
+// @ts-check
+/**
+ * The button "Report": asks for the page about the chosen run, then gives two links, Open and Save. Real links, so no popup blocker stands in the way
+ * after the wait. The page is a file of its own (no script, no outside resource); it lives in this browser tab until the next one or a change of tab.
+ */
+import { h, clear, isAbortError } from '../../core/util.js';
+import { refusal } from './metrics_logic.js';
+import { reportKey, reportRequest, reportRun, reportTitle } from './metrics_report_logic.js';
+
+/**
+ * @param {{api: any, st: any, sets: () => any[], me: string}} o
+ * @returns {{el: HTMLElement, draw: () => void, unmount: () => void}} `draw`: after the choice of the runs changed
+ */
+export function createReportButton({ api, st, sets, me }) {
+  const el = h('div', { class: 'mx-row', style: 'margin-left:auto', 'aria-live': 'polite' });
+  /** @type {AbortController | null} */ let ctl = null;
+  /** @type {{url: string, name: string, run: string, key: string} | null} */ let page = null;
+  let error = '';
+  const dim = (/** @type {string} */ t) => h('span', { class: 'mx-purpose', style: 'margin:0' }, t);
+
+  function forget() {
+    if (page) URL.revokeObjectURL(page.url);
+    page = null;
+  }
+
+  async function make() {
+    const mine = (ctl = new AbortController()), key = reportKey(st), run = reportRun(st, sets());
+    forget();
+    error = '';
+    draw();
+    try {
+      const got = await api.post('metrics/report', reportRequest(st, me), mine.signal);
+      if (ctl !== mine) return;
+      page = { url: URL.createObjectURL(new Blob([got.html], { type: 'text/html;charset=utf-8' })), name: got.name, run, key };
+    } catch (err) {
+      if (ctl !== mine) return;
+      if (!isAbortError(err) && /** @type {any} */ (err).code !== 'cancelled') error = refusal(/** @type {any} */ (err), '').message;
+    }
+    ctl = null;
+    draw();
+  }
+
+  function stop() {
+    if (!ctl) return;
+    ctl.abort();
+    ctl = null;
+    api.post('metrics/cancel', { client: me }).catch(() => {});
+  }
+
+  function draw() {
+    if (page && page.key !== reportKey(st)) forget();
+    clear(el);
+    if (ctl) { el.append(dim('Making the report …'), h('button', { class: 'btn', type: 'button', onclick: () => { stop(); draw(); } }, 'Stop')); return; }
+    if (error) el.append(h('span', { class: 'mx-purpose', style: 'margin:0;max-width:60ch', role: 'alert' }, error));
+    if (page) {
+      el.append(dim(`Report of ${page.run} is ready.`), h('a', { class: 'btn btn-primary', style: 'text-decoration:none', href: page.url, target: '_blank', rel: 'noopener' }, 'Open'),
+        h('a', { class: 'btn', style: 'text-decoration:none', href: page.url, download: page.name }, 'Save'));
+      return;
+    }
+    el.append(h('button', { class: 'btn', type: 'button', title: reportTitle(st, sets()), onclick: make }, error ? 'Try again' : 'Report'));
+  }
+
+  draw();
+  return { el, draw, unmount() { stop(); forget(); } };
+}

@@ -43,6 +43,8 @@ RUN_NAME_RE = re.compile(r"^(\d{8})_(\d{6})_([A-Za-z0-9_.-]{1,80})$")
 VAR_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _EXPORT_RE = re.compile(r"""^\s*export\s+([A-Z][A-Z0-9_]*)=(?:"([^"]*)"|'([^']*)'|([^\s#]*))""")
 MAX_LOG_CHUNK = 256 * 1024
+START_WAIT_S = 15.0   # a Start on a results store waits this long for another one that is still being prepared
+PROC = "/proc"
 # POSIX-only APIs, looked up so the module imports (and type-checks) on Windows too, where launching is off
 _killpg = getattr(os, "killpg", None)
 _getpgid = getattr(os, "getpgid", None)
@@ -63,7 +65,8 @@ class Param:
     labels: tuple[str, ...] = ()      # readable text per choice (same order); empty = the choice itself
     replaces: tuple[str, ...] = ()    # kind preset: these parameters are set by a chosen preset (either / or)
     role: str = ""                    # what the value is in a Recent setup: config | checkpoint | source | split |
-                                      # data_root | split_sha | scene_file (see SETUP_ROLES); empty = not part of a setup
+                                      # data_root | split_sha | scene_file (see SETUP_ROLES); empty = not part of a setup.
+                                      # mode ("What to do") and store (the results store folder) only shape the form's card
     when: str = ""                    # shown / used only when "NAME=a|b" (or "NAME!=a|b") holds for the form's value of
                                       # NAME (a parameter named earlier); otherwise the value is not sent to the script
     browse: str = ""                  # file browser filter for a file field (launcher_browse.ONLY, e.g. "scene")
@@ -144,6 +147,7 @@ RECENT_MAX = M.RECENT_MAX
 # Recent setups (owner request 2026-12-06: "store recent config / checkpoints / database path (local / azure) .. to load
 # the last one"): a setup is the combination of these roles of a command's parameters, recorded at every Start.
 SETUP_ROLES = ("config", "checkpoint", "source", "split", "data_root", "split_sha", "scene_file")
+CARD_ROLES = ("mode", "store")   # roles that are not part of a setup: "What to do" and the results store of the run card
 
 
 
@@ -344,6 +348,11 @@ def _expand(v: str, ws: str) -> str:
     return v if not v or os.path.isabs(v) else os.path.join(ws, v)
 
 
+def _real(path: str) -> str:
+    """A path to compare with another one ("" stays "")."""
+    return os.path.normcase(os.path.realpath(path)) if path else ""
+
+
 def _alive_group(pgid: int) -> bool:
     if _killpg is None:
         return False
@@ -366,6 +375,17 @@ def _alive_pid(pid: int) -> bool:
         return False
     except OSError:
         return True
+
+
+def _pid_reused(pid: int) -> bool:
+    """True when the process with this number is surely not the run: a run is ``sh <script>.sh``, and this one names no script. Unknown (no
+    /proc, not readable, a zombie) counts as the run itself. Not the start time: a corrected clock would make a live run look dead."""
+    try:
+        with open(os.path.join(PROC, str(pid), "cmdline"), "rb") as f:
+            words = [w for w in f.read(65536).split(b"\0") if w]
+    except OSError:
+        return False
+    return bool(words) and not any(w.endswith(b".sh") for w in words)
 
 
 def _tail(path: str, n_bytes: int = 4096) -> str:
@@ -401,6 +421,7 @@ class Launcher:
         self.jobs: dict[str, Job] = {}
         self.stopping: set[str] = set()
         self._lock = threading.Lock()
+        self._start_lock = threading.Lock()   # one start on a results store at a time: a double click must see the first run (_store_in_use)
         self._capinfo: dict[str, tuple[float, dict]] = {}   # capture folder -> (manifest mtime, frames / state)
         self._ds: dict[str, dict] = {}   # "config\ndata_root" -> data source lookup (data_source)
         self._ckscan = B.CheckpointScanner()   # newest checkpoints (checkpoints)
@@ -761,11 +782,45 @@ class Launcher:
     def running_runs(self) -> list[dict]:
         return [r for r in self.runs(limit=200)["runs"] if r["status"] in ("running", "stopping")]
 
+    def _written_store(self, command_id: str, params: dict[str, str]) -> str:
+        """The results store a run with these options writes to ("" = none; ``written_store`` of the command table), as a path to compare."""
+        written = getattr(commands_data(), "written_store", None)
+        facts = self._run_facts(command_id, {"command": command_id, "params": params})
+        return _real(written(command_id, facts)) if written is not None and facts is not None else ""
+
+    def _store_in_use(self, store: str) -> str | None:
+        """The live run that writes to this results store (its name, else its title); a second one would share its work files."""
+        with self._lock:
+            jobs = [j for j in self.jobs.values() if j.proc is not None and j.proc.poll() is None]
+        for j in jobs:   # started here: live from its first moment, also before its run folder has a pid file
+            if self._written_store(j.command, j.params) == store:
+                cmd = commands_data().BY_ID.get(j.command)
+                return os.path.basename(self._job_run_dir(j)) or (cmd.title if cmd is not None else j.script)
+        for r in self.runs(limit=200)["runs"]:
+            if r["status"] in ("running", "stopping") and r.get("facts") and _real(commands_data().written_store(r["command"], r["facts"])) == store:
+                return str(r["name"])
+        return None
+
     def start(self, command_id: str, values: dict, force: bool = False) -> dict:
         ok, why = posix_ok()
         if not ok:
             raise Forbidden(why)
         c, argv, env = self.build(command_id, values)
+        store = self._written_store(c.id, env)
+        if not store:
+            return self._start(c, argv, env, values, force)
+        # the folders of the user are read before the lock, and the wait is bounded: a hung mount must not block every later Start
+        if not self._start_lock.acquire(timeout=START_WAIT_S):
+            raise BadRequest("another start is still being prepared (a folder may not answer): nothing was started, try again in a moment")
+        try:
+            used = self._store_in_use(store)
+            if used:   # never with force: that is about sharing the GPU
+                raise BadRequest(f"the results store {store} is in use by {used}: wait until it ends or stop it, or choose another store")
+            return self._start(c, argv, env, values, force)
+        finally:
+            self._start_lock.release()
+
+    def _start(self, c: Command, argv: list[str], env: dict[str, str], values: dict, force: bool) -> dict:
         if "gpu" in c.needs and not force:
             busy = [r for r in self.running_runs() if r.get("gpu")]
             if busy:
@@ -855,6 +910,9 @@ class Launcher:
             row["log_bytes"], row["updated"] = 0, None
         group_alive = bool(pgid and _alive_group(pgid))
         alive = bool(group_alive and pid and _alive_pid(pid))
+        # after a restart of the machine another process can have the number of a dead run: it would keep its results store blocked
+        if alive and pid and cmd is not None and cmd.id in (getattr(commands_data(), "RUN_FACTS", None) or {}) and _pid_reused(pid):
+            group_alive = alive = False
         if name in self.stopping and group_alive:
             status = "stopping"
         elif rc is not None:

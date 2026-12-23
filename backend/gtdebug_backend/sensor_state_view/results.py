@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from ..api.errors import BadRequest, NotFound
+from ..resources.registry import MappingCache
 from .catalog import ID_RE, _file_entries, _read_json
 from .safepath import inside, safe_rel
 
@@ -56,7 +57,8 @@ def manifest(root: Path, kind: str, ident: str) -> dict[str, Any]:
 # what was read well is kept (a manifest that is being written is read again next time). Bounded, oldest dropped first.
 _CACHE_MAX = 8192
 _cache: dict[tuple[str, str, str], dict[str, Any]] = {}
-_cache_lock = threading.Lock()
+_cache_lock = threading.RLock()
+_reg = MappingCache("sensor_state.manifests", _cache, max_items=_CACHE_MAX, sizer=lambda _v: 2000, lock=_cache_lock)   # small dicts of one kind: not measured one by one
 
 
 def _summary(root: Path, e: dict[str, Any], kind: str, build: Callable[[dict[str, Any]], dict[str, Any]], what: str = "") -> dict[str, Any]:
@@ -67,9 +69,8 @@ def _summary(root: Path, e: dict[str, Any], kind: str, build: Callable[[dict[str
         return hit
     out = build(_manifest_of(root, e, kind))
     with _cache_lock:
-        while len(_cache) >= _CACHE_MAX:
-            _cache.pop(next(iter(_cache)))
         _cache[key] = out
+    _reg.added(key)
     return out
 
 
@@ -89,6 +90,7 @@ class Part(NamedTuple):
 Parts = dict[str, dict[str, list[Part]]]       # table -> recording key -> files
 _PARTS_MAX = 64                                # about 1 MB each for 1000 recordings
 _parts: OrderedDict[tuple[str, str, str], Parts] = OrderedDict()
+_parts_reg = MappingCache("sensor_state.manifest_files", _parts, max_items=_PARTS_MAX, lock=_cache_lock)
 
 
 def parts(root: Path, e: dict[str, Any], kind: str) -> Parts:
@@ -115,8 +117,7 @@ def parts(root: Path, e: dict[str, Any], kind: str) -> Parts:
             rows_of.setdefault(rk, []).append(Part(str(rel), rows, rec["bytes"] if isinstance(rec.get("bytes"), int) else 0, linked))
     with _cache_lock:
         _parts[key] = out
-        while len(_parts) > _PARTS_MAX:
-            _parts.popitem(last=False)
+    _parts_reg.added(key)
     return out
 
 

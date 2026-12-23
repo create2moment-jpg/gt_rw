@@ -1,0 +1,179 @@
+// @ts-check
+/** "Overnight" in Run Control: from the scene facts to its form, the next step after a run, "Show results" (js/tabs/ext/overnight_logic.js, overnight_open.js, next_steps.js). */
+import { describe, it, expect } from './runner.js';
+
+/** @param {string} base */
+export async function register(base) {
+  const N = await import(base + 'js/tabs/ext/overnight_logic.js');
+  const O = await import(base + 'js/tabs/ext/overnight_open.js');
+  const F = await import(base + 'js/tabs/ext/scene_facts_logic.js');
+  const S = await import(base + 'js/tabs/ext/next_steps.js');
+  const L = await import(base + 'js/tabs/ext/launcher_logic.js');
+
+  const FACTS = { mode: 'build', store: '/s', data: '/d', split: 'TRAIN', sequences: '', name: 'release', version: '3' };
+  const NIGHT = { mode: 'night', store: '/s', data: '/d', split: 'TEST', name: 'release', version: '3', run: 'night' };
+  const run = (/** @type {string} */ mode, /** @type {any} */ o = {}) => ({ name: 'n1', command: 'overnight', status: 'ok', exit_code: 0, ...o, facts: { ...NIGHT, mode, ...(o.facts || {}) } });
+  const log = (/** @type {any} */ o = {}) => [
+    '10:00:00 10:00:00 plan: 5 recordings, 2 chunk(s) of about 4 per model, batch 2, 1 model(s), facts first', ...(o.warn ? [`10:00:01 10:00:01 WARNING ${o.warn}`] : []),
+    '10:00:02 overnight summary (night)  elapsed 0m35s', `10:00:02 frames evaluated: ${o.frames ?? 50}, boxes: 1915`,
+    `10:00:02 RECORDINGS night: 5 complete, 0 caught up with batch 1, ${o.fewer ?? 0} with fewer frames, ${o.failed ?? 0} failed; labelled frames not evaluated: 0 (plus those of the failed recordings)`,
+    ...(o.kept ? [`10:00:02 night: ${o.kept} recordings were already in the store for this checkpoint and were kept, not evaluated again`] : []),
+    `10:00:02 night: {"frames_linked": ${o.linked ?? 50}, "frames_not_linked": 0, "run_name": "night"}`,
+    ...(o.warn ? [`10:00:02 WARNING ${o.warn}`] : []),
+    ...(o.end === '' ? [] : [`10:00:03 10:00:03 STATUS finished${o.end || ''}`])].join('\n');
+  const steps = (/** @type {any} */ n) => n.steps.map((/** @type {any} */ s) => s.label).join();
+
+  describe('overnight.from facts', () => {
+    it('only a finished build offers "Add a model"', () => {
+      const f = (/** @type {string} */ mode) => F.factsNext({ command: 'scene_facts', status: 'ok', facts: { ...FACTS, mode } }, '');
+      expect(!!f('build').model).toBe(true);
+      expect(!!f('try').model).toBe(false);
+      expect(!!f('check').model).toBe(false);
+    });
+    it('the values of the build go into the form, set to Rehearse; config and checkpoint stay', () => {
+      const m = N.modelValues({ NIGHT_MODE: 'night', NIGHT_CONFIG: 'c', NIGHT_CHECKPOINT: '/k', NIGHT_BATCH: '4', NIGHT_DATASET_NAME: 'old' }, FACTS, null);
+      expect(m.values).toEqual({ NIGHT_MODE: 'rehearse', NIGHT_CONFIG: 'c', NIGHT_CHECKPOINT: '/k', NIGHT_BATCH: '4', NIGHT_DATASET_NAME: 'release', NIGHT_DATA: '/d', NIGHT_STORE: '/s', NIGHT_SPLIT: 'TRAIN', NIGHT_DATASET_VERSION: '3' });
+      expect(m.missing).toEqual([]);
+    });
+    it('a run that says less: what its log knows, and what is missing by name', () => {
+      const m = N.modelValues({ NIGHT_DATASET_NAME: 'old' }, undefined, { store: '/s', data: '/d', split: 'val' });
+      expect(`${m.values.NIGHT_STORE}|${m.values.NIGHT_SPLIT}|${m.values.NIGHT_DATASET_NAME}`).toBe('/s|VAL|old');
+      expect(m.missing).toEqual(['Dataset name', 'Dataset version']);
+    });
+  });
+
+  describe('overnight.next', () => {
+    it('a rehearsal: what came out, its own store, then the night', () => {
+      const n = N.nightNext(run('rehearse'), log());
+      expect(n.said).toBe('5 sequences · 50 frames · 50 linked to the facts · none failed');
+      expect(`${n.status}|${n.kind}|${steps(n)}|${n.problem}`).toBe('rehearsed|tp|Show results,Run the night|');
+      expect(n.open).toEqual({ store: '/s_rehearsal', data: '/d', split: 'test', runs: ['night'] });
+      expect(N.nightStore({ ...NIGHT, mode: 'rehearse', run: 'model_b' }).store).toBe('/s_model_b_rehearsal');
+      expect(N.nightStore({ ...NIGHT, run: 'model_b' }).store).toBe('/s');
+      expect(N.nightStore({ ...NIGHT, mode: 'rehearse', store: '/s/' }).store).toBe('/s_rehearsal');
+    });
+    it('a night: only its results; a check: nothing evaluated yet, then Rehearse', () => {
+      expect(steps(N.nightNext(run('night'), log()))).toBe('Show results');
+      const c = N.nightNext(run('check'), '10:00:00 check passed');
+      expect(`${c.status}|${steps(c)}|${c.open}`).toBe('checked, nothing evaluated yet|Rehearse|null');
+    });
+    it('ended with problems: says so, names the first one, continues, and does not offer the night', () => {
+      const n = N.nightNext(run('rehearse', { status: 'failed', exit_code: 1 }), log({ warn: 'night_c001: failed (exit 1, see log)', failed: 2, end: ' WITH PROBLEMS: see summary.txt' }));
+      expect(`${n.status}|${steps(n)}`).toBe('rehearsed, finished with problems|Show results,Continue');
+      expect(n.problem).toBe('WARNING night_c001: failed (exit 1, see log)');
+      expect(n.said).toContain('2 failed');
+    });
+    it('a warning alone (exit 1): the results and the night stay; when no frame is linked there is nothing to show', () => {
+      const n = N.nightNext(run('rehearse', { status: 'failed', exit_code: 1 }), log({ warn: 'some groups are incomplete' }));
+      expect(`${n.status}|${steps(n)}`).toBe('rehearsed, finished with a warning|Show results,Run the night');
+      expect(steps(N.nightNext(run('rehearse', { status: 'failed', exit_code: 1 }), log({ warn: 'NO frame links', linked: 0 })))).toBe('');
+    });
+    it('kept recordings are named; when parts failed, "none failed" is not said', () => {
+      expect(N.nightNext(run('night'), log({ kept: 3 })).said).toContain('3 kept from an earlier run · none failed');
+      expect(N.nightNext(run('night', { status: 'failed', exit_code: 1 }), log({ end: ' WITH PROBLEMS: see summary.txt' })).said).toBe('5 sequences · 50 frames · 50 linked to the facts');
+    });
+    it('a stopped night says how far it came, not what was planned', () => {
+      const plan = '10:00:00 10:00:00 plan: 340 recordings, 14 chunk(s) of about 25 per model, batch 8, 1 model(s), facts first';
+      const said = (/** @type {string[]} */ ...more) => N.nightNext(run('night', { status: 'interrupted', exit_code: 130 }), [plan, ...more].join('\n')).said;
+      expect(said()).toBe('Stopped before the end');
+      const at = '10:00:01 10:00:01 STATUS evaluation: chunk night_c002 (2/14 done, 0 failed)';
+      expect(said(at)).toBe('Stopped before the end, 2 of 14 parts done');
+      expect(said(at, '10:09:01 10:09:01 night_c002: done in 9m00s, 50 frames, peak GPU 0 MB')).toBe('Stopped before the end, 3 of 14 parts done');
+    });
+    it('stopped or lost: Continue; a wrong setting: no Continue', () => {
+      const s = N.nightNext(run('night', { status: 'interrupted', exit_code: 130 }), log({ end: '' }));
+      expect(`${s.status}|${steps(s)}|${s.open}`).toBe('stopped before the end|Continue|null');
+      expect(steps(N.nightNext(run('night', { status: 'lost', exit_code: null }), ''))).toBe('Continue');
+      const w = N.nightNext(run('night', { status: 'failed', exit_code: 2 }), '10:00:00 10:00:00 WARNING CHECK FAILED: no checkpoint file');
+      expect(`${steps(w)}|${w.problem}`).toBe('|WARNING CHECK FAILED: no checkpoint file');
+      expect(w.hint).toContain('form');
+    });
+    it('a run of a terminal: results when its store is known, else what to do by hand', () => {
+      const t = N.nightNext(run('rehearse', { rerun: false }), log());
+      expect(steps(t)).toBe('Show results');
+      expect(t.hint).toContain('Night');
+      const old = N.nightNext({ name: 'x', command: 'overnight', status: 'ok', exit_code: 0 }, `+ python tools/sensor_state/overnight.py --rehearse\n${log()}`);
+      expect(`${old.mode}|${steps(old)}`).toBe('rehearse|');
+    });
+    it('while the night of this store runs, no second one is offered', () => {
+      const n = N.nightNext(run('rehearse'), log(), [{ name: 'live1', command: 'overnight', status: 'running', facts: { ...NIGHT, store: '/s/' } }]);
+      expect(steps(n)).toBe('Show results');
+      expect(n.hint).toContain('live1');
+      expect(steps(N.nightNext(run('rehearse'), log(), [{ name: 'o', command: 'overnight', status: 'running', facts: { ...NIGHT, store: '/other' } }]))).toBe('Show results,Run the night');
+    });
+    it('a live run, another command, a log without its end: nothing', () => {
+      expect(N.nightNext(run('night', { status: 'running' }), log())).toBe(null);
+      expect(N.nightNext({ command: 'metrics', status: 'ok' }, log())).toBe(null);
+      expect(N.nightNext(run('night'), '')).toBe(null);
+    });
+    it('the row: "checked", and the open icon for a run that came to its end', () => {
+      expect(N.nightPill(run('check')).label).toBe('checked');
+      expect(N.nightPill(run('night'))).toBe(null);
+      expect(N.nightOpen(run('rehearse')).store).toBe('/s_rehearsal');
+      expect(N.nightOpen(run('night', { status: 'failed', exit_code: 1 })).store).toBe('/s');
+      for (const r of [run('check'), run('night', { status: 'failed', exit_code: 2 }), run('night', { status: 'running', exit_code: null })]) expect(N.nightOpen(r)).toBe(null);
+    });
+    it('hours are asked about for the night only', () => {
+      const cmd = /** @type {any} */ ({ title: 'T', duration: 'hours', params: [{ name: 'M', role: 'mode' }] });
+      expect(L.startQuestion(cmd, { M: 'night' })).toContain('hours');
+      expect(L.startQuestion(cmd, { M: 'rehearse' })).toBe('');
+      expect(L.startQuestion({ ...cmd, duration: 'minutes to 2 h', params: [] }, {})).toContain('2 h');
+      expect(L.startQuestion({ ...cmd, duration: 'minutes', params: [] }, {})).toBe('');
+    });
+  });
+
+  describe('overnight.open', () => {
+    /** @param {any} [o] */
+    const fake = (o = {}) => {
+      /** @type {any[]} */ const done = [];
+      /** @type {Record<string, any>} */ const tabs = { cohorts: { metrics: { text: 'old', score: 0.7, distance: 1 } }, player: {} };
+      const ctx = /** @type {any} */ ({ client: { base: '', invalidate: () => {} }, tabState: (/** @type {string} */ id) => tabs[id], data: { clearCaches: () => {} }, bus: { emit: () => {} }, navigate: (/** @type {string} */ t) => done.push(t) });
+      const api = /** @type {any} */ ({ saveSettings: async (/** @type {any} */ v) => { done.push(v['sensor_state.store_folder']); }, status: async () => ({ store: { state: 'ok' } }),
+        get: async () => ({ match_sets: [{ match_set_id: 'm2', run_name: 'model_b' }, { match_set_id: 'm1', run_name: 'night' }] }), ...o });
+      return { done, tabs, ctx, api };
+    };
+    const use = { store: '/s', data: '/d', split: 'test', runs: ['night'] };
+    it('sets the store, then opens the weak spots of that run, not of the newest one', async () => {
+      const f = fake();
+      expect(await O.openResults(f.ctx, use, f.api)).toBe(true);
+      expect(f.done).toEqual(['/s', 'cohorts']);
+      expect(`${f.tabs.cohorts.source}|${f.tabs.cohorts.metrics.a}|${f.tabs.cohorts.metrics.mode}|${f.tabs.cohorts.metrics.text}|${f.tabs.cohorts.metrics.distance}`).toBe('sensor_state|m1|weak||1');
+    });
+    it('the row asks the log for the run: several checkpoints, or results kept from a run with another name', async () => {
+      const line = (/** @type {string} */ name, /** @type {string} */ id) => `10:00:02 ${name}: {"match": "was already done", "run_id": "${id}", "run_name": "${name}"}`;
+      const text = [line('night_a', 'r7'), '10:00:03 10:00:03 STATUS finished'].join('\n');
+      const next = N.nightNext(run('night'), text);
+      expect(`${next.open.runs}|${next.open.ids}`).toBe('night_a|r7');
+      const sets = [{ match_set_id: 'm3', run_id: 'r9', run_name: 'night_a' }, { match_set_id: 'm1', run_id: 'r7', run_name: 'old' }];
+      expect(N.matchSetOf(sets, next.open.runs, next.open.ids).match_set_id).toBe('m1');
+      expect(N.matchSetOf(sets, ['night_a']).match_set_id).toBe('m3');
+      expect(N.matchSetOf(sets, ['night'])).toBe(null);          // a run with a similar name is not guessed
+      const f = fake(), /** @type {string[]} */ asked = [];
+      f.ctx.client.base = 'http://127.0.0.1:1';                  // nothing answers: only what is read first matters here
+      await O.createNightNext(f.ctx, /** @type {any} */ ({ logText: async (/** @type {string} */ n) => { asked.push(n); throw new Error('gone'); } })).openRow(run('night'), use);
+      expect(asked).toEqual(['n1']);
+    });
+    it('no results of that run, or a store that cannot be read: stays, with the reason', async () => {
+      for (const o of [{ get: async () => ({ match_sets: [{ match_set_id: 'm2', run_name: 'night_b' }] }) }, { status: async () => ({ store: { state: 'problem', message: 'gone' } }) }]) {
+        const f = fake(o);
+        expect(await O.openResults(f.ctx, use, f.api)).toBe(false);
+        expect(f.done.includes('cohorts')).toBe(false);
+      }
+    });
+    it('the buttons start the run in the right mode; the problem leads to its line', async () => {
+      const f = fake();
+      /** @type {string[]} */ const got = [];
+      const host = { canStart: () => ({ ok: true, why: '' }), build: async () => {}, night: async (/** @type {any} */ _r, /** @type {string} */ m) => { got.push(m); }, showLine: (/** @type {string} */ t) => { got.push(t); } };
+      const all = S.createNextSteps(f.ctx, host);
+      const press = async (/** @type {any} */ r, /** @type {string} */ text, /** @type {string} */ label) => {
+        const b = all.of(r, () => text, []).actions().find((/** @type {any} */ x) => x && x.textContent.startsWith(label));
+        b.click();
+        await new Promise((done) => { setTimeout(done, 0); });      // one action at a time
+      };
+      await press(run('check'), '', 'Rehearse');
+      await press(run('night', { status: 'stopped', exit_code: 143 }), '10:00:00 WARNING disk', 'Continue');
+      await press(run('night', { status: 'stopped', exit_code: 143 }), '10:00:00 WARNING disk', 'First problem');
+      expect(got).toEqual(['rehearse', 'night', 'WARNING disk']);
+    });
+  });
+}

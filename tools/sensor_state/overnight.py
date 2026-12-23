@@ -315,6 +315,9 @@ def evaluate_overrides(s: Settings, hashes: list[str], dump_dir: str, ckpt: str,
     """The dotted overrides of one chunk (reasons: docs/runbooks/OVERNIGHT_A6000.md and the report of the build)."""
     quoted = ", ".join(f'"{h}"' for h in hashes)
     saver = "task_configs.sparse_detection.prediction_saver_callback_config"
+    # The predict step always runs as Usage.TEST and looks the recordings up under it; predict_usage names the split of the data
+    # (loomy/data_module.py: build_predict_dataset, get_frame_generator). Every config has predict_usage=TEST already.
+    split = [] if s.split == "TEST" else [f"loomy_data_config.predict_usage={s.split}"]
     out = [
         "run_mode=LONG",
         f"runtime_environment={s.runtime}",
@@ -322,7 +325,8 @@ def evaluate_overrides(s: Settings, hashes: list[str], dump_dir: str, ckpt: str,
         f"loomy_data_config.local_dataset_basepath={s.eval_data}",
         f"loomy_data_config.local_dataset_name={s.dataset_name}",
         f"loomy_data_config.local_dataset_version={usage_dict(s.split, s.dataset_version)}",
-        f"loomy_data_config.recordings={{Usage.{s.split}: [{quoted}]}}",
+        f"loomy_data_config.recordings={usage_dict('TEST', '[' + quoted + ']')}",
+        *split,
         f"loomy_data_config.batch_size_val={batch}",
         f"loomy_data_config.num_workers_val={workers}",
         f"eval_config.checkpoint={ckpt}",
@@ -332,6 +336,8 @@ def evaluate_overrides(s: Settings, hashes: list[str], dump_dir: str, ckpt: str,
         "visualization_config.enable_writer=False",
         "eval_config.eval_run_info_databricks_sync=False",
         "eval_config.enable_databricks_views=False",
+        "task_configs.occupancy=null",  # a release config: its second data stream would mix other frames of the same drives into the boxes
+        "enable_debug_data_logging=false",  # it uploads at the end
         f"{saver}.enabled=true",
         f"{saver}.confidence_threshold={s.score_min}",
         f"{saver}.dump_dir={dump_dir}",
@@ -379,9 +385,44 @@ def resolved_geometry(composed: Path) -> list[str]:
 
 
 # ------------------------------------------------------------------------------------------------ checks
+def saver_finished(dump: Path) -> bool:
+    """Did the saver come to its end? It writes the manifest last, with the number of boxes and frames."""
+    try:
+        import pyarrow.parquet as pq
+
+        doc = json.loads((dump / "dataset_manifest.json").read_text(encoding="utf-8"))
+        rows = [pq.ParquetFile(dump / name).metadata.num_rows for name in ("predictions.parquet", "frames.parquet")]
+    except (ImportError, OSError, ValueError):  # a cut parquet file is a ValueError
+        return False
+    return isinstance(doc, dict) and [doc.get("total_predictions"), doc.get("total_frames")] == rows
+
+
+def doubled_boxes(dump: Path) -> set[str]:
+    """Sequences with a frame in which every box is there at least twice (two equal boxes alone prove nothing)."""
+    import pyarrow.parquet as pq
+
+    frame = ["sequence_id", "frame_id"]
+    columns = [*frame, "class_id", "confidence", "x", "y", "z"]
+    same = pq.read_table(dump / "predictions.parquet", columns=columns).group_by(columns).aggregate([([], "count_all")])
+    least = same.group_by(frame).aggregate([("count_all", "min")])
+    return {str(q) for q, k in zip(least.column("sequence_id").to_pylist(), least.column("count_all_min").to_pylist(), strict=True) if k > 1}
+
+
+def mixed_note(several: set[str], repeated: set[str], doubled: set[str], total: int) -> str:
+    """Why a folder with the same data twice is not used, and what to set; "" = nothing is there twice."""
+    bad = several | repeated | doubled
+    if not bad:
+        return ""
+    how = [f"{len(x)} {text}" for x, text in ((several, "as several sequences"), (repeated, "with repeated frames"), (doubled, "with doubled boxes")) if x]
+    return (f"the model run holds {len(bad)} of {total} recordings twice ({', '.join(how)}), so its boxes would count as false; they are not used. Most likely another "
+            'task of the config ran on the same drives: switch it off with NIGHT_OVERRIDES="task_configs.<task>=null" and start again. '
+            "If the config has no other task, the dataset lists a recording twice: repair it and start again with a new NIGHT_RUN_NAME")
+
+
 def check_saver_folder(dump: Path, expected: list[str]) -> dict[str, Any]:
-    """Did the saver write frames for every expected recording? Its errors are only logged, so this is the real test."""
-    res: dict[str, Any] = {"ok": False, "missing": list(expected), "foreign": 0, "frames": 0, "boxes": 0, "per_recording": {}, "note": ""}
+    """Did the saver write frames for every expected recording, each once? Its errors are only logged, so this is the real test.
+    ``mixed``: the same data is there twice; such a folder must not be imported and another try gives the same."""
+    res: dict[str, Any] = {"ok": False, "mixed": False, "missing": list(expected), "foreign": 0, "frames": 0, "boxes": 0, "per_recording": {}, "note": ""}
     if not (dump / "frames.parquet").is_file() or not (dump / "predictions.parquet").is_file():
         res["note"] = "the saver folder has no frames.parquet / predictions.parquet (the saver writes only at the end; its errors are only logged)"
         return res
@@ -392,14 +433,19 @@ def check_saver_folder(dump: Path, expected: list[str]) -> dict[str, Any]:
         res["ok"] = True
         res["missing"] = []
         return res
-    frames = pq.read_table(dump / "frames.parquet", columns=["sequence_id"]).column("sequence_id").to_pylist()
+    table = pq.read_table(dump / "frames.parquet", columns=["sequence_id", "frame_id"])
     boxes = pq.ParquetFile(dump / "predictions.parquet").metadata.num_rows
     counts: dict[str, int] = {}
+    names: dict[str, set[str]] = {}
+    times: dict[str, set[int]] = {}
     foreign = 0
-    for seq in frames:
+    for seq, ts in zip(table.column("sequence_id").to_pylist(), table.column("frame_id").to_pylist(), strict=True):
         m = SEQ_HASH.match(str(seq))
-        if m and m.group(1).lower() in expected:
-            counts[m.group(1).lower()] = counts.get(m.group(1).lower(), 0) + 1
+        key = m.group(1).lower() if m else ""
+        if key in expected:
+            counts[key] = counts.get(key, 0) + 1
+            names.setdefault(key, set()).add(str(seq))
+            times.setdefault(str(seq), set()).add(int(ts))
         else:
             foreign += 1
     res.update(frames=sum(counts.values()), boxes=boxes, foreign=foreign, per_recording=counts,
@@ -407,7 +453,47 @@ def check_saver_folder(dump: Path, expected: list[str]) -> dict[str, Any]:
     res["ok"] = not res["missing"] and boxes > 0
     if boxes == 0:
         res["note"] = "the saver wrote no box at all"
+    twice = doubled_boxes(dump) if boxes else set()
+    note = mixed_note({k for k, v in names.items() if len(v) > 1}, {k for k, v in names.items() if sum(len(times[q]) for q in v) < counts[k]},
+                      {k for k, v in names.items() if v & twice}, len(expected))
+    if note:
+        res.update(ok=False, mixed=True, missing=list(expected), note=note)
     return res
+
+
+LEFT_OUT_REASON = "likely reason: the project leaves a recording out when it has no detection task or lacks a sensor stream the config needs; the ground truth config also leaves out automatic labels"
+_KEYS_LINE = re.compile(r"(?:Missing|Misshaped|Mistyped) key\(s\) in state_dict: (.*)")  # xtorch/training/checkpoint/loading.py
+_SHAPE_LINE = re.compile(r"size mismatch for (\S+): copying a param")  # torch, when shapes are checked strictly: the evaluator stops
+_NO_WEIGHT = re.compile(r"^(_loss_fn|_metrics)\.|\.num_batches_tracked$")  # not used by the model at evaluation, so no alarm
+
+
+def weights_not_loaded(log: Path) -> list[str]:
+    """Model weights the checkpoint did not fill (missing, or of another shape or type), from the evaluator's log. A checkpoint of the same
+    model gives none; what the checkpoint has too much ("Unexpected key(s)", e.g. the head of a task that is switched off) does not matter."""
+    names: list[str] = []
+    with contextlib.suppress(OSError), log.open(encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            m = _KEYS_LINE.search(line)
+            names += re.findall(r'"([^"]+)"', m.group(1)) if m else _SHAPE_LINE.findall(line)
+    return [x for x in dict.fromkeys(names) if not _NO_WEIGHT.search(x)]
+
+
+def weights_text(rec: dict[str, Any]) -> str:
+    """What is wrong with the checkpoint of a chunk, "" = nothing."""
+    w = rec.get("weights") or {}
+    if not w.get("n"):
+        return ""
+    return (f"the checkpoint does not fit the config: {w['n']} weights were not loaded (first: {', '.join(w['first'])}). "
+            "The results are not those of the trained model: choose the checkpoint that belongs to this config")
+
+
+def weights_by_model(chunks: dict[str, Any]) -> dict[str, str]:
+    """Model -> ``weights_text`` of its worst chunk, only the models with a problem."""
+    worst: dict[str, dict[str, Any]] = {}
+    for c in chunks.values():
+        if weights_text(c) and c["weights"]["n"] > (worst.get(str(c.get("model"))) or {"weights": {"n": 0}})["weights"]["n"]:
+            worst[str(c.get("model"))] = c
+    return {k: weights_text(v) for k, v in worst.items()}
 
 
 def saver_times(dump: Path, expected: list[str]) -> dict[str, list[int]]:
@@ -706,11 +792,39 @@ def run_chunk(n: Night, mi: int, name: str, ckpt: str, cid: str, hashes: list[st
     with contextlib.suppress(OSError):
         tail = (cdir / "log.txt").read_text(encoding="utf-8", errors="replace")[-20000:].lower()
     rec["oom"] = any(t_ in tail for t_ in OOM_TEXT) and (rc != 0 or bool(why))
-    chk = check_saver_folder(dump, hashes) if rc == 0 else {"ok": False, "missing": list(hashes), "foreign": 0, "frames": 0, "boxes": 0, "note": ""}
-    rec.update(frames=chk["frames"], boxes=chk["boxes"], foreign=chk["foreign"], missing=chk["missing"], note=chk["note"])
-    rec["status"] = "stopped" if why == "stopped" else "timeout" if why == "timeout" else "done" if chk["ok"] and rc == 0 else \
-        "incomplete" if rc == 0 and chk["frames"] else "failed"
+    # the project's own metrics run after the saver: when they fail, the predictions are complete (a stop can end the process before run_proc sees it)
+    late = rc != 0 and not why and not rec["oom"] and not STOP.is_set() and saver_finished(dump)
+    usable = rc == 0 or late
+    chk = check_saver_folder(dump, hashes) if usable else {"ok": False, "mixed": False, "missing": list(hashes), "foreign": 0, "frames": 0, "boxes": 0, "note": ""}
+    if usable and chk["missing"] and not chk["mixed"]:
+        chk["note"] = "; ".join(x for x in (chk["note"], LEFT_OUT_REASON) if x)
+    if rc != 0 and not chk["ok"] and (err := last_error(cdir / "log.txt")):
+        chk["note"] = "; ".join(x for x in (err, chk["note"]) if x)
+    rec.update(frames=chk["frames"], boxes=chk["boxes"], foreign=chk["foreign"], missing=chk["missing"], note=chk["note"], mixed=chk["mixed"])
+    rec["status"] = "stopped" if why == "stopped" else "timeout" if why == "timeout" else "failed" if chk["mixed"] else "done" if chk["ok"] and usable else \
+        "incomplete" if usable and chk["frames"] else "failed"
+    rec["late_failure"] = late and rec["status"] in ("done", "incomplete")
+    lost = weights_not_loaded(cdir / "log.txt")
+    rec["weights"] = {"n": len(lost), "first": lost[:3]}
+    rec["asked"] = asked_key(s)
     return rec
+
+
+def asked_key(s: Settings) -> str:
+    """Identifies what the evaluator is asked, apart from the recordings, batch and folders: with the same key a mixed chunk would be mixed again."""
+    return hashlib.sha256("\n".join([s.config, *evaluate_overrides(s, [], "", "", 0, 0)]).encode()).hexdigest()[:16]
+
+
+def last_error(log: Path) -> str:
+    """The last Python error line of an evaluator log ("KeyError: 'x'"), shortened; "" = none. The user should not have to open the log."""
+    try:
+        with log.open("rb") as fh:
+            fh.seek(max(0, log.stat().st_size - 200_000))
+            text = fh.read().decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+    hits = re.findall(r"^(?:[A-Za-z_][\w.]*\.)?[A-Z]\w*(?:Error|Exception|Interrupt)\b.*$", text, re.M)
+    return hits[-1].strip()[:240] if hits else ""
 
 
 def checkpoint_note(s: Any, mdl: dict[str, Any]) -> str:
@@ -744,7 +858,7 @@ def ingest_chunk(n: Night, mdl: dict[str, Any], cid: str, ckpt_sha: str, hashes:
 def finish_model(n: Night, mdl: dict[str, Any], multi: bool) -> dict[str, Any]:
     """match, export for one model. Returns facts for the summary."""
     s = n.s
-    info: dict[str, Any] = {"run_name": mdl["run_name"]}
+    info: dict[str, Any] = {"run_name": mdl["run_name"], **({"run_id": mdl["run_id"]} if mdl.get("run_id") else {})}  # kept results: the run has an older name
     if not mdl.get("run_id"):
         n.say(f"{mdl['run_name']}: no predictions were imported: no matching, export has facts only", warn=True)
         return info
@@ -875,6 +989,34 @@ def why_step(n: Night, models: list[dict[str, Any]]) -> None:
         write_why(n, mdl, weak, export_target(n, models, mdl) / "why.csv")
 
 
+REPORT_BUDGET_S = 900  # per model; the weak spots and causes of the night are used again
+REPORT_SPARE_S = 120  # the command stops calculating this much earlier and writes the page with the parts that are ready
+
+
+def report_step(n: Night, models: list[dict[str, Any]]) -> None:
+    """The page for a colleague, ``report.html`` next to ``metrics.csv``, one per model. It is made last and never changes how the night ended: what goes
+    wrong here is said in the log, not as a warning."""
+    for mdl in models:
+        if not mdl.get("run_id"):
+            continue
+        name = mdl["run_name"]
+        try:
+            n.status("report")
+            target = export_target(n, models, mdl) / "report.html"
+            args = ["report", "--store", n.s.store, "--run", mdl["run_id"], "--out", str(target), "--timeout", str(REPORT_BUDGET_S - REPORT_SPARE_S)]
+            for flag, f in (("--weakspots-file", n.work / f"ss_weakspots_{name}.json"), ("--why-file", n.work / f"ss_why_{name}.json")):
+                if f.is_file():
+                    args += [flag, str(f)]
+            rc, doc = n.ss(f"report_{name}", args, timeout_s=REPORT_BUDGET_S)
+            if doc is None or rc not in (0, 1):
+                n.say(f"{name}: the report was not written (exit {rc}); the night is complete without it. Make it with: sh commands/63_overnight.sh --export")
+            else:
+                missing = ", ".join(str(p.get("where")) for p in doc.get("problems") or [])
+                n.say(f"{name}: report written: {target.name} in the export folder" + (f"; not available in it: {missing}" if missing else ""))
+        except Exception as err:                                       # a night is never lost to its report
+            n.say(f"{name}: the report was not written ({type(err).__name__}); the night is complete without it")
+
+
 def write_weakspots(path: Path, res: dict[str, Any]) -> None:
     """The ranked list in words; the same list with a click to the objects is in the tab Query & Cohorts, "Weak spots"."""
     lines = ["WEAK SPOTS: situations that cost the most, compared with similar objects (cost = misses or false boxes above them)", *sensor_set_text(res), ""]
@@ -889,7 +1031,13 @@ def write_weakspots(path: Path, res: dict[str, Any]) -> None:
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
-def write_summary(n: Night, extra: dict[str, Any]) -> None:
+def late_text(rec: dict[str, Any]) -> str:
+    """The words for a chunk whose evaluator failed after the saver had finished."""
+    return f"the evaluator failed (exit {rec['exit']}) after all predictions were written, probably in the project's own metrics; the predictions are used"
+
+
+def write_summary(n: Night, extra: dict[str, Any], ended: bool = True) -> None:
+    """``ended`` False: a stopped run, what has no result yet did not fail."""
     st = n.state
     chunks = st.get("chunks", {})
     done = [c for c in chunks.values() if c["status"] == "done"]
@@ -900,20 +1048,25 @@ def write_summary(n: Night, extra: dict[str, Any]) -> None:
     lines += [f"{name}: {len(kept)} recordings were already in the store for this checkpoint and were kept, not evaluated again"
               for name, kept in st.get("kept", {}).items() if kept]
     for k, v in sorted(bad.items()):
-        lines.append(f"  NOT DONE {k}: {v['status']} (exit {v.get('exit')}, {v.get('reason') or 'no reason'}), missing "
-                     f"{len(v.get('missing', []))} of {v.get('recordings')} recordings; log: chunks/{k}/log.txt")
+        lines.append(f"  NOT DONE {k}: {v['status']} (exit {v.get('exit')}, {v.get('reason') or 'see its log'}), missing "
+                     f"{len(v.get('missing', []))} of {v.get('recordings')} recordings; log: chunks/{k}/log.txt" + (f"; {v['note']}" if v.get("note") else ""))
+    lines += [f"CHECKPOINT {model}: {text}" for model, text in sorted(weights_by_model(chunks).items())]
     for k, v in sorted(chunks.items()):
+        if v.get("late_failure"):
+            lines.append(f"  {k}: {late_text(v)}")
         if v.get("oom_retry"):
             lines.append(f"  {k}: ran out of GPU memory, retried with batch {v['batch']}")
         if v.get("foreign"):
             lines.append(f"  {k}: {v['foreign']} frames of recordings not asked for (dummy frames of an incomplete batch?), ignored by the match")
     if "recs" in st or st.get("chunks"):
-        for model, recs in sorted(st.get("recs", {}).items()):
+        ran = {str(c["model"]): {} for c in chunks.values() if c.get("model")}  # a model whose chunks all failed has no recs
+        for model, recs in sorted({**ran, **st.get("recs", {})}.items()):
             cnt = {k: sum(1 for v in recs.values() if v["status"] == k) for k in ("complete", "caught_up", "fewer")}
-            failed = max(0, st.get("n_recordings", len(recs)) - len(recs))
+            rest = max(0, st.get("n_recordings", len(recs)) - len(recs) - len(st.get("kept", {}).get(model, [])))
             lost = sum(v["missing"] for v in recs.values() if v["status"] == "fewer")
             lines.append(f"RECORDINGS {model}: {cnt['complete']} complete, {cnt['caught_up']} caught up with batch 1, {cnt['fewer']} with fewer "
-                         f"frames, {failed} failed; labelled frames not evaluated: {lost} (plus those of the failed recordings)")
+                         f"frames, {rest} {'failed' if ended else 'not evaluated yet'}; labelled frames not evaluated: {lost}"
+                         f" (plus those of the {'failed' if ended else 'other'} recordings)")
     lines.append(f"peak GPU memory: {max([c.get('gpu_peak_mb', 0) for c in chunks.values()] or [0])} MB")
     for k, v in extra.items():
         lines.append(f"{k}: {json.dumps(v, sort_keys=True)}")
@@ -958,6 +1111,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
     if args.export:
         compact_and_export(n, list(n.state["models"].values()))
         why_step(n, list(n.state["models"].values()))
+        report_step(n, list(n.state["models"].values()))
         return 0
     if "kept" not in n.state:  # decided once, at the first start: a resume must see the same plan
         n.state["kept"] = {}
@@ -1043,6 +1197,8 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
             rec = run_chunk(n, mi, name, path, cid, hs, batch, workers)
             rec["oom_retry"] = True
         old = n.state["chunks"].get(cid, {})
+        if weights_text(rec) and weights_by_model(n.state["chunks"]).get(name) != weights_text(rec):  # said once per model, not per chunk
+            n.say(f"{name}: {weights_text(rec)}", warn=True)
         rec.update(model=name, ingested=False, attempts=old.get("attempts", 0) + 1, hashes=hs)
         n.state["chunks"][cid] = rec
         n.save()
@@ -1051,11 +1207,20 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
                   f"{len(hs)} recordings. {rec['note']}", warn=True)
         else:
             n.say(f"{cid}: done in {fmt_s(rec['seconds'])}, {rec['frames']} frames, peak GPU {rec['gpu_peak_mb']} MB")
+        if rec["late_failure"]:
+            n.say(f"{cid}: {late_text(rec)}", warn=True)
         if rec.get("foreign"):
             n.say(f"{cid}: the saver wrote {rec['foreign']} frames of recordings that were not asked for (ignored)", warn=True)
         ingest_pending()
 
-    todo = [j for j in jobs if n.state["chunks"].get(j[3], {}).get("status") != "done"]
+    def mixed_again(cid: str) -> bool:
+        c = n.state["chunks"].get(cid, {})
+        return bool(c.get("mixed")) and c.get("asked") == asked_key(s)
+
+    # an incomplete chunk keeps what it has: only its missing recordings are tried again, once (below), never the whole chunk on every start
+    todo = [j for j in jobs if n.state["chunks"].get(j[3], {}).get("status") not in ("done", "incomplete") and not mixed_again(j[3])]
+    for cid in [j[3] for j in jobs if mixed_again(j[3])]:
+        n.say(f"{cid}: not evaluated again, the same settings give the same: {n.state['chunks'][cid]['note']}", warn=True)
     total = len(jobs)
     for job in todo:
         if STOP.is_set():
@@ -1066,7 +1231,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
     # one more try for what failed, only the recordings that are missing
     for job in jobs:
         c = n.state["chunks"].get(job[3], {})
-        if c.get("status") in ("failed", "incomplete", "timeout") and c.get("attempts", 1) < 2 and not STOP.is_set():
+        if c.get("status") in ("failed", "incomplete", "timeout") and c.get("attempts", 1) < 2 and not c.get("mixed") and not STOP.is_set():
             miss = c.get("missing") or job[4]
             n.status(f"retry of {job[3]} ({len(miss)} recordings)")
             if c.get("status") == "incomplete":  # keep the first part: the retry gets its own chunk id
@@ -1124,15 +1289,18 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
         write_measure(n, hashes)
     write_summary(n, extra)
     why_step(n, list(n.state["models"].values()))
+    report_step(n, list(n.state["models"].values()))
     chunks = n.state["chunks"].values()
-    n.status("finished" + ("" if all(c["status"] == "done" for c in chunks) else " WITH PROBLEMS: see summary.txt"))
+    unfit = weights_by_model(n.state["chunks"])
+    n.status("finished" + ("" if all(c["status"] == "done" for c in chunks) and not unfit else " WITH PROBLEMS: see summary.txt")
+             + "".join(f"; {model}: {text}" for model, text in sorted(unfit.items())))
     if s.rehearse:
         first = next(iter(n.state["chunks"].values()), {})
         n.say("resolved settings of the evaluator (compare with a cloud run: bev layout, ranges): ")
         for ln in resolved_geometry(n.work / "chunks" / sorted(n.state["chunks"])[0] / "outputs" / "composed_config.yaml"):
             n.say("   " + ln)
         del first
-    return 0 if all(c["status"] == "done" for c in chunks) and not n.warnings else 1
+    return 0 if all(c["status"] == "done" for c in chunks) and not n.warnings and not unfit else 1
 
 
 def write_measure(n: Night, hashes: list[str]) -> None:
@@ -1153,7 +1321,7 @@ def write_measure(n: Night, hashes: list[str]) -> None:
 def stopped(n: Night) -> int:
     n.status("stopped: run the same command again to continue")
     n.save()
-    write_summary(n, {})
+    write_summary(n, {}, ended=False)
     return 130
 
 

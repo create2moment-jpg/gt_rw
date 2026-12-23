@@ -41,7 +41,7 @@ export async function register(base) {
   const NAMES = ['object_key', ...COLUMNS.map((c) => c.name)];
 
   /**
-   * @param {{holds?: {re: RegExp, p: Promise<any>}[], requests?: string[], state?: any, recordings?: any[], sequences?: any[], toasts?: any[]}} [o]
+   * @param {{holds?: {re: RegExp, p: Promise<any>}[], requests?: string[], state?: any, recordings?: any[], sequences?: any[], toasts?: any[], open?: any}} [o] ``open``: a row of the metrics view
    * @returns {{ctx: any, env: any, layer: any, store: any, holds: {re: RegExp, p: Promise<any>}[], requests: string[], setBundle: (b: any) => void, restore: () => void}}
    */
   function fixture(o = {}) {
@@ -67,7 +67,7 @@ export async function register(base) {
     const store = S.createStore({ run: 'r', seq: 'A', frame: 0 });
     const ctx = { client: { base: '' }, store, bus: { emit(/** @type {string} */ name, /** @type {any} */ e) { if (name === 'toast' && o.toasts) o.toasts.push(e); }, on() { return () => {}; } }, data: { manifest: async () => ({ sequences: o.sequences || [] }) } };
     /** @type {any} */ let bundle = null;
-    const ts = { sensorState: o.state ? { open: true, mode: 'visibility', path: true, quiet: true, camera: 'auto', table: false, filters: { facets: {}, ...o.state }, tableState: {}, groups: {} } : undefined };
+    const ts = { sensorState: o.state ? { open: true, mode: 'visibility', path: true, quiet: true, camera: 'auto', table: false, filters: { facets: {}, ...o.state }, tableState: {}, groups: {} } : undefined, sensorStateOpen: o.open || null };
     const env = { ctx, ts, bundle: () => bundle, clouds: () => new Map(), redraw() {}, repoint() {}, relayout() {} };
     const layer = L.createSensorState(env);
     return { ctx, env, layer, store, holds, requests, setBundle: (b) => { bundle = b; }, restore: () => { globalThis.fetch = real; layer.destroy(); } };
@@ -133,6 +133,35 @@ export async function register(base) {
       /** @type {any[]} */ const toasts = [];
       const g = fixture({ recordings: [{ recording_key: 'rec_C', objects: 4 }], sequences: SEQS, toasts });
       try { g.setBundle(bundleOf('NONE')); await tick(); goTo(g)?.click(); await tick(); expect(toasts.length).toBe(1); } finally { g.restore(); }
+    });
+  });
+
+  describe('sensor state layer: opened from a list of the metrics view', () => {
+    const SEQS = [{ id: 'A', split_sha: 'rec_A' }, { id: 'B', split_sha: 'rec_B' }];
+    it('the object is selected in its own recording, not on the same frame number of the one before', async () => {
+      const g = gate();
+      /** @type {any[]} */ const toasts = [];
+      const f = fixture({ sequences: SEQS, toasts, holds: [{ re: /link.*seq=A/, p: g.p }], open: { recording_key: 'rec_B', frame_index: 0, object_key: 'o2', prediction_key: null, what: 'misses' } });
+      try {
+        f.setBundle(bundleOf('A'));
+        await tick(8);
+        expect(f.store.getState().seq).toBe('B');
+        g.open();                                                                 // A, still on screen, gets its facts only now
+        await tick(8);
+        expect(f.store.getState().selectedGt).toBe(null);
+        f.setBundle(bundleOf('B'));
+        f.layer.onFrame(bundleOf('B'));
+        await tick(8);
+        expect(f.store.getState().selectedGt).toBe(2);
+        expect(toasts.length).toBe(0);
+      } finally { f.restore(); }
+    });
+    it('the way back stays in sight, also for a missed object without a box; a player opened otherwise has none', async () => {
+      const back = (/** @type {any} */ f) => f.layer.bar.textContent.includes('Back to the metrics') && f.layer.back() !== null;
+      const f = fixture({ sequences: SEQS, open: { recording_key: 'rec_A', frame_index: 0, object_key: 'o1', prediction_key: null, what: 'misses' } });
+      try { f.setBundle(bundleOf('A')); await tick(8); expect(back(f)).toBe(true); } finally { f.restore(); }
+      const g = fixture({ sequences: SEQS, open: { recording_key: 'rec_A' } });
+      try { g.setBundle(bundleOf('A')); await tick(8); expect(back(g)).toBe(false); expect(g.layer.back()).toBe(null); } finally { g.restore(); }
     });
   });
 

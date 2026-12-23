@@ -2,7 +2,7 @@
 /**
  * The buttons after a finished "Build scene facts" run (what they are: factsNext in scene_facts_logic.js). "Open in player" sets the store, the
  * dataset folder and the split, then shows the original data at the first sequence that has facts in this store (a build of a few sequences
- * leaves the others empty). Every failure says why.
+ * leaves the others empty). "Add a model" fills the form of the night and starts nothing. Every failure says why.
  */
 import { h } from '../../core/util.js';
 import { toast } from '../../components/ui.js';
@@ -11,14 +11,19 @@ import { firstWithFacts, useSettings, withFacts } from './scene_facts_logic.js';
 
 /** @typedef {import('./scene_facts_logic.js').FactsUse} FactsUse */
 
+/** One click, one action: a second click while the first is on its way does nothing (it would start a second run). */
+export function oneAtATime() {
+  let busy = false;
+  return async (/** @type {() => Promise<any>} */ fn) => { if (busy) return; busy = true; try { await fn(); } finally { busy = false; } };
+}
+
 /**
  * @param {import('../registry.js').AppContext} ctx
- * @param {{canStart: () => {ok: boolean, why: string}, build: (run: any) => Promise<void>}} host Run Control: may commands be started, and start the build
+ * @param {{canStart: () => {ok: boolean, why: string}, build: (run: any) => Promise<void>, addModel?: (run: any, use: FactsUse) => void}} host
+ * Run Control: may commands be started, start the build, and fill the form of a model run
  */
 export function createFactsNext(ctx, host) {
-  let busy = false;   // one click, one action: a second click while the first is on its way does nothing (it would start a second build)
-  /** @param {() => Promise<any>} fn */
-  const once = async (fn) => { if (busy) return; busy = true; try { await fn(); } finally { busy = false; } };
+  const once = oneAtATime();
   /** @param {FactsUse} use */
   const open = (use) => once(() => openFactsInPlayer(ctx, use));
   return {
@@ -30,7 +35,9 @@ export function createFactsNext(ctx, host) {
       return [
         store ? h('button', { type: 'button', class: 'btn btn-primary', title: `Shows the original data with the facts of ${store.store}, at the first sequence that has facts`, onclick: () => open(store) }, 'Open in player') : null,
         build ? h('button', { type: 'button', class: `btn ${store ? '' : 'btn-primary'}`, disabled: !can.ok, title: can.ok ? 'Starts the build with the options of this run' : can.why, onclick: () => once(() => host.build(run)) }, build) : null,
-        hint ? h('span', { class: 'lc-why' }, hint) : null];
+        hint ? h('span', { class: 'lc-why' }, hint) : null,
+        store && next.model && host.addModel ? h('button', { type: 'button', class: 'btn', title: 'Fills the form of a model run on these facts, set to Rehearse. Nothing is started',
+          onclick: () => /** @type {any} */ (host).addModel(run, store) }, 'Add a model') : null];
     },
   };
 }

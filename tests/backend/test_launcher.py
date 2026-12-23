@@ -754,23 +754,23 @@ class RunManager(unittest.TestCase):
         lc = L.Launcher(root, own_pgid=-1)
         shutil.copy(os.path.join(WS, "commands", "64_scene_facts.sh"), os.path.join(root, "commands"))
         params = {"FACTS_MODE": "check", "FACTS_STORE": "/res/store", "FACTS_DATA": "/data/set", "FACTS_SPLIT": "TEST", "FACTS_SEQUENCES": "",
-                  "FACTS_WORKERS": "4", "NOT_A_PARAMETER": "x"}
+                  "FACTS_DATASET_NAME": "set_a", "FACTS_DATASET_VERSION": "14", "FACTS_WORKERS": "4", "NOT_A_PARAMETER": "x"}
         mine = self._facts_run(lc, root, "20260101_000005_64_scene_facts", params)
         term = self._facts_run(lc, root, "20260101_000006_64_scene_facts", None)
         other = os.path.basename(self._finished_run(lc, root, "20260101_000007_00_dry_run"))
         rows = {r["name"]: r for r in lc.runs()["runs"]}
-        self.assertEqual(rows[mine]["facts"], {"mode": "check", "store": "/res/store", "data": "/data/set", "split": "TEST", "sequences": ""})
+        self.assertEqual(rows[mine]["facts"], {"mode": "check", "store": "/res/store", "data": "/data/set", "split": "TEST", "sequences": "", "name": "set_a", "version": "14"})
         self.assertNotIn("facts", rows[term])                                  # no launch record and no command line
         with open(os.path.join(WS, "commands", "64_scene_facts.sh"), encoding="utf-8") as f:
             script = f.read()
-        order = re.findall(r" (--(?:mode|data|store|split|dataset-name|sequences|groups)) \"", script)
-        self.assertEqual(order, ["--mode", "--data", "--store", "--split", "--dataset-name", "--sequences", "--groups"])   # what the pattern reads
+        order = re.findall(r" (--(?:mode|data|store|split|dataset-name|dataset-version|sequences|groups)) \"", script)
+        self.assertEqual(order, ["--mode", "--data", "--store", "--split", "--dataset-name", "--dataset-version", "--sequences", "--groups"])   # what the pattern reads
         for seqs in ("", "5"):
             with open(os.path.join(lc.runs_root(), term, "command.txt"), "w", encoding="utf-8") as f:
                 f.write(f"python -I -B /ws/tools/sensor_state/scene_facts.py --mode try --data /data/my set --store /res/store --split TEST "
                         f"--dataset-name n --dataset-version 14 --sequences {seqs} --groups  --workers auto --python python\n")
             row = next(r for r in lc.runs()["runs"] if r["name"] == term)
-            self.assertEqual(row["facts"], {"mode": "try", "store": "/res/store", "data": "/data/my set", "split": "TEST", "sequences": seqs})
+            self.assertEqual(row["facts"], {"mode": "try", "store": "/res/store", "data": "/data/my set", "split": "TEST", "sequences": seqs, "name": "n", "version": "14"})
             self.assertFalse(row["rerun"])
         self.assertNotIn("facts", rows[other])
         got = lc.run_values(mine)
@@ -884,7 +884,131 @@ class DataSource(unittest.TestCase):
         self.assertEqual(lc._ds["k"]["state"], "error")
 
 
+class StoreInUse(unittest.TestCase):
+    """Two live runs on one results store share its work files: the second Start is refused (facts builds and nights alike)."""
+
+    def setUp(self) -> None:
+        self.root = fake_workspace()
+        self.lc = L.Launcher(self.root, own_pgid=-1)
+        for name in ("63_overnight.sh", "64_scene_facts.sh"):
+            shutil.copy(os.path.join(WS, "commands", name), os.path.join(self.root, "commands"))
+        self.data = tmpdir()
+        self.store = os.path.join(tmpdir(), "store")
+
+    def live(self, command: str, **values: str) -> None:
+        prefix = "FACTS_" if command == "scene_facts" else "NIGHT_"
+        job = L.Job("j1", command, LC.BY_ID[command].script, {prefix + k: v for k, v in values.items()}, 0, time.time(), os.path.join(self.root, "none.out"), None)
+        self.proc = mock.Mock()
+        self.proc.poll.return_value = None
+        job.proc = self.proc
+        self.lc.jobs = {"j1": job}
+
+    def start(self, command: str, force: bool = False, **values: str) -> dict:
+        prefix = "FACTS_" if command == "scene_facts" else "NIGHT_"
+        started = mock.Mock(pid=1)
+        with mock.patch.object(L, "posix_ok", return_value=(True, "")), mock.patch.object(L.procrun, "start", return_value=started) as go:
+            try:
+                return self.lc.start(command, {prefix + k: v for k, v in {"DATA": self.data, **values}.items()}, force=force)
+            except BadRequest:
+                go.assert_not_called()
+                raise
+
+    def test_the_same_store_is_refused_by_name_also_with_force(self):
+        self.live("scene_facts", MODE="build", STORE=self.store)
+        same = os.path.join(os.path.dirname(self.store), "x", "..", "store") + os.sep
+        for command, mode in (("scene_facts", "build"), ("overnight", "night"), ("overnight", "check")):
+            with self.assertRaises(BadRequest) as err:
+                self.start(command, force=True, MODE=mode, STORE=same)
+            self.assertIn("in use by Build scene facts", str(err.exception))
+            self.assertNotIn("already running", str(err.exception))       # the form offers "start anyway" for that text
+        self.live("overnight", MODE="night", STORE=self.store, RUN_NAME="model_b")
+        with self.assertRaises(BadRequest):
+            self.start("scene_facts", MODE="build", STORE=self.store)
+
+    def test_other_stores_checks_and_ended_runs_do_not_block(self):
+        self.live("scene_facts", MODE="build", STORE=self.store)
+        self.start("scene_facts", MODE="build", STORE=self.store + "_2")
+        self.assertEqual(self.lc.form_memory()["last"]["scene_facts"]["FACTS_STORE"], self.store + "_2")   # the form remembers a Start
+        self.live("scene_facts", MODE="build", STORE=self.store)
+        self.start("scene_facts", MODE="check", STORE=self.store)         # writes nothing
+        self.live("scene_facts", MODE="build", STORE=self.store)
+        self.start("overnight", MODE="rehearse", STORE=self.store)        # its own folder
+        self.live("scene_facts", MODE="check", STORE=self.store)
+        self.start("scene_facts", MODE="build", STORE=self.store)
+        self.live("scene_facts", MODE="build", STORE=self.store)
+        self.proc.poll.return_value = 0
+        self.start("overnight", MODE="night", STORE=self.store)
+
+    def test_a_rehearsal_of_the_same_store_with_a_slash_at_its_end_is_refused(self):
+        self.live("overnight", MODE="rehearse", STORE=self.store + "/")
+        with self.assertRaises(BadRequest):
+            self.start("overnight", MODE="rehearse", STORE=self.store)
+
+    def test_a_run_that_has_its_folder_but_no_pid_file_yet_counts(self):
+        self.live("overnight", MODE="night", STORE=self.store)
+        d = os.path.join(self.lc.runs_root(), "20260101_000001_63_overnight")
+        os.makedirs(d)
+        self.lc.jobs["j1"].run_dir = d
+        self.assertEqual(self.lc.runs()["runs"][0]["status"], "unknown")
+        with self.assertRaises(BadRequest) as err:
+            self.start("overnight", MODE="night", STORE=self.store)
+        self.assertIn("20260101_000001_63_overnight", str(err.exception))
+
+    def test_a_start_that_hangs_blocks_only_starts_on_a_store_and_not_for_ever(self):
+        with self.lc._start_lock, mock.patch.object(L, "START_WAIT_S", 0.01):
+            with self.assertRaises(BadRequest) as err:
+                self.start("overnight", MODE="night", STORE=self.store)
+            self.assertIn("nothing was started", str(err.exception))
+            with mock.patch.object(L, "posix_ok", return_value=(True, "")), mock.patch.object(L.procrun, "start", return_value=mock.Mock(pid=1)) as go:
+                self.lc.start("dry_run", {})
+            go.assert_called_once()
+
+    def test_a_dead_run_whose_number_another_process_has_now_does_not_block(self):
+        d = os.path.join(self.lc.runs_root(), "20260101_000001_63_overnight")
+        os.makedirs(d)
+        with open(os.path.join(d, "pid"), "w", encoding="utf-8") as f:
+            f.write("4242 4242\n")
+        with open(os.path.join(d, "command.txt"), "w", encoding="utf-8") as f:
+            f.write("".join(f"# {n}={ {'mode': 'night', 'store': self.store}.get(g, '')}\n" for g, n in LC.RUN_FACTS["overnight"].items()))
+        proc = tmpdir()
+        os.makedirs(os.path.join(proc, "4242"))
+        with mock.patch.object(L, "PROC", proc), mock.patch.object(L, "_alive_group", return_value=True), mock.patch.object(L, "_alive_pid", return_value=True):
+            for words, status in ((None, "running"), (b"", "running"), (b"sh\0/ws/commands/63_overnight.sh\0", "running"), (b"/usr/sbin/sshd\0-D\0", "lost")):
+                if words is not None:
+                    with open(os.path.join(proc, "4242", "cmdline"), "wb") as fb:
+                        fb.write(words)
+                self.assertEqual(self.lc.runs()["runs"][0]["status"], status, words)
+                if status == "running":
+                    with self.assertRaises(BadRequest):
+                        self.start("overnight", MODE="night", STORE=self.store)
+            self.start("overnight", MODE="night", STORE=self.store)
+
+    def test_which_folder_a_run_writes_to(self):
+        def of(command: str, mode: str, run: str = "") -> str:
+            return LC.written_store(command, {"mode": mode, "store": "/s", "run": run})
+        self.assertEqual([of("scene_facts", m) for m in ("check", "try", "build")], ["", "/s_rehearsal", "/s"])
+        self.assertEqual([of("overnight", m, "night") for m in ("rehearse", "night", "check", "export", "status")], ["/s_rehearsal", "/s", "/s", "/s", ""])
+        self.assertEqual(of("overnight", "rehearse", "model_b"), "/s_model_b_rehearsal")
+        self.assertEqual([LC.written_store("overnight", {"mode": "rehearse", "store": s}) for s in ("/s/", "/")], ["/s_rehearsal", "/_rehearsal"])
+        self.assertEqual(LC.written_store("scene_facts", {"mode": "try", "store": "/s/"}), "/s/_rehearsal")   # that script appends to the text
+        self.assertEqual(LC.written_store("metrics", {"store": "/s"}), "")
+
+
 class NightForm(unittest.TestCase):
+    def test_a_night_of_a_terminal_says_what_it_works_on(self):
+        with open(os.path.join(WS, "commands", "63_overnight.sh"), encoding="utf-8") as f:
+            script = f.read()
+        self.assertEqual(re.findall(r"# (NIGHT_\w+)=%s", script), list(LC.RUN_FACTS["overnight"].values()))   # what the pattern reads, in its order
+        root = fake_workspace()
+        lc = L.Launcher(root, own_pgid=-1)
+        d = os.path.join(lc.runs_root(), "20260101_000008_63_overnight")
+        os.makedirs(d)
+        want = {"mode": "rehearse", "store": "/res/my store", "data": "/data/set", "split": "TEST", "name": "set_a", "version": "14", "run": "night"}
+        with open(os.path.join(d, "command.txt"), "w", encoding="utf-8") as f:
+            f.write("".join(f"# {n}={want[g]}\n" for g, n in LC.RUN_FACTS["overnight"].items()) + "python -I -B /ws/tools/sensor_state/overnight.py --rehearse\n")
+        shutil.copy(os.path.join(WS, "commands", "63_overnight.sh"), os.path.join(root, "commands"))
+        self.assertEqual(lc.runs()["runs"][0]["facts"], want)
+
     def test_the_night_can_name_everything_the_scene_facts_were_built_with(self):
         def names(cid, prefix):
             return {p.name.removeprefix(prefix) for p in LC.BY_ID[cid].params if p.name.startswith(prefix)}
@@ -919,7 +1043,7 @@ def start_record(lc: L.Launcher, cid: str, values: dict[str, str]) -> dict[str, 
 
 class RecentSetups(unittest.TestCase):
     def test_roles_are_tagged_on_every_visible_command(self):
-        roles = set(L.SETUP_ROLES)
+        roles = set(L.SETUP_ROLES + L.CARD_ROLES)
         for c in LC.CATALOG:
             seen = [p.role for p in c.params if p.role]
             self.assertEqual(len(seen), len(set(seen)), f"{c.id}: a role twice")

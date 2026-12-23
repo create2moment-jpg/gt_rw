@@ -84,12 +84,14 @@ export function createSensorState(env) {
   let recordings = new Map();
   /** @type {{bundle: any, facts: any, rows: Row[], rowOf: Map<number, Row>, gtOf: Map<string, number>, at: number} | null} the frame on screen */
   let cur = null;
-  /** @type {{key: string, frame: number} | null} an object chosen in the table of all recordings, selected once its frame is shown */
+  /** @type {{key: string, on: string, frame: number} | null} an object chosen in the table of all recordings, selected once its frame is shown */
   let pending = null;
   /** @type {{key: string, layers: any[], counts: Record<string, any>} | null} */
   let inside = null;
   /** @type {any} a row of the metrics view to open: recording, frame, object, predicted box */
   let asked = ts.sensorStateOpen || null;
+  /** the player was opened from a list of the metrics view: the way back stays in sight */
+  const fromMetrics = !!asked && asked.what !== undefined;
   ts.sensorStateOpen = null;
   /** @type {{recording_key: string, frame_index: number, center: number[], size: number[], yaw: number, tag: string, wrong: boolean, run: string, cls: string} | null} the predicted box it named */
   let shown = null;
@@ -275,7 +277,7 @@ export function createSensorState(env) {
 
   /** Select the object somebody asked for, once its frame is on screen. */
   function takePending() {
-    if (!pending || !cur || pending.frame !== cur.bundle.index) return;
+    if (!pending || !cur || pending.on !== key || pending.frame !== cur.bundle.index) return;      // the recording before can stand on the same frame number
     const p = pending;
     pending = null;
     selectKey(p.key);
@@ -532,7 +534,7 @@ export function createSensorState(env) {
     const f = link && link.frames.find((/** @type {any} */ x) => x.frame_index === stored);
     if (!f) { ctx.bus.emit('toast', { kind: 'warn', message: 'This run does not have that frame.' }); return; }
     if (cur && f.index === cur.bundle.index) { if (k) selectKey(k); return; }
-    if (k) pending = { key: k, frame: f.index };
+    if (k) pending = { key: k, on: key, frame: f.index };
     ctx.store.set({ frame: f.index, playing: false });
   }
 
@@ -573,7 +575,7 @@ export function createSensorState(env) {
         const timed = l.ok && row.time_ns ? l.ego.find((/** @type {any} */ x) => x.frame_time_ns === row.time_ns) : null, at = row.frame_index ?? (timed ? timed.frame_index : null);
         const f = l.ok && l.frames.find((/** @type {any} */ x) => at === null || x.frame_index === at);
         if (!f) continue;
-        pending = row.object_key ? { key: row.object_key, frame: f.index } : null;
+        pending = row.object_key ? { key: row.object_key, on: `${run}|${q.id}`, frame: f.index } : null;
         ctx.store.set({ run, seq: q.id, frame: f.index, playing: false });
         if (link && link.recording_key === row.recording_key) takePending();      // it was on screen already
         return;
@@ -684,8 +686,8 @@ export function createSensorState(env) {
       h('input', { type: 'checkbox', checked: st[k], onchange: (/** @type {Event} */ e) => { st[k] = /** @type {HTMLInputElement} */ (e.target).checked; fn(); } }), h('span', null, label));
     const lane = link.lane && link.lane.width_m, box = shownHere();
     if (box) kids.push(h('span', { class: 'ss-hidden-note', role: 'status', title: `A box of ${box.run}, drawn dashed because the metrics view asked for it.` }, `${box.tag}, ${box.cls}, ${box.run}`,
-      h('button', { class: 'btn btn-sm', type: 'button', onclick: () => ctx.navigate('cohorts') }, 'Back to the metrics'),
       h('button', { class: 'btn btn-icon', type: 'button', title: 'Hide this box', 'aria-label': 'Hide this box', onclick: () => { shown = null; renderBar(); env.redraw(); } }, '✕')));
+    if (fromMetrics) kids.push(backButton());
     const metrics = TAB_IDS.includes('cohorts') && !settings.get('ui.single_tab', '');
     if (metrics) kids.push(h('button', { class: 'btn btn-sm', type: 'button', title: 'Precision, recall and false boxes for the objects these filters choose, over all recordings (Query & Cohorts)', onclick: () => toMetrics() }, 'Metrics for this selection'));
     kids.push(
@@ -698,6 +700,8 @@ export function createSensorState(env) {
     patchRegion(partLegend, [leg], /** @type {string} */ (leg.getAttribute('data-k')));
     patchRegion(partRest, kids.filter(Boolean), [!!away, !!n, !!lane, !!(lane && link.lane.extend), !!(lane && link.lane.max_lanes >= 1), box ? box.tag : '', metrics].join('|'));
   }
+
+  const backButton = () => h('button', { class: 'btn btn-sm', type: 'button', onclick: () => ctx.navigate('cohorts') }, 'Back to the metrics');
 
   /** The switch "Lanes (estimate)" beside the one of the path. @param {number} width lane width (m) of the store */
   function lanesControl(width) {
@@ -808,6 +812,8 @@ export function createSensorState(env) {
   start();
   return {
     bar, chip, tableButton, setupHost, cardHost, tableHost,
+    /** The button back to the metrics view when the player was opened from there, else null; the bar of the models shows it too (it hides this one). */
+    back: () => (fromMetrics ? backButton() : null),
     active, onFrame,
     /** Which recording and stored frame is on screen, for the result layers (null while it is not known). */
     place: () => (ready() && cur ? { recording: link.recording_key, frameKey: (link.frames.find((/** @type {any} */ f) => f.index === cur?.bundle.index) || {}).frame_key || null, keyOf: (/** @type {number} */ id) => cur?.rowOf.get(id)?.object_key ?? null } : null),
