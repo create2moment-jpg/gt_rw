@@ -20,6 +20,7 @@ import os
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 from .. import codeversion, procrun
@@ -92,13 +93,15 @@ def status(ws: str, *, do_fetch: bool = False, app: Any = None) -> dict:
         rc2, t2 = _git(ws, "log", fmt, f"-{MAX_COMMITS}", "@{u}..HEAD")
         mine = parse_log(t2) if rc2 == 0 else []
         _rcb, behind = _git(ws, "rev-list", "--count", "HEAD..@{u}")
+        _rcu, upstream_sha = _git(ws, "rev-parse", "--short", "@{u}")
     else:
-        behind = "0"
+        behind, upstream_sha = "0", ""
     _rcs, porcelain = _git(ws, "status", "--porcelain", "--untracked-files=no")
     ok, why = XL.launch_allowed(app) if app is not None else (False, "server not ready")
     with _lock:
         fetched = {"at": _fetch["at"] or None, "error": _fetch["error"], "running": _fetch["running"]}
-    return {"available": True, "branch": branch, "head": head, "upstream": upstream if urc == 0 else None,
+    return {"available": True, "branch": branch, "head": head, "version": codeversion.version_of(head, Path(ws)),
+            "new_version": codeversion.version_of(upstream_sha, Path(ws)), "upstream": upstream if urc == 0 else None,
             "behind": int(behind) if str(behind).isdigit() else len(new), "commits": new, "ahead": len(mine),
             "local_commits": mine, "local_changes": [ln for ln in porcelain.splitlines() if ln.strip()],
             "running": codeversion.status(), "fetch": fetched, "can_update": ok, "reason": why}

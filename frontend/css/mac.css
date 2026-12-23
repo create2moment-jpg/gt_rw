@@ -98,6 +98,7 @@ h2 { font-size: var(--fs-lg); font-weight: 650; letter-spacing: -0.01em; }
   box-shadow: var(--shadow-sm);
 }
 .brand-name { font-weight: 600; color: var(--text); }
+.brand-ver { font-size: var(--fs-xs); color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sidenav { background: var(--sidebar); border-right: 0.5px solid var(--border-strong); padding: 12px 10px; gap: 14px; }
 .inspector { background: var(--sidebar); border-left: 0.5px solid var(--border-strong); }
 .insp-head { border-bottom: 0.5px solid var(--border); padding: 10px 14px; }

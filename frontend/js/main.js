@@ -232,8 +232,10 @@ async function boot() {
   const seqCopyBtn = btn('⧉', 'Copy this sequence (recording name): paste it into Evaluate a checkpoint > Sequences to recompute only this one', () => { copySeq('name'); });
   const shaCopyBtn = h('button', { class: 'btn btn-icon seq-sha', hidden: true, 'data-role': 'copy-split-sha', onclick: () => { copySeq('sha'); } }, 'SHA');
 
+  // the version of the running server, always in sight: a screenshot then says which state it shows (owner request 2026-12-23)
+  const code = client.health && client.health.code, version = (code && code.running_version) || '';
   topbar.append(
-    h('div', { class: 'brand', title: 'GT Observability Workbench' }, h('span', { class: 'brand-mark' }, 'GT'), h('span', { class: 'brand-name' }, single ? tabDef(single).label : 'Observability Workbench')),
+    h('div', { class: 'brand', title: `GT Observability Workbench${version ? ` ${version} (${code.running_commit})` : ''}` }, h('span', { class: 'brand-mark' }, 'GT'), h('span', { class: 'brand-name' }, single ? tabDef(single).label : 'Observability Workbench'), version ? h('span', { class: 'brand-ver' }, version) : null),
     healthSlot,
     h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'run'), runSel),
     cfgChip,

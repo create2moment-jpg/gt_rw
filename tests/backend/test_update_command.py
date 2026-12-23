@@ -92,6 +92,40 @@ class UpdateCommandTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual((self.ws / "backend" / "a.py").read_text(), both)    # update in, your edit kept
 
+    def test_libraries_are_synced_only_when_they_changed_and_a_failed_sync_is_tried_again(self):
+        fake = self.tmp / "bin"
+        fake.mkdir()
+        calls, ok = self.tmp / "calls", self.tmp / "ok"
+        (fake / "uv").write_text(f'#!/bin/sh\necho "$@" >> "{calls}"\n[ -e "{ok}" ]\n')
+        (fake / "uv").chmod(0o755)
+        path = f"{fake}{os.pathsep}{os.environ.get('PATH', '')}"
+
+        def commit(name: str, text: str) -> None:
+            (self.up / name).write_text(text)
+            git(self.up, "add", "-A")
+            git(self.up, "commit", "-qm", name)
+
+        def synced() -> int:
+            return len(calls.read_text().splitlines()) if calls.exists() else 0
+
+        ok.touch()
+        (self.ws / ".venv").mkdir()
+        commit("pyproject.toml", "[project]\n")
+        self.assertEqual((self.run_update(PATH=path).returncode, synced()), (0, 1))
+        commit("backend/b.py", "y = 2\n")                     # code only: the network is not needed
+        ok.unlink()
+        r = self.run_update(PATH=path)
+        self.assertEqual((r.returncode, synced()), (0, 1), r.stdout + r.stderr)
+        self.assertIn("nothing to sync", r.stdout)
+        commit("uv.lock", "a = 1\n")
+        r = self.run_update(PATH=path)
+        self.assertEqual((r.returncode, synced()), (2, 2))
+        self.assertIn("the code is updated", r.stderr)
+        self.assertTrue((self.ws / "uv.lock").is_file())
+        ok.touch()
+        self.assertEqual((self.run_update(PATH=path).returncode, synced()), (0, 3))     # nothing new, but still open
+        self.assertEqual((self.run_update(PATH=path).returncode, synced()), (0, 3))
+
     def test_diverged_branch_is_left_alone(self):
         (self.up / "backend" / "b.py").write_text("y = 2\n")
         git(self.up, "add", "-A")

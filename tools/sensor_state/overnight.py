@@ -161,12 +161,16 @@ def settings_from_env(rehearse: bool) -> Settings:
 
 
 def version_text() -> str:
-    """Which version of the workbench runs ("7f87487"), for the first lines of a log; "unknown" without git."""
+    """Which version of the workbench runs ("v5.319 (7f87487)", as codeversion.version_of), for the first lines of a log; "unknown" without git."""
+    def git(*args: str) -> str:
+        r = subprocess.run(["git", "-C", str(WS), *args], capture_output=True, text=True, timeout=10, check=False)
+        return r.stdout.strip() if r.returncode == 0 else ""
+
     try:
-        r = subprocess.run(["git", "-C", str(WS), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=10, check=False)
+        sha, count, major = git("rev-parse", "--short", "HEAD"), git("rev-list", "--count", "HEAD"), (WS / "VERSION").read_text(encoding="utf-8").strip()
     except (OSError, subprocess.SubprocessError):
         return "unknown"
-    return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else "unknown"
+    return f"v{major}.{count} ({sha})" if sha and count else "unknown"
 
 
 def _slug(text: str) -> str:

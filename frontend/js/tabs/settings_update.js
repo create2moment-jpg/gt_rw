@@ -79,7 +79,7 @@ export function renderUpdate(pane, ctx, rerender) {
       h('span', { class: 'up-badge', style: `background:${tint}` }, icon),
       h('div', { class: 'up-hero-text' }, h('div', { class: 'up-title' }, hl.title), h('div', { class: 'sx-desc' }, hl.sub),
         st && st.available ? h('div', { class: 'sx-note' },
-          `Version ${st.head} on ${st.branch}${st.upstream ? ` · tracking ${st.upstream}` : ''} · checked ${U.ago(st.fetch && st.fetch.at)}`,
+          `Version ${st.version ? `${st.version} (${st.head})` : st.head} on ${st.branch}${st.upstream ? ` · tracking ${st.upstream}` : ''} · checked ${U.ago(st.fetch && st.fetch.at)}`,
           st.fetch && st.fetch.error ? h('span', { class: 'up-warn' }, ` · last check failed: ${st.fetch.error}`) : null) : null),
       h('div', { class: 'up-actions' }, ...actions)),
     h('div', { class: 'up-foot' }, check,

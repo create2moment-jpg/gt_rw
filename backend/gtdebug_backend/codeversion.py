@@ -15,13 +15,14 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import workspace
+from . import procrun, workspace
 
 PKG = Path(__file__).resolve().parent
 WS = workspace.root()
 CACHE_S = 10.0
 _lock = threading.Lock()
 _cache: dict[str, Any] = {"at": 0.0, "value": None}
+_versions: dict[str, str | None] = {}
 
 
 def newest_py(root: Path = PKG) -> float:
@@ -66,13 +67,32 @@ def git_commit(ws: Path = WS) -> str | None:
     return None
 
 
+def version_of(commit: str | None, ws: Path = WS) -> str | None:
+    """The version of a commit, "v5.319": the number in ``VERSION`` and the count of commits up to it. It grows with every change and needs no
+    hand; None without git or in a shallow clone. Kept per commit."""
+    if not commit:
+        return None
+    if commit not in _versions:
+        try:
+            major = (ws / "VERSION").read_text(encoding="utf-8").strip()
+            r = procrun.run(["git", "rev-list", "--count", commit], cwd=str(ws), timeout=10.0)
+            count = r.stdout.strip()
+            shallow = (ws / ".git" / "shallow").exists()
+            _versions[commit] = f"v{major}.{count}" if r.returncode == 0 and count.isdigit() and not shallow else None
+        except (OSError, procrun.SubprocessError):
+            return None
+        while len(_versions) > 8:
+            _versions.pop(next(iter(_versions)))
+    return _versions[commit]
+
+
 STARTED_AT = time.time()
 STARTED_NEWEST = newest_code()
 STARTED_COMMIT = git_commit()
 
 
 def status(now: float | None = None, newest: float | None = None, commit: str | None = None) -> dict:
-    """{stale, running_commit, disk_commit, started}; ``newest`` / ``commit`` are for tests."""
+    """{stale, running_commit, disk_commit, running_version, disk_version, started}; ``newest`` / ``commit`` are for tests."""
     t = time.time() if now is None else now
     if newest is None and commit is None:
         with _lock:
@@ -81,6 +101,7 @@ def status(now: float | None = None, newest: float | None = None, commit: str | 
     n = newest_code() if newest is None else newest
     c = git_commit() if commit is None else commit
     value = {"stale": bool(n > STARTED_NEWEST + 1.0), "running_commit": STARTED_COMMIT, "disk_commit": c,
+             "running_version": version_of(STARTED_COMMIT), "disk_version": version_of(c),
              "started": STARTED_AT}
     if newest is None and commit is None:
         with _lock:

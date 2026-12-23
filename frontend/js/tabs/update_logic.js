@@ -39,10 +39,14 @@ export function headline(st, job = {}) {
   if (st && st.old_server) return { title: 'Restart the workbench once', sub: 'This page is newer than the workbench server that answers it: the server was updated on disk but not restarted, so it has no Software Update yet. Restart it once from a terminal (below); after that, updates and restarts work from here.', state: 'restart' };
   if (!st || !st.available) return { title: 'Updates are not available here', sub: (st && st.reason) || 'This workspace is not a git checkout.', state: 'error' };
   if (job.running) return { title: 'Updating…', sub: 'Pulling the new version, cleaning caches and syncing the environment.', state: 'running' };
-  if (job.done && job.exit !== 0) return { title: 'The update stopped', sub: 'Nothing was changed where it stopped; the log below says why.', state: 'failed' };
   const n = Number(st.behind || 0);
+  if (job.done && job.exit !== 0) {
+    return st.running && st.running.stale && !n
+      ? { title: 'The new version is here, the last step failed', sub: 'Restart the workbench to use it. The log below says what failed (often the network while syncing the libraries); the next update tries that again.', state: 'restart' }
+      : { title: 'The update stopped', sub: 'The log below says where and why.', state: 'failed' };
+  }
   if (st.running && st.running.stale && !n) return { title: 'Restart to finish updating', sub: 'The new version is on disk; the workbench still runs the previous one.', state: 'restart' };
-  if (n) return { title: `${n} update${n === 1 ? '' : 's'} available`, sub: `New commits on ${st.upstream || 'the upstream branch'}.`, state: 'update' };
+  if (n) return { title: `${n} update${n === 1 ? '' : 's'} available`, sub: st.new_version ? `Version ${st.new_version} is there; you have ${st.version || st.head}.` : `New commits on ${st.upstream || 'the upstream branch'}.`, state: 'update' };
   return { title: 'The workbench is up to date', sub: `Nothing new on ${st.upstream || 'the upstream branch'}.`, state: 'current' };
 }
 

@@ -32,6 +32,9 @@ export async function register(base) {
       expect(U.headline(st({ behind: 1 })).title).toBe('1 update available');
       expect(U.headline(st({ behind: 2 })).title).toBe('2 updates available');
       expect(U.headline(st({ running: { stale: true } })).state).toBe('restart');
+      const failed = { done: true, exit: 2 };
+      expect(U.headline(st({ running: { stale: true } }), failed).state).toBe('restart');        // the code is new: restarting is the way on
+      expect(U.headline(st({ behind: 3 }), failed).state).toBe('failed');
       expect(U.headline(st({ behind: 2 }), { running: true }).state).toBe('running');
       expect(U.headline(st({ behind: 2 }), { done: true, exit: 2 }).state).toBe('failed');
       expect(U.headline({ available: false, reason: 'no git' }).sub).toBe('no git');

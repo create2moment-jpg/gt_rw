@@ -79,7 +79,17 @@ say "4/5 uv sync"
 if [ ! -f "$WS/pyproject.toml" ]; then
   echo "no pyproject.toml here: skipped"
 elif command -v uv >/dev/null 2>&1; then
-  uv sync || fail "uv sync failed (see above); the code is updated, the environment is not"
+  # only when the libraries changed (or an earlier sync did not get through): it needs the network and can hang for minutes
+  _pending="$WS/.venv/.gtwb_sync_pending"
+  if [ -d "$WS/.venv" ] && [ ! -e "$_pending" ] && git diff --quiet "$_old" "$_new" -- uv.lock pyproject.toml backend/pyproject.toml integrations/pyproject.toml; then
+    echo "the libraries did not change: nothing to sync"
+  elif uv sync; then
+    rm -f "$_pending"
+  else
+    [ -d "$WS/.venv" ] && : > "$_pending"
+    fail "the code is updated ($_new), the libraries are not: uv sync failed (see above; often the network). Restart the
+workbench: it usually works with the old libraries. The next update tries the libraries again."
+  fi
 else
   echo "uv not found: skipped. Install it (https://docs.astral.sh/uv/) or keep using the existing .venv"
 fi

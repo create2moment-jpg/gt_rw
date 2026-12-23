@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -16,6 +17,25 @@ class CodeVersionTests(unittest.TestCase):
         st = CV.status(newest=CV.STARTED_NEWEST + 60, commit="def5678")
         self.assertTrue(st["stale"])
         self.assertEqual((st["running_commit"], st["disk_commit"]), (CV.STARTED_COMMIT, "def5678"))
+
+    def test_the_version_counts_the_commits_and_grows_by_one(self):
+        ws = Path(tmpdir())
+
+        def git(*args: str) -> str:
+            who = ("-c", "user.name=t", "-c", "user.email=t@localhost", "-c", "commit.gpgsign=false")
+            return subprocess.run(["git", *who, *args], cwd=ws, check=True, capture_output=True, text=True).stdout.strip()
+
+        git("init", "-q")
+        (ws / "VERSION").write_text("7\n")
+        shas = []
+        for i in range(2):
+            (ws / "a").write_text(str(i))
+            git("add", "-A")
+            git("commit", "-qm", str(i))
+            shas.append(git("rev-parse", "HEAD")[:7])
+        self.assertEqual([CV.version_of(s, ws) for s in shas], ["v7.1", "v7.2"])
+        self.assertIsNone(CV.version_of(None, ws))
+        self.assertIsNone(CV.version_of("fffffff", ws))
 
     def test_newest_py_ignores_caches(self):
         d = Path(tmpdir())
