@@ -25,10 +25,14 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py` 
   the line. Start with a wrong value opens the line, marks the field and shows the message under it. Commands with a preset or without a
   Config keep the plain form.
 - **After "Build scene facts"**: a finished check reads "checked" (not "finished") and offers **Build now**, which starts the build with the
-  options of that run; a try offers **Open in player** and **Build all**; a build offers **Open in player** and **Use this store**. Open in
+  options of that run; a try offers **Open in player** and **Build all**; a build offers **Open in player**. Open in
   player saves the store, dataset folder and split and opens the original data at the first sequence that has facts. While a build of the same
   store runs, a check or a try offers no second build and names the running one; after it, the check says so and offers Open in player. A run
   started in a terminal has no saved options: its row knows the mode and the store from its command line, and the text says what to set in the form.
+- **The end of the log** says what came out ("5 of 5 sequences · 5849 labelled objects") with the next step as a button beside it; the ▶ of the row in the
+  Runs table does the same.
+- **Search the log**: the field in the head of the Log card marks the matches; Enter / Shift+Enter step through them, Esc clears, "only matches" hides the
+  other lines. While a search is on, the log does not jump to its end. Only the loaded lines are searched (the newest of a long log).
 - **Options are a form, not a command line.** Each command has a fixed set of options (config, split, sequences,
   frames, checkpoint, local data root, …), each checked by kind (number, split name, existing file, stage list, …).
   They reach the script as environment variables; values chosen in the form win over `commands/env.local.sh`

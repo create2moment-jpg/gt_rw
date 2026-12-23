@@ -30,7 +30,7 @@ ov: Any = importlib.import_module("overnight")  # the night's helpers and its ar
 
 MODES = ("check", "try", "build")
 TRY_SEQUENCES = 3
-RESULT_TAG = "SCENE_FACTS_USE "  # the line the workbench reads to offer "Use this store" (JSON: store, data, split)
+RESULT_TAG = "SCENE_FACTS_USE "  # the line the workbench reads to offer "Open in player" (JSON: store, data, split)
 FACTS_DIR = ov.SS_SRC / "sensor_state" / "facts"
 SPINE = ("recording", "frame", "object", "track")
 
@@ -208,7 +208,7 @@ def report(n: ov.Night, mode: str, hashes: list[str], doc: dict[str, Any] | None
     if mode == "try":
         lines.append("next: look at the numbers above; if they are fine, run again with the mode 'build' (all sequences, into the result folder without _rehearsal).")
     elif ok:
-        lines.append("next: 'Use this store' (the results store card) shows the facts in the workbench; a model run (sh commands/63_overnight.sh, "
+        lines.append("next: 'Open in player' (Run Control, below this log, or the play button of the run) shows the facts; a model run (sh commands/63_overnight.sh, "
                      "same dataset folder and result folder) finds these facts and computes none of them again.")
     else:
         lines.append("next: run the same command again; it computes only what is missing. The lines above say what failed.")

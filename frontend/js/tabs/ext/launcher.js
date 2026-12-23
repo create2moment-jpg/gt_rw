@@ -14,8 +14,9 @@ import { browseMode } from './launcher_browse_logic.js';
 import { firstCommand, foldSummary, problemParam, rowText, runRows, splitFields } from './launcher_calm_logic.js';
 import { closeLine, line, lineId, recentCheckpoints, showProblem } from './launcher_card.js';
 import { commandPicker, goalLine } from './launcher_picker.js';
-import { FACTS_COMMAND, buildValues, factsNext, factsOpen, factsPill, liveBuild } from './scene_facts_logic.js';
+import { FACTS_COMMAND, buildValues, factsDone, factsNext, factsOpen, factsPill, liveBuild } from './scene_facts_logic.js';
 import { createFactsNext } from './scene_facts_open.js';
+import { createLogSearch } from './log_search.js';
 import { openBrowser } from './launcher_browse.js';
 import {
   applySetup, checkpointSuggestions, hasSetups, loadStands, migrationPayload, pickDefault, roleParams, setupAge, setupLabel, setupMatches,
@@ -98,7 +99,11 @@ export function mount(root, ctx) {
   const delDialog = /** @type {HTMLDialogElement} */ (h('dialog', { class: 'lc-dialog', 'aria-label': 'Delete runs' }));
   const logHead = h('div', { class: 'lc-loghead' });
   const logPre = h('pre', { class: 'lc-log', tabindex: '0', 'aria-label': 'run log' });
-  const followBox = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', checked: ts.follow, onchange: () => { ts.follow = followBox.checked; if (ts.follow) logPre.scrollTop = logPre.scrollHeight; } }));
+  let logCut = false;                       // the log on the page lacks its older lines
+  const toEnd = () => { if (ts.follow && !logSearch.active()) logPre.scrollTop = logPre.scrollHeight; };
+  const logSearch = createLogSearch({ pre: logPre, state: ts, cut: () => logCut, onClear: () => toEnd() });
+  const logNext = h('div', { class: 'lc-lognext', role: 'status', hidden: true });   // at the end of the log: what came out and the next step
+  const followBox = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', checked: ts.follow, onchange: () => { ts.follow = followBox.checked; toEnd(); } }));
   const procPre = h('pre', { class: 'lc-proc' }, 'open to list the processes');
   const procDetails = /** @type {HTMLDetailsElement} */ (h('details', { class: 'lc-procbox', ontoggle: () => { if (procDetails.open) loadProcesses(); } },
     h('summary', null, 'Processes of this workspace (95_processes.sh)'),
@@ -120,8 +125,8 @@ export function mount(root, ctx) {
     first: card('Start a command', h('div', null, cmdHost, formHost), {
       actions: [h('button', { type: 'button', class: 'lc-more', title: 'Open the Sensor Player tab', onclick: () => ctx.navigate('player') }, 'Sensor Player')] }),
     second: h('div', { class: 'lc-right' },
-      card('Log', h('div', null, logHead, logPre), { kind: 'observation',
-        actions: [h('label', { class: 'lc-check', title: 'keep scrolled to the newest line' }, followBox, ' follow')] })),
+      card('Log', h('div', null, logHead, logPre, logNext), { kind: 'observation',
+        actions: [logSearch.el, h('label', { class: 'lc-check', title: 'keep scrolled to the newest line' }, followBox, ' follow')] })),
     direction: 'row', fraction: savedShare(), defaultFraction: FORM_SHARE.dflt, min: FORM_SHARE.min, max: FORM_SHARE.max,
     label: 'Start a command and log: resize',
     onCommit: (f) => {
@@ -1204,7 +1209,7 @@ export function mount(root, ctx) {
     try {
       await api.dismissJob(r.job);
       unfolded.delete(r.name);
-      if (ts.run === r.name) { ts.run = null; logRun = ''; clear(logPre); }
+      if (ts.run === r.name) { ts.run = null; logRun = ''; clear(logPre); logSearch.reset(); renderLogHead(); }
       loadRuns();
     } catch (err) {
       toast(/** @type {any} */ (err).message, 'error');
@@ -1265,7 +1270,7 @@ export function mount(root, ctx) {
         toast(`deleted ${res.runs.length} run(s), ${fmtSize(res.total_bytes)} freed`);
         for (const r of res.runs) picked.delete(r.run);
         savePicked();
-        if (names.includes(ts.run)) { ts.run = null; logRun = ''; clear(logPre); }
+        if (names.includes(ts.run)) { ts.run = null; logRun = ''; clear(logPre); logSearch.reset(); renderLogHead(); }
         delDialog.close();
         loadRuns();
         if (includeData) ctx.bus.emit('runs-refresh', {});
@@ -1372,7 +1377,9 @@ export function mount(root, ctx) {
     ts.run = name;
     logRun = name;
     logOffset = -1;
+    logCut = false;
     clear(logPre);
+    logSearch.reset();
     if (logCtl) logCtl.abort();
     if (logTimer) clearTimeout(logTimer);
     loadLog();
@@ -1384,23 +1391,30 @@ export function mount(root, ctx) {
     const r = currentRow();
     // rebuilt only when it changes: the 2 s poll must not close the report menu or move a button under the mouse
     const next = r && r.command === FACTS_COMMAND && r.status === 'ok' ? factsNext(r, logPre.textContent || '', allRows()) : null;   // what a finished scene facts run leads to
-    const sig = r ? [r.name, r.status, r.group, r.export_run, r.plan, next ? JSON.stringify([next, !!(cat && cat.can_launch)]) : '', (r.report_files || []).join('|'), JSON.stringify(r.capture_info || r.captures || [])].join(';') : '';
+    const sig = r ? [r.name, r.status, r.group, r.export_run, r.plan, next ? JSON.stringify([next, factsDone(logPre.textContent || ''), !!(cat && cat.can_launch)]) : '', (r.report_files || []).join('|'), JSON.stringify(r.capture_info || r.captures || [])].join(';') : '';
     if (logHead.dataset.sig === sig && logHead.childNodes.length) return;
     logHead.dataset.sig = sig;
     clear(logHead);
+    clear(logNext).hidden = true;
     if (!r) { logHead.append(h('span', { class: 'lc-why' }, 'select a run')); return; }
     const si = statusInfo(r.status);
     put(logHead, next && next.status ? badge(next.status, next.mode === 'check' ? 'neutral' : si.kind) : badge(si.label, si.kind), h('span', { class: 'mono lc-runname' }, ` ${r.name}`),
       r.group ? h('span', { class: 'lc-why' }, ` · group ${r.group}`) : null,
       r.plan ? h('span', { class: 'lc-why', title: 'what the capture will process' }, ` · plan: ${r.plan}`) : null,
-      r.export_run ? h('button', { class: 'btn btn-sm', onclick: () => openRun(r.export_run, r.opens) }, `Open ${r.export_run} in ${tabName(r.opens)}`) : null,
-      ...captureButtons(r, false),
-      ...(next ? facts.actions(r, next) : []),
       (r.report_files || []).length ? h('select', { class: 'select', title: 'validation report files', onchange: (/** @type {Event} */ e) => {
         const p = /** @type {HTMLSelectElement} */ (e.target).value;
         if (p) window.open(api.url('file', { run: r.name, path: p }), '_blank', 'noopener');
         /** @type {HTMLSelectElement} */ (e.target).value = '';
       } }, h('option', { value: '' }, `report (${r.report_files.length} files)…`), r.report_files.map((/** @type {string} */ f) => h('option', { value: f }, f))) : null);
+    // the next step stands where the eye is when a run ends: under its last line (owner request 2026-12-23)
+    const steps = [r.export_run ? h('button', { class: 'btn btn-primary', type: 'button', title: r.export_run, onclick: () => openRun(r.export_run, r.opens) }, `Open in ${tabName(r.opens)}`) : null,
+      ...captureButtons(r, false), ...(next ? facts.actions(r, next) : [])].filter((x) => !!x);
+    if (steps.length) {
+      const said = next ? factsDone(logPre.textContent || '') || next.status : si.live ? 'The run so far' : r.status === 'ok' ? 'The result is ready' : `The run is ${si.label}; what it wrote so far`;
+      put(logNext, h('span', { class: 'lc-lognext-t' }, said), ...steps);
+      logNext.hidden = false;
+    }
+    toEnd();
   };
 
   // ------------------------------------------------------------------ the next step after "Build scene facts"
@@ -1438,11 +1452,14 @@ export function mount(root, ctx) {
     for (const line of text.split('\n')) {
       if (line === '') continue;
       const k = logLineKind(line);
-      frag.append(h('span', { class: k ? `ll ll-${k}` : 'll' }, line), '\n');
+      frag.append(h('span', { class: k ? `ll ll-${k}` : 'll' }, `${line}\n`));   // with its line end: a hidden line leaves no gap
     }
+    const lines = /** @type {HTMLElement[]} */ ([...frag.children]);
     logPre.append(frag);
-    while (logPre.childNodes.length > MAX_LOG_LINES * 2) { logPre.removeChild(/** @type {Node} */ (logPre.firstChild)); }
-    if (ts.follow) logPre.scrollTop = logPre.scrollHeight;
+    if (logPre.childNodes.length > MAX_LOG_LINES) logCut = true;
+    while (logPre.childNodes.length > MAX_LOG_LINES) { logPre.removeChild(/** @type {Node} */ (logPre.firstChild)); }
+    logSearch.add(lines);
+    toEnd();
   };
 
   const loadLog = async () => {
@@ -1454,6 +1471,7 @@ export function mount(root, ctx) {
         const r = await api.job(run.slice(4));
         if (disposed || run !== logRun) return;
         clear(logPre);
+        logSearch.reset(true);
         appendLines(r.text || '(no output yet)');
       } catch (err) {
         if (run === logRun) clear(logPre).append(h('span', { class: 'll ll-err' }, String(/** @type {any} */ (err).message)));
@@ -1465,6 +1483,7 @@ export function mount(root, ctx) {
     try {
       const r = await api.log(run, logOffset, { signal: logCtl.signal });
       if (disposed || run !== logRun) return;
+      if (r.truncated) logCut = true;
       if (r.truncated) appendLines('… (older lines not shown)');
       appendLines(r.text);
       logOffset = r.offset;

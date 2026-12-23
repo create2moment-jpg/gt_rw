@@ -281,7 +281,7 @@ FACTS_MODE=build ... sh commands/64_scene_facts.sh                     # all (or
 Settings (`FACTS_*`; `FACTS_DATA` and `FACTS_STORE` have no default): `FACTS_MODE` (check | try | build, default check), `FACTS_SPLIT` (TEST),
 `FACTS_SEQUENCES` (empty = all), `FACTS_WORKERS` (auto), `FACTS_GROUPS` (empty = all; a store without all groups must be completed later),
 `FACTS_DATASET_NAME`, `FACTS_DATASET_VERSION` (default 14). The end of the log lists: sequences done, failed with the reason, size, time, the
-share of unknown values per group, and what comes next. When the run is finished, Run Control offers "Use this store".
+share of unknown values per group, and what comes next. When the run is finished, Run Control offers "Open in player" below the log.
 
 ## The night: facts, model, matches, tables (63_overnight.sh)
 

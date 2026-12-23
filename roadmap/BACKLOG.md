@@ -579,7 +579,8 @@ two releases have been answered; D8 step 3 comes last. New code goes in as plug-
   - A proposal (decision record) for automatic filters or relabelling.
 
 ### W34. Run Control and owner requests of 2026-12-01..04 ✅
-- ⬜ **Search inside the log** (owner request 2026-12-23): a search box in Run Control's Log card (find, next / previous match, only matching lines).
+- ✅ **Search inside the log** (owner request 2026-12-23): a search box in Run Control's Log card (find, next / previous match, only matching lines); built 2026-12-23 (`log_search.js`).
+- **Standing rule** (owner request 2026-12-23): every new long-running command or server survives a dropped SSH connection and can be listed, followed and stopped cleanly (`GTWB_DETACH`, `commands/70_session.sh`, Run Control).
 - Run Control tab: start / stop / re-run / delete commands, run manager table with fold-out details, live jobs as
   rows (features/run_control.md); commands 26_live_server.sh (What-if model server), 56_bundle_check.sh.
 - Queries tab: filter by slot group(s) and state (decoded / TP / FP / kept in memory / tracked), more columns

@@ -313,6 +313,19 @@ span.rs-crit { color: var(--err); }
   padding: 6px 8px; margin: 0; height: 46vh; min-height: 200px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
 .lc-proc { height: auto; max-height: 40vh; margin-top: 6px; }
 .lc-procbox { margin-top: var(--gap); }
+/* search in the log: the matches, the current one, and only the matching lines */
+.lc-ls { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; justify-content: flex-end; }
+.lc-ls-in { width: 150px; min-width: 80px; flex: 0 1 auto; }
+.lc-ls-tools { display: inline-flex; align-items: center; gap: 4px; }
+.lc-ls-tools[hidden] { display: none; }
+.lc-ls-n { font-size: var(--fs-xs); color: var(--text-dim); min-width: 44px; text-align: right; white-space: nowrap; }
+.lc-log mark { background: color-mix(in srgb, var(--warn) 45%, transparent); color: inherit; border-radius: 2px; }
+.lc-log .cur mark { background: var(--warn); color: #000; }
+.lc-log.only-hits > .ll:not(.hit) { display: none; }
+/* the end of the log: what came out and the next step */
+.lc-lognext { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 2px 0; }
+.lc-lognext[hidden] { display: none; }
+.lc-lognext-t { flex: 1 1 auto; min-width: 0; color: var(--text); font-size: var(--fs-sm); font-weight: 600; }
 .lc-log .ll-hb { color: var(--text-faint); }
 .lc-log .ll-err { color: var(--err); }
 .lc-log .ll-warn { color: var(--warn); }

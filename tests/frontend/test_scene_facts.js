@@ -40,7 +40,7 @@ export async function register(base) {
   describe('scene_facts.next', () => {
     it('a check built nothing: Build now', () => {
       const n = F.factsNext(run('check'), plan(340, 340));
-      expect(`${n.status}|${n.build}|${n.open}|${n.use}`).toBe('checked, nothing built yet|Build now|null|false');
+      expect(`${n.status}|${n.build}|${n.open}`).toBe('checked, nothing built yet|Build now|null');
       expect(F.factsNext(run('check', { plan: '340 sequences chosen; 5 already have all their facts in the store, 335 still to compute' })).status).toBe('checked, 335 of 340 sequences still to build');
     });
     it('a check that found everything built: open it', () => {
@@ -62,12 +62,12 @@ export async function register(base) {
     });
     it('a build: open it, or only use the store; a run that is not finished or not of this command: nothing', () => {
       const n = F.factsNext(run('build'));
-      expect(`${n.status}|${n.build}|${n.use}|${n.open.store}`).toBe('||true|/s');
+      expect(`${n.status}|${n.build}|${n.open.store}`).toBe('||/s');
       expect(F.factsNext(run('build', { status: 'failed' }))).toBe(null);
       expect(F.factsNext(run('build', { status: 'running' }))).toBe(null);
       expect(F.factsNext(run('build', { command: 'metrics' }))).toBe(null);
       expect(F.factsNext(run('', { facts: undefined }), 'an old log')).toBe(null);
-      expect(F.factsNext(run('', { facts: undefined }), USE).use).toBe(true);                     // the first lines of a long log are gone
+      expect(F.factsNext(run('', { facts: undefined }), USE).open).toBeTruthy();                     // the first lines of a long log are gone
     });
     it('a check whose store is being built, or was built since, does not start a second build', () => {
       const old = run('check', { name: 'c', started: 10 });

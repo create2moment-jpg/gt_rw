@@ -21,24 +21,15 @@ export function createFactsNext(ctx, host) {
   const once = async (fn) => { if (busy) return; busy = true; try { await fn(); } finally { busy = false; } };
   /** @param {FactsUse} use */
   const open = (use) => once(() => openFactsInPlayer(ctx, use));
-  /** @param {FactsUse} use */
-  const useStore = (use) => once(async () => {
-    try {
-      await new SensorStateApi(ctx.client.base || '').saveSettings(useSettings(use));
-      ctx.bus.emit('reload-data');
-      toast(`Results store: ${use.store}`, 'info');
-    } catch (err) { toast(String(/** @type {any} */ (err).message || err), 'error'); }
-  });
   return {
     open,
     /** @param {any} run @param {import('./scene_facts_logic.js').FactsNext} next @returns {(HTMLElement | null)[]} */
     actions(run, next) {
-      const { open: store, build, use, hint } = next;
+      const { open: store, build, hint } = next;
       const can = host.canStart();
       return [
-        store ? h('button', { type: 'button', class: 'btn btn-sm btn-primary', title: `Shows the original data with the facts of ${store.store}, at the first sequence that has facts`, onclick: () => open(store) }, 'Open in player') : null,
-        build ? h('button', { type: 'button', class: `btn btn-sm ${store ? '' : 'btn-primary'}`, disabled: !can.ok, title: can.ok ? 'Starts the build with the options of this run' : can.why, onclick: () => once(() => host.build(run)) }, build) : null,
-        store && use ? h('button', { type: 'button', class: 'lc-more', title: `Sets the results store to ${store.store}, the original data folder and the split, as the folder form does`, onclick: () => useStore(store) }, 'Use this store') : null,
+        store ? h('button', { type: 'button', class: 'btn btn-primary', title: `Shows the original data with the facts of ${store.store}, at the first sequence that has facts`, onclick: () => open(store) }, 'Open in player') : null,
+        build ? h('button', { type: 'button', class: `btn ${store ? '' : 'btn-primary'}`, disabled: !can.ok, title: can.ok ? 'Starts the build with the options of this run' : can.why, onclick: () => once(() => host.build(run)) }, build) : null,
         hint ? h('span', { class: 'lc-why' }, hint) : null];
     },
   };

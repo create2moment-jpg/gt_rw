@@ -50,7 +50,7 @@ export function factsUseOf(text) {
   } catch { return null; }
 }
 
-/** The settings "Use this store" saves (through the same route as the folder form). @param {{store: string, data: string, split: string}} use */
+/** The settings "Open in player" saves (through the same route as the folder form). @param {{store: string, data: string, split: string}} use */
 export function useSettings(use) {
   /** @type {Record<string, any>} */ const v = { 'sensor_state.enabled': true, 'sensor_state.store_folder': use.store };
   if (use.data) v['sensor_state.dataset_folder'] = use.data;
@@ -65,7 +65,6 @@ export function useSettings(use) {
  * @property {string} status what the run did, in words ('' = the usual "finished")
  * @property {string} build label of the button that starts the build with the run's values, '' = no such button
  * @property {FactsUse | null} open what "Open in player" shows, null = nothing to open
- * @property {boolean} use offer "Use this store" too
  * @property {string} hint what to do by hand when there is no button
  */
 
@@ -138,19 +137,26 @@ function nextOf(run, logText) {
   const byHand = 'To build: set "What to do" to Build in the form, then Start.';
   if (mode === 'check') {
     if (plan && plan.todo === 0) {
-      return { mode, status: 'checked, everything is already built', build: '', open: store, use: false, hint: store ? '' : 'All facts are in the store already.' };
+      return { mode, status: 'checked, everything is already built', build: '', open: store, hint: store ? '' : 'All facts are in the store already.' };
     }
     const some = plan && plan.todo < plan.chosen;   // "nothing built yet" would be wrong
     return { mode, status: some ? `checked, ${plan.todo} of ${plan.chosen} sequences still to build` : 'checked, nothing built yet',
-      build: known ? 'Build now' : '', open: null, use: false, hint: known ? '' : byHand };
+      build: known ? 'Build now' : '', open: null, hint: known ? '' : byHand };
   }
   if (mode === 'try') {
     const done = /sequences done: (\d+) of/.exec(text);
     const n = done ? Number(done[1]) : plan ? plan.chosen : 0;
     return { mode, status: n ? `tried on ${n} sequence${n === 1 ? '' : 's'}` : 'tried on a few sequences',
-      build: known ? (run.facts.sequences ? 'Build' : 'Build all') : '', open: store, use: false, hint: known ? '' : byHand };
+      build: known ? (run.facts.sequences ? 'Build' : 'Build all') : '', open: store, hint: known ? '' : byHand };
   }
-  return store ? { mode, status: '', build: '', open: store, use: true, hint: '' } : null;
+  return store ? { mode, status: '', build: '', open: store, hint: '' } : null;
+}
+
+/** What a finished build or try made, in words, from its log: "5 of 5 sequences · 5849 labelled objects"; '' = the log does not say. @param {string} text */
+export function factsDone(text) {
+  const last = (/** @type {RegExp} */ re) => [...String(text || '').matchAll(re)].pop();
+  const s = last(/sequences done: (\d+) of (\d+)/g), n = last(/labelled objects in the store: (\d+)/g);
+  return s ? `${s[1]} of ${s[2]} sequences${n ? ` · ${n[1]} labelled objects` : ''}` : '';
 }
 
 /** The form values that build what a check or a try looked at: that run's values over the defaults, with the mode Build.
