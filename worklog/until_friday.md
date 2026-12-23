@@ -45,6 +45,16 @@ Not planned: parameter tuning, pass / fail limits (the owner sets none yet), any
 - Push only what is tested and reviewed. If the hook, a guard or a permission check says no: do not work around it, note it for the owner and go on with something else.
 - One session at a time: write your start and end below; if another one is marked as running for less than 5 hours, end at once.
 
+## Next steps (owner's vision, 2026-12-23 afternoon; start after the usage reset, in this order)
+Goal: a team shares ONE sensor state read-only; every model evaluation has its own folder; runs are combined in one view by tag or run id; nobody types a checkpoint path.
+0. **First the owner's result.** Look at the end of his rehearsal / full run log; a finding there goes before everything below.
+1. **Finish what is started (nothing new).** a) Labels selector + "other recordings under the same run name go on": uncommitted in the main checkout; 2 tests fail because their expectations lack the new `labels` (test_launcher `test_a_scene_facts_run_says_its_mode_and_store`, test_scene_facts `test_the_same_settings_give_the_same_arguments`), the other 68 and the frontend pass. b) Dataset versions: staged in GT_versions_wt (base 8e8b40c), review points fixed; ask the builder for its last refused message, rebase, look at the card in the browser, independence test, then main.
+2. **Results folder per model, sensor state read-only.** `<results>/<run>/` holds boxes, matches, exports, report and names its sensor state by id. A run refuses a sensor state with another id. Nothing is written to the base (test: checksums and a read-only folder). Needs a design first (architect): does matching/compact/query read two roots, or does each results folder be a small store with a `base` link? Prefer the smaller change. Must take over the results of the owner's first full run without evaluating again.
+3. **Checkpoint by run id.** Form: training run id + checkpoint (`last.ckpt` by default, or an explicit one). The existing MF bridge downloads it into its own folder; guards stay as they are. The run id, checkpoint name and sha256 are stored with the results. A local file stays possible (run id then optional). `last.ckpt` changes while a training goes on: store the sha256 and say when the same name has other content.
+4. **Run id always visible.** Model picker, player, report, compare view and exports show the short run id + checkpoint, so that a screenshot says which model it is. Tags on runs; the compare view takes run ids or a tag and combines only runs with the same sensor state.
+5. **Lidar model on the same release data** (point 3 of the feedback below), then the radar / lidar comparison.
+Later: sensor state as part of the Loomy dataset. Replaced by step 2: "delete one model from a store" (delete its folder).
+
 ## Owner feedback (newest first)
 - 2026-12-23 11:00: facts finished on the A6000; next is the rehearsal of the release model. Owner's needs from the same talk, in this order:
   1. Delete one model (boxes, matching, exports) from a store, never the scene facts: CLI and Results store card. Folders are separate already (runs/, matches/, export/); objects by gc.
