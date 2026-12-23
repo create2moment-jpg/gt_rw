@@ -63,3 +63,4 @@ Owner's go is given for both. One developer (Opus), stage only, then independent
 
 **Then step 3** (combined view of several results folders, `--results`), then lidar on the release data.
 - 2026-12-23 18:35: GUI on main (v5.329); parts A and B started in GT_night_wt (Opus developer, stage only), then independent review.
+- 2026-12-23 23:55: steps A and B on main (v5.332, 04b780b) after an independent review (2 P1, 4 P2, 5 P3 fixed): dataset version of the base compared, checkpoint compared before and after every chunk, fact groups complete (up to 5 % recordings that failed in the build are accepted and named). Linux tests/night 102 passed before the last small change. Full suites running: %TEMP%/full1224/result.txt. **Next: step 3, combined view of several results folders** (needed for radar against lidar), new worktree.
