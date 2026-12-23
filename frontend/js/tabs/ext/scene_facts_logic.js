@@ -1,10 +1,12 @@
 // @ts-check
 /**
- * "Build scene facts (no model)" in Run Control: the ways to it (the Results store card, the Sensor state folder form) and the way back
- * ("Use this store" when the job has finished). Pure logic; the page code calls it (tests/frontend/test_scene_facts.js).
+ * "Build scene facts (no model)" in Run Control: the ways to it (the Results store card, the Sensor state folder form) and what comes after a
+ * finished run (check -> build, try / build -> look at it in the player). Pure logic; the page code calls it (tests/frontend/test_scene_facts.js).
  *
  * The job (commands/64_scene_facts.sh) prints one line  SCENE_FACTS_USE {"store": ..., "data": ..., "split": ...}  at its end.
  */
+
+import { statusInfo } from './launcher_logic.js';
 
 export const FACTS_COMMAND = 'scene_facts';
 const USE_TAG = 'SCENE_FACTS_USE ';
@@ -54,4 +56,134 @@ export function useSettings(use) {
   if (use.data) v['sensor_state.dataset_folder'] = use.data;
   if (use.split) v['sensor_state.split'] = use.split;
   return v;
+}
+
+/** @typedef {{store: string, data: string, split: string}} FactsUse the store of a run, its dataset folder and the split folder */
+/**
+ * @typedef {Object} FactsNext
+ * @property {'check' | 'try' | 'build' | ''} mode '' = not known (an old log without its first lines)
+ * @property {string} status what the run did, in words ('' = the usual "finished")
+ * @property {string} build label of the button that starts the build with the run's values, '' = no such button
+ * @property {FactsUse | null} open what "Open in player" shows, null = nothing to open
+ * @property {boolean} use offer "Use this store" too
+ * @property {string} hint what to do by hand when there is no button
+ */
+
+/** The dataset's folder name of a Run Control split ("TEST" -> "test"). @param {string} split */
+const splitFolder = (split) => String(split || '').trim().toLowerCase();
+
+/**
+ * The store a run wrote to (or checked), from the options on its row; null when they are not known. A try has its own store beside the real one.
+ * @param {any} facts the row's ``facts`` @returns {FactsUse | null}
+ */
+export function factsStore(facts) {
+  if (!facts || !facts.store) return null;
+  return { store: `${facts.store}${facts.mode === 'try' ? '_rehearsal' : ''}`, data: String(facts.data || ''), split: splitFolder(facts.split) };
+}
+
+/** The plan of a run from its log or its row: how many sequences it chose and how many are not in the store yet. @param {string} text */
+function planOf(text) {
+  const all = [...String(text || '').matchAll(/(\d+) sequences chosen; .*?(\d+) still to compute/g)];
+  const m = all[all.length - 1];
+  return m ? { chosen: Number(m[1]), todo: Number(m[2]) } : null;
+}
+
+/** The builds of a store among the rows of the runs table. @param {string} store @param {any[]} rows */
+const buildsOf = (store, rows) => {
+  const path = (/** @type {any} */ s) => String(s || '').trim().replace(/(?!^)\/+$/, '');
+  return path(store) ? (rows || []).filter((r) => r && r.command === FACTS_COMMAND && r.facts && r.facts.mode === 'build' && path(r.facts.store) === path(store)) : [];
+};
+
+/** The build of this store that is running now (a second one would use the same work files), else null. @param {string} store @param {any[]} rows */
+export function liveBuild(store, rows) {
+  return buildsOf(store, rows).find((r) => statusInfo(r.status).live) || null;
+}
+
+/** The newest ended build of the same store, dataset and split that was started after this run, else null. @param {any} run @param {any[]} rows */
+function buildSince(run, rows) {
+  const f = run.facts || {};
+  const later = buildsOf(f.store, rows).filter((r) => !statusInfo(r.status).live && r.started > run.started && r.facts.data === f.data && r.facts.split === f.split);
+  return later.sort((a, b) => b.started - a.started)[0] || null;
+}
+
+/**
+ * What a FINISHED "Build scene facts" run means and what to do next; null for every other run. The mode comes from the options the run was
+ * started with (the row's ``facts``), else from the command line at the top of its log.
+ * What was built since then counts too: an old check must not say "nothing built yet" or start a second build of a store beside a running one.
+ * @param {any} run a row of the runs table @param {string} [logText] @param {any[]} [rows] all rows of the runs table @returns {FactsNext | null}
+ */
+export function factsNext(run, logText = '', rows = []) {
+  const next = nextOf(run, logText);
+  if (!next || next.mode === 'build' || !run.facts) return next;
+  const live = liveBuild(run.facts.store, rows);
+  const since = live ? null : buildSince(run, rows);
+  const check = next.mode === 'check' && !next.open;   // a check that found work to do
+  if (live) return { ...next, status: check ? 'checked, a build is running' : next.status, build: '', hint: `A build of this store is running: ${live.name}` };
+  if (!since) return next;
+  const ok = since.status === 'ok';
+  return { ...next, status: !check ? next.status : ok ? 'checked, built since then' : 'checked, a build since then did not finish',
+    open: check && ok ? factsStore(run.facts) : next.open,
+    build: next.build && (ok ? 'Build what is missing' : 'Continue the build') };
+}
+
+/** The next step from the run alone. @param {any} run @param {string} logText @returns {FactsNext | null} */
+function nextOf(run, logText) {
+  if (!run || run.command !== FACTS_COMMAND || run.status !== 'ok') return null;
+  const text = String(logText || '');
+  const known = !!(run.facts && run.facts.store && run.facts.data) && run.rerun !== false && !run.is_job;   // its options are saved: not for a run of a terminal
+  const said = /--mode (check|try|build)\b/.exec(text);
+  const mode = /** @type {FactsNext['mode']} */ ((run.facts && run.facts.mode) || (said ? said[1] : ''));
+  const store = factsUseOf(text) || factsStore(run.facts);
+  const plan = planOf(text) || planOf(run.plan);
+  const byHand = 'To build: set "What to do" to Build in the form, then Start.';
+  if (mode === 'check') {
+    if (plan && plan.todo === 0) {
+      return { mode, status: 'checked, everything is already built', build: '', open: store, use: false, hint: store ? '' : 'All facts are in the store already.' };
+    }
+    const some = plan && plan.todo < plan.chosen;   // "nothing built yet" would be wrong
+    return { mode, status: some ? `checked, ${plan.todo} of ${plan.chosen} sequences still to build` : 'checked, nothing built yet',
+      build: known ? 'Build now' : '', open: null, use: false, hint: known ? '' : byHand };
+  }
+  if (mode === 'try') {
+    const done = /sequences done: (\d+) of/.exec(text);
+    const n = done ? Number(done[1]) : plan ? plan.chosen : 0;
+    return { mode, status: n ? `tried on ${n} sequence${n === 1 ? '' : 's'}` : 'tried on a few sequences',
+      build: known ? (run.facts.sequences ? 'Build' : 'Build all') : '', open: store, use: false, hint: known ? '' : byHand };
+  }
+  return store ? { mode, status: '', build: '', open: store, use: true, hint: '' } : null;
+}
+
+/** The form values that build what a check or a try looked at: that run's values over the defaults, with the mode Build.
+ * @param {Record<string, string>} defaults every field of the form @param {Record<string, string>} values */
+export function buildValues(defaults, values) {
+  const out = { ...defaults };
+  for (const k of Object.keys(out)) if (typeof values[k] === 'string') out[k] = values[k];
+  return { ...out, FACTS_MODE: 'build' };
+}
+
+/** The status pill of a finished check in the runs table; null = the usual one. @param {any} run */
+export function factsPill(run) {
+  return run && run.command === FACTS_COMMAND && run.status === 'ok' && run.facts && run.facts.mode === 'check'
+    ? { label: 'checked', kind: 'neutral', title: 'Only checked: nothing was built' } : null;
+}
+
+/** The store the runs table opens for a finished try or build; null = nothing to open. @param {any} run @returns {FactsUse | null} */
+export function factsOpen(run) {
+  const mode = run && run.command === FACTS_COMMAND && run.status === 'ok' && run.facts ? run.facts.mode : '';
+  return mode === 'try' || mode === 'build' ? factsStore(run.facts) : null;
+}
+
+/** The recordings of a store that have facts, by key. @param {any[]} recordings the answer of the recordings route @returns {Set<string>} */
+export function withFacts(recordings) {
+  return new Set((recordings || []).filter((r) => r && r.objects > 0).map((r) => r.recording_key));
+}
+
+/**
+ * The first sequence of a run whose recording has facts (a sequence names its recording by its split hash), null = none.
+ * @param {any[]} sequences of the run's manifest @param {Set<string>} have @param {string | null} [not] a recording to leave out
+ * @returns {{seq: string, recording: string} | null}
+ */
+export function firstWithFacts(sequences, have, not = null) {
+  const q = (sequences || []).find((x) => x.split_sha && x.split_sha !== not && have.has(x.split_sha));
+  return q ? { seq: q.id, recording: q.split_sha } : null;
 }

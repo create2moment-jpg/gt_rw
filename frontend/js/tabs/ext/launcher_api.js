@@ -85,6 +85,8 @@ export class LauncherApi {
   size(run) { return this.call('GET', 'size', undefined, { q: { run } }); }
   /** @param {string} run @param {boolean} [force] */
   rerun(run, force = false) { return this.call('POST', 'rerun', { run, force }); }
+  /** The options a run was started with ({run, command, values}); an error for a run started in a terminal. @param {string} run */
+  runValues(run) { return this.call('GET', 'run_values', undefined, { q: { run } }); }
   /** The Recent setups for the form of a command, each with whether its files still exist and whether it fits.
    * @param {string} command @param {{signal?: AbortSignal}} [o] */
   setups(command, o) { return this.call('GET', 'setups', undefined, { ...o, q: { command } }); }

@@ -320,6 +320,7 @@ def _run(a: argparse.Namespace, s: ov.Settings, base_store: str) -> int:
         n.say("estimate: none yet; run the mode 'try' first and it is printed here")
     if a.mode == "check":
         n.say("check passed; nothing was written")
+        n.say("next: run again with 'build' (Run Control: Build now)" if todo else "next: nothing to build (Run Control: Open in player)")
         return 0
     if not todo:
         n.say("nothing to compute: the facts of these sequences are all there")

@@ -31,7 +31,7 @@ import { loadSets } from './sets_ui.js';
 import { contentOf, sourceText, OLD_STORE, applyOutcome, setRefused, usableSet } from './sets_logic.js';
 import { ObjectTable } from './sensor_state_table.js';
 import { setupForm } from './sensor_state_setup.js';
-import { applyToLauncher as openFactsForm } from './scene_facts_logic.js';
+import { applyToLauncher as openFactsForm, firstWithFacts, withFacts } from './scene_facts_logic.js';
 import { injectSensorStateStyles } from './sensor_state_style.js';
 import { patchRegion } from './sensor_state_patch.js';
 import { laneSheet, chooseLanes, acrossNear, rowsAround, NEAR_S, ACROSS_S } from './sensor_state_lanes.js';
@@ -582,6 +582,19 @@ export function createSensorState(env) {
     ctx.bus.emit('toast', { kind: 'warn', message: 'No run here shows this recording. Set the original dataset folder (Sensor state, settings) to open every recording of the store.' });
   }
 
+  /** The sequence on screen has no facts: open the first one that has, in this run or in the original data. */
+  async function toFacts() {
+    const have = withFacts([...recordings.values()]), here = link ? link.recording_key : null;
+    for (const run of [ctx.store.getState().run, status && status.original_run]) {
+      if (!run) continue;
+      try {
+        const hit = firstWithFacts((await ctx.data.manifest(run)).sequences, have, here);
+        if (hit) { await openElsewhere({ recording_key: hit.recording }); return; }
+      } catch (err) { if (isAbortError(err)) return; }
+    }
+    ctx.bus.emit('toast', { kind: 'warn', message: 'No run here shows a sequence of this store. Set the original dataset folder (Sensor state, settings) to open the recordings of the store.' });
+  }
+
   // ------------------------------------------------------------------ bar
   function chipClick() {
     if (!status || !status.enabled || !status.store || status.store.state !== 'ok') { toggleSetup(); return; }
@@ -644,7 +657,12 @@ export function createSensorState(env) {
     /** @type {Node[]} */ const kids = [];
     const only = (/** @type {Node[]} */ rest, /** @type {string} */ sig) => { for (const x of [partSel, partLegend]) { clear(x); delete x.dataset.sig; } patchRegion(partRest, rest, sig); };
     const gear = h('button', { class: 'btn btn-icon', type: 'button', title: 'Sensor state settings: store and dataset folders', 'aria-label': 'Sensor state settings', onclick: () => toggleSetup() }, '⚙');
-    if (!on) { only([h('span', { class: 'ss-note' }, note), h('span', { class: 'spacer' }), gear], `note|${note}`); return; }
+    if (!on) {
+      const others = settled && withFacts([...recordings.values()]).size > 0;       // this sequence has none, the store has some
+      const go = others ? [h('button', { class: 'btn btn-sm', type: 'button', onclick: () => toFacts() }, 'Go to a sequence with facts')] : [];
+      only([h('span', { class: 'ss-note' }, note), ...go, h('span', { class: 'spacer' }), gear], `note|${note}|${others}`);
+      return;
+    }
     const m = mode();
     if (!m) { only([h('span', { class: 'ss-note' }, 'This store has no fact that can colour a box.'), h('span', { class: 'spacer' }), gear], 'nomode'); return; }
     const cats = modes.filter((x) => x.cats), nums = modes.filter((x) => !x.cats);

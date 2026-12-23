@@ -101,6 +101,17 @@ class CatalogAndChecks(unittest.TestCase):
                 if m and "$" not in m.group(1):   # nested defaults (${A:-${B:-}}) are resolved by the script
                     self.assertEqual(p.default, m.group(1), f"{c.script}: default of {p.name}")
 
+    def test_every_visible_command_says_what_you_get_and_can_be_searched(self):
+        cat = {c["id"]: c for c in L.Launcher(WS, own_pgid=-1).catalog()["commands"]}
+        for c in LC.CATALOG:
+            if c.hidden:
+                continue
+            self.assertTrue(0 < len(c.goal) <= 110 and "\n" not in c.goal, c.id)
+            self.assertTrue(c.keywords.split(), c.id)
+            self.assertEqual((cat[c.id]["goal"], cat[c.id]["keywords"]), (c.goal, c.keywords))
+        for cid, names in LC.RUN_FACTS.items():
+            self.assertLessEqual(set(names.values()), {p.name for p in LC.BY_ID[cid].params})
+
     def test_value_checks(self):
         lc = L.Launcher(fake_workspace(), own_pgid=-1)
         P = L.Param
@@ -725,6 +736,70 @@ class RunManager(unittest.TestCase):
         d2 = self._finished_run(lc, root, "20260101_000004_00_dry_run")
         with self.assertRaises(BadRequest):
             lc.rerun(os.path.basename(d2))                 # not started from Run Control: no saved options
+
+    def _facts_run(self, lc: L.Launcher, root: str, name: str, params: dict[str, str] | None) -> str:
+        """A finished scene facts run; ``params`` None = started in a terminal (no launch record)."""
+        d = self._finished_run(lc, root, name)
+        if params is not None:
+            jid = "20260101_000000_abc123"
+            with open(os.path.join(d, "env.txt"), "a", encoding="utf-8") as f:
+                f.write(f"launch_job:    {jid}\n")
+            os.makedirs(os.path.join(lc.runs_root(), "_launcher"), exist_ok=True)
+            with open(os.path.join(lc.runs_root(), "_launcher", jid + ".json"), "w", encoding="utf-8") as f:
+                json.dump({"job": jid, "command": "scene_facts", "params": params, "started": 1.0}, f)
+        return name
+
+    def test_a_scene_facts_run_says_its_mode_and_store(self):
+        root = fake_workspace()
+        lc = L.Launcher(root, own_pgid=-1)
+        shutil.copy(os.path.join(WS, "commands", "64_scene_facts.sh"), os.path.join(root, "commands"))
+        params = {"FACTS_MODE": "check", "FACTS_STORE": "/res/store", "FACTS_DATA": "/data/set", "FACTS_SPLIT": "TEST", "FACTS_SEQUENCES": "",
+                  "FACTS_WORKERS": "4", "NOT_A_PARAMETER": "x"}
+        mine = self._facts_run(lc, root, "20260101_000005_64_scene_facts", params)
+        term = self._facts_run(lc, root, "20260101_000006_64_scene_facts", None)
+        other = os.path.basename(self._finished_run(lc, root, "20260101_000007_00_dry_run"))
+        rows = {r["name"]: r for r in lc.runs()["runs"]}
+        self.assertEqual(rows[mine]["facts"], {"mode": "check", "store": "/res/store", "data": "/data/set", "split": "TEST", "sequences": ""})
+        self.assertNotIn("facts", rows[term])                                  # no launch record and no command line
+        with open(os.path.join(WS, "commands", "64_scene_facts.sh"), encoding="utf-8") as f:
+            script = f.read()
+        order = re.findall(r" (--(?:mode|data|store|split|dataset-name|sequences|groups)) \"", script)
+        self.assertEqual(order, ["--mode", "--data", "--store", "--split", "--dataset-name", "--sequences", "--groups"])   # what the pattern reads
+        for seqs in ("", "5"):
+            with open(os.path.join(lc.runs_root(), term, "command.txt"), "w", encoding="utf-8") as f:
+                f.write(f"python -I -B /ws/tools/sensor_state/scene_facts.py --mode try --data /data/my set --store /res/store --split TEST "
+                        f"--dataset-name n --dataset-version 14 --sequences {seqs} --groups  --workers auto --python python\n")
+            row = next(r for r in lc.runs()["runs"] if r["name"] == term)
+            self.assertEqual(row["facts"], {"mode": "try", "store": "/res/store", "data": "/data/my set", "split": "TEST", "sequences": seqs})
+            self.assertFalse(row["rerun"])
+        self.assertNotIn("facts", rows[other])
+        got = lc.run_values(mine)
+        self.assertEqual((got["command"], got["values"]["FACTS_WORKERS"]), ("scene_facts", "4"))
+        self.assertNotIn("NOT_A_PARAMETER", got["values"])
+        with self.assertRaises(BadRequest):
+            lc.run_values(term)
+        with self.assertRaises(NotFound):
+            lc.run_values("../../etc")
+
+    def test_the_options_of_a_run_are_behind_the_gate_of_the_setups(self):
+        root = fake_workspace()
+        lc = L.Launcher(root, own_pgid=-1)
+        name = self._facts_run(lc, root, "20260101_000005_64_scene_facts", {"FACTS_MODE": "try", "FACTS_STORE": "/res/store", "FACTS_DATA": "/data/set"})
+        def app(host: str) -> Any:
+            return type("A", (), {"bind_host": host, "ext_state": {"launcher": {"launcher": lc}}, "workspace_root": root})()
+        with mock.patch.dict(os.environ):
+            os.environ.pop("GTWB_ALLOW_LAUNCH", None)
+            self.assertEqual(XL.handle(app("127.0.0.1"), "GET", ["runs"], {}, None)["runs"][0]["facts"]["store"], "/res/store")
+            self.assertEqual(XL.handle(app("127.0.0.1"), "GET", ["run_values"], {"run": name}, None)["values"]["FACTS_DATA"], "/data/set")
+            self.assertEqual(XL.handle(app("0.0.0.0"), "GET", ["runs"], {}, None)["runs"][0]["facts"], {"mode": "try"})
+            lc.jobs["j"] = L.Job("j", "scene_facts", "64_scene_facts.sh", {"FACTS_MODE": "build", "FACTS_STORE": "/res/store"}, 0, 1.0, os.path.join(root, "none.out"), None)
+            self.assertEqual(XL.handle(app("127.0.0.1"), "GET", ["runs"], {}, None)["jobs"][0]["facts"]["store"], "/res/store")
+            self.assertEqual(XL.handle(app("0.0.0.0"), "GET", ["runs"], {}, None)["jobs"][0]["facts"], {"mode": "build"})
+            with self.assertRaises(Forbidden):
+                XL.handle(app("0.0.0.0"), "GET", ["run_values"], {"run": name}, None)
+        for h in ({"Host": "127.0.0.1:8765", "Origin": "https://evil.example"}, {"Host": "127.0.0.1:8765", "Sec-Fetch-Site": "cross-site"}):
+            with self.assertRaises(Forbidden):
+                XL.route_guard(app("127.0.0.1"), "GET", ["run_values"], h)
 
     @unittest.skipUnless(POSIX, "starting commands needs POSIX process groups")
     def test_launched_run_gets_its_own_run_folder_and_can_be_rerun(self):

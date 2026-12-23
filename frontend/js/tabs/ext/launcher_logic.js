@@ -313,7 +313,7 @@ export function jobRows(jobs) {
   return (jobs || []).map((j) => ({
     name: `job:${j.job}`, job: j.job, is_job: true, title: j.title || j.script, script: j.script, command: j.command,
     status: j.status, started: j.started, exit_code: j.exit_code, group: j.group || null,
-    last_line: j.last_line || '', output: j.output || '',
+    last_line: j.last_line || '', output: j.output || '', ...(j.facts ? { facts: j.facts } : {}),
   }));
 }
 

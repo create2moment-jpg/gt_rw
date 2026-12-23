@@ -5,8 +5,8 @@ the test-data folder the forms default to, which commands fix their Source, and 
 The mechanism that checks and starts them (gates, process runner, form memory) stays in ``launcher.py``.
 
 Contract read by the launcher: ``CATALOG``, ``BY_ID``, ``FIXED_SOURCE``, ``SOURCE_NAMES``, ``VALIDATION_CAPTURES``,
-``CAPTURE_PREFERENCE``, ``DATA_SOURCE_SCRIPT``, ``DATA_SOURCE_TAG``, ``PARAM_SETTINGS`` and ``VALUE_CHECKS`` (kind ->
-check of a value: raises ``ValueError``, returns the cleaned text).
+``CAPTURE_PREFERENCE``, ``DATA_SOURCE_SCRIPT``, ``DATA_SOURCE_TAG``, ``PARAM_SETTINGS``, ``VALUE_CHECKS`` (kind ->
+check of a value: raises ``ValueError``, returns the cleaned text) and ``RUN_FACTS``, ``RUN_FACTS_LINE`` (optional).
 """
 from __future__ import annotations
 
@@ -160,11 +160,15 @@ CATALOG: tuple[Command, ...] = (
             "Export real sensor data (cameras, lidar, radar, labels, ego motion) through the config's data pipeline "
             "from the remote dataset (use_local_dataset=False). An identical earlier export is reused.",
             (_P_CONFIG, _P_RSPLIT, _P_SEQ, _P_FRAMES, _P_SHA, _P_LIDAR, _P_SURR, _P_SHUF, _P_SEED, _P_FORCE, _P_SPAR, _P_SWORK, _P_PY, _P_HB),
-            _MODEL, "minutes", "player"),
+            _MODEL, "minutes", "player",
+            goal="Sensor data of recordings on Azure, without a model, to look at in the Sensor Player",
+            keywords="play player view export cameras lidar radar labels azure cloud download"),
     Command("sensors_local", "51_sensors_local_config.sh", "Sensor data, local", "Sensor data (no checkpoint)",
             "The same from the config's local dataset (use_local_dataset=True) or another local root.",
             (_P_CONFIG, _P_LSPLIT, _P_LROOT, _P_SEQ, _P_FRAMES, _P_SHA, _P_LIDAR, _P_SURR, _P_SHUF, _P_SEED, _P_FORCE, _P_SPAR, _P_SWORK, _P_PY,
-             _P_HB), _MODEL, "minutes", "player"),
+             _P_HB), _MODEL, "minutes", "player",
+            goal="Sensor data of recordings on this machine, without a model, to look at in the Sensor Player",
+            keywords="play player view export cameras lidar radar labels disk folder"),
     Command("sensors_stdlib", "50_sensors_local_stdlib.sh", "Sensor data, test data (no torch)",
             "Sensor data (no checkpoint)",
             "Export the reference's local Loomy test data with the stdlib reader; works on any machine.",
@@ -173,7 +177,9 @@ CATALOG: tuple[Command, ...] = (
              Param("STDLIB_LIDAR", "Load reference lidar", "bool", "0",
                    help="off (default): the lidar points are not read (the frames are the same, a frame still needs a lidar "
                         "sample); on: read and store them (slow)"), _P_HB), (), "seconds",
-            "player"),
+            "player",
+            goal="The small test data as a run to look at in the Sensor Player, on any machine",
+            keywords="play player view export example sample demo"),
     Command("mirror_split", "16_mirror_split.sh", "Mirror a split locally", "Sensor data (no checkpoint)",
             "Copy a remote split, or only its split SHAs, to a local folder once (catalog + raw data, Loomy's own "
             "downloader); later runs read it with Data = mirror. Without 'Download' it is a dry run that shows what "
@@ -183,10 +189,14 @@ CATALOG: tuple[Command, ...] = (
              Param("MIRROR_ALL", "Whole split (no split SHA; can be terabytes)", "bool", "0", advanced=True),
              Param("MIRROR_ROOT", "Mirror root folder", "path", "", advanced=True,
                    help="default artifacts/data_mirror (git-ignored); a fast local NVMe disk is the point"),
-             _P_PY, _P_HB), _MODEL, "minutes to hours"),
+             _P_PY, _P_HB), _MODEL, "minutes to hours",
+            goal="A copy of a remote split on this machine, so later runs read it from disk",
+            keywords="download copy azure offline cache data"),
     Command("data_checks", "53_data_checks_remote.sh", "Data checks, remote", "Sensor data (no checkpoint)",
             "Validator stages S0 + S1: environment, Loomy data, frame spacing, ego motion, label cap.",
-            (_P_CONFIG, _P_RSPLIT, _P_SHA, _P_PY, _P_HB), _MODEL, "minutes"),
+            (_P_CONFIG, _P_RSPLIT, _P_SHA, _P_PY, _P_HB), _MODEL, "minutes",
+            goal="A check that the remote data can be read and is consistent",
+            keywords="test verify azure data environment labels ego motion"),
     Command("metrics", "62_metrics.sh", "Metrics of a selection (sensor state)", "Sensor data (no checkpoint)",
             "Precision, recall, F1, false boxes and AP of the objects and boxes a plain SQL query selects (my lane on the "
             "highway, near a roundabout, trucks beside us ...), from a sensor state store: no GPU, no model. Choose an example "
@@ -211,7 +221,9 @@ CATALOG: tuple[Command, ...] = (
              Param("METRICS_RUN", "Run (A)", "name", "", help="run name or id; empty = the newest match set"),
              Param("METRICS_RUN_B", "Run B (compare)", "name", "", advanced=True, help="a second run: the answer is the comparison, B minus A"),
              Param("METRICS_ANY_CLASS", "Any class counts as found", "bool", "0", advanced=True), _P_PY, _P_HB),
-            (), "seconds"),
+            (), "seconds",
+            goal="Precision, recall and false boxes for the objects you choose, from stored results, no model run",
+            keywords="precision recall f1 ap score numbers sql query compare statistics"),
     Command("scene_facts", "64_scene_facts.sh", "Build scene facts (no model)", "Sensor data (no checkpoint)",
             "Builds the scene facts of your original data into a results store: per sequence, frame and object, with labels (road "
             "type, motion, path, radar, lidar and camera facts). They depend on the data only: no checkpoint, no GPU, no torch. "
@@ -237,12 +249,16 @@ CATALOG: tuple[Command, ...] = (
                         "must be completed later: run again with this field empty"),
              Param("FACTS_DATASET_NAME", "Dataset name", "name", "dyo_ground_truth", advanced=True),
              Param("FACTS_DATASET_VERSION", "Dataset version (a number)", "int", "14", advanced=True), _P_PY, _P_HB),
-            (), "minutes to days"),
+            (), "minutes to days",
+            goal="Facts of every object from your data, no model",
+            keywords="build store sensor state road motion path radar lidar camera visibility objects database"),
     Command("fix_classes", "55_fix_bundle_classes.sh", "Repair GT classes of a run", "Sensor data (no checkpoint)",
             "Repairs class ids in an already exported run or capture (the '422 schema_error gt[i].cls' or "
             "'detections[i].cls: expected integer in [0, n)' message): subclass ids get class names.",
             (Param("ARG:1", "Run", "run", "", required=True, help="exported run (folder in artifacts/runs)"), _P_HB),
-            (), "seconds", "player"),
+            (), "seconds", "player",
+            goal="An exported run with wrong class ids repaired, so that it opens again",
+            keywords="fix repair labels schema error 422 class"),
     Command("bundle_check", "56_bundle_check.sh", "Check bundle schema", "Sensor data (no checkpoint)",
             "Checks every frame of capture bundles with the workbench's schema rules (the 'SchemaError' message, "
             "validation S2 open_cap_*): one line per broken rule with frame count and an example. Empty = the "
@@ -251,7 +267,9 @@ CATALOG: tuple[Command, ...] = (
             (Param("ARG:1", "Bundle or validation folder", "run", "",
                    help="folder in artifacts/runs: a bundle, or a validation work folder (gpuval_...: all its "
                         "captures); empty = the newest validation"), _P_HB),
-            (), "seconds"),
+            (), "seconds",
+            goal="A list of the frames of a run that break the file rules, with the reason",
+            keywords="check schema error broken invalid frames verify"),
     Command("aeb_report", "57_aeb_report.sh", "AEB simulation report (surrogate)", "Sensor data (no checkpoint)",
             "Simulates an AEB function on the model's predictions of an exported run and reports whether it activates "
             "and why, WITHOUT ground truth (a raw recording or a run without labels). The simulator is a SURROGATE, "
@@ -279,7 +297,9 @@ CATALOG: tuple[Command, ...] = (
                    help="sanity check, off by default (one run, not a folder): also a clip (BEV, TTC / stage plot, camera where "
                         "the capture kept images) of every sequence the surrogate did NOT activate on, around its lowest TTC, in "
                         "artifacts/aeb/clips/<run>/<profile key>_sanity_<sequence>/clip.html"), _P_HB),
-            (), "seconds to minutes"),
+            (), "seconds to minutes",
+            goal="When and why a simulated emergency brake would react to the model's boxes of a run",
+            keywords="aeb emergency brake braking activation false report simulation"),
     Command("aeb_overnight", "58_aeb_overnight.sh", "AEB overnight screening (surrogate)", "Model evaluation (checkpoint)",
             "Overnight: captures a LIST of recordings (raw recordings at 15 Hz are the primary source; Loomy 2 Hz runs are flagged coarse) (a folder of .scene files, a .scene file, a YAML scene list or a text list "
             "with Loomy runs) with the AEB flight-recorder trigger, runs the AEB SURROGATE report on each, builds a short review "
@@ -307,7 +327,9 @@ CATALOG: tuple[Command, ...] = (
              Param("AEB_REDO", "Redo finished recordings", "bool", "0", advanced=True),
              Param("AEB_DRY_RUN", "Only list and estimate", "bool", "0", help="runs nothing, prints the recordings and the estimated run time"),
              _P_HB),
-            ("gpu", "model_env", "checkpoint"), "hours"),
+            ("gpu", "model_env", "checkpoint"), "hours",
+            goal="Many recordings screened for simulated emergency brake events, with clips to review",
+            keywords="aeb emergency brake braking night screening clips batch review"),
     Command("eval_capture", "25_eval_capture.sh", "Evaluate a checkpoint", "Model evaluation (checkpoint)",
             "Run the model with a checkpoint on chosen sequences / frames / split SHAs and open the result in the "
             "workbench (Detections, FP / FN Investigation, FP Backtrace, Sparse Internals, ...). One capture, no "
@@ -407,7 +429,9 @@ CATALOG: tuple[Command, ...] = (
                    help="with Keep point clouds: stride-subsample lidar to at most this many points (0 = all)"),
              Param("LOCAL_DATA_ROOT", "Local data root", "dir", "", advanced=True, role="data_root",
                    help="with Data = local: replaces the config's local_dataset_basepath"),
-             _P_PY, _P_HB), _GPU, "minutes", "detections"),
+             _P_PY, _P_HB), _GPU, "minutes", "detections",
+            goal="Recompute: run a model on your data and look at the result",
+            keywords="recompute run model inference checkpoint predictions detections explain capture evaluate"),
     Command("overnight", "63_overnight.sh", "Overnight: facts, model, matches, tables", "Model evaluation (checkpoint)",
             "One job for a local Loomy test set: facts of every recording (CPU), the model's predictions chunk by chunk (GPU), "
             "run import, matching, compact store and Parquet tables for analysis. Choose Rehearse first (a few recordings, "
@@ -429,7 +453,9 @@ CATALOG: tuple[Command, ...] = (
              Param("NIGHT_PARALLEL", "Facts beside the GPU run", "bool", "0", advanced=True,
                    help="off (default): facts first, then the GPU. On: both at once (more CPU and disk load)"),
              Param("NIGHT_RUN_NAME", "Run name", "name", "night", advanced=True), _P_PY, _P_HB),
-            _GPU, "hours"),
+            _GPU, "hours",
+            goal="The whole test set in one job: facts, model results, matches and tables",
+            keywords="night batch all predictions matching export parquet tables a6000"),
     Command("live_server", "26_live_server.sh", "What-if model server", "Model evaluation (checkpoint)",
             "Head-only recompute with the real model (W19): caches the head inputs of the chosen sequences / frames "
             "(the encoders run once), then the What-if tab (engine: model server) re-runs only the fusion head per "
@@ -456,7 +482,9 @@ CATALOG: tuple[Command, ...] = (
                    advanced=True),
              Param("LOCAL_DATA_ROOT", "Local data root", "dir", "", advanced=True, role="data_root",
                    help="with Data = local: replaces the config's local_dataset_basepath"),
-             _P_PY, _P_HB), _GPU, "until stopped"),
+             _P_PY, _P_HB), _GPU, "until stopped",
+            goal="A running model that answers the questions of the What-if tab",
+            keywords="what if whatif live server interactive replay intervention"),
     Command("head_replay", "27_head_replay.sh", "Head-only re-run", "Model evaluation (checkpoint)",
             "Re-run only the fusion head of a full evaluation with changed settings (W28): fewer queries, a sensor "
             "dropped, ego motion off, top-k, ... The full run must have saved its head inputs ('Evaluate a "
@@ -487,7 +515,9 @@ CATALOG: tuple[Command, ...] = (
                    help="empty = <full run>__hr_<time>"),
              Param("EVAL_CHECKPOINT_PATH", "Checkpoint", "file", "", advanced=True, role="checkpoint",
                    help="empty = the checkpoint of the full run (its sha256 must match)"),
-             _P_PY, _P_HB), _GPU, "minutes", "detections"),
+             _P_PY, _P_HB), _GPU, "minutes", "detections",
+            goal="A full run again with one change in the model head, in minutes",
+            keywords="recompute replay ablation drop sensor queries ego memory change what if"),
     Command("capture_bench", "28_capture_bench.sh", "Batch-size bench", "Model evaluation (checkpoint)",
             "Runs the capture at several batch sizes and data-worker counts (a few repeats each), reads the L0 profile of "
             "every run and writes one table: frames per second, time per frame and per forward, the cost per frame by "
@@ -522,7 +552,9 @@ CATALOG: tuple[Command, ...] = (
                    help="default: only profile/ and manifest.json of each run stay"),
              Param("LOCAL_DATA_ROOT", "Local data root", "dir", "", advanced=True, role="data_root",
                    help="replaces the config's local_dataset_basepath"),
-             _P_PY, _P_HB), _GPU, "cells x repeats x (sequences x frames x seconds per frame)"),
+             _P_PY, _P_HB), _GPU, "cells x repeats x (sequences x frames x seconds per frame)",
+            goal="A table that says which batch size and data workers are fastest here",
+            keywords="speed benchmark performance fast batch workers timing gpu"),
     Command("validate", "24_validate.sh", "Validate a checkpoint", "Model validation (checkpoint)",
             "Validation stages with EITHER a config (any config of config_collection.py, its data and split) OR a "
             "preset (a fixed set-up: trifocal / GT, remote / local). A preset sets config, data and split itself, "
@@ -550,7 +582,9 @@ CATALOG: tuple[Command, ...] = (
              _P_VSEQ, _P_VFRAMES, _P_SHA,
              Param("LOCAL_DATA_ROOT", "Local data root", "dir", "", advanced=True, role="data_root",
                    help="with Data = local: replaces the config's local_dataset_basepath"),
-             _P_VWORK, _P_PY, _P_HB), _GPU, "minutes to 2 h"),
+             _P_VWORK, _P_PY, _P_HB), _GPU, "minutes to 2 h",
+            goal="A report whether a checkpoint and the capture tool work on this machine",
+            keywords="test check verify checkpoint report stages quick full"),
     Command("quick_trifocal_remote", "20_quick_trifocal_remote.sh", "Quick validation, trifocal, remote",
             "Model validation (checkpoint)", "S0-S2: the checkpoint loads, remote frames iterate, capture works.",
             (_P_TRI, _P_RSPLIT, _P_VSEQ, _P_VFRAMES, _P_SHA, _P_VWORK, _P_PY, _P_HB), _GPU, "minutes", hidden=True),
@@ -589,23 +623,39 @@ CATALOG: tuple[Command, ...] = (
              Param("PROBE_AROUND", "Streams: payload changes around t (s)", "int", "", advanced=True,
                    help="seconds from the first message: which message ids change within +-1 s (the terminal accepts "
                         "decimals: --around 12.5)"), _P_PY, _P_HB),
-            _MODEL, "seconds"),
+            _MODEL, "seconds",
+            goal="What a raw recording holds: cameras, radars, lidars, frames",
+            keywords="scene recording inspect look streams can flexray sensors"),
     Command("dry_run", "00_dry_run.sh", "Dry run", "Setup and checks",
-            "Checks the environment and prints what every stage would run (no GPU).", (_P_HB,), (), "~2 min"),
+            "Checks the environment and prints what every stage would run (no GPU).", (_P_HB,), (), "~2 min",
+            goal="A check of the set-up, and what a validation would run",
+            keywords="test check setup environment install"),
     Command("dry_run_trifocal", "01_dry_run_trifocal.sh", "Dry run, trifocal, remote", "Setup and checks",
             "Dry run with the 1v5r trifocal config and remote data.", (_P_RSPLIT, _P_HB), (), "~2 min", hidden=True),
     Command("prepare_testdata", "10_prepare_local_testdata.sh", "Prepare local test data", "Setup and checks",
             "Copies the reference's 20-frame Loomy test data into the workspace (the source is only read).",
             (Param("LOCAL_DATA_ROOT", "Copy to", "path", _TESTDATA, help="destination folder (created)"), _P_HB),
-            (), "seconds"),
+            (), "seconds",
+            goal="The small test data copied into the workspace",
+            keywords="copy example sample demo test data setup"),
     Command("update", "05_update.sh", "Update the workbench", "Setup and checks",
             "git pull, clean caches, uv sync (Settings > Software Update starts it and then restarts the workbench).",
             (Param("UPDATE_STASH", "Put local edits aside during the pull (--autostash)", "bool", "0"),),
             (), "seconds to minutes", hidden=True),
     Command("list_stages", "90_list_stages.sh", "List validation stages", "Setup and checks",
-            "The validation stages, their checks and time estimates.", (_P_HB,), (), "seconds"),
+            "The validation stages, their checks and time estimates.", (_P_HB,), (), "seconds",
+            goal="The list of validation stages with their checks and times",
+            keywords="help validation stages overview duration"),
 )
 BY_ID = {c.id: c for c in CATALOG}
+# command -> what its row in the Runs table says about the run's options (name on the row -> parameter): the next step after
+# a run (check, try or build; which store) without reading its log. Only what the launch record holds, never a secret.
+RUN_FACTS = {"scene_facts": {"mode": "FACTS_MODE", "store": "FACTS_STORE", "data": "FACTS_DATA", "split": "FACTS_SPLIT",
+                             "sequences": "FACTS_SEQUENCES"}}
+# the same names from the command line of a run started in a terminal (command.txt; the order is that of 64_scene_facts.sh)
+RUN_FACTS_LINE = {"scene_facts": re.compile(
+    r"scene_facts\.py --mode (?P<mode>check|try|build) --data (?P<data>.+?) --store (?P<store>.+?) --split (?P<split>\S+) "
+    r"--dataset-name .*? --sequences (?P<sequences>.*?) ?--groups ")}
 
 DATA_SOURCE_SCRIPT = "17_data_source.sh"
 DATA_SOURCE_TAG = "GTDEBUG_DATA_SOURCE "

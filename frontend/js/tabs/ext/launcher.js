@@ -11,16 +11,18 @@ import { createSplit } from '../../components/SplitPane.js';
 import { settings } from '../../core/settings.js';
 import { LauncherApi } from './launcher_api.js';
 import { browseMode } from './launcher_browse_logic.js';
-import { firstCommand, foldSummary, splitFields, topCommands } from './launcher_calm_logic.js';
-import { FACTS_COMMAND, factsUseOf, useSettings } from './scene_facts_logic.js';
-import { SensorStateApi } from './sensor_state_api.js';
+import { firstCommand, foldSummary, problemParam, rowText, runRows, splitFields } from './launcher_calm_logic.js';
+import { closeLine, line, lineId, recentCheckpoints, showProblem } from './launcher_card.js';
+import { commandPicker, goalLine } from './launcher_picker.js';
+import { FACTS_COMMAND, buildValues, factsNext, factsOpen, factsPill, liveBuild } from './scene_facts_logic.js';
+import { createFactsNext } from './scene_facts_open.js';
 import { openBrowser } from './launcher_browse.js';
 import {
-  applySetup, checkpointSuggestions, hasSetups, migrationPayload, pickDefault, roleParams, setupAge, setupLabel, setupMatches,
+  applySetup, checkpointSuggestions, hasSetups, loadStands, migrationPayload, pickDefault, roleParams, setupAge, setupLabel, setupMatches,
 } from './launcher_setups_logic.js';
 import {
   RUN_FILTERS, filterRuns, fmtSize, progressFrac, relTime, sortRuns, statusCounts,
-  busyGpu, captureChoices, captureMeta, changedParams, configInfo, configOptions, crossesScene, defaultValues, fieldShown, fmtDuration, presetLabel, replacedBy, replayRunsToLoad, runChoices, suggestions, formProblems, groupCommands, initialValues, logLineKind, needsText,
+  busyGpu, captureChoices, captureMeta, changedParams, configInfo, configOptions, crossesScene, defaultValues, fieldShown, fmtDuration, presetLabel, replacedBy, replayRunsToLoad, runChoices, suggestions, formProblems, initialValues, logLineKind, needsText,
   progressText, runElapsed, runOfJob, sourceFields, sourceRows, statusInfo, withJobs,
 } from './launcher_logic.js';
 
@@ -55,6 +57,8 @@ export function mount(root, ctx) {
   ts.recentFocus = ts.recentFocus || {};  // per command: the setup row that is in the tab order
   const api = new LauncherApi(ctx.client.base || '');
   ts.folds = ts.folds || {};              // per command and part: this part of the form is open
+  for (const k of Object.keys(ts.folds)) if (k.includes('.row.')) delete ts.folds[k];   // the card is at rest each time the tab opens
+  ts.recentOpen = false;
   let pickerOpen = false;                 // the command list is shown instead of the form
   /** @type {any} */ let cat = null;
   /** @type {any} */ let runsData = null;
@@ -113,7 +117,8 @@ export function mount(root, ctx) {
     try { return Number(localStorage.getItem(SPLIT_MEMORY)) || FORM_SHARE.dflt; } catch { return FORM_SHARE.dflt; }
   };
   const top = createSplit({
-    first: card('Start a command', h('div', null, cmdHost, formHost)),
+    first: card('Start a command', h('div', null, cmdHost, formHost), {
+      actions: [h('button', { type: 'button', class: 'lc-more', title: 'Open the Sensor Player tab', onclick: () => ctx.navigate('player') }, 'Sensor Player')] }),
     second: h('div', { class: 'lc-right' },
       card('Log', h('div', null, logHead, logPre), { kind: 'observation',
         actions: [h('label', { class: 'lc-check', title: 'keep scrolled to the newest line' }, followBox, ' follow')] })),
@@ -150,6 +155,7 @@ export function mount(root, ctx) {
     renderState();
     renderCommands();
     renderForm();
+    renderLogHead();   // whether the next step of a run can be started here
     migrateSources();
   };
 
@@ -194,33 +200,30 @@ export function mount(root, ctx) {
       h('span', { class: 'lc-why', title: cat.runs_root }, cat.env_local ? ' · defaults from commands/env.local.sh' : ' · no commands/env.local.sh (script defaults)'));
   };
 
+  /** @returns {ReturnType<typeof commandPicker> | null} the list, while it is open */
   const renderCommands = () => {
     // 2026-12-22 (owner: "options appear only if I select something"): one line with the chosen command; a click swaps the form for the
-    // list (the last used first, the others in closed groups), a choice brings the form back
+    // list with its search box (launcher_picker.js), a choice brings the form back
     clear(cmdHost);
     const cur = selected();
     const open = pickerOpen || !cur;
     formHost.hidden = open;
-    const show = (/** @type {boolean} */ on) => { pickerOpen = on; renderCommands(); /** @type {HTMLElement | null} */ (cmdHost.querySelector(on ? '.lc-cmd' : '.lc-pick'))?.focus(); };
+    const show = (/** @type {boolean} */ on) => {
+      pickerOpen = on;
+      const p = renderCommands();
+      if (p) p.focus();
+      else /** @type {HTMLElement | null} */ (cmdHost.querySelector('.lc-pick'))?.focus();
+    };
     if (cur) {
       cmdHost.append(h('button', { type: 'button', class: 'lc-pick', 'aria-expanded': open ? 'true' : 'false', title: open ? 'Back to the form (Esc)' : 'Choose another command',
         onclick: () => show(!open) },
-      h('span', { class: 'lc-pick-title' }, cur.title), h('span', { class: 'lc-pick-act' }, open ? 'Cancel' : 'Change')));
+      h('span', { class: 'lc-cmd-main' }, h('span', { class: 'lc-pick-title' }, cur.title), goalLine(cur)), h('span', { class: 'lc-pick-act' }, open ? 'Cancel' : 'Change')));
     }
-    if (!open) return;
-    const row = (/** @type {LCommand} */ c) => h('button', {
-      type: 'button', class: `lc-cmd ${c.id === ts.command ? 'on' : ''}`, 'aria-current': c.id === ts.command ? 'true' : null, title: c.description,
-      onclick: () => { ts.command = c.id; renderForm(); show(false); },
-    }, h('span', { class: 'lc-cmd-title' }, c.title), h('span', { class: 'lc-cmd-dur' }, c.duration));
-    const top = topCommands(cat.commands);
-    const list = h('div', { class: 'lc-picker' },
-      h('div', { class: 'lc-group' }, top.label), h('div', { class: 'lc-cmdlist' }, top.commands.map(row)),
-      h('div', { class: 'lc-group' }, 'All commands'),
-      groupCommands(cat.commands).map((g) => h('details', { class: 'lc-cmdgroup', name: 'lc-cmdgroup' },
-        h('summary', null, h('span', null, g.group), h('span', { class: 'lc-cmd-dur' }, String(g.commands.length))),
-        h('div', { class: 'lc-cmdlist' }, g.commands.map(row)))));
-    if (cur) list.addEventListener('keydown', (/** @type {KeyboardEvent} */ e) => { if (e.key === 'Escape') { e.preventDefault(); show(false); } });
-    cmdHost.append(list);
+    if (!open) return null;
+    const picker = commandPicker({ commands: cat.commands, current: ts.command, close: cur ? () => show(false) : null,
+      choose: (id) => { ts.command = id; renderForm(); show(false); } });
+    cmdHost.append(picker.el);
+    return picker;
   };
 
   /**
@@ -243,16 +246,25 @@ export function mount(root, ctx) {
    * Every config of the reference's config_collection.py, grouped like the registry, with a filter box and the
    * builder / override registry of the chosen one (Settings > Model configs chooses the file).
    * @param {string} id @param {any} p @param {Record<string, string>} v @param {(x: string) => void} set
+   * @param {{inline?: boolean, close?: () => void}} [o] inline: in a line of the card, which already shows the name: only the filter and the
+   * list; ``close`` closes that line
    */
-  const configPicker = (id, p, v, set) => {
+  const configPicker = (id, p, v, set, o = {}) => {
     const cf = cat.configs;
     const info = h('div', { class: 'lc-cfg-info' });
     // closed: one line with the full name; open: the filter and the list (favourites first). A click or Enter on a config closes it again.
     const select = /** @type {HTMLSelectElement} */ (h('select', { class: 'select lc-cfg-list', size: 10, 'aria-label': p.label }));
     const nameBtn = h('button', { id, type: 'button', class: 'lc-cfg-name', 'aria-expanded': 'false', title: 'Choose another config' });
-    const panel = h('div', { class: 'lc-cfg-panel', hidden: true });
+    const panel = h('div', { class: 'lc-cfg-panel', hidden: !o.inline });
     const paintName = () => clear(nameBtn).append(h('span', { class: 'lc-cfg-cur' }, select.value || v[p.name] || 'choose a config…'), h('span', { class: 'lc-pick-act' }, panel.hidden ? 'Change' : 'Done'));
     const openList = (/** @type {boolean} */ on) => {
+      if (o.inline) {
+        if (!on) { if (o.close) o.close(); return; }
+        search.value = '';
+        fill('');
+        select.selectedOptions[0]?.scrollIntoView({ block: 'nearest' });
+        return;
+      }
       panel.hidden = !on;
       nameBtn.setAttribute('aria-expanded', on ? 'true' : 'false');
       if (on) { search.value = ''; fill(''); }
@@ -262,7 +274,7 @@ export function mount(root, ctx) {
     };
     nameBtn.addEventListener('click', () => openList(panel.hidden));
     panel.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape' && e.key !== 'Enter') return;
+      if ((e.key !== 'Escape' && e.key !== 'Enter') || (e.key === 'Enter' && e.target === star)) return;
       e.preventDefault();
       const q = search.value.trim().toLowerCase();
       if (e.key === 'Enter' && e.target === search && q && !select.value.toLowerCase().includes(q)) {   // Enter after typing takes the first match
@@ -314,12 +326,22 @@ export function mount(root, ctx) {
     search.addEventListener('input', () => fill(search.value));
     fill('');
     const off = settings.on('configs.favorites', () => { if (select.isConnected) fill(search.value); else off(); });
-    panel.append(search, select);
-    return h('div', { class: 'lc-cfg' }, h('div', { class: 'lc-cfg-row' }, nameBtn, star), panel, info);
+    if (o.inline) {
+      search.id = id;
+      search.dataset.autofocus = '';
+      panel.append(h('div', { class: 'lc-cfg-row' }, search, star), select);
+    } else panel.append(search, select);
+    const el = h('div', { class: 'lc-cfg' }, o.inline ? null : h('div', { class: 'lc-cfg-row' }, nameBtn, star), panel, info);
+    /** @type {any} */ (el)._opened = () => openList(true);
+    return el;
   };
 
-  /** @param {any} p @param {Record<string, string>} v @param {LCommand} c */
-  const field = (p, v, c) => {
+  /**
+   * @param {any} p @param {Record<string, string>} v @param {LCommand} c
+   * @param {{close: () => void} | null} [inLine] the field stands in a line of the card: a choice closes it
+   * @returns {HTMLElement}
+   */
+  const field = (p, v, c, inLine = null) => {
     const id = `lc-${c.id}-${p.name.replace(/[^A-Za-z0-9]/g, '_')}`;
     const sf = sourceFields(c);
     const set = (/** @type {string} */ x) => {
@@ -380,15 +402,13 @@ export function mount(root, ctx) {
       input = h('select', { id, class: 'select', value: cur, onchange: (/** @type {Event} */ e) => set(/** @type {HTMLSelectElement} */ (e.target).value) },
         opts.map((o) => h('option', { value: o.value, selected: o.value === cur, disabled: !o.ok, title: o.reason || null }, o.ok ? o.label : `${o.label} (not for this run)`)));
     } else if (p.kind === 'config' && cat.configs && Array.isArray(cat.configs.configs) && cat.configs.configs.length) {
-      input = configPicker(id, p, v, set);
+      input = configPicker(id, p, v, set, inLine ? { inline: true, close: inLine.close } : {});
     } else if (p.kind === 'run') {
       const runs = (cat.export_runs || []);
       input = h('select', { id, class: 'select', value: v[p.name] || '', onchange: (/** @type {Event} */ e) => set(/** @type {HTMLSelectElement} */ (e.target).value) },
         h('option', { value: '' }, runs.length ? 'choose a run…' : 'no exported runs'), runs.map((/** @type {string} */ r) => h('option', { value: r }, r)));
     } else {
-      const rp = roleParams(c);
-      const sugg = [...new Set([...checkpointSuggestions(p, (ts.setups[c.id] || {}).items || [], rp.config ? v[rp.config.name] || '' : ''),
-        ...suggestions(p)])];   // checkpoints of the recent setups + recent values (form memory) + the field's choices
+      const sugg = [...new Set([...knownCheckpoints(p, v, c), ...suggestions(p)])];   // checkpoints of the recent setups + recent values (form memory) + the field's choices
       const listId = sugg.length ? `${id}-list` : null;
       input = h('input', {
         id, class: 'input', type: 'text', value: v[p.name] ?? '', spellcheck: 'false', list: listId,
@@ -404,14 +424,8 @@ export function mount(root, ctx) {
           title: "Browse the model machine's folders" }, 'Browse…');
         browseBtn.addEventListener('click', () => {
           browseClose();
-          browseClose = openBrowser({ api, ctx, param: p, value: textInput.value, onPick: (path) => {
-            // the form may have been drawn again meanwhile: write to the input that is on the page now
-            const live = document.getElementById(id);
-            if (!(live instanceof HTMLInputElement)) return;
-            live.value = path;
-            live.dispatchEvent(new Event('input', { bubbles: true }));   // the same path as typing: values, changed marker, Source
-            live.focus();
-          } });
+          browseClose = openBrowser({ api, ctx, param: p, value: textInput.value,
+            onPick: (path) => writePath(id, path, inLine && p.role === 'checkpoint' ? inLine.close : null) });
         });
         input = h('span', { class: 'lc-path-row' }, input, browseBtn);
       }
@@ -421,7 +435,7 @@ export function mount(root, ctx) {
     ts.help = ts.help || {};
     const hasHelp = !!(p.help || p.default);
     const open = !!ts.help[`${c.id}.${p.name}`];
-    const info = hasHelp ? h('button', { type: 'button', class: `lc-i ${open ? 'on' : ''}`, 'aria-expanded': open ? 'true' : 'false',
+    const info = hasHelp ? h('button', { id: `${id}-i`, type: 'button', class: `lc-i ${open ? 'on' : ''}`, 'aria-expanded': open ? 'true' : 'false',
       'aria-label': `About ${p.label}`, title: 'What is this?' }, 'ⓘ') : null;
     const helpBox = h('div', { class: 'lc-help', hidden: !open }, p.help || '',
       p.default ? h('div', { class: 'lc-def' }, `Default ${p.default} (${p.default_source === 'script' ? 'built in' : p.default_source})`) : null,
@@ -431,8 +445,88 @@ export function mount(root, ctx) {
       h('label', { for: id }, p.label, p.required ? h('span', { class: 'lc-req' }, ' *') : null), info);
     const gone = p.role === 'checkpoint' || p.role === 'data_root'
       ? h('div', { class: 'lc-missing', hidden: true, role: 'status', dataset: { name: p.name, role: p.role } }) : null;
+    const now = () => ts.values[c.id] || v;
+    const recents = inLine && p.role === 'checkpoint' ? recentCheckpoints(() => knownCheckpoints(p, now(), c), () => String(now()[p.name] || '').trim(),
+      (path) => writePath(id, path, inLine.close)) : null;
     return h('div', { class: `lc-field lc-k-${p.kind}`, dataset: { name: p.name } }, head, input, gone, helpBox,
-      p.setting ? saveDefault(p, v) : null);
+      p.setting ? saveDefault(p, v) : null, recents);
+  };
+
+  /** The checkpoints of the recent setups for this field, those of the chosen config first. @param {any} p @param {Record<string, string>} v @param {LCommand} c */
+  const knownCheckpoints = (p, v, c) => {
+    const rp = roleParams(c);
+    return checkpointSuggestions(p, setupsOf(c.id), rp.config ? v[rp.config.name] || '' : '');
+  };
+
+  /** A path chosen with a button goes the same way as typing: values, changed marker, Source. @param {string} id @param {string} path @param {(() => void) | null} close */
+  const writePath = (id, path, close) => {
+    const live = document.getElementById(id);   // the form may have been drawn again meanwhile: the input that is on the page now
+    if (!(live instanceof HTMLInputElement)) return;
+    live.value = path;
+    live.dispatchEvent(new Event('input', { bubbles: true }));
+    if (close) close(); else live.focus();
+  };
+
+  // ------------------------------------------------------------------ the run card
+  /**
+   * Problems of the values found outside the form: a checkpoint / data folder that is gone, a source that has not got the split.
+   * @param {LCommand} c @param {Record<string, string>} v @returns {Record<string, string>}
+   */
+  const rowWarns = (c, v) => {
+    /** @type {Record<string, string>} */ const out = {};
+    const sf = sourceFields(c);
+    const source = sf ? v[sf.source] || 'remote' : '';
+    for (const p of /** @type {any[]} */ (c.params)) {
+      if (p.role === 'checkpoint' || (p.role === 'data_root' && (!sf || source === 'local'))) out[p.name] = missingText(c, v, p.name, p.role);
+    }
+    if (sf && cat && cat.can_launch) {
+      const rows = sourceRows(sf.choices, ts.ds[dsKey(v, sf)], sf.split ? v[sf.split] || '' : '', sf.root ? v[sf.root] || '' : '');
+      const on = rows.find((r) => r.value === source);
+      if (on && on.tone === 'warn') out[sf.source] = on.detail;
+    }
+    return out;
+  };
+
+  /** One line of the card. @param {LCommand} c @param {import('./launcher_calm_logic.js').Row} row @param {Record<string, string>} v @param {(Node | null)[]} body */
+  const rowBox = (c, row, v, body) => {
+    const k = `${c.id}.row.${row.key}`;
+    return line({ cmdId: c.id, key: row.key, label: row.label, cls: row.key === 'options' ? 'lc-row-quiet' : '', open: !!ts.folds[k], onToggle: (on) => { ts.folds[k] = on; },
+      says: (now) => rowText(c, row, now, rowWarns(c, now)), enterCloses: row.key !== 'options',
+      onOpen: () => { formHost.querySelectorAll(`[data-row="${CSS.escape(row.key)}"] .lc-cfg`).forEach((el) => /** @type {any} */ (el)._opened()); } }, v, ...body);
+  };
+
+  // Compute box: batch size first, then workers; rarely changed compute knobs stay under Advanced
+  const isCompute = (/** @type {any} */ p) => !!p.setting && !p.advanced;
+  const byParallel = (/** @type {any} */ a, /** @type {any} */ b) => Number(b.kind === 'parallel') - Number(a.kind === 'parallel');
+  /** @param {LCommand} c @param {any[]} compute @param {Record<string, string>} v */
+  const computeFold = (c, compute, v) => fold(c, 'compute', 'Compute', compute, v, { all: true },
+    h('div', { class: 'lc-compute-sub' }, 'your defaults: Settings › Compute'),
+    h('div', { class: 'lc-compute-grid' }, ...compute.map((p) => field(p, v, c))));
+
+  /**
+   * The editors inside a line. @param {LCommand} c @param {import('./launcher_calm_logic.js').Row} row @param {Record<string, string>} v @param {(p: any) => boolean} inPanel
+   * @returns {(Node | null)[]}
+   */
+  const rowBody = (c, row, v, inPanel) => {
+    if (row.key !== 'options') {
+      const close = { close: () => closeLine(lineId(c.id, row.key)) };
+      const fields = row.params.filter((p) => !inPanel(p)).map((p) => field(p, v, c, close));
+      return row.key === 'amount' ? [h('div', { class: 'lc-compute-grid' }, ...fields)] : fields;
+    }
+    const compute = row.params.filter(isCompute).sort(byParallel);
+    const plain = row.params.filter((p) => !p.advanced && !isCompute(p));
+    const adv = row.params.filter((p) => p.advanced);
+    return [...plain.map((p) => field(p, v, c)), compute.length ? computeFold(c, compute, v) : null,
+      adv.length ? fold(c, 'advanced', 'Advanced', adv, v, {}, ...adv.map((p) => field(p, v, c))) : null];
+  };
+
+  /** Bring the closed lines (and the recent checkpoints) up to date with the values and the late answers. */
+  const syncRows = () => {
+    const c = selected();
+    if (!c) return;
+    const v = ts.values[c.id] || {};
+    formHost.querySelectorAll('.lc-rowbox').forEach((el) => /** @type {any} */ (el)._sync(v));
+    formHost.querySelectorAll('.lc-ck-recents').forEach((el) => /** @type {any} */ (el)._sync());
   };
 
   // ------------------------------------------------------------------ Source panel (remote / local / mirror)
@@ -480,6 +574,7 @@ export function mount(root, ctx) {
     if (!config) { paintSource(); return; }
     const have = ts.ds[key];
     if (have && have.state !== 'probing' && !refresh && Date.now() - (have._at || 0) < DS_TTL_MS) { paintSource(); return; }
+    if (!src.rows.childNodes.length) paintSource();   // a new panel: its buttons ("reading the config…") are there when the focus comes back
     const seq = ++srcSeq;
     /** @type {any} */ let got;
     try {
@@ -503,10 +598,11 @@ export function mount(root, ctx) {
     const key = dsKey(v, sf);
     const info = !cat || !cat.can_launch ? { state: 'unavailable', reason: cat ? cat.reason : '' } : ts.ds[key];
     const cur = v[sf.source] || 'remote';
+    const focused = rows.contains(document.activeElement) ? /** @type {HTMLElement} */ (document.activeElement).id : '';   // a click or a late answer keeps the keyboard here
     clear(rows);
     for (const r of sourceRows(sf.choices, info, sf.split ? v[sf.split] || '' : '', sf.root ? v[sf.root] || '' : '')) {
       const on = r.value === cur;
-      const b = h('button', { type: 'button', role: 'radio', 'aria-checked': on ? 'true' : 'false', class: `lc-src-row ${on ? 'on' : ''}` },
+      const b = h('button', { id: `${rows.id}-${r.value}`, type: 'button', role: 'radio', 'aria-checked': on ? 'true' : 'false', class: `lc-src-row ${on ? 'on' : ''}` },
         h('span', { class: 'lc-src-dot' }),
         h('span', { class: 'lc-src-main' },
           h('span', { class: 'lc-src-title' }, r.title),
@@ -527,6 +623,8 @@ export function mount(root, ctx) {
       rows.append(b);
     }
     if (src.root) src.root.hidden = cur !== 'local';
+    if (focused) document.getElementById(focused)?.focus();
+    syncRows();
   };
 
   /** @param {LCommand} c @param {Record<string, string>} v @param {boolean} typed */
@@ -584,8 +682,8 @@ export function mount(root, ctx) {
     for (const el of Array.from(formHost.querySelectorAll('.lc-field'))) {
       el.classList.toggle('changed', ch.has(/** @type {HTMLElement} */ (el).dataset.name || ''));
     }
-    formHost.querySelectorAll('.lc-foldbox').forEach((el) => /** @type {any} */ (el)._sync(v));
     paintMissing();
+    formHost.querySelectorAll('.lc-foldbox').forEach((el) => /** @type {any} */ (el)._sync(v));
     paintRecentOn();
   };
 
@@ -601,20 +699,25 @@ export function mount(root, ctx) {
   /** @param {LCommand} c */
   const lastValues = (c) => Object.fromEntries(c.params.map((p) => [p.name, /** @type {any} */ (p).last]).filter((e) => typeof e[1] === 'string'));
 
+  /** What to say when the file / folder of a field is known to be gone, else ''. @param {LCommand} c @param {Record<string, string>} v @param {string} name @param {string} role */
+  const missingText = (c, v, name, role) => {
+    const val = String(v[name] || '').trim();
+    const isCk = role === 'checkpoint';
+    const gone = !!val && setupsOf(c.id).some((s) => (isCk ? s.checkpoint === val && s.status?.checkpoint === 'missing' : s.data_root === val && s.status?.data_root === 'missing'));
+    return gone ? `This ${isCk ? 'file' : 'folder'} no longer exists on the model machine.` : '';
+  };
+
   /** Keep the "no longer exists" notes under the checkpoint / data root fields in step with the values and the answer. */
   const paintMissing = () => {
     const c = selected();
     if (!c) return;
     const v = ts.values[c.id] || {};
-    const items = setupsOf(c.id);
     for (const el of Array.from(formHost.querySelectorAll('.lc-missing'))) {
       const e = /** @type {HTMLElement} */ (el);
-      const val = String(v[e.dataset.name || ''] || '').trim();
-      const isCk = e.dataset.role === 'checkpoint';
-      const gone = !!val && items.some((s) => (isCk ? s.checkpoint === val && s.status?.checkpoint === 'missing' : s.data_root === val && s.status?.data_root === 'missing'));
-      e.hidden = !gone;
-      e.textContent = gone ? `This ${isCk ? 'file' : 'folder'} no longer exists on the model machine.` : '';
+      e.textContent = missingText(c, v, e.dataset.name || '', e.dataset.role || '');
+      e.hidden = !e.textContent;
     }
+    syncRows();
   };
 
   /** Mark the row that equals the current form values (typing moves it), and the note above the list. */
@@ -631,7 +734,8 @@ export function mount(root, ctx) {
     if (note && !ts.recentNote[c.id]) note.remove();
   };
 
-  const firstField = () => /** @type {HTMLElement | null} */ (formHost.querySelector('.lc-fields .lc-cfg-name, .lc-fields input, .lc-fields select'));
+  const firstField = () => /** @type {HTMLElement | null} */ (formHost.querySelector('.lc-rows > .lc-rowbox > summary, .lc-fields .lc-cfg-name, .lc-fields input, .lc-fields select'));
+  const focusRecent = (/** @type {LCommand} */ c) => document.getElementById(lineId(c.id, 'recent'))?.focus();
 
   /** @param {string} id */
   const focusRow = (id) => {
@@ -654,8 +758,10 @@ export function mount(root, ctx) {
       const left = r.skipped.map((k) => `${k.role} (${k.why})`);
       toast(left.length ? `Loaded, not filled: ${left.join('; ')}` : `Loaded ${lbl}${r.notes.length ? ` (${r.notes.join(', ')})` : ''}`, left.length ? 'warn' : 'info');
     }
+    if (!auto) ts.recentOpen = false;
     renderForm();
-    if (!auto) focusRow(s.id);
+    ts.undo[c.id].after = { ...ts.values[c.id] };
+    if (!auto) focusRecent(c);   // not Start: a held Enter key must not start a run
     return true;
   };
 
@@ -668,6 +774,7 @@ export function mount(root, ctx) {
     delete ts.undo[c.id];
     delete ts.recentNote[c.id];
     renderForm();
+    focusRecent(c);
   };
 
   /** The untouched form opens with the newest setup when it is newer than this command's own last Start. @param {LCommand} c */
@@ -710,7 +817,7 @@ export function mount(root, ctx) {
     try { await api.forgetSetup(s.id); } catch (err) { toast(/** @type {any} */ (err).message || String(err), 'error'); return; }
     await fetchSetups(c, true);
     toast('setup forgotten');
-    if (nextId) { ts.recentFocus[c.id] = nextId; focusRow(nextId); }
+    if (nextId) { ts.recentFocus[c.id] = nextId; focusRow(nextId); } else firstField()?.focus();
   };
 
   /** Why a row is greyed, in words. @param {any} s */
@@ -730,11 +837,11 @@ export function mount(root, ctx) {
     if (!c || !recentEl) return;
     const host = recentEl;
     const hadFocus = host.contains(document.activeElement) && recentRows.some((r) => r.el === document.activeElement);   // a late answer must not take the keyboard away
+    const onLine = !!document.activeElement && document.activeElement.id === lineId(c.id, 'recent');
     clear(host);
     recentRows = [];
     const ans = ts.setups[c.id];
     const items = setupsOf(c.id);
-    const open = ts.recentOpen === undefined ? true : !!ts.recentOpen;
     const all = !!ts.recentAll[c.id];
     const shown = all ? items : items.slice(0, RECENT_SHOWN);
     const focusId = shown.some((s) => s.id === ts.recentFocus[c.id]) ? ts.recentFocus[c.id] : shown[0]?.id;
@@ -754,7 +861,7 @@ export function mount(root, ctx) {
         onclick: (/** @type {Event} */ e) => { stop(e); loadSetup(c, s); } }, 'Load');
       const forgetBtn = h('button', { type: 'button', class: 'lc-rs-forget', tabindex: '-1', title: 'Forget this setup (Delete)', 'aria-label': `Forget ${lbl.text}`,
         onclick: (/** @type {Event} */ e) => { stop(e); forgetSetup(c, s, (shown[i + 1] || shown[i - 1] || {}).id); } }, '×');
-      const row = h('div', { class: `lc-recent-row ${off ? 'lc-recent-off' : ''}`, role: 'option', tabindex: s.id === focusId ? '0' : '-1', dataset: { setup: s.id },
+      const row = h('div', { class: `lc-recent-row ${off ? 'lc-recent-off' : ''}`, role: 'option', tabindex: s.id === focusId ? '0' : '-1', dataset: { setup: s.id, ...(s.id === focusId ? { autofocus: '' } : {}) },
         'aria-selected': 'false', 'aria-label': `${lbl.text}. ${setupAge(s.last_at, now)}, used ${s.uses} time${s.uses === 1 ? '' : 's'}${s.pinned ? ', pinned' : ''}${why.length ? `. ${why.join('. ')}` : ''}`,
         title: lbl.title },
       pinBtn,
@@ -779,74 +886,99 @@ export function mount(root, ctx) {
         else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); loadSetup(c, s); }
         else if (e.key === 'p' || e.key === 'P') { e.preventDefault(); togglePin(c, s); }
         else if (e.key === 'Delete') { e.preventDefault(); forgetSetup(c, s, (shown[i + 1] || shown[i - 1] || {}).id); }
-        else if (e.key === 'Escape') { e.preventDefault(); const f = firstField(); if (f) f.focus(); }
       });
       recentRows.push({ el: row, s });
       list.append(row);
     });
-    host.hidden = !items.length && !!ans && !ans.error && !ans.reason;   // nothing remembered yet: no empty box
-    const body = h('details', { class: 'lc-recent', open, ontoggle: (/** @type {Event} */ e) => { ts.recentOpen = /** @type {HTMLDetailsElement} */ (e.target).open; } },
-      h('summary', null, `Recent setups (${items.length})`),
+    host.hidden = !items.length && !note && !(ans && (ans.error || ans.reason));   // nothing remembered (or not known yet): no empty line
+    const newest = Math.max(0, ...items.map((s) => Number(s.last_at) || 0));
+    const says = { text: newest ? setupAge(newest, now) : '', title: `${items.length} remembered`, warn: ans && ans.error ? 'could not be loaded' : '' };
+    const body = line({ cmdId: c.id, key: 'recent', label: 'Recent setups', cls: 'lc-recent', open: !!ts.recentOpen, onToggle: (on) => { ts.recentOpen = on; }, says: () => says }, {},
       ans && ans.error ? h('div', { class: 'lc-warn' }, `could not load the recent setups: ${ans.error}`) : null,
       ans && ans.reason ? h('div', { class: 'lc-why' }, ans.reason) : null,
-      note ? h('div', { class: 'lc-recent-note', role: 'status' }, note.text, note.notes && note.notes.length ? ` (${note.notes.join(', ')})` : '', ' ',
-        ts.undo[c.id] ? h('button', { type: 'button', class: 'lc-save-def', onclick: () => undoLoad(c) }, 'Undo') : null) : null,
       list,
       items.length > RECENT_SHOWN ? h('button', { type: 'button', class: 'lc-more', onclick: () => { ts.recentAll[c.id] = !all; paintRecent(); } },
         all ? 'Show fewer' : `Show all (${items.length})`) : null);
     host.append(body);
+    if (note) {   // in sight while the line is closed
+      host.append(h('div', { class: 'lc-recent-note', role: 'status' }, note.text, note.notes && note.notes.length ? ` (${note.notes.join(', ')})` : '', ' ',
+        ts.undo[c.id] ? h('button', { type: 'button', class: 'lc-save-def', onclick: () => undoLoad(c) }, 'Undo') : null));
+    }
     paintRecentOn();
     if (hadFocus) focusRow(ts.recentFocus[c.id]);
+    else if (onLine) focusRecent(c);
   };
 
   const previewHost = h('div', { class: 'lc-preview' });
 
+  const gpuHost = h('div', { class: 'lc-gpu' });
+  /** "GPU busy" above Start. The 2 s poll only repaints this line, so a field keeps its focus. */
+  const paintGpu = () => {
+    clear(gpuHost);
+    const c = selected();
+    const busy = c && c.needs.includes('gpu') ? busyGpu(runsData ? runsData.runs : []) : null;
+    if (busy) gpuHost.append(h('div', { class: 'lc-warn' }, `GPU busy: ${busy.title} is running (${busy.name}). Starting another GPU command asks first.`));
+  };
+
+  /**
+   * The form of a command without the card: the main fields, then what is folded.
+   * @param {LCommand} c @param {Record<string, string>} v @param {(p: any) => boolean} inPanel @returns {(HTMLElement | null)[]}
+   */
+  const plainForm = (c, v, inPanel) => {
+    const compute = c.params.filter(isCompute).sort(byParallel);
+    const basic = c.params.filter((p) => !p.advanced && !isCompute(p) && !inPanel(p) && fieldShown(p, v));
+    const { main, options } = splitFields(basic);
+    const adv = c.params.filter((p) => p.advanced && !inPanel(p) && fieldShown(p, v));
+    return [recentEl, h('div', { class: 'lc-fields' }, ...main.map((p) => field(p, v, c))),
+      options.length || adv.length ? fold(c, 'options', 'Options', [...options, ...adv], v, {},
+        ...options.map((p) => field(p, v, c)),
+        options.length && adv.length ? fold(c, 'advanced', 'Advanced', adv, v, {}, ...adv.map((p) => field(p, v, c))) : null,
+        ...(options.length ? [] : adv.map((p) => field(p, v, c)))) : null,
+      compute.length ? computeFold(c, compute, v) : null];
+  };
+
   const renderForm = () => {
+    const focused = formHost.contains(document.activeElement) ? /** @type {HTMLElement} */ (document.activeElement).id : '';
     clear(formHost);
     const c = selected();
     if (!c) { formHost.append(empty('No commands found', 'commands/ is missing in this workspace')); return; }
     const v = initialValues(c, ts.values[c.id]);
     ts.values[c.id] = v;
-    // Compute box: batch size first, then workers; rarely changed compute knobs stay under Options > Advanced
-    const compute = c.params.filter((p) => !!/** @type {any} */ (p).setting && !p.advanced)
-      .sort((a, b) => Number(b.kind === 'parallel') - Number(a.kind === 'parallel'));
+    if (!loadStands(ts.undo[c.id], v)) { delete ts.undo[c.id]; delete ts.recentNote[c.id]; }
     const sf = sourceFields(c);
     // under Source > Local; with a preset that sets the Source, the Local data root stays a field of its own
     // (the GT local test data preset reads it)
     const inPanel = (/** @type {any} */ p) => !!sf && !!sf.root && p.name === sf.root && !replacedBy(c, v)[sf.source];
     src = null;
-    const basic = c.params.filter((p) => !p.advanced && !/** @type {any} */ (p).setting && !inPanel(p) && fieldShown(p, v));
-    const { main, options } = splitFields(basic);
-    const adv = c.params.filter((p) => p.advanced && !inPanel(p) && fieldShown(p, v));
     const dot = c.description.indexOf('. ');
     const lead = dot > 0 ? c.description.slice(0, dot + 1) : c.description;
     const rest = dot > 0 ? c.description.slice(dot + 2) : '';
-    const busy = busyGpu(runsData ? runsData.runs : []);
-    recentEl = hasSetups(c) ? h('div', { class: 'lc-recent-wrap' }) : null;
+    recentEl = hasSetups(c) ? h('div', { class: 'lc-recent-wrap', hidden: true }) : null;
+    const rows = runRows(c, v);
+    if (rows && !ts.recentOpen && !rows.some((r) => ts.folds[`${c.id}.row.${r.key}`])) {
+      const need = rows.find((r) => rowText(c, r, v).warn === 'Required');   // an empty required field: its line opens, the focus stays where it is
+      if (need) ts.folds[`${c.id}.row.${need.key}`] = true;
+    }
     const startBtn = h('button', { class: 'btn btn-primary', disabled: !cat.can_launch, title: cat.can_launch ? `runs commands/${c.script}` : cat.reason, onclick: () => start(c, v) }, '▶ Start');
     clear(previewHost);
     put(formHost,
+      ...(rows ? [h('div', { class: 'lc-rows' }, recentEl, ...rows.map((r) => rowBox(c, r, v, rowBody(c, r, v, inPanel))))] : plainForm(c, v, inPanel)),
       h('details', { class: 'lc-about' }, h('summary', null, 'About this command', c.duration ? h('span', { class: 'lc-dur' }, ` · ${c.duration}`) : null),
         h('p', null, lead),
         rest ? h('p', null, rest) : null,
         h('div', { class: 'lc-needs' }, needsText(c.needs).map((n) => badge(n, 'neutral')),
           h('span', { class: 'lc-script mono' }, `commands/${c.script}`))),
-      recentEl,
-      h('div', { class: 'lc-fields' }, ...main.map((p) => field(p, v, c))),
-      options.length || adv.length ? fold(c, 'options', 'Options', [...options, ...adv], v, {},
-        ...options.map((p) => field(p, v, c)),
-        options.length && adv.length ? fold(c, 'advanced', 'Advanced', adv, v, {}, ...adv.map((p) => field(p, v, c))) : null,
-        ...(options.length ? [] : adv.map((p) => field(p, v, c)))) : null,
-      compute.length ? fold(c, 'compute', 'Compute', compute, v, { all: true },
-        h('div', { class: 'lc-compute-sub' }, 'your defaults: Settings › Compute'),
-        h('div', { class: 'lc-compute-grid' }, ...compute.map((p) => field(p, v, c)))) : null,
-      busy && c.needs.includes('gpu') ? h('div', { class: 'lc-warn' }, `GPU busy: ${busy.title} is running (${busy.name}). Starting another GPU command asks first.`) : null,
+      gpuHost,
+      cat.can_launch ? null : h('div', { class: 'lc-off-note' }, `Starting is switched off here: ${cat.reason}`),
       previewHost,
       h('div', { class: 'lc-row lc-startbar' }, startBtn,
-        h('button', { class: 'btn btn-sm', title: 'back to the defaults (Settings / env.local.sh / built in), not the last run\'s values', onclick: () => { ts.values[c.id] = defaultValues(c); ts.touched[c.id] = true; delete ts.recentNote[c.id]; renderForm(); } }, 'Reset'),
-        h('button', { class: 'btn btn-sm', title: 'the same run as a terminal command (also checks the options)', onclick: () => preview(c, v) }, 'Terminal command')));
+        h('button', { id: `lc-${c.id}-reset`, type: 'button', class: 'lc-more', title: 'back to the defaults (Settings / env.local.sh / built in), not the last run\'s values', onclick: () => { ts.values[c.id] = defaultValues(c); ts.touched[c.id] = true; delete ts.recentNote[c.id]; renderForm(); } }, 'Reset'),
+        h('button', { type: 'button', class: 'lc-more', title: 'the same run as a terminal command (also checks the options)', onclick: () => preview(c, v) }, 'Terminal command')));
+    paintGpu();
     markChanged();
     if (recentEl) { paintRecent(); fetchSetups(c); }
+    // the control that had the keyboard is a new element now: give it back, unless something else took the focus
+    if (focused) queueMicrotask(() => { if (document.activeElement === document.body) document.getElementById(focused)?.focus(); });
     // a run already in the form (remembered values, a link into this form): its sensors decide the presets right away,
     // not only after the run field is changed by hand
     for (const run of replayRunsToLoad(c, v, ts.replay, ts.replayTried)) { ts.replayTried[run] = true; loadReplay(c, v, run); }
@@ -869,10 +1001,8 @@ export function mount(root, ctx) {
     const probs = formProblems(c, v, ts.replay);
     if (probs.length) {   // the field to correct may be in a closed part: open the form there
       toast(probs.join('; '), 'warn');
-      const bad = c.params.find((p) => probs.some((m) => m.startsWith(p.label)));
-      const el = bad && formHost.querySelector(`.lc-field[data-name="${CSS.escape(bad.name)}"]`);
-      for (let d = el && el.closest('details'); d; d = d.parentElement && d.parentElement.closest('details')) d.open = true;
-      if (el) el.scrollIntoView({ block: 'center' });
+      const hit = problemParam(c.params.filter((p) => fieldShown(p, v)), probs);
+      if (hit) showProblem(formHost, hit.param.name, hit.message);
       return;
     }
     if (!force && /h\b/.test(c.duration) && !confirm(`${c.title} takes ${c.duration}. Start it now?`)) return;
@@ -933,12 +1063,7 @@ export function mount(root, ctx) {
     }
     renderRuns();
     renderLogHead();
-    const c = selected();
-    if (c && c.needs.includes('gpu')) {
-      const had = formHost.querySelector('.lc-warn') !== null;
-      const busy = busyGpu(runsData.runs) !== null;
-      if (had !== busy) renderForm();
-    }
+    paintGpu();
     scheduleRuns();
   };
 
@@ -994,6 +1119,8 @@ export function mount(root, ctx) {
       h('button', { class: `lc-icon ${cls}`, type: 'button', title, 'aria-label': title, onclick: (/** @type {Event} */ e) => { e.stopPropagation(); fn(); } }, label);
     const body = rows.flatMap((/** @type {any} */ r) => {
       const si = statusInfo(r.status);
+      const pill = factsPill(r) || { label: si.label, kind: si.kind, title: r.exit_code !== null && r.exit_code !== undefined ? `exit ${r.exit_code}` : si.label };
+      const stored = factsOpen(r);
       const open = unfolded.has(r.name);
       const fold = h('button', { class: 'lc-fold', type: 'button', 'aria-expanded': open ? 'true' : 'false', title: open ? 'fold' : 'unfold: details of this run',
         'aria-label': `${open ? 'fold' : 'unfold'} ${r.name}`,
@@ -1005,6 +1132,7 @@ export function mount(root, ctx) {
         onchange: (/** @type {Event} */ e) => { if (/** @type {HTMLInputElement} */ (e.target).checked) picked.add(r.name); else picked.delete(r.name); savePicked(); renderRuns(); } }) : null;
       const outputs = [];
       if (r.export_run) outputs.push(icon('▶', `open ${r.export_run} in ${tabName(r.opens)}`, () => openRun(r.export_run, r.opens), 'lc-icon-go'));
+      if (stored) outputs.push(icon('▶', 'open these scene facts in the Sensor Player', () => facts.open(stored), 'lc-icon-go'));
       outputs.push(...captureButtons(r, true));
       const acts = [];
       if (r.rerun && !si.live) acts.push(icon('↻', 'run again with the same options', () => rerunRun(r)));
@@ -1015,7 +1143,7 @@ export function mount(root, ctx) {
         onclick: () => { selectRun(r.name); renderRuns(); renderLogHead(); },
         onkeydown: (/** @type {KeyboardEvent} */ e) => { if (e.key === 'Enter') { selectRun(r.name); renderRuns(); renderLogHead(); } } },
         h('td', { class: 'lc-cbox' }, fold, box),
-        h('td', null, h('span', { class: `lc-pill lc-pill-${si.kind}`, title: r.exit_code !== null && r.exit_code !== undefined ? `exit ${r.exit_code}` : si.label }, h('span', { class: `lc-dot ${si.live ? 'live' : ''}` }), si.label)),
+        h('td', null, h('span', { class: `lc-pill lc-pill-${pill.kind}`, title: pill.title }, h('span', { class: `lc-dot ${si.live ? 'live' : ''}` }), pill.label)),
         h('td', { class: 'lc-runcell', title: r.name },
           h('div', { class: 'lc-runtitle' }, r.title, r.is_workbench ? h('span', { class: 'lc-tag' }, 'this workbench') : null,
             r.is_job ? h('span', { class: 'lc-tag lc-tag-job', title: 'started here; the run folder appears when the script has set itself up' }, si.live ? 'starting…' : 'no run folder') : null),
@@ -1255,27 +1383,52 @@ export function mount(root, ctx) {
   const renderLogHead = () => {
     const r = currentRow();
     // rebuilt only when it changes: the 2 s poll must not close the report menu or move a button under the mouse
-    const use = r && r.command === FACTS_COMMAND && !statusInfo(r.status).live && r.status === 'ok' ? factsUseOf(logPre.textContent || '') : null;   // a finished scene facts build: "Use this store"
-    const sig = r ? [r.name, r.status, r.group, r.export_run, r.plan, use ? use.store : '', (r.report_files || []).join('|'), JSON.stringify(r.capture_info || r.captures || [])].join(';') : '';
+    const next = r && r.command === FACTS_COMMAND && r.status === 'ok' ? factsNext(r, logPre.textContent || '', allRows()) : null;   // what a finished scene facts run leads to
+    const sig = r ? [r.name, r.status, r.group, r.export_run, r.plan, next ? JSON.stringify([next, !!(cat && cat.can_launch)]) : '', (r.report_files || []).join('|'), JSON.stringify(r.capture_info || r.captures || [])].join(';') : '';
     if (logHead.dataset.sig === sig && logHead.childNodes.length) return;
     logHead.dataset.sig = sig;
     clear(logHead);
     if (!r) { logHead.append(h('span', { class: 'lc-why' }, 'select a run')); return; }
     const si = statusInfo(r.status);
-    put(logHead, badge(si.label, si.kind), h('span', { class: 'mono lc-runname' }, ` ${r.name}`),
+    put(logHead, next && next.status ? badge(next.status, next.mode === 'check' ? 'neutral' : si.kind) : badge(si.label, si.kind), h('span', { class: 'mono lc-runname' }, ` ${r.name}`),
       r.group ? h('span', { class: 'lc-why' }, ` · group ${r.group}`) : null,
       r.plan ? h('span', { class: 'lc-why', title: 'what the capture will process' }, ` · plan: ${r.plan}`) : null,
       r.export_run ? h('button', { class: 'btn btn-sm', onclick: () => openRun(r.export_run, r.opens) }, `Open ${r.export_run} in ${tabName(r.opens)}`) : null,
       ...captureButtons(r, false),
-      use ? h('button', { class: 'btn btn-sm btn-primary', title: `Sets the results store to ${use.store}, the original data folder and the split, as the folder form does`, onclick: async () => {
-        try { await new SensorStateApi(ctx.client.base || '').saveSettings(useSettings(use)); ctx.bus.emit('reload-data'); toast(`Results store: ${use.store}`, 'info'); }
-        catch (err) { toast(String(/** @type {any} */ (err).message || err), 'error'); }
-      } }, 'Use this store') : null,
+      ...(next ? facts.actions(r, next) : []),
       (r.report_files || []).length ? h('select', { class: 'select', title: 'validation report files', onchange: (/** @type {Event} */ e) => {
         const p = /** @type {HTMLSelectElement} */ (e.target).value;
         if (p) window.open(api.url('file', { run: r.name, path: p }), '_blank', 'noopener');
         /** @type {HTMLSelectElement} */ (e.target).value = '';
       } }, h('option', { value: '' }, `report (${r.report_files.length} files)…`), r.report_files.map((/** @type {string} */ f) => h('option', { value: f }, f))) : null);
+  };
+
+  // ------------------------------------------------------------------ the next step after "Build scene facts"
+  const facts = createFactsNext(ctx, { canStart: () => ({ ok: !!(cat && cat.can_launch), why: cat ? cat.reason : '' }), build: (r) => buildFacts(r) });
+
+  /** The values of that run go into the form with What to do = Build, and the form's own Start follows (its checks and questions). @param {any} r */
+  const buildFacts = async (r) => {
+    /** @type {any} */ let got;
+    /** @type {any} */ let live;
+    try {
+      got = await api.runValues(r.name);
+      const now = await api.runsPage(Math.max(ts.runLimit, 200));   // asked again: the rows on the page may be old
+      live = liveBuild(got.values.FACTS_STORE, withJobs(now.runs, now.jobs));
+    } catch (err) { toast(/** @type {any} */ (err).message || String(err), 'error'); return; }
+    if (live) {   // two builds of one store use the same work files
+      toast(`A build of this store is running already: ${live.name}`, 'warn');
+      loadRuns();
+      return;
+    }
+    const c = cat && cat.commands.find((/** @type {LCommand} */ x) => x.id === FACTS_COMMAND);
+    if (!c || disposed) return;
+    ts.command = c.id;
+    ts.values[c.id] = buildValues(defaultValues(c), got.values);
+    ts.touched[c.id] = true;
+    pickerOpen = false;
+    renderCommands();
+    renderForm();
+    await start(c, ts.values[c.id]);
   };
 
   /** @param {string} text */
@@ -1315,6 +1468,7 @@ export function mount(root, ctx) {
       if (r.truncated) appendLines('… (older lines not shown)');
       appendLines(r.text);
       logOffset = r.offset;
+      renderLogHead();   // the next step of a scene facts run is read from its log
     } catch (err) {
       if (/** @type {any} */ (err).name === 'AbortError') return;
       if (run === logRun && !logPre.childNodes.length) logPre.append(h('span', { class: 'll ll-err' }, String(/** @type {any} */ (err).message)));

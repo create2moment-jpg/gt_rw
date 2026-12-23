@@ -47,6 +47,7 @@ def test_check_writes_nothing_and_says_the_plan(tmp_path):
     r = run_facts(tmp_path, "check")
     assert r.returncode == 0, r.stdout + r.stderr
     assert "2 sequences found" in r.stdout and "2 still to compute" in r.stdout and "nothing was written" in r.stdout
+    assert "next: run again with 'build' (Run Control: Build now)" in r.stdout
     assert list(tmp_path.iterdir()) == []
 
 
@@ -66,6 +67,8 @@ def test_build_reports_and_a_repeat_computes_nothing(built):
     assert use == {"store": str(tmp / "store"), "data": str(SAMPLE), "split": "train"}
     again = run_facts(tmp, "build")
     assert again.returncode == 0 and "nothing to compute" in again.stdout, again.stdout
+    check = run_facts(tmp, "check")
+    assert check.returncode == 0 and "next: nothing to build" in check.stdout, check.stdout
 
 
 def test_the_night_finds_the_facts_and_computes_nothing_again(built, monkeypatch):

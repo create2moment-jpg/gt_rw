@@ -1,7 +1,8 @@
 # Run Control (W34) ✅ backend + tab · Linux (POSIX) to start runs
 
 Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py` (mechanism: gates, runner, form memory) and `integrations/gtwb_integ_ref/launch_commands.py` (the command table, read by name through the plugin manifest), routes `ext/launcher.py`
-(`/api/x/launcher/`). Frontend `frontend/js/tabs/ext/launcher{,_api,_logic}.js`.
+(`/api/x/launcher/`). Frontend `frontend/js/tabs/ext/launcher{,_api,_logic}.js`, the card's lines `launcher_card.js` and the command list `launcher_picker.js`
+(both with the pure logic in `launcher_calm_logic.js`), the next step after scene facts `scene_facts_{logic,open}.js`.
 
 ## What it answers
 - Can I start a sensor export, a data check or a model validation from the workbench, without a terminal?
@@ -15,6 +16,19 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py` 
   usual run folder `artifacts/command_runs/<date_time>_<script>/` (`log.txt`, `command.txt`, `env.txt`, `pid`,
   `exit_code`, `report/`), and runs started in a terminal appear in the list too.
 - **Radar scans per sensor** (Capture, advanced; `EVAL_RADAR_FRAMES`, empty = model default 6): sets how many of the newest radar scans per sensor the voxelizer keeps (decision 0008). Not 6 = a what-if run; the run picker shows " · radar k=N".
+- **Finding a command**: "Change" opens the list with the search box "What do you want to do?". Type what you want ("play", "facts",
+  "recompute", "night"): one list, best match first; arrow keys move, Enter takes the first or the focused one, Esc clears the text and then
+  closes. Each command says in one line what you get (`goal`) and has more search words (`keywords`), both in the command table.
+- **The run card**: commands with a Config (Evaluate, sensor data, mirror, data checks, Overnight, What-if server, batch-size bench) show one
+  closed line per thing a run is about: Recent setups, Config, Checkpoint, Data, Amount, Options, and required folders. Each line shows its
+  value; a click opens its editor and closes the others. A file that is gone, a source without the split and an empty required field are said on
+  the line. Start with a wrong value opens the line, marks the field and shows the message under it. Commands with a preset or without a
+  Config keep the plain form.
+- **After "Build scene facts"**: a finished check reads "checked" (not "finished") and offers **Build now**, which starts the build with the
+  options of that run; a try offers **Open in player** and **Build all**; a build offers **Open in player** and **Use this store**. Open in
+  player saves the store, dataset folder and split and opens the original data at the first sequence that has facts. While a build of the same
+  store runs, a check or a try offers no second build and names the running one; after it, the check says so and offers Open in player. A run
+  started in a terminal has no saved options: its row knows the mode and the store from its command line, and the text says what to set in the form.
 - **Options are a form, not a command line.** Each command has a fixed set of options (config, split, sequences,
   frames, checkpoint, local data root, …), each checked by kind (number, split name, existing file, stage list, …).
   They reach the script as environment variables; values chosen in the form win over `commands/env.local.sh`
@@ -44,8 +58,8 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py` 
     to load the last one"): a setup is the combination **config + checkpoint + source (Azure / local / mirror) + local
     data root**, with the split and split SHAs last used with it. Every successful Start (Evaluate, What-if model
     server, Validate, the sensor data commands, data checks, mirror, head-only re-run) records the one it used, from the
-    checked values (absolute paths); a Validate with a preset records none. The **Recent setups** list above the fields
-    shows the newest 5 (**Show all**); a click, **Load** or Enter fills what applies to this command into the form (a
+    checked values (absolute paths); a Validate with a preset records none. The closed line **Recent setups** above the fields
+    says how old the newest one is and lists the newest 3 when opened (**Show all**); a click, **Load** or Enter fills what applies to this command into the form (a
     source the command does not offer, a split it does not list, and a file or folder that no longer exists are left
     out, and a toast says so; a chosen preset is switched back to Config). A setup made with the `env.local.sh` default
     checkpoint (field empty) clears the checkpoint field on Load; one made by a command without a checkpoint field
@@ -60,7 +74,7 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py` 
     Reset, any edit, and focus in the form stop this; it skips setups whose checkpoint no longer exists and never fills
     an advanced checkpoint whose empty value means something of its own (Head-only re-run: the full run's checkpoint).
   Keyboard: the list is one tab stop; Up / Down / Home / End move, Enter or Space loads, **P** pins, **Delete**
-  forgets, Esc goes to the first field. Two workbench processes on one runs folder: the last writer wins. A damaged
+  forgets, Esc closes the list; after a load the focus is on its line. Two workbench processes on one runs folder: the last writer wins. A damaged
   file is kept as `form_memory.json.corrupt-<time>` (one copy, moved only when something is saved) and the memory starts
   empty; a file that cannot be read right now (permissions, a hung mount) is never overwritten. The list is available
   where the file browser is (loopback-bound workbench or `GTWB_ALLOW_LAUNCH=1`).
@@ -189,6 +203,8 @@ Tab `#/launcher` ("Run Control"). Backend `backend/gtdebug_backend/launcher.py` 
 - Only the commands in the catalog can be started; there is no free command line and no shell between the form and
   the script. The workbench's own process group is never stopped.
 - On Windows the tab lists runs and logs, but starting is off (POSIX process groups are needed).
+- The options of a run (`run_values`, and the store and dataset paths in `facts` of a scene facts row) pass the gate of the Recent setups: only on
+  a loopback-bound workbench (or `GTWB_ALLOW_LAUNCH=1`); `run_values` also refuses cross-origin requests. Elsewhere a row says only the mode.
 - File browser (`browse_roots`, `browse`, `checkpoints`): reads names, sizes and times only, never file contents. A
   folder can be listed only when its real path is inside an allowed root (see File browser): `..`, absolute paths
   elsewhere and symlinks that leave the roots are refused (a link is shown but cannot be entered; a checkpoint link
@@ -220,5 +236,7 @@ clock budget, folder cap, skipped folders, fan-out, symlinks), the cached backgr
 over HTTP with the Origin check.
 
 `tests/frontend/test_launcher.js`: the pure logic and the API client.
+`tests/frontend/test_launcher_calm.js`: the run card (which line holds which field, what a closed line says), the search, and the drawing of a line
+and of the command list. `tests/frontend/test_scene_facts.js`: the next step after a scene facts run and Open in player.
 `tests/frontend/test_launcher_browse.js`: the file browser's logic (paths, breadcrumbs, start folders, checkpoint
 names, which rows can be picked) and its API URLs.

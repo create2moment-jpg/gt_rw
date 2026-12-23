@@ -14,6 +14,10 @@ System Settings / Finder conventions so it reads at a glance and stays quiet unt
   badges (a dashed outline keeps meaning "hypothesis", dotted "note").
 - **Progressive disclosure**: everyday options first, the rest under "Advanced" / "More options"; technical
   details (keys, layers, paths) one click away (ⓘ), not on every row.
+- **Say it, then edit it**: a form at rest is a list of lines, each with a label and its value in words ("Data: Azure (remote) · TEST"); a click
+  opens the editor of that line and closes the others, Esc or Enter closes it. A problem is said on the closed line in the warning colour
+  (Run Control, `tabs/ext/launcher_card.js`).
+- **Name the next step**: a finished action says what it did and offers what comes next as a button ("checked, nothing built yet": Build now).
 - **Organised by task**: sidebar sections Run, Results, Investigate, Inside the model, Data, Training, Workbench,
   each with its own icon tint; inside a section the tabs follow the way you work (`registry.js NAV_ORDER`).
 

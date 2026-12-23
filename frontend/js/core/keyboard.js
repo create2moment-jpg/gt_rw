@@ -88,8 +88,8 @@ export function installShortcuts(hd) {
     if (e.defaultPrevented) return;
     const a = actionForKey(e);
     if (!a) return;
-    // Let focused buttons handle Space themselves.
-    if (a === 'play' && e.target instanceof HTMLButtonElement) return;
+    // Let focused buttons and the heads of foldable parts handle Space themselves.
+    if (a === 'play' && e.target instanceof HTMLElement && e.target.matches('button, summary')) return;
     const [name, arg] = a.split(':');
     switch (name) {
       case 'step': hd.step(Number(arg)); break;

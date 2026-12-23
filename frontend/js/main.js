@@ -891,14 +891,23 @@ async function boot() {
   });
 
   // Run Control (tabs/ext/launcher.js): a finished export appears in the run selector without a reload;
-  // {run, tab} also selects it and switches tab.
+  // {run, tab} also selects it and switches tab, {seq} its sequence; {fresh}: the data folders were changed, so every cache of the browser is dropped first.
   bus.on('runs-refresh', async (/** @type {any} */ e) => {
+    const fresh = !!(e && e.fresh);
     try {
-      const r = await client.runs({ cache: false });
+      const r = fresh ? await reloadData({ client, data, frameBuffer }) : await client.runs({ cache: false });
       if (Array.isArray(r)) runs = r;
-    } catch { return; }
+    } catch (err) {
+      if (e && e.run) bus.emit('toast', { kind: 'error', message: `Cannot open ${e.run}: ${/** @type {any} */ (err).message || err}` });
+      return;
+    }
+    if (fresh) profiles.clear();
     updateTopbar();
-    if (e && e.run && runs.some((x) => x.run_id === e.run && !x.error)) store.set({ run: e.run, ...(e.tab ? { tab: e.tab } : {}) });
+    const row = e && e.run ? runs.find((x) => x.run_id === e.run) : null;
+    if (row && !row.error) {
+      store.set({ run: e.run, ...(e.seq ? { seq: e.seq, frame: 0 } : {}), ...(e.tab ? { tab: e.tab } : {}) });
+      if (fresh) bus.emit('data-reloaded', {});
+    } else if (row) bus.emit('toast', { kind: 'error', message: `Run ${e.run} cannot be opened: ${row.error}` });
     else if (e && e.run) bus.emit('toast', { kind: 'warn', message: `Run ${e.run} does not exist (yet): the export probably failed or is still running. Its log in Run Control says why.` });
   });
 

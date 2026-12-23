@@ -9,7 +9,11 @@ Routes
   POST preview                     {"command", "params"} -> the same run as a terminal command (checks parameters)
   POST start                       {"command", "params", "force": false} -> {"job", "group", "terminal"}
   GET  runs?limit=50               run folders (newest first; terminal and workbench runs) with status, group,
-                                   progress, exported run, report files; plus jobs without a run folder yet
+                                   progress, exported run, report files; plus jobs without a run folder yet. A run
+                                   whose command asks for it (RUN_FACTS of the command table: scene_facts) carries
+                                   "facts": {"mode", "store", "data", "split", "sequences"} from its launch record, or
+                                   from its command line when it was started in a terminal; only "mode" when the setups
+                                   gate is closed. Jobs carry it too
   GET  log?run=<name>&offset=-1    log.txt from offset (-1 = the last 256 KB) -> {"text", "offset", "size"}
   GET  job?id=<job>                console output of a job started here (before its run folder exists)
   GET  file?run=<name>&path=<rel>  a text report file of the run (report/...)
@@ -22,6 +26,8 @@ Routes
                                    {name: {"ok", "reason"}}} (a run without lidar: drop_lidar is not ok)
   GET  size?run=<name>             run folder and produced data with sizes (what a delete would remove)
   POST rerun                       {"run", "force"} -> the run's command again with the same options
+  GET  run_values?run=<name>       the options a run was started with -> {"run", "command", "values"}, to put them into
+                                   the form; same gate and guard as the setups
   POST delete                      {"runs": [...], "include_data": false, "dry_run": true} -> what is / would be removed
   GET  browse_roots                the folders the file browser may show (env.local.sh and recent values, the
                                    model.checkpoint_roots setting, home, artifacts/) -> {"allowed", "roots", ...}
@@ -40,8 +46,8 @@ Routes
                                    a browser's Source memory (only configs not yet remembered)
 
 Safety (request_guard): every route needs a Host of the bound loopback address; POST needs JSON and, when the
-browser sends an Origin, a loopback origin; the file browser routes (browse_roots, browse, checkpoints) and the setups
-routes also refuse a cross-origin Origin (route_guard); changing setups (pin / forget / import) needs a loopback-bound
+browser sends an Origin, a loopback origin; the file browser routes (browse_roots, browse, checkpoints), run_values and
+the setups routes also refuse a cross-origin Origin (route_guard); changing setups (pin / forget / import) needs a loopback-bound
 server (or GTWB_ALLOW_LAUNCH=1), like deleting runs. The file browser needs a loopback-bound server too (any OS). Starting and stopping need a loopback-bound server (127.0.0.1 / ::1,
 the SSH-forward set-up) unless GTWB_ALLOW_LAUNCH=1 is set where the backend runs.
 """
@@ -80,6 +86,7 @@ def launch_allowed(app) -> tuple[bool, str]:
 
 BROWSE_ROUTES = ("browse_roots", "browse", "checkpoints")
 SETUPS_ROUTES = ("setups", "setups/pin", "setups/forget", "setups/import")   # paths of Recent setups: same guard
+VALUES_ROUTES = ("run_values",)                                              # the options of a run hold paths too
 
 
 def _check_origin(headers, host: str) -> None:
@@ -93,7 +100,7 @@ def _check_origin(headers, host: str) -> None:
 def route_guard(app, method: str, parts: list[str], headers) -> None:
     """Per-route header check (server.py, after request_guard): the file browser lists folders, so a GET from
     another origin is refused too (other GET routes are unchanged)."""
-    if "/".join(parts) in BROWSE_ROUTES + SETUPS_ROUTES:
+    if "/".join(parts) in BROWSE_ROUTES + SETUPS_ROUTES + VALUES_ROUTES:
         _check_origin(headers, (headers.get("Host") or "").strip().lower())
         site = (headers.get("Sec-Fetch-Site") or "").strip().lower()   # browsers only; curl and tests send none
         if site in ("cross-site", "same-site"):
@@ -189,7 +196,17 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
     if route == "configs" and read:
         return config_catalog(app)
     if route == "runs" and read:
-        return lc.runs(limit=_int(query, "limit", 50))
+        out = lc.runs(limit=_int(query, "limit", 50))
+        if not browse_allowed(app)[0]:   # paths of the model machine: the gate of the setups; what kind of run it was stays
+            for r in [*out["runs"], *out["jobs"]]:
+                if "facts" in r:
+                    r["facts"] = {"mode": r["facts"].get("mode", "")}
+        return out
+    if route == "run_values" and read:
+        ok, why = browse_allowed(app)
+        if not ok:
+            raise Forbidden(why)
+        return lc.run_values(str(query.get("run") or ""))
     if route == "log" and read:
         return lc.log(str(query.get("run") or ""), offset=_int(query, "offset", -1),
                       max_bytes=_int(query, "max", L.MAX_LOG_CHUNK))

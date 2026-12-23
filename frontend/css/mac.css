@@ -278,6 +278,11 @@ details > summary { cursor: pointer; }
 .lc-cfg .lc-cfg-list { height: auto; max-height: 260px; padding: 4px; }
 .lc-picker { margin-top: 6px; }
 .lc-cmd { padding: 8px 12px; border: 0; border-radius: var(--radius); }
+.lc-cmd:focus-visible, .lc-cmdgroup > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.lc-cmd-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; text-align: left; }
+.lc-cmd-goal { color: var(--text-dim); font-size: var(--fs-xs); font-weight: 400; line-height: 1.35; overflow-wrap: anywhere; }
+.lc-cmd-search { width: 100%; box-sizing: border-box; margin-bottom: 6px; }
+.lc-cmd-none { padding: 10px 12px; color: var(--text-dim); font-size: var(--fs-sm); }
 .lc-cmdgroup > summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-radius: var(--radius); cursor: pointer; font-size: var(--fs-sm); list-style: none; }
 .lc-cmdgroup > summary:hover { background: var(--fill); }
 .lc-cmdgroup > .lc-cmdlist { padding: 0 0 6px 12px; }
@@ -292,6 +297,35 @@ details > summary { cursor: pointer; }
 .lc-fold-sum { flex: 1; min-width: 0; text-align: right; color: var(--text-dim); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lc-foldbox[open] > summary > .lc-fold-sum { visibility: hidden; }
 .lc-fold-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 4px 0 10px; }
+/* the run card: one line per thing a run is about; a click opens its editor. Below about 320 px the value wraps under its label */
+.lc-commands, .lc-form { max-width: 640px; }
+.lc-rowbox { scroll-margin-bottom: 64px; padding-top: 0; }                    /* the sticky bar must not cover an opened line */
+.lc-rows > :first-child, .lc-rows > [hidden]:first-child + .lc-rowbox { border-top: 0; }
+.lc-rowbox > summary { flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 9px 0 9px 20px; }
+.lc-rowbox > summary::before { margin-left: -20px; }                         /* so that a wrapped value stands under its label */
+.lc-rowbox > summary > .lc-fold-title { flex: 0 0 96px; font-weight: 500; color: var(--text-dim); }
+.lc-rowbox > summary > .lc-fold-sum, .lc-rowbox[open] > summary > .lc-fold-sum { flex: 1 1 180px; min-width: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; color: var(--text); font-size: var(--fs-sm); visibility: visible; }
+.lc-rowbox.lc-row-quiet > summary > .lc-fold-sum, .lc-rowbox.lc-recent > summary > .lc-fold-sum { color: var(--text-dim); }
+.lc-rowbox.lc-row-bad > summary > .lc-fold-sum { color: var(--warn); }
+.lc-row-warn { flex: 1 0 100%; color: var(--warn); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.lc-rowbox > .lc-fold-body { padding-left: 20px; }
+.lc-rowbox > .lc-fold-body .lc-field { padding-left: 0; }
+.lc-rowbox > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-sm); }
+.lc-recent-wrap { margin: 0; }
+.lc-recent.lc-rowbox { border: 0; border-radius: 0; padding: 0; }
+.lc-recent-wrap > .lc-recent-note { margin: 0 0 8px; padding-left: 20px; overflow-wrap: anywhere; }
+.lc-ck-recents { display: grid; gap: 1px; margin-top: 6px; }
+.lc-ck-recents[hidden] { display: none; }
+.lc-ck-head { color: var(--text-dim); font-size: var(--fs-xs); }
+.lc-ck-recent { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; width: 100%; padding: 5px 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text);
+  font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; }
+.lc-ck-recent:hover, .lc-ck-recent:focus-visible { background: var(--fill); }
+.lc-ck-name, .lc-ck-dir { min-width: 0; overflow-wrap: anywhere; }
+.lc-ck-dir { color: var(--text-dim); font-size: var(--fs-xs); }
+.lc-err { color: var(--err); font-size: var(--fs-xs); }
+.lc-form [aria-invalid="true"] { outline: 1px solid var(--err); }
+.lc-off-note { color: var(--text-dim); font-size: var(--fs-xs); }
+.lc-startbar { gap: 14px; }
 /* Start stays in sight while the form scrolls */
 .lc-startbar { position: sticky; bottom: -10px; z-index: 2; background: var(--bg-1); border-top: 0.5px solid var(--border); padding: 10px 0; margin-bottom: -10px; }
 .lc-dur { color: var(--text-dim); font-size: var(--fs-xs); }

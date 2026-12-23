@@ -41,7 +41,7 @@ export async function register(base) {
   const NAMES = ['object_key', ...COLUMNS.map((c) => c.name)];
 
   /**
-   * @param {{holds?: {re: RegExp, p: Promise<any>}[], requests?: string[], state?: any}} [o]
+   * @param {{holds?: {re: RegExp, p: Promise<any>}[], requests?: string[], state?: any, recordings?: any[], sequences?: any[], toasts?: any[]}} [o]
    * @returns {{ctx: any, env: any, layer: any, store: any, holds: {re: RegExp, p: Promise<any>}[], requests: string[], setBundle: (b: any) => void, restore: () => void}}
    */
   function fixture(o = {}) {
@@ -54,7 +54,8 @@ export async function register(base) {
       if (hold) await hold.p;
       if (path === '') return answer({ enabled: true, store: { state: 'ok' }, original_run: null });
       if (path === 'columns') return answer({ columns: COLUMNS, groups: [{ params: { cameras: ['fc1'] } }] });
-      if (path === 'recordings') return answer({ recordings: [] });
+      if (path === 'recordings') return answer({ recordings: o.recordings || [] });
+      if (path === 'link' && u.searchParams.get('seq') === 'NONE') return answer({ ok: false, recording_key: 'rec_NONE', reason: 'This recording is not in the store.' });
       if (path === 'link') return answer({ ok: true, recording_key: `rec_${u.searchParams.get('seq')}`, frames: [{ index: 0, frame_index: 0 }, { index: 1, frame_index: 1 }], ego: [], lane: null });
       if (path === 'bundle') {
         const want = (u.searchParams.get('cols') || '').split(',').filter(Boolean);
@@ -64,7 +65,7 @@ export async function register(base) {
       throw new Error(`unexpected request ${url}`);
     });
     const store = S.createStore({ run: 'r', seq: 'A', frame: 0 });
-    const ctx = { client: { base: '' }, store, bus: { emit() {}, on() { return () => {}; } }, data: {} };
+    const ctx = { client: { base: '' }, store, bus: { emit(/** @type {string} */ name, /** @type {any} */ e) { if (name === 'toast' && o.toasts) o.toasts.push(e); }, on() { return () => {}; } }, data: { manifest: async () => ({ sequences: o.sequences || [] }) } };
     /** @type {any} */ let bundle = null;
     const ts = { sensorState: o.state ? { open: true, mode: 'visibility', path: true, quiet: true, camera: 'auto', table: false, filters: { facets: {}, ...o.state }, tableState: {}, groups: {} } : undefined };
     const env = { ctx, ts, bundle: () => bundle, clouds: () => new Map(), redraw() {}, repoint() {}, relayout() {} };
@@ -109,6 +110,29 @@ export async function register(base) {
         expect(f.layer.scene(bundleOf('B').frame.gt).boxes.length).toBe(3);
         expect(f.env.ts.sensorState.filters.range.column).toBe('distance_m');
       } finally { f.restore(); }
+    });
+  });
+
+  describe('sensor state layer: the sequence on screen has no facts', () => {
+    const SEQS = [{ id: 'NONE', split_sha: 'rec_NONE' }, { id: 'B', split_sha: 'rec_B' }];
+    const goTo = (/** @type {any} */ f) => /** @type {HTMLButtonElement | undefined} */ ([...f.layer.bar.querySelectorAll('button')].find((b) => b.textContent === 'Go to a sequence with facts'));
+    it('a button opens the first sequence that has some', async () => {
+      const f = fixture({ recordings: [{ recording_key: 'rec_B', objects: 4 }], sequences: SEQS });
+      try {
+        f.setBundle(bundleOf('NONE'));
+        await tick();
+        expect(f.layer.bar.textContent).toContain('not in the store');
+        goTo(f)?.click();
+        await tick();
+        expect(f.store.getState().seq).toBe('B');
+      } finally { f.restore(); }
+    });
+    it('no button when the store has none; a toast when no run shows one', async () => {
+      const f = fixture({ recordings: [{ recording_key: 'rec_B', objects: 0 }], sequences: SEQS });
+      try { f.setBundle(bundleOf('NONE')); await tick(); expect(goTo(f)).toBe(undefined); } finally { f.restore(); }
+      /** @type {any[]} */ const toasts = [];
+      const g = fixture({ recordings: [{ recording_key: 'rec_C', objects: 4 }], sequences: SEQS, toasts });
+      try { g.setBundle(bundleOf('NONE')); await tick(); goTo(g)?.click(); await tick(); expect(toasts.length).toBe(1); } finally { g.restore(); }
     });
   });
 

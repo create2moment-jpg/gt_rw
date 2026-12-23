@@ -174,6 +174,16 @@ export function migrationPayload(stored) {
   return Object.keys(out).length ? { source_by_config: out } : null;
 }
 
+/**
+ * Do the form's values still equal what the last Load made of them? No = something else wrote into the form since (a checkpoint handed over by
+ * another tab): "Loaded ..." is no longer true and its Undo would drop that value.
+ * @param {{after?: Record<string, string>} | undefined} undo @param {Record<string, string>} values
+ */
+export function loadStands(undo, values) {
+  const after = undo && undo.after;
+  return !after || Object.keys(after).every((k) => values[k] === after[k]);
+}
+
 /** Age of a setup in words ("2 h ago"). @param {number} at seconds @param {number} now seconds */
 export function setupAge(at, now) {
   const d = Math.max(0, now - at);

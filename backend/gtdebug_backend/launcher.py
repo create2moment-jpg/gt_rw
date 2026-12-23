@@ -87,6 +87,8 @@ class Command:
     opens: str = ""                    # "player" when the result is an exported run for the Sensor Player
     hidden: bool = False               # not offered in the form any more (a preset of another command); kept so
                                        # its runs keep their title and can be re-run
+    goal: str = ""                     # one short plain line: what you get (shown under the title in the command list)
+    keywords: str = ""                 # words people type for it, separated by spaces (the search of the command list)
 
 
 PARALLEL_CHOICES = ("auto", "1", "2", "3", "4", "5", "6", "8", "10", "12", "16", "24", "32")
@@ -94,7 +96,7 @@ PARALLEL_CHOICES = ("auto", "1", "2", "3", "4", "5", "6", "8", "10", "12", "16",
 # what the launcher offers when no plugin supplies a command table: nothing can be started
 _NO_COMMANDS = SimpleNamespace(CATALOG=(), BY_ID={}, FIXED_SOURCE={}, SOURCE_NAMES={}, VALIDATION_CAPTURES={},
                                CAPTURE_PREFERENCE=(), DATA_SOURCE_SCRIPT="", DATA_SOURCE_TAG="", PARAM_SETTINGS={},
-                               VALUE_CHECKS={})
+                               VALUE_CHECKS={}, RUN_FACTS={}, RUN_FACTS_LINE={})
 
 
 def commands_data() -> Any:
@@ -591,7 +593,7 @@ class Launcher:
                            "recent": list(mem["recent"].get(p.name) or [])[:RECENT_MAX] if p.kind in RECENT_KINDS else []})
             cmds.append({"id": c.id, "script": c.script, "title": c.title, "group": c.group,
                          "description": c.description, "needs": list(c.needs), "duration": c.duration,
-                         "opens": c.opens, "hidden": c.hidden, "last_at": mem["last_at"].get(c.id), "params": ps})
+                         "opens": c.opens, "hidden": c.hidden, "goal": c.goal, "keywords": c.keywords, "last_at": mem["last_at"].get(c.id), "params": ps})
         if not data.CATALOG:
             ok, why = False, "the integration that brings the commands did not load; the Solution tab shows the error"
         elif not cmds:
@@ -892,7 +894,11 @@ class Launcher:
         lj = re.search(r"^launch_job:\s+(\S+)", _read_head(os.path.join(d, "env.txt")), re.M)
         if lj:
             row["job"] = lj.group(1)
-        row["rerun"] = bool(row.get("job") and self._launch_record(row["job"]) and row["command"] in commands_data().BY_ID)
+        rec = self._launch_record(row["job"]) if row.get("job") else None
+        row["rerun"] = bool(rec and row["command"] in commands_data().BY_ID)
+        facts = self._run_facts(row["command"], rec) or self._line_facts(row["command"], d)
+        if facts is not None:
+            row["facts"] = facts
         rep = os.path.join(d, "report")
         files = []
         if os.path.isdir(rep):
@@ -933,7 +939,9 @@ class Launcher:
             last = next((ln for ln in reversed(out.splitlines()) if ln.strip()), "")
             cmd = commands_data().BY_ID.get(j.command)
             status = ("stopping" if j.stopping else "starting") if rc is None else ("ok" if rc == 0 else "failed")
-            jobs.append({"job": j.id, "command": j.command, "script": j.script, "started": j.started,
+            facts = self._run_facts(j.command, {"command": j.command, "params": j.params})
+            jobs.append({**({"facts": facts} if facts is not None else {}),
+                         "job": j.id, "command": j.command, "script": j.script, "started": j.started,
                          "title": cmd.title if cmd is not None else j.script, "status": status, "exit_code": rc,
                          "group": j.pid if rc is None else None, "last_line": last[-300:], "output": out})
         return {"runs": rows, "jobs": jobs, "root": root, "now": time.time()}
@@ -948,6 +956,35 @@ class Launcher:
         except (OSError, ValueError):
             return None
         return rec if isinstance(rec, dict) else None
+
+    @staticmethod
+    def _run_facts(command: str | None, rec: dict | None) -> dict[str, str] | None:
+        """The few options of a run its row carries (``RUN_FACTS`` of the command table: name on the row -> parameter), from
+        the launch record; None for other commands and for a run started in a terminal (nothing recorded)."""
+        names = (getattr(commands_data(), "RUN_FACTS", None) or {}).get(command)
+        params = rec.get("params") if rec is not None and rec.get("command") == command else None
+        if not names or not isinstance(params, dict):
+            return None
+        return {k: str(params.get(p) or "") for k, p in names.items()}
+
+    @staticmethod
+    def _line_facts(command: str | None, d: str) -> dict[str, str] | None:
+        """The same for a run started in a terminal, from the command line in its folder (``RUN_FACTS_LINE``: a pattern with the
+        names of the row as groups); None when the command has no pattern or the line does not fit."""
+        pattern = (getattr(commands_data(), "RUN_FACTS_LINE", None) or {}).get(command)
+        m = pattern.search(_read_head(os.path.join(d, "command.txt"))) if pattern is not None else None
+        return {k: v.strip() for k, v in m.groupdict().items()} if m else None
+
+    def run_values(self, name: str) -> dict:
+        """The options a run was started with, for the form: only parameters its command still has."""
+        d = self.resolve_run(name)
+        lj = re.search(r"^launch_job:\s+(\S+)", _read_head(os.path.join(d, "env.txt")), re.M)
+        rec = self._launch_record(lj.group(1) if lj else "")
+        c = commands_data().BY_ID.get(str(rec.get("command"))) if rec is not None else None
+        params = rec.get("params") if rec is not None else None
+        if c is None or not isinstance(params, dict):
+            raise BadRequest("this run was not started from Run Control (no saved options); set the options in the form")
+        return {"run": name, "command": c.id, "values": {p.name: str(params[p.name]) for p in c.params if params.get(p.name) is not None}}
 
     def rerun(self, name: str, force: bool = False) -> dict:
         """Start the command of a run again with the same options (runs started from Run Control)."""
