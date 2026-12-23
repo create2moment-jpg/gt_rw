@@ -65,12 +65,13 @@ use_model_python() {
       GTVAL_PYTHON="$VIRTUAL_ENV/bin/python"
     else
       echo "$(basename "$0"): needs the model environment (torch + the reference's requirements):" \
-           "activate it or set GTVAL_PYTHON in commands/env.local.sh" >&2
+           "choose it in Settings > Paths & variables > Model Python (or set GTVAL_PYTHON in commands/env.local.sh)" >&2
       exit 2
     fi
   fi
   if ! "$GTVAL_PYTHON" -c "import torch" >/dev/null 2>&1; then
-    echo "$(basename "$0"): $GTVAL_PYTHON cannot import torch; point GTVAL_PYTHON at the model environment" >&2
+    echo "$(basename "$0"): $GTVAL_PYTHON cannot import torch; choose the model environment in" \
+         "Settings > Paths & variables > Model Python (or GTVAL_PYTHON)" >&2
     exit 2
   fi
   export GTVAL_PYTHON
@@ -290,7 +291,7 @@ capture_pythonpath() {
 capture() {
   _ref="$(reference_path)"
   if [ -z "$_ref" ]; then
-    echo "$(basename "$0"): set the reference path (config/reference_project.local.toml or GTDEBUG_REFERENCE_PATH)" >&2
+    echo "$(basename "$0"): set the reference path in Settings > Paths & variables > Model project (or GTDEBUG_REFERENCE_PATH)" >&2
     exit 2
   fi
   _pp="$(capture_pythonpath "$_ref")"

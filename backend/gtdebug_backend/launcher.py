@@ -7,7 +7,7 @@ are the same ones the terminal uses, so a run started here also writes <command 
 versa: the runs list shows every run folder, whoever started it.
 
 Values chosen here win over commands/env.local.sh (GTWB_LAUNCH_VARS, see commands/_common.sh); the form shows
-env.local.sh's values as defaults. Started runs live in their own process group / session, so they keep running
+env.local.sh's values as defaults. The variables of Settings > Paths & variables (paths_page) fill what the form leaves empty. Started runs live in their own process group / session, so they keep running
 when the workbench is restarted; stop sends Ctrl-C to the group, then SIGTERM, then SIGKILL.
 
 Safety: launching needs a POSIX system and a server bound to loopback (127.0.0.1 / ::1, the SSH-forward set-up),
@@ -34,6 +34,7 @@ from . import launcher_browse as B
 from . import launcher_memory as M
 from . import plugins, procrun
 from . import replay_presets as RP
+from .paths_page import variables as PV
 from .store import BadRequest, Forbidden, NotFound
 
 log = logging.getLogger(__name__)
@@ -92,6 +93,7 @@ class Command:
                                        # its runs keep their title and can be re-run
     goal: str = ""                     # one short plain line: what you get (shown under the title in the command list)
     keywords: str = ""                 # words people type for it, separated by spaces (the search of the command list)
+    daily: bool = False                # listed in user mode too; the others need developer mode or a search by name (display only, no gate)
 
 
 PARALLEL_CHOICES = ("auto", "1", "2", "3", "4", "5", "6", "8", "10", "12", "16", "24", "32")
@@ -348,6 +350,11 @@ def _expand(v: str, ws: str) -> str:
     return v if not v or os.path.isabs(v) else os.path.join(ws, v)
 
 
+def _true_as_1(value: str) -> str:
+    """A bool variable as the scripts read it: "true" / "yes" / "on" -> "1"; anything else is kept."""
+    return "1" if value.strip().lower() in ("true", "yes", "on") else value
+
+
 def _real(path: str) -> str:
     """A path to compare with another one ("" stays "")."""
     return os.path.normcase(os.path.realpath(path)) if path else ""
@@ -429,6 +436,23 @@ class Launcher:
         self._mem = M.MemoryStore(self._memory_path)   # form_memory.json: every change under its own lock
         self._path_status = M.PathStatus()             # do the files of the setups still exist (setups)
         self.grace_s = float(os.environ.get("STOP_GRACE_S") or self.env_local().get("STOP_GRACE_S") or 20)
+
+    # ------------------------------------------------------------ Paths & variables
+    def path_states(self, items: list[tuple[str, str]]) -> dict[tuple[str, str], str]:
+        """``PathStatus.check``: files and folders within one time budget (a hung network mount costs the budget)."""
+        return self._path_status.check(items)
+
+    def is_file(self, path: str) -> bool:
+        return self.path_states([("file", path)])[("file", path)] == "ok"
+
+    def own_variables(self) -> dict[str, str]:
+        """The variables of Settings > Paths & variables that hold for this workspace."""
+        return PV.own_values(workspace=self.ws, isfile=self.is_file)
+
+    def _own_for(self, c: Command, own: dict[str, str] | None = None) -> dict[str, str]:
+        """Those a command gets: the Model Python only when it needs the model environment."""
+        own = self.own_variables() if own is None else own
+        return {k: v for k, v in own.items() if k != "GTVAL_PYTHON" or "model_env" in c.needs}
 
     # ------------------------------------------------------------ paths
     def env_local(self) -> dict[str, str]:
@@ -594,13 +618,20 @@ class Launcher:
         ok, why = posix_ok()
         cmds = []
         data = commands_data()      # once: the lookup evaluates every plugin
+        all_own = self.own_variables()
+        ran: set[str] = set()       # scripts with a run folder (also terminal runs): used, so user mode keeps them listed
+        with contextlib.suppress(OSError):
+            ran = {m.group(3) for m in map(RUN_NAME_RE.match, os.listdir(self.runs_root())) if m}
         for c in data.CATALOG:
             if not os.path.isfile(os.path.join(self.commands_dir, c.script)):
                 continue
             ps = []
+            own = self._own_for(c, all_own)
             for p in c.params:
-                from_set = setting_default(p.name, data.PARAM_SETTINGS)
+                from_set = own[p.name] if p.name in own else setting_default(p.name, data.PARAM_SETTINGS)
                 from_env = env.get(p.name) if from_set is None else from_set
+                if p.kind == "bool" and from_env is not None:
+                    from_env = _true_as_1(str(from_env))
                 ps.append({"name": p.name, "label": p.label, "kind": p.kind, "required": p.required, "help": p.help,
                            "choices": list(p.choices), "advanced": p.advanced, "labels": list(p.labels),
                            "replaces": list(p.replaces),
@@ -610,11 +641,13 @@ class Launcher:
                            "setting": data.PARAM_SETTINGS.get(p.name),
                            "role": p.role, "when": p.when, "browse": p.browse, "by_run": p.by_run,
                            "minus_one": p.minus_one, "min_value": p.min_value, "max_value": p.max_value,
-                           "last": (mem["last"].get(c.id) or {}).get(p.name),
+                           "last": None if p.name in own else (mem["last"].get(c.id) or {}).get(p.name),   # Paths & variables is the default
                            "recent": list(mem["recent"].get(p.name) or [])[:RECENT_MAX] if p.kind in RECENT_KINDS else []})
             cmds.append({"id": c.id, "script": c.script, "title": c.title, "group": c.group,
                          "description": c.description, "needs": list(c.needs), "duration": c.duration,
-                         "opens": c.opens, "hidden": c.hidden, "goal": c.goal, "keywords": c.keywords, "last_at": mem["last_at"].get(c.id), "params": ps})
+                         "opens": c.opens, "hidden": c.hidden, "goal": c.goal, "keywords": c.keywords,
+                         "daily": c.daily, "used": os.path.splitext(c.script)[0] in ran, "last_at": mem["last_at"].get(c.id), "params": ps,
+                         "given": sorted(set(own) - {p.name for p in c.params})})
         if not data.CATALOG:
             ok, why = False, "the integration that brings the commands did not load; the Solution tab shows the error"
         elif not cmds:
@@ -738,6 +771,7 @@ class Launcher:
         if unknown:
             raise BadRequest(f"unknown parameter(s) for {c.id}: {', '.join(sorted(unknown))}")
         env_local = self.env_local()
+        own = self._own_for(c)
         args: dict[int, str] = {}
         env: dict[str, str] = {}
         # either / or: a chosen preset sets the parameters it replaces; their form values never reach the script
@@ -757,6 +791,10 @@ class Launcher:
                 continue
             from_set = setting_default(p.name)
             raw = values.get(p.name, from_set if from_set is not None else env_local.get(p.name, p.default))
+            # Settings stands in for a field that was not sent. An empty value is the form's choice (cleared, unticked), except
+            # for Model Python, where empty means "as in Settings".
+            if p.name in own and (p.name not in values or (p.name == "GTVAL_PYTHON" and not str(values[p.name] or "").strip())):
+                raw = own[p.name]
             v = self.check_value(p, raw)
             if p.by_run and v:   # refused at start: the choice needs a sensor the chosen run does not have
                 why = RP.problem(v, self._export_model(str(values.get(p.by_run, env_local.get(p.by_run, "")) or "").strip()))
@@ -776,7 +814,12 @@ class Launcher:
 
     def preview(self, command_id: str, values: dict) -> dict:
         c, argv, env = self.build(command_id, values)
-        return {"command": c.id, "terminal": shell_line(c.script, argv, env)}
+        return {"command": c.id, "terminal": shell_line(c.script, argv, {**self._extra_env(c, env), **env})}
+
+    def _extra_env(self, c: Command, env: dict[str, str]) -> dict[str, str]:
+        """The own variables that are no field of this form. The launch record keeps their names (``extra``), not values."""
+        bools = {p.name for x in commands_data().CATALOG for p in x.params if p.kind == "bool"}
+        return {k: _true_as_1(v) if k in bools else v for k, v in self._own_for(c).items() if k not in env}
 
     # ------------------------------------------------------------ start
     def running_runs(self) -> list[dict]:
@@ -831,17 +874,19 @@ class Launcher:
         jid = time.strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:6]
         out_path = os.path.join(out_dir, jid + ".out")
         full_env = {k: v for k, v in os.environ.items() if k not in _INHERITED_RUN_VARS}
+        extra = self._extra_env(c, env)
+        full_env.update(extra)
         full_env.update(env)
         full_env.update(perf_launch_env(full_env))   # perf.mode -> GTDEBUG_PROFILE (the environment wins)
         full_env.update(config_launch_env(os.path.join(out_dir, jid + ".config.json")))
-        full_env["GTWB_LAUNCH_VARS"] = " ".join(sorted(env))
+        full_env["GTWB_LAUNCH_VARS"] = " ".join(sorted({*env, *extra}))
         full_env["GTWB_LAUNCHED_BY"] = "workbench"
         full_env["GTWB_LAUNCH_JOB"] = jid
         full_env["PYTHONUNBUFFERED"] = "1"
         params = {**env, **{f"ARG:{i + 1}": a for i, a in enumerate(argv)}}
         # what was started, for "Re-run" (the run folder's env.txt names the job)
         with contextlib.suppress(OSError), open(os.path.join(out_dir, jid + ".json"), "w", encoding="utf-8") as fh:
-            json.dump({"job": jid, "command": c.id, "params": params, "started": time.time()}, fh, indent=1)
+            json.dump({"job": jid, "command": c.id, "params": params, "extra": sorted(extra), "started": time.time()}, fh, indent=1)
 
         def _child_setup():   # Ctrl-C (SIGINT) must reach the run even if the backend was started with it ignored
             signal.signal(signal.SIGINT, signal.SIG_DFL)
@@ -857,7 +902,7 @@ class Launcher:
             self.remember(c.id, values, env)
         except Exception:
             log.exception("form memory: remembering the start of %s failed", c.id)
-        return {"job": jid, "pid": proc.pid, "group": proc.pid, "terminal": shell_line(c.script, argv, env)}
+        return {"job": jid, "pid": proc.pid, "group": proc.pid, "terminal": shell_line(c.script, argv, {**extra, **env})}
 
     def _reap(self, job: Job) -> None:
         if job.proc is not None:
@@ -1398,7 +1443,7 @@ class Launcher:
         script = os.path.join(self.commands_dir, commands_data().DATA_SOURCE_SCRIPT)
         if not os.path.isfile(script):
             return {"state": "unavailable", "config": config, "reason": f"commands/{commands_data().DATA_SOURCE_SCRIPT} is missing"}
-        key = "\n".join((config, data_root, split_sha))
+        key = "\n".join((config, data_root, split_sha, *(f"{n}={v}" for n, v in sorted(self.own_variables().items()))))
         now = time.time()
         with self._lock:
             # forget old answers; a probe that never answered counts as failed after its timeout (never stuck)
@@ -1419,6 +1464,9 @@ class Launcher:
     def _last_model_python(self) -> str:
         """The "Model Python" of the newest Start that needs the model environment ("" = none, or it is gone). The lookup
         uses what a Start used; it is read from the form memory, never taken from the request."""
+        own = self.own_variables().get("GTVAL_PYTHON", "")
+        if own:
+            return own
         mem = self._mem.read()
         ids = [c.id for c in commands_data().CATALOG if "model_env" in c.needs and c.id in mem["last_at"]]
         if not ids:
@@ -1431,8 +1479,11 @@ class Launcher:
         # the form's values, as a Start passes them: an empty Local data root means the config's own path
         # (env.local.sh's LOCAL_DATA_ROOT is already the form's default, so it is not read a second time)
         env = {k: v for k, v in os.environ.items() if k not in _INHERITED_RUN_VARS}
+        own = self.own_variables()   # as a Start gives them; the looked-up values below win
+        env.update(own)
         env.update(DS_CONFIG=entry["config"], LOCAL_DATA_ROOT=entry["data_root"], SPLIT_SHA=entry["split_sha"],
-                   GTWB_LAUNCH_VARS="DS_CONFIG LOCAL_DATA_ROOT SPLIT_SHA")
+                   GTWB_LAUNCH_VARS=" ".join(dict.fromkeys(("DS_CONFIG", "LOCAL_DATA_ROOT", "SPLIT_SHA",
+                                                            *(n for n in own if n != "GTVAL_PYTHON")))))
         python = self._last_model_python()
         if python:
             env.update(GTVAL_PYTHON=python, GTWB_LAUNCH_VARS=env["GTWB_LAUNCH_VARS"] + " GTVAL_PYTHON")

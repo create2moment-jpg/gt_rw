@@ -97,6 +97,9 @@ GROUPS = [
 GROUP_IDS = [g[0] for g in GROUPS]
 REPO_ENV = {"cache.toml": "GTWB_CACHE_CONFIG"}
 CACHE_TTL_S = 0.5
+# keys of the user file that are not settings: the variables of Settings > Paths & variables (paths_page). PUT, import, export and
+# solutions do not touch them; only their own gated route does.
+PRIVATE_PREFIX = "paths.var."
 
 
 class SettingError(ValueError):
@@ -180,6 +183,8 @@ def make_setting(d: Mapping[str, Any], owner: str = "", origin: str = "backend")
     if not isinstance(key, str) or not key or len(key) > 96 or not all(p and all(c.isalnum() or c in "_-" for c in p)
                                                                          for p in key.split(".")):
         raise ValueError(f"bad key {key!r}")
+    if key.startswith(PRIVATE_PREFIX):   # a declared key would be writable by PUT / import, around the guard of its own route
+        raise ValueError(f"{key}: keys under {PRIVATE_PREFIX} cannot be declared")
     typ = d.get("type")
     if typ not in TYPES:
         raise ValueError(f"{key}: type must be one of {TYPES}")
@@ -705,6 +710,29 @@ class SettingsRegistry:
                         self.errors.append({"module": "listener", "error": f"{k}: {type(e).__name__}: {e}"})
         return changed
 
+    def private_values(self, prefix: str) -> dict[str, Any]:
+        """The user-file values under a private key prefix, without the prefix."""
+        data, err = self.read_user()
+        if err:
+            raise SettingError({"file": err})
+        return {k[len(prefix):]: v for k, v in data["values"].items() if k.startswith(prefix)}
+
+    def edit_private(self, changes: Mapping[str, str | None]) -> None:
+        """Set (None: remove) private keys, under the same lock as every other write of the file."""
+        with self._lock:
+            data, err = self.read_user()
+            if err:
+                raise SettingError({"file": f"{err} (fix or remove the file first)"})
+            for k, v in changes.items():
+                if not k.startswith(PRIVATE_PREFIX):
+                    raise SettingError({k: "not a private key"})
+                if v is None:
+                    data["values"].pop(k, None)
+                else:
+                    data["values"][k] = v
+            U.write(self.user_path(), data)
+            self.invalidate()
+
     def validate_patch(self, values: Mapping[str, Any], run: str | None = None) -> dict[str, Any]:
         """Clean values for a PUT; raises SettingError with one message per bad key (nothing is written then)."""
         schema = self.schema()
@@ -713,6 +741,9 @@ class SettingsRegistry:
         clean: dict[str, Any] = {}
         problems: dict[str, str] = {}
         for k, v in values.items():
+            if str(k).startswith(PRIVATE_PREFIX):
+                problems[k] = "only Settings > Paths & variables writes this"
+                continue
             s = schema.get(k)
             if s is None:
                 problems[k] = "unknown setting"
@@ -871,7 +902,7 @@ class SettingsRegistry:
     def export(self) -> dict:
         data, err = self.read_user()
         res = self.resolve()
-        values = dict(data["values"])
+        values = {k: v for k, v in data["values"].items() if not k.startswith(PRIVATE_PREFIX)}
         for k, s in self.schema().items():
             if s.store == "cache_root" and res[k]["source"] == "user":
                 values[k] = res[k]["value"]
@@ -933,7 +964,7 @@ class SettingsRegistry:
                 "user_file_exists": os.path.isfile(self.user_path()), "user_file_error": err,
                 "layers": list(LAYERS), "groups": [{"id": g, "title": t, "description": d} for g, t, d in GROUPS],
                 "settings": rows, "run": run,
-                "orphans": {k: v for k, v in data["values"].items() if k not in known},
+                "orphans": {k: v for k, v in data["values"].items() if k not in known and not k.startswith(PRIVATE_PREFIX)},
                 "declaration_errors": list(self.errors), "env_errors": dict(self.env_errors),
                 "client_schema_registered": self.client_registered_at is not None,
                 "client_keys": sorted(self._client)}

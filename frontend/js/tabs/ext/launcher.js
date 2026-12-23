@@ -11,9 +11,10 @@ import { createSplit } from '../../components/SplitPane.js';
 import { settings } from '../../core/settings.js';
 import { LauncherApi } from './launcher_api.js';
 import { browseMode } from './launcher_browse_logic.js';
-import { firstCommand, foldSummary, problemParam, rowText, runRows, splitFields } from './launcher_calm_logic.js';
+import { firstCommand, listedCommands, foldSummary, problemParam, rowText, runRows, splitFields } from './launcher_calm_logic.js';
 import { closeLine, line, lineId, recentCheckpoints, showProblem } from './launcher_card.js';
 import { commandPicker, goalLine } from './launcher_picker.js';
+import { developerMode } from '../../core/mode.js';
 import { FACTS_COMMAND, buildValues, liveBuild, valuesOfRun } from './scene_facts_logic.js';
 import { NIGHT_COMMAND, modelValues } from './overnight_logic.js';
 import { createNextSteps } from './next_steps.js';
@@ -157,7 +158,7 @@ export function mount(root, ctx) {
       return;
     }
     if (disposed) return;
-    if (!selected() && cat.commands.length) ts.command = firstCommand(cat.commands);
+    if (!selected() && cat.commands.length) ts.command = firstCommand(listedCommands(cat.commands, developerMode()));
     renderState();
     renderCommands();
     renderForm();
@@ -226,7 +227,7 @@ export function mount(root, ctx) {
       h('span', { class: 'lc-cmd-main' }, h('span', { class: 'lc-pick-title' }, cur.title), goalLine(cur)), h('span', { class: 'lc-pick-act' }, open ? 'Cancel' : 'Change')));
     }
     if (!open) return null;
-    const picker = commandPicker({ commands: cat.commands, current: ts.command, close: cur ? () => show(false) : null,
+    const picker = commandPicker({ commands: cat.commands, current: ts.command, developer: developerMode(), close: cur ? () => show(false) : null,
       choose: (id) => { ts.command = id; renderForm(); show(false); } });
     cmdHost.append(picker.el);
     return picker;
@@ -977,6 +978,7 @@ export function mount(root, ctx) {
       gpuHost,
       cat.can_launch ? null : h('div', { class: 'lc-off-note' }, `Starting is switched off here: ${cat.reason}`),
       previewHost,
+      c.given && c.given.length ? h('div', { class: 'lc-given dim' }, `Also given from Settings: ${c.given.join(', ')}`) : null,
       h('div', { class: 'lc-row lc-startbar' }, startBtn,
         h('button', { id: `lc-${c.id}-reset`, type: 'button', class: 'lc-more', title: 'back to the defaults (Settings / env.local.sh / built in), not the last run\'s values', onclick: () => { ts.values[c.id] = defaultValues(c); ts.touched[c.id] = true; delete ts.recentNote[c.id]; renderForm(); } }, 'Reset'),
         h('button', { type: 'button', class: 'lc-more', title: 'the same run as a terminal command (also checks the options)', onclick: () => preview(c, v) }, 'Terminal command')));

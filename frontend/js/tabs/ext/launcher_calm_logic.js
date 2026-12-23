@@ -21,6 +21,17 @@ const MAIN_ROLES = new Set(['source', 'config', 'checkpoint', 'data_root', 'spli
 const visible = (/** @type {LCommand[]} */ cmds) => (cmds || []).filter((c) => !(/** @type {any} */ (c).hidden));
 
 /**
+ * The commands listed without a search. User mode: the daily ones (``daily`` of the command table) and every command used before; developer
+ * mode, or a table without daily commands: all. It only decides what is shown; the backend's gates are the same.
+ * @param {LCommand[]} cmds @param {boolean} developer @returns {LCommand[]}
+ */
+export function listedCommands(cmds, developer) {
+  const all = visible(cmds);
+  if (developer || !all.some((c) => /** @type {any} */ (c).daily)) return all;
+  return all.filter((c) => { const x = /** @type {any} */ (c); return x.daily || x.used || x.last_at > 0; });
+}
+
+/**
  * The commands at the top of the picker: the last started ones, newest first, then the suggested ones.
  * @param {LCommand[]} cmds @param {number} [max] @returns {{label: string, commands: LCommand[]}}
  */

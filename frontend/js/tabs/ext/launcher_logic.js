@@ -5,7 +5,7 @@
  */
 
 /** @typedef {{name: string, label: string, kind: string, required: boolean, help: string, choices: string[], advanced: boolean, default: string, default_source: string}} LParam */
-/** @typedef {{id: string, script: string, title: string, group: string, description: string, needs: string[], duration: string, opens: string, params: LParam[]}} LCommand */
+/** @typedef {{id: string, script: string, title: string, group: string, description: string, needs: string[], duration: string, opens: string, params: LParam[], given?: string[]}} LCommand */
 
 /** @param {LCommand[]} cmds @returns {{group: string, commands: LCommand[]}[]} catalog order kept */
 export function groupCommands(cmds) {

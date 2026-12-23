@@ -5,29 +5,31 @@
  */
 import { h, clear } from '../../core/util.js';
 import { groupCommands } from './launcher_logic.js';
-import { searchCommands, topCommands } from './launcher_calm_logic.js';
+import { listedCommands, searchCommands, topCommands } from './launcher_calm_logic.js';
 
 /** @typedef {import('./launcher_logic.js').LCommand} LCommand */
 
 /**
- * @param {{commands: LCommand[], current: string, choose: (id: string) => void, close: (() => void) | null}} o ``close`` null = there is no form to go back to
+ * @param {{commands: LCommand[], current: string, choose: (id: string) => void, close: (() => void) | null, developer?: boolean}} o ``close`` null = there is no form to go back to
  * @returns {{el: HTMLElement, focus: () => void}}
  */
 export function commandPicker(o) {
+  const listed = listedCommands(o.commands, o.developer !== false);
   const row = (/** @type {LCommand} */ c) => h('button', {
     type: 'button', class: `lc-cmd ${c.id === o.current ? 'on' : ''}`, 'aria-current': c.id === o.current ? 'true' : null, title: c.description, dataset: { command: c.id },
     onclick: () => o.choose(c.id),
-  }, h('span', { class: 'lc-cmd-main' }, h('span', { class: 'lc-cmd-title' }, c.title), goalLine(c)), h('span', { class: 'lc-cmd-dur' }, c.duration));
+  }, h('span', { class: 'lc-cmd-main' }, h('span', { class: 'lc-cmd-title' }, c.title, listed.includes(c) ? null : h('span', { class: 'lc-tag' }, 'developer command')), goalLine(c)),
+  h('span', { class: 'lc-cmd-dur' }, c.duration));
   const search = /** @type {HTMLInputElement} */ (h('input', { type: 'search', class: 'input lc-cmd-search', placeholder: 'What do you want to do?', 'aria-label': 'What do you want to do?',
     spellcheck: 'false', autocomplete: 'off', oninput: () => draw() }));
   const list = h('div', { class: 'lc-cmd-found' });
   const el = h('div', { class: 'lc-picker', role: 'search' }, search, list);
 
   const all = () => {
-    const top = topCommands(o.commands);
+    const top = topCommands(listed);
     return [h('div', { class: 'lc-group' }, top.label), h('div', { class: 'lc-cmdlist' }, top.commands.map(row)),
-      h('div', { class: 'lc-group' }, 'All commands'),
-      ...groupCommands(o.commands).map((g) => h('details', { class: 'lc-cmdgroup', name: 'lc-cmdgroup' },
+      h('div', { class: 'lc-group' }, listed.length < searchCommands(o.commands, '').length ? 'Daily commands (search by name for the others)' : 'All commands'),
+      ...groupCommands(listed).map((g) => h('details', { class: 'lc-cmdgroup', name: 'lc-cmdgroup' },
         h('summary', null, h('span', null, g.group), h('span', { class: 'lc-cmd-dur' }, String(g.commands.length))),
         h('div', { class: 'lc-cmdlist' }, g.commands.map(row))))];
   };

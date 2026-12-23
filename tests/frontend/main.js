@@ -25,6 +25,7 @@ SUITES.push('./test_trainprobe.js');
 SUITES.push('./test_resources.js');
 SUITES.push('./test_settings.js');
 SUITES.push('./test_settings_layout.js');
+SUITES.push('./test_settings_paths.js');
 SUITES.push('./test_update.js');
 SUITES.push('./test_meters.js');
 SUITES.push('./test_diagnostics.js');

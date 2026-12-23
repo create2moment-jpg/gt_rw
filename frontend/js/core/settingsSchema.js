@@ -17,6 +17,7 @@ const DOCK = 'frontend/js/components/cameraDock.js';
 export const FRONTEND_SETTINGS = [
   // ---- appearance
   { key: 'appearance.theme', type: 'enum', default: 'dark', choices: ['dark', 'light', 'auto'], group: 'appearance', label: 'Theme', description: 'auto follows the operating system (prefers-color-scheme). Key t toggles dark / light.', owner: MAIN },
+  { key: 'appearance.developer_mode', type: 'bool', default: false, locked: true, group: 'appearance', label: 'Developer mode', description: 'Shows every command in Run Control and the list of variables in Paths & variables. Off: the daily path. It only changes what is shown; it protects nothing.', owner: 'frontend/js/core/mode.js' },
   { key: 'appearance.density', type: 'enum', default: 'normal', choices: ['compact', 'normal', 'comfortable'], group: 'appearance', label: 'Density', description: 'Font size and row height of the whole UI.', owner: 'frontend/css/tokens.css' },
   { key: 'appearance.emoji', type: 'enum', default: 'off', choices: ['off', 'on'], group: 'appearance', label: 'Emoji labels', description: 'Prefix tab names, toolbar buttons and key actions with an emoji (core/labels.js). Screen readers skip them.', owner: 'frontend/js/core/labels.js' },
   { key: 'appearance.nav_icons', type: 'enum', default: 'emoji', choices: ['emoji', 'letters'], group: 'appearance', label: 'Sidebar icons', description: 'Icons in front of the tab names in the left sidebar: an emoji per tab, or the two-letter tab code on a tile. The narrow sidebar shows only the icons.', owner: MAIN },

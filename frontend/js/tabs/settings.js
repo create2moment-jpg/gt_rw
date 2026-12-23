@@ -18,6 +18,7 @@ import * as SL from './settings_logic.js';
 import { bus } from '../core/events.js';
 import { renderUpdate } from './settings_update.js';
 import { badgeState } from './update_logic.js';
+import { createPathsPage } from './settings_paths.js';
 
 /** @param {HTMLElement} root @param {import('./registry.js').AppContext} ctx */
 export function mount(root, ctx) {
@@ -29,6 +30,8 @@ export function mount(root, ctx) {
   ts.info = ts.info || {};                 // key -> details open
   /** @type {string[]} */ let configNames = [];
   /** @type {any} */ let updateSt = null;   // Software Update status (top bar check, bus 'update-status')
+
+  const paths = createPathsPage(ctx, () => render());
 
   const searchIn = /** @type {HTMLInputElement} */ (h('input', { type: 'search', class: 'sx-search', placeholder: 'Search', value: ts.q, 'aria-label': 'Search settings' }));
   const nav = h('nav', { class: 'sx-nav', 'aria-label': 'Settings categories' });
@@ -218,8 +221,11 @@ export function mount(root, ctx) {
     const gdWanted = !gd && settings.get('ui.gadgets.enabled', false) === true;   // switched on, but Layouts is off: say what is missing
     if (ts.cat === 'layouts' && !lm) ts.cat = 'appearance';
     if (ts.cat === 'gadgets' && !gd && !gdWanted) ts.cat = 'appearance';
-    if (ts.cat !== 'update' && ts.cat !== 'layouts' && ts.cat !== 'gadgets' && !side.some((c) => c.id === ts.cat) && side.length) ts.cat = side[0].id;
+    if (ts.cat !== 'paths' && ts.cat !== 'update' && ts.cat !== 'layouts' && ts.cat !== 'gadgets' && !side.some((c) => c.id === ts.cat) && side.length) ts.cat = side[0].id;
     const ub = badgeState(updateSt);
+    nav.append(h('button', { type: 'button', class: `sx-item ${!ts.q && ts.cat === 'paths' ? 'on' : ''}`, 'aria-current': !ts.q && ts.cat === 'paths' ? 'page' : null,
+      onclick: () => { ts.cat = 'paths'; ts.q = ''; searchIn.value = ''; paths.forget(); render(); pane.scrollTop = 0; } },
+    h('span', { class: 'sx-ico', style: 'background:#34c759' }, '⌂'), h('span', { class: 'sx-item-t' }, 'Paths & variables')));
     nav.append(h('button', { type: 'button', class: `sx-item ${!ts.q && ts.cat === 'update' ? 'on' : ''}`, 'aria-current': !ts.q && ts.cat === 'update' ? 'page' : null,
       onclick: () => { ts.cat = 'update'; ts.q = ''; searchIn.value = ''; render(); pane.scrollTop = 0; } },
     h('span', { class: 'sx-ico', style: 'background:#0a84ff' }, '↓'), h('span', { class: 'sx-item-t' }, 'Software Update'),
@@ -271,6 +277,10 @@ export function mount(root, ctx) {
               .catch((/** @type {any} */ e) => bus.emit('toast', { kind: 'error', message: `layouts.enabled: ${e && e.message ? e.message : e}` }));
           } }, 'Turn on Layouts too'))));
       }
+      return;
+    }
+    if (!ts.q && ts.cat === 'paths') {
+      paths.render(pane);
       return;
     }
     if (!ts.q && ts.cat === 'update') {
@@ -329,5 +339,5 @@ export function mount(root, ctx) {
   const offSt = bus.on('update-status', (/** @type {any} */ st) => { updateSt = st; render(); });
   bus.emit('update-check');   // the sidebar badge of Software Update
   const offOpen = bus.on('settings-open', (/** @type {any} */ cat) => { ts.cat = String(cat); ts.q = ''; searchIn.value = ''; render(); });
-  return { unmount() { off(); unsub(); if (typeof offSt === 'function') offSt(); if (typeof offOpen === 'function') offOpen(); } };
+  return { unmount() { paths.unmount(); off(); unsub(); if (typeof offSt === 'function') offSt(); if (typeof offOpen === 'function') offOpen(); } };
 }

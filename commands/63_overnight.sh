@@ -24,8 +24,11 @@
 #   NIGHT_RUN_NAME        name of the run (default night). A second model: a new name, the same NIGHT_STORE
 #   NIGHT_MODE            rehearse | night | check (the Run Control form; the flags above do the same)
 . "$(dirname "$0")/_common.sh"
+_model="${GTVAL_PYTHON:-}"   # the chosen Model Python ("" = none): the evaluator keeps it (_common.sh dropped an auto-picked one)
 use_workspace_python
 SS_PY="$GTVAL_PYTHON"
+# facts, matching and tables run in the workbench's own environment, also when a Model Python is chosen (that one may lack duckdb)
+if [ -x "$WS/.venv/bin/python" ] || [ -x "$WS/.venv/Scripts/python.exe" ]; then SS_PY="$(workspace_python)"; fi
 
 _flag=""
 if [ $# -gt 0 ]; then
@@ -60,14 +63,14 @@ if [ -n "${NIGHT_EVALUATOR:-}" ]; then   # test hook: a script that stands in fo
   _ref=""
 else
   if [ "$_flag" != "--status" ] && [ "$_flag" != "--export" ]; then
-    GTVAL_PYTHON=""
+    GTVAL_PYTHON="$_model"
     use_model_python
     _evpy="$GTVAL_PYTHON"
   else
     _evpy="$SS_PY"
   fi
   _ref="$(reference_path)"
-  [ -n "$_ref" ] || { echo "$(basename "$0"): set the reference path (config/reference_project.local.toml or GTDEBUG_REFERENCE_PATH)" >&2; exit 2; }
+  [ -n "$_ref" ] || { echo "$(basename "$0"): set the reference path in Settings > Paths & variables > Model project (or GTDEBUG_REFERENCE_PATH)" >&2; exit 2; }
   _pp="$(capture_pythonpath "$_ref")"
 fi
 export NIGHT_SS_PYTHON="$SS_PY" NIGHT_EVAL_PYTHON="$_evpy" NIGHT_EVAL_PYTHONPATH="$_pp" NIGHT_REFERENCE="$_ref"

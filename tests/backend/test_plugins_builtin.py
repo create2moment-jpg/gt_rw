@@ -20,7 +20,7 @@ from gtdebug_backend.settings.registry import SettingsRegistry
 WS = helpers.WS
 EXTENSIONS = {"player", "evidence", "insights", "training", "explain", "live", "recorder", "patches", "featuremaps", "resources",
               "trainprobe", "launcher", "jobs", "update", "aeb", "aeb_review", "radar_attrs", "negative_effects", "run_diff",
-              "sensor_state", "storage", "refpoints", "layouts", "solution", "result_layers"}
+              "sensor_state", "storage", "refpoints", "layouts", "solution", "result_layers", "paths"}
 if helpers.INTEGRATION_PRESENT:      # what the integration package adds (absent in the product export)
     EXTENSIONS |= {"mf_bridge"}
 REQUIRED = {"kernel.workbench", "task.det3d", "integ.launcher", "integ.ref", "kernel.solution"}

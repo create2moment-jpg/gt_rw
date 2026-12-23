@@ -487,3 +487,16 @@ tr.st-fail td { color: var(--err); } tr.st-warn td { color: var(--warn); }
 .cam-dock-msg[hidden] { display: none; }
 /* small windows: keep the dock out of the way */
 @media (max-height: 760px) { .cam-dock-img { max-height: 32vh; } }
+/* Settings > Paths & variables, and the developer mode mark */
+.sx-row.sx-path { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.sx-path .sx-label { gap: 10px; }
+.sx-path-line { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.sx-path-line .sx-path-in, .sx-var-add .sx-path-in { flex: 1 1 180px; min-width: 0; max-width: 100%; width: auto; overflow-wrap: anywhere; }
+.sx-suggest { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 11.5px; color: var(--text-dim); overflow-wrap: anywhere; }
+.sx-var-add { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.sx-var-val { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+.sx-src { color: var(--text-dim); white-space: nowrap; }
+@container (max-width: 560px) { .sx-row.sx-var { grid-template-columns: minmax(0, 1fr); } .sx-var .sx-ctl { justify-content: flex-start; flex-wrap: wrap; } }
+.dev-mark { border: 0; border-radius: 9px; padding: 1px 9px; font: inherit; font-size: 11px; cursor: pointer; white-space: nowrap;
+  color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.dev-mark[hidden] { display: none; }

@@ -4,6 +4,7 @@
  * transport / layer / thresholds), left navigation, lazily mounted tabs, right inspector, bottom
  * frame timeline, keyboard shortcuts, playback and selection-follow on frame change.
  */
+import { developerMode, DEVELOPER_KEY } from './core/mode.js';
 import { h, clear, debounce, isAbortError, copyText } from './core/util.js';
 import { createStore } from './core/store.js';
 import { startRouter } from './core/router.js';
@@ -265,8 +266,11 @@ async function boot() {
     topbar.append(h('button', { class: 'btn btn-icon', type: 'button', title: 'Add a gadget to this tab (small views on a right-hand rail; Settings > Gadgets)', 'aria-label': 'Add a gadget', 'aria-haspopup': 'menu',
       onclick: (/** @type {Event} */ ev) => { if (gadgets.hasRail()) gadgets.openMenu(/** @type {HTMLElement} */ (ev.currentTarget)); else bus.emit('toast', { message: 'This tab has no gadget rail.' }); } }, '▤+'));
   }
+  const devMark = h('button', { class: 'dev-mark', type: 'button', hidden: !developerMode(), title: 'Developer mode is on (Settings > Appearance)',
+    onclick: () => { Object.assign(ctx.tabState('settings'), { cat: 'appearance', q: '' }); store.set({ tab: 'settings' }); bus.emit('settings-open', 'appearance'); } }, 'Developer');
+  settings.on(DEVELOPER_KEY, () => { devMark.hidden = !developerMode(); });
   topbar.append(
-    ...(single ? [] : [meterBox, updateBtn]), ...(single && client.mode === 'api' ? [h('span', { hidden: true }, modeBadge)] : [modeBadge]), ...(single ? [] : [camDockBtn]), reloadBtn, themeBtn, helpBtn,
+    devMark, ...(single ? [] : [meterBox, updateBtn]), ...(single && client.mode === 'api' ? [h('span', { hidden: true }, modeBadge)] : [modeBadge]), ...(single ? [] : [camDockBtn]), reloadBtn, themeBtn, helpBtn,
     ...(single ? [h('button', { class: 'btn btn-icon', title: 'Settings (again: back)', 'aria-label': 'Settings', onclick: () => store.set({ tab: store.getState().tab === 'settings' ? single : 'settings' }) }, '⚙')] : []),
   );
   const progressBar = new ProgressBar(topbar, { bus, store, before: modeBadge, enabled: () => settings.get('appearance.progress_bar', true) !== false });

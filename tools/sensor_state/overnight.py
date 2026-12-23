@@ -668,7 +668,8 @@ def run_check(n: Night) -> tuple[list[str], list[str]]:
     if not s.evaluator:
         ev = Path(s.reference) / EVALUATE_REL if s.reference else None
         if ev is None or not ev.is_file():
-            bad.append("the reference project (evaluate.py) was not found: set GTDEBUG_REFERENCE_PATH or config/reference_project.local.toml")
+            tried = str(Path(s.reference) / EVALUATE_REL) if s.reference else "no folder is set"
+            bad.append(f"the reference project (evaluate.py) was not found (tried: {tried}): set it in Settings > Paths & variables > Model project")
     for p in (s.data, s.store):
         if p and Path(p).resolve() in (WS, Path(s.reference).resolve() if s.reference else WS):
             bad.append("the store must be its own new folder")
