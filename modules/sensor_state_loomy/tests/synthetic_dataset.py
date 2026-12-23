@@ -113,3 +113,36 @@ def write_dataset(root: Path, recordings: int = 3, frames: int = 8, split: str =
             "ego": pa.array([x["ego"] for x in scene_rows], pa.struct([("speed", pa.float64())])),
             "scene_map": pa.array([x["scene_map"] for x in scene_rows], map_t)}))
     return keys
+
+
+def write_next_version(root: Path, change: dict[str, tuple[float, float]] | None = None, new: str | None = None, split: str = "train") -> None:
+    """Version 2 of the dataset of ``write_dataset`` beside version 1, as a new run of the data pipeline writes it: every catalogue row has new
+    bookkeeping (``creation_timestamp``) and other stored paths, the content is the same. ``change``: recording key -> (x, y) that is added to
+    every label of it. ``new``: key a recording gets instead of its own (one gone, one new)."""
+    usage = root / split
+    old, ds = usage / "dataset" / f"synth_{split}_v1", usage / "dataset" / f"synth_{split}_v2"
+    keys = {r["split_hash"]: dict(r["streams_info"])[LABEL_STREAM]["processor_hash"] for r in pq.read_table(old / f"recording_Rec_{H}" / "part-0.parquet").to_pylist()}
+    moved = {keys[k]: v for k, v in (change or {}).items()}
+    for folder in sorted(old.iterdir()):
+        table = pq.read_table(folder / "part-0.parquet")
+        table = table.append_column("creation_timestamp", pa.array(["written again"] * table.num_rows))
+        if folder.name.startswith("recording_") and new is not None:
+            i = table.column_names.index("split_hash")
+            table = table.set_column(i, "split_hash", pa.array([new, *table.column("split_hash").to_pylist()[1:]]))
+        if folder.name.startswith("sample_LabelSample_"):
+            i = table.column_names.index("annotation")
+            out = []
+            for proc, a in zip(table.column("processor_hash").to_pylist(), table.column("annotation").to_pylist(), strict=True):
+                digest = a["digest"]
+                if proc in moved:
+                    doc = json.loads(usage.joinpath("data_lake", *digest[:4], f"{digest}.json").read_text(encoding="utf-8"))
+                    for b in doc["common_world_annotation_object"]["boxes3d"]:
+                        for axis in (0, 1):
+                            b["iso_vehicle_T_iso_box"]["internal_matrix"][axis][3] += moved[proc][axis]
+                    digest = hashlib.sha256((digest + "moved").encode()).hexdigest()
+                    where = usage.joinpath("data_lake", *digest[:4])
+                    where.mkdir(parents=True, exist_ok=True)
+                    (where / f"{digest}.json").write_text(json.dumps(doc), encoding="utf-8")
+                out.append({**a, "digest": digest, "storage_location": json.dumps({"file_path": f"another/place/{digest}.json"})})
+            table = table.set_column(i, "annotation", pa.array(out, table.schema.field("annotation").type))
+        _delta(ds / folder.name, table)

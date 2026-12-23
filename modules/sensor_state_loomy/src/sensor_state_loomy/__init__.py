@@ -37,6 +37,8 @@ READER = ReaderSpec(
     factory=_factory,
     params=Params,
     plugin_api=PLUGIN_API,
+    place_params=("dataset_name", "lake_dir", "path_map"),
+    version_params=("split", "catalog_name", "catalog_version"),
 )
 
 # Profiles that come with the plug-in (name -> TOML text); sensor_state adds them to its own when it loads this module.

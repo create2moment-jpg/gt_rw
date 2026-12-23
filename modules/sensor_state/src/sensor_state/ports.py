@@ -38,6 +38,10 @@ class DatasetReader(Protocol):
     def fingerprint(self, recording_key: str) -> str:
         """Identifies the content of the recording as this reader sees it: when it changes, the facts are computed again."""
 
+    # Optional: ``content_fingerprint(recording_key) -> str``: all that the facts read of this recording (labels, points, odometry, calibration,
+    # image times, scene, metadata) and nothing else (no creation dates, no paths): the same in every version of the dataset that has the same
+    # recording. Needed for ``ReaderSpec.place_params`` and ``version_params``; without it ``fingerprint`` is used.
+
     # Optional: ``scene_seconds(recording_key) -> SceneSeconds | None``: the facts per second of the scene (allowed fields only,
     # never a position, street or city); None when the dataset has no such stream. Used by the fact group ``frame_scene``.
 
@@ -67,6 +71,12 @@ class ObjectStore(Protocol):
 
     def load(self, fingerprint: str) -> Columns:
         """The rows of a finished object."""
+
+    def old_names(self, note: str) -> Mapping[str, str]:
+        """Name -> older name of the same object, as noted by ``note_old_names`` (empty when there is no note)."""
+
+    def note_old_names(self, note: str, names: Mapping[str, str]) -> None:
+        """Write the note ``note``. Losing one costs only computing again."""
 
 
 class FactStore(ObjectStore, Protocol):

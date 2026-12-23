@@ -1,0 +1,236 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "versions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "dataset",
+          "number",
+          "split",
+          "created_utc",
+          "sequences",
+          "labels",
+          "ids"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "dataset": {
+            "type": "string"
+          },
+          "number": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "split": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_utc": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sequences": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "labels": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "changes": {
+      "type": "object",
+      "required": [
+        "old",
+        "new",
+        "sequences",
+        "labels",
+        "label_kinds",
+        "same_labels",
+        "not_compared",
+        "words"
+      ],
+      "properties": {
+        "old": {
+          "type": "object",
+          "required": [
+            "id",
+            "dataset",
+            "number",
+            "split",
+            "created_utc",
+            "sequences",
+            "labels"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "dataset": {
+              "type": "string"
+            },
+            "number": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "split": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "created_utc": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sequences": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "labels": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        },
+        "new": {
+          "type": "object",
+          "required": [
+            "id",
+            "dataset",
+            "number",
+            "split",
+            "created_utc",
+            "sequences",
+            "labels"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "dataset": {
+              "type": "string"
+            },
+            "number": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "split": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "created_utc": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sequences": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "labels": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        },
+        "sequences": {
+          "type": "object",
+          "required": [
+            "new",
+            "gone",
+            "changed",
+            "same",
+            "not_compared"
+          ],
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "new",
+              "gone",
+              "moved",
+              "class_changed",
+              "renumbered",
+              "slightly",
+              "before",
+              "after"
+            ],
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "label_kinds": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "before",
+              "after",
+              "sequences"
+            ]
+          }
+        },
+        "same_labels": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "not_compared": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "words": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

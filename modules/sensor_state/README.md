@@ -101,7 +101,8 @@ python -m sensor_state ask     --store <store> --question q7 --match-set A --mat
 * The unit of work is one fact group of one recording. Each result is an object file `objects/<fingerprint>.parquet`
   with a small file `objects/<fingerprint>.json` that is written last; the name is a hash of the group, its version and
   settings, the objects it needs, the reader and its settings, and the content of the recording. An object is never
-  rewritten.
+  rewritten. Reader settings that only say where the data is or which version of it (`place_params`, `version_params`
+  of a `ReaderSpec`) are not in the name (DR-39).
 * A build writes a dataset version `datasets/<id>/manifest.json` (the list of objects per group and recording) last,
   then one entry in `catalog/`. Without that entry the build is not visible. A stopped build continues where it
   stopped (finished objects are reused); a second identical build does nothing; one added recording computes only that
@@ -250,6 +251,20 @@ reader and settings, fact group versions and parameters) and names the differenc
 with different content (corrected labels) it is refused unless `--prefer VERSION` is given. `combine(A, B)` equals `combine(B, A)` and has the id of a build of
 all recordings at once. A version used for comparing models never changes: appending makes a new version. `list` shows the number of recordings and `combined_from`
 of each version; `gc` keeps the files of every version; `validate` and `views` work on a combined version.
+
+## A new version of the dataset
+
+Build again with the new version number into the same store: only recordings whose content changed are computed (`recordings_computed`; `taken_over` in the
+result: how many were found through the older version, and how many older versions are not in the data folder any more). Leave the old version of the dataset
+in its place for the first build with the new number, or build once more on the old version before it goes: after that it is not needed.
+
+```
+python -m sensor_state versions --store S                    # the versions that differ in their data
+python -m sensor_state versions --store S --changes          # what changed between the two newest: sequences and labels per class, in words
+python -m sensor_state versions --store S --changes OLD NEW  # between two you name
+```
+
+A label "moved" from 0.1 m, 0.1 m in size or 2 degrees on. Runs are compared only on one dataset version; `match` connects a run with the new labels.
 
 ## Scale (1000 recordings and more)
 

@@ -11,7 +11,7 @@ import pyarrow.fs as pafs
 
 from sensor_state.store.compact import COMPACT_DIR
 from sensor_state.store.location import Location
-from sensor_state.store.manifest import UNIT_DIRS, catalog_ids, check_layout
+from sensor_state.store.manifest import NAMES_DIR, UNIT_DIRS, catalog_ids, check_layout
 
 _OBJECT = re.compile(r"^objects/[^/]+$")
 
@@ -69,6 +69,14 @@ def collect(loc: Location, dry_run: bool, drop_compact: bool = False) -> dict[st
         freed += info.size or 0
         if not dry_run:
             with contextlib.suppress(OSError):
+                loc.fs.delete_file(info.path)
+    for info in loc.fs.get_file_info(pafs.FileSelector(loc.path(NAMES_DIR), allow_not_found=True)):  # notes that lead to nothing any more
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            if any(f"objects/{old}" in stems for old in json.loads(loc.read_bytes(info.path).decode("utf-8")).values()):
+                continue
+            unused.append(f"{NAMES_DIR}/{info.base_name}")
+            freed += info.size or 0
+            if not dry_run:
                 loc.fs.delete_file(info.path)
     return {"dry_run": dry_run, "unused": sorted(unused), "kept_files": kept, "bytes": freed + sum(b for _, b in copies),
             "compact_unused": sorted(f"{COMPACT_DIR}/{n}" for n, _ in copies)}

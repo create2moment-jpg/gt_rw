@@ -16,6 +16,7 @@ from sensor_state.store.formats import get_format
 from sensor_state.store.location import Location
 
 MARKER = "store.json"
+NAMES_DIR = "names"  # notes: new name of an object -> the name it was written with (core/names.py)
 OLD_MANIFEST = "manifest.json"  # the layout of part 1: one file per group
 UNIT_DIRS = {"dataset": "datasets", "run": "runs", "match": "matches", "answer": "answers"}
 _BAD_PATH = re.compile(r"^/|(^|/)\.\.(/|$)|\\|:")
@@ -70,7 +71,8 @@ def _catalog_files(loc: Location, kind: str | None) -> list[tuple[str, str, str]
         m = _CATALOG_FILE.match(info.base_name)
         if m is not None and (kind is None or m["kind"] == kind):
             out.append((m["kind"], m["id"], info.path))
-    return out
+    last = {i: path for k, i, path in out if k == "dataset"}  # a dataset version that was entered again counts once, at its newest entry
+    return [x for x in out if x[0] != "dataset" or last[x[1]] == x[2]]
 
 
 def catalog_ids(loc: Location, kind: str) -> list[str]:

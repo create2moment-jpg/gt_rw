@@ -16,7 +16,7 @@ from sensor_state.core.spec import Columns, FactSpec
 from sensor_state.core.versions import LAYOUT_VERSION
 from sensor_state.store.formats import TableFormat, get_format
 from sensor_state.store.location import Location, open_location
-from sensor_state.store.manifest import MARKER, UNIT_DIRS, append_catalog, catalog_ids, check_layout
+from sensor_state.store.manifest import MARKER, NAMES_DIR, UNIT_DIRS, append_catalog, catalog_ids, check_layout
 
 _ARROW = {"text": pa.string(), "int": pa.int64(), "real": pa.float64(), "bool": pa.bool_()}
 
@@ -104,6 +104,19 @@ class FsStore:
 
     def load(self, fingerprint: str) -> Columns:
         return self.fmt.read(self.loc.fs, self._file(fingerprint)).to_pydict()
+
+    def old_names(self, note: str) -> dict[str, str]:
+        path = self.loc.path(NAMES_DIR, f"{note}.json")
+        try:
+            if not self.loc.is_file(path):
+                return {}
+            doc = json.loads(self.loc.read_bytes(path).decode("utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return {k: v for k, v in doc.items() if isinstance(v, str)} if isinstance(doc, dict) else {}
+
+    def note_old_names(self, note: str, names: Mapping[str, str]) -> None:
+        self.loc.put_small(self.loc.path(NAMES_DIR, f"{note}.json"), json.dumps(dict(names), sort_keys=True).encode("utf-8"))
 
     # -- units and catalog -------------------------------------------------------------------------------------
     def catalog_has(self, kind: str, unit_id: str) -> bool:

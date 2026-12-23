@@ -62,7 +62,8 @@ def test_local_small_files_go_through_a_temporary_file_and_one_rename(tmp_path, 
 
     monkeypatch.setattr(os, "replace", spy)
     build(tmp_path / "s")
-    assert calls and all(a.endswith(".partial") and b == a[: -len(".partial")] for a, b in calls)
+    assert calls and all(a.endswith(".partial") and a.startswith(b + ".") for a, b in calls)
+    assert len({a for a, _ in calls}) == len(calls)  # a name of its own each time: two processes never share one
     assert {Path(b).parent.name for _, b in calls} >= {"objects", "catalog", "s"}  # objects, catalog entry, store.json
     assert any(Path(b).name == "manifest.json" for _, b in calls)
     assert not list((tmp_path / "s").rglob("*.partial"))

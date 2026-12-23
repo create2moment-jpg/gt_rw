@@ -77,8 +77,7 @@ def _union(ms: Sequence[tuple[str, Mapping[str, Any]]], prefer: str | None
                 recs.setdefault(rec, {})[vid] = f
         chosen[g] = {}
         for rec, by_version in sorted(recs.items()):
-            fps = {f["fp"] for f in by_version.values()}
-            if len(fps) == 1:
+            if len({f["fp"] for f in by_version.values()}) == 1 or len({f["sha256"] for f in by_version.values()}) == 1:  # or one content under an old and a new name
                 vid = min(by_version)  # the same content in all of them: the first id, so the order never matters
                 chosen[g][rec] = (vid, by_version[vid])
             elif prefer in by_version:

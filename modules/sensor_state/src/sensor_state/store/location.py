@@ -6,9 +6,11 @@ a credential. Other schemes (or special set-ups) can be added with :func:`regist
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import re
+import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -61,9 +63,14 @@ class Location:
         parent = path.rsplit("/", 1)[0]
         self.fs.create_dir(parent, recursive=True)
         if self.is_local:
-            tmp = path + ".partial"
-            self.write_bytes(tmp, data)
-            os.replace(tmp, path)
+            tmp = f"{path}.{secrets.token_hex(4)}.partial"  # a name of its own: another process may write the same file now
+            try:
+                self.write_bytes(tmp, data)
+                os.replace(tmp, path)
+            except OSError:
+                with contextlib.suppress(OSError):
+                    os.remove(tmp)
+                raise
         else:
             self.write_bytes(path, data)
 

@@ -5,6 +5,7 @@ Every command is a plain function that returns a ``Result``; the command line on
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import difflib
 import functools
@@ -23,7 +24,7 @@ import pyarrow
 
 from sensor_state import __version__, config, facts, readers
 from sensor_state import plugins as plugin_api
-from sensor_state.core import choose, engine, keys, planner, spine
+from sensor_state.core import choose, engine, keys, names, planner, spine
 from sensor_state.core.engine import RecordingResult
 from sensor_state.core.errors import (
     EXIT_PROBLEMS,
@@ -43,6 +44,7 @@ from sensor_state.runtime import resources
 from sensor_state.runtime.pool import Failure, WorkerPool
 from sensor_state.store import (
     DIALECTS,
+    append_catalog,
     collect,
     compact_version,
     complete_files,
@@ -60,10 +62,11 @@ from sensor_state.store import (
 from sensor_state.store import catalog_entries as _catalog
 from sensor_state.store.combine import combine as _combine
 from sensor_state.store.validate import validate_store
+from sensor_state.store.versions import changes, list_versions, render_versions
 
 Progress = Callable[[dict[str, Any]], None]
 COMMANDS = ("add-run", "ask", "capabilities", "build", "combine", "compact", "config", "doctor", "export", "gc", "list", "match", "metrics", "report", "schema", "sets", "trial",
-            "validate", "views", "weakspots", "why")
+            "validate", "versions", "views", "weakspots", "why")
 
 
 def _guard(command: str) -> Callable[[Callable[..., Result]], Callable[..., Result]]:
@@ -162,6 +165,10 @@ class _Setup:
     base: dict[str, Any]
     store: FactStore
     eff: config.Effective
+    name_base: dict[str, Any]  # ``base`` without the reader settings that change no fact: what the results are named with
+    old_bases: list[dict[str, Any]]  # the settings in older names of the same data
+    reader_spec: ReaderSpec | None = None
+    data: str | None = None
 
 
 def _setup(*, out: str | None, reader: str | DatasetReader | None, data: str | None, profile: str | None,
@@ -188,7 +195,79 @@ def _setup(*, out: str | None, reader: str | DatasetReader | None, data: str | N
         "label_set": info.label_set,
         "frame_clock": info.frame_clock,
     }
-    return _Setup(rd, reader_name, reader_params, info, ordered, params, base, store, eff)
+    spec = r.get(reader_name) if reader_params is not None else None
+    name_base = names.name_base(base, (*spec.place_params, *spec.version_params) if spec is not None else ())
+    return _Setup(rd, reader_name, reader_params, info, ordered, params, base, store, eff, name_base, [base] if name_base != base else [], spec, data)
+
+
+OLD_VERSIONS = 20  # dataset versions of the store that are looked at for results to take over, newest first
+
+
+def _older_bases(s: _Setup) -> dict[str, tuple[dict[str, Any], list[dict[str, Any]]]]:
+    """The build settings of the store's dataset versions whose results may still hold, by the version of the dataset they were made from:
+    key -> (its ``version_params``, the settings). Nothing for a reader without versions."""
+    loc = getattr(s.store, "loc", None)
+    out: dict[str, tuple[dict[str, Any], list[dict[str, Any]]]] = {}
+    if s.reader_spec is None or not s.old_bases or loc is None or not loc.exists(loc.root):
+        return out
+    left_out = (*s.reader_spec.place_params, *s.reader_spec.version_params)
+    seen = {json.dumps(s.base, sort_keys=True, default=str)}
+    for e in reversed(_catalog(loc, "dataset")[-OLD_VERSIONS:]):
+        try:
+            base = (read_unit(loc, "dataset", e["id"]) or ("", {}))[1].get("base") or {}
+        except SensorStateError:
+            continue  # a damaged description of an old version must not stop a build
+        text = json.dumps(base, sort_keys=True, default=str)
+        if text in seen or not isinstance(base.get("reader_params"), dict) or names.name_base(base, left_out) != s.name_base:
+            continue  # the same settings, or facts made in another way
+        seen.add(text)
+        version = {p: base["reader_params"].get(p) for p in s.reader_spec.version_params}
+        out.setdefault(json.dumps(version, sort_keys=True), (version, []))[1].append(base)
+    return out
+
+
+def _take_over(s: _Setup, infos: Sequence[Any], keep: bool, progress: Progress | None = None) -> tuple[dict[str, set[str]], dict[str, int]]:
+    """Look for results of other versions of the dataset that still hold (``names.find``) and, with ``keep``, note them so that the workers find
+    them. (recording -> groups that need no computing; sequences taken over and versions that are not in the data folder any more). One older
+    version is open at a time, and only while recordings miss something."""
+    sources = _older_bases(s)
+    have: dict[str, set[str]] = {}
+    taken: set[str] = set()
+    lost = 0
+    if not sources:
+        return have, {}
+    if progress:
+        progress({"event": "search", "older_versions": len(sources), "of": len(infos)})
+
+    def look(keys_: Sequence[str], older: Sequence[names.Older]) -> list[str]:
+        left = []
+        for key in keys_:
+            try:
+                _, found, n = names.find(s.store, s.ordered, s.params, s.name_base, s.reader, key, old_bases=s.old_bases, older=older, keep=keep)
+            except Exception:
+                continue  # the build meets the same trouble and reports it
+            have.setdefault(key, set()).update(found)
+            if n and older:
+                taken.add(key)
+            if len(have[key]) < len(s.ordered):
+                left.append(key)
+        return left
+
+    left = look([i.recording_key for i in infos], ())
+    now = json.dumps({p: getattr(s.reader_params, p) for p in s.reader_spec.version_params}, sort_keys=True) if s.reader_spec else ""
+    for key, (version, bases) in sources.items():
+        if not left:
+            break
+        rd: DatasetReader | None = s.reader if key == now else None
+        if rd is None and s.reader_spec is not None:
+            with contextlib.suppress(Exception):  # where the data is: as now; which version: as it was then
+                rd = s.reader_spec.factory(s.data or "", dataclasses.replace(s.reader_params, **version), s.eff.section("link"))
+        if rd is None:
+            lost += 1
+            continue
+        left = look(left, [(rd, b) for b in bases])
+        del rd  # its tables are released before the next one is opened
+    return have, {"sequences": len(taken), "versions_not_found": lost} if taken or lost else {}
 
 
 _WORKER: dict[str, Any] = {}
@@ -201,7 +280,7 @@ def _work(args: dict[str, Any], recording_key: str) -> RecordingResult:
         s = _setup(**args, fact_specs=None, reader_specs=None)
         _WORKER.update(key=key, setup=s, infos={i.recording_key: i for i in s.reader.recordings()})
     s = _WORKER["setup"]
-    return engine.process_recording(s.reader, s.dataset, _WORKER["infos"][recording_key], s.ordered, s.params, s.base, s.store)
+    return engine.process_recording(s.reader, s.dataset, _WORKER["infos"][recording_key], s.ordered, s.params, s.name_base, s.store, s.old_bases)
 
 
 def _group_entry(spec: FactSpec, params: Any, results: Sequence[RecordingResult]) -> dict[str, Any]:
@@ -309,12 +388,13 @@ def _build(
         infos, not_found = choose.from_file(infos, choose.parse_keys(_read_keys_file(recordings_file)))
     if limit_recordings is not None:
         infos = choose.limit(infos, limit_recordings, getattr(s.reader, "metadata", None))
-    names = [x.name for x in s.ordered]
+    groups = [x.name for x in s.ordered]
     if dry_run:
         return _plan(s, infos)
     bs = s.eff.section("build")
     workers = resources.auto_workers() if bs.workers == 0 else max(1, bs.workers)
     t0 = time.perf_counter()
+    taken_over = _take_over(s, infos, True, progress)[1]
     results: dict[str, RecordingResult] = {}
     peak_worker_mb = None
     if workers > 1 or bs.isolate:
@@ -322,10 +402,8 @@ def _build(
             raise UsageError("build.workers > 1 (and build.isolate) need a reader chosen by name (--reader) and the installed fact groups")
         args = {"out": out, "reader": reader, "data": data, "profile": profile, "config_file": config_file,
                 "overrides": list(overrides), "plugins": list(plugins)}
-        names_ = [x.name for x in s.ordered]
-
         def done(key: str, value: RecordingResult | None, failure: Failure | None) -> None:
-            res = value if failure is None and value is not None else _lost(key, names_, failure)
+            res = value if failure is None and value is not None else _lost(key, groups, failure)
             results[key] = res
             _progress(progress, len(results), len(infos), res)
 
@@ -334,7 +412,7 @@ def _build(
         peak_worker_mb = pool.peak_mb or None
     else:
         for i, info in enumerate(infos):
-            results[info.recording_key] = engine.process_recording(s.reader, s.dataset, info, s.ordered, s.params, s.base, s.store)
+            results[info.recording_key] = engine.process_recording(s.reader, s.dataset, info, s.ordered, s.params, s.name_base, s.store, s.old_bases)
             _progress(progress, i + 1, len(infos), results[info.recording_key])
     ordered_results = [results[i.recording_key] for i in infos]
     files = {x.name: _group_entry(x, s.params[x.name], ordered_results) for x in s.ordered}
@@ -346,7 +424,7 @@ def _build(
     listing = sorted((g, rec, e["fp"]) for g, ent in files.items() for rec, e in ent["recordings"].items())
     version_id = keys.fingerprint(json.dumps([listing, [[g, e["failed_recordings"]] for g, e in sorted(files.items())],
                                               s.dataset.name, s.base], sort_keys=True, default=str))
-    recomputed = [n for n in names if any(n in r.computed for r in ordered_results)]
+    recomputed = [n for n in groups if any(n in r.computed for r in ordered_results)]
     seconds: dict[str, float] = {}
     for r in ordered_results:
         for k, v in r.seconds.items():
@@ -354,8 +432,9 @@ def _build(
     frames = sum(r.frames for r in ordered_results)
     shown = s.store.describe()
     if not recomputed and not problems and s.store.catalog_has("dataset", version_id):
+        again = _make_newest(s, version_id, {i.recording_key for i in infos})
         return Result("build", 0, {"status": "nothing_to_do", "dataset_version": version_id, "recomputed": [],
-                                   "reused": names, "store": shown}, [])
+                                   "reused": groups, "store": shown, **({"made_newest": True} if again else {})}, [])
     eff = s.eff
     manifest = {
         "layout_version": LAYOUT_VERSION,
@@ -385,16 +464,19 @@ def _build(
         "status": "built",
         "dataset_version": version_id,
         "recomputed": recomputed,
-        "reused": [n for n in names if n not in recomputed],
+        "reused": [n for n in groups if n not in recomputed],
         "recordings": len(infos),
+        "recordings_computed": sum(bool(r.computed) for r in ordered_results),
         "frames": frames,
-        "rows": {n: files[n]["rows"] for n in names},
+        "rows": {n: files[n]["rows"] for n in groups},
         "seconds": {k: round(v, 3) for k, v in sorted(seconds.items())},
         "wall_seconds": round(wall, 3),
         "workers": workers,
         "config_hash": eff.hash(),
         "store": shown,
     }
+    if taken_over:
+        result["taken_over"] = taken_over
     if part is not None:
         result["shard"] = {"index": part[0], "of": part[1]}
     if limit_recordings is not None or recordings_file:
@@ -404,6 +486,21 @@ def _build(
     if frames:
         result["seconds_per_frame"] = round(wall / frames, 4)
     return Result("build", EXIT_PROBLEMS if problems else 0, result, problems)
+
+
+def _make_newest(s: _Setup, version_id: str, recordings: set[str]) -> bool:
+    """When the newest dataset version is an incomplete build of the same recordings with the same settings, the complete one gets a new catalog
+    entry, so that it is the newest again. Nothing else is written."""
+    loc = getattr(s.store, "loc", None)
+    unit = read_unit(loc, "dataset") if loc is not None else None
+    if loc is None or unit is None or unit[0] == version_id or unit[1].get("base") != s.base:
+        return False
+    groups = list(unit[1]["files"].values())
+    if all(g["complete"] for g in groups) or {r for g in groups for r in (*g["recordings"], *g["failed_recordings"])} != recordings:
+        return False
+    entry = next(e for e in _catalog(loc, "dataset") if e["id"] == version_id)
+    append_catalog(loc, "dataset", version_id, {k: v for k, v in entry.items() if k not in ("kind", "id", "created_utc")})
+    return True
 
 
 def _read_keys_file(path: str) -> str:
@@ -434,9 +531,10 @@ def _plan(s: _Setup, infos: Sequence[Any]) -> Result:
     counts = {"recording": 0, "frame": 0, "object": 0, "track": 0}
     unreadable = 0
     rows: dict[str, int] = {}
+    have, _ = _take_over(s, infos, False)
     for info in infos:
-        fps = planner.fingerprints(s.ordered, s.params, s.base, info.recording_key, s.reader.fingerprint(info.recording_key))
-        missing = [x for x in s.ordered if s.store.object_info(fps[x.name]) is None]
+        found = names.find(s.store, s.ordered, s.params, s.name_base, s.reader, info.recording_key, old_bases=s.old_bases, keep=False)[1]
+        missing = [x for x in s.ordered if x.name not in found and x.name not in have.get(info.recording_key, ())]
         counts["recording"] = 1
         if missing:
             try:
@@ -652,6 +750,22 @@ def list_contents(
 def contents_text(contents: Mapping[str, Any]) -> str:
     """``contents`` of `list` as the text of ``README.txt``."""
     return describe.render_text(dict(contents)).rstrip()
+
+
+@_guard("versions")
+def versions(*, store: str, compare: Sequence[str] | None = None) -> Result:
+    """The dataset versions of a store that differ in their data, newest first. ``compare``: what changed
+    between two of them (ids or their first characters, the older one first; empty: the two newest that differ)."""
+    loc = open_existing(store)
+    if compare is None:
+        return Result("versions", 0, {"versions": list_versions(loc)}, [])
+    if len(compare) not in (0, 2):
+        raise UsageError("--changes needs two versions, the older one first (or none: the two newest that differ)")
+    return Result("versions", 0, {"changes": changes(loc, *compare)}, [])
+
+
+def versions_text(result: Mapping[str, Any]) -> str:
+    return render_versions(result)
 
 
 def _version_line(loc: Any, e: Mapping[str, Any]) -> dict[str, Any]:

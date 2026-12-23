@@ -18,7 +18,8 @@ enabled = ["sensor_state_loomy"]
 
 The reader settings are `[reader.loomy]` `split`, `label_stream`, `task` and `dataset_name` (see `config`); the reader
 reports its `label_set` (label stream and processor version), `frame_clock` (the label stream: frames are the label times)
-and a content `fingerprint` per recording, so a corrected label table recomputes only the recordings it changed. The
+and a content `fingerprint` per recording, so a corrected label table recomputes only the recordings it changed. `content_fingerprint` is the same without the
+bookkeeping of the catalogue, so another `catalog_version`, `split`, name or folder recomputes only what differs. The
 package declares `PLUGIN_API = (1, 1)`.
 
 The package exposes `READER` (a `ReaderSpec`) and `PROFILES` (profile name -> TOML text). It imports only

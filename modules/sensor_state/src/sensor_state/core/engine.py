@@ -14,7 +14,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from sensor_state.core import planner
+from sensor_state.core import names
 from sensor_state.core.context import Context
 from sensor_state.core.errors import DuplicateKeyError, Problem
 from sensor_state.core.levels import get_level
@@ -156,19 +156,20 @@ def process_recording(
     params: Mapping[str, Any],
     base: Mapping[str, Any],
     store: ObjectStore,
+    old_bases: Sequence[Mapping[str, Any]] = (),
 ) -> RecordingResult:
+    """``base``: the settings in the names; ``old_bases``: the ones in older names of the same data (``core/names.py``)."""
     key = info.recording_key
     where = f"recording {key[:12]}"
     res = RecordingResult(key)
     try:
-        fps = planner.fingerprints(ordered, params, base, key, reader.fingerprint(key))
+        fps, found, _ = names.find(store, ordered, params, base, reader, key, old_bases=old_bases)
     except Exception as exc:
         res.problems.append(Problem("LOAD_FAILED", where, safe_error(exc)))
         res.skipped, res.failed = True, [s.name for s in ordered]
         return res
-    found = {s.name: store.object_info(fps[s.name]) for s in ordered}
-    res.files = {n: i for n, i in found.items() if i is not None}
-    todo = [s for s in ordered if found[s.name] is None]
+    res.files = dict(found)
+    todo = [s for s in ordered if s.name not in found]
     if not todo:
         return res
     t0 = time.perf_counter()
@@ -188,7 +189,7 @@ def process_recording(
     failed: set[str] = set()
 
     def load(name: str) -> Columns:
-        return mem[name] if name in mem else store.load(fps[name])
+        return mem[name] if name in mem else store.load(res.files[name]["fp"])
 
     for spec in todo:
         needed = [*spec.needs, *([spines[spec.level]] if spec.level in spines and not spec.spine else [])]

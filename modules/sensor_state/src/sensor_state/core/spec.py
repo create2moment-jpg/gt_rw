@@ -77,3 +77,7 @@ class ReaderSpec:
     params: type = NoParams
     plugin_api: tuple[int, int] = (1, 1)
     meta: Mapping[str, str] = field(default_factory=dict)
+    # Settings that change no fact, so they are not part of the name of a result (core/names.py). Only for a reader whose
+    # ``content_fingerprint`` covers everything the facts read.
+    place_params: tuple[str, ...] = ()  # where the data is, or what it is called
+    version_params: tuple[str, ...] = ()  # which version or part of the data is read

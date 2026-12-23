@@ -127,6 +127,14 @@ class _Recording:
     lidar_origin: tuple[float, float, float] | None
 
 
+def _file(sample: dict[str, Any] | None, field: str) -> tuple[Any, ...] | None:
+    """Time and content of the file of a sample: its digest; without one everything the catalogue says about the file."""
+    if sample is None:
+        return None
+    datum = sample[field]
+    return int(sample["timestamp"]), datum.get("data_type"), datum.get("digest") or json.dumps(datum, sort_keys=True, default=str)
+
+
 def _nearest(times: np.ndarray, t: int, window_ns: int) -> int | None:
     """Index of the sample nearest to t within the window; on a tie the earlier one."""
     if times.size == 0:
@@ -213,13 +221,38 @@ class LoomyReader:
                 digest.update(b"scene-unreadable")
         return digest.hexdigest()[:32]
 
+    def content_fingerprint(self, recording_key: str) -> str:
+        """What the facts read of the recording and nothing else: the records this reader returns, and for labels and point clouds the
+        digest of the file. Unlike ``fingerprint`` it has no bookkeeping of the catalogue (creation date, commit, partition, stored
+        path), which is new for every recording when a dataset version is written again; and it has the lidar position and the image times."""
+        rec = self._load(recording_key)
+        info, meta = self._info(rec.row), self.metadata(recording_key)
+        digest = hashlib.sha256(repr((info.label_kind, info.radar_generation, rec.lidar_origin)).encode())
+        digest.update(json.dumps([dict(meta.fields), dict(meta.extra)], sort_keys=True, default=str).encode())
+        for name, cam in sorted(self.calibration(recording_key).cameras.items()):
+            digest.update(repr((name, cam.image_size_px, cam.focal_px, cam.principal_px, cam.rotation.tolist(),
+                                cam.translation.tolist(), cam.model, cam.cut_angle_rad)).encode())
+        for f in rec.frames:
+            sample = f.samples["ego"]
+            ego = self._ego(sample)
+            digest.update(repr((f.time_ns, f.labelled, _file(f.label, "annotation"), f.camera and int(f.camera["timestamp"]),
+                                _file(f.samples["radar"], "point_cloud"), _file(f.samples["lidar"], "point_cloud"),
+                                sample and ego and (int(sample["timestamp"]), ego.speed_m_s, ego.accel_m_s2, ego.yaw_rate_deg_s,
+                                         ego.rotation.tolist(), ego.translation.tolist()))).encode())
+        for read in (self.scene_seconds, self.camera_offsets):
+            try:
+                digest.update(repr(read(recording_key)).encode())
+            except Exception:  # the build reports it; the fingerprint must not stop the recording
+                digest.update(b"unreadable")
+        return digest.hexdigest()[:32]
+
     def recordings(self) -> list[RecordingInfo]:
-        out = []
-        for r in self._rows:
-            kind = next((iv.get("task_info") for iv in r.get("intervals") or [] if iv.get("task") == self._task), None)
-            gen = next((g for g, s in RADAR_STREAMS if s in (r.get("streams_info") or {})), None)
-            out.append(RecordingInfo(r["split_hash"], kind, gen))
-        return out
+        return [self._info(r) for r in self._rows]
+
+    def _info(self, r: dict[str, Any]) -> RecordingInfo:
+        kind = next((iv.get("task_info") for iv in r.get("intervals") or [] if iv.get("task") == self._task), None)
+        gen = next((g for g, s in RADAR_STREAMS if s in (r.get("streams_info") or {})), None)
+        return RecordingInfo(r["split_hash"], kind, gen)
 
     def _labelled(self, row: dict[str, Any]) -> bool:
         return self._label_stream in (row.get("streams_info") or {})

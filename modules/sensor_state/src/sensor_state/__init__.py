@@ -26,6 +26,7 @@ from sensor_state.app import (
     sensor_sets,
     show_config,
     validate,
+    versions,
     views,
 )
 from sensor_state.core.errors import Problem, Result
@@ -60,5 +61,6 @@ __all__ = [
     "sensor_sets",
     "show_config",
     "validate",
+    "versions",
     "views",
 ]

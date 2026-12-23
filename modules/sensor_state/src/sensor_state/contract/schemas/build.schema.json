@@ -76,6 +76,28 @@
     },
     "peak_worker_mb": {
       "type": "number"
+    },
+    "recordings_computed": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "taken_over": {
+      "type": "object",
+      "required": [
+        "sequences",
+        "versions_not_found"
+      ],
+      "properties": {
+        "sequences": {
+          "type": "integer"
+        },
+        "versions_not_found": {
+          "type": "integer"
+        }
+      }
+    },
+    "made_newest": {
+      "type": "boolean"
     }
   },
   "required": [

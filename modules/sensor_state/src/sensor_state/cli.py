@@ -264,6 +264,12 @@ def parser() -> argparse.ArgumentParser:
     ls.add_argument("--item", metavar="ID", help="with --store: only this one (scene facts, import or matching), by its id or the first characters of it")
     ls.add_argument("--readme", action="store_true", help="with --store: also write README.txt at the top of the store (a README of your own is kept)")
 
+    vs = sub.add_parser("versions", help="the dataset versions of a store that differ in their data, and what changed between two of them")
+    _common(vs)
+    vs.add_argument("--store", required=True)
+    vs.add_argument("--changes", nargs="*", metavar="VERSION", help="what changed between two versions, the older one first (ids or their first characters; "
+                    "none named: the two newest that differ)")
+
     s = sub.add_parser("schema", help="tables and columns with units and meaning")
     _common(s)
     s.add_argument("--table")
@@ -312,7 +318,12 @@ def _dispatch(a: argparse.Namespace) -> Result:
         return app.export(store=a.store, out=a.out, run=a.run, distance=a.distance, filters_dirs=a.filters_dirs, version=a.version,
                           sensor_set=a.sensor_set)
     if a.command == "build":
-        progress = (lambda e: print(json.dumps(e), file=sys.stderr, flush=True)) if a.progress else None
+        def progress(e: dict[str, Any]) -> None:
+            if a.progress:
+                print(json.dumps(e), file=sys.stderr, flush=True)
+            elif e["event"] == "search":
+                print(f"looking for finished results of {e['older_versions']} older dataset version(s) or folder(s), {e['of']} recordings ...", file=sys.stderr, flush=True)
+
         return app.build(out=a.out, reader=a.reader, data=a.data, progress=progress, dry_run=a.dry_run, append=a.append, shard=a.shard,
                          limit_recordings=a.limit_recordings, recordings_file=a.recordings_file, **cfg)
     if a.command == "combine":
@@ -353,6 +364,8 @@ def _dispatch(a: argparse.Namespace) -> Result:
                         set_name=getattr(a, "set_name", None), from_name=getattr(a, "from_name", None), new_name=getattr(a, "new_name", None))
     if a.command == "list":
         return app.list_contents(store=a.store, version=a.version, item=a.item, readme=a.readme, plugins=a.plugins)
+    if a.command == "versions":
+        return app.versions(store=a.store, compare=a.changes)
     if a.command == "schema":
         return app.schema(table=a.table, plugins=a.plugins)
     if a.command == "validate":
@@ -412,6 +425,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         r = res.result
         missing = ", ".join(p.where for p in res.problems) or "none"
         print(f"report: {'written ' + r['file'] if r['file'] else 'made, not written'} ({r['bytes'] / 1000:.0f} kB); sections missing: {missing}")
+    elif res.command == "versions" and res.result:
+        print(app.versions_text(res.result))
     elif res.command == "sets" and res.result:
         from sensor_state.sets.text import render_sets
 
