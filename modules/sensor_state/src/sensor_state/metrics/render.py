@@ -13,6 +13,9 @@ def _n(v: Any, digits: int = 3) -> str:
     return "n/a" if v is None else (f"{v:.{digits}f}" if isinstance(v, float) else str(v))
 
 
+number = _n  # the same rounding for other texts of the same numbers (report)
+
+
 def _range(m: Mapping[str, Any]) -> str:
     if m.get("value") is None and m.get("low") is None:
         return ""

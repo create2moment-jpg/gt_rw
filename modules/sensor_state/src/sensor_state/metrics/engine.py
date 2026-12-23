@@ -10,7 +10,8 @@ support, cut at the higher of their two lowest stored scores, at the same score 
 from __future__ import annotations
 
 import threading
-from collections.abc import Mapping, Sequence
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,7 @@ import numpy as np
 from sensor_state.core.errors import UsageError
 from sensor_state.metrics import numbers as nb
 from sensor_state.metrics import selection as sel
-from sensor_state.metrics.rows import Run, has_match_set, open_facts, open_run, outside_shared, pick_set
+from sensor_state.metrics.rows import Run, band_names, has_match_set, open_facts, open_run, outside_shared, pick_set
 from sensor_state.questions import ask, stats
 from sensor_state.sets import describe
 from sensor_state.store import catalog_entries, open_existing
@@ -99,6 +100,15 @@ def _keep(rows: nb.Rows, frames: set[str] | None) -> nb.Rows:
     return rows.take(np.isin(rows.frame_key.astype(str), np.array(sorted(frames), dtype=str)))
 
 
+def operating_point(run: Run, distance: float, cut: float, *, score: float | None = None, any_class: bool = False) -> dict[str, Any]:
+    """The match distance and the score limits that decide what counts. ``cut``: boxes under it do not count (the highest of the lowest stored scores)."""
+    default, by_class = run.limit_spec()
+    return {
+        "score_limit": score if score is not None else max(default, cut), "score_given": score is not None,
+        "score_by_class": {} if score is not None else {k: max(v, cut) for k, v in by_class.items()},
+        "distance_m": distance, "any_class": any_class, "rule": run.rule_for(distance, any_class), "lowest_stored_score": run.lowest_stored, "cut_score": cut}
+
+
 # ----------------------------------------------------------------------------------------------------------------- an answer
 def _block(rows: nb.Rows, limit: np.ndarray | float | None, box_defined: bool, frames: int | None, n_rec: int, args: Mapping[str, Any]) -> dict[str, Any]:
     c = nb.count(rows, limit, box_defined=box_defined)
@@ -108,24 +118,32 @@ def _block(rows: nb.Rows, limit: np.ndarray | float | None, box_defined: bool, f
         "counts": {**c.as_dict(), "recordings": int(np.unique(rows.recording[inside]).size)},
         "recall": r["recall"], "precision": r["precision"], "f1": r["f1"], "false_boxes": nb.false_boxes(c, frames),
         "edge": c.edge(), "unknown": {"labels": c.hu + c.mu, "false_boxes": c.fu if box_defined else None},
-        "interval": nb.intervals(nb.per_recording(rows, limit, n_rec, box_defined=box_defined), draws=args["draws"], seed=args["seed"]),
+        "interval": _intervals(rows, limit, box_defined, n_rec, args),
     }
 
 
-def _groups(rows: nb.Rows, box_defined: bool) -> list[dict[str, Any]]:
+def _intervals(rows: nb.Rows, limit: np.ndarray | float | None, box_defined: bool, n_rec: int, args: Mapping[str, Any]) -> dict[str, Any]:
+    return nb.intervals(nb.per_recording(rows, limit, n_rec, box_defined=box_defined), draws=args["draws"], seed=args["seed"])
+
+
+def _groups(rows: nb.Rows, box_defined: bool, interval: Callable[[nb.Rows], dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """The counts of each group; ``interval``: also its interval, the same as in the answer for that group alone."""
     out = []
     for g in sorted({str(x) for x in rows.group.tolist()}):
         part = rows.take(rows.group == g)
         c = nb.count(part, None, box_defined=box_defined)
         r = nb.ratios(c)
         out.append({"group": g, "labels": c.labels, "tp": c.tp, "fn": c.fn, "fp": c.fp if box_defined else None,
-                    "recall": r["recall"]["value"], "precision": r["precision"]["value"], "f1": r["f1"]["value"]})
+                    "recall": r["recall"]["value"], "precision": r["precision"]["value"], "f1": r["f1"]["value"],
+                    **({} if interval is None else {"interval": interval(part)})})
     return sorted(out, key=lambda x: (-x["labels"], x["group"]))
 
 
-def _ap_block(store: str, run: Run, per_distance: Mapping[float, nb.Rows], *, any_class: bool, uses_path: bool) -> dict[str, Any]:
+def _ap_block(store: str, run: Run, per_distance: Mapping[float, nb.Rows], *, any_class: bool, uses_path: bool, with_ap: bool = True) -> dict[str, Any]:
     low = run.lowest_stored
     base: dict[str, Any] = {"available": False, "reason": "", "scores_from": low, "hint": ""}
+    if not with_ap:
+        return {**base, "reason": "AP was not asked for"}
     if any_class:
         return {**base, "reason": "AP is not given with --any-class: a box of another class would count as found"}
     if not run.box_defined:
@@ -167,14 +185,16 @@ def _answers(store: str, run: Run, per_distance: Mapping[float, nb.Rows], recs: 
         block = _block(rows, None, run.box_defined, frames, len(recs), args)
         block.update({"run": run.index, "label_kind": kind, "rule": run.rule_for(args["distance"], args["any_class"]), "errors": nb.errors(rows),
                       "why_missed": {**nb.why_missed(rows), **({"class": None} if args["any_class"] else {})},
-                      "ap": _ap_block(store, run, km, any_class=args["any_class"], uses_path=uses_path)})
+                      "ap": _ap_block(store, run, km, any_class=args["any_class"], uses_path=uses_path, with_ap=args["with_ap"])})
         if args["by"]:
-            block["by"] = _groups(rows, run.box_defined)
+            block["by"] = _groups(rows, run.box_defined, (lambda part: _intervals(part, None, run.box_defined, len(recs), args)) if args["detail"] else None)
             if args["by"] != "distance" and args["by"] not in run.views.columns["box_v"]:
                 _msg(messages, "note", f"--by {args['by']}: boxes have no {args['by']}, so precision, F1 and false boxes are not given per group")
                 for g in block["by"]:
                     g["fp"] = g["precision"] = g["f1"] = None
             block["ap"]["parts_add_up"] = False
+        if args["detail"]:
+            block["by_distance"] = _groups(rows.replace(group=band_names(rows.distance, args["bands"])), run.box_defined)
         if block["counts"]["labels"] == 0 and block["unknown"]["labels"] == 0:
             block["empty_reason"] = _empty_reason(scene_status)
         out.append(block)
@@ -271,15 +291,22 @@ def _compare_kind(runs: Sequence[Run], mains: Sequence[nb.Rows], pers: Sequence[
     equal_note = "" if reached else (f"B has no more false boxes than A at its lowest stored score ({cut:g}); the limit needed lies below "
                                      "what B stored, so this row uses the lowest one")
     defs = (("same_limit", "same score limit", ra.limit, rb.limit, ""), ("equal_false_boxes", "equal false boxes", ra.limit, t, equal_note))
-    rows_out = []
-    for name, title, la, lb, note in defs:
+
+    def row(name: str, title: str, ra: nb.Rows, rb: nb.Rows, la: Any, lb: Any, note: str) -> dict[str, Any]:
         ma, mb = _row_metrics(ra, la, box_defined, frames_a), _row_metrics(rb, lb, box_defined, frames_b)
-        rows_out.append({
+        return {
             "name": name, "title": title, "note": note, "a_limit": float(np.min(la)) if np.size(la) else None,
             "b_limit": float(np.min(lb)) if np.size(lb) else None, "a": ma, "b": mb,
             "difference": {k: _diff(ma[k], mb[k], k) for k in ("recall", "precision", "f1", "fp", "fp_per_100_frames")},
             "interval": nb.paired_intervals(nb.per_recording(ra, la, n_rec, box_defined=box_defined), nb.per_recording(rb, lb, n_rec, box_defined=box_defined),
-                                            draws=args["draws"], seed=args["seed"])})
+                                            draws=args["draws"], seed=args["seed"])}
+
+    rows_out = [row(name, title, ra, rb, la, lb, note) for name, title, la, lb, note in defs]
+    by: list[dict[str, Any]] = []
+    if args["detail"] and args["by"]:
+        for g in sorted({str(x) for r in (ra, rb) for x in r.group.tolist()}):
+            pa, pb = ra.take(ra.group == g), rb.take(rb.group == g)
+            by.append({"group": g, **row("same_limit", "same score limit", pa, pb, pa.limit, pb.limit, "")})
     hit_a = set(ra.object_key[nb.hits(ra) & (ra.label_in == nb.IN)].tolist())
     hit_b = set(rb.object_key[nb.hits(rb) & (rb.label_in == nb.IN)].tolist())
     both = hit_a & hit_b
@@ -299,7 +326,7 @@ def _compare_kind(runs: Sequence[Run], mains: Sequence[nb.Rows], pers: Sequence[
               "hint": next((b["hint"] for _, b in bad if b.get("hint")), "")}
     return {"a": runs[0].index, "b": runs[1].index, "common": {**{k: v for k, v in common.items() if k != "frames_set"}, "labels": int(ra.is_label.sum()),
                                   **({} if kind is None else {"frames": len({str(f) for f in ra.frame_key.tolist()} | {str(f) for f in rb.frame_key.tolist()})})}, "cut_score": cut,
-            "label_kind": kind, "difference_is": "B minus A", "rows": rows_out, "ap": ap,
+            "label_kind": kind, "difference_is": "B minus A", "rows": rows_out, **({"by": by} if args["detail"] else {}), "ap": ap,
             "errors_on_common_hits": {"labels_hit_by_both": len(both), **{k: _diff(ea[k], eb[k], k) for k in ea}}}
 
 
@@ -427,7 +454,7 @@ def _compute(store: str, *, names: Sequence[str] = (), where: Sequence[str] = ()
             filters_dirs: Sequence[str | Path] = (), runs: Sequence[str] = (), score: float | None = None, distance: float = 2.0,
             any_class: bool = False, by: str | None = None, relax: bool = False, list_kind: str | None = None, list_limit: int = 200,
             bands: Sequence[float] = ask.DEFAULT_BANDS, draws: int = stats.DRAWS, seed: int = stats.SEED, select_limit: int = 1000,
-            opened: Sequence[Run] | None = None, sensor_set: str | None = None, _watch: list[Run] | None = None) -> dict[str, Any]:
+            opened: Sequence[Run] | None = None, sensor_set: str | None = None, detail: bool = False, with_ap: bool = True, _watch: list[Run] | None = None) -> dict[str, Any]:
     """The metrics of a selection, as a plain dictionary (the JSON of the command).
 
     ``names``: named filters; ``where``: condition texts; ``files``: selection files (conditions, or one complete SELECT); all
@@ -436,7 +463,9 @@ def _compute(store: str, *, names: Sequence[str] = (), where: Sequence[str] = ()
     in m (the match set must have the rule: 0.5, 1, 2 or 4). ``by``: ``class``, ``distance``, ``recording`` or any column.
     ``list_kind``: misses, false, hits or edge. ``opened``: runs already opened (tests, or a host that keeps connections) instead of
     opening ``runs`` from the store. ``sensor_set``: which sensor set the facts follow (a name, ``own``, ``as-built``; two runs: one set
-    chooses the objects of both, by default the first run's). Usage errors raise :class:`UsageError` with a message for people."""
+    chooses the objects of both, by default the first run's). ``detail`` (for the report; not in the command): the rows are read once and also give the
+    interval of every group, the distance bands (``by_distance``), every group of a comparison (``by``) and how many counted labels are of which kind
+    (``label_kinds``). ``with_ap=False``: no AP, so only one match distance is read. Usage errors raise :class:`UsageError` with a message for people."""
     if score is not None and not 0.0 <= float(score) <= 1.0:
         raise UsageError("--score is a number from 0 to 1")
     if list_kind is not None and list_kind not in LIST_KINDS:
@@ -464,7 +493,7 @@ def _compute(store: str, *, names: Sequence[str] = (), where: Sequence[str] = ()
                          "; the one matched to older scene facts must be matched again (no GPU: `match --run RUN`)")
     picked = pick_set(opened, sensor_set)
     args: dict[str, Any] = {"score": score, "distance": float(distance), "any_class": any_class, "by": by or "", "bands": tuple(bands),
-                            "draws": draws, "seed": seed}
+                            "draws": draws, "seed": seed, "detail": detail, "with_ap": with_ap}
     messages: list[dict[str, str]] = []
     first = opened[0]
     for r in opened:
@@ -528,7 +557,7 @@ def _compute(store: str, *, names: Sequence[str] = (), where: Sequence[str] = ()
     left_out = [0, 0]
     for ri, r in enumerate(opened):
         per: dict[float, nb.Rows] = {}
-        for d in ([args["distance"]] if any_class else sorted({*nb.AP_DISTANCES, args["distance"]})):
+        for d in ([args["distance"]] if any_class or not with_ap else sorted({*nb.AP_DISTANCES, args["distance"]})):
             rule = r.rule_for(d, any_class)
             if rule is None:
                 if d == args["distance"]:
@@ -561,13 +590,12 @@ def _compute(store: str, *, names: Sequence[str] = (), where: Sequence[str] = ()
             _msg(messages, "note", a["empty_reason"])
         if a["unknown"]["labels"] and any(b.uses_path_facts for b in bound) and a["unknown"]["labels"] >= 0.2 * (a["counts"]["labels"] + a["unknown"]["labels"]):
             _msg(messages, "note", "many labels have no known lane here: the filter `near` (labels within 40 m) has fewer unknown lanes")
-    default, by_class = first.limit_spec()
-    result["operating_point"] = {
-        "score_limit": score if score is not None else max(default, cut), "score_given": score is not None,
-        "score_by_class": {} if score is not None else {k: max(v, cut) for k, v in by_class.items()},
-        "distance_m": args["distance"], "any_class": any_class, "rule": first.rule_for(args["distance"], any_class),
-        "lowest_stored_score": first.lowest_stored, "cut_score": cut}
+    result["operating_point"] = operating_point(first, args["distance"], cut, score=score, any_class=any_class)
     result["answers"] = answers
+    if detail:
+        m0 = pers[0][args["distance"]]
+        kinds = m0.label_kind[m0.is_label & (m0.label_in == nb.IN)].tolist()
+        result["label_kinds"] = [{"kind": k, "labels": n} for k, n in sorted(Counter(kinds).items(), key=lambda x: (-x[1], x[0] is None, str(x[0])))]
     mains = [p[args["distance"]] for p in pers]
     if len(opened) == 2:
         comparisons = _compare(opened, mains, pers, len(recs), args=args, cut=cut, scene=scene, common=common, answers=answers)

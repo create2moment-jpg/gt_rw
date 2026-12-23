@@ -137,7 +137,7 @@ class Run:
         cond = sel.combine(scene) if scene else "TRUE"
         self.con.execute("CREATE OR REPLACE TEMP TABLE keep_frames(frame_key VARCHAR)")
         if frames is not None:
-            self.con.executemany("INSERT INTO keep_frames VALUES (?)", [[k] for k in sorted(frames)])
+            self.con.execute("INSERT INTO keep_frames SELECT unnest(?::VARCHAR[])", [sorted(frames)])  # one statement: a row each takes seconds
         restrict = "AND f.frame_key IN (SELECT frame_key FROM keep_frames)" if frames is not None else ""
         rows = self.con.execute(f"SELECT f.label_kind, count(*) FROM frame_v f WHERE f.frame_key IN "
                                 f"(SELECT frame_key FROM run_frame WHERE link_status = 'ok') AND ({cond}) IS TRUE {restrict} "

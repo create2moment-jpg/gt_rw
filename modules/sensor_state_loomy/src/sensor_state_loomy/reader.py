@@ -205,9 +205,15 @@ class LoomyReader:
 
     def labelled_recordings(self) -> dict[str, list[str]]:
         """Label stream of objects -> keys of the recordings that have it (by time), for every stream of ``LABEL_TASKS`` (for the drivers: which
-        stream to use, and which recordings of a multi-task dataset have labelled objects at all)."""
+        stream to use, and which recordings of a multi-task dataset have labelled objects at all). A recording that has the stream but does
+        not belong to the task (``tasks``, when the dataset has that list) is left out: the project never evaluates it."""
         rows = self._cat.recordings()
-        return {s: list(dict.fromkeys(r["split_hash"] for r in rows if s in (r.get("streams_info") or {}))) for s in LABEL_TASKS}
+
+        def owned(row: dict[str, Any], task: str) -> bool:
+            return row.get("tasks") is None or task in row["tasks"]
+
+        return {s: list(dict.fromkeys(r["split_hash"] for r in rows if s in (r.get("streams_info") or {}) and owned(r, task)))
+                for s, task in LABEL_TASKS.items()}
 
     def streams(self) -> dict[str, int]:
         """Stream name -> number of recordings that have it (for ``doctor`` and the trial: is the label stream there, is

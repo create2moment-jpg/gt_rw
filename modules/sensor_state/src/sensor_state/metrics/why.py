@@ -223,7 +223,7 @@ def compute(store: str, *, names: Sequence[str] = (), where: Sequence[str] = (),
             chosen = label_kind if label_kind is not None else kinds[0]
             if len([k for k in kinds if k is not None]) > 1:
                 messages.append({"level": "note", "text": f"the labels are of two kinds ({', '.join(str(k) for k in kinds)}); manual and automatic labels are never mixed, "
-                                                          f"so this answer uses {chosen} labels. Choose with --label-kind"})
+                                                          f"so this answer uses {chosen} labels" + ("" if label_kind else ". Choose with --label-kind")})
         pair_sets.append(np.unique(np.asarray([x[0] for x in r.con.execute("SELECT DISTINCT object_key FROM ws_pairs WHERE object_key IS NOT NULL").fetchall()], dtype=str)))
         misses.append(wc.classify_misses(r, "ws_pairs", wc.limits_of(r, limits), classes, selection=True, label_kind=chosen, camera_known=camera_ok[k][0], unseen_known=camera_ok[k][1]))
         fc = wc.classify_false(r, "ws_pairs", limits, selection=True, label_kind=chosen, cut=cut) if want_false else None

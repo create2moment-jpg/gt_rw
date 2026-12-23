@@ -31,6 +31,7 @@ python -m sensor_state metrics  --store <store> [NAME ...] [--where TEXT] [--run
 python -m sensor_state export   --store <store> [--out DIR] [--run NAME] [--distance 2] [--filters DIR ...] [--version ID] --json
 python -m sensor_state weakspots --store <store> [--run A [--run B]] [--kind misses|false|both] [--top 10] [--min-labels 30] [--min-recordings 10] [--bands FILE.toml]
 python -m sensor_state why     --store <store> [NAME ...] [--where TEXT] [--run A [--run B]] [--kind misses|false|both] [--list CAUSE] [--limits FILE.toml] [--json]
+python -m sensor_state report  --store <store> [--run NAME] [--baseline NAME|auto|none] [--out FILE|--no-file] [--weakspots-file F.json] [--why-file F.json] [--top 5] [--timeout 800]   # one HTML page for a colleague
 python -m sensor_state trial    --reader NAME --data <folder> --work <folder> [-n 20] [--predictions <saver folder>]
 ```
 

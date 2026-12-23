@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["schema_version", "kind", "file", "bytes", "html", "data", "seconds"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": "1"},
+    "kind": {"const": "report"},
+    "file": {"type": ["string", "null"], "description": "name of the written page, never a path; null with --no-file"},
+    "bytes": {"type": "integer"},
+    "html": {"type": ["string", "null"], "description": "the page, only with --no-file"},
+    "seconds": {"type": "number"},
+    "data": {
+      "type": "object",
+      "description": "the numbers of the page, not rounded; unknown is null. No recording key, no other key, no path",
+      "required": ["schema_version", "kind", "made_utc", "tool_version", "model", "sensor_set", "dataset", "coverage", "rules", "metrics", "weak", "why", "compare", "limits", "notes", "label_kinds"],
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {"const": "1"},
+        "kind": {"const": "report"},
+        "made_utc": {"type": "string"},
+        "tool_version": {"type": "string"},
+        "model": {"type": "object", "additionalProperties": false, "required": ["run_name", "config_name", "change_note", "checkpoint", "model_family", "score_min", "max_boxes", "classes", "unknown_limits"],
+          "properties": {"run_name": {"type": "string"}, "config_name": {"type": ["string", "null"]}, "change_note": {"type": ["string", "null"]},
+            "checkpoint": {"type": ["string", "null"], "description": "first 12 characters of the hash"}, "model_family": {"type": ["string", "null"]}, "score_min": {"type": ["number", "null"]},
+            "max_boxes": {"type": ["integer", "null"]}, "classes": {"type": "array", "items": {"type": "string"}}, "unknown_limits": {"type": "array", "items": {"type": "string"}}}},
+        "sensor_set": {"type": ["object", "null"], "additionalProperties": false, "required": ["name", "source", "cameras", "radars", "lidar", "notes"],
+          "properties": {"name": {"type": "string"}, "source": {"enum": ["asked", "assigned", "config_name", "default", "as_built"]}, "cameras": {"type": ["string", "array"]},
+            "radars": {"type": ["string", "array"]}, "lidar": {"type": "boolean"}, "notes": {"type": "array", "items": {"type": "string"}}}},
+        "dataset": {"type": "object", "additionalProperties": false, "required": ["name", "catalog", "catalog_version", "split", "label_stream"],
+          "properties": {"name": {"type": ["string", "null"]}, "catalog": {"type": ["string", "null"]}, "catalog_version": {"type": ["integer", "string", "null"]},
+            "split": {"type": ["string", "null"]}, "label_stream": {"type": ["string", "null"]}}},
+        "coverage": {"type": "object", "additionalProperties": {"type": "integer"},
+          "description": "recordings_evaluated: of the dataset and with an evaluated frame; recordings_run: every recording of the run, recordings_no_facts of them are not in the dataset version",
+          "required": ["recordings_dataset", "recordings_run", "recordings_evaluated", "recordings_no_facts", "recordings_failed", "labels_not_supported", "labels_ignored", "frames_dataset", "frames_labelled", "frames_evaluated", "frames_not_linked", "labelled_frames_not_evaluated", "boxes"]},
+        "rules": {"type": "object", "required": ["matcher", "rule", "distance_m", "same_class", "score_limit", "score_by_class", "lowest_stored_score", "link_max_offset_ms", "interval"]},
+        "label_kinds": {"type": "array", "description": "the counted labels per kind, most first; kind null: not known",
+          "items": {"type": "object", "additionalProperties": false, "required": ["kind", "labels"], "properties": {"kind": {"type": ["string", "null"]}, "labels": {"type": "integer"}}}},
+        "metrics": {"type": ["array", "object"], "description": "one entry per label kind, or {missing: reason}",
+          "items": {"type": "object", "required": ["label_kind", "label_kinds", "recordings", "frames", "all", "classes", "distance", "false_boxes_per_100_frames", "ap_map", "ap_distances", "ap_reason", "ap_without", "ap_min_labels", "unknown"]}},
+        "weak": {"type": "object", "description": "the weak spots, or {missing: reason}", "properties": {"missing": {"type": "string"}, "misses": {"type": "array"}, "false": {"type": "array"}}},
+        "why": {"type": "object", "description": "the causes, or {missing: reason}", "properties": {"missing": {"type": "string"}, "misses": {"type": ["object", "null"]}, "false": {"type": ["object", "null"]}}},
+        "compare": {"type": ["object", "null"], "required": ["other", "difference_is", "skipped", "others_in_store", "recordings", "limits", "kinds"],
+          "properties": {"other": {"type": ["object", "null"]}, "difference_is": {"type": ["string", "null"]}, "skipped": {"type": ["string", "null"]}, "others_in_store": {"type": "integer"}, "recordings": {"type": "integer"},
+            "limits": {"type": ["object", "null"], "description": "the score limits both models are counted with", "required": ["score_limit", "score_by_class", "same_as_page"]},
+            "kinds": {"type": "array", "items": {"type": "object", "required": ["label_kind", "common", "all", "classes", "equal_false_boxes"]}}}},
+        "limits": {"type": "array", "items": {"type": "string"}},
+        "notes": {"type": "array", "items": {"type": "object", "required": ["level", "text"]}}
+      }
+    }
+  }
+}

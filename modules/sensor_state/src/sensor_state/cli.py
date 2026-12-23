@@ -201,6 +201,19 @@ def parser() -> argparse.ArgumentParser:
     wy.add_argument("--slices-file", dest="slices_file", metavar="FILE.json", help="a list of {\"name\": ..., \"condition\": ...}: one answer each (on top of the selection), from the same calculation (one run)")
     wy.add_argument("--list", dest="list_id", metavar="CAUSE", help="also list the objects or boxes of one cause (id, or score / class / position / nothing, or misses / false)")
 
+    rp = sub.add_parser("report", help="one page (HTML) about one run for a colleague: what was evaluated, the numbers, weak spots, causes, the difference to one other model")
+    _common(rp)
+    rp.add_argument("--store", required=True)
+    rp.add_argument("--run", metavar="NAME_OR_ID", help="run name, id or start of an id (default: the newest match set)")
+    rp.add_argument("--baseline", default="auto", metavar="NAME_OR_ID", help="the other model to compare with; auto: the one other model of the store, if there is exactly one; none")
+    rp.add_argument("--out", metavar="FILE", help="the page (default: <store>/export/report.html)")
+    rp.add_argument("--no-file", dest="no_file", action="store_true", help="write nothing; the result has the page in `html`")
+    rp.add_argument("--weakspots-file", dest="weakspots_file", metavar="FILE.json", help="result file of `weakspots` for this run: not calculated again")
+    rp.add_argument("--why-file", dest="why_file", metavar="FILE.json", help="result file of `why` for this run: not calculated again")
+    rp.add_argument("--top", type=int, default=5, help="weak spots per list, 1 to 10 (default 5)")
+    rp.add_argument("--timeout", type=float, default=800.0, metavar="S", help="limit for the whole page (default 800; 0 = none): the page is written with the parts that are ready")
+    _sensor_set_arg(rp, "own: the run's own set")
+
     tr = sub.add_parser("trial", help="the trial for a new environment: doctor, small build, validate, runs, metrics, one report without names or paths")
     _common(tr)
     _config_args(tr)
@@ -323,6 +336,9 @@ def _dispatch(a: argparse.Namespace) -> Result:
         return app.why(store=a.store, names=a.names, where=a.where, files=a.files, filters_dirs=a.filters_dirs, runs=a.runs, kind=a.kind, score=a.score,
                        distance=a.distance, label_kind=a.label_kind, limits_file=a.limits_file, list_id=a.list_id, by_class=a.by_class,
                        slices_file=a.slices_file, sensor_set=a.sensor_set)
+    if a.command == "report":
+        return app.report(store=a.store, run=a.run, baseline=a.baseline, out=a.out, no_file=a.no_file, weakspots_file=a.weakspots_file, why_file=a.why_file,
+                          top=a.top, sensor_set=a.sensor_set, timeout_s=a.timeout)
     if a.command == "trial":
         return app.trial(reader=a.reader, data=a.data, work=a.work, n_recordings=a.n_recordings, predictions=a.predictions,
                          prediction_reader=a.prediction_reader, limits=a.limits, filters=a.filters, workers=a.workers,
@@ -392,6 +408,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         from sensor_state.metrics.why_text import render_why
 
         print(render_why(res.result))
+    elif res.command == "report" and res.result:
+        r = res.result
+        missing = ", ".join(p.where for p in res.problems) or "none"
+        print(f"report: {'written ' + r['file'] if r['file'] else 'made, not written'} ({r['bytes'] / 1000:.0f} kB); sections missing: {missing}")
     elif res.command == "sets" and res.result:
         from sensor_state.sets.text import render_sets
 

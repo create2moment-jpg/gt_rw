@@ -234,7 +234,7 @@ def gather_labels(run: Run, dims: list[Dim], cut: float, label_kind: str | None,
         raise UsageError(f"there are no {label_kind} labels in this run (it has: {', '.join(str(k) for k in kinds) or 'none'})")
     if len([k for k in kinds if k is not None]) > 1:
         messages.append({"level": "note", "text": f"the labels are of two kinds ({', '.join(str(k) for k in kinds)}); manual and automatic labels are never mixed, "
-                                                  f"so this list uses {chosen} labels. Choose with --label-kind"})
+                                                  f"so this list uses {chosen} labels" + ("" if label_kind else ". Choose with --label-kind")})
     where = "WHERE _kind IS NOT DISTINCT FROM " + (_q(chosen) if chosen is not None else "NULL") if kinds else ""
     cut_sql = repr(float(cut))
     con.execute("CREATE OR REPLACE TEMP TABLE ws_why AS SELECT m._obj AS k, "

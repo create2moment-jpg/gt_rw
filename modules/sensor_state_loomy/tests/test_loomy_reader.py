@@ -52,6 +52,14 @@ def test_reader_settings_are_in_the_config_and_have_no_gt_task_hard_coded():
     assert other["reader.loomy"]["task"] == "other_task"
 
 
+def test_a_recording_counts_as_labelled_only_when_the_task_of_the_stream_owns_it():
+    def row(key, tasks, stream="label_dyo"):
+        return {"split_hash": key * 64, "streams_info": {stream: {}}, **({} if tasks is None else {"tasks": tasks})}
+    rows = [row("a", ["dyo", "occ"]), row("b", ["occ"]), row("c", None), row("d", ["dyo_ground_truth"], "label_dyo_ground_truth"), row("e", ["dyo"], "label_dyo_ground_truth")]
+    got = bare(cat=cast(Catalog, SimpleNamespace(recordings=lambda: rows))).labelled_recordings()
+    assert got == {"label_dyo": ["a" * 64, "c" * 64], "label_dyo_ground_truth": ["d" * 64]}   # "c": a dataset without the list of tasks
+
+
 def test_dataset_name_label_set_and_frame_clock_follow_the_settings():
     rows = [{"split_hash": "a" * 64, "streams_info": {"label_stream_a": {"processor_hash": "deadbeefcafe"}}}]
     info = bare(rows).describe()

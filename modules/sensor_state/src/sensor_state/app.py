@@ -62,7 +62,7 @@ from sensor_state.store.combine import combine as _combine
 from sensor_state.store.validate import validate_store
 
 Progress = Callable[[dict[str, Any]], None]
-COMMANDS = ("add-run", "ask", "capabilities", "build", "combine", "compact", "config", "doctor", "export", "gc", "list", "match", "metrics", "schema", "sets", "trial",
+COMMANDS = ("add-run", "ask", "capabilities", "build", "combine", "compact", "config", "doctor", "export", "gc", "list", "match", "metrics", "report", "schema", "sets", "trial",
             "validate", "views", "weakspots", "why")
 
 
@@ -912,6 +912,44 @@ def why(*, store: str, names: Sequence[str] = (), where: Sequence[str] = (), fil
                              label_kind=label_kind, limits_file=limits_file, list_id=list_id, by_class=by_class, slices_file=slices_file,
                              sensor_set=sensor_set)
     return Result("why", 0, result, [])
+
+
+@_guard("report")
+def report(*, store: str, run: str | None = None, baseline: str | None = "auto", out: str | None = None, no_file: bool = False, weakspots_file: str | None = None,
+           why_file: str | None = None, top: int = 5, sensor_set: str | None = None, timeout_s: float | None = 800.0) -> Result:
+    """One page (HTML) about one run, for a colleague: what was evaluated, the numbers with intervals, weak spots, causes, the difference to one other model
+    (``sensor_state.report``). ``weakspots_file``, ``why_file``: results of those commands made earlier (``--result-file``), used when they fit.
+    ``timeout_s``: of the whole page (0: no limit); a part that is not ready then is missing on it. Exit 1 when the page is made but a part of it is missing."""
+    from sensor_state import report as page
+
+    if out is not None and no_file:
+        raise UsageError("--out and --no-file cannot be combined")
+    began = time.monotonic()
+    data, problems = page.collect(store, run=run, baseline=baseline, sensor_set=sensor_set, weak=_earlier(weakspots_file, "--weakspots-file"),
+                                  why=_earlier(why_file, "--why-file"), top=top, timeout_s=timeout_s)
+    text = page.render(data)
+    target: Path | None = None
+    if not no_file:
+        target = Path(out) if out else Path(open_existing(store).root) / "export" / "report.html"
+        page.write(text, target)
+    result = {"schema_version": page.SCHEMA_VERSION, "kind": "report", "file": target.name if target else None, "bytes": len(text.encode("utf-8")),
+              "html": text if no_file else None, "data": data, "seconds": round(time.monotonic() - began, 2)}
+    return Result("report", EXIT_PROBLEMS if problems else 0, result, problems)
+
+
+def _earlier(path: str | None, option: str) -> dict[str, Any] | None:
+    """The result inside an envelope that a command wrote with ``--result-file``. A file without a usable result gives an empty one: the page says so and
+    calculates again."""
+    if path is None:
+        return None
+    if not Path(path).is_file():
+        raise UsageError(f"{option}: the file does not exist")
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    found = doc.get("result") if isinstance(doc, dict) else None
+    return found if isinstance(found, dict) else {}
 
 
 @_guard("trial")
