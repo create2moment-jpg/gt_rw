@@ -21,11 +21,13 @@ from sensor_state import __version__
 from sensor_state.core import keys
 from sensor_state.core.errors import UsageError
 from sensor_state.questions import stats
+from sensor_state.questions.eval_range import RangeUse, said
 from sensor_state.sets import RunName, SensorFacts, align, describe
 from sensor_state.store import Location, newest_match, open_existing, read_unit, version_note
 from sensor_state.store.compact import complete_files, copy_note
 from sensor_state.store.duckdb_compat import arrow_table
 from sensor_state.store.duckdb_compat import connect as new_connection
+from sensor_state.store.eval_range import comparable, noted
 from sensor_state.store.views import view_sql
 
 DEFAULT_BANDS = (0.0, 20.0, 40.0, 60.0, 80.0, float("inf"))
@@ -106,7 +108,7 @@ def connect(location: str | Location, match_set_id: str | None, sensor_set: str 
         notes.append("the dataset version has no path_distance_m / path_beyond_m (object_motion before the path extension): distance "
                      "ahead is the forward distance x_m, and extended_share is unknown")
     return con, {"match_set_id": msid, "match": mm, "dataset": dataset, "run": run, "dataset_version": mm["dataset_version"], "sensor": sensor,
-                 "version_note": other_version}, notes
+                 "version_note": other_version, "range": RangeUse.of(con, mm, noted(loc, mm["run_id"]))}, notes
 
 
 def _has(con: duckdb.DuckDBPyConnection, name: str) -> bool:
@@ -243,7 +245,7 @@ def answer_recall(side: Side, recs: Mapping[str, int], threshold: float | None =
         "unknown_share": (float(unk.sum()) / float(unk.sum() + inn.sum())) if (unk.sum() + inn.sum()) else None,
         "n_unknown": int(unk.sum()), "extended_share": ext, "by_distance_band": by_band,
         "n_outside_bands": int((inn & (band < 0)).sum()),  # cohort objects with no distance or outside the edges of --bands: in no band
-        "not_supported": int((res == "not_supported").sum()),
+        "not_supported": int((res == "not_supported").sum()), "outside_range": int((res == "outside_range").sum()),
     }
     if side.q.id == "q2":
         yaw = np.abs(_f(r["yaw_error_deg"]))
@@ -471,14 +473,21 @@ def ask(location: str | Location, question: str, *, match_sets: Sequence[str | N
         raise UsageError("--draws: at least 100")
     sides: list[Side] = []
     notes: list[str] = []
-    opened = [connect(location, ms, sensor_set) for ms in match_sets]
+    named = [ms or "" for ms in match_sets]
+    used = comparable(open_existing(location), named) if len(named) == 2 else list(match_sets)
+    opened = [connect(location, ms, sensor_set) for ms in used]
+    for name, ms, (_, info, _) in zip(named, used, opened, strict=True):
+        info["range"].to_compare = len(named) == 2 and ms != name
     sensors = [info["sensor"] for _, info, _ in opened]
     pick = align(sensors, sensor_set)  # two runs: one set chooses the objects of both
     for f in sensors:
         f.ensure(sql_text(q.sql))
-    for con, info, n in opened:
+    for _, info, _ in opened:
         if rule not in info["match"]["rules"]:
             raise UsageError(f"match set {info['match_set_id'][:12]} has no rule '{rule}'; it has {', '.join(sorted(info['match']['rules']))}")
+    ranges = [info["range"] for _, info, _ in opened]
+    notes += [text for _, text in said(ranges, [rule] * len(ranges))]
+    for con, info, n in opened:
         notes += [x for x in n if x not in notes]
         sides.append(Side(con, info, q, rule, bands, n))
     if len(sides) == 2:

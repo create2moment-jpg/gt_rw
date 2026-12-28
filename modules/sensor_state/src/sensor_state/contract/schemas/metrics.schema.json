@@ -16,7 +16,7 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["index", "run_name", "run_id", "match_set_id", "dataset_version", "lowest_stored_score", "recordings", "distances", "problems"],
+        "required": ["index", "run_name", "run_id", "match_set_id", "dataset_version", "lowest_stored_score", "recordings", "distances", "evaluation_range", "problems"],
         "properties": {
           "index": {"type": "integer"},
           "run_name": {"type": ["string", "null"]},
@@ -27,6 +27,9 @@
           "recordings": {"type": "integer"},
           "distances": {"type": "array", "items": {"type": "number"}},
           "rules": {"type": "array"},
+          "evaluation_range": {"type": "object", "required": ["state", "text", "match_set", "noted", "source", "to_compare", "labels_outside", "boxes_outside"],
+            "description": "known; unknown: labels far away count as missed; match_again: a range was set after this match set was made. match_set: what the numbers follow. source: set for the run after its import, or given with the import. to_compare: match_set_id stands in for the run's own match set, because the other run has a smaller range",
+            "properties": {"state": {"enum": ["known", "unknown", "match_again"]}, "text": {"type": ["string", "null"]}, "labels_outside": {"type": "integer"}, "boxes_outside": {"type": "integer"}, "source": {"enum": ["set", "import", null]}, "to_compare": {"type": "boolean"}}},
           "problems": {"type": "array", "items": {"type": "object"}}
         }
       }

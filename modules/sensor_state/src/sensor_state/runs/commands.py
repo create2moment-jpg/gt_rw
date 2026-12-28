@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from sensor_state.core.errors import Problem, UsageError
+from sensor_state.core.eval_range import GRID_BOXES_OPTION, GRID_OPTION, OPTION, EvalRange, Grid
 from sensor_state.matching import registry
 from sensor_state.matching.rules import Rule, RuleError, default_rules, parse_rules
 from sensor_state.runs import add_run as add_run_mod
@@ -41,7 +42,8 @@ def _exists(location: str) -> bool:
 def add_run(*, store: str, reader: str | None, data: str | None, reader_options: Sequence[str] = (), limits: Sequence[str] = (),
             run_name: str = "", model_family: str | None = None, config_name: str | None = None,
             checkpoint_sha256: str | None = None, change_note: str = "", append: str | None = None,
-            plugins: Sequence[str] = (), recordings_file: str | None = None, base: str | None = None) -> tuple[dict[str, Any], list[Problem]]:
+            plugins: Sequence[str] = (), recordings_file: str | None = None, base: str | None = None,
+            evaluation_range: Sequence[str] = (), evaluation_grid: Sequence[float] = ()) -> tuple[dict[str, Any], list[Problem]]:
     del plugins  # prediction readers of plug-ins are added with readers.register by the host
     available = readers.discover()
     name = reader or DEFAULT_READER
@@ -52,6 +54,10 @@ def add_run(*, store: str, reader: str | None, data: str | None, reader_options:
     spec = available[name]
     params = options.build_params(spec.params, reader_options)
     given = add_run_mod.parse_limits(limits)
+    grid = _grid(evaluation_grid)
+    judged = EvalRange.parse(evaluation_range, grid)
+    if grid is not None and judged is None:
+        raise UsageError(f"{GRID_OPTION} needs the evaluation range too: give {OPTION} METRES with it")
     only: set[str] | None = None
     if recordings_file is not None:
         path = Path(recordings_file)
@@ -60,7 +66,15 @@ def add_run(*, store: str, reader: str | None, data: str | None, reader_options:
         only = {ln.split("#")[0].strip() for ln in path.read_text(encoding="utf-8").splitlines() if ln.split("#")[0].strip()}
     src = spec.factory(data, params)
     return add_run_mod.add_run(_store_for(store, base), src, run_name=run_name, model_family=model_family, config_name=config_name,
-                               checkpoint_sha256=checkpoint_sha256, change_note=change_note, given_limits=given, append=append, only=only)
+                               checkpoint_sha256=checkpoint_sha256, change_note=change_note, given_limits=given, append=append, only=only, evaluation_range=judged)
+
+
+def _grid(sides: Sequence[float], *, boxes: bool = False) -> Grid | None:
+    if not sides:
+        return None
+    if len(sides) != 4:
+        raise UsageError(f"{GRID_OPTION} takes four numbers: X_MIN X_MAX Y_MIN Y_MAX, m")
+    return Grid(*sides, boxes=boxes)
 
 
 def load_rules(rules_file: str | None) -> dict[str, Rule]:
@@ -77,7 +91,9 @@ def load_rules(rules_file: str | None) -> dict[str, Rule]:
 
 def match(*, store: str, run: str | None, dataset_version: str | None, rules_file: str | None, rule_ids: Sequence[str] = (),
           matcher: str | None = None, link_max_offset_ms: float | None = None, path_score_min: float | None = None,
-          workers: int = 1, plugins: Sequence[str] = (), base: str | None = None) -> tuple[dict[str, Any], list[Problem]]:
+          workers: int = 1, plugins: Sequence[str] = (), base: str | None = None, evaluation_range: Sequence[str] = (),
+          evaluation_grid: Sequence[float] = ()) -> tuple[dict[str, Any], list[Problem]]:
+    judged, grid = EvalRange.parse(evaluation_range), _grid(evaluation_grid)
     registry.load(plugins)
     rules = load_rules(rules_file)
     if rule_ids:
@@ -86,4 +102,17 @@ def match(*, store: str, run: str | None, dataset_version: str | None, rules_fil
             raise UsageError(f"unknown rule(s) {', '.join(missing)}; the rules are {', '.join(sorted(rules))}")
         rules = {k: v for k, v in rules.items() if k in rule_ids}
     return match_run.run_match(store, run_id=run, dataset_version=dataset_version, rules=rules, matcher=matcher or DEFAULT_MATCHER,
-                               plugins=plugins, link_max_offset_ms=link_max_offset_ms, path_score_min=path_score_min, workers=workers, base=base)
+                               plugins=plugins, link_max_offset_ms=link_max_offset_ms, path_score_min=path_score_min, workers=workers, base=base,
+                               evaluation_range=judged, evaluation_grid=grid)
+
+
+def match_to_compare(*, store: str, match_set_id: str, evaluation_range: Sequence[str], evaluation_grid: Sequence[float] = (), grid_cuts_boxes: bool = False, workers: int = 1, plugins: Sequence[str] = (),
+                     base: str | None = None) -> tuple[dict[str, Any], list[Problem]]:
+    grid = _grid(evaluation_grid, boxes=grid_cuts_boxes)
+    if grid is None and grid_cuts_boxes:
+        raise UsageError(f"{GRID_BOXES_OPTION} needs {GRID_OPTION}")
+    judged = EvalRange.parse(evaluation_range, grid)
+    if judged is None:
+        raise UsageError("--to-compare needs --evaluation-range: the smaller range of the two runs, as the refused comparison names it")
+    registry.load(plugins)
+    return match_run.match_to_compare(store, match_set_id, judged, plugins=plugins, workers=workers, base=base)

@@ -10,22 +10,27 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sensor_state import __version__
-from sensor_state.core.errors import Problem, UsageError
+from sensor_state.core.errors import Problem, RangesDiffer, UsageError
 from sensor_state.core.redact import safe_error
 from sensor_state.metrics import engine, weakspots
 from sensor_state.metrics import why as why_mod
 from sensor_state.metrics.rows import Run, open_run, pick_set
 from sensor_state.questions import stats
+from sensor_state.questions.eval_range import NOT_COUNTED
 from sensor_state.report import shape
 from sensor_state.report.deadline import Deadline
 from sensor_state.sets.label import label_of, short_run
 from sensor_state.store import Location, catalog_entries, open_existing, read_unit
+from sensor_state.store.eval_range import comparable
+from sensor_state.store.manifest import own_matches
 
 DISTANCE_M = 2.0
 LEVEL = 0.95
 AUTO, NONE = "auto", "none"
 TIMEOUT_S = 800.0  # of the whole page
 OTHER_VERSION = "the two runs were matched to different dataset versions"
+RANGES_DIFFER = ("the two models were matched within different evaluation ranges, so there is no comparison yet. Both must be matched within {within}: compare them in Metrics "
+                 "and press the button there, or use `{commands}` (no GPU), then make the page again")
 NO_COMMON_FRAME = "the two models evaluated no common frame"
 
 
@@ -46,12 +51,12 @@ def _evaluated(run: Run) -> dict[str, str]:
 
 def coverage(run: Run, rule: str) -> dict[str, int]:
     """What the numbers cover. ``recordings_evaluated``: of the dataset version and with an evaluated frame (a run can hold more: ``recordings_no_facts``).
-    ``labelled_frames_not_evaluated``: in the recordings of the run, as ``match`` counts it. ``labels_not_supported`` / ``labels_ignored``: labels of
+    ``labelled_frames_not_evaluated``: in the recordings of the run, as ``match`` counts it. ``labels_not_supported`` / ``labels_ignored`` / ``labels_outside_range``: labels of
     evaluated frames that ``rule`` counts nowhere."""
     known = "recording_key IN (SELECT recording_key FROM recording)"
     ok = "recording_key IN (SELECT recording_key FROM run_frame WHERE link_status = 'ok')"
     out = dict(run.con.execute("SELECT m.result, count(DISTINCT m.object_key) FROM match m JOIN label_v l ON l.object_key = m.object_key AND l.kind = 'object' "
-                               "WHERE m.rule_id = ? AND m.result IN ('not_supported', 'ignored') GROUP BY 1", [rule]).fetchall())
+                               f"WHERE m.rule_id = ? AND m.result IN {NOT_COUNTED} GROUP BY 1", [rule]).fetchall())
     return {
         "recordings_dataset": _one(run, "SELECT count(*) FROM recording"), "recordings_run": len(run.recordings()), "recordings_failed": _failed(run),
         "recordings_evaluated": len(set(_evaluated(run).values())), "recordings_no_facts": _one(run, f"SELECT count(DISTINCT recording_key) FROM run_frame WHERE NOT {known}"),
@@ -60,6 +65,7 @@ def coverage(run: Run, rule: str) -> dict[str, int]:
         "labelled_frames_not_evaluated": _one(run, "SELECT count(*) FROM frame WHERE labelled AND recording_key IN (SELECT recording_key FROM run_frame) "
                                                    "AND frame_key NOT IN (SELECT frame_key FROM run_frame WHERE link_status = 'ok' AND frame_key IS NOT NULL)"),
         "labels_not_supported": int(out.get("not_supported", 0)), "labels_ignored": int(out.get("ignored", 0)),
+        "labels_outside_range": int(out.get("outside_range", 0)), "boxes_outside_range": run.ranges.counts(rule)["boxes_outside"],
         "boxes": _one(run, f"SELECT count(*) FROM prediction WHERE {known} AND {ok}")}
 
 
@@ -90,7 +96,8 @@ def _rules(run: Run, op: Mapping[str, Any]) -> dict[str, Any]:
     m = run.match
     return {"matcher": str((m.get("matcher") or {}).get("name", "not known")), "rule": op["rule"], "distance_m": op["distance_m"], "same_class": bool(run.rules[op["rule"]]["same_class"]),
             "score_limit": op["score_limit"], "score_by_class": dict(op["score_by_class"]), "lowest_stored_score": op["lowest_stored_score"],
-            "link_max_offset_ms": m.get("link_max_offset_ms"),
+            "link_max_offset_ms": m.get("link_max_offset_ms"), "evaluation_range": None if run.ranges.made is None else run.ranges.made.words(),
+            "evaluation_range_source": run.ranges.source,
             "interval": {"level": LEVEL, "draws": stats.DRAWS, "seed": stats.SEED, "min_recordings": stats.MIN_RECORDINGS}}
 
 
@@ -106,7 +113,7 @@ def _others(store: str | Location, run: Run) -> tuple[list[str], int]:
     mine = family.get(run.run_id, run.run_id)
     same: dict[str, str] = {}
     every: set[str] = set()
-    for m in catalog_entries(loc, "match"):  # oldest first: the newest one stays
+    for m in own_matches(loc):  # oldest first: the newest one stays
         fam = family.get(m["run_id"], m["run_id"])
         if fam == mine:
             continue
@@ -132,12 +139,21 @@ def _compare(store: str | Location, run: Run, baseline: str | None, sensor_set: 
     else:
         other_id = str(engine.resolve_match_set(store, baseline))
     deadline.check()
-    other = deadline.watch(open_run(store, other_id, 0, sensor_set))
+    try:
+        ids = comparable(open_existing(store), [other_id, run.match_set_id])
+    except RangesDiffer as exc:  # the page of this model stays as it is; only the comparison waits
+        ids, out["skipped"] = [other_id, run.match_set_id], RANGES_DIFFER.format(within=exc.details["range_text"], commands="; ".join(m["command"] for m in exc.details["match"]))
+    other = deadline.watch(open_run(store, ids[0], 0, sensor_set))
+    other.ranges.to_compare = ids[0] != other_id
     out["other"] = _model_name(other, store)
+    if out["skipped"]:
+        return out
     if other.dataset_version != run.dataset_version:
         out["skipped"] = OTHER_VERSION
         return out
-    pair = [other, replace(run, index=1)]
+    mine_too = run if ids[1] == run.match_set_id else deadline.watch(open_run(store, ids[1], 1, sensor_set))
+    mine_too.ranges.to_compare = mine_too is not run
+    pair = [other, replace(mine_too, index=1)]
     names = (out["other"]["run_name"], shape.clean(run.run_name) or "(no name)")
     out["difference_is"] = f"{names[1]} minus {names[0]}"
 

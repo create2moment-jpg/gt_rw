@@ -34,10 +34,11 @@ from sensor_state.core.errors import UsageError
 from sensor_state.metrics import weakspots_config as cfg
 from sensor_state.metrics import why_causes as wc
 from sensor_state.metrics import why_config as wcfg
-from sensor_state.metrics.engine import resolve_match_set
+from sensor_state.metrics.engine import range_messages, resolve_match_set
 from sensor_state.metrics.label_kind import kind_in_use
-from sensor_state.metrics.rows import Run, open_run, pick_set
+from sensor_state.metrics.rows import Run, open_runs, pick_set
 from sensor_state.questions import stats
+from sensor_state.questions.eval_range import BOXES_OUTSIDE, NOT_COUNTED
 from sensor_state.store.duckdb_compat import arrow_table
 from sensor_state.store.location import Location
 
@@ -204,7 +205,7 @@ def _pairs(run: Run, rule: str, score: float | None, cut: float, spec: tuple[flo
     run.con.execute(
         "CREATE OR REPLACE TEMP TABLE ws_pairs AS SELECT m.recording_key, m.frame_key, m.object_key, m.prediction_key, m.score, "
         f"{_limit_sql(run, score, cut, spec)} AS lim FROM match m LEFT JOIN label_v l ON l.object_key = m.object_key AND l.kind = 'object' "
-        f"LEFT JOIN box_v b ON b.prediction_key = m.prediction_key WHERE m.rule_id = {_q(rule)} AND m.result NOT IN ('not_supported', 'ignored')")
+        f"LEFT JOIN box_v b ON b.prediction_key = m.prediction_key WHERE m.rule_id = {_q(rule)} AND m.result NOT IN {NOT_COUNTED}")
     con = run.con
     c = repr(float(cut))
     con.execute(f"DELETE FROM ws_pairs WHERE object_key IS NULL AND score < {c}")
@@ -236,7 +237,7 @@ def gather_labels(run: Run, dims: list[Dim], cut: float, only: str | None) -> Po
                 "bool_or(b.class <> l.class AND sqrt((b.x_m - l.x_m)^2 + (b.y_m - l.y_m)^2) <= 2.0) AS near_class, "
                 "bool_or(b.class = l.class AND sqrt((b.x_m - l.x_m)^2 + (b.y_m - l.y_m)^2) <= 4.0) AS near_pos "
                 "FROM ws_lab m JOIN label_v l ON l.object_key = m._obj JOIN box_v b ON b.frame_key = m._frame AND b.score >= " + cut_sql +
-                " WHERE NOT m._hit AND NOT m._has_box GROUP BY m._obj")
+                f" AND b.prediction_key NOT IN {BOXES_OUTSIDE} WHERE NOT m._hit AND NOT m._has_box GROUP BY m._obj")
     t = arrow_table(con.sql(
         "SELECT w.*, CASE WHEN _hit THEN '' WHEN _has_box THEN 'score' WHEN y.near_class THEN 'class' WHEN y.near_pos THEN 'position' ELSE 'nothing' END AS _why "
         f"FROM (SELECT * FROM ws_lab {where}) w LEFT JOIN ws_why y ON y.k = w._obj ORDER BY w._obj"))
@@ -685,7 +686,7 @@ def _frames_per_rec(run: Run, recs: Sequence[str]) -> np.ndarray:
 
 def _run_info(r: Run) -> dict[str, Any]:
     return {"index": r.index, "run_name": r.run_name, "run_id": r.run_id, "match_set_id": r.match_set_id, "dataset_version": r.dataset_version,
-            "lowest_stored_score": r.lowest_stored, "recordings": len(r.recordings())}
+            "lowest_stored_score": r.lowest_stored, "recordings": len(r.recordings()), "evaluation_range": r.ranges.info(r.main_rule())}
 
 
 def compute(store: str | Location, *, runs: Sequence[str] = (), kind: str = "both", top: int = 10, min_labels: int | None = None, min_recordings: int | None = None,
@@ -708,12 +709,12 @@ def compute(store: str | Location, *, runs: Sequence[str] = (), kind: str = "bot
     if min_recordings is not None:
         limits["min_recordings"] = min_recordings
     p = Params(int(limits["min_labels"]), int(limits["min_recordings"]), top, draws, seed, limits=limits)
-    opened = list(opened) if opened is not None else [open_run(store, resolve_match_set(store, r) if r is not None else None, k, sensor_set)
-                                                                      for k, r in enumerate(runs or [None])]
+    opened = list(opened) if opened is not None else open_runs(store, [resolve_match_set(store, r) for r in runs or [None]], sensor_set)
     if len(opened) == 2 and opened[0].dataset_version != opened[1].dataset_version:
         raise UsageError("the two runs were matched to different dataset versions; only runs of the same dataset version can be compared"
                          "; the one matched to older scene facts must be matched again (no GPU: `match --run RUN`)")
     messages: list[dict[str, str]] = [{"level": "note", "text": opened[0].version_note}] if opened[0].version_note else []
+    messages += range_messages(opened)
     cut = max(r.lowest_stored for r in opened)
     for r in opened:
         if score is not None and score < r.lowest_stored - 1e-12:

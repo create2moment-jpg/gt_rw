@@ -33,7 +33,7 @@ from sensor_state.core.redact import safe_error
 from sensor_state.metrics import engine
 from sensor_state.metrics import selection as sel
 from sensor_state.metrics.rows import Run, has_match_set, make_run, open_facts, open_run
-from sensor_state.questions import ask
+from sensor_state.questions import ask, eval_range
 from sensor_state.sets import SensorFacts, describe
 from sensor_state.sets.label import label_lines, label_of
 from sensor_state.store import Location, open_existing, refuse_below_base
@@ -48,7 +48,7 @@ BOX_COLUMNS = ("prediction_key", "recording_key", "frame_key", "prediction_time_
 _MATCH_COLUMNS = {
     "sensor_set": "the sensor set the camera, radar and lidar values of this row follow ('as built': every sensor the build counted)",
     "match_rule": "rule used for the match columns (strict at --distance)",
-    "match_result": "what the match decided: hit, miss, below_score, false, not_supported, ignored; empty = the frame was not evaluated",
+    "match_result": "what the match decided: hit, miss, below_score, false, not_supported, ignored, outside_range (farther away than the model is judged); empty = the frame was not evaluated",
     "match_hit": "true when match_result is hit",
     "match_prediction_key": "the box paired with this label (empty for a miss)",
     "match_object_key": "the label paired with this box (empty for a false box)",
@@ -58,6 +58,9 @@ _MATCH_COLUMNS = {
     "match_y_error_m": "box minus label, left, m",
     "match_yaw_error_deg": "box minus label heading, deg (-180..180)",
 }
+
+
+_NO_CLASS = "not given with --any-class: the condition uses the class, and a box of another class would count as found"
 
 
 def _lit(text: str) -> str:
@@ -79,11 +82,11 @@ def _num(v: Any) -> Any:
     return "" if v is None else v
 
 
-def _metric_rows(q: sel.Selection, res: Mapping[str, Any], by: str, distance: float, run_name: str) -> list[dict[str, Any]]:
+def _metric_rows(q: sel.Selection, res: Mapping[str, Any], by: str, distance: float, run_name: str, *, overall: bool) -> list[dict[str, Any]]:
     out = []
     for a in res["answers"]:
         base = {"query": q.name, "title": q.title, "label_kind": a.get("label_kind") or "", "distance_m": distance, "run_name": run_name, "error": ""}
-        if by == "class":  # the first call also gives the answer for everything: that is the overall row
+        if overall:  # the first call also gives the answer for everything: that is the overall row
             c = a["counts"]
             ap = a.get("ap", {})
             out.append({**base, "by": "all", "group": "", "labels": c["labels"], "tp": c["tp"], "fn": c["fn"], "fp": c["fp"],
@@ -115,7 +118,7 @@ def _write_csv(path: Path, rows: Sequence[Mapping[str, Any]]) -> None:
 
 
 def _metrics(store: str | Location, con: duckdb.DuckDBPyConnection, match_set: str | None, dirs: Sequence[str], distance: float, run_name: str,
-             timeout_s: float, problems: list[Problem], sensor: SensorFacts, sensor_set: str | None) -> list[dict[str, Any]]:
+             timeout_s: float, problems: list[Problem], sensor: SensorFacts, sensor_set: str | None, any_class: bool) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     # one locked connection for all queries: the sensor set is computed once
     shared = open_run(store, match_set, sensor_set=sensor_set) if match_set is not None else None
@@ -126,11 +129,14 @@ def _metrics(store: str | Location, con: duckdb.DuckDBPyConnection, match_set: s
                 sensor.ensure(q.text)
                 for by in ("all", "class", "distance"):
                     got += _facts_rows(con, q, by)
+            elif any_class and sel.mentions(q.text, ("class",)):
+                got = [{"query": q.name, "title": q.title, "by": "all", "error": _NO_CLASS, "run_name": run_name}]
             else:
-                for by in ("class", "distance"):
-                    res = engine.compute(store, names=[q.name], filters_dirs=dirs, opened=[shared], distance=distance, by=by,
+                parts = ("distance",) if any_class else ("class", "distance")
+                for by in parts:
+                    res = engine.compute(store, names=[q.name], filters_dirs=dirs, opened=[shared], distance=distance, by=by, any_class=any_class,
                                          timeout_s=timeout_s, sensor_set=sensor_set)
-                    got += _metric_rows(q, res, by, distance, run_name)
+                    got += _metric_rows(q, res, by, distance, run_name, overall=by == parts[0])
         except Exception as exc:  # one query never stops the export
             problems.append(Problem("QUERY_FAILED", q.name, safe_error(exc)))
             got = [{"query": q.name, "title": q.title, "by": "all", "error": safe_error(exc), "run_name": run_name}]
@@ -138,11 +144,12 @@ def _metrics(store: str | Location, con: duckdb.DuckDBPyConnection, match_set: s
     return [{**r, "sensor_set": sensor.current.name} for r in rows]
 
 
-def _readme(columns: Mapping[str, Mapping[str, str]], has_run: bool, run_name: str, rule: str, distance: float, said: Sequence[str] = ()) -> str:
+def _readme(columns: Mapping[str, Mapping[str, str]], has_run: bool, run_name: str, rule: str, distance: float, said: Sequence[str] = (), any_class: bool = False) -> str:
     out = ["sensor_state export", "",
            "Parquet files and one CSV; read them with DuckDB, pandas, Spark. Unknown values are empty (NULL), never 0 or no.", ""]
     if has_run:
-        out += [f"Run: {run_name or '(unnamed)'}; match columns use the rule '{rule}' (match distance {distance:g} m).", *said, ""]
+        out += [f"Run: {run_name or '(unnamed)'}; match columns use the rule '{rule}' ({'any class, ' if any_class else ''}match distance {distance:g} m).",
+                *(["With any class a box of another class counts as found: metrics.csv has no rows by class and no AP."] if any_class else []), *said, ""]
     else:
         out += ["This store has no run: there are no boxes.parquet and no match_* columns; metrics.csv holds counts of objects only.", ""]
     for table, cols in columns.items():
@@ -170,16 +177,18 @@ def _describe(con: duckdb.DuckDBPyConnection, path: Path, meaning: Mapping[str, 
 
 def export(store: str | Location, *, out: str | None = None, run: str | None = None, distance: float = 2.0, filters_dirs: Sequence[str] = (),
            version: str | None = None, timeout_s: float = 600.0, with_metrics: bool = True, meanings: Mapping[str, str] | None = None,
-           sensor_set: str | None = None) -> tuple[dict[str, Any], list[Problem]]:
+           sensor_set: str | None = None, any_class: bool = False) -> tuple[dict[str, Any], list[Problem]]:
     """Write the export of ``store``. ``run``: run name or id (default: the newest match set; none: facts only).
     ``meanings``: column name -> text for README.txt (the app passes the ``schema`` command text). ``sensor_set``: which sensor set the
-    camera, radar and lidar values follow (a name, ``own`` = the run's, ``as-built``)."""
+    camera, radar and lidar values follow (a name, ``own`` = the run's, ``as-built``). ``any_class``: match columns and metrics.csv follow the rule in which a box of any class finds a label."""
     loc = open_existing(store)
     if not loc.is_local:
         raise UsageError("export reads stores in a local folder only (version 1)")
     match_set = engine.resolve_match_set(store, run) if run else None
     if match_set is None and has_match_set(store) and version is None:
         match_set = ""  # the newest
+    if any_class and match_set is None:
+        raise UsageError("--any-class needs a run that is matched; this export has facts only. Run `match` first")
     target = Path(out) if out else Path(loc.root) / DEFAULT_DIR
     refuse_below_base(loc, str(target))
     target.mkdir(parents=True, exist_ok=True)
@@ -195,8 +204,11 @@ def export(store: str | Location, *, out: str | None = None, run: str | None = N
             sensor: SensorFacts = info["sensor"]
             runobj = make_run(con, index=0, store=store, match_set_id=info["match_set_id"], run_id=info["match"]["run_id"],
                               run_name=str(info["run"].get("run_name", "")), dataset_version=info["dataset_version"], match=info["match"],
-                              run=info["run"], lock_folder=None, notes=notes, sensor=sensor)
-            rule = runobj.rule_for(distance)
+                              run=info["run"], lock_folder=None, notes=notes, sensor=sensor, ranges=info["range"])
+            rule = runobj.rule_for(distance, any_class)
+            if rule is None and any_class:
+                raise UsageError(f"this match set has no rule with {distance:g} m and any class. Match again (no GPU) with `match --run RUN --rules FILE`, where FILE also "
+                                 f"has a rule with distance_m = {distance:g} and same_class = false; or choose another --distance")
             if rule is None:
                 raise UsageError(f"this match set has no rule with {distance:g} m (it has {', '.join(f'{d:g}' for d in runobj.distances())}); "
                                  "choose one of them with --distance")
@@ -228,17 +240,23 @@ def export(store: str | Location, *, out: str | None = None, run: str | None = N
         sensor.ensure()  # every column is written
         meaning = dict(meanings or {})
         meaning.update(_MATCH_COLUMNS)
+        if any_class:
+            meaning["match_rule"] = "rule used for the match columns (any class at --distance)"
         columns: dict[str, dict[str, str]] = {}
         for name, select in plan.items():
             part = work / f"{name}.parquet"
             tables[name] = {"file": f"{name}.parquet", "rows": _copy(con, select, part)}
             columns[f"{name}.parquet"] = _describe(con, part, meaning)
         if with_metrics:
-            rows = _metrics(store, con, match_set, filters_dirs, distance, run_name, timeout_s, problems, sensor, sensor_set)
+            rows = _metrics(store, con, match_set, filters_dirs, distance, run_name, timeout_s, problems, sensor, sensor_set, any_class)
             _write_csv(work / "metrics.csv", rows)
             tables["metrics"] = {"file": "metrics.csv", "rows": len(rows)}
         said = label_lines(label_of(open_existing(store), runobj.run_id)) if runobj else []
-        (work / "README.txt").write_text(_readme(columns, runobj is not None, run_name, rule, distance, said), encoding="utf-8", newline="\n")
+        if runobj:
+            range_said = [text for _, text in eval_range.said([runobj.ranges], [rule])]
+            runobj.notes.extend(range_said)
+            said += [f"{text[:1].upper()}{text[1:]}." for text in range_said]
+        (work / "README.txt").write_text(_readme(columns, runobj is not None, run_name, rule, distance, said, any_class), encoding="utf-8", newline="\n")
         for p in sorted(work.iterdir()):  # rename last: a stopped export leaves the old files whole
             os.replace(p, target / p.name)
         if runobj is None:
@@ -248,7 +266,8 @@ def export(store: str | Location, *, out: str | None = None, run: str | None = N
     finally:
         shutil.rmtree(work, ignore_errors=True)
     result = {"out": DEFAULT_DIR if out is None else ".", "default_folder": out is None, "run_name": run_name or None, "run_id": runobj.run_id if runobj else None,
-              "match_set_id": match_set or None, "rule": rule or None, "distance_m": distance if runobj else None,
+              "match_set_id": match_set or None, "rule": rule or None, "distance_m": distance if runobj else None, "any_class": any_class,
+              "evaluation_range": runobj.ranges.info(rule) if runobj else None,
               "tables": tables, "facts_only": runobj is None, "notes": list(runobj.notes) if runobj else [],
               "sensor_set": describe([sensor], sensor.current)}
     return result, problems

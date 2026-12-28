@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -80,6 +80,7 @@ def safe_rel(rel: str) -> str:
     return str(rel)
 
 
+TO_COMPARE = "to_compare"  # field of a catalog entry of kind "match": made only to compare its run with one of a smaller evaluation range (DR-45)
 _CATALOG_FILE = re.compile(r"^\d{8}T\d{6}\d*Z-(?P<kind>[a-z]+)-(?P<id>[^/\\]+)\.json$")
 
 
@@ -109,12 +110,20 @@ def catalog_entries(loc: Location, kind: str | None = None) -> list[dict[str, An
     return [json.loads(loc.read_bytes(path).decode("utf-8")) for _, _, path in _catalog_files(loc, kind)]
 
 
+def own_matches(loc: Location) -> list[dict[str, Any]]:
+    """The catalog entries of the match sets that stand for their run, oldest first: without those made only for a comparison."""
+    return [e for e in catalog_entries(loc, "match") if not e.get(TO_COMPARE)]
+
+
 def newest_match(loc: Location, run_ids: Collection[str] | None = None) -> str | None:
     """The match set that answers when none is named: the newest one (of these runs). In a results folder one on the dataset version it is pinned to
-    goes before a newer one on another version. None: there is none."""
+    goes before a newer one on another version; one that was made only for a comparison never answers. None: there is none."""
     if run_ids is None and not loc.pinned:
-        return next(reversed(catalog_ids(loc, "match")), None)
-    mine = [e for e in catalog_entries(loc, "match") if run_ids is None or e["run_id"] in run_ids]
+        for _, ident, path in reversed(_catalog_files(loc, "match")):
+            if not json.loads(loc.read_bytes(path).decode("utf-8")).get(TO_COMPARE):
+                return ident
+        return None
+    mine = [e for e in own_matches(loc) if run_ids is None or e["run_id"] in run_ids]
     on_pin = [e for e in mine if loc.pinned and e.get("dataset_version") == loc.pinned]
     return (on_pin or mine)[-1]["id"] if mine else None
 
@@ -136,18 +145,20 @@ def nearest_entry(loc: Location, kind: str, run_id: str) -> tuple[str, dict[str,
     """(run id, newest catalog entry of ``kind``) that holds for a run: its own, else the one of the nearest run it was appended from
     (``add-run --append`` gives a longer run a new id; it is the same model)."""
     of = {e["run_id"]: e for e in catalog_entries(loc, kind) if isinstance(e.get("run_id"), str)}  # oldest first: the newest stays
+    return next(((r, of[r]) for r in lineage(loc, run_id) if r in of), None) if of else None
+
+
+def lineage(loc: Location, run_id: str) -> Iterator[str]:
+    """A run and the runs it was appended from, the nearest first."""
     level, seen = [run_id], set()
-    while of and level:
-        for r in level:
-            if r in of:
-                return r, of[r]
+    while level:
+        yield from level
         seen.update(level)
-        before = [x for r in level for x in (_run_manifest(loc, r).get("appended_from") or []) if isinstance(x, str)]
+        before = [x for r in level for x in (run_manifest(loc, r).get("appended_from") or []) if isinstance(x, str)]
         level = [x for x in dict.fromkeys(before) if x not in seen]
-    return None
 
 
-def _run_manifest(loc: Location, run_id: str) -> dict[str, Any]:
+def run_manifest(loc: Location, run_id: str) -> dict[str, Any]:
     """The manifest of a run; empty when an earlier run is not in this store any more."""
     rel = f"runs/{run_id}/manifest.json"
     return read_json(loc, rel) if loc.is_file(loc.path(rel)) else {}

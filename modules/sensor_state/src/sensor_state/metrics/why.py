@@ -28,9 +28,9 @@ from sensor_state.core.errors import UsageError
 from sensor_state.metrics import selection as sel
 from sensor_state.metrics import why_causes as wc
 from sensor_state.metrics import why_config as cfg
-from sensor_state.metrics.engine import _parts, resolve_match_set
+from sensor_state.metrics.engine import _parts, range_messages, resolve_match_set
 from sensor_state.metrics.label_kind import kind_in_use
-from sensor_state.metrics.rows import Run, open_run, outside_shared, pick_set
+from sensor_state.metrics.rows import Run, open_runs, outside_shared, pick_set
 from sensor_state.metrics.weakspots import _pairs
 from sensor_state.sets import BORDER_TEXT
 from sensor_state.store.location import Location
@@ -135,7 +135,7 @@ def _list(c: wc.Classified, list_id: str, limit: int) -> dict[str, Any]:
 # ------------------------------------------------------------------------------------------------------------------------- main
 def _run_info(r: Run) -> dict[str, Any]:
     return {"index": r.index, "run_name": r.run_name, "run_id": r.run_id, "match_set_id": r.match_set_id, "dataset_version": r.dataset_version,
-            "lowest_stored_score": r.lowest_stored, "recordings": len(r.recordings())}
+            "lowest_stored_score": r.lowest_stored, "recordings": len(r.recordings()), "evaluation_range": r.ranges.info(r.main_rule())}
 
 
 def compute(store: str | Location, *, names: Sequence[str] = (), where: Sequence[str] = (), files: Sequence[str] = (), filters_dirs: Sequence[str] = (),
@@ -164,8 +164,7 @@ def compute(store: str | Location, *, names: Sequence[str] = (), where: Sequence
     parts = _parts(names, where, files, filters_dirs)
     if any(p.kind == sel.SELECT for p in parts):
         raise UsageError("a complete SELECT is a table, not a selection: use a condition")
-    opened = list(opened) if opened is not None else [open_run(store, resolve_match_set(store, r) if r is not None else None, k, sensor_set)
-                                                                      for k, r in enumerate(runs or [None])]
+    opened = list(opened) if opened is not None else open_runs(store, [resolve_match_set(store, r) for r in runs or [None]], sensor_set)
     if len(opened) == 2 and opened[0].dataset_version != opened[1].dataset_version:
         raise UsageError("the two runs were matched to different dataset versions; only runs of the same dataset version can be compared"
                          "; the one matched to older scene facts must be matched again (no GPU: `match --run RUN`)")
@@ -174,6 +173,7 @@ def compute(store: str | Location, *, names: Sequence[str] = (), where: Sequence
         if score is not None and score < r.lowest_stored - 1e-12:
             raise UsageError(f"--score {score:g} is below the lowest score the run stored ({r.lowest_stored:g}): boxes under it were never saved")
     messages: list[dict[str, str]] = [{"level": "note", "text": opened[0].version_note}] if opened[0].version_note else []
+    messages += range_messages(opened)
     first = opened[0]
     picked = pick_set(opened, sensor_set)
     for r in opened:

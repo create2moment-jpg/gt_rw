@@ -56,6 +56,15 @@ def _sensor_set_arg(p: argparse.ArgumentParser, default: str = "own: the run's o
                    f"as-built (the totals of the build). Default: {default}")
 
 
+def _range_arg(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--evaluation-range", dest="evaluation_range", action="append", default=[], metavar="METRES",
+                   help="how far away an object may be in the evaluation the model is judged by (centre, on the ground, the limit itself is outside); one number, "
+                        "and CLASS=METRES for each class that differs. Labels and boxes from there on count nowhere")
+    p.add_argument("--evaluation-grid", dest="evaluation_grid", nargs=4, type=float, default=[], metavar=("X_MIN", "X_MAX", "Y_MIN", "Y_MAX"),
+                   help="the rectangle around the car the project of the model loads labels from, m (x forward, y left; a maximum itself is outside). Labels beyond it "
+                        "count nowhere; boxes beyond it still count")
+
+
 def _base_arg(p: argparse.ArgumentParser) -> None:
     p.add_argument("--base", metavar="STORE", help="of a results folder: where the store with the scene facts is (default: the path noted by `link`)")
 
@@ -111,6 +120,7 @@ def parser() -> argparse.ArgumentParser:
     ar.add_argument("--option", dest="reader_options", action="append", default=[], metavar="KEY=VALUE", help="option of the reader (repeatable)")
     ar.add_argument("--limit", dest="limits", action="append", default=[], metavar="NAME=VALUE",
                     help="a limit of the model the files do not tell (score_min, max_boxes, range_x_min_m ...); repeatable")
+    _range_arg(ar)
     ar.add_argument("--run-name", dest="run_name", default="")
     ar.add_argument("--model-family")
     ar.add_argument("--config-name")
@@ -125,13 +135,18 @@ def parser() -> argparse.ArgumentParser:
     _common(mt)
     mt.add_argument("--store", required=True)
     _base_arg(mt)
-    mt.add_argument("--run", help="run id (default: the newest)")
+    mt.add_argument("--run", help="run name, id or start of an id (default: the newest)")
     mt.add_argument("--dataset-version", dest="dataset_version", help="dataset version id (default: the newest)")
     mt.add_argument("--rules", dest="rules_file", help="TOML file with [rule.NAME] tables (default: the packaged rules)")
     mt.add_argument("--rule", dest="rules", action="append", default=[], metavar="ID", help="use only this rule (repeatable)")
     mt.add_argument("--matcher", help="matcher (default: greedy_center_bev)")
     mt.add_argument("--link-max-offset-ms", dest="link_max_offset_ms", type=float, help="how far a frame of the model may be from a dataset frame")
     mt.add_argument("--path-score-min", dest="path_score_min", type=float, help="lowest score that gets path facts (default: the lowest score the run stored, so every box has them)")
+    _range_arg(mt)
+    mt.add_argument("--to-compare", dest="to_compare", metavar="MATCH_SET", help="make this match set (id) once more, the same way but within --evaluation-range, only to compare "
+                    "its run with one that has a smaller range; the run keeps its own range and numbers")
+    mt.add_argument("--grid-cuts-boxes", dest="grid_cuts_boxes", action="store_true", help="with --to-compare: boxes beyond --evaluation-grid count nowhere too, because the two "
+                    "runs have different grids")
     mt.add_argument("--workers", type=lambda v: 0 if v == "auto" else int(v), default=1, metavar="N", help="processes, one recording each: a number, or `auto` (cores and free memory)")
 
     ak = sub.add_parser("ask", help="answer a question from a match set (or compare two)")
@@ -174,6 +189,7 @@ def parser() -> argparse.ArgumentParser:
     ex.add_argument("--out", help="output folder (default: <store>/export)")
     ex.add_argument("--run", help="run name, id or start of an id for the match columns (default: the newest match set; none in the store: facts only)")
     ex.add_argument("--distance", type=float, default=2.0, help="match distance in m of the match columns and the metrics (default 2)")
+    ex.add_argument("--any-class", dest="any_class", action="store_true", help="a box of any class counts as found, as in metrics (no rows by class, no AP)")
     ex.add_argument("--filters", dest="filters_dirs", action="append", default=[], metavar="DIR", help="folder with more condition queries (*.sql); repeatable")
     _sensor_set_arg(ex)
     ex.add_argument("--version", help="dataset version id of a store without a run (default: the newest)")
@@ -364,7 +380,7 @@ def _dispatch(a: argparse.Namespace) -> Result:
         return app.doctor(reader=a.reader, data=a.data, recordings=a.recordings, **cfg)
     if a.command == "export":
         return app.export(store=a.store, out=a.out, run=a.run, distance=a.distance, filters_dirs=a.filters_dirs, version=a.version,
-                          sensor_set=a.sensor_set, **base)
+                          sensor_set=a.sensor_set, any_class=a.any_class, **base)
     if a.command == "build":
         def progress(e: dict[str, Any]) -> None:
             if a.progress:
@@ -380,10 +396,11 @@ def _dispatch(a: argparse.Namespace) -> Result:
         return app.add_run(store=a.store, reader=a.reader, data=a.data, reader_options=a.reader_options, limits=a.limits, run_name=a.run_name,
                            model_family=a.model_family, config_name=a.config_name, checkpoint_sha256=a.checkpoint_sha256,
                            change_note=a.change_note, append=a.append, plugins=a.plugins,
-                           recordings_file=a.recordings_file, **base)
+                           recordings_file=a.recordings_file, evaluation_range=a.evaluation_range, evaluation_grid=a.evaluation_grid, **base)
     if a.command == "match":
         return app.match(store=a.store, run=a.run, dataset_version=a.dataset_version, rules_file=a.rules_file, rules=a.rules, matcher=a.matcher,
-                         link_max_offset_ms=a.link_max_offset_ms, path_score_min=a.path_score_min, workers=a.workers, plugins=a.plugins, **base)
+                         link_max_offset_ms=a.link_max_offset_ms, path_score_min=a.path_score_min, workers=a.workers, plugins=a.plugins,
+                         evaluation_range=a.evaluation_range, evaluation_grid=a.evaluation_grid, to_compare=a.to_compare, grid_cuts_boxes=a.grid_cuts_boxes, **base)
     if a.command == "metrics":
         return app.metrics(store=a.store, names=a.names, where=a.where, files=a.files, filters_dirs=a.filters_dirs, runs=a.runs, score=a.score,
                            distance=a.distance, any_class=a.any_class, by=a.by, relax=a.relax, list_kind=a.list_kind, timeout_s=a.timeout,

@@ -85,7 +85,7 @@ def _guard(command: str) -> Callable[[Callable[..., Result]], Callable[..., Resu
             try:
                 return fn(*args, **kw)
             except SensorStateError as exc:
-                return Result(command, exc.exit_code, {}, [Problem(exc.code, str(getattr(exc, "where", "")), scrub(str(exc)))])
+                return Result(command, exc.exit_code, dict(exc.details), [Problem(exc.code, str(getattr(exc, "where", "")), scrub(str(exc)))])
             except KeyboardInterrupt:
                 return Result(command, EXIT_STOPPED, {}, [Problem("STOPPED", "", "stopped; finished work is kept, run again to continue")])
             except Exception as exc:
@@ -959,27 +959,46 @@ def _sensor_views(loc: Any, version_id: str, manifest: Mapping[str, Any], dialec
 def add_run(*, store: str, reader: str | None = None, data: str | None = None, reader_options: Sequence[str] = (),
             limits: Sequence[str] = (), run_name: str = "", model_family: str | None = None, config_name: str | None = None,
             checkpoint_sha256: str | None = None, change_note: str = "", append: str | None = None,
-            plugins: Sequence[str] = (), recordings_file: str | None = None, base: str | None = None) -> Result:
-    """Import the saved predictions of a model as a run (primary data); with ``append`` add recordings to a run of the same model."""
+            plugins: Sequence[str] = (), recordings_file: str | None = None, base: str | None = None,
+            evaluation_range: Sequence[str] = (), evaluation_grid: Sequence[float] = ()) -> Result:
+    """Import the saved predictions of a model as a run (primary data); with ``append`` add recordings to a run of the same model.
+    ``evaluation_range``: how far the model is judged, ``["100"]`` or ``["100", "Pedestrian=60"]`` in m (DR-45).
+    ``evaluation_grid``: x_min, x_max, y_min, y_max in m, the rectangle its project loads labels from (x forward, y left; boxes beyond it still count)."""
     from sensor_state.runs import commands
 
     result, problems = commands.add_run(store=store, reader=reader, data=data, reader_options=reader_options, limits=limits,
                                         run_name=run_name, model_family=model_family, config_name=config_name,
                                         checkpoint_sha256=checkpoint_sha256, change_note=change_note, append=append, plugins=plugins,
-                                        recordings_file=recordings_file, base=base)
+                                        recordings_file=recordings_file, base=base, evaluation_range=evaluation_range, evaluation_grid=evaluation_grid)
     return Result("add-run", EXIT_PROBLEMS if problems else 0, result, problems)
 
 
 @_guard("match")
 def match(*, store: str, run: str | None = None, dataset_version: str | None = None, rules_file: str | None = None,
           rules: Sequence[str] = (), matcher: str | None = None, link_max_offset_ms: float | None = None,
-          path_score_min: float | None = None, workers: int = 1, plugins: Sequence[str] = (), base: str | None = None) -> Result:
-    """Match a run to a dataset version with rules; writes the match set (matches, run frames, path facts of the boxes)."""
+          path_score_min: float | None = None, workers: int = 1, plugins: Sequence[str] = (), base: str | None = None,
+          evaluation_range: Sequence[str] = (), evaluation_grid: Sequence[float] = (), to_compare: str | None = None, grid_cuts_boxes: bool = False) -> Result:
+    """Match a run to a dataset version with rules; writes the match set (matches, run frames, path facts of the boxes).
+    ``evaluation_range`` (as in :func:`add_run`): noted for the run, then used; labels and boxes from there on count nowhere.
+    ``evaluation_grid`` (as in :func:`add_run`): the same; one of the two alone leaves the other as it is known. ``grid_cuts_boxes``: only with ``to_compare``.
+    ``run``: id, start of an id or run name. ``to_compare``: a match set id; it is made once more, the same way but within ``evaluation_range``, only for
+    comparisons with another run: the range of the run and the match set that answers for it stay."""
+    from sensor_state import sets
     from sensor_state.runs import commands
 
+    if to_compare is not None:
+        if run or dataset_version or rules_file or rules or matcher or link_max_offset_ms is not None or path_score_min is not None:
+            raise UsageError("--to-compare takes run, scene facts, rules and matcher from the match set: give it with --evaluation-range and --evaluation-grid only")
+        result, problems = commands.match_to_compare(store=store, match_set_id=to_compare, evaluation_range=evaluation_range, evaluation_grid=evaluation_grid,
+                                                      grid_cuts_boxes=grid_cuts_boxes, workers=workers, plugins=plugins, base=base)
+        return Result("match", EXIT_PROBLEMS if problems else 0, result, problems)
+    if grid_cuts_boxes:
+        raise UsageError("--grid-cuts-boxes is only for --to-compare: the project of a model judges boxes beyond the grid too")
+
+    run = None if run is None else sets.find_run(open_existing(store, base=base), run)[0]
     result, problems = commands.match(store=store, run=run, dataset_version=dataset_version, rules_file=rules_file, rule_ids=rules,
                                       matcher=matcher, link_max_offset_ms=link_max_offset_ms, path_score_min=path_score_min,
-                                      workers=workers, plugins=plugins, base=base)
+                                      workers=workers, plugins=plugins, base=base, evaluation_range=evaluation_range, evaluation_grid=evaluation_grid)
     return Result("match", EXIT_PROBLEMS if problems else 0, result, problems)
 
 
@@ -1011,8 +1030,9 @@ def metrics(*, store: str, names: Sequence[str] = (), where: Sequence[str] = (),
 
 @_guard("export")
 def export(*, store: str, out: str | None = None, run: str | None = None, distance: float = 2.0, filters_dirs: Sequence[str] = (),
-           version: str | None = None, sensor_set: str | None = None, base: str | None = None) -> Result:
+           version: str | None = None, sensor_set: str | None = None, base: str | None = None, any_class: bool = False) -> Result:
     """Write tables of a store as Parquet files and the metrics of every condition query as one CSV (see ``sensor_state.export``).
+    ``any_class``: as in :func:`metrics`, a box of any class counts as found.
     Exit 1 when the files are written but a query failed."""
     from sensor_state import export_tables as exporting
 
@@ -1021,7 +1041,7 @@ def export(*, store: str, out: str | None = None, run: str | None = None, distan
         for c in table["columns"]:
             meanings.setdefault(c["name"], str(c.get("meaning", "")) + (f" [{c['unit']}]" if c.get("unit") else ""))
     result, problems = exporting.export(_at(store, base), out=out, run=run, distance=distance, filters_dirs=filters_dirs, version=version, meanings=meanings,
-                                        sensor_set=sensor_set)
+                                        sensor_set=sensor_set, any_class=any_class)
     return Result("export", EXIT_PROBLEMS if problems else 0, result, problems)
 
 
@@ -1112,12 +1132,13 @@ def link(*, store: str, base: str | None = None, dataset_version: str | None = N
 
 @_guard("take-run")
 def take_run(*, from_store: str, run: str, store: str, base: str | None = None) -> Result:
-    """Copy a run (name, id or start of an id) with its match sets, its sensor set and its label from any store into the results folder ``store``: same ids,
+    """Copy a run (name, id or start of an id) with its match sets, its sensor set, its label and its evaluation range from any store into the results folder ``store``: same ids,
     ``from_store`` is only read. Exit 1: the run is there, but match sets stayed behind (their dataset version is not in the base, or a file is
     damaged) and it has none on the dataset version of the folder."""
     from sensor_state import sets
     from sensor_state.runs.take_run import take_run as take
     from sensor_state.sets.label import take_label
+    from sensor_state.store.eval_range import take_range
 
     dst = open_existing(store, base=base)
     if not dst.links:
@@ -1130,7 +1151,8 @@ def take_run(*, from_store: str, run: str, store: str, base: str | None = None) 
         src = open_existing(from_store, linked=False)
     entry = sets.find_run(src, run)[1]
     result, problems = take(src, dst, entry, sets.take_assignment(src, dst, entry["id"]))
-    if take_label(src, dst, entry["id"]) and result["status"] == "nothing_to_do":
+    noted = [take_label(src, dst, entry["id"]), take_range(src, dst, entry["id"])]
+    if any(noted) and result["status"] == "nothing_to_do":
         result["status"] = "taken"
     return Result("take-run", EXIT_PROBLEMS if problems else 0, {**result, "sensor_set": sets.assigned_set(dst, entry["id"])}, problems)
 

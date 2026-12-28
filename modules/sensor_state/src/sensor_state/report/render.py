@@ -132,6 +132,9 @@ def _about(d: Mapping[str, Any]) -> str:
         rows.append(("Objects", " · ".join(f"{count(b['all']['labels'])} with {block_words(b)}" for b in d["metrics"]) or "none"))
     if c["labels_not_supported"]:
         rows.append(("Not counted", f"{plural(c['labels_not_supported'], 'object', 'objects')} outside the range or the classes of the model"))
+    rows.append(("Evaluation range", f"within {r['evaluation_range']} of the car; {plural(c['labels_outside_range'], 'object', 'objects')} and "
+                                     f"{plural(c['boxes_outside_range'], 'box', 'boxes')} outside are not counted" if r["evaluation_range"] else
+                 "not known: objects far away count as missed"))
     rows.append(("Boxes", f"{count(c['boxes'])} predicted boxes, stored from score {r['lowest_stored_score']:g}"))
     rows.append(("Counting", f"A box finds an object{' of the same class' if r['same_class'] else ''} when their centres are at most {r['distance_m']:g} m apart (top view) and its "
                              f"score is at least {score_words(r['score_limit'], r['score_by_class'])}."))

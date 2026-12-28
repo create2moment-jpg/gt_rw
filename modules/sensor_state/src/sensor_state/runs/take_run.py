@@ -16,7 +16,7 @@ from sensor_state.core.redact import safe_error
 from sensor_state.store import append_catalog, catalog_entries, read_unit
 from sensor_state.store.combine import Objects, copy_object
 from sensor_state.store.location import Location
-from sensor_state.store.manifest import UNIT_DIRS, catalog_ids
+from sensor_state.store.manifest import TO_COMPARE, UNIT_DIRS, catalog_ids
 
 _OBJECT = re.compile(r"objects/[0-9A-Za-z_]+\.[0-9A-Za-z]+")
 _DAMAGED = "the file {file} of the source differs from its manifest (damaged)"
@@ -41,10 +41,12 @@ def _copy_files(manifest: Mapping[str, Any], src: Location, dst: Location, here:
 
 def _show(src: Location, dst: Location, kind: str, entry: Mapping[str, Any]) -> bool:
     """Make a unit visible whose files are there: its manifest as it is, then the catalog entry. False: it was visible already."""
-    if entry["id"] in catalog_ids(dst, kind):
-        return False
     rel = f"{UNIT_DIRS[kind]}/{entry['id']}/manifest.json"
-    dst.put_small(dst.path(rel), src.read_bytes(src.path(rel)))
+    there = next((e for e in catalog_entries(dst, kind) if e["id"] == entry["id"]), None)
+    if there is not None and not (there.get(TO_COMPARE) and not entry.get(TO_COMPARE)):  # one that was only for a comparison here stands for the run there
+        return False
+    if there is None:
+        dst.put_small(dst.path(rel), src.read_bytes(src.path(rel)))
     append_catalog(dst, kind, entry["id"], {**{k: v for k, v in entry.items() if k not in ("kind", "id", "created_utc")}, "manifest": rel})
     return True
 

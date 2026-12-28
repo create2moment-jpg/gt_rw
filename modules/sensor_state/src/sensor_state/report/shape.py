@@ -220,6 +220,10 @@ def score_words(limit: float, by_class: Mapping[str, float]) -> str:
     return f"{limit:g}{f' ({by})' if by else ''}"
 
 
+_RANGE_FROM = {"set": "a range that was set for it after the import", "import": "a range that came with the import of its boxes",
+               None: "the range its boxes were matched with"}
+
+
 def limits(data: Mapping[str, Any]) -> list[str]:
     """The sentences of the last section, from what the page data says itself."""
     c, r, out = data["coverage"], data["rules"], []
@@ -239,6 +243,9 @@ def limits(data: Mapping[str, Any]) -> list[str]:
     if c["labels_not_supported"]:
         out.append(f"{_count(c['labels_not_supported'], 'labelled object is', 'labelled objects are')} outside the range or the classes of the model and in no number: recall is not over "
                    "all labelled objects.")
+    if r["evaluation_range"]:
+        out.append(f"The model is judged within {r['evaluation_range']} of the car, {_RANGE_FROM.get(r['evaluation_range_source'], _RANGE_FROM[None])}. {_count(c['labels_outside_range'], 'labelled object', 'labelled objects')} and "
+                   f"{_count(c['boxes_outside_range'], 'predicted box', 'predicted boxes')} outside that range are in no number.")
     if c["labels_ignored"]:
         out.append(f"{_count(c['labels_ignored'], 'labelled object is', 'labelled objects are')} in regions that are ignored and in no number.")
     if not isinstance(data["metrics"], Mapping):
@@ -250,7 +257,7 @@ def limits(data: Mapping[str, Any]) -> list[str]:
         part = why.get(key)
         if part and part["total"] and part["unexplained"]:
             out.append(f"{100 * part['unexplained'] / part['total']:.0f} % of the {what} cannot be explained: facts that are needed are unknown. Unknown is never counted as \"no\".")
-    if any(x.startswith("range") for x in data["model"]["unknown_limits"]):
+    if any(x.startswith("range") for x in data["model"]["unknown_limits"]) and not r["evaluation_range"]:
         out.append("The range of the model is not known. Objects outside what it can see count as missed.")
     kinds = [] if isinstance(data["metrics"], Mapping) else [b["label_kind"] for b in data["metrics"]]
     unknown_kind = next((k["labels"] for k in data["label_kinds"] if k["kind"] is None), 0)

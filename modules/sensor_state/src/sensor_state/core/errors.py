@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -43,12 +44,24 @@ class SensorStateError(Exception):
 
     exit_code = EXIT_USAGE
     code = "ERROR"
+    details: Mapping[str, Any] = {}  # what a program needs for the next step; the ``result`` of the failed command
 
 
 class UsageError(SensorStateError):
     """Wrong use or input; nothing was written."""
 
     code = "USAGE"
+
+
+class RangesDiffer(UsageError):
+    """Two runs were matched within different evaluation ranges, so they cannot be compared yet. ``details``: {``range``, ``range_text``, ``ranges``: the two as they
+    are, in words, ``match``: which match sets to make first, each with its ``command``}."""
+
+    code = "RANGES_DIFFER"
+
+    def __init__(self, text: str, details: Mapping[str, Any]) -> None:
+        super().__init__(text)
+        self.details = details
 
 
 class DuplicateKeyError(SensorStateError):

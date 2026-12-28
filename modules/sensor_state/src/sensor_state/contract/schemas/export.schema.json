@@ -16,6 +16,7 @@
     "match_set_id": {"type": ["string", "null"]},
     "rule": {"type": ["string", "null"]},
     "distance_m": {"type": ["number", "null"]},
+    "any_class": {"type": "boolean", "description": "true: match_* columns and metrics.csv follow the rule in which a box of any class finds a label"},
     "facts_only": {"type": "boolean"},
     "tables": {
       "type": "object",
@@ -25,6 +26,7 @@
         "properties": {"file": {"type": "string"}, "rows": {"type": "integer"}}
       }
     },
+    "evaluation_range": {"type": ["object", "null"], "required": ["state", "text", "source"], "description": "as in `metrics`; null: facts only"},
     "notes": {"type": "array", "items": {"type": "string"}}
   }
 }

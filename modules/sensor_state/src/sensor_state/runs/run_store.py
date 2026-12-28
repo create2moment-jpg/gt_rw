@@ -15,6 +15,7 @@ import numpy as np
 from sensor_state import __version__
 from sensor_state.core import keys
 from sensor_state.core.errors import Problem, UsageError
+from sensor_state.core.eval_range import EvalRange
 from sensor_state.core.versions import LAYOUT_VERSION
 from sensor_state.ports import FactStore
 from sensor_state.runs import tables
@@ -116,8 +117,9 @@ def earlier_runs(store: FactStore, family: str) -> list[dict[str, Any]]:
 
 def write_run(store: FactStore, *, family: str, info: SourceInfo, limits: RunLimits, limits_source: Mapping[str, str],
               model: Mapping[str, Any], run_name: str, change_note: str, objects: Mapping[str, Mapping[str, Mapping[str, Any]]],
-              appended_from: Sequence[str], problems: Sequence[Problem], notes: Sequence[str]) -> tuple[str, dict[str, Any]]:
-    """The run manifest, written last. ``objects``: recording -> {table -> finished object}."""
+              appended_from: Sequence[str], problems: Sequence[Problem], notes: Sequence[str],
+              evaluation_range: EvalRange | None = None) -> tuple[str, dict[str, Any]]:
+    """The run manifest, written last. ``objects``: recording -> {table -> finished object}. ``evaluation_range`` is no part of the run id (DR-45)."""
     run_id = run_id_of(family, {r: o["prediction"]["fp"] for r, o in objects.items()})
     files = {t: group_entry(t, {r: o[t] for r, o in objects.items()}) for t in ("prediction", "prediction_frame")}
     manifest = {
@@ -127,6 +129,7 @@ def write_run(store: FactStore, *, family: str, info: SourceInfo, limits: RunLim
         "checkpoint_sha256": model.get("checkpoint_sha256"), "source_kind": info.source_kind,
         "reader": {"name": info.reader, "version": info.reader_version, "settings": info.settings},
         "limits": limits.as_dict(), "limits_source": dict(limits_source), "unknown_limits": limits.unknown(),
+        "evaluation_range": None if evaluation_range is None else evaluation_range.doc(),
         "recordings": {"n": len(objects)}, "appended_from": list(appended_from), "notes": list(notes),
         "problems": [p.as_dict() for p in problems], "created_utc": datetime.now(UTC).isoformat(timespec="seconds"),
         "files": files, "store": store.describe(),

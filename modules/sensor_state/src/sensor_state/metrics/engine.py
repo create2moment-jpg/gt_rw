@@ -20,8 +20,9 @@ import numpy as np
 from sensor_state.core.errors import UsageError
 from sensor_state.metrics import numbers as nb
 from sensor_state.metrics import selection as sel
-from sensor_state.metrics.rows import Run, band_names, has_match_set, open_facts, open_run, outside_shared, pick_set
+from sensor_state.metrics.rows import Run, band_names, has_match_set, open_facts, open_runs, outside_shared, pick_set
 from sensor_state.questions import ask, stats
+from sensor_state.questions.eval_range import NOT_COUNTED, said
 from sensor_state.sets import describe
 from sensor_state.store import Location, catalog_entries, newest_match, open_existing
 
@@ -427,13 +428,18 @@ def _create_match_v(run: Run, rule: str, limit: float | None, cut: float) -> Non
         f"(m.object_key IS NOT NULL AND m.prediction_key IS NOT NULL AND m.score >= {lim}) AS hit "
         "FROM match m LEFT JOIN label_v l ON l.object_key = m.object_key AND l.kind = 'object' "
         "LEFT JOIN box_v b ON b.prediction_key = m.prediction_key "
-        f"WHERE m.rule_id = '{rule.replace(chr(39), chr(39) * 2)}' AND m.result NOT IN ('not_supported', 'ignored')")
+        f"WHERE m.rule_id = '{rule.replace(chr(39), chr(39) * 2)}' AND m.result NOT IN {NOT_COUNTED}")
 
 
 def _run_info(r: Run) -> dict[str, Any]:
     return {"index": r.index, "run_name": r.run_name, "run_id": r.run_id, "match_set_id": r.match_set_id, "dataset_version": r.dataset_version,
             "lowest_stored_score": r.lowest_stored, "recordings": len(r.recordings()), "distances": r.distances(), "rules": sorted(r.rules),
-            "problems": [*r.run.get("problems", []), *r.match.get("problems", [])]}
+            "evaluation_range": r.ranges.info(r.main_rule()), "problems": [*r.run.get("problems", []), *r.match.get("problems", [])]}
+
+
+def range_messages(opened: Sequence[Run]) -> list[dict[str, str]]:
+    """Which evaluation range the numbers of the runs follow (DR-45)."""
+    return [{"level": level, "text": text} for level, text in said([r.ranges for r in opened], [r.main_rule() for r in opened])]
 
 
 def _run_messages(r: Run, two: bool, messages: list[dict[str, str]]) -> None:
@@ -486,8 +492,7 @@ def _compute(store: str | Location, *, names: Sequence[str] = (), where: Sequenc
         raise UsageError("a complete SELECT runs on one run")
     if complete and opened is None and not runs and not has_match_set(store):
         return _facts_select(store, parts, select_limit, sensor_set)
-    opened = list(opened) if opened is not None else [open_run(store, resolve_match_set(store, r) if r is not None else None, k, sensor_set)
-                                                      for k, r in enumerate(runs or [None])]
+    opened = list(opened) if opened is not None else open_runs(store, [resolve_match_set(store, r) for r in runs or [None]], sensor_set)
     if _watch is not None:
         _watch.extend(opened)
     if len(opened) == 2 and opened[0].dataset_version != opened[1].dataset_version:
@@ -496,7 +501,7 @@ def _compute(store: str | Location, *, names: Sequence[str] = (), where: Sequenc
     picked = pick_set(opened, sensor_set)
     args: dict[str, Any] = {"score": score, "distance": float(distance), "any_class": any_class, "by": by or "", "bands": tuple(bands),
                             "draws": draws, "seed": seed, "detail": detail, "with_ap": with_ap}
-    messages: list[dict[str, str]] = []
+    messages: list[dict[str, str]] = range_messages(opened)
     first = opened[0]
     for r in opened:
         _run_messages(r, len(opened) == 2, messages)

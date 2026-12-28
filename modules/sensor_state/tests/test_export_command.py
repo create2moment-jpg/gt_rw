@@ -112,6 +112,52 @@ def test_a_distance_the_run_has_not_is_a_usage_error(run_store: str, tmp_path: P
     assert app.export(store=run_store, out=str(tmp_path / "o"), distance=3.0).exit_code == 2
 
 
+@pytest.fixture()
+def wrong_class_store(tmp_path: Path) -> str:
+    """One recording; the box on the second car says it is a pedestrian."""
+    st = make_store(tmp_path, [scene(0)])
+    boxes = lead_boxes()
+    boxes[1]["class_name"] = "Pedestrian"
+    run_and_match(st, write_preds(tmp_path / "p", {0: [boxes] * 12}), "A", rules=("near1m", "strict", "any_class"))
+    return st
+
+
+def test_any_class_gives_the_box_of_a_wrong_class_its_label(wrong_class_store: str, tmp_path: Path):
+    wrong = "SELECT DISTINCT match_rule, match_result, match_distance_m IS NOT NULL, match_object_key IS NOT NULL FROM T WHERE class = 'Pedestrian'"
+    plain, other = tmp_path / "plain", tmp_path / "any"
+    res = app.export(store=wrong_class_store, out=str(plain))
+    assert res.exit_code == 0 and res.result["any_class"] is False and res.result["rule"] == "strict"
+    assert _one(plain / "boxes.parquet", wrong) == [("strict", "false", False, False)]
+    assert "any class" not in (plain / "README.txt").read_text(encoding="utf-8")
+    (tmp_path / "q").mkdir()
+    (tmp_path / "q" / "cars.sql").write_text("-- title: cars\nclass = 'PassengerCar'\n", encoding="utf-8")
+    res = app.export(store=wrong_class_store, out=str(other), any_class=True, filters_dirs=[str(tmp_path / "q")])
+    assert res.exit_code == 0, res.problems
+    assert validate_result(cli._envelope(res)) == [] and res.result["any_class"] is True and res.result["rule"] == "any_class"
+    assert _one(other / "boxes.parquet", wrong) == [("any_class", "hit", True, True)]
+    assert "rule 'any_class' (any class, match distance 2 m)" in (other / "README.txt").read_text(encoding="utf-8")
+    rows = list(csv.DictReader((other / "metrics.csv").open(encoding="utf-8")))
+    assert {r["by"] for r in rows} == {"all", "distance"}
+    assert {r["query"]: "--any-class" in r["error"] for r in rows if r["error"]} == {"cars": True}  # said, not failed: the exit code is 0
+    mine = next(r for r in rows if r["query"] == "my_lane" and r["by"] == "all")
+    direct = app.metrics(store=wrong_class_store, names=["my_lane"], any_class=True).result["answers"][0]["counts"]
+    assert (int(mine["tp"]), int(mine["fn"]), int(mine["fp"])) == (direct["tp"], direct["fn"], direct["fp"])
+    before = next(r for r in csv.DictReader((plain / "metrics.csv").open(encoding="utf-8")) if r["query"] == "my_lane" and r["by"] == "all")
+    assert int(mine["tp"]) > int(before["tp"])
+
+
+def test_any_class_without_its_rule_names_the_fix(wrong_class_store: str, tmp_path: Path):
+    for distance in (1.0, 4.0):
+        res = app.export(store=wrong_class_store, out=str(tmp_path / "o"), any_class=True, distance=distance)
+        assert res.exit_code == 2 and "any class" in res.problems[0].text and "match --run RUN --rules FILE" in res.problems[0].text and "same_class = false" in res.problems[0].text
+        assert not list((tmp_path / "o").glob("*"))
+
+
+def test_any_class_needs_a_run(facts_store: str, tmp_path: Path):
+    res = app.export(store=facts_store, out=str(tmp_path / "o"), any_class=True)
+    assert res.exit_code == 2 and "Run `match` first" in res.problems[0].text
+
+
 def test_export_is_a_command(capsys: pytest.CaptureFixture[str]):
     assert "export" in sensor_state.capabilities().result["commands"]
 

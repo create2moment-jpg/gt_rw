@@ -20,14 +20,15 @@ from sensor_state.metrics import numbers as nb
 from sensor_state.metrics import selection as sel
 from sensor_state.metrics.views import create_fact_views, create_views
 from sensor_state.questions import ask
+from sensor_state.questions.eval_range import BOXES_OUTSIDE, NOT_COUNTED, RangeUse
 from sensor_state.sets import Chosen, RunName, SensorFacts, align, describe
 from sensor_state.store import open_existing, read_unit
 from sensor_state.store.compact import complete_files, copy_note
 from sensor_state.store.duckdb_compat import arrow_table, connect
+from sensor_state.store.eval_range import Noted, comparable
 from sensor_state.store.location import Location
 from sensor_state.store.views import view_sql
 
-MATCH_RESULTS_OUT = ("not_supported", "ignored")  # rows that count nowhere
 CUT_S = 10.0  # frames this close to the end (start) of a recording are counted when a fact "in / ago" is used
 STATUS_WORDS = {"no_stream": "frames of recordings without a scene stream", "unreadable": "frames whose scene stream could not be read",
                 "clock_undecided": "frames whose scene clock could not be fixed", "no_second": "frames with no scene second near them"}
@@ -69,6 +70,7 @@ class Run:
     run: Mapping[str, Any]
     views: sel.Views
     lowest_stored: float
+    ranges: RangeUse  # the evaluation range (DR-45)
     notes: list[str] = field(default_factory=list)
     bound: list[sel.Bound] = field(default_factory=list)
     box_defined: bool = True
@@ -95,8 +97,11 @@ class Run:
     def distances(self) -> list[float]:
         return sorted({float(r["distance_m"]) for r in self.rules.values() if r["same_class"]})
 
+    def main_rule(self) -> str:
+        return "strict" if "strict" in self.rules else sorted(self.rules)[0]
+
     def release_rule(self) -> Mapping[str, Any]:
-        return self.rules.get("strict") or self.rules[sorted(self.rules)[0]]
+        return self.rules[self.main_rule()]
 
     def limit_spec(self) -> tuple[float, dict[str, float]]:
         """The default score limit and the limit per class of the release rule (never below the lowest stored score)."""
@@ -214,7 +219,7 @@ class Run:
             "b.class AS bclass, b.distance_m AS bdist, b.who AS bwho, b.grp AS bgrp, b.lane AS blane, r.label_kind "
             "FROM match m LEFT JOIN sel_l l ON l.object_key = m.object_key LEFT JOIN sel_b b ON b.prediction_key = m.prediction_key "
             "LEFT JOIN recording r ON r.recording_key = m.recording_key "
-            "WHERE m.rule_id = ? AND m.result NOT IN ('not_supported', 'ignored') AND (m.object_key IS NULL OR l.object_key IS NOT NULL) "
+            f"WHERE m.rule_id = ? AND m.result NOT IN {NOT_COUNTED} AND (m.object_key IS NULL OR l.object_key IS NOT NULL) "
             "ORDER BY m.recording_key, m.frame_key, m.object_key, m.prediction_key", params=[rule_id]))
         n = t.num_rows
         okey, pkey = _s(t, "object_key"), _s(t, "prediction_key")
@@ -252,7 +257,8 @@ class Run:
         return rows.replace(**self._near(rule_id, rows, cut))
 
     def _near(self, rule_id: str, rows: nb.Rows, cut: float) -> dict[str, np.ndarray]:
-        """Why-missed helper: for each label inside, is there a box of another class within 2 m, of its class within 4 m."""
+        """Why-missed helper: for each label inside, is there a box of another class within 2 m, of its class within 4 m.
+        Boxes outside the evaluation range count nowhere, so they explain nothing either."""
         flags = {k: np.zeros(rows.n, dtype=bool) for k in ("near_class", "near_pos")}
         need = rows.is_label & (rows.label_in == nb.IN) & ~rows.is_box
         if not need.any():
@@ -261,7 +267,8 @@ class Run:
             f"SELECT l.object_key, bool_or(b.class <> l.class AND sqrt((b.x_m - l.x_m)^2 + (b.y_m - l.y_m)^2) <= {nb.WHY_CLASS_M}), "
             f"bool_or(b.class = l.class AND sqrt((b.x_m - l.x_m)^2 + (b.y_m - l.y_m)^2) <= {nb.WHY_POSITION_M}) "
             "FROM match m JOIN sel_l l ON l.object_key = m.object_key JOIN sel_b b ON b.frame_key = l.frame_key "
-            "WHERE m.rule_id = ? AND l.who IS TRUE AND b.score >= ? GROUP BY l.object_key", [rule_id, cut]).fetchall()
+            "WHERE m.rule_id = ? AND l.who IS TRUE AND b.score >= ? "
+            f"AND b.prediction_key NOT IN {BOXES_OUTSIDE} GROUP BY l.object_key", [rule_id, cut]).fetchall()
         known = {k: (bool(a), bool(b)) for k, a, b in r}
         keys = rows.object_key.tolist()
         flags["near_class"] = np.array([known.get(k, (False, False))[0] for k in keys], dtype=bool) & need
@@ -306,7 +313,7 @@ def outside_shared(runs: Sequence[Run]) -> list[set[str]]:
 
 def make_run(con: duckdb.DuckDBPyConnection, *, index: int, store: str | Location, match_set_id: str, run_id: str, run_name: str, dataset_version: str,
              match: Mapping[str, Any], run: Mapping[str, Any], lock_folder: str | Sequence[str] | None, notes: Sequence[str] = (), sensor: SensorFacts | None = None,
-             version_note: str | None = None) -> Run:
+             version_note: str | None = None, ranges: RangeUse | None = None) -> Run:
     """A :class:`Run` over a connection that already has the tables of the store (``objects``, ``frame``, ``recording``,
     ``prediction``, ``prediction_path``, ``run_frame``, ``match``): the views are made, then the connection is locked to
     ``lock_folder`` (one or several; None: not locked, for connections that hold only in-memory tables)."""
@@ -316,7 +323,7 @@ def make_run(con: duckdb.DuckDBPyConnection, *, index: int, store: str | Locatio
     low = run.get("limits", {}).get("score_min")
     if low is None:
         low = float(con.execute("SELECT min(score) FROM prediction").fetchone()[0])  # type: ignore[index]
-    return Run(index, str(store), match_set_id, run_id, run_name, dataset_version, con, match, run, views, float(low), [*notes, *views.notes], sensor=sensor,
+    return Run(index, str(store), match_set_id, run_id, run_name, dataset_version, con, match, run, views, float(low), ranges or RangeUse.of(con, match, Noted(None)), [*notes, *views.notes], sensor=sensor,
                version_note=version_note)
 
 
@@ -329,7 +336,18 @@ def open_run(store: str | Location, match_set_id: str | None, index: int = 0, se
     con, info, notes = ask.connect(store, match_set_id, sensor_set)
     return make_run(con, index=index, version_note=info["version_note"], store=store, match_set_id=info["match_set_id"], run_id=info["match"]["run_id"],
                     run_name=str(info["run"].get("run_name", "")), dataset_version=info["dataset_version"], match=info["match"], run=info["run"],
-                    lock_folder=loc.roots, notes=notes, sensor=info["sensor"])
+                    lock_folder=loc.roots, notes=notes, sensor=info["sensor"], ranges=info["range"])
+
+
+def open_runs(store: str | Location, match_sets: Sequence[str | None], sensor_set: str | None = None) -> list[Run]:
+    """One match set, or two to compare: then both were made within the same evaluation range, or :class:`RangesDiffer` says what to match first (DR-45)."""
+    if len(match_sets) != 2:
+        return [open_run(store, m, k, sensor_set) for k, m in enumerate(match_sets)]
+    named = [str(m) for m in match_sets]
+    out = [open_run(store, m, k, sensor_set) for k, m in enumerate(comparable(open_existing(store), named))]
+    for run, name in zip(out, named, strict=True):
+        run.ranges.to_compare = run.match_set_id != name
+    return out
 
 
 @dataclass(frozen=True)

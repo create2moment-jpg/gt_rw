@@ -21,8 +21,18 @@ from datetime import datetime
 from typing import Any
 
 from sensor_state.core.errors import EXIT_OK, EXIT_USAGE, UsageError
+from sensor_state.core.eval_range import EvalRange
+from sensor_state.store.eval_range import noted_range
 from sensor_state.store.location import Location
-from sensor_state.store.manifest import UNIT_DIRS, catalog_ids, check_layout, holder, nearest_entry, read_json
+from sensor_state.store.manifest import (
+    UNIT_DIRS,
+    catalog_ids,
+    check_layout,
+    holder,
+    nearest_entry,
+    own_matches,
+    read_json,
+)
 from sensor_state.store.store import open_existing
 
 README = "README.txt"
@@ -157,7 +167,7 @@ def _nearest(runs: dict[str, dict[str, Any]], head: str, matching: list[dict[str
     level = [head]
     while level:
         for x in reversed(matching):
-            if x["_run"] in level and x["_facts"] == facts:
+            if x["_run"] in level and x["_facts"] == facts and not x["to_compare"]:
                 return x
         seen.update(level)
         before = [y for r in level for y in (runs.get(r, {}).get("appended_from") or []) if isinstance(y, str)]
@@ -179,6 +189,11 @@ def _label(loc: Location, ident: str) -> dict[str, Any] | None:
     return {k: found[1].get(k) for k in ("training_run", "checkpoint_name", "tags", "remark")} if found else None
 
 
+def _range(r: EvalRange | None) -> str | None:
+    """How far the model is judged, in words; None: not known (DR-45)."""
+    return None if r is None else r.words()
+
+
 def _models(loc: Location, used: str | None) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, dict[str, int], dict[str, int]]:
     """(models, matching, unreadable, bytes of model boxes by file, bytes of matching by file); ``used``: the scene facts in use."""
     unreadable = 0
@@ -192,7 +207,9 @@ def _models(loc: Location, used: str | None) -> tuple[list[dict[str, Any]], list
     continued = {x for m in runs.values() for x in (m.get("appended_from") if isinstance(m.get("appended_from"), list) else [])}
     matching: list[dict[str, Any]] = []
     match_bytes: dict[str, int] = {}
-    for ident in _ids(loc, "match"):
+    match_ids = _ids(loc, "match")
+    own = {e["id"] for e in own_matches(loc)} if match_ids else set()
+    for ident in match_ids:
         m = _unit(loc, "match", ident)
         if m is None:
             unreadable += 1
@@ -204,7 +221,8 @@ def _models(loc: Location, used: str | None) -> tuple[list[dict[str, Any]], list
             "id": ident, "short": ident[:8], "date": _date(m.get("created_utc")), "import": _short(m.get("run_id")), "_run": m.get("run_id"),
             "_facts": m.get("dataset_version"),
             "scene_facts": _short(m.get("dataset_version")), "sequences": _linked(m), "matcher": matcher.get("name"),
-            "rules": sorted(str(r) for r in rules), "bytes": sum(_bytes(m).values()),
+            "rules": sorted(str(r) for r in rules), "evaluation_range": _range(EvalRange.from_doc(m.get("evaluation_range"))), "to_compare": ident not in own,
+            "bytes": sum(_bytes(m).values()),
         })
     all_bytes: dict[str, int] = {}
     models: dict[tuple[str, str], dict[str, Any]] = {}
@@ -222,6 +240,7 @@ def _models(loc: Location, used: str | None) -> tuple[list[dict[str, Any]], list
         imp = {
             "id": ident, "short": ident[:8], "date": _date(m.get("created_utc")), "created_utc": m.get("created_utc"), "sequences": n,
             "lowest_score": float(score) if isinstance(score, int | float) else None, "max_boxes": boxes if isinstance(boxes, int) else None,
+            "evaluation_range": _range(noted_range(loc, ident)),
             "what_changed": m.get("change_note") if isinstance(m.get("change_note"), str) and m.get("change_note") else None,
             "label": _label(loc, ident), "synthetic": m.get("source_kind") == "synthetic", "bytes": sum(_bytes(m, _RUN_TABLES).values()),
             "ready": ({"matching": newest["short"], "scene_facts": newest["scene_facts"], "sequences": newest["sequences"]} if newest else None),
@@ -324,7 +343,7 @@ def render_text(doc: dict[str, Any]) -> str:
             score = NOT_RECORDED if i["lowest_score"] is None else f"{i['lowest_score']:g}"
             boxes = NOT_RECORDED if i["max_boxes"] is None else str(i["max_boxes"])
             out += _wrap(f"import {i['short']}  {i['date'] or NOT_RECORDED}, boxes for {_count(i['sequences'], 'sequence')}, "
-                         f"lowest score {score}, maximum boxes {boxes}, {human_size(i['bytes'])}", "      ", "          ")
+                         f"lowest score {score}, maximum boxes {boxes}, evaluation range {i['evaluation_range'] or NOT_RECORDED}, {human_size(i['bytes'])}", "      ", "          ")
             out.append(f"          what changed: {i['what_changed'] or NOT_RECORDED}")
             said = i["label"] or {}
             for text in (f"training run {said['training_run']}, checkpoint file {said['checkpoint_name']}" if said.get("training_run") else "",
@@ -345,7 +364,7 @@ def render_text(doc: dict[str, Any]) -> str:
         rules = ", ".join(x["rules"]) if x["rules"] else NOT_RECORDED
         out += _wrap(f"matching {x['short']}  {x['date'] or NOT_RECORDED}, import {x['import'] or NOT_RECORDED} against facts "
                      f"{x['scene_facts'] or NOT_RECORDED}, {_count(x['sequences'], 'sequence')}, matcher {x['matcher'] or NOT_RECORDED}, "
-                     f"rules: {rules}, {human_size(x['bytes'])}", "  ", "      ")
+                     f"rules: {rules}, evaluation range {x['evaluation_range'] or NOT_RECORDED}{' (only for comparisons)' if x['to_compare'] else ''}, {human_size(x['bytes'])}", "  ", "      ")
     s = doc["sizes"]
     out += ["", f"SIZE of the data files: scene facts {human_size(s['scene_facts'])}, model boxes {human_size(s['model_boxes'])}, "
                 f"matching {human_size(s['matching'])}."]

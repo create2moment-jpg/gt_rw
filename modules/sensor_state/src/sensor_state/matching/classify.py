@@ -4,15 +4,15 @@ The pairs come from one matching pass at the lowest score stored. The score limi
 (IMPROVEMENTS.md B): a pair with score >= limit is a hit; a label whose pair is under the limit is ``below_score``; a
 label without a pair is a ``miss``. A prediction without a label is ``false`` when its score reaches the limit, and
 ``below_score`` (no label) when it does not. Labels or predictions outside the supported range are ``not_supported``;
-predictions taken by an ignore region are ``ignored``.
+predictions taken by an ignore region are ``ignored``. Inside the supported range but outside the evaluated one (DR-45): ``outside_range``.
 """
 
 from __future__ import annotations
 
 import numpy as np
 
-HIT, MISS, FALSE, BELOW_SCORE, IGNORED, NOT_SUPPORTED, PAIRED = range(7)
-RESULT_NAMES = ("hit", "miss", "false", "below_score", "ignored", "not_supported", "paired")
+HIT, MISS, FALSE, BELOW_SCORE, IGNORED, NOT_SUPPORTED, PAIRED, OUTSIDE_RANGE = range(8)
+RESULT_NAMES = ("hit", "miss", "false", "below_score", "ignored", "not_supported", "paired", "outside_range")
 
 
 def wrap_deg(a: np.ndarray | float) -> np.ndarray | float:
