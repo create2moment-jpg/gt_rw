@@ -6,7 +6,7 @@ without ground truth. A real function plugs in later through the same ``reset / 
 
 Per frame (``SurrogateAeb.step``):
 1. every object is checked in this order, the first failing reason is recorded: class (vehicle / pedestrian / cyclist by
-   name), score >= min_score, range <= corridor.max_range_m, closing speed >= min_closing_m_s, a predicted collision or
+   name), score >= min_score, range <= corridor.max_range_m, a known speed (unknown is not "standing"), closing speed >= min_closing_m_s, a predicted collision or
    already in the corridor, in the fixed corridor when ``relevance.require_in_corridor``, persistence (relevant on
    ``persistence.min_confirm_s`` seconds of consecutive frames and track age >= ``min_track_age_s``, both from the frame
    timestamps so the decision does not depend on the frame rate; an untracked object can never persist), then the ``enforce`` plausibility gates (gates.py). The gates of ``observe`` mode are recorded only.
@@ -133,6 +133,8 @@ class SurrogateAeb:
             reasons.append("score")
         if rng > p.corridor.max_range_m:
             reasons.append("range")
+        if not o.velocity_known:
+            reasons.append("unknown_speed")
         if reasons:
             return ObjectDecision(o.id, o.track_id, False, None, None, None, incor, tuple(reasons)), False
         pr = P.predict_object(o, kind, fr.ego, path, p)

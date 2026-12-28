@@ -68,6 +68,7 @@ class AebObject:
     slot: int | None = None                  # query slot of the detection (link to the Queries tab)
     birth_slot: int | None = None            # slot of the track's origin query (memory traced back through the lineage)
     track_age_s: float = 0.0                 # seconds since the first sighting of the track id (persistence.min_track_age_s)
+    velocity_known: bool = True              # False: vx / vy are placeholders (labels or detections without a speed); the object is never a target
 
 
 @dataclass(frozen=True)

@@ -33,7 +33,7 @@ ALLOWED_IMPORTERS = {
 }
 # Pass C layers, in the order they may depend on each other: the stdlib-only leaves, then clip, then review / batch_report.
 LEAVES = ("clip_player", "review_store", "quality")
-UPPER = {"quality", "runinput", "report", "screen", "overlay", "triage", "expectations", "clip", "clip_player", "review", "review_store", "batch_report"}
+UPPER = {"quality", "runinput", "judge", "classify", "render", "report", "screen", "overlay", "triage", "expectations", "clip", "clip_player", "review", "review_store", "batch_report"}
 
 
 def _py_files(root: str):
@@ -152,7 +152,7 @@ def test_core_modules_do_not_depend_on_the_io_layers():
 def test_new_modules_stay_small():
     files = [os.path.join(AEB_DIR, f) for f in os.listdir(AEB_DIR) if f.endswith(".py")]
     files.append(os.path.join(BACKEND, "ext", "aeb.py"))
-    files += [os.path.join(WS, "frontend", "js", "tabs", "ext", f) for f in ("aeb.js", "aeb_logic.js", "aeb_api.js")]
+    files += [os.path.join(WS, "frontend", "js", "tabs", "ext", f) for f in ("aeb.js", "aeb_judge.js", "aeb_logic.js", "aeb_api.js")]
     files += [os.path.join(WS, "frontend", "js", "tabs", "ext", f) for f in ("aeb_review.js", "aeb_review_logic.js")]
     files += [os.path.join(BACKEND, "ext", "aeb_review.py"), os.path.join(WS, "adapters", "capture", "gtdebug_capture", "recorder", "aeb_trigger.py"),
               os.path.join(WS, "adapters", "capture", "gtdebug_capture", "recorder", "aeb_core.py")]

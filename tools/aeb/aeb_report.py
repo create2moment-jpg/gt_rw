@@ -38,6 +38,7 @@ from gtdebug_backend.aeb import report as RP  # noqa: E402
 from gtdebug_backend.aeb import review as RV  # noqa: E402
 from gtdebug_backend.aeb import review_store as RS  # noqa: E402
 from gtdebug_backend.aeb import settings as AS  # noqa: E402
+from gtdebug_backend.aeb.render import missed_count  # noqa: E402
 from gtdebug_backend.store import Run, Store  # noqa: E402
 
 
@@ -106,6 +107,7 @@ def main(argv: list[str] | None = None) -> int:
         s = rep["summary"]
         line = {"run": rep["run"]["id"], "profile": params.name, "profile_key8": params.key8(), "report_key8": RP.report_key(rep)[:8], "label": rep["label"],
                 "verdicts": s["verdicts"], "events": s["events"], "false_activations": s["known_negative"]["false_activations"],
+                "missed": s["missed"]["total"], "missed_judged_s": s["missed"]["judged_s"], "not_testable": s["not_testable"],
                 "report": paths["report.md"], "dir": os.path.dirname(paths["report.md"])}
         if a.review:
             day = a.night or time.strftime("%Y-%m-%d")
@@ -131,9 +133,12 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  sanity clip {c['seq']} ({c['why']}): {c['clip']}")
             for e in san["errors"]:
                 print(f"  sanity clip {e['seq']}: not built: {e['error']}", file=sys.stderr)
-        print(f"AEB surrogate report {line['run']}: verdicts {s['verdicts']}, {s['events']} activation(s) -> {line['dir']}")
+        print(f"AEB surrogate report {line['run']}: verdicts {s['verdicts']}, {s['events']} activation(s), missed {missed_count(s['missed'])} -> {line['dir']}")
+        for q in rep["sequences"]:
+            if q["verdict"]["verdict"] == "NOT_TESTABLE":
+                print(f"  NOT TESTABLE {q['seq']}: {q['verdict']['detail']}")
         print("GTDEBUG_AEB_REPORT " + json.dumps(line), flush=True)
-        if a.fail_on_false and s["known_negative"]["false_activations"]:
+        if a.fail_on_false and (s["known_negative"]["false_activations"] or s["unexpected_activations"]):
             rc = 1
     return rc
 

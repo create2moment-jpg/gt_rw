@@ -11,7 +11,9 @@ Every :class:`Expectation` carries the source that set it; the report states it.
 
 Verdict of a sequence (``verdict``): none + 0 events -> PASS; none + n >= 1 -> FALSE_ACTIVATION (n); activation + an event
 starting within ``classify.match_window_s`` of the window -> PASS (offset = event start - t0; extra events -> PASS_WITH_EXTRA);
-activation + no event -> MISSED; unknown -> ACTIVATED / NOT_ACTIVATED.
+activation + no event -> MISSED; unknown -> ACTIVATED / NOT_ACTIVATED. No event where the function could not have reacted at all
+(no ego motion, no track ids, ...; judge.py) -> NOT_TESTABLE with the reason: never a PASS, never a MISSED. An activation at the
+expected time counts only when its check is true: with labels its place must be right too.
 """
 from __future__ import annotations
 
@@ -25,6 +27,7 @@ import tomllib
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 
+from .classify import in_time
 from .model import Event
 from .params import ClassifyCfg
 
@@ -154,9 +157,15 @@ def digest(expectations: Mapping[str, Expectation]) -> str:
     return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def verdict(exp: Expectation, events: list[Event], cfg: ClassifyCfg) -> dict:
-    """{"verdict", "n_events", "offset_s", "matched", "unexpected", "detail"} (see the module doc)."""
+def verdict(exp: Expectation, events: list[Event], cfg: ClassifyCfg, untestable: str = "",
+            checks: Mapping[str, str] | None = None) -> dict:
+    """{"verdict", "n_events", "offset_s", "matched", "unexpected", "detail"} (see the module doc). ``untestable``: why the function could not
+    react in the sequence or the expected window ("" = it could). ``checks``: event id -> class of its check (judge.check_events);
+    None = the time alone decides."""
     n = len(events)
+    blind = {"verdict": "NOT_TESTABLE", "n_events": n, "offset_s": None, "matched": [], "unexpected": [e.event_id for e in events], "detail": untestable}
+    if untestable and not n:
+        return blind
     if exp.kind == "none":
         return {"verdict": "PASS" if n == 0 else "FALSE_ACTIVATION", "n_events": n, "offset_s": None, "matched": [],
                 "unexpected": [e.event_id for e in events],
@@ -164,14 +173,19 @@ def verdict(exp: Expectation, events: list[Event], cfg: ClassifyCfg) -> dict:
     if exp.kind == "unknown":
         return {"verdict": "ACTIVATED" if n else "NOT_ACTIVATED", "n_events": n, "offset_s": None, "matched": [],
                 "unexpected": [], "detail": "no expectation set"}
-    w = cfg.match_window_s
     t0 = exp.t0_s if exp.t0_s is not None else float("-inf")
     t1 = exp.t1_s if exp.t1_s is not None else float("inf")
-    hit = [e for e in events if t0 - w <= e.t_start_s <= t1 + w]
+    at = {e.event_id: (checks or {}).get(e.event_id, "true") for e in events if in_time(e, t0, t1, cfg)}
+    hit = [e for e in events if at.get(e.event_id) == "true"]
     extra = [e.event_id for e in events if e not in hit]
+    if not hit and untestable:
+        return blind
+    if not hit and "not_judged" in at.values():
+        return {**blind, "detail": "there is an activation at the expected time, but the labels cannot say if the object is right (see its check). "
+                                   "Fix: use labels with speeds and track ids in every frame"}
     if not hit:
         return {"verdict": "MISSED", "n_events": n, "offset_s": None, "matched": [], "unexpected": extra,
-                "detail": "activation expected, none within the window"}
+                "detail": "activation expected, none within the window" + (" on the right object" if at else "")}
     off = round(hit[0].t_start_s - exp.t0_s, 3) if exp.t0_s is not None else None
     late = off is not None and off > cfg.late_tol_s
     return {"verdict": "PASS_WITH_EXTRA" if extra else "PASS", "n_events": n, "offset_s": off,

@@ -31,6 +31,7 @@ export async function register(base) {
   const A = await import(base + 'js/tabs/ext/aeb_api.js');
   const tab = await import(base + 'js/tabs/ext/aeb.js');
   const R = await import(base + 'js/tabs/registry.js');
+  const J = await import(base + 'js/tabs/ext/aeb_judge.js');
 
   describe('aeb registration', () => {
     it('the tab is registered and mounts a function', () => {
@@ -108,6 +109,89 @@ export async function register(base) {
       expect(L.eventAtFrame(rep, 's1', 60).id).toBe('s1:80');
       expect(L.eventAtFrame(rep, 's2', 3)).toBeNull();
       expect(L.eventAtFrame(rep, 's1', null).id).toBe('s1:28');
+    });
+  });
+
+  describe('aeb judging: missed, not judged, not testable', () => {
+    const summary = { sequences: 3, not_testable: 1, missed: { total: 2, by_kind: { gt: 2 }, judged_sequences: 2, judged_s: 26.19, duration_s: 28, not_judged: 1 },
+      checks: { true: 4, false: 1, not_judged: 3, late: 2 }, label_speed_unknown: { objects: 1, boxes: 41 } };
+    const by = (/** @type {any} */ s) => Object.fromEntries(L.kpis(s).map((/** @type {any} */ k) => [k.label, k]));
+    it('missed activations have a tile of their own, red when there are some', () => {
+      const k = by(summary);
+      expect(k['Missed activations'].value).toBe('2');
+      expect(k['Missed activations'].kind).toBe('fp');
+      expect(k['Missed activations'].hint).toContain('in the judged 26.1 of 28.0 s');
+      expect(k['Right, but late'].value).toBe('2');
+      expect(k['Not judged'].value).toBe('4');                    // 3 activations and 1 expected one
+      expect(k['Not judged'].hint).toContain('41 label boxes have no speed');
+      expect(k['Not testable'].kind).toBe('warn');
+    });
+    it('nothing to judge with reads "not known", never 0; an old summary has no such tiles', () => {
+      const k = by({ ...summary, missed: { total: 0, by_kind: {}, judged_sequences: 0, judged_s: 0, duration_s: 28, not_judged: 0 } });
+      expect(k['Missed activations'].value).toBe('not known');
+      expect(k['Missed activations'].kind).toBe('neutral');
+      expect(by({ sequences: 1 })['Missed activations']).toBe(undefined);
+      expect(L.missedText(undefined)).toBe('?');
+    });
+    it('zero missed is green only when everything was judged', () => {
+      const kind = (/** @type {number} */ s) => by({ ...summary, missed: { total: 0, by_kind: {}, judged_sequences: 2, judged_s: s, duration_s: 28, not_judged: 0 } })['Missed activations'].kind;
+      expect([kind(28), kind(26.1), kind(0)]).toEqual(['tp', 'neutral', 'neutral']);
+      expect(L.missedText({ total: 0, judged_s: 27.99, duration_s: 28 })).toBe('0 in the judged 27.9 of 28.0 s');
+      expect(L.missedText({ total: 0, judged_s: 0, duration_s: 28 })).toBe('not known (judged 0.0 of 28.0 s)');
+    });
+    it('a PASS and zero false activations are green only when everything was tested', () => {
+      expect(L.verdictKind('PASS', false)).toBe('neutral');
+      expect(L.verdictKind('MISSED', false)).toBe('fp');
+      expect(L.kpis({ known_negative: { false_activations: 0, hours: 0.5, untested_s: 0.1 } })[2].kind).toBe('neutral');
+      expect(L.kpis({ known_negative: { false_activations: 0, hours: 0, untested_s: 9 } })[2].kind).toBe('neutral');
+      expect(L.kpis({ known_negative: { false_activations: 0, hours: 0.5, untested_s: 0 } })[2].kind).toBe('tp');
+    });
+    it('NOT_TESTABLE is not green', () => {
+      expect(L.verdictKind('NOT_TESTABLE')).toBe('warn');
+    });
+    it('an ignore region is not called a prediction error', () => {
+      expect(L.triageInfo('ignore_region').label).toBe('object in an ignore region');
+      expect(L.triageInfo('ignore_region').kind).toBe('neutral');
+      expect(L.triageInfo('not_judged').kind).toBe('neutral');
+    });
+    it('the check says how it was compared, and why it could not be', () => {
+      expect(L.checkText({ class: 'true', ref_kind: 'gt', offset_s: 0.4, late: true, basis: 'same_time', distance_m: 0.3 })).toBe('true (gt), +0.40 s late, compared at the same moment, 0.3 m apart');
+      expect(L.checkText({ class: 'not_judged', offset_s: null, reason: 'no_speed' })).toBe('not judged: the label there has no speed');
+      expect(L.checkText({ class: 'false' })).toBe('false');
+      expect(L.checkText({ class: 'true', offset_s: -0.8, early: true })).toBe('true, -0.80 s early');
+      expect(L.checkText({ class: 'false', note: 'the bus braked, the labels show no reason', reason: 'label_no_activation' })).toBe('false (the bus braked, the labels show no reason): the label there is no reason to brake');
+    });
+    const rep = () => {
+      const r = /** @type {any} */ (report());
+      r.schema = L.REPORT_SCHEMA;
+      r.summary = summary;
+      r.sequences[1].missed_references = [{ kind: 'gt', t0_s: 2.1, t1_s: 4, label: 's2:21', index: 21, class: 'car', track_id: 5, range_m: 28.5, reason: '' }];
+      r.sequences[0].not_judged_references = [{ kind: 'gt', t0_s: 1, t1_s: 2, label: 's1:10', index: 10, class: null, track_id: null, range_m: null, reason: 'no track ids' }];
+      return r;
+    };
+    it('the card lists missed first and opens the frame', () => {
+      /** @type {any[]} */ const opened = [];
+      const el = J.missedCard(rep(), (/** @type {any} */ r) => opened.push([r.seq, r.index, r.missed]));
+      const rows = [...el.querySelectorAll('tbody tr')].map((r) => r.textContent);
+      expect(rows.length).toBe(2);
+      expect(rows[0]).toContain('car, track 5, 28.5 m');
+      expect(rows[1]).toContain('no track ids');
+      el.querySelector('a').click();
+      expect(opened).toEqual([['s2', 21, true]]);
+      expect(J.askedNote({ seq: 's2', frame: 21, missed: true }).textContent).toContain('Missed activation');
+      expect(J.askedNote({ seq: 's1', frame: 10, missed: false }).textContent).toContain('not judged');
+      expect(L.sequenceRows(rep()).map((/** @type {any} */ r) => r.missed)).toEqual([0, 1]);
+      expect(L.sequenceRows(rep())[0].missed_text).toBe('not known');
+      const part = rep();
+      Object.assign(part.sequences[1], { duration_s: 28, tested_s: 26.13, judged_s: 26.13, missed_references: [] });
+      const row = L.sequenceRows(part)[1];
+      expect([row.tested, row.full, row.missed_text]).toEqual(['tested 26.1 of 28.0 s', false, '0 in the judged 26.1 of 28.0 s']);
+    });
+    it('without anything to compare the card names the fix; an old report gets a note', () => {
+      const r = { ...report(), schema: L.REPORT_SCHEMA, summary: { missed: { total: 0, judged_sequences: 0 } } };
+      expect(J.missedCard(r, () => {}).textContent).toContain('Fix: use a run whose labels');
+      expect(J.oldRuleNote(r)).toBeNull();
+      expect(J.oldRuleNote({ ...r, schema: 'gtdebug.aeb.report/1' }).textContent).toContain('run the report again');
     });
   });
 

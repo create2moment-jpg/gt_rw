@@ -76,8 +76,8 @@ def ingest_run(run: Run, params: Params, report: dict, store: ReviewStore, clip_
                 "marked_stale": pruned["stale"], "carried": carried, "partial": True}
     store.upsert_recording({
         "batch": batch or "adhoc", "night": night, "recording": recording or report["run"]["id"], "run": report["run"]["id"],
-        "status": "done", "frames": report["run"]["frames"], "hours": sum(q["duration_s"] for q in seqs) / 3600.0,
-        "km": sum(q["distance_m"] for q in seqs) / 1000.0, "duration_s": sum(q["duration_s"] for q in seqs),
+        "status": "done", "frames": report["run"]["frames"], "hours": sum(q.get("tested_s", q["duration_s"]) for q in seqs) / 3600.0,     # exposure: only while the function could react
+        "km": sum(q.get("tested_m", q["distance_m"]) for q in seqs) / 1000.0, "duration_s": sum(q["duration_s"] for q in seqs),
         "known_negative": int(bool(seqs) and all((q["expectation"] or {}).get("kind") == "none" for q in seqs)),
         "events": n_events, "finished_at": "", "profile_key8": params.key8(),
         "coarse": int(bool(seqs) and all(q.get("coarse") for q in seqs))})

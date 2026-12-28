@@ -33,6 +33,7 @@ from gtdebug_backend.aeb import params as PM  # noqa: E402
 from gtdebug_backend.aeb import report as RP  # noqa: E402
 from gtdebug_backend.aeb import screen as SC  # noqa: E402
 from gtdebug_backend.aeb import settings as AS  # noqa: E402
+from gtdebug_backend.aeb.render import missed_count  # noqa: E402
 from gtdebug_backend.store import Run, Store  # noqa: E402
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
@@ -130,12 +131,13 @@ def main(argv: list[str] | None = None) -> int:
     s = doc["summary"]
     kn = s["known_negative"]
     line = {"runs": len(reports), "failed_runs": len(errors), "profile": params.name, "label": doc["label"],
-            "events": s["events"], "false_activations": kn["false_activations"], "per_hour": kn["per_hour"],
+            "events": s["events"], "false_activations": kn["false_activations"], "missed": s["missed"]["total"], "missed_judged_s": s["missed"]["judged_s"],
+            "not_testable": s["not_testable"], "per_hour": kn["per_hour"],
             "per_km": kn["per_km"], "queue": doc["queue_total"], "dir": dest}
     print(f"AEB surrogate screening: {len(reports)} run(s), {s['hours']} h, {s['km']} km, {s['events']} activation(s), "
-          f"{kn['false_activations']} false on known-negative; review queue {doc['queue_total']} -> {dest}")
+          f"{kn['false_activations']} false on known-negative, missed {missed_count(s['missed'])}, {s['not_testable']} sequence(s) not testable; review queue {doc['queue_total']} -> {dest}")
     print("GTDEBUG_AEB_SCREEN " + json.dumps(line), flush=True)
-    return 1 if a.fail_on_false and kn["false_activations"] else 0
+    return 1 if a.fail_on_false and (kn["false_activations"] or s["unexpected_activations"]) else 0
 
 
 if __name__ == "__main__":

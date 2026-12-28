@@ -63,6 +63,8 @@ def prepare_frame(fr: dict[str, Any]) -> None:
         g.setdefault("velocity", [0.0, 0.0])
     for d in fr["detections"]:
         d.setdefault("track_id", -1)
+        if d.get("velocity") is None:            # own key, set only here: readers that know velocity_known keep their behaviour for detections
+            d["velocity_missing"] = True         # the default below is a placeholder, not a standing object (aeb/runinput.py)
         d.setdefault("velocity", [0.0, 0.0])
 
 

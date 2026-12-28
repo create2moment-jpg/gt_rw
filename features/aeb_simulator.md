@@ -32,7 +32,8 @@ bookmark per queue item). A run that cannot be simulated is listed under `errors
 - **Screening:** pick runs (or paste ids), Profile and Expectation in the toolbar, "Screen the selected runs" (one background job,
   cached). KPI card with the surrogate label, cause breakdown bars, runs table, review queue with a **tag and a note per item**
   (stored as session bookmarks of tab `aeb`, so the Sessions tab saves them; exports: queue CSV, session JSON, Markdown, HTML).
-- **Run:** verdict per sequence, the timeline of a sequence (lanes: activation, full / partial brake, FCW, hard ego braking, bus
+- **Run:** verdict per sequence (missed activations and tested time have their own columns), the card **Missed activations** (click a row to open
+  the frame; expected activations that could not be judged are below, with the reason), the timeline of a sequence (lanes: activation, full / partial brake, FCW, hard ego braking, bus
   signals; click a lane to open the frame), the activations table (double-click opens the event).
 - **Event / frame:** the evidence card (target, origin, radar support, gates, minimal suppressor, counterfactuals, MI hint,
   triage rules, jump links to Detections, Queries at the event and at track birth, Sensor Player, FP Backtrace) and the BEV
@@ -54,7 +55,40 @@ each re-simulated on a +-3 s window), the minimal suppressor (the first gate tha
 (hypothesis: MI-01 yaw, MI-03/04 velocity, MI-02 spray / ghost) and deep links. Hard ego braking (proxy from the ego speed
 derivative) is listed, including braking without any simulated activation. Limitations are printed in every report.
 
-Triage categories: real_critical, likely_real, prediction_error, surrogate_sensitive, undetermined (rules in decision 0007).
+Triage categories: real_critical, likely_real, ignore_region, not_judged, prediction_error, surrogate_sensitive, undetermined (rules in decision 0007).
+
+### How an activation is judged (report version 2, `aeb/judge.py`, `aeb/classify.py`)
+- **One table.** For every frame and labelled object the decision core says `critical` (the function has to brake for it now), `not_critical` or
+  `unknown` with the reason: no speed, no track id, no ego motion, ignore region, or the label is missing in this frame. Every verdict is read from it.
+- **Activation.** *true*: a critical label is at the place of an object that causes the activation, in a frame in which it is active (so a late
+  activation is true and late). *not judged*: no such label, but one that is unknown, or no labels in these frames. Else *false*. Same place =
+  centres within `classify.assoc_dist_m`, or one centre inside the other box (long trucks). All objects that cause the activation count, frame by
+  frame, so a new track id or a second critical car does not change the result.
+- **Expected activation.** One critical stretch of one label is one real event. It is *answered* when a true activation is active during it,
+  *missed* when the function had to react and could, else *not judged* with the reason (for example the clip ends within the allowed delay
+  `classify.late_tol_s`). Bus signals and an expected window for the same event are listed as its sources, not counted again.
+- **Time only.** A bus signal or an expected window names no object. Without labels the activation is compared by its start time
+  (`classify.match_window_s`) and marked "time"; with labels its place must be right too, also for the verdict PASS.
+- **Short gaps.** One lost frame of a 15 Hz recording is no problem: a gap whose two neighbour frames are at most the persistence time apart
+  (0.2 s), have nothing critical in them and leave nothing that could become critical inside the gap, counts as tested. The report says how many.
+- **Coverage.** A longer gap is not tested. The verdict is for the rest and always has its tested time beside it: "PASS, tested 26.1 of 28.0 s".
+  Exposure and rates count the tested time only. PASS and zeros are green only with full coverage.
+- **Not testable.** NOT_TESTABLE, never PASS, and no exposure, when no stretch is long enough to react (also standing or reversing all the time),
+  when a gap has something critical in the frame before or after it, when a critical object waits for its persistence because of a lost frame, or
+  when an activation is expected in untested time (without a given time: anywhere in the sequence).
+- **Objects without an id or a speed.** An object without a track id makes the sequence not testable when it is critical in at least one frame; an
+  object that never has a speed does so when it is in the ego corridor and would be critical if it came at the highest speed of the profile
+  (`ego_speed.max_m_s`).
+- **Rates.** False activations per hour and km come from the known-negative sequences only, divided by their own unbroken tested time (stretches
+  at least as long as the persistence). Unexpected activations next to an expected one are counted apart.
+- **Missed activations** are given with the judged time: "0 in the judged 26.1 of 28.0 s". A frame without any label is not judged (an empty road
+  looks the same as a gap in the labels), short gaps as above. Nor is a frame in which an ignore box could be critical (in the corridor, rule as for
+  objects without a speed), or a label that has ended would be critical at its moved position (up to `classify.match_window_s` after it). "not known" means that nothing was judged. Labels at 2 Hz in a 15 Hz run are such a
+  case: between them no miss could be seen. Fix: capture the run at the frame rate of the labels.
+- **Bus against labels.** When a bus signal makes an activation `real_critical` and the labels make its check false, both stay and one line says it:
+  "the bus braked, the labels show no reason" ("warned" for a warning only).
+- **Direction of travel.** Reversing never activates. If a run has only the amount of the speed, it is not used and the report says so.
+- Reports of version 1 can still be read; they carry the note "Judged by the old rule". Run the report again to get the new verdicts.
 
 ## Which data to screen with (sources and frame rate)
 - **Raw recordings (scene / sequence runner) are the PRIMARY screening source**: 15 Hz, every frame (`every_n = 1`; the overnight command sets
@@ -164,7 +198,18 @@ leaves everything else untouched.
 - Counterfactuals: an event counts as removed only if no activation overlaps it in the variant (any target); `target_changed` says when the activation that remains is on another object.
 
 ## Limits
+- Known limits of the judging:
+  - an object that is on the way before a long gap and gone after it can have activated inside; only the tested time shows it;
+  - an ignore box counts by its centre: a region whose centre is behind the car does not block, even if it reaches ahead;
+  - an ended label is followed for `classify.match_window_s` only; later it is unknown whether the object is still there;
+  - a bus signal answered by an activation that the labels refute also counts as missed;
+  - an expected window that starts less than `classify.match_window_s` after the end of the recording gives MISSED, not NOT_TESTABLE;
+  - new track ids in almost every frame give a warning, not NOT_TESTABLE;
+  - a run whose only label boxes are ignore boxes counts as a run without labels.
+- Labels are searched in all frames until the first one. Only a run without labels is read completely, once; a manifest that says "no labels" saves it.
 - All thresholds are provisional; the ego frame and the velocity convention are unconfirmed on real data.
+- The capture trigger `aeb_activation` still reads a detection without a velocity as standing: it is a wide net for recording, not a verdict.
+- Stored review rows of older nights keep the triage and hours of the old rule until their report is built again.
 - Constant speed and yaw rate over the horizon; forward objects only; no braking model.
 - Vehicle-bus signals are not decoded. Find candidates with `EVAL_SCENE=<file> sh commands/18_scene_probe.sh --streams [--around <s>]`.
 - Camera-versus-radar attribution of an event is not in this pass (use the What-if `drop_radar` / `radar_off` presets).

@@ -5,15 +5,17 @@ code serves one run, a screening set and the tests. Everything here is a hypothe
 
 Triage category, rules in order (first wins, every rule's outcome is recorded in ``triage.rules``):
 1. real_critical: a recorded vehicle-bus AEB / FCW / brake request is active within +-reference.ref_window_s of the event,
-   or the GT side (the surrogate on GT boxes, gates off) activates on the same object within classify.match_window_s;
+   or the GT side (the surrogate on GT boxes, gates off) says that the object is critical while the activation is on (judge.py);
    likely_real: hard ego braking (smoothed ax <= reference.decel_hard_m_s2 for >= reference.hard_min_duration_s) within
    +-ref_window_s, without bus or GT confirmation;
-2. prediction_error: with GT, the GT side does not activate; without GT, at least one plausibility gate fails (observe or
+2. ignore_region / not_judged: with GT, the label at this place cannot say anything (an ignore region; a label without speed or
+   track id; judge.label_verdict): neither confirmed nor refuted;
+3. prediction_error: with GT, the GT side does not activate; without GT, at least one plausibility gate fails (observe or
    enforce) on the target during the event, or a counterfactual removes the event while the motion gate does not corroborate
    the track (a real crossing pedestrian also vanishes with v = 0, but its motion is consistent);
-3. surrogate_sensitive: every evaluated gate passes, none unavailable, and no counterfactual removes the event: a plausible
+4. surrogate_sensitive: every evaluated gate passes, none unavailable, and no counterfactual removes the event: a plausible
    object that the provisional thresholds react to (calibrate before blaming the model);
-4. undetermined: nothing above (gates unavailable, no recorded signal, no GT).
+5. undetermined: nothing above (gates unavailable, no recorded signal, no GT).
 
 A counterfactual or a gate "removes" the event when no event of the same track overlaps it, or when the activation only
 starts more than 0.5 s later (a late brake does not help at the original time; the delay is reported).
@@ -37,7 +39,7 @@ from .model import AebObject, Event, FrameDecision, FrameInput, ObjectDecision, 
 from .params import Params, from_mapping
 from .simulator import GATE_ORDER, run_sequence
 
-CATEGORIES = ("real_critical", "likely_real", "prediction_error", "surrogate_sensitive", "undetermined")
+CATEGORIES = ("real_critical", "likely_real", "ignore_region", "not_judged", "prediction_error", "surrogate_sensitive", "undetermined")
 VARIANTS = ("v_zero", "yaw_heading", "v_smooth")
 CONTEXT_S = 3.0
 DELAY_REMOVES_S = 0.5     # an activation that only starts this much later counts as removed at the original time
@@ -237,7 +239,8 @@ def _find(d: FrameDecision, ev: Event) -> ObjectDecision | None:
 def triage_event(ev: Event, frames: list[FrameInput], res: SequenceResult, p: Params, *, run_id: str = "",
                  hard: list[dict] | None = None, bus: list[tuple[float, float, str]] | None = None,
                  gt_confirm: dict | None = None, has_gt: bool = False) -> dict:
-    """Evidence card + triage of one event. ``gt_confirm``: {"confirmed": bool, "detail": str} from the GT side."""
+    """Evidence card + triage of one event. ``gt_confirm``: {"confirmed": True | False | None (the label
+    cannot say), "reason": str, "detail": str} from the GT side."""
     by_idx = {d.index: d for d in res.decisions}
     f_by_idx = {f.index: f for f in frames}
     start_d, peak_d = by_idx[ev.start_index], by_idx[ev.peak_index]
@@ -274,11 +277,12 @@ def triage_event(ev: Event, frames: list[FrameInput], res: SequenceResult, p: Pa
     motion_ok = any(g["name"] == "motion" and g["passed"] for g in gates)
     # a counterfactual only counts as evidence of a wrong prediction when the motion check does not corroborate the track
     removed = [] if motion_ok else [v for v, r in cf.items() if r["removed"]]
-    gt_denies = has_gt and gt_confirm is not None and not gt_confirm["confirmed"]
+    gt_denies = has_gt and gt_confirm is not None and gt_confirm["confirmed"] is False
+    gt_silent = has_gt and gt_confirm is not None and gt_confirm["confirmed"] is None
     pe_applies = gt_denies or (not has_gt and (bool(failed) or bool(removed)))
     parts = []
     if gt_denies:
-        parts.append("the GT side does not activate")
+        parts.append(f"the GT side does not activate ({(gt_confirm or {}).get('detail', '')})")
     if failed:
         parts.append("gates failing: " + ", ".join(failed))
     if removed:
@@ -295,13 +299,18 @@ def triage_event(ev: Event, frames: list[FrameInput], res: SequenceResult, p: Pa
          "detail": "all evaluated gates pass" if gates and not unavailable and not failed else
                    "gates unavailable or failing, or no gate evaluated"},
     ]
-    if rules[0]["applies"]:
+    if gt_silent:                                             # recorded in its place in the order, only when it applies
+        rules.insert(2, {"rule": "label_cannot_judge", "applies": True, "detail": (gt_confirm or {}).get("detail", "")})
+    applies = {r["rule"]: r["applies"] for r in rules}
+    if applies["bus_or_gt_confirms"]:
         cat = "real_critical"
-    elif rules[1]["applies"]:
+    elif applies["hard_ego_braking"]:
         cat = "likely_real"
-    elif rules[2]["applies"]:
+    elif gt_silent:
+        cat = "ignore_region" if (gt_confirm or {}).get("reason") == "ignore_region" else "not_judged"
+    elif applies["prediction_error"]:
         cat = "prediction_error"
-    elif rules[3]["applies"]:
+    elif applies["surrogate_sensitive"]:
         cat = "surrogate_sensitive"
     else:
         cat = "undetermined"

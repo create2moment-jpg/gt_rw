@@ -5,7 +5,8 @@ normal case), each with its track id, track age (frames the id was present in ``
 kind of the track's ORIGIN (a memory slot is traced back through ``memory_selected_slots`` to the learned / radar query it
 started from, the lineage of lineage.py), the metric FOV sector (fov.py), the radar points in its box (evidence
 FrameSensors.radar_details: points, mean RCS, Doppler residual; None when the run has no radar points) and a yaw rate from
-the track history (ego rotation removed). GT (``source="gt"``): the non-ignored GT boxes, score 1, GT track ids.
+the track history (ego rotation removed). GT (``source="gt"``): the non-ignored GT boxes, score 1, GT track ids; a label without
+a speed keeps ``velocity_known`` False (unknown, not standing); the ignore boxes are kept apart in ``SequenceInput.ignored``.
 
 Ego state, first match wins: ``frame.ego_motion`` (velocity [vx, vy], yaw_rate, optional speed; schema 1.4), the model's
 ``rel_ego`` (curr_T_prev, dt_s), the difference of ``ego_pose`` of neighbouring frames; else a stationary ego with source
@@ -20,6 +21,7 @@ import itertools
 import math
 from dataclasses import dataclass, field
 
+from ..det3d_common import declares_no_gt
 from ..evidence.dataset import RunBundle
 from ..evidence.domain import ExtractionParams
 from ..evidence.extraction import FrameSensors
@@ -45,6 +47,7 @@ class SequenceInput:
     duration_s: float = 0.0
     distance_m: float = 0.0
     warnings: list[str] = field(default_factory=list)
+    ignored: dict[int, tuple[AebObject, ...]] = field(default_factory=dict)     # source gt: frame index -> ignore boxes
 
 
 def _wrap(a: float) -> float:
@@ -58,16 +61,37 @@ def _pose(T) -> tuple[float, float, float] | None:
         return None
 
 
+def _yaw_rate(em: dict) -> float | None:
+    yr = em.get("yaw_rate")
+    if yr is None and isinstance(em.get("angular_rates"), list) and len(em["angular_rates"]) >= 3:
+        yr = em["angular_rates"][2]
+    return yr
+
+
+def _ego_warnings(frs: list[dict], egos: list[EgoState]) -> list[str]:
+    """What is missing in the ego motion, in words (the path, the direction of travel or everything)."""
+    out = []
+    lost = [fr for fr, e in zip(frs, egos, strict=True) if e.source == "none"]
+    if lost:
+        out.append(f"ego motion missing in {len(lost)} of {len(frs)} frames: the ego counts as stationary there (no activation possible)")
+        n = sum(1 for fr in lost if isinstance(fr.get("ego_motion"), dict) and fr["ego_motion"].get("speed") is not None)
+        if n:
+            out.append(f"{n} of these frames give only the amount of the ego speed, not the direction: forward or reverse is not known, so it is "
+                       "not used. Fix: record the run again with the ego velocity (Run Control)")
+    n = sum(1 for fr, e in zip(frs, egos, strict=True) if e.source == "ego_motion" and _yaw_rate(fr["ego_motion"]) is None)
+    if n:
+        out.append(f"yaw rate missing in {n} of {len(frs)} frames: the path counts as straight there, so activations in curves can be wrong. "
+                   "Fix: record the run again with the yaw rate (Run Control)")
+    return out
+
+
 def _ego_raw(fr: dict, prev: dict | None, nxt: dict | None, t: float, t_prev: float | None,
              t_next: float | None) -> tuple[float, float, float, str] | None:
     """(vx, vy, yaw_rate, source) of one frame."""
     em = fr.get("ego_motion")
     if isinstance(em, dict) and isinstance(em.get("velocity"), list) and len(em["velocity"]) >= 2:
         v = em["velocity"]
-        yr = em.get("yaw_rate")
-        if yr is None and isinstance(em.get("angular_rates"), list) and len(em["angular_rates"]) >= 3:
-            yr = em["angular_rates"][2]
-        return float(v[0]), float(v[1]), float(yr or 0.0), "ego_motion"
+        return float(v[0]), float(v[1]), float(_yaw_rate(em) or 0.0), "ego_motion"
     for cand in (fr, nxt):          # rel_ego of the frame; the first frame of a sequence has dt 0: forward difference (the next frame's)
         re_ = cand.get("rel_ego") if cand else None
         if isinstance(re_, dict) and isinstance(re_.get("curr_T_prev"), list) and (re_.get("dt_s") or 0) > 1e-6:
@@ -144,6 +168,12 @@ def _origin_slots(run: Run, seq: str, index: int, slot: int, memo: dict) -> int:
     return res
 
 
+def _ignore_box(g: dict, name: str) -> AebObject:
+    c, sz = g["center"], g["size"]
+    return AebObject(int(g["id"]), int(g.get("track_id", -1)), int(g["cls"]), name, 1.0, float(c[0]), float(c[1]), float(c[2]),
+                     float(sz[0]), float(sz[1]), float(sz[2]), float(g["yaw"]), 0.0, 0.0, velocity_known=False)
+
+
 def sequence_input(run: Run, seq: str, params: Params, source: str = "pred", bundle: RunBundle | None = None) -> SequenceInput:
     if seq not in run.seq_frames:
         raise RunInputError(f"run {run.key!r} has no sequence {seq!r}")
@@ -163,9 +193,7 @@ def sequence_input(run: Run, seq: str, params: Params, source: str = "pred", bun
         src = r[3] if r else "none"
         out.ego_sources[src] = out.ego_sources.get(src, 0) + 1
         egos.append(EgoState(speeds[k], r[0], r[1], r[2], ax[k], src) if r else EgoState(0.0, 0.0, 0.0, 0.0, None, "none"))
-    if out.ego_sources.get("none"):
-        out.warnings.append(f"ego motion missing in {out.ego_sources['none']} of {len(frs)} frames: the ego counts as "
-                            "stationary there (no activation possible)")
+    out.warnings += _ego_warnings(frs, egos)
     # ---- radar availability
     if bundle is None and source == "pred":
         bundle = RunBundle(run, run.key)
@@ -199,7 +227,8 @@ def sequence_input(run: Run, seq: str, params: Params, source: str = "pred", bun
                 continue
             c, sz = d["center"], d["size"]
             vel = d.get("velocity") or [0.0, 0.0]
-            if source == "gt" and d.get("velocity_known") is False:
+            known = d.get("velocity_known") is not False and not d.get("velocity_missing") and all(map(math.isfinite, vel[:2]))
+            if not known:                                      # a placeholder: the simulator never uses it
                 vel = [0.0, 0.0]
             tid = int(d.get("track_id", -1))
             if tid >= 0:
@@ -218,7 +247,7 @@ def sequence_input(run: Run, seq: str, params: Params, source: str = "pred", bun
             sector = sector_of(azimuth_deg(c[0], c[1]), run.fov_sectors) if run.fov_sectors else None
             radar = None
             if sens is not None and sens.radar is not None:
-                n, rcs, res = sens.radar_details({"center": c, "size": sz, "yaw": d["yaw"], "velocity": vel})
+                n, rcs, res = sens.radar_details({"center": c, "size": sz, "yaw": d["yaw"], "velocity": vel, "velocity_known": known})
                 radar = RadarStats(int(n or 0), rcs, res)
             yr = None
             if tid >= 0:
@@ -235,22 +264,31 @@ def sequence_input(run: Run, seq: str, params: Params, source: str = "pred", bun
             objs.append(AebObject(int(d["id"]), tid, cls, name, score, float(c[0]), float(c[1]), float(c[2]), float(sz[0]),
                                   float(sz[1]), float(sz[2]), float(d["yaw"]), float(vel[0]), float(vel[1]),
                                   age.get(tid, 0) if tid >= 0 else 0, slot_type, birth_type, sector, radar, yr,
-                                  slot, birth, track_age_s=t[k] - first_t[tid] if tid >= 0 else 0.0))
+                                  slot, birth, track_age_s=t[k] - first_t[tid] if tid >= 0 else 0.0,
+                                  velocity_known=known))
         if source == "pred":                                   # age counts presence of the id, also below min_score
             for d in fr["detections"]:
                 if float(d["score"]) < params.relevance.min_score and int(d.get("track_id", -1)) >= 0:
                     tid = int(d["track_id"])
                     age[tid] = age.get(tid, 0) + 1
                     first_t.setdefault(tid, t[k])
+        else:
+            out.ignored[idx] = tuple(_ignore_box(g, run.classes[int(g["cls"])]) for g in fr["gt"] if g.get("ignore"))
         out.frames.append(FrameInput(seq, idx, t[k], egos[k], tuple(objs), fr.get("vehicle_signals")))
     out.duration_s = t[-1] - t[0] if len(t) > 1 else 0.0
-    out.distance_m = sum(0.5 * (speeds[k] + speeds[k + 1]) * (t[k + 1] - t[k]) for k in range(len(t) - 1))
+    out.distance_m = sum(0.5 * (abs(speeds[k]) + abs(speeds[k + 1])) * (t[k + 1] - t[k]) for k in range(len(t) - 1))
     return out
 
 
 def has_gt(run: Run) -> bool:
-    for seq, idxs in run.seq_frames.items():
-        for i in idxs[: min(len(idxs), 5)]:
-            if any(not g.get("ignore") for g in run.frame(seq, i)["gt"]):
-                return True
-    return False
+    """True when any frame of the run has a label (ignore boxes are none). Stops at the first one; only a run without labels is read completely,
+    once per ``Run`` (again when frames were added), unless its manifest already says that it has none."""
+    if declares_no_gt(run.manifest):
+        return False
+    n = sum(map(len, run.seq_frames.values()))
+    memo = getattr(run, "_aeb_has_gt", None)
+    if memo is None or memo[0] != n:
+        found = any(not g.get("ignore") for seq, idxs in run.seq_frames.items() for i in idxs for g in run.frame(seq, i)["gt"])
+        memo = (n, found)
+        run._aeb_has_gt = memo  # pyrefly: ignore
+    return memo[1]

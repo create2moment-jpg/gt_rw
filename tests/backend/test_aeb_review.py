@@ -298,7 +298,7 @@ def test_batch_report_lists_failures_rates_and_escapes(store, tmp_path):
     store.upsert_recording({"batch": "b1", "night": "n1", "recording": "<b>bad</b>", "status": "failed", "error": "<script>x</script> exit 3"})
     store.upsert_event(ev(1, target_class="<img src=x onerror=1>", note=None))
     doc = BR.batch_document(store, "b1")
-    assert doc["recordings"] == {"total": 2, "done": 1, "failed": 1, "known_negative": 1}
+    assert doc["recordings"] == {"total": 2, "done": 1, "failed": 1, "known_negative": 1, "not_tested": 0}
     assert doc["known_negative_exposure"]["per_hour"]["rate"] == 1.0 and doc["known_negative_exposure"]["per_hour"]["hi"] > 1.0
     assert doc["failed_recordings"][0]["error"].startswith("<script>")
     html = BR.render_html(doc)

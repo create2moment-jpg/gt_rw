@@ -35,7 +35,8 @@ def batch_document(store: ReviewStore, batch: str, include_coarse: bool = False)
     allrows = store.keys({"batch": batch})
     return {
         "schema": SCHEMA, "label": SURROGATE_LABEL, "batch": batch, "night": min((r["night"] for r in recs if r["night"]), default=""),
-        "recordings": {"total": len(recs), "done": len(ok), "failed": len(recs) - len(ok), "known_negative": len(kn)},
+        "recordings": {"total": len(recs), "done": len(ok), "failed": len(recs) - len(ok), "known_negative": len(kn),
+                       "not_tested": sum(1 for r in ok if r["duration_s"] > 0 and r["hours"] <= 0 and not r["events"])},
         "hours": round(sum(r["hours"] for r in ok), 4), "km": round(sum(r["km"] for r in ok), 2),
         "known_negative_exposure": {"hours": round(hours, 4), "km": round(km, 2), "activations": n_kn,
                                     "per_hour": rate_interval(n_kn, hours), "per_km": rate_interval(n_kn, km)},
@@ -72,9 +73,12 @@ def render_html(doc: dict, clip_base: str = "../../clips/") -> str:
     head = [f"<p class=\"warn\"><b>{e(SURROGATE_LABEL)}</b>. Provisional thresholds: an activation is a question about the predictions.</p>",
             f"<h1>AEB morning report: batch {e(doc['batch'])}</h1>",
             f"<p>{rec['done']} of {rec['total']} recordings done, {rec['failed']} failed; {doc['hours']:.2f} h, {doc['km']:.1f} km; "
-            f"{doc['events']} activation(s).</p>",
+            f"{doc['events']} activation(s). Hours and km count only the time in which the function could react.</p>",
             f"<p>Known-negative recordings ({rec['known_negative']}): {kn['hours']:.2f} h, {kn['km']:.1f} km, {kn['activations']} "
             f"activation(s) = false-activation candidates: {e(_rate(kn['per_hour'], 'h'))}; {e(_rate(kn['per_km'], 'km'))}.</p>"]
+    if rec["not_tested"]:
+        head.append(f"<p class=\"warn\"><b>{rec['not_tested']} recording(s) could not be tested</b>: neither good nor bad. The reason is in the AEB report "
+                    "of the run (AEB simulator tab, view Run).</p>")
     cs = doc["coarse"]
     if cs["recordings"]:
         head.append(f"<p><b>{e(cs['label'])}</b>: {cs['recordings']} known-negative recording(s) with a frame spacing above 0.25 s, {cs['hours']:.2f} h, "

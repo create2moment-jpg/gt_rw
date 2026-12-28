@@ -18,6 +18,7 @@ import pytest
 from fixture_cache import fixture_runs
 from gtdebug_backend.aeb import classify as CL
 from gtdebug_backend.aeb import expectations as EX
+from gtdebug_backend.aeb import judge as JD
 from gtdebug_backend.aeb import params as PM
 from gtdebug_backend.aeb import report as RP
 from gtdebug_backend.aeb import runinput as RI
@@ -334,15 +335,15 @@ def test_triage_rules_in_order():
 
 
 def test_events_far_from_any_reference_are_false_and_missed_refs_listed():
-    cfg = DEF.classify
+    frs = [H.FrameInput("s", k, k * 0.1, H.ego(), ()) for k in range(400)]
+    model = JD.model_side(frs, run_sequence(DEF, "s", frs).decisions, DEF)
     e1, e2 = _ev(1.0, 2.0, 1), _ev(10.0, 11.0, 10)
-    refs = [CL.RefEvent("gt", 1.2, 2.0, (10.0, 0.0)), CL.RefEvent("bus", 30.0, 31.0)]
-    cls, missed = CL.match([e1, e2], {e1.event_id: (11.0, 0.5), e2.event_id: None}, refs, cfg)
+    refs = [CL.RefEvent("bus", 1.2, 2.0), CL.RefEvent("bus", 30.0, 31.0)]
+    cls, _ = JD.check_events([e1, e2], model, None, refs, "unknown")
     assert cls[e1.event_id]["class"] == "true" and cls[e1.event_id]["offset_s"] == pytest.approx(-0.2)
-    assert cls[e2.event_id]["class"] == "false" and [m.kind for m in missed] == ["bus"]
-    far, _ = CL.match([e1], {e1.event_id: (30.0, 0.0)}, refs[:1], cfg)       # same time, other object
-    assert far[e1.event_id]["class"] == "false"
-    late, _ = CL.match([_ev(2.0, 3.0)], {"s:0": None}, [CL.RefEvent("expectation", 1.0, 1.5)], cfg)
+    missed, unclear = JD.expected([e1, e2], cls, model, None, refs)
+    assert cls[e2.event_id]["class"] == "false" and [(m["kind"], m["t0_s"]) for m in missed] == [("bus", 30.0)] and not unclear
+    late, _ = JD.check_events([_ev(2.0, 3.0)], model, None, [CL.RefEvent("expectation", 1.0, 1.5)], "activation")
     assert late["s:0"]["late"] is True and late["s:0"]["offset_s"] == 1.0
 
 

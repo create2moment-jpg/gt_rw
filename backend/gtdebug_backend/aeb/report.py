@@ -13,10 +13,7 @@ interval; with 0 events the upper bound is the rule of three, 3 / exposure (95 %
 """
 from __future__ import annotations
 
-import csv
 import hashlib
-import html
-import io
 import json
 import math
 import os
@@ -27,14 +24,27 @@ from ..plugins.source_props import source_props
 from ..store import Run
 from . import classify as CL
 from . import expectations as EX
+from . import judge as JD
 from . import runinput as RI
 from . import triage as TR
-from .model import SCHEMA, SURROGATE_LABEL, Event, FrameInput, SequenceResult
+from .judge import REPORT_SCHEMA
+from .model import SCHEMA, SURROGATE_LABEL, SequenceResult
 from .params import Params, from_mapping
 from .quality import is_coarse, run_quality
+from .render import (
+    EVENT_COLUMNS,
+    SEQ_COLUMNS,
+    _csv,
+    _csv_cell,
+    _md,
+    _rate,
+    render_events_csv,
+    render_html,
+    render_markdown,
+    render_sequences_csv,
+)
 from .simulator import run_sequence
 
-REPORT_SCHEMA = "gtdebug.aeb.report/1"
 LIMITATIONS = (
     "The simulator is a SURROGATE with provisional thresholds, not the production AEB (there is none in the reference).",
     "Object velocities are assumed over ground in ego axes and the frame origin the rear axle: to confirm on the A6000.",
@@ -79,13 +89,6 @@ def rate_interval(n: int, exposure: float, conf: float = 0.95) -> dict[str, floa
     return {"rate": round(n / exposure, 6), "lo": round(lo / exposure, 6), "hi": round(hi / exposure, 6)}
 
 
-def _csv_cell(v: Any) -> Any:
-    """Text starting with = + - @ tab or CR gets a leading ' (spreadsheet formula injection; as ext/insights._csv_cell)."""
-    if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r"):
-        return "'" + v
-    return v
-
-
 def _digest(obj: Any) -> str:
     return hashlib.sha256(json.dumps(obj, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
 
@@ -107,16 +110,6 @@ def gt_params(p: Params) -> Params:
     return TR.with_gate_modes(p, {g: "off" for g in ("doppler", "motion", "slow_ped_static", "radar_support")})
 
 
-def _target_pos(frames: list[FrameInput], ev: Event) -> tuple[float, float] | None:
-    for f in frames:
-        if f.index == ev.start_index:
-            for o in f.objects:
-                if (ev.target_track_id is not None and ev.target_track_id >= 0 and o.track_id == ev.target_track_id) or \
-                        ((ev.target_track_id is None or ev.target_track_id < 0) and o.id == ev.target_id):
-                    return o.x_m, o.y_m
-    return None
-
-
 def expectations_for(run: Run, seqs: list[str], run_setting: EX.Expectation | None = None, rules: list[dict] | None = None,
                      sidecar: Mapping[str, EX.Expectation] | None = None) -> dict[str, EX.Expectation]:
     """The expectation of every sequence (manifest only, no frame is read): the input of the job cache key."""
@@ -134,53 +127,55 @@ def run_report(run: Run, params: Params, *, run_setting: EX.Expectation | None =
     sel = seqs or list(run.seq_frames)
     gtp = gt_params(params) if use_gt else params
     out_seqs: list[dict] = []
-    all_events: list[dict] = []
     expects = expectations_for(run, sel, run_setting, rules, sidecar)
     for seq in sel:
         si = RI.sequence_input(run, seq, params, "pred", bundle)
         res = run_sequence(params, seq, si.frames)
         exp = expects[seq]
-        verdict = EX.verdict(exp, res.events, params.classify)
+        model = JD.model_side(si.frames, res.decisions, params)
+        w = params.classify.match_window_s
+        expected_at = (-math.inf, math.inf)
+        if exp.kind == "activation":                       # without a time it can be anywhere in the sequence, also in untested time
+            expected_at = ((exp.t0_s or 0.0) - w, (exp.t1_s if exp.t1_s is not None else si.duration_s) + w)
         hard = TR.hard_braking(si.frames, params)
         bus = TR.bus_active_intervals(si.frames)
-        gt_res = gt_frames = None
-        refs: list[CL.RefEvent] = []
-        if use_gt:
-            gsi = RI.sequence_input(run, seq, gtp, "gt")
-            gt_res, gt_frames = run_sequence(gtp, seq, gsi.frames), gsi.frames
-            refs += [CL.RefEvent("gt", e.t_start_s, e.t_end_s, _target_pos(gt_frames, e), e.event_id) for e in gt_res.events]
-        refs += [CL.RefEvent("bus", b[0], b[1], None, b[2]) for b in bus]
+        labels = JD.label_side(RI.sequence_input(run, seq, gtp, "gt"), gtp) if use_gt else None      # None: this sequence has no labels
+        refs = [CL.RefEvent("bus", b[0], b[1], b[2]) for b in bus]
         if exp.kind == "activation":
             refs.append(CL.RefEvent("expectation", exp.t0_s if exp.t0_s is not None else 0.0,
-                                    exp.t1_s if exp.t1_s is not None else si.duration_s, None, "expectation window"))
-        cls, missed = CL.match(res.events, {e.event_id: _target_pos(si.frames, e) for e in res.events}, refs, params.classify)
+                                    exp.t1_s if exp.t1_s is not None else si.duration_s, "window"))
+        checks, said = JD.check_events(res.events, model, labels, refs, exp.kind)
+        verdict = EX.verdict(exp, res.events, params.classify, model.why_not(*expected_at), {i: c["class"] for i, c in checks.items()})
+        blind = verdict["verdict"] == "NOT_TESTABLE"
         events = []
         for ev in res.events:
-            gtc = None
-            if use_gt and gt_res is not None:
-                m = CL.match([ev], {ev.event_id: _target_pos(si.frames, ev)},
-                             [r for r in refs if r.kind == "gt"], params.classify)[0][ev.event_id]
-                gtc = {"confirmed": m["class"] == "true",
-                       "detail": "the GT side activates on the same object" if m["class"] == "true"
-                       else "the GT side does not activate on this object"}
-            tri = TR.triage_event(ev, si.frames, res, params, run_id=run.key, hard=hard, bus=bus, gt_confirm=gtc,
-                                  has_gt=use_gt)
-            events.append({**ev.to_dict(), "classify": cls[ev.event_id], "triage": tri["category"], "rules": tri["rules"],
+            tri = TR.triage_event(ev, si.frames, res, params, run_id=run.key, hard=hard, bus=bus, gt_confirm=said[ev.event_id],
+                                  has_gt=labels is not None)
+            lab = said[ev.event_id]
+            if tri["category"] == "real_critical" and lab and lab["confirmed"] is False:      # only a bus signal can say so then; both statements stay
+                rw = params.reference.ref_window_s
+                names = [b[2] for b in bus if b[1] >= ev.t_start_s - rw and b[0] <= ev.t_end_s + rw]
+                checks[ev.event_id]["note"] = f"the bus {'warned' if all('fcw' in n for n in names) else 'braked'}, the labels show no reason"
+            events.append({**ev.to_dict(), "classify": checks[ev.event_id], "triage": tri["category"], "rules": tri["rules"],
                            "card": tri["card"], "signals_note": tri["signals_note"]})
         covered = [h for h in hard if any(e.t_end_s >= h["t_start_s"] - params.reference.ref_window_s
                                           and e.t_start_s <= h["t_end_s"] + params.reference.ref_window_s
                                           for e in res.events)]
+        lost, open_ = JD.expected(res.events, checks, model, labels, refs)
         row = {"seq": seq, "name": next((s.get("name") for s in run.manifest["sequences"] if s["id"] == seq), None),
                "n_frames": len(si.frames), "duration_s": round(si.duration_s, 3), "distance_m": round(si.distance_m, 1),
+               "tested_s": 0.0 if blind else round(model.seconds(), 3), "tested_m": 0.0 if blind else round(model.metres(), 1),      # not testable: no exposure
+               "not_tested_frames": model.causes(),
                "expectation": exp.to_dict(), "verdict": verdict, "events": events,
                "max_stage": max((d.stage for d in res.decisions), key=lambda s: ["none", "fcw", "partial", "full"].index(s),
                                 default="none"),
                "hard_braking": hard, "hard_braking_without_activation": [h for h in hard if h not in covered],
-               "missed_references": [{"kind": r.kind, "t0_s": r.t0_s, "t1_s": r.t1_s, "label": r.label} for r in missed],
+               "missed_references": lost, "not_judged_references": open_,
+               "judged_s": 0.0 if blind else round(JD.judged_seconds(model, labels, refs), 3), "bridged_frames": model.bridged,
+               "label_speed_unknown": labels.unknown_speed() if labels else {"objects": 0, "boxes": 0},
                "ego_sources": si.ego_sources, "has_radar": si.has_radar, "median_dt_s": round(si.median_dt_s, 4),
-               "coarse": is_coarse(si.median_dt_s), "warnings": si.warnings}
+               "coarse": is_coarse(si.median_dt_s), "warnings": si.warnings + JD.warnings(model, labels, use_gt)}
         out_seqs.append(row)
-        all_events += [{"seq": seq, "expect": exp.kind, **e} for e in events]
     return assemble(run, params, use_gt, gt, out_seqs, expects, run_signature, include_coarse)
 
 
@@ -253,23 +248,28 @@ def breakdowns(events: list[dict]) -> dict[str, dict[str, int]]:
     return {k: dict(sorted(v.items())) for k, v in out.items()}
 
 
+def tested_s(row: dict) -> float:
+    """Tested time of a sequence row (s); a row of the old rule has none: its whole duration."""
+    return float(row.get("tested_s", row["duration_s"]))
+
+
 def _false_activations(s: dict) -> int:
-    if s["expectation"]["kind"] == "none":
-        return len(s["events"])
-    return len(s["verdict"]["unexpected"]) if s["expectation"]["kind"] == "activation" else 0
+    """Only of a known-negative sequence: the rates divide by the exposure of exactly these sequences."""
+    return len(s["events"]) if s["expectation"]["kind"] == "none" else 0
 
 
 def summarize(seqs: list[dict], include_coarse: bool = False) -> dict:
     """Totals of the sequence rows. The headline ``known_negative`` rate leaves out coarse sequences (median frame spacing >
-    ``COARSE_DT_S``: timing approximate) unless ``include_coarse``; they are counted in ``coarse`` instead."""
+    ``COARSE_DT_S``: timing approximate) unless ``include_coarse``; they are counted in ``coarse`` instead. Its exposure is the
+    tested time: only while the function could react does "no false activation" mean something."""
     hours = sum(s["duration_s"] for s in seqs) / 3600.0
     km = sum(s["distance_m"] for s in seqs) / 1000.0
     coarse = [s for s in seqs if s.get("coarse")]
     head = seqs if include_coarse else [s for s in seqs if not s.get("coarse")]
     neg = [s for s in head if s["expectation"]["kind"] == "none"]
-    neg_h = sum(s["duration_s"] for s in neg) / 3600.0
-    neg_km = sum(s["distance_m"] for s in neg) / 1000.0
-    fa = sum(_false_activations(s) for s in head)
+    neg_h = sum(tested_s(s) for s in neg) / 3600.0
+    neg_km = sum(s.get("tested_m", s["distance_m"]) for s in neg) / 1000.0
+    fa = sum(_false_activations(s) for s in neg)
     verdicts: dict[str, int] = {}
     for s in seqs:
         verdicts[s["verdict"]["verdict"]] = verdicts.get(s["verdict"]["verdict"], 0) + 1
@@ -277,165 +277,17 @@ def summarize(seqs: list[dict], include_coarse: bool = False) -> dict:
     return {"sequences": len(seqs), "hours": round(hours, 4), "km": round(km, 3), "events": len(events),
             "activated_sequences": sum(1 for s in seqs if s["events"]), "verdicts": dict(sorted(verdicts.items())),
             "known_negative": {"sequences": len(neg), "hours": round(neg_h, 4), "km": round(neg_km, 3),
+                               "all_hours": round(sum(s["duration_s"] for s in neg) / 3600.0, 4), "untested_s": JD.untested_s(neg),
                                "false_activations": fa, "per_hour": rate_interval(fa, neg_h),
                                "per_km": rate_interval(fa, neg_km)},
+            "unexpected_activations": sum(len(s["verdict"]["unexpected"]) for s in seqs if s["expectation"]["kind"] == "activation"),
             "coarse": {"sequences": len(coarse), "hours": round(sum(s["duration_s"] for s in coarse) / 3600.0, 4),
                        "km": round(sum(s["distance_m"] for s in coarse) / 1000.0, 3),
                        "events": sum(len(s["events"]) for s in coarse), "false_activations": sum(_false_activations(s) for s in coarse),
                        "in_headline": include_coarse, "label": "coarse (timing approximate)"},
+            **JD.summary(seqs),
             "hard_braking_without_activation": sum(len(s["hard_braking_without_activation"]) for s in seqs),
             **breakdowns(events)}
-
-
-# ------------------------------------------------------------------------------------------------ renderers
-def _md(v: Any) -> str:
-    return str(v).replace("|", "\\|").replace("\n", " ")
-
-
-def render_markdown(r: dict) -> str:
-    s = r["summary"]
-    L = [f"# AEB simulation report: run {r['run']['id']}", "", f"> **{SURROGATE_LABEL}.** Provisional thresholds; an "
-         "activation here is a question about the predictions, not a statement about the vehicle.", "",
-         f"Profile `{r['profile']['name']}` ({r['profile']['key8']}): {r['profile']['description']}  ",
-         f"GT side: {'on' if r['run']['has_gt'] else 'off (no ground truth used)'}", "", "## Verdict per sequence", "",
-         "| sequence | expectation (source) | verdict | events | max stage | duration s | distance m |",
-         "|---|---|---|---|---|---|---|"]
-    for q in r["sequences"]:
-        e = q["expectation"]
-        ex = e["kind"] + (f" {e['t0_s']}-{e['t1_s']} s" if e["t0_s"] is not None or e["t1_s"] is not None else "")
-        v = q["verdict"]
-        vt = v["verdict"] + (f" ({v['n_events']})" if v["verdict"] == "FALSE_ACTIVATION" else
-                             (f" ({v['offset_s']:+.2f} s)" if v.get("offset_s") is not None else ""))
-        L.append(f"| {_md(q['seq'])} | {_md(ex)} ({_md(e['source'])}) | **{vt}** | {len(q['events'])} | {q['max_stage']} | "
-                 f"{q['duration_s']} | {q['distance_m']} |")
-    kn = s["known_negative"]
-    L += ["", "## Summary", "", f"- sequences {s['sequences']}, {s['hours']} h, {s['km']} km, activations {s['events']} in "
-          f"{s['activated_sequences']} sequence(s); verdicts {json.dumps(s['verdicts'])}",
-          f"- known-negative exposure {kn['sequences']} sequence(s), {kn['hours']} h, {kn['km']} km: "
-          f"{kn['false_activations']} false activation(s); per hour {_rate(kn['per_hour'])}; per km {_rate(kn['per_km'])}",
-          f"- hard braking without simulated activation: {s['hard_braking_without_activation']}"]
-    cs = s.get("coarse") or {"sequences": 0}
-    if cs["sequences"]:
-        L.append(f"- **{cs['label']}**: {cs['sequences']} sequence(s), {cs['hours']} h, {cs['km']} km, {cs['events']} activation(s), "
-                 f"{cs['false_activations']} false; " + ("included in the rates above" if cs["in_headline"] else "NOT in the rates above (--include-coarse)"))
-    iq = r.get("input_quality")
-    if iq:
-        L += ["", "## Input quality", "", f"- data source: {iq['data_source']}; ego sources {json.dumps(iq['ego_sources'])}; median frame spacing "
-              f"{iq['median_dt_s']} s; radar points available: {'yes' if iq['radar_points'] else 'no'}"] + [f"- WARNING: {_md(w)}" for w in iq["warnings"]]
-    for k in ("by_category", "by_class", "by_birth_slot", "by_sector", "by_range", "by_minimal_suppressor", "by_mi_hint"):
-        if s[k]:
-            L.append(f"- {k[3:].replace('_', ' ')}: {json.dumps(s[k])}")
-    evs = [(q, e) for q in r["sequences"] for e in q["events"]]
-    L += ["", "## Activations", ""]
-    if not evs:
-        L.append("None.")
-    else:
-        L += ["| event | triage | class | track | range m | min TTC s | peak | minimal suppressor | MI hint | check |",
-              "|---|---|---|---|---|---|---|---|---|---|"]
-        for _q, e in evs:
-            c = e["card"]
-            t = c.get("target") or {}
-            L.append(f"| {_md(e['event_id'])} | **{e['triage']}** | {_md(t.get('class'))} | {_md(t.get('track_id'))} | "
-                     f"{_md(t.get('range_m'))} | {_md(e['min_ttc_s'])} | {e['peak_stage']} | "
-                     f"{_md((c['minimal_suppressor'] or {}).get('gate') or '-')} | {_md((c['mi_hint'] or {}).get('id') or '-')} | "
-                     f"{_md(e['classify']['class'])} |")
-        for _q, e in evs:
-            L += ["", f"### {e['event_id']}: {e['triage']}", ""]
-            c = e["card"]
-            t, o, ss = c.get("target") or {}, c.get("origin") or {}, c.get("sensor_support") or {}
-            L.append(f"- t = {e['t_start_s']:.2f}-{e['t_end_s']:.2f} s, peak {e['peak_stage']}, min TTC {e['min_ttc_s']} s; "
-                     f"target det {t.get('det_id')} track {t.get('track_id')} {t.get('class')} score {t.get('score')} at "
-                     f"{t.get('range_m')} m, speed {t.get('speed_m_s')} m/s, track age {t.get('track_age_frames')}")
-            L.append(f"- origin: slot {o.get('slot_type')} (birth {o.get('birth_slot_type')}), sector {o.get('sector')}; "
-                     f"radar: {json.dumps(ss)}")
-            if c["yaw_flips"]:
-                L.append(f"- yaw flips > 30 deg: {json.dumps(c['yaw_flips'])}")
-            for g in c["gates"]:
-                st = {True: "pass", False: "FAIL", None: "unavailable"}[g["passed"]]
-                L.append(f"- gate {g['name']} [{g['mode']}]: {st}, value {g['value']} vs {g['threshold']}: {_md(g['reason'])}")
-            if c["counterfactuals"]:
-                L.append("- counterfactuals: " + ", ".join(f"{k} {'REMOVES' if v['removed'] else 'keeps'} the event"
-                                                           for k, v in c["counterfactuals"].items()))
-            ms = c["minimal_suppressor"]
-            if ms and ms["per_gate"]:
-                L.append(f"- minimal suppressor (one gate enforced alone): {ms['gate'] or 'none'}"
-                         + (f" (all four together remove it: {ms['all_gates_remove']})" if ms["gate"] is None else ""))
-            h = c["mi_hint"]
-            L.append(f"- MI hint (hypothesis): {h.get('id') or 'none'}: {_md(h.get('text'))} [{_md(h.get('rule'))}]")
-            L.append("- triage rules: " + "; ".join(f"{x['rule']} {'YES' if x['applies'] else 'no'} ({_md(x['detail'])})"
-                                                    for x in e["rules"]))
-            if e["signals_note"]:
-                L.append(f"- note: {e['signals_note']}")
-            if c["links"]:
-                L.append("- jump: " + ", ".join(f"[{k}]({v})" for k, v in c["links"].items()))
-    hb = [(q["seq"], h) for q in r["sequences"] for h in q["hard_braking_without_activation"]]
-    L += ["", "## Hard braking without simulated activation", ""]
-    L += ["None."] if not hb else [f"- {sq}: {h['t_start_s']:.2f}-{h['t_end_s']:.2f} s, ax down to {h['min_ax_m_s2']} m/s2"
-                                   for sq, h in hb]
-    warn = [f"{q['seq']}: {w}" for q in r["sequences"] for w in q["warnings"]]
-    if warn:
-        L += ["", "## Warnings", ""] + [f"- {_md(w)}" for w in warn]
-    L += ["", "## Limitations", ""] + [f"- {x}" for x in r["limitations"]] + [""]
-    return "\n".join(L)
-
-
-def _rate(x: dict) -> str:
-    return "n/a" if x["rate"] is None else f"{x['rate']:.3g} (95% {x['lo']:.3g} to {x['hi']:.3g})"
-
-
-EVENT_COLUMNS = ["run", "seq", "expectation", "sequence_verdict", "event_id", "t_start_s", "t_end_s", "peak_stage", "min_ttc_s",
-                 "triage", "class", "track_id", "score", "range_m", "speed_m_s", "slot_type", "birth_slot_type", "sector",
-                 "radar_points", "gates_failed", "counterfactual_removes", "minimal_suppressor", "mi_hint", "check",
-                 "offset_s"]
-SEQ_COLUMNS = ["run", "seq", "expectation", "expectation_source", "verdict", "events", "max_stage", "duration_s", "distance_m",
-               "hard_braking_without_activation"]
-
-
-def _csv(rows: list[list[Any]], header: list[str]) -> bytes:
-    buf = io.StringIO()
-    w = csv.writer(buf, lineterminator="\r\n")
-    w.writerow(header)
-    for row in rows:
-        w.writerow([_csv_cell(v) for v in row])
-    return buf.getvalue().encode("utf-8")
-
-
-def render_events_csv(r: dict) -> bytes:
-    rows = []
-    for q in r["sequences"]:
-        for e in q["events"]:
-            c = e["card"]
-            t, o, ss = c.get("target") or {}, c.get("origin") or {}, c.get("sensor_support") or {}
-            rows.append([r["run"]["id"], q["seq"], q["expectation"]["kind"], q["verdict"]["verdict"], e["event_id"],
-                         e["t_start_s"], e["t_end_s"], e["peak_stage"], e["min_ttc_s"], e["triage"], t.get("class"),
-                         t.get("track_id"), t.get("score"), t.get("range_m"), t.get("speed_m_s"), o.get("slot_type"),
-                         o.get("birth_slot_type"), o.get("sector"), ss.get("radar_points"),
-                         ";".join(g["name"] for g in c["gates"] if g["passed"] is False),
-                         ";".join(k for k, v in c["counterfactuals"].items() if v["removed"]),
-                         (c["minimal_suppressor"] or {}).get("gate"), (c["mi_hint"] or {}).get("id"),
-                         e["classify"]["class"], e["classify"]["offset_s"]])
-    return _csv(rows, EVENT_COLUMNS)
-
-
-def render_sequences_csv(r: dict) -> bytes:
-    return _csv([[r["run"]["id"], q["seq"], q["expectation"]["kind"], q["expectation"]["source"], q["verdict"]["verdict"],
-                  len(q["events"]), q["max_stage"], q["duration_s"], q["distance_m"],
-                  len(q["hard_braking_without_activation"])] for q in r["sequences"]], SEQ_COLUMNS)
-
-
-def render_html(r: dict) -> str:
-    """One self-contained page: the Markdown report as escaped preformatted text plus the verdict table (no scripts)."""
-    e = html.escape
-    rows = "".join(
-        f"<tr><td>{e(q['seq'])}</td><td>{e(q['expectation']['kind'])} ({e(q['expectation']['source'])})</td>"
-        f"<td><b>{e(q['verdict']['verdict'])}</b></td><td>{len(q['events'])}</td><td>{e(q['max_stage'])}</td></tr>"
-        for q in r["sequences"])
-    return ("<!doctype html><html><head><meta charset=\"utf-8\"><title>AEB report " + e(r["run"]["id"]) + "</title>"
-            "<style>body{font-family:sans-serif;margin:1.5em}td,th{border:1px solid #999;padding:2px 8px}"
-            "table{border-collapse:collapse}.warn{background:#fff3cd;padding:6px}pre{white-space:pre-wrap}</style></head><body>"
-            f"<p class=\"warn\"><b>{e(SURROGATE_LABEL)}</b></p><h1>AEB simulation report: {e(r['run']['id'])}</h1>"
-            "<table><tr><th>sequence</th><th>expectation</th><th>verdict</th><th>events</th><th>max stage</th></tr>"
-            f"{rows}</table><pre>{e(render_markdown(r))}</pre></body></html>")
 
 
 # ------------------------------------------------------------------------------------------------ output
@@ -471,6 +323,6 @@ def params_from_report(report: dict) -> Params:
     return from_mapping({**p, "name": report["profile"]["name"], "description": report["profile"]["description"]})
 
 
-__all__ = ["REPORT_SCHEMA", "SequenceResult", "assemble", "breakdowns", "expectations_for", "merge_parts", "out_dir", "params_from_report", "rate_interval",
+__all__ = ["EVENT_COLUMNS", "REPORT_SCHEMA", "SEQ_COLUMNS", "SequenceResult", "_csv", "_csv_cell", "_md", "_rate", "assemble", "breakdowns", "expectations_for", "merge_parts", "out_dir", "params_from_report", "rate_interval",
            "render_events_csv", "render_html", "render_markdown", "render_sequences_csv", "report_key", "run_report",
-           "summarize", "write_report"]
+           "summarize", "tested_s", "write_report"]

@@ -20,9 +20,10 @@ import { DataTable } from '../../components/DataTable.js';
 import { Timeline } from '../../components/Timeline.js';
 import { BevCanvas } from '../../components/BevCanvas.js';
 import { AebApi } from './aeb_api.js';
+import { askedNote, missedCard, oldRuleNote } from './aeb_judge.js';
 import {
-  DEFAULT_PROFILE, EXPECT_CHOICES, SURROGATE_LABEL, TAGS, breakdownSections, cardLinks, eventAtFrame, eventRows, exportName, findMark,
-  fmtNum, fmtTtc, gateLine, kpis, objectTip, overlayItems, parseRunList, queueRows, runOpts, screenBody, sequenceRows, stageKind,
+  DEFAULT_PROFILE, EXPECT_CHOICES, SURROGATE_LABEL, TAGS, breakdownSections, cardLinks, checkText, eventAtFrame, eventRows, exportName, findMark,
+  fmtNum, fmtTtc, gateLine, kpis, missedText, objectTip, overlayItems, parseRunList, queueRows, runOpts, screenBody, sequenceRows, stageKind,
   timelineRows, triageInfo, upsertMark, verdictKind,
 } from './aeb_logic.js';
 
@@ -81,7 +82,7 @@ export function mount(root, ctx) {
     const profs = (profiles && profiles.profiles) || [{ name: DEFAULT_PROFILE, description: '' }];
     toolbar.append(
       segmented([{ value: 'screen', label: 'Screening' }, { value: 'run', label: 'Run' }, { value: 'event', label: 'Event / frame' }, { value: 'review', label: 'Review' }], ts.view,
-        (v) => { ts.view = v; drawToolbar(); render(); }, 'AEB view'),
+        (v) => { ts.view = v; ts.asked = null; drawToolbar(); render(); }, 'AEB view'),
       h('label', { class: 'aeb-field' }, 'Profile ',
         selectEl(profs.map((/** @type {any} */ p) => ({ value: p.name, label: p.name })), ts.profile,
           (v) => { ts.profile = v; report = null; screen = null; drawToolbar(); render(); }, { 'aria-label': 'AEB profile', title: (profs.find((/** @type {any} */ p) => p.name === ts.profile) || {}).description || '' })),
@@ -195,8 +196,8 @@ export function mount(root, ctx) {
       main.append(card('Runs that could not be simulated', simpleTable(['run', 'error'], screen.errors.map((/** @type {any} */ e) => [e.run, e.error])), { kind: 'observation' }));
     }
     main.append(causeCards(s));
-    main.append(card('Runs', simpleTable(['run', 'sequences', 'hours', 'km', 'activations', 'false activations'],
-      screen.per_run.map((/** @type {any} */ r) => [h('a', { href: '#/aeb', onclick: (/** @type {Event} */ ev) => { ev.preventDefault(); openRun(r.run); } }, r.run), r.sequences, fmtNum(r.hours, 3), fmtNum(r.km, 2), r.events, r.false_activations])),
+    main.append(card('Runs', simpleTable(['run', 'sequences', 'hours', 'km', 'activations', 'false activations', 'missed', 'not testable'],
+      screen.per_run.map((/** @type {any} */ r) => [h('a', { href: '#/aeb', onclick: (/** @type {Event} */ ev) => { ev.preventDefault(); openRun(r.run); } }, r.run), r.sequences, fmtNum(r.hours, 3), fmtNum(r.km, 2), r.events, r.false_activations, missedText(r.missed), r.not_testable ?? '?'])),
     { kind: 'observation' }));
     const host = h('div', { class: 'aeb-queue' });
     const exports = [
@@ -258,12 +259,13 @@ export function mount(root, ctx) {
     render();
   };
 
-  /** @param {string} run @param {string} seq @param {number} frame @param {string} [eventId] */
-  const openEvent = (run, seq, frame, eventId) => {
+  /** @param {string} run @param {string} seq @param {number} frame @param {string} [eventId] @param {{missed: boolean}} [asked] an expected activation without an event: no event card (the nearest event is another object) */
+  const openEvent = (run, seq, frame, eventId, asked) => {
     quiet = true;
     try { ctx.store.set({ run, seq, frame }); } finally { quiet = false; }
     ts.view = 'event';
     ts.eventId = eventId || null;
+    ts.asked = asked ? { run, seq, frame, missed: asked.missed } : null;
     drawToolbar();
     render();
   };
@@ -279,17 +281,20 @@ export function mount(root, ctx) {
     if (my !== gen || disposed) return;
     clear(main);
     const rows = sequenceRows(rep);
+    const old = oldRuleNote(rep);
+    if (old) main.append(old);
     main.append(kpiCard(rep.summary));
     main.append(card(`Verdict per sequence: ${rep.run.id}`, [
       h('div', { class: 'hint' }, `Profile ${rep.profile.name} (${rep.profile.key8}); GT side ${rep.run.has_gt ? 'on' : 'off (no ground truth used)'}.`),
-      simpleTable(['sequence', 'expectation (source)', 'verdict', 'events', 'max stage', 'duration s', 'distance m', 'hard braking w/o activation'],
+      simpleTable(['sequence', 'expectation (source)', 'verdict', 'events', 'missed', 'max stage', 'duration s', 'distance m', 'hard braking w/o activation'],
         rows.map((/** @type {any} */ r) => [
           h('a', { href: '#/aeb', onclick: (/** @type {Event} */ ev) => { ev.preventDefault(); ts.seqSel = r.seq; renderTimeline(rep, r.seq); } }, r.seq),
-          `${r.expect} (${r.expect_source})`, badge(r.verdict, verdictKind(r.verdict), r.detail), r.events, badge(r.max_stage, stageKind(r.max_stage)),
-          fmtNum(r.duration_s, 1), fmtNum(r.distance_m, 0), r.hard])),
+          `${r.expect} (${r.expect_source})`, h('span', null, badge(r.verdict, verdictKind(r.verdict, r.full), r.detail), ' ', r.tested), r.events, r.missed ? badge(r.missed_text, 'fp') : r.missed_text,
+          badge(r.max_stage, stageKind(r.max_stage)), fmtNum(r.duration_s, 1), fmtNum(r.distance_m, 0), r.hard])),
       rows.some((/** @type {any} */ r) => r.warnings.length) ? h('div', { class: 'hint' }, rows.flatMap((/** @type {any} */ r) => r.warnings.map((/** @type {string} */ w) => `${r.seq}: ${w}`)).join(' | ')) : null,
       h('div', { class: 'row' }, btn('Markdown', () => exportRun(rep, 'md', 'text/markdown'), 'btn btn-sm'), btn('Events CSV', () => exportRun(rep, 'csv', 'text/csv'), 'btn btn-sm'),
         btn('HTML', () => exportRun(rep, 'html', 'text/html'), 'btn btn-sm'))], { kind: 'observation', subtitle: 'surrogate' }));
+    main.append(missedCard(rep, (r) => openEvent(rep.run.id, r.seq, r.index, undefined, r)));
     main.append(causeCards(rep.summary));
     const tlHost = h('div', { class: 'aeb-tl-host' });
     main.append(card('Timeline of a sequence', tlHost, { kind: 'observation', subtitle: 'click a sequence above' }));
@@ -304,7 +309,7 @@ export function mount(root, ctx) {
         { key: 'triage', label: 'triage', width: 130, render: (/** @type {any} */ r) => { const i = triageInfo(r.triage); return badge(i.label, i.kind, i.help); } },
         { key: 'cls', label: 'class', width: 80 }, { key: 'range_m', label: 'range m', width: 66, align: /** @type {'right'} */ ('right') },
         { key: 'suppressor', label: 'suppressor', width: 100 }, { key: 'mi', label: 'MI', width: 60 },
-        { key: 'expect', label: 'expect', width: 80 }, { key: 'check', label: 'check', width: 60 },
+        { key: 'expect', label: 'expect', width: 80 }, { key: 'check', label: 'check', width: 90, format: (/** @type {any} */ v) => String(v ?? '—').replace(/_/g, ' ') },
       ],
       getId: (/** @type {any} */ r) => r.id, emptyText: 'No activation in this run', ariaLabel: 'AEB events',
       onActivate: (/** @type {any} */ r) => openEvent(rep.run.id, r.seq, r.event.peak_index, r.id),
@@ -360,7 +365,8 @@ export function mount(root, ctx) {
     let rep;
     try { rep = await loadReport(s.run); } catch (e) { if (my === gen && !isAbortError(e)) fail(e); return; }
     if (my !== gen || disposed) return;
-    const row = (ts.eventId && eventRows(rep).find((/** @type {any} */ r) => r.id === ts.eventId)) || eventAtFrame(rep, s.seq, s.frame);
+    const asked = ts.asked && ts.asked.run === s.run && ts.asked.seq === s.seq ? ts.asked : null;
+    const row = asked ? null : (ts.eventId && eventRows(rep).find((/** @type {any} */ r) => r.id === ts.eventId)) || eventAtFrame(rep, s.seq, s.frame);
     clear(main);
     if (row) ts.eventId = row.id;
     const frame = s.frame ?? (row ? row.event.peak_index : 0);
@@ -371,7 +377,8 @@ export function mount(root, ctx) {
       h('div', { class: 'legend' }, h('span', { class: 'legend-item' }, 'blue dashed: corridor'), ' ', h('span', { class: 'legend-item' }, 'green: ego path'), ' ',
         h('span', { class: 'legend-item' }, 'red: target'), ' ', h('span', { class: 'legend-item' }, 'amber: collision predicted'), ' ', h('span', { class: 'legend-item' }, 'grey: not a target'))],
     { kind: 'observation', subtitle: 'surrogate' })));
-    if (row) left.append(eventCard(rep, row)); else left.append(empty('No activation here', `Sequence ${s.seq} has no activation around frame ${frame}; the BEV still shows what the surrogate sees.`));
+    if (row) left.append(eventCard(rep, row)); else if (asked) left.append(askedNote(asked));
+    else left.append(empty('No activation here', `Sequence ${s.seq} has no activation around frame ${frame}; the BEV still shows what the surrogate sees.`));
     // BEV
     const bev = new BevCanvas(bevHost, { ariaLabel: 'AEB BEV overlay', range: { x: [-20, 80], y: [-25, 25] }, rings: true,
       tooltip: (p) => (p && p.kind === 'aeb' ? objectTip(lastOverlay && (lastOverlay.objects || []).find((/** @type {any} */ o) => o.id === p.id)) : null) });
@@ -391,7 +398,7 @@ export function mount(root, ctx) {
     };
     const step = (/** @type {number} */ d) => showFrame(Math.max(0, (ctx.store.getState().frame ?? frame) + d));
     ctl2.append(btn('-5', () => step(-5), 'btn btn-sm'), btn('-1', () => step(-1), 'btn btn-sm'), btn('+1', () => step(1), 'btn btn-sm'), btn('+5', () => step(5), 'btn btn-sm'),
-      row ? btn('peak frame', () => showFrame(row.event.peak_index), 'btn btn-sm') : null, hud);
+      row ? btn('peak frame', () => showFrame(row.event.peak_index), 'btn btn-sm') : '', hud);
     showFrame(frame);
   };
 
@@ -407,7 +414,7 @@ export function mount(root, ctx) {
     const links = cardLinks(c.links);
     return card(`Event ${e.event_id}`, [
       h('div', { class: 'row' }, badge(info.label, info.kind, info.help), badge(`peak ${e.peak_stage}`, stageKind(e.peak_stage)), badge(`min TTC ${fmtTtc(e.min_ttc_s)}`, 'neutral'),
-        badge(`expect ${row.expect}: ${row.verdict}`, verdictKind(row.verdict))),
+        badge(`expect ${row.expect}: ${row.verdict}, ${row.tested}`, verdictKind(row.verdict, row.full))),
       h('div', { class: 'hint' }, info.help),
       kv([
         ['time', `${fmtNum(e.t_start_s)} to ${fmtNum(e.t_end_s)} s, frames ${e.start_index} to ${e.end_index}, peak frame ${e.peak_index}`],
@@ -418,7 +425,7 @@ export function mount(root, ctx) {
         ['yaw flips > 30 deg', (c.yaw_flips || []).length ? c.yaw_flips.map((/** @type {any} */ f) => `frame ${f.index}: ${f.delta_deg} deg`).join(', ') : 'none'],
         ['minimal suppressor', sup.gate ? `${sup.gate} (the first gate that would have removed it in enforce mode)` : `none${sup.all_gates_remove ? '; all gates together would remove it' : ''}`],
         ['MI hint', h('span', null, badge(hint.id || 'none', 'hyp', 'hypothesis, not a diagnosis'), ' ', hint.text || '', hint.rule ? h('span', { class: 'hint' }, ` [${hint.rule}]`) : null)],
-        ['check', `${(e.classify || {}).class || '—'}${(e.classify || {}).ref_kind ? ` (${e.classify.ref_kind})` : ''}`],
+        ['check', checkText(e.classify)],
       ]),
       h('h4', null, 'Gates'),
       (c.gates || []).length ? h('ul', { class: 'aeb-list' }, c.gates.map((/** @type {any} */ g) => h('li', null, badge(g.passed === null ? 'n/a' : g.passed ? 'pass' : 'FAIL', g.passed === false ? 'fp' : g.passed ? 'tp' : 'neutral'), ' ', gateLine(g)))) : h('div', { class: 'hint' }, 'No gate evaluated.'),
@@ -464,6 +471,8 @@ export function mount(root, ctx) {
   api.profiles().then((p) => { profiles = p; if (!disposed) drawToolbar(); }).catch(() => { /* the default profile list is enough */ });
   // another run chosen in the header: the run / event view follows it (the report is per run)
   const unsubRun = ctx.store.subscribe(() => { if (!quiet && !disposed && ts.view !== 'screen' && ts.view !== 'review') { report = null; reportKey = null; render(); } }, (s) => [s.run]);
+  // another sequence of the same run: the event view must not keep the verdict of the old one
+  const unsubSeq = ctx.store.subscribe((s, prev) => { if (!quiet && !disposed && ts.view === 'event' && s.run === prev.run) { ts.eventId = null; ts.asked = null; render(); } }, (s) => [s.seq]);
   render();
 
   return {
@@ -471,6 +480,7 @@ export function mount(root, ctx) {
       disposed = true;
       if (ctl) ctl.abort();
       unsubRun();
+      unsubSeq();
       destroyReview();
       destroyLive();
       clear(root);

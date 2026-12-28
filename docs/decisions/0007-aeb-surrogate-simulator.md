@@ -70,3 +70,19 @@ memory resets.
   an input-quality block. Scene captures record `ego_motion` with `source: scene_<odometry source>`.
 - Still provisional: thresholds, the online trigger is a wider net than the offline report (no radar statistics, no slot origin).
 
+## Addendum: judging rule 2 (2026-12-28)
+- **Why**: version 1 gave verdicts the data did not support: a late activation counted as false and as missed (positions of two different times),
+  a label without speed counted as standing, PASS without track ids or ego motion, an object in an ignore region as prediction error.
+- **Decision**: one table, `aeb/classify.py`: per frame and label object `critical | not_critical | unknown(reason)`, taken from the decision core's
+  own result. `aeb/judge.py` reads every verdict from it (rules in features/aeb_simulator.md); `aeb/render.py` holds the text output. New verdict
+  NOT_TESTABLE, new triage categories `ignore_region` and `not_judged`. Report `gtdebug.aeb.report/2`, screening `gtdebug.aeb.screen/2`; version 1
+  stays readable and is marked.
+- **Principle**: missing information may only turn a wrong verdict into "not judged", "not testable" or a verdict for a visibly smaller tested time,
+  never into a silent PASS or into true. Pinned by property tests over random scenes (`tests/backend/test_aeb_judge_scenes.py`). One exception: a sequence without any labels and with an expected activation is
+  judged by time alone, and says so.
+- **Rejected**: matching single events by track and distance (the first try): it failed for id changes, two critical cars, sparse labels and
+  partly missing data, each needing its own special case. A larger match radius: it would also match a different object.
+- **Coverage instead of all or nothing**: real recordings lose single frames, so "one lost frame = not testable" made the tool unusable. Gaps up to the
+  existing persistence time with nothing critical beside or inside them count as tested; longer ones reduce the tested time shown beside the verdict.
+  Accepted limit: an object that is only on the way before a long gap and gone after it can have activated inside it; the coverage shows that time.
+- No threshold changed. The decision core got one input, `AebObject.velocity_known`, and one reason, `unknown_speed`.

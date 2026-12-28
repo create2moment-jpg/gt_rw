@@ -16,10 +16,11 @@ import hashlib
 import html
 import json
 
+from . import render as RD
 from . import report as RP
 from .model import SURROGATE_LABEL, stage_rank
 
-SCREEN_SCHEMA = "gtdebug.aeb.screen/1"
+SCREEN_SCHEMA = "gtdebug.aeb.screen/2"          # /2: judged by gtdebug.aeb.report/2 (judge.py)
 SESSION_SCHEMA = "gtdebug.session"
 SESSION_VERSION = "1.0.0"
 MAX_QUEUE = 5000
@@ -74,10 +75,12 @@ def screen_document(reports: list[dict], errors: list[dict] | None = None, *, pr
         s = rep["summary"]
         per_run.append({"run": rep["run"]["id"], "sequences": s["sequences"], "hours": s["hours"], "km": s["km"],
                         "events": s["events"], "false_activations": s["known_negative"]["false_activations"],
-                        "verdicts": s["verdicts"], "has_gt": rep["run"]["has_gt"], "coarse_sequences": s["coarse"]["sequences"],
+                        "verdicts": s["verdicts"], "has_gt": rep["run"]["has_gt"],
+                        "not_testable": s.get("not_testable"), "missed": s.get("missed"), "checks": s.get("checks"), "old_rule": RD.is_old(rep),
+                        "coarse_sequences": s["coarse"]["sequences"],
                         "input_quality": rep.get("input_quality")})
     key = hashlib.sha256(json.dumps(
-        {"runs": [(r["run"]["id"], r["run"]["signature"], r["expectation_digest"]) for r in reports],
+        {"schema": SCREEN_SCHEMA, "runs": [(r["run"]["id"], r["run"]["signature"], r["expectation_digest"]) for r in reports],
          "profile": (profile or {}).get("key8"), "expect": expect}, sort_keys=True).encode()).hexdigest()
     return {"schema": SCREEN_SCHEMA, "label": SURROGATE_LABEL, "key": key, "profile": profile, "expect": expect or "per run", "include_coarse": include_coarse,
             "runs": len(reports), "summary": summ, "per_run": per_run, "errors": list(errors or []),
@@ -127,7 +130,8 @@ def render_markdown(doc: dict) -> str:
          f"Profile `{p.get('name')}` ({p.get('key8')}); expectation: {RP._md(doc['expect'])}", "", "## Exposure and rates", "",
          f"- {s['sequences']} sequence(s), {s['hours']} h, {s['km']} km; activations {s['events']} in "
          f"{s['activated_sequences']} sequence(s); verdicts {json.dumps(s['verdicts'])}",
-         f"- known-negative exposure: {kn['sequences']} sequence(s), {kn['hours']} h, {kn['km']} km, "
+         *RD.judgement_lines(s),
+         f"- known-negative exposure (tested time only): {kn['sequences']} sequence(s), {kn['hours']} h, {kn['km']} km, "
          f"{kn['false_activations']} false activation(s)",
          f"- false activations per hour: {_rate(kn['per_hour'])}", f"- false activations per km: {_rate(kn['per_km'])}",
          f"- hard braking without simulated activation: {s['hard_braking_without_activation']}", ""]
@@ -135,11 +139,15 @@ def render_markdown(doc: dict) -> str:
                      ("by_birth_slot", "birth slot"), ("by_sector", "FOV sector"), ("by_range", "range"),
                      ("by_minimal_suppressor", "minimal suppressor"), ("by_mi_hint", "MI hint")):
         L.append(f"- by {title}: {json.dumps(s[k])}")
-    L += ["", "## Runs", "", "| run | sequences | hours | km | activations | false activations |", "|---|---|---|---|---|---|"]
+    L += ["", "## Runs", "", "| run | sequences | hours | km | activations | false activations | missed | not testable |", "|---|---|---|---|---|---|---|---|"]
     for r in doc["per_run"]:
-        L.append(f"| {RP._md(r['run'])} | {r['sequences']} | {r['hours']} | {r['km']} | {r['events']} | {r['false_activations']} |")
+        L.append(f"| {RP._md(r['run'])} | {r['sequences']} | {r['hours']} | {r['km']} | {r['events']} | {r['false_activations']} | "
+                 f"{RD.missed_count(r['missed'])} | {'?' if r['not_testable'] is None else r['not_testable']} |")
     for e in doc["errors"]:
-        L.append(f"| {RP._md(e['run'])} | ERROR: {RP._md(e['error'])} | | | | |")
+        L.append(f"| {RP._md(e['run'])} | ERROR: {RP._md(e['error'])} | | | | | | |")
+    old = [r["run"] for r in doc["per_run"] if r["old_rule"]]
+    if old:
+        L += ["", f"> **{RD.OLD_RULE}** Runs: {RP._md(', '.join(old))}"]
     L += ["", f"## Review queue ({doc['queue_total']}, full brake first, then lowest TTC)", ""]
     if not doc["queue"]:
         L.append("None.")

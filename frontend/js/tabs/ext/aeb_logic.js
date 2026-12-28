@@ -33,6 +33,8 @@ export function stageRank(s) {
 export const TRIAGE = /** @type {Record<string, {label: string, kind: string, help: string}>} */ ({
   real_critical: { label: 'real, critical', kind: 'tp', help: 'a recorded bus AEB / FCW / brake request, or the GT side activates on the same object' },
   likely_real: { label: 'likely real', kind: 'info', help: 'the ego braked hard within 1 s, no bus signal to confirm' },
+  ignore_region: { label: 'object in an ignore region', kind: 'neutral', help: 'the target is inside an ignore region of the labels: they say nothing about it, so this is not counted as a model error' },
+  not_judged: { label: 'label cannot tell', kind: 'neutral', help: 'there is a label at this place, but without a speed or a track id, or it is missing in these frames: it neither confirms nor refutes the activation' },
   prediction_error: { label: 'prediction error', kind: 'fp', help: 'a plausibility gate fails or a counterfactual (zero velocity, heading from velocity) removes the event; with GT: the GT side does not activate' },
   surrogate_sensitive: { label: 'surrogate sensitive', kind: 'warn', help: 'a plausible object (all gates pass) and no recorded braking: the surrogate thresholds may be too sensitive' },
   undetermined: { label: 'undetermined', kind: 'neutral', help: 'no GT, gates unavailable or passing, no recorded signal' },
@@ -43,11 +45,11 @@ export function triageInfo(cat) {
   return TRIAGE[String(cat)] || { label: String(cat ?? '?'), kind: 'neutral', help: '' };
 }
 
-/** Badge kind of a sequence verdict. @param {string | null | undefined} v */
-export function verdictKind(v) {
+/** Badge kind of a sequence verdict; a PASS is green only when everything was tested. @param {string | null | undefined} v @param {boolean} [full] the whole sequence was tested */
+export function verdictKind(v, full = true) {
   switch (v) {
-    case 'PASS': return 'tp';
-    case 'PASS_WITH_EXTRA': return 'warn';
+    case 'PASS': return full ? 'tp' : 'neutral';
+    case 'PASS_WITH_EXTRA': case 'NOT_TESTABLE': return 'warn';
     case 'FALSE_ACTIVATION': case 'MISSED': return 'fp';
     case 'ACTIVATED': return 'warn';
     default: return 'neutral';
@@ -100,18 +102,85 @@ export function breakdownSections(summary) {
   return BREAKDOWNS.map((b) => ({ ...b, rows: breakdownRows(summary && summary[b.key]) })).filter((s) => s.rows.length);
 }
 
+// ------------------------------------------------------------------------------------------------ judging (backend aeb/judge.py)
+export const REPORT_SCHEMA = 'gtdebug.aeb.report/2';
+export const OLD_RULE = 'Judged by the old rule: late activations, labels without speed and untestable sequences can have a wrong verdict. Fix: run the report again.';
+
+/** True for a report judged before version 2. @param {any} report */
+export function isOldRule(report) {
+  return !!report && report.schema !== REPORT_SCHEMA;
+}
+
+/** "26.1 of 28.0 s"; a part is rounded down, so it never reads as everything. @param {number | null | undefined} part @param {number} all */
+export function ofTime(part, all) {
+  if (part === null || part === undefined) return '?';
+  return `${(isAll(part, all) ? all : Math.floor(part * 10) / 10).toFixed(1)} of ${all.toFixed(1)} s`;
+}
+
+/** @param {number | null | undefined} part @param {number} all */
+const isAll = (part, all) => part !== null && part !== undefined && part >= all - 1e-3;
+
+/** Missed activations of a summary with the judged time, "not known" when nothing was judged, "?" for the old rule. @param {any} m */
+export function missedText(m) {
+  if (!m) return '?';
+  return m.judged_s ? `${m.total} in the judged ${ofTime(m.judged_s, m.duration_s)}` : m.total ? String(m.total) : `not known${m.judged_s === 0 ? ` (judged ${ofTime(0, m.duration_s)})` : ''}`;
+}
+
+/** Tiles: missed, late, not judged, not testable; [] for a summary of the old rule. @param {any} s @returns {Array<{label: string, value: string, hint?: string, kind?: string}>} */
+export function judgementKpis(s) {
+  if (!s.missed) return [];
+  const m = s.missed;
+  const c = s.checks || {};
+  const u = s.label_speed_unknown || {};
+  const known = !!(m.total || m.judged_s);
+  const kinds = Object.entries(m.by_kind || {}).map(([k, n]) => `${k} ${n}`).join(', ');
+  return [
+    { label: 'Missed activations', value: known ? String(m.total) : 'not known', kind: m.total ? 'fp' : m.judged_s && isAll(m.judged_s, m.duration_s) ? 'tp' : 'neutral',
+      hint: known ? `in the judged ${ofTime(m.judged_s, m.duration_s)}; ${kinds ? `${kinds}; ` : ''}judged in ${m.judged_sequences} of ${s.sequences} sequence(s)` : 'needs labels with speeds and track ids in every frame, or an expected activation' },
+    { label: 'Right, but late', value: String(c.late ?? 0), hint: `of ${c.true ?? 0} confirmed activation(s)` },
+    { label: 'Not judged', value: String((c.not_judged || 0) + (m.not_judged || 0)), kind: 'neutral',
+      hint: u.boxes ? `${u.boxes} label boxes have no speed: they neither confirm nor refute` : 'activations no label or expectation can confirm or refute' },
+    { label: 'Not testable', value: String(s.not_testable ?? 0), kind: s.not_testable ? 'warn' : 'neutral', hint: 'sequence(s) in which the function could not react: not a pass' },
+  ];
+}
+
+const REASONS = /** @type {Record<string, string>} */ ({
+  no_label: 'no labelled object there', label_no_activation: 'the label there is no reason to brake', ignore_region: 'object in an ignore region',
+  no_speed: 'the label there has no speed', no_track: 'the label there has no track id', no_ego: 'no ego motion there',
+  label_gap: 'the label there is missing in some frames', no_label_frame: 'no labels in some or all of these frames', no_reference: 'no labels and no expectation to compare with',
+});
+const BASIS = /** @type {Record<string, string>} */ ({ same_time: 'compared at the same moment', time: 'compared by time only' });
+
+/** The comparison of one activation with its reference, in words. @param {any} c event.classify */
+export function checkText(c) {
+  if (!c || !c.class) return '—';
+  const parts = [`${String(c.class).replace(/_/g, ' ')}${c.ref_kind ? ` (${c.ref_kind})` : ''}`];
+  if (c.offset_s !== null && c.offset_s !== undefined) parts.push(`${c.offset_s >= 0 ? '+' : ''}${c.offset_s.toFixed(2)} s${c.late ? ' late' : c.early ? ' early' : ''}`);
+  if (BASIS[c.basis]) parts.push(BASIS[c.basis] + (c.distance_m !== null && c.distance_m !== undefined ? `, ${c.distance_m} m apart` : ''));
+  return parts.join(', ') + (c.note ? ` (${c.note})` : '') + (c.reason ? `: ${REASONS[c.reason] || c.reason}` : '');
+}
+
+/** Missed activations first, then the expected ones nobody can judge. @param {any} report */
+export function missedRows(report) {
+  const of = (/** @type {string} */ key, /** @type {boolean} */ missed) => ((report && report.sequences) || []).flatMap((/** @type {any} */ q) => (q[key] || []).map((/** @type {any} */ m) => ({
+    seq: q.seq, missed, kind: (m.sources || [m.kind]).join(', '), t0_s: m.t0_s, t1_s: m.t1_s, index: m.index ?? null, reason: m.reason || '',
+    object: m.class ? `${m.class}, track ${m.track_id}, ${fmtNum(m.range_m, 1)} m` : '—' })));
+  return [...of('missed_references', true), ...of('not_judged_references', false)];
+}
+
 /** KPI tiles of a summary (report or screening). @param {any} s @returns {Array<{label: string, value: string, hint?: string, kind?: string}>} */
 export function kpis(s) {
   if (!s) return [];
   const kn = s.known_negative || {};
   return [
     { label: 'Exposure', value: `${fmtNum(s.hours, 2)} h, ${fmtNum(s.km, 1)} km`, hint: `${s.sequences} sequence(s)` },
-    { label: 'Activations', value: String(s.events), hint: `${s.activated_sequences} sequence(s) activated`, kind: s.events ? 'warn' : 'tp' },
-    { label: 'False activations (known-negative)', value: String(kn.false_activations ?? 0), kind: kn.false_activations ? 'fp' : 'tp',
-      hint: `${kn.sequences ?? 0} known-negative sequence(s), ${fmtNum(kn.hours, 2)} h, ${fmtNum(kn.km, 1)} km` },
+    { label: 'Activations', value: String(s.events), hint: `${s.activated_sequences} sequence(s) activated`, kind: s.events ? 'warn' : s.untested_s === 0 ? 'tp' : 'neutral' },
+    { label: 'False activations (known-negative)', value: String(kn.false_activations ?? 0), kind: kn.false_activations ? 'fp' : kn.hours && kn.untested_s === 0 ? 'tp' : 'neutral',
+      hint: `${kn.sequences ?? 0} known-negative sequence(s), ${fmtNum(kn.hours, 2)}${kn.all_hours === undefined ? '' : ` of ${fmtNum(kn.all_hours, 2)}`} h, ${fmtNum(kn.km, 1)} km tested` },
     { label: 'per hour', value: fmtRate(kn.per_hour, '/h') },
     { label: 'per km', value: fmtRate(kn.per_km, '/km') },
     { label: 'Hard braking without activation', value: String(s.hard_braking_without_activation ?? 0), hint: 'a proxy from the ego speed' },
+    ...judgementKpis(s),
   ];
 }
 
@@ -121,7 +190,8 @@ export function sequenceRows(report) {
     seq: q.seq, name: q.name, verdict: q.verdict.verdict, detail: q.verdict.detail, offset_s: q.verdict.offset_s,
     expect: q.expectation.kind, expect_source: q.expectation.source, events: q.events.length, max_stage: q.max_stage,
     duration_s: q.duration_s, distance_m: q.distance_m, hard: (q.hard_braking_without_activation || []).length,
-    warnings: q.warnings || [],
+    warnings: q.warnings || [], tested: `tested ${ofTime(q.tested_s, q.duration_s)}`, full: isAll(q.tested_s, q.duration_s),
+    missed: (q.missed_references || []).length, missed_text: missedText({ total: (q.missed_references || []).length, judged_s: q.judged_s, duration_s: q.duration_s }),
   }));
 }
 
@@ -137,7 +207,7 @@ export function eventRows(report) {
         id: e.event_id, seq: q.seq, event: e, peak_stage: e.peak_stage, min_ttc_s: e.min_ttc_s, t_start_s: e.t_start_s,
         triage: e.triage, cls: t.class ?? null, track_id: t.track_id ?? null, range_m: t.range_m ?? null, sector: o.sector ?? null,
         birth: o.birth_slot_type ?? null, suppressor: (c.minimal_suppressor || {}).gate || null, mi: (c.mi_hint || {}).id || null,
-        check: (e.classify || {}).class || null, expect: q.expectation.kind, verdict: q.verdict.verdict,
+        check: (e.classify || {}).class || null, expect: q.expectation.kind, verdict: q.verdict.verdict, full: isAll(q.tested_s, q.duration_s), tested: `tested ${ofTime(q.tested_s, q.duration_s)}`,
       });
     }
   }
