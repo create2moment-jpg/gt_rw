@@ -34,6 +34,9 @@ The scene facts are built once and only read. Every model has its own results fo
 | T4 | Module tests faster: `tests/test_results_folder.py` builds the same store several times; the copied suite needs 928 s of 900 s on Windows | Copilot | same assertions, limit unchanged |
 | T5 | Lidar model on the same release data: its configs read `label_dyo_ground_truth`, the release data is labelled `label_dyo` | stronger model for the design | both models are matched to the same labels, and the report says which |
 
+After T1 and T2: the measurement cards C1 to C6 in `docs/improvement_plans/cards/README.md` (C1 and C2 can run earlier). Whole plan: `docs/improvement_plans/README.md`.
+**Until SS-1 (`docs/improvement_plans/topics/sensor_state.md`) is done, recall and AP of the workbench are not comparable with the project's:** labels beyond the evaluation range count as missed.
+
 ## Do not change without a review by a person or a stronger model
 - What decides whether a number is right: `pick_version`, `same_checkpoint`, `accepted_failures` in `tools/sensor_state/overnight.py`; matching, `store/link.py` and `gc` in `modules/sensor_state`.
 - The danger zones of `AGENTS.md` (launcher, Model Forensic bridge, storage, capture hooks).
@@ -46,4 +49,4 @@ version top left, command and run name, the last 40 lines of the log, `<results 
 First prompt: "Read AGENTS.md and worklog/HANDOVER_TARGET.md. Task T1. Here is the end of the log: ... Name the cause with file and line before you change anything."
 
 ## Log
-- 2026-12-28: written.
+- 2026-12-28: written; improvement plan and cards C1-C6 added.
