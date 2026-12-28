@@ -72,7 +72,7 @@ from sensor_state.store.validate import validate_store
 from sensor_state.store.versions import changes, list_versions, render_versions
 
 Progress = Callable[[dict[str, Any]], None]
-COMMANDS = ("add-run", "ask", "capabilities", "build", "combine", "compact", "config", "doctor", "export", "gc", "label", "link", "list", "match", "metrics", "report", "schema", "sets", "take-run",
+COMMANDS = ("add-run", "ask", "budget", "capabilities", "build", "combine", "compact", "config", "doctor", "export", "gc", "label", "link", "list", "match", "metrics", "report", "schema", "sets", "take-run",
             "trial", "validate", "versions", "views", "weakspots", "why")
 
 
@@ -1071,6 +1071,19 @@ def why(*, store: str, names: Sequence[str] = (), where: Sequence[str] = (), fil
                              label_kind=label_kind, limits_file=limits_file, list_id=list_id, by_class=by_class, slices_file=slices_file,
                              sensor_set=sensor_set)
     return Result("why", 0, result, [])
+
+
+@_guard("budget")
+def budget(*, store: str, names: Sequence[str] = (), where: Sequence[str] = (), files: Sequence[str] = (), filters_dirs: Sequence[str] = (), runs: Sequence[str] = (),
+           score: float | None = None, distance: float = 2.0, any_class: bool = False, label_kind: str | None = None, sensor_set: str | None = None,
+           base: str | None = None) -> Result:
+    """What one perfect repair of the model would gain, for one run (:func:`sensor_state.metrics.budget_run.compute`, schema ``budget``). Exit 1
+    ``BUDGET_MISMATCH``: its counts are not those of ``metrics``."""
+    from sensor_state.metrics import budget_run
+
+    result = budget_run.compute(_at(store, base), names=names, where=where, files=files, filters_dirs=filters_dirs, runs=runs, score=score, distance=distance,
+                                any_class=any_class, label_kind=label_kind, sensor_set=sensor_set)
+    return Result("budget", 0, result, [])
 
 
 @_guard("report")

@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["schema_version", "kind", "store", "runs", "selection", "settings", "today", "cells", "rows", "verdict", "ruler_first", "repairs", "sensor_set", "messages", "seconds"],
+  "$defs": {
+    "count": {"type": ["integer", "null"], "minimum": 0},
+    "share": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+    "change": {"type": ["number", "null"], "minimum": -1, "maximum": 1},
+    "repair": {"enum": ["place", "class", "score", "duplicate", "nothing_near", "never_found", "no_support", "ignore", "all", "rest", "rest_other_class", "rest_outside", "rest_beside_found", "rest_beside_missed", "rest_no_place"]},
+    "kind": {"enum": ["model", "ruler", null], "description": "ruler: changes the measurement, not the model; null: all and the rest rows"}
+  },
+  "properties": {
+    "schema_version": {"const": "1"},
+    "kind": {"const": "budget"},
+    "store": {"type": "string"},
+    "runs": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"type": "object", "required": ["index", "run_name", "run_id", "match_set_id", "dataset_version", "recordings", "evaluation_range"],
+      "properties": {"evaluation_range": {"type": "object", "required": ["state", "text", "source"], "description": "as in `metrics`"}}}},
+    "selection": {"type": "object", "required": ["kind", "parts"]},
+    "settings": {"type": "object", "required": ["score_limit", "distance_m", "any_class", "rule", "label_kind", "limits"], "description": "the operating point of `metrics`, the kind of labels and the fixed limits of the repairs"},
+    "today": {"type": "object", "required": ["labels", "tp", "fn", "fp", "unknown_labels", "unknown_false", "recall", "precision", "f1", "interval", "sequences", "sequences_needed"],
+      "description": "the numbers of `metrics` for the same question", "properties": {"interval": {"type": ["object", "null"], "description": "95 % per measure; null below 20 sequences"}}},
+    "cells": {"type": "array", "description": "the counts of today per class and distance band ('all' or one)", "items": {"type": "object", "required": ["class", "band", "labels", "tp", "fn", "fp"]}},
+    "rows": {"type": "array", "description": "one repair in one place: the whole run first, then per class, per band, class x band", "items": {"type": "object", "additionalProperties": false,
+      "required": ["repair", "kind", "class", "band", "sequences", "hits_added", "false_removed", "labels_left", "shared", "tp", "fn", "fp", "untouched_false", "under_half", "limit_best", "limit_f1", "recall", "precision", "f1", "d_recall", "d_precision", "d_f1", "d_f1_low", "d_f1_high", "top2_share", "over_second_share", "reason"],
+      "properties": {
+        "repair": {"$ref": "#/$defs/repair"}, "kind": {"$ref": "#/$defs/kind"}, "class": {"type": "string"}, "band": {"type": "string", "description": "distance in m, or 'all'"},
+        "sequences": {"type": "integer", "minimum": 0}, "hits_added": {"$ref": "#/$defs/count"}, "false_removed": {"$ref": "#/$defs/count"},
+        "labels_left": {"$ref": "#/$defs/count"}, "shared": {"$ref": "#/$defs/count"},
+        "tp": {"$ref": "#/$defs/count"}, "fn": {"$ref": "#/$defs/count"}, "fp": {"$ref": "#/$defs/count"}, "untouched_false": {"$ref": "#/$defs/count"},
+        "under_half": {"$ref": "#/$defs/count", "description": "score only: its boxes with less than half the score limit"},
+        "limit_best": {"$ref": "#/$defs/share", "description": "score, whole run: the best lower score limit for all boxes, in steps of 0.01"},
+        "limit_f1": {"$ref": "#/$defs/share", "description": "F1 at limit_best; it can be lower than today"},
+        "recall": {"$ref": "#/$defs/share"}, "precision": {"$ref": "#/$defs/share"}, "f1": {"$ref": "#/$defs/share"},
+        "d_recall": {"$ref": "#/$defs/change"}, "d_precision": {"$ref": "#/$defs/change"}, "d_f1": {"$ref": "#/$defs/change"}, "d_f1_low": {"$ref": "#/$defs/change"}, "d_f1_high": {"$ref": "#/$defs/change"},
+        "top2_share": {"$ref": "#/$defs/share"},
+        "over_second_share": {"$ref": "#/$defs/share", "description": "ruler, whole run: share of the draws in which it gains more than the second model repair"}, "reason": {"type": "string", "description": "why a value is empty"}}}},
+    "verdict": {"type": "object", "required": ["state", "largest", "overlap", "rest_large"], "properties": {
+      "state": {"enum": ["clear", "one_clear", "not_separated", "nothing", "no_labels", "few_sequences"]}, "largest": {"type": "array", "maxItems": 2, "items": {"$ref": "#/$defs/repair"}},
+      "overlap": {"type": ["object", "null"], "required": ["labels", "of_labels", "boxes", "of_boxes", "same"], "description": "what the two in largest have in common, out of the smaller one; same: more than half"},
+      "rest_large": {"type": "boolean", "description": "more false boxes are in no repair than the second largest one removes, and more than a tenth of all false boxes"}}},
+    "ruler_first": {"type": "array", "items": {"$ref": "#/$defs/repair"}, "description": "corrections of the measurement that are larger than the second largest repair of the model"},
+    "repairs": {"type": "object", "additionalProperties": {"type": "object", "required": ["title", "today", "kind"]}},
+    "sensor_set": {"type": ["object", "null"], "required": ["name", "fingerprint", "cameras", "radars", "lidar", "camera_range_m", "radar_max_age_ms", "source", "notes", "selection"]},
+    "messages": {"type": "array", "items": {"type": "object", "required": ["level", "text"]}},
+    "seconds": {"type": "number"}
+  }
+}

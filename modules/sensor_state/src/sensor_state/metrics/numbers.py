@@ -336,7 +336,8 @@ def per_recording(rows: Rows, limit: np.ndarray | float | None, n_recordings: in
     return out
 
 
-def _metric_arrays(per: Mapping[str, np.ndarray], m: np.ndarray, keep: np.ndarray) -> dict[str, np.ndarray]:
+def metric_arrays(per: Mapping[str, np.ndarray], m: np.ndarray, keep: np.ndarray) -> dict[str, np.ndarray]:
+    """Recall, precision, F1 and false boxes of every draw (rows of ``m``, :func:`stats.draw_matrix`) over the recordings ``keep``; NaN = not defined."""
     tp, fn, fp = (m @ per[k][keep] for k in ("tp", "fn", "fp"))
     return {"recall": stats.ratio(tp, tp + fn), "precision": stats.ratio(tp, tp + fp), "f1": np.where(tp + fn > 0, stats.ratio(2 * tp, 2 * tp + fp + fn), np.nan),
             "fp": fp}
@@ -348,7 +349,7 @@ def intervals(per: Mapping[str, np.ndarray], *, draws: int = stats.DRAWS, seed: 
     n = int(keep.size)
     if n < MIN_RECORDINGS_FOR_INTERVAL:
         return {"recordings": n, "needed": MIN_RECORDINGS_FOR_INTERVAL, "interval": None}
-    arrays = _metric_arrays(per, stats.draw_matrix(n, draws, seed), keep)
+    arrays = metric_arrays(per, stats.draw_matrix(n, draws, seed), keep)
     return {"recordings": n, "needed": MIN_RECORDINGS_FOR_INTERVAL,
             "interval": {k: (None if (iv := stats.interval(arrays[k])) is None else list(iv)) for k in ("recall", "precision", "f1")}}
 
@@ -361,6 +362,6 @@ def paired_intervals(a: Mapping[str, np.ndarray], b: Mapping[str, np.ndarray], *
     if n < MIN_RECORDINGS_FOR_INTERVAL:
         return {"recordings": n, "needed": MIN_RECORDINGS_FOR_INTERVAL, "interval": None}
     m = stats.draw_matrix(n, draws, seed)
-    ma, mb = _metric_arrays(a, m, keep), _metric_arrays(b, m, keep)
+    ma, mb = metric_arrays(a, m, keep), metric_arrays(b, m, keep)
     return {"recordings": n, "needed": MIN_RECORDINGS_FOR_INTERVAL,
             "interval": {k: (None if (iv := stats.interval(mb[k] - ma[k])) is None else list(iv)) for k in ("recall", "precision", "f1", "fp")}}

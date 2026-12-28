@@ -64,6 +64,18 @@ class RangesDiffer(UsageError):
         self.details = details
 
 
+class BudgetMismatch(SensorStateError):
+    """The error budget counts other hits, misses or false boxes than ``metrics`` for the same question: a fault of the program, so no table is given.
+    ``details``: ``differs``, one entry per place with both counts."""
+
+    exit_code = EXIT_PROBLEMS
+    code = "BUDGET_MISMATCH"
+
+    def __init__(self, text: str, details: Mapping[str, Any]) -> None:
+        super().__init__(text)
+        self.details = details
+
+
 class DuplicateKeyError(SensorStateError):
     """A key that must be unique is not. The build stops, nothing is written."""
 

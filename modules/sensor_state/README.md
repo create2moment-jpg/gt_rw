@@ -37,6 +37,7 @@ python -m sensor_state metrics  --store <store> [NAME ...] [--where TEXT] [--run
 python -m sensor_state export   --store <store> [--out DIR] [--run NAME] [--distance 2] [--any-class] [--filters DIR ...] [--version ID] --json
 python -m sensor_state weakspots --store <store> [--run A [--run B]] [--kind misses|false|both] [--top 10] [--min-labels 30] [--min-recordings 10] [--bands FILE.toml]
 python -m sensor_state why     --store <store> [NAME ...] [--where TEXT] [--run A [--run B]] [--kind misses|false|both] [--list CAUSE] [--limits FILE.toml] [--json]
+python -m sensor_state budget  --store <store> [NAME ...] [--where TEXT] [--run A] [--distance M] [--any-class] [--label-kind K] [--json]   # which one or two errors cost the most
 python -m sensor_state report  --store <store> [--run NAME] [--baseline NAME|auto|none] [--out FILE|--no-file] [--weakspots-file F.json] [--why-file F.json] [--top 5] [--timeout 800]   # one HTML page for a colleague
 python -m sensor_state trial    --reader NAME --data <folder> --work <folder> [-n 20] [--predictions <saver folder>]
 ```
@@ -78,7 +79,7 @@ the one its config name points to (`1v5r` in the name: `1v5r`; `ground_truth`: `
 else `all` with a note. `sets list` and `show` only read. A set says what the sensors could see; it never changes what the
 model computed.
 
-**Asking with a set.** `metrics`, `ask`, `why`, `weakspots`, `export` and `views` take `--sensor-set NAME|own|as-built` (default `own`: the run's set).
+**Asking with a set.** `metrics`, `ask`, `why`, `budget`, `weakspots`, `export` and `views` take `--sensor-set NAME|own|as-built` (default `own`: the run's set).
 The camera, radar and lidar columns of `objects` and `label_v` then follow the set; the build is not repeated. Every answer has the field `sensor_set`.
 
 ```
@@ -128,6 +129,8 @@ python -m sensor_state ask     --store <store> --question q7 --match-set A --mat
 `weakspots` ranks the situations that cost the most without a query: a class plus one or two facts (distance, lane, in our way, visibility, radar and lidar points, speeds, turning, length, direction, track age, road type, time of day, precipitation, intersection), misses and false boxes. The cost is the misses above what objects of the same class and distance band have outside the situation. The recordings are split by a hash: the ranking uses one half, the value shown, its bootstrap interval and "confirmed" come from the other half; near duplicates are grouped; with fewer recordings than `--min-recordings` the list is only a hint. With two runs it also shows what got better or worse (paired interval) and the lists FIXED and BROKEN. Every band edge and limit is in one table, `metrics/weakspots_config.py`, or in your own TOML file (`--bands`). Every row has a `condition` that gives exactly its objects in `metrics --where`.
 
 `why` splits every missed object and every false box of a selection into the step where it was lost, one cause each, in a fixed order, so the owner knows whether to look at the label, the sensor, the model or the tracking. Next to each cause: its share, its share among all misses of the same classes, up to 5 examples, and one sentence on what to look at next (a suggestion). With two runs: the change per cause. What is not known gives "cannot be said", never a guess. The causes, their order, the reasons and every limit: [docs/WHY.md](docs/WHY.md). Boxes carry no points yet, so two false-box causes ("real but unlabelled", "nothing there") stay empty until `box_v` has them. The weak spot rows carry their two largest causes, the workbench shows the finer split under "Why missed", and the night run writes `export/why.csv`.
+
+`budget` answers which one or two errors cost the most: what would F1 be if the boxes were in the right place, had the right class or a score that is high enough, if there were no double boxes, no boxes on nothing, or if every object were found at all. Each line starts from today's numbers (those of `metrics`; otherwise it stops with `BUDGET_MISMATCH`). The gains are upper limits and do not add up. "In the top two" says how sure the order is when other sequences are drawn: 95 % or more is clear, otherwise the text says "not separated"; it does not say which of the two is first, and the text tells when both are about the same objects. "Scores high enough" is no advice to lower the score limit: the best F1 with a lower limit for all boxes stands beside it. False boxes that are in no line are counted by what stands beside them. Two more lines change the measurement and not the model: objects the sensors do not see, and boxes in ignore regions. With fewer than 20 sequences there are counts only. The same per class, distance band and both is in `--json`; the night run writes `export/budget.csv` at 1 m and 2 m. Decision: DR-46.
 
 `trial` is the kit for a new machine (doctor, small build, validate, runs, metrics, one report without names or paths): `trial/README.md`, script `trial/run_trial.sh`. It is a folder of this repository; change it here and copy again, never edit the copy.
 

@@ -504,8 +504,9 @@ All commands: `--json` prints exactly one JSON object to standard output; messag
 - `match --store S [--run ID] [--dataset-version ID] [--rules FILE] [--rule ID]... [--matcher NAME] [--link-max-offset-ms X] [--path-score-min X] [--workers N]` writes a match set: one object per recording and table, parallel by recording, the manifest last; a stopped match continues, a second call does nothing. Matchers of plug-ins need `--plugin`. Contract 1.2.
 - `ask --store S --question q1|q2|q3|q7 [--match-set ID [--match-set ID]] [--rule ID] [--operating-point release|equal_false_alarms] [--bands 0,20,40,60,80,inf] [--draws N] [--seed N] [--save]` answers from a match set (two = paired comparison). Contract 1.2.
 
+- Contract 1.10, `budget --store S [--base B] [--run R] [NAME ...] [--where TEXT] [--file F] [--filters DIR] [--distance M] [--score S] [--any-class] [--label-kind K] [--sensor-set X]` (DR-46): what one perfect repair of one run would gain; read only. Result: 9a.7. Exit 2: two runs, a score below the stored ones, no rule with this distance, a selection on facts only labels have. Exit 1 `BUDGET_MISMATCH`: its counts are not those of `metrics`; `result.differs` names the places, there is no table.
 - `metrics`, `trial`: see 9a.
-- `--sensor-set NAME|own|as-built` on `metrics`, `ask`, `why`, `weakspots`, `export`, `views` (with `--run`, `--recording`): which cameras, radars and lidar count; every answer has the result field `sensor_set`. Fields, errors and the statements for the facts card: `docs/architecture/SENSOR_SETS.md`, "Contract of the mask" (DR-36). Contract 1.4.
+- `--sensor-set NAME|own|as-built` on `metrics`, `ask`, `why`, `budget` (1.10), `weakspots`, `export`, `views` (with `--run`, `--recording`): which cameras, radars and lidar count; every answer has the result field `sensor_set`. Fields, errors and the statements for the facts card: `docs/architecture/SENSOR_SETS.md`, "Contract of the mask" (DR-36). Contract 1.4.
 
 Progress: one JSON line per recording on standard error with `--progress`. Stopping is safe at any time.
 
@@ -586,6 +587,19 @@ A box without path facts stays in `box_v` with unknown values (it is never dropp
 ### 9a.6 Command `trial`
 
 `sensor-state trial --reader R --data D --work W [-n N] [--predictions P [--prediction-reader R2]] [--limit NAME=VALUE]... [--filter NAME]... [--workers N|auto] [--only STEP]` runs doctor, build (N recordings, stable choice mixed over road type and time of day), validate, add-run and match (only with predictions), metrics, and writes `W/report.txt` and `W/report.json` (schema `trial.schema.json`). Every step is repeatable and continues where it stopped. The report holds no recording names, keys or paths, and names the version it ran with (package version and a content hash of each `sensor_state*` folder). Kit: `modules/sensor_state/trial/` (README, `run_trial.sh`). `build` also takes `--limit-recordings N` and `--recordings FILE` (one split hash per line).
+
+### 9a.7 Result of `budget` (schema `budget.schema.json`, `schema_version` "1")
+
+| Key | Content |
+|---|---|
+| `today`, `cells[]` | the counts and rates of `metrics`, with the interval; the counts per class and distance band |
+| `rows[]` | one repair in one place (`class`, `band`: `all` or one): `kind` (`model`, or `ruler` = changes the measurement), `hits_added`, `false_removed`, `labels_left`, `shared` (labels and boxes another repair takes too), `sequences`; `tp`, `fn`, `fp`, `recall`, `precision`, `f1` after the repair and the change `d_...`; `d_f1_low`, `d_f1_high` (95 % over sequences); `top2_share` (whole run, `model` only); `over_second_share` (whole run, `ruler` only: share of the draws in which it gains more than the second `model` repair); `untouched_false` (`rest` and `rest_...` only); `under_half`, `limit_best`, `limit_f1` (`score` only: its boxes under half the score limit; the best lower limit for all boxes in steps of 0.01 and F1 there, whole run); `reason` why a value is empty |
+| `verdict` | `state` (`clear`, `one_clear`, `not_separated`, `nothing`, `no_labels`, `few_sequences`), `largest` (the repairs that are clearly in the top two, not their order), `overlap` (what the two have in common: `labels` of `of_labels`, `boxes` of `of_boxes`, `same` = more than half), `rest_large` (more false boxes are in no repair than the second one removes) |
+| `ruler_first` | corrections of the measurement that are larger than the second repair of the model, in 95 % of the draws too: do them first |
+| `repairs` | the words for every repair: `title`, `today` |
+| `settings`, `selection`, `runs`, `sensor_set`, `messages` | as in `metrics` (`settings` = `operating_point`, `label_kind` and the fixed limits) |
+
+Repairs: `place`, `class` (not with `--any-class`), `score`, `duplicate`, `nothing_near`, `never_found`, `no_support`, `ignore`, `all` (together), `rest`, and `rest` split into `rest_other_class`, `rest_outside`, `rest_beside_found`, `rest_beside_missed`, `rest_no_place` (counts only). `place` needs a match distance below 4 m. Never add gains up.
 
 ## 10. Hosts
 

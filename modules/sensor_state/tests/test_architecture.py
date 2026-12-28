@@ -26,7 +26,7 @@ RULES = {
     "matching": {"core", "matching"},  # matchers see only boxes: no store, no facts, no files
     "runs": {"core", "ports", "store", "matching", "facts", "runtime", "runs", "top"},
     "questions": {"core", "ports", "store", "runs", "questions", "sets", "top"},
-    "metrics": {"core", "store", "questions", "sets", "metrics"},  # reads a store through the views of questions; nothing writes
+    "metrics": {"core", "store", "questions", "sets", "matching", "metrics"},  # reads a store through the views of questions; matching: the rule and the order of the boxes (budget); nothing writes
     "trial": {"core", "app", "runtime", "store", "metrics", "questions", "contract", "trial", "top"},  # a script over the commands; reads, writes only its own folder
     "export_tables": {"core", "store", "questions", "metrics", "sets", "export_tables"},  # reads a store through the metrics views; writes only its own folder
     "report": {"core", "store", "questions", "metrics", "sets", "report", "top"},  # one page from the answers of metrics; top: only the version number; writes only its page

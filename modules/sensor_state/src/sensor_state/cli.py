@@ -228,6 +228,21 @@ def parser() -> argparse.ArgumentParser:
     wy.add_argument("--slices-file", dest="slices_file", metavar="FILE.json", help="a list of {\"name\": ..., \"condition\": ...}: one answer each (on top of the selection), from the same calculation (one run)")
     wy.add_argument("--list", dest="list_id", metavar="CAUSE", help="also list the objects or boxes of one cause (id, or score / class / position / nothing, or misses / false)")
 
+    bu = sub.add_parser("budget", help="what ONE perfect repair would gain (right place, right class, no double boxes, ...): which one or two errors of a run cost the most, and where")
+    _common(bu)
+    bu.add_argument("--store", required=True)
+    _base_arg(bu)
+    bu.add_argument("names", nargs="*", metavar="NAME", help="named filters (see metrics --filters-list); all parts are joined with AND")
+    bu.add_argument("--where", action="append", default=[], metavar="TEXT", help="a condition, a yes/no SQL expression on the columns of labels and boxes; repeatable")
+    bu.add_argument("--file", dest="files", action="append", default=[], metavar="FILE.sql", help="a selection file with a condition; repeatable")
+    bu.add_argument("--filters", dest="filters_dirs", action="append", default=[], metavar="DIR", help="folder with more named filters (*.sql); repeatable")
+    bu.add_argument("--run", dest="runs", action="append", default=[], metavar="NAME_OR_ID", help="run name, id or start of an id (default: the newest match set); one run")
+    bu.add_argument("--score", type=float, help="score limit 0..1 (default: the release rule of the match set)")
+    bu.add_argument("--distance", type=float, default=2.0, help="match distance in m (default 2); a box in the wrong place is looked for up to 4 m")
+    bu.add_argument("--any-class", dest="any_class", action="store_true", help="a box of any class counts as found, as in metrics; there is no repair of the class then")
+    bu.add_argument("--label-kind", dest="label_kind", help="manual or auto (default: the kind with most labels)")
+    _sensor_set_arg(bu, "own: the run's own set. It decides what counts as \"the sensors do not see it\"")
+
     rp = sub.add_parser("report", help="one page (HTML) about one run for a colleague: what was evaluated, the numbers, weak spots, causes, the difference to one other model")
     _common(rp)
     rp.add_argument("--store", required=True)
@@ -412,6 +427,9 @@ def _dispatch(a: argparse.Namespace) -> Result:
         return app.why(store=a.store, names=a.names, where=a.where, files=a.files, filters_dirs=a.filters_dirs, runs=a.runs, kind=a.kind, score=a.score,
                        distance=a.distance, label_kind=a.label_kind, limits_file=a.limits_file, list_id=a.list_id, by_class=a.by_class,
                        slices_file=a.slices_file, sensor_set=a.sensor_set, **base)
+    if a.command == "budget":
+        return app.budget(store=a.store, names=a.names, where=a.where, files=a.files, filters_dirs=a.filters_dirs, runs=a.runs, score=a.score, distance=a.distance,
+                          any_class=a.any_class, label_kind=a.label_kind, sensor_set=a.sensor_set, **base)
     if a.command == "report":
         return app.report(store=a.store, run=a.run, baseline=a.baseline, out=a.out, no_file=a.no_file, weakspots_file=a.weakspots_file, why_file=a.why_file,
                           top=a.top, sensor_set=a.sensor_set, timeout_s=a.timeout, **base)
@@ -487,6 +505,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         from sensor_state.metrics.why_text import render_why
 
         print(render_why(res.result))
+    elif res.command == "budget" and res.result.get("kind") == "budget":
+        from sensor_state.metrics.budget_text import render_budget
+
+        print(render_budget(res.result))
     elif res.command == "report" and res.result:
         r = res.result
         missing = ", ".join(p.where for p in res.problems) or "none"

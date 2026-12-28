@@ -166,6 +166,25 @@ def classify_misses(run: Run, pairs: str, limits: Mapping[str, float], classes: 
     return _take(out, keep) if not keep.all() else out
 
 
+def inputs_seen(vis: np.ndarray, distance: np.ndarray, radar_points: np.ndarray, radar_moved: np.ndarray, lim: Mapping[str, float], camera_known: bool = True,
+                unseen_known: bool = True) -> tuple[np.ndarray, np.ndarray]:
+    """What the model's inputs had of each label (camera and radar; the lidar is only a reference): (the camera sees it, the radar has enough points), as int8
+    1 yes, 0 no, -1 unknown. ``camera_known``, ``unseen_known``: :func:`camera_state`; beyond ``camera_range_m`` the camera sees nothing."""
+    sees = np.full(vis.size, UNKNOWN, dtype=np.int8)
+    if camera_known:  # the facts were built for the cameras the model reads; otherwise only the range says something
+        sees[np.isin(vis, ("visible", "partly_visible"))] = 1
+        if unseen_known:
+            sees[np.isin(vis, ("hidden_by_traffic", "outside_view"))] = 0
+    sees[np.isfinite(distance) & (distance > lim["camera_range_m"])] = 0
+    # radar: the points as counted and the points moved with the object. Known "has" when either reaches the minimum; known "has not" only when BOTH are
+    # known and both are below it; a missing count never makes "none".
+    most = np.fmax(radar_points, radar_moved)  # fmax ignores a NaN: the larger known count
+    radar = np.full(vis.size, UNKNOWN, dtype=np.int8)
+    radar[np.isfinite(radar_points) & np.isfinite(radar_moved)] = 0
+    radar[np.isfinite(most) & (most >= lim["radar_min_points"])] = 1
+    return sees, radar
+
+
 def _decide_misses(c: Classified, lim: Mapping[str, float], classes: Mapping[str, Mapping[str, float]], frame_index: np.ndarray, camera_known: bool = True,
                    unseen_known: bool = True) -> np.ndarray:
     """The order of the checks of ``why_config.CAUSES`` for the misses, written out. The first true condition wins."""
@@ -174,22 +193,9 @@ def _decide_misses(c: Classified, lim: Mapping[str, float], classes: Mapping[str
         return np.empty(0, dtype=object)
     dist = c.distance
     vis = e["vis"]
-    # ---- what the inputs of the model saw (camera and radar; the lidar is only a reference)
     far = np.isfinite(dist) & (dist > lim["camera_range_m"])
-    sees = np.full(n, UNKNOWN, dtype=np.int8)
-    if camera_known:  # the facts were built for the cameras the model reads; otherwise only the range says something
-        sees[np.isin(vis, ("visible", "partly_visible"))] = 1
-        if unseen_known:
-            sees[np.isin(vis, ("hidden_by_traffic", "outside_view"))] = 0
-    sees[far] = 0
+    sees, radar = inputs_seen(vis, dist, e["radar"], e["radar_moved"], lim, camera_known, unseen_known)
     hidden_reason = (camera_known and unseen_known) & (vis == "hidden_by_traffic") & ~far
-    # radar: the points as counted and the points moved with the object. Known "has" when either reaches the minimum; known "has not" only when BOTH are
-    # known and both are below it; a missing count never makes "none".
-    a, b = e["radar"], e["radar_moved"]
-    ev = np.fmax(a, b)  # fmax ignores a NaN: the larger known count
-    radar = np.full(n, UNKNOWN, dtype=np.int8)
-    radar[np.isfinite(a) & np.isfinite(b)] = 0
-    radar[np.isfinite(ev) & (ev >= lim["radar_min_points"])] = 1
     radar_none = (e["radar_ref"] == 0) & (e["radar_moved_ref"] == 0)  # every stored radar, also those the set does not have
     found_before = np.isfinite(e["ago_s"]) & (e["ago_s"] <= lim["lost_window_s"])
     # ---- 1 label doubtful
