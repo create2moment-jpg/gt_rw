@@ -356,6 +356,7 @@ def make_handler(app: App):
                 self._error(StoreError(f"{type(e).__name__}: {e}"))
             finally:
                 rec_ctx.__exit__(None, None, None)
+                self._drain_body(method)
                 if method != "OPTIONS":
                     st = {r["name"]: r["dur"] for r in self._stage_rec.merged()}
                     app.timings.record(method, self.path, self._status, (time.perf_counter() - t0) * 1000, st)
@@ -390,10 +391,33 @@ def make_handler(app: App):
             n = int(n)
             if n > MAX_BYTES:
                 raise BadRequest(f"body too large ({n} bytes)")
+            self._body_read = True
             data = self.rfile.read(n)
             from .jobs import resume as job_resume
             job_resume.set_body(data)
             return data
+
+        def _drain_body(self, method: str) -> None:
+            """A request refused before its body was read (origin guard, unknown route): take the body off the socket, at most 64 KB and 1 s.
+            Closing with unread bytes resets the connection, and the client then sees "connection aborted" instead of the answer."""
+            read, self._body_read = getattr(self, "_body_read", False), False
+            n = self.headers.get("Content-Length")
+            if read or method not in ("POST", "PUT") or n is None or not n.isdigit():
+                return
+            left, end = min(int(n), 65536), time.monotonic() + 1.0
+            before = self.connection.gettimeout()
+            try:
+                self.wfile.flush()
+                while left > 0 and (wait := end - time.monotonic()) > 0:
+                    self.connection.settimeout(wait)
+                    got = self.rfile.read1(left)
+                    if not got:
+                        break
+                    left -= len(got)
+            except OSError:
+                pass   # the client is gone or slow: nothing left to answer
+            finally:
+                self.connection.settimeout(before)
 
         # ---------------------------------------------------------- extensions
         def _extension(self, method: str, parts: list[str], q: dict, t0: float):

@@ -8,8 +8,10 @@ import importlib
 import io
 import json
 import os
+import socket
 import sqlite3
 import threading
+import time
 from typing import Any
 
 import helpers
@@ -409,6 +411,22 @@ def test_post_routes_refuse_another_origin_but_not_the_own_one_or_none(srv):
     assert srv.call("POST", "/api/x/aeb_review/verdict", post, {"Origin": own})[0] == 200
     assert srv.call("POST", "/api/x/aeb_review/verdict", {**post, "verdict": "false"})[0] == 200  # no Origin: curl, scripts
     assert srv.call("GET", "/api/x/aeb_review/events", None, {"Origin": "http://attacker.example"})[0] == 200      # reads are not affected here
+
+
+@pytest.mark.parametrize("sent", [11, 5], ids=["late_body", "body_never_complete"])
+def test_a_refusal_reaches_the_client_when_the_body_comes_late(srv, sent):
+    """The server answers 403 before it reads the body; closing with unread bytes would reset the connection and hide the answer."""
+    body = b'{"key":"x"}'
+    with socket.create_connection(("127.0.0.1", srv.port), timeout=10) as s:
+        s.sendall(b"POST /api/x/aeb_review/verdict HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nOrigin: http://attacker.example\r\nContent-Length: %d\r\n\r\n"
+                  % (srv.port, len(body)))
+        time.sleep(0.2)
+        s.sendall(body[:sent])
+        t0 = time.monotonic()
+        got = b""
+        while part := s.recv(4096):
+            got += part
+        assert got.startswith(b"HTTP/1.1 403") and time.monotonic() - t0 < 5.0        # an incomplete body holds the connection about 1 s, not longer
 
 
 def test_the_aeb_screen_post_has_the_same_origin_check(srv):
