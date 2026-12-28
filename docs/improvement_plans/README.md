@@ -7,6 +7,7 @@ improvement_plans/
   README.md            overview, rules, open questions
   configs/<config>/    README.md = status table; one file per plan (R-1, G-1 ...)
   topics/              scores, error budget, debugging, other heads, sensor state ...
+  literature/          what we use today, what papers offer, verdict
   cards/               README.md = status table; one file per task card for Copilot
   brainstorms/         one dated file per brainstorm
 ```
@@ -16,8 +17,10 @@ improvement_plans/
 ## Pages
 | Page | Content |
 |---|---|
-| [configs/1v5r_release/README.md](configs/1v5r_release/README.md) | camera + 5 radars: R-1 to R-7 |
-| [configs/gt_lidar_camera/README.md](configs/gt_lidar_camera/README.md) | GT model: G-1 to G-7 |
+| [configs/1v5r_release/README.md](configs/1v5r_release/README.md) | camera + 5 radars: R-1 to R-13 |
+| [configs/gt_lidar_camera/README.md](configs/gt_lidar_camera/README.md) | GT model: G-1 to G-10 |
+| [literature/README.md](literature/README.md) | literature studies and the verdict with the final ranking |
+| [topics/functions.md](topics/functions.md) | AEB and other functions on the sensor state |
 | [topics/scores.md](topics/scores.md) | why mAP, F1 and our numbers differ |
 | [topics/error_budget.md](topics/error_budget.md) | which error costs most, and which plan follows from it |
 | [topics/gt_to_release.md](topics/gt_to_release.md) | GT model improves the release model |
@@ -25,7 +28,7 @@ improvement_plans/
 | [topics/task_heads.md](topics/task_heads.md) | occupancy, road symbols, other heads |
 | [topics/sensor_state.md](topics/sensor_state.md) | gaps SS-1 to SS-9 |
 | [topics/four_week_sequence.md](topics/four_week_sequence.md) | who does what, stop rules |
-| [cards/README.md](cards/README.md) | task cards for Copilot, C1 to C6 |
+| [cards/README.md](cards/README.md) | task cards for Copilot, C1 to C10 |
 | [brainstorms/](brainstorms/) | one file per brainstorm, newest date first |
 | [Radar and false braking](../model_improvement/README.md) | older thread: vegetation, spray, radar quality (stays where it is) |
 
@@ -35,7 +38,8 @@ improvement_plans/
 2. An ID (R-4, G-3, SS-2) is never reused. An idea is written once; other pages link to it.
 3. The prediction is written **before** the test. The result goes into the plan file, the status only into the folder's README: score, distance, range, config, checkpoint, date.
 4. Older ideas (OPP-xx in `../design_study/SUMMARY.md`, findings F-xx) are cited, not copied.
-5. No recording names, places or vehicle numbers. The 340 TEST sequences are never used for training, mining or pseudo labels.
+5. A plan that is chosen ends with a self-contained prompt for Copilot (form: `_template_plan.md`). Model changes are delivered as a change set, the reference stays read-only.
+6. No recording names, places or vehicle numbers. The 340 TEST sequences are never used for training, mining or pseudo labels.
 
 ## Who
 Plans, designs and reviews: Claude (Fable for concepts, Opus for critical code). Cards: Copilot on the target machine. Training and decisions: owner.

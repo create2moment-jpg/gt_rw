@@ -22,3 +22,12 @@ Status and result: [README.md](README.md) of this folder. Class: label quality +
 ## Results
 | Date | Config, checkpoint | Score, distance, range | Result with interval | Decision |
 |---|---|---|---|---|
+
+## Addition of 2026-12-28 (after the literature study)
+- **Evidence status.** No controlled study was found for the training effect: it stays a hypothesis. For evaluation there is a precedent [read in a paper by the study]: nuScenes removes labels without any lidar or radar point ([rules](https://github.com/nutonomy/nuscenes-devkit/blob/master/python-sdk/nuscenes/eval/detection/README.md)).
+- **The tool exists.** The ignore path of the loss (`FusionHeadLoss._calculate_ignore_mask`, `SD/fusion_head_loss.py:554-671`, applied at `:741-742`) is what the fix needs. It is not applied to denoising queries (F-23): repair that first or the two signals contradict each other.
+- **Order.** R-2 comes before any lever that adds positives (R-7, one-to-many): more positives on labels the sensors cannot see repeat the error.
+- **Prediction, added:** after the fix, the count of false boxes with no sensor point inside falls; recall on supported labels does not fall.
+
+### Prompt for Copilot (Terra)
+Measurement: card C4 (exists). Fix: prompt follows when the error table selects this plan.
