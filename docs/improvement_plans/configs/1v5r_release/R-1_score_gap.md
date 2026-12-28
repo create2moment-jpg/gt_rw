@@ -18,3 +18,6 @@ Status and result: [README.md](README.md) of this folder. Class: evaluation arte
 ## Results
 | Date | Config, checkpoint | Score, distance, range | Result with interval | Decision |
 |---|---|---|---|---|
+
+## Prompt for Copilot (Terra)
+No own prompt. The cards hold them: [C3](../../cards/C3_the_same_predictions_under_the_existing_rules.md) (rules, bands, sectors), [C4](../../cards/C4_error_budget_tables.md) (causes), [C6](../../cards/C6_project_evaluation_with_and_without_the_ignore_filter.md) (project evaluation with and without the ignore filter).

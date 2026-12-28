@@ -18,5 +18,5 @@ OPP-10 as written. The single largest input-side lever for far and occluded obje
 - **Cheapest test (no training):** manual objects with fewer than 5 lidar points in one sweep, and how many pass 5 with 3 and with 5 sweeps, by range and speed. Few: stop.
 - **Prediction:** the gain is beyond mid range and for slow objects; fast objects do not gain.
 
-### Prompt for Copilot (Terra)
-Prompt follows when the error table selects this plan.
+## Prompt for Copilot (Terra)
+Waits for: facts 1, 4 and 5 of G-1 (NaN in `delta_t`, per-point time, ONNX need) and G-2 showing that misses of objects with few lidar points dominate. Prompt follows then.

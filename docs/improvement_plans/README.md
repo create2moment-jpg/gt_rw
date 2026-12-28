@@ -32,6 +32,51 @@ improvement_plans/
 | [brainstorms/](brainstorms/) | one file per brainstorm, newest date first |
 | [Radar and false braking](../model_improvement/README.md) | older thread: vegetation, spray, radar quality (stays where it is) |
 
+## Prompts
+Every prompt is pasted as it is, one at a time. Conditions in full are in the linked file.
+
+| Plan or card | Prompt | When / waits for |
+|---|---|---|
+| **Ready now** | | |
+| [C1](cards/C1_gt_runtime_checks.md) | P1, P2 | before the first night |
+| [C7](cards/C7_radar_pooling_axis_order.md) | yes | before the first night |
+| [C6](cards/C6_project_evaluation_with_and_without_the_ignore_filter.md) | P1, P2 | after scene facts and a working rehearsal |
+| [C3](cards/C3_the_same_predictions_under_the_existing_rules.md) | yes | first after the night |
+| [C4](cards/C4_error_budget_tables.md) | P1, P2 | after C3 |
+| [C2](cards/C2_saturation_and_cap_counts.md) | yes | after the night |
+| [C9](cards/C9_centre_error_by_track_age.md) | yes | after the night |
+| [C10](cards/C10_bounded_oracle_quality_score.md) | yes | after the night and C3 |
+| [C5](cards/C5_radar_off_evaluation.md) | P1, P2 | after the night, another GPU night |
+| [C8](cards/C8_score_with_layers_dropped.md) | yes | after the night, another GPU night |
+| [R-1](configs/1v5r_release/R-1_score_gap.md) | in C3, C4, C6 |  |
+| [G-1](configs/gt_lidar_camera/G-1_runtime_checks.md) | in C1 |  |
+| [R-5](configs/1v5r_release/R-5_weight_averaging.md) | P1 | build now |
+| [R-4](configs/1v5r_release/R-4_reference_refinement.md) | P1 | build now; train after C8, C9 |
+| [R-8](configs/1v5r_release/R-8_quality_head_in_score.md) | P1 | build now; P2 follows after C10 |
+| [R-9](configs/1v5r_release/R-9_radar_query_content.md) | P1 | after C7 |
+| [G-3](configs/gt_lidar_camera/G-3_offline_tracking.md) | P1, P2 | build now; P3, P4 follow after the review |
+| [G-9](configs/gt_lidar_camera/G-9_label_confidence.md) | P1 | build now; P2 waits for SS-3 and T5 |
+| [G-6](configs/gt_lidar_camera/G-6_repairs_and_ema.md) | P1 to P5 | build now; training after G-1, G-2 |
+| **Ready, use only if selected** | | |
+| [R-2](configs/1v5r_release/R-2_labels_sensors_cannot_see.md) | P1 | C4 selects it; G-6 P5 merged |
+| [R-3](configs/1v5r_release/R-3_radar_dropout_path.md) | P1, P2, P3 | C5 and C4 select it; P2 needs G-6 P5 |
+| [R-6](configs/1v5r_release/R-6_duplicates_wrong_class.md) | what-if | C4 selects it |
+| [SS-10](topics/designs/SS-10_ignore_aware_matching.md) | P1, P2 | the night's config has the filter on; P2 after Claude's step 4 |
+| [SS-3](topics/designs/SS-3_facts_for_predicted_boxes.md) | P1 to P5 | `nothing_near` is a top row; P3 to P5 after Claude's step 2 |
+| **No prompt yet, waits for** | | |
+| [SS-4](topics/designs/SS-4_error_budget_table.md) |  | Claude builds steps 1 to 4 now; step 6 (GUI) after the first real table |
+| [R-7](configs/1v5r_release/R-7_dense_labels_from_gt.md) |  | teacher gate L3 (G-2, G-9), R-1, R-2 |
+| [R-10](configs/1v5r_release/R-10_frame_rate_sensitivity.md) |  | owner: question 1, labelled recordings at the vehicle rate |
+| [R-11](configs/1v5r_release/R-11_ring_denoising.md) |  | C4 (surplus of false boxes at 1 to 5 m); G-6 P1, P2 |
+| [R-12](configs/1v5r_release/R-12_camera_proposal_queries.md) |  | C4 |
+| [R-13](configs/1v5r_release/R-13_doppler_direction.md) |  | C4 and gate R0 (question 2) |
+| [G-2](configs/gt_lidar_camera/G-2_manual_labels_score.md) |  | GT checkpoint, T5, fact 6 of G-1 |
+| [G-4](configs/gt_lidar_camera/G-4_views_and_checkpoints.md) |  | G-2 |
+| [G-5](configs/gt_lidar_camera/G-5_lidar_sweeps.md) |  | facts 1, 4, 5 of G-1; G-2 |
+| [G-7](configs/gt_lidar_camera/G-7_reference_refinement.md) | arm 1 = R-4 | arm 2: G-2 |
+| [G-8](configs/gt_lidar_camera/G-8_lidar_time_of_moving_objects.md) |  | fact 4 of G-1 |
+| [G-10](configs/gt_lidar_camera/G-10_learned_track_refiner.md) |  | G-3 measured; owner's count of manual tracks |
+
 ## How it is kept
 1. After every brainstorm: a new file in `brainstorms/` (`_template.md`), and every idea goes to the folder of its config or topic: one file per plan (`_template_plan.md`), one row in that folder's README. Rejected ideas get a row with the reason.
    New config = new folder in `configs/`. A topic page that grows past about 100 lines becomes a folder the same way.

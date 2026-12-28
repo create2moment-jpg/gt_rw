@@ -19,4 +19,4 @@ Missed objects are further from the nearest start point than found ones only bey
 |---|---|---|---|---|
 
 ## Prompt for Copilot (Terra)
-Arm 1: the prompt of R-4 (same change set). Arm 2: prompt follows when the error table selects this plan.
+Arm 1: the prompt of R-4 (same change set). Arm 2 waits for: G-2 showing that misses, not box errors, dominate, and check (a) above passing. Prompt follows then.

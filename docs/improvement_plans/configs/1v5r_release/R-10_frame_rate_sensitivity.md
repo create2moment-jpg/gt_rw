@@ -18,4 +18,4 @@ At the vehicle rate: position scores equal within the interval, velocity error a
 |---|---|---|---|---|
 
 ## Prompt for Copilot (Terra)
-Prompt follows when the owner has answered whether labelled full-rate recordings exist.
+Waits for: owner question 1 in [README](../../README.md) (frame rate of the release model) and the answer whether labelled recordings at the vehicle rate exist. Prompt follows then.

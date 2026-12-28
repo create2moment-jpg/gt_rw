@@ -17,4 +17,4 @@ Without the direction the fitted velocity of crossing objects is clearly worse; 
 |---|---|---|---|---|
 
 ## Prompt for Copilot (Terra)
-Prompt follows when the error table selects this plan.
+Waits for: (1) the error table (C4): velocity error of moving objects or misses in the radar-only sector among the two largest buckets, and (2) gate R0: the vehicle interface delivers what the input needs (owner question 2). Prompt follows when both hold.

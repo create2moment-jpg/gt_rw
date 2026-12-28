@@ -18,4 +18,4 @@ The manual-label number is lower than the auto-label number and the ranking of e
 |---|---|---|---|---|
 
 ## Prompt for Copilot (Terra)
-Prompt follows when T5 is solved and fact 6 of G-1 is known (which outputs of the chain can be stored).
+Waits for: (1) a trained GT checkpoint on the target (owner question 4), (2) T5 (the label stream), (3) fact 6 of G-1: which outputs of the chain can be stored. Prompt follows then.

@@ -18,4 +18,4 @@ Check 2: the shift grows with speed, not with range, and is below the 1 m ruler 
 |---|---|---|---|---|
 
 ## Prompt for Copilot (Terra)
-Prompt follows when fact 4 of G-1 is known.
+Waits for: fact 4 of G-1 (card C1): is a per-point time in the raw lidar files? No: this plan ends. Yes: the prompt for check 2 follows.

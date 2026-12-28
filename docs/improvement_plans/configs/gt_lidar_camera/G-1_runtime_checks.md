@@ -11,7 +11,7 @@ Each fact is a yes / no with the evidence line. No fix, no training.
 5. **Does the GT model have to export to ONNX for label production?** The config says so (`GT/model.py:220`, `:435-443`). It limits every model change (G-5, G-7).
 6. **Is the backward + forward tracker behind the model switched on for the current label version,** and which stages follow it? Known from documentation only. It decides the content of G-3.
 - **Why first:** if 1 or 2 holds, every GT number so far describes a crippled model; 3 to 6 decide which GT plans are possible.
-- **Cheapest test = the check itself.** Card C1 and its addition (cards_new.md).
+- **Cheapest test = the check itself.** Card C1, which also holds facts 4 to 6.
 
 ## Prediction (write before the test)
 F-58 is benign (the register's own counter-evidence DD01-C1). Fact 3: the rates differ. Facts 4 and 6: unknown, no prediction.
@@ -21,4 +21,4 @@ F-58 is benign (the register's own counter-evidence DD01-C1). Fact 3: the rates 
 |---|---|---|---|---|
 
 ## Prompt for Copilot (Terra)
-Card C1 (exists) plus the addition to C1 in `cards/` (facts 4 to 6). No separate prompt.
+No own prompt. Card [C1](../../cards/C1_gt_runtime_checks.md) holds both: P1 = facts 1 to 4, P2 = facts 5 and 6.

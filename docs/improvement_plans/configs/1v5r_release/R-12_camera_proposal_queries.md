@@ -17,4 +17,4 @@ The share is larger beyond mid range inside the camera sector than near.
 |---|---|---|---|---|
 
 ## Prompt for Copilot (Terra)
-Prompt follows when the error table selects this plan.
+Waits for: the error table (C4) selecting this plan (many missed objects that the sensors support), then the count of the cheapest test above. Prompt follows then.

@@ -16,4 +16,4 @@ Status and result: [README.md](README.md) of this folder. Class: inference-only;
 |---|---|---|---|---|
 
 ## Prompt for Copilot (Terra)
-Prompt follows when the error table selects this plan.
+Waits for: G-2 (the manual-label subset and a GT checkpoint; two epoch checkpoints of one training must exist). Prompt follows then.

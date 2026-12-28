@@ -17,5 +17,5 @@ Not before R-1, R-2 and a gated teacher.
 - **Rule for weak teacher boxes:** they become ignore boxes, not background and not deleted (same reason as F-64). The teacher confidence comes from G-9, not from the frame score.
 - **Distillation after R-7** is small beyond 20 m in the papers the study read ([CRKD](https://arxiv.org/html/2403.19104v1): +0.40 at 20-30 m): no reason to move it up.
 
-### Prompt for Copilot (Terra)
-Prompt follows when the teacher gate (topics/gt_to_release.md, L3) is passed.
+## Prompt for Copilot (Terra)
+Waits for: the teacher gate (`topics/gt_to_release.md`, L3), which needs the results of G-2 and G-9, and the results of R-1 and R-2. Prompt follows then.

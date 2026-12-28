@@ -18,4 +18,4 @@ None yet; to be written when the gate is reached.
 |---|---|---|---|---|
 
 ## Prompt for Copilot (Terra)
-Prompt follows when the error table selects this plan.
+Waits for: G-3 built and measured with material room left in the "perfect box" oracle, and the owner's count of manual tracks. Prompt follows then.
