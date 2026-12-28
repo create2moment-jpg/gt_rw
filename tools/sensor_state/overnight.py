@@ -1430,6 +1430,56 @@ def why_step(n: Night, models: list[dict[str, Any]]) -> None:
         write_why(n, mdl, weak, export_target(n, models, mdl) / "why.csv")
 
 
+BUDGET_COLUMNS = ("distance_m", "label_kind", "repair", "kind", "class", "band", "hits_added", "false_removed", "labels_left", "shared", "sequences", "tp", "fn", "fp",
+                  "recall", "precision", "f1", "d_recall", "d_precision", "d_f1", "d_f1_low", "d_f1_high", "top2_share", "over_second_share", "under_half", "limit_best",
+                  "limit_f1", "untouched_false", "reason", "sensor_set")
+BUDGET_DISTANCES = ("1", "2")  # m
+BUDGET_LIMIT_S = 1800  # per model and distance
+
+
+def write_budget(n: Night, mdl: dict[str, Any], path: Path) -> None:
+    """``export/budget.csv``: what one perfect repair would gain, at a match distance of 1 m and of 2 m. One process per distance, with a time limit; a distance
+    that fails is said and costs only its lines. A file of an earlier export never stays as if it were new: without a complete new one it is kept as ``budget_old.csv``."""
+    name = mdl["run_name"]
+    rows: list[dict[str, Any]] = []
+    done = 0
+    for metres in BUDGET_DISTANCES:
+        try:
+            rc, doc = n.ss(f"budget_{name}_{metres}m", ["budget", "--store", n.s.store, "--run", mdl["run_id"], "--distance", metres], timeout_s=BUDGET_LIMIT_S)
+            res = doc.get("result") if doc is not None and rc == 0 else None
+            if res is None:
+                why = "; ".join(str(p.get("text")) for p in (doc or {}).get("problems") or []) or "no answer, or out of time"
+                n.say(f"error budget of {name} at {metres} m failed (exit {rc}: {why}); the rest is not affected", warn=True)
+                continue
+            more = {"distance_m": metres, "label_kind": res["settings"]["label_kind"], "sensor_set": (res.get("sensor_set") or {}).get("name", "")}
+            rows += [{**r, **more} for r in res["rows"]]
+            done += 1
+        except Exception as err:                                       # a night is never lost to a table of gains
+            n.say(f"error budget of {name} at {metres} m failed ({type(err).__name__}: {err}); the rest is not affected", warn=True)
+    try:
+        if path.is_file():
+            path.replace(path.with_name("budget_old.csv"))
+        if not rows:
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w", encoding="utf-8", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=BUDGET_COLUMNS, extrasaction="ignore")
+            w.writeheader()
+            w.writerows(rows)
+        if done == len(BUDGET_DISTANCES):
+            path.with_name("budget_old.csv").unlink(missing_ok=True)
+    except OSError as err:
+        n.say(f"error budget of {name}: the file was not written ({type(err).__name__}: {err}); the rest is not affected", warn=True)
+
+
+def budget_step(n: Night, models: list[dict[str, Any]]) -> None:
+    """After the summary is written, optional like ``why_step``: ``budget.csv`` per model."""
+    for mdl in models:
+        if mdl.get("run_id"):
+            n.status("error budget")
+            write_budget(n, mdl, export_target(n, models, mdl) / "budget.csv")
+
+
 REPORT_BUDGET_S = 900  # per model; the weak spots and causes of the night are used again
 REPORT_SPARE_S = 120  # the command stops calculating this much earlier and writes the page with the parts that are ready
 
@@ -1583,6 +1633,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
     if args.export:
         compact_and_export(n, list(n.state["models"].values()))
         why_step(n, list(n.state["models"].values()))
+        budget_step(n, list(n.state["models"].values()))
         report_step(n, list(n.state["models"].values()))
         return 0
     if "kept" not in n.state:  # decided once, at the first start: a resume must see the same plan
@@ -1771,6 +1822,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
         write_measure(n, hashes)
     write_summary(n, extra)
     why_step(n, list(n.state["models"].values()))
+    budget_step(n, list(n.state["models"].values()))
     report_step(n, list(n.state["models"].values()))
     chunks = n.state["chunks"].values()
     unfit = weights_by_model(n.state["chunks"])

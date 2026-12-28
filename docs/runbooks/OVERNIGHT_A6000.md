@@ -72,6 +72,12 @@ Logs: `<NIGHT_STORE>.night/chunks/<chunk>/log.txt`, `logs/`, `night.log`. Redo o
 with their intervals, weak spots, causes, the difference to the other model, and what the page cannot tell. Open it in a browser, print it or send it on; it
 holds no recording names. Again, or with another model beside it: the button **Report** in Query & Cohorts, or `python -m sensor_state report`.
 
+**`NIGHT_STORE/export/budget.csv`**: which error costs the most, at a match distance of 1 m and 2 m. The same in words, with the answer in the last lines:
+`python -m sensor_state budget --store $NIGHT_STORE --distance 1`. The gains are upper limits and do not add up; "not separated" means that the order is
+open. When it says "correct the measurement first", do that before you choose a training.
+"Scores high enough" is no advice to lower the score limit: the text shows what a lower limit really gives. When an export makes no complete new
+table, the earlier one is kept as `budget_old.csv`.
+
 1. **Query & Cohorts tab** (`sh commands/60_workbench.sh`; **Show results** of the run in Run Control sets the store, by hand: sensor state store = `NIGHT_STORE`): pick a query, the match distance, the score limit.
 2. **`62_metrics.sh`**: `SENSOR_STATE_STORE=$NIGHT_STORE METRICS_QUERY=night sh commands/62_metrics.sh --relax` (how the numbers change with the
    match distance); `sh commands/62_metrics.sh --list`. The statistics of the sensor state itself (no model needed): `METRICS_QUERY=stats_unknown_share`,
