@@ -9,6 +9,7 @@ import { PALETTE, UNKNOWN_COLOR } from './sensor_state_model.js';
 import { pairBar, rangeBar, relaxCharts, theme } from './metrics_charts.js';
 import { fineCard, changeCard } from './metrics_why.js';
 import { changeRows, fineOf } from './metrics_why_logic.js';
+import { rangeLine } from './metrics_range.js';
 import { chip, noDot, selectionLine } from './sets_ui.js';
 import { compareLines, count, emptyReason, isEmpty, labelOnlyFact, notes, num, rangeText, relaxRows, signed, unknownShare, whyParts } from './metrics_logic.js';
 
@@ -20,6 +21,7 @@ import { compareLines, count, emptyReason, isEmpty, labelOnlyFact, notes, num, r
  * @property {(by: string) => void} by
  * @property {(text: string) => void} text run another query
  * @property {() => void} match match again with the four distances
+ * @property {(metres: number | null, run: number) => void} [range] match run 0 or 1 again with an evaluation range (null: the one that is set)
  * @property {(row: any) => void} open open a recording in the player
  */
 /** @typedef {{doc: any, synthetic: string[], kind: string, by: string, list: string, why: string, run: string, act: Actions, fine?: any, fineNote?: string, who?: string[], names?: string[], roles?: string[]}} View doc: the module's answer; fine: the answer of `why` for the same selection, when it is there; who / names: identity line and name of run A and B (identity.js); roles: what A and B are ("reference", "selected") */
@@ -52,7 +54,7 @@ export function headline(v) {
 
 /** Two runs side by side, for a page that shows the comparison outside this view. @param {View} v */
 export function comparisonTable(v) {
-  return compareTable(v);
+  return h('div', null, h('div', { class: 'mx-truth' }, rangeLine(v.doc, v.act)), compareTable(v));
 }
 
 /** Which model the numbers are of; a second line for the one compared with. @param {View} v */
@@ -70,6 +72,7 @@ function truth(v, rule = true) {
     h('span', { title: 'Objects for which the store cannot say whether they belong to the selection. They are in no number, only in the ranges.' },
       share > 0 ? [h('b', null, `${Math.round(100 * share) || '< 1'} %`), ` unknown (${a.unknown.labels} more)`] : 'nothing unknown'),
     rule && v.kind ? h('span', null, `${v.kind === 'auto' ? 'automatic' : v.kind} labels`) : null,
+    ...rangeLine(doc, v.act),
     chip(doc.sensor_set), selectionLine(doc.sensor_set),
     ...(((doc.sensor_set && doc.sensor_set.notes) || []).map((/** @type {string} */ n) => h('span', { class: 'dim st-setnote' }, noDot(n)))),
     v.synthetic.length ? h('span', null, h('span', { class: 'badge badge-warn', title: `${v.synthetic.join(' and ')}: made from the labels plus noise, not by a model. The numbers show how this page behaves, not how good a model is.` }, 'synthetic boxes')) : null);

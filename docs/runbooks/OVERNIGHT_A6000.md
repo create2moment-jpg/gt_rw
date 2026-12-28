@@ -48,6 +48,12 @@ sh commands/63_overnight.sh                # the night (detached over SSH; a dro
 ```
 The rehearsal prints the settings the evaluator resolved (bev layout, run mode): look at the bev layout and detection ranges once and
 compare with a cloud run's `composed_config.yaml`; if they differ, set `NIGHT_ENVIRONMENT` / `NIGHT_OVERRIDES` (see the end), and ask.
+Labels and boxes beyond the evaluation range count nowhere. The night reads the range (`map_detection_ranges`) and the grid labels are loaded from (`bev_layout` of the box label
+loader) from the same settings and says them: `judged within 100 m, x -96 to 192 m, 48 m to each side of the car`. The grid cuts labels only, as in the project.
+`grid not known` means labels far to the side count as missed: the warning names the command that sets it (no GPU).
+`evaluation range unknown` means far labels count as missed: fill in "Evaluation range (m)" (`NIGHT_EVAL_RANGE`) and start the night again. After a finished night this only
+matches again, without the GPU; "Set the evaluation range" beside the numbers in Metrics does the same for one run.
+A range set there stays when the night goes on; only the form field replaces it. If chunks were evaluated with different ranges, none is used and the warning names both.
 It also prints the peak GPU memory, frames per second and the facts time. Rehearse with `NIGHT_BATCH=1` once in another `NIGHT_STORE` if you
 want to see that a batch does not change the boxes (compare the two with `62_metrics.sh`).
 

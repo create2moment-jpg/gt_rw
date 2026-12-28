@@ -43,7 +43,7 @@ const CSS = `
 `;
 
 /**
- * @param {{api: any, st: any, setField?: () => any[], sets: () => any[], life: AbortSignal, me: string, kindField?: (changed: () => void) => HTMLElement | null, openQuery: (step: {text: string, list: string, run: string}) => void, openPlayer: (row: any, what: string) => void, restart: () => void}} o
+ * @param {{api: any, st: any, setField?: () => any[], sets: () => any[], life: AbortSignal, me: string, kindField?: (changed: () => void) => HTMLElement | null, openQuery: (step: {text: string, list: string, run: string}) => void, openPlayer: (row: any, what: string) => void, restart: () => void, match?: (what: any) => void}} o
  */
 export function createWeakPanel(o) {
   if (!document.getElementById(ID)) document.head.appendChild(h('style', { id: ID }, CSS));
@@ -100,7 +100,7 @@ export function createWeakPanel(o) {
       h('button', { class: 'btn', type: 'button', onclick: () => load(true) }, busy ? 'Calculating …' : 'Calculate again'), busy ? h('button', { class: 'btn', type: 'button', onclick: () => { stop(); draw(); } }, 'Stop') : null);
     const card = h('section', { class: 'mx-card' }, head);
     el.append(card);
-    if (failed) { card.append(h('div', { class: 'mx-note', role: 'alert' }, h('p', null, failed.message), h('div', { class: 'mx-row' }, failed.steps.slice(0, 2).map((/** @type {any} */ s, /** @type {number} */ i) => h('button', { class: `btn${i ? '' : ' btn-primary'}`, type: 'button', onclick: () => load(true) }, i ? s.label : 'Try again')))));  return; }
+    if (failed) { card.append(h('div', { class: 'mx-note', role: 'alert' }, h('p', null, failed.message), h('div', { class: 'mx-row' }, failed.steps.slice(0, 2).map((/** @type {any} */ s, /** @type {number} */ i) => h('button', { class: `btn${i ? '' : ' btn-primary'}`, type: 'button', onclick: () => { if (s.do === 'match' && o.match) o.match(s.value); else load(true); } }, i || (s.do === 'match' && o.match) ? s.label : 'Try again')))));  return; }
     if (!doc) { card.append(h('p', { class: 'wk-sum', role: 'status' }, busy ? 'Looking for the situations that cost the most … a large store takes a minute.' : 'Nothing calculated yet.')); card.append(h('div', { class: 'mx-prog on' })); return; }
     const tabs = tabsOf(doc);
     if (st.weakTab) { tab = st.weakTab; st.weakTab = ''; }        // another page asked for one list, once (Overview: "Show what got worse")

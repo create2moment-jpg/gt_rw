@@ -1,0 +1,76 @@
+// @ts-check
+/**
+ * The evaluation range beside a result: how far away an object may be and still count, in the evaluation the model is judged by. It says which range the
+ * numbers follow, warns when none is known (then far objects count as missed), and sets one: the run is matched again, without the GPU.
+ */
+import { h } from '../../core/util.js';
+
+const MAX_M = 1000;
+/** The open form: the card is drawn again when a slower answer arrives, and what was typed must stay. @type {{id: string, text: string} | null} */
+let draft = null;
+
+/** `100 m (Pedestrian 60 m), 48 m to each side`; a side of the grid beyond the range is not named. @param {any} r {all_m, by_class, grid?} */
+export function rangeWords(r) {
+  if (!r) return 'not known';
+  const own = Object.entries(r.by_class || {}).map(([k, x]) => `${k} ${x} m`).join(', ');
+  const g = r.grid, far = Math.max(r.all_m, ...Object.values(r.by_class || {}).map(Number));
+  const ahead = g && (g.x_min > -far || g.x_max < far) ? `, x ${g.x_min} to ${g.x_max} m` : '';
+  const beside = g && (g.y_min > -far || g.y_max < far) ? `, ${g.y_min === -g.y_max ? `${g.y_max} m to each side` : `y ${g.y_min} to ${g.y_max} m`}` : '';
+  return `${r.all_m} m${own ? ` (${own})` : ''}${ahead}${beside}`;
+}
+
+/**
+ * The items of the line, one per run that says something of its own. @param {any[]} runs the runs of an answer
+ * @returns {{run: number, warn: boolean, text: string, title: string, ask: 'set' | 'again' | 'change' | 'none'}[]}
+ */
+export function rangeItems(runs) {
+  const all = runs.map((r, run) => ({ run, r: r && r.evaluation_range })).filter((x) => x.r), two = all.length === 2, joined = two && all.some((x) => x.r.to_compare);
+  const known = all.filter((x) => x.r.state === 'known'), same = two && known.length === 2 && rangeWords(all[0].r.match_set) === rangeWords(all[1].r.match_set);
+  return (same ? all.slice(0, 1) : all).map(({ run, r }) => {
+    if (joined && r.state === 'known') return { run, warn: false, ask: 'none', text: `${same ? 'both' : `${'AB'[run]}:`} judged within ${rangeWords(r.match_set)}, to compare them`,
+      title: all.filter((x) => x.r.to_compare).map((x) => `${'AB'[x.run]} alone is judged ${x.r.noted ? `within ${rangeWords(x.r.noted)}` : 'without a range'}.`).join(' ') };
+    const who = two && !same ? `${'AB'[run]}: ` : '';
+    const outside = `${r.labels_outside} objects and ${r.boxes_outside} boxes lie outside. They count nowhere.${r.match_set && !r.match_set.grid ? ' The grid of the model is not known: objects far to the side can count as missed.' : ''}`;
+    if (r.state === 'match_again') return { run, warn: true, ask: 'again', text: `${who}range ${rangeWords(r.noted)} not in the numbers yet`, title: 'It was set after the boxes were matched. Match again to use it; no GPU is needed.' };
+    if (r.state === 'unknown') return { run, warn: true, ask: 'set', text: `${who}evaluation range unknown`, title: 'Labels far away count as missed.' };
+    return { run, warn: false, ask: 'change', text: `${who}judged within ${rangeWords(r.match_set)}`, title: outside };
+  });
+}
+
+/**
+ * @param {any} doc the answer
+ * @param {{range?: (metres: number | null, run: number) => void, match: () => void}} act range: match run 0 or 1 again (null: with the range that is set). Without it the
+ *   page has no matching of its own, and a click opens the one that has (`match`).
+ */
+export function rangeLine(doc, act) {
+  return rangeItems(doc.runs || []).map((x) => {
+    const words = { set: 'Set the evaluation range', again: 'Match again', change: 'change', none: '' }[x.ask];
+    const host = h('span', { class: 'mx-evalrange' });
+    const id = `${x.run} ${doc.runs[x.run].match_set_id || ''}`, send = act.range;
+    const start = () => {
+      if (!send) act.match();
+      else if (x.ask === 'again') send(null, x.run);
+      else { draft = { id, text: '' }; edit(); }
+    };
+    const edit = () => { if (draft && send) host.replaceChildren(form(draft, doc.runs[x.run].evaluation_range, (m) => { draft = null; draw(); send(m, x.run); }, () => { draft = null; draw(); })); };
+    const draw = () => host.replaceChildren(h('span', { class: x.warn ? 'badge badge-warn' : '', title: x.title }, x.text), ' ', words ? h('button', { class: 'mx-link', type: 'button', onclick: start }, words) : '');
+    draw();
+    if (draft && draft.id === id) edit();
+    return host;
+  });
+}
+
+/** @param {{id: string, text: string}} typed kept while the form is open @param {any} r the range of the run now @param {(metres: number) => void} send @param {() => void} close */
+function form(typed, r, send, close) {
+  const now = [r.noted, r.match_set].find((x) => x && Object.keys(x.by_class || {}).length);
+  const input = /** @type {HTMLInputElement} */ (h('input', { class: 'input', type: 'number', min: '1', max: String(MAX_M), step: 'any', required: true, style: 'width:6em', 'aria-label': 'Evaluation range in metres' }));
+  const el = h('form', { class: 'mx-row', title: 'As in the evaluation of the model\'s own project. One number for all classes.' }, h('span', null, 'Objects count up to'), input, h('span', null, 'm from the car'),
+    h('button', { class: 'btn btn-sm btn-primary', type: 'submit' }, 'Match again (no GPU)'), h('button', { class: 'btn btn-sm', type: 'button', onclick: close }, 'Cancel'),
+    now ? h('span', { class: 'mx-rangenow', role: 'note' }, `One number for all classes: it replaces the ranges per class used now, ${rangeWords(now)}. To keep them, cancel.`) : '');
+  el.addEventListener('submit', (e) => { e.preventDefault(); const m = input.valueAsNumber; if (m > 0 && m <= MAX_M) send(m); });
+  input.value = typed.text;
+  input.addEventListener('input', () => { typed.text = input.value; });
+  el.addEventListener('keydown', (e) => e.stopPropagation());
+  setTimeout(() => input.focus(), 0);
+  return el;
+}

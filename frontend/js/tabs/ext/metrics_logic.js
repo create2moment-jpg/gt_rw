@@ -196,15 +196,20 @@ export function plain(text) {
 
 /**
  * What to offer when a calculation was refused. `do` is an action of the view.
- * @param {{message?: string, code?: string | null, details?: any}} err @param {string} text the query
+ * @param {{message?: string, code?: string | null, details?: any}} err @param {string} text the query @param {string[]} [names] of the two runs
  * @returns {{message: string, steps: {label: string, do: string, value?: any}[]}}
  */
-export function refusal(err, text) {
+export function refusal(err, text, names = ['run A', 'run B']) {
   const message = plain(String(err.message || err)), d = err.details || {};
   /** @type {{label: string, do: string, value?: any}[]} */ const steps = [];
   if (err.code === 'distance_missing') {
     steps.push({ label: 'Match again with 0.5, 1, 2 and 4 m', do: 'match', value: { match_set_id: d.match_set_id } });
     for (const x of d.distances || []) steps.push({ label: `Use ${x} m`, do: 'distance', value: x });
+  } else if (err.code === 'ranges_differ') {
+    for (const m of d.match || []) steps.push({ label: `Match ${names[m.index]} within ${d.range_text}`, do: 'match', value: { match_set_id: m.match_set_id, to_compare: true, evaluation_range: d.range } });
+    const [a, b] = d.ranges || [];
+    return { message: `These two were judged within different ranges (${names[0]}: ${a}, ${names[1]}: ${b}), so their numbers cannot be compared yet. Both must be matched within ${d.range_text}. `
+      + 'That needs no GPU and is only for comparisons: the numbers of each run alone stay as they are.', steps };
   } else if (typeof d.lowest_score === 'number') steps.push({ label: `Use ${d.lowest_score}`, do: 'score', value: d.lowest_score });
   else if (err.code === 'timeout') steps.push({ label: 'Try again', do: 'run' }, { label: 'Open the settings', do: 'settings' });
   else if (/a fact per second/.test(message)) {
@@ -250,7 +255,7 @@ export function isEmpty(a) {
 
 /** Notes worth a line, in words of this page; what the page shows elsewhere is left out. @param {any} doc @returns {string[]} */
 export function notes(doc) {
-  return (doc.messages || []).filter((/** @type {any} */ m) => !/^0 labels:|^precision not defined|^TRY: |mixes scene and object facts/.test(m.text))
+  return (doc.messages || []).filter((/** @type {any} */ m) => !/^0 labels:|^precision not defined|^TRY: |mixes scene and object facts|evaluation range unknown|^(run [AB]: )?(judged within|the evaluation range) /.test(m.text))
     .map((/** @type {any} */ m) => (/pred_heading_to_path_deg/.test(m.text) ? 'The heading of boxes against our path is not stored in this match set, so conditions on it are unknown for boxes. A newer match has it.' : plain(m.text)));
 }
 

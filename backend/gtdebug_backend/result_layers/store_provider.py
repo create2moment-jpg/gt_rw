@@ -244,7 +244,7 @@ class StoreLayers:
             run, match = have[i]
             matched = self._files(root, match, "match", rk)
             supported = [1] * len(label_at)
-            for (ok,) in self._sql(reader, "SELECT object_key FROM read_parquet(?) WHERE rule_id = ? AND recording_key = ? AND result = 'not_supported' "
+            for (ok,) in self._sql(reader, "SELECT object_key FROM read_parquet(?) WHERE rule_id = ? AND recording_key = ? AND result IN ('not_supported', 'outside_range') "
                                            "AND object_key IS NOT NULL", [matched, rules[i], rk]):
                 if ok in label_at:
                     supported[label_at[ok]] = 0
@@ -254,7 +254,7 @@ class StoreLayers:
                     reader, _BOX_SQL, [self._files(root, run, "prediction", rk), self._files(root, match, "run_frame", rk), rk, matched, rules[i], rk, rk, wanted]):
                 if fk not in at or None in (score, x, y):
                     continue
-                fits = result not in ("not_supported", "ignored") and at[fk] not in unlabelled
+                fits = result not in ("not_supported", "ignored", "outside_range") and at[fk] not in unlabelled
                 row = (pk, at[fk], cls, score, _m(x), _m(y), _m(z), _m(length), _m(width), _m(height), round(math.radians(yaw or 0.0), 5), track,
                        label_at.get(ok, -1), 1 if fits else 0)
                 for col, v in zip(cols, row, strict=True):

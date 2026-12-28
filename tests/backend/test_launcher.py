@@ -1049,6 +1049,16 @@ class NightForm(unittest.TestCase):
         self.assertLessEqual(need, names("scene_facts", "FACTS_"))
         self.assertLessEqual(need, names("overnight", "NIGHT_"))
 
+    def test_the_evaluation_range_of_the_night_is_an_optional_number(self):
+        """Empty: as the evaluator's settings say."""
+        lc = L.Launcher(WS, own_pgid=-1)
+        p = next(x for x in LC.BY_ID["overnight"].params if x.name == "NIGHT_EVAL_RANGE")
+        self.assertEqual((p.kind, p.default, p.advanced), ("int", "", True))
+        self.assertEqual([lc.check_value(p, x) for x in ("", "100")], ["", "100"])
+        for bad in ("0", "1001", "100 m", "1;2", "$(x)", "--store=x"):
+            with self.assertRaises(BadRequest, msg=bad):
+                lc.check_value(p, bad)
+
     def test_the_training_run_id_of_the_night_is_checked(self):
         """It comes from the browser and is written into the results: only a run id as Model Forensic takes it."""
         p = next(x for x in LC.BY_ID["overnight"].params if x.name == "NIGHT_TRAINING_RUN")

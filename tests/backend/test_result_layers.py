@@ -8,6 +8,7 @@ import subprocess
 import sys
 import types
 from pathlib import Path
+from typing import Any
 
 import helpers
 import pytest
@@ -112,6 +113,29 @@ def test_statuses_are_the_stored_rows_at_every_score_limit(env, store):
                 checked += len(want["hit"]) + len(want["missed"]) + len(want["false"])
             assert seen_rows(doc, x["id"], (x["release_score"], x["release_base"])) == stored_rows(store, x["id"], rk, "strict")      # as the player starts
     assert checked > 20
+
+
+def test_what_lies_outside_the_evaluation_range_is_neither_missed_nor_false(tmp_path):
+    root = tmp_path / "store"
+    (tmp_path / "rules.toml").write_text(RULES, encoding="utf-8")
+    cli("build", "--reader", "synthetic", "--data", "basic", "--out", str(root), "--workers", "1")
+    cli("add-run", "--store", str(root), "--data", str(root), "--reader", "synthetic", "--run-name", "a", "--option", "seed=1", "--option", "miss_rate=0.2")
+    cli("match", "--store", str(root), "--rules", str(tmp_path / "rules.toml"), "--workers", "1", "--evaluation-range", "25")
+    e, outside = Env(tmp_path, root), 0
+    try:
+        for rk in recordings(root):
+            listed: Any = e.get("layers", recording_key=rk)
+            (layer,) = [x["id"] for x in listed["layers"]]
+            doc = e.get("recording", recording_key=rk, layers=layer, distance="2")
+            m = json.loads((root / "matches" / layer / "manifest.json").read_text(encoding="utf-8"))
+            far = {o or p for o, p in duckdb.sql(f"SELECT object_key, prediction_key FROM read_parquet('{(root / m['files']['match']['recordings'][rk]['file']).as_posix()}') "
+                                                "WHERE rule_id = 'at30' AND result = 'outside_range'").fetchall()}
+            seen, want = seen_rows(doc, layer, 0.3), stored_rows(root, layer, rk, "at30")
+            assert (seen["missed"], seen["false"], seen["hit"]) == (want["missed"], want["false"], want["hit"]) and far <= seen["unsupported"]
+            outside += len(far)
+    finally:
+        REG.set_registry(e.prev)
+    assert outside > 0
 
 
 def test_a_colour_is_proposed_over_the_whole_store(env):

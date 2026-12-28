@@ -21,7 +21,7 @@ process or writes a file:
   metrics                     runs and match sets of the store, whether the module is there
   metrics/queries             the query files of commands/queries;  POST {name, text, title, purpose, by, overwrite} saves one there
   metrics/box  run_id, recording_key, prediction_key      one predicted box, for the player
-  metrics/match               state of the matching;  POST {match_set_id | run_id} starts it, POST metrics/match/cancel stops it
+  metrics/match               state of the matching;  POST {match_set_id | run_id, evaluation_range?, to_compare?} starts it, POST metrics/match/cancel stops it
   POST metrics/run            {text, runs: [match set, match set?], score, distance, any_class, by, list, label_kind, client} -> {answer, seconds, cached, synthetic}
   POST metrics/columns        {runs, client}: the facts a condition may use (scene | both | label)
   POST metrics/weakspots      {runs: [match set, match set?], kind, top, label_kind, score, distance, client} -> {answer, seconds, cached, synthetic}: the weak spot finder

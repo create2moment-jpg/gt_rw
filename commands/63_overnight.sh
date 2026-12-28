@@ -22,6 +22,8 @@
 #   NIGHT_WORKERS         auto (default) or a number: data loader workers of the evaluator and processes of the facts
 #   NIGHT_PARALLEL        0 (default): facts first, then the GPU. 1: facts run beside the GPU (nice; reads the same disk)
 #   NIGHT_CHUNK_TIMEOUT_S default 7200: a chunk that runs longer is stopped, retried once at the end
+#   NIGHT_EVAL_RANGE      how far away labels and boxes count, in m: 100, or 100 Pedestrian=60. Default: as the evaluator's own settings say.
+#                         For a finished night: set it and start the same night again; only the matching is done again, without the GPU
 #   NIGHT_CAMERAS         cameras the as-built totals count (default fc1; "all" = every camera). The results use the sensor set of each
 #                         model instead: python -m sensor_state sets list / assign
 #   NIGHT_RUN_NAME        name of the run (default night). A second model: a new name, the same NIGHT_STORE

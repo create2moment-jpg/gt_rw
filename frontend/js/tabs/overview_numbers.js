@@ -14,6 +14,7 @@ import { headline, comparisonTable } from './ext/metrics_result.js';
 import { forKind, num, refusal, whyParts, count } from './ext/metrics_logic.js';
 import { fineOf, groupsOf, whyBody } from './ext/metrics_why_logic.js';
 import { theme } from './ext/metrics_charts.js';
+import { followMatch, runningMatch } from './ext/metrics_match.js';
 import { barShare, changeText, clickStep, costScale, costText, mark, messagesOf, noRowsText, summaryText } from './ext/metrics_weak_logic.js';
 import { classCondition, classRows, labelKinds, topWeak } from './overview_logic.js';
 import { openCohorts } from './overview_go.js';
@@ -144,8 +145,25 @@ export function createNumbers(o) {
   /** A refusal of the backend in its own words. @param {HTMLElement} host @param {any} err @param {() => void} again @param {boolean} [whole] */
   function failed(host, err, again, whole = true) {
     const stopped = err && err.code === 'cancelled';
-    const box = note(stopped ? 'Stopped.' : refusal(err, '').message, act('Try again', again));
+    const { message, steps } = refusal(err, '', o.names && o.names.length === 2 ? o.names : undefined);
+    // two models with different evaluation ranges: the way to a comparison is here, not on another page
+    const first = err && err.code === 'ranges_differ' ? steps.filter((s) => s.do === 'match').map((s, i) => act(s.label, () => { match(s.value); }, !i)) : [];
+    const box = note(stopped ? 'Stopped.' : message, ...(first.length ? first : [act('Try again', again)]));
     if (whole) clear(host).append(box); else host.append(box);
+  }
+
+  /** Match one of the two models within the smaller range, for the comparison, then calculate. @param {any} what */
+  async function match(what) {
+    cancel();
+    const my = turn;
+    ctl = new AbortController();
+    try {
+      const end = await followMatch(api, await api.post('metrics/match', what), (job) => { if (my === turn && job.state === 'running') clear(el).append(h('section', { class: 'ov-card ov-wait', role: 'status' }, runningMatch(api, job))); }, ctl.signal);
+      if (my !== turn || !end) return;
+      if (end.state === 'done') run(); else clear(el).append(note(end.message || 'The matching did not finish.', act('Try again', () => { run(); }, true)));
+    } catch (err) {
+      if (my === turn && !isAbortError(err)) failed(el, /** @type {any} */ (err), run);
+    }
   }
 
   /** A link into the metrics view; with a reference, its lists are those of the selected model. @param {string} kind @param {Partial<Parameters<typeof openCohorts>[1]>} to */

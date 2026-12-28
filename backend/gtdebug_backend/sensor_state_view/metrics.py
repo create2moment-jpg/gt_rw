@@ -57,6 +57,27 @@ def _number(doc: dict[str, Any], key: str, lo: float, hi: float) -> float | None
     return float(v)
 
 
+def _range_args(doc: Any) -> list[str]:
+    """An evaluation range {all_m, by_class, grid?} as arguments."""
+    by_class = doc.get("by_class", {}) if isinstance(doc, dict) else None
+    if not isinstance(by_class, dict) or len(by_class) > 200 or not all(0 < len(c.strip()) <= 100 and c.isprintable() for c in by_class):
+        raise BadRequest("evaluation_range: {all_m, by_class} with metres")
+    everything = {"all_m": doc.get("all_m"), **{f"class {c}": v for c, v in by_class.items()}}
+    metres = {k: _number(everything, k, 0.001, 1e6) for k in everything}
+    if None in metres.values():
+        raise BadRequest("evaluation_range: {all_m, by_class} with metres")
+    return [f"--evaluation-range={metres['all_m']!r}", *(f"--evaluation-range={c}={metres[f'class {c}']!r}" for c in by_class), *_grid_args(doc.get("grid"))]
+
+
+def _grid_args(grid: Any) -> list[str]:
+    if grid is None:
+        return []
+    sides = [_number(grid, k, -1e6, 1e6) for k in ("x_min", "x_max", "y_min", "y_max")] if isinstance(grid, dict) else [None]
+    if None in sides:
+        raise BadRequest("evaluation_range.grid: {x_min, x_max, y_min, y_max} with metres")
+    return ["--evaluation-grid", *(repr(v) for v in sides if v is not None), *(["--grid-cuts-boxes"] if grid.get("boxes") is True else [])]
+
+
 class Request:
     """A checked request. ``args`` are its command line arguments (without the text of a complete SELECT, which goes into a file)."""
 
@@ -212,9 +233,16 @@ class Metrics:
 
     # ------------------------------------------------------------------------------------------------ match again
     def match_again(self, doc: dict[str, Any]) -> dict[str, Any]:
-        """Match a run with the four distances. Adds a match set to the store; nothing in it is changed or deleted."""
+        """Match a run with the four distances. Adds a match set to the store; nothing in it is changed or deleted. ``evaluation_range`` (m): noted for
+        the run, and what lies farther away counts nowhere. ``to_compare`` true: the match set once more within ``evaluation_range`` ({all_m, by_class, grid?}, from
+        the refusal ``ranges_differ``), only for the comparison; the run keeps its own range and numbers."""
         root = self._root()
+        if doc.get("to_compare") is True:
+            R.manifest(root, "match", str(doc.get("match_set_id")))
+            args = [*LK.store_args(root), f"--to-compare={doc['match_set_id']}", "--json", *_range_args(doc.get("evaluation_range"))]
+            return self.match.start(args, "", 60.0 * float(value("sensor_state.match_timeout_min")))
         ms, run = doc.get("match_set_id"), doc.get("run_id")
+        metres = _number(doc, "evaluation_range", 1.0, 1000.0)
         if isinstance(ms, str):
             m = R.manifest(root, "match", ms)
             run, version, rules = str(m.get("run_id")), str(m.get("dataset_version")), R.rules_with(m)
@@ -223,7 +251,8 @@ class Metrics:
         else:
             raise BadRequest("match_set_id or run_id is required")
         low = R.lowest_score(R.manifest(root, "run", run))
-        args = [*LK.store_args(root), f"--run={run}", "--json", *([f"--dataset-version={version}"] if version else []), *([f"--path-score-min={low!r}"] if low is not None else [])]
+        args = [*LK.store_args(root), f"--run={run}", "--json", *([f"--dataset-version={version}"] if version else []), *([f"--path-score-min={low!r}"] if low is not None else []),
+                *([f"--evaluation-range={metres!r}"] if metres is not None else [])]
         return self.match.start(args, rules, 60.0 * float(value("sensor_state.match_timeout_min")))
 
 

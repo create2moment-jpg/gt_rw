@@ -32,6 +32,12 @@ class TooSlow(StoreError):
     code = "timeout"
 
 
+class RangesDiffer(StoreError):
+    """Two runs were matched within different evaluation ranges. ``details``: as the module gives them (``range``, ``range_text``, ``ranges``, ``match``)."""
+    status = 409
+    code = "ranges_differ"
+
+
 class AnswerCache:
     """The last ``KEEP`` answers (small JSON documents), registered with the memory budget of the workbench."""
 
@@ -168,6 +174,8 @@ def parse(code: int, out: bytes, err: bytes) -> Any:
     lines = [x for x in err.decode("utf-8", "replace").splitlines() if x.strip()]
     said = [str(p.get("text", "")) for p in envelope.get("problems") or [] if isinstance(p, dict)] if envelope else [x[7:] for x in lines if x.startswith("error: ")]
     msg = " ".join(x for x in said if x)
+    if envelope and any(isinstance(p, dict) and p.get("code") == "RANGES_DIFFER" for p in envelope.get("problems") or []):
+        raise RangesDiffer(msg, envelope["result"])
     if msg and code == 2:
         raise BadRequest(msg)
     raise StoreError(msg or f"The sensor_state module stopped with an error (code {code}): {(lines or ['no message'])[-1][:300]}")

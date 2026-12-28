@@ -4,6 +4,8 @@ Test switches (environment): FAKE_STATE (marker folder), FAKE_CRASH / FAKE_DROP 
 FAKE_FOREIGN (add a frame of a recording nobody asked for),
 FAKE_TWICE (hash prefix: its frames also come from a second recording, as another task of the config would give them),
 FAKE_LATE (hash prefix: exit 1 after the folder is written), FAKE_MISSING_KEYS (that many weights are not in the checkpoint),
+FAKE_RANGE (the lines of map_detection_ranges in the resolved settings; empty = it has none),
+FAKE_GRID (x_min x_max y_min y_max of the box label loader in them; empty = it has none),
 FAKE_TAIL (hash prefixes that lose their last 2 frames when batch > 1), FAKE_SHORT (the same, whatever the batch)."""
 
 from __future__ import annotations
@@ -21,7 +23,13 @@ def main() -> int:
     ov = argv[argv.index("--overrides") + 1:]
     kv = dict(x.split("=", 1) for x in ov)
     Path("outputs").mkdir(exist_ok=True)
-    Path("outputs/composed_config.yaml").write_text("runtime_environment: LOCAL\nbev_layout:\n  x_min: -32.0\n  x_max: 96.0\n", encoding="utf-8")
+    ranges = os.environ.get("FAKE_RANGE", "PassengerCar=500,Pedestrian=500")  # far: by default every label counts
+    grid = os.environ.get("FAKE_GRID", "-500 500 -500 500").split()
+    loader = ("loomy_data_config:\n  task_stream_configs:\n    sparse_detection:\n    - batch_key: boxes\n      data_loader_config:\n        bev_layout:\n"
+              + "".join(f"          {k}: {v}\n" for k, v in zip(("x_min", "x_max", "y_min", "y_max"), grid, strict=True)) + "        max_box_count: 250\n") if grid else ""
+    Path("outputs/composed_config.yaml").write_text(loader + "runtime_environment: LOCAL\nbev_layout:\n  x_min: -32.0\n  x_max: 96.0\n" + (
+        "task_configs:\n  sparse_detection:\n    metric_configs:\n      detection_kpis:\n        map_detection_ranges:\n"
+        + "".join(f"          {x.replace('=', ': ')}\n" for x in ranges.split(",")) if ranges else ""), encoding="utf-8")
     Path("argv.json").write_text(json.dumps(argv), encoding="utf-8")
     hashes = re.findall(r'"([0-9a-f]{64})"', kv["loomy_data_config.recordings"])
     state = Path(os.environ.get("FAKE_STATE", ".")) / "marks"

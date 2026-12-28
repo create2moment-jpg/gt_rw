@@ -195,6 +195,24 @@ export async function register(base) {
       expect([tabs.cohorts.metrics.a, tabs.cohorts.metrics.b, tabs.cohorts.metrics.run, tabs.cohorts.metrics.why].join()).toBe('ref,sel,b,nothing');
       view.unmount();
     });
+    it('two models with different ranges: no numbers, and one button matches the one that needs it, then calculates', async () => {
+      let matched = false;
+      const range = { all_m: 40, by_class: {} };
+      const { view, posts } = await make(async (path) => {
+        if (path === 'metrics/match') { matched = true; return { state: 'done', match_set_id: 'm3' }; }
+        if (path === 'metrics/run' && !matched) throw Object.assign(new Error('long'), { code: 'ranges_differ', details: { range, range_text: '40 m', ranges: ['100 m', '40 m'], match: [{ index: 0, match_set_id: 'ref' }] } });
+        return served(path);
+      }, 'ref');
+      expect(view.el.textContent).toContain('Ref: 100 m, Sel: 40 m');
+      expect(view.el.textContent.includes('of_selected')).toBe(false);
+      const button = view.el.querySelector('button');
+      expect(button.textContent).toBe('Match Ref within 40 m');
+      button.click();
+      await tick(); await tick();
+      expect((posts.find((p) => p[0] === 'metrics/match') || [])[1]).toEqual({ match_set_id: 'ref', to_compare: true, evaluation_range: range });
+      expect(view.el.textContent).toContain('of_selected');
+      view.unmount();
+    });
     it('the reasons are asked as the metrics view asks them, and say "Calculating" until they are there', async () => {
       /** @type {(v: any) => void} */ let done = () => {};
       const { view, posts } = await make((path) => (path === 'metrics/why' ? new Promise((r) => { done = r; }) : served(path)), null);

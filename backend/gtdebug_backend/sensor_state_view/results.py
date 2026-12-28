@@ -38,7 +38,12 @@ def _entries(root: Path, kind: str, catalog: list[dict[str, Any]] | None = None)
     of a results folder are entries of the store it is linked to."""
     if kind == "dataset" and catalog is None:
         root = LK.facts_root(root)
-    return [e for e in (_catalog(root) if catalog is None else catalog) if e.get("kind") == kind]
+    found = [e for e in (_catalog(root) if catalog is None else catalog) if e.get("kind") == kind]
+    if kind not in _FOLDERS:
+        return found
+    newest = {e["id"]: e for e in found}     # a unit that was entered again counts once, at its newest entry, as in the module
+    # a match set made only to compare two runs (``to_compare``) never stands for its run: the module finds it by itself when it compares
+    return [e for e in found if newest[e["id"]] is e and not (kind == "match" and e.get("to_compare"))]
 
 
 _FOLDERS = {"run": "runs", "match": "matches", "dataset": "datasets"}

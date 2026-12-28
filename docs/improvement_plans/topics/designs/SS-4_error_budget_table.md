@@ -39,7 +39,8 @@ Free = no hit at the score limit. Limits from `why_config.py`: 4 m (`place_m`), 
 ## What is honest at which size
 - **"The interval excludes zero" is no test:** a repair can almost only help. Replace this rule in `error_budget.md`.
 - Use `top2_share`: share of 2000 draws of sequences (same draws for all rows) in which the row is among the two largest. 95 % or more = "clear", else "not separated".
-- Below 20 sequences: counts only. So the local sample shows counts only.
+- Only `model` rows are ranked: the table chooses a training. A `ruler` row has a gain but no share; if it is larger than the second model row, the text says "correct the measurement first".
+- Below 20 sequences: counts only, already in the core (no rate leaves it). So the local sample shows counts only.
 - Choose from whole-run rows. Class x band (about 100 cells) shows **where**, never the winner.
 - The interval covers other sequences, not another training seed.
 
@@ -56,6 +57,7 @@ Options as in `why`; one run; writes nothing into a store. Rows of the result (`
 | `hits_added`, `false_removed`, `labels_left`, `shared`, `sequences` | count | |
 | `recall`, `precision`, `f1` and `d_...` of each | 0-1 | after the repair, and the change |
 | `d_f1_low`, `d_f1_high`, `top2_share` | 0-1 | empty below 20 sequences; share only for the whole run |
+| `untouched_false` | count | row `rest` only: false boxes that no repair touches |
 | `d_ap`, `reason` | 0-1, text | slice 2; why a value is empty |
 
 Exit 2: two runs, score below the stored one, no rule with this distance, selection on facts only labels have. Self-check: `today` must equal `metrics`, else exit 1 `BUDGET_MISMATCH` and no table.

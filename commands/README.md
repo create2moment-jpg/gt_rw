@@ -301,7 +301,7 @@ Settings (all `NIGHT_*`, in `env.local.sh`; `NIGHT_DATA` and `NIGHT_STORE` have 
 `NIGHT_DATASET_NAME`, `NIGHT_DATASET_VERSION` (a number, default 14), `NIGHT_SPLIT`, `NIGHT_BATCH` (default 8), `NIGHT_CHUNK` (25, rounded to a
 multiple of the batch), `NIGHT_WORKERS`, `NIGHT_PARALLEL` (0: facts first; 1: facts beside the GPU), `NIGHT_CHUNK_TIMEOUT_S`,
 `NIGHT_RUN_NAME`, `NIGHT_BASE` (a store with finished scene facts of the same dataset version, only read; `NIGHT_STORE` is then the results folder of this one model), `NIGHT_TRAINING_RUN` (the training run id of `NIGHT_CHECKPOINT`,
-noted with the results; downloads nothing). Runs detached over SSH like the other long commands (`GTWB_DETACH`).
+noted with the results; downloads nothing), `NIGHT_EVAL_RANGE` (metres, or `"100 Pedestrian=60"`; empty: read from the evaluator's settings; labels and boxes beyond it count nowhere). Runs detached over SSH like the other long commands (`GTWB_DETACH`).
 
 ## A model run in a folder of its own (65_take_run.sh)
 

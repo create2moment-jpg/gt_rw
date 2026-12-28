@@ -468,6 +468,9 @@ CATALOG: tuple[Command, ...] = (
              Param("NIGHT_DATASET_NAME", "Dataset name", "name", "dyo_ground_truth",
                    help="as in the dataset folder: <name>_<split>_v<version>, e.g. release_multitask"),
              Param("NIGHT_DATASET_VERSION", "Dataset version (a number)", "int", "14"),
+             Param("NIGHT_EVAL_RANGE", "Evaluation range (m)", "int", "", advanced=True, min_value=1, max_value=1000,
+                   help="how far away labels and boxes count. Empty = as the evaluator's own settings say (the check and the log show it). Only when it is unknown: fill it in; "
+                        "on a finished night, starting again then only matches again, without the GPU"),
              Param("NIGHT_PARALLEL", "Facts beside the GPU run", "bool", "0", advanced=True,
                    help="off (default): facts first, then the GPU. On: both at once (more CPU and disk load)"),
              Param("NIGHT_RUN_NAME", "Run name", "name", "night", advanced=True), _P_PY, _P_HB),

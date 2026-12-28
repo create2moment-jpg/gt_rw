@@ -398,6 +398,69 @@ def test_match_again_keeps_the_rules_and_adds_the_missing_distances(env):
             env.post("match", **bad)
 
 
+def test_match_again_takes_an_evaluation_range(env, monkeypatch):
+    seen: list[list[str]] = []
+    monkeypatch.setattr(M.MatchJob, "start", lambda self, args, rules, limit: seen.append(list(args)) or {"state": "running"})
+    env.post("match", match_set_id="m1", evaluation_range=80)
+    env.post("match", match_set_id="m1")
+    assert "--evaluation-range=80.0" in seen[0] and not [a for a in seen[1] if "evaluation-range" in a]
+    for bad in (0, -1, 1001, "80", "80 --store=x", True, [80], float("nan")):
+        with pytest.raises(StoreError):
+            env.post("match", match_set_id="m1", evaluation_range=bad)
+    assert len(seen) == 2
+
+
+def test_match_again_only_to_compare_carries_the_ranges_per_class_and_nothing_else(env, monkeypatch):
+    seen: list[tuple[list[str], str]] = []
+    monkeypatch.setattr(M.MatchJob, "start", lambda self, args, rules, limit: seen.append((list(args), rules)) or {"state": "running"})
+    env.post("match", match_set_id="m1", to_compare=True, evaluation_range={"all_m": 40, "by_class": {"Pedestrian": 25.5}})
+    args, rules = seen[0]
+    assert rules == "" and args[-4:] == ["--to-compare=m1", "--json", "--evaluation-range=40.0", "--evaluation-range=Pedestrian=25.5"]
+    for bad in (None, 40, {}, {"all_m": 0}, {"all_m": 40, "by_class": []}, {"all_m": 40, "by_class": {"A": "x"}}, {"all_m": 40, "by_class": {"a\nb": 5}}, {"all_m": True}):
+        with pytest.raises(StoreError):
+            env.post("match", match_set_id="m1", to_compare=True, evaluation_range=bad)
+    for ident in ("nope", "../m1", None):
+        with pytest.raises(StoreError):
+            env.post("match", match_set_id=ident, to_compare=True, evaluation_range={"all_m": 40})
+    assert len(seen) == 1
+
+
+def test_a_refused_comparison_keeps_what_to_match_first():
+    details = {"range": {"all_m": 40.0, "by_class": {}}, "range_text": "40 m", "ranges": ["100 m", "40 m"], "match": [{"index": 0, "match_set_id": "m1", "command": "match ..."}]}
+    doc = {"exit_code": 2, "result": details, "problems": [{"code": "RANGES_DIFFER", "where": "", "text": "different evaluation ranges"}]}
+    with pytest.raises(RUN.RangesDiffer) as e:
+        RUN.parse(2, json.dumps(doc).encode(), b"")
+    assert (e.value.status, e.value.code, e.value.details) == (409, "ranges_differ", details)
+
+
+def test_match_again_to_compare_carries_the_grid(env, monkeypatch):
+    seen: list[list[str]] = []
+    monkeypatch.setattr(M.MatchJob, "start", lambda self, args, *a: seen.append(list(args)) or {"state": "running"})
+    grid = {"x_min": -96, "x_max": 192.0, "y_min": -48.125, "y_max": 48}
+    env.post("match", match_set_id="m1", to_compare=True, evaluation_range={"all_m": 100, "by_class": {}, "grid": {**grid, "boxes": True}})
+    assert seen[0][-6:] == ["--evaluation-grid", "-96.0", "192.0", "-48.125", "48.0", "--grid-cuts-boxes"]
+    env.post("match", match_set_id="m1", to_compare=True, evaluation_range={"all_m": 100, "by_class": {}, "grid": grid})
+    assert "--grid-cuts-boxes" not in seen[1]
+    for bad in (5, {"x_min": 1}, {**grid, "y_max": "--run=x"}):
+        with pytest.raises(StoreError):
+            env.post("match", match_set_id="m1", to_compare=True, evaluation_range={"all_m": 100, "grid": bad})
+
+
+def test_a_match_set_made_only_to_compare_is_not_offered(env):
+    entry = {"kind": "match", "id": "m3", "run_id": "r1", "manifest": "matches/m1/manifest.json", "to_compare": True}
+    before = [m["match_set_id"] for m in env.get()["match_sets"]]
+    (env.store / "catalog" / "98.json").write_text(json.dumps(entry))
+    assert [m["match_set_id"] for m in env.get()["match_sets"]] == before
+    (env.store / "catalog" / "99.json").write_text(json.dumps({k: v for k, v in entry.items() if k != "to_compare"}))
+    assert env.get()["match_sets"][0]["match_set_id"] == "m3", "its range was set for the run: now it stands for it"
+
+
+def test_a_match_set_that_was_entered_again_is_listed_once_and_as_the_newest(env):
+    first = env.store / "catalog" / "02.json"
+    (env.store / "catalog" / "99.json").write_text(first.read_text())
+    assert [e["id"] for e in R._entries(env.store, "match")] == ["m2", "m1"]
+
+
 def test_a_box_of_a_run_is_read_from_the_store_only(env):
     duckdb = pytest.importorskip("duckdb")
     con = duckdb.connect(":memory:")

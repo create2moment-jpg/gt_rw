@@ -20,6 +20,7 @@ import { resultCards, selectCard } from './metrics_result.js';
 import { ResultList } from './metrics_list.js';
 import { fineOf, whyBody } from './metrics_why_logic.js';
 import { injectMetricsStyles } from './metrics_style.js';
+import { followMatch, runningMatch } from './metrics_match.js';
 import { createReportButton } from './metrics_report.js';
 import { createWeakPanel } from './metrics_weak.js';
 import { CatalogueApi } from './result_layers_picker.js';
@@ -100,13 +101,13 @@ export function createMetricsView(host, ctx) {
     if (!ids.includes(st.b) || st.b === st.a) st.b = '';
     if (kinds.length > 1 ? !kinds.includes(st.kind) : st.kind) st.kind = kinds.length > 1 ? kinds[0] : '';
     sql.value = st.text;
-    clear(queryBox).append(h('section', { class: 'mx-card' }, purpose, sql, values, h('div', { style: 'height:8px' }), bar, saveHost, knobs), progress, jobHost, result);
+    clear(queryBox).append(h('section', { class: 'mx-card' }, purpose, sql, values, h('div', { style: 'height:8px' }), bar, saveHost, knobs), progress, result);
     if (weak) weak.unmount();
-    weak = createWeakPanel({ api, st, setField: () => setField(() => { if (weak) weak.load(); }), sets: () => have.match_sets, life: life.signal, me: `${me}_weak`, kindField, openPlayer: open, restart: start,
+    weak = createWeakPanel({ api, st, setField: () => setField(() => { if (weak) weak.load(); }), sets: () => have.match_sets, life: life.signal, me: `${me}_weak`, kindField, openPlayer: open, restart: start, match,
       openQuery: ({ text, list: what, run: of }) => { st.mode = 'query'; st.list = what; st.why = ''; st.run = of; toList = true; drawMode(); setText(text); } });
     if (report) report.unmount();
     report = createReportButton({ api, st, sets: () => have.match_sets, me: `${me}_report` });
-    clear(main).append(modes, queryBox, weak.el);
+    clear(main).append(modes, jobHost, queryBox, weak.el);
     clear(host).append(h('div', { class: 'mx' }, side, main));
     drawSide();
     drawPurpose();
@@ -309,23 +310,16 @@ export function createMetricsView(host, ctx) {
   }
 
   // ------------------------------------------------------------------ match again
-  /** @param {{match_set_id?: string, run_id?: string}} what */
+  /** @param {{match_set_id?: string, run_id?: string, evaluation_range?: any, to_compare?: boolean}} what */
   async function match(what) {
     try { follow(await api.post('metrics/match', what)); } catch (err) { toast(refusal(/** @type {any} */ (err), '').message, 'error'); }
   }
 
   /** Follow a matching until it ends; then its match set replaces the one of the same run. @param {any} first */
   async function follow(first) {
-    job = first;
-    drawJob();
-    while (job.state === 'running') {
-      await new Promise((r) => setTimeout(r, 700));
-      if (life.signal.aborted) return;
-      try { job = await api.get('metrics/match', undefined, life.signal); } catch (err) { if (isAbortError(err)) return; continue; }
-      drawJob();
-    }
-    if (job.state !== 'done') return;
-    toast(job.note ? `Matched, with a note: ${job.note}` : 'Matched. The metrics use the new match set.', job.note ? 'warn' : 'info');
+    const end = await followMatch(api, first, (j) => { job = j; drawJob(); }, life.signal);
+    if (!end || end.state !== 'done') return;
+    toast(job.note ? `Matched, with a note: ${job.note}` : 'Matched. The numbers are calculated again.', job.note ? 'warn' : 'info');
     const old = have ? have.match_sets : [], next = await api.get('metrics', undefined, life.signal).catch(() => null);
     const made = next && next.match_sets.find((/** @type {any} */ m) => m.match_set_id === job.match_set_id);
     if (made) for (const k of /** @type {const} */ (['a', 'b'])) if ((old.find((/** @type {any} */ m) => m.match_set_id === st[k]) || {}).run_id === made.run_id) st[k] = made.match_set_id;
@@ -338,9 +332,8 @@ export function createMetricsView(host, ctx) {
     clear(jobHost);
     if (!job || job.state === 'done' || job.state === 'idle') return;
     const running = job.state === 'running';
-    jobHost.append(h('section', { class: 'mx-card mx-job', role: 'status' }, h('span', null, running ? `Matching with 0.5, 1, 2 and 4 m … ${Math.round(job.seconds || 0)} s` : job.message), h('span', { class: 'spacer' }),
-      running ? h('button', { class: 'btn btn-sm', type: 'button', onclick: () => api.post('metrics/match/cancel', {}).catch(() => {}) }, 'Stop')
-        : h('button', { class: 'btn btn-sm', type: 'button', onclick: () => { job = null; drawJob(); } }, 'Close')));
+    jobHost.append(h('section', { class: 'mx-card mx-job', role: 'status' }, ...(running ? runningMatch(api, job) : [h('span', null, job.message), h('span', { class: 'spacer' }),
+      h('button', { class: 'btn btn-sm', type: 'button', onclick: () => { job = null; drawJob(); } }, 'Close')])));
   }
 
   // ------------------------------------------------------------------ to the player
@@ -528,6 +521,7 @@ export function createMetricsView(host, ctx) {
     const cards = resultCards({ who: chosen.map((m) => m.who || ''), names: chosen.map((m) => m.label || ''), doc, synthetic: last ? last.out.synthetic : [], kind: kind(), by: st.by, list: st.list, why: st.why, run: st.run, fine: same ? fineDoc() : null, act: {
       list: (k, why, of) => { if (of && of !== st.run) { st.run = of; list.renew(); } list.show(k, why); toList = true; drawResult(); reveal(); },
       distance: setDistance, near: () => setText(andText(st.text, 'distance_m < 40')), by: (v) => { st.by = v; run(); }, text: setText, match: () => match({ match_set_id: st.a }), open,
+      range: (metres, i) => match({ match_set_id: i ? st.b : st.a, ...(metres === null ? {} : { evaluation_range: metres }) }),
     } });
     if (!doc.partial && cards.length > 1) cards.splice(doc.comparison ? 2 : cards.length - 1, 0, list.card(doc));
     result.append(...cards);

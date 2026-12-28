@@ -31,6 +31,9 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I leaves the folder of the script out
+import eval_range  # pyrefly: ignore[missing-import]
+
 WS = Path(__file__).resolve().parents[2]
 SS_SRC = WS / "modules" / "sensor_state" / "src"
 LOOMY_SRC = WS / "modules" / "sensor_state_loomy" / "src"
@@ -70,6 +73,7 @@ class Settings:
     chunk_timeout_s: int = 7200
     score_min: float = 0.05
     max_boxes: int = 224
+    eval_range: list[str] = field(default_factory=list)  # how far the model is judged, by hand; empty = as the evaluator's settings say
     short_pct: float = 2.0  # a recording with more labelled frames missing than this (or any at its end) is caught up with batch 1
     environment: str = "AZURE"
     runtime: str = "LOCAL"
@@ -127,6 +131,10 @@ def settings_from_env(rehearse: bool) -> Settings:
     s.parallel = _env("NIGHT_PARALLEL", "0") in ("1", "yes", "on")
     s.chunk_timeout_s = _int("NIGHT_CHUNK_TIMEOUT_S", s.chunk_timeout_s)
     s.max_boxes = _int("NIGHT_MAX_BOXES", s.max_boxes)
+    try:
+        s.eval_range = eval_range.by_hand(_env("NIGHT_EVAL_RANGE"))
+    except ValueError as exc:
+        raise SystemExit(f"NIGHT_EVAL_RANGE: {exc}") from None
     try:
         s.score_min = float(_env("NIGHT_SCORE_MIN", str(s.score_min)))
     except ValueError:
@@ -967,6 +975,7 @@ def run_check(n: Night) -> tuple[list[str], list[str]]:
         bad.append("no GPU visible to the model python" if "torch" in text and "False" in text else text)
     for label, path in (("store", s.store), ("work folder", s.work)):
         n.say(f"check free disk at the {label}: {free_gb(path):.0f} GB")
+    check_range(n)
     hashes: list[str] = []
     if s.data and Path(s.data).is_dir():
         hashes, why = doctor_keys(s, n)
@@ -1156,6 +1165,110 @@ def checkpoint_note(s: Any, mdl: dict[str, Any]) -> str:
     return f"checkpoint {base}" if base else ""
 
 
+def judged_range(n: Night, mdl: dict[str, Any], cids: Sequence[str]) -> tuple[list[str], str]:
+    """(values for ``--evaluation-range``, where they are from) for a model; ([], why) = not known. By hand (NIGHT_EVAL_RANGE) goes before the settings
+    the evaluator resolved for these chunks."""
+    return (n.s.eval_range, "set by hand") if n.s.eval_range else evaluator_range(n, cids)
+
+
+def evaluator_range(n: Night, cids: Sequence[str]) -> tuple[list[str], str]:
+    """All chunks are read: they are one model, so two different ranges are "not known", never a silent choice."""
+    why, found = "no evaluator ran for it in this work folder", {}
+    for cid in cids:
+        options, reason = eval_range.from_config(n.work / "chunks" / cid / "outputs" / "composed_config.yaml")
+        why = reason or why
+        if options:
+            found[cid] = options
+    different = eval_range.distinct(found.values())
+    if len(different) > 1:
+        first = [next(c for c, o in found.items() if o == d) for d in different]
+        return [], f"its chunks were evaluated with different ranges: {' and '.join(f'{eval_range.words(found[c])} ({c})' for c in first)}"
+    return (different[0], "from the settings of the evaluator") if different else ([], why)
+
+
+def evaluator_grid(n: Night, cids: Sequence[str]) -> tuple[list[str], str]:
+    """(values for ``--evaluation-grid``, "") from the settings the evaluator resolved for these chunks, or ([], why it is not known)."""
+    read = {cid: eval_range.grid_from_config(n.work / "chunks" / cid / "outputs" / "composed_config.yaml") for cid in cids}
+    grids = {tuple(g): cid for cid, (g, _) in reversed(read.items()) if g}
+    if len(grids) > 1:
+        return [], f"its chunks were evaluated with different grids: {' and '.join(f'{chr(32).join(g)} ({c})' for g, c in sorted(grids.items(), key=lambda x: x[1]))}"
+    return (list(next(iter(grids))), "") if grids else ([], next((why for _, why in read.values()), "no evaluator ran for it in this work folder"))
+
+
+def grid_of_model(n: Night, mdl: dict[str, Any], judged: Sequence[str]) -> list[str]:
+    """The grid to give with the matching: the evaluator's, when the store has none for the model. A grid alone is refused, so without a range there is none."""
+    known = eval_range.in_store(Path(n.s.store), mdl["run_id"])
+    return evaluator_grid(n, chunks_of(n, mdl))[0] if not known.grid and (judged or known.was_set or len(known.imported) == 1) else []
+
+
+def chunks_of(n: Night, mdl: dict[str, Any]) -> list[str]:
+    return sorted(c for c, v in n.state["chunks"].items() if v.get("model") == mdl.get("name"))
+
+
+def range_args(options: Sequence[str], grid: Sequence[str] = ()) -> list[str]:
+    return [*(x for o in options for x in ("--evaluation-range", o)), *(["--evaluation-grid", *grid] if grid else [])]
+
+
+def range_of_model(n: Night, mdl: dict[str, Any]) -> tuple[list[str], str]:
+    """As ``judged_range``, for the matching. ([], source): the store knows one already, and the module decides. A range somebody set for this model, also before
+    the night went on, stays: only NIGHT_EVAL_RANGE replaces it."""
+    if n.s.eval_range:
+        return judged_range(n, mdl, [])
+    known = eval_range.in_store(Path(n.s.store), mdl["run_id"])
+    imported = known.imported
+    if known.was_set:
+        return [], "as noted for the run"
+    own, source = evaluator_range(n, chunks_of(n, mdl))
+    if len(imported) > 1:
+        return [], f"its parts were imported with different ranges: {' and '.join(map(eval_range.words, imported))}"
+    if imported:
+        return [], source if own and not eval_range.differ(own, imported[0]) else "as imported with its boxes"
+    return own, source
+
+
+def say_range(n: Night, mdl: dict[str, Any], result: dict[str, Any], source: str) -> str:
+    """Tell which evaluation range the numbers of a model follow, and warn when there is none. Returns the words for the summary."""
+    doc = result.get("evaluation_range")
+    if not isinstance(doc, dict):
+        n.say(f"{mdl['run_name']}: evaluation range unknown ({source}): labels far away count as missed. Fill in 'Evaluation range (m)' (NIGHT_EVAL_RANGE) and start the "
+              "same night again: finished chunks are not repeated, only the matching is done again, without the GPU", warn=True)
+        return "unknown"
+    options, grid = eval_range.from_doc(doc), eval_range.grid_of_doc(doc)
+    text = eval_range.words(options) + eval_range.grid_words(grid, options)
+    n.say(f"{mdl['run_name']}: judged within {text} of the car ({source}); what lies outside counts nowhere")
+    if not grid:
+        why = evaluator_grid(n, chunks_of(n, mdl))[1]
+        n.say(f"{mdl['run_name']}: grid not known ({why}): labels far to the side count as missed when the model's project does not load them. Set it without the GPU: "
+              f"`python -m sensor_state match --store {n.s.store} --run {mdl['run_id']} --evaluation-grid X_MIN X_MAX Y_MIN Y_MAX`", warn=True)
+        text += ", grid not known"
+    own = evaluator_range(n, chunks_of(n, mdl))[0] if n.s.eval_range else []  # the form remembers the field: a number left from another model must be seen
+    if own and eval_range.differ(own, n.s.eval_range):
+        fix = (f"fill {own[0]} into 'Evaluation range (m)' (NIGHT_EVAL_RANGE)" if len(own) == 1 else
+               f"set NIGHT_EVAL_RANGE=\"{' '.join(own)}\" in env.local.sh, with the form field empty,")
+        n.say(f"{mdl['run_name']}: the evaluator itself uses {eval_range.words(own)}, not the {eval_range.words(n.s.eval_range)} set by hand. If that is not wanted, "
+              f"{fix} and start the same night again (no GPU)", warn=True)
+    return f"{text}, {source}"
+
+
+def check_range(n: Night) -> None:
+    """The line of the check about the evaluation range: by hand, from an evaluation that is there (the rehearsal), or not known yet."""
+    s = n.s
+    rehearsal = Path(s.measured or s.work.removesuffix("_rehearsal") + "_rehearsal")
+    seen = next((p for w in (n.work, rehearsal) for p in sorted(w.glob("chunks/*/outputs/composed_config.yaml"))), None)
+    found, why = eval_range.from_config(seen) if seen else ([], "")
+    grid, no_grid = eval_range.grid_from_config(seen) if seen else ([], "")
+    beside = lambda options: eval_range.grid_words(grid, options) + (f"; grid not known ({no_grid})" if no_grid else "")  # noqa: E731
+    if s.eval_range:
+        n.say(f"check evaluation range: {eval_range.words(s.eval_range)}{beside(s.eval_range)}, set by hand"
+              + (f"; note: the evaluator itself uses {eval_range.words(found)}" if found and eval_range.differ(found, s.eval_range) else ""))
+    elif found:
+        n.say(f"check evaluation range: {eval_range.words(found)}{beside(found)}, from the settings of the evaluator", warn=bool(no_grid))
+    elif seen:
+        n.say(f"check evaluation range: unknown ({why}), labels far away would count as missed. Fill in 'Evaluation range (m)' (NIGHT_EVAL_RANGE)", warn=True)
+    else:
+        n.say("check evaluation range: it is read from the evaluator's settings when the first recordings are done (the rehearsal shows it)")
+
+
 def ingest_chunk(n: Night, mdl: dict[str, Any], cid: str, ckpt_sha: str, hashes: list[str], tag: str = "") -> bool:
     s = n.s
     dump = n.work / "chunks" / cid / "dump"
@@ -1168,6 +1281,8 @@ def ingest_chunk(n: Night, mdl: dict[str, Any], cid: str, ckpt_sha: str, hashes:
     note = checkpoint_note(s, mdl)
     if note:
         args += ["--change-note", note]
+    judged = judged_range(n, mdl, [cid])[0]
+    args += range_args(judged, evaluator_grid(n, [cid])[0] if judged else [])
     rc, doc = n.ss(f"addrun_{cid}{tag}", args)
     if doc is None or rc not in (0, 1):
         n.say(f"add-run of {cid} failed (exit {rc}); see logs/addrun_{cid}.log", warn=True)
@@ -1185,12 +1300,15 @@ def finish_model(n: Night, mdl: dict[str, Any], multi: bool) -> dict[str, Any]:
         n.say(f"{mdl['run_name']}: no predictions were imported: no matching, export has facts only", warn=True)
         return info
     args = ["match", "--store", s.store, "--run", mdl["run_id"], "--workers", facts_workers(s) if s.workers == "auto" else s.workers]
+    judged, source = range_of_model(n, mdl)
+    args += range_args(judged, grid_of_model(n, mdl, judged))
     rc, doc = n.ss(f"match_{mdl['run_name']}", args)
     if doc is None or rc > 1:
         n.say(f"match of {mdl['run_name']} failed (exit {rc}); see logs", warn=True)
         info["match"] = "failed"
         return info
     r = doc.get("result", {})
+    info["evaluation_range"] = say_range(n, mdl, r, source)
     if r.get("status") == "nothing_to_do":  # a resume, or a model whose results were all kept: the match set is there, no counts are given
         info["match"] = "was already done"
         n.say(f"{mdl['run_name']}: matching was already done")
