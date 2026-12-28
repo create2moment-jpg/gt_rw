@@ -1,6 +1,6 @@
 # Handover: sensor state and model evaluation, continued on the target machine
 
-For Copilot (or any assistant) and the owner. State of 2026-12-28, version v5.334. Rules: `AGENTS.md` section 5. This file says where we are and what is next;
+For Copilot (or any assistant) and the owner. State of 2026-12-28, version v5.340. Rules: `AGENTS.md` section 5. This file says where we are and what is next;
 update "State" and "Log" after every finished step.
 
 ## Goal
@@ -16,8 +16,17 @@ The scene facts are built once and only read. Every model has its own results fo
 | Scene facts of the owner | first build 324 of 340; 16 failed on a shared label id, fixed in 7f87487. Whether "Build again" fixed them was not reported |
 | Two models in separate results folders side by side in the GUI | not built (T3) |
 
+## Order of work, now
+1. Card **C1** (facts about the GT model) and card **C7** (unit test): need no night, can start today.
+2. **T1 rehearsal**, then card C6.
+3. Wait for SS-1 (evaluation range) on main, then **T2 the night**. The end of the rehearsal log must then say "judged within ... m".
+4. Cards C3, C4, C2, C9, C10; then the owner and Claude choose at most two improvements from the table of C4. C5 and C8 need one more night each.
+AEB reports: do not use them for decisions until the corrected verdicts are on main (they mark old reports as "judged by the old rule").
+
+How to use a card: open it in `docs/improvement_plans/cards/`, copy the text block at its end into the chat as it is, one block at a time. The assistant stops and asks instead of guessing.
+
 ## First hour on the target
-1. Update in the GUI, restart; the version top left is v5.334 or newer.
+1. Update in the GUI, restart; the version top left is v5.340 or newer.
 2. For commits, once per clone: `uv sync` (needs the owner's OK), then `git config core.hooksPath tools/git-hooks`. It is not set by a clone, and without it nothing checks a commit.
    Commit with the environment active (`. .venv/bin/activate`), because the hook calls `python`.
 3. Settings > Paths & variables: Model project > Use suggested; every row green.
@@ -34,7 +43,7 @@ The scene facts are built once and only read. Every model has its own results fo
 | T4 | Module tests faster: `tests/test_results_folder.py` builds the same store several times; the copied suite needs 928 s of 900 s on Windows | Copilot | same assertions, limit unchanged |
 | T5 | Lidar model on the same release data: its configs read `label_dyo_ground_truth`, the release data is labelled `label_dyo` | stronger model for the design | both models are matched to the same labels, and the report says which |
 
-After T1 and T2: the measurement cards C1 to C6 in `docs/improvement_plans/cards/README.md` (C1 and C2 can run earlier). Whole plan: `docs/improvement_plans/README.md`.
+The measurement cards C1 to C10: `docs/improvement_plans/cards/README.md`. Whole plan: `docs/improvement_plans/README.md`.
 **Until SS-1 (`docs/improvement_plans/topics/sensor_state.md`) is done, recall and AP of the workbench are not comparable with the project's:** labels beyond the evaluation range count as missed.
 
 ## Do not change without a review by a person or a stronger model
@@ -50,3 +59,4 @@ First prompt: "Read AGENTS.md and worklog/HANDOVER_TARGET.md. Task T1. Here is t
 
 ## Log
 - 2026-12-28: written; improvement plan and cards C1-C6 added.
+- 2026-12-28: literature verdict, cards C1-C10 with prompts, order of work.
