@@ -134,6 +134,7 @@ below).
 | S3.1-S3.5 | Questions and answers: question files, SQL subset, measures with bootstrap, the 10 starter questions, error budget | Opus + Copilot |
 | S4.1-S4.3 | Hosts: gt_rw plug-in tab (separate process), Model Forensic, Databricks views | Copilot + review |
 | S5 | Take over gt_rw `evidence/` with a parity test | Copilot + review |
+| R0-R9 | Radar quality features: see **W47-R** at the end of this item | owner, Opus, Copilot |
 
 **Open points left by part 1b:** mirror reading tested only on a synthetic layout; `--workers` not tested through the CLI; fact-source hash covers
 only the fact module and two helpers; Spark views use `UNION ALL BY NAME` (DECISIONS.md note). gt_rw's full `tools/dev/check.py` not yet run on
@@ -422,6 +423,44 @@ two releases have been answered; D8 step 3 comes last. New code goes in as plug-
 4. Which Level 2+ functions are planned (highway only or also city, hands-off, automatic lane change)?
 5. The exact list of the 350+ manually labelled sequences (D0 freezes it).
 
+### W47-R. Radar quality features for 1v5r: check, load, integrate, verify ⬜ (owner request 2026-12-22)
+Part of W47, not a separate track. Joins W37 items 2, 5 and 8, W40 P5, W41, OPP-31 and I-07..I-09.
+Evidence so far: [07_radar_field_check.md](../docs/model_improvement/07_radar_field_check.md) (2 recordings, points only, no model run).
+
+**Idea in one line:** the radar tells us how sure it is about each point's direction, and we throw that away. A wrong direction gives
+standing things a false speed.
+
+**Goal.** Know whether radar quality fields make 1v5r better, by one prediction written down before each step.
+
+| Card | What | Who | Done when |
+|---|---|---|---|
+| R0 | Confirm with the radar team: quality = trust in the angle model, as in public radar interfaces? Is there also an angle variance? **Does the vehicle interface provide them?** | owner | Answer noted here. "Not on the vehicle" stops R6-R8 for that field |
+| R1 | Repeat the field check, value ranges included, on 50+ sequences of the 1v5r data (both generations, day / night / rain, turns), interval by sequence | Copilot | Azimuth quality still separates low and high angle error in both generations, or the idea is dropped |
+| R2 | `sensor_state`: add azimuth quality per object to `object_radar`; take the expected speed along the line from the **radar**, not from the vehicle origin (version 3). Needs the radar positions from the reader | Copilot + review | Hand-calculated corner-radar test; speed difference on the sample not worse than 0.11 m/s |
+| R3 | **Link to the model's errors** (H-VEG-3): azimuth quality in false-positive, missed and correct boxes, same range. Tab "Radar attributes" (W40); Loomy captures first need W37 item 2 | owner + Copilot | AUROC with interval by sequence. No difference: no training for MI-03 |
+| R4 | **Does the model use radar at all?** Evaluate with radar off, and with one radar feature shuffled among the points at a time | Copilot | Loss per feature, by range and inside / outside the camera view |
+| R5 | Fix first what is known to be broken: dropout path (F-56, F-62, F-63, F-64), height scaling (F-97) | Opus + review | One change set each; measured against 3 baseline seeds |
+| R6 | Change set: optional extra radar fields in the **loader** (no new dataset needed where the PCD has them). Append at the end, off by default, neutral value when missing, 5R filter before the cap | Opus designs, Copilot | Off: model input bit-identical. On: old datasets keep every point |
+| R7 | Voxelizer takes the new features, scaled per generation; new weights start at zero | Opus designs, Copilot | Start of finetuning gives the same output as the baseline |
+| R8 | Train: baseline, + direction from the radar (speed split into x and y; +3.8 mAP published on another dataset), + azimuth quality, + SNR. One at a time, 3 seeds each | owner | Decision per feature by the rule below |
+| R9 | New Loomy dataset with the fields and radar positions (W37 item 8, W40 P5) | owner + Loomy team | Only if R8 passes, or R1 finds datasets without the fields |
+
+**Order.** R0, R1, R2 and R4 now, in parallel. R3 after captures exist. R5 before R8, else a new feature is measured on a broken path.
+R6-R8 only with a pain-point card (W47 rule).
+
+**Prediction for azimuth quality (written 2026-12-22, before any run).**
+| | Expect |
+|---|---|
+| Better | side-position error and speed error of objects seen mainly by radar; fewer false slow movers beside the road |
+| Unchanged (control) | objects without radar points; objects straight ahead in the camera view |
+| Must not get worse | recall of pedestrians and bicycles: weak echoes also have low quality |
+| Proof of cause | shuffling azimuth quality in the trained model removes the gain |
+
+**Decision.** Keep a feature if the gain exceeds the spread of the 3 baseline seeds, the control group is flat, no class loses recall beyond that
+spread, and the shuffle removes the gain. Explore on one half of the sequences, confirm on the other.
+
+**Not planned:** hard filters on quality or SNR; feeding raw radial velocity; all fields at once.
+
 ### 1. Finish and verify the frontend MVP ✅ (done 2026-11-29 on synthetic runs; save/export to be exercised once in the browser)
 - **Scope:** shell, Overview, Detections, FP/FN Investigation, Queries, Tracking, Compare, Sessions.
 - **Acceptance:**
@@ -707,7 +746,7 @@ attributes separate water spray and vegetation (mostly a false pedestrian) from 
 - ✅ P4 tab "Radar attributes" (ranking, distributions, scatter, hypotheses, track).
 - ✅ P6 docs and tests (`tests/backend/test_radar_attrs*.py`, `tests/frontend/test_radar_attrs.js`).
 - ⬜ Follow-up (not built): packed arrays (numpy / bytes) for point clouds in the flight-recorder ring, so radar debug fields can be on in the AEB overnight run; until then they are off there (`EVAL_RADAR_DEBUG` opt-in warns).
-- ⬜ P5 Loomy dataset enrichment (outside this repo's tooling); ⬜ A6000 / real-data verification (raw field names, quality semantics, real thresholds).
+- ⬜ P5 Loomy dataset enrichment (outside this repo's tooling; now cards R6 and R9 of W47-R); ⬜ A6000 / real-data verification (raw field names, quality semantics, real thresholds).
 
 ### W37. Model improvement: false AEB activations of the 1v5r model ⬜ (owner thread 2026-12-18)
 Field issues: MI-01 unstable yaw of large vehicles in the neighbouring lane; MI-02 water spray false positives;

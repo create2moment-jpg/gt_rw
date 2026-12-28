@@ -39,7 +39,7 @@ Accumulated radar PCD (one file per frame, all sensors, several scans)      TD/*
 | `device_model` | yes (generation) | **no** (latency lookup only) | `radar_pypillars_voxelizer.py:177-193` |
 | `radial_velocity` (raw, not compensated) | **no** | - | v_r_og - v_r gives the ego Doppler component per point (section 3.6 check) |
 | `signal_to_noise_ratio` | **no** | - | reliability of position/RCS |
-| `azimuth_angle_quality`, `elevation_angle_quality`, `radial_distance_and_velocity_quality` | **no** | - | semantics unknown (std or confidence class, inference) |
+| `azimuth_angle_quality`, `elevation_angle_quality`, `radial_distance_and_velocity_quality` | **no** | - | 0..255, higher = better on two samples (`../model_improvement/07_radar_field_check.md`); official meaning unknown |
 | `radial_velocity_range_min`, `radial_velocity_range_max` (only some files) | **no** | - | probably the unambiguous Doppler interval (inference, section 3.5) |
 | - (derived) | - | `num_points` per pillar, range [0, 70] | count of all valid points in the pillar (`pypillars_voxelizer.py:349-362`) |
 

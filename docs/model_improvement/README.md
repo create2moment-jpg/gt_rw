@@ -19,6 +19,7 @@ Code aliases as in `../KNOWLEDGE_INDEX.md`: `MM/`, `SD/`, `TC/`, `S1/`; plus `XC
 | [03_aeb_information.md](03_aeb_information.md) | What information is needed per object to suppress false AEB activations |
 | [04_vegetation_as_pedestrian.md](04_vegetation_as_pedestrian.md) | Deep dive: vegetation detected as a pedestrian (MI-03), its link to MI-04, the cheapest lever |
 | [05_study_protocol.md](05_study_protocol.md) | Experiment protocol: case collection, debug visualisation, 100-sequence statistics, negative-effect study, acceptance |
+| [07_radar_field_check.md](07_radar_field_check.md) | First real-data check of the radar fields the model does not load: azimuth quality predicts the angle error, velocity origin, point cap |
 | [06_ideas_register.md](06_ideas_register.md) | Every idea from the thread with an ID, lever class, cost, status and link. **Keep this up to date.** |
 
 Backlog item: `../../roadmap/BACKLOG.md` **W37**. AEB screening tool (MI-T-07, surrogate AEB on predictions without GT): `../../features/aeb_simulator.md`, **W39**.
