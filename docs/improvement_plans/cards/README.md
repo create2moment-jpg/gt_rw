@@ -16,6 +16,11 @@ Every effect is a hypothesis until a row of the table says "measured".
 | [C9](C9_centre_error_by_track_age.md) | R-4, R-10 | open, after the night | |
 | [C10](C10_bounded_oracle_quality_score.md) | R-8 | open, after the night | |
 
+## Order
+1. Before the first real night: C1 and C7. C6 needs the scene facts and a rehearsal that works.
+2. After the night: C3 first (it makes the match rules the others use), then C4, C2, C9, C10. C8 and C5 need the GPU for another night each.
+Every card ends with a prompt that is pasted as it is. A card can hold two prompts (P1, P2): one at a time.
+
 ## Rules
 Common rules for every card: read `AGENTS.md` and `worklog/HANDOVER_TARGET.md` first. The reference project is read-only. Do not change `matching/`,
 `store/link.py`, `gc`, `pick_version`, `same_checkpoint`, `accepted_failures`, any test assertion or time limit. No recording names, places or vehicle

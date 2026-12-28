@@ -25,6 +25,13 @@ FACTS (verify)
   pred_track_id, paired label key, pair distance in m, label range, label speed (from object_motion), sector.
 - The match rule to use: 4 m, any class (so boxes that are far off are still pairs). Score limit: the release rule of the match set.
 
+RULES NEEDED FIRST (corrects the text below where it differs)
+The packaged match rules know "any class" only at 2 m. Before any step with "4 m, any class" or "--any-class" at another
+distance: do step 2 of card C3 (rules file with any-class rules at 0.5, 1 and 4 m, then `match --rules`) for EVERY run used
+here, with the same rules file. `export` without a switch writes the SAME-class pairs.
+CHECK FIRST: `python -m sensor_state export --help | grep any-class`. Present: use `export --distance 4 --any-class` wherever the
+text says "4 m, any class". Missing: STOP, update the workbench first (it comes together with the evaluation range, SS-1). Use the shell set-up, common rules and the range check (SS-1) of card C3 as well.
+
 TASK
 1. Export the baseline night at 4 m.
 2. Track age of a prediction: order the frames of a recording by time and number them 0, 1, 2, ...; for a prediction with

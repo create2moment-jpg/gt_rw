@@ -22,6 +22,13 @@ FACTS (verify)
 - The night stores the predictions as Parquet in the project format; `add-run` imports such a folder as a run.
 - The training target of the existing quality head is exp(-centre_error / (1.0 + 0.05 * range_m)).
 
+RULES NEEDED FIRST (corrects the text below where it differs)
+The packaged match rules know "any class" only at 2 m. Before any step with "4 m, any class" or "--any-class" at another
+distance: do step 2 of card C3 (rules file with any-class rules at 0.5, 1 and 4 m, then `match --rules`) for EVERY run used
+here, with the same rules file. `export` without a switch writes the SAME-class pairs.
+CHECK FIRST: `python -m sensor_state export --help | grep any-class`. Present: use `export --distance 4 --any-class` wherever the
+text says "4 m, any class". Missing: STOP, update the workbench first (it comes together with the evaluation range, SS-1). Use the shell set-up, common rules and the range check (SS-1) of card C3 as well.
+
 TASK
 1. Export the baseline night at 4 m, any class. For each prediction take: its paired label (if any), the pair distance e (m)
    and the label range r (m).

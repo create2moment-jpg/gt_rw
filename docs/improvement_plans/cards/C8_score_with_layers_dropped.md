@@ -26,6 +26,11 @@ FACTS (verify)
 - Override path to CHECK FIRST by printing the composed config (same prefix as in card C5):
   task_configs.sparse_detection.head_config.fusion_head_params.decoder_params.drop_last_decoder_layers=1
 
+RULES NEEDED FIRST (corrects the text below where it differs)
+The packaged match rules know "any class" only at 2 m. Before any step with "4 m, any class" or "--any-class" at another
+distance: do step 2 of card C3 (rules file with any-class rules at 0.5, 1 and 4 m, then `match --rules`) for EVERY run used
+here, with the same rules file. Use the shell set-up, common rules and the range check (SS-1) of card C3 as well.
+
 TASK
 1. Print the composed config with the override; confirm the value arrives. If not, stop.
 2. Rehearsal on the rehearsal subset of the handover with drop=1: the run finishes and boxes are saved.
