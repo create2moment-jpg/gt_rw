@@ -64,7 +64,7 @@ Every prompt is pasted as it is, one at a time. Conditions in full are in the li
 | [SS-10](topics/designs/SS-10_ignore_aware_matching.md) | P1, P2 | the night's config has the filter on; P2 after Claude's step 4 |
 | [SS-3](topics/designs/SS-3_facts_for_predicted_boxes.md) | P1 to P5 | `nothing_near` is a top row; P3 to P5 after Claude's step 2 |
 | **No prompt yet, waits for** | | |
-| [SS-4](topics/designs/SS-4_error_budget_table.md) |  | Claude builds steps 1 to 4 now; step 6 (GUI) after the first real table |
+| [SS-4](topics/designs/SS-4_error_budget_table.md) |  | nothing: `budget` is in since v5.349; step 6 (GUI) after the first real table |
 | [R-7](configs/1v5r_release/R-7_dense_labels_from_gt.md) |  | teacher gate L3 (G-2, G-9), R-1, R-2 |
 | [R-10](configs/1v5r_release/R-10_frame_rate_sensitivity.md) |  | owner: question 1, labelled recordings at the vehicle rate |
 | [R-11](configs/1v5r_release/R-11_ring_denoising.md) |  | C4 (surplus of false boxes at 1 to 5 m); G-6 P1, P2 |

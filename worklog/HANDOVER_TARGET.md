@@ -20,7 +20,7 @@ The scene facts are built once and only read. Every model has its own results fo
 1. Card **C1** (facts about the GT model) and card **C7** (unit test): need no night, can start today.
 2. **T1 rehearsal**, then card C6.
 3. **T2 the night.** The evaluation range and the model grid (SS-1) are in since v5.346: the end of the rehearsal log must say "judged within ... m" with the side limit. If it says "not known", stop and send the log.
-4. Cards C3, C4, C2, C9, C10; then the owner and Claude choose at most two improvements from the table of C4. C5 and C8 need one more night each.
+4. Cards C3, C4, C2, C9, C10; then the owner and Claude choose at most two improvements from `export/budget.csv` (since v5.349 the night writes it; an older night: `python -m sensor_state budget --store $NIGHT_STORE --distance 1`) and the table of C4. C5 and C8 need one more night each.
 AEB reports: corrected in v5.343. Run old reports again; they are marked "judged by the old rule", and their rates cannot be compared with new ones.
 
 How to use a card: open it in `docs/improvement_plans/cards/`, copy the text block at its end into the chat as it is, one block at a time. The assistant stops and asks instead of guessing.
@@ -40,7 +40,7 @@ How to use a card: open it in `docs/improvement_plans/cards/`, copy the text blo
 | T1 | Rehearsal with the release model; fix what it finds | owner + Copilot | rehearsal ends with exit 0; frames link to facts by time; boxes, matches and report are there; bev layout and ranges equal the cloud run's config |
 | T2 | The full night, then compare a few numbers with the project's own evaluation of the same checkpoint | owner + Copilot | same matching rule and score limit; a difference is explained, not tuned away |
 | T3 | Combined view of several results folders (`worklog/results_folders.md`, step 3): design first | **stronger model + independent review**, not Copilot alone | two folders with the same scene facts version are compared; another version is refused with the reason; nothing is written in any folder |
-| T4 | Module tests faster: `tests/test_results_folder.py` builds the same store several times; the copied suite is over its 900 s limit on Windows and Linux (no test in it fails) | Copilot | same assertions, limit unchanged |
+| T4 | Module tests faster: measured, building stores is only about 9 % of the time, the queries are most of it (one `export` on a tiny store about 15 s), so the product queries are looked at first; the copied suite is over its 900 s limit on Windows and Linux (no test in it fails) | Claude | same results, same assertions, limit unchanged |
 | T5 | Lidar model on the same release data: its configs read `label_dyo_ground_truth`, the release data is labelled `label_dyo` | stronger model for the design | both models are matched to the same labels, and the report says which |
 
 The measurement cards C1 to C10: `docs/improvement_plans/cards/README.md`. Whole plan: `docs/improvement_plans/README.md`.

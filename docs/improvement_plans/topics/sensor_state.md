@@ -7,10 +7,10 @@ Full audit with code references: `../../feature_development/sensor_state_evaluat
 
 | # | Gap | Why it matters | Who | Size | Status |
 |---|---|---|---|---|---|
-| SS-1 | Range of the config not applied | far labels count as missed | Claude | S-M | in work (branch eval-range), with the model grid: the project drops labels more than 48 m to the side |
+| SS-1 | Range of the config not applied | far labels count as missed | Claude | S-M | done (v5.346), with the model grid: the project drops labels more than 48 m to the side |
 | SS-2 | "Why missed" uses camera and radar only | wrong for lidar + camera models: many lidar points can still read "too little input" | Claude | M | open |
 | SS-3 | Predicted boxes have no sensor points, nearest label, visibility | "real object without a label" and "nothing there" cannot be told apart | Claude designs, Copilot builds | M-L | designed: [designs/SS-3](designs/SS-3_facts_for_predicted_boxes.md); build only if "false box, nothing near" is on top of the error table |
-| SS-4 | Error budget table | ranks the levers (`error_budget.md`) | Claude | M | designed: [designs/SS-4](designs/SS-4_error_budget_table.md); slice 1 in work |
+| SS-4 | Error budget table | ranks the levers (`error_budget.md`) | Claude | M | designed: [designs/SS-4](designs/SS-4_error_budget_table.md); command `budget` and `export/budget.csv` done (v5.349); AP and GUI open |
 | SS-5 | Models in separate results folders cannot be compared | radar against lidar | Claude + review | M-L | after SS-1 to SS-3 |
 | SS-6 | Official scores beside ours | trust | Copilot | M | open |
 | SS-7 | Size in pixels, distance to neighbours, radar quality | better weak spots | Copilot, reader change reviewed | M | after the first real result |

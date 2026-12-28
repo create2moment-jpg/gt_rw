@@ -8,6 +8,9 @@ Rules for every card and status: [README.md](README.md).
 - Acceptance: every miss and every false box has exactly one cause; the totals equal the miss and false counts of C3 at the same rule.
 - Must not: change a limit in `why_config.py`. Limits are domain values; a change is an owner decision.
 
+- Since v5.349 the night itself writes `export/budget.csv` (command `budget`): what each perfect repair would gain. Read it first. This card adds the
+  counts by sector and the example scenes.
+
 ## Result
 
 ## Prompt for Copilot (Terra)
