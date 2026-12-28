@@ -13,8 +13,9 @@ mAP: (a) snap paired-but-too-far boxes onto their label, (b) correct the class, 
 (Bolya et al., ECCV 2020, from memory). It turns "share of errors" into "score points this lever can reach at most", which is what ranks levers.
 I found no such code in the module (grep for oracle / what-if / counterfactual: no hit). It is pure arithmetic on stored tables: no GPU.
 
-**Decision rule.** An oracle gain is *material* when its interval (bootstrap by sequence, confirm half) excludes zero and it is among the two
-largest. No fixed percentage: the baseline's own interval is the yardstick.
+**Decision rule** (corrected 2026-12-28). A perfect repair can almost only help, so "the interval excludes zero" decides nothing. An error
+is a candidate when it is among the two largest in at least 95 % of the draws of sequences (`top2_share`); otherwise the table says "not
+separated". Below 20 sequences: counts only. Design: [designs/SS-4](designs/SS-4_error_budget_table.md).
 
 | Largest material oracle gain | Meaning | Next lever |
 |---|---|---|

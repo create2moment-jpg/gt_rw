@@ -26,7 +26,7 @@ improvement_plans/
 | [topics/gt_to_release.md](topics/gt_to_release.md) | GT model improves the release model |
 | [topics/debugging.md](topics/debugging.md) | from one wrong object to its cause |
 | [topics/task_heads.md](topics/task_heads.md) | occupancy, road symbols, other heads |
-| [topics/sensor_state.md](topics/sensor_state.md) | gaps SS-1 to SS-9 |
+| [topics/sensor_state.md](topics/sensor_state.md) | gaps SS-1 to SS-10, designs in `topics/designs/` |
 | [topics/four_week_sequence.md](topics/four_week_sequence.md) | who does what, stop rules |
 | [cards/README.md](cards/README.md) | task cards for Copilot, C1 to C10 |
 | [brainstorms/](brainstorms/) | one file per brainstorm, newest date first |
