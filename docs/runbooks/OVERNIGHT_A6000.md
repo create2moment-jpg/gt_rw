@@ -101,7 +101,8 @@ export NIGHT_STORE="/data/store_results/model_b"   # this model: boxes, matches,
 model = deleting its folder. **Show results** opens the folder in the GUI. Before the GPU starts, the night checks the scene facts, and says what is wrong and what to do:
 - They must be of the same dataset (`NIGHT_DATASET_NAME`), dataset version (`NIGHT_DATASET_VERSION`) and labels. When one of these is not known, the check says
   which version of the scene facts is used.
-- They must have every sequence in every fact group that a night would build. A sequence that failed in the build counts as missing. When another version of the
+- They must have every sequence in every fact group that a night would build. A few sequences that failed in the build (up to 5 % of a group) are
+  accepted and named; more, or sequences that were never built, stop the night. When another version of the
   scene facts in this store is complete, the folder moves to it and says so.
 - Nothing in the results folder may be a link into the store with the scene facts.
 

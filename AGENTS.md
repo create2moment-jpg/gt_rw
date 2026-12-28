@@ -26,6 +26,7 @@ This workspace studies and debugs a multimodal sparse 3D detection and tracking 
 | "How is feature F being built, what is open, what is unknown?" | `feature_development/README.md` (one folder per feature: requirements, gaps, design, roadmap, status notes) |
 | "How does the debugging tool work?" | `docs/architecture/DEBUGGER_DESIGN.md`, `SENSOR_EXPLORER_DESIGN.md`, `schemas/README.md`, `backend/README.md`, `frontend/README.md`, `adapters/capture/README.md` |
 | Decisions taken | `docs/decisions/` |
+| Current work on the target machine (sensor state, model evaluation): state, next tasks | `worklog/HANDOVER_TARGET.md` |
 | Status | `roadmap/README.md`, `roadmap/BACKLOG.md` |
 
 Path aliases used in docs: `MM/` = `xtorch_usecases/src/xtorch_usecases/multimodal/`, `SD/` = `MM/tasks/sparse_detection/`, `GT/` = `MM/configs/model/sparse_detection_temporal_ground_truth/`, `TC/` = `MM/configs/model/sparse_detection_temporal/task_config.py`.

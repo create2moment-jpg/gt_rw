@@ -2,6 +2,8 @@
 
 **Agents and skills:** pick the agent for the role (`.github/agents/`: architect, implementer, reviewer, target validator, model expert, quality analyst) and follow the skill for the task (`.claude/skills/`). Overview: `docs/runbooks/AGENTS_AND_SKILLS.md`.
 
+**Continuing the current work** (sensor state, model evaluation on the A6000): read `worklog/HANDOVER_TARGET.md` first and update it after each step.
+
 Follow `AGENTS.md` at the repository root; read §5 and §6 before changing code. Key points:
 
 - **Read-only reference.** The model code lives in a separate reference project; its path is set per machine in
