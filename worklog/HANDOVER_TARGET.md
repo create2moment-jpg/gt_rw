@@ -11,7 +11,7 @@ The scene facts are built once and only read. Every model has its own results fo
 | Part | State |
 |---|---|
 | Scene facts, night, results folder per model, checkpoint by training run id, Overview, player, report | built, on main |
-| Tests | 2026-12-24: Linux module 939, night 104 passed; Windows backend 2491, frontend 1306 passed. One Windows test is over its time limit (see T4) |
+| Tests | 2026-12-24: Linux module 939, night 104 passed; Windows backend 2491, frontend 1306 passed. 2026-12-29 (v5.351): Linux module 1051 passed, with the copied suite in 723 s of its 900 s; not repeated on Windows |
 | **Real model on the GPU, real Model Forensic download, 340 sequences through the new night** | **never done. Nothing below "Rehearse" is proven on the target** |
 | Scene facts of the owner | first build 324 of 340; 16 failed on a shared label id, fixed in 7f87487. Whether "Build again" fixed them was not reported |
 | Two models in separate results folders side by side in the GUI | not built (T3) |
@@ -40,7 +40,6 @@ How to use a card: open it in `docs/improvement_plans/cards/`, copy the text blo
 | T1 | Rehearsal with the release model; fix what it finds | owner + Copilot | rehearsal ends with exit 0; frames link to facts by time; boxes, matches and report are there; bev layout and ranges equal the cloud run's config |
 | T2 | The full night, then compare a few numbers with the project's own evaluation of the same checkpoint | owner + Copilot | same matching rule and score limit; a difference is explained, not tuned away |
 | T3 | Combined view of several results folders (`worklog/results_folders.md`, step 3): design first | **stronger model + independent review**, not Copilot alone | two folders with the same scene facts version are compared; another version is refused with the reason; nothing is written in any folder |
-| T4 | Module tests faster: measured, building stores is only about 9 % of the time, the queries are most of it (one `export` on a tiny store about 15 s), so the product queries are looked at first; the copied suite is over its 900 s limit on Windows and Linux (no test in it fails) | Claude | same results, same assertions, limit unchanged |
 | T5 | Lidar model on the same release data: its configs read `label_dyo_ground_truth`, the release data is labelled `label_dyo` | stronger model for the design | both models are matched to the same labels, and the report says which |
 
 The measurement cards C1 to C10: `docs/improvement_plans/cards/README.md`. Whole plan: `docs/improvement_plans/README.md`.
