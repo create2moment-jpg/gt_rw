@@ -29,6 +29,7 @@ this list only makes sure nothing asked for gets lost. Status: ✅ on main · �
 | 21 | 2026-12-20 | Inspector 404 "has no frame 0" | ✅ | snap to the nearest existing frame |
 | 22 | 2026-12-20 | Gadgets: add views (e.g. camera) to any tab | ✅ | right-side gadget rail stored in the layout; camera, mini BEV, frame card; built and wired (switch `ui.gadgets.enabled`), awaiting your check |
 | 23 | 2026-12-21 | Diagnose first, then improve: evaluation that shows where and why the model loses quality (1v5r pilot, then GT); consolidate on Model Forensic + gt_rw | 📐 ⏳ restructuring, first 5 questions | BACKLOG W47 |
+| 24 | 2026-12-29 | Overnight run: more logging; full checkpoint path on hover; own results folder per run with date and time that resumes; easier cancel | ⏳ logging ✅, rest open | BACKLOG W63 |
 
 Open owner questions (defaults are used until answered):
 - Decision 0009 (profiling hooks / CUDA events / torch.profiler, operating mode 3): not approved, not used.
