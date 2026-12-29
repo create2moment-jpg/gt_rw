@@ -6,6 +6,7 @@ One place for every plan to make the models, the evaluation and the debugging be
 improvement_plans/
   README.md            overview, rules, open questions
   configs/<config>/    README.md = status table; one file per plan (R-1, G-1 ...)
+  gt_full_power/       GT without restrictions: design, review, studies, prompts
   topics/              scores, error budget, debugging, other heads, sensor state ...
   literature/          what we use today, what papers offer, verdict
   cards/               README.md = status table; one file per task card for Copilot
@@ -19,6 +20,7 @@ improvement_plans/
 |---|---|
 | [configs/1v5r_release/README.md](configs/1v5r_release/README.md) | camera + 5 radars: R-1 to R-13 |
 | [configs/gt_lidar_camera/README.md](configs/gt_lidar_camera/README.md) | GT model: G-1 to G-10 |
+| [gt_full_power/README.md](gt_full_power/README.md) | **GT without restrictions**: new systems, limits, roadmap FP-01 to FP-22 |
 | [literature/README.md](literature/README.md) | literature studies and the verdict with the final ranking |
 | [topics/functions.md](topics/functions.md) | AEB and other functions on the sensor state |
 | [topics/scores.md](topics/scores.md) | why mAP, F1 and our numbers differ |
@@ -38,6 +40,10 @@ Every prompt is pasted as it is, one at a time. Conditions in full are in the li
 | Plan or card | Prompt | When / waits for |
 |---|---|---|
 | **Ready now** | | |
+| [FP-03](gt_full_power/prompts/FP-03_lidar_clock.md) | yes | first of all; data only, tool is finished |
+| [FP-01](gt_full_power/prompts/FP-01_facts.md) | P1, P2 | now |
+| [FP-04](gt_full_power/prompts/FP-04_pose_and_counts.md) | yes | after FP-03 |
+| [FP-05](gt_full_power/prompts/FP-05_label_team.md) | questions | owner to the label team |
 | [C1](cards/C1_gt_runtime_checks.md) | P1, P2 | before the first night |
 | [C7](cards/C7_radar_pooling_axis_order.md) | yes | before the first night |
 | [C6](cards/C6_project_evaluation_with_and_without_the_ignore_filter.md) | P1, P2 | after scene facts and a working rehearsal |
