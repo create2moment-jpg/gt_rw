@@ -5,6 +5,10 @@ State: **ready to run**. Check: `tools/dataset_checks/lidar_clock.py` (name `lid
 ## In short
 A lidar scan takes about 0.1 s, but the file stores one time for all points. Our own motion is corrected, the motion of others is not: a moving car is stored where the beam hit it. Key frames are 466.7 ms apart, which is not a whole number of turns, so the scan start also moves from frame to frame. The model sees points and label shifted against each other by an amount that changes and that no input tells it. This can cost position and speed accuracy, most for fast objects.
 
+![The lidar points of a moving car lie ahead of or behind its label, by another amount in every frame](../figures/lidar_point_time.svg)
+
+*The same car in three key frames. Green is the label, blue are the lidar points. The label stays with the car, the points jump, because the turn of the lidar starts at another time in every frame.*
+
 ## Evidence so far (local sample, one measurable recording: a mechanism, not a result)
 - The scan start jumps by 33.8 ms (median). Points of moving cars follow the firing time by 0.84, labels by 0.00. A second, separate implementation gave the same picture.
 - Not known: how common it is, whether all vehicles and data versions have it, whether it costs the model anything.

@@ -7,7 +7,7 @@
 import { h } from '../core/util.js';
 
 /** @typedef {{level: number, text: string, slug: string, el: HTMLElement}} Heading */
-/** @typedef {{link?: (href: string, label: Node[]) => Node, code?: (text: string, lang: string) => Node, text?: (s: string) => Node[]}} Options */
+/** @typedef {{link?: (href: string, label: Node[]) => Node, code?: (text: string, lang: string) => Node, text?: (s: string) => Node[], image?: (src: string, alt: string, caption: Node[]) => Node}} Options */
 
 const FENCE = /^(\s*)(```+|~~~+)\s*([^\s`]*)[^`]*$/;
 const HEADING = /^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/;
@@ -16,6 +16,8 @@ const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])(\s+)(.*)$/;
 const DIVIDER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 const NOTE = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$/;
 const ROW_ID = /^[A-Z]{1,4}-\d{1,3}$/;            // "| F-98 | ...": the row is a target, #f-98
+const PICTURE = /^!\[([^\]]*)\]\(([^)\s]+)\)$/;              // a paragraph that is only a picture
+const CAPTION = /^([*_])(?![*_\s])((?:(?!\1).|\1\1)*[^*_\s])\1$/s;        // the paragraph after it, when it is one emphasis from end to end
 const MAX_DEPTH = 12;
 
 /** The anchor GitHub gives a heading. @param {string} text */
@@ -220,6 +222,17 @@ function blocks(lines, o, heads, depth, tight = false) {
     }
     const para = [line.trim()];
     for (i++; i < lines.length && !startsBlock(lines[i], lines[i + 1]); i++) para.push(lines[i].trim());
+    const shown = o.image && !tight ? PICTURE.exec(para.join('\n')) : null;
+    if (shown && o.image) {
+      let k = i;
+      while (k < lines.length && !lines[k].trim()) k++;
+      const said = [];
+      for (; k < lines.length && !startsBlock(lines[k], lines[k + 1]); k++) said.push(lines[k].trim());
+      const caption = CAPTION.exec(said.join('\n'));
+      if (caption) i = k;
+      out.push(o.image(shown[2], shown[1], caption ? inline(caption[2], o) : []));
+      continue;
+    }
     const nodes = inline(para.join('\n'), o);
     if (tight) out.push(...nodes); else out.push(h('p', null, nodes));
   }

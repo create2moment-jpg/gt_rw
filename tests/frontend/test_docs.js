@@ -36,6 +36,66 @@ export async function register(base) {
     });
   });
 
+  describe('docs.figure', () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20" viewBox="0 0 40 20"><script>window.top.__ran=1</script><rect width="40" height="20" onload="window.top.__ran=1"/></svg>';
+    it('a picture alone in its paragraph is a figure, an italic paragraph after it is its caption', () => {
+      const seen = /** @type {any[]} */ ([]);
+      const image = (/** @type {string} */ src, /** @type {string} */ alt, /** @type {Node[]} */ cap) => { seen.push([src, alt, cap.map((n) => n.textContent).join('')]); return document.createElement('figure'); };
+      const d = html('![a car](../f/x.svg)\n\n*Look at **this**.*\n\nText\n\n![b](y.png)\n\n*one* and *two*\n\ninside ![c](z.png) text', { image });
+      expect(seen).toEqual([['../f/x.svg', 'a car', 'Look at this.'], ['y.png', 'b', '']]);
+      expect([...d.children].map((x) => x.tagName).join()).toBe('FIGURE,P,FIGURE,P,P');
+      expect(d.textContent).toContain('one and two');
+    });
+    it('shows the picture without running it, opens it large, and names what is missing', async () => {
+      const F = await import(base + 'js/tabs/ext/docs_figure.js');
+      const asked = /** @type {string[]} */ ([]);
+      const card = F.figureCard('docs/f/x.svg', 'a car', [], 2, async (/** @type {string} */ p) => { asked.push(p); return { type: 'svg', data: btoa(svg) }; });
+      document.body.append(card.el);
+      try {
+        await card.draw();
+        await card.draw();                                              // another theme: no second request
+        expect(asked).toEqual(['docs/f/x.svg']);
+        expect(card.el.querySelectorAll('svg, script').length).toBe(0);
+        expect(card.el.querySelector('img').naturalWidth).toBe(40);
+        expect(card.el.querySelector('figcaption').textContent).toBe('Figure 2 a car');
+        card.el.querySelector('button').click();
+        const large = /** @type {HTMLDialogElement} */ (document.querySelector('dialog.diagram-large'));
+        expect(large.textContent).toContain('Save as PNG');
+        large.close();
+        expect(/** @type {any} */ (window.top).__ran).toBe(undefined);
+      } finally { card.free(); card.el.remove(); }
+      const gone = F.figureCard('docs/f/none.svg', 'x', [], 1, async () => { throw new Error('picture not found'); });
+      await gone.draw();
+      expect(gone.el.textContent).toContain('docs/f/none.svg cannot be shown: picture not found');
+      expect(gone.el.querySelector('button').disabled).toBe(true);
+    });
+    it('the theme goes into an svg, other types are refused', async () => {
+      const F = await import(base + 'js/tabs/ext/docs_figure.js');
+      expect((await F.pictureBlob({ type: 'svg', data: btoa(svg) }, 'light').text()).startsWith('<svg data-theme="light" xmlns')).toBe(true);
+      expect(() => F.pictureBlob({ type: 'html', data: '' }, 'light')).toThrow();
+    });
+    it('page width and text size: odd values fall back, the right end is the whole width', async () => {
+      const P = await import(base + 'js/tabs/ext/docs_reading.js');
+      expect(P.readChoice('{"width":900,"size":18}')).toEqual({ width: 900, size: 18 });
+      for (const odd of [null, 'x', '{"width":5,"size":"big"}', '7']) expect(P.readChoice(odd)).toEqual({ width: P.WIDTH.max, size: 15.5 });
+      const kept = localStorage.getItem('gtwb.docs.reading.1');
+      const frame = document.createElement('div');
+      document.body.append(frame);
+      try {
+        localStorage.removeItem('gtwb.docs.reading.1');
+        P.readingPanel(frame, () => {});
+        const [width, size] = frame.querySelectorAll('input');
+        width.value = '1000'; width.dispatchEvent(new Event('input'));
+        size.value = '17'; size.dispatchEvent(new Event('input'));
+        expect(frame.style.getPropertyValue('--docs-width')).toBe('1000px');
+        expect(P.readChoice(localStorage.getItem('gtwb.docs.reading.1'))).toEqual({ width: 1000, size: 17 });
+        frame.querySelector('button').click();
+        expect(frame.style.getPropertyValue('--docs-width')).toBe('');
+        expect(frame.style.getPropertyValue('--docs-size')).toBe('15.5px');
+      } finally { frame.remove(); if (kept === null) localStorage.removeItem('gtwb.docs.reading.1'); else localStorage.setItem('gtwb.docs.reading.1', kept); }
+    });
+  });
+
   describe('docs.diagram', () => {
     it('draws a diagram, opens it large, and its labels run nothing', async () => {
       const D = await import(base + 'js/components/diagram.js');

@@ -5,6 +5,10 @@ State: **ready to run.** Check: `tools/dataset_checks/basic_counts.py` (Run Cont
 ## In short
 The loader drops or changes some labels without a word. This check replays its rules on the labels and counts how often it happens. It also counts gaps in time, rare classes, labels without lidar points, and useless lidar points. It also counts labels without a speed, and how far the lidar scan is from the frame time. One run answers concerns D3, D4, D6, D9, D12, D13 and D17 to D19 of the [concern list](../improvement_plans/CONCERNS.md).
 
+![Three frames as bars with 250 places; in the fuller ones ignore regions and then objects are lost](../figures/crowded_frames.svg)
+
+*The list of a frame as a bar with 250 places. Green are objects, amber are ignore regions, red is lost.*
+
 ## Evidence so far
 - **[read in code]** At most 250 boxes per frame are kept (`MAX_BOX_COUNT`, `SD/definitions.py:30`; `xtorch_common/.../common/bev_box3d_loader.py`, `add_box`). Objects are added first, ignore regions last, the rest is dropped silently. A dropped object is background for the training.
 - **[read in code]** An object with a class the model does not have is left out as well; its area is only marked in a mask that this training does not read (finding F-121).

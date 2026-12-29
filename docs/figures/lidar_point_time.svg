@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="676" viewBox="0 0 1200 676" role="img">
+<!-- drawn by tools/docs_figures/build.py; do not edit -->
+<title>Three key frames. The lidar turn starts 7, 40 and minus 27 milliseconds from the image time, so the points of a car at 30 m/s lie 0.2 m ahead, 1.2 m ahead and 0.8 m behind its label.</title>
+<style>svg{--bg:#ffffff;--panel:#f5f5f7;--text:#1d1d1f;--soft:#62626a;--line:#d2d2d7;--ego:#3a3a3f;--label:#1f7a34;--points:#0060c7;--ignore:#a85f00;--wrong:#c4271d;font-family:-apple-system,'Segoe UI',Roboto,'Noto Sans','Liberation Sans',Arial,sans-serif}@media(prefers-color-scheme:dark){svg{--bg:#1c1c1e;--panel:#262629;--text:#f5f5f7;--soft:#a5a5ad;--line:#48484c;--ego:#d1d1d6;--label:#4cd471;--points:#4da3ff;--ignore:#ffb340;--wrong:#ff6961;}}svg[data-theme="light"]{--bg:#ffffff;--panel:#f5f5f7;--text:#1d1d1f;--soft:#62626a;--line:#d2d2d7;--ego:#3a3a3f;--label:#1f7a34;--points:#0060c7;--ignore:#a85f00;--wrong:#c4271d;}svg[data-theme="dark"]{--bg:#1c1c1e;--panel:#262629;--text:#f5f5f7;--soft:#a5a5ad;--line:#48484c;--ego:#d1d1d6;--label:#4cd471;--points:#4da3ff;--ignore:#ffb340;--wrong:#ff6961;}</style>
+<rect width="1200" height="676" rx="16" fill="var(--bg)"/>
+<text x="32" y="44" font-size="24" font-weight="600" text-anchor="start" fill="var(--text)">The points of a moving car jump against its label</text>
+<text x="32" y="74" font-size="16" text-anchor="start" fill="var(--soft)">Example: a car at 30 m/s, hit by the beam at the start of the turn. Start times from one sample recording.</text>
+<rect x="24" y="96" width="420" height="500" rx="14" fill="var(--panel)"/>
+<text x="44" y="128" font-size="17" font-weight="600" text-anchor="start" fill="var(--text)">When the lidar turns</text>
+<rect x="460" y="96" width="716" height="500" rx="14" fill="var(--panel)"/>
+<text x="480" y="128" font-size="17" font-weight="600" text-anchor="start" fill="var(--text)">Where its points land, to scale</text>
+<path d="M128,152 L128,560" fill="none" stroke="var(--label)" stroke-width="2" stroke-dasharray="5 5"/>
+<text x="136" y="164" font-size="15" text-anchor="start" fill="var(--label)">image and label time</text>
+<rect x="140.6" y="211" width="180" height="26" rx="6" fill="var(--points)" fill-opacity="0.22"/>
+<circle cx="140.6" cy="224" r="8" fill="var(--points)"/>
+<text x="154.6" y="230" font-size="15" font-weight="600" text-anchor="start" fill="var(--points)">starts at +7 ms</text>
+<text x="44" y="198" font-size="15" font-weight="600" text-anchor="start" fill="var(--text)">Frame 1</text>
+<rect x="656.5" y="182.6" width="207" height="82.8" rx="10" fill="var(--label)" fill-opacity="0.12" stroke="var(--label)" stroke-width="2.5"/>
+<circle cx="666.16" cy="188.6" r="3.4" fill="var(--points)"/>
+<circle cx="666.16" cy="196.47" r="3.4" fill="var(--points)"/>
+<circle cx="666.16" cy="204.33" r="3.4" fill="var(--points)"/>
+<circle cx="666.16" cy="212.2" r="3.4" fill="var(--points)"/>
+<circle cx="666.16" cy="220.07" r="3.4" fill="var(--points)"/>
+<circle cx="666.16" cy="227.93" r="3.4" fill="var(--points)"/>
+<circle cx="666.16" cy="235.8" r="3.4" fill="var(--points)"/>
+<circle cx="666.16" cy="243.67" r="3.4" fill="var(--points)"/>
+<circle cx="666.16" cy="251.53" r="3.4" fill="var(--points)"/>
+<circle cx="666.16" cy="259.4" r="3.4" fill="var(--points)"/>
+<circle cx="676.74" cy="259.4" r="3.4" fill="var(--points)"/>
+<circle cx="687.32" cy="259.4" r="3.4" fill="var(--points)"/>
+<circle cx="697.9" cy="259.4" r="3.4" fill="var(--points)"/>
+<circle cx="708.48" cy="259.4" r="3.4" fill="var(--points)"/>
+<circle cx="719.05" cy="259.4" r="3.4" fill="var(--points)"/>
+<circle cx="729.63" cy="259.4" r="3.4" fill="var(--points)"/>
+<circle cx="740.21" cy="259.4" r="3.4" fill="var(--points)"/>
+<circle cx="750.79" cy="259.4" r="3.4" fill="var(--points)"/>
+<circle cx="761.37" cy="259.4" r="3.4" fill="var(--points)"/>
+<circle cx="771.95" cy="259.4" r="3.4" fill="var(--points)"/>
+<circle cx="782.53" cy="259.4" r="3.4" fill="var(--points)"/>
+<circle cx="793.11" cy="259.4" r="3.4" fill="var(--points)"/>
+<circle cx="803.69" cy="259.4" r="3.4" fill="var(--points)"/>
+<circle cx="814.27" cy="259.4" r="3.4" fill="var(--points)"/>
+<circle cx="824.84" cy="259.4" r="3.4" fill="var(--points)"/>
+<circle cx="835.42" cy="259.4" r="3.4" fill="var(--points)"/>
+<circle cx="846" cy="259.4" r="3.4" fill="var(--points)"/>
+<circle cx="856.58" cy="259.4" r="3.4" fill="var(--points)"/>
+<circle cx="867.16" cy="259.4" r="3.4" fill="var(--points)"/>
+<text x="908" y="230" font-size="18" font-weight="600" text-anchor="start" fill="var(--text)">0.2 m ahead</text>
+<rect x="200" y="351" width="180" height="26" rx="6" fill="var(--points)" fill-opacity="0.22"/>
+<circle cx="200" cy="364" r="8" fill="var(--points)"/>
+<text x="214" y="370" font-size="15" font-weight="600" text-anchor="start" fill="var(--points)">starts at +40 ms</text>
+<text x="44" y="338" font-size="15" font-weight="600" text-anchor="start" fill="var(--text)">Frame 2</text>
+<rect x="656.5" y="322.6" width="207" height="82.8" rx="10" fill="var(--label)" fill-opacity="0.12" stroke="var(--label)" stroke-width="2.5"/>
+<circle cx="711.7" cy="328.6" r="3.4" fill="var(--points)"/>
+<circle cx="711.7" cy="336.47" r="3.4" fill="var(--points)"/>
+<circle cx="711.7" cy="344.33" r="3.4" fill="var(--points)"/>
+<circle cx="711.7" cy="352.2" r="3.4" fill="var(--points)"/>
+<circle cx="711.7" cy="360.07" r="3.4" fill="var(--points)"/>
+<circle cx="711.7" cy="367.93" r="3.4" fill="var(--points)"/>
+<circle cx="711.7" cy="375.8" r="3.4" fill="var(--points)"/>
+<circle cx="711.7" cy="383.67" r="3.4" fill="var(--points)"/>
+<circle cx="711.7" cy="391.53" r="3.4" fill="var(--points)"/>
+<circle cx="711.7" cy="399.4" r="3.4" fill="var(--points)"/>
+<circle cx="722.28" cy="399.4" r="3.4" fill="var(--points)"/>
+<circle cx="732.86" cy="399.4" r="3.4" fill="var(--points)"/>
+<circle cx="743.44" cy="399.4" r="3.4" fill="var(--points)"/>
+<circle cx="754.02" cy="399.4" r="3.4" fill="var(--points)"/>
+<circle cx="764.59" cy="399.4" r="3.4" fill="var(--points)"/>
+<circle cx="775.17" cy="399.4" r="3.4" fill="var(--points)"/>
+<circle cx="785.75" cy="399.4" r="3.4" fill="var(--points)"/>
+<circle cx="796.33" cy="399.4" r="3.4" fill="var(--points)"/>
+<circle cx="806.91" cy="399.4" r="3.4" fill="var(--points)"/>
+<circle cx="817.49" cy="399.4" r="3.4" fill="var(--points)"/>
+<circle cx="828.07" cy="399.4" r="3.4" fill="var(--points)"/>
+<circle cx="838.65" cy="399.4" r="3.4" fill="var(--points)"/>
+<circle cx="849.23" cy="399.4" r="3.4" fill="var(--points)"/>
+<circle cx="859.81" cy="399.4" r="3.4" fill="var(--points)"/>
+<circle cx="870.38" cy="399.4" r="3.4" fill="var(--points)"/>
+<circle cx="880.96" cy="399.4" r="3.4" fill="var(--points)"/>
+<circle cx="891.54" cy="399.4" r="3.4" fill="var(--points)"/>
+<circle cx="902.12" cy="399.4" r="3.4" fill="var(--points)"/>
+<circle cx="912.7" cy="399.4" r="3.4" fill="var(--points)"/>
+<text x="908" y="370" font-size="18" font-weight="600" text-anchor="start" fill="var(--text)">1.2 m ahead</text>
+<path d="M1040,248 L1040,340" fill="none" stroke="var(--wrong)" stroke-width="2.5"/>
+<path d="M1044.8,331.22 L1040,340 L1035.2,331.22" fill="none" stroke="var(--wrong)" stroke-width="2.5"/>
+<text x="1054" y="300" font-size="18" font-weight="600" text-anchor="start" fill="var(--wrong)">+1.0 m</text>
+<rect x="79.4" y="491" width="180" height="26" rx="6" fill="var(--points)" fill-opacity="0.22"/>
+<circle cx="79.4" cy="504" r="8" fill="var(--points)"/>
+<text x="93.4" y="510" font-size="15" font-weight="600" text-anchor="start" fill="var(--points)">starts at -27 ms</text>
+<text x="44" y="478" font-size="15" font-weight="600" text-anchor="start" fill="var(--text)">Frame 3</text>
+<rect x="656.5" y="462.6" width="207" height="82.8" rx="10" fill="var(--label)" fill-opacity="0.12" stroke="var(--label)" stroke-width="2.5"/>
+<circle cx="619.24" cy="468.6" r="3.4" fill="var(--points)"/>
+<circle cx="619.24" cy="476.47" r="3.4" fill="var(--points)"/>
+<circle cx="619.24" cy="484.33" r="3.4" fill="var(--points)"/>
+<circle cx="619.24" cy="492.2" r="3.4" fill="var(--points)"/>
+<circle cx="619.24" cy="500.07" r="3.4" fill="var(--points)"/>
+<circle cx="619.24" cy="507.93" r="3.4" fill="var(--points)"/>
+<circle cx="619.24" cy="515.8" r="3.4" fill="var(--points)"/>
+<circle cx="619.24" cy="523.67" r="3.4" fill="var(--points)"/>
+<circle cx="619.24" cy="531.53" r="3.4" fill="var(--points)"/>
+<circle cx="619.24" cy="539.4" r="3.4" fill="var(--points)"/>
+<circle cx="629.82" cy="539.4" r="3.4" fill="var(--points)"/>
+<circle cx="640.4" cy="539.4" r="3.4" fill="var(--points)"/>
+<circle cx="650.98" cy="539.4" r="3.4" fill="var(--points)"/>
+<circle cx="661.56" cy="539.4" r="3.4" fill="var(--points)"/>
+<circle cx="672.13" cy="539.4" r="3.4" fill="var(--points)"/>
+<circle cx="682.71" cy="539.4" r="3.4" fill="var(--points)"/>
+<circle cx="693.29" cy="539.4" r="3.4" fill="var(--points)"/>
+<circle cx="703.87" cy="539.4" r="3.4" fill="var(--points)"/>
+<circle cx="714.45" cy="539.4" r="3.4" fill="var(--points)"/>
+<circle cx="725.03" cy="539.4" r="3.4" fill="var(--points)"/>
+<circle cx="735.61" cy="539.4" r="3.4" fill="var(--points)"/>
+<circle cx="746.19" cy="539.4" r="3.4" fill="var(--points)"/>
+<circle cx="756.77" cy="539.4" r="3.4" fill="var(--points)"/>
+<circle cx="767.35" cy="539.4" r="3.4" fill="var(--points)"/>
+<circle cx="777.92" cy="539.4" r="3.4" fill="var(--points)"/>
+<circle cx="788.5" cy="539.4" r="3.4" fill="var(--points)"/>
+<circle cx="799.08" cy="539.4" r="3.4" fill="var(--points)"/>
+<circle cx="809.66" cy="539.4" r="3.4" fill="var(--points)"/>
+<circle cx="820.24" cy="539.4" r="3.4" fill="var(--points)"/>
+<text x="908" y="510" font-size="18" font-weight="600" text-anchor="start" fill="var(--text)">0.8 m behind</text>
+<path d="M1040,388 L1040,480" fill="none" stroke="var(--wrong)" stroke-width="2.5"/>
+<path d="M1044.8,471.22 L1040,480 L1035.2,471.22" fill="none" stroke="var(--wrong)" stroke-width="2.5"/>
+<text x="1054" y="440" font-size="18" font-weight="600" text-anchor="start" fill="var(--wrong)">-2.0 m</text>
+<text x="760" y="229" font-size="16" text-anchor="middle" fill="var(--label)">label</text>
+<text x="60" y="578" font-size="15" text-anchor="start" fill="var(--soft)">bar: one turn, 0.1 s</text>
+<path d="M660,568 L660,580" fill="none" stroke="var(--text)" stroke-width="2"/>
+<path d="M660,574 L706,574" fill="none" stroke="var(--text)" stroke-width="2"/>
+<path d="M706,568 L706,580" fill="none" stroke="var(--text)" stroke-width="2"/>
+<text x="716" y="579" font-size="15" text-anchor="start" fill="var(--text)">1 m</text>
+<path d="M780,574 L840,574" fill="none" stroke="var(--soft)" stroke-width="2.5"/>
+<path d="M831.22,569.21 L840,574 L831.22,578.79" fill="none" stroke="var(--soft)" stroke-width="2.5"/>
+<text x="850" y="579" font-size="15" text-anchor="start" fill="var(--soft)">driving direction</text>
+<text x="32" y="626" font-size="16" text-anchor="start" fill="var(--text)">The red jump is what the model cannot know: no input tells it when the turn started.</text>
+<text x="32" y="654" font-size="15" text-anchor="start" fill="var(--soft)">Hit later in the turn, up to 3 m are added. Each row is drawn around the label; the car drives 14 m from row to row.</text>
+</svg>

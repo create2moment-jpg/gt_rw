@@ -3,6 +3,7 @@
 Routes (GET, under /api/x/docs):
   (root)          {name, documents: [{path, title, modified}], refs: {id: "path#anchor"}}
   page?path=      {path, title, modified, text}; 400 for a path that is no document, 404 when it is not there
+  image?path=     {path, type: svg | png, data: base64}; same errors
   search?q=       {query, total, hits: [{path, title, heading, nth, snippet}]}, best first, at most 40
 """
 from __future__ import annotations
@@ -27,6 +28,8 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
         return {"name": NAME, "documents": library.index(root), "refs": library.references(root)}
     if parts == ["page"]:
         return library.page(root, arg("path"))
+    if parts == ["image"]:
+        return library.picture(root, arg("path"))
     if parts == ["search"]:
         return library.search(root, arg("q"))
     raise NotFound(f"no docs route /api/x/docs/{'/'.join(parts)}")

@@ -11,6 +11,8 @@ Tab **Docs** (sidebar, Workbench). It shows every Markdown document of this repo
 - **Cards:** six or more entries of the form `### Title` + `- **Label:** text` show as cards. A line `- **State:** open` becomes a chip and a filter with counts, as in the list of concerns. The state is only in the file; the tab never writes.
 - **Outline** (right): the section on screen is marked. Links between documents work, web links open in a new browser tab.
 - **Diagrams** are drawn in the colours of the workbench. *Enlarge* opens one over the whole window (Ctrl + wheel zooms, drag moves, Esc closes), *Source* shows its text. A flowchart too wide to read is laid out in the other direction.
+- **Figures:** a picture (`.svg`, `.png`) alone in its paragraph is numbered; an italic paragraph after it is its caption. Click it for the large view, *Save as PNG* there gives a file for slides.
+- **Aa:** page width (right end = full) and text size, remembered in this browser.
 - **Width:** the page uses the whole monitor; only running text keeps a line length that reads well.
 - **Copy** on a block copies a prompt or command. *Copy path* gives the path to name in a Copilot chat, *Copy page* the whole document as Markdown.
 - The open page is in the address: reload keeps it, Back returns to the page before, and the link can be sent.
@@ -20,5 +22,8 @@ Tab **Docs** (sidebar, Workbench). It shows every Markdown document of this repo
 - Links to code files are not opened (dotted underline; the path is in the tooltip).
 - Documents are found in the workspace root and in `docs`, `features`, `commands`, `feature_development`, `roadmap`, `worklog`, `scenario_study`, `integration_package`, `modules` (`FOLDERS` in `docs_pages/library.py`). Only `.md`, at most 2 MB, no links, no names starting with a dot.
 
+## Draw a figure
+Our figures lie in `docs/figures/` and are drawn by `tools/docs_figures/`: one function per figure in `figures.py`, shapes and colours in `kit.py`. `python tools/docs_figures/build.py` writes them and reports text that does not fit or overlaps; a test keeps them up to date. Numbers are named values with their source, colours have one meaning everywhere (green label, blue measured, amber ignore region, red lost or wrong), and the picture says what is an example.
+
 ## Code
-Plugin `kernel.docs` (switch it off in *Solution*). `backend/gtdebug_backend/docs_pages/`, `ext/docs.py`, `frontend/js/tabs/ext/docs*.js` (`docs_page.js` tables, cards, folding, marked words; `docs_peek.js` previews), `frontend/js/components/markdown.js` (builds nodes, never runs HTML of a document), `frontend/js/components/diagram.js` (Mermaid from `frontend/vendor/`, loaded with the first diagram, no network). Tests: `tests/backend/test_docs_pages.py`, `tests/frontend/test_docs.js`.
+Plugin `kernel.docs` (switch it off in *Solution*). `backend/gtdebug_backend/docs_pages/`, `ext/docs.py`, `frontend/js/tabs/ext/docs*.js` (`docs_page.js` tables, cards, folding, marked words; `docs_peek.js` previews; `docs_figure.js` pictures, shown as `<img>` so that nothing in an SVG runs; `docs_reading.js` the *Aa* panel), `frontend/js/components/markdown.js` (builds nodes, never runs HTML of a document), `frontend/js/components/diagram.js` (Mermaid from `frontend/vendor/`, loaded with the first diagram, no network). Tests: `tests/backend/test_docs_pages.py`, `tests/frontend/test_docs.js`.

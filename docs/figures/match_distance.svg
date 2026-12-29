@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="610" viewBox="0 0 1200 610" role="img">
+<!-- drawn by tools/docs_figures/build.py; do not edit -->
+<title>A car with rings of 0.5, 1, 2 and 4 metres around the centre of its label. A detection 0.8 m off counts for all scores in part, one 1.5 m off is a miss for evil and a hit for the workbench.</title>
+<style>svg{--bg:#ffffff;--panel:#f5f5f7;--text:#1d1d1f;--soft:#62626a;--line:#d2d2d7;--ego:#3a3a3f;--label:#1f7a34;--points:#0060c7;--ignore:#a85f00;--wrong:#c4271d;font-family:-apple-system,'Segoe UI',Roboto,'Noto Sans','Liberation Sans',Arial,sans-serif}@media(prefers-color-scheme:dark){svg{--bg:#1c1c1e;--panel:#262629;--text:#f5f5f7;--soft:#a5a5ad;--line:#48484c;--ego:#d1d1d6;--label:#4cd471;--points:#4da3ff;--ignore:#ffb340;--wrong:#ff6961;}}svg[data-theme="light"]{--bg:#ffffff;--panel:#f5f5f7;--text:#1d1d1f;--soft:#62626a;--line:#d2d2d7;--ego:#3a3a3f;--label:#1f7a34;--points:#0060c7;--ignore:#a85f00;--wrong:#c4271d;}svg[data-theme="dark"]{--bg:#1c1c1e;--panel:#262629;--text:#f5f5f7;--soft:#a5a5ad;--line:#48484c;--ego:#d1d1d6;--label:#4cd471;--points:#4da3ff;--ignore:#ffb340;--wrong:#ff6961;}</style>
+<rect width="1200" height="610" rx="16" fill="var(--bg)"/>
+<text x="32" y="44" font-size="24" font-weight="600" text-anchor="start" fill="var(--text)">The same box is right for one score and wrong for another</text>
+<text x="32" y="74" font-size="16" text-anchor="start" fill="var(--soft)">What counts is the distance between the two box centres, seen from above.</text>
+<rect x="24" y="96" width="540" height="490" rx="14" fill="var(--panel)"/>
+<text x="44" y="128" font-size="17" font-weight="600" text-anchor="start" fill="var(--text)">To scale</text>
+<rect x="186" y="308.8" width="216" height="86.4" rx="12" fill="var(--label)" fill-opacity="0.12" stroke="var(--label)" stroke-width="2"/>
+<circle cx="294" cy="352" r="24" fill="none" stroke="var(--soft)" stroke-width="2" stroke-dasharray="5 5"/>
+<circle cx="294" cy="352" r="48" fill="none" stroke="var(--soft)" stroke-width="2" stroke-dasharray="5 5"/>
+<circle cx="294" cy="352" r="96" fill="none" stroke="var(--soft)" stroke-width="2" stroke-dasharray="5 5"/>
+<circle cx="294" cy="352" r="192" fill="none" stroke="var(--soft)" stroke-width="2" stroke-dasharray="5 5"/>
+<text x="294" y="298" font-size="14" text-anchor="middle" fill="var(--soft)">1 m</text>
+<text x="294" y="250" font-size="14" text-anchor="middle" fill="var(--soft)">2 m</text>
+<text x="294" y="154" font-size="14" text-anchor="middle" fill="var(--soft)">4 m</text>
+<circle cx="294" cy="352" r="6" fill="var(--label)"/>
+<circle cx="325.46" cy="329.97" r="8" fill="var(--points)"/>
+<text x="338.455" y="335.975" font-size="16" font-weight="600" text-anchor="start" fill="var(--points)">A</text>
+<circle cx="349.16" cy="398.28" r="8" fill="var(--points)"/>
+<text x="362.155" y="404.281" font-size="16" font-weight="600" text-anchor="start" fill="var(--points)">B</text>
+<circle cx="48" cy="566" r="6" fill="var(--label)"/>
+<text x="62" y="571" font-size="14" text-anchor="start" fill="var(--text)">centre of the label</text>
+<circle cx="226" cy="566" r="7" fill="var(--points)"/>
+<text x="240" y="571" font-size="14" text-anchor="start" fill="var(--text)">centre of a detection</text>
+<rect x="580" y="96" width="596" height="490" rx="14" fill="var(--panel)"/>
+<text x="786" y="136" font-size="18" font-weight="600" text-anchor="start" fill="var(--points)">A: 0.8 m off</text>
+<text x="978" y="136" font-size="18" font-weight="600" text-anchor="start" fill="var(--points)">B: 1.5 m off</text>
+<path d="M600,164 L1156,164" fill="none" stroke="var(--line)" stroke-width="2"/>
+<text x="600" y="206" font-size="18" font-weight="600" text-anchor="start" fill="var(--text)">evil F1</text>
+<text x="600" y="232" font-size="15" text-anchor="start" fill="var(--soft)">limit 1 m</text>
+<text x="786" y="206" font-size="18" font-weight="600" text-anchor="start" fill="var(--label)">hit</text>
+<text x="978" y="206" font-size="18" font-weight="600" text-anchor="start" fill="var(--wrong)">miss</text>
+<text x="978" y="232" font-size="15" text-anchor="start" fill="var(--wrong)">and a false box</text>
+<path d="M600,290 L1156,290" fill="none" stroke="var(--line)" stroke-width="2"/>
+<text x="600" y="332" font-size="18" font-weight="600" text-anchor="start" fill="var(--text)">Workbench</text>
+<text x="600" y="358" font-size="15" text-anchor="start" fill="var(--soft)">2 m, can be set</text>
+<text x="786" y="332" font-size="18" font-weight="600" text-anchor="start" fill="var(--label)">hit</text>
+<text x="978" y="332" font-size="18" font-weight="600" text-anchor="start" fill="var(--label)">hit</text>
+<path d="M600,416 L1156,416" fill="none" stroke="var(--line)" stroke-width="2"/>
+<text x="600" y="458" font-size="18" font-weight="600" text-anchor="start" fill="var(--text)">Project mAP</text>
+<text x="600" y="484" font-size="15" text-anchor="start" fill="var(--soft)">mean of 4 limits</text>
+<text x="786" y="458" font-size="18" font-weight="600" text-anchor="start" fill="var(--text)">hit at 3 of 4</text>
+<text x="786" y="484" font-size="15" text-anchor="start" fill="var(--soft)">1, 2, 4 m</text>
+<text x="978" y="458" font-size="18" font-weight="600" text-anchor="start" fill="var(--text)">hit at 2 of 4</text>
+<text x="978" y="484" font-size="15" text-anchor="start" fill="var(--soft)">2, 4 m</text>
+<text x="600" y="560" font-size="16" text-anchor="start" fill="var(--text)">So a number always needs its score, limit and range.</text>
+</svg>

@@ -9,7 +9,7 @@ const WAIT_MS = 350, KEEP = 20, MAX_CHARS = 700;
 /** The beginning of a section as nodes without links, diagrams or tables. A row of a register shows as its columns.
  * @param {string} text the document @param {string} anchor '' = the top of the page @returns {{title: string, body: Node[], missing: boolean}} */
 export function excerpt(text, anchor) {
-  const { nodes, headings } = renderMarkdown(text, { link: (_, label) => h('span', null, label), code: () => document.createTextNode('') });
+  const { nodes, headings } = renderMarkdown(text, { link: (_, label) => h('span', null, label), code: () => document.createTextNode(''), image: () => document.createTextNode('') });
   const page = h('div', null, nodes);
   const at = anchor ? [...page.querySelectorAll('[data-anchor]')].find((x) => /** @type {HTMLElement} */ (x).dataset.anchor === anchor) : null;
   const row = at?.closest('tr');

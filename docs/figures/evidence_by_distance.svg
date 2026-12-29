@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="500" viewBox="0 0 1200 500" role="img">
+<!-- drawn by tools/docs_figures/build.py; do not edit -->
+<title>The rear of a car at 50, 100 and 200 metres with 64, 16 and 4 lidar points. One metre is 1.15, 0.57 and 0.29 degrees wide.</title>
+<style>svg{--bg:#ffffff;--panel:#f5f5f7;--text:#1d1d1f;--soft:#62626a;--line:#d2d2d7;--ego:#3a3a3f;--label:#1f7a34;--points:#0060c7;--ignore:#a85f00;--wrong:#c4271d;font-family:-apple-system,'Segoe UI',Roboto,'Noto Sans','Liberation Sans',Arial,sans-serif}@media(prefers-color-scheme:dark){svg{--bg:#1c1c1e;--panel:#262629;--text:#f5f5f7;--soft:#a5a5ad;--line:#48484c;--ego:#d1d1d6;--label:#4cd471;--points:#4da3ff;--ignore:#ffb340;--wrong:#ff6961;}}svg[data-theme="light"]{--bg:#ffffff;--panel:#f5f5f7;--text:#1d1d1f;--soft:#62626a;--line:#d2d2d7;--ego:#3a3a3f;--label:#1f7a34;--points:#0060c7;--ignore:#a85f00;--wrong:#c4271d;}svg[data-theme="dark"]{--bg:#1c1c1e;--panel:#262629;--text:#f5f5f7;--soft:#a5a5ad;--line:#48484c;--ego:#d1d1d6;--label:#4cd471;--points:#4da3ff;--ignore:#ffb340;--wrong:#ff6961;}</style>
+<rect width="1200" height="500" rx="16" fill="var(--bg)"/>
+<text x="32" y="44" font-size="24" font-weight="600" text-anchor="start" fill="var(--text)">Far away, the same car leaves almost no points</text>
+<text x="32" y="74" font-size="16" text-anchor="start" fill="var(--soft)">Geometry only: twice the distance, a quarter of the points. The counts are an example.</text>
+<rect x="24" y="96" width="372" height="340" rx="14" fill="var(--panel)"/>
+<text x="44" y="128" font-size="17" font-weight="600" text-anchor="start" fill="var(--text)">50 m</text>
+<rect x="110" y="148" width="200" height="80" rx="18" fill="none" stroke="var(--line)" stroke-width="2.5"/>
+<rect x="105" y="216" width="210" height="96" rx="14" fill="var(--bg)" stroke="var(--line)" stroke-width="2.5"/>
+<rect x="121" y="312" width="34" height="20" rx="4" fill="var(--line)"/>
+<rect x="265" y="312" width="34" height="20" rx="4" fill="var(--line)"/>
+<circle cx="118.12" cy="171.5" r="5" fill="var(--points)"/>
+<circle cx="118.12" cy="190.5" r="5" fill="var(--points)"/>
+<circle cx="118.12" cy="209.5" r="5" fill="var(--points)"/>
+<circle cx="118.12" cy="228.5" r="5" fill="var(--points)"/>
+<circle cx="118.12" cy="247.5" r="5" fill="var(--points)"/>
+<circle cx="118.12" cy="266.5" r="5" fill="var(--points)"/>
+<circle cx="118.12" cy="285.5" r="5" fill="var(--points)"/>
+<circle cx="118.12" cy="304.5" r="5" fill="var(--points)"/>
+<circle cx="144.38" cy="171.5" r="5" fill="var(--points)"/>
+<circle cx="144.38" cy="190.5" r="5" fill="var(--points)"/>
+<circle cx="144.38" cy="209.5" r="5" fill="var(--points)"/>
+<circle cx="144.38" cy="228.5" r="5" fill="var(--points)"/>
+<circle cx="144.38" cy="247.5" r="5" fill="var(--points)"/>
+<circle cx="144.38" cy="266.5" r="5" fill="var(--points)"/>
+<circle cx="144.38" cy="285.5" r="5" fill="var(--points)"/>
+<circle cx="144.38" cy="304.5" r="5" fill="var(--points)"/>
+<circle cx="170.62" cy="171.5" r="5" fill="var(--points)"/>
+<circle cx="170.62" cy="190.5" r="5" fill="var(--points)"/>
+<circle cx="170.62" cy="209.5" r="5" fill="var(--points)"/>
+<circle cx="170.62" cy="228.5" r="5" fill="var(--points)"/>
+<circle cx="170.62" cy="247.5" r="5" fill="var(--points)"/>
+<circle cx="170.62" cy="266.5" r="5" fill="var(--points)"/>
+<circle cx="170.62" cy="285.5" r="5" fill="var(--points)"/>
+<circle cx="170.62" cy="304.5" r="5" fill="var(--points)"/>
+<circle cx="196.88" cy="171.5" r="5" fill="var(--points)"/>
+<circle cx="196.88" cy="190.5" r="5" fill="var(--points)"/>
+<circle cx="196.88" cy="209.5" r="5" fill="var(--points)"/>
+<circle cx="196.88" cy="228.5" r="5" fill="var(--points)"/>
+<circle cx="196.88" cy="247.5" r="5" fill="var(--points)"/>
+<circle cx="196.88" cy="266.5" r="5" fill="var(--points)"/>
+<circle cx="196.88" cy="285.5" r="5" fill="var(--points)"/>
+<circle cx="196.88" cy="304.5" r="5" fill="var(--points)"/>
+<circle cx="223.12" cy="171.5" r="5" fill="var(--points)"/>
+<circle cx="223.12" cy="190.5" r="5" fill="var(--points)"/>
+<circle cx="223.12" cy="209.5" r="5" fill="var(--points)"/>
+<circle cx="223.12" cy="228.5" r="5" fill="var(--points)"/>
+<circle cx="223.12" cy="247.5" r="5" fill="var(--points)"/>
+<circle cx="223.12" cy="266.5" r="5" fill="var(--points)"/>
+<circle cx="223.12" cy="285.5" r="5" fill="var(--points)"/>
+<circle cx="223.12" cy="304.5" r="5" fill="var(--points)"/>
+<circle cx="249.38" cy="171.5" r="5" fill="var(--points)"/>
+<circle cx="249.38" cy="190.5" r="5" fill="var(--points)"/>
+<circle cx="249.38" cy="209.5" r="5" fill="var(--points)"/>
+<circle cx="249.38" cy="228.5" r="5" fill="var(--points)"/>
+<circle cx="249.38" cy="247.5" r="5" fill="var(--points)"/>
+<circle cx="249.38" cy="266.5" r="5" fill="var(--points)"/>
+<circle cx="249.38" cy="285.5" r="5" fill="var(--points)"/>
+<circle cx="249.38" cy="304.5" r="5" fill="var(--points)"/>
+<circle cx="275.62" cy="171.5" r="5" fill="var(--points)"/>
+<circle cx="275.62" cy="190.5" r="5" fill="var(--points)"/>
+<circle cx="275.62" cy="209.5" r="5" fill="var(--points)"/>
+<circle cx="275.62" cy="228.5" r="5" fill="var(--points)"/>
+<circle cx="275.62" cy="247.5" r="5" fill="var(--points)"/>
+<circle cx="275.62" cy="266.5" r="5" fill="var(--points)"/>
+<circle cx="275.62" cy="285.5" r="5" fill="var(--points)"/>
+<circle cx="275.62" cy="304.5" r="5" fill="var(--points)"/>
+<circle cx="301.88" cy="171.5" r="5" fill="var(--points)"/>
+<circle cx="301.88" cy="190.5" r="5" fill="var(--points)"/>
+<circle cx="301.88" cy="209.5" r="5" fill="var(--points)"/>
+<circle cx="301.88" cy="228.5" r="5" fill="var(--points)"/>
+<circle cx="301.88" cy="247.5" r="5" fill="var(--points)"/>
+<circle cx="301.88" cy="266.5" r="5" fill="var(--points)"/>
+<circle cx="301.88" cy="285.5" r="5" fill="var(--points)"/>
+<circle cx="301.88" cy="304.5" r="5" fill="var(--points)"/>
+<text x="210" y="370" font-size="20" font-weight="600" text-anchor="middle" fill="var(--points)">64 points</text>
+<text x="210" y="402" font-size="16" text-anchor="middle" fill="var(--text)">1 m is 1.15 degrees wide</text>
+<rect x="414" y="96" width="372" height="340" rx="14" fill="var(--panel)"/>
+<text x="434" y="128" font-size="17" font-weight="600" text-anchor="start" fill="var(--text)">100 m</text>
+<rect x="500" y="148" width="200" height="80" rx="18" fill="none" stroke="var(--line)" stroke-width="2.5"/>
+<rect x="495" y="216" width="210" height="96" rx="14" fill="var(--bg)" stroke="var(--line)" stroke-width="2.5"/>
+<rect x="511" y="312" width="34" height="20" rx="4" fill="var(--line)"/>
+<rect x="655" y="312" width="34" height="20" rx="4" fill="var(--line)"/>
+<circle cx="521.25" cy="181" r="5" fill="var(--points)"/>
+<circle cx="521.25" cy="219" r="5" fill="var(--points)"/>
+<circle cx="521.25" cy="257" r="5" fill="var(--points)"/>
+<circle cx="521.25" cy="295" r="5" fill="var(--points)"/>
+<circle cx="573.75" cy="181" r="5" fill="var(--points)"/>
+<circle cx="573.75" cy="219" r="5" fill="var(--points)"/>
+<circle cx="573.75" cy="257" r="5" fill="var(--points)"/>
+<circle cx="573.75" cy="295" r="5" fill="var(--points)"/>
+<circle cx="626.25" cy="181" r="5" fill="var(--points)"/>
+<circle cx="626.25" cy="219" r="5" fill="var(--points)"/>
+<circle cx="626.25" cy="257" r="5" fill="var(--points)"/>
+<circle cx="626.25" cy="295" r="5" fill="var(--points)"/>
+<circle cx="678.75" cy="181" r="5" fill="var(--points)"/>
+<circle cx="678.75" cy="219" r="5" fill="var(--points)"/>
+<circle cx="678.75" cy="257" r="5" fill="var(--points)"/>
+<circle cx="678.75" cy="295" r="5" fill="var(--points)"/>
+<text x="600" y="370" font-size="20" font-weight="600" text-anchor="middle" fill="var(--points)">16 points</text>
+<text x="600" y="402" font-size="16" text-anchor="middle" fill="var(--text)">1 m is 0.57 degrees wide</text>
+<rect x="804" y="96" width="372" height="340" rx="14" fill="var(--panel)"/>
+<text x="824" y="128" font-size="17" font-weight="600" text-anchor="start" fill="var(--text)">200 m</text>
+<rect x="890" y="148" width="200" height="80" rx="18" fill="none" stroke="var(--line)" stroke-width="2.5"/>
+<rect x="885" y="216" width="210" height="96" rx="14" fill="var(--bg)" stroke="var(--line)" stroke-width="2.5"/>
+<rect x="901" y="312" width="34" height="20" rx="4" fill="var(--line)"/>
+<rect x="1045" y="312" width="34" height="20" rx="4" fill="var(--line)"/>
+<circle cx="937.5" cy="200" r="5" fill="var(--points)"/>
+<circle cx="937.5" cy="276" r="5" fill="var(--points)"/>
+<circle cx="1042.5" cy="200" r="5" fill="var(--points)"/>
+<circle cx="1042.5" cy="276" r="5" fill="var(--points)"/>
+<text x="990" y="370" font-size="20" font-weight="600" text-anchor="middle" fill="var(--points)">4 points</text>
+<text x="990" y="402" font-size="16" text-anchor="middle" fill="var(--text)">1 m is 0.29 degrees wide</text>
+<text x="32" y="472" font-size="16" text-anchor="start" fill="var(--text)">The limits of our scores stay the same at every distance.</text>
+</svg>

@@ -4,6 +4,10 @@ Status: **ready, after FP-03**. Design: [../DESIGN.md](../DESIGN.md) section 3.5
 
 **Prediction:** enough objects up to 100 m, few beyond 150 m; yaw error between near and far frames below 0.1 degrees is not certain. **Kill rule per 25 m band:** fewer than 20 recordings, or a reference error above 0.33 m: no ruler in that band.
 
+![A parked car seen from far and from near, with two boxes that do not lie on each other](../../../figures/parked_car_near_far.svg)
+
+*What this prompt measures: how far the two boxes of a parked car lie apart, and how much of it comes from our own position.*
+
 ## Prompt for Copilot (Terra)
 ```text
 ROLE AND GOAL: Write one new dataset check and run it on 100 manual TRAIN recordings, later on all. It counts parked objects seen both near and far

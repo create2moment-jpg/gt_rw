@@ -1,10 +1,11 @@
-"""List, read and search the Markdown documents of a workspace.
+"""List, read and search the Markdown documents of a workspace, and read the pictures they show.
 
 Only ``*.md`` files directly in the workspace root or below one of ``FOLDERS`` exist here; links (symlinks, junctions) and names starting
 with a dot do not. Paths are relative to the root with forward slashes. Nothing is cached: all documents together are a few MB.
 """
 from __future__ import annotations
 
+import base64
 import os
 import re
 import stat
@@ -15,6 +16,7 @@ from ..api.errors import BadRequest, NotFound
 FOLDERS = ("docs", "features", "commands", "feature_development", "roadmap", "worklog", "scenario_study", "integration_package", "modules")
 MAX_BYTES = 2_000_000     # of one document; the largest today has 0.12 MB
 MAX_FILES = 5000
+PICTURES = (".svg", ".png")
 MAX_HITS = 40
 MAX_QUERY = 200
 _HEADING = re.compile(r"^#{1,6}\s+(.*?)\s*#*\s*$")
@@ -119,17 +121,42 @@ def references(root: str) -> dict[str, str]:
     return rows | {k: v[0] for k, v in files.items() if len(v) == 1}
 
 
-def page(root: str, rel: str) -> dict:
-    """``{path, title, modified, text}`` of one document. Raises BadRequest for a path that cannot be one, NotFound when it is not there."""
+def _checked(root: str, rel: str, types: tuple[str, ...]) -> str:
+    """The full path of a file a document folder may hold. Raises BadRequest for a path that cannot be one, NotFound when a link leads to it."""
     parts = rel.split("/")
-    if (not rel.lower().endswith(".md") or any(c in rel for c in '\\:\0') or any(not p or p.startswith(".") for p in parts)
+    if (not rel.lower().endswith(types) or any(c in rel for c in '\\:\0') or any(not p or p.startswith(".") for p in parts)
             or (len(parts) > 1 and parts[0] not in FOLDERS)):
         raise BadRequest(f"not a document of this workspace: {rel[:200]!r}")
     try:
         linked = any(_is_link(os.path.join(root, *parts[:i])) for i in range(1, len(parts)))
     except (OSError, ValueError):
         linked = True
-    got = None if linked else _read(root, rel)
+    if linked:
+        raise NotFound(f"not found: {rel[:200]}")
+    return os.path.join(root, *parts)
+
+
+def picture(root: str, rel: str) -> dict:
+    """``{path, type, data}`` of an svg or png in a document folder; ``data`` is base64.
+
+    Not the file itself: an SVG opened by its own address would run its scripts as part of the workbench.
+    """
+    full = _checked(root, rel, PICTURES)
+    try:
+        st = os.lstat(full)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_BYTES:
+            raise NotFound(f"no picture, or larger than {MAX_BYTES // 1_000_000} MB: {rel[:200]}")
+        with open(full, "rb") as fh:
+            data = fh.read(MAX_BYTES + 1)
+    except OSError:
+        raise NotFound(f"picture not found: {rel[:200]}") from None
+    return {"path": rel, "type": rel.lower().rsplit(".", 1)[-1], "data": base64.b64encode(data).decode("ascii")}
+
+
+def page(root: str, rel: str) -> dict:
+    """``{path, title, modified, text}`` of one document. Raises BadRequest for a path that cannot be one, NotFound when it is not there."""
+    _checked(root, rel, (".md",))
+    got = _read(root, rel)
     if got is None:
         raise NotFound(f"document not found: {rel[:200]}")
     text, st = got

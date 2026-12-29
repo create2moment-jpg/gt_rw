@@ -36,7 +36,8 @@ export function injectDocsStyles() {
 .docs-toc .docs-item.sub { padding-left: 26px; }
 .docs-toc .docs-item:hover { color: var(--text); }
 .docs-toc .docs-item[aria-current] { border-left-color: var(--accent); background: none; color: var(--accent); font-weight: 600; }
-.docs-page { min-width: 0; padding: 36px 48px 80px; font-size: 15.5px; line-height: 1.65; overflow-wrap: break-word; }
+.docs-page { min-width: 0; padding: 36px 48px 80px; font-size: var(--docs-size, 15.5px); line-height: 1.65; overflow-wrap: break-word; }
+.docs-scroll > .docs-page { width: 100%; max-width: var(--docs-width, none); margin-inline: auto; box-sizing: border-box; }
 .docs-page :is(p, ul, ol) { max-width: 118ch; }
 .docs-page strong { font-weight: 600; }
 .docs [hidden], .docs-large [hidden] { display: none !important; }
@@ -141,6 +142,18 @@ export function injectDocsStyles() {
 .diagram-stage { flex: 1; min-height: 0; display: flex; padding: 24px; overflow: auto; cursor: grab; outline-offset: -3px; user-select: none; }
 .diagram-stage:active { cursor: grabbing; }
 .diagram-stage svg { flex: none; margin: auto; }
+.docs-figure { margin: 8px 0 30px; }
+.docs-figure-open { display: block; width: 100%; padding: 0; border: 0; background: none; text-align: left; cursor: zoom-in; }
+.docs-figure-open:disabled { cursor: default; }
+.docs-figure img { display: inline-block; width: 100%; height: auto; box-sizing: border-box; border: 1px solid var(--border); border-radius: 16px; }
+.docs-figure figcaption { margin-top: 10px; color: var(--text-dim); font-size: .9em; line-height: 1.5; }
+.docs-figure figcaption b { margin-right: 6px; color: var(--text); }
+.docs-figure-missing { display: block; padding: 18px; border: 1px dashed var(--border-strong); border-radius: 12px; color: var(--text-dim); font-size: 14px; text-align: left; }
+.diagram-stage img { flex: none; margin: auto; }
+.docs-reading { position: fixed; z-index: 1000; width: 300px; box-sizing: border-box; margin: 0; padding: 16px 18px; border: 0.5px solid var(--border-strong); border-radius: 14px; background: var(--bg-2); color: var(--text); box-shadow: 0 12px 40px rgb(0 0 0 / .35); font-size: 13.5px; }
+.docs-reading label { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin-bottom: 14px; }
+.docs-reading input { grid-column: 1 / -1; width: 100%; margin: 0; accent-color: var(--accent); }
+.docs-reading output { color: var(--text-dim); font-variant-numeric: tabular-nums; }
 .docs-steps { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 60px; }
 .docs-steps .docs-item { padding: 14px 18px; border: 1px solid var(--border); border-radius: 12px; font-weight: 600; }
 .docs-steps small { margin-bottom: 2px; font-weight: 400; }

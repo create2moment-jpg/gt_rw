@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="640" viewBox="0 0 1200 640" role="img">
+<!-- drawn by tools/docs_figures/build.py; do not edit -->
+<title>Our vehicle sees the same parked car from far and later from near. The two boxes do not lie on each other. Below: the drift in the sample to scale, and the effect of a small heading error by distance.</title>
+<style>svg{--bg:#ffffff;--panel:#f5f5f7;--text:#1d1d1f;--soft:#62626a;--line:#d2d2d7;--ego:#3a3a3f;--label:#1f7a34;--points:#0060c7;--ignore:#a85f00;--wrong:#c4271d;font-family:-apple-system,'Segoe UI',Roboto,'Noto Sans','Liberation Sans',Arial,sans-serif}@media(prefers-color-scheme:dark){svg{--bg:#1c1c1e;--panel:#262629;--text:#f5f5f7;--soft:#a5a5ad;--line:#48484c;--ego:#d1d1d6;--label:#4cd471;--points:#4da3ff;--ignore:#ffb340;--wrong:#ff6961;}}svg[data-theme="light"]{--bg:#ffffff;--panel:#f5f5f7;--text:#1d1d1f;--soft:#62626a;--line:#d2d2d7;--ego:#3a3a3f;--label:#1f7a34;--points:#0060c7;--ignore:#a85f00;--wrong:#c4271d;}svg[data-theme="dark"]{--bg:#1c1c1e;--panel:#262629;--text:#f5f5f7;--soft:#a5a5ad;--line:#48484c;--ego:#d1d1d6;--label:#4cd471;--points:#4da3ff;--ignore:#ffb340;--wrong:#ff6961;}</style>
+<rect width="1200" height="640" rx="16" fill="var(--bg)"/>
+<text x="32" y="44" font-size="24" font-weight="600" text-anchor="start" fill="var(--text)">A parked car must keep its place in the world</text>
+<rect x="24" y="70" width="1152" height="240" rx="14" fill="var(--panel)"/>
+<text x="44" y="102" font-size="17" font-weight="600" text-anchor="start" fill="var(--text)">The same car, seen twice (not to scale)</text>
+<path d="M44,170 L1156,170" fill="none" stroke="var(--line)" stroke-width="3"/>
+<path d="M44,250 L1156,250" fill="none" stroke="var(--line)" stroke-width="3"/>
+<path d="M44,210 L1156,210" fill="none" stroke="var(--line)" stroke-width="2" stroke-dasharray="16 14"/>
+<rect x="73" y="214" width="74" height="32" rx="8" fill="var(--ego)"/>
+<rect x="118.88" y="218.48" width="12.58" height="23.04" rx="3" fill="var(--bg)" fill-opacity="0.85"/>
+<rect x="753" y="214" width="74" height="32" rx="8" fill="var(--ego)"/>
+<rect x="798.88" y="218.48" width="12.58" height="23.04" rx="3" fill="var(--bg)" fill-opacity="0.85"/>
+<text x="110" y="284" font-size="15" text-anchor="middle" fill="var(--text)">first: far away</text>
+<text x="790" y="284" font-size="15" text-anchor="middle" fill="var(--text)">seconds later: near</text>
+<path d="M150,224 L996,138" fill="none" stroke="var(--points)" stroke-width="2" stroke-dasharray="4 6"/>
+<path d="M830,224 L1000,158" fill="none" stroke="var(--label)" stroke-width="2" stroke-dasharray="4 6"/>
+<rect x="1000" y="128" width="100" height="38" rx="8" fill="var(--label)" fill-opacity="0.15" stroke="var(--label)" stroke-width="2"/>
+<rect x="982" y="112" width="100" height="38" rx="8" fill="none" stroke="var(--points)" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="1090" y="104" font-size="15" text-anchor="middle" fill="var(--points)">box from far</text>
+<text x="1050" y="198" font-size="15" text-anchor="middle" fill="var(--label)">box from near</text>
+<rect x="24" y="326" width="568" height="250" rx="14" fill="var(--panel)"/>
+<text x="44" y="358" font-size="17" font-weight="600" text-anchor="start" fill="var(--text)">Drift in our sample, to scale</text>
+<rect x="70" y="384" width="252" height="100.8" rx="12" fill="var(--label)" fill-opacity="0.12" stroke="var(--label)" stroke-width="2"/>
+<rect x="119.84" y="384" width="252" height="100.8" rx="12" fill="none" stroke="var(--points)" stroke-width="2.5" stroke-dasharray="8 6"/>
+<path d="M322,434.4 L371.84,434.4" fill="none" stroke="var(--wrong)" stroke-width="2.5"/>
+<path d="M363.06,429.61 L371.84,434.4 L363.06,439.19" fill="none" stroke="var(--wrong)" stroke-width="2.5"/>
+<text x="394" y="432" font-size="18" font-weight="600" text-anchor="start" fill="var(--wrong)">0.02 to 0.89 m</text>
+<text x="394" y="456" font-size="15" text-anchor="start" fill="var(--soft)">within 5 s</text>
+<path d="M70,526 L70,538" fill="none" stroke="var(--text)" stroke-width="2"/>
+<path d="M70,532 L126,532" fill="none" stroke="var(--text)" stroke-width="2"/>
+<path d="M126,526 L126,538" fill="none" stroke="var(--text)" stroke-width="2"/>
+<text x="136" y="537" font-size="15" text-anchor="start" fill="var(--text)">1 m</text>
+<text x="180" y="537" font-size="15" text-anchor="start" fill="var(--soft)">labelled objects that stand still</text>
+<rect x="608" y="326" width="568" height="250" rx="14" fill="var(--panel)"/>
+<text x="628" y="358" font-size="17" font-weight="600" text-anchor="start" fill="var(--text)">One possible cause: our heading is off</text>
+<text x="706" y="402" font-size="16" text-anchor="end" fill="var(--text)">50 m</text>
+<rect x="720" y="386" width="26.18" height="20" rx="4" fill="var(--wrong)"/>
+<text x="758.18" y="402" font-size="16" font-weight="600" text-anchor="start" fill="var(--text)">0.09 m</text>
+<text x="706" y="442" font-size="16" text-anchor="end" fill="var(--text)">100 m</text>
+<rect x="720" y="426" width="52.36" height="20" rx="4" fill="var(--wrong)"/>
+<text x="784.36" y="442" font-size="16" font-weight="600" text-anchor="start" fill="var(--text)">0.17 m</text>
+<text x="706" y="482" font-size="16" text-anchor="end" fill="var(--text)">200 m</text>
+<rect x="720" y="466" width="104.72" height="20" rx="4" fill="var(--wrong)"/>
+<text x="836.72" y="482" font-size="16" font-weight="600" text-anchor="start" fill="var(--text)">0.35 m</text>
+<path d="M1020,376 L1020,494" fill="none" stroke="var(--soft)" stroke-width="2" stroke-dasharray="5 5"/>
+<text x="1030" y="440" font-size="15" text-anchor="start" fill="var(--soft)">1 m</text>
+<text x="628" y="528" font-size="15" text-anchor="start" fill="var(--soft)">Sideways error from only 0.1 degrees, computed.</text>
+<text x="628" y="552" font-size="15" text-anchor="start" fill="var(--soft)">It grows with distance.</text>
+<text x="32" y="614" font-size="16" text-anchor="start" fill="var(--text)">The cause is open: our own position, the calibration, or the label itself. FP-04 is the first check.</text>
+</svg>

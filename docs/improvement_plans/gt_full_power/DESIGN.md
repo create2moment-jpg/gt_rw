@@ -48,6 +48,10 @@ No percentage is given: no source supports one for 200 m at 2 Hz. Each limit has
 | C7 | **Inherited label errors** | 5 % manual in training (`GT/model.py:354`); the current automatic labels come from a model trained on this data set (`GT/definitions.py:114-116`) [checked] | Automatic against manual labels where both exist | no | new labels with bands | label-free signal | no |
 | C8 | **Pose** | Label time is 8 to 12.5 ms after the pose sample [sample]: 0.25 to 0.37 m at 30 m/s if not interpolated | Stage 1: pose interpolated to the label time; drift on long walls between near and far frames | no | registration of far scans to the near map | same | no |
 
+![The rear of a car at 50, 100 and 200 m with 64, 16 and 4 lidar points](../../figures/evidence_by_distance.svg)
+
+*C2 as a picture: the same car at three distances. The limits of the scores do not grow with distance, the evidence shrinks with its square.*
+
 **Reading.** C1 limits what can be *shown*. C4 is the one limit that today's model, the chain and the test labels share, and it can exceed the ruler; so it goes first. C2 and C3 limit recall and need the chain. A new system is needed only for what survives the chain. The rebuild is the only cure for C6 and the clean cure for C4 and C5.
 
 ---
@@ -161,6 +165,10 @@ same inputs, S0, S1 (frozen)
 **Ruler check with three witnesses [not found in a search].** If three witnesses measure the same quantity with independent errors, the pairwise spreads give each one's noise: `var(human) = (var(H-A) + var(H-B) - var(A-B)) / 2`. Used for **velocity only**, with radar as one of the three: label positions look smoothed and the lidar path shares its points with the label [review], so position errors are not independent.
 
 ### 3.5 Near box as a secondary ruler (owner's choice): to about 100 to 150 m until counted
+
+![A parked car seen from far and from near, with two boxes that do not lie on each other](../../figures/parked_car_near_far.svg)
+
+*Seen twice, the same parked car should give the same box. In our sample it does not always, and the cause is not separated yet.*
 
 **Idea.** A parked object passed at close range has one well-measured box in the world frame. It is the reference for the same object far away, in other frames. **Its strength:** parked objects are already correct after ego compensation, so the lidar clock (C4) does not disturb it [review].
 **Not new as training labels** (SOAP, parked vehicles; Playbacks, future frames [review]). **As a measuring reference:** three searches by the reviewer found no paper; offline references from own sensors are an established testing topic ([review](https://arxiv.org/abs/2102.08460)) and a patent family on perception validation could not be read and may cover it. So: not found, no claim.

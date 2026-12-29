@@ -1,6 +1,7 @@
 """The Docs tab: which files are documents, titles, search order, and that no other file can be read (docs_pages/library.py, ext/docs.py)."""
 from __future__ import annotations
 
+import base64
 import os
 import re
 import subprocess
@@ -127,3 +128,26 @@ def test_every_concern_has_a_state():
     entries = re.findall(r"^### ([DME]\d+) .*\n(.*)$", text, re.M)
     assert len(entries) >= 35
     assert not [k for k, line in entries if not re.match(r"- \*\*State:\*\* (open|confirmed|cleared|fixed)\b", line)]
+
+
+def test_a_picture_is_read_and_nothing_else(ws, monkeypatch):
+    put(ws, "docs/f/x.svg", "<svg/>")
+    put(ws, "docs/f/x.html", "secret")
+    put(ws, "config/x.svg", "secret")
+    put(ws.parent, "out.svg", "secret")
+    got = L.picture(str(ws), "docs/f/x.svg")
+    assert (got["type"], base64.b64decode(got["data"])) == ("svg", b"<svg/>")
+    assert X.handle(SimpleNamespace(workspace_root=str(ws)), "GET", ["image"], {"path": ["docs/f/x.svg"]}, None) == got
+    for path in ("", "docs/f/x.html", "docs/two.md", "config/x.svg", "../out.svg", "docs/../../out.svg", "docs/.hidden/x.svg", "docs\\f\\x.svg", "/x.svg", "C:/x.svg"):
+        with pytest.raises(BadRequest):
+            L.picture(str(ws), path)
+    with pytest.raises(NotFound):
+        L.picture(str(ws), "docs/f/none.svg")
+    monkeypatch.setattr(L, "MAX_BYTES", 3)
+    with pytest.raises(NotFound):
+        L.picture(str(ws), "docs/f/x.svg")
+
+
+def test_the_figures_of_the_documents_are_up_to_date_and_there():
+    done = subprocess.run([sys.executable, "-B", os.path.join(helpers.WS, "tools", "docs_figures", "build.py"), "--check"], capture_output=True, text=True, check=False, timeout=60)
+    assert done.returncode == 0, done.stdout + done.stderr

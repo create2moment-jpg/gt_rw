@@ -10,7 +10,9 @@ import { diagramCard } from '../../components/diagram.js';
 import { empty, errorBox, loading, toast } from '../../components/ui.js';
 import { START, crumbs, diagramNames, folderLabel, neighbours, newest, ownIds, resolveLink, shortTitle, splitDoc, splitIds, tree } from './docs_logic.js';
 import { dressPage, markWords } from './docs_page.js';
+import { figureCard } from './docs_figure.js';
 import { peek } from './docs_peek.js';
+import { readingPanel } from './docs_reading.js';
 import { injectDocsStyles } from './docs_style.js';
 
 const PATH = '/api/x/docs';
@@ -34,6 +36,8 @@ export function mount(root, ctx) {
   let ready = false;                       // the list has arrived: links can be told apart from other files
   let disposed = false;
   /** @type {{draw: () => Promise<void>}[]} */ let diagrams = [];
+  /** @type {ReturnType<typeof figureCard>[]} */ let figures = [];
+  const dropFigures = () => { for (const f of figures) f.free(); figures = []; };
   /** @type {{el: HTMLElement, link: HTMLElement, level: number}[]} */ let outline = [];
   /** @type {Record<string, string>} */ let refs = {};                     // id -> "path#anchor"
   /** @type {{path: string, text: string} | null} */ let page = null;
@@ -101,6 +105,7 @@ export function mount(root, ctx) {
 
   // ---- middle: start page or a document
   function drawStart() {
+    dropFigures();
     diagrams = [];
     outline = [];
     page = null;
@@ -136,6 +141,7 @@ export function mount(root, ctx) {
   const resized = new ResizeObserver(debounce(fitTables, 100));
   resized.observe(scroll);
 
+  const reading = readingPanel(frame, fitTables);
   const found = h('span', { class: 'docs-found' });
   const foldButton = h('button', { type: 'button', class: 'btn btn-sm', onclick: () => {
     const on = foldButton.textContent === 'Fold all';
@@ -193,6 +199,7 @@ export function mount(root, ctx) {
 
   /** @param {{path: string, title: string, modified: number, text: string}} doc */
   function drawPage(doc) {
+    dropFigures();
     diagrams = [];
     page = doc;
     const own = ownIds(doc.text, (t) => slugOf(t.replace(/`|\*\*|\]\([^)]*\)|\[/g, '')));
@@ -208,6 +215,11 @@ export function mount(root, ctx) {
         if (to.kind === 'web') return h('a', { href: to.target, target: '_blank', rel: 'noopener noreferrer' }, label);
         return h('span', { class: 'md-file', title: `Not a document of this tab: ${to.target}` }, label);
       },
+      image: (src, alt, caption) => {
+        const f = figureCard(resolveLink(doc.path, src, known).target, alt, caption, figures.length + 1, (path) => get('/image', { path }, /** @type {AbortController} */ (pageCtl).signal));
+        figures.push(f);
+        return f.el;
+      },
       code: (text, lang) => {
         if (lang === 'mermaid') {
           const d = diagramCard(text, (t) => { copy(t, 'Copied'); }, names[drawn++]);
@@ -219,11 +231,11 @@ export function mount(root, ctx) {
       },
     });
     clear(bar).append(docLink('', { class: 'btn btn-sm' }, 'All documents'), h('span', { class: 'docs-path', title: doc.path }, crumbs(doc.path).join(' › ')), found,
-      foldButton, button('Reading mode', readingMode), button('Copy path', () => { copy(doc.path, 'Path copied'); }), button('Copy page', () => { copy(doc.text, 'Page copied as Markdown'); }));
+      foldButton, reading.button, button('Reading mode', readingMode), button('Copy path', () => { copy(doc.path, 'Path copied'); }), button('Copy page', () => { copy(doc.text, 'Page copied as Markdown'); }));
     const toc = headings.filter((x) => x.level === 2 || x.level === 3);
     outline = toc.map((x) => ({ el: x.el, level: x.level, link: docLink(`${doc.path}#${x.slug}`, { class: `docs-item${x.level === 3 ? ' sub' : ''}` }, x.text) }));
     const facts = [`Updated ${new Date(doc.modified * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`,
-      diagrams.length ? `${diagrams.length} diagram${diagrams.length > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
+      figures.length ? `${figures.length} figure${figures.length > 1 ? 's' : ''}` : '', diagrams.length ? `${diagrams.length} diagram${diagrams.length > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
     const head = h('header', { class: 'docs-head' });
     const first = nodes[0] === headings[0]?.el && headings[0].level === 1 ? nodes.shift() : null;
     head.append(first || h('h1', null, doc.title), h('div', { class: 'docs-facts' }, facts));
@@ -237,7 +249,7 @@ export function mount(root, ctx) {
       toc.length > 1 ? h('nav', { class: 'docs-toc', 'aria-label': 'On this page' }, h('b', null, 'On this page'), outline.map((x) => x.link)) : '');
     scroll.classList.toggle('no-toc', toc.length < 2);
     fitTables();
-    Promise.all(diagrams.map((d) => d.draw())).then(() => { if (!disposed && page === doc) markSection(); });
+    Promise.all([...figures, ...diagrams].map((d) => d.draw())).then(() => { if (!disposed && page === doc) markSection(); });
   }
 
   async function show() {
@@ -310,13 +322,15 @@ export function mount(root, ctx) {
   };
   document.addEventListener('keydown', slash, true);
   scroll.addEventListener('scroll', () => { if (scroll.querySelector('.docs-page')) ts.scroll[shown] = scroll.scrollTop; if (outline.length) markSection(); }, { passive: true });
-  const themeWatch = new MutationObserver(() => { for (const d of diagrams) d.draw(); });
+  const themeWatch = new MutationObserver(() => { for (const d of [...figures, ...diagrams]) d.draw(); });
   themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   const unsub = ctx.store.subscribe(() => { show(); }, (s) => s.doc);
   load();
   return {
     unmount() {
       disposed = true;
+      dropFigures();
+      reading.close();
       themeWatch.disconnect();
       resized.disconnect();
       peeks.hide();

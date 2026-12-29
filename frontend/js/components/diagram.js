@@ -87,13 +87,14 @@ export async function drawToFit(text, width) {
   return best;
 }
 
-/** The diagram over the whole window: buttons, Ctrl + wheel or + / - zoom, drag moves, Esc closes. @param {SVGSVGElement} svg */
-export function openLarge(svg) {
+/** A diagram or picture over the whole window: buttons, Ctrl + wheel or + / - zoom, drag moves, Esc closes.
+ * @param {SVGSVGElement | HTMLImageElement} node @param {{label?: string, tools?: Node[]}} [o] what it is, and more buttons */
+export function openLarge(node, { label = 'Diagram', tools = [] } = {}) {
   const back = /** @type {HTMLElement | null} */ (document.activeElement);
-  const copy = /** @type {SVGSVGElement} */ (svg.cloneNode(true));
-  const box = svg.viewBox.baseVal;
-  const size = { w: box?.width || svg.clientWidth || 800, h: box?.height || svg.clientHeight || 600 };
-  const stage = h('div', { class: 'diagram-stage', tabindex: '0', 'aria-label': 'Diagram, drag to move' }, copy);
+  const copy = /** @type {SVGSVGElement | HTMLImageElement} */ (node.cloneNode(true));
+  const box = node instanceof HTMLImageElement ? { width: node.naturalWidth, height: node.naturalHeight } : node.viewBox.baseVal;
+  const size = { w: box?.width || node.clientWidth || 800, h: box?.height || node.clientHeight || 600 };
+  const stage = h('div', { class: 'diagram-stage', tabindex: '0', 'aria-label': `${label}, drag to move` }, copy);
   const level = h('output', { class: 'diagram-level' });
   let scale = 1;
   /** @param {number} next @param {{x: number, y: number}} [at] the point of the stage that stays in place */
@@ -108,9 +109,9 @@ export function openLarge(svg) {
   const fit = () => zoom(Math.min((stage.clientWidth - 48) / size.w, (stage.clientHeight - 48) / size.h, 2));
   /** @param {string} label @param {string} name @param {() => void} fn */
   const button = (label, name, fn) => h('button', { type: 'button', class: 'btn btn-sm', 'aria-label': name, title: name, onclick: fn }, label);
-  const dialog = /** @type {HTMLDialogElement} */ (h('dialog', { class: 'diagram-large', 'aria-label': 'Diagram' },
+  const dialog = /** @type {HTMLDialogElement} */ (h('dialog', { class: 'diagram-large', 'aria-label': label },
     h('div', { class: 'diagram-tools' }, button('−', 'Smaller', () => zoom(scale / ZOOM.step)), level, button('+', 'Larger', () => zoom(scale * ZOOM.step)), button('Fit', 'Fit to the window', fit),
-      h('span', { class: 'grow' }), button('Close', 'Close (Esc)', () => dialog.close())), stage));
+      h('span', { class: 'grow' }), tools, button('Close', 'Close (Esc)', () => dialog.close())), stage));
   stage.addEventListener('wheel', (e) => {
     if (!e.ctrlKey && !e.metaKey) return;
     e.preventDefault();

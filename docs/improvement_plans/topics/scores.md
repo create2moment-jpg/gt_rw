@@ -13,6 +13,10 @@ Every effect is a hypothesis until a row of the table says "measured".
 
 Code: `TC/:88-106`, `SD/metrics/detection_metric.py:770-795`, `evil/src/evil/config/configs/prototypes/dynamic_objects/offline_multimodal.yml:218-232, 287-289`.
 
+![A car with rings of 0.5, 1, 2 and 4 m around the centre of its label and two detections](../../figures/match_distance.svg)
+
+*Detection A is right for the workbench and evil. Detection B is right for the workbench only.*
+
 **Consequence:** a box 1.5 m off is a hit for the workbench, and a miss plus a false box for evil. Never compare numbers of two scores. Every result names its score, distance and range.
 
 ## Details and what the older docs miss
