@@ -103,12 +103,12 @@ sequenceDiagram
   participant T as TrackIdManager + top-256
   D->>M: frame 0, is_new_sequence: reset (zeros, ids -1, max_id -1), pose I, dt 0
   M->>H: 256 identical origin tokens (content 0)
-  H->>T: 1152 scores; learned slots carry the evidence
+  H->>T: 1152 scores, learned slots carry the evidence
   T->>M: top-256 of frame 0 (objects + next-best background, maybe the origin stack)
   D->>M: frame 1, dt ~0.47 s, real ego pose
   M->>H: 256 tokens with frame-0 content, propagated centres
   Note over H: bias on in loss if any birth happened in frame 0
-  T->>M: tracks now on memory slots; learned copies must lose matching
+  T->>M: tracks now on memory slots, learned copies must lose matching
   D->>M: frames 2..n: steady state
   Note over M: active tracks + inactive tentative tokens + background fill = 256
 ```
@@ -305,11 +305,11 @@ sequenceDiagram
   participant L as Learned queries
   participant TIM as TrackIdManager
   Note over A,B: frames 0-9 steady, 3.5 m apart
-  B->>B: frame 10 brakes 4 m/s^2; one-step anchor error 0.44 m
+  B->>B: frame 10 brakes 4 m/s^2, one-step anchor error 0.44 m
   L->>TIM: learned query near B scores 0.36 (self-attention did not suppress it)
   TIM->>TIM: born ID 9 (no spatial gate) -> duplicate of B (D-2)
   Note over B,L: both ID 4 and ID 9 enter top-256 and persist as two tracks
-  A->>A: frames 12-14 A occluded by B; anchor coasts
+  A->>A: frames 12-14 A occluded by B, anchor coasts
   A->>B: coasting error > 1.75 m toward B
   Note over A,B: training matching would assign token 3 to the nearer GT (B): ID swap without birth/death
 ```

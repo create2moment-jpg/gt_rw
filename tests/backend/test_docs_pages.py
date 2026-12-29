@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -90,3 +91,13 @@ def test_the_routes(ws):
 def test_every_document_of_this_repository_can_be_opened():
     docs = L.index(helpers.WS)
     assert all(L.page(helpers.WS, d["path"])["title"] == d["title"] for d in docs)
+
+
+def test_no_diagram_text_uses_what_ends_a_statement_or_a_reserved_name():
+    """A `;` in a message and a participant called Loop stop the diagram library: the page would show the source instead."""
+    bad = []
+    for doc in L.index(helpers.WS):
+        for block in re.findall(r"```mermaid\n(.*?)```", L.page(helpers.WS, doc["path"])["text"], re.S):
+            if re.match(r"\s*(sequenceDiagram|stateDiagram)", block) and re.search(r";|participant (loop|end|opt|alt|par|note)\b", block, re.I):
+                bad.append(doc["path"])
+    assert not bad

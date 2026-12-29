@@ -2,7 +2,7 @@
 /**
  * Markdown -> DOM, for our own documents (tabs/ext/docs.js): headings, paragraphs, nested lists, tasks, tables, quotes, code blocks, links,
  * emphasis, rules. Builds nodes and never sets innerHTML, so nothing in a document can run; HTML tags other than <br> and <a id> show as text.
- * Diagrams (mermaid) and formulas show as their source: drawing them would need a library.
+ * Code blocks go through `code`, where the Docs tab draws diagrams (components/diagram.js). Formulas show as their source.
  */
 import { h } from '../core/util.js';
 

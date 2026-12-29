@@ -175,7 +175,7 @@ stateDiagram-v2
   Missing --> Dead: misses > 4 (ID = -1)
   Active --> Evicted: token not in top-192 of 480
   Missing --> Evicted: token not in top-192 of 480
-  Active --> Emitted_once: decoded rank 193-256 (output, then evicted; F-61)
+  Active --> Emitted_once: decoded rank 193-256 (output, then evicted, F-61)
   Evicted --> [*]
   Emitted_once --> [*]
 ```
@@ -254,14 +254,14 @@ flowchart TD
 ```mermaid
 sequenceDiagram
   autonumber
-  participant Loop as Training / inference loop
+  participant Run as Training / inference loop
   participant Head as SparseDetectionHead
   participant MD as ModalityDropout
   participant RH as Radar aux head
   participant FH as FusionHead
   participant TIM as TrackIdManager
   participant MM as MemoryManager
-  Loop->>Head: forward(batch, state t-1)
+  Run->>Head: forward(batch, state t-1)
   Head->>MD: flags (train: radar only, p 0.1, held 11 steps)
   opt train and radar dropped for some samples
     Head->>Head: fusion GT := camera-visible boxes for dropped samples
@@ -275,9 +275,9 @@ sequenceDiagram
   FH->>MM: top-192, detach
   FH-->>Head: outputs, state t
   alt inference
-    Head->>Head: decode top-256, AL entropy; radar head output dropped
+    Head->>Head: decode top-256, AL entropy, radar head output dropped
   else train / val
-    Head-->>Loop: full outputs + radar head output + dropout mask + is_first_frame
+    Head-->>Run: full outputs + radar head output + dropout mask + is_first_frame
   end
 ```
 

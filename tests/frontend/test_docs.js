@@ -36,6 +36,60 @@ export async function register(base) {
     });
   });
 
+  describe('docs.diagram', () => {
+    it('draws a diagram, opens it large, and its labels run nothing', async () => {
+      const D = await import(base + 'js/components/diagram.js');
+      const card = D.diagramCard('flowchart LR\n A["one<br/>two <img src=x onerror=window.__ran=1>"] --> B\n click A "javascript:window.__ran=1"', () => {});
+      document.body.append(card.el);
+      try {
+        await card.draw();
+        expect(card.el.querySelectorAll('.diagram-view svg .node').length).toBe(2);
+        expect(card.el.querySelectorAll('script, [onerror], a[href^="javascript"]').length).toBe(0);
+        expect(/** @type {any} */ (window).__ran).toBe(undefined);
+        card.el.querySelector('button').click();
+        const large = /** @type {HTMLDialogElement} */ (document.querySelector('dialog.diagram-large'));
+        expect(!!large.querySelector('svg')).toBe(true);
+        large.close();
+        await new Promise((r) => setTimeout(r, 50));
+        expect(document.querySelector('dialog.diagram-large')).toBe(null);
+      } finally { card.el.remove(); }
+    });
+    it('a chain too wide to read is laid out top down', async () => {
+      const D = await import(base + 'js/components/diagram.js');
+      const chain = `flowchart LR\n ${[...'ABCDEFGHIJKL'].map((c) => `${c}["a long label for ${c}"]`).join(' --> ')}`;
+      const size = async (/** @type {number} */ w) => { const b = (await D.drawToFit(chain, w)).viewBox.baseVal; return b.width > b.height; };
+      expect(await size(5000)).toBe(true);
+      expect(await size(700)).toBe(false);
+      expect(D.turned('graph TD\n A-->B')).toBe('graph LR\n A-->B');
+      expect(D.turned('sequenceDiagram\n A->>B: x')).toBe('');
+    });
+    it('a diagram that cannot be drawn shows its source and the reason, and the next one still draws', async () => {
+      const D = await import(base + 'js/components/diagram.js');
+      const bad = D.diagramCard('flowchart LR\n A[[[ -->', () => {});
+      const good = D.diagramCard('flowchart LR\n A --> B', () => {});
+      document.body.append(bad.el, good.el);
+      try {
+        await Promise.all([bad.draw(), good.draw()]);
+        expect(bad.el.querySelector('pre').hidden).toBe(false);
+        expect(bad.el.textContent.includes('shown as source')).toBe(true);
+        expect(good.el.querySelectorAll('.diagram-view svg').length).toBe(1);
+      } finally { bad.el.remove(); good.el.remove(); }
+    });
+  });
+
+  describe('docs.position', () => {
+    it('folders above a page and the pages beside it', () => {
+      expect(L.crumbs('docs/ground_truth/a.md')).toEqual(['Docs', 'Ground truth']);
+      expect(L.crumbs('README.md')).toEqual(['Workspace']);
+      const t = L.tree(['d/README.md', 'd/a.md', 'd/b.md', 'x.md'].map((path) => ({ path, title: path, modified: 0 })));
+      const at = (/** @type {string} */ p) => { const n = L.neighbours(t, p); return [n.before?.path || null, n.after?.path || null]; };
+      expect(at('d/a.md')).toEqual(['d/README.md', 'd/b.md']);
+      expect(at('d/README.md')).toEqual([null, 'd/a.md']);
+      expect(at('x.md')).toEqual([null, null]);
+      expect(at('no/such.md')).toEqual([null, null]);
+    });
+  });
+
   describe('markdown.blocks', () => {
     it('headings get the anchors GitHub gives them', () => {
       const r = M.renderMarkdown('# A & b: `c_d` (1)\n## Same\n## Same ##\n```\n# no\n```');
@@ -108,7 +162,8 @@ export async function register(base) {
         list({ documents: ['docs/a.md', 'docs/b.md'].map((path) => ({ path, title: path, modified: 0 })) });
         await tick();
         const link = /** @type {HTMLElement} */ (root.querySelector('article a'));
-        expect(root.querySelectorAll('article a').length).toBe(1);
+        expect(root.querySelectorAll('article p a').length).toBe(1);
+        expect(root.querySelector('.docs-next')?.getAttribute('title') || root.querySelector('.docs-next')?.textContent).toBe('Nextdocs/b.md');
         link.click();
         await tick();
         expect(store.getState().doc).toBe('docs/b.md#s');

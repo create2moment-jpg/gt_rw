@@ -72,3 +72,21 @@ export function folderLabel(name) {
   const s = name.replace(/_/g, ' ').replace(/\bgt\b/g, 'GT');
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
+
+/** The folders above a document, as labels. @param {string} path */
+export function crumbs(path) {
+  const up = path.split('/').slice(0, -1);
+  return up.length ? up.map(folderLabel) : ['Workspace'];
+}
+
+/** The documents before and after this one in its folder, in the order of the tree. @param {Folder} root @param {string} path @returns {{before: Doc | null, after: Doc | null}} */
+export function neighbours(root, path) {
+  let at = root;
+  for (const name of path.split('/').slice(0, -1)) {
+    const next = at.folders.find((f) => f.name === name);
+    if (!next) return { before: null, after: null };
+    at = next;
+  }
+  const i = at.docs.findIndex((d) => d.path === path);
+  return { before: at.docs[i - 1] || null, after: (i >= 0 && at.docs[i + 1]) || null };
+}

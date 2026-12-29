@@ -295,7 +295,7 @@ flowchart TD
 ```mermaid
 sequenceDiagram
   autonumber
-  participant Loop as Training/Inference loop
+  participant Run as Training/Inference loop
   participant Head as SparseDetectionHead
   participant FH as FusionHead
   participant DN as QueryDenoising
@@ -303,8 +303,8 @@ sequenceDiagram
   participant TIM as TrackIdManager
   participant MM as MemoryManager
   participant Loss as FusionHeadLoss
-  Loop->>Loop: is_new_sequence? reset slot state to initial (ids -1, max_id -1)
-  Loop->>Head: forward(batch, state t-1)
+  Run->>Run: is_new_sequence? reset slot state to initial (ids -1, max_id -1)
+  Run->>Head: forward(batch, state t-1)
   Head->>Head: is_first_frame = (state.max_track_id == -1)
   Head->>FH: inputs, state t-1
   FH->>FH: learned refs, pos = MLP + e_learned, content 0
@@ -327,7 +327,7 @@ sequenceDiagram
   else inference
     Head->>Head: InferenceBoxDecoder top-256, sigmoid, track_id gather
   end
-  Head-->>Loop: outputs, state t (kept by module/backend)
+  Head-->>Run: outputs, state t (kept by module/backend)
 ```
 
 ---

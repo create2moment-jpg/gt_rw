@@ -6,12 +6,13 @@
  */
 import { h, clear, copyText, debounce, isAbortError } from '../../core/util.js';
 import { renderMarkdown } from '../../components/markdown.js';
+import { diagramCard } from '../../components/diagram.js';
 import { empty, errorBox, loading, toast } from '../../components/ui.js';
-import { START, folderLabel, newest, resolveLink, splitDoc, tree } from './docs_logic.js';
+import { START, crumbs, folderLabel, neighbours, newest, resolveLink, splitDoc, tree } from './docs_logic.js';
 import { injectDocsStyles } from './docs_style.js';
 
 const PATH = '/api/x/docs';
-const LANG = /** @type {Record<string, string>} */ ({ '': 'Text', text: 'Text', sh: 'Shell', bash: 'Shell', powershell: 'PowerShell', python: 'Python', mermaid: 'Diagram, shown as source' });
+const LANG = /** @type {Record<string, string>} */ ({ '': 'Text', text: 'Text', sh: 'Shell', bash: 'Shell', powershell: 'PowerShell', python: 'Python' });
 
 /** @param {HTMLElement} root @param {import('../registry.js').AppContext} ctx */
 export function mount(root, ctx) {
@@ -27,6 +28,8 @@ export function mount(root, ctx) {
   let shown = '';                          // path on screen
   let ready = false;                       // the list has arrived: links can be told apart from other files
   let disposed = false;
+  /** @type {{draw: () => Promise<void>}[]} */ let diagrams = [];
+  /** @type {{el: HTMLElement, link: HTMLElement}[]} */ let outline = [];
 
   const input = /** @type {HTMLInputElement} */ (h('input', { type: 'search', placeholder: 'Search all documents', 'aria-label': 'Search all documents', value: ts.q }));
   const list = h('nav', { class: 'docs-list', 'aria-label': 'Documents' });
@@ -83,6 +86,9 @@ export function mount(root, ctx) {
 
   // ---- middle: start page or a document
   function drawStart() {
+    diagrams = [];
+    outline = [];
+    scroll.classList.add('no-toc');
     clear(bar).append(h('span', { class: 'docs-path' }, `${docs.length} documents`));
     if (!docs.length) { clear(scroll).append(empty('No documents here', 'The workbench runs without the docs folder of its repository.')); return; }
     const start = START.filter((s) => known.has(s.path));
@@ -102,8 +108,17 @@ export function mount(root, ctx) {
     return true;
   }
 
+  /** Marks the section on screen in the outline. */
+  function markSection() {
+    const top = scroll.getBoundingClientRect().top + 60;
+    let at = outline[0];
+    for (const x of outline) if (x.el.getBoundingClientRect().top <= top) at = x;
+    for (const x of outline) if (x === at) x.link.setAttribute('aria-current', 'true'); else x.link.removeAttribute('aria-current');
+  }
+
   /** @param {{path: string, title: string, modified: number, text: string}} doc */
   function drawPage(doc) {
+    diagrams = [];
     const { nodes, headings } = renderMarkdown(doc.text, {
       link: (href, label) => {
         const to = resolveLink(doc.path, href, known);
@@ -111,15 +126,32 @@ export function mount(root, ctx) {
         if (to.kind === 'web') return h('a', { href: to.target, target: '_blank', rel: 'noopener noreferrer' }, label);
         return h('span', { class: 'md-file', title: `Not a document of this tab: ${to.target}` }, label);
       },
-      code: (text, lang) => h('div', { class: 'docs-code' },
-        h('div', { class: 'docs-code-bar' }, h('span', null, LANG[lang] || lang), button('Copy', () => { copy(text, 'Copied'); })), h('pre', { tabindex: '0' }, h('code', null, text))),
+      code: (text, lang) => {
+        if (lang === 'mermaid') {
+          const d = diagramCard(text, (t) => { copy(t, 'Copied'); });
+          diagrams.push(d);
+          return d.el;
+        }
+        return h('div', { class: 'docs-code' },
+        h('div', { class: 'docs-code-bar' }, h('span', null, LANG[lang] || lang), button('Copy', () => { copy(text, 'Copied'); })), h('pre', { tabindex: '0' }, h('code', null, text)));
+      },
     });
     clear(bar).append(docLink('', { class: 'btn btn-sm' }, 'All documents'), h('span', { class: 'docs-path' }, doc.path),
       button('Copy path', () => { copy(doc.path, 'Path copied'); }), button('Copy page', () => { copy(doc.text, 'Page copied as Markdown'); }));
     const toc = headings.filter((x) => x.level === 2 || x.level === 3);
-    clear(scroll).append(h('article', { class: 'docs-page' }, nodes.length ? nodes : empty('This document is empty')),
-      toc.length > 1 ? h('nav', { class: 'docs-toc', 'aria-label': 'On this page' }, h('b', null, 'On this page'),
-        toc.map((x) => docLink(`${doc.path}#${x.slug}`, { class: `docs-item${x.level === 3 ? ' sub' : ''}` }, x.text))) : '');
+    outline = toc.map((x) => ({ el: x.el, link: docLink(`${doc.path}#${x.slug}`, { class: `docs-item${x.level === 3 ? ' sub' : ''}` }, x.text) }));
+    const facts = [`Updated ${new Date(doc.modified * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`,
+      diagrams.length ? `${diagrams.length} diagram${diagrams.length > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
+    const head = h('header', { class: 'docs-head' }, h('div', { class: 'docs-crumbs' }, crumbs(doc.path).join(' › ')));
+    const first = nodes[0] === headings[0]?.el && headings[0].level === 1 ? nodes.shift() : null;
+    head.append(first || h('h1', null, doc.title), h('div', { class: 'docs-facts' }, facts));
+    const { before, after } = neighbours(tree(docs), doc.path);
+    const step = (/** @type {import('./docs_logic.js').Doc | null} */ d, /** @type {string} */ label) => (d ? docLink(d.path, { class: `docs-item docs-${label.toLowerCase()}` }, h('small', null, label), d.title) : h('span'));
+    clear(scroll).append(h('article', { class: 'docs-page' }, head, nodes.length ? nodes : empty('This document is empty'),
+      before || after ? h('nav', { class: 'docs-steps', 'aria-label': 'Next pages' }, step(before, 'Previous'), step(after, 'Next')) : null),
+      toc.length > 1 ? h('nav', { class: 'docs-toc', 'aria-label': 'On this page' }, h('b', null, 'On this page'), outline.map((x) => x.link)) : '');
+    scroll.classList.toggle('no-toc', toc.length < 2);
+    for (const d of diagrams) d.draw();
   }
 
   async function show() {
@@ -138,6 +170,7 @@ export function mount(root, ctx) {
       if (disposed || ctl.signal.aborted) return;
       drawPage(doc);
       if (!anchor || !jump(anchor)) scroll.scrollTop = ts.scroll[path] || 0;
+      markSection();
     } catch (e) {
       if (disposed || isAbortError(e)) return;
       clear(bar).append(docLink('', { class: 'btn btn-sm' }, 'All documents'), h('span', { class: 'docs-path' }, path));
@@ -163,12 +196,16 @@ export function mount(root, ctx) {
 
   const findSoon = debounce(find, 250);
   input.addEventListener('input', findSoon);
-  scroll.addEventListener('scroll', () => { if (scroll.querySelector('.docs-page')) ts.scroll[shown] = scroll.scrollTop; }, { passive: true });
+  scroll.addEventListener('scroll', () => { if (scroll.querySelector('.docs-page')) ts.scroll[shown] = scroll.scrollTop; if (outline.length) markSection(); }, { passive: true });
+  const themeWatch = new MutationObserver(() => { for (const d of diagrams) d.draw(); });
+  themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   const unsub = ctx.store.subscribe(() => { show(); }, (s) => s.doc);
   load();
   return {
     unmount() {
       disposed = true;
+      themeWatch.disconnect();
+      document.querySelector('dialog.diagram-large')?.remove();
       unsub();
       findSoon.cancel();
       for (const c of [listCtl, pageCtl, findCtl]) c?.abort();

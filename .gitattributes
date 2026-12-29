@@ -1,1 +1,3 @@
 * text=auto eol=lf
+# third-party files stay byte for byte as published
+frontend/vendor/*/** -text -diff
