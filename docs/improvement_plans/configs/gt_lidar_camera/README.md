@@ -16,7 +16,7 @@ Order = order of work. "Now" = designed and built with an off switch; trained on
 | [G-7](G-7_reference_refinement.md) | Reference refinement (code of R-4); lidar heatmap queries as a second arm | yes | M each | arm 1 only after a gain on 1v5r or its gate; arm 2 waits for G-2 | |
 | [G-5](G-5_lidar_sweeps.md) | 3 to 5 lidar sweeps, past and future | yes | M-L | waits for G-1 (facts 4, 5) and G-2 | |
 | [G-4](G-4_views_and_checkpoints.md) | Ensemble of epoch checkpoints (test-time flips removed) | no | S | waits for G-2 | |
-| [G-8](G-8_lidar_time_of_moving_objects.md) | Lidar time of moving objects: fact first | check no, fix yes | S / M | waits for fact 4 of G-1 | |
+| [G-8](G-8_lidar_time_of_moving_objects.md) | Lidar time of moving objects: fact first | check no, fix yes | S / M | **replaced by [FP-10](../../gt_full_power/prompts/FP-10_point_time.md)**: point time can be recovered from the stored points | |
 | [G-10](G-10_learned_track_refiner.md) | Learned track refiner from points and boxes | yes, small | M | waits for G-3 and the count of manual tracks | |
 
 **Not now:** augmentation (own plan only after the owner says why the existing transform is off, and a train / validation gap is shown), rare-class sampling, foundation camera backbone, height-aware lidar backbone, identity-aware assignment, separate models for parked and moving objects.

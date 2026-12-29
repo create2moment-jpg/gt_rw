@@ -5,6 +5,7 @@ One place for every plan to make the models, the evaluation and the debugging be
 ```
 improvement_plans/
   README.md            overview, rules, open questions
+  GT_ROUTE.md          GT model: data check, build, train, accept; all prompts in order
   configs/<config>/    README.md = status table; one file per plan (R-1, G-1 ...)
   gt_full_power/       GT without restrictions: design, review, studies, prompts
   topics/              scores, error budget, debugging, other heads, sensor state ...
@@ -12,6 +13,8 @@ improvement_plans/
   cards/               README.md = status table; one file per task card for Copilot
   brainstorms/         one dated file per brainstorm
 ```
+
+**Improving the GT model? Start with [GT_ROUTE.md](GT_ROUTE.md):** checks, prompts, training rules on one page.
 
 **Now:** first one table of errors from the 340 TEST sequences, then at most two levers. Nothing here has been measured on a real model yet.
 
@@ -44,6 +47,9 @@ Every prompt is pasted as it is, one at a time. Conditions in full are in the li
 | [FP-03](gt_full_power/prompts/FP-03_lidar_clock.md) | yes | first of all; data only, tool is finished |
 | [FP-01](gt_full_power/prompts/FP-01_facts.md) | P1, P2 | now |
 | [FP-04](gt_full_power/prompts/FP-04_pose_and_counts.md) | yes | after FP-03 |
+| [DC-4](../dataset_checks/DC-4_label_quality.md) | yes | now; label quality, data only |
+| [FP-10](gt_full_power/prompts/FP-10_point_time.md) | P1, P2, P3 | build P1, P2 now; P3 (training) after DC-1 is confirmed |
+| [FP-23](gt_full_power/prompts/FP-23_cleaner_training_data.md) | P1, P2, P3 | cleaner training data: build P2 now; P1 after DC-4; P3 training |
 | [FP-05](gt_full_power/prompts/FP-05_label_team.md) | questions | owner to the label team |
 | [C1](cards/C1_gt_runtime_checks.md) | P1, P2 | before the first night |
 | [C7](cards/C7_radar_pooling_axis_order.md) | yes | before the first night |
@@ -81,7 +87,7 @@ Every prompt is pasted as it is, one at a time. Conditions in full are in the li
 | [G-4](configs/gt_lidar_camera/G-4_views_and_checkpoints.md) |  | G-2 |
 | [G-5](configs/gt_lidar_camera/G-5_lidar_sweeps.md) |  | facts 1, 4, 5 of G-1; G-2 |
 | [G-7](configs/gt_lidar_camera/G-7_reference_refinement.md) | arm 1 = R-4 | arm 2: G-2 |
-| [G-8](configs/gt_lidar_camera/G-8_lidar_time_of_moving_objects.md) |  | fact 4 of G-1 |
+| [G-8](configs/gt_lidar_camera/G-8_lidar_time_of_moving_objects.md) | replaced by FP-10 |  |
 | [G-10](configs/gt_lidar_camera/G-10_learned_track_refiner.md) |  | G-3 measured; owner's count of manual tracks |
 
 ## How it is kept

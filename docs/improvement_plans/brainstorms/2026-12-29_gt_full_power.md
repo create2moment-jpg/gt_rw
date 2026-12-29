@@ -10,6 +10,7 @@
 | Parked car seen close as the ruler for the same car far away (owner's choice) | DESIGN 3.5, [FP-04](../gt_full_power/prompts/FP-04_pose_and_counts.md) |
 | Near teaches far as training labels | known (SOAP, Playbacks); kept with the rule "only with sensor evidence" |
 | Radar as bridge between 2 Hz frames | known (RadarMOT); kept as an optional part and as a baseline |
+| **Filter out bad sequences, train on fewer but better ones** (owner) | [FP-23](../gt_full_power/prompts/FP-23_cleaner_training_data.md), with a random selection of the same size as control |
 | Radar generations, release test subset | not a topic of this thread (owner) |
 
 **Lifted for this thread:** "detector only" (DEC-004 of 2026-12-10).

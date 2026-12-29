@@ -269,7 +269,7 @@ A small version of stage 5 that lacked the unexplained evidence would prove noth
 | **FP-07** | Adapter and one inference run at 0.05 on the unseen set; tracker output into `detections` | S + GPU hours | Copilot; Claude designs the world-frame transform | FP-01, FP-02 | after FP-01 (checkpoint and tracker known) |
 | **FP-08** | Scorecard and ladder with "perfect time"; baseline thresholds re-tuned on CAL | S | Claude writes the ladder, Copilot runs | FP-06, FP-07 | ladder code on synthetic tables **now**; run after FP-07 |
 | **FP-09** | Chain: linking both ways, path fit, one size (G-3 P1, P2 exist), T-b, propagation, bridge on / off, baselines | M (engineering) | Claude writes linking and path fit | FP-03, FP-07 | linking and path fit **now**; T-b after FP-03; propagation and bridge after FP-08 and FP-04 |
-| **FP-10** | T-a: firing time as point feature in today's model, one training | M | Claude writes the change set, owner trains | FP-03 on the data set, FP-08 shows room | after FP-08 |
+| **FP-10** | T-a: firing time as point feature in today's model, one training | M | Claude writes the change set, owner trains | FP-03 on the data set, FP-08 shows room | **P1 to P3 written**; train after DC-1 |
 | **FP-11** | Evidence store v1 (time-corrected points, expected points, rays through, radar support) | S to M | Claude designs, Copilot builds | FP-03; extends SS-3 | after FP-03 |
 | **FP-12** | Judge with real negatives (G-9 P1 exists) | S | Copilot builds, Claude reviews statistics | FP-08, FP-11 | after FP-11 |
 | **FP-13** | Self-check test, radar hidden; minimum effect written first | S | Claude | FP-11, FP-04 (radar count) | after FP-11 |

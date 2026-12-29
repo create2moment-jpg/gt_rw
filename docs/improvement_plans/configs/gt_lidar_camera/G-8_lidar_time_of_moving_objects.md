@@ -2,6 +2,8 @@
 
 Status and result: [README.md](README.md) of this folder. Class: label and ruler quality; S to settle the fact, M to fix; certainty low. **New plan of 2026-12-28 (verdict).** Related: F-157, F-58, F-93.
 
+**Replaced on 2026-12-29 by [FP-10](../../gt_full_power/prompts/FP-10_point_time.md).** The time of each point can be recovered from the stored scan even though the file holds one time per scan ([DC-1](../../../dataset_checks/DC-1_lidar_point_time.md)), so "stop if there is no per-point time" no longer holds.
+
 ## Plan
 - **Problem and mechanism.** A lidar turn takes time; the points of a moving object are captured at different moments. The loader is said to discard per-point time (F-157, documentation; not re-read in code). A box fitted to such points is shifted along the direction of travel. If manual labels are drawn on the same cloud, labels, model and ruler shift together.
 - **Evidence.** [read in a paper by the study] mean lengthwise error 1.36 m and 2.54 m on two data sets, growing with speed ([box error study](https://arxiv.org/abs/2601.14038), 30 sequences, preprint). Our own figure (F-157, up to +-1.5 m at 30 m/s) is an estimate. Thin.
