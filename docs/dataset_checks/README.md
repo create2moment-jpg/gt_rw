@@ -26,6 +26,14 @@ DCHECK_MODE=run DCHECK_DATA=/data/loomy DCHECK_OUT=/data/checks sh commands/66_d
 - The test split is refused: a check may lead to a design choice.
 
 ## From a suspicion to a decision
+```mermaid
+flowchart LR
+  S["Suspicion<br/>page with the prediction,<br/>before the run"] --> C["Check<br/>built on a small sample"]
+  C --> T["Try<br/>5 recordings"] --> R["Run<br/>1000 of each label kind,<br/>then all"]
+  R --> J["report.json<br/>numbers and verdict"] --> D{"True on the<br/>full data?"}
+  D -- yes --> F["Fix gets its prompt,<br/>then a training"]
+  D -- no --> X["Concern cleared"]
+```
 1. **Suspicion:** a page here from [_template.md](_template.md), with the prediction and the meaning of each outcome written **before** the run.
 2. **Check:** one file in `tools/dataset_checks/` with `TITLE`, `VERSION`, `measure(reader, key)`, `summary`, `lines`, `verdict`, and tests on made-up data whose answer is known. Add its name to the choice `DCHECK_NAME` in `integrations/gtwb_integ_ref/launch_commands.py`. Parallel work, stop and continue, and the report come from `run.py`.
 3. **Run** on the full data (owner). A changed `VERSION` never mixes with older results.

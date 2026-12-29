@@ -54,6 +54,20 @@ No percentage is given: no source supports one for 200 m at 2 Hz. Each limit has
 
 ## 3. Two target systems
 
+```mermaid
+flowchart LR
+  RAW["Recording<br/>lidar, cameras, radar, poses"] --> S0["S0 clock and pose<br/>true time of every point"]
+  S0 --> DET["Detectors<br/>today's model and others"]
+  S0 --> EV["Evidence store<br/>points, image, radar per box"]
+  DET --> SAFE["SAFE: proven chain<br/>link in both directions,<br/>refine the whole track"]
+  DET --> BOLD["BOLD: life model<br/>one query = one object<br/>for the whole recording"]
+  EV --> SAFE
+  EV --> BOLD
+  SAFE --> S5["S5 judge<br/>exists? class? how sure?"]
+  BOLD --> S5
+  S5 --> OUT["Labels with confidence"] --> S6["S6 scorecard<br/>class, distance, speed"]
+```
+
 ### 3.1 Shared base
 
 | Module | Input | Output | Notes |

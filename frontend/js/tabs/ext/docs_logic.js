@@ -4,14 +4,26 @@
 /** @typedef {{path: string, title: string, modified: number}} Doc */
 /** @typedef {{name: string, path: string, docs: Doc[], folders: Folder[]}} Folder */
 
-/** The start page, best first. A page that is not in this workspace is left out. */
+/** The start page: the questions people come with. A page that is not in this workspace is left out. */
 export const START = [
-  { path: 'docs/improvement_plans/CONCERNS.md', title: 'Concerns to check', text: 'Every doubt about data, model and evaluation, one by one: how to check it, what then' },
-  { path: 'docs/improvement_plans/GT_ROUTE.md', title: 'Improve the GT model', text: 'Check the data, measure, build, train, accept, with a prompt for each step' },
-  { path: 'docs/dataset_checks/README.md', title: 'Dataset checks', text: 'Checks to run over the full dataset' },
-  { path: 'docs/improvement_plans/README.md', title: 'All improvement plans', text: 'Models, evaluation, debugging, and every brainstorm' },
-  { path: 'features/README.md', title: 'What the workbench can do', text: 'One page per feature' },
-  { path: 'commands/README.md', title: 'Commands', text: 'What each command does and its options' },
+  { question: 'What do I check next?', pages: [
+    { path: 'docs/improvement_plans/CONCERNS.md', title: 'Concerns, one by one', text: 'Every doubt about data, model and evaluation: how to check it, what then' },
+    { path: 'docs/dataset_checks/README.md', title: 'Dataset checks', text: 'Checks to run over the full dataset' },
+  ] },
+  { question: 'What do I build or train next?', pages: [
+    { path: 'docs/improvement_plans/GT_ROUTE.md', title: 'Improve the GT model', text: 'Check, measure, build, train, accept, with a prompt for each step' },
+    { path: 'docs/improvement_plans/gt_full_power/DESIGN.md', title: 'GT at full power', text: 'The design beyond today\'s model, with its roadmap' },
+    { path: 'docs/improvement_plans/README.md', title: 'All improvement plans', text: 'Models, evaluation, debugging, and every brainstorm' },
+  ] },
+  { question: 'How does the GT model work?', pages: [
+    { path: 'docs/ground_truth/01_architecture_overview.md', title: 'Architecture', text: 'Sensors, queries, memory and output in one picture' },
+    { path: 'docs/ground_truth/04_query_lifecycle.md', title: 'Life of a query', text: 'From birth to track to death' },
+    { path: 'docs/ground_truth/11_findings.md', title: 'Findings', text: 'Every issue found in the code, ranked' },
+  ] },
+  { question: 'How do I use the workbench?', pages: [
+    { path: 'features/README.md', title: 'What it can do', text: 'One page per feature' },
+    { path: 'commands/README.md', title: 'Commands', text: 'What each command does and its options' },
+  ] },
 ];
 
 /** "path#anchor" -> its parts. @param {string} doc */
@@ -89,4 +101,56 @@ export function neighbours(root, path) {
   }
   const i = at.docs.findIndex((d) => d.path === path);
   return { before: at.docs[i - 1] || null, after: (i >= 0 && at.docs[i + 1]) || null };
+}
+
+/** A title for the narrow list: a long tail after ":" or in brackets is left to the tooltip. @param {string} title */
+export function shortTitle(title) {
+  const cut = title.replace(/\s*[(:].*$/, '');
+  return title.length > 34 && cut.length >= 8 ? cut : title;
+}
+
+const ID = /(?<![\w/#-])(?:[A-Z]{1,4}-\d{1,3}|[A-Z]\d{1,2})(?![\w-]|\.\d)/g;
+
+/** Ids of headings like "### D3 Crowded frames" -> their anchor. Short ids mean something only on their own page.
+ * @param {string} text @param {(heading: string) => string} slug @returns {Map<string, string>} */
+export function ownIds(text, slug) {
+  /** @type {Map<string, string>} */ const out = new Map();
+  for (const m of text.replace(/^(```|~~~)[\s\S]*?^\1/gm, '').matchAll(/^#{2,4} +(([A-Z]\d{1,2}|[A-Z]{1,4}-\d{1,3})\b.*)$/gm)) if (!out.has(m[2])) out.set(m[2], slug(m[1]));
+  return out;
+}
+
+/** Text split at the ids that lead somewhere. @param {string} text @param {(id: string) => string | undefined} target @returns {(string | {id: string, doc: string})[]} */
+export function splitIds(text, target) {
+  /** @type {(string | {id: string, doc: string})[]} */ const out = [];
+  let from = 0;
+  for (const m of text.matchAll(ID)) {
+    const doc = target(m[0]);
+    if (!doc) continue;
+    if (m.index > from) out.push(text.slice(from, m.index));
+    out.push({ id: m[0], doc });
+    from = m.index + m[0].length;
+  }
+  if (from < text.length) out.push(text.slice(from));
+  return out;
+}
+
+/** The colour group of a state. A word nobody knows is neutral, never hidden. @param {string} text */
+export function stateTone(text) {
+  const s = text.toLowerCase();
+  if (/\b(not|no|waits?|waiting|blocked|partial)\b/.test(s)) return 'wait';
+  if (/\b(done|fixed|cleared|accepted|built|passed)\b/.test(s)) return 'good';
+  if (/\bconfirmed\b/.test(s)) return 'found';
+  if (/\bready\b/.test(s)) return 'ready';
+  return 'plain';
+}
+
+/** The heading above each diagram, in order: its name on the page. @param {string} text @returns {string[]} */
+export function diagramNames(text) {
+  /** @type {string[]} */ const out = [];
+  let head = '', fence = '';
+  for (const line of text.split('\n')) {
+    const f = /^\s*(```|~~~)\s*(\w*)/.exec(line);
+    if (f) { if (fence) fence = ''; else { fence = f[1]; if (f[2] === 'mermaid') out.push(head); } } else if (!fence) head = /^#{2,4}\s+(.*?)\s*$/.exec(line)?.[1].replace(/[`*]/g, '') || head;
+  }
+  return out;
 }

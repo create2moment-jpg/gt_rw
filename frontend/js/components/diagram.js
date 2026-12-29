@@ -63,6 +63,7 @@ export function drawDiagram(text) {
   return mine;
 }
 
+const TALL = 0.7;         // of the window: a tall diagram is made smaller to fit, as long as it stays readable
 const READABLE = 0.75;    // a diagram is not made smaller than this; beyond, the card scrolls sideways
 
 /** The same flowchart in the other direction (left to right <-> top down), or '' for other diagrams. @param {string} text */
@@ -79,7 +80,10 @@ export async function drawToFit(text, width) {
   const other = width > 0 && w * READABLE > width ? turned(text) : '';
   const alt = other ? await drawDiagram(other).catch(() => null) : null;
   const best = alt && alt.viewBox.baseVal.width < w * 0.8 ? alt : svg;
-  best.style.minWidth = `${Math.round(best.viewBox.baseVal.width * READABLE)}px`;
+  const box = best.viewBox.baseVal;
+  const scale = Math.min(1, Math.max(READABLE, (globalThis.innerHeight * TALL) / box.height));
+  best.style.minWidth = `${Math.round(box.width * READABLE)}px`;
+  best.style.maxWidth = `${Math.round(box.width * scale)}px`;
   return best;
 }
 
@@ -129,12 +133,12 @@ export function openLarge(svg) {
 
 /**
  * A diagram in a document: drawn when `draw` is called, its source one click away. When it cannot be drawn, the source shows with the reason.
- * @param {string} text @param {(text: string) => void} copy @returns {{el: HTMLElement, draw: () => Promise<void>}}
+ * @param {string} text @param {(text: string) => void} copy @param {string} [name] the section it belongs to @returns {{el: HTMLElement, draw: () => Promise<void>}}
  */
-export function diagramCard(text, copy) {
+export function diagramCard(text, copy, name = '') {
   const view = h('div', { class: 'diagram-view' }, h('div', { class: 'diagram-wait', role: 'status' }, 'Drawing the diagram…'));
   const source = h('pre', { tabindex: '0', hidden: true }, h('code', null, text));
-  const title = h('span', null, 'Diagram');
+  const title = h('span', null, name || 'Diagram');
   /** @type {SVGSVGElement | null} */ let svg = null;
   const large = h('button', { type: 'button', class: 'btn btn-sm', disabled: true, onclick: () => { if (svg) openLarge(svg); } }, 'Enlarge');
   const toggle = h('button', { type: 'button', class: 'btn btn-sm', 'aria-pressed': 'false', onclick: () => show(source.hidden) }, 'Source');

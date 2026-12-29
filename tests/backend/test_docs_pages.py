@@ -101,3 +101,29 @@ def test_no_diagram_text_uses_what_ends_a_statement_or_a_reserved_name():
             if re.match(r"\s*(sequenceDiagram|stateDiagram)", block) and re.search(r";|participant (loop|end|opt|alt|par|note)\b", block, re.I):
                 bad.append(doc["path"])
     assert not bad
+
+
+def test_an_id_leads_to_the_file_or_the_row_that_explains_it(tmp_path):
+    put(tmp_path, "docs/p/FP-10_time.md")
+    put(tmp_path, "docs/a/R-1_x.md")
+    put(tmp_path, "docs/b/R-1_y.md")                       # two files: no link is better than a wrong one
+    put(tmp_path, "docs/g/11_findings.md", "| ID | T |\n|---|---|\n| F-98 | box |\n```\n| F-99 | code |\n```\n")
+    put(tmp_path, "docs/h/11_findings.md", "| F-98 | the same id, later |\n")
+    put(tmp_path, "features/G-1_no.md")
+    got = L.references(str(tmp_path))
+    assert got["FP-10"] == "docs/p/FP-10_time.md"
+    assert got["F-98"] == "docs/g/11_findings.md#f-98"
+    assert "R-1" not in got and "G-1" not in got
+
+
+def test_a_hit_names_which_of_equal_headings_it_means_and_skips_diagram_text(tmp_path):
+    put(tmp_path, "docs/a.md", "# T\n```mermaid\nA[zebra] --> B\n```\n## Same\nx\n## Same\nthe zebra\n")
+    hit = L.search(str(tmp_path), "zebra")["hits"][0]
+    assert (hit["heading"], hit["nth"], hit["snippet"]) == ("Same", 1, "the zebra")
+
+
+def test_every_concern_has_a_state():
+    text = L.page(helpers.WS, "docs/improvement_plans/CONCERNS.md")["text"]
+    entries = re.findall(r"^### ([DME]\d+) .*\n(.*)$", text, re.M)
+    assert len(entries) >= 35
+    assert not [k for k, line in entries if not re.match(r"- \*\*State:\*\* (open|confirmed|cleared|fixed)\b", line)]

@@ -77,6 +77,98 @@ export async function register(base) {
     });
   });
 
+  describe('docs.page', () => {
+    /** @param {string} md @param {any} [keep] */
+    const page = async (md, keep = { state: '', text: '' }) => {
+      const P = await import(base + 'js/tabs/ext/docs_page.js');
+      const el = html(md);
+      return { el, P, tools: P.dressPage(el, keep) };
+    };
+    const entry = (/** @type {number} */ i, /** @type {string} */ state) => `### D${i} Name ${i}\n${state ? `- **State:** ${state}\n` : ''}- **Why:** reason ${i}\n`;
+    it('a table sorts by number and text, a third click gives the order of the file, empty cells stay last', async () => {
+      const { el } = await page('| N | T |\n|---|---|\n| 10 | b |\n| 9 | a10 |\n| | a9 |\n| 1,000 | c |');
+      const col = (/** @type {number} */ i) => [...el.querySelectorAll('tbody tr')].map((r) => r.children[i].textContent);
+      const [n, t] = el.querySelectorAll('.docs-sort');
+      n.click();
+      expect(col(0)).toEqual(['9', '10', '1,000', '']);
+      n.click();
+      expect(col(0)).toEqual(['1,000', '10', '9', '']);
+      n.click();
+      expect(col(0)).toEqual(['10', '9', '', '1,000']);
+      t.click();
+      expect(col(1)).toEqual(['a9', 'a10', 'b', 'c']);
+      expect(el.querySelectorAll('[aria-sort]').length).toBe(1);
+    });
+    it('a long table filters by every word', async () => {
+      const { el } = await page(`| A | State |\n|---|---|\n${Array.from({ length: 12 }, (_, i) => `| row ${i} | ${i ? 'open' : 'ready to run'} |`).join('\n')}`);
+      const f = el.querySelector('input');
+      f.value = 'row ready';
+      f.dispatchEvent(new Event('input'));
+      expect([...el.querySelectorAll('tbody tr')].filter((r) => !r.hidden).length).toBe(1);
+      expect(el.querySelector('.docs-table-tools span').textContent).toBe('1 of 12 rows');
+      expect(el.querySelectorAll('.docs-chip.ready').length).toBe(1);
+    });
+    it('entries become cards with a state; no state counts as open, an unknown one is shown', async () => {
+      const keep = { state: '', text: '' };
+      const { el, tools } = await page(`## Data\n${[1, 2, 3, 4].map((i) => entry(i, 'open')).join('')}${entry(5, '')}${entry(6, 'confirmed 2027-01-02')}## Other\n${entry(7, 'odd')}`, keep);
+      const picks = [...el.querySelectorAll('.docs-pick')];
+      expect(picks.map((b) => b.textContent)).toEqual(['All 7', 'Open 5', 'Confirmed 1', 'Odd 1']);
+      expect(el.querySelectorAll('.docs-chip.found').length).toBe(1);
+      picks[2].click();
+      const seen = () => [...el.querySelectorAll('.docs-card')].filter((c) => !c.hidden).map((c) => c.querySelector('h3').textContent);
+      expect(seen()).toEqual(['D6 Name 6']);
+      expect(keep.state).toBe('confirmed');
+      tools.reveal(el.querySelector('[data-anchor="d1-name-1"]'));                 // a link into a filtered card shows it
+      expect(seen().length).toBe(7);
+      tools.foldAll(true);
+      expect(el.querySelectorAll('.folded').length).toBe(2);
+      tools.reveal(el.querySelector('[data-anchor="d1-name-1"]'));
+      expect(el.querySelectorAll('.folded').length).toBe(1);
+    });
+    it('a few entries, or lists without labels, stay a text', async () => {
+      const { el } = await page(`${entry(1, 'open')}### Two\n- plain\n`);
+      expect(el.querySelectorAll('.docs-card').length).toBe(0);
+      expect(el.querySelectorAll('li').length).toBe(3);
+    });
+    it('marks words without changing the page', async () => {
+      const { el, P } = await page('Lidar *points* and lidar time. `LIDAR`');
+      const before = el.innerHTML;
+      expect(P.markWords(el, ['lidar', 'x']).map(String)).toEqual(['Lidar', 'lidar', 'LIDAR']);
+      expect(el.innerHTML).toBe(before);
+      expect(P.markWords(el, []).length).toBe(0);
+    });
+  });
+
+  describe('docs.references', () => {
+    it('ids lead to their page only when known; not inside other words, dates or numbers', () => {
+      const know = (/** @type {string} */ id) => ({ 'F-98': 'f.md#f-98', D3: 'c.md#d3' })[id];
+      expect(L.splitIds('see F-98, D3 and D4', know)).toEqual(['see ', { id: 'F-98', doc: 'f.md#f-98' }, ', ', { id: 'D3', doc: 'c.md#d3' }, ' and D4']);
+      expect(L.splitIds('UTF-98 F-981 xF-98 a/D3 D3.5 F-98-b', know)).toEqual(['UTF-98 F-981 xF-98 a/D3 D3.5 F-98-b']);
+    });
+    it('own ids come from headings, not from code', () => {
+      expect([...L.ownIds('### D3 Crowded frames\n```\n### D4 no\n```\n## Data\n### FP-1: x', M.slugOf)]).toEqual([['D3', 'd3-crowded-frames'], ['FP-1', 'fp-1-x']]);
+    });
+    it('diagrams are named by the heading above; long titles are cut for the list only', () => {
+      expect(L.diagramNames('```mermaid\nx\n```\n## A `b`\n```sh\n## no\n```\n```mermaid\ny\n```')).toEqual(['', 'A b']);
+      expect(L.shortTitle('02 Configuration reference: a_very_long_model_name')).toBe('02 Configuration reference');
+      expect(L.shortTitle('Short: title')).toBe('Short: title');
+    });
+    it('states', () => {
+      expect(['ready to run', 'prompt ready, not built', 'confirmed', 'fixed', 'strange'].map(L.stateTone)).toEqual(['ready', 'wait', 'found', 'good', 'plain']);
+    });
+    it('the preview shows a section, a row of a register, and says when a section is gone', async () => {
+      const K = await import(base + 'js/tabs/ext/docs_peek.js');
+      const doc = '# T\nintro\n## S\ntext [l](x.md)\n```mermaid\nx\n```\n## R\n| ID | Cat | Title | Status |\n|---|---|---|---|\n| F-98 | BUG | Box limit | Confirmed |';
+      const text = (/** @type {any} */ x) => x.body.map((/** @type {Node} */ n) => n.textContent).join('|');
+      expect([K.excerpt(doc, 's').title, text(K.excerpt(doc, 's'))]).toEqual(['S', 'text l']);
+      expect([K.excerpt(doc, 'f-98').title, text(K.excerpt(doc, 'f-98'))]).toEqual(['F-98 Box limit', 'CatBUGStatusConfirmed']);
+      expect([K.excerpt(doc, 'gone').title, K.excerpt(doc, 'gone').missing]).toEqual(['T', true]);
+    });
+    it('GitHub notes', () => {
+      expect(out('> [!WARNING]\n> careful')).toBe('<blockquote class="md-note warning"><b>Warning</b><p>careful</p></blockquote>');
+    });
+  });
+
   describe('docs.position', () => {
     it('folders above a page and the pages beside it', () => {
       expect(L.crumbs('docs/ground_truth/a.md')).toEqual(['Docs', 'Ground truth']);
@@ -163,7 +255,7 @@ export async function register(base) {
         await tick();
         const link = /** @type {HTMLElement} */ (root.querySelector('article a'));
         expect(root.querySelectorAll('article p a').length).toBe(1);
-        expect(root.querySelector('.docs-next')?.getAttribute('title') || root.querySelector('.docs-next')?.textContent).toBe('Nextdocs/b.md');
+        expect(root.querySelector('.docs-next')?.textContent).toBe('Nextdocs/b.md');
         link.click();
         await tick();
         expect(store.getState().doc).toBe('docs/b.md#s');

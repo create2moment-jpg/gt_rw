@@ -7,13 +7,15 @@
 import { h } from '../core/util.js';
 
 /** @typedef {{level: number, text: string, slug: string, el: HTMLElement}} Heading */
-/** @typedef {{link?: (href: string, label: Node[]) => Node, code?: (text: string, lang: string) => Node}} Options */
+/** @typedef {{link?: (href: string, label: Node[]) => Node, code?: (text: string, lang: string) => Node, text?: (s: string) => Node[]}} Options */
 
 const FENCE = /^(\s*)(```+|~~~+)\s*([^\s`]*)[^`]*$/;
 const HEADING = /^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/;
 const RULE = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])(\s+)(.*)$/;
 const DIVIDER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+const NOTE = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$/;
+const ROW_ID = /^[A-Z]{1,4}-\d{1,3}$/;            // "| F-98 | ...": the row is a target, #f-98
 const MAX_DEPTH = 12;
 
 /** The anchor GitHub gives a heading. @param {string} text */
@@ -48,7 +50,7 @@ function closing(s, at, open, close) {
 export function inline(s, o = {}, depth = 0) {
   /** @type {Node[]} */ const out = [];
   let text = '';
-  const flush = () => { if (text) out.push(document.createTextNode(text)); text = ''; };
+  const flush = () => { if (text) out.push(...(o.text ? o.text(text) : [document.createTextNode(text)])); text = ''; };
   /** @param {Node} n */
   const push = (n) => { flush(); out.push(n); };
   const link = o.link || ((href, label) => h('a', { href: /^https?:/i.test(href) ? href : null }, label));
@@ -73,7 +75,7 @@ export function inline(s, o = {}, depth = 0) {
       const stop = end > 0 && s[end + 1] === '(' ? closing(s, end + 1, '(', ')') : -1;
       if (stop > 0) {
         const href = s.slice(end + 2, stop).trim().replace(/\s+["'(].*$/, '').replace(/^<(.*)>$/, '$1');
-        const label = inline(s.slice(at + 1, end), c === '!' ? o : { ...o, link: (_, l) => h('span', null, l) }, depth + 1);
+        const label = inline(s.slice(at + 1, end), c === '!' ? o : { ...o, text: undefined, link: (_, l) => h('span', null, l) }, depth + 1);
         push(c === '!' ? h('span', { class: 'md-img' }, 'Picture: ', label) : link(href, label));
         i = stop + 1;
         continue;
@@ -153,7 +155,7 @@ function blocks(lines, o, heads, depth, tight = false) {
       continue;
     }
     if ((m = HEADING.exec(line))) {
-      const el = h(`h${m[1].length}`, { tabindex: '-1' }, inline(m[2], o));
+      const el = h(`h${m[1].length}`, { tabindex: '-1' }, inline(m[2], { ...o, text: undefined }));
       const text = (el.textContent || '').trim();
       const base = slugOf(text);
       let slug = base;
@@ -168,7 +170,9 @@ function blocks(lines, o, heads, depth, tight = false) {
     if (/^\s*>/.test(line)) {
       const body = [];
       while (i < lines.length && lines[i].trim() && (/^\s*>/.test(lines[i]) || !startsBlock(lines[i]))) body.push(lines[i++].replace(/^\s*> ?/, ''));
-      out.push(h('blockquote', null, blocks(body, o, heads, depth + 1)));
+      const note = NOTE.exec(body[0] || '')?.[1];
+      if (note) body.shift();
+      out.push(h('blockquote', { class: note ? `md-note ${note.toLowerCase()}` : null }, note ? h('b', null, note.charAt(0) + note.slice(1).toLowerCase()) : null, blocks(body, o, heads, depth + 1)));
       continue;
     }
     if (line.includes('|') && i + 1 < lines.length && lines[i + 1].includes('|') && DIVIDER.test(lines[i + 1])) {
@@ -177,7 +181,11 @@ function blocks(lines, o, heads, depth, tight = false) {
       const rows = [];
       for (i += 2; i < lines.length && lines[i].trim() && lines[i].includes('|'); i++) rows.push(cells(lines[i]));
       /** @param {string} tag @param {string[]} row */
-      const tr = (tag, row) => h('tr', null, head.map((_, k) => h(tag, { style: align[k] ? `text-align:${align[k]}` : null }, inline(row[k] || '', o))));
+      const tr = (tag, row) => {
+        const own = tag === 'td' && ROW_ID.test(row[0] || '');           // the row that explains an id does not link to itself
+        return h('tr', own ? { 'data-anchor': row[0].toLowerCase(), tabindex: '-1' } : null,
+          head.map((_, k) => h(tag, { style: align[k] ? `text-align:${align[k]}` : null }, inline(row[k] || '', own && !k ? { ...o, text: undefined } : o))));
+      };
       out.push(h('div', { class: 'md-table', tabindex: '0' }, h('table', null, head.some(Boolean) ? h('thead', null, tr('th', head)) : null, h('tbody', null, rows.map((r) => tr('td', r))))));
       continue;
     }

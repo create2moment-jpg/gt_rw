@@ -1,7 +1,9 @@
 # Docs tab, second version: plan
 
 **Goal:** the owner reads our documents gladly, finds the next thing to do, and works through the concerns one by one.
-**State:** step 0 built (full width, 74 diagrams drawn, new page design). Steps 1 to 6 wait for the review of this plan.
+**State 2026-12-29:** step 0 and steps 1 to 6 built. Plan reviewed by Fable before steps 1 to 6; what changed: reading mode came first, ids become links from an index (most were plain text), the state line of a concern is the one that counts, search hits name which of equal headings they mean, sections fold.
+**Not taken from the review:** narrower text (the owner asked for more width); tables under the outline (they would cover it; reading mode and *Enlarge* do the job).
+**Open:** "Run this check" button into Run Control; formulas (13 pages in `docs/design_study/`); overview pictures for 01 and 02 and the three small legend tables of DESIGN; not tried on the A6000.
 **Rules:** the `.md` files stay the only source and read well on GitHub and in Copilot; plain modules, offline, no new library; no HTML of a document runs.
 
 ## Build, in this order

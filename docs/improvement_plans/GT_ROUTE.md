@@ -2,12 +2,27 @@
 
 **One page for the owner and for Copilot: what can be done, in which order, with which prompt.** The reasons are in the linked pages. State 2026-12-29: nothing trained yet, no gain measured; every effect is a hypothesis.
 
-```
-1 Check the data  ->  2 Measure today's model  ->  3 Build (switch off)  ->  4 Train one change  ->  5 Accept or reject
+```mermaid
+flowchart LR
+  C["1 Check the data<br/>no GPU, start now"] --> T
+  K(["GT checkpoint"]) --> M["2 Measure today's model"]
+  M --> T["4 Train one change"]
+  B["3 Build<br/>switch off, start now"] --> T
+  T --> A{"5 Better beyond<br/>the interval,<br/>two seeds?"}
+  A -- yes --> N["New baseline"]
+  A -- no --> R["Switch stays off,<br/>result written down"]
+  N --> T
 ```
 Steps 1 and 3 can run side by side now. Step 2 needs a GT checkpoint. Step 4 needs step 2, else a gain cannot be seen.
 
 **From data quality to training:** DC-1 and DC-4 measure the data, FP-23 turns bad sequences into a filter, FP-10 repairs the time. Validation and test are never filtered.
+
+```mermaid
+flowchart LR
+  DC1["DC-1 lidar point time"] -- "TIME ERROR for both<br/>kinds of labels" --> FP10["FP-10 training<br/>with the true time"]
+  FP04["FP-04 pose"] --> DC4["DC-4 label quality"] --> FP23["FP-23 fewer but<br/>better sequences"]
+  DC5["DC-5 counts"] --> FIX["Fixes in the loader:<br/>box limit, unknown classes, speed"]
+```
 
 ## 1 Check the data (no GPU, no checkpoint)
 All doubts behind these checks, with the fix for each: [CONCERNS.md](CONCERNS.md).

@@ -19,6 +19,8 @@ MAX_HITS = 40
 MAX_QUERY = 200
 _HEADING = re.compile(r"^#{1,6}\s+(.*?)\s*#*\s*$")
 _FENCE = re.compile(r"^\s*(```|~~~)")
+_FILE_ID = re.compile(r"([A-Z]{1,4}-\d{1,3})_")
+_ROW_ID = re.compile(r"\|\s*([A-Z]{1,4}-\d{1,3})\s*\|")
 _MARKS = re.compile(r"[*`]|<[^>]{0,200}>|\]\([^)]{0,500}\)|\[")
 
 
@@ -99,6 +101,24 @@ def index(root: str) -> list[dict]:
                   key=lambda d: d["path"].lower())
 
 
+def references(root: str) -> dict[str, str]:
+    """``{id: "path#anchor"}``: where an id like FP-10 (a file ``docs/**/FP-10_*.md``) or F-98 (a row of a ``*_findings.md``) is explained.
+
+    An id that names two files is left out: a link that may be wrong is worse than none.
+    """
+    files: dict[str, list[str]] = {}
+    rows: dict[str, str] = {}
+    for rel in sorted(p for p in _paths(root) if p.startswith("docs/")):
+        name = rel.rsplit("/", 1)[-1]
+        if m := _FILE_ID.match(name):
+            files.setdefault(m[1], []).append(rel)
+        elif name.lower().endswith("_findings.md") and (got := _read(root, rel)):
+            for line, _ in _lines(got[0]):
+                if m := _ROW_ID.match(line):
+                    rows.setdefault(m[1], f"{rel}#{m[1].lower()}")
+    return rows | {k: v[0] for k, v in files.items() if len(v) == 1}
+
+
 def page(root: str, rel: str) -> dict:
     """``{path, title, modified, text}`` of one document. Raises BadRequest for a path that cannot be one, NotFound when it is not there."""
     parts = rel.split("/")
@@ -119,7 +139,8 @@ def page(root: str, rel: str) -> dict:
 def search(root: str, query: str) -> dict:
     """Documents that contain every word of ``query`` (any case), best first: words in the title, then in a heading, then in the text.
 
-    ``{query, total, hits: [{path, title, heading, snippet}]}``; ``heading`` is the section of the best line ("" before the first one).
+    ``{query, total, hits: [{path, title, heading, nth, snippet}]}``; ``heading`` is the section of the best line ("" before the first one),
+    ``nth`` counts equal headings before it in the document.
     """
     words = query[:MAX_QUERY].lower().split()
     if not words:
@@ -130,15 +151,18 @@ def search(root: str, query: str) -> dict:
         if not all(w in low for w in words):
             continue
         title = title_of(rel, text)
-        heading, best = "", (0, 0, "", "")          # words in the line, is a heading, section, line
+        heading, nth, best = "", 0, (0, 0, "", "", 0)          # words in the line, is a heading, section, line, equal headings before
+        seen: dict[str, int] = {}
         for line, head in _lines(text):
             if head is not None:
-                heading = head
-            n = sum(w in line.lower() for w in words)
+                heading, nth = head, seen.get(head, 0)
+                seen[head] = nth + 1
+            n = 0 if "-->" in line else sum(w in line.lower() for w in words)          # the text of a diagram reads badly as a hit
             if (n, head is not None) > best[:2]:
-                best = (n, head is not None, heading, line)
+                best = (n, head is not None, heading, line, nth)
         in_title = sum(w in f"{title} {rel}".lower() for w in words)
-        found.append((-in_title, -best[0], -best[1], rel.lower(), {"path": rel, "title": title, "heading": best[2], "snippet": _snippet(best[3], words)}))
+        found.append((-in_title, -best[0], -best[1], rel.lower(), {"path": rel, "title": title, "heading": best[2], "nth": best[4],
+                                                                  "snippet": _snippet(best[3], words)}))
     found.sort(key=lambda f: f[:4])
     return {"query": query, "total": len(found), "hits": [f[4] for f in found[:MAX_HITS]]}
 

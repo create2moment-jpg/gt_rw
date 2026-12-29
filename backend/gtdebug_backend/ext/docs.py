@@ -1,9 +1,9 @@
 """Extension 'docs': the Markdown documents of the workspace for the Docs tab (features/docs_viewer.md). Read-only.
 
 Routes (GET, under /api/x/docs):
-  (root)          {name, documents: [{path, title, modified}]}
+  (root)          {name, documents: [{path, title, modified}], refs: {id: "path#anchor"}}
   page?path=      {path, title, modified, text}; 400 for a path that is no document, 404 when it is not there
-  search?q=       {query, total, hits: [{path, title, heading, snippet}]}, best first, at most 40
+  search?q=       {query, total, hits: [{path, title, heading, nth, snippet}]}, best first, at most 40
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
         return str(v[-1] if isinstance(v, list) else v)
 
     if not parts:
-        return {"name": NAME, "documents": library.index(root)}
+        return {"name": NAME, "documents": library.index(root), "refs": library.references(root)}
     if parts == ["page"]:
         return library.page(root, arg("path"))
     if parts == ["search"]:
