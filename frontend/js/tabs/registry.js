@@ -94,7 +94,7 @@ export const NAV_ORDER = [
   'queries', 'learned-vs-tracked', 'refpoints', 'microscope', 'attention', 'featuremaps',
   'player', 'radar_attrs',
   'training', 'trainprobe', 'mf_bridge',
-  'settings', 'solution', 'resources', 'storage', 'diagnostics', 'sessions',
+  'docs', 'settings', 'solution', 'resources', 'storage', 'diagnostics', 'sessions',
 ];
 
 /** @type {TabDef[]} */
@@ -113,6 +113,7 @@ export const TABS = [
   { id: 'sessions', frames: false, section: 'workbench', label: 'Sessions', short: 'SS', key: '0', title: 'Save / load / export investigations', load: () => import('./sessions.js') },
   // Extension tabs (one module per feature in js/tabs/ext/, built independently; backend routes under /api/x/<name>/)
   { id: 'mf_bridge', frames: false, section: 'training', label: 'Model Forensic', short: 'MF', key: '', probe: '/api/x/mf_bridge/status', probeKey: 'enabled', title: 'Optional add-on: download an Azure ML run\'s checkpoint and composed config with your Model Forensic tool and use them for a recompute; when Model Forensic is not found the tab is its Setup (hidden only when switched off in Settings)', load: () => import('./ext/mf_bridge.js') },
+  { id: 'docs', daily: true, frames: false, section: 'workbench', label: 'Docs', short: 'DO', key: '', title: 'Read and search the documents of this repository: improvement plans, prompts, dataset checks, feature pages', load: () => import('./ext/docs.js') },
   { id: 'storage', daily: true, frames: false, section: 'workbench', label: 'Storage', short: 'ST', key: '', probe: '/api/x/storage', title: 'What uses disk space: the results store with its models, captures by part, caches and checkpoint folders (read-only); pin, move to trash, restore, slim a capture, empty the trash', load: () => import('./ext/storage.js') },
   { id: 'launcher', daily: true, frames: false, section: 'run', label: 'Run Control', short: 'RC', key: '', title: 'Start the commands (sensor export, validation, checks) with their options, follow progress and logs, stop runs, see every workspace process - no terminal needed', load: () => import('./ext/launcher.js') },
   { id: 'player', daily: true, section: 'data', label: 'Sensor Player', short: 'SP', key: '', title: 'Sensor data player: radar/lidar points, properties, 3D labels, interpretation hints', load: () => import('./ext/player.js') },

@@ -8,7 +8,7 @@ export async function register(base) {
 
   describe('registry.frames', () => {
     it('pages about runs, stores and settings have no frame; views of one frame do', () => {
-      for (const id of ['launcher', 'overview', 'cohorts', 'storage', 'settings', 'solution', 'resources', 'diagnostics', 'sessions', 'training', 'mf_bridge']) expect(R.usesFrames(id)).toBe(false);
+      for (const id of ['launcher', 'overview', 'cohorts', 'storage', 'docs', 'settings', 'solution', 'resources', 'diagnostics', 'sessions', 'training', 'mf_bridge']) expect(R.usesFrames(id)).toBe(false);
       for (const id of ['detections', 'player', 'compare', 'investigation', 'queries', 'featuremaps']) expect(R.usesFrames(id)).toBe(true);
     });
     it('a tab that is not in the table (a plugin) keeps the frame controls', () => {
@@ -21,7 +21,7 @@ export async function register(base) {
     it('user mode: the daily path in its sections, every other tab in one last section', () => {
       const groups = R.navSections(false);
       expect(groups[groups.length - 1].section.label).toBe('More tools');
-      expect(ids(groups.slice(0, -1)).join()).toBe('launcher,overview,cohorts,detections,player,settings,storage');
+      expect(ids(groups.slice(0, -1)).join()).toBe('launcher,overview,cohorts,detections,player,docs,settings,storage');
       expect([...ids(groups)].sort().join()).toBe(R.TABS.map((/** @type {any} */ t) => t.id).sort().join());     // nothing is lost
     });
     it('developer mode: the sections as before, with the results page under the Overview', () => {

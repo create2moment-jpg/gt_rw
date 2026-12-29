@@ -276,7 +276,7 @@ export async function register(base) {
       const by = Object.fromEntries(R.navSections().map((/** @type {any} */ g) => [g.section.id, g.tabs.map((/** @type {any} */ t) => t.id)]));
       expect(by.debug.slice(0, 3).join()).toBe('investigation,explain,whatif');
       expect(by.results[0]).toBe('overview');
-      expect(by.workbench[0]).toBe('settings');
+      expect(by.workbench[0]).toBe('docs');
       const all = R.navSections().flatMap((/** @type {any} */ g) => g.tabs.map((/** @type {any} */ t) => t.id));
       expect(all.length).toBe(R.TABS.length);                       // every tab once
       expect(new Set(all).size).toBe(R.TABS.length);

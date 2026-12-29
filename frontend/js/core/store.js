@@ -41,6 +41,7 @@ import { defaultFilters } from './filters.js';
  * @property {Filters} filters
  * @property {number} layer           decoder layer 0..L-1 (default: last)
  * @property {string} tab
+ * @property {string} doc              open document of the Docs tab, "path#anchor"; '' = its start page
  * @property {'dark' | 'light'} theme
  * @property {boolean} playing
  * @property {SessionMeta} session
@@ -67,6 +68,7 @@ export function initialState() {
     filters: defaultFilters(),
     layer: 3,
     tab: 'overview',
+    doc: '',
     theme: 'dark',
     playing: false,
     session: { id: null, title: 'Untitled investigation', notes: '', bookmarks: [], verdicts: {} },

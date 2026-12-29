@@ -1,0 +1,12 @@
+[plugin]
+id = "kernel.docs"
+kind = "kernel"
+version = "1.0.0"
+api = ">=1,<2"
+description = "Read and search the documents of the workspace"
+
+[provides]
+tabs = [{ id = "docs" }]
+
+[provides.routes]
+docs = "gtdebug_backend.ext.docs"

@@ -52,6 +52,7 @@ export function parseHash(hash, validTabs, defaultTab) {
   const p = new URLSearchParams(query);
   /** @type {any} */
   const patch = { tab };
+  if (tab === 'docs') patch.doc = p.get('doc') || '';     // the open document belongs to that tab only
   for (const [k, key] of STR_KEYS) {
     const v = p.get(k);
     if (v !== null && v !== '') patch[key] = v;
@@ -99,6 +100,7 @@ export function buildHash(s, tab) {
     const v = s[key];
     if (v !== null && v !== undefined && !(k === 'frame' && !s.seq)) p.set(k, String(v));
   }
+  if ((tab || s.tab) === 'docs' && s.doc) p.set('doc', s.doc);
   const d = defaultFilters();
   const f = s.filters;
   if (f.scoreThr !== d.scoreThr) p.set('score', String(f.scoreThr));
@@ -114,7 +116,7 @@ export function buildHash(s, tab) {
 }
 
 /**
- * Two-way bind store <-> location.hash. Tab changes push history entries (Back switches tabs);
+ * Two-way bind store <-> location.hash. Tab changes and opening a document push history entries (Back switches tabs / documents);
  * everything else replaces the current entry.
  * @param {Store} store
  * @param {{validTabs: string[], defaultTab: string}} opts
@@ -139,16 +141,19 @@ export function startRouter(store, opts) {
   window.addEventListener('hashchange', onHash);
   window.addEventListener('popstate', onHash);
   let lastTab = store.getState().tab;
+  let lastDoc = store.getState().doc;
   /** @type {any} */ let timer = null;
   const unsub = store.subscribe(
     (s) => {
       const target = buildHash(s);
       if (target === location.hash) {
         lastTab = s.tab;
+        lastDoc = s.doc;
         return;
       }
-      if (s.tab !== lastTab) {
+      if (s.tab !== lastTab || s.doc !== lastDoc) {
         lastTab = s.tab;
+        lastDoc = s.doc;
         if (timer) clearTimeout(timer);
         history.pushState(null, '', location.pathname + location.search + target);
       } else {

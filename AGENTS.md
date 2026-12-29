@@ -123,6 +123,7 @@ page per feature in `features/` (`features/README.md` is the catalogue).
 | `negative_effects` | `negative_effects/` | `negative_effects.md` |
 | `run_diff` (optional, off by default) | `run_diff/` | `run_diff.md` |
 | `mf_bridge` | `integrations/gtwb_integ_ref/mf_bridge/`, `integrations/gtwb_integ_ref/mf_bridge_ext.py` | `mf_bridge.md` |
+| `docs` (read and search the Markdown documents) | `docs_pages/` | `docs_viewer.md` |
 | `storage` | `storage/` | `storage.md` |
 | `refpoints` | `refpoints/` | `refpoints.md` |
 | `layouts` (+ gadgets) | `layouts/` | `layouts.md`, `gadgets.md` |
