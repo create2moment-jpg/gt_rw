@@ -537,7 +537,7 @@ def _lost(key: str, names: Sequence[str], failure: Failure | None) -> RecordingR
 def _progress(progress: Progress | None, i: int, n: int, r: RecordingResult) -> None:
     if progress:
         progress({"event": "recording", "index": i, "of": n, "recording": r.recording_key, "frames": r.frames,
-                  "computed": r.computed})
+                  "computed": r.computed, "seconds": {k: round(v, 2) for k, v in r.seconds.items()}})
 
 
 def _plan(s: _Setup, infos: Sequence[Any]) -> Result:
