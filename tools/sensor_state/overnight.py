@@ -1075,10 +1075,33 @@ def facts_plan(n: Night, hashes: list[str]) -> dict[str, Any] | None:
 
 @contextlib.contextmanager
 def facts_progress(n: Night, plan: dict[str, Any] | None, every_s: float) -> Iterator[None]:
-    """A progress line every ``every_s`` seconds while the facts are built: the store grows by one file per group and sequence.
-    Without a plan the files are counted without a share. When nothing was written for ``QUIET_S`` the line says so."""
-    objects = Path(n.s.store) / "objects"
-    total = sum(int(g.get("recordings_to_compute", 0)) for g in (plan or {}).get("groups", []))
+    """Say what the build of the facts is doing: first how much is left, then a line every ``every_s`` seconds.
+
+    Recordings and the slowest group come from ``logs/build.log`` (one line per finished recording, ``build --progress``), the share and
+    the time to go from the files in the store (one per group and recording), so they also move while the first recordings are
+    computed. When nothing was written for ``QUIET_S`` the line says so."""
+    objects, log = Path(n.s.store) / "objects", n.work / "logs" / "build.log"
+    counts = [int(g.get("recordings_to_compute", 0)) for g in (plan or {}).get("groups", [])]
+    total = sum(counts)
+    offset = log.stat().st_size if log.is_file() else 0
+    if plan:
+        n.say(f"facts: {max(counts, default=0)} recordings to compute, {total} files; one line per finished recording in {log}")
+
+    def finished() -> tuple[str, str]:
+        """(``12 of 340 recordings``, ``; most time: object_lidar 61%``) from the lines of this build."""
+        of, seen, spent = 0, 0, dict[str, float]()
+        with contextlib.suppress(OSError), log.open("rb") as fh:
+            fh.seek(offset)
+            for line in fh:
+                with contextlib.suppress(ValueError, TypeError, AttributeError):
+                    e = json.loads(line)
+                    if e.get("event") == "recording":
+                        seen, of = max(seen, int(e["index"])), int(e["of"])
+                        for k, v in e.get("seconds", {}).items():
+                            spent[k] = spent.get(k, 0.0) + float(v)
+        top = max(spent, key=lambda k: spent[k], default="")
+        return (f"{seen} of {of} recordings done, " if of else "no recording finished yet, ",
+                f"; most time: {top} {100 * spent[top] / sum(spent.values()):.0f}%" if top and spent[top] > 0 else "")
 
     def files() -> int:
         return len(list(objects.glob("*.parquet"))) if objects.is_dir() else 0
@@ -1096,7 +1119,8 @@ def facts_progress(n: Night, plan: dict[str, Any] | None, every_s: float) -> Ite
             text = f"about {100 * frac:.0f}% of the facts are written" if total else f"{done} files of the facts are written"
             eta = f", about {fmt_s((now - t0) / frac - (now - t0))} to go" if frac > 0.02 else ""
             quiet = f"; NOTHING new for {fmt_s(now - grown)}, see {n.work / 'logs' / 'build.log'}" if now - grown > QUIET_S else ""
-            n.say(f"progress: {text}, {fmt_s(now - t0)} so far{eta}{quiet}")
+            recordings, slow = finished()
+            n.say(f"progress: {recordings}{text}, {fmt_s(now - t0)} so far{eta}{slow}{quiet}")
 
     watcher = threading.Thread(target=watch, daemon=True)
     watcher.start()
@@ -1111,7 +1135,7 @@ def build_facts(n: Night, hashes: list[str], workers: str) -> int:
     s = n.s
     rec = write_recordings_file(n, hashes)
     args = facts_build_args(s, rec, workers)
-    rc, doc = n.ss("build", args)
+    rc, doc = n.ss("build", [*args, "--progress"])
     warn_if_no_camera(n)
     problems = [p for p in (doc or {}).get("problems", []) if isinstance(p, dict)]
     if rc == 1 and problems and all(p.get("code") in NOTES for p in problems):
@@ -1701,6 +1725,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
 
     def facts_now() -> int:
         n.status("facts: building")
+        n.say(f"facts: {fw} processes on the CPU, the GPU is not used yet; looking for what the store already has")
         t = time.time()
         with facts_progress(n, facts_plan(n, hashes), s.progress_s):
             rc = build_facts(n, hashes, fw)

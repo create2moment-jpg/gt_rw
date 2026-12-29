@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -48,7 +50,7 @@ def test_full_night_with_a_crash_a_missing_recording_and_a_resume(tmp_path):
     assert keys and "2 recordings" in keys[0]
     r = drive(tmp_path, FAKE_CRASH="0", FAKE_DROP="b", NIGHT_PROGRESS_S="1")
     assert r.returncode in (0, 1), r.stdout + r.stderr
-    assert "% of the facts are written" in r.stdout, "building the facts takes an hour on real data and must not be silent"
+    assert "2 recordings to compute" in r.stdout and " recordings done, about " in r.stdout and "% of the facts are written" in r.stdout, "building the facts takes an hour on real data and must not be silent"
     st = state(tmp_path)
     chunks = st["chunks"]
     assert len(chunks) >= 2
@@ -61,6 +63,8 @@ def test_full_night_with_a_crash_a_missing_recording_and_a_resume(tmp_path):
     argv = json.loads(next((Path(str(store) + ".night") / "chunks").glob("*/argv.json")).read_text())
     assert "--run_mode" in argv and "LONG" in argv and "visualization_config.enable_writer=False" in argv
     assert any(a.startswith("loomy_data_config.recordings={Usage.TEST: [") for a in argv) and "loomy_data_config.predict_usage=TRAINING" in argv
+    log = (Path(str(store) + ".night") / "logs" / "build.log").read_text(encoding="utf-8")
+    assert log.count('"event": "recording"') == 2 and '"seconds"' in log, "one line per finished recording"
     # resume: nothing is evaluated again
     marks = sorted(p.name for p in (tmp_path / "fake" / "marks").iterdir())
     r2 = drive(tmp_path)
@@ -207,3 +211,17 @@ def test_a_recording_the_project_leaves_out_costs_one_retry_not_the_whole_chunk_
     assert first["status"] == "incomplete" and first["attempts"] == 2 and [h[0] for h in first["missing"]] == ["b"]
     again = drive(tmp_path, **flags)
     assert again.returncode == 1 and "evaluation: chunk" not in again.stdout and "retry of" not in again.stdout, again.stdout
+
+
+def test_a_build_that_writes_nothing_says_so(tmp_path, monkeypatch, capsys):
+    spec = importlib.util.spec_from_file_location("overnight_progress_under_test", DRIVER)
+    assert spec and spec.loader
+    ov = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, ov)
+    spec.loader.exec_module(ov)
+    monkeypatch.setattr(ov, "QUIET_S", 0)
+    n = ov.Night(ov.Settings(store=str(tmp_path / "s"), work=str(tmp_path / "w")))
+    with ov.facts_progress(n, {"groups": [{"recordings_to_compute": 3}]}, 0.05):
+        time.sleep(0.3)
+    out = capsys.readouterr().out
+    assert "3 recordings to compute" in out and "no recording finished yet" in out and "NOTHING new for" in out
