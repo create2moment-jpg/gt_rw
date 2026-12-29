@@ -21,6 +21,7 @@
 #   NIGHT_BATCH           recordings per forward (default 8)       NIGHT_CHUNK  recordings per evaluator run (default 25, rounded to a multiple of the batch)
 #   NIGHT_WORKERS         auto (default) or a number: data loader workers of the evaluator and processes of the facts
 #   NIGHT_PARALLEL        0 (default): facts first, then the GPU. 1: facts run beside the GPU (nice; reads the same disk)
+#   NIGHT_PROGRESS_S      default 60: seconds between the progress lines while the scene facts are built
 #   NIGHT_CHUNK_TIMEOUT_S default 7200: a chunk that runs longer is stopped, retried once at the end
 #   NIGHT_EVAL_RANGE      how far away labels and boxes count, in m: 100, or 100 Pedestrian=60. Default: as the evaluator's own settings say.
 #                         For a finished night: set it and start the same night again; only the matching is done again, without the GPU

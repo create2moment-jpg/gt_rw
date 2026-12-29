@@ -46,8 +46,9 @@ def test_full_night_with_a_crash_a_missing_recording_and_a_resume(tmp_path):
     assert r0.returncode == 0, r0.stdout + r0.stderr
     keys = [ln for ln in r0.stdout.splitlines() if "recordings with split hash" in ln]
     assert keys and "2 recordings" in keys[0]
-    r = drive(tmp_path, FAKE_CRASH="0", FAKE_DROP="b")
+    r = drive(tmp_path, FAKE_CRASH="0", FAKE_DROP="b", NIGHT_PROGRESS_S="1")
     assert r.returncode in (0, 1), r.stdout + r.stderr
+    assert "% of the facts are written" in r.stdout, "building the facts takes an hour on real data and must not be silent"
     st = state(tmp_path)
     chunks = st["chunks"]
     assert len(chunks) >= 2

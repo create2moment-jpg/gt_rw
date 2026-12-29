@@ -26,7 +26,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -47,6 +47,7 @@ EVALUATE_REL = "xtorch_usecases/src/xtorch_usecases/multimodal/evaluate.py"
 OOM_TEXT = ("out of memory", "outofmemoryerror", "cuda error: out of memory")
 SPLIT_FOLDERS = {"TEST": "test", "VALIDATION": "val", "TRAINING": "train", "TINY_VAL": "tiny_val", "TINY_TEST": "tiny_test",
                  "VAL": "val", "TRAIN": "train"}  # the last two are the names of the Run Control forms
+QUIET_S = 900  # no new facts for so long: the progress line says so
 STOP = threading.Event()
 
 
@@ -71,6 +72,7 @@ class Settings:
     run_name: str = "night"
     parallel: bool = False
     chunk_timeout_s: int = 7200
+    progress_s: int = 60  # seconds between the progress lines while the facts are built
     score_min: float = 0.05
     max_boxes: int = 224
     eval_range: list[str] = field(default_factory=list)  # how far the model is judged, by hand; empty = as the evaluator's settings say
@@ -130,6 +132,7 @@ def settings_from_env(rehearse: bool) -> Settings:
     s.run_name = _env("NIGHT_RUN_NAME", s.run_name)
     s.parallel = _env("NIGHT_PARALLEL", "0") in ("1", "yes", "on")
     s.chunk_timeout_s = _int("NIGHT_CHUNK_TIMEOUT_S", s.chunk_timeout_s)
+    s.progress_s = max(1, _int("NIGHT_PROGRESS_S", s.progress_s))
     s.max_boxes = _int("NIGHT_MAX_BOXES", s.max_boxes)
     try:
         s.eval_range = eval_range.by_hand(_env("NIGHT_EVAL_RANGE"))
@@ -1061,6 +1064,49 @@ def facts_build_args(s: Settings, recordings_file: Path | str, workers: str) -> 
     return args
 
 
+def facts_plan(n: Night, hashes: list[str]) -> dict[str, Any] | None:
+    """The engine's dry run (writes nothing): per group how many sequences still have to be computed."""
+    rec = write_recordings_file(n, hashes)
+    rc, doc = n.ss("plan", [*facts_build_args(n.s, rec, "1"), "--dry-run"])
+    if doc is None or rc not in (0, 1):
+        return None
+    return doc.get("result") or None
+
+
+@contextlib.contextmanager
+def facts_progress(n: Night, plan: dict[str, Any] | None, every_s: float) -> Iterator[None]:
+    """A progress line every ``every_s`` seconds while the facts are built: the store grows by one file per group and sequence.
+    Without a plan the files are counted without a share. When nothing was written for ``QUIET_S`` the line says so."""
+    objects = Path(n.s.store) / "objects"
+    total = sum(int(g.get("recordings_to_compute", 0)) for g in (plan or {}).get("groups", []))
+
+    def files() -> int:
+        return len(list(objects.glob("*.parquet"))) if objects.is_dir() else 0
+
+    before, t0, stop = files(), time.time(), threading.Event()
+
+    def watch() -> None:
+        last, grown = 0, t0
+        while not stop.wait(every_s):
+            now = time.time()
+            done = max(0, files() - before)
+            if done > last:
+                last, grown = done, now
+            frac = min(1.0, done / total) if total else 0.0
+            text = f"about {100 * frac:.0f}% of the facts are written" if total else f"{done} files of the facts are written"
+            eta = f", about {fmt_s((now - t0) / frac - (now - t0))} to go" if frac > 0.02 else ""
+            quiet = f"; NOTHING new for {fmt_s(now - grown)}, see {n.work / 'logs' / 'build.log'}" if now - grown > QUIET_S else ""
+            n.say(f"progress: {text}, {fmt_s(now - t0)} so far{eta}{quiet}")
+
+    watcher = threading.Thread(target=watch, daemon=True)
+    watcher.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        watcher.join(timeout=10)
+
+
 def build_facts(n: Night, hashes: list[str], workers: str) -> int:
     s = n.s
     rec = write_recordings_file(n, hashes)
@@ -1656,7 +1702,8 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
     def facts_now() -> int:
         n.status("facts: building")
         t = time.time()
-        rc = build_facts(n, hashes, fw)
+        with facts_progress(n, facts_plan(n, hashes), s.progress_s):
+            rc = build_facts(n, hashes, fw)
         n.state["facts"] = {"exit": rc, "seconds": round(time.time() - t, 1), "done": rc in (0, 1)}
         n.save()
         if rc == 1:

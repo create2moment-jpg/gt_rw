@@ -309,7 +309,7 @@ sh commands/63_overnight.sh --check | --status | --export
 Settings (all `NIGHT_*`, in `env.local.sh`; `NIGHT_DATA` and `NIGHT_STORE` have no default): `NIGHT_CHECKPOINT` (default as
 `25_eval_capture.sh`), `NIGHT_CHECKPOINTS` ("name=path;name=path": several models one after another), `NIGHT_CONFIG`,
 `NIGHT_DATASET_NAME`, `NIGHT_DATASET_VERSION` (a number, default 14), `NIGHT_SPLIT`, `NIGHT_BATCH` (default 8), `NIGHT_CHUNK` (25, rounded to a
-multiple of the batch), `NIGHT_WORKERS`, `NIGHT_PARALLEL` (0: facts first; 1: facts beside the GPU), `NIGHT_CHUNK_TIMEOUT_S`,
+multiple of the batch), `NIGHT_WORKERS`, `NIGHT_PARALLEL` (0: facts first; 1: facts beside the GPU), `NIGHT_PROGRESS_S` (seconds between progress lines of the facts), `NIGHT_CHUNK_TIMEOUT_S`,
 `NIGHT_RUN_NAME`, `NIGHT_BASE` (a store with finished scene facts of the same dataset version, only read; `NIGHT_STORE` is then the results folder of this one model), `NIGHT_TRAINING_RUN` (the training run id of `NIGHT_CHECKPOINT`,
 noted with the results; downloads nothing), `NIGHT_EVAL_RANGE` (metres, or `"100 Pedestrian=60"`; empty: read from the evaluator's settings; labels and boxes beyond it count nowhere). Runs detached over SSH like the other long commands (`GTWB_DETACH`).
 

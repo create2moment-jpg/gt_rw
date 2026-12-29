@@ -20,7 +20,6 @@ import json
 import signal
 import sys
 import tempfile
-import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -128,16 +127,6 @@ def unknown_lines(manifest: dict[str, Any] | None) -> list[str]:
     return out
 
 
-def plan_of(n: ov.Night, hashes: list[str]) -> dict[str, Any] | None:
-    """The engine's dry run (writes nothing): per group how many sequences still have to be computed."""
-    s = n.s
-    rec = ov.write_recordings_file(n, hashes)
-    rc, doc = n.ss("plan", [*ov.facts_build_args(s, rec, "1"), "--dry-run"])
-    if doc is None or rc not in (0, 1):
-        return None
-    return doc.get("result") or None
-
-
 def todo_sequences(plan: dict[str, Any]) -> int:
     return max((int(g.get("recordings_to_compute", 0)) for g in plan.get("groups", [])), default=0)
 
@@ -158,17 +147,6 @@ def choose(hashes: list[str], count: str, mode: str) -> tuple[list[str], str]:
             return [], "number of sequences must be a whole number of at least 1 (empty = all)"
         return hashes[:int(count)], ""
     return (hashes[:TRY_SEQUENCES] if mode == "try" else hashes), ""
-
-
-def watch(n: ov.Night, total: int, before: int, t0: float, stop: threading.Event, every_s: float) -> None:
-    """A progress line every ``every_s`` seconds: the store grows by one file per group and sequence."""
-    objects = Path(n.s.store) / "objects"
-    while not stop.wait(every_s):
-        done = max(0, len(list(objects.glob("*.parquet"))) - before) if objects.is_dir() else 0
-        frac = min(1.0, done / total) if total else 0.0
-        el = time.time() - t0
-        eta = f", about {ov.fmt_s(el / frac - el)} to go" if frac > 0.02 else ""
-        n.say(f"progress: about {100 * frac:.0f}% of the work is written, {ov.fmt_s(el)} so far{eta}")
 
 
 def report(n: ov.Night, mode: str, hashes: list[str], doc: dict[str, Any] | None, rc: int, seconds: float) -> int:
@@ -307,7 +285,7 @@ def _run(a: argparse.Namespace, s: ov.Settings, base_store: str) -> int:
         n.say("CHECK FAILED: " + p, warn=True)
     if bad:
         return 2
-    plan = plan_of(n, hashes)
+    plan = ov.facts_plan(n, hashes)
     if plan is None:
         n.say(f"CHECK FAILED: the plan could not be made ({log_tail(n, 'plan')})", warn=True)
         return 2
@@ -338,17 +316,10 @@ def _run(a: argparse.Namespace, s: ov.Settings, base_store: str) -> int:
     free = ov.free_gb(s.store)
     if free < 5:
         n.say(f"only {free:.1f} GB free at the store: the build may stop for lack of space", warn=True)
-    objects = Path(s.store) / "objects"
-    before = len(list(objects.glob("*.parquet"))) if objects.is_dir() else 0
-    total = sum(int(g.get("recordings_to_compute", 0)) for g in plan.get("groups", []))
     n.status(f"building the facts of {todo} sequences")
-    stop, t0 = threading.Event(), time.time()
-    watcher = threading.Thread(target=watch, args=(n, total, before, t0, stop, a.progress_every), daemon=True)
-    watcher.start()
-    try:
+    t0 = time.time()
+    with ov.facts_progress(n, plan, a.progress_every):
         rc = ov.build_facts(n, hashes, ov.facts_workers(s))
-    finally:
-        stop.set()
     seconds = time.time() - t0
     doc = None
     res = n.work / "ss_build.json"
