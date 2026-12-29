@@ -274,7 +274,7 @@ Which checks exist, what they mean and where results go: `docs/dataset_checks/RE
 
 ```sh
 DCHECK_DATA=/data/loomy DCHECK_OUT=/data/checks sh commands/66_dataset_check.sh                   # try: 5 recordings and a time estimate
-DCHECK_MODE=run DCHECK_DATA=/data/loomy DCHECK_OUT=/data/checks sh commands/66_dataset_check.sh   # all recordings with manual labels
+DCHECK_MODE=run DCHECK_DATA=/data/loomy DCHECK_OUT=/data/checks sh commands/66_dataset_check.sh   # all recordings, both kinds of labels
 ```
 
 ## Scene facts without a model (64_scene_facts.sh)

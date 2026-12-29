@@ -17,8 +17,8 @@ bc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bc)
 
 
-def box(x: float, y: float = 0.0, cls: str | None = "PassengerCar", kind: str = "object") -> NS:
-    return NS(kind=kind, label_class=cls, center=(x, y, 1.0), size=(4.0, 2.0, 1.5), yaw_rad=0.0)
+def box(x: float, y: float = 0.0, cls: str | None = "PassengerCar", kind: str = "object", velocity: tuple[float, float] | None = (0.0, 0.0)) -> NS:
+    return NS(kind=kind, label_class=cls, center=(x, y, 1.0), size=(4.0, 2.0, 1.5), yaw_rad=0.0, velocity=velocity)
 
 
 class Reader:
@@ -27,7 +27,7 @@ class Reader:
         self.t = times_ms or [466.7 * k for k in range(len(labels))]
 
     def frames(self, key: str) -> list[NS]:
-        return [NS(index=k, frame_time_ns=round(t * 1e6), labelled=True, ego=object()) for k, t in enumerate(self.t)]
+        return [NS(index=k, frame_time_ns=round(t * 1e6), labelled=True, ego=object(), offsets_ms={"lidar": -12.0 if k else 4.0}) for k, t in enumerate(self.t)]
 
     def labels(self, key: str, k: int) -> list[NS]:
         return self.l[k]
@@ -66,7 +66,7 @@ def test_points_in_labels_without_the_points_at_the_sensor() -> None:
     s = bc.summary([bc.measure(Reader([[box(20.0), box(60.0), box(1.3, cls="Pedestrian"), box(110.0)]], points=p), "a")])["manual"]
     assert s["labels_and_points"] == {"0-50 m": {"objects": 2, "no_points": 0.5, "below_5_points": 0.5}, "50-100 m": {"objects": 1, "no_points": 0.0, "below_5_points": 0.0},
                                       "100-150 m": {"objects": 1, "no_points": 1.0, "below_5_points": 0.0}}
-    assert s["lidar"] == {"points_at_sensor": 0.2, "points_not_finite": 0.1}
+    assert s["lidar"] == {"points_near_sensor": 0.2, "points_not_finite": 0.1, "scans_over_limit": 0.0}
 
 
 def test_nothing_found_kinds_apart_and_no_frames() -> None:
@@ -77,3 +77,19 @@ def test_nothing_found_kinds_apart_and_no_frames() -> None:
     assert s["auto"]["frames"]["without_lidar"] == 1.0
     json.dumps(s)
     assert any("no labelled frames" in line for line in bc.lines(s)) and any("frame step 466.7 ms" in line for line in bc.lines(s))
+
+
+def test_boxes_dropped_at_the_edge_of_the_grid() -> None:
+    labels = [box(193.0), box(193.0, kind="ignore"), box(10.0, 48.5, kind="ignore"), box(10.0, 49.5), box(195.0), box(191.0)]
+    s = bc.summary([bc.measure(Reader([labels]), "a")])["manual"]
+    assert s["edge_of_grid"] == {"objects": 1, "ignore_regions": 2} and s["box_limit"]["objects"] == 1
+
+
+def test_velocity_moment_and_scan_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bc, "POINT_LIMIT", 2)
+    p = np.array([[20.0, 0, 1], [30.0, 0, 1], [40.0, 0, 1], [500.0, 0, 1]])
+    s = bc.summary([bc.measure(Reader([[box(9.0), box(9.0, velocity=None)], [], []], points=p), "a")])["manual"]
+    assert s["moment"] == {"lidar_from_frame_ms_median": 12.0, "lidar_from_frame_ms_95": 12.0, "labels_without_velocity": 0.5}
+    assert s["lidar"]["scans_over_limit"] == 1.0
+    monkeypatch.setattr(bc, "POINT_LIMIT", 3)
+    assert bc.summary([bc.measure(Reader([[]], points=p), "a")])["manual"]["lidar"]["scans_over_limit"] == 0.0

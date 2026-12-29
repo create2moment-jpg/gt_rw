@@ -17,6 +17,7 @@ import importlib
 import json
 import multiprocessing
 import os
+import re
 import signal
 import sys
 import time
@@ -93,6 +94,21 @@ def choose(rows: list[tuple[str, str]], n: int) -> list[tuple[str, str]]:
     return [rows[i] for i in np.linspace(0, len(rows) - 1, n).astype(int)]
 
 
+def choose_per_kind(rows: list[tuple[str, str]], n: int) -> list[tuple[str, str]]:
+    """``n`` recordings of every kind of label, each spread over its list (0 = all): the few manual ones are never drowned by the automatic ones."""
+    kinds = sorted({kind for _, kind in rows}, key=lambda k: (k != "manual", k))
+    return [r for kind in kinds for r in choose([x for x in rows if x[1] == kind], n)]
+
+
+def versions_there(data: Path, split: str) -> list[str]:
+    """Names of the dataset versions in the folder, for the error text."""
+    with contextlib.suppress(OSError):
+        for base in (data / split, data):
+            if (base / "dataset").is_dir():
+                return sorted(n for n in os.listdir(base / "dataset") if re.search(rf"_{split}_v\d+$", n))
+    return []
+
+
 def auto_workers() -> int:
     """Half of the cores, and not more than half of the free memory holds (every process opens the dataset tables once)."""
     n = min(MAX_AUTO_WORKERS, (os.cpu_count() or 2) // 2)
@@ -107,7 +123,7 @@ def auto_workers() -> int:
 def report(check: Any, results: list[dict[str, Any]], chosen: int, params: dict[str, Any]) -> dict[str, Any]:
     good = [r for r in results if "failed" not in r]
     s = check.summary(good)
-    doc = {"check": check.TITLE, "version": check.VERSION, "split": params["split"], "recordings_chosen": chosen, "recordings_done": len(good),
+    doc = {"check": check.TITLE, "version": check.VERSION, "split": params["split"], "dataset_version": params["dataset_version"] or "newest", "recordings_chosen": chosen, "recordings_done": len(good),
            "failed_to_read": dict(Counter(r["failed"] for r in results if "failed" in r)), "verdict": check.verdict(s), "summary": s}
     if len(good) < chosen:
         doc["verdict"] = f"PARTIAL ({len(good)} of {chosen} recordings). {doc['verdict']}"
@@ -122,7 +138,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", required=True, help="a folder of its own, outside the dataset")
     ap.add_argument("--split", default="TRAIN", help="TRAIN or VAL")
     ap.add_argument("--labels", default="manual", choices=["manual", "auto", "all"])
-    ap.add_argument("--recordings", default="", help="empty or 0 = all; else so many, spread over the list")
+    ap.add_argument("--recordings", default="", help="empty or 0 = all; else so many of each kind of label, spread over the list")
     ap.add_argument("--workers", default="auto")
     ap.add_argument("--label-stream", default="label_dyo_ground_truth")
     ap.add_argument("--dataset-name", default="")
@@ -147,10 +163,14 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     check = load(a.check)
     params = {"data": str(data), "split": split, "label_stream": a.label_stream, "dataset_name": a.dataset_name, "dataset_version": a.dataset_version}
-    rows = [(r.recording_key, r.label_kind or "none") for r in open_reader(params).recordings()]
+    try:
+        rows = [(r.recording_key, r.label_kind or "none") for r in open_reader(params).recordings()]
+    except ValueError as e:
+        print(f"CHECK FAILED: {e}. In the folder: {', '.join(versions_there(data, split)) or 'no dataset versions'}. Set the dataset version to one of them.")
+        return 2
     counts = Counter(kind for _, kind in rows)
-    print(f"dataset: {len(rows)} recordings in {split} ({', '.join(f'{v} {k}' for k, v in counts.items())})", flush=True)
-    rows = choose([r for r in rows if a.labels in ("all", r[1])], TRY_RECORDINGS if a.mode == "try" else int(a.recordings or 0))
+    print(f"dataset: {len(rows)} recordings in {split}, version {a.dataset_version or 'newest'} ({', '.join(f'{v} {k}' for k, v in counts.items())})", flush=True)
+    rows = choose_per_kind([r for r in rows if a.labels in ("all", r[1])], TRY_RECORDINGS if a.mode == "try" else int(a.recordings or 0))
     if not rows:
         print(f"CHECK FAILED: no recordings with {a.labels} labels in {split}. Choose other labels.")
         return 2

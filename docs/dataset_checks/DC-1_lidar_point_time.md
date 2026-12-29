@@ -29,7 +29,7 @@ Prediction: points above 0.5, manual labels below 0.5.
 Manual and automatic labels are reported apart: automatic labels come from a model that saw the shifted points, so they may follow them. If they do and the manual ones do not, the two label kinds teach different positions.
 
 ## Run it
-See [README](README.md). First *Try*, then *Run* with manual labels (about 7.5k to 8k), later "both". On the small PC one recording took about 5 s per process; the try prints the estimate for your machine.
+See [README](README.md). First *Try*, then *Run* with **both** kinds of labels (default), 1000 recordings of each. Both are needed: [FP-10](../improvement_plans/gt_full_power/prompts/FP-10_point_time.md) may only be trained when both verdicts are known. Leave the dataset version empty (13, as the training). On the small PC one recording took about 5 s per process; the try prints the estimate for your machine.
 
 ## Result
 | Date | Version | Data | Numbers | Decision |

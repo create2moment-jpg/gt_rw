@@ -87,3 +87,21 @@ def test_a_few_are_spread_over_the_list() -> None:
     rows = [(str(i), "manual") for i in range(100)]
     assert [k for k, _ in run.choose(rows, 3)] == ["0", "49", "99"]
     assert run.choose(rows, 0) == rows
+
+
+def test_a_few_means_a_few_of_each_kind_of_label() -> None:
+    rows = [(f"a{i}", "auto") for i in range(100)] + [(f"m{i}", "manual") for i in range(4)]
+    assert run.choose_per_kind(rows, 2) == [("m0", "manual"), ("m3", "manual"), ("a0", "auto"), ("a99", "auto")]
+    assert sorted(run.choose_per_kind(rows, 0)) == sorted(rows)
+
+
+def test_a_missing_dataset_version_names_the_ones_that_are_there(world: NS, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    (world.data / "train" / "dataset" / "set_train_v14").mkdir(parents=True)
+
+    def missing(_p: Any) -> None:
+        raise ValueError("no dataset folder for usage 'train', version 13")
+
+    monkeypatch.setattr(run, "open_reader", missing)
+    assert world.go("--dataset-version", "13") == 2
+    text = capsys.readouterr().out
+    assert "version 13" in text and "set_train_v14" in text

@@ -17,9 +17,10 @@ Suspicions about the **data itself**, each with a finished check that runs over 
 Workbench: **Run Control > "Check the dataset"**. Choose the check, set the data folder and a report folder, start with *Try* (5 recordings, prints how long all take), then *Run*. Or in a terminal:
 ```sh
 DCHECK_DATA=/data/loomy DCHECK_OUT=/data/checks sh commands/66_dataset_check.sh                    # try; DCHECK_NAME=basic_counts for the counts
-DCHECK_MODE=run DCHECK_DATA=/data/loomy DCHECK_OUT=/data/checks sh commands/66_dataset_check.sh    # all with manual labels
+DCHECK_MODE=run DCHECK_DATA=/data/loomy DCHECK_OUT=/data/checks sh commands/66_dataset_check.sh    # all, both kinds of labels
 ```
-- Stop at any time; the same settings and folder continue. "Both" labels later adds the automatic ones to what is already there.
+- Defaults = what the training reads: split TRAIN, dataset version 13, both kinds of labels (reported apart). A number of recordings means so many of **each** kind.
+- Stop at any time; the same settings and folder continue. Another kind of labels later is added to what is already there.
 - The log ends with a table and a verdict. `<report folder>/<check>/report.json` has the same numbers, without recording names, places or paths. Send that file (or the table) to Claude.
 - `PARTIAL` in front of the verdict: some recordings are missing. Start it again.
 - The test split is refused: a check may lead to a design choice.

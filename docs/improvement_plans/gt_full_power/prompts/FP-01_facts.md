@@ -17,6 +17,8 @@ READ FIRST: modules/sensor_state_loomy/src/sensor_state_loomy/reader.py and cata
 The training code is read-only for you.
 
 FACTS: Expected (owner): about 100k automatic and 7.5k to 8k manual sequences for training, about 1000 manual ones for test.
+Versions the training config reads (DYO_OFFLINE_GROUND_TRUTH_DATASET_CONFIG): TRAIN 13, VAL 14, TEST 14. Open exactly these, never "the newest", and
+print the versions read. If one is missing: STOP.
 Every recording row has a "split_hash" (one sequence). A sequence is about 30 s at 2.14 frames per second. One drive can hold many sequences.
 
 TASK: write tools/dataset_checks/_data_facts.py (a script of its own, not a check for run.py: it compares recordings with each other; argparse: --data, --out; standard library, numpy, pyarrow). It prints one table and writes JSON:

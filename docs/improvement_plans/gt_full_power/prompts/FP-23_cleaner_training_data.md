@@ -27,22 +27,28 @@ ROLE AND GOAL: Turn the results of the label quality check into a list of traini
 
 READ FIRST: this page; docs/dataset_checks/DC-4_label_quality.md; tools/dataset_checks/run.py (results.jsonl, tag()).
 
-FACTS: results.jsonl has one line per sequence; "id" = tag(split_hash) = first 16 characters of sha256. Per rule: [checked, fired].
+FACTS: results.jsonl has one line per sequence; "id" = tag(split_hash) = first 16 characters of sha256. Per rule: [checked, fired];
+per sequence: tracks per class, share of moving tracks. Labels per class and distance: results.jsonl of DC-5 (basic_counts, field "classes", same ids).
+Day/night and road type: reader.metadata(recording_key), fields time_of_day and road_type; tag(recording_key) gives the id.
+All three from TRAIN, dataset version 13.
 
 TASK: tools/dataset_checks/_keep_list.py
 1. Fault score of a sequence = for each rule: (fired + 1) / (checked + 20), divided by the median of that value over all sequences of the same label
    kind; the score is the largest of these. The +1 and +20 keep short sequences from ranking first by chance. Use only rules DC-4 confirmed.
-2. Report first: which share of all fired labels lies in the worst 5, 10, 20, 50 % of the sequences? If the worst 20 % hold less than 40 % of the
-   faults, the faults are spread evenly: STOP and report "use ignore for boxes, not a sequence filter".
+2. Report first: which share of all fired labels lies in the worst 5, 10, 20, 50 % of the sequences? Compare with chance: rare faults pile up
+   in some sequences even when all are equally good. Draw 200 times (seed 0) fired ~ binomial(checked, common rate of the label kind and rule), rank the
+   drawn data the same way, take the mean share of the worst 20 %. If the real share is less than 10 percentage points above it, the faults are spread
+   evenly: STOP and report "use ignore for boxes, not a sequence filter". Report both numbers.
 3. Groups: label kind x day/night x road type (scene facts, where known; else "unknown" is a group of its own). Rank inside each group.
 4. Write two lists for the AUTOMATIC sequences, --keep 0.5 by default: keep_quality.txt (best half of each group) and keep_random.txt (a random half
    of each group, seed 0). Manual sequences are always kept. One id per line, sorted.
 5. Content table for all / quality / random: sequences; tracks per class; labels per class and distance band; share of night; share of moving objects.
 6. Guard: a class with fewer than 90 % x keep of its tracks left in keep_quality is "protected": add back the best sequences that contain it, and
-   say how many were added.
+   say how many were added. Then draw keep_random again with exactly the final number of keep_quality in every group: same size, group by group.
 
 TESTS TO WRITE FIRST (made-up results): 100 sequences, 20 with many faults -> none of the 20 in keep_quality; a group with only faulty sequences
-still keeps its half; a rare class that lives only in faulty sequences is protected; same seed -> same random list; spread-evenly case -> STOP text.
+still keeps its half; a rare class that lives only in faulty sequences is protected; same seed -> same random list; same fault rate everywhere with 0.6 and with 3 faults per sequence
+-> STOP text both times; after the guard both lists have the same length per group.
 
 ACCEPTANCE: tests pass; the spread numbers and the content table are reported.
 DO NOT: use validation or test sequences; put recording names into the lists or the report; change the keep share after seeing a training result.
@@ -57,7 +63,8 @@ READ FIRST
 - GT_Research_Workspace: AGENTS.md, PROJECT_RULES.md (section 4), integration_package/changesets/training_probe/* (an additive change set), this page.
 - Reference (read-only), GTC = xtorch_usecases/src/xtorch_usecases/multimodal/configs/model/sparse_detection_temporal_ground_truth/ :
   GTC/data_filters.py (get_iterator_config_for_custom_split, filter_recordings_for_auto_labels_only), GTC/model.py (iterator_configs),
-  and its test test_data_filters.py.
+  and its test
+  test_data_filters.py below xtorch_usecases/tests/xtorch_usecases_tests/ (search the name).
 
 CHECK FIRST AND REPORT
 C1 columns of the recordings table that reaches the filter. Is the sequence hash there ("split_hash")? Name and type.
@@ -69,13 +76,15 @@ TASK (additive change set integration_package/changesets/quality_filter/, new fi
    For every other usage it returns the result of the first call unchanged.
 2. The list path comes from the environment variable GTWB_KEEP_LIST. Not set, missing file or empty file: raise an error with a clear text.
    Never train silently on everything.
-3. Log once: rows before, rows after, ids of the list that were not found (a count).
+3. Log once: sha256 of the list file, rows before, rows after, ids of the list that were not found (a count). The composed configs of two lists are
+   identical, so this line is the only proof of which list a training used.
 4. Config: only the iterator "sparse_detection_auto" gets the new module and function name. The manual iterator and both weights stay.
 
 TESTS TO WRITE FIRST: 4 made-up rows (auto in list, auto not in list, manual, other task): TRAINING -> only the first; VALIDATION and TEST -> same
 as filter_recordings_for_auto_labels_only; no list -> error; the input table is not changed.
 
-ACCEPTANCE: tests pass; on real data the counts of rows before and after match the list; the first 100 drawn batches are about 5 % manual as before.
+ACCEPTANCE: tests pass; on real data the counts of rows before and after match the list; the iterator weights are still 0.05 and 0.95, and of
+2000 drawn sequences 3.5 to 6.5 % are manual (fewer draws say nothing).
 DO NOT: edit data_filters.py or model.py; filter validation or test; write names into logs.
 STOP AND ASK WHEN: C1 has no sequence hash; the row count differs from the list by more than 1 %.
 ```
@@ -96,7 +105,7 @@ READING THE RESULT (by class, distance, day/night, speed; interval over whole re
   A1 equal to A2, both equal to A0              -> we have more automatic data than the model needs: shorter trainings, no quality effect
   A1 worse than A2                              -> the filter removed useful hard cases: reject, look at the content table
 
-ACCEPTANCE: config diff of one environment value between A1 and A2; the table; one of the four sentences above.
+ACCEPTANCE: A1 and A2 differ in one environment value only; the logged sha256 of each list is stored with its result; the table; one of the four sentences above.
 DO NOT: choose the keep share by the result on TEST; compare arms with different numbers of steps; start the trainings yourself.
 STOP AND ASK WHEN: a protected class is worse in A1 beyond its interval; losses differ strongly in the first 1000 steps (check the loader first).
 ```
