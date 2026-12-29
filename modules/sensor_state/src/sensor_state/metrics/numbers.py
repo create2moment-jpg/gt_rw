@@ -87,6 +87,8 @@ def apply_cut(rows: Rows, cut: float) -> Rows:
     """Drop what the run would not have stored if it had saved only scores from ``cut``: a box under the cut vanishes (a label
     that was paired with it becomes a miss, a box without a label disappears)."""
     low = rows.is_box & (rows.score < cut)
+    if not low.any():
+        return rows  # the usual case: no copy
     gone = low & ~rows.is_label
     kept = rows.take(~gone)
     low = kept.is_box & (kept.score < cut)
@@ -295,7 +297,9 @@ def equal_false_boxes_limit(scores: np.ndarray, target: int, floor: float) -> tu
 
 def limit_for(classes: np.ndarray, default: float, by_class: Mapping[str, float], floor: float) -> np.ndarray:
     """The score limit of every row by its class: the class value of the rule, else ``default``; never below ``floor``."""
-    lim = np.array([by_class.get(str(c), default) if c is not None else default for c in classes.tolist()], dtype=np.float64)
+    lim = np.full(classes.shape[0], default, dtype=np.float64)
+    for name, value in by_class.items():
+        lim[classes == name] = value
     return np.maximum(lim, floor) if lim.size else lim
 
 

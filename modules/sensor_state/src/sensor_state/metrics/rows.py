@@ -51,8 +51,14 @@ def _tri(t: pa.Table, name: str) -> np.ndarray:
     return pc.fill_null(col.cast(pa.int8()), -1).to_numpy(zero_copy_only=False).astype(np.int8)
 
 
-def _strings_or_none(t: pa.Table, name: str) -> np.ndarray:
-    return np.asarray(t.column(name).cast(pa.string()).to_pylist(), dtype=object)
+def _shared(t: pa.Table, name: str, missing: str | None = None) -> np.ndarray:
+    """The texts of a column with few different values (class, lane, frame ...): one Python object per value, not one per row."""
+    parts = [c.cast(pa.string()).dictionary_encode() for c in t.column(name).chunks]  # chunk by chunk: one Arrow text array holds 2 GiB at most
+    if not parts:
+        return np.zeros(0, dtype=object)
+    codes = pa.chunked_array(parts).unify_dictionaries().chunks  # every chunk has the same dictionary now
+    values = np.asarray([*codes[0].dictionary.to_pylist(), missing], dtype=object)
+    return values[np.concatenate([pc.fill_null(c.indices, len(values) - 1).to_numpy(zero_copy_only=False) for c in codes])]
 
 
 @dataclass
@@ -210,13 +216,15 @@ class Run:
 
     # ----------------------------------------------------------------------------------------------------------- rows
     def fetch_rows(self, rule_id: str, rec_index: Mapping[str, int], limit: float | None, cut: float,
-                   bands: Sequence[float] = ask.DEFAULT_BANDS, spec: tuple[float, Mapping[str, float]] | None = None) -> nb.Rows:
+                   bands: Sequence[float] = ask.DEFAULT_BANDS, spec: tuple[float, Mapping[str, float]] | None = None, *, near: bool = True) -> nb.Rows:
         """The rows of one rule with the selection joined. ``limit``: one score limit for everything, or None for the limit
-        of the release rule by class (or ``spec``: a default and a limit per class, e.g. of the other run). ``cut``: boxes under it are dropped (see :func:`numbers.apply_cut`)."""
+        of the release rule by class (or ``spec``: a default and a limit per class, e.g. of the other run). ``cut``: boxes under it are dropped (see :func:`numbers.apply_cut`).
+        ``near=False``: without the search behind "why missed" (``near_class`` and ``near_pos`` stay False), for the other distances of AP."""
+        own = lambda c: f"CASE WHEN m.object_key IS NOT NULL THEN l.{c} ELSE b.{c} END AS {c}"  # noqa: E731  of the label, or of the box of a row without label
         t = arrow_table(self.con.sql(
             "SELECT m.recording_key, m.frame_key, m.object_key, m.prediction_key, m.score, m.x_error_m, m.y_error_m, m.yaw_error_deg, "
-            "m.vx_error_m_s, m.vy_error_m_s, l.class AS lclass, l.distance_m AS ldist, l.who AS lwho, l.grp AS lgrp, l.lane AS llane, "
-            "b.class AS bclass, b.distance_m AS bdist, b.who AS bwho, b.grp AS bgrp, b.lane AS blane, r.label_kind "
+            "m.vx_error_m_s, m.vy_error_m_s, l.who AS lwho, l.lane AS llane, b.who AS bwho, b.lane AS blane, r.label_kind, "
+            f"{own('class')}, {own('distance_m')}, {own('grp')} "
             "FROM match m LEFT JOIN sel_l l ON l.object_key = m.object_key LEFT JOIN sel_b b ON b.prediction_key = m.prediction_key "
             "LEFT JOIN recording r ON r.recording_key = m.recording_key "
             f"WHERE m.rule_id = ? AND m.result NOT IN {NOT_COUNTED} AND (m.object_key IS NULL OR l.object_key IS NOT NULL) "
@@ -227,26 +235,28 @@ class Run:
         lwho, bwho = _tri(t, "lwho"), _tri(t, "bwho")
         label_in = np.where(is_label, lwho, nb.OUT).astype(np.int8)
         box_in = np.where(is_box, bwho, nb.OUT).astype(np.int8)
-        cls = np.where(is_label, _strings_or_none(t, "lclass"), _strings_or_none(t, "bclass")).astype(object)
-        dist = np.where(is_label, _f(t, "ldist"), _f(t, "bdist"))
+        cls, dist = _shared(t, "class"), _f(t, "distance_m")
         if self.by == "distance":
             group = band_names(dist, bands)
         elif self.by:
-            lg, bg = _s(t, "lgrp"), _s(t, "bgrp")
-            has_box_by = self.by in self.views.columns["box_v"]
-            group = np.where(is_label, np.where(lg == "", UNKNOWN_GROUP, lg), np.where(bg == "", UNKNOWN_GROUP if has_box_by else NO_BOX_VALUE, bg)).astype(object)
+            group = _shared(t, "grp", "")
+            blank = group == ""
+            group[blank] = UNKNOWN_GROUP
+            if self.by not in self.views.columns["box_v"]:
+                group[blank & ~is_label] = NO_BOX_VALUE
         else:
             group = np.full(n, "", dtype=object)
-        rec = np.asarray([rec_index[k] for k in _s(t, "recording_key").tolist()], dtype=np.int64)
+        rec = np.asarray([rec_index[k] for k in _shared(t, "recording_key", "").tolist()], dtype=np.int64)
         rows = nb.Rows(
-            recording=rec, frame_key=_s(t, "frame_key"), object_key=okey, prediction_key=pkey, is_label=is_label, is_box=is_box,
+            recording=rec, frame_key=_shared(t, "frame_key", ""), object_key=okey, prediction_key=pkey, is_label=is_label, is_box=is_box,
             score=_f(t, "score"), label_in=label_in, box_in=box_in, cls=cls, distance=dist, group=group,
-            label_kind=_strings_or_none(t, "label_kind"),
-            label_lane=nb.blank(_strings_or_none(t, "llane"), ~is_label),
-            box_lane=nb.blank(_strings_or_none(t, "blane"), ~is_box),
+            label_kind=_shared(t, "label_kind"),
+            label_lane=nb.blank(_shared(t, "llane"), ~is_label),
+            box_lane=nb.blank(_shared(t, "blane"), ~is_box),
             pos_err=np.hypot(_f(t, "x_error_m"), _f(t, "y_error_m")), yaw_err=np.abs(_f(t, "yaw_error_deg")),
             vel_err=np.hypot(_f(t, "vx_error_m_s"), _f(t, "vy_error_m_s")), limit=np.zeros(n),
             near_class=np.zeros(n, dtype=bool), near_pos=np.zeros(n, dtype=bool))
+        del t  # the same values once more
         rows = nb.apply_cut(rows, cut)
         if limit is not None:
             lim = np.full(rows.n, float(limit))
@@ -254,7 +264,7 @@ class Run:
             default, by_class = spec or self.limit_spec()
             lim = nb.limit_for(rows.cls, default, by_class, cut)
         rows = rows.replace(limit=np.maximum(lim, cut) if rows.n else lim)
-        return rows.replace(**self._near(rule_id, rows, cut))
+        return rows.replace(**self._near(rule_id, rows, cut)) if near else rows
 
     def _near(self, rule_id: str, rows: nb.Rows, cut: float) -> dict[str, np.ndarray]:
         """Why-missed helper: for each label inside, is there a box of another class within 2 m, of its class within 4 m.
@@ -267,12 +277,11 @@ class Run:
             f"SELECT l.object_key, bool_or(b.class <> l.class AND sqrt((b.x_m - l.x_m)^2 + (b.y_m - l.y_m)^2) <= {nb.WHY_CLASS_M}), "
             f"bool_or(b.class = l.class AND sqrt((b.x_m - l.x_m)^2 + (b.y_m - l.y_m)^2) <= {nb.WHY_POSITION_M}) "
             "FROM match m JOIN sel_l l ON l.object_key = m.object_key JOIN sel_b b ON b.frame_key = l.frame_key "
-            "WHERE m.rule_id = ? AND l.who IS TRUE AND b.score >= ? "
-            f"AND b.prediction_key NOT IN {BOXES_OUTSIDE} GROUP BY l.object_key", [rule_id, cut]).fetchall()
+            "WHERE m.rule_id = ? AND l.who IS TRUE AND (m.prediction_key IS NULL OR m.score < ?) AND b.score >= ? "  # only labels without a box
+            f"AND b.prediction_key NOT IN {BOXES_OUTSIDE} GROUP BY l.object_key", [rule_id, cut, cut]).fetchall()
         known = {k: (bool(a), bool(b)) for k, a, b in r}
-        keys = rows.object_key.tolist()
-        flags["near_class"] = np.array([known.get(k, (False, False))[0] for k in keys], dtype=bool) & need
-        flags["near_pos"] = np.array([known.get(k, (False, False))[1] for k in keys], dtype=bool) & need
+        for i, k in zip(np.flatnonzero(need).tolist(), rows.object_key[need].tolist(), strict=True):
+            flags["near_class"][i], flags["near_pos"][i] = known.get(k, (False, False))
         return flags
 
 

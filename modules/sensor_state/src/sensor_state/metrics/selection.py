@@ -239,10 +239,11 @@ def _missing_column(message: str) -> str:
 
 
 def _try_bind(con: duckdb.DuckDBPyConnection, view: str, text: str) -> tuple[str, str, str]:
-    """(ok, type, error) of ``SELECT (<text>) FROM view``: ``ok`` is 'yes' or 'no'."""
+    """(ok, type, error) of ``SELECT (<text>) FROM view``: ``ok`` is 'yes' or 'no'. Reads no file: ``<view>_columns`` has the columns of the view."""
+    source = f"{view}_columns AS {view}"
     try:
-        con.execute(f"SELECT 1 FROM {view} WHERE ({_closing(text)}) LIMIT 0")  # the WHERE clause itself refuses aggregates and windows
-        rows = con.execute(f"DESCRIBE SELECT ({_closing(text)}) AS c FROM {view}").fetchall()
+        con.execute(f"SELECT 1 FROM {source} WHERE ({_closing(text)}) LIMIT 0")  # the WHERE clause itself refuses aggregates and windows
+        rows = con.execute(f"DESCRIBE SELECT ({_closing(text)}) AS c FROM {source}").fetchall()
     except duckdb.Error as exc:
         return "no", "", str(exc)
     return "yes", str(rows[0][1]), ""

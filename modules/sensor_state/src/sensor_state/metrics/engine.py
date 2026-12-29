@@ -92,14 +92,18 @@ def _drop_outside(rows: nb.Rows, keys: set[str]) -> tuple[nb.Rows, int]:
     """Without the boxes that have no label and lie outside what both runs support (``rows.outside_shared``), and how many were left out."""
     if not keys:
         return rows, 0
-    gone = rows.is_box & ~rows.is_label & np.isin(rows.prediction_key.astype(str), np.array(sorted(keys), dtype=str))
+    gone = rows.is_box & ~rows.is_label & _among(rows.prediction_key, keys)
     return rows.take(~gone), int(gone.sum())
+
+
+def _among(keys: np.ndarray, wanted: set[str]) -> np.ndarray:
+    return np.fromiter((k in wanted for k in keys), dtype=bool, count=keys.shape[0])
 
 
 def _keep(rows: nb.Rows, frames: set[str] | None) -> nb.Rows:
     if frames is None:
         return rows
-    return rows.take(np.isin(rows.frame_key.astype(str), np.array(sorted(frames), dtype=str)))
+    return rows.take(_among(rows.frame_key, frames))
 
 
 def operating_point(run: Run, distance: float, cut: float, *, score: float | None = None, any_class: bool = False) -> dict[str, Any]:
@@ -141,8 +145,13 @@ def _groups(rows: nb.Rows, box_defined: bool, interval: Callable[[nb.Rows], dict
     return sorted(out, key=lambda x: (-x["labels"], x["group"]))
 
 
-def _ap_block(store: str | Location, run: Run, per_distance: Mapping[float, nb.Rows], *, any_class: bool, uses_path: bool, with_ap: bool = True) -> dict[str, Any]:
+ApOf = Mapping[Any, Mapping[float, Mapping[str, Mapping[str, Any]]]]  # label kind -> distance -> ``numbers.ap_by_class``
+
+
+def _no_ap(store: str | Location, run: Run, *, any_class: bool, with_ap: bool) -> dict[str, Any] | None:
+    """The block that says why this question has no AP (None: it has one, so the rows of every AP distance are read)."""
     low = run.lowest_stored
+    uses_path = any(b.uses_path_facts for b in run.bound)
     base: dict[str, Any] = {"available": False, "reason": "", "scores_from": low, "hint": ""}
     if not with_ap:
         return {**base, "reason": "AP was not asked for"}
@@ -155,8 +164,12 @@ def _ap_block(store: str | Location, run: Run, per_distance: Mapping[float, nb.R
         return {**base, "reason": f"boxes with a score under {float(pmin):g} have no lane or path facts in this match set, so false boxes "
                                    f"between {low:g} and {float(pmin):g} are missing and AP would be too high",
                 "hint": match_command(store, run)}
-    summary = nb.ap_summary({d: nb.ap_by_class(rows) for d, rows in per_distance.items()})
-    out: dict[str, Any] = {**base, "available": True, **summary}
+    return None
+
+
+def _ap_block(store: str | Location, run: Run, per_distance: Mapping[float, Mapping[str, Mapping[str, Any]]]) -> dict[str, Any]:
+    summary = nb.ap_summary(per_distance)
+    out: dict[str, Any] = {"available": True, "reason": "", "scores_from": run.lowest_stored, "hint": "", **summary}
     missing = [float(x) for x in summary["missing_distances"]]
     if missing:
         out["hint"] = match_command(store, run)
@@ -174,22 +187,19 @@ def _empty_reason(scene_status: Sequence[Mapping[str, Any]]) -> str:
                                     for s in scene_status)
 
 
-def _answers(store: str | Location, run: Run, per_distance: Mapping[float, nb.Rows], recs: Sequence[str], *, args: Mapping[str, Any],
+def _answers(store: str | Location, run: Run, main: nb.Rows, ap: ApOf | None, recs: Sequence[str], *, args: Mapping[str, Any],
              frames_by_kind: Mapping[Any, int], scene_status: Sequence[Mapping[str, Any]], messages: list[dict[str, str]]) -> list[dict[str, Any]]:
-    """One answer per label kind (manual and automatic labels are never mixed in one number)."""
-    main = per_distance[args["distance"]]
-    uses_path = any(b.uses_path_facts for b in run.bound)
+    """One answer per label kind (manual and automatic labels are never mixed in one number). ``ap`` None: this question has no AP."""
     out = []
     for kind in _kinds(main):
-        km = {d: (r.take(r.label_kind == kind) if kind is not None else r) for d, r in per_distance.items()}
-        rows = km[args["distance"]]
+        rows = _of_kind(main, kind)
         frames = sum(frames_by_kind.values()) if kind is None else frames_by_kind.get(kind, 0)
         block = _block(rows, None, run.box_defined, frames, len(recs), args)
         block.update({"run": run.index, "label_kind": kind, "rule": run.rule_for(args["distance"], args["any_class"]), "errors": nb.errors(rows),
                       "why_missed": {**nb.why_missed(rows), **({"class": None} if args["any_class"] else {})},
-                      "ap": _ap_block(store, run, km, any_class=args["any_class"], uses_path=uses_path, with_ap=args["with_ap"])})
+                      "ap": _ap_block(store, run, ap[kind]) if ap is not None else _no_ap(store, run, any_class=args["any_class"], with_ap=args["with_ap"])})
         if args["by"]:
-            block["by"] = _groups(rows, run.box_defined, (lambda part: _intervals(part, None, run.box_defined, len(recs), args)) if args["detail"] else None)
+            block["by"] = _groups(rows, run.box_defined, (lambda part: _intervals(part, None, run.box_defined, len(recs), args)) if args["group_intervals"] else None)
             if args["by"] != "distance" and args["by"] not in run.views.columns["box_v"]:
                 _msg(messages, "note", f"--by {args['by']}: boxes have no {args['by']}, so precision, F1 and false boxes are not given per group")
                 for g in block["by"]:
@@ -271,15 +281,15 @@ def _of_kind(rows: nb.Rows, kind: str | None) -> nb.Rows:
     return rows if kind is None else rows.take(rows.label_kind == kind)
 
 
-def _compare(runs: Sequence[Run], mains: Sequence[nb.Rows], pers: Sequence[Mapping[float, nb.Rows]], n_rec: int, *, args: Mapping[str, Any],
+def _compare(runs: Sequence[Run], mains: Sequence[nb.Rows], aps: Sequence[ApOf | None], n_rec: int, *, args: Mapping[str, Any],
              cut: float, scene: Sequence[sel.Bound], common: Mapping[str, Any], answers: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """One comparison per label kind (manual and automatic labels are never mixed in one number), like ``relax``."""
     kinds = _kinds(mains[0])
-    return [_compare_kind(runs, [_of_kind(m, k) for m in mains], [{d: _of_kind(r, k) for d, r in p.items()} for p in pers], n_rec, args=args,
+    return [_compare_kind(runs, [_of_kind(m, k) for m in mains], [None if a is None else a[k] for a in aps], n_rec, args=args,
                           cut=cut, scene=scene, common=common, answers=answers, kind=k) for k in kinds]
 
 
-def _compare_kind(runs: Sequence[Run], mains: Sequence[nb.Rows], pers: Sequence[Mapping[float, nb.Rows]], n_rec: int, *, args: Mapping[str, Any],
+def _compare_kind(runs: Sequence[Run], mains: Sequence[nb.Rows], aps: Sequence[Mapping[float, Mapping[str, Mapping[str, Any]]] | None], n_rec: int, *, args: Mapping[str, Any],
                   cut: float, scene: Sequence[sel.Bound], common: Mapping[str, Any], answers: Sequence[Mapping[str, Any]],
                   kind: str | None) -> dict[str, Any]:
     ra, rb = mains
@@ -317,7 +327,7 @@ def _compare_kind(runs: Sequence[Run], mains: Sequence[nb.Rows], pers: Sequence[
     blocks = [next((x["ap"] for x in answers if x["run"] == r.index and x["label_kind"] == kind), {"available": False}) for r in runs]
     ap: dict[str, Any] = {"available": False}
     if all(b.get("available") for b in blocks):
-        sa, sb = (nb.ap_summary({d: nb.ap_by_class(r) for d, r in p.items()}) for p in pers)
+        sa, sb = (nb.ap_summary(a or {}) for a in aps)
         ds = [d for d in sa["distances"] if d in sb["distances"]]
         ap = {"available": True, "distances": ds, "scores_from": cut,
               "map_by_distance": {d: _diff(sa["map_by_distance"][d], sb["map_by_distance"][d], "ap") for d in ds},
@@ -338,22 +348,11 @@ def _kinds(rows: nb.Rows) -> list[str | None]:
     return list(kinds) if len(kinds) > 1 else [None]
 
 
-def _relax(store: str | Location, run: Run, per_distance: Mapping[float, nb.Rows], box_defined: bool) -> dict[str, Any]:
-    """One table per label kind (manual and automatic labels are never mixed in one number)."""
-    missing = [d for d in nb.AP_DISTANCES if d not in per_distance]
-    tables = []
-    for kind in _kinds(next(iter(per_distance.values()))):
-        rows_out: list[dict[str, Any]] = []
-        previous: nb.Rows | None = None
-        for d in nb.AP_DISTANCES:
-            if d not in per_distance:
-                rows_out.append({"distance_m": d, "available": False})
-                continue
-            rows = per_distance[d] if kind is None else per_distance[d].take(per_distance[d].label_kind == kind)
-            rows_out.append({"distance_m": d, "available": True, "rule": run.rule_for(d),
-                             **nb.relax_row(rows, previous, None, box_defined=box_defined)})
-            previous = rows
-        tables.append({"label_kind": kind, "rows": rows_out})
+def _relax(store: str | Location, run: Run, lines: Mapping[Any, Mapping[float, Mapping[str, Any]]]) -> dict[str, Any]:
+    """One table per label kind (manual and automatic labels are never mixed in one number). ``lines``: label kind -> distance -> ``numbers.relax_row``."""
+    missing = [d for d in nb.AP_DISTANCES if any(d not in of for of in lines.values())]
+    tables = [{"label_kind": kind, "rows": [{"distance_m": d, "available": True, "rule": run.rule_for(d), **of[d]} if d in of else {"distance_m": d, "available": False}
+                                            for d in nb.AP_DISTANCES]} for kind, of in lines.items()]
     return {"tables": tables, "missing_distances": missing, "hint": match_command(store, run) if missing else ""}
 
 
@@ -462,7 +461,7 @@ def _compute(store: str | Location, *, names: Sequence[str] = (), where: Sequenc
             filters_dirs: Sequence[str | Path] = (), runs: Sequence[str] = (), score: float | None = None, distance: float = 2.0,
             any_class: bool = False, by: str | None = None, relax: bool = False, list_kind: str | None = None, list_limit: int = 200,
             bands: Sequence[float] = ask.DEFAULT_BANDS, draws: int = stats.DRAWS, seed: int = stats.SEED, select_limit: int = 1000,
-            opened: Sequence[Run] | None = None, sensor_set: str | None = None, detail: bool = False, with_ap: bool = True, _watch: list[Run] | None = None) -> dict[str, Any]:
+            opened: Sequence[Run] | None = None, sensor_set: str | None = None, detail: bool = False, group_intervals: bool | None = None, with_ap: bool = True, _watch: list[Run] | None = None) -> dict[str, Any]:
     """The metrics of a selection, as a plain dictionary (the JSON of the command).
 
     ``names``: named filters; ``where``: condition texts; ``files``: selection files (conditions, or one complete SELECT); all
@@ -473,7 +472,7 @@ def _compute(store: str | Location, *, names: Sequence[str] = (), where: Sequenc
     opening ``runs`` from the store. ``sensor_set``: which sensor set the facts follow (a name, ``own``, ``as-built``; two runs: one set
     chooses the objects of both, by default the first run's). ``detail`` (for the report; not in the command): the rows are read once and also give the
     interval of every group, the distance bands (``by_distance``), every group of a comparison (``by``) and how many counted labels are of which kind
-    (``label_kinds``). ``with_ap=False``: no AP, so only one match distance is read. Usage errors raise :class:`UsageError` with a message for people."""
+    (``label_kinds``). ``group_intervals=False``: ``detail`` without the interval of every group. ``with_ap=False``: no AP, so only one match distance is read (with ``relax`` all of them). Usage errors raise :class:`UsageError` with a message for people."""
     if score is not None and not 0.0 <= float(score) <= 1.0:
         raise UsageError("--score is a number from 0 to 1")
     if list_kind is not None and list_kind not in LIST_KINDS:
@@ -500,7 +499,7 @@ def _compute(store: str | Location, *, names: Sequence[str] = (), where: Sequenc
                          "; the one matched to older scene facts must be matched again (no GPU: `match --run RUN`)")
     picked = pick_set(opened, sensor_set)
     args: dict[str, Any] = {"score": score, "distance": float(distance), "any_class": any_class, "by": by or "", "bands": tuple(bands),
-                            "draws": draws, "seed": seed, "detail": detail, "with_ap": with_ap}
+                            "draws": draws, "seed": seed, "detail": detail, "with_ap": with_ap, "group_intervals": detail if group_intervals is None else group_intervals}
     messages: list[dict[str, str]] = range_messages(opened)
     first = opened[0]
     for r in opened:
@@ -558,39 +557,70 @@ def _compute(store: str | Location, *, names: Sequence[str] = (), where: Sequenc
             _msg(messages, "warning", f"the runs did not evaluate the same frames (A {len(fa)}, B {len(fb)}, both {len(frames_keep)}); only the common "
                                       f"frames count. Recordings only in A: {len(only_a)}, only in B: {len(only_b)}")
     spec = first.limit_spec()
-    pers: list[dict[float, nb.Rows]] = []
     # boxes outside what both models support are no false boxes of the wider one (the labels there are not supported by the narrower one)
     outside = outside_shared(opened) if len(opened) == 2 else [set(), set()]
     left_out = [0, 0]
-    for ri, r in enumerate(opened):
-        per: dict[float, nb.Rows] = {}
-        for d in ([args["distance"]] if any_class or not with_ap else sorted({*nb.AP_DISTANCES, args["distance"]})):
-            rule = r.rule_for(d, any_class)
-            if rule is None:
-                if d == args["distance"]:
-                    have = ", ".join(f"{x:g}" for x in r.distances())
-                    raise UsageError(f"this match set has no rule with {d:g} m" + (" and any class" if any_class else "")
-                                     + f" (distances it has: {have}); to get it: {match_command(store, r)}")
-                continue
-            per[d], gone = _drop_outside(_keep(r.fetch_rows(rule, rec_index, score, cut, args["bands"], spec), frames_keep), outside[ri])
-            if d == args["distance"]:
-                left_out[ri] = gone
-        pers.append(per)
+    both: set[str] | None = None  # two runs: the labels both support
+
+    def read(ri: int, d: float) -> nb.Rows:
+        """The rows of one run at one distance: what both runs evaluated and support."""
+        rule = opened[ri].rule_for(d, any_class)
+        assert rule is not None
+        rows, gone = _drop_outside(_keep(opened[ri].fetch_rows(rule, rec_index, score, cut, args["bands"], spec, near=d == main), frames_keep), outside[ri])
+        if d == main:
+            left_out[ri] = gone
+        return rows if both is None else rows.take(~rows.is_label | _among(rows.object_key, both))
+
+    main = args["distance"]
+    for r in opened:
+        if r.rule_for(main, any_class) is None:
+            have = ", ".join(f"{x:g}" for x in r.distances())
+            raise UsageError(f"this match set has no rule with {main:g} m" + (" and any class" if any_class else "")
+                             + f" (distances it has: {have}); to get it: {match_command(store, r)}")
+    # The rows of one distance are large, so only those of the main distance are kept; of the others only what AP and --relax need. One run: the main
+    # distance is read last, when the others are gone. Two runs: first, because its labels say which count. --relax: in order, each line needs the one before.
+    mains: list[nb.Rows] = [read(ri, main) for ri in range(2)] if len(opened) == 2 else []
     if any(left_out):
         _msg(messages, "note", f"boxes outside the range or the classes both models support are no false boxes: {left_out[0]} of A and {left_out[1]} of B "
                                "were left out (the other model could not have found anything there)")
     common: dict[str, Any] = {}
     if len(opened) == 2:  # only labels both runs support
-        sets = [set(p[args["distance"]].object_key[p[args["distance"]].is_label].tolist()) for p in pers]
-        both = np.array(sorted(sets[0] & sets[1]), dtype=str)
+        sets = [set(m.object_key[m.is_label].tolist()) for m in mains]
+        both = sets[0] & sets[1]
         if sets[0] != sets[1]:
             _msg(messages, "warning", f"{len(sets[0] ^ sets[1])} labels are supported by only one of the runs; they are left out")
-        pers = [{d: r.take(~r.is_label | np.isin(r.object_key.astype(str), both)) for d, r in p.items()} for p in pers]
+        mains = [m.take(~m.is_label | _among(m.object_key, both)) for m in mains]
         common = {"frames": len(frames_keep or ()), "labels": len(both), "frames_set": frames_keep,
                   "recordings": len(set(opened[0].recordings()) & set(opened[1].recordings()))}
+    aps: list[ApOf | None] = []
+    relaxed: dict[Any, dict[float, dict[str, Any]]] = {}
+    for ri, r in enumerate(opened):
+        ap: dict[Any, dict[float, dict[str, dict[str, Any]]]] | None = {} if _no_ap(store, r, any_class=any_class, with_ap=with_ap) is None else None
+        lines = relax and ri == 0
+        distances = [d for d in sorted({*nb.AP_DISTANCES, main}) if d == main or ((ap is not None or lines) and r.rule_for(d, any_class) is not None)]
+        if not lines:
+            distances.sort(key=lambda d: d == main)
+        previous: nb.Rows | None = None
+        for d in distances:
+            rows = mains[ri] if d == main and len(mains) > ri else read(ri, d)
+            for kind in _kinds(rows) if ap is not None or lines else ():
+                part = _of_kind(rows, kind)
+                if ap is not None:
+                    ap.setdefault(kind, {})[d] = nb.ap_by_class(part)
+                if lines:
+                    relaxed.setdefault(kind, {})
+                if lines and d in nb.AP_DISTANCES:
+                    relaxed[kind][d] = nb.relax_row(part, None if previous is None else _of_kind(previous, kind), None, box_defined=r.box_defined)
+                del part
+            if d == main and len(mains) <= ri:
+                mains.append(rows)
+            previous = rows if lines and d in nb.AP_DISTANCES else previous
+            del rows  # before the next distance is read
+        del previous
+        aps.append(ap)
     answers: list[dict[str, Any]] = []
-    for r, per in zip(opened, pers, strict=True):
-        answers += _answers(store, r, per, recs, args=args, frames_by_kind=r.count_frames(scene, frames_keep),
+    for r, m, ap_of in zip(opened, mains, aps, strict=True):
+        answers += _answers(store, r, m, ap_of, recs, args=args, frames_by_kind=r.count_frames(scene, frames_keep),
                             scene_status=r.scene_status(scene) if scene else [], messages=messages)
     for a in answers:
         if a.get("empty_reason"):
@@ -600,12 +630,11 @@ def _compute(store: str | Location, *, names: Sequence[str] = (), where: Sequenc
     result["operating_point"] = operating_point(first, args["distance"], cut, score=score, any_class=any_class)
     result["answers"] = answers
     if detail:
-        m0 = pers[0][args["distance"]]
+        m0 = mains[0]
         kinds = m0.label_kind[m0.is_label & (m0.label_in == nb.IN)].tolist()
         result["label_kinds"] = [{"kind": k, "labels": n} for k, n in sorted(Counter(kinds).items(), key=lambda x: (-x[1], x[0] is None, str(x[0])))]
-    mains = [p[args["distance"]] for p in pers]
     if len(opened) == 2:
-        comparisons = _compare(opened, mains, pers, len(recs), args=args, cut=cut, scene=scene, common=common, answers=answers)
+        comparisons = _compare(opened, mains, aps, len(recs), args=args, cut=cut, scene=scene, common=common, answers=answers)
         result["comparisons"] = comparisons  # one per label kind
         if len(comparisons) == 1:
             result["comparison"] = comparisons[0]  # the same object, for readers that know only `comparison`
@@ -613,7 +642,7 @@ def _compute(store: str | Location, *, names: Sequence[str] = (), where: Sequenc
             _msg(messages, "warning", "the runs have manual and automatic labels: there is one comparison per label kind (`comparisons`); "
                                       "there is no single `comparison`")
     if relax:
-        result["relax"] = _relax(store, first, pers[0], first.box_defined)
+        result["relax"] = _relax(store, first, relaxed)
     if list_kind:
         result["list"] = _list(first, mains[0], list_kind, recs, list_limit)
     result["scene"] = first.scene_status(scene) if scene else []

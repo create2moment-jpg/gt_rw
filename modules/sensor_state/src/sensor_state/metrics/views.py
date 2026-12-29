@@ -37,6 +37,16 @@ _BOOL_JSON = {"on_highway": "is_highway", "on_ramp": "is_ramp"}
 _YES_NO = {"in_tunnel": "is_tunnel", "at_intersection": "is_intersection", "on_roundabout": "is_roundabout"}
 
 
+def _views(con: duckdb.DuckDBPyConnection, names: tuple[str, ...], **kw: Any) -> Views:
+    """The columns of the views, and per view ``<name>_columns`` with the same columns and no row: a condition is bound to that one, because
+    binding to the view itself opens every file of the store (per recording, for each condition)."""
+    columns = {v: _columns(con, v) for v in names}
+    for v, cols in columns.items():
+        empty = ", ".join('CAST(NULL AS {}) AS "{}"'.format(t, c.replace('"', '""')) for c, t in cols.items())
+        con.execute(f"CREATE OR REPLACE TEMP VIEW {v}_columns AS SELECT {empty} WHERE FALSE")
+    return Views(columns=columns, **kw)
+
+
 def _tables(con: duckdb.DuckDBPyConnection) -> set[str]:
     return {r[0] for r in con.execute("SELECT table_name FROM information_schema.tables").fetchall()}
 
@@ -120,7 +130,7 @@ def _fact_views(con: duckdb.DuckDBPyConnection, have: set[str]) -> tuple[dict[st
 def create_fact_views(con: duckdb.DuckDBPyConnection) -> Views:
     """The views of a store WITHOUT a run: ``recording_scene``, ``label_v`` and ``frame_v`` (a complete SELECT on facts needs no more)."""
     fs_cols, _, _ = _fact_views(con, _tables(con))
-    return Views(columns={v: _columns(con, v) for v in ("label_v", "frame_v")}, scene=(*SCENE_COLUMNS, *PLAIN_SCENE_COLUMNS,
+    return _views(con, ("label_v", "frame_v"), scene=(*SCENE_COLUMNS, *PLAIN_SCENE_COLUMNS,
                  *(c for c in FRAME_SCENE_EXTRA if fs_cols and c in fs_cols)), path_columns=PATH_COLUMNS, has_frame_scene=fs_cols is not None)
 
 
@@ -162,6 +172,6 @@ def create_views(con: duckdb.DuckDBPyConnection) -> Views:
                 "AND rf.link_status = 'ok' LEFT JOIN frame f ON f.frame_key = rf.frame_key "
                 "LEFT JOIN recording r ON r.recording_key = p.recording_key "
                 f"LEFT JOIN recording_scene s ON s.recording_key = p.recording_key {fs_join('rf.frame_key')}")
-    return Views(columns={v: _columns(con, v) for v in ("label_v", "box_v", "frame_v")}, scene=(*SCENE_COLUMNS, *PLAIN_SCENE_COLUMNS,
+    return _views(con, ("label_v", "box_v", "frame_v"), scene=(*SCENE_COLUMNS, *PLAIN_SCENE_COLUMNS,
                  *(c for c in FRAME_SCENE_EXTRA if fs_cols and c in fs_cols)), path_columns=PATH_COLUMNS, has_frame_scene=fs_cols is not None,
                  notes=notes)

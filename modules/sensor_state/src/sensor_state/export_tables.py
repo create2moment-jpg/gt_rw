@@ -82,21 +82,26 @@ def _num(v: Any) -> Any:
     return "" if v is None else v
 
 
-def _metric_rows(q: sel.Selection, res: Mapping[str, Any], by: str, distance: float, run_name: str, *, overall: bool) -> list[dict[str, Any]]:
-    out = []
+def _metric_rows(q: sel.Selection, res: Mapping[str, Any], distance: float, run_name: str) -> list[dict[str, Any]]:
+    """Per label kind the overall row and its classes, then per label kind the distance bands. With any class there are no classes, and the bands of a
+    label kind follow its overall row."""
+    out, bands = [], []
+    base = {"query": q.name, "title": q.title, "distance_m": distance, "run_name": run_name, "error": ""}
+
+    def groups(a: Mapping[str, Any], by: str, field: str) -> list[dict[str, Any]]:
+        return [{**base, "label_kind": a.get("label_kind") or "", "by": by, **{k: g[k] for k in ("group", "labels", "tp", "fn", "fp", "recall", "precision", "f1")}}
+                for g in a.get(field, [])]
+
     for a in res["answers"]:
-        base = {"query": q.name, "title": q.title, "label_kind": a.get("label_kind") or "", "distance_m": distance, "run_name": run_name, "error": ""}
-        if overall:  # the first call also gives the answer for everything: that is the overall row
-            c = a["counts"]
-            ap = a.get("ap", {})
-            out.append({**base, "by": "all", "group": "", "labels": c["labels"], "tp": c["tp"], "fn": c["fn"], "fp": c["fp"],
-                        "recall": a["recall"]["value"], "precision": a["precision"]["value"], "f1": a["f1"]["value"],
-                        "ap_map": ap.get("map") if ap.get("available") else None, "unknown_labels": a["unknown"]["labels"],
-                        "unknown_false_boxes": a["unknown"]["false_boxes"]})
-        for g in a.get("by", []):
-            out.append({**base, "by": by, "group": g["group"], "labels": g["labels"], "tp": g["tp"], "fn": g["fn"], "fp": g["fp"],
-                        "recall": g["recall"], "precision": g["precision"], "f1": g["f1"]})
-    return out
+        c = a["counts"]
+        ap = a.get("ap", {})
+        out.append({**base, "label_kind": a.get("label_kind") or "", "by": "all", "group": "", "labels": c["labels"], "tp": c["tp"], "fn": c["fn"], "fp": c["fp"],
+                    "recall": a["recall"]["value"], "precision": a["precision"]["value"], "f1": a["f1"]["value"],
+                    "ap_map": ap.get("map") if ap.get("available") else None, "unknown_labels": a["unknown"]["labels"],
+                    "unknown_false_boxes": a["unknown"]["false_boxes"]})
+        out += groups(a, "class", "by")
+        (bands if "by" in a else out).extend(groups(a, "distance", "by_distance"))
+    return out + bands
 
 
 def _facts_rows(con: duckdb.DuckDBPyConnection, q: sel.Selection, by: str) -> list[dict[str, Any]]:
@@ -132,11 +137,10 @@ def _metrics(store: str | Location, con: duckdb.DuckDBPyConnection, match_set: s
             elif any_class and sel.mentions(q.text, ("class",)):
                 got = [{"query": q.name, "title": q.title, "by": "all", "error": _NO_CLASS, "run_name": run_name}]
             else:
-                parts = ("distance",) if any_class else ("class", "distance")
-                for by in parts:
-                    res = engine.compute(store, names=[q.name], filters_dirs=dirs, opened=[shared], distance=distance, by=by, any_class=any_class,
-                                         timeout_s=timeout_s, sensor_set=sensor_set)
-                    got += _metric_rows(q, res, by, distance, run_name, overall=by == parts[0])
+                # asked once per query: ``detail`` gives the distance bands from the rows that were read for the classes
+                res = engine.compute(store, names=[q.name], filters_dirs=dirs, opened=[shared], distance=distance, by=None if any_class else "class",
+                                     any_class=any_class, timeout_s=timeout_s, sensor_set=sensor_set, detail=True, group_intervals=False)
+                got = _metric_rows(q, res, distance, run_name)
         except Exception as exc:  # one query never stops the export
             problems.append(Problem("QUERY_FAILED", q.name, safe_error(exc)))
             got = [{"query": q.name, "title": q.title, "by": "all", "error": safe_error(exc), "run_name": run_name}]
