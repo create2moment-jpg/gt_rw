@@ -5,6 +5,7 @@ One place for every plan to make the models, the evaluation and the debugging be
 ```
 improvement_plans/
   README.md            overview, rules, open questions
+  CONCERNS.md          every doubt, how to check it, what then
   GT_ROUTE.md          GT model: data check, build, train, accept; all prompts in order
   configs/<config>/    README.md = status table; one file per plan (R-1, G-1 ...)
   gt_full_power/       GT without restrictions: design, review, studies, prompts
@@ -13,6 +14,8 @@ improvement_plans/
   cards/               README.md = status table; one file per task card for Copilot
   brainstorms/         one dated file per brainstorm
 ```
+
+**What could be wrong? [CONCERNS.md](CONCERNS.md):** every doubt about data, model and evaluation, one by one, with its check, its fix and the gate that catches it next time.
 
 **Improving the GT model? Start with [GT_ROUTE.md](GT_ROUTE.md):** checks, prompts, training rules on one page.
 
@@ -51,6 +54,7 @@ Every prompt is pasted as it is, one at a time. Conditions in full are in the li
 | [FP-10](gt_full_power/prompts/FP-10_point_time.md) | P1, P2, P3 | build P1, P2 now; P3 (training) after DC-1 is confirmed |
 | [FP-23](gt_full_power/prompts/FP-23_cleaner_training_data.md) | P1, P2, P3 | cleaner training data: build P2 now; P1 after DC-4; P3 training |
 | [FP-05](gt_full_power/prompts/FP-05_label_team.md) | questions | owner to the label team |
+| [Training job facts](CONCERNS.md#prompt-facts-of-a-training-job) | yes | now; log and config of the last GT training |
 | [C1](cards/C1_gt_runtime_checks.md) | P1, P2 | before the first night |
 | [C7](cards/C7_radar_pooling_axis_order.md) | yes | before the first night |
 | [C6](cards/C6_project_evaluation_with_and_without_the_ignore_filter.md) | P1, P2 | after scene facts and a working rehearsal |

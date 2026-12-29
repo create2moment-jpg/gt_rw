@@ -1,0 +1,202 @@
+# Concerns: what could be wrong, one by one
+
+**Every doubt about data, model and evaluation of the GT model in one list.** For each: why it matters, how to check it, what we do if it is true. Work through it from top to bottom of the next table; most checks answer several concerns at once.
+
+State 2026-12-29: **nothing here is confirmed on the full data.** "Read in code" means the mechanism exists; how often it happens is open.
+
+## Do these, in this order
+| # | Action | Who | Answers | State |
+|---|---|---|---|---|
+| 1 | Run Control > *Check the dataset* > **Counts** ([DC-5](../dataset_checks/DC-5_basic_counts.md)) | owner | D3, D4, D6, D9, D12, D13 | **ready to run** |
+| 2 | The same form > **Lidar point time** ([DC-1](../dataset_checks/DC-1_lidar_point_time.md)) | owner | D1 | **ready to run** |
+| 3 | [FP-01](gt_full_power/prompts/FP-01_facts.md) P1, P2 | Copilot | D2, D8, part of E2 | prompt ready |
+| 4 | [C1](cards/C1_gt_runtime_checks.md) P1, P2 | Copilot | M1, M2 | prompt ready |
+| 5 | [Facts of a training job](#prompt-facts-of-a-training-job) | Copilot | D10, D11, D14, M5 | prompt ready |
+| 6 | [DC-4](../dataset_checks/DC-4_label_quality.md) | Copilot builds, owner runs | D5 | prompt ready |
+| 7 | [FP-05](gt_full_power/prompts/FP-05_label_team.md) | owner asks the label team | D7, E3 | questions ready |
+| 8 | [FP-04](gt_full_power/prompts/FP-04_pose_and_counts.md) | Copilot | D15 | prompt ready |
+| 9 | Score table of today's model ([G-2](configs/gt_lidar_camera/G-2_manual_labels_score.md)) | after 3 | M6, M7, E1, E2, E5, E6 | waits for a checkpoint |
+
+Send each report to Claude. The result goes into this page, and the fix gets its prompt.
+
+## Data
+### D1 Lidar points and labels of moving objects are from different moments
+- **Why:** at 30 m/s this can be more than the 1 m the score allows; the model cannot know it.
+- **Basis:** seen in one local recording; the loader fills the time field with a missing value.
+- **If true:** [FP-10](gt_full_power/prompts/FP-10_point_time.md) gives the model the true time.
+
+### D2 Test drives are also in training
+- **Why:** then every score is too good, and no comparison counts.
+- **Basis:** no code compares the two sets (F-184). Only a doubt.
+- **If true:** stop everything else; take these drives out of training.
+
+### D3 Crowded frames lose labels
+- **Why:** after 250 boxes the rest is dropped and trained as "nothing there". The ignore regions go first.
+- **Basis:** read in code (F-98). How often: unknown.
+- **If true:** surplus boxes become ignore, or a higher limit.
+
+### D4 Objects of unknown classes are trained as background
+- **Why:** the model is punished for seeing a real object.
+- **Basis:** read in code (F-121). How often: unknown.
+- **If true:** turn them into ignore boxes, same change as D3.
+
+### D5 Labels contradict themselves over time
+- **Why:** jumping, turning or growing boxes teach wrong positions, and also limit the score.
+- **Basis:** doubt.
+- **If true:** whole sequences out ([FP-23](gt_full_power/prompts/FP-23_cleaner_training_data.md)) or single boxes to ignore.
+
+### D6 Labels that no sensor can see
+- **Why:** the model learns to invent boxes.
+- **Basis:** no filter for hidden objects on this data path (F-166).
+- **If true:** ignore or lower weight, by distance.
+
+### D7 Real objects without a label
+- **Why:** correct detections count as errors, in training and in the score.
+- **Basis:** doubt; no rule on the labels alone can find them.
+- **Check:** clips labelled twice (FP-05); later the most certain "false" boxes of today's model, looked at by a person.
+- **If true:** correct the test labels first, then label confidence ([G-9](configs/gt_lidar_camera/G-9_label_confidence.md)).
+
+### D8 Automatic labels repeat the errors of the model that made them
+- **Why:** they are 95 % of what training draws. A new model then learns the old mistakes.
+- **Basis:** the draw rate is read in code; which model made them is only a comment in the config.
+- **Check:** FP-01 P2, then DC-4 with manual and automatic apart.
+- **If true:** FP-23, G-9, or a higher share of manual labels.
+
+### D9 Too few rare or far objects
+- **Why:** the model does not learn them, and their score is noise.
+- **If true:** draw such sequences more often; ask for manual labels exactly there.
+
+### D10 Ghost labels are cleaned only partly
+- **Why:** a list removes known ghost objects, for listed sequences only, and also in the evaluation. Cleaned and not cleaned sequences are mixed.
+- **Basis:** reported by an earlier reading (F-25, F-26), the matching rule is faulty; effect unknown.
+- **If true:** repair the rule, apply it to training only.
+
+### D11 Broken samples train as if they were good
+- **Why:** a loader error is only logged; a missing camera image becomes a dummy marked valid; a missing calibration is replaced by a default.
+- **Basis:** read in code (F-122, F-123). How often: unknown.
+- **If true:** mark them invalid, stop the training above a limit.
+
+### D12 Gaps in time
+- **Why:** the tracker counts frames, not seconds. After a gap, speed and identity are wrong.
+- **If true:** split or drop these sequences.
+
+### D13 A large part of the lidar points lies at the sensor itself
+- **Why:** "no return" points flood one cell of the grid.
+- **Basis:** 35 % in one local recording, 0.2 % in the other. Effect on the model unknown, maybe none.
+- **If true:** remove them before the network, one training.
+
+### D14 Manual and automatic labels are mixed up in some recordings
+- **Why:** the kind is taken from the first interval of a recording, not from the frame. Splits by label kind are then wrong.
+- **Basis:** read in code (F-118).
+- **If true:** decide by frame, or leave mixed recordings out.
+
+### D15 Parked objects move between near and far frames
+- **Why:** then the car's own position is wrong, and far labels cannot be better than that.
+- **Basis:** some drift in the local sample, cause open.
+- **If true:** correct the poses before any far-range work.
+
+## Model and training
+### M1 The lidar time field may remove points
+- **Why:** a missing value removes the whole point. It is probably saved by a number conversion, but that depends on the machine.
+- **Basis:** read in code (F-58). Harmless on Windows; Linux not checked.
+- **If true:** urgent; FP-10 replaces the value.
+
+### M2 The cameras may start from random weights
+- **Why:** the start weights come from an environment variable; without it there are none, and no warning.
+- **Basis:** read in code (F-94).
+- **If true:** set it, train again. Large effect possible.
+
+### M3 False boxes far away are not punished
+- **Why:** near an ignore box, 15 % of the distance is tolerated: 15 m at 100 m. Empty rows of the list act as an ignore box at our own car.
+- **Basis:** read in code (F-85, F-24).
+- **Fix:** [G-6](configs/gt_lidar_camera/G-6_repairs_and_ema.md) P4, P5. Can be built now.
+
+### M4 The training loss has known faults
+- **Why:** background examples get a speed target; invalid frames still train.
+- **Basis:** read in code (F-49, F-23).
+- **Fix:** G-6 P1, P2. Can be built now.
+
+### M5 Training steps are cut too often
+- **Why:** if the gradient limit acts in most steps, loss weights and learning rate do not mean what the config says.
+- **Basis:** doubt (F-83 describes it for the release model).
+- **If true:** a review of loss scale and limit before any other training.
+
+### M6 The model learns the training data by heart
+- **Why:** no augmentation is used (F-163).
+- **Check:** the same score on training and on unseen manual sequences.
+- **If true:** augmentation that is the same for a whole sequence, as its own plan.
+
+### M7 Objects are lost in crowded scenes
+- **Why:** the memory keeps the 256 best; tracks below are forgotten (F-32).
+- **Check:** misses by number of objects in the frame.
+- **If true:** track clean-up ([G-3](configs/gt_lidar_camera/G-3_offline_tracking.md)) first, then the memory rule.
+
+## Evaluation
+### E1 The main number does not see what we want to improve
+- **Why:** it stops at 120 m and does not contain F1, position or size (F-131). Empty groups count as 0 (F-178).
+- **Fix:** decide by our own table: class, distance, speed.
+
+### E2 Thresholds were chosen on the test set
+- **Why:** precision and recall look better than they are (F-183), and they are not those of the exported labels.
+- **Fix:** choose thresholds on unseen manual sequences outside the test set.
+
+### E3 The error of the manual labels is unknown
+- **Why:** below it, no gain can be shown.
+- **Fix:** 40 to 50 clips labelled twice, blind.
+
+### E4 Different tools judge the same box differently
+- **Why:** match distances of 0.5 to 4 m, 1 m and 2 m; ignore regions sometimes count as errors ([scores](topics/scores.md)).
+- **Fix:** one rule, frozen before comparing. The cards [C3](cards/C3_the_same_predictions_under_the_existing_rules.md) and [C6](cards/C6_project_evaluation_with_and_without_the_ignore_filter.md) show the size of the effect on the release model.
+
+### E5 Some test frames are never scored
+- **Why:** incomplete batches are dropped in the evaluation too (F-134).
+- **Check:** number of scored frames against number of labelled frames.
+- **Fix:** keep the last batch.
+
+### E6 The score is for the raw model, the product is the final label
+- **Why:** the tracker after the model can repair or damage the result.
+- **Fix:** score raw model, after tracker, final label side by side (G-2).
+
+## How the pipeline takes care of it
+A finding is only safe when a gate catches it next time. **Today no gate runs by itself:** the checks are started by hand. A gate gets its limit after the first full run shows what is normal.
+
+| Gate | Question | Covers | Tool today |
+|---|---|---|---|
+| **1 New dataset version** | complete, on time, consistent, test apart? | D1 to D6, D9, D12 to D15 | DC-1, DC-5; DC-2 to DC-4 still to be built |
+| **2 Selection for training** | which sequences and boxes teach, with which weight? | D5, D6, D8, D9 | [FP-23](gt_full_power/prompts/FP-23_cleaner_training_data.md), to be built |
+| **3 Start of a training** | right start weights, data, one change only? | M1, M2, D11 | C1, config diff in every training prompt |
+| **4 During training** | errors, cut steps, loss balance? | D11, M4, M5 | Training & Loss tab; the job facts below |
+| **5 Result** | better by class, distance, speed, beyond chance, on unseen data? | M3, M6, M7, E1 to E6 | results store and Overview; G-2 for the GT model |
+| **6 Labels go out** | which labels may the release model trust? | D7, D8, E6 | [G-9](configs/gt_lidar_camera/G-9_label_confidence.md), to be built |
+
+**Next step for the gates** (after runs 1 and 2): one command that runs all finished checks on a new dataset version and compares them with the version before.
+
+## Prompt: facts of a training job
+```text
+ROLE AND GOAL: Read the log, the composed config and the metrics of the newest finished ground-truth training (config sparse_detection_temporal_ground_truth)
+and count events. Read only. No conclusions, no training.
+
+READ FIRST: docs/improvement_plans/CONCERNS.md (D10, D11, D14, M5) and docs/ground_truth/11_findings.md (F-25, F-26, F-83, F-118, F-122, F-123).
+
+QUESTIONS (answer each with number, how checked, or "not logged"; never guess)
+1. D11: how many samples failed in the loader? multimodal_processor (xtorch_common/src/xtorch_common/datasets/loomy/multimodal_dataset.py)
+   logs them with an EMPTY text, so count the tracebacks that pass through this function, grouped by exception type.
+2. D11: are dummy camera images and the calibration fallback logged at all
+   (xtorch_common/src/xtorch_common/datasets/alliance/loader/multiview.py)? If not, write "not logged".
+3. D10: value of the counter boxes_removed (tasks/sparse_detection/gt_filter.py). In training only, or in evaluation too?
+4. D14: in the recordings table, how many recordings of TRAIN, VAL and TEST have more than one interval for the ground-truth task, and how many of them
+   mix manual and auto? Counts only.
+5. M5: gradient_clip_val, and the share of steps whose gradient norm before clipping is above it, if the norm is logged.
+6. The logged log-sigma (uncertainty weight) of each loss part at the start, the middle and the end.
+
+ACCEPTANCE: one table: question, answer, how checked. No recording ids, places, names or paths.
+DO NOT: change code or config; start a job; print ids; treat a missing counter as 0.
+STOP AND ASK WHEN: no finished training of this config exists (then answer only question 4); more than 1 % of the samples failed to load.
+```
+
+## Adding a concern
+Next free number of its letter, the same lines (why, basis, check, if true), and a row or an entry in the first table. A number is never used again. A closed concern stays here with its result and date. More detail on the code findings F-xx: [findings register](../ground_truth/11_findings.md). The release model (camera and radar) has its own open points in [configs/1v5r_release](configs/1v5r_release/README.md); it is not part of this list.
+
+## Results
+| Date | Concern | Result | Decision |
+|---|---|---|---|

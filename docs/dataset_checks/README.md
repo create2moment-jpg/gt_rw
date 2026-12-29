@@ -1,5 +1,7 @@
 # Dataset checks
 
+The full list of doubts, also about model and evaluation: [CONCERNS.md](../improvement_plans/CONCERNS.md).
+
 Suspicions about the **data itself**, each with a finished check that runs over the full dataset. Claude finds the suspicion and builds the check on a small sample; the owner runs it on the A6000 and sees the real impact. No checkpoint, no GPU. The dataset is only read.
 
 ## Checks
@@ -9,11 +11,12 @@ Suspicions about the **data itself**, each with a finished check that runs over 
 | DC-2 Near and far | Does a parked car keep its place in the world between near and far frames? ([prompt FP-04](../improvement_plans/gt_full_power/prompts/FP-04_pose_and_counts.md)) | prompt ready, not built | - |
 | DC-3 Training and test apart | Does any test sequence share a drive with training? ([prompt FP-01](../improvement_plans/gt_full_power/prompts/FP-01_facts.md)) | prompt ready, not built | - |
 | [DC-4 Label quality](DC-4_label_quality.md) | Which labels contradict themselves over time? | prompt ready, not built | - |
+| [DC-5 Counts](DC-5_basic_counts.md) | What does training lose or misread: box limit, unknown classes, gaps, labels without points? | **ready to run** | open |
 
 ## Run a check
-Workbench: **Run Control > "Check the dataset"**. Set the data folder and a report folder, start with *Try* (5 recordings, prints how long all take), then *Run*. Or in a terminal:
+Workbench: **Run Control > "Check the dataset"**. Choose the check, set the data folder and a report folder, start with *Try* (5 recordings, prints how long all take), then *Run*. Or in a terminal:
 ```sh
-DCHECK_DATA=/data/loomy DCHECK_OUT=/data/checks sh commands/66_dataset_check.sh                    # try
+DCHECK_DATA=/data/loomy DCHECK_OUT=/data/checks sh commands/66_dataset_check.sh                    # try; DCHECK_NAME=basic_counts for the counts
 DCHECK_MODE=run DCHECK_DATA=/data/loomy DCHECK_OUT=/data/checks sh commands/66_dataset_check.sh    # all with manual labels
 ```
 - Stop at any time; the same settings and folder continue. "Both" labels later adds the automatic ones to what is already there.

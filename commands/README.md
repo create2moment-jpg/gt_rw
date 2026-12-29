@@ -270,7 +270,7 @@ the log shows its plan and progress, for example
 ## Check the dataset (66_dataset_check.sh)
 
 One check of the data itself over a few or all recordings (Run Control: "Check the dataset"): no checkpoint, no GPU, read only, continues after a stop.
-Which checks exist, what they mean and where results go: `docs/dataset_checks/README.md`.
+Which checks exist, what they mean and where results go: `docs/dataset_checks/README.md`. `DCHECK_NAME`: `lidar_clock` (default) or `basic_counts`.
 
 ```sh
 DCHECK_DATA=/data/loomy DCHECK_OUT=/data/checks sh commands/66_dataset_check.sh                   # try: 5 recordings and a time estimate

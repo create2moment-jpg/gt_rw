@@ -10,9 +10,12 @@ Steps 1 and 3 can run side by side now. Step 2 needs a GT checkpoint. Step 4 nee
 **From data quality to training:** DC-1 and DC-4 measure the data, FP-23 turns bad sequences into a filter, FP-10 repairs the time. Validation and test are never filtered.
 
 ## 1 Check the data (no GPU, no checkpoint)
+All doubts behind these checks, with the fix for each: [CONCERNS.md](CONCERNS.md).
+
 | What | Prompt or tool | State |
 |---|---|---|
 | Is test really separate from training? Which data, checkpoint and tracker exist? | [FP-01](gt_full_power/prompts/FP-01_facts.md) P1, P2 | prompt ready |
+| Which labels does training lose; gaps, rare classes, labels without points | [DC-5](../dataset_checks/DC-5_basic_counts.md) | **tool ready** |
 | Do lidar points and labels belong to the same moment? | [DC-1](../dataset_checks/DC-1_lidar_point_time.md) | **tool ready** |
 | Which labels contradict themselves? | [DC-4](../dataset_checks/DC-4_label_quality.md) | prompt ready |
 | Do parked cars stay in place from near to far? | [FP-04](gt_full_power/prompts/FP-04_pose_and_counts.md) | prompt ready |

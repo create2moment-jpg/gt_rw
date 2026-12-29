@@ -5,7 +5,7 @@
 #   DCHECK_MODE=run sh commands/66_dataset_check.sh   all recordings with the chosen labels (or DCHECK_RECORDINGS of them)
 # Settings (commands/env.local.sh, the environment or the Run Control form; the first two have no default):
 #   DCHECK_DATA             the local Loomy folder            DCHECK_OUT   folder for the reports (outside the dataset)
-#   DCHECK_NAME             lidar_clock (default)
+#   DCHECK_NAME             lidar_clock (default) | basic_counts
 #   DCHECK_SPLIT            TRAIN (default) | VAL             DCHECK_LABELS  manual (default) | auto | all
 #   DCHECK_RECORDINGS       empty = all; else so many, spread over the list
 #   DCHECK_WORKERS          auto (default) or a number        DCHECK_LABEL_STREAM  label_dyo_ground_truth (default) | label_dyo

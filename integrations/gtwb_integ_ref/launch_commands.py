@@ -261,11 +261,12 @@ CATALOG: tuple[Command, ...] = (
             keywords="build store sensor state road motion path radar lidar camera visibility objects database"),
     Command("dataset_check", "66_dataset_check.sh", "Check the dataset", "Sensor data (no checkpoint)",
             "Runs one check of the data itself over a few or all recordings and writes a report without recording names: no checkpoint, no GPU. "
-            "'Lidar point time' measures whether the points and the labels of moving objects belong to the same moment. The dataset is only "
+            "'Lidar point time' measures whether the points and the labels of moving objects belong to the same moment. 'Counts' shows "
+            "labels lost at the box limit, unknown classes, gaps in time and labels without lidar points. The dataset is only "
             "read. Starting it again continues; stopping it is safe. What each check means and decides: docs/dataset_checks/README.md.",
             (Param("DCHECK_MODE", "What to do", "choice", "try", role="mode", choices=("try", "run"),
                    labels=("Try (5 recordings, with a time estimate)", "Run (all, or the number below)")),
-             Param("DCHECK_NAME", "Check", "choice", "lidar_clock", choices=("lidar_clock",), labels=("Lidar point time",)),
+             Param("DCHECK_NAME", "Check", "choice", "lidar_clock", choices=("lidar_clock", "basic_counts"), labels=("Lidar point time", "Counts: lost labels, gaps, empty boxes")),
              Param("DCHECK_DATA", "Original data folder", "dir", "", required=True, role="data_root",
                    help="the local Loomy folder (the one with the split folders); read only"),
              Param("DCHECK_OUT", "Report folder", "path", "", required=True, browse="dirs",
