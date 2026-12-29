@@ -6,17 +6,18 @@ Status: **ready, after FP-03**. Design: [../DESIGN.md](../DESIGN.md) section 3.5
 
 ## Prompt for Copilot (Terra)
 ```text
-ROLE AND GOAL: Write one read-only measuring script and run it on 100 manual TRAIN recordings. It counts parked objects seen both near and far
+ROLE AND GOAL: Write one new dataset check and run it on 100 manual TRAIN recordings, later on all. It counts parked objects seen both near and far
 and measures how well their manual labels stay in place in the world.
 
-READ FIRST: tools/gt_full_power/lidar_clock.py (use the same reader, arguments, "never test" rule and output style, and copy its structure);
+READ FIRST: docs/dataset_checks/README.md (how a check is built); tools/dataset_checks/lidar_clock.py (copy its structure: TITLE, VERSION, measure,
+summary, lines, verdict; run.py does the rest);
 modules/sensor_state/src/sensor_state/core/model.py (FrameInfo, EgoState, LabelBox).
 
 FACTS: LabelBox.center is in metres in the car frame (x forward, y left, z up). EgoState.rotation (3x3) and .translation (3) take car to world.
 The label time can be about 10 ms away from the pose time: FrameInfo.frame_time_ns is the frame time, FrameInfo.offsets_ms["ego"] is
 pose time minus frame time in ms. At 30 m/s 10 ms are 0.3 m.
 
-TASK: tools/gt_full_power/near_far.py
+TASK: tools/dataset_checks/near_far.py, its name in DCHECK_NAME (launch_commands.py), and the page docs/dataset_checks/DC-2_near_and_far.md from _template.md
 1. pose_at(frames, k): move the pose to the frame time: translation - velocity x offset_s and yaw - yaw_rate x offset_s, where velocity (m/s, world)
    is the difference of neighbouring translations over their time. Skip frames without a pose.
 2. For every labelled track (kind "object") put the box centre into the world frame.
@@ -30,7 +31,7 @@ TASK: tools/gt_full_power/near_far.py
 7. copied = tracks whose world position differs by less than 0.01 m in all frames; count them and leave them out of 5 and 6.
 8. Per track: does the size (length) change at all? Share of tracks with exactly one size.
 
-TESTS TO WRITE FIRST (made-up reader like in tests/night/test_lidar_clock.py): (a) perfect pose, parked car -> offsets 0; (b) yaw error of
+TESTS TO WRITE FIRST (made-up reader like in tests/dataset_checks/test_lidar_clock.py): (a) perfect pose, parked car -> offsets 0; (b) yaw error of
 0.1 degrees in the far frames only -> about 0.33 m "across" at 190 m, 0 "along"; (c) pose 10 ms late at 30 m/s -> 0 after step 1, 0.3 m without it;
 (d) moving car -> not counted; (e) copied track -> counted as copied only; (f) no near frame -> not counted.
 

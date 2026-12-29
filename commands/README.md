@@ -267,6 +267,16 @@ the Run Control form. Time grows with sequences x frames, and the stage time box
 the log shows its plan and progress, for example
 `capture_standard | ... frame 12/40: seqA/11 (sequence 1/2, frame 12/20 of it; ... ~70 s left)`.
 
+## Check the dataset (66_dataset_check.sh)
+
+One check of the data itself over a few or all recordings (Run Control: "Check the dataset"): no checkpoint, no GPU, read only, continues after a stop.
+Which checks exist, what they mean and where results go: `docs/dataset_checks/README.md`.
+
+```sh
+DCHECK_DATA=/data/loomy DCHECK_OUT=/data/checks sh commands/66_dataset_check.sh                   # try: 5 recordings and a time estimate
+DCHECK_MODE=run DCHECK_DATA=/data/loomy DCHECK_OUT=/data/checks sh commands/66_dataset_check.sh   # all recordings with manual labels
+```
+
 ## Scene facts without a model (64_scene_facts.sh)
 
 Builds only the facts of the sequences of a local Loomy folder into a results store (Run Control: "Build scene facts (no model)"; also the button

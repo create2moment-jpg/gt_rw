@@ -21,6 +21,7 @@ improvement_plans/
 | [configs/1v5r_release/README.md](configs/1v5r_release/README.md) | camera + 5 radars: R-1 to R-13 |
 | [configs/gt_lidar_camera/README.md](configs/gt_lidar_camera/README.md) | GT model: G-1 to G-10 |
 | [gt_full_power/README.md](gt_full_power/README.md) | **GT without restrictions**: new systems, limits, roadmap FP-01 to FP-22 |
+| [Dataset checks](../dataset_checks/README.md) | own stream: suspicions about the data, each with a check for the full dataset |
 | [literature/README.md](literature/README.md) | literature studies and the verdict with the final ranking |
 | [topics/functions.md](topics/functions.md) | AEB and other functions on the sensor state |
 | [topics/scores.md](topics/scores.md) | why mAP, F1 and our numbers differ |

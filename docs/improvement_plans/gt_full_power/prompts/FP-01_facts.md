@@ -19,7 +19,7 @@ The training code is read-only for you.
 FACTS: Expected (owner): about 100k automatic and 7.5k to 8k manual sequences for training, about 1000 manual ones for test.
 Every recording row has a "split_hash" (one sequence). A sequence is about 30 s at 2.14 frames per second. One drive can hold many sequences.
 
-TASK: write tools/gt_full_power/data_facts.py (argparse: --data, --out; standard library, numpy, pyarrow). It prints one table and writes JSON:
+TASK: write tools/dataset_checks/_data_facts.py (a script of its own, not a check for run.py: it compares recordings with each other; argparse: --data, --out; standard library, numpy, pyarrow). It prints one table and writes JSON:
 1. Sequences per split (train, val, test) and label kind (manual, auto).
 2. F1: how many TEST sequences (manual) are also in TRAIN-manual, TRAIN-auto, VAL, compared by
    (a) split_hash; (b) drive, if a drive id column exists (check first: search the recording columns for "drive"); (c) same vehicle AND

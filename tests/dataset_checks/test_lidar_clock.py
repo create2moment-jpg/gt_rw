@@ -12,7 +12,7 @@ from types import SimpleNamespace as NS
 import numpy as np
 import pytest
 
-SRC = Path(__file__).resolve().parents[2] / "tools" / "gt_full_power" / "lidar_clock.py"
+SRC = Path(__file__).resolve().parents[2] / "tools" / "dataset_checks" / "lidar_clock.py"
 spec = importlib.util.spec_from_file_location("lidar_clock", SRC)
 assert spec and spec.loader
 lc = importlib.util.module_from_spec(spec)
@@ -59,10 +59,11 @@ class Reader:
             m = np.arange(n) % 3 == 0
             x[m], y[m], z[m] = 1.3 + self._v(k) * (STARTS[k % 3] + part[m] * TURN), 0.0, 2.0
         cx, cy = self._car(k)
+        hit = round((self._tau(k, cx, cy) - STARTS[k % 3]) / TURN * n)  # the file keeps the firing order
         cx += 12.0 * self._tau(k, cx, cy) if self.pf else 0.0
-        side = np.linspace(-2, 2, 300)
-        car = np.stack([cx + side, np.full(300, cy - 0.9), np.full(300, 1.0)])
-        return NS(columns={"x_m": np.r_[x, car[0]], "y_m": np.r_[y, car[1]], "z_m": np.r_[z, car[2]]})
+        m = slice(hit - 150, hit + 150)
+        x[m], y[m], z[m] = cx + np.linspace(-2, 2, 300), cy - 0.9, 1.0
+        return NS(columns={"x_m": x, "y_m": y, "z_m": z})
 
 
 def factors(r: dict) -> tuple[float, float]:
@@ -73,8 +74,8 @@ def factors(r: dict) -> tuple[float, float]:
 def test_the_scan_start_jumps_are_found() -> None:
     r = lc.measure(Reader(), "a")
     true = np.array([STARTS[k % 3] for k in range(12)]) * 1e3
-    assert r["start_ms"] == pytest.approx(true - true.mean(), abs=2.5)
-    assert r["turn_ms"] == pytest.approx(105, abs=1.5)  # the 300 points of the car at the end of the file stretch the scan by 5 %
+    assert r["start_ms"] == pytest.approx(true - true.mean(), abs=0.5)
+    assert r["turn_ms"] == pytest.approx(100, abs=0.5)
 
 
 @pytest.mark.parametrize(("points_follow", "labels_follow"), [(True, False), (False, False), (True, True)])
@@ -91,15 +92,27 @@ def test_what_cannot_be_measured_is_said() -> None:
 
 def test_verdicts() -> None:
     one = lc.measure(Reader(), "a")
-    assert lc.verdict(lc.summary([one] * 9)).startswith("TOO FEW")
-    assert lc.verdict(lc.summary([one] * 10)).startswith("TIME ERROR CONFIRMED")
-    assert lc.verdict(lc.summary([lc.measure(Reader(False), "a")] * 10)).startswith("NO TIME ERROR")
-    assert lc.verdict(lc.summary([lc.measure(Reader(True, True), "a")] * 10)).startswith("LABELS FOLLOW")
+    assert "TOO FEW" in lc.verdict(lc.summary([one] * 9))
+    assert "TIME ERROR CONFIRMED" in lc.verdict(lc.summary([one] * 10))
+    assert "NO TIME ERROR" in lc.verdict(lc.summary([lc.measure(Reader(False), "a")] * 10))
+    assert "LABELS FOLLOW" in lc.verdict(lc.summary([lc.measure(Reader(True, True), "a")] * 10))
     none = lc.summary([{"why": "x"}])
-    assert lc.verdict(none).startswith("TOO FEW")
+    assert "TOO FEW" in lc.verdict(none)
     json.dumps(none)
+    assert any("0 of 1" in x for x in lc.lines(none))
+    assert any("10-20 m/s" in x for x in lc.lines(lc.summary([one] * 10)))
+    both = lc.summary([{**one, "labels": "manual"}] * 10 + [{"why": "x", "labels": "auto"}])
+    assert both["manual"]["recordings_read"] == 10 and both["auto"]["clock_measured"] == 0
 
 
-def test_the_test_split_is_refused() -> None:
-    with pytest.raises(SystemExit):
-        lc.main(["--data", "x", "--split", "test", "--out", "y"])
+def test_the_impact_is_speed_times_time() -> None:
+    world = Reader()
+    r = lc.measure(world, "a")
+    every = r["impact"]["all"]
+    true = np.array([12.0 * world._tau(k, *world._car(k)) for k in range(12)])  # about 0.6 to 1.4 m
+    limits = np.array(lc.LIMITS_M)
+    assert np.abs(true[:, None] - limits).min() > 0.03  # no true value so close to a limit that rounding decides
+    assert r["moving"] == r["boxes"] == every["offset"][0] == 12
+    assert every["offset"][1:] == [int((true > m).sum()) for m in limits]
+    assert every["change"] == [11, *(int((np.abs(np.diff(true)) > m).sum()) for m in limits)]
+    assert set(r["impact"]) == {"all", "10-20 m/s", "0-50 m"}

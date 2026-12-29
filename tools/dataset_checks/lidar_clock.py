@@ -7,32 +7,32 @@ A moving object is therefore stored where it was when the beam hit it, not where
    of every part of the scan. ``start jumps``: by how many ms the scan start moves from frame to frame;
 2. the OBJECTS: for labelled moving objects, how far points and label follow that time (points are measured inside the label box). Factor 1 = follows fully,
    0 = not at all. Points near 1 and labels near 0 mean: points and label of a moving object do not belong to the same moment.
+3. the IMPACT, calculated as speed x time and valid only as far as the points follow (factor near 1): the distance between points and label of
+   moving objects (``offset``) and how much it changes from one frame to the next (``change``), as shares above some limits.
 
-Reads only, writes one JSON file without names or paths. No GPU, no torch, no detector::
-
-    python tools/gt_full_power/lidar_clock.py --data <dataset root> --split train --max-recordings 50 --out clock.json
-
+Started by ``run.py`` in this folder (one recording at a time, no GPU, no torch, no detector).
 Recordings without "no return" points, or with our car standing still, are counted as "not measurable", never as "no shift".
 """
 
 from __future__ import annotations
 
-import argparse
-import json
 import math
-import sys
 from collections import Counter
-from pathlib import Path
+from itertools import pairwise
 from typing import Any
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[2]
+TITLE = "Lidar point time against labels of moving objects"
+VERSION = 2
 MIN_EGO_SPEED = 3.0  # m/s: below it the correction for our own motion is too small to read a time from
 MIN_ORIGIN_POINTS = 200
 MIN_OBJECT_SPEED = 4.0  # m/s
 MIN_OBJECT_POINTS = 40
 MIN_FRAMES = 6
+LIMITS_M = (0.3, 0.5, 1.0, 2.0)
+SPEEDS = (4, 10, 20, 30, 80)  # m/s
+RANGES = (0, 50, 100, 150, 250)  # m
 WIDEST = 6.0  # m: 40 m/s x 0.15 s, the largest shift that can happen
 
 
@@ -55,19 +55,20 @@ def scan_clock(x: np.ndarray, y: np.ndarray, z: np.ndarray, speed: float) -> tup
     return float(start), float(slope / speed)
 
 
-def start_times(starts: np.ndarray, speeds: np.ndarray) -> np.ndarray:
-    """Scan start per frame in s relative to the mean of the recording. The place of the sensor is found from the change of speed;
-    with constant speed only the jumps are known, which is all that is used. Assumes frames 14 images apart at 30 Hz: then the scan phase
+def start_times(starts: np.ndarray, speeds: np.ndarray) -> tuple[np.ndarray, float | None]:
+    """Scan start per frame in s relative to the mean of the recording, and that mean relative to the frame time (None = not known).
+
+    The place of the sensor is found from the change of speed; with constant speed only the jumps are known. Assumes frames 14 images apart at 30 Hz: then the scan phase
     repeats every 3 frames (466.7 ms = 4 2/3 turns)."""
-    if np.ptp(speeds) > 1.0:
-        jumps = np.diff(starts)  # sensor place: the value that makes the times of equal scan phases agree at every speed
-        grid = np.linspace(-1.0, 4.0, 501)
-        spread = [np.std(((starts - g) / speeds)[3:] - ((starts - g) / speeds)[:-3]) for g in grid] if len(jumps) >= 5 else [0.0]
-        place = float(grid[int(np.argmin(spread))]) if len(spread) > 1 else float(np.median(starts))
+    known = float(np.ptp(speeds)) > 1.0 and len(starts) >= MIN_FRAMES
+    if known:  # sensor place: the value that makes the times of equal scan phases agree at every speed
+        grid = np.linspace(-1.0, 4.0, 1001)
+        spread = [np.std(((starts - g) / speeds)[3:] - ((starts - g) / speeds)[:-3]) for g in grid]
+        place = float(grid[int(np.argmin(spread))])
     else:
         place = float(np.median(starts))
     t = (starts - place) / speeds
-    return np.asarray(t - t.mean())
+    return np.asarray(t - t.mean()), float(t.mean()) if known else None
 
 
 def scan_order(x: np.ndarray, y: np.ndarray) -> tuple[float, int]:
@@ -96,6 +97,22 @@ def _faces(lx: np.ndarray, half: float, expected: float) -> tuple[float, float]:
         return math.nan, math.nan
     rear, front = np.percentile(lx[m], [2, 98])
     return float(rear), float(front)
+
+
+def _count(boxes: list[list[float | None]]) -> dict[str, dict[str, list[int]]]:
+    """Per speed and distance band: how many boxes, and how many of them above each limit (first number = boxes)."""
+    out: dict[str, dict[str, list[int]]] = {}
+    for speed, dist, offset, change in boxes:
+        assert speed is not None and dist is not None
+        for band in ("all", *(f"{lo}-{hi} {unit}" for v, unit, edges in ((speed, "m/s", SPEEDS), (dist, "m", RANGES))
+                              for lo, hi in pairwise(edges) if lo <= v < hi)):
+            for name, value in (("offset", offset), ("change", change)):
+                if value is not None:
+                    c = out.setdefault(band, {}).setdefault(name, [0] * (1 + len(LIMITS_M)))
+                    c[0] += 1
+                    for k, limit in enumerate(LIMITS_M):
+                        c[k + 1] += int(value > limit)
+    return out
 
 
 def measure(reader: Any, key: str) -> dict[str, Any]:
@@ -127,17 +144,18 @@ def measure(reader: Any, key: str) -> dict[str, Any]:
             part = ((math.atan2(c[1], c[0]) - az0) * turn % (2 * math.pi)) / (2 * math.pi)
             world = ego.rotation @ c + ego.translation
             head = ego.rotation @ np.array([co, si, 0.0])
-            tracks.setdefault(b.track_id, []).append((n, world[:2], head[:2], part, lx[m], half[0]))
+            tracks.setdefault(b.track_id, []).append((n, world[:2], head[:2], part, lx[m], half[0], float(np.hypot(c[0], c[1]))))
     if len(rows) < MIN_FRAMES:
         moving = sum(f.ego is not None and f.ego.speed_m_s >= MIN_EGO_SPEED for f in frames)
         return {"why": "our car stands or is slow" if moving < MIN_FRAMES else "no 'no return' points in the file"}
     a = np.array(rows)
     t, turn_s = a[:, 0] - a[0, 0], float(np.median(a[:, 2]))
-    start = start_times(a[:, 1], a[:, 3])
+    start, middle = start_times(a[:, 1], a[:, 3])
     sums = {"points": [0.0, 0.0, 0], "labels": [0.0, 0.0, 0]}
-    offsets: list[float] = []
+    boxes: list[list[float | None]] = []  # per box of a moving object: speed, distance, offset, change since the frame before
+    seen = sum(len(o) for o in tracks.values())
     for obs in tracks.values():
-        if len(obs) < MIN_FRAMES:
+        if len(obs) < 3:
             continue
         i = np.array([o[0] for o in obs])
         way = obs[-1][1] - obs[0][1]
@@ -147,6 +165,9 @@ def measure(reader: Any, key: str) -> dict[str, Any]:
         along = np.array([o[1] for o in obs]) @ (way / np.linalg.norm(way))
         sign = float(np.sign(np.mean([o[2] for o in obs], 0) @ way))
         tau = start[i] + np.array([o[3] for o in obs]) * turn_s
+        for n, (o, k) in enumerate(zip(obs, tau, strict=True)):
+            change = abs(speed * float(k - tau[n - 1])) if n and i[n] == i[n - 1] + 1 else None
+            boxes.append([speed, o[6], None if middle is None else abs(speed * float(k + middle)), change])
         if len(obs) >= MIN_FRAMES + 2:
             # the label place itself: a cubic for the real motion, the rest is compared with speed x time
             n1, n2 = follow(along, speed * tau, t[i], 3)
@@ -161,12 +182,11 @@ def measure(reader: Any, key: str) -> dict[str, Any]:
                 sums["points"][0] += n1
                 sums["points"][1] += n2
                 sums["points"][2] += 1
-        offsets.append(speed * float(np.ptp(tau)))
-    return {"scans": len(rows), "turn_ms": round(turn_s * 1e3, 1), "start_ms": [round(float(v) * 1e3, 1) for v in start],
-            "sums": sums, "largest_change_m": round(max(offsets), 2) if offsets else None}
+    return {"scans": len(rows), "moving": len(boxes), "turn_ms": round(turn_s * 1e3, 1), "start_ms": [round(float(v) * 1e3, 1) for v in start],
+            "start_known": middle is not None, "sums": sums, "boxes": seen, "impact": _count(boxes)}
 
 
-def summary(results: list[dict[str, Any]], draws: int = 1000) -> dict[str, Any]:
+def _summary(results: list[dict[str, Any]], draws: int = 1000) -> dict[str, Any]:
     good = [r for r in results if "why" not in r]
     out: dict[str, Any] = {"recordings_read": len(results), "clock_measured": len(good),
                            "not_measurable": dict(Counter(r["why"] for r in results if "why" in r))}
@@ -186,10 +206,52 @@ def summary(results: list[dict[str, Any]], draws: int = 1000) -> dict[str, Any]:
                 q = np.percentile(s[pick, 0].sum(1)[den > 0] / den[den > 0], [2.5, 97.5])
                 entry["interval_95"] = [round(float(v), 2) for v in q]
         out[kind] = entry
+    total: dict[str, dict[str, np.ndarray]] = {}
+    for r in good:
+        for band, d in r["impact"].items():
+            for name, c in d.items():
+                total.setdefault(band, {})[name] = total.get(band, {}).get(name, np.zeros(len(c), int)) + np.array(c)
+    everything = sum(r["boxes"] for r in good)
+    out["moving_share_of_boxes"] = round(sum(r["moving"] for r in good) / everything, 3) if everything else None
+    order = ["all", *(f"{lo}-{hi} m/s" for lo, hi in pairwise(SPEEDS)), *(f"{lo}-{hi} m" for lo, hi in pairwise(RANGES))]
+    out["impact"] = {band: {name: {"boxes": int(c[0]), **{f"above_{m}_m": round(float(c[k + 1] / c[0]), 3) for k, m in enumerate(LIMITS_M)}}
+                            for name, c in total[band].items()} for band in order if band in total}
+    return out
+
+
+def summary(results: list[dict[str, Any]]) -> dict[str, Any]:
+    """One block per kind of label: automatic labels come from a model that saw the shifted points, manual ones do not."""
+    kinds = sorted({r.get("labels", "manual") for r in results}, key=lambda k: (k != "manual", k))
+    return {k: _summary([r for r in results if r.get("labels", "manual") == k]) for k in kinds}
+
+
+def lines(s: dict[str, Any]) -> list[str]:
+    """The summary as a small table for the log."""
+    out: list[str] = []
+    for kind, b in s.items():
+        out.append(f"{kind} labels: clock measured in {b['clock_measured']} of {b['recordings_read']} recordings")
+        out += [f"  not measurable: {n} x {why}" for why, n in b["not_measurable"].items()]
+        if not b["clock_measured"]:
+            continue
+        out.append(f"  scan start jumps by {b['start_jump_ms_median']} ms from frame to frame (median); one turn {b['turn_ms_median']} ms")
+        for name in ("points", "labels"):
+            e = b[name]
+            if "factor" in e:
+                out.append(f"  {name} follow the firing time: {e['factor']} (0 = not at all, 1 = fully; 95% interval {e.get('interval_95', 'needs 10 recordings')})")
+        if b["impact"]:
+            out.append(f"  moving objects: {100 * b['moving_share_of_boxes']:.0f}% of all labelled boxes")
+            out.append(f"  {'band':<12}{'boxes':>9}   offset above 0.5 / 1 / 2 m    change between frames above 0.5 / 1 / 2 m")
+        for band, d in b["impact"].items():
+            cells = ["   ".join(f"{100 * d[n][f'above_{m}_m']:>3.0f}%" for m in LIMITS_M[1:]) if n in d else "not known" for n in ("offset", "change")]
+            out.append(f"  {band:<12}{d.get('offset', d.get('change'))['boxes']:>9}   {cells[0]:<28}  {cells[1]}")
     return out
 
 
 def verdict(s: dict[str, Any]) -> str:
+    return " | ".join(f"{kind} labels: {_verdict(block)}" for kind, block in s.items()) or "NOTHING READ"
+
+
+def _verdict(s: dict[str, Any]) -> str:
     p, lab = s.get("points", {}), s.get("labels", {})
     if "interval_95" not in p or "interval_95" not in lab:
         return f"TOO FEW: clock measured in {s['clock_measured']} of {s['recordings_read']} recordings; at least 10 with moving labelled objects are needed."
@@ -200,47 +262,3 @@ def verdict(s: dict[str, Any]) -> str:
     if p["interval_95"][1] < 0.5 and lab["interval_95"][1] < 0.5:
         return "NO TIME ERROR IN THE POINTS: moving objects are already corrected."
     return "NOT CLEAR: the intervals do not separate the cases; use more recordings."
-
-
-def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--data", required=True, help="dataset root (the folder that holds the dataset, as for the scene facts)")
-    ap.add_argument("--split", default="train", choices=["train", "val"], help="never test: this check may lead to design choices")
-    ap.add_argument("--labels", default="manual", choices=["manual", "auto", "all"])
-    ap.add_argument("--max-recordings", type=int, default=50)
-    ap.add_argument("--dataset-name", default="")
-    ap.add_argument("--lake-dir", default="")
-    ap.add_argument("--path-map", default="")
-    ap.add_argument("--out", required=True)
-    a = ap.parse_args(argv)
-    for src in ("sensor_state", "sensor_state_loomy"):
-        sys.path.insert(0, str(ROOT / "modules" / src / "src"))
-    from sensor_state.core.spec import LinkConfig
-    from sensor_state_loomy.reader import LoomyReader
-
-    reader = LoomyReader(a.data, a.split, LinkConfig(), dataset_name=a.dataset_name, lake_dir=a.lake_dir, path_map=a.path_map)
-    keys = [r.recording_key for r in reader.recordings() if a.labels == "all" or r.label_kind == a.labels]
-    if not keys:
-        print(f"No recordings with {a.labels} labels in split {a.split}. Try --labels all.")
-        return 2
-    if len(keys) > a.max_recordings:  # spread over the whole list instead of the first ones
-        keys = [keys[i] for i in np.linspace(0, len(keys) - 1, a.max_recordings).astype(int)]
-    results: list[dict[str, Any]] = []
-    failed: Counter[str] = Counter()
-    for n, key in enumerate(keys, 1):
-        try:
-            results.append(measure(reader, key))
-        except (OSError, ValueError, KeyError) as e:
-            failed[type(e).__name__] += 1
-        print(f"{n} of {len(keys)} recordings read, clock measured in {sum('why' not in r for r in results)}", flush=True)
-    s = summary(results)
-    s["failed_to_read"] = dict(failed)
-    s["verdict"] = verdict(s)
-    detail = [{k: v for k, v in r.items() if k != "sums"} for r in results]
-    Path(a.out).write_text(json.dumps({"summary": s, "recordings": detail}, indent=1), encoding="utf-8")
-    print(json.dumps(s, indent=1))
-    return 0 if results else 2
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

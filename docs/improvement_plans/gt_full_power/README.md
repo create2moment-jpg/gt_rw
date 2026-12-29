@@ -13,7 +13,7 @@ Status 2026-12-29: **designed and reviewed, nothing trained, no gain measured.**
 ## Prompts, in this order
 | # | Prompt | Needs | Decides |
 |---|---|---|---|
-| 1 | [FP-03 lidar clock](prompts/FP-03_lidar_clock.md) | data only; **tool is finished** | whether wrong point times are a lever, also for today's model |
+| 1 | [FP-03 lidar clock](prompts/FP-03_lidar_clock.md) | data only; **finished, also in Run Control** ([dataset checks](../../dataset_checks/README.md)) | whether wrong point times are a lever, also for today's model |
 | 2 | [FP-01 facts](prompts/FP-01_facts.md) P1, P2 | data; source tables for P2 | test separation, checkpoint, rebuild |
 | 3 | [FP-04 pose and counts](prompts/FP-04_pose_and_counts.md) | FP-03 done | the far-range ruler |
 | 4 | [FP-05 label team](prompts/FP-05_label_team.md) | owner sends it | the human limit |
