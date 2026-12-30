@@ -73,6 +73,7 @@ function enlarge(box) {
   if (box.closest('dialog')) return;
   const place = document.createComment('table');
   const back = /** @type {HTMLElement | null} */ (document.activeElement);
+  const host = box.closest('.docs') || document.body;          // keeps the colours of the reading theme
   const dialog = /** @type {HTMLDialogElement} */ (h('dialog', { class: 'diagram-large docs-large', 'aria-label': 'Table' },
     h('div', { class: 'diagram-tools' }, h('span', { class: 'grow' }), h('button', { type: 'button', class: 'btn btn-sm', onclick: () => dialog.close() }, 'Close'))));
   const restore = () => { if (place.isConnected) place.replaceWith(box); dialog.remove(); back?.focus?.({ preventScroll: true }); };
@@ -80,7 +81,7 @@ function enlarge(box) {
   dialog.addEventListener('close', restore, { once: true });
   box.replaceWith(place);
   dialog.append(h('div', { class: 'docs-page' }, box));
-  document.body.append(dialog);
+  host.append(dialog);
   dialog.showModal();
 }
 

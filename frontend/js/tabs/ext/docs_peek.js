@@ -59,8 +59,9 @@ export function peek(root, read, here) {
       }
       if (mine.signal.aborted || !a.isConnected) return;
       const x = excerpt(text, anchor);
-      card = h('div', { class: 'docs-peek docs-page', role: 'tooltip', id: 'docs-peek' }, h('b', null, x.title || path), x.body, h('small', null, x.missing ? `This section is not there any more: ${path}` : path));
-      document.body.append(card);
+      card = h('div', { class: 'docs-peek docs-page', role: 'tooltip', id: 'docs-peek', popover: 'manual' }, h('b', null, x.title || path), x.body, h('small', null, x.missing ? `This section is not there any more: ${path}` : path));
+      (root.closest('.docs') || document.body).append(card);
+      /** @type {any} */ (card).showPopover();            // top layer: not cut off, and placed against the window
       a.setAttribute('aria-describedby', 'docs-peek');
       const r = a.getBoundingClientRect(), w = card.offsetWidth, tall = card.offsetHeight;
       card.style.left = `${Math.max(12, Math.min(r.left, innerWidth - w - 12))}px`;

@@ -22,10 +22,16 @@ function load() {
   return library;
 }
 
-/** The theme of the workbench as the library wants it. */
-function theme() {
-  const css = getComputedStyle(document.documentElement);
-  const dark = document.documentElement.dataset.theme !== 'light';
+/** Is this part of the page dark? A part may have a theme of its own (Docs tab). @param {Element} el */
+export function isDark(el) {
+  const own = el.isConnected ? getComputedStyle(el).colorScheme : '';
+  return /dark/.test(own) || (!/light/.test(own) && document.documentElement.dataset.theme !== 'light');
+}
+
+/** The colours at this place of the page as the library wants them. @param {Element} at */
+function theme(at) {
+  const css = getComputedStyle(at.isConnected ? at : document.documentElement);
+  const dark = isDark(at);
   /** The library stops at an empty colour, so a page without our tokens gets a default. @type {Record<string, string>} */
   const missing = { '--text': dark ? '#f5f5f7' : '#1d1d1f', '--accent': '#0a84ff', '--bg': dark ? '#1c1c1e' : '#f5f5f7', '--warn': '#c77c00', '--font-ui': 'sans-serif' };
   const v = (/** @type {string} */ name) => css.getPropertyValue(name).trim() || missing[name];
@@ -45,11 +51,11 @@ function theme() {
   };
 }
 
-/** Mermaid text -> SVG. Rejects with the reason when the text is not a valid diagram. @param {string} text @returns {Promise<SVGSVGElement>} */
-export function drawDiagram(text) {
+/** Mermaid text -> SVG. Rejects with the reason when the text is not a valid diagram. @param {string} text @param {Element} [at] where it will stand: its colours @returns {Promise<SVGSVGElement>} */
+export function drawDiagram(text, at = document.documentElement) {
   const run = async () => {
     const m = await load();
-    m.initialize(theme());
+    m.initialize(theme(at));
     const id = `diagram-${++count}`;
     try {
       const { svg } = await m.render(id, text);
@@ -73,12 +79,12 @@ export function turned(text) {
 }
 
 /** Draws for a given width: a flowchart that would become too small to read is laid out in the other direction when that fits better.
- * @param {string} text @param {number} width @returns {Promise<SVGSVGElement>} */
-export async function drawToFit(text, width) {
-  const svg = await drawDiagram(text);
+ * @param {string} text @param {number} width @param {Element} [at] @returns {Promise<SVGSVGElement>} */
+export async function drawToFit(text, width, at) {
+  const svg = await drawDiagram(text, at);
   const w = svg.viewBox.baseVal.width;
   const other = width > 0 && w * READABLE > width ? turned(text) : '';
-  const alt = other ? await drawDiagram(other).catch(() => null) : null;
+  const alt = other ? await drawDiagram(other, at).catch(() => null) : null;
   const best = alt && alt.viewBox.baseVal.width < w * 0.8 ? alt : svg;
   const box = best.viewBox.baseVal;
   const scale = Math.min(1, Math.max(READABLE, (globalThis.innerHeight * TALL) / box.height));
@@ -88,8 +94,8 @@ export async function drawToFit(text, width) {
 }
 
 /** A diagram or picture over the whole window: buttons, Ctrl + wheel or + / - zoom, drag moves, Esc closes.
- * @param {SVGSVGElement | HTMLImageElement} node @param {{label?: string, tools?: Node[]}} [o] what it is, and more buttons */
-export function openLarge(node, { label = 'Diagram', tools = [] } = {}) {
+ * @param {SVGSVGElement | HTMLImageElement} node @param {{label?: string, tools?: Node[], host?: Element}} [o] what it is, more buttons, and the part of the page whose colours it takes */
+export function openLarge(node, { label = 'Diagram', tools = [], host = document.body } = {}) {
   const back = /** @type {HTMLElement | null} */ (document.activeElement);
   const copy = /** @type {SVGSVGElement | HTMLImageElement} */ (node.cloneNode(true));
   const box = node instanceof HTMLImageElement ? { width: node.naturalWidth, height: node.naturalHeight } : node.viewBox.baseVal;
@@ -125,7 +131,7 @@ export function openLarge(node, { label = 'Diagram', tools = [] } = {}) {
     if (e.key === '+' || e.key === '=') zoom(scale * ZOOM.step); else if (e.key === '-') zoom(scale / ZOOM.step); else if (e.key === '0') fit();
   });
   dialog.addEventListener('close', () => { dialog.remove(); back?.focus?.({ preventScroll: true }); });
-  document.body.append(dialog);
+  host.append(dialog);
   dialog.showModal();
   fit();
   stage.focus();
@@ -134,27 +140,33 @@ export function openLarge(node, { label = 'Diagram', tools = [] } = {}) {
 
 /**
  * A diagram in a document: drawn when `draw` is called, its source one click away. When it cannot be drawn, the source shows with the reason.
- * @param {string} text @param {(text: string) => void} copy @param {string} [name] the section it belongs to @returns {{el: HTMLElement, draw: () => Promise<void>}}
+ * @param {string} text @param {(text: string) => void} copy @param {string} [name] the section it belongs to
+ * @param {Element} [host] of the large view @returns {{el: HTMLElement, draw: () => Promise<void>}}
  */
-export function diagramCard(text, copy, name = '') {
+export function diagramCard(text, copy, name = '', host = undefined) {
   const view = h('div', { class: 'diagram-view' }, h('div', { class: 'diagram-wait', role: 'status' }, 'Drawing the diagram…'));
   const source = h('pre', { tabindex: '0', hidden: true }, h('code', null, text));
   const title = h('span', null, name || 'Diagram');
   /** @type {SVGSVGElement | null} */ let svg = null;
-  const large = h('button', { type: 'button', class: 'btn btn-sm', disabled: true, onclick: () => { if (svg) openLarge(svg); } }, 'Enlarge');
+  let turn = 0;
+  const large = h('button', { type: 'button', class: 'btn btn-sm', disabled: true, onclick: () => { if (svg) openLarge(svg, { host }); } }, 'Enlarge');
   const toggle = h('button', { type: 'button', class: 'btn btn-sm', 'aria-pressed': 'false', onclick: () => show(source.hidden) }, 'Source');
   /** @param {boolean} on */
   function show(on) { source.hidden = !on; view.hidden = on; toggle.setAttribute('aria-pressed', String(on)); }
   const el = h('figure', { class: 'docs-diagram' }, h('div', { class: 'docs-code-bar' }, title, h('span', { class: 'grow' }), large, toggle,
     h('button', { type: 'button', class: 'btn btn-sm', onclick: () => copy(text) }, 'Copy')), view, source);
   return { el, draw: async () => {
+    const mine = ++turn;
     try {
-      svg = await drawToFit(text, el.clientWidth - 40);
+      const drawn = await drawToFit(text, el.clientWidth - 40, el);
+      if (mine !== turn) return;                // a newer drawing is on its way
+      svg = drawn;
       svg.setAttribute('role', 'img');
       if (!svg.hasAttribute('aria-labelledby')) svg.setAttribute('aria-label', 'Diagram; its text is under Source');
       clear(view).append(svg);
       large.removeAttribute('disabled');
     } catch (e) {
+      if (mine !== turn) return;
       title.textContent = `Diagram, shown as source: ${String(/** @type {any} */ (e)?.message || e).split('\n')[0]}`;
       show(true);
       toggle.hidden = true;

@@ -1,10 +1,10 @@
 // @ts-check
 /**
  * Pictures of the documents (svg, png) as numbered figures with a caption and the large view. A picture is shown as an <img> from memory:
- * there an SVG cannot run scripts or load anything. Our own figures (tools/docs_figures) follow the theme of the workbench.
+ * there an SVG cannot run scripts or load anything. Our own figures (tools/docs_figures) follow the theme of the page.
  */
 import { h, clear } from '../../core/util.js';
-import { openLarge } from '../../components/diagram.js';
+import { isDark, openLarge } from '../../components/diagram.js';
 
 const TYPES = /** @type {Record<string, string>} */ ({ svg: 'image/svg+xml', png: 'image/png' });
 const PNG_SCALE = 2;
@@ -17,8 +17,6 @@ export function pictureBlob(got, theme) {
   if (got.type === 'svg') bytes = new TextDecoder().decode(bytes).replace(/<svg\b(?![^>]*\sdata-theme=)/, `<svg data-theme="${theme}"`);
   return new Blob([bytes], { type });
 }
-
-const themeNow = () => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
 
 /** @param {HTMLImageElement} img @param {string} name */
 function savePng(img, name) {
@@ -41,7 +39,7 @@ export function figureCard(path, alt, caption, number, load) {
   const name = (path.split('/').pop() || 'figure').replace(/\.\w+$/, '');
   const img = /** @type {HTMLImageElement} */ (h('img', { alt }));
   const open = h('button', { type: 'button', class: 'docs-figure-open', 'aria-label': `Enlarge figure ${number}: ${alt}`, title: 'Enlarge', disabled: true, onclick: () => {
-    openLarge(img, { label: `Figure ${number}`, tools: [h('button', { type: 'button', class: 'btn btn-sm', onclick: () => savePng(img, name) }, 'Save as PNG')] });
+    openLarge(img, { label: `Figure ${number}`, host: el.closest('.docs') || undefined, tools: [h('button', { type: 'button', class: 'btn btn-sm', onclick: () => savePng(img, name) }, 'Save as PNG')] });
   } }, img);
   const el = h('figure', { class: 'docs-figure' }, open, h('figcaption', null, h('b', null, `Figure ${number}`), ' ', caption.length ? caption : alt));
   /** @type {Promise<{type: string, data: string}> | null} */ let got = null;
@@ -52,7 +50,7 @@ export function figureCard(path, alt, caption, number, load) {
       const mine = ++turn;
       try {
         got ??= load(path);
-        const next = URL.createObjectURL(pictureBlob(await got, themeNow()));
+        const next = URL.createObjectURL(pictureBlob(await got, isDark(el) ? 'dark' : 'light'));
         if (freed || mine !== turn) { URL.revokeObjectURL(next); return; }
         const old = url;
         url = next;

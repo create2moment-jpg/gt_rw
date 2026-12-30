@@ -11,6 +11,19 @@ export async function register(base) {
   const html = (/** @type {string} */ md, /** @type {any} */ o = {}) => { const d = document.createElement('div'); d.append(...M.renderMarkdown(md, o).nodes); return d; };
   const out = (/** @type {string} */ md) => html(md).innerHTML;
 
+  const KEYS = ['gtwb.docs.reading.1', 'gtwb.docs.reading.2', 'gtwb.docs.wide', 'gtwb.docs.recent.1'];
+  /** Runs with nothing kept in this browser and puts back what was there. @param {() => Promise<void>} run */
+  const kept = async (run) => {
+    const was = KEYS.map((k) => localStorage.getItem(k));
+    for (const k of KEYS) localStorage.removeItem(k);
+    try { await run(); } finally { KEYS.forEach((k, i) => { const v = was[i]; if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); }); }
+  };
+  /** Contrast of two "#rrggbb" colours (WCAG). @param {string} a @param {string} b */
+  const contrast = (a, b) => {
+    const [x, y] = [a, b].map((c) => { const [r, g, l] = [1, 3, 5].map((i) => { const v = parseInt(c.trim().slice(i, i + 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * l; });
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+  };
+
   describe('markdown.inline', () => {
     it('emphasis, code and escapes', () => {
       expect(out('a **b `x*y`** *c* _d_ ~~e~~')).toBe('<p>a <strong>b <code>x*y</code></strong> <em>c</em> <em>d</em> <del>e</del></p>');
@@ -89,25 +102,70 @@ export async function register(base) {
       expect((await F.pictureBlob({ type: 'svg', data: btoa(svg) }, 'light').text()).startsWith('<svg data-theme="light" xmlns')).toBe(true);
       expect(() => F.pictureBlob({ type: 'html', data: '' }, 'light')).toThrow();
     });
-    it('page width and text size: odd values fall back, the right end is the whole width', async () => {
+    it('reading choice: odd values fall back, the choice of an older version is taken over', async () => {
       const P = await import(base + 'js/tabs/ext/docs_reading.js');
-      expect(P.readChoice('{"width":900,"size":18}')).toEqual({ width: 900, size: 18 });
-      for (const odd of [null, 'x', '{"width":5,"size":"big"}', '7']) expect(P.readChoice(odd)).toEqual({ width: P.WIDTH.max, size: 15.5 });
-      const kept = localStorage.getItem('gtwb.docs.reading.1');
+      const normal = { width: 1200, size: 16, face: 'sans', theme: 'auto', index: true, outline: true };
+      for (const odd of [null, 'x', '7', '{"width":5,"size":"big","face":"toString","theme":3,"index":"no"}']) expect(P.readChoice(odd)).toEqual(normal);
+      expect(P.readChoice('{"width":0,"size":18,"face":"serif","theme":"paper","index":false}')).toEqual({ width: 0, size: 18, face: 'serif', theme: 'paper', index: false, outline: true });
+      expect(P.readChoice(null, { reading: '{"width":2400,"size":17}', wide: '1' })).toEqual({ ...normal, width: 0, size: 17, index: false, outline: false });
+      expect(P.readChoice(null, { reading: '{"width":900,"size":15}' })).toEqual({ ...normal, width: 900, size: 15 });
+    });
+    it('width, text, theme and lists change the tab, are remembered, and leave the workbench alone', async () => kept(async () => {
+      const P = await import(base + 'js/tabs/ext/docs_reading.js');
+      const { injectDocsStyles } = await import(base + 'js/tabs/ext/docs_style.js');
+      injectDocsStyles();
       const frame = document.createElement('div');
+      frame.className = 'docs';
+      frame.style.width = '1400px';                // the lists stand beside the page
       document.body.append(frame);
+      let recoloured = 0, held = 0;
+      const r = P.readingControls(frame, { around: (/** @type {() => void} */ f) => { held++; f(); }, recolour: () => { recoloured++; } });
+      frame.append(...r.controls);
       try {
-        localStorage.removeItem('gtwb.docs.reading.1');
-        P.readingPanel(frame, () => {});
-        const [width, size] = frame.querySelectorAll('input');
+        const theme = document.documentElement.dataset.theme;
+        const width = frame.querySelector('.docs-width input');
         width.value = '1000'; width.dispatchEvent(new Event('input'));
-        size.value = '17'; size.dispatchEvent(new Event('input'));
         expect(frame.style.getPropertyValue('--docs-width')).toBe('1000px');
-        expect(P.readChoice(localStorage.getItem('gtwb.docs.reading.1'))).toEqual({ width: 1000, size: 17 });
-        frame.querySelector('button').click();
-        expect(frame.style.getPropertyValue('--docs-width')).toBe('');
-        expect(frame.style.getPropertyValue('--docs-size')).toBe('15.5px');
-      } finally { frame.remove(); if (kept === null) localStorage.removeItem('gtwb.docs.reading.1'); else localStorage.setItem('gtwb.docs.reading.1', kept); }
+        /** @type {HTMLElement} */ ([...frame.querySelectorAll('.btn')].find((b) => b.textContent === 'Full')).click();
+        expect(frame.style.getPropertyValue('--docs-width')).toBe('none');
+        frame.querySelector('[data-key="serif"]').click();
+        expect(frame.dataset.face).toBe('serif');
+        for (const [key, scheme] of [['paper', 'light'], ['night', 'dark'], ['white', 'light'], ['grey', 'dark']]) {
+          /** @type {HTMLElement} */ (frame.querySelector(`[data-key="${key}"]`)).click();
+          const css = getComputedStyle(frame);
+          expect(css.colorScheme).toBe(scheme);
+          for (const name of ['--text', '--text-dim', '--accent', '--ok', '--warn', '--err']) expect(contrast(css.getPropertyValue(name), css.getPropertyValue('--bg')) >= 4.5).toBe(true);
+        }
+        expect(recoloured).toBe(4);
+        expect(held).toBe(7);
+        expect(document.documentElement.dataset.theme).toBe(theme);
+        expect(r.outline.hasAttribute('disabled')).toBe(true);
+        r.page(true);
+        expect(r.outline.hasAttribute('disabled')).toBe(false);
+        r.index.click();
+        expect(frame.classList.contains('no-index')).toBe(true);
+        expect(P.readChoice(localStorage.getItem('gtwb.docs.reading.2'))).toEqual({ width: 0, size: 16, face: 'serif', theme: 'grey', index: false, outline: true });
+      } finally { r.close(); frame.remove(); }
+    }));
+    it('a diagram and a picture take the colours of the place they stand in', async () => {
+      const D = await import(base + 'js/components/diagram.js');
+      const el = document.createElement('div');
+      document.body.append(el);
+      try {
+        el.style.colorScheme = 'light';
+        expect(D.isDark(el)).toBe(false);
+        el.style.colorScheme = 'dark';
+        expect(D.isDark(el)).toBe(true);
+      } finally { el.remove(); }
+      expect(D.isDark(document.createElement('i'))).toBe(document.documentElement.dataset.theme !== 'light');
+    });
+    it('colouring code never changes its text', async () => {
+      const { colourCode } = await import(base + 'js/tabs/ext/docs_code.js');
+      const draw = (/** @type {string} */ text, /** @type {string} */ lang) => { const el = document.createElement('code'); el.append(...colourCode(text, lang)); return el; };
+      for (const [lang, text] of [['python', 'def f(x):  # say "hi"\n  return "a # b" + 3.5\n"""open'], ['sh', 'RUN=1 ./x.sh --all "$HOME" # go\necho \'a'], ['yaml', 'a: 1 # x\n- b.c: "t"'], ['json', '{"u": "http://x", "n": null}'], ['js', 'const a = `x`; // y'], ['sql', 'SELECT a FROM t -- c'], ['odd', '<b>']]) expect(draw(text, lang).textContent).toBe(text);
+      const py = draw('x = "a # b"  # note', 'python');
+      expect(py.querySelector('.code-string').textContent).toBe('"a # b"');
+      expect(py.querySelector('.code-comment').textContent).toBe('# note');
     });
   });
 
@@ -244,15 +302,46 @@ export async function register(base) {
   });
 
   describe('docs.position', () => {
-    it('folders above a page and the pages beside it', () => {
-      expect(L.crumbs('docs/ground_truth/a.md')).toEqual(['Docs', 'Ground truth']);
-      expect(L.crumbs('README.md')).toEqual(['Workspace']);
-      const t = L.tree(['d/README.md', 'd/a.md', 'd/b.md', 'x.md'].map((path) => ({ path, title: path, modified: 0 })));
-      const at = (/** @type {string} */ p) => { const n = L.neighbours(t, p); return [n.before?.path || null, n.after?.path || null]; };
-      expect(at('d/a.md')).toEqual(['d/README.md', 'd/b.md']);
-      expect(at('d/README.md')).toEqual([null, 'd/a.md']);
-      expect(at('x.md')).toEqual([null, null]);
-      expect(at('no/such.md')).toEqual([null, null]);
+    const docsOf = (/** @type {string[]} */ paths) => paths.map((path) => ({ path, title: path, modified: 0 }));
+    it('every document stands on one shelf; the longest rule wins, "_" and the rest are working notes', () => {
+      const on = (/** @type {string} */ p) => [L.shelfOf(p).title, ...L.shelfOf(p).groups].join('/');
+      expect(on('docs/ground_truth/01_a.md')).toBe('How the GT model works');
+      expect(on('docs/ground_truth/deep_dives/x.md')).toBe('How the GT model works/deep_dives');
+      expect(on('docs/design_study/encoders/x.md')).toBe('How the GT model works/design_study/encoders');
+      expect(on('docs/design_study/1v5r/x.md')).toBe('Online model (1v5r)/1v5r');
+      expect(on('docs/improvement_plans/configs/1v5r_release/x.md')).toBe('Online model (1v5r)/1v5r_release');
+      expect(on('docs/research/ROADMAP.md')).toBe('Improve the GT model');
+      expect(on('features/remote_access.md')).toBe('Run on the machine');
+      expect(on('docs/ground_truth/00_PLAN.md')).toBe('Working notes/ground_truth');
+      expect(on('docs/improvement_plans/_template/x.md')).toBe('Working notes/improvement_plans/_template');
+      expect(on('something/new.md')).toBe('Working notes/something');
+      const paths = ['README.md', 'docs/a.md', 'docs/ground_truth/02_b.md', 'docs/ground_truth/README.md', 'docs/sensors/c.md', 'worklog/d.md'];
+      const all = L.shelves(docsOf(paths));
+      expect(all.flatMap(L.flat).map((/** @type {any} */ d) => d.path).sort()).toEqual([...paths].sort());
+      expect(all[0].docs[0].path).toBe('docs/ground_truth/README.md');
+    });
+    it('where a page stands and the pages beside it, across the groups of a shelf', () => {
+      expect(L.crumbs('docs/ground_truth/deep_dives/x.md')).toEqual(['How the GT model works', 'Deep dives']);
+      const all = L.shelves(docsOf(['docs/ground_truth/01_a.md', 'docs/ground_truth/02_b.md', 'docs/sensors/c.md', 'worklog/d.md']));
+      const near = (/** @type {string} */ p) => { const { before, after } = L.neighbours(all, p); return [before?.path, after?.path]; };
+      expect(near('docs/ground_truth/02_b.md')).toEqual(['docs/ground_truth/01_a.md', 'docs/sensors/c.md']);
+      expect(near('docs/sensors/c.md')).toEqual(['docs/ground_truth/02_b.md', undefined]);
+      expect(near('nowhere.md')).toEqual([undefined, undefined]);
+    });
+    it('a file name leads to its page only when it can mean one page', () => {
+      const known = new Set(['docs/gt/01_a.md', 'docs/gt/02_b.md', 'docs/on/01_a.md', 'docs/on/only.md', 'README.md', 'docs/on/README.md']);
+      const to = (/** @type {string} */ s) => L.namedDoc('docs/gt/02_b.md', s, known);
+      expect([to('01_a.md'), to('docs/on/01_a.md'), to('only.md')]).toEqual(['docs/gt/01_a.md', 'docs/on/01_a.md', 'docs/on/only.md']);
+      expect([to('02_b.md'), to('nothing.md'), to('on/none.md'), to('model.py'), to('a b.md')]).toEqual(['', '', '', '', '']);
+      expect(L.namedDoc('features/x.md', '01_a.md', known)).toBe('');
+    });
+    it('opening line, section numbers and page numbers', () => {
+      expect(L.isOpening('A temporal, multimodal detector that is used to generate labels offline.')).toBe(true);
+      for (const s of ['Too short.', 'Status: plan, written after the discovery phase and not yet reviewed by anyone.', 'Applies to (all models): every configuration that is listed in the table below here.', 'Updated 2026-12-30 after the first run over the whole dataset of the year.']) expect(L.isOpening(s)).toBe(false);
+      expect(L.needsNumbers(['One', 'Two', 'Three'])).toBe(true);
+      for (const t of [['One', 'Two'], ['1. One', 'Two', 'Three'], ['A', 'DC-5 Crowded', 'B'], ['Step 1', 'Step 2', 'Step 3']]) expect(L.needsNumbers(t)).toBe(false);
+      expect(L.entryOf({ path: 'docs/x/01_a.md', title: '01 Architecture overview', modified: 0 })).toEqual({ no: '01', text: 'Architecture overview' });
+      expect(L.entryOf({ path: 'docs/x/11_findings.md', title: 'Findings register', modified: 0 })).toEqual({ no: '11', text: 'Findings register' });
     });
   });
 
@@ -297,15 +386,10 @@ export async function register(base) {
         ['doc docs/a.md#s', 'doc docs/x/b c.md', 'doc docs/x/README.md#top', 'doc docs/x/README.md', 'doc README.md', 'doc docs/a.md']);
       expect([to('https://e.org'), to('../../run.py'), to('../../../out.md'), to('javascript:x'), to('//e.org')].map((x) => x.split(' ')[0])).toEqual(['web', 'file', 'file', 'file', 'file']);
     });
-    it('the tree puts the README of a folder first', () => {
-      const t = L.tree(['docs/a.md', 'docs/README.md', 'docs/x/b.md'].map((path) => ({ path, title: path, modified: 0 })));
-      expect(t.folders[0].docs.map((/** @type {any} */ d) => d.path)).toEqual(['docs/README.md', 'docs/a.md']);
-      expect(t.folders[0].folders[0].path).toBe('docs/x');
-    });
   });
 
   describe('docs.tab', () => {
-    it('a page of the URL waits for the list, so its links work; Back returns to the page before', async () => {
+    it('a page of the URL waits for the list, so its links work; Back returns to the page before', async () => kept(async () => {
       const T = await import(base + 'js/tabs/ext/docs.js');
       const store = S.createStore();
       store.set({ tab: 'docs', doc: 'docs/a.md' });
@@ -318,6 +402,7 @@ export async function register(base) {
         return { path: q.path, title: q.path, modified: 0, text: text[q.path] };
       } };
       const root = document.createElement('div'), ts = {};
+      root.style.width = '1400px';                 // the lists stand beside the page
       document.body.append(root);
       const tick = () => new Promise((r) => setTimeout(r, 10));
       const tab = T.mount(root, { store, client, tabState: () => ts });
@@ -339,8 +424,19 @@ export async function register(base) {
         expect(root.querySelector('h1').textContent).toBe('A');
         store.set({ doc: '' });
         expect(root.querySelector('h1').textContent).toBe('Documents');
+        store.set({ doc: 'docs/a.md' });
+        await tick();
+        const press = (/** @type {string} */ key, /** @type {any} */ more = {}) => { const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }); let out = false; const seen = () => { out = true; }; window.addEventListener('keydown', seen); (more.at || document.body).dispatchEvent(e); window.removeEventListener('keydown', seen); return out; };
+        const frame = root.querySelector('.docs');
+        expect(press('[')).toBe(false);                             // the decoder layer of the workbench stays as it is
+        expect(frame.classList.contains('no-index')).toBe(true);
+        press('/');
+        expect(frame.classList.contains('no-index')).toBe(false);
+        expect(press('[', { at: root.querySelector('input[type="search"]') })).toBe(true);
+        expect(press('ArrowRight', { at: root.querySelector('.docs-width input') })).toBe(false);
+        expect(press('t')).toBe(true);
       } finally { tab.unmount(); root.remove(); }
-    });
+    }));
   });
 
   describe('docs.url', () => {

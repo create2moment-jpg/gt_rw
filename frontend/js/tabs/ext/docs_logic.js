@@ -56,23 +56,60 @@ export function resolveLink(from, href, known) {
   return hit ? { kind: 'doc', target: anchor ? `${hit}#${anchor}` : hit } : { kind: 'file', target: full };
 }
 
-/** Folders first level by level, README before the other pages of a folder. @param {Doc[]} docs @returns {Folder} */
-export function tree(docs) {
-  /** @type {Folder} */ const root = { name: '', path: '', docs: [], folders: [] };
+/** What has no shelf, and everything whose name starts with "_". Closed in the index. */
+export const NOTES = 'Working notes';
+
+/**
+ * The index by subject. A rule is the beginning of a path; the longest one wins, so a part of a folder can stand on another shelf.
+ * Pages of the first rule stand directly on the shelf, other folders become a group of it.
+ */
+export const SHELVES = [
+  { title: 'Improve the GT model', rules: ['docs/improvement_plans/', 'docs/research/ROADMAP.md'] },
+  { title: 'How the GT model works', rules: ['docs/ground_truth/', 'docs/design_study/', 'docs/sensors/', 'docs/research/loss_'] },
+  { title: 'Checks on data and results', rules: ['docs/dataset_checks/', 'scenario_study/', 'docs/research/evaluation_'] },
+  { title: 'Online model (1v5r)', rules: ['docs/online_1v5r/', 'docs/model_improvement/', 'docs/design_study/1v5r/', 'docs/improvement_plans/configs/1v5r_release/', 'docs/improvement_plans/literature/1v5r_'] },
+  { title: 'Use the workbench', rules: ['features/', 'README.md'] },
+  { title: 'Run on the machine', rules: ['docs/runbooks/', 'commands/', 'features/remote_access.md', 'features/hardware_profiles.md', 'features/resource_management.md'] },
+  { title: 'How the tool is built', rules: ['docs/architecture/', 'docs/decisions/', 'modules/', 'integration_package/', 'docs/runbooks/WRITE_', 'docs/runbooks/AGENTS_', 'docs/KNOWLEDGE_INDEX.md', 'AGENTS.md', 'PROJECT_RULES.md'] },
+  { title: NOTES, rules: ['', 'docs/ground_truth/00_', 'docs/ground_truth/PHASE1_', 'docs/online_1v5r/00_', 'docs/improvement_plans/brainstorms/', 'docs/improvement_plans/gt_full_power/BRIEF', 'docs/improvement_plans/gt_full_power/REVIEW',
+    'docs/improvement_plans/gt_full_power/studies/', 'integration_package/changesets/'] },
+];
+
+/** The shelf of a document and its groups there. @param {string} path @returns {{title: string, groups: string[]}} */
+export function shelfOf(path) {
+  const own = path.split('/').some((x) => x.startsWith('_'));
+  let best = { title: NOTES, rule: '', first: true };
+  if (!own) for (const s of SHELVES) s.rules.forEach((rule, i) => { if (path.startsWith(rule) && rule.length > best.rule.length) best = { title: s.title, rule, first: i === 0 }; });
+  const dirs = path.split('/').slice(0, -1);
+  if (best.title === NOTES) return { title: NOTES, groups: dirs[0] === 'docs' && dirs.length > 1 ? dirs.slice(1) : dirs };
+  const base = best.rule.split('/').slice(0, -1);                       // the folder of the rule
+  const inside = dirs.slice(base.length);
+  return { title: best.title, groups: best.first || !best.rule.endsWith('/') ? inside : [base[base.length - 1], ...inside] };
+}
+
+/** @param {Doc} d */
+const isReadme = (d) => /(^|\/)README\.md$/i.test(d.path);
+
+/** One folder tree for every shelf that has documents, README before the other pages of a folder. `path` of a folder names it uniquely. @param {Doc[]} docs @returns {Folder[]} */
+export function shelves(docs) {
+  /** @type {Folder[]} */ const all = SHELVES.map((s) => ({ name: s.title, path: s.title, docs: [], folders: [] }));
   for (const d of docs) {
-    let at = root;
-    for (const name of d.path.split('/').slice(0, -1)) {
+    const { title, groups } = shelfOf(d.path);
+    let at = /** @type {Folder} */ (all.find((s) => s.name === title));
+    for (const name of groups) {
       let next = at.folders.find((f) => f.name === name);
-      if (!next) at.folders.push(next = { name, path: at.path ? `${at.path}/${name}` : name, docs: [], folders: [] });
+      if (!next) at.folders.push(next = { name, path: `${at.path}/${name}`, docs: [], folders: [] });
       at = next;
     }
     at.docs.push(d);
   }
-  const readme = (/** @type {Doc} */ d) => (/(^|\/)README\.md$/i.test(d.path) ? 0 : 1);
-  const sort = (/** @type {Folder} */ f) => { f.docs.sort((a, b) => readme(a) - readme(b)); f.folders.forEach(sort); };
-  sort(root);
-  return root;
+  const sort = (/** @type {Folder} */ f) => { f.docs.sort((a, b) => Number(isReadme(b)) - Number(isReadme(a))); f.folders.forEach(sort); };
+  all.forEach(sort);
+  return all.filter((s) => s.docs.length || s.folders.length);
 }
+
+/** The documents of a shelf in the order of the index. @param {Folder} f @returns {Doc[]} */
+export const flat = (f) => [...f.docs, ...f.folders.flatMap(flat)];
 
 /** The newest documents. @param {Doc[]} docs @param {number} [n] */
 export function newest(docs, n = 8) {
@@ -85,22 +122,46 @@ export function folderLabel(name) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-/** The folders above a document, as labels. @param {string} path */
+/** Where a document stands in the index, as labels. @param {string} path */
 export function crumbs(path) {
-  const up = path.split('/').slice(0, -1);
-  return up.length ? up.map(folderLabel) : ['Workspace'];
+  const { title, groups } = shelfOf(path);
+  return [title, ...groups.map(folderLabel)];
 }
 
-/** The documents before and after this one in its folder, in the order of the tree. @param {Folder} root @param {string} path @returns {{before: Doc | null, after: Doc | null}} */
-export function neighbours(root, path) {
-  let at = root;
-  for (const name of path.split('/').slice(0, -1)) {
-    const next = at.folders.find((f) => f.name === name);
-    if (!next) return { before: null, after: null };
-    at = next;
+/** The documents before and after this one on its shelf. @param {Folder[]} all @param {string} path @returns {{before: Doc | null, after: Doc | null}} */
+export function neighbours(all, path) {
+  for (const list of all.map(flat)) {
+    const i = list.findIndex((d) => d.path === path);
+    if (i >= 0) return { before: list[i - 1] || null, after: list[i + 1] || null };
   }
-  const i = at.docs.findIndex((d) => d.path === path);
-  return { before: at.docs[i - 1] || null, after: (i >= 0 && at.docs[i + 1]) || null };
+  return { before: null, after: null };
+}
+
+/** The document a file name in the text means: beside this page, from the root of the workspace, or the only one of that name. @param {string} from @param {string} name @param {Set<string>} known */
+export function namedDoc(from, name, known) {
+  if (!/^[\w./-]+\.md$/.test(name)) return '';
+  const near = resolveLink(from, name, known);
+  if (near.kind === 'doc') return near.target === from ? '' : near.target;
+  if (known.has(name)) return name === from ? '' : name;
+  if (name.includes('/')) return '';
+  const same = [...known].filter((p) => p.endsWith(`/${name}`));
+  return same.length === 1 && same[0] !== from ? same[0] : '';
+}
+
+/** Number and text of a page in the index; the number comes from its file name. @param {Doc} d */
+export function entryOf(d) {
+  const no = /(?:^|\/)(\d{2})_[^/]*$/.exec(d.path)?.[1] || '';
+  return { no, text: shortTitle(d.title.replace(/^\d{2}[ .:-]+/, '')) };
+}
+
+/** A first paragraph that says when, who or in which state is not an opening line. @param {string} text */
+export function isOpening(text) {
+  return text.length >= 40 && text.length <= 420 && !/^[\p{L}][\p{L} /()-]{1,28}(?:\([^)]*\))?:/u.test(text) && !/^(status|state|date|updated|audience|applies|version|branch|written|created)\b/i.test(text);
+}
+
+/** Sections get numbers only when none has its own. @param {string[]} titles of the level 2 headings */
+export function needsNumbers(titles) {
+  return titles.length >= 3 && !titles.some((t) => /^(?:\d|[A-Z]{1,4}-?\d|(?:step|phase|part|stage|week|day|appendix)\b)/i.test(t));
 }
 
 /** A title for the narrow list: a long tail after ":" or in brackets is left to the tooltip. @param {string} title */

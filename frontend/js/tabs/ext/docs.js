@@ -1,24 +1,26 @@
 // @ts-check
 /**
- * Docs tab (features/docs_viewer.md): the Markdown documents of this workspace, readable in the workbench. Folder tree and search on the left,
- * the page, its outline on the right. Tables, cards, folding: docs_page.js; previews of links: docs_peek.js. The open page is in the URL (`doc`), so reload, Back and a shared link work.
+ * Docs tab (features/docs_viewer.md): the Markdown documents of this workspace, readable in the workbench. Index by subject and search on the left,
+ * the page, its outline on the right. How it looks (width, theme, lists): docs_reading.js. Tables, cards, folding: docs_page.js; previews of links: docs_peek.js. The open page is in the URL (`doc`), so reload, Back and a shared link work.
  * Read-only. Backend: ext/docs.py; rendering: components/markdown.js; pure logic: docs_logic.js.
  */
 import { h, clear, copyText, debounce, isAbortError } from '../../core/util.js';
 import { renderMarkdown, slugOf } from '../../components/markdown.js';
 import { diagramCard } from '../../components/diagram.js';
 import { empty, errorBox, loading, toast } from '../../components/ui.js';
-import { START, crumbs, diagramNames, folderLabel, neighbours, newest, ownIds, resolveLink, shortTitle, splitDoc, splitIds, tree } from './docs_logic.js';
+import { crumbs, diagramNames, entryOf, folderLabel, isOpening, namedDoc, needsNumbers, neighbours, ownIds, resolveLink, shelves, splitDoc, splitIds } from './docs_logic.js';
 import { dressPage, markWords } from './docs_page.js';
 import { figureCard } from './docs_figure.js';
 import { peek } from './docs_peek.js';
-import { readingPanel } from './docs_reading.js';
+import { colourCode } from './docs_code.js';
+import { menu, readingControls } from './docs_reading.js';
+import { remember, startPage } from './docs_start.js';
 import { injectDocsStyles } from './docs_style.js';
 
 const PATH = '/api/x/docs';
-const WIDE_KEY = 'gtwb.docs.wide';         // reading mode, per browser
 const LONG_OUTLINE = 14;                   // from here on the outline shows sub-sections only of the section on screen
-const LANG = /** @type {Record<string, string>} */ ({ '': 'Text', text: 'Text', sh: 'Shell', bash: 'Shell', powershell: 'PowerShell', python: 'Python' });
+const LANG = /** @type {Record<string, string>} */ ({ '': 'Text', text: 'Text', sh: 'Shell', bash: 'Shell', powershell: 'PowerShell', python: 'Python', py: 'Python', yaml: 'YAML', json: 'JSON', sql: 'SQL' });
+const OWN_KEYS = ['ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', ' '];      // scroll and move here, not through the frames of a recording
 
 /** @param {HTMLElement} root @param {import('../registry.js').AppContext} ctx */
 export function mount(root, ctx) {
@@ -26,9 +28,10 @@ export function mount(root, ctx) {
   const ts = ctx.tabState('docs');
   ts.q = ts.q ?? '';
   ts.scroll = ts.scroll ?? {};             // path -> scroll position, so Back returns to the same place
-  ts.open = ts.open ?? { docs: true };     // folder path -> open
+  ts.open = ts.open ?? { 'Improve the GT model': true, 'How the GT model works': true };     // shelf or group -> open
   ts.filter = ts.filter ?? {};             // path -> filter of its cards
   /** @type {import('./docs_logic.js').Doc[]} */ let docs = [];
+  /** @type {import('./docs_logic.js').Folder[]} */ let shelf = [];
   /** @type {Set<string>} */ let known = new Set();
   /** @type {AbortController | null} */ let pageCtl = null;
   /** @type {AbortController | null} */ let findCtl = null;
@@ -48,11 +51,13 @@ export function mount(root, ctx) {
 
   const input = /** @type {HTMLInputElement} */ (h('input', { type: 'search', placeholder: 'Search all documents   /', 'aria-label': 'Search all documents', value: ts.q }));
   const list = h('nav', { class: 'docs-list', 'aria-label': 'Documents' });
-  const bar = h('div', { class: 'docs-bar' });
-  const scroll = h('div', { class: 'docs-scroll' });
-  const frame = h('div', { class: 'docs' }, h('div', { class: 'docs-side' }, h('div', { class: 'docs-find' }, input), list), h('div', { class: 'docs-main' }, bar, scroll));
+  const where = h('nav', { class: 'docs-path', 'aria-label': 'Place in the index' });
+  const progress = h('div', { class: 'docs-progress', 'aria-hidden': 'true' });
+  const found = h('div', { class: 'docs-found' });
+  const scroll = h('div', { class: 'docs-scroll', tabindex: '-1' });
+  const bar = h('div', { class: 'docs-bar', role: 'toolbar', 'aria-label': 'Reading' });
+  const frame = h('div', { class: 'docs' }, h('div', { class: 'docs-side' }, h('div', { class: 'docs-find' }, input), list), h('div', { class: 'docs-main' }, bar, progress, found, scroll));
   root.append(frame);
-  try { frame.classList.toggle('wide', localStorage.getItem(WIDE_KEY) === '1'); } catch { /* no storage: starts with both lists */ }
 
   /** @param {string} path @param {Record<string, string> | undefined} query @param {AbortSignal} signal */
   const get = (path, query, signal) => ctx.client._send('GET', PATH + path, query, undefined, 'json', signal);
@@ -74,15 +79,19 @@ export function mount(root, ctx) {
   /** @param {string} label @param {() => void} fn */
   const button = (label, fn) => h('button', { type: 'button', class: 'btn btn-sm', onclick: fn }, label);
 
-  // ---- left: tree or search hits
-  /** @param {import('./docs_logic.js').Folder} f @returns {Node[]} */
-  const branch = (f) => [
-    ...f.docs.map((d) => docLink(d.path, { class: 'docs-item', title: `${d.title}\n${d.path}`, 'data-path': d.path, 'aria-current': d.path === shown ? 'page' : null }, shortTitle(d.title))),
-    ...f.folders.map((x) => h('details', { open: !!ts.open[x.path] || shown.startsWith(`${x.path}/`), ontoggle: (/** @type {Event} */ e) => { ts.open[x.path] = /** @type {HTMLDetailsElement} */ (e.target).open; } },
-      h('summary', null, folderLabel(x.name)), branch(x))),
+  // ---- left: index or search hits
+  /** @param {import('./docs_logic.js').Folder} f @param {number} [level] @returns {Node[]} */
+  const branch = (f, level = 0) => [
+    ...f.docs.map((d) => { const { no, text } = entryOf(d); return docLink(d.path, { class: 'docs-item', title: `${d.title}\n${d.path}`, 'data-path': d.path, 'aria-current': d.path === shown ? 'page' : null }, no ? h('i', null, no) : null, h('span', null, text)); }),
+    ...f.folders.map((x) => part(x, level + 1)),
   ];
+  /** @param {import('./docs_logic.js').Folder} x @param {number} level @returns {HTMLElement} */
+  const part = (x, level) => h('details', { class: level ? null : 'docs-shelf', open: !!ts.open[x.path] || holds(x), ontoggle: (/** @type {Event} */ e) => { ts.open[x.path] = /** @type {HTMLDetailsElement} */ (e.target).open; } },
+    h('summary', null, level ? folderLabel(x.name) : x.name), branch(x, level));
+  /** @param {import('./docs_logic.js').Folder} x @returns {boolean} */
+  const holds = (x) => x.docs.some((d) => d.path === shown) || x.folders.some(holds);
   function drawTree() {
-    clear(list).append(...branch(tree(docs)));
+    clear(list).append(...shelf.map((x) => part(x, 0)));
     list.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
   }
   async function find() {
@@ -110,14 +119,9 @@ export function mount(root, ctx) {
     outline = [];
     page = null;
     tools = null;
-    scroll.classList.add('no-toc');
-    clear(bar).append(h('span', { class: 'docs-path' }, `${docs.length} documents`));
-    if (!docs.length) { clear(scroll).append(empty('No documents here', 'The workbench runs without the docs folder of its repository.')); return; }
-    const start = START.map((s) => ({ ...s, pages: s.pages.filter((p) => known.has(p.path)) })).filter((s) => s.pages.length);
-    clear(scroll).append(h('div', { class: 'docs-page' }, h('h1', null, 'Documents'),
-      h('div', { class: 'docs-start' }, start.map((s) => h('section', null, h('h2', null, s.question), s.pages.map((p) => docLink(p.path, { class: 'docs-item' }, h('b', null, p.title), h('small', null, p.text)))))),
-      h('h2', null, 'Latest changes'),
-      newest(docs).map((d) => docLink(d.path, { class: 'docs-item' }, d.title, h('small', null, `${new Date(d.modified * 1000).toLocaleDateString()} · ${d.path}`)))));
+    drawBar('');
+    clear(scroll).append(docs.length ? startPage(docs, docLink) : empty('No documents here', 'The workbench runs without the docs folder of its repository.'));
+    reading.page(false);
     scroll.scrollTop = ts.scroll[''] || 0;
   }
 
@@ -141,18 +145,34 @@ export function mount(root, ctx) {
   const resized = new ResizeObserver(debounce(fitTables, 100));
   resized.observe(scroll);
 
-  const reading = readingPanel(frame, fitTables);
-  const found = h('span', { class: 'docs-found' });
-  const foldButton = h('button', { type: 'button', class: 'btn btn-sm', onclick: () => {
-    const on = foldButton.textContent === 'Fold all';
-    tools?.foldAll(on);
-    foldButton.textContent = on ? 'Unfold all' : 'Fold all';
+  /** Keeps the line at the top of the page in place while the page changes its shape. @param {() => void} change */
+  function around(change) {
+    const top = scroll.getBoundingClientRect().top;
+    const el = scroll.scrollTop > 0 ? [...scroll.querySelectorAll('article :is(h1, h2, h3, h4, p, li, tr, pre, figure)')].find((x) => { const r = x.getBoundingClientRect(); return r.height > 0 && r.bottom > top; }) : null;
+    const before = el?.getBoundingClientRect().top || 0;
+    change();
     fitTables();
-  } }, 'Fold all');
-  /** Both lists away, the whole width for the page. */
-  function readingMode() {
-    const on = frame.classList.toggle('wide');
-    try { localStorage.setItem(WIDE_KEY, on ? '1' : '0'); } catch { /* not remembered */ }
+    if (el) scroll.scrollTop += el.getBoundingClientRect().top - before;
+  }
+  const redraw = () => { for (const d of [...figures, ...diagrams]) d.draw(); };
+  const reading = readingControls(frame, { around, recolour: redraw });
+  const entry = (/** @type {string} */ label, /** @type {() => void} */ fn) => h('button', { type: 'button', class: 'docs-choice', onclick: () => { more.close(); fn(); } }, label);
+  const foldButton = entry('Fold all sections', () => {
+    const on = foldButton.textContent === 'Fold all sections';
+    tools?.foldAll(on);
+    foldButton.textContent = on ? 'Unfold all sections' : 'Fold all sections';
+    fitTables();
+  });
+  const address = (/** @type {string} */ doc) => `${location.origin}${location.pathname}#/docs?doc=${encodeURIComponent(doc)}`;
+  const more = menu('More', 'More for this page', foldButton, entry('Copy link', () => { copy(address(shown), 'Link copied'); }), entry('Copy path', () => { copy(shown, 'Path copied'); }), entry('Copy page as Markdown', () => { if (page) copy(page.text, 'Page copied as Markdown'); }));
+  frame.append(more.panel);
+  bar.append(reading.index, where, ...reading.controls, reading.outline, more.button);
+  /** @param {string} path '' = start page */
+  function drawBar(path) {
+    clear(where).append(path ? docLink('', { title: 'Start page' }, 'Documents') : h('b', null, `${docs.length} documents`), ...(path ? crumbs(path).flatMap((x) => [h('span', { 'aria-hidden': 'true' }, '›'), h('span', null, x)]) : []));
+    more.button.toggleAttribute('disabled', !path);
+    foldButton.textContent = 'Fold all sections';
+    progress.style.transform = 'scaleX(0)';
   }
 
   /** Marks the words of the opened search hit and goes to the first one in its section. @param {string} anchor */
@@ -215,6 +235,10 @@ export function mount(root, ctx) {
         if (to.kind === 'web') return h('a', { href: to.target, target: '_blank', rel: 'noopener noreferrer' }, label);
         return h('span', { class: 'md-file', title: `Not a document of this tab: ${to.target}` }, label);
       },
+      inlineCode: (name) => {
+        const to = namedDoc(doc.path, name, known);
+        return to ? docLink(to, { 'data-doc': to, class: 'docs-name' }, h('code', null, name)) : null;
+      },
       image: (src, alt, caption) => {
         const f = figureCard(resolveLink(doc.path, src, known).target, alt, caption, figures.length + 1, (path) => get('/image', { path }, /** @type {AbortController} */ (pageCtl).signal));
         figures.push(f);
@@ -222,33 +246,40 @@ export function mount(root, ctx) {
       },
       code: (text, lang) => {
         if (lang === 'mermaid') {
-          const d = diagramCard(text, (t) => { copy(t, 'Copied'); }, names[drawn++]);
+          const d = diagramCard(text, (t) => { copy(t, 'Copied'); }, names[drawn++], frame);
           diagrams.push(d);
           return d.el;
         }
         return h('div', { class: 'docs-code' },
-        h('div', { class: 'docs-code-bar' }, h('span', null, LANG[lang] || lang), button('Copy', () => { copy(text, 'Copied'); })), h('pre', { tabindex: '0' }, h('code', null, text)));
+        h('div', { class: 'docs-code-bar' }, h('span', null, LANG[lang] || lang), button('Copy', () => { copy(text, 'Copied'); })), h('pre', { tabindex: '0' }, h('code', null, colourCode(text, lang))));
       },
     });
-    clear(bar).append(docLink('', { class: 'btn btn-sm' }, 'All documents'), h('span', { class: 'docs-path', title: doc.path }, crumbs(doc.path).join(' › ')), found,
-      foldButton, reading.button, button('Reading mode', readingMode), button('Copy path', () => { copy(doc.path, 'Path copied'); }), button('Copy page', () => { copy(doc.text, 'Page copied as Markdown'); }));
+    drawBar(doc.path);
     const toc = headings.filter((x) => x.level === 2 || x.level === 3);
     outline = toc.map((x) => ({ el: x.el, level: x.level, link: docLink(`${doc.path}#${x.slug}`, { class: `docs-item${x.level === 3 ? ' sub' : ''}` }, x.text) }));
     const facts = [`Updated ${new Date(doc.modified * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`,
       figures.length ? `${figures.length} figure${figures.length > 1 ? 's' : ''}` : '', diagrams.length ? `${diagrams.length} diagram${diagrams.length > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
-    const head = h('header', { class: 'docs-head' });
+    for (const x of toc) {
+      x.el.append(h('button', { type: 'button', class: 'docs-anchor', title: 'Copy the link to this section', 'aria-label': `Copy the link to: ${x.text}`, onclick: () => { copy(address(`${doc.path}#${x.slug}`), 'Link to this section copied'); } }));
+    }
+    const head = h('header', { class: 'docs-head' }, h('div', { class: 'docs-kicker' }, crumbs(doc.path).join(' · ')));
     const first = nodes[0] === headings[0]?.el && headings[0].level === 1 ? nodes.shift() : null;
-    head.append(first || h('h1', null, doc.title), h('div', { class: 'docs-facts' }, facts));
-    const { before, after } = neighbours(tree(docs), doc.path);
+    head.append(first || h('h1', null, doc.title));
+    const opening = /** @type {HTMLElement | undefined} */ (nodes[0]);
+    if (opening?.tagName === 'P' && isOpening(opening.textContent || '')) { opening.classList.add('docs-lede'); head.append(opening); nodes.shift(); }
+    head.append(h('div', { class: 'docs-facts' }, facts));
+    const { before, after } = neighbours(shelf, doc.path);
     const step = (/** @type {import('./docs_logic.js').Doc | null} */ d, /** @type {string} */ label) => (d ? docLink(d.path, { class: `docs-item docs-${label.toLowerCase()}` }, h('small', null, label), d.title) : h('span'));
-    const article = h('article', { class: 'docs-page' }, head, nodes.length ? nodes : empty('This document is empty'),
+    const numbered = needsNumbers(toc.filter((x) => x.level === 2).map((x) => x.text));
+    const article = h('article', { class: `docs-page${numbered ? ' numbered' : ''}` }, head, nodes.length ? nodes : empty('This document is empty'),
       before || after ? h('nav', { class: 'docs-steps', 'aria-label': 'Next pages' }, step(before, 'Previous'), step(after, 'Next')) : null);
     tools = dressPage(article, ts.filter[doc.path] ??= { state: '', text: '' });
     foldButton.hidden = tools.sections < 3;
     clear(scroll).append(article,
-      toc.length > 1 ? h('nav', { class: 'docs-toc', 'aria-label': 'On this page' }, h('b', null, 'On this page'), outline.map((x) => x.link)) : '');
-    scroll.classList.toggle('no-toc', toc.length < 2);
+      toc.length > 1 ? h('nav', { class: `docs-toc${numbered ? ' numbered' : ''}`, 'aria-label': 'On this page' }, h('b', null, 'On this page'), outline.map((x) => x.link)) : '');
+    reading.page(toc.length > 1);
     fitTables();
+    keep();
     Promise.all([...figures, ...diagrams].map((d) => d.draw())).then(() => { if (!disposed && page === doc) markSection(); });
   }
 
@@ -257,13 +288,13 @@ export function mount(root, ctx) {
     pageCtl?.abort();
     const { path, anchor } = splitDoc(current());
     unmark();
-    if (path === shown && path && scroll.querySelector('article')) { jump(anchor) || (scroll.scrollTop = ts.scroll[path] || 0); markFound(anchor); return; }
+    if (path === shown && path && scroll.querySelector('article')) { reading.settle(); jump(anchor) || (scroll.scrollTop = ts.scroll[path] || 0); markFound(anchor); return; }
     shown = path;
     if (!input.value.trim()) drawTree();
     else for (const a of list.querySelectorAll('.docs-item')) { if (/** @type {HTMLElement} */ (a).dataset.path === path) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
     if (!path) { drawStart(); return; }
     const ctl = pageCtl = new AbortController();
-    const wait = setTimeout(() => { clear(bar); clear(scroll).append(loading('Opening…')); }, 200);
+    const wait = setTimeout(() => { clear(scroll).append(loading('Opening…')); }, 200);
     try {
       const doc = await get('/page', { path }, ctl.signal);
       if (disposed || ctl.signal.aborted) return;
@@ -273,7 +304,9 @@ export function mount(root, ctx) {
       markSection();
     } catch (e) {
       if (disposed || isAbortError(e)) return;
-      clear(bar).append(docLink('', { class: 'btn btn-sm' }, 'All documents'), h('span', { class: 'docs-path' }, path));
+      page = null;
+      drawBar(path);
+      reading.page(false);
       clear(scroll).append(errorBox(e, () => { show(); }));
     } finally { clearTimeout(wait); }
   }
@@ -288,6 +321,7 @@ export function mount(root, ctx) {
       refs = got.refs || {};
       if (disposed) return;
       known = new Set(docs.map((d) => d.path));
+      shelf = shelves(docs);
       ready = true;
       shown = splitDoc(current()).path;
       if (ts.q) find(); else drawTree();
@@ -310,19 +344,37 @@ export function mount(root, ctx) {
     if (e.key === 'ArrowUp' && i <= 0) input.focus(); else items[e.key === 'ArrowDown' ? i + 1 : i - 1]?.focus();
   };
   input.parentElement?.parentElement?.addEventListener('keydown', walk);
-  /** "/" goes to the search of this tab. @param {KeyboardEvent} e */
-  const slash = (e) => {
+  /** The keys of this tab, before those of the workbench: "/" search, "[" index, "]" outline, and the keys that scroll. @param {KeyboardEvent} e */
+  const keys = (e) => {
     const t = /** @type {HTMLElement} */ (e.target);
-    if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || document.querySelector('dialog[open]')) return;
+    const plain = !(e.ctrlKey || e.metaKey || e.altKey) || e.getModifierState?.('AltGraph');      // [ and ] need AltGr on some keyboards
+    if (!plain || t.isContentEditable || (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && /** @type {any} */ (t).type !== 'range') || document.querySelector('dialog[open]')) return;
+    if (OWN_KEYS.includes(e.key)) {
+      e.stopPropagation();
+      if (!frame.contains(t) && !t.closest?.('button, a, summary')) scroll.focus({ preventScroll: true });      // so the key scrolls the page
+      return;
+    }
+    if (e.key === '[' || e.key === ']') { e.preventDefault(); e.stopPropagation(); if (!e.repeat) (e.key === '[' ? reading.index : reading.outline).click(); return; }
+    if (e.key !== '/') return;
     e.preventDefault();
     e.stopPropagation();
-    if (frame.classList.contains('wide')) readingMode();
+    if (frame.classList.contains('no-index')) reading.toggle('index', true);
     input.focus();
     input.select();
   };
-  document.addEventListener('keydown', slash, true);
-  scroll.addEventListener('scroll', () => { if (scroll.querySelector('.docs-page')) ts.scroll[shown] = scroll.scrollTop; if (outline.length) markSection(); }, { passive: true });
-  const themeWatch = new MutationObserver(() => { for (const d of [...figures, ...diagrams]) d.draw(); });
+  document.addEventListener('keydown', keys, true);
+  const keep = debounce(() => {
+    if (!page || disposed) return;
+    const now = outline.find((x) => x.link.hasAttribute('aria-current'));
+    const far = scroll.scrollTop > 200 && now;
+    remember({ path: page.path, slug: far ? /** @type {HTMLElement} */ (now.el).dataset.anchor || '' : '', section: far ? now.link.textContent || '' : '' });
+  }, 600);
+  scroll.addEventListener('scroll', () => {
+    if (scroll.querySelector('.docs-page')) ts.scroll[shown] = scroll.scrollTop;
+    if (outline.length) markSection();
+    if (page) { progress.style.transform = `scaleX(${Math.min(1, scroll.scrollTop / Math.max(1, scroll.scrollHeight - scroll.clientHeight))})`; keep(); }
+  }, { passive: true });
+  const themeWatch = new MutationObserver(redraw);
   themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   const unsub = ctx.store.subscribe(() => { show(); }, (s) => s.doc);
   load();
@@ -335,10 +387,11 @@ export function mount(root, ctx) {
       resized.disconnect();
       peeks.hide();
       unmark();
-      document.removeEventListener('keydown', slash, true);
+      document.removeEventListener('keydown', keys, true);
       document.querySelector('dialog.diagram-large')?.remove();
       unsub();
       findSoon.cancel();
+      keep.cancel();
       for (const c of [listCtl, pageCtl, findCtl]) c?.abort();
     },
   };

@@ -7,7 +7,7 @@
 import { h } from '../core/util.js';
 
 /** @typedef {{level: number, text: string, slug: string, el: HTMLElement}} Heading */
-/** @typedef {{link?: (href: string, label: Node[]) => Node, code?: (text: string, lang: string) => Node, text?: (s: string) => Node[], image?: (src: string, alt: string, caption: Node[]) => Node}} Options */
+/** @typedef {{link?: (href: string, label: Node[]) => Node, code?: (text: string, lang: string) => Node, text?: (s: string) => Node[], inlineCode?: (s: string) => Node | null, image?: (src: string, alt: string, caption: Node[]) => Node}} Options */
 
 const FENCE = /^(\s*)(```+|~~~+)\s*([^\s`]*)[^`]*$/;
 const HEADING = /^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/;
@@ -66,7 +66,8 @@ export function inline(s, o = {}, depth = 0) {
       while (end >= 0 && s[end + ticks.length] === '`') { let e = end; while (s[e] === '`') e++; end = s.indexOf(ticks, e); }
       if (end >= 0) {
         const code = s.slice(i + ticks.length, end);
-        push(h('code', null, /^ .*[^ ].* $/.test(code) ? code.slice(1, -1) : code));
+        const said = /^ .*[^ ].* $/.test(code) ? code.slice(1, -1) : code;
+        push(o.inlineCode?.(said) || h('code', null, said));
         i = end + ticks.length;
       } else { text += ticks; i += ticks.length; }
       continue;
@@ -77,7 +78,7 @@ export function inline(s, o = {}, depth = 0) {
       const stop = end > 0 && s[end + 1] === '(' ? closing(s, end + 1, '(', ')') : -1;
       if (stop > 0) {
         const href = s.slice(end + 2, stop).trim().replace(/\s+["'(].*$/, '').replace(/^<(.*)>$/, '$1');
-        const label = inline(s.slice(at + 1, end), c === '!' ? o : { ...o, text: undefined, link: (_, l) => h('span', null, l) }, depth + 1);
+        const label = inline(s.slice(at + 1, end), c === '!' ? o : { ...o, text: undefined, inlineCode: undefined, link: (_, l) => h('span', null, l) }, depth + 1);
         push(c === '!' ? h('span', { class: 'md-img' }, 'Picture: ', label) : link(href, label));
         i = stop + 1;
         continue;
@@ -157,7 +158,7 @@ function blocks(lines, o, heads, depth, tight = false) {
       continue;
     }
     if ((m = HEADING.exec(line))) {
-      const el = h(`h${m[1].length}`, { tabindex: '-1' }, inline(m[2], { ...o, text: undefined }));
+      const el = h(`h${m[1].length}`, { tabindex: '-1' }, inline(m[2], { ...o, text: undefined, inlineCode: undefined }));
       const text = (el.textContent || '').trim();
       const base = slugOf(text);
       let slug = base;
