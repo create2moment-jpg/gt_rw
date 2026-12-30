@@ -45,14 +45,15 @@ export function figureCard(path, alt, caption, number, load) {
   } }, img);
   const el = h('figure', { class: 'docs-figure' }, open, h('figcaption', null, h('b', null, `Figure ${number}`), ' ', caption.length ? caption : alt));
   /** @type {Promise<{type: string, data: string}> | null} */ let got = null;
-  let url = '', freed = false;
+  let url = '', freed = false, turn = 0;
   return {
     el,
     draw: async () => {
+      const mine = ++turn;
       try {
         got ??= load(path);
         const next = URL.createObjectURL(pictureBlob(await got, themeNow()));
-        if (freed) { URL.revokeObjectURL(next); return; }
+        if (freed || mine !== turn) { URL.revokeObjectURL(next); return; }
         const old = url;
         url = next;
         img.src = next;
@@ -61,7 +62,7 @@ export function figureCard(path, alt, caption, number, load) {
         img.style.maxWidth = `${Math.round(img.naturalWidth * 1.25)}px`;
         open.removeAttribute('disabled');
       } catch (e) {
-        if (freed || img.src !== url && url) return;              // left the page, or a newer drawing is on its way
+        if (freed || mine !== turn) return;              // left the page, or a newer drawing is on its way
         clear(open).append(h('span', { class: 'docs-figure-missing' }, `The picture ${path} cannot be shown: ${String(/** @type {any} */ (e)?.message || e)}`));
       }
     },

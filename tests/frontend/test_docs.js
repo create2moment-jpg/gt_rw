@@ -36,6 +36,9 @@ export async function register(base) {
     });
   });
 
+  /** Closes a large view and waits until it is gone: the browser says "close" a moment later. @param {HTMLDialogElement} dialog */
+  const closed = (dialog) => new Promise((resolve) => { dialog.addEventListener('close', resolve, { once: true }); dialog.close(); });
+
   describe('docs.figure', () => {
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20" viewBox="0 0 40 20"><script>window.top.__ran=1</script><rect width="40" height="20" onload="window.top.__ran=1"/></svg>';
     it('a picture alone in its paragraph is a figure, an italic paragraph after it is its caption', () => {
@@ -61,13 +64,25 @@ export async function register(base) {
         card.el.querySelector('button').click();
         const large = /** @type {HTMLDialogElement} */ (document.querySelector('dialog.diagram-large'));
         expect(large.textContent).toContain('Save as PNG');
-        large.close();
+        await closed(large);
         expect(/** @type {any} */ (window.top).__ran).toBe(undefined);
       } finally { card.free(); card.el.remove(); }
       const gone = F.figureCard('docs/f/none.svg', 'x', [], 1, async () => { throw new Error('picture not found'); });
       await gone.draw();
       expect(gone.el.textContent).toContain('docs/f/none.svg cannot be shown: picture not found');
       expect(gone.el.querySelector('button').disabled).toBe(true);
+    });
+    it('a second drawing while the first still loads is no error', async () => {
+      const F = await import(base + 'js/tabs/ext/docs_figure.js');
+      const card = F.figureCard('docs/f/x.svg', 'a car', [], 1, async () => ({ type: 'svg', data: btoa(svg) }));
+      document.body.append(card.el);
+      try {
+        const first = card.draw();
+        await new Promise((r) => setTimeout(r, 0));
+        await Promise.all([first, card.draw(), card.draw()]);
+        expect(card.el.querySelector('.docs-figure-missing')).toBe(null);
+        expect(card.el.querySelector('img').naturalWidth).toBe(40);
+      } finally { card.free(); card.el.remove(); }
     });
     it('the theme goes into an svg, other types are refused', async () => {
       const F = await import(base + 'js/tabs/ext/docs_figure.js');
@@ -109,8 +124,7 @@ export async function register(base) {
         card.el.querySelector('button').click();
         const large = /** @type {HTMLDialogElement} */ (document.querySelector('dialog.diagram-large'));
         expect(!!large.querySelector('svg')).toBe(true);
-        large.close();
-        await new Promise((r) => setTimeout(r, 50));
+        await closed(large);
         expect(document.querySelector('dialog.diagram-large')).toBe(null);
       } finally { card.el.remove(); }
     });
