@@ -19,6 +19,7 @@ case " ${GTWB_LAUNCH_VARS:-} " in
 esac
 unset GTWB_AUTO_PYTHON 2>/dev/null || true
 WS="$(cd "$(dirname "$0")/.." && pwd)"
+if [ "$(basename "$(cd "$(dirname "$0")" && pwd)")" = debug ]; then WS="$(dirname "$WS")"; fi   # commands/debug/*.sh lie one folder deeper
 cd "$WS"
 # Values chosen in the workbench's Run Control tab (names in GTWB_LAUNCH_VARS) win over env.local.sh.
 for _n in ${GTWB_LAUNCH_VARS:-}; do

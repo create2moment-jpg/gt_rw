@@ -96,6 +96,11 @@ class Command:
     keywords: str = ""                 # words people type for it, separated by spaces (the search of the command list)
     daily: bool = False                # listed in user mode too; the others need developer mode or a search by name (display only, no gate)
 
+    @property
+    def stem(self) -> str:
+        """The name its run folders carry: the script without folder and ending (``debug/01_x.sh`` -> ``01_x``)."""
+        return os.path.splitext(os.path.basename(self.script))[0]
+
 
 PARALLEL_CHOICES = ("auto", "1", "2", "3", "4", "5", "6", "8", "10", "12", "16", "24", "32")
 
@@ -647,7 +652,7 @@ class Launcher:
             cmds.append({"id": c.id, "script": c.script, "title": c.title, "group": c.group,
                          "description": c.description, "needs": list(c.needs), "duration": c.duration,
                          "opens": c.opens, "hidden": c.hidden, "goal": c.goal, "keywords": c.keywords,
-                         "daily": c.daily, "used": os.path.splitext(c.script)[0] in ran, "last_at": mem["last_at"].get(c.id), "params": ps,
+                         "daily": c.daily, "used": c.stem in ran, "last_at": mem["last_at"].get(c.id), "params": ps,
                          "given": sorted(set(own) - {p.name for p in c.params})})
         if not data.CATALOG:
             ok, why = False, "the integration that brings the commands did not load; the Solution tab shows the error"
@@ -934,7 +939,7 @@ class Launcher:
             except ValueError:
                 started = None
         row: dict = {"name": name, "script": script, "started": started, "path": d}
-        cmd = next((c for c in commands_data().CATALOG if c.script.rsplit(".", 1)[0] == script), None)
+        cmd = next((c for c in commands_data().CATALOG if c.stem == script), None)
         row["command"] = cmd.id if cmd else None
         row["title"] = cmd.title if cmd else script
         row["gpu"] = bool(cmd and "gpu" in cmd.needs)

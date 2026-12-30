@@ -1,0 +1,10 @@
+# Debug commands
+
+Small commands that find out why something failed. They only read. Each file lists at its top what it runs, one after the other.
+In the workbench: Run Control, group *Debug*. In a terminal: `sh commands/debug/<file>`. The output is also kept in the run folder.
+
+| Command | Question |
+|---|---|
+| `01_why_did_it_fail.sh` | Why did the newest overnight run or rehearsal fail? |
+
+A new question gets a new numbered file here and an entry in `integrations/gtwb_integ_ref/launch_commands.py`.
