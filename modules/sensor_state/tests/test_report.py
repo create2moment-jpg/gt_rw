@@ -211,10 +211,26 @@ def test_the_command(small, tmp_path, capsys):
     assert cli.main(["report", "--store", small["store"], "--run", "B", "--out", str(tmp_path / "new" / "page.html"), "--json"]) == 0
     env = json.loads(capsys.readouterr().out)
     assert validate_result(env) == [] and env["result"]["file"] == "page.html" and env["result"]["html"] is None
-    assert [p.name for p in (tmp_path / "new").iterdir()] == ["page.html"]
+    assert sorted(p.name for p in (tmp_path / "new").iterdir()) == ["page.html", "page.json", "page.md"]
+    assert json.loads((tmp_path / "new" / "page.json").read_text(encoding="utf-8"))["kind"] == "report"
     assert cli.main(["report", "--store", small["store"]]) == 0
     assert (Path(small["store"]) / "export" / "report.html").is_file() and "report: written report.html" in capsys.readouterr().out
     assert cli.main(["report", "--store", small["store"], "--run", "nope"]) == 2 and cli.main(["report", "--store", str(tmp_path / "no")]) == 2
+
+
+def test_the_same_page_for_an_agent(small):
+    """Every number of the page is in the Markdown, in a table with as many cells in every row as its head has; no tag is left over."""
+    got = app.report(store=small["store"], run="B", no_file=True).result
+    page, text = got["html"], got["markdown"]
+    assert text.startswith("Evaluation report · made ") and "**For an AI agent.**" in text and "\n## 1. What was evaluated\n" in text and "\n## 6. What this page cannot tell\n" in text
+    assert not re.search(r"</?(p|td|tr|span|small|b|li|h\d)\b", text) and "font" not in text.split("## 1.")[0].split("**For an AI")[0]
+    for value in re.findall(r'data-k="[^"]*">([^<]+)<', page):
+        assert " ".join(html.unescape(value).split()) in text
+    width = 0
+    for line in text.splitlines():
+        cells = len(re.findall(r"(?<!\\)\|", line)) if line.startswith("|") else 0
+        assert not width or not cells or cells == width, line
+        width = cells
 
 
 def test_sequences_without_scene_facts_are_not_counted_as_evaluated(tmp_path):

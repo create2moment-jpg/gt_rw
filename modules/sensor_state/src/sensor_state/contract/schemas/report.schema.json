@@ -9,6 +9,7 @@
     "file": {"type": ["string", "null"], "description": "name of the written page, never a path; null with --no-file"},
     "bytes": {"type": "integer"},
     "html": {"type": ["string", "null"], "description": "the page, only with --no-file"},
+    "markdown": {"type": ["string", "null"], "description": "the same page as Markdown for an AI agent, only with --no-file (contract 1.11)"},
     "seconds": {"type": "number"},
     "data": {
       "type": "object",

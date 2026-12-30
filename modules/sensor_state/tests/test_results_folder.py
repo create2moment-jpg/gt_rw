@@ -281,7 +281,7 @@ def test_a_results_folder_gives_the_numbers_of_one_combined_store(tmp_path, made
         "sets": lambda s: app.sensor_sets(action="list", store=s),
     }.items():
         one, two = ok(call(str(made["combined"]))), ok(call(str(folder)))
-        one.pop("html", None), two.pop("html", None)
+        [r.pop(k, None) for r in (one, two) for k in ("html", "markdown")]  # they carry the time they were made
         assert plain(two) == plain(one), name
     assert ok(app.report(store=str(folder), run="B"))["file"] == "report.html" and (folder / "export" / "report.html").is_file()
     outs = [tmp_path / "e1", tmp_path / "e2"]

@@ -1092,6 +1092,7 @@ def report(*, store: str, run: str | None = None, baseline: str | None = "auto",
            base: str | None = None) -> Result:
     """One page (HTML) about one run, for a colleague: what was evaluated, the numbers with intervals, weak spots, causes, the difference to one other model
     (``sensor_state.report``). ``weakspots_file``, ``why_file``: results of those commands made earlier (``--result-file``), used when they fit.
+    Beside the page (``report.html``) the same as ``report.md``, for an AI agent, and its data as ``report.json``.
     ``timeout_s``: of the whole page (0: no limit); a part that is not ready then is missing on it. Exit 1 when the page is made but a part of it is missing."""
     from sensor_state import report as page
 
@@ -1108,8 +1109,10 @@ def report(*, store: str, run: str | None = None, baseline: str | None = "auto",
     if not no_file:
         target = Path(out) if out else Path(open_existing(place).root) / "export" / "report.html"
         page.write(text, target)
+        page.write(page.for_agent(text), target.with_suffix(".md"))  # the same page for an AI agent, and the data for a program
+        page.write(json.dumps(data, indent=1, ensure_ascii=False) + "\n", target.with_suffix(".json"))
     result = {"schema_version": page.SCHEMA_VERSION, "kind": "report", "file": target.name if target else None, "bytes": len(text.encode("utf-8")),
-              "html": text if no_file else None, "data": data, "seconds": round(time.monotonic() - began, 2)}
+              "html": text if no_file else None, "markdown": page.for_agent(text) if no_file else None, "data": data, "seconds": round(time.monotonic() - began, 2)}
     return Result("report", EXIT_PROBLEMS if problems else 0, result, problems)
 
 

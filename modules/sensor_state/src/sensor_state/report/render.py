@@ -277,7 +277,7 @@ def _compare(d: Mapping[str, Any]) -> str:
     if c is None:
         return _section(5, "Compared with another model", _p("No other model is compared on this page.", "dim"))
     if c["skipped"]:
-        text = (f"{c['skipped']}. Pick two runs in Query & Cohorts and press Report, or give --baseline NAME." if "none was chosen" in c["skipped"] else f"Not compared: {c['skipped']}.")
+        text = (f"{c['skipped']}. Pick two models in the Scorecard and press Report, or give --baseline NAME." if "none was chosen" in c["skipped"] else f"Not compared: {c['skipped']}.")
         return _section(5, "Compared with another model", _p(text))
     this, o = d["model"]["run_name"], c["other"]
     config = f"config {o['config_name']}" if o["config_name"] else ""
@@ -324,7 +324,7 @@ def render(data: Mapping[str, Any]) -> str:
         f"<header><span>Evaluation report</span><span>made {esc(made)} UTC · sensor_state {esc(data['tool_version'])}</span></header>",
         f"<h1>{esc(name)}</h1>", _p("This page states what was measured. It gives no verdict and sets no limits.", "dim"), few,
         _about(data), _numbers(data), _weak(data), _why(data), _compare(data), _section(6, "What this page cannot tell", f"<ul>{''.join(items)}</ul>"),
-        "<footer>The same numbers as tables: metrics.csv, weakspots.txt, why.csv in the export folder. With a click to the objects: workbench, Query &amp; Cohorts.</footer>",
+        "<footer>The same numbers as tables: metrics.csv, weakspots.txt, why.csv in the export folder. With a click to the objects: workbench, Weak spots &amp; queries.</footer>",
         "</main></body></html>\n"))
 
 
