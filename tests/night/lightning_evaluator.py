@@ -1,13 +1,16 @@
 """A small evaluator on the real Lightning, built like the project's (xtorch/inference): a module with backends that are no torch modules, a metrics
 container, a saver callback. Used by test_profile_run.py. Options: the file for the predictions, then ``compiled`` / ``spawn`` / ``short`` / ``crash``."""
 
+import os
 import sys
 import time
 
 import pytorch_lightning as pl  # pyrefly: ignore[missing-import]
 import torch
+from pytorch_lightning.profilers import PassThroughProfiler, SimpleProfiler  # pyrefly: ignore[missing-import]
 
 FLAGS = sys.argv[2:]
+PROFILERS = {"": lambda: None, "empty": PassThroughProfiler, "own": SimpleProfiler}  # what the config of the project gives the Trainer: SMALL_PROFILER
 
 
 class Frames(torch.utils.data.Dataset):
@@ -91,5 +94,5 @@ class BBox3DPredictionAndGroundtruthSaver(pl.Callback):
 
 if __name__ == "__main__":
     kw = {"num_workers": 2, "multiprocessing_context": "spawn"} if "spawn" in FLAGS else {}
-    pl.Trainer(accelerator="cpu", devices=1, logger=False, enable_checkpointing=False, enable_progress_bar=False, enable_model_summary=False, profiler=None,
+    pl.Trainer(accelerator="cpu", devices=1, logger=False, enable_checkpointing=False, enable_progress_bar=False, enable_model_summary=False, profiler=PROFILERS[os.environ.get("SMALL_PROFILER", "")](),
                callbacks=[BBox3DPredictionAndGroundtruthSaver()]).predict(Module(), torch.utils.data.DataLoader(Frames(), batch_size=None, **kw), return_predictions=False)

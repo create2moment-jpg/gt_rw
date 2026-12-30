@@ -186,10 +186,23 @@ def test_a_stop_ends_both_evaluators_with_their_children_and_removes_the_folder(
 
 
 @pytest.mark.skipif(not importlib.util.find_spec("pytorch_lightning"), reason="needs a python with Lightning")
-def test_the_real_lightning_is_asked_once_per_batch(tmp_path: Path) -> None:
+@pytest.mark.parametrize("profiler", ["", "empty"])  # "empty": the release configs give the Trainer a PassThroughProfiler
+def test_the_real_lightning_is_asked_once_per_batch(tmp_path: Path, profiler: str) -> None:
     marks = tmp_path / "marks.txt"
     r = subprocess.run([sys.executable, "-B", str(TOOLS / "batch_marks.py"), str(Path(__file__).with_name("lightning_evaluator.py")), str(tmp_path / "pred.txt")],
-                       env={**os.environ, "GTWB_BATCH_MARKS": str(marks)}, capture_output=True, text=True, timeout=300, check=False, cwd=tmp_path)
+                       env={**os.environ, "GTWB_BATCH_MARKS": str(marks), "SMALL_PROFILER": profiler}, capture_output=True, text=True, timeout=300, check=False, cwd=tmp_path)
     times = T.read_marks(marks)
     assert r.returncode == 0 and len((tmp_path / "pred.txt").read_text().splitlines()) == 40, r.stdout + r.stderr
     assert len(times) in (40, 41) and 0.04 < (times[-1] - times[4]) / (len(times) - 5) < 0.09, times
+
+
+@pytest.mark.skipif(not importlib.util.find_spec("pytorch_lightning"), reason="needs a python with Lightning")
+def test_a_profiler_of_the_config_itself_stays_and_the_log_says_so(tmp_path: Path) -> None:
+    r = subprocess.run([sys.executable, "-B", str(TOOLS / "batch_marks.py"), str(Path(__file__).with_name("lightning_evaluator.py")), str(tmp_path / "pred.txt"), "short"],
+                       env={**os.environ, "GTWB_BATCH_MARKS": str(tmp_path / "marks.txt"), "SMALL_PROFILER": "own"}, capture_output=True, text=True, timeout=300, check=False, cwd=tmp_path)
+    assert r.returncode == 0 and "PROFILER: not possible here (the config has a profiler of its own: SimpleProfiler)" in r.stdout, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize(("threads", "now", "tried"), [(20, 10, [6, 18, 14]), (10, 5, [3, 8, 6]), (4, 2, [1])])
+def test_the_loader_counts_fit_the_machine(threads: int, now: int, tried: list[int]) -> None:
+    assert [t.workers for t in T.trials_of(now, 8, threads) if t.id.startswith("loaders_")] == tried

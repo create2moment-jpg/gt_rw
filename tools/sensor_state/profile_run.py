@@ -202,9 +202,9 @@ class Watch:
 
 
 def install(watch: Watch) -> None:
-    """Give every Trainer that has no profiler ours."""
+    """Give every Trainer that has no profiler ours. Lightning's PassThroughProfiler measures nothing and counts as none: the release configs set it."""
     import pytorch_lightning as pl  # pyrefly: ignore[missing-import]
-    from pytorch_lightning.profilers import Profiler  # pyrefly: ignore[missing-import]
+    from pytorch_lightning.profilers import PassThroughProfiler, Profiler  # pyrefly: ignore[missing-import]
 
     class StageProfiler(Profiler):  # type: ignore[misc]
         def start(self, action_name: str) -> None:
@@ -219,8 +219,11 @@ def install(watch: Watch) -> None:
 
     @functools.wraps(real)
     def init(self: Any, *args: Any, **kwargs: Any) -> None:
-        if kwargs.get("profiler") is None:
+        own = kwargs.get("profiler")
+        if own is None or type(own) is PassThroughProfiler:
             kwargs["profiler"] = StageProfiler()
+        else:
+            print(f"PROFILER: not possible here (the config has a profiler of its own: {own if isinstance(own, str) else type(own).__name__})", flush=True)
         real(self, *args, **kwargs)
         if watch.trainer_s is None:
             watch.trainer_s = watch.clock() - watch.began

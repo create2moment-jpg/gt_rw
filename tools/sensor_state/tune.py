@@ -36,7 +36,7 @@ RECORDINGS = 96  # about 5800 frames: enough for MEASURE_S up to some 40 frames 
 MEASURE_S = 120.0  # a trial is timed at least so long
 TRIAL_LIMIT_S = 12 * 60
 FIRST_GUESS_S = 6 * 60  # a trial takes about so long: a guess, until the first one is done
-LOADERS = (6, 18, 14)  # in the order of what they tell: the fewest, the most, between
+MOST_LOADERS = 18
 CLEARLY = 0.05  # a gain below this is not called one, however small the noise
 FREE_GB = 2.0
 FORGET_S = 300
@@ -115,9 +115,10 @@ def read_marks(file: Path) -> list[float]:
 # ------------------------------------------------------------------------------------------------ one trial
 def trials_of(now: int, batch: int, threads: int) -> list[Trial]:
     """The defined set, the most telling first: a short tuning ends early in this list."""
-    most = threads - 2
-    loaders = [Trial(f"loaders_{w}", f"{w} loader processes", w, batch) for w in LOADERS if w != now and w <= most]
-    half = max(1, min(max(LOADERS), max(most, 2)) // 2)
+    most = max(1, min(MOST_LOADERS, threads - 2))
+    counts = dict.fromkeys((max(1, round(0.6 * now)), most, (now + most) // 2))  # in the order of what they tell: fewer, the most, between
+    loaders = [Trial(f"loaders_{w}", f"{w} loader processes", w, batch) for w in counts if w != now and w <= most]
+    half = max(1, most // 2)
     return [Trial("now", f"as now ({now} loader processes, batch {batch})", now, batch, needed=True),
             Trial("memory", "as now, data already in memory", now, batch, cached=True),
             *loaders[:2],

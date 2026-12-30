@@ -60,3 +60,7 @@ Fake evaluator: six rows, fastest named, noise rule, two at once, time limit, fa
 - 2026-12-30, Tune built (Opus) and read by me. Changed after that: 96 recordings instead of 32 (a fast machine would have run out of frames before 120 s: no result at all), a time limit for listing the dataset's
   files, the form is drawn again when a mode hides fields (it still asked for a results folder in Tune), class of the new divider renamed (the form had `lc-rows` already).
   Tested with a fake evaluator only. Open: everything on the A6000 (rates, duration, batch timing with the project's Trainer, copy ahead, batch 1, two evaluators in memory).
+- 2026-12-30, first Tune on the A6000 (v5.385): no result, "it never asked its Trainer for one". Cause: `release_temporal_1v5r/model.py:774` sets `PassThroughProfilerConfig()`, and `profile_run.install`
+  only gave a Trainer ours when it had none. The same fault kept the run time profiler silent with these configs. Fixed: a PassThroughProfiler counts as none; another one stays and the log says so.
+  Seen in the log: 10 processor threads (not 20), so 5 loader processes; spinning disk; 265871 files, 308 GB in the split; 123 GB memory free. The trial with 96 recordings ended by itself after about
+  8 minutes, start-up included: roughly 12 frames/s or more. Loader counts now follow the machine (3, 8, 6 there).
