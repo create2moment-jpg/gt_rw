@@ -66,7 +66,7 @@ LAYER: dict[str, str] = {
     "det3d_common": "feature", "det3d_jobs": "feature", "det3d_track_history": "feature",
     "aeb": "feature", "refpoints": "feature", "trainprobe": "feature", "training_logs": "feature",
     "live": "feature", "integ_ref": "feature", "launcher": "feature", "launcher_browse": "feature",
-    "launcher_memory": "feature", "replay_presets": "feature",
+    "launcher_memory": "feature", "launcher_stop": "feature", "replay_presets": "feature",
     # bundle namespaces: each belongs to the plugin that owns its fields; loaded by name through the manifests
     **dict.fromkeys(("namespaces", "namespaces.det3d", "namespaces.sq", "namespaces.sensors"), "feature"),
     # app: composition roots that wire everything together
@@ -88,7 +88,7 @@ GROUP: dict[str, str] = {
     "result_layers": "result_layers",      # task.result_layers: several models on one recording; reads the store of the sensor state
     "diagnostics": "diagnostics",
     "integ_ref": "integ_ref",   # the reference integration: its own group, it may use the sensors group (radar filter rules)
-    **dict.fromkeys(("launcher", "launcher_browse", "launcher_memory", "replay_presets",
+    **dict.fromkeys(("launcher", "launcher_browse", "launcher_memory", "launcher_stop", "replay_presets",
                      "training_logs", "live"), "integ"),
 }
 # group -> groups it may import (its declared `requires`)

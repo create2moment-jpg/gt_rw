@@ -40,6 +40,7 @@ SUITES.push('./test_take_run.js');
 SUITES.push('./test_training_run.js');
 SUITES.push('./test_launcher_setups.js');
 SUITES.push('./test_launcher_calm.js');
+SUITES.push('./test_full_text.js');
 SUITES.push('./test_log_search.js');
 SUITES.push('./test_queries.js');
 SUITES.push('./test_reference_metrics.js');

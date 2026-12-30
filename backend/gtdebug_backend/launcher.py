@@ -32,6 +32,7 @@ from typing import Any
 
 from . import launcher_browse as B
 from . import launcher_memory as M
+from . import launcher_stop as ST
 from . import plugins, procrun
 from . import replay_presets as RP
 from .paths_page import variables as PV
@@ -958,7 +959,7 @@ class Launcher:
         # after a restart of the machine another process can have the number of a dead run: it would keep its results store blocked
         if alive and pid and cmd is not None and cmd.id in (getattr(commands_data(), "RUN_FACTS", None) or {}) and _pid_reused(pid):
             group_alive = alive = False
-        if name in self.stopping and group_alive:
+        if name in self.stopping:   # until every process of it is gone, also the ones outside its group
             status = "stopping"
         elif rc is not None:
             status = {0: "ok", 130: "interrupted", 143: "stopped"}.get(rc, "failed")
@@ -1376,11 +1377,13 @@ class Launcher:
 
     def _stop_group(self, name: str, d: str, pgid: int) -> None:
         try:
+            seen: ST.Seen = {}
             for sig, wait in ((signal.SIGINT, self.grace_s), (signal.SIGTERM, 3.0), (_SIGKILL, 1.0)):
                 if not _alive_group(pgid):
                     break
                 if _killpg is None:
                     return
+                seen.update(ST.below(pgid, PROC))   # while it is alive: afterwards nobody knows whose they were
                 try:
                     _killpg(pgid, sig)
                 except ProcessLookupError:
@@ -1390,6 +1393,7 @@ class Launcher:
                 t_end = time.time() + wait
                 while time.time() < t_end and _alive_group(pgid):
                     time.sleep(0.2)
+            left = ST.end_leftovers(seen, PROC)
             if not d:  # a job without a run folder: nothing to mark
                 return
             try:
@@ -1399,7 +1403,7 @@ class Launcher:
                     with open(ec, "w") as f:
                         f.write("143\n")
                 with open(os.path.join(d, "log.txt"), "a", encoding="utf-8") as f:
-                    f.write(time.strftime("%H:%M:%S") + " stopped from the workbench (Run Control)\n")
+                    f.write(time.strftime("%H:%M:%S") + " stopped from the workbench (Run Control)" + (f"; {left} process(es) outside its group ended too" if left else "") + "\n")
             except OSError:
                 pass
         finally:

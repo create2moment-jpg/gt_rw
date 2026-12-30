@@ -398,6 +398,9 @@ span.rs-crit { color: var(--err); }
 .lc-pop { position: fixed; z-index: 60; width: min(420px, calc(100vw - 16px)); max-height: min(520px, calc(100vh - 16px)); display: flex;
   flex-direction: column; background: var(--bg-1); color: var(--text); border: 1px solid var(--border-strong); border-radius: 10px;
   box-shadow: var(--shadow); padding: 10px; }
+.full-text { position: fixed; z-index: 70; box-sizing: border-box; max-width: min(720px, calc(100vw - 16px)); max-height: 50vh; overflow: auto; background: var(--bg-1); color: var(--text);
+  border: 1px solid var(--border-strong); border-radius: var(--radius-sm); box-shadow: var(--shadow); padding: 6px 9px; font-size: var(--fs-sm); line-height: 1.4; white-space: pre-line; overflow-wrap: anywhere; }
+.full-text[hidden] { display: none; }
 .lc-pop-head { font-weight: 600; font-size: var(--fs-lg); }
 .lc-pop-lead { color: var(--text-dim); font-size: var(--fs-sm); margin: 4px 0 8px; }
 .lc-pop-list { overflow: auto; display: flex; flex-direction: column; gap: 2px; }

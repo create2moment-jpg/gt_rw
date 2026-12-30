@@ -8,6 +8,7 @@
 import { h, clear } from '../../core/util.js';
 import { card, empty, errorBox, badge, toast } from '../../components/ui.js';
 import { createSplit } from '../../components/SplitPane.js';
+import { attachFullText } from '../../components/fullText.js';
 import { settings } from '../../core/settings.js';
 import { LauncherApi } from './launcher_api.js';
 import { browseMode } from './launcher_browse_logic.js';
@@ -27,7 +28,7 @@ import {
 } from './launcher_setups_logic.js';
 import {
   RUN_FILTERS, filterRuns, fmtSize, progressFrac, relTime, sortRuns, statusCounts,
-  startQuestion, busyGpu, captureChoices, captureMeta, changedParams, configInfo, configOptions, crossesScene, defaultValues, fieldShown, fmtDuration, presetLabel, replacedBy, replayRunsToLoad, runChoices, suggestions, formProblems, initialValues, logLineKind, needsText,
+  startQuestion, stopQuestion, stoppable, busyGpu, captureChoices, captureMeta, changedParams, configInfo, configOptions, crossesScene, defaultValues, fieldShown, fmtDuration, presetLabel, replacedBy, replayRunsToLoad, runChoices, suggestions, formProblems, initialValues, logLineKind, needsText,
   progressText, runElapsed, runOfJob, sourceFields, sourceRows, statusInfo, withJobs,
 } from './launcher_logic.js';
 
@@ -144,6 +145,7 @@ export function mount(root, ctx) {
     card('Runs', h('div', null, runsHead, runsHost, delDialog), { subtitle: 'started here or in a terminal' }),
     procDetails);
   root.append(h('div', { class: 'tab launcher' }, toolbar, body));
+  const noFullText = attachFullText(root);   // shortened paths in full, on hover and focus
   // someone is working in the form (focus or keys): no automatic setup may replace it, whenever a late answer comes
   const touchForm = () => { const c = selected(); if (c) ts.touched[c.id] = true; };
   formHost.addEventListener('focusin', touchForm);
@@ -430,6 +432,7 @@ export function mount(root, ctx) {
           : p.kind === 'radar_filter' ? 'empty = off; e.g. static_below_ground ; rcs < -20' : ''),
         inputmode: p.kind === 'int' && !(/** @type {any} */ (p).minus_one) ? 'numeric' : null,   // -1 needs the minus key
         oninput: (/** @type {Event} */ e) => set(/** @type {HTMLInputElement} */ (e.target).value),
+        dataset: browseMode(p.kind) ? { fullValue: '' } : {},   // a path that does not fit is shown in full on hover and focus
       });
       const textInput = /** @type {HTMLInputElement} */ (input);
       if (listId) input = h('span', null, input, h('datalist', { id: listId }, sugg.map((x) => h('option', { value: x }))));
@@ -462,7 +465,7 @@ export function mount(root, ctx) {
     const now = () => ts.values[c.id] || v;
     const recents = inLine && p.role === 'checkpoint' ? recentCheckpoints(() => knownCheckpoints(p, now(), c), () => String(now()[p.name] || '').trim(),
       (path) => writePath(id, path, inLine.close)) : null;
-    return h('div', { class: `lc-field lc-k-${p.kind}`, dataset: { name: p.name } }, head, input, p.role === 'training_run' ? training.el : null, gone, helpBox,
+    return h('div', { class: `lc-field lc-k-${p.kind} ${browseMode(p.kind) ? 'lc-wide' : ''}`, dataset: { name: p.name } }, head, input, p.role === 'training_run' ? training.el : null, gone, helpBox,
       p.setting ? saveDefault(p, v) : null, recents);
   };
 
@@ -646,7 +649,7 @@ export function mount(root, ctx) {
         h('span', { class: 'lc-src-dot' }),
         h('span', { class: 'lc-src-main' },
           h('span', { class: 'lc-src-title' }, r.title),
-          on && r.path ? h('span', { class: 'lc-src-path mono', title: r.path }, r.path) : null,
+          on && r.path ? h('span', { class: 'lc-src-path mono', dataset: { full: r.path } }, r.path) : null,
           on || r.tone === 'ok' ? h('span', { class: `lc-src-detail tone-${r.tone}` }, r.detail) : null));
       if (!on) b.title = [r.path, r.detail].filter(Boolean).join('\n');   // the others explain themselves on hover and once chosen
       b.addEventListener('click', () => {
@@ -903,9 +906,9 @@ export function mount(root, ctx) {
         onclick: (/** @type {Event} */ e) => { stop(e); loadSetup(c, s); } }, 'Load');
       const forgetBtn = h('button', { type: 'button', class: 'lc-rs-forget', tabindex: '-1', title: 'Forget this setup (Delete)', 'aria-label': `Forget ${lbl.text}`,
         onclick: (/** @type {Event} */ e) => { stop(e); forgetSetup(c, s, (shown[i + 1] || shown[i - 1] || {}).id); } }, '×');
-      const row = h('div', { class: `lc-recent-row ${off ? 'lc-recent-off' : ''}`, role: 'option', tabindex: s.id === focusId ? '0' : '-1', dataset: { setup: s.id, ...(s.id === focusId ? { autofocus: '' } : {}) },
+      const row = h('div', { class: `lc-recent-row ${off ? 'lc-recent-off' : ''}`, role: 'option', tabindex: s.id === focusId ? '0' : '-1',
         'aria-selected': 'false', 'aria-label': `${lbl.text}. ${setupAge(s.last_at, now)}, used ${s.uses} time${s.uses === 1 ? '' : 's'}${s.pinned ? ', pinned' : ''}${why.length ? `. ${why.join('. ')}` : ''}`,
-        title: lbl.title },
+        dataset: { setup: s.id, full: lbl.title, ...(s.id === focusId ? { autofocus: '' } : {}) } },
       pinBtn,
       h('span', { class: 'lc-rs-main' },
         h('span', { class: 'lc-rs-label mono' }, lbl.text),
@@ -954,12 +957,33 @@ export function mount(root, ctx) {
   const previewHost = h('div', { class: 'lc-preview' });
 
   const gpuHost = h('div', { class: 'lc-gpu' });
-  /** "GPU busy" above Start. The 2 s poll only repaints this line, so a field keeps its focus. */
+  /**
+   * Above Start: what runs now, with Stop. "GPU busy" when the chosen command needs it; another run only while the log shows something else.
+   * Drawn again only when it says something new: the 2 s poll must not take a button from under the mouse.
+   */
   const paintGpu = () => {
+    const c = selected(), rows = allRows();
+    const busy = c && c.needs.includes('gpu') ? busyGpu(rows) : null;
+    const show = stoppable(rows).filter((r) => r.name === (busy && busy.name) || r.name !== ts.run);
+    if (busy && !show.includes(busy)) show.unshift(busy);
+    const sig = show.map((r) => [r.name, r.status, r.title, r === busy, r.name === ts.run].join()).join(';');
+    if (gpuHost.dataset.sig === sig) return;
+    gpuHost.dataset.sig = sig;
     clear(gpuHost);
-    const c = selected();
-    const busy = c && c.needs.includes('gpu') ? busyGpu(runsData ? runsData.runs : []) : null;
-    if (busy) gpuHost.append(h('div', { class: 'lc-warn' }, `GPU busy: ${busy.title} is running (${busy.name}). Starting another GPU command asks first.`));
+    for (const r of show) {
+      put(gpuHost, h('div', { class: `lc-live ${r === busy ? 'lc-warn' : ''}` },
+        h('span', { class: 'lc-live-t' }, r === busy ? `GPU busy: ${r.title} is ${r.status === 'stopping' ? 'stopping' : 'running'}. Starting another GPU command asks first.` : `${r.status === 'stopping' ? 'Stopping' : 'Running'}: ${r.title}`),
+        r.name === ts.run ? null : h('button', { type: 'button', class: 'btn btn-sm', onclick: () => { selectRun(r.name); renderRuns(); renderLogHead(); paintGpu(); } }, 'Show log'),
+        stopButton(r)));
+    }
+  };
+
+  /** "Stop" for a live run, "Stopping…" until its last process is gone; null = nothing to stop. @param {any} r */
+  const stopButton = (r) => {
+    if (!stoppable([r]).length) return null;
+    const going = r.status === 'stopping';
+    return h('button', { type: 'button', class: 'btn btn-sm lc-stop', disabled: going, title: going ? 'waiting until all its processes are gone' : `stop ${r.title}; it asks first`, onclick: () => stopRun(r) },
+      going ? 'Stopping…' : '■ Stop');
   };
 
   /**
@@ -1104,7 +1128,7 @@ export function mount(root, ctx) {
     const rowsNow = allRows();
     if (!logRun && rowsNow.length) {
       const keep = ts.run && rowsNow.some((/** @type {any} */ x) => x.name === ts.run);
-      selectRun(keep ? ts.run : rowsNow[0].name);
+      selectRun(keep ? ts.run : (stoppable(rowsNow)[0] || rowsNow[0]).name);
     }
     renderRuns();
     renderLogHead();
@@ -1181,7 +1205,7 @@ export function mount(root, ctx) {
       outputs.push(...captureButtons(r, true));
       const acts = [];
       if (r.rerun && !si.live) acts.push(icon('↻', 'run again with the same options', () => rerunRun(r)));
-      if (si.live && !r.is_workbench && r.group) acts.push(icon('■', 'stop (Ctrl-C, then SIGTERM, then SIGKILL)', () => stopRun(r), 'lc-icon-stop'));
+      if (si.live && !r.is_workbench && r.group) acts.push(icon('■', 'stop this run', () => stopRun(r), 'lc-icon-stop'));
       if (deletable(r)) acts.push(icon('🗑', 'delete this run (shows what is removed first)', () => openDelete([r.name]), 'lc-icon-del'));
       if (r.is_job && !si.live) acts.push(icon('✕', 'remove this job from the list (it never got a run folder; its output stays in _launcher/)', () => dismissJob(r)));
       const tr = h('tr', { class: `lc-runrow ${r.name === ts.run ? 'on' : ''} ${open ? 'open' : ''} st-${r.status}`, tabindex: '0',
@@ -1331,7 +1355,7 @@ export function mount(root, ctx) {
 
   /** @param {any} r */
   const stopRun = async (r) => {
-    if (!confirm(`Stop ${r.title} (${r.name}, group ${r.group})?\n\nCtrl-C first (a validation still writes its report), then SIGTERM after ${cat ? cat.grace_s : 20} s, then SIGKILL.`)) return;
+    if (!confirm(stopQuestion(r, cat ? cat.grace_s : 20))) return;
     try {
       await api.stop(r.name);
       toast(`stopping ${r.title}`);
@@ -1446,7 +1470,8 @@ export function mount(root, ctx) {
         const p = /** @type {HTMLSelectElement} */ (e.target).value;
         if (p) window.open(api.url('file', { run: r.name, path: p }), '_blank', 'noopener');
         /** @type {HTMLSelectElement} */ (e.target).value = '';
-      } }, h('option', { value: '' }, `report (${r.report_files.length} files)…`), r.report_files.map((/** @type {string} */ f) => h('option', { value: f }, f))) : null);
+      } }, h('option', { value: '' }, `report (${r.report_files.length} files)…`), r.report_files.map((/** @type {string} */ f) => h('option', { value: f }, f))) : null,
+      stopButton(r));
     // the next step stands where the eye is when a run ends: under its last line (owner request 2026-12-23)
     const buttons = [r.export_run ? h('button', { class: 'btn btn-primary', type: 'button', title: r.export_run, onclick: () => openRun(r.export_run, r.opens) }, `Open in ${tabName(r.opens)}`) : null,
       ...captureButtons(r, false), ...(next ? next.actions() : [])].filter((x) => !!x);
@@ -1621,6 +1646,7 @@ export function mount(root, ctx) {
       steps.unmount();
       training.unmount();
       browseClose();
+      noFullText();
       if (srcTimer) clearTimeout(srcTimer);
       if (runsTimer) clearTimeout(runsTimer);
       if (logTimer) clearTimeout(logTimer);

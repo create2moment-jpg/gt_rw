@@ -264,9 +264,7 @@ def _run(a: argparse.Namespace, s: ov.Settings, base_store: str) -> int:
     n = ov.Night(s)
 
     def handler(_signum: int, _frame: Any) -> None:
-        ov.STOP.set()
-        if n.child is not None:
-            ov.terminate(n.child)
+        ov.STOP.set()  # ``run_proc`` ends its child
 
     signal.signal(signal.SIGINT, handler)
     signal.signal(signal.SIGTERM, handler)

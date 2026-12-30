@@ -70,7 +70,7 @@ export function line(o, v, ...body) {
   /** @type {any} */ (el)._sync = (/** @type {Record<string, string>} */ now) => {
     const t = o.says(now);
     sum.textContent = t.text;
-    sum.title = t.title;
+    sum.dataset.full = t.title;
     warn.textContent = t.warn === t.text ? '' : t.warn;
     warn.hidden = !warn.textContent;
     el.classList.toggle('lc-row-bad', !!t.warn && t.warn === t.text);   // the value itself is the problem: "Required"
@@ -94,7 +94,7 @@ export function recentCheckpoints(paths, current, pick) {
     el.hidden = !list.length;
     if (list.length) el.append(h('div', { class: 'lc-ck-head' }, 'Recent'));
     for (const x of list) {
-      el.append(h('button', { type: 'button', class: 'lc-ck-recent', title: x.path, onclick: () => pick(x.path) },
+      el.append(h('button', { type: 'button', class: 'lc-ck-recent', dataset: { full: x.path }, onclick: () => pick(x.path) },
         h('span', { class: 'lc-ck-name' }, x.name), h('span', { class: 'lc-ck-dir' }, shortenMiddle(x.dir))));
     }
   };

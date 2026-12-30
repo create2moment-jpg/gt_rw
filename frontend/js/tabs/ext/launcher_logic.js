@@ -244,6 +244,21 @@ export function busyGpu(rows) {
   return (rows || []).find((r) => r.gpu && statusInfo(r.status).live) || null;
 }
 
+/** The runs that can be stopped from here: live, with a process group, not the workbench itself. @param {any[]} rows */
+export function stoppable(rows) {
+  return (rows || []).filter((r) => r.group && !r.is_workbench && statusInfo(r.status).live);
+}
+
+/** Commands that go on where they were stopped: what is finished is kept. */
+const CONTINUES = new Set(['overnight', 'scene_facts']);
+
+/** What "Stop" asks, in words. @param {any} r a row of the runs table @param {number} [graceS] seconds until it is ended by force */
+export function stopQuestion(r, graceS = 20) {
+  const kept = CONTINUES.has(r.command) ? 'Finished parts are kept: start the same command again and it goes on from there. Only the part in work now is done again.'
+    : 'What it has written so far stays.';
+  return `Stop "${r.title}"?\n\n${kept}\n\nIt gets ${graceS} s to end by itself, then it is ended by force.`;
+}
+
 // ------------------------------------------------------------------ run manager (Runs table)
 /** Status groups of the filter chips. */
 export const RUN_FILTERS = [

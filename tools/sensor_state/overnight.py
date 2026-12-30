@@ -47,6 +47,7 @@ EVALUATE_REL = "xtorch_usecases/src/xtorch_usecases/multimodal/evaluate.py"
 OOM_TEXT = ("out of memory", "outofmemoryerror", "cuda error: out of memory")
 SPLIT_FOLDERS = {"TEST": "test", "VALIDATION": "val", "TRAINING": "train", "TINY_VAL": "tiny_val", "TINY_TEST": "tiny_test",
                  "VAL": "val", "TRAIN": "train"}  # the last two are the names of the Run Control forms
+TERM_WAIT_S = 8  # a child gets so long to end by itself
 QUIET_S = 900  # no new facts for so long: the progress line says so
 STOP = threading.Event()
 
@@ -228,7 +229,7 @@ class Night:
     # -- output
     def say(self, text: str, warn: bool = False) -> None:
         line = f"{time.strftime('%H:%M:%S')} {'WARNING ' if warn else ''}{text}"
-        print(line, flush=True)
+        show(line)
         with self.log.open("a", encoding="utf-8") as fh:
             fh.write(line + "\n")
         if warn:
@@ -307,22 +308,33 @@ class Night:
         return rc, doc
 
 
-def terminate(proc: subprocess.Popen[Any]) -> None:
+def show(text: str) -> None:
+    """Print. A stop ends the reader of the output first; from then on only the files (night.log, summary.txt) get the text."""
     try:
-        if os.name == "posix":
-            os.killpg(proc.pid, signal.SIGTERM)
-        else:
-            proc.terminate()
-        try:
-            proc.wait(timeout=20)
-        except subprocess.TimeoutExpired:
+        print(text, flush=True)
+    except OSError:
+        null = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(null, sys.stdout.fileno())
+        os.close(null)
+
+
+def terminate(proc: subprocess.Popen[Any]) -> None:
+    """End a child and everything in its group (data loader workers too), sooner than Run Control kills this driver (STOP_GRACE_S, 20 s)."""
+    def end(sig: int, kill: bool) -> None:
+        with contextlib.suppress(OSError):
             if os.name == "posix":
-                os.killpg(proc.pid, signal.SIGKILL)
-            else:
+                os.killpg(proc.pid, sig)
+            elif kill:
                 proc.kill()
-            proc.wait(timeout=20)
-    except (ProcessLookupError, PermissionError, OSError):
-        pass
+            else:
+                proc.terminate()
+
+    end(signal.SIGTERM, False)
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        proc.wait(timeout=TERM_WAIT_S)
+    end(getattr(signal, "SIGKILL", signal.SIGTERM), True)  # also when the child itself is gone: a worker of it may not be
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        proc.wait(timeout=20)
 
 
 def gpu_used_mb() -> int:
@@ -1636,7 +1648,7 @@ def write_summary(n: Night, extra: dict[str, Any], ended: bool = True) -> None:
         lines.append("WARNING " + w)
     text = "\n".join(lines) + "\n"
     (n.work / "summary.txt").write_text(text, encoding="utf-8")
-    print(text, flush=True)
+    show(text)
 
 
 # ------------------------------------------------------------------------------------------------ the night
@@ -1925,6 +1937,8 @@ def write_measure(n: Night, hashes: list[str]) -> None:
 
 
 def stopped(n: Night) -> int:
+    if n.facts_thread is not None:  # its build runs beside the GPU and would outlive this process
+        n.facts_thread.join(timeout=60)
     n.status("stopped: run the same command again to continue")
     n.save()
     write_summary(n, {}, ended=False)
@@ -1949,9 +1963,7 @@ def main(argv: list[str] | None = None) -> int:
     n = Night(s)
 
     def handler(signum: int, _frame: Any) -> None:
-        STOP.set()
-        if n.child is not None:
-            terminate(n.child)
+        STOP.set()  # ``run_proc`` sees it within a moment and ends its child; not here: a second signal would interrupt that
 
     signal.signal(signal.SIGINT, handler)
     signal.signal(signal.SIGTERM, handler)
