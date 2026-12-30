@@ -151,24 +151,42 @@ def needless(t: Trial, rows: Sequence[Row]) -> str:
     return ""
 
 
-def debug(n: Any, text: str) -> None:
-    """A line for "Debug" in Run Control: only there when its log level is on."""
-    if n.debug_lines:
-        n.say("DEBUG " + text)
+def debug(n: Any, lines: Sequence[str]) -> None:
+    """Lines for "Debug" in Run Control: only there when its log level is on."""
+    for x in lines if n.debug_lines else ():
+        n.say("DEBUG " + x)
 
 
-def settings_text(s: Any, t: Trial, recordings: int) -> str:
-    """What this trial asks the evaluator, by the names of the project where they have one."""
-    copy = next((x.split("=", 1)[1] for x in s.extra if x.startswith(OV.COPY_AHEAD + "=")), {"1": "true", "0": "false"}.get("1" if t.copy else s.copy_ahead, "as the config says"))
-    return (f"batch_size_val={t.batch} num_workers_val={t.workers} transfer_to_gpu={copy} evaluators={t.evaluators} recordings={recordings}"
-            f"{' (shared by the evaluators)' if t.evaluators > 1 else ''} data={'in memory' if t.cached else 'from the disk'}")
+def copies(s: Any, t: Trial) -> str:
+    given = next((x.split("=", 1)[1].lower() for x in s.extra if x.startswith(OV.COPY_AHEAD + "=")), "")
+    return {"true": "on", "false": "off"}.get(given, given) or {"1": "on", "0": "off"}.get("1" if t.copy else s.copy_ahead, "as config")
 
 
-def result_text(r: Row) -> str:
-    """The numbers of a trial in one line; ? = not measured."""
-    values = {"gpu_mb": r.gpu_mb or None, "startup_s": r.startup_s, "measured_s": r.measured_s, "rounds": r.rounds,
-              **{k: r.of(k) for k in ("gpu_pct", "cpu_cores", "main_cores", "machine_cores", "wait_pct", "disk_mb_s")}}
-    return " ".join(f"{k}={'?' if v is None else v}" for k, v in values.items())
+def plan_lines(s: Any, todo: Sequence[Trial], recordings: int) -> list[str]:
+    """Everything that can be tried, as a table, and what is the same in all of it."""
+    out = ["---- WHAT CAN BE TRIED " + "-" * 57, f"{'#':>4}  {'batch':>5}  {'loaders':>7}  {'evaluators':>10}  {'copy ahead':>10}  {'data from':>9}  trial"]
+    out += [f"{i:>4}  {t.batch:>5}  {t.workers:>7}  {t.evaluators:>10}  {copies(s, t):>10}  {'memory' if t.cached else 'disk':>9}  {t.label}" for i, t in enumerate(todo, 1)]
+    same = {"config": s.config, "checkpoint": Path(s.checkpoints[0][1]).name, "split": s.split, "cameras": s.cameras, "recordings": recordings, "overrides": " ".join(s.extra) or "none"}
+    return [*out, "the same in every trial:", *(f"  {k:<12}{v}" for k, v in same.items()), "-" * 80]
+
+
+def trial_lines(s: Any, i: int, t: Trial, now: Trial) -> list[str]:
+    """The settings of a trial; what differs from "as now" is marked."""
+    values = [("batch", t.batch, now.batch, "batch_size_val"), ("loader processes", t.workers, now.workers, "num_workers_val"), ("evaluators", t.evaluators, now.evaluators, ""),
+              ("copy ahead", copies(s, t), copies(s, now), "transfer_to_gpu"), ("data from", "memory" if t.cached else "disk", "disk", "")]
+    return [f"---- TRIAL {i}: {t.label}", *(f"  {name:<18}{value!s:<11}{f'<- instead of {old}' if value != old else '':<27}{key}".rstrip() for name, value, old, key in values)]
+
+
+def result_lines(i: int, r: Row) -> list[str]:
+    """The numbers of a trial; ? = not measured."""
+    def of(value: Any, unit: str) -> str:
+        return "?" if value is None else f"{value} {unit}"
+
+    values = [("speed", of(None if r.rate is None else round(r.rate, 1), "frames/s")), ("GPU busy", of(r.of("gpu_pct"), "%")), ("GPU memory", of(r.gpu_mb or None, "MB at most")),
+              ("processor", of(r.of("cpu_cores"), "threads, the evaluator")), ("  main process", of(r.of("main_cores"), "of these")), ("  all programs", of(r.of("machine_cores"), "threads")),
+              ("waiting for disk", of(r.of("wait_pct"), "% of the processor time")), ("read from disk", of(r.of("disk_mb_s"), "MB/s")),
+              ("start-up", of(r.startup_s, "s")), ("timed for", of(r.measured_s, "s"))]
+    return [f"---- RESULT {i}: {r.trial.label}", *(f"  {name:<18}{value}" for name, value in values), "-" * 80]
 
 
 def run_trial(n: Any, t: Trial, hashes: list[str], limit_s: int, device: str, rounds: int = 0) -> Row:
@@ -428,9 +446,7 @@ def tune(n: Any, minutes: int) -> int:
     def left() -> float:
         return t0 + minutes * 60 - time.time()
 
-    debug(n, f"the same in every trial: config={s.config} checkpoint={Path(s.checkpoints[0][1]).name} split={s.split} cameras={s.cameras} extra overrides={' '.join(s.extra) or 'none'}")
-    for i, t in enumerate(todo, 1):
-        debug(n, f"can be tried, {i}: {settings_text(s, t, len(hashes))}")
+    debug(n, plan_lines(s, todo, len(hashes)))
     for i, t in enumerate(todo, 1):
         if OV.STOP.is_set():
             break
@@ -456,12 +472,12 @@ def tune(n: Any, minutes: int) -> int:
                 n.say("the files of the dataset could not be taken out of the memory: later trials may look faster than they are", warn=True)
             elif not rows:
                 n.say(f"the files of the split: {size / 1e9:.0f} GB")
-        debug(n, f"trial {i} settings: {settings_text(s, t, len(hashes))}{'' if t.cached or dropped else ' (or from the memory: it could not be emptied)'}")
+        debug(n, trial_lines(s, i, t, todo[0]))
         row = run_trial(n, t, hashes, int(max(1, min(TRIAL_LIMIT_S, left()))), disk.device, rows[-1].rounds if t.cached else 0)
         rows.append(row)
         n.say(f"trial {i}: " + (f"{row.rate:.1f} frames/s, took {PT.seconds(row.seconds)}" if row.rate else f"no rate: {row.note}"), warn=not row.rate and row.note != "stopped")
         if row.rate:
-            debug(n, f"trial {i} measured: {result_text(row)}")
+            debug(n, result_lines(i, row))
         if t.id == "now" and not row.rate:
             break  # nothing to compare the others with: no hour of waiting for that
     return finish(n, rows, skipped, answered, threads, disk, dropped, size)

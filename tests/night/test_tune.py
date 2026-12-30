@@ -102,8 +102,11 @@ def test_a_whole_tuning(here: Path, monkeypatch: pytest.MonkeyPatch, capsys: pyt
     assert "Batch 24 fits: 900 MB of GPU memory at most." in text and "gives 10.0: faster. Not saved. A larger batch loses" in text
     assert NT.load(OV.Settings.config, str(here / "data"))[0] == NT.Tuning(time.strftime("%Y-%m-%d"), 6, 8)
     assert not list((here / "tmp").iterdir()), "the temporary folder is gone"
-    assert "DEBUG trial 1 settings: batch_size_val=8 num_workers_val=10 transfer_to_gpu=as the config says evaluators=1 recordings=40 data=from the disk" in said
-    assert "DEBUG trial 1 measured: gpu_mb=900 " in said and "DEBUG can be tried, 7: batch_size_val=24 num_workers_val=10" in said
+    debug = [line.split("DEBUG ", 1)[1] for line in said.splitlines() if "DEBUG " in line]
+    assert any(line.split()[:6] == ["7", "24", "10", "1", "as", "config"] for line in debug), debug
+    big = debug[next(i for i, line in enumerate(debug) if line.startswith("---- TRIAL 7: batch 24")):]
+    assert big[1].split() == ["batch", "24", "<-", "instead", "of", "8", "batch_size_val"] and big[2].split() == ["loader", "processes", "10", "num_workers_val"]
+    assert "  GPU memory        900 MB at most" in debug and "  speed             14.0 frames/s" in debug
 
 
 def test_what_does_not_fit_gives_the_next_smaller_one_its_turn(here: Path, monkeypatch: pytest.MonkeyPatch) -> None:
