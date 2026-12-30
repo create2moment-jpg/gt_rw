@@ -86,6 +86,7 @@ def test_second_tries_do_not_decide_and_a_rehearsal_gives_no_shares() -> None:
     assert "second time" not in PT.limit_text(chunks, batch=8, workers=12, cores=24, rehearsal=True)
     assert PT.limit_text({}, batch=8, workers=12, cores=24, rehearsal=False) == ""
     assert len(PT.table({f"n_c{i:03d}": part() for i in range(30)})) == PT.MAX_ROWS + 4
+    assert "known" not in PT.table({"n_c000": {"timing": {"total_s": 2, "predict_s": None}}})[-1], "no row of zeros when nothing is known"
 
 
 @pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="needs /proc")

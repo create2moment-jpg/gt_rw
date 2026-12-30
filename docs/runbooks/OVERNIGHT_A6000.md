@@ -78,6 +78,9 @@ While a part runs, a `progress: part 3 of 15 ...` line comes every minute. The e
 **What limits the speed:** after each part a `time:` line says how long start-up, first data, predictions and writing took and how busy GPU and CPU were; the summary has a table and
 `WHAT LIMITS IT: ...`. It only reports, it changes nothing. **Batch:** with a batch above 1 the project's loader drops the ends of some recordings, and these are evaluated a second time with
 batch 1. With `NIGHT_BATCH=1` every recording is complete at once. Which is faster on the A6000 is not measured yet: compare the `time:` lines of two rehearsals.
+
+**Which stage costs the time:** `RUN_PROFILER=1` (use it with the rehearsal) profiles the first part of a start: `profile_<part>.txt` with the report files of the run in Run Control lists
+the time per batch of each stage (waiting for data, moving to the GPU, model, metrics, decoding the boxes) and of the blocks of the model. The predictions stay the same.
 Logs: `<NIGHT_STORE>.night/chunks/<chunk>/log.txt`, `logs/`, `night.log`. Redo only compact and export: `sh commands/63_overnight.sh --export`.
 
 ## 4. Analyse: read the page first, then three ways

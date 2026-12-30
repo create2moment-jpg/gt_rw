@@ -192,7 +192,8 @@ def table(chunks: dict[str, dict[str, Any]]) -> list[str]:
     out += [line(k, t) for k, t in rows[:MAX_ROWS]]
     if len(rows) > MAX_ROWS:
         out.append(f"  ... and {len(rows) - MAX_ROWS} more, see state.json")
-    return [*out, line("all with known phases", total_of([t for _k, t in rows]))]
+    total = total_of([t for _k, t in rows])
+    return [*out, line("all with known phases", total)] if total["parts"] else out
 
 
 def limit_text(chunks: dict[str, dict[str, Any]], *, batch: int, workers: int, cores: int, rehearsal: bool) -> str:

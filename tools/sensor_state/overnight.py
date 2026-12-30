@@ -37,6 +37,7 @@ import eval_range  # pyrefly: ignore[missing-import]
 import failure as FL  # pyrefly: ignore[missing-import]
 import log_follow as LF  # pyrefly: ignore[missing-import]
 import part_timing as PT  # pyrefly: ignore[missing-import]
+import profile_run as PR  # pyrefly: ignore[missing-import]
 import run_folder as RF  # pyrefly: ignore[missing-import]
 
 WS = Path(__file__).resolve().parents[2]
@@ -95,6 +96,7 @@ class Settings:
     input_folder: str = ""
     eval_data: str = ""
     extra: list[str] = field(default_factory=list)
+    profiler: bool = False  # RUN_PROFILER: note which stage of the evaluator costs the time, in the first part of this start (profile_run.py)
     project_metrics: bool = False  # let the evaluator calculate its own metrics after the predictions: minutes on the CPU for every part, and nothing here reads them
     plugin: str = "sensor_state_loomy"
     reader: str = "loomy"
@@ -170,6 +172,7 @@ def settings_from_env(rehearse: bool) -> Settings:
     s.extra = [x.strip() for x in _env("NIGHT_OVERRIDES").split(";") if x.strip()]
     s.project_metrics = _env("NIGHT_PROJECT_METRICS", "0") in ("1", "yes", "on")
     s.profile = _env("NIGHT_PROFILE", s.profile)
+    s.profiler = _env("RUN_PROFILER", "0") in ("1", "yes", "on")
     s.cameras = _env("NIGHT_CAMERAS", s.cameras)
     s.ss_python = _env("NIGHT_SS_PYTHON", sys.executable)
     s.eval_python = _env("NIGHT_EVAL_PYTHON", s.ss_python)
@@ -1061,11 +1064,12 @@ def run_check(n: Night) -> tuple[list[str], list[str]]:
             n.say(f"check dataset: {len(hashes)} recordings with split hash found" + (f" ({why})" if why else ""))
     est = Path(s.measured or s.work.removesuffix("_rehearsal") + "_rehearsal") / "measure.json"
     m = RF.read_json(est)
+    slower = " (measured with the profiler on, so rather too long)" if m.get("profiled") else ""
     if m.get("frames") and hashes and m.get("project_metrics", True) != s.project_metrics:
         n.say("estimate: the last rehearsal was made " + ("without" if s.project_metrics else "with") + " the project's own metrics, so its time does not count here; run the rehearsal once more")
     elif m.get("frames") and hashes:  # a rehearsal that evaluated nothing says nothing about the time
         n.say(f"estimate from the rehearsal: evaluation at most about {fmt_s(m['eval_s_per_recording'] * len(hashes) * len(s.checkpoints))}, "
-              f"facts about {fmt_s(m['facts_s_per_recording'] * len(hashes))}, disk about {m['mb_per_recording'] * len(hashes) / 1000:.1f} GB")
+              f"facts about {fmt_s(m['facts_s_per_recording'] * len(hashes))}, disk about {m['mb_per_recording'] * len(hashes) / 1000:.1f} GB{slower}")
     elif hashes:
         n.say("estimate: none yet; run the rehearsal first (--rehearse) and it is printed here")
     return bad, hashes
@@ -1250,7 +1254,7 @@ def loader_workers(s: Settings) -> int:
     return max(1, min(12, (os.cpu_count() or 2) // 2))
 
 
-def run_chunk(n: Night, mi: int, name: str, ckpt: str, cid: str, hashes: list[str], batch: int, workers: int = 0, fill: bool = True) -> dict[str, Any]:
+def run_chunk(n: Night, mi: int, name: str, ckpt: str, cid: str, hashes: list[str], batch: int, workers: int = 0, fill: bool = True, profiled: bool = False) -> dict[str, Any]:
     """One evaluation of ``hashes`` into its own folders. Returns the chunk record fields."""
     s = n.s
     cdir = n.work / "chunks" / cid
@@ -1259,6 +1263,10 @@ def run_chunk(n: Night, mi: int, name: str, ckpt: str, cid: str, hashes: list[st
     out.mkdir(parents=True)
     dump.mkdir(parents=True)
     cmd = evaluate_command(s, hashes, str(out), str(dump), ckpt, batch, workers or loader_workers(s), fill)
+    env = eval_env(s)
+    if profiled:
+        cmd = [*cmd[:2], str(Path(PR.__file__).resolve()), *cmd[2:]]
+        env[PR.ENV_OUT] = str(cdir / "profile.json")
     n.gpu_peak_mb = 0
 
     def gpu() -> tuple[int, int | None]:
@@ -1268,7 +1276,7 @@ def run_chunk(n: Night, mi: int, name: str, ckpt: str, cid: str, hashes: list[st
 
     timing = PT.PartTiming(cdir / "log.txt", dump, gpu)
     t = time.time()
-    rc, why = n.run_proc(cmd, cdir / "log.txt", env=eval_env(s), cwd=cdir, timeout_s=s.chunk_timeout_s, watch=timing.tick,
+    rc, why = n.run_proc(cmd, cdir / "log.txt", env=env, cwd=cdir, timeout_s=s.chunk_timeout_s, watch=timing.tick,
                          enough=None if s.project_metrics else lambda: saver_finished(dump))
     tail = ""
     with contextlib.suppress(OSError):
@@ -1280,7 +1288,7 @@ def run_chunk(n: Night, mi: int, name: str, ckpt: str, cid: str, hashes: list[st
         rc, why = 0, ""
     secs = time.time() - t
     rec: dict[str, Any] = {"seconds": round(secs, 1), "batch": batch, "exit": rc, "reason": why, "gpu_peak_mb": n.gpu_peak_mb,
-                           "recordings": len(hashes), "metrics_skipped": cut, "timing": timing.result()}
+                           "recordings": len(hashes), "metrics_skipped": cut, "timing": timing.result(), **({"profiled": True} if profiled else {})}
     rec["oom"] = no_memory and (rc != 0 or bool(why))
     # the project's own metrics run after the saver: when they fail, the predictions are complete (a stop can end the process before run_proc sees it)
     late = rc != 0 and not why and not rec["oom"] and not STOP.is_set() and saver_finished(dump)
@@ -1314,6 +1322,27 @@ def failed_line(n: Night, cid: str, rec: dict[str, Any]) -> str:
     """What the log says about a part that is not done: the reason first, then what is missing, then where to read more."""
     return (f"{cid}: {rec['status']}: {rec['note']}. {len(rec['missing'])} of {rec['recordings']} recordings missing. "
             f"Full log: {n.work / 'chunks' / cid / 'log.txt'}")
+
+
+def profile_report(n: Night, cid: str) -> None:
+    """The report of the profiler for a part, beside its log and with the reports of the run in Run Control, and its result in one line."""
+    folder = n.work / "chunks" / cid
+    doc = RF.read_json(folder / "profile.json")
+    try:
+        text, line = (PR.report(doc, cid), PR.headline(doc)) if doc else ("", "")
+    except (KeyError, TypeError, ValueError):  # not a document of ours
+        text = line = ""
+    if not text:
+        n.say(f"{cid}: profile: the profiler wrote nothing; its lines in the log of this part (PROFILER: ...) say why")
+        return
+    paths = [folder / "profile.txt"]
+    if run_dir := _env("RUN_DIR"):
+        paths.append(Path(run_dir) / "report" / f"profile_{_slug(cid)}.txt")
+    for p in paths:
+        with contextlib.suppress(OSError):
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text, encoding="utf-8")
+    n.say(f"{cid}: profile: {line}; report: {paths[-1]}")
 
 
 def show_failure(n: Night, name: str, kind: str, tail: Sequence[str], log: Path) -> None:
@@ -1993,6 +2022,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
                 c["ingested"] = ingest_chunk(n, n.state["models"][model], cid, shas[model], complete)
                 n.save()
 
+    profile_next = [True] if s.profiler else []  # only the first part of a start
     fill_ok: list[Any] = [True]  # [fill up the last batches?, how that is known]
 
     def do_job(job: tuple[int, str, str, str, list[str]], hs: list[str], retry: bool, batch_now: int = 0, workers: int = 0) -> None:
@@ -2002,16 +2032,22 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
             n.say(f"{cid}: {len(hs)} recordings are fewer than the batch of {batch}: evaluated with batch 1")
             batch = 1
 
-        def evaluate(size: int) -> dict[str, Any]:
+        profiled = profile_next.pop() if profile_next else False
+
+        def evaluate(size: int, prof: bool = False) -> dict[str, Any]:
             same_checkpoint(s, path, shas[name], cid)
             number = next((i for i, j in enumerate(jobs, 1) if j[3] == cid), 0)
             follower = LF.Follower(n.work / "chunks" / cid / "log.txt", "evaluator", n.pass_on)
             with part_progress(n, cid, number, len(jobs), s.progress_s), LF.following(follower):
-                got = run_chunk(n, mi, name, path, cid, hs, size, 0 if fill_ok[0] else workers, fill_ok[0])
+                got = run_chunk(n, mi, name, path, cid, hs, size, 0 if fill_ok[0] else workers, fill_ok[0], prof)
             same_checkpoint(s, path, shas[name], cid)  # replaced meanwhile: which of the two files was read is not known
             return got
 
-        rec = evaluate(batch)
+        rec = evaluate(batch, profiled)
+        if profiled and rec["status"] == "failed" and not (rec.get("refused") or rec["oom"] or rec["mixed"] or rec["reason"]) and rec["timing"]["predict_s"] is None and not STOP.is_set():
+            n.say(failed_line(n, cid, rec), warn=True)
+            n.say(f"{cid}: once more without the profiler")
+            rec = evaluate(batch)
         if batch == 1 and fill_ok == [True] and rec["status"] == "failed" and not rec.get("refused") and not rec["mixed"] and rec["timing"]["startup_s"] is not None and not STOP.is_set():
             # filling has not worked here yet, and it was reading data when it failed: is it the filling? Tried once
             n.say(failed_line(n, cid, rec), warn=True)
@@ -2039,7 +2075,9 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
         else:
             n.say(f"{cid}: done in {fmt_s(rec['seconds'])}, {rec['frames']} frames, peak GPU {rec['gpu_peak_mb']} MB"
                   + ("; ended as soon as the predictions were written, without the project's own metrics" if rec.get("metrics_skipped") else ""))
-            n.say(f"{cid}: {PT.part_line(rec['timing'], rec['frames'], PT.cores_here())}")
+            n.say(f"{cid}: {PT.part_line(rec['timing'], rec['frames'], PT.cores_here())}" + (" (with the profiler: a little slower)" if rec.get("profiled") else ""))
+        if rec.get("profiled") and rec["status"] in ("done", "incomplete"):
+            profile_report(n, cid)
         if rec["late_failure"]:
             n.say(f"{cid}: {late_text(rec)}", warn=True)
         if rec.get("foreign"):
@@ -2172,6 +2210,7 @@ def write_measure(n: Night, hashes: list[str]) -> None:
          "facts_s_per_recording": fs / max(1, len(hashes)), "mb_per_recording": size / max(1, len(hashes)),
          "project_metrics": n.s.project_metrics or any("metrics_skipped" not in c for c in chunks),  # a part of an older version had them
          "peak_gpu_mb": max([c.get("gpu_peak_mb", 0) for c in chunks] or [0]),
+         "profiled": any(c.get("profiled") for c in chunks),
          "timing": PT.total_of([c["timing"] for c in chunks if c.get("timing")])}
     (n.work / "measure.json").write_text(json.dumps(m, indent=1), encoding="utf-8")
     fps = frames / secs if secs else 0

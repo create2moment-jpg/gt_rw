@@ -9,7 +9,8 @@ FAKE_RANGE (the lines of map_detection_ranges in the resolved settings; empty = 
 FAKE_GRID (x_min x_max y_min y_max of the box label loader in them; empty = it has none),
 FAKE_TAIL (hash prefixes that lose their last 2 frames when batch > 1), FAKE_SHORT (the same, whatever the batch),
 FAKE_SLOW (it says when it begins to read the data, as the real one does, and predicts for so many seconds),
-FAKE_FILL (ends with an error when it shall fill up the last batches)."""
+FAKE_FILL (ends with an error when it shall fill up the last batches),
+FAKE_PROFILE (what it does with the profiler on: "ok" = writes what the profiler would write, "crash" = ends with an error)."""
 
 from __future__ import annotations
 
@@ -42,6 +43,13 @@ def main() -> int:
     if os.environ.get("FAKE_DEAD"):
         print("loading\n" + os.environ["FAKE_DEAD"])
         return 1
+    if os.environ.get("FAKE_PROFILE") and os.environ.get("GTWB_PART_PROFILE"):
+        if os.environ["FAKE_PROFILE"] == "crash":
+            print("RuntimeError: it does not like the profiler")
+            return 1
+        Path(os.environ["GTWB_PART_PROFILE"]).write_text(json.dumps({
+            "schema": 1, "batches": 60, "counted": 40, "batch_ms": 200.0, "stages_ms": {"[_PredictionLoop].predict_next": 122.0, "[model]": 60.0}, "trainer_s": 40.0,
+            "ready_s": 70.0, "model_found": True, "block_batches": 10, "blocks_ms": {"encoder": 50.0, "head": None}}), encoding="utf-8")
     Path("outputs").mkdir(exist_ok=True)
     ranges = os.environ.get("FAKE_RANGE", "PassengerCar=500,Pedestrian=500")  # far: by default every label counts
     grid = os.environ.get("FAKE_GRID", "-500 500 -500 500").split()
