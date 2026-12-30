@@ -64,3 +64,5 @@ Fake evaluator: six rows, fastest named, noise rule, two at once, time limit, fa
   only gave a Trainer ours when it had none. The same fault kept the run time profiler silent with these configs. Fixed: a PassThroughProfiler counts as none; another one stays and the log says so.
   Seen in the log: 10 processor threads (not 20), so 5 loader processes; spinning disk; 265871 files, 308 GB in the split; 123 GB memory free. The trial with 96 recordings ended by itself after about
   8 minutes, start-up included: roughly 12 frames/s or more. Loader counts now follow the machine (3, 8, 6 there).
+- 2026-12-30, owner's ideas: automatic batch, more work when the GPU is free, use the free memory. Written into speed.md (steps 2b, 5 and the note on the batch). Decision: build none of them before Tune's
+  table from the A6000 names the limit.

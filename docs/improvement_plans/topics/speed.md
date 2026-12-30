@@ -37,11 +37,17 @@ The A6000 machine has 10 cores (i9-10900X), 128 GB RAM and 48 GB GPU memory. The
 |---|---|---|---|
 | 1 | **Measure.** Run Control > *Overnight* > *What to do: Tune* tries the settings below on your machine, names the limit and saves the best number of loader processes. At most 90 minutes | ready, not yet run on the A6000 | no |
 | 2 | **When the disk is the limit:** copy the test sequences to an SSD and choose that folder as the dataset folder | possible today, if there is space | no |
+| 2b | **When the disk is the limit and there is no SSD:** read the files of the next part into the free memory while this part computes | plan, when the trial "data already in memory" is clearly faster | no |
 | 3 | More loader processes; on a spinning disk this can be slower | Tune tries fewer, the most the machine has room for, and one between; *Loader processes* in the Overnight form | no; more ends of recordings are evaluated a second time |
 | 4 | Copy batches to the GPU ahead of time (`loomy_data_config.transfer_to_gpu=true`) | Tune times it; *Copy to the GPU ahead* in the Overnight form | should not; compare the boxes of one part first |
-| 5 | Two evaluators at once: one computes while the other starts or writes | after step 1 shows a gain | should not; compare the boxes |
+| 5 | Two evaluators at once: one computes while the other starts or writes. Later: start the second one only while GPU, memory and processor have room | after step 1 shows a gain | should not; compare the boxes |
 | 6 | Prepare the images once, read them in every later run | plan, when step 1 shows a full processor | no, when stored without loss |
 | 7 | Decode images on the GPU | last: rebuilds the project's loader | slightly, pixel values can differ |
+
+About 2b: the A6000 has about 120 GB of memory free and the split has 308 GB, so it fits part by part, not as a whole. Linux keeps files it has read in free memory by itself; 2b would only read them earlier, and one after the other. It
+cannot make the disk itself faster: if the disk needs longer to read a part than the GPU to compute it, the GPU still waits, and only an SSD or smaller files help. Limits to build in: read one part ahead at most, leave 30 GB free, stop with the night.
+
+A larger or automatic batch (12, 16) only helps when the GPU is the limit; Tune does not try one yet. It also cuts off the ends of more recordings.
 
 Why 6 may bring much when the processor is the limit: the same 340 sequences are evaluated again and again, and each run decodes the same images again. The first run stays slow. It needs disk space: to be worked out before it is built.
 
