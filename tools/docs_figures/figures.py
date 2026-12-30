@@ -17,6 +17,9 @@ HEADING_ERROR_DEG = 0.1                         # example
 DISTANCES_M = (50, 100, 200)
 MAP_LIMITS_M = (0.5, 1, 2, 4)                   # topics/scores.md
 F1_LIMIT_M, WORKBENCH_LIMIT_M = 1.0, 2.0
+LEARNED, KEPT, LAYERS = 896, 256, 4             # GT/model.py:220-223
+COMPUTE_G = (("Lidar encoder", 1446.3), ("Camera encoders", 371.2), ("Queries, decoder, head", 35.6))      # 10^9 multiply-adds per frame, DD-05 section 4
+WEIGHTS_M = (("Lidar encoder", 46.8), ("Camera encoders", 41.3), ("Queries, decoder, head", 15.2))         # million weights, DD-05 section 0
 
 
 def shift_m(time_ms: float, speed: float = SPEED) -> float:
@@ -222,4 +225,79 @@ def evidence_by_distance() -> Figure:
     return f
 
 
-FIGURES = (lidar_point_time, crowded_frames, parked_car_near_far, match_distance, evidence_by_distance)
+def gt_model() -> Figure:
+    f = Figure("gt_model", 1200, 800, "The GT model on one page",
+               "Five cameras and the lidar become seven feature maps. 896 learned and 256 remembered queries each look up one 3D point in every map, four times. The best 256 become boxes and the memory of the next frame.")
+    f.text(32, 74, "One frame, from left to right. The memory below leads back into the next frame.", colour="soft")
+    f.panel(24, 96, 344, 420, "1  Sensors become maps")
+    f.panel(396, 96, 408, 420, "2  Each query looks things up")
+    f.panel(832, 96, 344, 420, "3  Boxes come out")
+    for y, name, about, maps in ((176, "4 surround cameras", "a map for each image", 4), (286, "Front camera", "a finer map", 1), (396, "Lidar, from above", "a fine and a coarse map", 2)):
+        f.text(44, y, name, bold=True)
+        f.text(44, y + 24, about, size=15, colour="soft")
+        for i in range(maps):
+            x, w = 44 + 50 * i, 40
+            cells = 4 if maps != 2 else (8, 3)[i]
+            f.rect(x, y + 36, w, 30, fill="points", r=4, tint=0.14)
+            for c in range(1, cells):
+                f.line((x + w * c / cells, y + 36), (x + w * c / cells, y + 66), colour="points", width=0.8)
+    f.arrow((372, 306), (392, 306))
+    # the look-up: one point, seven maps
+    px, py = 600, 208
+    f.circle(px, py, 11, fill="model")
+    f.text(px, py - 30, "its point in the world", size=15, colour="model", bold=True, anchor="middle")
+    for i in range(7):
+        x = 418 + 53 * i
+        lidar = i > 4
+        f.line((px, py + 11), (x + 22, 288), colour="model", width=1.2, dash="4 4")
+        f.rect(x, 288, 44, 38, fill="points", stroke="points", width=1.5, r=4, tint=0.14)
+        f.circle(x + 22 + (i * 7 % 5 - 2) * 4, 307 + (i * 5 % 3 - 1) * 5, 4.5, fill="model")
+        if i in (2, 5):
+            f.text(x + (22 if not lidar else 48), 350, "lidar" if lidar else "5 cameras", size=15, colour="points", anchor="middle")
+    f.text(600, 392, "add up what was found", bold=True, anchor="middle")
+    f.text(600, 418, "compare with the other queries", size=15, colour="soft", anchor="middle")
+    f.rect(500, 444, 200, 42, fill="model", r=21, tint=0.14)
+    f.text(600, 471, f"{LAYERS} times in a row", bold=True, colour="model", anchor="middle")
+    f.arrow((808, 306), (828, 306))
+    # the result from above
+    f.ego(892, 300, 58, 26)
+    for x, y, name in ((1010, 204, "ID 7"), (1100, 300, "ID 12"), (1000, 372, "ID 3")):
+        f.rect(x - 28, y - 13, 56, 26, fill="model", stroke="model", r=5, tint=0.14)
+        f.arrow((x + 28, y), (x + 50, y), colour="model")
+        f.text(x, y + 34, name, size=15, colour="model", bold=True, anchor="middle")
+    f.text(852, 456, f"The best {KEPT}: place, size,", size=15)
+    f.text(852, 480, "heading, speed, class, ID", size=15)
+    # memory
+    f.panel(24, 560, 1152, 212, "4  Memory")
+    steps = ((826, 330, f"Keep the best {KEPT}", "with their content and ID"), (435, 330, "Move them to the new time", "own motion, object speed"),
+             (44, 330, "Start the next frame", f"with {LEARNED} learned queries"))
+    for x, w, name, about in steps:
+        f.rect(x, 620, w, 84, fill="model", r=12, tint=0.12)
+        f.text(x + w / 2, 656, name, bold=True, anchor="middle")
+        f.text(x + w / 2, 682, about, size=15, colour="soft", anchor="middle")
+    f.arrow((820, 662), (771, 662), colour="model")
+    f.arrow((429, 662), (380, 662), colour="model")
+    f.text(44, 742, "An object outside the best 256 is forgotten. Seen again, it gets a new ID.", size=15, colour="wrong")
+    f.arrow((1004, 520), (1004, 614), colour="model")
+    f.line((209, 614), (209, 538), (600, 538), colour="model")
+    f.arrow((600, 538), (600, 520), colour="model")
+    return f
+
+
+def gt_compute() -> Figure:
+    f = Figure("gt_compute", 1200, 372, "Most of the computing is the lidar encoder",
+               "Share of the computing per frame: lidar encoder 78 percent, camera encoders 20 percent, queries, decoder and head 2 percent. Share of the weights: 45, 40 and 15 percent.")
+    f.text(32, 74, "Counted from the layers in the code, not measured on a GPU.", colour="soft")
+    for x, title, rows, unit in ((24, "Computing per frame", COMPUTE_G, "{:.0f} billion"), (612, "Weights", WEIGHTS_M, "{:.1f} million")):
+        f.panel(x, 96, 564, 252, title)
+        total = sum(v for _, v in rows)
+        for i, (name, v) in enumerate(rows):
+            y = 172 + 64 * i
+            f.text(x + 20, y, name)
+            f.text(x + 544, y, f"{100 * v / total:.0f} %  ({unit.format(v)})", size=15, colour="soft", anchor="end")
+            f.rect(x + 20, y + 10, 524, 12, fill="line", r=4, tint=0.5)
+            f.rect(x + 20, y + 10, 524 * v / total, 12, fill="model", r=4)
+    return f
+
+
+FIGURES = (lidar_point_time, crowded_frames, parked_car_near_far, match_distance, evidence_by_distance, gt_model, gt_compute)

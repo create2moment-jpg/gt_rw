@@ -23,6 +23,7 @@ COLOURS = {
     "points": ("#0060c7", "#4da3ff"),   # what the sensor measured
     "ignore": ("#a85f00", "#ffb340"),   # ignore regions
     "wrong": ("#c4271d", "#ff6961"),    # lost, wrong
+    "model": ("#7a3fc2", "#c39bff"),    # what the model works out
 }
 FONT = "-apple-system,'Segoe UI',Roboto,'Noto Sans','Liberation Sans',Arial,sans-serif"
 CHAR = 0.56        # mean width of a letter, in sizes

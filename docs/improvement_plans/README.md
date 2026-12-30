@@ -33,6 +33,7 @@ improvement_plans/
 | [topics/scores.md](topics/scores.md) | why mAP, F1 and our numbers differ |
 | [topics/error_budget.md](topics/error_budget.md) | which error costs most, and which plan follows from it |
 | [topics/gt_to_release.md](topics/gt_to_release.md) | GT model improves the release model |
+| [topics/speed.md](topics/speed.md) | make use of the A6000: what limits an evaluation, what to do in which order |
 | [topics/debugging.md](topics/debugging.md) | from one wrong object to its cause |
 | [topics/task_heads.md](topics/task_heads.md) | occupancy, road symbols, other heads |
 | [topics/sensor_state.md](topics/sensor_state.md) | gaps SS-1 to SS-10, designs in `topics/designs/` |

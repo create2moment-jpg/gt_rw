@@ -1,0 +1,67 @@
+# Speed: make use of the A6000
+
+An overnight run of 340 sequences takes hours while the GPU mostly waits. This page says why, what to set, and what else would help. Nothing here was measured on the A6000 yet; every estimate says what it rests on.
+
+## The short answer
+
+The model is not the slow part. **The data probably does not arrive fast enough, and between the parts the GPU has nothing to do.** So more GPU memory in use is not the goal; more frames per second is.
+
+How far away are we? One frame of the release model needs roughly 60 billion multiply-adds in its encoders and its detection head (a 25th to a 30th of the GT model, [budget, section 8.2](../../ground_truth/deep_dives/DD-05_compute_memory_budget.md)). 340 sequences of about 64 frames in 6 hours are about **one frame per second**. The GPU can do many times that. *Estimate: sequence length taken from the GT data; the other heads of the release model are not counted.*
+
+## Where the time goes in an overnight run
+
+```mermaid
+flowchart LR
+  A["Start the evaluator<br/>GPU idle"] --> B["Load and decode<br/>CPU, several processes"] --> C["Copy to the GPU<br/>one thread"] --> D["Model<br/>GPU"] --> E["Write and add the boxes<br/>GPU idle"]
+  E -->|"next part"| A
+  classDef gpu fill:#1f6feb,stroke:#1f6feb,color:#ffffff
+  classDef cpu fill:#2da44e,stroke:#2da44e,color:#ffffff
+  class D gpu
+  class A,B,C,E cpu
+```
+
+| Read in the code | What it means | Where |
+|---|---|---|
+| Parts run strictly one after the other | start-up, writing and adding the boxes leave the GPU idle, once per part | `tools/sensor_state/overnight.py`, loop over `open_jobs` |
+| Half of the CPU cores load data, at most 12 | on a machine with many cores, some stay free | `overnight.py`, `loader_workers` |
+| During evaluation, a batch is copied to the GPU only when the model asks for it. Training copies ahead | the GPU waits for each copy | `xtorch_common/datasets/loomy/data_module.py:325` |
+| Reduced precision (bf16) and tuned convolutions are on | nothing to gain here | `release_temporal/model.py` |
+
+The A6000 machine has 10 real cores (i9-10900X, 20 threads), 128 GB RAM and 48 GB GPU memory. Overnight starts 10 loader processes there, one per core. The dataset lies on a local hard disk. So **the disk or the processor is probably the limit** *(inferred, to be measured)*: a spinning disk loses much time when ten processes read different places at once.
+
+## What to do, in this order
+
+| # | Step | State | Changes the results? |
+|---|---|---|---|
+| 1 | **Measure.** Debug > *Which settings are fastest?* tries the settings below on your machine and names the best | being built | no |
+| 2 | **When the disk is the limit:** copy the test sequences to an SSD and choose that folder as the dataset folder | possible today, if there is space | no |
+| 3 | 18 loader processes instead of 10; on a spinning disk this can be slower | field in the Overnight form, being built | no; more ends of recordings are evaluated a second time |
+| 4 | Copy batches to the GPU ahead of time (`loomy_data_config.transfer_to_gpu=true`) | override exists, never tried in evaluation | should not; compare the boxes of one part first |
+| 5 | Two evaluators at once: one computes while the other starts or writes | after step 1 shows a gain | should not; compare the boxes |
+| 6 | Prepare the images once, read them in every later run | plan, when step 1 shows a full processor | no, when stored without loss |
+| 7 | Decode images on the GPU | last: rebuilds the project's loader | slightly, pixel values can differ |
+
+Why 6 may bring much when the processor is the limit: the same 340 sequences are evaluated again and again, and each run decodes the same images again. The first run stays slow. It needs disk space: to be worked out before it is built.
+
+Matching the boxes and writing the report stay on the CPU.
+
+## Training the GT model: computing that nobody uses
+
+Counted from the layers in the code ([budget, section 7](../../ground_truth/deep_dives/DD-05_compute_memory_budget.md)), not timed. These speed up evaluation of the GT model too.
+
+| What | Computing per frame | Same results? | Evidence |
+|---|---|---|---|
+| The lidar encoder computes a level with 0.25 m cells and throws it away | 138 of 1853 billion (7 %), and about 1.5 GB per training sample | yes; old checkpoints then hold weights without a place | `lidar_encoder.py:77-86` |
+| The camera necks compute levels that are not used | 25 billion (1.4 %) | yes, same remark | `BIFPN`, F-17 |
+| An addition is computed as a large multiplication | 8.5 billion (0.5 %), more in training | yes, up to rounding | `reduce_conv.py:56-71`, F-48 |
+| Most cells of the lidar grid are empty | unknown; the levels of 0.5 m and finer are 1070 billion | no, needs a new training | DD-05, section 7 |
+
+**Memory on the A6000:** training with batch 6 is estimated at 60 to 80 GB, more than its 48 GB. Recomputing the lidar encoder stage by stage instead of in one piece would lower that peak without changing the results. *Estimate, the largest unknown of this page.*
+
+Order: first look at how busy the GPU is **in training**. If it waits there too, the loader comes first and this table later.
+
+## How to check any of these
+
+1. The same sequences before and after, with a cold disk cache.
+2. Frames per second from the `time:` line of the part, not the time of the whole run.
+3. The same boxes: equal number per frame, equal places up to rounding. A faster run with other boxes is not a gain.

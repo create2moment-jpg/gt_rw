@@ -1,89 +1,108 @@
 # 01 Architecture overview
 
-Model: `sparse_detection_temporal_ground_truth_loomy` (builder `GT/model.py:235`). Paths: `MM/` = `xtorch_usecases/src/xtorch_usecases/multimodal/`, `SD/` = `MM/tasks/sparse_detection/`, `GT/` = `MM/configs/model/sparse_detection_temporal_ground_truth/`, `TC/` = `MM/configs/model/sparse_detection_temporal/task_config.py`. Evidence notes: `docs/research/discovery/`. Findings: `11_findings.md`.
+The GT model finds every road user around the car in 3D and gives it an ID that stays from frame to frame. It runs offline, on recordings, to produce labels. It looks through five cameras and the reference lidar, not the radar.
 
-## What the model does
+![The GT model: sensors become maps, each query looks things up, boxes come out, the memory links the frames](../figures/gt_model.svg)
 
-A **temporal, multimodal 3D object detector and tracker** used to generate ground-truth-like labels offline (auto-labelling). For every frame of a sequence it outputs up to 256 3D boxes in the ego frame with class, confidence, size, yaw, velocity, acceleration, yaw rate, vehicle-light states and a track ID (`SD/fusion_head.py:126-486`; F-01 for the 256 vs 300 limit).
+**The idea in one sentence:** instead of searching every spot of the scene, the model asks 1152 fixed questions, "is there an object near here?", and each question (a *query*) looks up its own evidence.
 
-It is a larger, offline-oriented variant of the production sparse detector. Compared to the release config it uses a REF_LIDAR input, wider cameras at finer strides, a 512-d decoder, more queries (896 vs 256) and more memory tokens (256 vs 64) (`GT/model.py:187-232`), and it is trained on the `dyo_ground_truth` dataset with 5% manual and 95% auto labels (`GT/model.py:353-360`).
+## Follow one car through one frame
 
-Intended uses (inference from config and naming): offline label generation, label refinement, evaluation against manual labels (`evil` subset `alliance_manual_labels`), and active-learning signals (sum hard entropy output, `SD/head.py:343-347`).
+1. **The sensors become maps.** Each camera image turns into a grid of numbers that says what is where in the image. The lidar points turn into two grids seen from above, one fine (0.5 m cells) and one coarse (4 m cells). Together: seven maps.
+2. **1152 queries start.** 896 begin at places learned in training, the same in every frame. The other 256 come from the frame before: the car we saw there starts where it should be now.
+3. **Each query looks things up.** It picks **one** point in the world. This point is projected into all five images and both lidar maps, and what stands there is added up. The queries also compare notes, so that two of them do not report the same car.
+4. **Four times in a row.** Each of the four decoder layers may pick a new point, always starting from the same place.
+5. **Each query answers.** Place (at most 10 m from its starting place on each axis), size, heading, speed, class and a score. The best 256 become boxes.
+6. **The best 256 are remembered** and start the next frame.
 
-## Inputs and outputs
+> [!NOTE]
+> Every number of every step, for one real frame: [One GT frame, worked end to end](deep_dives/DD-02_one_frame_worked_example.md).
 
-| | Default variant (`LIDAR_FC1_TV_INPUT_MODALITIES`, `GT/definitions.py:56-62`) |
-|---|---|
-| Cameras | 4 × TV (surround, cylindrical; stride 16) + 1 × FC1 (front, stride 8), YOLOv4-tiny, 64 ch |
-| Lidar | REF_LIDAR point cloud → PointPillars (2304 × 768 pillars at 0.125 m) → UNet, strides 4 and 32, 64 ch |
-| Radar | **Not used** in the default variant (only `_5v5r1l`) |
-| Ego | Relative odometry and timestamp (ego-motion compensation of memory) |
-| State | `MemoryState` from the previous frame: 256 tokens (embedding, 3D position, velocity, track ID, misses), max track ID |
-| Output per frame | Top-256 boxes: center, log-size → size, quaternion, objectness, label, light probabilities, velocity, acceleration, yaw rate, track ID; updated `MemoryState`; AL entropy |
-| Range | x ∈ [−96, 192] m, y ∈ [−48, 48] m, z ∈ [−5, 5] m (`MM/configs/geometry.py:124-131`) |
-
-## Architecture at a glance
+## How a car keeps its ID
 
 ```mermaid
 flowchart LR
-  subgraph Encoders
-    TV["TV cams x4<br/>YOLOv4-tiny s16"] --> TVF["[B,64,H/16,W/16] x4"]
-    FC1["FC1 cam<br/>YOLOv4-tiny s8"] --> FCF["[B,64,H/8,W/8]"]
-    LID["Lidar<br/>PointPillars+UNet"] --> L4["s4 [B,64,576,192]"]
-    LID --> L32["s32 [B,64,72,24]"]
-  end
-  L4 --> LE["1x1 conv 64->512<br/>(before sampling)"]
-  L32 --> LE
-  subgraph FusionHead
-    Q["896 learned ref points<br/>+ zero content"] --> CAT
-    MEM["256 memory tokens<br/>ego-motion + const-vel"] --> CAT["[DN | Q | TR]<br/>1152 (+DN in train)"]
-    CAT --> L1["Decoder layer x4:<br/>self-attn -> 1-point multimodal sampling<br/>(fixed sum) -> FFN"]
-    L1 --> PH["PredictionHead<br/>(each layer)"]
-  end
-  TVF --> L1
-  FCF --> L1
-  LE --> L1
-  PH --> DEC["top-256 decode"]
-  PH --> TOPK["top-256 by score -> new memory<br/>+ TrackIdManager"]
-  TOPK -.next frame.-> MEM
+  A["Query without ID"] -->|"score 0.35 or more"| B["Gets a new ID"]
+  B -->|"score stays at 0.25 or more"| B
+  B -->|"score below 0.25<br/>in 5 frames"| D["ID ends"]
+  B -->|"not among<br/>the best 256"| E["Forgotten at once"]
+  D -->|"seen again"| A
+  E -->|"seen again"| A
 ```
 
-## Major subsystems
+Two different ends: a car that is hard to see for a while keeps its ID for four bad frames, about two seconds. A car pushed out of the best 256, in a crowded scene, is forgotten at once. In both cases it comes back with a **new** ID. A score of 0.35 or more sets the count of bad frames back to zero.
 
-1. **Encoders** (`MM/components/multimodal_encoder.py:620`): per-sensor feature maps; no BEV fusion and no camera BEV lifting in this config (`MultiviewSplit.CAM`, BEV fusion off).
-2. **Query system** (`SD/fusion_head.py:715-976,1243-1362`): learned static reference points (no data-dependent query selection), propagated memory queries, DN queries in training. See `04_query_lifecycle.md`.
-3. **Decoder** (`SD/transformer.py:111-311`): 4 post-norm layers. Self-attention among all queries; cross-modal feature gathering by projecting one 3D point per query into every camera and BEV map, then summing (no learned attention weights, F-12). No iterative reference refinement (F-13). See `05_feature_extraction_and_sampling.md`.
-4. **Prediction head** (`SD/fusion_head.py:1365-1485`): shared across layers; predicts residual position (±10 m), log size, sin/cos yaw, motion, lights, class logits.
-5. **Temporal memory and tracking** (`SD/memory_manager.py`, `xtorch/.../track_id_manager.py`): top-256 selection, MOTR-style ID birth/death. See `07_inference_and_tracking.md`.
-6. **Training** (`SD/fusion_head_loss.py`, `xtorch/.../temporal_training_module.py`): per-layer Hungarian matching with memory bias, focal + L1/SmoothL1, DN, uncertainty weighting, one frame per optimizer step. See `06_training_and_losses.md`.
-7. **Evaluation** (`evil`, `SD/metrics/`): nuScenes-style detection metric, motmetrics/HOTA tracking, evil PR curves and FP analysis. See `12_evaluation_and_visualization_infra.md`.
+## Where the computing goes
 
-## Training vs inference
+![Lidar encoder 78 % of the computing, camera encoders 20 %, queries, decoder and head 2 %](../figures/gt_compute.svg)
 
-| Aspect | Training | Inference |
+- To make the model **faster**, change the lidar encoder. A smaller decoder saves almost nothing.
+- To make it **decide better**, the decoder is cheap to extend: more layers or more look-up points cost little computing.
+
+The sums behind it: [Compute and memory budget](deep_dives/DD-05_compute_memory_budget.md). What to do on the A6000: [Speed](../improvement_plans/topics/speed.md).
+
+## What this design cannot do well
+
+These are choices in the design, read in the code. How much each one costs on real data is **not measured yet**.
+
+| By design | What can go wrong | Finding | What we could do |
+|---|---|---|---|
+| Queries start at learned places, not where the sensors see something | an object far from every starting place is missed | [Query lifecycle](04_query_lifecycle.md) | [full redesign](../improvement_plans/gt_full_power/DESIGN.md) |
+| The look-up starts from the same place in all four layers | the search does not close in on the object | [F-13](11_findings.md#f-13-no-iterative-refinement) | [G-7](../improvement_plans/configs/gt_lidar_camera/G-7_reference_refinement.md) |
+| One look-up point per query, all sensors added with equal say | a large car is judged by one spot; a blinded camera counts as much as the lidar | [F-12](11_findings.md#f-12-single-point-unweighted-sum) | [full redesign](../improvement_plans/gt_full_power/DESIGN.md) |
+| Only the best 256 are remembered | IDs break in crowded scenes | [F-32](11_findings.md#f-32-implicit-track-death-via-memory-eviction) | [G-3](../improvement_plans/configs/gt_lidar_camera/G-3_offline_tracking.md) |
+| At most 256 boxes per frame | objects are missing when there are more | [F-01](11_findings.md#f-01-top-256-vs-300-detections) | count first: [card C2](../improvement_plans/cards/C2_saturation_and_cap_counts.md) |
+| It only looks back, one frame at a time, although the whole recording is there | what later frames show clearly does not help earlier ones | [F-20](11_findings.md) | [G-3](../improvement_plans/configs/gt_lidar_camera/G-3_offline_tracking.md), [full redesign](../improvement_plans/gt_full_power/DESIGN.md) |
+| Between frames an object moves straight on at constant speed | braking and turning cars start the next frame in the wrong place; frames are about 0.47 s apart | [F-99](11_findings.md#f-99-gt-frame-spacing) | [G-3](../improvement_plans/configs/gt_lidar_camera/G-3_offline_tracking.md) |
+
+## Training is different in four points
+
+| | Training | Running on recordings |
 |---|---|---|
-| Queries | DN (G=10 × max GT) + 896 + 256 | 896 + 256 |
-| Output | all 4 layers (deep supervision) | last layer decoded, top-256 |
-| Memory | updated every frame, **detached** (no BPTT) | updated every frame |
-| Modality dropout | p = 0.1 per sample (`SD/head.py:892-946`) | off |
-| Step | 1 frame per optimizer step, sequences of 10 | full sequences (`MAX_POSSIBLE_SEQUENCE_LENGTH`) |
-| Precision | bf16-mixed | torch or ONNX (opset 18) |
+| Queries | 1152, plus practice queries: labels moved a little that the model must move back | 1152 |
+| Which answers count | those of all four layers | the last layer |
+| Sensors | now and then one sensor is hidden, so the model learns to cope (10 % per sample) | all |
+| Sequences | pieces of 10 frames, one frame per step; the error is not traced back through time | whole recordings |
 
-## Key assumptions built into the design
+About 5 % of the training samples carry manual labels and 95 % automatic ones. Details: [Training and losses](06_training_and_losses.md).
 
-1. **Objects can be found from a fixed set of learned 3D positions** plus a ±10 m residual. There is no data-dependent proposal stage. Recall therefore depends on the learned point distribution covering the 288 × 96 m range.
-2. **One sample per sensor map is enough evidence** per query per layer, combined by a plain sum. Sensor reliability (occlusion, out-of-view, night) is not weighted explicitly.
-3. **Previous-frame top-256 queries carry all temporal information** (`memory_num_frames=1`, forced by ONNX, F-20). Objects ranked below 256 lose their history (F-32).
-4. **Constant-velocity motion** propagates memory reference points between frames.
-5. **Ego frame per frame**: targets and predictions live in the current ego frame; memory is transformed into it.
-6. **Cylindrical camera model** for all cameras, including TV deformed-cylinder cameras (F-11, reported).
+## Against the release model
 
-## Where to go next
-- Parameters: `02_configuration_reference.md`
-- Components and math: `03_module_reference.md`
-- Query lifecycle: `04_query_lifecycle.md`
-- Features and sampling: `05_feature_extraction_and_sampling.md`
-- Training: `06_training_and_losses.md`
-- Inference and tracking: `07_inference_and_tracking.md`
-- Tensors: `08_tensor_reference.md`
-- Navigation: `09_code_navigation.md`; glossary `10_glossary.md`; findings `11_findings.md`
+The GT model is the bigger, offline sister of the model in the car: with the reference lidar, finer camera maps, a wider decoder (512 numbers per query), more queries (896 instead of 256) and more memory (256 instead of 64). It does not have to run in real time.
+
+## Read on
+
+| Question | Page |
+|---|---|
+| What happens to a query from birth to death? | [Query lifecycle](04_query_lifecycle.md) |
+| How exactly is a point looked up in an image? | [Features and sampling](05_feature_extraction_and_sampling.md) |
+| How does tracking behave, and where does it fail? | [Inference and tracking](07_inference_and_tracking.md) |
+| Which setting does what? | [Configuration](02_configuration_reference.md) |
+| How is it scored? | [Evaluation](12_evaluation_and_visualization_infra.md) |
+| Where is it in the code? | [Code navigation](09_code_navigation.md) |
+| What does a word mean? | [Glossary](10_glossary.md) |
+
+## For the developer: facts and sources
+
+Config `sparse_detection_temporal_ground_truth_loomy`, builder `GT/model.py:235`. `MM/` = `xtorch_usecases/src/xtorch_usecases/multimodal/`, `SD/` = `MM/tasks/sparse_detection/`, `GT/` = `MM/configs/model/sparse_detection_temporal_ground_truth/`, `TC/` = `MM/configs/model/sparse_detection_temporal/task_config.py`. Read in the code, not run.
+
+| Part | Value | Source |
+|---|---|---|
+| Inputs | 4 TV cameras, FC1, REF_LIDAR, temporal state, relative odometry; radar only in `_5v5r1l` | `GT/definitions.py:56-62` |
+| Range | x −96 to 192 m, y −48 to 48 m, z −5 to 5 m | `MM/configs/geometry.py:124-131` |
+| Camera encoders | YOLOv4-tiny, 64 channels; TV stride 16, FC1 stride 8; no lifting into the top view | `GT/model.py:262-283`; `MM/components/multimodal_encoder.py:620` |
+| Lidar encoder | PointPillars, 2304 x 768 pillars of 0.125 m, then UNet; strides 4 `[B,64,576,192]` and 32 `[B,64,72,24]`; widened to 512 before sampling | `GT/model.py:406-419` |
+| Queries | 896 learned (zero content) + 256 memory; no selection from data | `GT/model.py:187-232`; `SD/fusion_head.py:715-976` |
+| Decoder | 4 layers, width 512, post-norm: self-attention, 1-point sampling with fixed sum, FFN | `SD/transformer.py:111-311` |
+| Head | shared by all layers: position residual ±10 m, log size, sin/cos yaw, velocity, acceleration, yaw rate, lights, class | `SD/fusion_head.py:1365-1485` |
+| Output | top 256 boxes with track ID; new memory; entropy for active learning | `SD/fusion_head.py:126-486`; `SD/head.py:343-347` |
+| Memory | embedding, position, velocity, track ID, misses of 256 tokens; one frame deep because of ONNX | `SD/memory_manager.py`; F-20 |
+| Track rule | birth 0.35, miss below 0.25, ends above 4 misses | `xtorch/.../track_id_manager.py:76-101` |
+| Training | Hungarian matching per layer with a bias for memory queries, focal + L1/SmoothL1, denoising queries (10 groups), uncertainty weighting, bf16 | `SD/fusion_head_loss.py`; `xtorch/.../temporal_training_module.py` |
+| Hidden sensors | p = 0.1 per sample; does nothing at batch size 1 (F-57) | `SD/head.py:892-946` |
+| Labels in training | 5 % manual, 95 % automatic | `GT/model.py:353-360` |
+| Camera model | all cameras as cylinders, also the deformed-cylinder TV cameras (F-11, reported) | `SD/head.py:374-382` |
+| Scoring | `evil` and `SD/metrics/`: detection, tracking (motmetrics, HOTA), PR curves | [page 12](12_evaluation_and_visualization_infra.md) |
+| Export | PyTorch or ONNX (opset 18) | `GT/model.py:435-458` |
+
+Evidence notes: `docs/research/discovery/`. All tensors: [Tensor reference](08_tensor_reference.md). Components: [Module reference](03_module_reference.md). Findings: [11](11_findings.md).

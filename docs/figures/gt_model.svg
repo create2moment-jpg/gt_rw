@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800" role="img">
+<!-- drawn by tools/docs_figures/build.py; do not edit -->
+<title>Five cameras and the lidar become seven feature maps. 896 learned and 256 remembered queries each look up one 3D point in every map, four times. The best 256 become boxes and the memory of the next frame.</title>
+<style>svg{--bg:#ffffff;--panel:#f5f5f7;--text:#1d1d1f;--soft:#62626a;--line:#d2d2d7;--ego:#3a3a3f;--label:#1f7a34;--points:#0060c7;--ignore:#a85f00;--wrong:#c4271d;--model:#7a3fc2;font-family:-apple-system,'Segoe UI',Roboto,'Noto Sans','Liberation Sans',Arial,sans-serif}@media(prefers-color-scheme:dark){svg{--bg:#1c1c1e;--panel:#262629;--text:#f5f5f7;--soft:#a5a5ad;--line:#48484c;--ego:#d1d1d6;--label:#4cd471;--points:#4da3ff;--ignore:#ffb340;--wrong:#ff6961;--model:#c39bff;}}svg[data-theme="light"]{--bg:#ffffff;--panel:#f5f5f7;--text:#1d1d1f;--soft:#62626a;--line:#d2d2d7;--ego:#3a3a3f;--label:#1f7a34;--points:#0060c7;--ignore:#a85f00;--wrong:#c4271d;--model:#7a3fc2;}svg[data-theme="dark"]{--bg:#1c1c1e;--panel:#262629;--text:#f5f5f7;--soft:#a5a5ad;--line:#48484c;--ego:#d1d1d6;--label:#4cd471;--points:#4da3ff;--ignore:#ffb340;--wrong:#ff6961;--model:#c39bff;}</style>
+<rect width="1200" height="800" rx="16" fill="var(--bg)"/>
+<text x="32" y="44" font-size="24" font-weight="600" text-anchor="start" fill="var(--text)">The GT model on one page</text>
+<text x="32" y="74" font-size="16" text-anchor="start" fill="var(--soft)">One frame, from left to right. The memory below leads back into the next frame.</text>
+<rect x="24" y="96" width="344" height="420" rx="14" fill="var(--panel)"/>
+<text x="44" y="128" font-size="17" font-weight="600" text-anchor="start" fill="var(--text)">1  Sensors become maps</text>
+<rect x="396" y="96" width="408" height="420" rx="14" fill="var(--panel)"/>
+<text x="416" y="128" font-size="17" font-weight="600" text-anchor="start" fill="var(--text)">2  Each query looks things up</text>
+<rect x="832" y="96" width="344" height="420" rx="14" fill="var(--panel)"/>
+<text x="852" y="128" font-size="17" font-weight="600" text-anchor="start" fill="var(--text)">3  Boxes come out</text>
+<text x="44" y="176" font-size="16" font-weight="600" text-anchor="start" fill="var(--text)">4 surround cameras</text>
+<text x="44" y="200" font-size="15" text-anchor="start" fill="var(--soft)">a map for each image</text>
+<rect x="44" y="212" width="40" height="30" rx="4" fill="var(--points)" fill-opacity="0.14"/>
+<path d="M54,212 L54,242" fill="none" stroke="var(--points)" stroke-width="0.8"/>
+<path d="M64,212 L64,242" fill="none" stroke="var(--points)" stroke-width="0.8"/>
+<path d="M74,212 L74,242" fill="none" stroke="var(--points)" stroke-width="0.8"/>
+<rect x="94" y="212" width="40" height="30" rx="4" fill="var(--points)" fill-opacity="0.14"/>
+<path d="M104,212 L104,242" fill="none" stroke="var(--points)" stroke-width="0.8"/>
+<path d="M114,212 L114,242" fill="none" stroke="var(--points)" stroke-width="0.8"/>
+<path d="M124,212 L124,242" fill="none" stroke="var(--points)" stroke-width="0.8"/>
+<rect x="144" y="212" width="40" height="30" rx="4" fill="var(--points)" fill-opacity="0.14"/>
+<path d="M154,212 L154,242" fill="none" stroke="var(--points)" stroke-width="0.8"/>
+<path d="M164,212 L164,242" fill="none" stroke="var(--points)" stroke-width="0.8"/>
+<path d="M174,212 L174,242" fill="none" stroke="var(--points)" stroke-width="0.8"/>
+<rect x="194" y="212" width="40" height="30" rx="4" fill="var(--points)" fill-opacity="0.14"/>
+<path d="M204,212 L204,242" fill="none" stroke="var(--points)" stroke-width="0.8"/>
+<path d="M214,212 L214,242" fill="none" stroke="var(--points)" stroke-width="0.8"/>
+<path d="M224,212 L224,242" fill="none" stroke="var(--points)" stroke-width="0.8"/>
+<text x="44" y="286" font-size="16" font-weight="600" text-anchor="start" fill="var(--text)">Front camera</text>
+<text x="44" y="310" font-size="15" text-anchor="start" fill="var(--soft)">a finer map</text>
+<rect x="44" y="322" width="40" height="30" rx="4" fill="var(--points)" fill-opacity="0.14"/>
+<path d="M54,322 L54,352" fill="none" stroke="var(--points)" stroke-width="0.8"/>
+<path d="M64,322 L64,352" fill="none" stroke="var(--points)" stroke-width="0.8"/>
+<path d="M74,322 L74,352" fill="none" stroke="var(--points)" stroke-width="0.8"/>
+<text x="44" y="396" font-size="16" font-weight="600" text-anchor="start" fill="var(--text)">Lidar, from above</text>
+<text x="44" y="420" font-size="15" text-anchor="start" fill="var(--soft)">a fine and a coarse map</text>
+<rect x="44" y="432" width="40" height="30" rx="4" fill="var(--points)" fill-opacity="0.14"/>
+<path d="M49,432 L49,462" fill="none" stroke="var(--points)" stroke-width="0.8"/>
+<path d="M54,432 L54,462" fill="none" stroke="var(--points)" stroke-width="0.8"/>
+<path d="M59,432 L59,462" fill="none" stroke="var(--points)" stroke-width="0.8"/>
+<path d="M64,432 L64,462" fill="none" stroke="var(--points)" stroke-width="0.8"/>
+<path d="M69,432 L69,462" fill="none" stroke="var(--points)" stroke-width="0.8"/>
+<path d="M74,432 L74,462" fill="none" stroke="var(--points)" stroke-width="0.8"/>
+<path d="M79,432 L79,462" fill="none" stroke="var(--points)" stroke-width="0.8"/>
+<rect x="94" y="432" width="40" height="30" rx="4" fill="var(--points)" fill-opacity="0.14"/>
+<path d="M107.33,432 L107.33,462" fill="none" stroke="var(--points)" stroke-width="0.8"/>
+<path d="M120.67,432 L120.67,462" fill="none" stroke="var(--points)" stroke-width="0.8"/>
+<path d="M372,306 L392,306" fill="none" stroke="var(--soft)" stroke-width="2.5"/>
+<path d="M383.22,301.21 L392,306 L383.22,310.79" fill="none" stroke="var(--soft)" stroke-width="2.5"/>
+<circle cx="600" cy="208" r="11" fill="var(--model)"/>
+<text x="600" y="178" font-size="15" font-weight="600" text-anchor="middle" fill="var(--model)">its point in the world</text>
+<path d="M600,219 L440,288" fill="none" stroke="var(--model)" stroke-width="1.2" stroke-dasharray="4 4"/>
+<rect x="418" y="288" width="44" height="38" rx="4" fill="var(--points)" fill-opacity="0.14" stroke="var(--points)" stroke-width="1.5"/>
+<circle cx="432" cy="302" r="4.5" fill="var(--model)"/>
+<path d="M600,219 L493,288" fill="none" stroke="var(--model)" stroke-width="1.2" stroke-dasharray="4 4"/>
+<rect x="471" y="288" width="44" height="38" rx="4" fill="var(--points)" fill-opacity="0.14" stroke="var(--points)" stroke-width="1.5"/>
+<circle cx="493" cy="312" r="4.5" fill="var(--model)"/>
+<path d="M600,219 L546,288" fill="none" stroke="var(--model)" stroke-width="1.2" stroke-dasharray="4 4"/>
+<rect x="524" y="288" width="44" height="38" rx="4" fill="var(--points)" fill-opacity="0.14" stroke="var(--points)" stroke-width="1.5"/>
+<circle cx="554" cy="307" r="4.5" fill="var(--model)"/>
+<text x="546" y="350" font-size="15" text-anchor="middle" fill="var(--points)">5 cameras</text>
+<path d="M600,219 L599,288" fill="none" stroke="var(--model)" stroke-width="1.2" stroke-dasharray="4 4"/>
+<rect x="577" y="288" width="44" height="38" rx="4" fill="var(--points)" fill-opacity="0.14" stroke="var(--points)" stroke-width="1.5"/>
+<circle cx="595" cy="302" r="4.5" fill="var(--model)"/>
+<path d="M600,219 L652,288" fill="none" stroke="var(--model)" stroke-width="1.2" stroke-dasharray="4 4"/>
+<rect x="630" y="288" width="44" height="38" rx="4" fill="var(--points)" fill-opacity="0.14" stroke="var(--points)" stroke-width="1.5"/>
+<circle cx="656" cy="312" r="4.5" fill="var(--model)"/>
+<path d="M600,219 L705,288" fill="none" stroke="var(--model)" stroke-width="1.2" stroke-dasharray="4 4"/>
+<rect x="683" y="288" width="44" height="38" rx="4" fill="var(--points)" fill-opacity="0.14" stroke="var(--points)" stroke-width="1.5"/>
+<circle cx="697" cy="307" r="4.5" fill="var(--model)"/>
+<text x="731" y="350" font-size="15" text-anchor="middle" fill="var(--points)">lidar</text>
+<path d="M600,219 L758,288" fill="none" stroke="var(--model)" stroke-width="1.2" stroke-dasharray="4 4"/>
+<rect x="736" y="288" width="44" height="38" rx="4" fill="var(--points)" fill-opacity="0.14" stroke="var(--points)" stroke-width="1.5"/>
+<circle cx="758" cy="302" r="4.5" fill="var(--model)"/>
+<text x="600" y="392" font-size="16" font-weight="600" text-anchor="middle" fill="var(--text)">add up what was found</text>
+<text x="600" y="418" font-size="15" text-anchor="middle" fill="var(--soft)">compare with the other queries</text>
+<rect x="500" y="444" width="200" height="42" rx="21" fill="var(--model)" fill-opacity="0.14"/>
+<text x="600" y="471" font-size="16" font-weight="600" text-anchor="middle" fill="var(--model)">4 times in a row</text>
+<path d="M808,306 L828,306" fill="none" stroke="var(--soft)" stroke-width="2.5"/>
+<path d="M819.22,301.21 L828,306 L819.22,310.79" fill="none" stroke="var(--soft)" stroke-width="2.5"/>
+<rect x="863" y="287" width="58" height="26" rx="8" fill="var(--ego)"/>
+<rect x="898.96" y="290.64" width="9.86" height="18.72" rx="3" fill="var(--bg)" fill-opacity="0.85"/>
+<rect x="982" y="191" width="56" height="26" rx="5" fill="var(--model)" fill-opacity="0.14" stroke="var(--model)" stroke-width="2"/>
+<path d="M1038,204 L1060,204" fill="none" stroke="var(--model)" stroke-width="2.5"/>
+<path d="M1051.2,199.21 L1060,204 L1051.2,208.79" fill="none" stroke="var(--model)" stroke-width="2.5"/>
+<text x="1010" y="238" font-size="15" font-weight="600" text-anchor="middle" fill="var(--model)">ID 7</text>
+<rect x="1072" y="287" width="56" height="26" rx="5" fill="var(--model)" fill-opacity="0.14" stroke="var(--model)" stroke-width="2"/>
+<path d="M1128,300 L1150,300" fill="none" stroke="var(--model)" stroke-width="2.5"/>
+<path d="M1141.2,295.21 L1150,300 L1141.2,304.79" fill="none" stroke="var(--model)" stroke-width="2.5"/>
+<text x="1100" y="334" font-size="15" font-weight="600" text-anchor="middle" fill="var(--model)">ID 12</text>
+<rect x="972" y="359" width="56" height="26" rx="5" fill="var(--model)" fill-opacity="0.14" stroke="var(--model)" stroke-width="2"/>
+<path d="M1028,372 L1050,372" fill="none" stroke="var(--model)" stroke-width="2.5"/>
+<path d="M1041.2,367.21 L1050,372 L1041.2,376.79" fill="none" stroke="var(--model)" stroke-width="2.5"/>
+<text x="1000" y="406" font-size="15" font-weight="600" text-anchor="middle" fill="var(--model)">ID 3</text>
+<text x="852" y="456" font-size="15" text-anchor="start" fill="var(--text)">The best 256: place, size,</text>
+<text x="852" y="480" font-size="15" text-anchor="start" fill="var(--text)">heading, speed, class, ID</text>
+<rect x="24" y="560" width="1152" height="212" rx="14" fill="var(--panel)"/>
+<text x="44" y="592" font-size="17" font-weight="600" text-anchor="start" fill="var(--text)">4  Memory</text>
+<rect x="826" y="620" width="330" height="84" rx="12" fill="var(--model)" fill-opacity="0.12"/>
+<text x="991" y="656" font-size="16" font-weight="600" text-anchor="middle" fill="var(--text)">Keep the best 256</text>
+<text x="991" y="682" font-size="15" text-anchor="middle" fill="var(--soft)">with their content and ID</text>
+<rect x="435" y="620" width="330" height="84" rx="12" fill="var(--model)" fill-opacity="0.12"/>
+<text x="600" y="656" font-size="16" font-weight="600" text-anchor="middle" fill="var(--text)">Move them to the new time</text>
+<text x="600" y="682" font-size="15" text-anchor="middle" fill="var(--soft)">own motion, object speed</text>
+<rect x="44" y="620" width="330" height="84" rx="12" fill="var(--model)" fill-opacity="0.12"/>
+<text x="209" y="656" font-size="16" font-weight="600" text-anchor="middle" fill="var(--text)">Start the next frame</text>
+<text x="209" y="682" font-size="15" text-anchor="middle" fill="var(--soft)">with 896 learned queries</text>
+<path d="M820,662 L771,662" fill="none" stroke="var(--model)" stroke-width="2.5"/>
+<path d="M779.78,666.79 L771,662 L779.78,657.21" fill="none" stroke="var(--model)" stroke-width="2.5"/>
+<path d="M429,662 L380,662" fill="none" stroke="var(--model)" stroke-width="2.5"/>
+<path d="M388.78,666.79 L380,662 L388.78,657.21" fill="none" stroke="var(--model)" stroke-width="2.5"/>
+<text x="44" y="742" font-size="15" text-anchor="start" fill="var(--wrong)">An object outside the best 256 is forgotten. Seen again, it gets a new ID.</text>
+<path d="M1004,520 L1004,614" fill="none" stroke="var(--model)" stroke-width="2.5"/>
+<path d="M1008.8,605.22 L1004,614 L999.21,605.22" fill="none" stroke="var(--model)" stroke-width="2.5"/>
+<path d="M209,614 L209,538 L600,538" fill="none" stroke="var(--model)" stroke-width="2"/>
+<path d="M600,538 L600,520" fill="none" stroke="var(--model)" stroke-width="2.5"/>
+<path d="M595.21,528.78 L600,520 L604.79,528.78" fill="none" stroke="var(--model)" stroke-width="2.5"/>
+</svg>
