@@ -58,6 +58,9 @@ night: `overnight_{logic,open}.js`).
   files), and names that run. Other stores can run side by side; a scene facts check writes nothing and is always allowed.
 - **The end of the log** says what came out ("5 of 5 sequences · 5849 labelled objects") with the next step as a button beside it; the ▶ of the row in the
   Runs table does the same.
+- **Levels of the log**: *Debug* (every line), *Info*, *Warnings*, *Errors* above the log show the lines from that level on; warnings and errors are counted.
+  A line that names its level keeps it (`DEBUG ...`), the others follow the rules of the colours; a traceback stays with its error. The search looks
+  only at the lines shown; a click on the first problem shows all lines again when its line is hidden. Code `log_levels.js`, tests `tests/frontend/test_log_levels.js`.
 - **Search the log**: the field in the head of the Log card marks the matches; Enter / Shift+Enter step through them, Esc clears, "only matches" hides the
   other lines. While a search is on, the log does not jump to its end. Only the loaded lines are searched (the newest of a long log).
 - **Options are a form, not a command line.** Each command has a fixed set of options (config, split, sequences,

@@ -21,6 +21,7 @@ import { NIGHT_COMMAND, modelValues } from './overnight_logic.js';
 import { TAKE_COMMAND } from './take_run_logic.js';
 import { createNextSteps } from './next_steps.js';
 import { createTrainingRun } from './training_run.js';
+import { createLogLevels } from './log_levels.js';
 import { createLogSearch } from './log_search.js';
 import { openBrowser } from './launcher_browse.js';
 import {
@@ -106,7 +107,8 @@ export function mount(root, ctx) {
   const logPre = h('pre', { class: 'lc-log', tabindex: '0', 'aria-label': 'run log', hidden: true });   // no empty black box before a run is chosen
   let logCut = false;                       // the log on the page lacks its older lines
   const toEnd = () => { if (ts.follow && !logSearch.active()) logPre.scrollTop = logPre.scrollHeight; };
-  const logSearch = createLogSearch({ pre: logPre, state: ts, cut: () => logCut, onClear: () => toEnd() });
+  const logLevels = createLogLevels({ pre: logPre, state: ts, onChange: () => { logSearch.refresh(); toEnd(); } });
+  const logSearch = createLogSearch({ pre: logPre, state: ts, cut: () => logCut, onClear: () => toEnd(), hides: logLevels.hides });
   const logNext = h('div', { class: 'lc-lognext', role: 'status', hidden: true });   // at the end of the log: what came out and the next step
   const followBox = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', checked: ts.follow, onchange: () => { ts.follow = followBox.checked; toEnd(); } }));
   const procPre = h('pre', { class: 'lc-proc' }, 'open to list the processes');
@@ -130,7 +132,7 @@ export function mount(root, ctx) {
     first: card('Start a command', h('div', null, cmdHost, formHost), {
       actions: [h('button', { type: 'button', class: 'lc-more', title: 'Open the Sensor Player tab', onclick: () => ctx.navigate('player') }, 'Sensor Player')] }),
     second: h('div', { class: 'lc-right' },
-      card('Log', h('div', null, logHead, logPre, logNext), { kind: 'observation',
+      card('Log', h('div', null, logHead, logLevels.el, logPre, logNext), { kind: 'observation',
         actions: [logSearch.el, h('label', { class: 'lc-check', title: 'keep scrolled to the newest line' }, followBox, ' follow')] })),
     direction: 'row', fraction: savedShare(), defaultFraction: FORM_SHARE.dflt, min: FORM_SHARE.min, max: FORM_SHARE.max,
     label: 'Start a command and log: resize',
@@ -1298,7 +1300,7 @@ export function mount(root, ctx) {
     try {
       await api.dismissJob(r.job);
       unfolded.delete(r.name);
-      if (ts.run === r.name) { ts.run = null; logRun = ''; clear(logPre); logSearch.reset(); renderLogHead(); }
+      if (ts.run === r.name) { ts.run = null; logRun = ''; clear(logPre); logLevels.reset(); logSearch.reset(); renderLogHead(); }
       loadRuns();
     } catch (err) {
       toast(/** @type {any} */ (err).message, 'error');
@@ -1359,7 +1361,7 @@ export function mount(root, ctx) {
         toast(`deleted ${res.runs.length} run(s), ${fmtSize(res.total_bytes)} freed`);
         for (const r of res.runs) picked.delete(r.run);
         savePicked();
-        if (names.includes(ts.run)) { ts.run = null; logRun = ''; clear(logPre); logSearch.reset(); renderLogHead(); }
+        if (names.includes(ts.run)) { ts.run = null; logRun = ''; clear(logPre); logLevels.reset(); logSearch.reset(); renderLogHead(); }
         delDialog.close();
         loadRuns();
         if (includeData) ctx.bus.emit('runs-refresh', {});
@@ -1468,6 +1470,7 @@ export function mount(root, ctx) {
     logOffset = -1;
     logCut = false;
     clear(logPre);
+    logLevels.reset();
     logSearch.reset();
     if (logCtl) logCtl.abort();
     if (logTimer) clearTimeout(logTimer);
@@ -1561,6 +1564,7 @@ export function mount(root, ctx) {
   const showLogLine = (text) => {
     const el = /** @type {HTMLElement[]} */ ([...logPre.children]).find((x) => (x.textContent || '').includes(text));
     if (!el) return;
+    logLevels.reveal(el);
     logPre.querySelectorAll('.lc-here').forEach((x) => x.classList.remove('lc-here'));
     el.classList.add('lc-here');
     logPre.scrollTop += el.getBoundingClientRect().top - logPre.getBoundingClientRect().top - logPre.clientHeight / 3;
@@ -1597,6 +1601,7 @@ export function mount(root, ctx) {
     logPre.append(frag);
     if (logPre.childNodes.length > MAX_LOG_LINES) logCut = true;
     while (logPre.childNodes.length > MAX_LOG_LINES) { logPre.removeChild(/** @type {Node} */ (logPre.firstChild)); }
+    logLevels.add(lines);
     logSearch.add(lines);
     toEnd();
   };
@@ -1610,6 +1615,7 @@ export function mount(root, ctx) {
         const r = await api.job(run.slice(4));
         if (disposed || run !== logRun) return;
         clear(logPre);
+        logLevels.reset();
         logSearch.reset(true);
         appendLines(r.text || '(no output yet)');
       } catch (err) {

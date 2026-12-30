@@ -28,8 +28,8 @@ export function countText(query, at, n, cut) {
 }
 
 /**
- * @param {{pre: HTMLElement, state: {logQ?: string, logOnly?: boolean}, cut: () => boolean, onClear?: () => void}} o ``state`` keeps the text while the tab is open;
- * ``cut``: the log on the page lacks its older lines; ``onClear``: the search ended (the log may follow its end again)
+ * @param {{pre: HTMLElement, state: {logQ?: string, logOnly?: boolean}, cut: () => boolean, onClear?: () => void, hides?: (line: Element) => boolean}} o ``state`` keeps the text while the tab is open;
+ * ``cut``: the log on the page lacks its older lines; ``onClear``: the search ended (the log may follow its end again); ``hides``: lines that are not shown have no match
  */
 export function createLogSearch(o) {
   const { pre, state } = o;
@@ -55,7 +55,7 @@ export function createLogSearch(o) {
   };
   /** Marks one line; true = it has a match. @param {HTMLElement} line */
   const mark = (line) => {
-    const text = line.textContent || '', ranges = findRanges(text, query());
+    const text = line.textContent || '', ranges = o.hides?.(line) ? [] : findRanges(text, query());
     if (!ranges.length) {
       if (line.classList.contains('hit')) { line.textContent = text; line.classList.remove('hit', 'cur'); }
       return false;
@@ -109,6 +109,8 @@ export function createLogSearch(o) {
       if (hits[at]) hits[at].classList.add('cur');
       paint();
     },
+    /** Other lines are hidden now: search again. */
+    refresh() { if (query()) search(); },
     /** The log was emptied. @param {boolean} [keep] the same log is drawn again: stay at the same match */
     reset(keep = false) { hits = []; if (!keep) at = -1; paint(); },
   };

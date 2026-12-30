@@ -322,6 +322,12 @@ span.rs-crit { color: var(--err); }
 .lc-log mark { background: color-mix(in srgb, var(--warn) 45%, transparent); color: inherit; border-radius: 2px; }
 .lc-log .cur mark { background: var(--warn); color: #000; }
 .lc-log.only-hits > .ll:not(.hit) { display: none; }
+/* from which level on lines show (log_levels.js) */
+.lc-log.from-info > .lv-debug, .lc-log.from-warn > :is(.lv-debug, .lv-info), .lc-log.from-error > :is(.lv-debug, .lv-info, .lv-warn) { display: none; }
+.lc-log .lv-debug { color: var(--text-faint); }
+.lc-levels { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.lc-levels:has(+ .lc-log[hidden]) { display: none; }
+.lc-lv-none { color: var(--text-dim); font-size: var(--fs-sm); }
 /* the end of the log: what came out and the next step */
 .lc-lognext { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 2px 0; }
 .lc-lognext[hidden] { display: none; }
