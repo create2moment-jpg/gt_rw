@@ -652,6 +652,16 @@ class EvalAndSplits(unittest.TestCase):
 
 
 class RunManager(unittest.TestCase):
+    def test_run_names_with_the_date_in_one_piece_or_in_parts(self):
+        root = fake_workspace()
+        lc = L.Launcher(root)
+        for name in ("20261230_174639_63_overnight", "2026_12_30_180000_63_overnight"):
+            self._finished_run(lc, root, name)
+        rows = lc.runs()["runs"]
+        self.assertEqual([r["name"] for r in rows], ["2026_12_30_180000_63_overnight", "20261230_174639_63_overnight"])
+        self.assertEqual([r["script"] for r in rows], ["63_overnight"] * 2)
+        self.assertEqual([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(r["started"])) for r in rows], ["2026-12-30 18:00:00", "2026-12-30 17:46:39"])
+
     def _finished_run(self, lc, root, name, export=None, rc=0):
         d = os.path.join(lc.runs_root(), name)
         os.makedirs(os.path.join(d, "report"))

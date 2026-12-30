@@ -113,7 +113,7 @@ def sanitize_seq_id(name: str, taken: set[str]) -> str:
 
 
 def default_run_id(level: str) -> str:
-    return dt.datetime.now().strftime("%Y%m%dT%H%M%S") + f"_capture_{level}"
+    return dt.datetime.now().strftime("%Y_%m_%d_%H%M%S") + f"_capture_{level}"
 
 
 def _radar_guard(fn: Any, *a: Any) -> None:

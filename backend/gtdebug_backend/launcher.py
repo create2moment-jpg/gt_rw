@@ -41,7 +41,8 @@ from .store import BadRequest, Forbidden, NotFound
 log = logging.getLogger(__name__)
 
 LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")
-RUN_NAME_RE = re.compile(r"^(\d{8})_(\d{6})_([A-Za-z0-9_.-]{1,80})$")
+# 2026_12_30_174639_<script>; older runs have the date in one piece (20261230_174639_<script>). By name, the new ones come after the old
+RUN_NAME_RE = re.compile(r"^(\d{4}_\d\d_\d\d|\d{8})_(\d{6})_([A-Za-z0-9_.-]{1,80})$")
 VAR_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _EXPORT_RE = re.compile(r"""^\s*export\s+([A-Z][A-Z0-9_]*)=(?:"([^"]*)"|'([^']*)'|([^\s#]*))""")
 MAX_LOG_CHUNK = 256 * 1024
@@ -936,7 +937,7 @@ class Launcher:
         started = None
         if m:
             try:
-                started = time.mktime(time.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S"))
+                started = time.mktime(time.strptime(m.group(1).replace("_", "") + m.group(2), "%Y%m%d%H%M%S"))
             except ValueError:
                 started = None
         row: dict = {"name": name, "script": script, "started": started, "path": d}

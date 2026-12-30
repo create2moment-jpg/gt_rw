@@ -191,7 +191,7 @@ def checkpoint_problem(manifest: dict, sha: str | None, allow_other: bool) -> st
 
 def new_run_id(from_run: str, norm_desc: Sequence[str]) -> str:
     tag = "parity" if not norm_desc else "hr"
-    return f"{from_run}__{tag}_{time.strftime('%Y%m%dT%H%M%S')}"
+    return f"{from_run}__{tag}_{time.strftime('%Y_%m_%d_%H%M%S')}"
 
 
 # ------------------------------------------------------------------------------------------------ GPU side

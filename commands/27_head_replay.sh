@@ -32,7 +32,7 @@ if [ -n "${HR_KEEP_QUERIES:-}" ]; then set -- "$@" --keep "$HR_KEEP_QUERIES"; fi
 if [ -n "${HR_CHANGES:-}" ]; then set -- "$@" --changes "$HR_CHANGES"; fi
 if [ -n "${HR_SEQUENCES:-}" ]; then set -- "$@" --seq "$HR_SEQUENCES"; fi
 if [ -n "${EVAL_CHECKPOINT_PATH:-}" ]; then set -- "$@" --checkpoint "$EVAL_CHECKPOINT_PATH"; fi
-RUN_ID="${HR_RUN_ID:-${HR_FROM_RUN}__hr_$(date +%Y%m%dT%H%M%S)}"
+RUN_ID="${HR_RUN_ID:-${HR_FROM_RUN}__hr_$(date +%Y_%m_%d_%H%M%S)}"
 set -- "$@" --run_id "$RUN_ID"
 _pp="${PYTHONPATH:-}"
 for _s in xtorch_usecases/src xtorch/src xtorch_common/src xtorch_extensions/src xcontract/src xusecases/src \

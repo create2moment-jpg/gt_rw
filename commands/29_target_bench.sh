@@ -8,7 +8,7 @@
 #   BENCH_BATCH=4,8,16 sh commands/29_target_bench.sh
 : "${BENCH_BATCH:=1,2,4,8}" "${BENCH_WORKERS:=0,6}" "${BENCH_FRAMES:=40}" "${BENCH_REPEATS:=5}"
 : "${BENCH_LEVEL:=minimal}" "${BENCH_DATA:=local}" "${BENCH_PROFILE:=L0}"
-: "${BENCH_TAG:=target_bench_$(date +%Y%m%dT%H%M%S)}"
+: "${BENCH_TAG:=target_bench_$(date +%Y_%m_%d_%H%M%S)}"
 export BENCH_BATCH BENCH_WORKERS BENCH_FRAMES BENCH_REPEATS BENCH_LEVEL BENCH_DATA BENCH_PROFILE BENCH_TAG
 echo "target bench: batch=$BENCH_BATCH workers=$BENCH_WORKERS frames=$BENCH_FRAMES repeats=$BENCH_REPEATS" \
      "level=$BENCH_LEVEL data=$BENCH_DATA tag=$BENCH_TAG"

@@ -83,7 +83,7 @@ def child_argvs(capture_argv: list[str], n: int) -> list[list[str]]:
     """The run_capture argv of each of the n processes."""
     if option(capture_argv, "--shard"):
         raise SystemExit("run_parallel sets --shard itself; leave it out")
-    run_id = option(capture_argv, "--run_id") or time.strftime("%Y%m%dT%H%M%S") + "_parallel"
+    run_id = option(capture_argv, "--run_id") or time.strftime("%Y_%m_%d_%H%M%S") + "_parallel"
     seq = option(capture_argv, "--sequences")
     base = without(capture_argv, "--run_id", "--shard")
     if seq is not None and seq.isdigit():
@@ -219,7 +219,7 @@ def main(argv: list[str] | None = None) -> int:
         child = os.environ.get("GTDEBUG_PARALLEL_CHILD") or "gtdebug_capture.run_capture"
         return subprocess.call([sys.executable, "-B", "-m", child, *cap], env=dict(os.environ))
     if not option(cap, "--run_id"):
-        cap = [*cap, "--run_id", time.strftime("%Y%m%dT%H%M%S") + "_parallel"]
+        cap = [*cap, "--run_id", time.strftime("%Y_%m_%d_%H%M%S") + "_parallel"]
     run_id = str(option(cap, "--run_id"))
     argvs = child_argvs(cap, n)
     procs: list[subprocess.Popen] = []

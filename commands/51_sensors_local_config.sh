@@ -5,7 +5,7 @@
 . "$(dirname "$0")/_common.sh"
 use_model_python
 CONFIG="${SENSOR_CONFIG:-sparse_detection_temporal_1v5r_loomy_trifocal}"
-RUN_ID="${SENSOR_RUN_ID:-sensors_local_$(date +%Y%m%dT%H%M%S)}"
+RUN_ID="${SENSOR_RUN_ID:-sensors_local_$(date +%Y_%m_%d_%H%M%S)}"
 set -- --no-model --config_name "$CONFIG" --split "${LOCAL_SPLIT:-TINY_VAL}" \
   --max_frames "${SENSOR_FRAMES:-20}" --run_id "$RUN_ID" "$@"
 if [ -n "${LOCAL_DATA_ROOT:-}" ]; then set -- "$@" --data_root "$LOCAL_DATA_ROOT"; fi

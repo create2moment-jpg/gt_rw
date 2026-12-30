@@ -54,7 +54,7 @@ Presets: `trifocal_remote`, `trifocal_local`, `gt_local_testdata`, `gt_remote`. 
 
 ## Run folders and logs
 
-Every command creates `$COMMAND_RUNS_ROOT/<YYYYmmdd_HHMMSS>_<script>/`. The default root is
+Every command creates `$COMMAND_RUNS_ROOT/<YYYY_mm_dd_HHMMSS>_<script>/`. The default root is
 `artifacts/command_runs/`; set `COMMAND_RUNS_ROOT` in `env.local.sh` to use your own folder. Each run folder holds:
 
 | File | Content |

@@ -34,7 +34,7 @@ if [ -z "$_ref" ]; then
   echo "$(basename "$0"): set the reference path (config/reference_project.local.toml or GTDEBUG_REFERENCE_PATH)" >&2
   exit 2
 fi
-TAG="${BENCH_TAG:-bench_$(date +%Y%m%dT%H%M%S)}"
+TAG="${BENCH_TAG:-bench_$(date +%Y_%m_%d_%H%M%S)}"
 set -- "$@" --config "$CONFIG" --batch "${BENCH_BATCH:-1,2,4,8}" --workers "${BENCH_WORKERS:-0,6}" \
   --max_frames "${BENCH_FRAMES:-40}" --repeats "${BENCH_REPEATS:-3}" --warmup "${BENCH_WARMUP:-3}" \
   --level "${BENCH_LEVEL:-minimal}" --profile "${BENCH_PROFILE:-L0}" \

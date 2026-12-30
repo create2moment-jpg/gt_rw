@@ -127,7 +127,7 @@ the saver (`prediction_saver_callback_config.enabled/confidence_threshold/dump_d
 From Run Control every start has a folder of its own below the chosen **Results folder**, named by date and time. The line above Start says which one it will be.
 ```
 results/scene_facts/       computed once, shared by all runs
-results/20261229_213204/   one run: boxes, matches, tables (export/), logs (night/)
+results/2026_12_29_213204/ one run: boxes, matches, tables (export/), logs (night/)
 ```
 - **Earlier runs: "Go on with a stopped run of the same settings"** (default): the newest run that is not finished goes on when checkpoint (its content), data and
   options are the same. Else a new folder is made, and the log says what is different.

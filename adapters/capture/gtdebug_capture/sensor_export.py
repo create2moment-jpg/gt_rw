@@ -238,7 +238,7 @@ def export_main(args: Any) -> int:
     from . import CAPTURE_CODE_VERSION, config_snapshot, safety
     layout = safety.resolve_layout()
     ws, reference = layout.output_root, layout.reference
-    run_id = args.run_id or f"{time.strftime('%Y%m%dT%H%M%S')}_sensor_export"
+    run_id = args.run_id or f"{time.strftime('%Y_%m_%d_%H%M%S')}_sensor_export"
     run_dir = Path(args.out) if args.out else ws / "artifacts" / "runs" / run_id
     safety.assert_output_allowed(run_dir, reference=reference, workspace_root=ws)
     import os

@@ -112,14 +112,14 @@ reference_path() {
 }
 
 # ---------------------------------------------------------------- run folders and logging
-# Every command gets  $COMMAND_RUNS_ROOT/<YYYYmmdd_HHMMSS>_<script>/  with
+# Every command gets  $COMMAND_RUNS_ROOT/<YYYY_mm_dd_HHMMSS>_<script>/  with
 #   log.txt (all output, timestamped)  command.txt  env.txt  exit_code   and  $COMMAND_RUNS_ROOT/latest -> it.
 # COMMAND_RUNS_ROOT: env.local.sh or environment; default <workspace>/artifacts/command_runs (git-ignored).
 # A heartbeat line (elapsed time, frames written) is added every HEARTBEAT_S seconds (default 30; 0 = off).
 start_run() {
   [ -n "${RUN_DIR:-}" ] && return 0
   COMMAND_RUNS_ROOT="${COMMAND_RUNS_ROOT:-$WS/artifacts/command_runs}"
-  RUN_NAME="$(date +%Y%m%d_%H%M%S)_$(basename "$0" .sh)"
+  RUN_NAME="$(date +%Y_%m_%d_%H%M%S)_$(basename "$0" .sh)"
   RUN_DIR="$COMMAND_RUNS_ROOT/$RUN_NAME"
   mkdir -p "$RUN_DIR"
   LOG="$RUN_DIR/log.txt"

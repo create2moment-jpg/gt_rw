@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -59,6 +60,14 @@ def test_the_newest_fitting_one_is_taken_also_behind_another_model(tmp_path):
     (tmp_path / "20260104_000000" / "night").mkdir(parents=True)
     (tmp_path / "20260104_000000" / "night" / "state.json").write_text("{ broken", encoding="utf-8")
     assert pick(tmp_path).folder == b
+
+
+def test_a_run_with_the_date_in_one_piece_goes_on_and_a_new_one_counts_as_newer(tmp_path):
+    old = run(tmp_path / "20261230_174639")
+    assert pick(tmp_path).folder == old
+    new = run(tmp_path / "2026_12_30_180000")
+    assert pick(tmp_path).folder == new
+    assert re.fullmatch(r"\d{4}_\d\d_\d\d_\d{6}", RF.create(str(tmp_path)).name)
 
 
 @pytest.mark.parametrize(("c", "ended"), [(chunk(), True), (chunk("incomplete", attempts=2), True), (chunk("incomplete"), False), (chunk("failed", attempts=2), False),

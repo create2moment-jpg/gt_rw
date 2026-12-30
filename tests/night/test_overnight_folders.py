@@ -18,7 +18,7 @@ SMALL = {"NIGHT_BATCH": "1", "NIGHT_CHUNK": "1"}
 
 
 def runs(folder: Path) -> list[Path]:
-    return sorted(p for p in folder.iterdir() if re.fullmatch(r"\d{8}_\d{6}", p.name)) if folder.is_dir() else []
+    return sorted(p for p in folder.iterdir() if re.fullmatch(r"\d{4}_\d\d_\d\d_\d{6}", p.name)) if folder.is_dir() else []
 
 
 def night(run: Path) -> dict:

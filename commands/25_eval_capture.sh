@@ -110,7 +110,7 @@ if [ -z "$CK" ]; then
   echo "$(basename "$0"): set EVAL_CHECKPOINT_PATH (or TRIFOCAL_CHECKPOINT_PATH / GT_CHECKPOINT_PATH) in commands/env.local.sh" >&2
   exit 2
 fi
-RUN_ID="${EVAL_RUN_ID:-eval_$(date +%Y%m%dT%H%M%S)}"
+RUN_ID="${EVAL_RUN_ID:-eval_$(date +%Y_%m_%d_%H%M%S)}"
 if [ "${EVAL_DATA:-remote}" = scene ]; then _seq="${EVAL_SEQUENCES-}"; else _seq="${EVAL_SEQUENCES:-1}"; fi
 _level="${EVAL_LEVEL:-explain}"
 if [ "${EVAL_AEB_CLIPS:-0}" = "1" ] && [ -z "${EVAL_LEVEL:-}" ]; then _level=standard; fi

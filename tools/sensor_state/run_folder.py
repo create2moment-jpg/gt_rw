@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-STAMP = re.compile(r"\d{8}_\d{6}")
+STAMP = re.compile(r"(?:\d{4}_\d\d_\d\d|\d{8})_\d{6}")  # 2026_12_30_174639; older runs have the date in one piece. By name, the new ones come after the old
 FACTS = "scene_facts"
 MAX_RUNS = 300  # newest first: older ones are not looked at
 NAMES = {"data": "dataset folder", "config": "config", "hashes": "recordings", "batch": "batch", "chunk": "recordings per evaluator run", "cameras": "cameras",
@@ -153,7 +153,7 @@ def create(runs: str) -> Path:
     """A new, empty run folder named by the time of now. Two starts in one second get two folders."""
     Path(runs).mkdir(parents=True, exist_ok=True)
     for _ in range(10):
-        folder = Path(runs) / time.strftime("%Y%m%d_%H%M%S")
+        folder = Path(runs) / time.strftime("%Y_%m_%d_%H%M%S")
         try:
             folder.mkdir()
             return folder
