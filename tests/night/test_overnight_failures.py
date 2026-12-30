@@ -105,6 +105,8 @@ def test_nothing_evaluated_is_said_first_and_the_next_start_needs_no_facts(tmp_p
     r = drive(tmp_path, FAKE_DEAD="KeyError: 'boom'", RUN_DIR=str(run_dir), NIGHT_RUNS="")
     out = r.stdout
     assert r.returncode == 1 and "night_c000: failed: KeyError: 'boom' (exit 1). 1 of 1 recordings missing. Full log: " in out, out + r.stderr
+    assert " DEBUG evaluator | loading" in out and out.index(" DEBUG evaluator | KeyError") < out.index("night_c000: failed"), "its output, before what is said about it"
+    assert "DEBUG" not in (Path(str(tmp_path / "store with space") + ".night") / "night.log").read_text(encoding="utf-8")
     assert "  | loading" in out and out.count("the last lines of that log") == 1, "once per kind of failure"
     assert "NOTHING WAS EVALUATED: KeyError: 'boom' (exit 1)" in out.split("overnight summary (")[1].splitlines()[1]
     assert "STATUS matching" not in out and "STATUS stopped: NOTHING WAS EVALUATED" in out

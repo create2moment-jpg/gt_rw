@@ -3,7 +3,7 @@
  * "Overnight: facts, model, matches, tables" in Run Control (commands/63_overnight.sh): how a scene facts build leads to it, and what comes after
  * a run (check -> rehearse -> look at the results -> the night). Pure logic; overnight_open.js acts, tests/frontend/test_overnight_next.js.
  */
-import { statusInfo } from './launcher_logic.js';
+import { isDebugLine, statusInfo } from './launcher_logic.js';
 import { FACTS_COMMAND, bareFolder, formSplit, sameFolder, splitFolder } from './scene_facts_logic.js';
 
 export const NIGHT_COMMAND = 'overnight';
@@ -81,7 +81,7 @@ const bare = (/** @type {string} */ line) => line.replace(/^(\d\d:\d\d:\d\d\s+)+
 
 /** The first line that names a failure, else a problem, as it stands in the log; '' = none. @param {string} text */
 export function firstProblem(text) {
-  const lines = String(text || '').split('\n').filter((l) => !QUOTED.test(l));
+  const lines = String(text || '').split('\n').filter((l) => !QUOTED.test(l) && !isDebugLine(l));
   return lines.find((l) => FAILURE.test(l)) || lines.find((l) => PROBLEM.test(l)) || '';
 }
 
@@ -137,7 +137,7 @@ function liveNight(run, rows) {
  */
 export function nightNext(run, logText = '', rows = []) {
   if (!run || run.command !== NIGHT_COMMAND || statusInfo(run.status).live) return null;
-  const text = String(logText || ''), said = /overnight\.py(?: --(rehearse|check|export|status))?/.exec(text);
+  const text = String(logText || '').split('\n').filter((l) => !isDebugLine(l)).join('\n'), said = /overnight\.py(?: --(rehearse|check|export|status))?/.exec(text);
   const mode = String((run.facts && run.facts.mode) || (said ? said[1] || 'night' : ''));
   if (!mode || mode === 'status' || mode === 'export') return null;
   const known = !!(run.facts && run.facts.store) && run.rerun !== false && !run.is_job;   // its options are saved: not for a run of a terminal

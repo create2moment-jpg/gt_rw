@@ -667,6 +667,15 @@ class RunManager(unittest.TestCase):
                 f.write("{}" + " " * 2000)
         return d
 
+    def test_lines_passed_on_from_another_program_are_not_the_last_line_of_a_run(self):
+        root = fake_workspace()
+        lc = L.Launcher(root, own_pgid=-1)
+        d = self._finished_run(lc, root, "20260101_000000_63_overnight")
+        with open(os.path.join(d, "log.txt"), "a", encoding="utf-8") as f:
+            f.write("12:00:02 12:00:02 progress: part 2 of 15\n" + "12:00:03 12:00:03 DEBUG evaluator | plan: not ours\n" * 40)
+        row = lc.runs()["runs"][0]
+        self.assertEqual((row["last_line"], row["plan"]), ("12:00:02 12:00:02 progress: part 2 of 15", ""))
+
     def test_job_without_run_folder_is_a_row_and_can_be_dismissed(self):
         import subprocess
         import sys

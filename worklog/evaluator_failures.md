@@ -33,4 +33,5 @@ all and builds no facts, also in a store of the old form with 15 parts that fail
 ## Log
 - 2026-12-30: plan; independent review (Opus): 2 P1, 6 P2, 3 P3, all taken in. P1: stopping after two parts could block a run for good when two neighbours hold bad recordings;
   a check run as `__main__` could have started the real model. Cut: reading tqdm bars. A failed rehearsal wrote `measure.json`: its estimate (16 min) was wrong.
+- 2026-12-30: the evaluator's output as DEBUG lines (`log_follow.py`). Tightly bounded: Run Control loads the last 256 KB of a log, and a night must still show its plan.
 - 2026-12-30: all typed overrides tried with the real omegaconf 2.4 on a copy of the config types: accepted, `run_mode=LONG` too. Not tried: the real project and the A6000.

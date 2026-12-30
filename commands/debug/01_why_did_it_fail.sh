@@ -30,9 +30,9 @@ title "2. newest overnight log"
 RUN="$(ls -td "$DEBUG_RUNS"/*_63_overnight*/ 2>/dev/null | head -n 1)"
 if [ -n "$RUN" ] && [ -f "${RUN}log.txt" ]; then
   echo "${RUN}log.txt"
-  grep -E 'WARNING|STOP|refused' "${RUN}log.txt" | head -n 6
+  grep -vE '^[0-9: ]*DEBUG ' "${RUN}log.txt" | grep -E 'WARNING|STOP|refused' | head -n 6   # DEBUG: passed on from the evaluator, see part 4
   echo "..."
-  tail -n 8 "${RUN}log.txt"
+  grep -vE '^[0-9: ]*DEBUG ' "${RUN}log.txt" | tail -n 8
 else
   echo "none in $DEBUG_RUNS"
 fi

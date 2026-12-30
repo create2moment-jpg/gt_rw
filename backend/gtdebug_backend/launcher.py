@@ -45,6 +45,7 @@ RUN_NAME_RE = re.compile(r"^(\d{8})_(\d{6})_([A-Za-z0-9_.-]{1,80})$")
 VAR_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _EXPORT_RE = re.compile(r"""^\s*export\s+([A-Z][A-Z0-9_]*)=(?:"([^"]*)"|'([^']*)'|([^\s#]*))""")
 MAX_LOG_CHUNK = 256 * 1024
+_DEBUG_LINE = re.compile(r"(?:\d\d:\d\d:\d\d\s+)*DEBUG\b")
 START_WAIT_S = 15.0   # a Start on a results store waits this long for another one that is still being prepared
 PROC = "/proc"
 # POSIX-only APIs, looked up so the module imports (and type-checks) on Windows too, where launching is off
@@ -982,8 +983,9 @@ class Launcher:
             status = "unknown"     # a run folder from before pid files existed
         row["status"] = status
         row["is_workbench"] = bool(pgid and pgid == self.own_pgid and alive)
-        tail = _tail(log, 8192)
+        tail = _tail(log, 16384)
         lines = [ln for ln in tail.splitlines() if ln.strip()]
+        lines = [ln for ln in lines if not _DEBUG_LINE.match(ln)] or lines   # passed on from another program: not what the run says
         row["last_line"] = lines[-1][-300:] if lines else ""
         hb = [ln for ln in lines if "[heartbeat]" in ln]
         row["heartbeat"] = hb[-1] if hb else ""

@@ -35,6 +35,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I leaves the folder of the script out
 import eval_range  # pyrefly: ignore[missing-import]
 import failure as FL  # pyrefly: ignore[missing-import]
+import log_follow as LF  # pyrefly: ignore[missing-import]
 import run_folder as RF  # pyrefly: ignore[missing-import]
 
 WS = Path(__file__).resolve().parents[2]
@@ -254,6 +255,10 @@ class Night:
             fh.write(line + "\n")
         if warn:
             self.warnings.append(text)
+
+    def pass_on(self, line: str) -> None:
+        """A line of another program (log_follow.py): only printed, ``night.log`` holds what the run says and the program has its own log."""
+        show(f"{time.strftime('%H:%M:%S')} {line}")
 
     def status(self, text: str) -> None:
         (self.work / "status.txt").write_text(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n", encoding="utf-8")
@@ -1168,7 +1173,8 @@ def facts_progress(n: Night, plan: dict[str, Any] | None, every_s: float) -> Ite
     watcher = threading.Thread(target=watch, daemon=True)
     watcher.start()
     try:
-        yield
+        with LF.following(LF.Follower(log, "facts", n.pass_on, start=offset)):
+            yield
     finally:
         stop.set()
         watcher.join(timeout=10)
@@ -1949,7 +1955,8 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
         def evaluate(size: int) -> dict[str, Any]:
             same_checkpoint(s, path, shas[name], cid)
             number = next((i for i, j in enumerate(jobs, 1) if j[3] == cid), 0)
-            with part_progress(n, cid, number, len(jobs), s.progress_s):
+            follower = LF.Follower(n.work / "chunks" / cid / "log.txt", "evaluator", n.pass_on)
+            with part_progress(n, cid, number, len(jobs), s.progress_s), LF.following(follower):
                 got = run_chunk(n, mi, name, path, cid, hs, size, workers)
             same_checkpoint(s, path, shas[name], cid)  # replaced meanwhile: which of the two files was read is not known
             return got

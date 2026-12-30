@@ -83,6 +83,13 @@ export async function register(base) {
       expect(n.problem).toContain('it did not accept its options: x (exit 2)');
       expect(N.firstProblem('10:00:01   | KeyError: quoted')).toBe('');
     });
+    it('lines passed on from the evaluator are not what the run says: no first problem, no colour, no result', () => {
+      const dbg = '10:00:01 10:00:01 DEBUG evaluator | ';
+      expect(N.firstProblem(`${dbg}KeyError: harmless\n${dbg}WARNING deprecated`)).toBe('');
+      expect(`${L.logLineKind(`${dbg}Traceback`)}|${L.logLineKind(`${dbg}done`)}`).toBe('|');
+      const n = N.nightNext(run('night'), `${log()}\n${dbg}STATUS stopped: NOTHING WAS EVALUATED\n${dbg}plan: 9 recordings, x`);
+      expect(`${n.empty}|${n.said.slice(0, 11)}`).toBe('undefined|5 sequences');
+    });
     it('missing work is never green in the log', () => {
       const kind = (/** @type {string} */ l) => L.logLineKind(l);
       expect(kind('chunks: 0 done, 15 not done of 15')).toBe('err');

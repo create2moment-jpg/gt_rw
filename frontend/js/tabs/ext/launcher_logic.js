@@ -231,8 +231,14 @@ export function progressText(row) {
 /** What says that work is missing: "night_c000: failed: ...", "3 failed", "15 not done"; not "0 failed". */
 const NOT_DONE = /NOTHING WAS EVALUATED|\bNOT DONE\b|\bfailed: |: failed\b|\b[1-9]\d* (failed|not done|of \d+ parts are not complete)\b/;
 
+/** The output of another program, passed on by the run (tools/sensor_state/log_follow.py): never what the run itself says. @param {string} line */
+export function isDebugLine(line) {
+  return /^(\d\d:\d\d:\d\d\s+)*DEBUG\b/.test(line);
+}
+
 /** CSS class for a log line. @param {string} line */
 export function logLineKind(line) {
+  if (isDebugLine(line)) return '';   // an "error" in it may be harmless: what counts, the run says itself
   if (/▶ step|=== S\d/.test(line)) return 'step';
   if (/\[heartbeat\]/.test(line)) return 'hb';
   if (NOT_DONE.test(line)) return 'err';   // before "done": "0 done, 15 not done" is no success
