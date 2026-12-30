@@ -46,3 +46,14 @@ Fake evaluator: six rows, fastest named, noise rule, two at once, time limit, fa
 - 2026-12-30, independent review (Opus): 4 P1, 4 P2, 3 P3. All taken in but the combined trial. Main point: the first version would have declared a larger batch 25 % faster with no real gain, because the batches loaded
   before the first GPU work were counted. `transfer_to_gpu=true` should work in evaluation (read, not run).
 - 2026-12-30, owner: the dataset lies on a local HDD. Added to A: a trial "as now, data already in memory" (no cache drop) shows what an SSD could bring at most; per trial the wait for the disk and MB/s; kind of disk in the head.
+- 2026-12-30, owner: "tries different combinations (defined set) to understand the bottleneck so that it tunes the parameters that works best for the target ... along with night and rehearsal". So A becomes the mode
+  **Tune** of Overnight (`NIGHT_MODE=tune`), not a debug command. Loader processes 6 / 14 / 18, copy ahead, twice the batch, two evaluators, data in memory; then one trial with the winners combined. The best
+  loader count and copy ahead (only with equal boxes) are saved for this machine, config and dataset; a night uses them where its field is "auto". Batch and two evaluators: advice only.
+- 2026-12-30: commit b58939d (docs) is local. Its push was blocked by auto mode; the owner is asked.
+- 2026-12-30, owner: must not run forever, output in a temporary folder by itself. Limit for the whole tuning 90 min (12 per trial), most important trials first; temporary folder removed at the end, report stays in the run folder.
+- 2026-12-30, first real numbers, read from a photo of the owner's log (run of 10:01, code about 11 commits old, before a83e406): the catch-up part 000 took 29m19s for 1419 frames. The model part of the next one
+  (1532 frames, batch 1, one loader process) was through after about 5 minutes, near 5 frames/s; the remaining 23 minutes or so were the project's own metrics on the CPU. So the 1 frame/s was mostly metrics,
+  not loading. Since a83e406 the evaluator is ended when the predictions are written. Not measured yet: the same run with the new version.
+- 2026-12-30, bug found while reading that log: after a stop between two catch-up parts the numbering started at 000 again, so up to 25 open recordings were taken for done and kept their missing frames
+  ("fewer"). Fixed: new numbers for new parts; tests/night/test_catchup_resume.py. Tune gets a batch 1 trial in place of twice the batch.
+- 2026-12-30, owner: height of the panes in Run Control adjustable. Divider between command / log and runs, kept like the width; nested dividers fixed in SplitPane.

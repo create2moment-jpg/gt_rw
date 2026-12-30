@@ -544,7 +544,7 @@ export async function register(/** @type {string} */ base) {
         expect(sp.min < sp.dflt && sp.dflt < sp.max).toBe(true);
         expect(sp.axis === 'width' || sp.axis === 'height').toBe(true);
       }
-      expect(L.SPLIT_CATALOG.launcher.map((sp) => sp.name)).toEqual(['main']);
+      expect(L.SPLIT_CATALOG.launcher.map((sp) => `${sp.name} ${sp.axis}`)).toEqual(['main width', 'rows height']);
       expect(L.SPLIT_CATALOG.detections.some((sp) => sp.name === 'rows' && sp.axis === 'height')).toBe(true);
       const l = L.withSplit(L.withSplit(lay(), 'detections', 'main', 0.4), 'detections', 'rows', 0.5);
       const r = L.withSplitReset(l, 'detections', 'rows');

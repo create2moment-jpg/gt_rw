@@ -45,8 +45,10 @@ const put = (host, ...parts) => host.append(.../** @type {(Node | string)[]} */ 
 // The Source last used with each config now lives on the workbench machine (form_memory.json, shown in the catalog as
 // source_by_config); this browser's old copy is moved there once (migrateSources) and then removed.
 const SOURCE_MEMORY = 'gtwb.launcher.sourceByConfig';
-const SPLIT_MEMORY = 'gtwb.launcher.split';   // form | log width in this browser, used while the Layouts add-on is off
-const FORM_SHARE = { dflt: 0.42, min: 0.2, max: 0.75 };   // keep in step with SPLIT_CATALOG.launcher (layouts_logic.js)
+// the two dividers: form | log (width) and those two over the runs (height). ``memory``: the place in this browser, used while the Layouts
+// add-on is off. Keep the shares in step with SPLIT_CATALOG.launcher (layouts_logic.js)
+const FORM_SHARE = { name: 'main', memory: 'gtwb.launcher.split', dflt: 0.42, min: 0.2, max: 0.75 };
+const TOP_SHARE = { name: 'rows', memory: 'gtwb.launcher.rows', dflt: 0.55, min: 0.25, max: 0.85 };
 const RECENT_SHOWN = 3;   // Recent setups listed before "Show all"
 
 /** @param {HTMLElement} root @param {AppContext} ctx */
@@ -121,12 +123,18 @@ export function mount(root, ctx) {
 
   // 2026-12-05: what you do most comes first: start a command and watch its log side by side; the run history
   // below shows the latest few (all of them on "Show all", a search or a filter)
-  // The divider between them is always there: its place is kept in the layout when layouts are on, else in this browser.
+  // The dividers are always there: their places are kept in the layout when layouts are on, else in this browser.
   const lay = ctx.layout ? ctx.layout('launcher') : null;
   const layoutOn = !!(lay && lay.enabled);
-  const savedShare = () => {
-    if (lay && layoutOn) return lay.split('main', FORM_SHARE.dflt);
-    try { return Number(localStorage.getItem(SPLIT_MEMORY)) || FORM_SHARE.dflt; } catch { return FORM_SHARE.dflt; }
+  /** Limits, start value and memory of a divider. @param {typeof FORM_SHARE} share */
+  const kept = (share) => {
+    let fraction = share.dflt;
+    if (lay && layoutOn) fraction = lay.split(share.name, share.dflt);
+    else try { fraction = Number(localStorage.getItem(share.memory)) || share.dflt; } catch { /* private window: the default */ }
+    return { fraction, defaultFraction: share.dflt, min: share.min, max: share.max, onCommit: (/** @type {number} */ f) => {
+      if (lay && layoutOn) lay.setSplit(share.name, f);
+      else try { localStorage.setItem(share.memory, String(f)); } catch { /* private window: lasts until reload */ }
+    } };
   };
   const top = createSplit({
     first: card('Start a command', h('div', null, cmdHost, formHost), {
@@ -134,17 +142,17 @@ export function mount(root, ctx) {
     second: h('div', { class: 'lc-right' },
       card('Log', h('div', null, logHead, logLevels.el, logPre, logNext), { kind: 'observation',
         actions: [logSearch.el, h('label', { class: 'lc-check', title: 'keep scrolled to the newest line' }, followBox, ' follow')] })),
-    direction: 'row', fraction: savedShare(), defaultFraction: FORM_SHARE.dflt, min: FORM_SHARE.min, max: FORM_SHARE.max,
-    label: 'Start a command and log: resize',
-    onCommit: (f) => {
-      if (lay && layoutOn) lay.setSplit('main', f);
-      else try { localStorage.setItem(SPLIT_MEMORY, String(f)); } catch { /* private window: lasts until reload */ }
-    },
+    direction: 'row', label: 'Start a command and log: resize', ...kept(FORM_SHARE),
   });
   top.el.classList.add('lc-grid-top');
+  const rows = createSplit({
+    first: top.el,
+    second: card('Runs', h('div', null, runsHead, runsHost, delDialog), { subtitle: 'started here or in a terminal' }),
+    direction: 'column', label: 'Log and runs: resize the height', ...kept(TOP_SHARE), onChange: () => toEnd(),
+  });
+  rows.el.classList.add('lc-rows');
   const body = h('div', { class: 'tab-body tab-scroll' },
-    top.el,
-    card('Runs', h('div', null, runsHead, runsHost, delDialog), { subtitle: 'started here or in a terminal' }),
+    rows.el,
     procDetails);
   root.append(h('div', { class: 'tab launcher' }, toolbar, body));
   const noFullText = attachFullText(root);   // shortened paths in full, on hover and focus

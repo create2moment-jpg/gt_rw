@@ -73,11 +73,12 @@ export function createSplit(o) {
   // the geometry is inline so the component works without the stylesheet (css/layouts.css only adds the look)
   el.style.cssText = `display:flex;flex-direction:${dir};width:100%;height:100%;min-width:0;min-height:0`;
   handle.style.cssText = 'flex:0 0 8px;touch-action:none';
-  o.first.style.cssText += ';flex:0 0 calc(var(--split, .5) * (100% - 8px));min-width:0;min-height:0';
+  o.first.style.cssText += ';min-width:0;min-height:0';
   o.second.style.cssText += ';flex:1 1 0;min-width:0;min-height:0';
 
   const paint = () => {
-    el.style.setProperty('--split', String(frac));
+    // on the pane itself, not as an inherited variable: the first pane may be a split of its own
+    o.first.style.flex = `0 0 calc(${frac} * (100% - 8px))`;
     handle.setAttribute('aria-valuemin', String(Math.round(min * 100)));
     handle.setAttribute('aria-valuemax', String(Math.round(max * 100)));
     handle.setAttribute('aria-valuenow', String(Math.round(frac * 100)));

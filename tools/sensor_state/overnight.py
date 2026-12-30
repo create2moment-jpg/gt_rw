@@ -17,6 +17,7 @@ import argparse
 import contextlib
 import csv
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -2169,12 +2170,12 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
     ingest_pending()
     for name, path in s.checkpoints:
         pend = [h for h, v in n.state.get("recs", {}).get(name, {}).items() if v["status"] == "pending_catchup"]
-        for ci, hs in enumerate(plan_chunks(pend, 1, s.chunk)):
+        # a start after a stop finds only the recordings still open: their parts get new numbers, never those of parts that already have a result
+        numbers = (i for i in itertools.count() if n.state["chunks"].get(f"{name}_catch{i:03d}", {}).get("status") not in ("done", "incomplete"))
+        for hs, ci in zip(plan_chunks(pend, 1, s.chunk), numbers, strict=False):  # the numbers never end
             cid = f"{name}_catch{ci:03d}"
             if STOP.is_set():
                 return stopped(n)
-            if n.state["chunks"].get(cid, {}).get("status") == "done":
-                continue
             n.status(f"catch-up with batch 1: {cid} ({len(hs)} recordings)")
             do_job((0, name, path, cid, hs), hs, retry=False, batch_now=1, workers=1)
     ingest_pending()
