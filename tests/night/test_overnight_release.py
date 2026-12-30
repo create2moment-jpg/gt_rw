@@ -66,7 +66,7 @@ def check(tmp: Path, sequences: dict, hashes: list[str]) -> dict:
 
 def test_a_clean_folder_is_used_also_with_two_equal_boxes_and_repeated_dummy_frames(tmp_path):
     res = check(tmp_path, {f"{A}_r1": [(1, [*BOXES, BOXES[0]]), (2, [])], f"{B}_r1": [(1, BOXES)], "dummyrecording_dummyid": [(0, []), (0, [])]}, [A, B])
-    assert res["ok"] and not res["mixed"] and res["foreign"] == 2 and res["note"] == "" and res["missing"] == []
+    assert res["ok"] and not res["mixed"] and res["foreign"] == 0 and res["note"] == "" and res["missing"] == []
 
 
 @pytest.mark.parametrize(("sequences", "how"), [
@@ -104,8 +104,13 @@ def run(tmp: Path, monkeypatch, hashes: list[str], *, manifest: bool = True, tim
 
 
 def test_a_failure_after_the_predictions_were_written_keeps_them(tmp_path, monkeypatch):
-    rec = run(tmp_path, monkeypatch, [A])
+    rec = run(tmp_path, monkeypatch, [A], metrics=True)
     assert rec["status"] == "done" and rec["late_failure"] and rec["exit"] == 1 and rec["boxes"] == 2
+
+
+def test_a_failure_of_metrics_nobody_asked_for_is_none(tmp_path, monkeypatch):
+    rec = run(tmp_path, monkeypatch, [A])  # it ends by itself before the next look: the same result as when it is ended
+    assert rec["status"] == "done" and not rec["late_failure"] and rec["exit"] == 0 and rec["metrics_skipped"] and rec["boxes"] == 2
 
 
 def test_the_evaluator_ends_when_its_predictions_are_written(tmp_path, monkeypatch):

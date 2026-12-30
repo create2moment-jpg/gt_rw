@@ -7,7 +7,9 @@ FAKE_TWICE (hash prefix: its frames also come from a second recording, as anothe
 FAKE_LATE (hash prefix: exit 1 after the folder is written), FAKE_MISSING_KEYS (that many weights are not in the checkpoint),
 FAKE_RANGE (the lines of map_detection_ranges in the resolved settings; empty = it has none),
 FAKE_GRID (x_min x_max y_min y_max of the box label loader in them; empty = it has none),
-FAKE_TAIL (hash prefixes that lose their last 2 frames when batch > 1), FAKE_SHORT (the same, whatever the batch)."""
+FAKE_TAIL (hash prefixes that lose their last 2 frames when batch > 1), FAKE_SHORT (the same, whatever the batch),
+FAKE_SLOW (it says when it begins to read the data, as the real one does, and predicts for so many seconds),
+FAKE_FILL (ends with an error when it shall fill up the last batches)."""
 
 from __future__ import annotations
 
@@ -17,6 +19,7 @@ import math
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 
@@ -72,6 +75,12 @@ def main() -> int:
     if lost:  # the line of xtorch/training/checkpoint/loading.py
         print("2026-01-01 00:00:00 xtorch.training.checkpoint.loading[1][MainThread] INFO Missing key(s) in state_dict: "
               + ", ".join(f'"_model.head.{i}.weight"' for i in range(lost)) + ". ")
+    if os.environ.get("FAKE_SLOW"):  # loomy/dataset.py says it once for a summary and once for the predictions
+        print("WARNING Starting new iterator\nsummary\nWARNING Starting new iterator", flush=True)
+        time.sleep(float(os.environ["FAKE_SLOW"]))
+        if os.environ.get("FAKE_FILL") and kv.get("loomy_data_config.drop_last") == "false":
+            print("RuntimeError: no fill frame for this sensor")
+            return 1
     dropped = os.environ.get("FAKE_DROP", "")
     drop = first_time("drop", dropped)
     from run_sources import pbox, write_saver_folder

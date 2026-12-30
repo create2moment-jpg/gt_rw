@@ -148,10 +148,10 @@ def parts(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, outcome: Any, start: 
     n.checked = ([], hashes)
     tried: list[str] = []
 
-    def run_chunk(_n: Any, _mi: int, _name: str, _ckpt: str, cid: str, hs: list[str], batch: int, _w: int = 0) -> dict[str, Any]:
+    def run_chunk(_n: Any, _mi: int, _name: str, _ckpt: str, cid: str, hs: list[str], batch: int, *_: Any) -> dict[str, Any]:
         tried.append(cid)
         rec = {"seconds": 1.0, "batch": batch, "exit": 0, "reason": "", "gpu_peak_mb": 0, "recordings": len(hs), "oom": False, "frames": 5, "boxes": 1, "foreign": 0,
-               "missing": [], "note": "", "mixed": False, "status": "done", "late_failure": False, "weights": {"n": 0, "first": []}, "asked": night.asked_key(s)}
+               "missing": [], "note": "", "mixed": False, "status": "done", "late_failure": False, "weights": {"n": 0, "first": []}, "asked": night.asked_key(s), "timing": {"startup_s": None, "predict_s": None}}
         bad = outcome(cid)
         return {**rec, **({"frames": 0, "boxes": 0, "missing": hs, "status": "failed", "exit": 1, **bad} if bad else {})}
 

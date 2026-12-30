@@ -36,6 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I leaves the
 import eval_range  # pyrefly: ignore[missing-import]
 import failure as FL  # pyrefly: ignore[missing-import]
 import log_follow as LF  # pyrefly: ignore[missing-import]
+import part_timing as PT  # pyrefly: ignore[missing-import]
 import run_folder as RF  # pyrefly: ignore[missing-import]
 
 WS = Path(__file__).resolve().parents[2]
@@ -56,7 +57,7 @@ SPLIT_FOLDERS = {"TEST": "test", "VALIDATION": "val", "TRAINING": "train", "TINY
 START_CHECK_S = 600  # the check of the evaluator's options may take so long (its imports take half a minute)
 SAME_FAILURES = 3  # so many parts in a row that fail for the same reason, none ever gave a frame: the rest would fail too
 TERM_WAIT_S = 8  # a child gets so long to end by itself
-ENOUGH_S = 2.0  # so often a look whether the predictions are complete
+ENOUGH_S = 2.0  # so often a look at a running evaluator: are the predictions complete, how busy is it
 QUIET_S = 900  # no new facts for so long: the progress line says so
 STOP = threading.Event()
 
@@ -291,9 +292,9 @@ class Night:
         return env
 
     def run_proc(self, cmd: list[str], log_path: Path, *, env: dict[str, str], cwd: Path, timeout_s: int = 0,
-                 poll_gpu: bool = False, enough: Callable[[], bool] | None = None) -> tuple[int, str]:
+                 watch: Callable[[int], None] | None = None, enough: Callable[[], bool] | None = None) -> tuple[int, str]:
         """Run ``cmd`` with its output in ``log_path``; returns (exit code, reason). Reason: '' | 'timeout' | 'stopped' | 'enough' (``enough`` said that all
-        that is wanted from it is there: it was ended)."""
+        that is wanted from it is there: it was ended). ``watch(pid)`` is called every ``ENOUGH_S`` while it runs."""
         log_path.parent.mkdir(parents=True, exist_ok=True)
         with log_path.open("ab") as out:
             out.write(("+ " + " ".join(cmd) + "\n").encode())
@@ -302,7 +303,7 @@ class Night:
             proc = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, env=env, cwd=str(cwd), **kw)
             self.child = proc
             start = time.time()
-            last_gpu = last_look = 0.0
+            last_look = 0.0
             reason = ""
             while proc.poll() is None:
                 if STOP.is_set():
@@ -311,15 +312,13 @@ class Night:
                 if timeout_s and time.time() - start > timeout_s:
                     reason = "timeout"
                     break
-                if enough and time.time() - last_look > ENOUGH_S:
+                if time.time() - last_look > ENOUGH_S:
                     last_look = time.time()
-                    if enough():
+                    if watch:
+                        watch(proc.pid)
+                    if enough and enough():
                         reason = "enough"
                         break
-                if poll_gpu and time.time() - last_gpu > 5:
-                    last_gpu = time.time()
-                    self.gpu_now_mb = gpu_used_mb()
-                    self.gpu_peak_mb = max(self.gpu_peak_mb, self.gpu_now_mb)
                 time.sleep(0.2)
             if reason:
                 terminate(proc)
@@ -388,16 +387,18 @@ def terminate(proc: subprocess.Popen[Any]) -> None:
         proc.wait(timeout=20)
 
 
-def gpu_used_mb() -> int:
+def gpu_now() -> tuple[int, int | None]:
+    """(memory used in MB, per cent of the last moment in which the GPU computed; None = not known), of the busiest GPU."""
     exe = shutil.which("nvidia-smi")
     if not exe:
-        return 0
+        return 0, None
     try:
-        out = subprocess.run([exe, "--query-gpu=memory.used", "--format=csv,noheader,nounits"], capture_output=True,
+        out = subprocess.run([exe, "--query-gpu=memory.used,utilization.gpu", "--format=csv,noheader,nounits"], capture_output=True,
                              text=True, timeout=10, check=False).stdout
-        return max((int(x) for x in out.split() if x.isdigit()), default=0)
     except (OSError, subprocess.SubprocessError, ValueError):
-        return 0
+        return 0, None
+    rows = [[int(v) if v.strip().isdigit() else None for v in line.split(",")] for line in out.splitlines() if line.count(",") == 1]
+    return max((m for m, _u in rows if m is not None), default=0), max((u for _m, u in rows if u is not None), default=None)
 
 
 def sha256_file(path: str) -> str:
@@ -421,11 +422,15 @@ def free_gb(path: str) -> float:
 
 
 # ------------------------------------------------------------------------------------------------ the evaluate command
+FILL = "loomy_data_config.drop_last=false"
+FILL_NAME = "dummyrecording_"  # the recording name of the fill frames
+
+
 def usage_dict(split: str, value: str) -> str:
     return "{Usage." + split + ": " + value + "}"
 
 
-def evaluate_overrides(s: Settings, hashes: list[str], dump_dir: str, ckpt: str, batch: int, workers: int) -> list[str]:
+def evaluate_overrides(s: Settings, hashes: list[str], dump_dir: str, ckpt: str, batch: int, workers: int, fill: bool = True) -> list[str]:
     """The dotted overrides of one chunk (reasons: docs/runbooks/OVERNIGHT_A6000.md and the report of the build)."""
     quoted = ", ".join(f'"{h}"' for h in hashes)
     saver = "task_configs.sparse_detection.prediction_saver_callback_config"
@@ -452,6 +457,9 @@ def evaluate_overrides(s: Settings, hashes: list[str], dump_dir: str, ckpt: str,
         "eval_config.enable_databricks_views=False",
         "task_configs.occupancy=null",  # a release config: its second data stream would mix other frames of the same drives into the boxes
         "enable_debug_data_logging=false",  # it uploads at the end
+        # The loader hands out batch x workers frames at a time and drops the last, incomplete set: with it the ends of recordings. With batch 1 it can fill
+        # up instead: a batch of fill frames alone ends the stream before the model (LoomyIterator._is_invalid_batch). Larger batches would mix them in.
+        *([FILL] if batch == 1 and fill else []),
         f"{saver}.enabled=true",
         f"{saver}.confidence_threshold={s.score_min}",
         f"{saver}.dump_dir={dump_dir}",
@@ -461,7 +469,7 @@ def evaluate_overrides(s: Settings, hashes: list[str], dump_dir: str, ckpt: str,
     return out
 
 
-def evaluate_command(s: Settings, hashes: list[str], out_dir: str, dump_dir: str, ckpt: str, batch: int, workers: int) -> list[str]:
+def evaluate_command(s: Settings, hashes: list[str], out_dir: str, dump_dir: str, ckpt: str, batch: int, workers: int, fill: bool = True) -> list[str]:
     if s.evaluator:
         head = [s.eval_python, "-B", s.evaluator]
     else:
@@ -469,7 +477,7 @@ def evaluate_command(s: Settings, hashes: list[str], out_dir: str, dump_dir: str
     cmd = [*head, "--config_name", s.config, "--run_mode", RUN_MODE, "--environment", s.environment, "--output_folder", out_dir]
     if s.input_folder:
         cmd += ["--input_folder", s.input_folder]
-    return [*cmd, "--overrides", *evaluate_overrides(s, hashes, dump_dir, ckpt, batch, workers)]
+    return [*cmd, "--overrides", *evaluate_overrides(s, hashes, dump_dir, ckpt, batch, workers, fill)]
 
 
 def eval_env(s: Settings) -> dict[str, str]:
@@ -560,7 +568,7 @@ def check_saver_folder(dump: Path, expected: list[str]) -> dict[str, Any]:
             counts[key] = counts.get(key, 0) + 1
             names.setdefault(key, set()).add(str(seq))
             times.setdefault(str(seq), set()).add(int(ts))
-        else:
+        elif not str(seq).startswith(FILL_NAME):
             foreign += 1
     res.update(frames=sum(counts.values()), boxes=boxes, foreign=foreign, per_recording=counts,
                missing=[h for h in expected if counts.get(h, 0) == 0])
@@ -1242,7 +1250,7 @@ def loader_workers(s: Settings) -> int:
     return max(1, min(12, (os.cpu_count() or 2) // 2))
 
 
-def run_chunk(n: Night, mi: int, name: str, ckpt: str, cid: str, hashes: list[str], batch: int, workers: int = 0) -> dict[str, Any]:
+def run_chunk(n: Night, mi: int, name: str, ckpt: str, cid: str, hashes: list[str], batch: int, workers: int = 0, fill: bool = True) -> dict[str, Any]:
     """One evaluation of ``hashes`` into its own folders. Returns the chunk record fields."""
     s = n.s
     cdir = n.work / "chunks" / cid
@@ -1250,21 +1258,30 @@ def run_chunk(n: Night, mi: int, name: str, ckpt: str, cid: str, hashes: list[st
     out, dump = cdir / "out", cdir / "dump"
     out.mkdir(parents=True)
     dump.mkdir(parents=True)
-    cmd = evaluate_command(s, hashes, str(out), str(dump), ckpt, batch, workers or loader_workers(s))
+    cmd = evaluate_command(s, hashes, str(out), str(dump), ckpt, batch, workers or loader_workers(s), fill)
     n.gpu_peak_mb = 0
+
+    def gpu() -> tuple[int, int | None]:
+        used, busy = gpu_now()
+        n.gpu_now_mb, n.gpu_peak_mb = used, max(n.gpu_peak_mb, used)
+        return used, busy
+
+    timing = PT.PartTiming(cdir / "log.txt", dump, gpu)
     t = time.time()
-    rc, why = n.run_proc(cmd, cdir / "log.txt", env=eval_env(s), cwd=cdir, timeout_s=s.chunk_timeout_s, poll_gpu=True,
+    rc, why = n.run_proc(cmd, cdir / "log.txt", env=eval_env(s), cwd=cdir, timeout_s=s.chunk_timeout_s, watch=timing.tick,
                          enough=None if s.project_metrics else lambda: saver_finished(dump))
-    cut = why == "enough"  # ended by us before its own metrics: that is success, whatever its exit code
+    tail = ""
+    with contextlib.suppress(OSError):
+        tail = (cdir / "log.txt").read_text(encoding="utf-8", errors="replace")[-20000:].lower()
+    no_memory = any(t_ in tail for t_ in OOM_TEXT)
+    # ended by us before its own metrics, or its metrics failed before we looked: that is success, whatever its exit code
+    cut = why == "enough" or (rc != 0 and not why and not s.project_metrics and not no_memory and not STOP.is_set() and saver_finished(dump))
     if cut:
         rc, why = 0, ""
     secs = time.time() - t
     rec: dict[str, Any] = {"seconds": round(secs, 1), "batch": batch, "exit": rc, "reason": why, "gpu_peak_mb": n.gpu_peak_mb,
-                           "recordings": len(hashes), "metrics_skipped": cut}
-    tail = ""
-    with contextlib.suppress(OSError):
-        tail = (cdir / "log.txt").read_text(encoding="utf-8", errors="replace")[-20000:].lower()
-    rec["oom"] = any(t_ in tail for t_ in OOM_TEXT) and (rc != 0 or bool(why))
+                           "recordings": len(hashes), "metrics_skipped": cut, "timing": timing.result()}
+    rec["oom"] = no_memory and (rc != 0 or bool(why))
     # the project's own metrics run after the saver: when they fail, the predictions are complete (a stop can end the process before run_proc sees it)
     late = rc != 0 and not why and not rec["oom"] and not STOP.is_set() and saver_finished(dump)
     usable = rc == 0 or late
@@ -1792,7 +1809,7 @@ def write_summary(n: Night, extra: dict[str, Any], ended: bool = True) -> None:
         if v.get("oom_retry"):
             lines.append(f"  {k}: ran out of GPU memory, retried with batch {v['batch']}")
         if v.get("foreign"):
-            lines.append(f"  {k}: {v['foreign']} frames of recordings not asked for (dummy frames of an incomplete batch?), ignored by the match")
+            lines.append(f"  {k}: {v['foreign']} frames of recordings not asked for, ignored by the match")
     if "recs" in st or st.get("chunks"):
         ran = {str(c["model"]): {} for c in chunks.values() if c.get("model")}  # a model whose chunks all failed has no recs
         for model, recs in sorted({**ran, **st.get("recs", {})}.items()):
@@ -1803,6 +1820,9 @@ def write_summary(n: Night, extra: dict[str, Any], ended: bool = True) -> None:
                          f"frames, {rest} {'failed' if ended else 'not evaluated yet'}; labelled frames not evaluated: {lost}"
                          f" (plus those of the {'failed' if ended else 'other'} recordings)")
     lines.append(f"peak GPU memory: {max([c.get('gpu_peak_mb', 0) for c in chunks.values()] or [0])} MB")
+    lines += PT.table(chunks)
+    if limit := PT.limit_text(chunks, batch=n.s.batch, workers=loader_workers(n.s), cores=PT.cores_here(), rehearsal=n.s.rehearse):
+        lines.append(f"WHAT LIMITS IT: {limit}")
     for k, v in extra.items():
         lines.append(f"{k}: {json.dumps(v, sort_keys=True)}")
     for w in dict.fromkeys(n.warnings):
@@ -1973,20 +1993,34 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
                 c["ingested"] = ingest_chunk(n, n.state["models"][model], cid, shas[model], complete)
                 n.save()
 
+    fill_ok: list[Any] = [True]  # [fill up the last batches?, how that is known]
+
     def do_job(job: tuple[int, str, str, str, list[str]], hs: list[str], retry: bool, batch_now: int = 0, workers: int = 0) -> None:
         mi, name, path, cid, _ = job
         batch = batch_now or s.batch
+        if len(hs) < batch:  # the loader needs a recording for every place of the batch: with fewer it gives nothing at all
+            n.say(f"{cid}: {len(hs)} recordings are fewer than the batch of {batch}: evaluated with batch 1")
+            batch = 1
 
         def evaluate(size: int) -> dict[str, Any]:
             same_checkpoint(s, path, shas[name], cid)
             number = next((i for i, j in enumerate(jobs, 1) if j[3] == cid), 0)
             follower = LF.Follower(n.work / "chunks" / cid / "log.txt", "evaluator", n.pass_on)
             with part_progress(n, cid, number, len(jobs), s.progress_s), LF.following(follower):
-                got = run_chunk(n, mi, name, path, cid, hs, size, workers)
+                got = run_chunk(n, mi, name, path, cid, hs, size, 0 if fill_ok[0] else workers, fill_ok[0])
             same_checkpoint(s, path, shas[name], cid)  # replaced meanwhile: which of the two files was read is not known
             return got
 
         rec = evaluate(batch)
+        if batch == 1 and fill_ok == [True] and rec["status"] == "failed" and not rec.get("refused") and not rec["mixed"] and rec["timing"]["startup_s"] is not None and not STOP.is_set():
+            # filling has not worked here yet, and it was reading data when it failed: is it the filling? Tried once
+            n.say(failed_line(n, cid, rec), warn=True)
+            n.say(f"{cid}: once more without filling up the last batches ({FILL})")
+            fill_ok[0] = False
+            rec = evaluate(batch)
+            fill_ok[:] = [rec["status"] == "failed", "tried"]  # failed too: then it was not the filling
+        elif batch == 1 and rec["status"] == "done" and fill_ok == [True]:
+            fill_ok.append("works")
         if rec["oom"] and batch > 1 and not STOP.is_set():
             batch = max(1, batch // 2)
             n.say(f"{cid}: GPU out of memory; once more with batch {batch}", warn=True)
@@ -2005,6 +2039,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
         else:
             n.say(f"{cid}: done in {fmt_s(rec['seconds'])}, {rec['frames']} frames, peak GPU {rec['gpu_peak_mb']} MB"
                   + ("; ended as soon as the predictions were written, without the project's own metrics" if rec.get("metrics_skipped") else ""))
+            n.say(f"{cid}: {PT.part_line(rec['timing'], rec['frames'], PT.cores_here())}")
         if rec["late_failure"]:
             n.say(f"{cid}: {late_text(rec)}", warn=True)
         if rec.get("foreign"):
@@ -2136,7 +2171,8 @@ def write_measure(n: Night, hashes: list[str]) -> None:
     m = {"recordings": len(hashes), "frames": frames, "eval_s_per_recording": secs / max(1, len(hashes)),
          "facts_s_per_recording": fs / max(1, len(hashes)), "mb_per_recording": size / max(1, len(hashes)),
          "project_metrics": n.s.project_metrics or any("metrics_skipped" not in c for c in chunks),  # a part of an older version had them
-         "peak_gpu_mb": max([c.get("gpu_peak_mb", 0) for c in chunks] or [0])}
+         "peak_gpu_mb": max([c.get("gpu_peak_mb", 0) for c in chunks] or [0]),
+         "timing": PT.total_of([c["timing"] for c in chunks if c.get("timing")])}
     (n.work / "measure.json").write_text(json.dumps(m, indent=1), encoding="utf-8")
     fps = frames / secs if secs else 0
     n.say(f"rehearsal: {len(hashes)} recordings, {frames} frames in {fmt_s(secs)} ({fps:.2f} frames/s incl. start-up), peak GPU "

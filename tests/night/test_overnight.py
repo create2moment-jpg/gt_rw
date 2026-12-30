@@ -178,7 +178,7 @@ def test_only_the_front_camera_counts_and_a_wrong_name_is_said(tmp_path):
 
 def test_doubled_data_is_never_imported_and_a_late_failure_and_missing_weights_are_said(tmp_path):
     # recording "0" comes twice (not imported, not tried again), the metrics fail after "b" was written (used), two weights are missing
-    flags = {"FAKE_TWICE": "0", "FAKE_LATE": "b", "FAKE_MISSING_KEYS": "2"}
+    flags = {"FAKE_TWICE": "0", "FAKE_LATE": "b", "FAKE_MISSING_KEYS": "2", "NIGHT_PROJECT_METRICS": "1"}
     r = drive(tmp_path, **flags)
     assert r.returncode == 1, r.stdout + r.stderr
     st = state(tmp_path)
