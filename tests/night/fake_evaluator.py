@@ -1,6 +1,7 @@
 """Stands in for the project's evaluate.py in tests: same arguments, writes a saver folder in the saver's format
 (``write_saver_folder`` of the sensor_state tests) from the labels of the dataset, so that facts and predictions link.
 Test switches (environment): FAKE_STATE (marker folder), FAKE_CRASH / FAKE_DROP / FAKE_OOM (hash prefixes, first attempt only),
+FAKE_DEAD (every start ends with this line and exit 1),
 FAKE_FOREIGN (add a frame of a recording nobody asked for),
 FAKE_TWICE (hash prefix: its frames also come from a second recording, as another task of the config would give them),
 FAKE_LATE (hash prefix: exit 1 after the folder is written), FAKE_MISSING_KEYS (that many weights are not in the checkpoint),
@@ -35,6 +36,9 @@ def main() -> int:
     argv = sys.argv[1:]
     ov = [x for part in options(argv).overrides for x in part]
     kv = dict(x.split("=", 1) for x in ov)
+    if os.environ.get("FAKE_DEAD"):
+        print("loading\n" + os.environ["FAKE_DEAD"])
+        return 1
     Path("outputs").mkdir(exist_ok=True)
     ranges = os.environ.get("FAKE_RANGE", "PassengerCar=500,Pedestrian=500")  # far: by default every label counts
     grid = os.environ.get("FAKE_GRID", "-500 500 -500 500").split()

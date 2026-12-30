@@ -124,6 +124,11 @@ below).
   running job and beside "GPU busy". It says that finished parts are kept, and shows "stopping" until all processes are gone.
   *Done when:* two clicks at most from any Run Control view, also after a reload, and no process of the job is left.
 
+### W64. The overnight run says why the evaluator failed ✅ (to be seen on the A6000) (owner request 2026-12-30: "I won't have to read the code to know what is exit 2")
+- Reason in words with the exit code and the last lines of the log; the evaluator's options are tried before the hour of scene facts; three parts that fail the same way
+  end the evaluation; a progress line inside a part; failures red and first in Run Control; no estimate from a rehearsal that evaluated nothing.
+  Plan, review and what was left out: `worklog/evaluator_failures.md`. *Done when:* the next failure on the A6000 is understood from one photo of the log.
+
 ### W47. Performance diagnosis: find where the model loses quality, then decide what to fix ⬜ (owner request 2026-12-21)
 
 **Vision (one page, for other teams):** [W47_VISION.md](W47_VISION.md)

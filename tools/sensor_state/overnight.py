@@ -34,6 +34,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I leaves the folder of the script out
 import eval_range  # pyrefly: ignore[missing-import]
+import failure as FL  # pyrefly: ignore[missing-import]
 import run_folder as RF  # pyrefly: ignore[missing-import]
 
 WS = Path(__file__).resolve().parents[2]
@@ -48,8 +49,11 @@ SEQ_HASH = re.compile(r"^([0-9a-f]{64})(?:_.*)?$", re.IGNORECASE)
 EVALUATE_REL = "xtorch_usecases/src/xtorch_usecases/multimodal/evaluate.py"
 RUN_MODE = "long"  # the command line of evaluate.py takes the VALUE of its enum (RunMode.LONG = "long"), its overrides take the NAME (run_mode=LONG)
 OOM_TEXT = ("out of memory", "outofmemoryerror", "cuda error: out of memory")
+CHECK_OK = "EVALUATOR CHECK: options and config are accepted"  # as in evaluator_check.py
 SPLIT_FOLDERS = {"TEST": "test", "VALIDATION": "val", "TRAINING": "train", "TINY_VAL": "tiny_val", "TINY_TEST": "tiny_test",
                  "VAL": "val", "TRAIN": "train"}  # the last two are the names of the Run Control forms
+START_CHECK_S = 600  # the check of the evaluator's options may take so long (its imports take half a minute)
+SAME_FAILURES = 3  # so many parts in a row that fail for the same reason, none ever gave a frame: the rest would fail too
 TERM_WAIT_S = 8  # a child gets so long to end by itself
 QUIET_S = 900  # no new facts for so long: the progress line says so
 STOP = threading.Event()
@@ -228,6 +232,10 @@ class Night:
         self.warnings: list[str] = []
         self.t0 = time.time()
         self.gpu_peak_mb = 0
+        self.gpu_now_mb = 0
+        self.ended: dict[str, tuple[int, str, int]] = {}  # how each command of the module ended: exit code, reason, time limit
+        self.start_checked = False  # the evaluator's options were tried already
+        self.shared_logs: set[str] = set()  # kinds of failure whose log is in the run folder of Run Control
         self.child: subprocess.Popen[Any] | None = None
         self.frame_times: dict[str, list[int]] | None = None
         self.facts_thread: threading.Thread | None = None  # builds the scene facts beside the GPU (NIGHT_PARALLEL)
@@ -294,7 +302,8 @@ class Night:
                     break
                 if poll_gpu and time.time() - last_gpu > 5:
                     last_gpu = time.time()
-                    self.gpu_peak_mb = max(self.gpu_peak_mb, gpu_used_mb())
+                    self.gpu_now_mb = gpu_used_mb()
+                    self.gpu_peak_mb = max(self.gpu_peak_mb, self.gpu_now_mb)
                 time.sleep(0.2)
             if reason:
                 terminate(proc)
@@ -315,9 +324,17 @@ class Night:
                 doc = json.loads(res_file.read_text(encoding="utf-8"))
             except ValueError:
                 doc = None
+        self.ended[name] = (rc, why, timeout_s)
         if why:
             rc = 4
         return rc, doc
+
+    def why(self, name: str, doc: dict[str, Any] | None) -> str:
+        """Why the command ``name`` of the module (see ``ss``) failed: what it reports itself, else what its log says."""
+        said = "; ".join(str(p.get("text")) for p in (doc or {}).get("problems") or [] if isinstance(p, dict) and p.get("text"))
+        rc, reason, limit = self.ended.get(name, (1, "", 0))
+        log = self.work / "logs" / f"{name}.log"
+        return f"{said[:500]} (exit {rc})" if said and not reason else f"{FL.explain(log, rc, reason, limit).text}; log: {log}"
 
 
 def show(text: str) -> None:
@@ -654,9 +671,9 @@ def doctor_args(s: Settings) -> list[str]:
 
 def doctor_keys(s: Settings, n: Night) -> tuple[list[str], str]:
     args = doctor_args(s)
-    rc, doc = n.ss("doctor", args)
+    _rc, doc = n.ss("doctor", args)
     if doc is None:
-        return [], f"doctor did not answer (exit {rc}); see {n.work / 'logs' / 'doctor.log'}"
+        return [], f"doctor did not answer: {n.why('doctor', doc)}"
     keys = list((doc.get("result", {}).get("data") or {}).get("recording_keys") or [])
     bad = [f"{p['where']}: {p['text']}" for p in doc.get("problems", [])]
     keys = list(dict.fromkeys(k for k in keys if HASH.match(str(k))))  # a multi-task dataset lists a drive once per task
@@ -1013,8 +1030,8 @@ def run_check(n: Night) -> tuple[list[str], list[str]]:
         else:
             n.say(f"check dataset: {len(hashes)} recordings with split hash found" + (f" ({why})" if why else ""))
     est = Path(s.measured or s.work.removesuffix("_rehearsal") + "_rehearsal") / "measure.json"
-    if est.is_file() and hashes:
-        m = json.loads(est.read_text(encoding="utf-8"))
+    m = RF.read_json(est)
+    if m.get("frames") and hashes:  # a rehearsal that evaluated nothing says nothing about the time
         n.say(f"estimate from the rehearsal: evaluation about {fmt_s(m['eval_s_per_recording'] * len(hashes) * len(s.checkpoints))}, "
               f"facts about {fmt_s(m['facts_s_per_recording'] * len(hashes))}, disk about {m['mb_per_recording'] * len(hashes) / 1000:.1f} GB")
     elif hashes:
@@ -1225,11 +1242,16 @@ def run_chunk(n: Night, mi: int, name: str, ckpt: str, cid: str, hashes: list[st
     chk = check_saver_folder(dump, hashes) if usable else {"ok": False, "mixed": False, "missing": list(hashes), "foreign": 0, "frames": 0, "boxes": 0, "note": ""}
     if usable and chk["missing"] and not chk["mixed"]:
         chk["note"] = "; ".join(x for x in (chk["note"], LEFT_OUT_REASON) if x)
-    if rc != 0 and not chk["ok"] and (err := last_error(cdir / "log.txt")):
-        chk["note"] = "; ".join(x for x in (err, chk["note"]) if x)
+    failure = FL.explain(cdir / "log.txt", rc, why, s.chunk_timeout_s)
+    if (rc != 0 or why) and not chk["ok"]:
+        chk["note"] = "; ".join(x for x in (failure.text, chk["note"]) if x)
+    elif not chk["ok"] and not chk["note"]:
+        chk["note"] = "it ended without an error but wrote no results (exit 0)"
     rec.update(frames=chk["frames"], boxes=chk["boxes"], foreign=chk["foreign"], missing=chk["missing"], note=chk["note"], mixed=chk["mixed"])
     rec["status"] = "stopped" if why == "stopped" else "timeout" if why == "timeout" else "failed" if chk["mixed"] else "done" if chk["ok"] and usable else \
         "incomplete" if usable and chk["frames"] else "failed"
+    if rec["status"] not in ("done", "stopped"):
+        rec.update(known=failure.known, tail=list(failure.tail), refused=failure.refused)
     rec["late_failure"] = late and rec["status"] in ("done", "incomplete")
     lost = weights_not_loaded(cdir / "log.txt")
     rec["weights"] = {"n": len(lost), "first": lost[:3]}
@@ -1242,16 +1264,91 @@ def asked_key(s: Settings) -> str:
     return hashlib.sha256("\n".join([s.config, *evaluate_overrides(s, [], "", "", 0, 0)]).encode()).hexdigest()[:16]
 
 
-def last_error(log: Path) -> str:
-    """The last Python error line of an evaluator log ("KeyError: 'x'"), shortened; "" = none. The user should not have to open the log."""
-    try:
-        with log.open("rb") as fh:
-            fh.seek(max(0, log.stat().st_size - 200_000))
-            text = fh.read().decode("utf-8", errors="replace")
-    except OSError:
+def failed_line(n: Night, cid: str, rec: dict[str, Any]) -> str:
+    """What the log says about a part that is not done: the reason first, then what is missing, then where to read more."""
+    return (f"{cid}: {rec['status']}: {rec['note']}. {len(rec['missing'])} of {rec['recordings']} recordings missing. "
+            f"Full log: {n.work / 'chunks' / cid / 'log.txt'}")
+
+
+def show_failure(n: Night, name: str, kind: str, tail: Sequence[str], log: Path) -> None:
+    """The first time a kind of failure is seen: the last lines of its log, and a copy for Run Control, which shows the files in ``report/`` of its run folder."""
+    if kind in n.shared_logs:
+        return
+    n.shared_logs.add(kind)
+    if tail:
+        n.say("the last lines of that log:")
+        for line in tail:
+            n.say(f"  | {line}")
+    if run_dir := _env("RUN_DIR"):
+        with contextlib.suppress(OSError):
+            (Path(run_dir) / "report").mkdir(parents=True, exist_ok=True)
+            (Path(run_dir) / "report" / f"evaluator_{_slug(name)}.txt").write_text(FL.read_end(log), encoding="utf-8")
+
+
+def start_problem(n: Night, hashes: list[str]) -> str:
+    """Would the evaluator start with these options? Tried without the GPU, before the hour of scene facts (``evaluator_check.py``). "" = yes, or not known."""
+    s = n.s
+    if s.evaluator or n.start_checked:
         return ""
-    hits = re.findall(r"^(?:[A-Za-z_][\w.]*\.)?[A-Z]\w*(?:Error|Exception|Interrupt)\b.*$", text, re.M)
-    return hits[-1].strip()[:240] if hits else ""
+    n.start_checked = True
+    n.say("check evaluator: trying its options and config, without the GPU (about half a minute)")
+    log = n.work / "logs" / "evaluator_check.log"
+    log.unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory(prefix="evaluator_check_", ignore_cleanup_errors=True) as tmp:
+        cmd = evaluate_command(s, plan_chunks(hashes, s.batch, s.chunk)[0], str(Path(tmp) / "out"), str(Path(tmp) / "dump"), s.checkpoints[0][1], s.batch, loader_workers(s))
+        t = time.time()
+        rc, why = n.run_proc([*cmd[:2], str(Path(__file__).with_name("evaluator_check.py")), *cmd[2:]], log, env=eval_env(s), cwd=Path(tmp), timeout_s=START_CHECK_S)
+    if why == "stopped":
+        return "stopped during the checks"
+    failure = FL.explain(log, rc, why, START_CHECK_S)
+    if why:
+        n.say(f"check evaluator: no answer, {failure.text}; the run goes on without this check", warn=True)
+    elif rc:
+        show_failure(n, "check", "check", failure.tail, log)
+        return f"the evaluator does not start with these settings: {failure.text}"
+    elif CHECK_OK in FL.read_end(log):
+        n.say(f"check evaluator: options and config are accepted ({fmt_s(time.time() - t)})")
+    else:
+        n.say("check evaluator: this version of the project cannot be checked before the start; the run goes on")
+    return ""
+
+
+_STEP = re.compile(r"\bstep=(\d+)/(\d+)")  # xtorch/callbacks/progress_bar/plain_logging.py
+
+
+@contextlib.contextmanager
+def part_progress(n: Night, cid: str, number: int, total: int, every_s: float) -> Iterator[None]:
+    """A line every ``every_s`` seconds while the evaluator works on one part: it writes its results only at the end."""
+    log, stop, t0 = n.work / "chunks" / cid / "log.txt", threading.Event(), time.time()
+
+    def watch() -> None:
+        size, grown = -1, t0
+        while not stop.wait(every_s):
+            now = time.time()
+            with contextlib.suppress(OSError):
+                if log.stat().st_size != size:
+                    size, grown = log.stat().st_size, now
+            text = FL.read_end(log)
+            steps, last = _STEP.findall(text), FL.tail_of(text)
+            if any(f.is_file() for f in (log.parent / "dump").rglob("*")):  # the saver writes at the end
+                phase = ", writing the predictions"
+            elif steps:
+                phase = f", evaluating batch {steps[-1][0]} of {steps[-1][1]}"
+            else:  # the project logs no batches when it has no numbers to show: its last line is all there is
+                phase = ", loading or evaluating" if last else ", starting"
+            took = [c["seconds"] for c in n.state["chunks"].values() if c.get("status") == "done" and c.get("frames")]
+            left = f"; about {fmt_s(max(0.0, sum(took) / len(took) * (total - number + 1) - (now - t0)))} to go for all parts" if took and number else ""
+            age = f"; its log is silent for {fmt_s(now - grown)}" if now - grown >= max(60, every_s) else ""
+            quoted = f"; its last line: {last[-1].strip()[:160]}" if last and not steps else ""
+            n.say(f"progress: {f'part {number} of {total}' if number else cid}, {fmt_s(now - t0)} so far{phase}, GPU memory {n.gpu_now_mb} MB{left}{age}{quoted}")
+
+    watcher = threading.Thread(target=watch, daemon=True)
+    watcher.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        watcher.join(timeout=10)
 
 
 def checkpoint_note(s: Any, mdl: dict[str, Any]) -> str:
@@ -1400,7 +1497,7 @@ def finish_model(n: Night, mdl: dict[str, Any], multi: bool) -> dict[str, Any]:
     args += range_args(judged, grid_of_model(n, mdl, judged))
     rc, doc = n.ss(f"match_{mdl['run_name']}", args)
     if doc is None or rc > 1:
-        n.say(f"match of {mdl['run_name']} failed (exit {rc}); see logs", warn=True)
+        n.say(f"match of {mdl['run_name']} failed: {n.why('match_' + mdl['run_name'], doc)}", warn=True)
         info["match"] = "failed"
         return info
     r = doc.get("result", {})
@@ -1436,14 +1533,14 @@ def compact_and_export(n: Night, models: list[dict[str, Any]]) -> dict[str, Any]
         rc, doc = n.ss(f"export_{mdl['run_name']}", args)
         out[mdl["run_name"]] = {"exit": rc, "folder": str(target)}
         if doc is None or rc > 1:
-            n.say(f"export of {mdl['run_name']} failed (exit {rc}); redo it with: sh commands/63_overnight.sh --export", warn=True)
+            n.say(f"export of {mdl['run_name']} failed: {n.why('export_' + mdl['run_name'], doc)}. Redo it with: sh commands/63_overnight.sh --export", warn=True)
         elif rc == 1:
             n.say(f"export of {mdl['run_name']}: some queries failed (see metrics.csv column error)", warn=True)
         if mdl.get("run_id"):
             n.status("weak spots")
             rc, doc = n.ss(f"weakspots_{mdl['run_name']}", ["weakspots", "--store", s.store, "--run", mdl["run_id"]])
             if doc is None or rc != 0:
-                n.say(f"weak spots of {mdl['run_name']} failed (exit {rc}); the rest is not affected", warn=True)
+                n.say(f"weak spots of {mdl['run_name']} failed: {n.why('weakspots_' + mdl['run_name'], doc)}. The rest is not affected", warn=True)
             else:
                 write_weakspots(target / "weakspots.txt", doc.get("result", {}))
                 for line in sensor_set_text(doc.get("result", {})):
@@ -1495,7 +1592,7 @@ def write_why(n: Night, mdl: dict[str, Any], weak: dict[str, Any], path: Path) -
         rc, doc = n.ss(f"why_{mdl['run_name']}", ["why", "--store", n.s.store, "--run", mdl["run_id"], "--by-class", "--slices-file", str(todo)], timeout_s=WHY_BUDGET_S)
         res = doc.get("result") if doc is not None and rc == 0 else None
         if res is None:
-            n.say(f"why of {mdl['run_name']} failed or ran out of time (exit {rc}); the rest is not affected", warn=True)
+            n.say(f"why of {mdl['run_name']} failed: {n.why('why_' + mdl['run_name'], doc)}. The rest is not affected", warn=True)
             return
         rows = why_rows("all", "everything", "", (res.get("answers") or [{}])[0])
         named = res.get("slices") or []
@@ -1544,8 +1641,7 @@ def write_budget(n: Night, mdl: dict[str, Any], path: Path) -> None:
             rc, doc = n.ss(f"budget_{name}_{metres}m", ["budget", "--store", n.s.store, "--run", mdl["run_id"], "--distance", metres], timeout_s=BUDGET_LIMIT_S)
             res = doc.get("result") if doc is not None and rc == 0 else None
             if res is None:
-                why = "; ".join(str(p.get("text")) for p in (doc or {}).get("problems") or []) or "no answer, or out of time"
-                n.say(f"error budget of {name} at {metres} m failed (exit {rc}: {why}); the rest is not affected", warn=True)
+                n.say(f"error budget of {name} at {metres} m failed: {n.why(f'budget_{name}_{metres}m', doc)}. The rest is not affected", warn=True)
                 continue
             more = {"distance_m": metres, "label_kind": res["settings"]["label_kind"], "sensor_set": (res.get("sensor_set") or {}).get("name", "")}
             rows += [{**r, **more} for r in res["rows"]]
@@ -1596,7 +1692,7 @@ def report_step(n: Night, models: list[dict[str, Any]]) -> None:
                     args += [flag, str(f)]
             rc, doc = n.ss(f"report_{name}", args, timeout_s=REPORT_BUDGET_S)
             if doc is None or rc not in (0, 1):
-                n.say(f"{name}: the report was not written (exit {rc}); the night is complete without it. Make it with: sh commands/63_overnight.sh --export")
+                n.say(f"{name}: the report was not written: {n.why(f'report_{name}', doc)}. The night is complete without it. Make it with: sh commands/63_overnight.sh --export")
             else:
                 missing = ", ".join(str(p.get("where")) for p in doc.get("problems") or [])
                 n.say(f"{name}: report written: {target.name} in the export folder" + (f"; not available in it: {missing}" if missing else ""))
@@ -1631,21 +1727,33 @@ def signature(s: Settings, hashes: list[str], shas: dict[str, str]) -> dict[str,
             **({"asked": asked_key(s), "environment": s.environment, "input": s.input_folder, "max_boxes": s.max_boxes} if s.runs else {})}
 
 
+def nothing_evaluated(n: Night) -> str:
+    """The reason when parts were tried and no model has any result, not even one kept from before; "" = there are results, or nothing was tried."""
+    chunks = list(n.state.get("chunks", {}).values())
+    failed = [c for c in chunks if c["status"] not in ("done", "stopped")]
+    if not failed or any(c.get("frames") or c["status"] == "done" for c in chunks) or any(n.state.get("kept", {}).values()):
+        return ""
+    return str(failed[-1].get("note") or f"exit {failed[-1].get('exit')}")
+
+
 def write_summary(n: Night, extra: dict[str, Any], ended: bool = True) -> None:
     """``ended`` False: a stopped run, what has no result yet did not fail."""
     st = n.state
     chunks = st.get("chunks", {})
     done = [c for c in chunks.values() if c["status"] == "done"]
     bad = {k: v for k, v in chunks.items() if v["status"] != "done"}
+    failed = [c for c in bad.values() if c["status"] != "stopped"]
+    said = nothing_evaluated(n)
     lines = [f"overnight summary ({'rehearsal' if n.s.rehearse else 'night'})  elapsed {fmt_s(time.time() - n.t0)}",
+             *([f"NOTHING WAS EVALUATED: {said}"] if said else [f"{len(failed)} of {len(chunks)} parts are not complete: {failed[0].get('note') or 'see below'}"] if failed else []),
              f"chunks: {len(done)} done, {len(bad)} not done of {len(chunks)}",
              f"frames evaluated: {sum(c.get('frames', 0) for c in chunks.values())}, boxes: {sum(c.get('boxes', 0) for c in chunks.values())}",
              *st.get("notes", [])]
     lines += [f"{name}: {len(kept)} recordings were already in the store for this checkpoint and were kept, not evaluated again"
               for name, kept in st.get("kept", {}).items() if kept]
     for k, v in sorted(bad.items()):
-        lines.append(f"  NOT DONE {k}: {v['status']} (exit {v.get('exit')}, {v.get('reason') or 'see its log'}), missing "
-                     f"{len(v.get('missing', []))} of {v.get('recordings')} recordings; log: chunks/{k}/log.txt" + (f"; {v['note']}" if v.get("note") else ""))
+        lines.append(f"  NOT DONE {k}: {v['status']}: {v.get('note') or 'exit ' + str(v.get('exit'))}; missing {len(v.get('missing', []))} of {v.get('recordings')} recordings; "
+                     f"log: chunks/{k}/log.txt")
     lines += [f"CHECKPOINT {model}: {text}" for model, text in sorted(weights_by_model(chunks).items())]
     for k, v in sorted(chunks.items()):
         if v.get("late_failure"):
@@ -1666,7 +1774,7 @@ def write_summary(n: Night, extra: dict[str, Any], ended: bool = True) -> None:
     lines.append(f"peak GPU memory: {max([c.get('gpu_peak_mb', 0) for c in chunks.values()] or [0])} MB")
     for k, v in extra.items():
         lines.append(f"{k}: {json.dumps(v, sort_keys=True)}")
-    for w in n.warnings:
+    for w in dict.fromkeys(n.warnings):
         lines.append("WARNING " + w)
     text = "\n".join(lines) + "\n"
     (n.work / "summary.txt").write_text(text, encoding="utf-8")
@@ -1700,6 +1808,9 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
     if s.training_run:
         n.say(f"training run {s.training_run}: the id is noted as given, it is not checked here that the checkpoint is from it")
     if args.check:
+        if why := start_problem(n, todo):
+            n.say("CHECK FAILED: " + why, warn=True)
+            return 2
         n.say("check passed")
         return 0
     hashes = todo
@@ -1767,8 +1878,28 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
         if rc == 1:
             n.say("facts: some recordings or groups are incomplete (see logs/build.log); the night goes on", warn=True)
         elif rc:
-            n.say(f"facts failed (exit {rc}); one more try at the end", warn=True)
+            n.say(f"facts failed: {n.why('build', RF.read_json(n.work / 'ss_build.json'))}. One more try at the end", warn=True)
         return rc
+
+    jobs: list[tuple[int, str, str, str, list[str]]] = []
+    for mi, (name, path) in enumerate(s.checkpoints):
+        kept_now = set(n.state["kept"].get(name, []))
+        for ci, hs in enumerate(plan_chunks([h for h in hashes if h not in kept_now], s.batch, s.chunk)):
+            jobs.append((mi, name, path, f"{name}_c{ci:03d}", hs))
+
+    def mixed_again(cid: str) -> bool:
+        c = n.state["chunks"].get(cid, {})
+        return bool(c.get("mixed")) and c.get("asked") == asked_key(s)
+
+    # an incomplete chunk keeps what it has: only its missing recordings are tried again, once (below), never the whole chunk on every start
+    # parts nobody tried come first: a start after a stop for repeated failures must not end at the same parts again
+    open_jobs = sorted((j for j in jobs if n.state["chunks"].get(j[3], {}).get("status") not in ("done", "incomplete") and not mixed_again(j[3])),
+                       key=lambda j: (j[0], j[3] in n.state["chunks"]))
+    if open_jobs and (why := start_problem(n, open_jobs[0][4])):
+        n.say("CHECK FAILED: " + why, warn=True)
+        return 2
+    if STOP.is_set():
+        return stopped(n)
 
     if s.base:
         n.state["facts"] = {"exit": 0, "seconds": 0.0, "done": True}
@@ -1782,12 +1913,6 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
 
     for name, _path in s.checkpoints:
         n.state["models"].setdefault(name, {"run_name": f"{s.run_name}_{name}" if len(s.checkpoints) > 1 else s.run_name, "name": name})
-    jobs: list[tuple[int, str, str, str, list[str]]] = []
-    for mi, (name, path) in enumerate(s.checkpoints):
-        kept_now = set(n.state["kept"].get(name, []))
-        for ci, hs in enumerate(plan_chunks([h for h in hashes if h not in kept_now], s.batch, s.chunk)):
-            jobs.append((mi, name, path, f"{name}_c{ci:03d}", hs))
-
     def facts_ready() -> bool:
         t = facts_proc.get("thread")
         return not (t and t.is_alive()) and bool(n.state.get("facts", {}).get("done"))
@@ -1823,7 +1948,9 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
 
         def evaluate(size: int) -> dict[str, Any]:
             same_checkpoint(s, path, shas[name], cid)
-            got = run_chunk(n, mi, name, path, cid, hs, size, workers)
+            number = next((i for i, j in enumerate(jobs, 1) if j[3] == cid), 0)
+            with part_progress(n, cid, number, len(jobs), s.progress_s):
+                got = run_chunk(n, mi, name, path, cid, hs, size, workers)
             same_checkpoint(s, path, shas[name], cid)  # replaced meanwhile: which of the two files was read is not known
             return got
 
@@ -1840,8 +1967,9 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
         n.state["chunks"][cid] = rec
         n.save()
         if rec["status"] != "done":
-            n.say(f"{cid}: {rec['status']} (exit {rec['exit']}, {rec['reason'] or 'see log'}); missing {len(rec['missing'])} of "
-                  f"{len(hs)} recordings. {rec['note']}", warn=True)
+            n.say(failed_line(n, cid, rec), warn=True)
+            if rec["status"] != "stopped":
+                show_failure(n, cid, FL.kind(rec["note"]), rec.get("tail", []), n.work / "chunks" / cid / "log.txt")
         else:
             n.say(f"{cid}: done in {fmt_s(rec['seconds'])}, {rec['frames']} frames, peak GPU {rec['gpu_peak_mb']} MB")
         if rec["late_failure"]:
@@ -1850,25 +1978,38 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
             n.say(f"{cid}: the saver wrote {rec['foreign']} frames of recordings that were not asked for (ignored)", warn=True)
         ingest_pending()
 
-    def mixed_again(cid: str) -> bool:
-        c = n.state["chunks"].get(cid, {})
-        return bool(c.get("mixed")) and c.get("asked") == asked_key(s)
-
-    # an incomplete chunk keeps what it has: only its missing recordings are tried again, once (below), never the whole chunk on every start
-    todo = [j for j in jobs if n.state["chunks"].get(j[3], {}).get("status") not in ("done", "incomplete") and not mixed_again(j[3])]
     for cid in [j[3] for j in jobs if mixed_again(j[3])]:
         n.say(f"{cid}: not evaluated again, the same settings give the same: {n.state['chunks'][cid]['note']}", warn=True)
     total = len(jobs)
-    for job in todo:
+    dead: set[str] = set()  # models whose evaluation does not work at all
+    alike: list[str] = []  # the reasons of the last failures in a row, of one model
+    while open_jobs:
         if STOP.is_set():
             return stopped(n)
+        # the third try is a part from the far end: two neighbours can have the same bad recording, three such parts are no accident
+        job = open_jobs.pop(-1 if len(alike) == SAME_FAILURES - 1 and open_jobs[-1][1] == open_jobs[0][1] else 0)
+        name, cid = job[1], job[3]
         done = sum(1 for c in n.state["chunks"].values() if c["status"] == "done")
-        n.status(f"evaluation: chunk {job[3]} ({done}/{total} done, {sum(1 for c in n.state['chunks'].values() if c['status'] not in ('done',))} failed)")
+        n.status(f"evaluation: chunk {cid} ({done}/{total} done, {sum(1 for c in n.state['chunks'].values() if c['status'] not in ('done',))} failed)")
         do_job(job, job[4], retry=False)
+        rec = n.state["chunks"][cid]
+        if rec["status"] == "stopped":
+            continue
+        works = bool(n.state["kept"].get(name)) or any(c.get("frames") for c in n.state["chunks"].values() if c.get("model") == name)
+        reason = FL.kind(rec["note"])
+        alike = [] if works or rec["status"] == "done" or (not rec["exit"] and not rec["reason"]) else [*(alike if alike and alike[-1] == reason else []), reason]
+        if rec.get("refused") or len(alike) >= SAME_FAILURES:
+            dead.add(name)
+            left = sum(1 for j in open_jobs if j[1] == name)
+            open_jobs = [j for j in open_jobs if j[1] != name]
+            n.say(f"{name}: the evaluation stops here, {'these options are refused for every part' if rec.get('refused') else f'{len(alike)} parts in a row failed for the same reason'}"
+                  f" and none gave a result; {left} part(s) were not tried. Reason: {rec['note']}", warn=True)
+        if not open_jobs or open_jobs[0][1] != name:
+            alike = []
     # one more try for what failed, only the recordings that are missing
     for job in jobs:
         c = n.state["chunks"].get(job[3], {})
-        if c.get("status") in ("failed", "incomplete", "timeout") and c.get("attempts", 1) < 2 and not c.get("mixed") and not STOP.is_set():
+        if job[1] not in dead and c.get("status") in ("failed", "incomplete", "timeout") and c.get("attempts", 1) < 2 and not c.get("mixed") and not STOP.is_set():
             miss = c.get("missing") or job[4]
             n.status(f"retry of {job[3]} ({len(miss)} recordings)")
             if c.get("status") == "incomplete":  # keep the first part: the retry gets its own chunk id
@@ -1892,6 +2033,14 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
     if not n.state.get("facts", {}).get("done") and not STOP.is_set():
         n.say("facts: the last try", warn=True)
         facts_now()
+    if why := nothing_evaluated(n):
+        if s.rehearse:  # an estimate of an earlier rehearsal was made without this failure
+            (n.work / "measure.json").unlink(missing_ok=True)
+        n.save()
+        write_summary(n, {}, ended=False)
+        kept = " The scene facts are finished and are used again." if n.state.get("facts", {}).get("done") else ""
+        n.status(f"stopped: NOTHING WAS EVALUATED: {why}.{kept} Correct the cause, then start it again")
+        return 1
     ingest_pending()
     for name, path in s.checkpoints:
         pend = [h for h, v in n.state.get("recs", {}).get(name, {}).items() if v["status"] == "pending_catchup"]
@@ -1923,7 +2072,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
     n.save()
     n.status("export" if s.base else "compact and export")
     extra["export"] = compact_and_export(n, list(n.state["models"].values()))
-    if s.rehearse:
+    if s.rehearse and any(c.get("frames") for c in n.state["chunks"].values()):
         write_measure(n, hashes)
     write_summary(n, extra)
     why_step(n, list(n.state["models"].values()))
@@ -1997,7 +2146,7 @@ def shared_facts(n: Night, hashes: list[str], facts: str) -> int:
             return stopped(n)
         if rc in (0, 1) and n.version:
             break
-        n.say(f"facts failed (exit {rc}), see {n.work / 'logs' / 'build.log'}" + ("" if last else "; one more try"), warn=True)
+        n.say(f"facts failed: {b.why('build', RF.read_json(n.work / 'ss_build.json'))}" + ("" if last else ". One more try"), warn=True)
     if rc not in (0, 1) or not n.version:
         n.status("stopped: the scene facts could not be built. Nothing was evaluated; start it again to continue")
         write_summary(n, {}, ended=False)
@@ -2053,6 +2202,10 @@ def own_folder(s: Settings, args: argparse.Namespace, track: Callable[[Night], N
                 if not why:
                     version, why, note = pick_version(replace(s, store=str(choice.folder or Path(p.runs) / "new")), hashes, groups)
                 problems += [why] if why else []
+        kept_run = choice.folder / "night" if choice.folder else Path(s.work) if old else None
+        ended = kept_run is not None and RF.finished(kept_run, RF.read_json(kept_run / "state.json"))  # then it is only matched again: no evaluator
+        if not problems and not ended and (why := start_problem(c, hashes)):
+            problems = [why]
         if problems:
             for x in problems:
                 c.say("CHECK FAILED: " + x, warn=True)
@@ -2075,7 +2228,7 @@ def own_folder(s: Settings, args: argparse.Namespace, track: Callable[[Night], N
     track(n)
     with n.log.open("a", encoding="utf-8") as fh:
         fh.write(said)
-    n.warnings, n.checked = warnings, ([], hashes)
+    n.warnings, n.checked, n.start_checked = warnings, ([], hashes), True
     n.shas = {name: sha for (name, _), sha in zip(n.s.checkpoints, shas.values(), strict=True)}
     tell_run_control(n.s)
     if not old:

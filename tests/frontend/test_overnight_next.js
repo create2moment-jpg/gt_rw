@@ -75,6 +75,24 @@ export async function register(base) {
       expect(n.problem).toBe('WARNING night_c001: failed (exit 1, see log)');
       expect(n.said).toContain('2 failed');
     });
+    it('nothing evaluated: the reason before any other warning, no results, the log of the evaluator one click away', () => {
+      const text = ['10:00:00 10:00:00 WARNING disk is nearly full', '10:00:01 10:00:01 WARNING night_c000: failed: it did not accept its options: x (exit 2). 24 of 24 recordings missing. Full log: /w/log.txt',
+        '10:00:01 10:00:01   | KeyError: quoted', '10:00:02 10:00:02 STATUS stopped: NOTHING WAS EVALUATED: it did not accept its options: x (exit 2).'].join('\n');
+      const n = N.nightNext(run('night', { status: 'failed', exit_code: 1 }), text);
+      expect(`${n.status}|${steps(n)}|${n.open}|${n.empty}`).toBe('nothing was evaluated|Try again|null|true');
+      expect(n.problem).toContain('it did not accept its options: x (exit 2)');
+      expect(N.firstProblem('10:00:01   | KeyError: quoted')).toBe('');
+    });
+    it('missing work is never green in the log', () => {
+      const kind = (/** @type {string} */ l) => L.logLineKind(l);
+      expect(kind('chunks: 0 done, 15 not done of 15')).toBe('err');
+      expect(kind('10:00:00 STATUS evaluation: chunk night_c002 (0/15 done, 2 failed)')).toBe('err');
+      expect(kind('10:00:00 WARNING night_c000: failed: KeyError (exit 1).')).toBe('err');
+      expect(kind('10:00:00 STATUS evaluation: chunk night_c000 (0/15 done, 0 failed)')).toBe('');
+      expect(kind('chunks: 15 done, 0 not done of 15')).toBe('ok');
+      expect(kind('10:00:00 STATUS evaluation: chunk night_c002 (2/15 done, 0 failed)')).toBe('ok');
+      expect(kind('RECORDINGS night: 340 complete, 0 caught up with batch 1, 0 with fewer frames, 0 failed; labelled frames not evaluated: 0 (plus those of the failed recordings)')).toBe('');
+    });
     it('a warning alone (exit 1): the results and the night stay; when no frame is linked there is nothing to show', () => {
       const n = N.nightNext(run('rehearse', { status: 'failed', exit_code: 1 }), log({ warn: 'some groups are incomplete' }));
       expect(`${n.status}|${steps(n)}`).toBe('rehearsed, finished with a warning|Show results,Run the night');

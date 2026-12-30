@@ -7,7 +7,7 @@
 # What it runs, in this order:
 #   1. version of the workbench
 #   2. warnings and the end of the newest overnight log
-#   3. error lines of all evaluator logs of that run, counted
+#   3. the reasons in all evaluator logs of that run, counted (tools/sensor_state/failure.py)
 #   4. the last DEBUG_LINES (40) lines of one evaluator log that failed
 if [ "${1:-}" != "--inner" ]; then
   . "$(dirname "$0")/../_common.sh"
@@ -20,6 +20,7 @@ if [ "${1:-}" != "--inner" ]; then
 fi
 set -u
 title() { printf '\n===== %s\n' "$*"; }
+FAILURE="$PWD/tools/sensor_state/failure.py"
 ERRORS='error:|[A-Za-z]*(Error|Exception)(:|$)|out of memory|No such file|not found|Killed|Segmentation'
 
 title "1. workbench"
@@ -42,23 +43,37 @@ if [ -n "$DEBUG_FOLDER" ]; then
 else
   OUT=""
   if [ -n "$RUN" ]; then OUT="$(sed -n 's/.*"folder": "\([^"]*\)\/export\/.*/\1/p' "${RUN}log.txt" 2>/dev/null | tail -n 1)"; fi
-  if [ -z "$OUT" ]; then
+  # a run that evaluated nothing has no export; it names the log of each part that failed
+  LOG1="$(sed -n 's/.*Full log: \(.*\/chunks\/.*\/log\.txt\).*/\1/p' "${RUN}log.txt" 2>/dev/null | tail -n 1)"
+  if [ -z "$OUT$LOG1" ] && [ -n "$RUN" ] && [ -f "${RUN}report/evaluator_check.txt" ]; then
+    title "3. the check of the evaluator's options failed, nothing was started"
+    python3 "$FAILURE" "${RUN}report/evaluator_check.txt"
+    title "4. last $DEBUG_LINES lines of ${RUN}report/evaluator_check.txt"
+    tail -n "$DEBUG_LINES" "${RUN}report/evaluator_check.txt" | cut -c1-600
+    exit 0
+  fi
+  if [ -z "$OUT$LOG1" ]; then
     title "3. evaluator logs"
     echo "The log does not name a results folder. Give it: fill in 'Results folder' in Run Control, or DEBUG_FOLDER=<folder> in a terminal."
     exit 1
   fi
-  P="$(dirname "$OUT")"
-  set -- "$P"/*/chunks/*/log.txt "$P"/*/night*/chunks/*/log.txt "$P"/*/*/night*/chunks/*/log.txt
+  if [ -n "$LOG1" ]; then
+    set -- "$(dirname "$(dirname "$LOG1")")"/*/log.txt
+  else
+    P="$(dirname "$OUT")"
+    set -- "$P"/*/chunks/*/log.txt "$P"/*/night*/chunks/*/log.txt "$P"/*/*/night*/chunks/*/log.txt
+  fi
 fi
 NEW="$(ls -td "$@" 2>/dev/null | head -n 1)"
-title "3. error lines of the evaluator logs, counted"
+title "3. the reasons in the evaluator logs, counted"
 if [ -z "$NEW" ]; then
   echo "No evaluator log found: the run stopped before the model was started. The reason is in part 2."
   exit 1
 fi
 CHUNKS="$(dirname "$(dirname "$NEW")")"
 echo "$CHUNKS"
-grep -hE "$ERRORS" "$CHUNKS"/*/log.txt | cut -c1-400 | sort | uniq -c | sort -rn | head -n 12
+python3 "$FAILURE" "$CHUNKS"/*/log.txt ||   # no python3, or an old one: the plain error lines
+  grep -hE "$ERRORS" "$CHUNKS"/*/log.txt | cut -c1-400 | sort | uniq -c | sort -rn | head -n 12
 
 BAD="$(grep -lE "$ERRORS" "$CHUNKS"/*/log.txt 2>/dev/null | head -n 1)"
 title "4. last $DEBUG_LINES lines of ${BAD:-$NEW}"

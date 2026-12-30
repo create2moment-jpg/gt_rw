@@ -156,11 +156,3 @@ def test_missing_and_misshaped_weights_are_counted_once_and_named(tmp_path):
     assert names == ["_model.a.weight", "_model.b.bias", "_model.c.weight"]
     text = night.weights_text({"weights": {"n": 3, "first": names}})
     assert "3 weights were not loaded" in text and "_model.a.weight" in text
-
-
-def test_the_last_error_of_the_evaluator_is_quoted(tmp_path):
-    log = tmp_path / "log.txt"
-    log.write_text("+ python evaluate.py\nKeyError: 'first'\nduring handling\n  File \"x.py\", line 1\nomegaconf.errors.ConfigKeyError: Key 'foo' is not in struct\nError count 0\n", encoding="utf-8")
-    assert night.last_error(log) == "omegaconf.errors.ConfigKeyError: Key 'foo' is not in struct"
-    log.write_text("all fine\n", encoding="utf-8")
-    assert night.last_error(log) == "" and night.last_error(tmp_path / "none") == ""

@@ -49,6 +49,7 @@ night: `overnight_{logic,open}.js`).
   Beside it, **Report** makes the page about that run, as the button of the same name in Query & Cohorts does (it sets the same store first). A run
   that ended with problems or was stopped says so, names the first problem (a click shows its line in the log) and offers **Continue**; after a failed
   check there is nothing to continue, only the form to correct. The row of a night that ended with a warning still reads "failed" (exit code 1).
+  When nothing was evaluated it says so with the reason, and **Evaluator log** opens the end of the log of the part that failed.
 - **One folder per model**: with "Sensor state, read-only" the scene facts are never written, and everything of the model is in its results folder: deleting the folder
   deletes the model. "Show results" opens that folder (setting `sensor_state.results_folder`; the scene facts still come from `sensor_state.store_folder`, never from
   the path in the folder's `link.json`). **Take over an earlier model run** copies a run out of a shared store into a folder of its own, without a GPU; when it was

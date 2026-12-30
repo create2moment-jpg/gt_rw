@@ -228,13 +228,17 @@ export function progressText(row) {
   return s.length > 160 ? `${s.slice(0, 157)}…` : s;
 }
 
+/** What says that work is missing: "night_c000: failed: ...", "3 failed", "15 not done"; not "0 failed". */
+const NOT_DONE = /NOTHING WAS EVALUATED|\bNOT DONE\b|\bfailed: |: failed\b|\b[1-9]\d* (failed|not done|of \d+ parts are not complete)\b/;
+
 /** CSS class for a log line. @param {string} line */
 export function logLineKind(line) {
   if (/▶ step|=== S\d/.test(line)) return 'step';
   if (/\[heartbeat\]/.test(line)) return 'hb';
+  if (NOT_DONE.test(line)) return 'err';   // before "done": "0 done, 15 not done" is no success
   if (/\b(Traceback|Error|ERROR|FAIL(ED)?|BLOCKED|exception|Killed)\b/.test(line)) return 'err';
   if (/\b(WARN(ING)?|warning|interrupted|terminated|stopped)\b/.test(line)) return 'warn';
-  if (/\b(PASS|OK|finished: exit 0|done)\b/.test(line)) return 'ok';
+  if (/\b(PASS|OK|finished: exit 0|done)\b/.test(line) && !/\b0(\/\d+)? done\b/.test(line)) return 'ok';
   if (/split-filter|plan: |data filter|timing|data setup/.test(line)) return 'data';
   return '';
 }

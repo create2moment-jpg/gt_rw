@@ -20,6 +20,7 @@ const FIRST_RUN_NAME = 'night';   // the default of NIGHT_RUN_NAME: its folders 
  * @property {string} problem the first line of the log that names a problem, without its times; '' = none
  * @property {{step: NightStep, label: string}[]} steps the buttons, the main one first
  * @property {NightUse | null} open what "Show results" opens
+ * @property {boolean} [empty] parts were tried and none gave a result
  * @property {string} hint what to do by hand when there is no button
  */
 
@@ -73,11 +74,15 @@ export function nightStore(facts, runs = [], ids = []) {
 }
 
 const PROBLEM = /\bWARNING\b|\bCHECK FAILED\b|\bNOT DONE\b|\bTraceback\b|\b\w+Error\b/;
+/** What names a failure itself; a warning before it (disk space, a camera name) is not the first thing to read. */
+const FAILURE = /\bCHECK FAILED\b|: failed[ :(]|NOTHING WAS EVALUATED|\bNOT DONE\b/;
+const QUOTED = /^(\d\d:\d\d:\d\d\s+)*\|/;   // lines of another log, shown below the failure they belong to
 const bare = (/** @type {string} */ line) => line.replace(/^(\d\d:\d\d:\d\d\s+)+/, '').trim();
 
-/** The first line that names a problem, as it stands in the log; '' = none. @param {string} text */
+/** The first line that names a failure, else a problem, as it stands in the log; '' = none. @param {string} text */
 export function firstProblem(text) {
-  return String(text || '').split('\n').find((l) => PROBLEM.test(l)) || '';
+  const lines = String(text || '').split('\n').filter((l) => !QUOTED.test(l));
+  return lines.find((l) => FAILURE.test(l)) || lines.find((l) => PROBLEM.test(l)) || '';
 }
 
 /**
@@ -155,6 +160,11 @@ export function nightNext(run, logText = '', rows = []) {
     return { ...next, status: mode === 'check' ? 'the check failed' : 'not started: a check failed', kind: 'fp', said: 'Nothing was evaluated', hint: 'Correct it in the form, then Start.' };
   }
   const again = 'Start the same command again: it continues and repeats nothing that is finished.';
+  if (/STATUS stopped: NOTHING WAS EVALUATED/.test(text)) {
+    Object.assign(next, { empty: true, status: 'nothing was evaluated', kind: 'fp', said: 'Nothing was evaluated. Correct the cause first; what is finished is kept' });
+    offer('continue', 'Try again', again);
+    return next;
+  }
   if (!out.finished) {
     const stopped = ['interrupted', 'stopped'].includes(run.status);
     if (ok) return null;                                             // a log without its end: nothing is known

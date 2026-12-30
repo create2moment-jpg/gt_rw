@@ -1511,7 +1511,7 @@ export function mount(root, ctx) {
   // ------------------------------------------------------------------ the next step after "Build scene facts" and after a night
   const steps = createNextSteps(ctx, { canStart: () => ({ ok: !!(cat && cat.can_launch), why: cat ? cat.reason : '' }), build: (r) => buildFacts(r),
     addModel: (r, use) => addModel(r, use), night: (r, mode, goOn) => startNight(r, mode, goOn), showLine: (text) => showLogLine(text),
-    logText: async (name) => (await api.log(name, -1)).text || '' });
+    logText: async (name) => (await api.log(name, -1)).text || '', openFile: (name, path) => { window.open(api.url('file', { run: name, path }), '_blank', 'noopener'); } });
 
   /** Show a command's form with these values; nothing is started. @param {string} id @param {(c: LCommand) => Record<string, string>} values @returns {LCommand | null} */
   const fillForm = (id, values) => {

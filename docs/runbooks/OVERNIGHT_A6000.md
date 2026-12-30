@@ -65,6 +65,10 @@ sh commands/70_session.sh list             # the detached job; attach <name> | s
 Stop it any time (Ctrl-C or `stop`); the same command again continues. A chunk that fails (crash, out of GPU memory: retried at once
 with half the batch, longer than `NIGHT_CHUNK_TIMEOUT_S`, saver wrote fewer recordings than asked) is logged, retried once at the end (not when the same
 data came twice: the same settings give the same) and named in `<NIGHT_STORE>.night/summary.txt`. Read that file first, including every WARNING (for example "frames do not link to facts by time").
+**When the evaluator fails**, the log says the reason in words, with the exit code, the last lines of its log and the path of the full one. Its options and config are
+tried before the scene facts are built (half a minute, no GPU): a wrong one ends the start with `CHECK FAILED`. When three parts in a row fail for the same reason and
+none ever gave a result, the evaluation ends with `NOTHING WAS EVALUATED: <reason>`. Correct the cause and start again: finished scene facts are used again.
+While a part runs, a `progress: part 3 of 15 ...` line comes every minute.
 Logs: `<NIGHT_STORE>.night/chunks/<chunk>/log.txt`, `logs/`, `night.log`. Redo only compact and export: `sh commands/63_overnight.sh --export`.
 
 ## 4. Analyse: read the page first, then three ways

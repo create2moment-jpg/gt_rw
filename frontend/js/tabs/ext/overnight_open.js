@@ -21,7 +21,7 @@ const TITLES = { night: 'Starts the night with the options of this rehearsal, on
 /**
  * @param {import('../registry.js').AppContext} ctx
  * @param {{canStart: () => {ok: boolean, why: string}, night: (run: any, mode: string, goOn: boolean) => Promise<void>, showLine: (text: string) => void,
- *   logText: (name: string) => Promise<string>}} host Run Control: may commands be
+ *   logText: (name: string) => Promise<string>, openFile: (name: string, path: string) => void}} host Run Control: may commands be
  * started, start the command of a run again in another mode, bring a line of the log into view, and read the end of a log
  * @param {SensorStateApi} [api]
  */
@@ -41,6 +41,7 @@ export function createNightNext(ctx, host, api = new SensorStateApi(ctx.client.b
     openRow: (run, use) => once(async () => {
       const text = await host.logText(run.name).catch(() => '');   // no log: the name of the options; openResults says when it is not there
       const next = nightNext(run, text) || takeNext(run, text);
+      if (next && 'empty' in next && next.empty) { toast('Nothing was evaluated in this run: choose it to see why', 'warn'); return; }
       await openResults(ctx, (next && next.open) || use, api);
     }),
     /** @param {any} run @param {import('./overnight_logic.js').NightNext} next @returns {HTMLElement[]} */
@@ -53,11 +54,17 @@ export function createNightNext(ctx, host, api = new SensorStateApi(ctx.client.b
           : h('button', { type: 'button', class: `btn ${i ? '' : 'btn-primary'}`, disabled: !can.ok, title: can.ok ? TITLES[step] : can.why,
             onclick: () => once(() => host.night(run, step === 'continue' ? next.mode : step, step === 'continue')) }, label))),
         ...(next.hint ? [h('span', { class: 'lc-why' }, next.hint)] : []),
-        ...(next.problem ? [h('button', { type: 'button', class: 'lc-more lc-problem', title: 'Show this line in the log', onclick: () => host.showLine(next.problem) }, `First problem: ${next.problem.replace(/^WARNING /, '')}`)] : [])];
+        ...(next.problem ? [h('button', { type: 'button', class: 'lc-more lc-problem', title: 'Show this line in the log', onclick: () => host.showLine(next.problem) }, `First problem: ${next.problem.replace(/^WARNING /, '').replace(/\. Full log: .*$/, '')}`)] : []),
+        ...(evaluatorLog(run) ? [h('button', { type: 'button', class: 'lc-more', title: 'The end of the log of the part that failed, in a new tab', onclick: () => host.openFile(run.name, evaluatorLog(run)) }, 'Evaluator log')] : [])];
     },
     /** The tab closes, or another run is shown: a page being made is stopped. */
     unmount: dropReport,
   };
+}
+
+/** The copy of the log of the first part that failed (overnight.py: show_failure); '' = none. @param {any} run @returns {string} */
+function evaluatorLog(run) {
+  return (run.report_files || []).find((/** @type {string} */ f) => /(^|\/)evaluator_[^/]+\.txt$/.test(f)) || '';
 }
 
 /** The store of the run is set and its match set found; throws the reason when that is not possible. @param {NightUse} use @param {SensorStateApi} api */
