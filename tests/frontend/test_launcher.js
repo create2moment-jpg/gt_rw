@@ -384,6 +384,9 @@ export async function register(base) {
       expect(L.crossesScene('remote', 'local')).toBe(false);
       expect(L.crossesScene('scene', 'scene')).toBe(false);
       expect(L.crossesScene(undefined, 'scene')).toBe(true);
+      const store = P({ name: 'NIGHT_STORE', when: 'NIGHT_MODE!=tune' });   // Tune needs no results folder: its line goes when the mode is chosen
+      expect(L.shownChanges([store], { NIGHT_MODE: 'night' }, { NIGHT_MODE: 'tune' })).toBe(true);
+      expect(L.shownChanges([store], { NIGHT_MODE: 'night' }, { NIGHT_MODE: 'rehearse' })).toBe(false);
       expect(L.fieldShown(P({ name: 'X', when: 'EVAL_DATA' }), {})).toBe(true);
       expect(L.fieldShown(P({ name: 'X', when: 'A=b=c' }), {})).toBe(true);
     });

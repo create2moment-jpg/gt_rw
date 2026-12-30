@@ -13,7 +13,7 @@ const FIRST_RUN_NAME = 'night';   // the default of NIGHT_RUN_NAME: its folders 
 /** @typedef {'results' | 'night' | 'rehearse' | 'continue' | 'match'} NightStep */
 /**
  * @typedef {Object} NightNext
- * @property {string} mode rehearse | night | check | export, '' = not known
+ * @property {string} mode rehearse | night | tune | check | export, '' = not known
  * @property {string} status what the run did, in words, for the badge
  * @property {string} kind colour of the badge
  * @property {string} said what came out, in words
@@ -131,6 +131,17 @@ function liveNight(run, rows) {
     && ((r.command === NIGHT_COMMAND && r.facts.mode === 'night') || (r.command === FACTS_COMMAND && r.facts.mode === 'build'))) || null;
 }
 
+/** What a tuning (tools/sensor_state/tune.py) found and what to do with it; it has no results to open. @param {any} run @param {string} text its log @returns {Partial<NightNext>} */
+function tuned(run, text) {
+  const line = (/** @type {string} */ name) => bare((text.split('\n').find((l) => bare(l).startsWith(`${name}: `)) || '')).replace(/\.$/, '');
+  if (run.status === 'ok') {
+    return { status: 'tuned', kind: 'tp', said: [line('WHAT HOLDS IT UP'), line('FASTEST')].filter(Boolean).join('. ') || 'Tuned',
+      hint: 'The table is in the report tuning.txt. Next: set "What to do" to Rehearse or Night, leave Loader processes on auto, then Start.' };
+  }
+  if (['interrupted', 'stopped'].includes(run.status)) return { status: 'tuning stopped', said: 'Stopped before the end: nothing was saved, the settings stay as they were' };
+  return { status: run.exit_code === 2 ? 'not started: a check failed' : 'tuning without a result', kind: 'fp', said: 'Nothing was saved, the settings stay as they were', hint: 'Correct the first problem, then Start.' };
+}
+
 /**
  * What an ended run of the night means and what to do next; null for a run that is still going and for other commands.
  * @param {any} run a row of the runs table @param {string} [logText] @param {any[]} [rows] all rows @returns {NightNext | null}
@@ -138,12 +149,13 @@ function liveNight(run, rows) {
 export function nightNext(run, logText = '', rows = []) {
   if (!run || run.command !== NIGHT_COMMAND || statusInfo(run.status).live) return null;
   const text = String(logText || '').split('\n').filter((l) => !isDebugLine(l)).join('\n'), said = /overnight\.py(?: --(rehearse|check|export|status))?/.exec(text);
-  const mode = String((run.facts && run.facts.mode) || (said ? said[1] || 'night' : ''));
+  const mode = String((run.facts && run.facts.mode) || (/sensor_state\/tune\.py/.test(text) ? 'tune' : said ? said[1] || 'night' : ''));
   if (!mode || mode === 'status' || mode === 'export') return null;
   const known = !!(run.facts && run.facts.store) && run.rerun !== false && !run.is_job;   // its options are saved: not for a run of a terminal
   const ok = run.status === 'ok', line = ok ? '' : firstProblem(text), problem = bare(line);
   const out = nightOutcome(text);
   /** @type {NightNext} */ const next = { mode, status: '', kind: 'warn', said: '', problem, steps: [], open: null, hint: '' };
+  if (mode === 'tune') return { ...next, ...tuned(run, text) };
   const live = liveNight(run, rows);
   /** @param {NightStep} step @param {string} label @param {string} byHand */
   const offer = (step, label, byHand) => {

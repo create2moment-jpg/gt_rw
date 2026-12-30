@@ -1,0 +1,195 @@
+"""The tuning (tune.py) with a stand-in for the evaluator whose batches take the time written in RATES; no dataset, no GPU, no torch."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "sensor_state"))
+import night_tuning as NT  # pyrefly: ignore[missing-import]
+import overnight as OV  # pyrefly: ignore[missing-import]
+import tune as T  # pyrefly: ignore[missing-import]
+from test_overnight_stop import KILLPG, SIGKILL, running, wait_for
+
+TOOLS = Path(T.__file__).resolve().parent
+# frames per second: loader processes / batch / copy ahead / evaluators -> with a cold disk, with the data in memory. The times of the batches are made up,
+# so a trial is over at once. The first two batches per loader process come at once, as from a real loader: counted, they would falsify the rate
+FAKE = """
+import json, os, re, subprocess, sys, time
+from pathlib import Path
+kv = dict(x.split("=", 1) for x in sys.argv[sys.argv.index("--overrides") + 1:])
+w, b = int(kv["loomy_data_config.num_workers_val"]), int(kv["loomy_data_config.batch_size_val"])
+here = Path(os.environ["FAKE_DIR"])
+if os.environ.get("FAKE_HANG"):
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"])
+    (here / f"pids_{os.getpid()}").write_text(f"{os.getpid()} {p.pid} {Path.cwd()}")
+    time.sleep(300)
+cold = (here / "cold").exists()
+if len(re.findall("[0-9a-f]{64}", kv["loomy_data_config.recordings"])) > 16:
+    (here / "cold").unlink(missing_ok=True)
+rate = json.loads(os.environ["FAKE_RATES"]).get(f"{w}/{b}/{kv.get('loomy_data_config.transfer_to_gpu', '-')}")
+if os.environ.get("FAKE_FAIL") == str(w) or rate is None:
+    print("torch.OutOfMemoryError: CUDA out of memory.")
+    sys.exit(1)
+rate = rate if cold else 2 * rate
+t = time.time()
+with open(os.environ["GTWB_BATCH_MARKS"], "a") as fh:
+    for i in range(3000):
+        fh.write(f"{t:.4f}\\n")
+        t += b / rate if i >= 2 * w else 0.001
+print("done")
+"""
+RATES = {"10/8/-": 10.0, "6/8/-": 13.0, "18/8/-": 8.0, "14/8/-": 10.1, "10/8/true": 12.0, "9/8/-": 6.0, "10/1/-": 9.0}
+
+
+@pytest.fixture
+def here(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Settings, folders and a machine with 20 threads, all of this test."""
+    for k in list(os.environ):
+        if k.startswith(("NIGHT_", "FAKE_", "RUN_")):
+            monkeypatch.delenv(k)
+    (tmp_path / "fake.py").write_text(FAKE, encoding="utf-8")
+    (tmp_path / "ck.ckpt").write_bytes(b"x")
+    (tmp_path / "data" / "test" / "data_lake").mkdir(parents=True)
+    (tmp_path / "data" / "test" / "data_lake" / "a.jpeg").write_bytes(b"x" * 1000)
+    (tmp_path / "tmp").mkdir()
+    for k, v in dict(NIGHT_DATA=tmp_path / "data", NIGHT_CHECKPOINT=tmp_path / "ck.ckpt", NIGHT_EVALUATOR=tmp_path / "fake.py", NIGHT_EVAL_PYTHON=sys.executable, FAKE_DIR=tmp_path,
+                     FAKE_RATES=json.dumps(RATES), RUN_DIR=tmp_path / "run", GTWB_SETTINGS_FILE=tmp_path / "own" / "settings.toml").items():
+        monkeypatch.setenv(k, str(v))
+    monkeypatch.setattr(T.tempfile, "tempdir", str(tmp_path / "tmp"))
+    monkeypatch.setattr(OV, "ENOUGH_S", 0.0)
+    monkeypatch.setattr(OV, "gpu_now", lambda: (900, 30))
+    monkeypatch.setattr(OV, "doctor_keys", lambda _s, _n: ([f"{i:064x}" for i in range(40)], ""))
+    monkeypatch.setattr(NT, "gpu_name", lambda: "A6000")
+    monkeypatch.setattr(os, "cpu_count", lambda: 20)
+
+    def forget(_files: list[str], _go_on: object) -> int:
+        (tmp_path / "cold").write_text("x", encoding="utf-8")
+        return 1000
+
+    monkeypatch.setattr(T.LM, "forget_files", forget)
+    OV.STOP.clear()
+    old = signal.getsignal(signal.SIGINT), signal.getsignal(signal.SIGTERM)
+    yield tmp_path
+    signal.signal(signal.SIGINT, old[0])
+    signal.signal(signal.SIGTERM, old[1])
+    OV.STOP.clear()
+
+
+def test_a_whole_tuning(here: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv("FAKE_FAIL", "14")
+    assert T.main() == 0
+    said = capsys.readouterr().out
+    doc = json.loads((here / "run" / "report" / "tuning.json").read_text(encoding="utf-8"))
+    rows = {r["trial"]["id"]: r for r in doc["rows"]}
+    assert list(rows) == ["now", "memory", "loaders_6", "loaders_18", "now_again", "batch_1", "loaders_14", "copy_ahead", "two"]
+    want = {"now": 10, "memory": 20, "loaders_6": 13, "loaders_18": 8, "now_again": 10, "batch_1": 9, "copy_ahead": 12, "two": 12}
+    for k, v in want.items():  # "memory" is fast because nothing was forgotten before it; "two" is the sum
+        assert rows[k]["rate"] == pytest.approx(v, rel=0.02) or (k == "two" and rows[k]["rate"] == pytest.approx(18, rel=0.4)), (k, rows[k])
+    assert rows["memory"]["rounds"] == rows["now"]["rounds"], "it reads no further than the trial before it"
+    assert rows["loaders_14"]["rate"] is None and "out of memory" in rows["loaders_14"]["note"] and (here / "run" / "report" / "evaluator_loaders_14.txt").is_file()
+    text = (here / "run" / "report" / "tuning.txt").read_text(encoding="utf-8")
+    assert "WHAT HOLDS IT UP: the disk." in text and "SSD could make the predictions up to 2.0 times as fast" in text and text.strip() in said
+    assert "FASTEST: 6 loader processes, 30% faster than now." in text and "Copy to the GPU ahead is 20% faster. Not saved" in text
+    assert "Batch 1 gives 9.0 frames/s, batch 8 gives 10.0. Not saved." in text
+    assert NT.load(OV.Settings.config, str(here / "data"))[0] == NT.Tuning(time.strftime("%Y-%m-%d"), 6, 8)
+    assert not list((here / "tmp").iterdir()), "the temporary folder is gone"
+
+
+def test_the_total_limit_leaves_out_the_less_important_trials(here: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    now = [time.time()]
+    monkeypatch.setattr(T, "time", type("Clock", (), {"time": staticmethod(lambda: now[0]), "strftime": staticmethod(time.strftime)}))
+    rate = {"now": 10.0, "memory": 10.0, "loaders_6": 10.0, "loaders_18": 14.0, "now_again": 10.0}
+
+    def trial(_n: object, t: T.Trial, _h: list[str], limit_s: int, *_a: object) -> T.Row:
+        now[0] += 7 * 60
+        assert limit_s <= T.TRIAL_LIMIT_S
+        return T.Row(t, seconds=7 * 60, rate=rate[t.id], rounds=1, load={})
+
+    monkeypatch.setattr(T, "run_trial", trial)
+    monkeypatch.setenv("NIGHT_TUNE_MINUTES", "40")
+    began = now[0]
+    assert T.main() == 0 and now[0] - began <= 40 * 60
+    doc = json.loads((here / "run" / "report" / "tuning.json").read_text(encoding="utf-8"))
+    assert [r["trial"]["id"] for r in doc["rows"]] == list(rate) and doc["skipped"] == ["batch_1", "loaders_14", "copy_ahead", "two"]
+    text = (here / "run" / "report" / "tuning.txt").read_text(encoding="utf-8")
+    assert "Not tried, the time was not enough: batch 1 (10 loader processes), 14 loader processes" in text and "SAVED: 18 loader processes" in text and "The disk is not the limit" in text
+
+
+def test_a_night_takes_the_saved_number_only_for_auto(here: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def night() -> OV.Settings:
+        s = OV.settings_from_env(False)
+        OV.use_tuning(s)
+        return s
+
+    plain = night()
+    assert (plain.tuning, OV.loader_workers(plain)) == ("", 10), "nothing saved: as before"
+    data = str(here / "data")
+    NT.save(NT.Tuning("2026-12-30", 14, 8), NT.key_of(plain.config, data))
+    s = night()
+    assert OV.loader_workers(s) == 14 and s.tuning == "settings from the tuning of 2026-12-30: 14 loader processes"
+    assert OV.signature(s, [], {"night": "x"}) == OV.signature(plain, [], {"night": "x"}) and OV.asked_key(s) == OV.asked_key(plain), "a night already begun goes on"
+    assert OV.facts_workers(s) == OV.facts_workers(plain)
+    monkeypatch.setenv("NIGHT_WORKERS", "4")
+    assert (night().tuning, OV.loader_workers(night())) == ("", 4)
+    monkeypatch.setenv("NIGHT_WORKERS", "auto")
+    monkeypatch.setattr(NT, "gpu_name", lambda: "another")
+    assert OV.loader_workers(night()) == 10, "tuned on another machine"
+    NT.path().write_text('{"schema": "gtwb.over', encoding="utf-8")
+    s = night()
+    assert OV.loader_workers(s) == 10 and "cannot be read" in s.tuning and "Run Tune again" in s.tuning and "\n" not in s.tuning
+    args = ([], "o", "d", "c", 8, 10)
+    assert OV.evaluate_command(s, *args) == OV.evaluate_command(plain, *args), "exactly the command of before"
+
+
+# ---------------------------------------------------------------- real processes
+HOST = """
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import overnight as OV, tune as T
+OV.doctor_keys = lambda s, n: ([f"{i:064x}" for i in range(40)], "")
+T.trials_of = lambda now, batch, threads: [T.Trial("two", "two", 2, batch, evaluators=2)]
+raise SystemExit(T.main())
+"""
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX only; the job runs on Linux")
+def test_a_stop_ends_both_evaluators_with_their_children_and_removes_the_folder(here: Path) -> None:
+    env = {**os.environ, "FAKE_HANG": "1", "TMPDIR": str(here / "tmp")}
+    p = subprocess.Popen([sys.executable, "-c", HOST, str(TOOLS)], env=env, stdout=subprocess.PIPE, text=True, start_new_session=True)
+    pids: list[int] = []
+    try:
+        assert wait_for(lambda: len([f for f in here.glob("pids_*") if len(f.read_text().split()) == 3]) == 2, 30)
+        said = [f.read_text().split() for f in here.glob("pids_*")]
+        pids = [int(x) for words in said for x in words[:2]]
+        assert all(map(running, pids)) and all(str(here / "tmp") in words[2] for words in said)
+        t = time.monotonic()
+        KILLPG(p.pid, signal.SIGINT)
+        out, _ = p.communicate(timeout=30)
+        assert p.returncode == 130 and time.monotonic() - t < 18 and "STOPPED: nothing was saved" in out, out
+        assert wait_for(lambda: not any(map(running, pids)), 3), "a process of the tuning is left"
+        assert not list((here / "tmp").glob("overnight_tune_*")) and not NT.path().exists()  # torch leaves a folder of its own there
+        assert (here / "run" / "report" / "tuning.txt").is_file()
+    finally:
+        for pid in [*pids, p.pid]:
+            if running(pid):
+                os.kill(pid, SIGKILL)
+
+
+@pytest.mark.skipif(not importlib.util.find_spec("pytorch_lightning"), reason="needs a python with Lightning")
+def test_the_real_lightning_is_asked_once_per_batch(tmp_path: Path) -> None:
+    marks = tmp_path / "marks.txt"
+    r = subprocess.run([sys.executable, "-B", str(TOOLS / "batch_marks.py"), str(Path(__file__).with_name("lightning_evaluator.py")), str(tmp_path / "pred.txt")],
+                       env={**os.environ, "GTWB_BATCH_MARKS": str(marks)}, capture_output=True, text=True, timeout=300, check=False, cwd=tmp_path)
+    times = T.read_marks(marks)
+    assert r.returncode == 0 and len((tmp_path / "pred.txt").read_text().splitlines()) == 40, r.stdout + r.stderr
+    assert len(times) in (40, 41) and 0.04 < (times[-1] - times[4]) / (len(times) - 5) < 0.09, times

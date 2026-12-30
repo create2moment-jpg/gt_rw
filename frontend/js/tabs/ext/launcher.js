@@ -29,7 +29,7 @@ import {
 } from './launcher_setups_logic.js';
 import {
   RUN_FILTERS, filterRuns, fmtSize, progressFrac, relTime, sortRuns, statusCounts,
-  startQuestion, stopQuestion, stoppable, busyGpu, captureChoices, captureMeta, changedParams, configInfo, configOptions, crossesScene, defaultValues, fieldShown, fmtDuration, presetLabel, replacedBy, replayRunsToLoad, runChoices, suggestions, formProblems, initialValues, logLineKind, needsText,
+  startQuestion, stopQuestion, stoppable, busyGpu, captureChoices, captureMeta, changedParams, configInfo, configOptions, crossesScene, defaultValues, fieldShown, fmtDuration, presetLabel, replacedBy, replayRunsToLoad, runChoices, shownChanges, suggestions, formProblems, initialValues, logLineKind, needsText,
   progressText, runElapsed, runOfJob, sourceFields, sourceRows, statusInfo, withJobs,
 } from './launcher_logic.js';
 
@@ -150,7 +150,7 @@ export function mount(root, ctx) {
     second: card('Runs', h('div', null, runsHead, runsHost, delDialog), { subtitle: 'started here or in a terminal' }),
     direction: 'column', label: 'Log and runs: resize the height', ...kept(TOP_SHARE), onChange: () => toEnd(),
   });
-  rows.el.classList.add('lc-rows');
+  rows.el.classList.add('lc-halves');
   const body = h('div', { class: 'tab-body tab-scroll' },
     rows.el,
     procDetails);
@@ -371,6 +371,7 @@ export function mount(root, ctx) {
     const id = `lc-${c.id}-${p.name.replace(/[^A-Za-z0-9]/g, '_')}`;
     const sf = sourceFields(c);
     const set = (/** @type {string} */ x) => {
+      const was = { ...v };
       v[p.name] = x;
       ts.touched[c.id] = true;
       delete ts.recentNote[c.id];
@@ -390,7 +391,7 @@ export function mount(root, ctx) {
       }
       ts.values[c.id] = { ...v };
       markChanged();
-      if (redraw) { renderForm(); return; }
+      if (redraw || shownChanges(c.params, was, v)) { renderForm(); return; }
       if (c.params.some((q) => /** @type {any} */ (q).by_run === p.name)) loadReplay(c, v, x);
       if (sf && [sf.config, sf.split, sf.root, sf.sha].includes(p.name)) sourceChanged(c, v, p.name === sf.root || p.name === sf.sha);
     };

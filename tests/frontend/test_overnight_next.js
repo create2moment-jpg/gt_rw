@@ -69,6 +69,14 @@ export async function register(base) {
       const c = N.nightNext(run('check'), '10:00:00 check passed');
       expect(`${c.status}|${steps(c)}|${c.open}`).toBe('checked, nothing evaluated yet|Rehearse|null');
     });
+    it('a tuning: what holds it up and the fastest, no results to open', () => {
+      const n = N.nightNext(run('tune'), '10:00:00 WHAT HOLDS IT UP: the disk.\n10:00:00 FASTEST: 6 loader processes, 30% faster than now.');
+      expect(`${n.status}|${n.said}|${steps(n)}|${n.open}`).toBe('tuned|WHAT HOLDS IT UP: the disk. FASTEST: 6 loader processes, 30% faster than now||null');
+      expect(N.nightOpen(run('tune'))).toBe(null);
+      expect(N.nightNext(run('tune', { status: 'stopped', exit_code: 130 }), '').status).toBe('tuning stopped');
+      const bad = N.nightNext(run('tune', { status: 'failed', exit_code: 2 }), '10:00:00 WARNING CHECK FAILED: the checkpoint is not there');
+      expect(`${bad.status}|${bad.problem}`).toBe('not started: a check failed|WARNING CHECK FAILED: the checkpoint is not there');
+    });
     it('ended with problems: says so, names the first one, continues, and does not offer the night', () => {
       const n = N.nightNext(run('rehearse', { status: 'failed', exit_code: 1 }), log({ warn: 'night_c001: failed (exit 1, see log)', failed: 2, end: ' WITH PROBLEMS: see summary.txt' }));
       expect(`${n.status}|${steps(n)}`).toBe('rehearsed, finished with problems|Show results,Continue');

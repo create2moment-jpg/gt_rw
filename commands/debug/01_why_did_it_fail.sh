@@ -52,6 +52,18 @@ else
     tail -n "$DEBUG_LINES" "${RUN}report/evaluator_check.txt" | cut -c1-600
     exit 0
   fi
+  if [ -n "$RUN" ] && [ -f "${RUN}report/tuning.txt" ]; then   # a tuning keeps only the logs of the trials that failed
+    title "3. a tuning: its result"
+    cat "${RUN}report/tuning.txt"
+    set -- "${RUN}report"/evaluator_*.txt
+    if [ -f "$1" ]; then
+      title "4. the reasons of the trials that failed, counted"
+      python3 "$FAILURE" "$@"
+      title "5. last $DEBUG_LINES lines of $1"
+      tail -n "$DEBUG_LINES" "$1" | cut -c1-600
+    fi
+    exit 0
+  fi
   if [ -z "$OUT$LOG1" ]; then
     title "3. evaluator logs"
     echo "The log does not name a results folder. Give it: fill in 'Results folder' in Run Control, or DEBUG_FOLDER=<folder> in a terminal."

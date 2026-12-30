@@ -76,7 +76,7 @@ A stopped run goes on where it was: finished parts and scene facts are kept.
 
 ## The options of Overnight
 
-### Rehearse, Night, Check
+### Rehearse, Night, Tune, Check
 
 ```mermaid
 flowchart LR
@@ -84,6 +84,7 @@ flowchart LR
 ```
 
 Rehearse goes through the same steps as the night, into a folder of its own. Its numbers only prove that everything runs.
+Tune is a side step, once per machine: it times the evaluation with different speed settings on a few sequences, says what holds it up, and saves the best number of loader processes for the next night.
 
 ### The project's own metrics: off or on
 

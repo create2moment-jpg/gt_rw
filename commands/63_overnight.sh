@@ -5,6 +5,8 @@
 # Guide: docs/runbooks/OVERNIGHT_A6000.md. Never writes into the dataset or the project; nothing is sent anywhere.
 #   sh commands/63_overnight.sh --rehearse    first, 10-15 minutes, a few recordings, into <NIGHT_STORE>_rehearsal
 #   sh commands/63_overnight.sh               the night (calling it again continues; finished chunks are not repeated)
+#   sh commands/63_overnight.sh --tune        which speed settings are the fastest on this machine (40-90 minutes); needs no NIGHT_STORE. It saves the best number of
+#                                             loader processes, and a night with NIGHT_WORKERS=auto uses it. Speed only, never the model or its thresholds
 #   sh commands/63_overnight.sh --check       only the checks and the estimate        --status  the status line
 #   sh commands/63_overnight.sh --export      redo compact and export
 # Settings (commands/env.local.sh or the environment; the first two have no default):
@@ -22,7 +24,10 @@
 #   NIGHT_DATASET_NAME    default dyo_ground_truth        NIGHT_DATASET_VERSION  a number, default 14   NIGHT_SPLIT  default TEST
 #   NIGHT_LABELS          auto (default) | label_dyo | label_dyo_ground_truth: the labels that count as the truth (as in the scene facts)
 #   NIGHT_BATCH           recordings per forward (default 8)       NIGHT_CHUNK  recordings per evaluator run (default 25, rounded to a multiple of the batch)
-#   NIGHT_WORKERS         auto (default) or a number: data loader workers of the evaluator and processes of the facts
+#   NIGHT_WORKERS         auto (default) or a number: data loader workers of the evaluator (auto: as --tune found, else half of the processor threads, at most 12)
+#                         and processes of the facts
+#   NIGHT_COPY_AHEAD      auto (default: as the project does it) | 1: the next batch is copied to the GPU while the one before is worked on | 0: never. Speed only
+#   NIGHT_TUNE_MINUTES    --tune: the longest time for all trials together (default 90; 40 is enough for the most important ones)
 #   NIGHT_PARALLEL        0 (default): facts first, then the GPU. 1: facts run beside the GPU (nice; reads the same disk)
 #   NIGHT_PROGRESS_S      default 60: seconds between the progress lines while the scene facts are built
 #   NIGHT_PROJECT_METRICS 0 (default): the evaluator is ended when its predictions are written. 1: it also calculates the project's own metrics, 10 minutes
@@ -35,7 +40,7 @@
 #                         model instead: python -m sensor_state sets list / assign
 #   NIGHT_RUN_NAME        name of the run (default night). A second model: a new name, the same NIGHT_STORE
 #   RUN_PROFILER          1: also measure where the evaluator's time goes, in the first part of this start (features/profiling.md). 0 (default): off
-#   NIGHT_MODE            rehearse | night | check (the Run Control form; the flags above do the same)
+#   NIGHT_MODE            rehearse | night | tune | check (the Run Control form; the flags above do the same)
 . "$(dirname "$0")/_common.sh"
 _model="${GTVAL_PYTHON:-}"   # the chosen Model Python ("" = none): the evaluator keeps it (_common.sh dropped an auto-picked one)
 use_workspace_python
@@ -46,19 +51,20 @@ if [ -x "$WS/.venv/bin/python" ] || [ -x "$WS/.venv/Scripts/python.exe" ]; then 
 _flag=""
 if [ $# -gt 0 ]; then
   case "$1" in
-    --rehearse|--check|--export|--status) _flag="$1"; shift ;;
+    --rehearse|--tune|--check|--export|--status) _flag="$1"; shift ;;
   esac
 fi
 if [ -z "$_flag" ] && [ -n "${GTWB_LAUNCH_JOB:-}" ]; then   # started from Run Control: the form's choice (default: the rehearsal)
   case "${NIGHT_MODE:-rehearse}" in
     rehearse) _flag="--rehearse" ;;
     night) _flag="" ;;
+    tune) _flag="--tune" ;;
     check) _flag="--check" ;;
-    *) echo "$(basename "$0"): NIGHT_MODE must be rehearse, night or check" >&2; exit 2 ;;
+    *) echo "$(basename "$0"): NIGHT_MODE must be rehearse, night, tune or check" >&2; exit 2 ;;
   esac
 fi
 need NIGHT_DATA
-need NIGHT_STORE
+if [ "$_flag" != "--tune" ]; then need NIGHT_STORE; fi   # the tuning works in a temporary folder
 NIGHT_CONFIG="${NIGHT_CONFIG:-sparse_detection_temporal_1v5r_loomy_trifocal}"
 case "$NIGHT_CONFIG" in
   *ground_truth*) _ck="${NIGHT_CHECKPOINT:-${GT_CHECKPOINT_PATH:-}}" ;;
@@ -95,14 +101,20 @@ HEARTBEAT_S=0   # the driver prints its own status lines
 if [ "${RUN_PROFILER:-0}" = 1 ]; then   # the driver measures its evaluator itself
   export RUN_PROFILER
   PROFILER_OWN="the evaluator's own (stages and blocks of the model); report in the folder report/"
+  if [ "$_flag" = "--tune" ]; then PROFILER_OWN="none, the tuning measures itself"; fi
 fi
 start_run
 # what this run works on, for Run Control: a run started in a terminal has no saved options (RUN_FACTS_LINE of the command table reads these lines)
 case "$_flag" in "") _what=night ;; *) _what="${_flag#--}" ;; esac
 {
-  printf '# NIGHT_MODE=%s\n# NIGHT_STORE=%s\n# NIGHT_DATA=%s\n# NIGHT_SPLIT=%s\n' "$_what" "$NIGHT_STORE" "$NIGHT_DATA" "${NIGHT_SPLIT:-TEST}"
+  printf '# NIGHT_MODE=%s\n# NIGHT_STORE=%s\n# NIGHT_DATA=%s\n# NIGHT_SPLIT=%s\n' "$_what" "${NIGHT_STORE:-}" "$NIGHT_DATA" "${NIGHT_SPLIT:-TEST}"
   printf '# NIGHT_DATASET_NAME=%s\n# NIGHT_DATASET_VERSION=%s\n# NIGHT_LABELS=%s\n# NIGHT_RUN_NAME=%s\n# NIGHT_BASE=%s\n# NIGHT_RUNS=%s\n' \
     "${NIGHT_DATASET_NAME:-dyo_ground_truth}" "${NIGHT_DATASET_VERSION:-14}" "${NIGHT_LABELS:-auto}" "${NIGHT_RUN_NAME:-night}" "${NIGHT_BASE:-}" "${NIGHT_RUNS:-}"
 } >> "$RUN_DIR/command.txt"
+if [ "$_flag" = "--tune" ]; then
+  echo "+ python tools/sensor_state/tune.py" | tee -a "$LOG"
+  logged "$SS_PY" -I -B "$WS/tools/sensor_state/tune.py"
+  exit $?
+fi
 echo "+ python tools/sensor_state/overnight.py $_flag" | tee -a "$LOG"
 logged "$SS_PY" -I -B "$WS/tools/sensor_state/overnight.py" $_flag

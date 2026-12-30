@@ -37,6 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I leaves the
 import eval_range  # pyrefly: ignore[missing-import]
 import failure as FL  # pyrefly: ignore[missing-import]
 import log_follow as LF  # pyrefly: ignore[missing-import]
+import night_tuning as NT  # pyrefly: ignore[missing-import]
 import part_timing as PT  # pyrefly: ignore[missing-import]
 import profile_run as PR  # pyrefly: ignore[missing-import]
 import run_folder as RF  # pyrefly: ignore[missing-import]
@@ -83,6 +84,9 @@ class Settings:
     chunk: int = 25
     batch: int = 8
     workers: str = "auto"
+    copy_ahead: str = "auto"  # copy batches to the GPU ahead: auto (as the project does it) | 0 | 1
+    tuned_workers: int = 0  # from the saved tuning (``use_tuning``), 0 = none. Speed only: neither is part of ``signature`` or ``asked_key``
+    tuning: str = ""  # what the log says about the saved tuning
     run_name: str = "night"
     runs: str = ""  # one folder per run (run_folder.py): resume | new; "" = NIGHT_STORE is the folder itself
     dated: bool = False  # ``store`` is such a folder, chosen by ``own_folder``
@@ -147,6 +151,9 @@ def settings_from_env(rehearse: bool) -> Settings:
     s.chunk = _int("NIGHT_CHUNK", s.chunk)
     s.batch = _int("NIGHT_BATCH", s.batch)
     s.workers = _env("NIGHT_WORKERS", "auto") or "auto"
+    s.copy_ahead = _env("NIGHT_COPY_AHEAD", "auto") or "auto"
+    if s.copy_ahead not in ("auto", "0", "1"):
+        raise SystemExit("NIGHT_COPY_AHEAD must be auto, 0 or 1")
     s.run_name = _env("NIGHT_RUN_NAME", s.run_name)
     s.runs = _env("NIGHT_RUNS")
     if s.runs not in ("", "resume", "new"):
@@ -211,6 +218,17 @@ def settings_from_env(rehearse: bool) -> Settings:
     s.measured = s.work + "_rehearsal"
     s.work = s.work + suffix
     return s
+
+
+def use_tuning(s: Settings) -> None:
+    """Loader processes on "auto": take what the tuning (``tune.py``) found for this machine, config and dataset. Nothing saved: nothing changes."""
+    if not s.data or s.workers != "auto":
+        return
+    found, s.tuning = NT.load(s.config, s.data)
+    if found is not None:
+        s.tuned_workers = found.workers
+        s.tuning = f"settings from the tuning of {found.date}: {found.workers} loader processes" + (
+            f" (measured with batch {found.batch}, this run has {s.batch})" if found.batch != s.batch else "")
 
 
 def version_text() -> str:
@@ -489,6 +507,14 @@ def evaluate_overrides(s: Settings, hashes: list[str], dump_dir: str, ckpt: str,
     return out
 
 
+COPY_AHEAD = "loomy_data_config.transfer_to_gpu"  # xtorch_extensions/datasets/loomy/dataset.py: a stream of its own copies the next batch
+
+
+def copy_override(s: Settings) -> list[str]:
+    """Beside ``evaluate_overrides``, because it changes the speed and not what is asked. An override given by hand wins."""
+    return [] if s.copy_ahead == "auto" or any(x.startswith(COPY_AHEAD + "=") for x in s.extra) else [f"{COPY_AHEAD}={'true' if s.copy_ahead == '1' else 'false'}"]
+
+
 def evaluate_command(s: Settings, hashes: list[str], out_dir: str, dump_dir: str, ckpt: str, batch: int, workers: int, fill: bool = True) -> list[str]:
     if s.evaluator:
         head = [s.eval_python, "-B", s.evaluator]
@@ -497,7 +523,7 @@ def evaluate_command(s: Settings, hashes: list[str], out_dir: str, dump_dir: str
     cmd = [*head, "--config_name", s.config, "--run_mode", RUN_MODE, "--environment", s.environment, "--output_folder", out_dir]
     if s.input_folder:
         cmd += ["--input_folder", s.input_folder]
-    return [*cmd, "--overrides", *evaluate_overrides(s, hashes, dump_dir, ckpt, batch, workers, fill)]
+    return [*cmd, "--overrides", *evaluate_overrides(s, hashes, dump_dir, ckpt, batch, workers, fill), *copy_override(s)]
 
 
 def eval_env(s: Settings) -> dict[str, str]:
@@ -1071,6 +1097,8 @@ def run_check(n: Night) -> tuple[list[str], list[str]]:
         if n.temporary and path == s.work:
             continue
         n.say(f"check free disk at the {label}: {free_gb(path):.0f} GB")
+    if s.tuning:
+        n.say(s.tuning)
     check_range(n)
     hashes: list[str] = []
     if s.data and Path(s.data).is_dir():
@@ -1268,7 +1296,7 @@ def facts_workers(s: Settings) -> str:
 def loader_workers(s: Settings) -> int:
     if s.workers != "auto":
         return int(s.workers) if s.workers.isdigit() else 4
-    return max(1, min(12, (os.cpu_count() or 2) // 2))
+    return s.tuned_workers or max(1, min(12, (os.cpu_count() or 2) // 2))
 
 
 def run_chunk(n: Night, mi: int, name: str, ckpt: str, cid: str, hashes: list[str], batch: int, workers: int = 0, fill: bool = True, profiled: bool = False) -> dict[str, Any]:
@@ -2389,6 +2417,8 @@ def main(argv: list[str] | None = None) -> int:
         f = Path(s.work) / "status.txt"
         print(f.read_text(encoding="utf-8").strip() if f.is_file() else "no status yet")
         return 0
+    if not a.export:
+        use_tuning(s)
     own = bool(s.runs and s.store and not s.rehearse)
     if own and s.base and Path(s.base).resolve() == (Path(s.store) / RF.FACTS).resolve():
         s.base = ""  # the facts this results folder has itself

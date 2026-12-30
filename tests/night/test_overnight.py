@@ -27,7 +27,7 @@ def env_for(tmp: Path, **extra: str) -> dict[str, str]:
     env.update(NIGHT_DATA=str(SAMPLE), NIGHT_STORE=str(tmp / "store with space"), NIGHT_CHECKPOINT=str(tmp / "ck.ckpt"),
                NIGHT_SPLIT="TRAINING", NIGHT_DATASET_VERSION="1", NIGHT_BATCH="1", NIGHT_CHUNK="1", NIGHT_WORKERS="1",
                NIGHT_EVALUATOR=str(FAKE), NIGHT_EVAL_PYTHONPATH=pp, NIGHT_REFERENCE="", FAKE_STATE=str(tmp / "fake"),
-               PYTHONPATH=pp, NIGHT_SS_PYTHON=sys.executable, NIGHT_EVAL_PYTHON=sys.executable)
+               PYTHONPATH=pp, GTWB_SETTINGS_FILE=str(tmp / "own" / "settings.toml"), NIGHT_SS_PYTHON=sys.executable, NIGHT_EVAL_PYTHON=sys.executable)
     env.update(extra)
     return env
 

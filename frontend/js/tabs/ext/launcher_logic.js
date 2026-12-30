@@ -61,6 +61,11 @@ export function fieldShown(p, v) {
   return neg ? !has : has;
 }
 
+/** Do other fields appear or disappear with this change of the values (the form must be drawn again)? @param {any[]} params @param {Record<string, string>} before @param {Record<string, string>} after */
+export function shownChanges(params, before, after) {
+  return params.some((p) => fieldShown(p, before) !== fieldShown(p, after));
+}
+
 /**
  * Does a change of the Source add or remove the Recording fields (the form must be drawn again)?
  * @param {string | undefined} before @param {string | undefined} after

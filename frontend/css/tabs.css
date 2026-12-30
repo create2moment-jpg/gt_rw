@@ -460,16 +460,16 @@ span.rs-crit { color: var(--err); }
 /* Run Control (2026-12-05): the page does not scroll; three panes scroll on their own:
    Start a command (left) | Log (right) in the upper part, Runs below. Both dividers can be dragged (SplitPane, inline geometry, hence !important) */
 .tab.launcher > .tab-body { display: flex; flex-direction: column; overflow: hidden; gap: var(--gap); }
-.lc-rows { flex: 1 1 0; height: auto !important; }
-.lc-rows > .lc-grid-top { margin: 0; height: auto !important; min-height: 180px !important; }
-.lc-rows > .card { min-height: 130px !important; }
+.lc-halves { flex: 1 1 0; height: auto !important; }
+.lc-halves > .lc-grid-top { margin: 0; height: auto !important; min-height: 180px !important; }
+.lc-halves > .card { min-height: 130px !important; }
 .lc-grid-top > .card { min-width: 280px !important; }
-.lc-grid-top > .split-handle, .lc-rows > .split-handle { background: transparent; border-radius: 4px; }
-.lc-rows > .split-handle::after { content: ''; display: block; width: 48px; height: 2px; margin: 3px auto 0; border-radius: 2px; background: var(--border-strong); }
-:is(.lc-grid-top, .lc-rows) > .split-handle:is(:hover, :focus-visible)::after, :is(.lc-grid-top, .lc-rows).dragging > .split-handle::after { background: var(--accent); }
+.lc-grid-top > .split-handle, .lc-halves > .split-handle { background: transparent; border-radius: 4px; }
+.lc-halves > .split-handle::after { content: ''; display: block; width: 48px; height: 2px; margin: 3px auto 0; border-radius: 2px; background: var(--border-strong); }
+:is(.lc-grid-top, .lc-halves) > .split-handle:is(:hover, :focus-visible)::after, :is(.lc-grid-top, .lc-halves).dragging > .split-handle::after { background: var(--accent); }
 .lc-grid-top > .split-handle::after { content: ''; display: block; width: 2px; height: 48px; margin: 0 auto; position: relative; top: calc(50% - 24px);
   border-radius: 2px; background: var(--border-strong); }
-.lc-grid-top > .card, .lc-grid-top > .lc-right > .card, .lc-rows > .card { display: flex; flex-direction: column; min-height: 0; margin: 0; max-width: none; overflow: hidden; }
+.lc-grid-top > .card, .lc-grid-top > .lc-right > .card, .lc-halves > .card { display: flex; flex-direction: column; min-height: 0; margin: 0; max-width: none; overflow: hidden; }
 .lc-grid-top > .lc-right { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .lc-grid-top > .lc-right > .card { flex: 1; }
 .lc-grid-top > .card > .card-body { flex: 1; min-height: 0; overflow: auto; }            /* Start a command */
@@ -477,8 +477,8 @@ span.rs-crit { color: var(--err); }
 .lc-grid-top > .lc-right > .card > .card-body > div { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .lc-grid-top .lc-log { flex: 1; height: auto; min-height: 0; max-height: none; overflow: auto;   /* Log */
   white-space: pre; word-break: normal; }
-.lc-rows > .card > .card-body,                                                              /* Runs */
-.lc-rows > .card > .card-body > div { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.lc-halves > .card > .card-body,                                                              /* Runs */
+.lc-halves > .card > .card-body > div { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .tab.launcher .lc-runs { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .tab.launcher .lc-runs .lc-runs-scroll { flex: 1; min-height: 0; max-height: none; overflow: auto; }
 .tab.launcher .lc-procbox { flex: 0 0 auto; margin: 0; }
@@ -486,13 +486,13 @@ span.rs-crit { color: var(--err); }
 /* small windows: one column and the page scrolls again */
 @media (max-width: 1000px), (max-height: 640px) {
   .tab.launcher > .tab-body { display: block; overflow-y: auto; }
-  .lc-rows, .lc-grid-top { display: block !important; }
-  .lc-rows > .lc-grid-top { margin-bottom: var(--gap); }
-  .lc-rows > .split-handle, .lc-grid-top > .split-handle { display: none; }
+  .lc-halves, .lc-grid-top { display: block !important; }
+  .lc-halves > .lc-grid-top { margin-bottom: var(--gap); }
+  .lc-halves > .split-handle, .lc-grid-top > .split-handle { display: none; }
   .lc-grid-top > .lc-right { margin-top: var(--gap); }
   .lc-grid-top > .card > .card-body { overflow: visible; }
   .lc-grid-top .lc-log { height: 55vh; flex: none; }
-  .lc-rows > .card { display: block; }
+  .lc-halves > .card { display: block; }
   .tab.launcher .lc-runs .lc-runs-scroll { max-height: 50vh; }
 }
 .lc-more { border: 0; background: transparent; color: var(--accent); cursor: pointer; font: inherit; font-size: var(--fs-sm); padding: 0; }

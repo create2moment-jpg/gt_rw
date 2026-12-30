@@ -57,3 +57,6 @@ Fake evaluator: six rows, fastest named, noise rule, two at once, time limit, fa
 - 2026-12-30, bug found while reading that log: after a stop between two catch-up parts the numbering started at 000 again, so up to 25 open recordings were taken for done and kept their missing frames
   ("fewer"). Fixed: new numbers for new parts; tests/night/test_catchup_resume.py. Tune gets a batch 1 trial in place of twice the batch.
 - 2026-12-30, owner: height of the panes in Run Control adjustable. Divider between command / log and runs, kept like the width; nested dividers fixed in SplitPane.
+- 2026-12-30, Tune built (Opus) and read by me. Changed after that: 96 recordings instead of 32 (a fast machine would have run out of frames before 120 s: no result at all), a time limit for listing the dataset's
+  files, the form is drawn again when a mode hides fields (it still asked for a results folder in Tune), class of the new divider renamed (the form had `lc-rows` already).
+  Tested with a fake evaluator only. Open: everything on the A6000 (rates, duration, batch timing with the project's Trainer, copy ahead, batch 1, two evaluators in memory).

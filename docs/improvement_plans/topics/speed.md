@@ -27,16 +27,18 @@ flowchart LR
 | During evaluation, a batch is copied to the GPU only when the model asks for it. Training copies ahead | the GPU waits for each copy | `xtorch_common/datasets/loomy/data_module.py:325` |
 | Reduced precision (bf16) and tuned convolutions are on | nothing to gain here | `release_temporal/model.py` |
 
-The A6000 machine has 10 real cores (i9-10900X, 20 threads), 128 GB RAM and 48 GB GPU memory. Overnight starts 10 loader processes there, one per core. The dataset lies on a local hard disk. So **the disk or the processor is probably the limit** *(inferred, to be measured)*: a spinning disk loses much time when ten processes read different places at once.
+The A6000 machine has 10 real cores (i9-10900X, 20 threads), 128 GB RAM and 48 GB GPU memory. Overnight starts 10 loader processes there, one per core. The dataset lies on a local hard disk. A spinning disk loses much time when ten processes read different places at once.
+
+**First numbers from the A6000** *(read from one log, 2026-12-30)*: a part with batch 1 and one loader process went through the model at about 5 frames per second, 5 to 6 of its 29 minutes. The other 23 were the project's own metrics on the CPU, which nothing here reads. Versions from v5.375 on end a part as soon as its predictions are written, so most of the time of a night should be gone *(not measured yet)*. What limits the remaining part, Tune will show.
 
 ## What to do, in this order
 
 | # | Step | State | Changes the results? |
 |---|---|---|---|
-| 1 | **Measure.** Debug > *Which settings are fastest?* tries the settings below on your machine and names the best | being built | no |
+| 1 | **Measure.** Run Control > *Overnight* > *What to do: Tune* tries the settings below on your machine, names the limit and saves the best number of loader processes. At most 90 minutes | ready, not yet run on the A6000 | no |
 | 2 | **When the disk is the limit:** copy the test sequences to an SSD and choose that folder as the dataset folder | possible today, if there is space | no |
-| 3 | 18 loader processes instead of 10; on a spinning disk this can be slower | field in the Overnight form, being built | no; more ends of recordings are evaluated a second time |
-| 4 | Copy batches to the GPU ahead of time (`loomy_data_config.transfer_to_gpu=true`) | override exists, never tried in evaluation | should not; compare the boxes of one part first |
+| 3 | 18 loader processes instead of 10; on a spinning disk this can be slower | Tune tries 6, 14 and 18; *Loader processes* in the Overnight form | no; more ends of recordings are evaluated a second time |
+| 4 | Copy batches to the GPU ahead of time (`loomy_data_config.transfer_to_gpu=true`) | Tune times it; *Copy to the GPU ahead* in the Overnight form | should not; compare the boxes of one part first |
 | 5 | Two evaluators at once: one computes while the other starts or writes | after step 1 shows a gain | should not; compare the boxes |
 | 6 | Prepare the images once, read them in every later run | plan, when step 1 shows a full processor | no, when stored without loss |
 | 7 | Decode images on the GPU | last: rebuilds the project's loader | slightly, pixel values can differ |

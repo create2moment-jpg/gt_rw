@@ -998,7 +998,7 @@ class StoreInUse(unittest.TestCase):
         def of(command: str, mode: str, run: str = "") -> str:
             return LC.written_store(command, {"mode": mode, "store": "/s", "run": run})
         self.assertEqual([of("scene_facts", m) for m in ("check", "try", "build")], ["", "/s_rehearsal", "/s"])
-        self.assertEqual([of("overnight", m, "night") for m in ("rehearse", "night", "check", "export", "status")], ["/s_rehearsal", "/s", "/s", "/s", ""])
+        self.assertEqual([of("overnight", m, "night") for m in ("rehearse", "night", "check", "export", "status", "tune")], ["/s_rehearsal", "/s", "/s", "/s", "", ""])
         self.assertEqual(of("overnight", "rehearse", "model_b"), "/s_model_b_rehearsal")
         self.assertEqual([LC.written_store("overnight", {"mode": "rehearse", "store": s}) for s in ("/s/", "/")], ["/s_rehearsal", "/_rehearsal"])
         linked = {"store": "/r/model_b", "base": "/s", "run": "model_b"}   # a results folder belongs to one model
@@ -1043,6 +1043,12 @@ class NightForm(unittest.TestCase):
         self.assertEqual(got["kind"], "new")
         self.assertIn("results", got["text"])
         self.assertEqual(lc.results_folder("overnight", {**v, "NIGHT_MODE": "rehearse"}), {})
+        # a tuning works in a temporary folder: none is asked for, and one that was filled in is not sent
+        _c, _argv, env = lc.build("overnight", {"NIGHT_MODE": "tune", "NIGHT_DATA": data, "NIGHT_CHECKPOINT": ck})
+        self.assertEqual((env["NIGHT_STORE"], env["NIGHT_TUNE_MINUTES"], env["NIGHT_WORKERS"]), ("", "90", "auto"))
+        self.assertEqual(lc.build("overnight", {**v, "NIGHT_MODE": "tune"})[2]["NIGHT_STORE"], "")
+        with self.assertRaises(BadRequest):
+            lc.build("overnight", {**v, "NIGHT_STORE": ""})
         self.assertFalse(os.path.exists(data + "/results"))   # asking makes nothing
 
     def test_runs_of_before_and_after_the_labels_setting_are_read(self):

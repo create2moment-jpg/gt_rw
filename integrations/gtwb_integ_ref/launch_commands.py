@@ -477,20 +477,22 @@ CATALOG: tuple[Command, ...] = (
     Command("overnight", "63_overnight.sh", "Overnight: facts, model, matches, tables", "Model evaluation (checkpoint)",
             "One job for a local Loomy test set: facts of every recording (CPU), the model's predictions chunk by chunk (GPU), "
             "run import, matching, compact store and Parquet tables for analysis. Choose Rehearse first (a few recordings, "
-            "10-15 minutes, prints the settings the evaluator resolved and the peak GPU memory), then Night. Starting it again "
+            "10-15 minutes, prints the settings the evaluator resolved and the peak GPU memory), then Night. Tune finds the fastest settings for this machine. Starting it again "
             "continues; finished chunks are not repeated. Guide: docs/runbooks/OVERNIGHT_A6000.md.",
-            (Param("NIGHT_MODE", "What to do", "choice", "rehearse", role="mode", choices=("rehearse", "night", "check"),
-                   labels=("Rehearse (a few recordings, own folders)", "Night (all recordings)", "Only the checks and the estimate")),
+            (Param("NIGHT_MODE", "What to do", "choice", "rehearse", role="mode", choices=("rehearse", "night", "tune", "check"),
+                   labels=("Rehearse (a few recordings, own folders)", "Night (all recordings)", "Tune: find the fastest settings for this machine", "Only the checks and the estimate"),
+                   help="Tune tries a fixed set of speed settings on a few recordings, says what holds the evaluation up (disk, processor, GPU) and saves the best number of loader processes: "
+                        "the next night uses it. It never changes the model or its thresholds. 40 to 90 minutes, nothing to fill in but data, config and checkpoint"),
              Param("NIGHT_DATA", "Dataset folder", "dir", "", required=True, role="data_root",
                    help="the local Loomy folder (read only)"),
-             Param("NIGHT_STORE", "Results folder", "path", "", required=True, browse="dirs", role="store",
+             Param("NIGHT_STORE", "Results folder", "path", "", required=True, when="NIGHT_MODE!=tune", browse="dirs", role="store",
                    help="Every run makes a folder in it, named by date and time; delete that folder to delete the run. The scene facts are computed once, in its folder scene_facts, "
                         "and shared by all runs. Is it the store of your scene facts: they are used, and the runs go to <folder>_results. The rehearsal uses <folder>_rehearsal"),
-             Param("NIGHT_RUNS", "Earlier runs", "choice", "resume", role="runs", choices=("resume", "new"),
+             Param("NIGHT_RUNS", "Earlier runs", "choice", "resume", when="NIGHT_MODE!=tune", role="runs", choices=("resume", "new"),
                    labels=("Go on with a stopped run of the same settings", "Start from the beginning"),
                    help="Go on: the newest run that was not finished, when model, data and options are the same; else a new folder. From the beginning: always a new folder, everything is evaluated "
                         "again. The scene facts stay in both cases"),
-             Param("NIGHT_BASE", "Sensor state, read-only", "dir", "",
+             Param("NIGHT_BASE", "Sensor state, read-only", "dir", "", when="NIGHT_MODE!=tune",
                    help="the store of a finished 'Build scene facts'. It is only read. Empty = the facts belong to the results folder and are computed there when they are missing"),
              Param("NIGHT_CONFIG", "Config", "config", CONFIGS[0], choices=CONFIGS, role="config"),
              Param("NIGHT_SPLIT", "Split", "split", "TEST", choices=SPLITS, role="split"),
@@ -499,26 +501,33 @@ CATALOG: tuple[Command, ...] = (
              Param("NIGHT_TRAINING_RUN", "Training run id", "training_run", "", role="training_run",
                    help="the training the checkpoint is from (Azure ML job name). It is noted with the results. Empty = a file of your own, below"),
              Param("NIGHT_BATCH", "Batch (recordings at once)", "int", "8"),
-             Param("NIGHT_CHUNK", "Recordings per evaluator run", "int", "25",
+             Param("NIGHT_CHUNK", "Recordings per evaluator run", "int", "25", when="NIGHT_MODE!=tune",
                    help="rounded to a multiple of the batch; a crash costs one chunk"),
              Param("NIGHT_LABELS", "Labels", "choice", "auto", choices=LABELS, labels=LABEL_NAMES,
                    help="which labels count as the truth. Automatic takes what the dataset has (the log says which); with both, the ground truth labels"),
              Param("NIGHT_DATASET_NAME", "Dataset name", "name", "dyo_ground_truth",
                    help="as in the dataset folder: <name>_<split>_v<version>, e.g. release_multitask"),
              Param("NIGHT_DATASET_VERSION", "Dataset version (a number)", "int", "14"),
-             Param("NIGHT_EVAL_RANGE", "Evaluation range (m)", "int", "", advanced=True, min_value=1, max_value=1000,
+             Param("NIGHT_EVAL_RANGE", "Evaluation range (m)", "int", "", advanced=True, when="NIGHT_MODE!=tune", min_value=1, max_value=1000,
                    help="how far away labels and boxes count. Empty = as the evaluator's own settings say (the check and the log show it). Only when it is unknown: fill it in; "
                         "on a finished night, starting again then only matches again, without the GPU"),
-             Param("NIGHT_PARALLEL", "Facts beside the GPU run", "bool", "0", advanced=True,
+             Param("NIGHT_TUNE_MINUTES", "Longest time (minutes)", "int", "90", when="NIGHT_MODE=tune", min_value=1,
+                   help="for all trials together. When it gets short, the less important trials are left out and named. 40 is enough for the most important ones"),
+             Param("NIGHT_WORKERS", "Loader processes", "parallel", "auto", choices=PARALLEL_CHOICES, advanced=True,
+                   help="they read and decode the data for the GPU. auto = as Tune found for this machine, config and dataset; without a tuning half of the processor threads, at most 12. "
+                        "A number also counts for the build of the scene facts"),
+             Param("NIGHT_COPY_AHEAD", "Copy to the GPU ahead", "choice", "auto", choices=("auto", "1", "0"), advanced=True, labels=("Automatic: as the project does it", "On", "Off"),
+                   help="the next batch is copied to the GPU while the one before is worked on. Tune says if it is faster here. Compare the results of one rehearsal with and without it first"),
+             Param("NIGHT_PARALLEL", "Facts beside the GPU run", "bool", "0", advanced=True, when="NIGHT_MODE!=tune",
                    help="off (default): facts first, then the GPU. On: both at once (more CPU and disk load)"),
-             Param("NIGHT_PROJECT_METRICS", "The project's own metrics too", "bool", "0", advanced=True,
+             Param("NIGHT_PROJECT_METRICS", "The project's own metrics too", "bool", "0", advanced=True, when="NIGHT_MODE!=tune",
                    help="off (default): the evaluator ends when its predictions are written. On: it also calculates the project's metrics, often 10 minutes and more on the CPU "
                         "for every part. The workbench calculates its own from the predictions and does not read them"),
-             Param("NIGHT_RUN_NAME", "Run name", "name", "night", advanced=True), _P_LOG, _P_PY, _P_PROF, _P_HB),
+             Param("NIGHT_RUN_NAME", "Run name", "name", "night", advanced=True, when="NIGHT_MODE!=tune"), _P_LOG, _P_PY, _P_PROF, _P_HB),
             _GPU, "hours",
             daily=True,
             goal="The whole test set in one job: facts, model results, matches and tables",
-            keywords="night batch all predictions matching export parquet tables a6000"),
+            keywords="night batch all predictions matching export parquet tables a6000 tune fast speed slow bottleneck workers"),
     Command("take_run", "65_take_run.sh", "Take over an earlier model run", "Model evaluation (checkpoint)",
             "Gives a model run that is in a shared results store a results folder of its own: its boxes, matches and sensor set are copied, "
             "and the scene facts are only read from their store. No GPU, the model does not run again, and the store it comes from stays as it "
@@ -781,7 +790,7 @@ def written_store(command: str, facts: dict[str, str]) -> str:
     """The results store a run writes to ("" = none), from its ``RUN_FACTS`` values. Two live runs on one store share its work files, so
     the launcher refuses the second one. A scene facts check writes nothing; a try and a rehearsal have a store of their own."""
     store, mode = facts.get("store", "").strip(), facts.get("mode", "")
-    if not store or command not in RUN_FACTS or mode == "status" or (command == "scene_facts" and mode not in ("try", "build")):
+    if not store or command not in RUN_FACTS or mode in ("status", "tune") or (command == "scene_facts" and mode not in ("try", "build")):
         return ""
     if command == "scene_facts":
         bare = store.rstrip("/\\")

@@ -11,7 +11,6 @@ KNOWN = (
     ("LOCAL_SPLIT", "Split of the local commands"),
     ("MIRROR_ROOT", "Folder of local copies of remote splits"),
     ("NIGHT_OVERRIDES", "Changes to the config for the night, for example to switch a task off (; between two)"),
-    ("NIGHT_WORKERS", "Data workers of the night (auto)"),
     ("NIGHT_CAMERAS", "Camera set of the night"),
     ("NIGHT_SCORE_MIN", "Lowest score of a box that is kept"),
     ("NIGHT_WORK", "Work folder of the night (default: beside the results store)"),

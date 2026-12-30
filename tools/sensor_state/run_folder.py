@@ -166,7 +166,7 @@ def forecast(values: dict[str, str]) -> dict[str, str]:
     """What the form can say before the start: ``{"kind": "resume" | "new" | "same" | "problem", "text": ..., "folder": ...}``. ``values``: the NIGHT_
     settings of the form. The driver decides: only it reads the dataset, the content of the checkpoint and the settings of the terminal."""
     root, mode = values.get("NIGHT_STORE", "").strip().rstrip("/\\"), values.get("NIGHT_RUNS", "")
-    if not root or not mode or values.get("NIGHT_MODE") == "rehearse":
+    if not root or not mode or values.get("NIGHT_MODE") in ("rehearse", "tune"):
         return {}
     try:
         p = places(root, values.get("NIGHT_BASE", "").strip())
