@@ -46,6 +46,7 @@ DEFAULT_LABELS = "label_dyo_ground_truth"  # the reader's default label stream (
 HASH = re.compile(r"^[0-9a-f]{64}$")
 SEQ_HASH = re.compile(r"^([0-9a-f]{64})(?:_.*)?$", re.IGNORECASE)
 EVALUATE_REL = "xtorch_usecases/src/xtorch_usecases/multimodal/evaluate.py"
+RUN_MODE = "long"  # the command line of evaluate.py takes the VALUE of its enum (RunMode.LONG = "long"), its overrides take the NAME (run_mode=LONG)
 OOM_TEXT = ("out of memory", "outofmemoryerror", "cuda error: out of memory")
 SPLIT_FOLDERS = {"TEST": "test", "VALIDATION": "val", "TRAINING": "train", "TINY_VAL": "tiny_val", "TINY_TEST": "tiny_test",
                  "VAL": "val", "TRAIN": "train"}  # the last two are the names of the Run Control forms
@@ -426,7 +427,7 @@ def evaluate_command(s: Settings, hashes: list[str], out_dir: str, dump_dir: str
         head = [s.eval_python, "-B", s.evaluator]
     else:
         head = [s.eval_python, "-B", str(Path(s.reference) / EVALUATE_REL)]
-    cmd = [*head, "--config_name", s.config, "--run_mode", "LONG", "--environment", s.environment, "--output_folder", out_dir]
+    cmd = [*head, "--config_name", s.config, "--run_mode", RUN_MODE, "--environment", s.environment, "--output_folder", out_dir]
     if s.input_folder:
         cmd += ["--input_folder", s.input_folder]
     return [*cmd, "--overrides", *evaluate_overrides(s, hashes, dump_dir, ckpt, batch, workers)]

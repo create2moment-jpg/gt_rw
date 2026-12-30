@@ -10,6 +10,7 @@ FAKE_TAIL (hash prefixes that lose their last 2 frames when batch > 1), FAKE_SHO
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
 import os
@@ -18,9 +19,21 @@ import sys
 from pathlib import Path
 
 
+def options(argv: list[str]) -> argparse.Namespace:
+    """The command line as xtorch_common/config/config_manager.py (get_arg_parser) takes it: a value it would refuse ends with exit 2 here too."""
+    p = argparse.ArgumentParser(prog="evaluate.py")
+    p.add_argument("--config_name", required=True)
+    p.add_argument("--run_mode", choices=["short", "medium", "long"])
+    p.add_argument("--environment", choices=["LOCAL", "AZURE", "DT_FLOW", "KUBERNETES"])
+    p.add_argument("--input_folder", type=Path)
+    p.add_argument("--output_folder", type=Path)
+    p.add_argument("--overrides", action="append", nargs="*")
+    return p.parse_args(argv)
+
+
 def main() -> int:
     argv = sys.argv[1:]
-    ov = argv[argv.index("--overrides") + 1:]
+    ov = [x for part in options(argv).overrides for x in part]
     kv = dict(x.split("=", 1) for x in ov)
     Path("outputs").mkdir(exist_ok=True)
     ranges = os.environ.get("FAKE_RANGE", "PassengerCar=500,Pedestrian=500")  # far: by default every label counts

@@ -61,7 +61,7 @@ def test_full_night_with_a_crash_a_missing_recording_and_a_resume(tmp_path):
     assert (store / "export" / "report.html").is_file()
     assert (Path(str(store) + ".night") / "summary.txt").is_file()
     argv = json.loads(next((Path(str(store) + ".night") / "chunks").glob("*/argv.json")).read_text())
-    assert "--run_mode" in argv and "LONG" in argv and "visualization_config.enable_writer=False" in argv
+    assert argv[argv.index("--run_mode") + 1] == "long" and "run_mode=LONG" in argv and "visualization_config.enable_writer=False" in argv
     assert any(a.startswith("loomy_data_config.recordings={Usage.TEST: [") for a in argv) and "loomy_data_config.predict_usage=TRAINING" in argv
     log = (Path(str(store) + ".night") / "logs" / "build.log").read_text(encoding="utf-8")
     assert log.count('"event": "recording"') == 2 and '"seconds"' in log, "one line per finished recording"

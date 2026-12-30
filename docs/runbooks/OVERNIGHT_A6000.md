@@ -93,7 +93,7 @@ table, the earlier one is kept as `budget_old.csv`.
    machine must stay offline.
 
 ## What the evaluator is asked (one chunk)
-`evaluate.py --config_name C --run_mode LONG --environment AZURE --output_folder <chunk>/out --overrides ...`, started with the chunk folder as working
+`evaluate.py --config_name C --run_mode long --environment AZURE --output_folder <chunk>/out --overrides ...`, started with the chunk folder as working
 directory (it writes `outputs/composed_config.yaml` there, never into the project). Overrides: `runtime_environment=LOCAL` (no cloud logging; the
 `--environment LOCAL` of the owner's script would also shrink the GT config's BEV layout and images, `environment.py:100-137`), the local
 dataset keys, `loomy_data_config.recordings={Usage.TEST: [hashes]}` (the chunk; always `TEST`, another split is named by `loomy_data_config.predict_usage`),
