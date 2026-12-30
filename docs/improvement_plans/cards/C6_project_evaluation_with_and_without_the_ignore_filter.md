@@ -54,6 +54,7 @@ P1: CHECK AND REHEARSAL
 1. Settings of the release night (see the runbook), with NIGHT_BASE = the scene facts, and:
      export NIGHT_STORE=<parent of the results folders>/project_eval_filter_off      # a NEW folder
      export NIGHT_CHUNK=400 NIGHT_BATCH=8 NIGHT_OVERRIDES=""
+     export NIGHT_PROJECT_METRICS=1      # without it a run ends before the project's own mAP
    CHECK FIRST that commands/env.local.sh does not overwrite these names.
 2. sh commands/63_overnight.sh --rehearse ; then
      W="${NIGHT_STORE}_rehearsal/night/chunks"

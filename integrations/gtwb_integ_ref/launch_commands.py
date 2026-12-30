@@ -104,6 +104,9 @@ _P_TRI = Param("TRIFOCAL_CHECKPOINT_PATH", "Trifocal checkpoint", "file", "", re
 _P_GT = Param("GT_CHECKPOINT_PATH", "GT checkpoint", "file", "", required=True)
 _P_PY = Param("GTVAL_PYTHON", "Model Python", "python", "", advanced=True,
               help="python of the model environment (torch + reference requirements); empty = the active one")
+_P_LOG = Param("RUN_LOG_LEVEL", "Log level", "choice", "debug", choices=("debug", "info"),
+               labels=("Debug: also what the evaluator and the facts build say", "Info: only the steps, warnings and errors"),
+               help="what is written into the log. The buttons above the log choose what of it is shown")
 _P_HB = Param("HEARTBEAT_S", "Heartbeat seconds (0 = off)", "int", "30", advanced=True)
 
 _P_VSEQ = Param("VAL_SEQUENCES", "Sequences", "sequences", "1",
@@ -256,7 +259,7 @@ CATALOG: tuple[Command, ...] = (
              Param("FACTS_LABELS", "Labels", "choice", "auto", choices=LABELS, labels=LABEL_NAMES,
                    help="which labels count as the truth. Automatic takes what the dataset has (the log says which); with both, the ground truth labels"),
              Param("FACTS_DATASET_NAME", "Dataset name", "name", "dyo_ground_truth", advanced=True),
-             Param("FACTS_DATASET_VERSION", "Dataset version (a number)", "int", "14", advanced=True), _P_PY, _P_HB),
+             Param("FACTS_DATASET_VERSION", "Dataset version (a number)", "int", "14", advanced=True), _P_LOG, _P_PY, _P_HB),
             (), "minutes to days",
             daily=True,
             goal="Facts of every object from your data, no model",
@@ -503,7 +506,10 @@ CATALOG: tuple[Command, ...] = (
                         "on a finished night, starting again then only matches again, without the GPU"),
              Param("NIGHT_PARALLEL", "Facts beside the GPU run", "bool", "0", advanced=True,
                    help="off (default): facts first, then the GPU. On: both at once (more CPU and disk load)"),
-             Param("NIGHT_RUN_NAME", "Run name", "name", "night", advanced=True), _P_PY, _P_HB),
+             Param("NIGHT_PROJECT_METRICS", "The project's own metrics too", "bool", "0", advanced=True,
+                   help="off (default): the evaluator ends when its predictions are written. On: it also calculates the project's metrics, often 10 minutes and more on the CPU "
+                        "for every part. The workbench calculates its own from the predictions and does not read them"),
+             Param("NIGHT_RUN_NAME", "Run name", "name", "night", advanced=True), _P_LOG, _P_PY, _P_HB),
             _GPU, "hours",
             daily=True,
             goal="The whole test set in one job: facts, model results, matches and tables",

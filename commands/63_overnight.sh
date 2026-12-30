@@ -25,6 +25,9 @@
 #   NIGHT_WORKERS         auto (default) or a number: data loader workers of the evaluator and processes of the facts
 #   NIGHT_PARALLEL        0 (default): facts first, then the GPU. 1: facts run beside the GPU (nice; reads the same disk)
 #   NIGHT_PROGRESS_S      default 60: seconds between the progress lines while the scene facts are built
+#   NIGHT_PROJECT_METRICS 0 (default): the evaluator is ended when its predictions are written. 1: it also calculates the project's own metrics, 10 minutes
+#                         and more on the CPU for every part; nothing here reads them, they stay in the folder of the part
+#   RUN_LOG_LEVEL         debug (default): the evaluator's own output is in the log too, as DEBUG lines. info: without them
 #   NIGHT_CHUNK_TIMEOUT_S default 7200: a chunk that runs longer is stopped, retried once at the end
 #   NIGHT_EVAL_RANGE      how far away labels and boxes count, in m: 100, or 100 Pedestrian=60. Default: as the evaluator's own settings say.
 #                         For a finished night: set it and start the same night again; only the matching is done again, without the GPU

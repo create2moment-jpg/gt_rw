@@ -31,6 +31,8 @@ detection task are used. Rehearse first and look at:
 - no line "holds N of M recordings twice". It means that another task of the config still runs: `NIGHT_OVERRIDES="task_configs.<task>=null"`, then start again.
 - "RECORDINGS ... complete" for all of them, and evaluated frames that link to the facts.
 - the peak GPU memory: it is higher than for the detection-only config.
+- `ended as soon as the predictions were written`: this is right. The project's evaluator would go on with its own metrics, 10 minutes and more on the CPU for
+  every part while the GPU waits; nothing here reads them. `NIGHT_PROJECT_METRICS=1` (*The project's own metrics too* in the form) keeps them.
 - no line "the evaluator failed ... after all predictions were written". The predictions are good, only the project's own metrics are missing; the reason is in the chunk's `log.txt`.
 
 Update the workbench before a night starts or after it has ended, not in between. If a started night says "belongs to another setting" after an update, give it a new

@@ -87,24 +87,51 @@ print(os.environ.get("SAY", ""), flush=True)
 shutil.copytree(os.environ["FOLDER"], kv["task_configs.sparse_detection.prediction_saver_callback_config.dump_dir"], dirs_exist_ok=True)
 print("written", flush=True)
 time.sleep(float(os.environ.get("WAIT", "0")))
+print("its own metrics", flush=True)
 sys.exit(int(os.environ.get("CODE", "1")))
 """
 
 
-def run(tmp: Path, monkeypatch, hashes: list[str], *, manifest: bool = True, timeout: int = 60, **env: str) -> dict:
+def run(tmp: Path, monkeypatch, hashes: list[str], *, manifest: bool = True, timeout: int = 60, metrics: bool = False, **env: str) -> dict:
     folder = write_saver_folder(tmp / "made", {f"{A}_r1": [(1, BOXES)]})
     if not manifest:
         (folder / "dataset_manifest.json").unlink()
     (tmp / "stand_in.py").write_text(STAND_IN, encoding="utf-8")
     for k, v in {"FOLDER": str(folder), **env}.items():
         monkeypatch.setenv(k, v)
-    s = night.Settings(work=str(tmp / "work"), evaluator=str(tmp / "stand_in.py"), eval_python=sys.executable, chunk_timeout_s=timeout)
+    s = night.Settings(work=str(tmp / "work"), evaluator=str(tmp / "stand_in.py"), eval_python=sys.executable, chunk_timeout_s=timeout, project_metrics=metrics)
     return night.run_chunk(night.Night(s), 0, "m", "m.ckpt", "m_c000", hashes, 2, 1)
 
 
 def test_a_failure_after_the_predictions_were_written_keeps_them(tmp_path, monkeypatch):
     rec = run(tmp_path, monkeypatch, [A])
     assert rec["status"] == "done" and rec["late_failure"] and rec["exit"] == 1 and rec["boxes"] == 2
+
+
+def test_the_evaluator_ends_when_its_predictions_are_written(tmp_path, monkeypatch):
+    monkeypatch.setattr(night, "ENOUGH_S", 0.1)
+    rec = run(tmp_path, monkeypatch, [A], WAIT="50")
+    assert rec["status"] == "done" and rec["metrics_skipped"] and rec["exit"] == 0 and rec["reason"] == "" and not rec["late_failure"] and rec["boxes"] == 2
+    assert rec["seconds"] < 40 and "\nits own metrics" not in (tmp_path / "work/chunks/m_c000/log.txt").read_text(encoding="utf-8")
+
+
+def test_with_the_projects_own_metrics_it_runs_to_its_end(tmp_path, monkeypatch):
+    monkeypatch.setattr(night, "ENOUGH_S", 0.1)
+    rec = run(tmp_path, monkeypatch, [A], metrics=True, WAIT="2", CODE="0")
+    assert rec["status"] == "done" and not rec["metrics_skipped"] and "\nits own metrics" in (tmp_path / "work/chunks/m_c000/log.txt").read_text(encoding="utf-8")
+
+
+def test_a_recording_is_still_missing_when_the_evaluator_was_ended(tmp_path, monkeypatch):
+    monkeypatch.setattr(night, "ENOUGH_S", 0.1)
+    rec = run(tmp_path, monkeypatch, [A, B], WAIT="50")
+    assert rec["status"] == "incomplete" and rec["missing"] == [B] and rec["metrics_skipped"]
+
+
+def test_the_log_level_decides_about_the_lines_of_the_evaluator(tmp_path, monkeypatch, capsys):
+    for level, shown in (("info", False), ("debug", True)):
+        monkeypatch.setenv("RUN_LOG_LEVEL", level)
+        night.Night(night.Settings(work=str(tmp_path / level))).pass_on("DEBUG evaluator | loading")
+        assert ("DEBUG evaluator | loading" in capsys.readouterr().out) is shown
 
 
 def test_a_recording_the_project_left_out_gets_the_likely_reason(tmp_path, monkeypatch):
@@ -119,7 +146,7 @@ def test_every_other_failure_stays_a_failure(tmp_path, monkeypatch, case):
         cut = lambda dump: (dump / "dataset_manifest.json").write_text(json.dumps({"total_predictions": 99, "total_frames": 1})) and true(dump)  # noqa: E731
         monkeypatch.setattr(night, "saver_finished", cut)
     more = {"out of memory": {"SAY": "CUDA out of memory."}, "timeout": {"WAIT": "60"}}.get(case, {})
-    rec = run(tmp_path, monkeypatch, [A], manifest=case != "no manifest", timeout=5 if case == "timeout" else 60, **more)
+    rec = run(tmp_path, monkeypatch, [A], manifest=case != "no manifest", timeout=5 if case == "timeout" else 60, metrics=case == "timeout", **more)
     assert rec["status"] == ("timeout" if case == "timeout" else "failed") and not rec["late_failure"] and rec["missing"] == [A]
 
 

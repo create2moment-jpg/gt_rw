@@ -56,6 +56,7 @@ SPLIT_FOLDERS = {"TEST": "test", "VALIDATION": "val", "TRAINING": "train", "TINY
 START_CHECK_S = 600  # the check of the evaluator's options may take so long (its imports take half a minute)
 SAME_FAILURES = 3  # so many parts in a row that fail for the same reason, none ever gave a frame: the rest would fail too
 TERM_WAIT_S = 8  # a child gets so long to end by itself
+ENOUGH_S = 2.0  # so often a look whether the predictions are complete
 QUIET_S = 900  # no new facts for so long: the progress line says so
 STOP = threading.Event()
 
@@ -93,6 +94,7 @@ class Settings:
     input_folder: str = ""
     eval_data: str = ""
     extra: list[str] = field(default_factory=list)
+    project_metrics: bool = False  # let the evaluator calculate its own metrics after the predictions: minutes on the CPU for every part, and nothing here reads them
     plugin: str = "sensor_state_loomy"
     reader: str = "loomy"
     profile: str = "loomy"
@@ -165,6 +167,7 @@ def settings_from_env(rehearse: bool) -> Settings:
     s.input_folder = _env("NIGHT_INPUT")
     s.eval_data = _env("NIGHT_EVAL_DATA") or s.data
     s.extra = [x.strip() for x in _env("NIGHT_OVERRIDES").split(";") if x.strip()]
+    s.project_metrics = _env("NIGHT_PROJECT_METRICS", "0") in ("1", "yes", "on")
     s.profile = _env("NIGHT_PROFILE", s.profile)
     s.cameras = _env("NIGHT_CAMERAS", s.cameras)
     s.ss_python = _env("NIGHT_SS_PYTHON", sys.executable)
@@ -238,6 +241,7 @@ class Night:
         self.start_checked = False  # the evaluator's options were tried already
         self.shared_logs: set[str] = set()  # kinds of failure whose log is in the run folder of Run Control
         self.child: subprocess.Popen[Any] | None = None
+        self.debug_lines = _env("RUN_LOG_LEVEL", "debug").lower() != "info"  # also the output of the evaluator and of the facts build
         self.frame_times: dict[str, list[int]] | None = None
         self.facts_thread: threading.Thread | None = None  # builds the scene facts beside the GPU (NIGHT_PARALLEL)
         self.facts_note = ""  # what the summary says about the scene facts of NIGHT_BASE
@@ -258,7 +262,8 @@ class Night:
 
     def pass_on(self, line: str) -> None:
         """A line of another program (log_follow.py): only printed, ``night.log`` holds what the run says and the program has its own log."""
-        show(f"{time.strftime('%H:%M:%S')} {line}")
+        if self.debug_lines:
+            show(f"{time.strftime('%H:%M:%S')} {line}")
 
     def status(self, text: str) -> None:
         (self.work / "status.txt").write_text(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n", encoding="utf-8")
@@ -286,8 +291,9 @@ class Night:
         return env
 
     def run_proc(self, cmd: list[str], log_path: Path, *, env: dict[str, str], cwd: Path, timeout_s: int = 0,
-                 poll_gpu: bool = False) -> tuple[int, str]:
-        """Run ``cmd`` with its output in ``log_path``; returns (exit code, reason). Reason: '' | 'timeout' | 'stopped'."""
+                 poll_gpu: bool = False, enough: Callable[[], bool] | None = None) -> tuple[int, str]:
+        """Run ``cmd`` with its output in ``log_path``; returns (exit code, reason). Reason: '' | 'timeout' | 'stopped' | 'enough' (``enough`` said that all
+        that is wanted from it is there: it was ended)."""
         log_path.parent.mkdir(parents=True, exist_ok=True)
         with log_path.open("ab") as out:
             out.write(("+ " + " ".join(cmd) + "\n").encode())
@@ -296,7 +302,7 @@ class Night:
             proc = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, env=env, cwd=str(cwd), **kw)
             self.child = proc
             start = time.time()
-            last_gpu = 0.0
+            last_gpu = last_look = 0.0
             reason = ""
             while proc.poll() is None:
                 if STOP.is_set():
@@ -305,6 +311,11 @@ class Night:
                 if timeout_s and time.time() - start > timeout_s:
                     reason = "timeout"
                     break
+                if enough and time.time() - last_look > ENOUGH_S:
+                    last_look = time.time()
+                    if enough():
+                        reason = "enough"
+                        break
                 if poll_gpu and time.time() - last_gpu > 5:
                     last_gpu = time.time()
                     self.gpu_now_mb = gpu_used_mb()
@@ -340,6 +351,12 @@ class Night:
         rc, reason, limit = self.ended.get(name, (1, "", 0))
         log = self.work / "logs" / f"{name}.log"
         return f"{said[:500]} (exit {rc})" if said and not reason else f"{FL.explain(log, rc, reason, limit).text}; log: {log}"
+
+
+def utf8_output() -> None:
+    """The lines of other programs hold any character: the output takes them all, whatever the language of the machine."""
+    with contextlib.suppress(AttributeError, OSError, ValueError):  # not a real stream (a test)
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
 
 
 def show(text: str) -> None:
@@ -1036,8 +1053,10 @@ def run_check(n: Night) -> tuple[list[str], list[str]]:
             n.say(f"check dataset: {len(hashes)} recordings with split hash found" + (f" ({why})" if why else ""))
     est = Path(s.measured or s.work.removesuffix("_rehearsal") + "_rehearsal") / "measure.json"
     m = RF.read_json(est)
-    if m.get("frames") and hashes:  # a rehearsal that evaluated nothing says nothing about the time
-        n.say(f"estimate from the rehearsal: evaluation about {fmt_s(m['eval_s_per_recording'] * len(hashes) * len(s.checkpoints))}, "
+    if m.get("frames") and hashes and m.get("project_metrics", True) != s.project_metrics:
+        n.say("estimate: the last rehearsal was made " + ("without" if s.project_metrics else "with") + " the project's own metrics, so its time does not count here; run the rehearsal once more")
+    elif m.get("frames") and hashes:  # a rehearsal that evaluated nothing says nothing about the time
+        n.say(f"estimate from the rehearsal: evaluation at most about {fmt_s(m['eval_s_per_recording'] * len(hashes) * len(s.checkpoints))}, "
               f"facts about {fmt_s(m['facts_s_per_recording'] * len(hashes))}, disk about {m['mb_per_recording'] * len(hashes) / 1000:.1f} GB")
     elif hashes:
         n.say("estimate: none yet; run the rehearsal first (--rehearse) and it is printed here")
@@ -1234,10 +1253,14 @@ def run_chunk(n: Night, mi: int, name: str, ckpt: str, cid: str, hashes: list[st
     cmd = evaluate_command(s, hashes, str(out), str(dump), ckpt, batch, workers or loader_workers(s))
     n.gpu_peak_mb = 0
     t = time.time()
-    rc, why = n.run_proc(cmd, cdir / "log.txt", env=eval_env(s), cwd=cdir, timeout_s=s.chunk_timeout_s, poll_gpu=True)
+    rc, why = n.run_proc(cmd, cdir / "log.txt", env=eval_env(s), cwd=cdir, timeout_s=s.chunk_timeout_s, poll_gpu=True,
+                         enough=None if s.project_metrics else lambda: saver_finished(dump))
+    cut = why == "enough"  # ended by us before its own metrics: that is success, whatever its exit code
+    if cut:
+        rc, why = 0, ""
     secs = time.time() - t
     rec: dict[str, Any] = {"seconds": round(secs, 1), "batch": batch, "exit": rc, "reason": why, "gpu_peak_mb": n.gpu_peak_mb,
-                           "recordings": len(hashes)}
+                           "recordings": len(hashes), "metrics_skipped": cut}
     tail = ""
     with contextlib.suppress(OSError):
         tail = (cdir / "log.txt").read_text(encoding="utf-8", errors="replace")[-20000:].lower()
@@ -1336,7 +1359,9 @@ def part_progress(n: Night, cid: str, number: int, total: int, every_s: float) -
                     size, grown = log.stat().st_size, now
             text = FL.read_end(log)
             steps, last = _STEP.findall(text), FL.tail_of(text)
-            if any(f.is_file() for f in (log.parent / "dump").rglob("*")):  # the saver writes at the end
+            if (log.parent / "dump" / "dataset_manifest.json").is_file():  # the last file of the saver
+                phase = ", the predictions are written; the project calculates its own metrics (CPU)" if n.s.project_metrics else ", the predictions are written"
+            elif any(f.is_file() for f in (log.parent / "dump").rglob("*")):  # the saver writes at the end
                 phase = ", writing the predictions"
             elif steps:
                 phase = f", evaluating batch {steps[-1][0]} of {steps[-1][1]}"
@@ -1978,7 +2003,8 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
             if rec["status"] != "stopped":
                 show_failure(n, cid, FL.kind(rec["note"]), rec.get("tail", []), n.work / "chunks" / cid / "log.txt")
         else:
-            n.say(f"{cid}: done in {fmt_s(rec['seconds'])}, {rec['frames']} frames, peak GPU {rec['gpu_peak_mb']} MB")
+            n.say(f"{cid}: done in {fmt_s(rec['seconds'])}, {rec['frames']} frames, peak GPU {rec['gpu_peak_mb']} MB"
+                  + ("; ended as soon as the predictions were written, without the project's own metrics" if rec.get("metrics_skipped") else ""))
         if rec["late_failure"]:
             n.say(f"{cid}: {late_text(rec)}", warn=True)
         if rec.get("foreign"):
@@ -1989,6 +2015,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
         n.say(f"{cid}: not evaluated again, the same settings give the same: {n.state['chunks'][cid]['note']}", warn=True)
     total = len(jobs)
     dead: set[str] = set()  # models whose evaluation does not work at all
+    bad_now: set[str] = set()  # parts that failed since this start: an earlier start's failures are only work to do
     alike: list[str] = []  # the reasons of the last failures in a row, of one model
     while open_jobs:
         if STOP.is_set():
@@ -1997,11 +2024,13 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
         job = open_jobs.pop(-1 if len(alike) == SAME_FAILURES - 1 and open_jobs[-1][1] == open_jobs[0][1] else 0)
         name, cid = job[1], job[3]
         done = sum(1 for c in n.state["chunks"].values() if c["status"] == "done")
-        n.status(f"evaluation: chunk {cid} ({done}/{total} done, {sum(1 for c in n.state['chunks'].values() if c['status'] not in ('done',))} failed)")
+        n.status(f"evaluation: chunk {cid} ({done}/{total} done, {len(bad_now)} failed)")
         do_job(job, job[4], retry=False)
         rec = n.state["chunks"][cid]
         if rec["status"] == "stopped":
             continue
+        if rec["status"] != "done":
+            bad_now.add(cid)
         works = bool(n.state["kept"].get(name)) or any(c.get("frames") for c in n.state["chunks"].values() if c.get("model") == name)
         reason = FL.kind(rec["note"])
         alike = [] if works or rec["status"] == "done" or (not rec["exit"] and not rec["reason"]) else [*(alike if alike and alike[-1] == reason else []), reason]
@@ -2106,6 +2135,7 @@ def write_measure(n: Night, hashes: list[str]) -> None:
     fs = float(n.state.get("facts", {}).get("seconds", 0))
     m = {"recordings": len(hashes), "frames": frames, "eval_s_per_recording": secs / max(1, len(hashes)),
          "facts_s_per_recording": fs / max(1, len(hashes)), "mb_per_recording": size / max(1, len(hashes)),
+         "project_metrics": n.s.project_metrics or any("metrics_skipped" not in c for c in chunks),  # a part of an older version had them
          "peak_gpu_mb": max([c.get("gpu_peak_mb", 0) for c in chunks] or [0])}
     (n.work / "measure.json").write_text(json.dumps(m, indent=1), encoding="utf-8")
     fps = frames / secs if secs else 0
@@ -2253,6 +2283,7 @@ def own_folder(s: Settings, args: argparse.Namespace, track: Callable[[Night], N
 
 
 def main(argv: list[str] | None = None) -> int:
+    utf8_output()
     ap = argparse.ArgumentParser(prog="overnight", description=__doc__.split("\n")[0])
     ap.add_argument("--rehearse", action="store_true", help="the same on a few recordings, into <store>_rehearsal")
     ap.add_argument("--check", action="store_true", help="only the checks")

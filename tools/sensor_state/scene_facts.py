@@ -224,6 +224,7 @@ def run_check(n: ov.Night, base_store: str) -> tuple[list[str], list[str]]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    ov.utf8_output()
     ap = argparse.ArgumentParser(prog="scene_facts", description=__doc__.split("\n")[0])
     ap.add_argument("--mode", choices=MODES, default="check")
     ap.add_argument("--data", default="", help="the Loomy dataset folder (read only)")

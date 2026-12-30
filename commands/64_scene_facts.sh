@@ -17,6 +17,7 @@
 #   FACTS_SEQUENCES       build only the first N sequences (empty = all)
 #   FACTS_GROUPS          fact groups, comma separated (empty = all; a group's prerequisites are added by themselves).
 #                         A store without all groups must be completed later: run again with the groups empty.
+#   RUN_LOG_LEVEL         debug (default): the output of the build is in the log too, as DEBUG lines. info: without them
 #   FACTS_WORKERS         auto (default) or a number: processes that compute sequences in parallel
 . "$(dirname "$0")/_common.sh"
 use_workspace_python
