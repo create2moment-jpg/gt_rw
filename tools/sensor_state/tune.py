@@ -151,6 +151,26 @@ def needless(t: Trial, rows: Sequence[Row]) -> str:
     return ""
 
 
+def debug(n: Any, text: str) -> None:
+    """A line for "Debug" in Run Control: only there when its log level is on."""
+    if n.debug_lines:
+        n.say("DEBUG " + text)
+
+
+def settings_text(s: Any, t: Trial, recordings: int) -> str:
+    """What this trial asks the evaluator, by the names of the project where they have one."""
+    copy = next((x.split("=", 1)[1] for x in s.extra if x.startswith(OV.COPY_AHEAD + "=")), {"1": "true", "0": "false"}.get("1" if t.copy else s.copy_ahead, "as the config says"))
+    return (f"batch_size_val={t.batch} num_workers_val={t.workers} transfer_to_gpu={copy} evaluators={t.evaluators} recordings={recordings}"
+            f"{' (shared by the evaluators)' if t.evaluators > 1 else ''} data={'in memory' if t.cached else 'from the disk'}")
+
+
+def result_text(r: Row) -> str:
+    """The numbers of a trial in one line; ? = not measured."""
+    values = {"gpu_mb": r.gpu_mb or None, "startup_s": r.startup_s, "measured_s": r.measured_s, "rounds": r.rounds,
+              **{k: r.of(k) for k in ("gpu_pct", "cpu_cores", "main_cores", "machine_cores", "wait_pct", "disk_mb_s")}}
+    return " ".join(f"{k}={'?' if v is None else v}" for k, v in values.items())
+
+
 def run_trial(n: Any, t: Trial, hashes: list[str], limit_s: int, device: str, rounds: int = 0) -> Row:
     """One trial, from the start of the evaluator to its end by us. ``rounds``: count exactly so many (the trial with the data in memory: it must not read
     further than the one before it did)."""
@@ -408,6 +428,9 @@ def tune(n: Any, minutes: int) -> int:
     def left() -> float:
         return t0 + minutes * 60 - time.time()
 
+    debug(n, f"the same in every trial: config={s.config} checkpoint={Path(s.checkpoints[0][1]).name} split={s.split} cameras={s.cameras} extra overrides={' '.join(s.extra) or 'none'}")
+    for i, t in enumerate(todo, 1):
+        debug(n, f"can be tried, {i}: {settings_text(s, t, len(hashes))}")
     for i, t in enumerate(todo, 1):
         if OV.STOP.is_set():
             break
@@ -433,9 +456,12 @@ def tune(n: Any, minutes: int) -> int:
                 n.say("the files of the dataset could not be taken out of the memory: later trials may look faster than they are", warn=True)
             elif not rows:
                 n.say(f"the files of the split: {size / 1e9:.0f} GB")
+        debug(n, f"trial {i} settings: {settings_text(s, t, len(hashes))}{'' if t.cached or dropped else ' (or from the memory: it could not be emptied)'}")
         row = run_trial(n, t, hashes, int(max(1, min(TRIAL_LIMIT_S, left()))), disk.device, rows[-1].rounds if t.cached else 0)
         rows.append(row)
         n.say(f"trial {i}: " + (f"{row.rate:.1f} frames/s, took {PT.seconds(row.seconds)}" if row.rate else f"no rate: {row.note}"), warn=not row.rate and row.note != "stopped")
+        if row.rate:
+            debug(n, f"trial {i} measured: {result_text(row)}")
         if t.id == "now" and not row.rate:
             break  # nothing to compare the others with: no hour of waiting for that
     return finish(n, rows, skipped, answered, threads, disk, dropped, size)

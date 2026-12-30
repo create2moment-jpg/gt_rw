@@ -102,6 +102,8 @@ def test_a_whole_tuning(here: Path, monkeypatch: pytest.MonkeyPatch, capsys: pyt
     assert "Batch 24 fits: 900 MB of GPU memory at most." in text and "gives 10.0: faster. Not saved. A larger batch loses" in text
     assert NT.load(OV.Settings.config, str(here / "data"))[0] == NT.Tuning(time.strftime("%Y-%m-%d"), 6, 8)
     assert not list((here / "tmp").iterdir()), "the temporary folder is gone"
+    assert "DEBUG trial 1 settings: batch_size_val=8 num_workers_val=10 transfer_to_gpu=as the config says evaluators=1 recordings=40 data=from the disk" in said
+    assert "DEBUG trial 1 measured: gpu_mb=900 " in said and "DEBUG can be tried, 7: batch_size_val=24 num_workers_val=10" in said
 
 
 def test_what_does_not_fit_gives_the_next_smaller_one_its_turn(here: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -124,7 +126,7 @@ def test_two_evaluators_are_left_out_when_the_gpu_is_busy() -> None:
     assert not T.needless(two, [T.Row(now, rate=10.0, load={"gpu_pct": 30}), T.Row(again, rate=10.0)])
 
 
-def test_the_total_limit_leaves_out_the_less_important_trials(here: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_total_limit_leaves_out_the_less_important_trials(here: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     now = [time.time()]
     monkeypatch.setattr(T, "time", type("Clock", (), {"time": staticmethod(lambda: now[0]), "strftime": staticmethod(time.strftime)}))
     rate = {"now": 10.0, "memory": 10.0, "now_again": 10.0, "loaders_18": 14.0, "batch_24": 10.0}
@@ -136,12 +138,14 @@ def test_the_total_limit_leaves_out_the_less_important_trials(here: Path, monkey
 
     monkeypatch.setattr(T, "run_trial", trial)
     monkeypatch.setenv("NIGHT_TUNE_MINUTES", "40")
+    monkeypatch.setenv("RUN_LOG_LEVEL", "info")
     began = now[0]
     assert T.main() == 0 and now[0] - began <= 40 * 60
     doc = json.loads((here / "run" / "report" / "tuning.json").read_text(encoding="utf-8"))
     assert [r["trial"]["id"] for r in doc["rows"]] == list(rate) and doc["skipped"] == ["batch_1", "copy_ahead", "two"]
     assert doc["answered"] == {"loaders_14": "18 are faster than now", "loaders_6": "18 are faster than now", "batch_16": "batch 24 fits"}
     text = (here / "run" / "report" / "tuning.txt").read_text(encoding="utf-8")
+    assert "DEBUG" not in capsys.readouterr().out
     assert "Not tried, the time was not enough: batch 1 (10 loader processes), copy to the GPU ahead" in text and "SAVED: 18 loader processes" in text and "The disk is not the limit" in text
 
 
