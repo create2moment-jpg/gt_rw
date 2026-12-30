@@ -10,5 +10,6 @@ case " $* " in *" --port "*|*" --port="*) ;;   # an explicit --port wins over WO
   *) if [ -n "${WORKBENCH_PORT:-}" ]; then set -- "$@" --port "$WORKBENCH_PORT"; fi ;;
 esac
 HEARTBEAT_S=0   # a server runs until stopped; no heartbeat
+RUN_PROFILER=0  # a server that runs for days is not a run to measure
 echo "+ python -I -B backend/run_backend.py $*"
 logged "$GTVAL_PYTHON" -I -B backend/run_backend.py "$@"

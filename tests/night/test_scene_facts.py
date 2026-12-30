@@ -43,6 +43,16 @@ def built(tmp_path_factory):
     return tmp, run_facts(tmp, "build")
 
 
+def test_the_profiler_looks_at_the_build_and_its_workers(tmp_path, monkeypatch):
+    monkeypatch.setenv("RUN_DIR", str(tmp_path / "run"))
+    monkeypatch.setenv("RUN_PROFILER", "1")
+    r = run_facts(tmp_path, "build", "--workers", "2")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "facts: profile: Most time" in r.stdout and "report: report/facts/profile.txt" in r.stdout, r.stdout
+    doc = json.loads((tmp_path / "run" / "report" / "facts" / "profile.json").read_text(encoding="utf-8"))
+    assert doc["finished"] and doc["program"] == "python -m sensor_state" and any("sensor_state" in row["name"] for row in doc["workers_our_code"])
+
+
 def test_check_writes_nothing_and_says_the_plan(tmp_path):
     r = run_facts(tmp_path, "check")
     assert r.returncode == 0, r.stdout + r.stderr

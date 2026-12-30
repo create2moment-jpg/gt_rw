@@ -4,9 +4,26 @@
 post-processing on the CPU, or in the model forward, and which code should be looked at first?
 
 **Status:** 🟡 level L0 built and tested with fake stages (P0 / P1a, decision 0009 is still a proposal); the batch-size bench (P4, below) is built and fake-tested. Not yet run on the A6000
-(see "Open points"). L1 / L2 (hooks, modules, GPU, sampler) are not built.
+(see "Open points"). L1 / L2 (hooks, modules, GPU) are not built.
 
-## How to turn it on
+## One switch for every command
+Tick **Run time profiler** in the form of Run Control (short commands: under the advanced options), or set `RUN_PROFILER=1` in a terminal. Off by default; then nothing changes.
+The log says at the start which profiler is used. The report is in the run folder under `report/`; Run Control lists it above the log ("report (n files)").
+
+| Command | Profiler | Report | It answers |
+|---|---|---|---|
+| Evaluate a checkpoint, AEB overnight (each of its captures) | the capture's own (L0, rest of this page) | `report.html`, `report.md` | data, forward, CPU work or writing, per forward |
+| Overnight | the evaluator's own, first part of a start | `profile_<part>.txt` | stages and blocks of the model |
+| Scene facts, and the facts of an overnight run | `tools/profiling/sampler.py` in front of the build | `facts/profile.txt` | which function in the workers the time goes to |
+| every other Python command, and sensor exports | `tools/profiling/sampler.py` (and `sampler_watch.py`) | `profile.txt`, `profile.json` | which function of ours the time goes to, and what it waits for |
+
+- The first line of `profile.txt` is the answer, e.g. `Most time: reading files (os.read called from lidar.py:load_points), 62 % of 14 min`. It is written again every minute, so a stopped run has a report too.
+- **Worker processes** of multiprocessing (spawn) are looked into too, for example those of the dataset check: section WORKERS. The first line then names their largest work.
+- **Not looked into:** workers made with fork, and child processes that are programs of their own. A validation and a parallel sensor export start such programs: the report then says "waiting for a child process".
+- A profile that is set explicitly (`EVAL_PROFILE`, `--profile`, `GTDEBUG_PROFILE`, the setting perf.mode) wins for a capture. The batch-size bench has its own field.
+- No option: the workbench itself, update, lists, dry runs and the debug scripts.
+
+## How to turn on L0 alone
 One switch, **off by default**. The first of these that is set wins:
 1. the capture option `--profile off|L0` (`EVAL_PROFILE=L0` in `commands/25_eval_capture.sh`);
 2. the environment variable `GTDEBUG_PROFILE`;

@@ -34,6 +34,7 @@
 #   NIGHT_CAMERAS         cameras the as-built totals count (default fc1; "all" = every camera). The results use the sensor set of each
 #                         model instead: python -m sensor_state sets list / assign
 #   NIGHT_RUN_NAME        name of the run (default night). A second model: a new name, the same NIGHT_STORE
+#   RUN_PROFILER          1: also measure where the evaluator's time goes, in the first part of this start (features/profiling.md). 0 (default): off
 #   NIGHT_MODE            rehearse | night | check (the Run Control form; the flags above do the same)
 . "$(dirname "$0")/_common.sh"
 _model="${GTVAL_PYTHON:-}"   # the chosen Model Python ("" = none): the evaluator keeps it (_common.sh dropped an auto-picked one)
@@ -91,6 +92,10 @@ else
 fi
 export NIGHT_SS_PYTHON="$SS_PY" NIGHT_EVAL_PYTHON="$_evpy" NIGHT_EVAL_PYTHONPATH="$_pp" NIGHT_REFERENCE="$_ref"
 HEARTBEAT_S=0   # the driver prints its own status lines
+if [ "${RUN_PROFILER:-0}" = 1 ]; then   # the driver measures its evaluator itself
+  export RUN_PROFILER
+  PROFILER_OWN="the evaluator's own (stages and blocks of the model); report in the folder report/"
+fi
 start_run
 # what this run works on, for Run Control: a run started in a terminal has no saved options (RUN_FACTS_LINE of the command table reads these lines)
 case "$_flag" in "") _what=night ;; *) _what="${_flag#--}" ;; esac

@@ -10,7 +10,7 @@
 set -eu
 # every script gets its own run folder: never inherit one from the process that started it (e.g. the workbench run
 # by 60_workbench.sh starting a command from Run Control, or a terminal inside a run)
-unset RUN_DIR LOG BUNDLE_DIR EXPORT_RUN_ID 2>/dev/null || true
+unset RUN_DIR LOG BUNDLE_DIR EXPORT_RUN_ID PROFILER_OWN PROFILER_OUT 2>/dev/null || true
 # The same for a python that use_workspace_python picked by itself: the workbench hands its environment to the commands
 # of Run Control, and its own .venv (no torch) must not replace the model environment there. A python the user set stays.
 case " ${GTWB_LAUNCH_VARS:-} " in
@@ -89,6 +89,12 @@ run_validation() {
   set -- "$@" --no-defaults-file
   # W33: DataLoader workers for every capture of the validation (default 0); 0 vs 8 must give identical bundles
   if [ -n "${VAL_WORKERS:-}" ] && [ "$VAL_WORKERS" != "0" ]; then set -- "$@" --num-workers "$VAL_WORKERS"; fi
+  if [ "${RUN_PROFILER:-}" = 1 ]; then   # run_validation.sh picks the python, so it also puts the profiler in front
+    case " $* " in
+      *" --dry-run "*|*" --list "*) PROFILER_OWN="none, nothing is measured in a dry run or a list" ;;
+      *) PROFILER_OWN="$_SAMPLER_SAYS"; PROFILER_OUT="$RUN_DIR/report"; export PROFILER_OUT ;;
+    esac
+  fi
   echo "+ sh tools/validate/run_validation.sh $*" | tee -a "$LOG"
   logged sh "$WS/tools/validate/run_validation.sh" "$@"
 }
@@ -135,6 +141,61 @@ start_run() {
   echo "run folder: $RUN_DIR   (log: $LOG)"
 }
 
+# ---------------------------------------------------------------- run time profiler (features/profiling.md)
+# RUN_PROFILER=1: where does the time go? One switch for every command; logged() uses the profiler that fits the program:
+#   PROFILER_OWN="<which>" set by the script: the program measures itself (captures: level L0; 63_overnight.sh), nothing is added
+#   any other Python command: tools/profiling/sampler.py runs the same script or module and writes report/profile.txt
+_SAMPLER_SAYS="looks at the running program 50 times a second; report: report/profile.txt"
+
+# _python_program_at CMD ARGS...: the position of the script or of -m in a Python call, 0 = not a Python call (or python -c)
+_python_program_at() {
+  case "${1##*/}" in python|python[0-9]*|python.exe) ;; *) if [ "$1" != "${GTVAL_PYTHON:-}" ]; then echo 0; return; fi ;; esac
+  _at=2
+  shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -m) echo "$_at"; return ;;
+      -X|-W) if [ $# -lt 2 ]; then break; fi; _at=$((_at + 1)); shift ;;
+      -[XW]?*) ;;
+      -|-*[!IBEPOSbdqsuv]*) break ;;   # -c, standard input, an option not known here: left alone
+      -*) ;;
+      *) echo "$_at"; return ;;
+    esac
+    _at=$((_at + 1))
+    shift
+  done
+  echo 0
+}
+
+# A capture measures itself (L0) unless a profile was chosen (GTDEBUG_PROFILE, --profile). A sensor export (--no-model) cannot: sampler.
+_capture_profiler() {
+  PROFILER_OWN=""
+  if [ "${RUN_PROFILER:-}" != 1 ]; then return 0; fi
+  _mode="${GTDEBUG_PROFILE:-}"
+  _prev=""
+  for _a in "$@"; do
+    case "$_a" in
+      --no-model|--no_model) return 0 ;;
+      --profile=*) _mode="${_a#*=}" ;;
+    esac
+    if [ "$_prev" = --profile ]; then _mode="$_a"; fi
+    _prev="$_a"
+  done
+  if [ "$_mode" = off ]; then PROFILER_OWN="none, the profile of the capture is set to off (GTDEBUG_PROFILE or --profile)"; return 0; fi
+  if [ -z "$_mode" ]; then GTDEBUG_PROFILE=L0; export GTDEBUG_PROFILE; fi
+  PROFILER_OWN="the capture's own (stages of every forward); report: report/report.html"
+}
+
+# the profile of a capture lies in its bundle: a copy in the run folder is listed with the run's report files. Only one of this run.
+_keep_capture_profile() {
+  if [ "${RUN_PROFILER:-}" != 1 ] || [ ! -d "${BUNDLE_DIR:-}/profile" ]; then return 0; fi
+  for _f in report.md report.html; do
+    if [ -n "$(find "$BUNDLE_DIR/profile/$_f" -newer "$RUN_DIR/pid" 2>/dev/null)" ]; then
+      mkdir -p "$RUN_DIR/report" && cp "$BUNDLE_DIR/profile/$_f" "$RUN_DIR/report/$_f" || true
+    fi
+  done
+}
+
 # The heartbeat is a background job; a non-interactive sh starts those with Ctrl-C (SIGINT) ignored, so it is
 # stopped explicitly by logged() (normal end and the INT/TERM trap) and, as a safety net, stops by itself as
 # soon as its parent script is gone.
@@ -167,6 +228,7 @@ _logged_abort() {
   touch "$RUN_DIR/.done"
   _stop_heartbeat
   rm -f "$RUN_DIR/.rc"
+  _keep_capture_profile
   echo "$1" > "$RUN_DIR/exit_code"
   _msg="$(printf '%s %s: exit %s after %ss; run folder %s' "$(date +%H:%M:%S)" "$2" "$1" \
     "$(( $(date +%s) - _start ))" "$RUN_DIR")"
@@ -187,6 +249,25 @@ logged() {
     printf '%s process group %s   (to stop it from another terminal: sh commands/95_processes.sh stop %s)\n' \
       "$(date +%H:%M:%S)" "$_pg" "$_pg" | tee -a "$LOG"
   fi
+  if [ "${RUN_PROFILER:-}" = 1 ]; then
+    _which="${PROFILER_OWN:-}"
+    if [ -z "$_which" ]; then
+      _at="$(_python_program_at "$@")"
+      _which="none, this is not a Python program"
+      if [ "$_at" -gt 0 ]; then   # python FLAGS script ARGS -> python FLAGS sampler.py --out DIR -- script ARGS
+        _which="$_SAMPLER_SAYS"
+        _i=0
+        _n=$#
+        while [ "$_i" -lt "$_n" ]; do
+          _i=$((_i + 1))
+          if [ "$_i" = "$_at" ]; then set -- "$@" "$WS/tools/profiling/sampler.py" --out "$RUN_DIR/report" --; fi
+          set -- "$@" "$1"
+          shift
+        done
+      fi
+    fi
+    printf '%s run time profiler: %s\n' "$(date +%H:%M:%S)" "$_which" | tee -a "$LOG"
+  fi
   _start="$(date +%s)"
   _hb=""
   if [ "${HEARTBEAT_S:-30}" != "0" ]; then
@@ -201,7 +282,7 @@ logged() {
   _color=0
   # a detached command (tools/session/gtsession.py) writes to a file the terminal follows: GTWB_COLOR=1 keeps the colours
   if { [ -t 1 ] || [ "${GTWB_COLOR:-}" = 1 ]; } && [ -z "${NO_COLOR:-}" ]; then _color=1; fi
-  { "$@" 2>&1; echo $? > "$RUN_DIR/.rc"; } \
+  { _x=0; "$@" 2>&1 || _x=$?; echo "$_x" > "$RUN_DIR/.rc"; } \
     | while IFS= read -r _l || [ -n "$_l" ]; do
         _ts="$(date +%H:%M:%S)"
         printf '%s %s\n' "$_ts" "$_l" >> "$LOG"
@@ -225,6 +306,7 @@ logged() {
   _stop_heartbeat
   _rc="$(cat "$RUN_DIR/.rc" 2>/dev/null || echo 1)"
   rm -f "$RUN_DIR/.rc"
+  _keep_capture_profile
   echo "$_rc" > "$RUN_DIR/exit_code"
   printf '%s finished: exit %s after %ss; run folder %s\n' "$(date +%H:%M:%S)" "$_rc" \
     "$(( $(date +%s) - _start ))" "$RUN_DIR" | tee -a "$LOG"
@@ -310,6 +392,7 @@ capture() {
     echo "$BUNDLE_DIR" > "$RUN_DIR/bundle_path.txt"
     ln -sfn "$BUNDLE_DIR" "$RUN_DIR/bundle" 2>/dev/null || true
   fi
+  _capture_profiler "$@"
   # CAPTURE_PARALLEL=N (> 1) or auto: N captures at once, each on its own shard of the recordings, merged into
   # one bundle at the end (run_parallel, W33; auto = the config's eval batch_size_val within free VRAM / RAM)
   if [ "${CAPTURE_PARALLEL:-1}" = "auto" ] || [ "${CAPTURE_PARALLEL:-1}" -gt 1 ] 2>/dev/null; then

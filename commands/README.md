@@ -62,7 +62,7 @@ Every command creates `$COMMAND_RUNS_ROOT/<YYYYmmdd_HHMMSS>_<script>/`. The defa
 | `log.txt` | all output, each line timestamped |
 | `command.txt`, `env.txt` | the exact command; date, host, git commit, python, reference, config/split/checkpoint values |
 | `exit_code` | set when the command ends |
-| `report/` | the validation report (validator commands) |
+| `report/` | the validation report (validator commands); with `RUN_PROFILER=1` where the time went (`profile.txt`, or `report.html` of a capture) |
 | `bundle` | link to the exported run in `artifacts/runs/` (capture/export commands), plus `bundle_path.txt` |
 
 - `$COMMAND_RUNS_ROOT/latest` points to the newest run: `tail -f artifacts/command_runs/latest/log.txt`.

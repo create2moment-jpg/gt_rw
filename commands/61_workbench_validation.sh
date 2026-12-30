@@ -21,6 +21,7 @@ for m in "$DIR"/*/manifest.json; do
   [ -f "$m" ] && echo "  $(basename "$(dirname "$m")")"
 done
 HEARTBEAT_S=0
+RUN_PROFILER=0  # a server that runs for days is not a run to measure
 set -- --host 127.0.0.1 --runs-dir "$DIR" "$@"
 if [ -n "${WORKBENCH_PORT:-}" ]; then set -- "$@" --port "$WORKBENCH_PORT"; fi
 echo "+ python -I -B backend/run_backend.py $*"

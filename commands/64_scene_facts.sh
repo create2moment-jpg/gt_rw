@@ -18,6 +18,7 @@
 #   FACTS_GROUPS          fact groups, comma separated (empty = all; a group's prerequisites are added by themselves).
 #                         A store without all groups must be completed later: run again with the groups empty.
 #   RUN_LOG_LEVEL         debug (default): the output of the build is in the log too, as DEBUG lines. info: without them
+#   RUN_PROFILER          1: also measure where the time of the build goes (features/profiling.md). 0 (default): off
 #   FACTS_WORKERS         auto (default) or a number: processes that compute sequences in parallel
 . "$(dirname "$0")/_common.sh"
 use_workspace_python
@@ -33,6 +34,10 @@ case "$_mode" in check|try|build) ;; *) echo "$(basename "$0"): FACTS_MODE must 
 need FACTS_DATA
 need FACTS_STORE
 HEARTBEAT_S=0   # the driver prints its own progress lines
+if [ "${RUN_PROFILER:-0}" = 1 ]; then   # the build is a program of its own: the driver puts the profiler in front of it
+  export RUN_PROFILER
+  PROFILER_OWN="looks at the build of the facts and its workers 50 times a second; report: report/facts/profile.txt"
+fi
 start_run
 echo "+ python tools/sensor_state/scene_facts.py --mode $_mode" | tee -a "$LOG"
 logged "$GTVAL_PYTHON" -I -B "$WS/tools/sensor_state/scene_facts.py" --mode "$_mode" \

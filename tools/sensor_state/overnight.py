@@ -42,6 +42,7 @@ import run_folder as RF  # pyrefly: ignore[missing-import]
 
 WS = Path(__file__).resolve().parents[2]
 SS_SRC = WS / "modules" / "sensor_state" / "src"
+SAMPLER = WS / "tools" / "profiling" / "sampler.py"
 LOOMY_SRC = WS / "modules" / "sensor_state_loomy" / "src"
 # what the reader left out or changed, per sequence: the sequence is complete, so these are not failures
 NOTES = {"LABELS_LEFT_OUT": "some labels have no position or size and were left out", "LABEL_SIZE_RAISED": "some labels have a side of almost zero, which was set to the minimum",
@@ -334,8 +335,13 @@ class Night:
             args = [*args, "--base", self.s.base]
         res_file = self.work / f"ss_{name}.json"
         res_file.unlink(missing_ok=True)
-        cmd = [self.s.ss_python, "-B", "-m", "sensor_state", *args, "--result-file", str(res_file)]
-        rc, why = self.run_proc(cmd, self.work / "logs" / f"{name}.log", env=self.env_for_ss(), cwd=WS, timeout_s=timeout_s)
+        cmd = ["-m", "sensor_state", *args, "--result-file", str(res_file)]
+        profile = facts_profile() if name == "build" else None
+        if profile:
+            cmd = [str(SAMPLER), "--out", str(profile), "--", *cmd]
+        rc, why = self.run_proc([self.s.ss_python, "-B", *cmd], self.work / "logs" / f"{name}.log", env=self.env_for_ss(), cwd=WS, timeout_s=timeout_s)
+        if profile and (said := RF.read_json(profile / "profile.json").get("sentence")):
+            self.say(f"facts: profile: {said}; report: report/{profile.name}/profile.txt")
         doc = None
         if res_file.is_file():
             try:
@@ -353,6 +359,16 @@ class Night:
         rc, reason, limit = self.ended.get(name, (1, "", 0))
         log = self.work / "logs" / f"{name}.log"
         return f"{said[:500]} (exit {rc})" if said and not reason else f"{FL.explain(log, rc, reason, limit).text}; log: {log}"
+
+
+def facts_profile() -> Path | None:
+    """The folder for the profile of the facts build (tools/profiling/sampler.py), with the reports of the run in Run Control; None = not asked for."""
+    folder = _env("RUN_DIR")
+    if not folder or _env("RUN_PROFILER", "0") not in ("1", "yes", "on"):
+        return None
+    out = Path(folder) / "report" / "facts"
+    (out / "profile.json").unlink(missing_ok=True)  # of a first try
+    return out
 
 
 def utf8_output() -> None:

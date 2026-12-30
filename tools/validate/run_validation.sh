@@ -46,4 +46,9 @@ if [ -z "$PY" ]; then
 fi
 export PYTHONDONTWRITEBYTECODE=1
 echo "validator python: $(command -v "$PY" || echo "$PY")   workspace: $WS"
+if [ -n "${PROFILER_OUT:-}" ]; then   # RUN_PROFILER=1 (commands/_common.sh): the profile goes into this folder
+  _out="$PROFILER_OUT"
+  unset PROFILER_OUT
+  exec "$PY" -B tools/profiling/sampler.py --out "$_out" -- tools/validate/validate_gpu.py "$@"
+fi
 exec "$PY" -B tools/validate/validate_gpu.py "$@"
