@@ -15,6 +15,7 @@ from sensor_state_loomy.paths import is_dir, is_file, listdir, resolve_link
 
 TABLE_RE = re.compile(r"^(recording|sample|stream)_([A-Za-z0-9]+)_([0-9a-f]{64})$")
 _EXT = {"PointCloudData": "pcd", "JsonData": "json"}
+_FILE_COLUMN = {"AdaImage": "image", "AdaLidar": "point_cloud", "AdaRadar": "point_cloud", "AdaDYO": "annotation"}  # start of the sample type -> column with the file
 
 
 class CatalogError(ValueError):
@@ -82,6 +83,7 @@ class Catalog:
                 self._tables[(m.group(1), m.group(2), m.group(3))] = dataset_dir / name
         self._rows: dict[Path, list[dict[str, Any]]] = {}
         self._times: dict[tuple[str, str], dict[str, np.ndarray]] = {}
+        self._digests: dict[tuple[str, str], dict[str, list[str]]] = {}
         self._samples: dict[tuple[str, str], dict[str, list[dict[str, Any]]]] = {}
 
     def fingerprint(self) -> str:
@@ -139,6 +141,23 @@ class Catalog:
                 groups.setdefault(r["processor_hash"], []).append(int(r["timestamp"]))
             self._times[tkey] = {h: np.sort(np.array(t, dtype=np.int64)) for h, t in groups.items()}
         return self._times[tkey].get(stream["processor_hash"], np.array([], dtype=np.int64))
+
+    def sample_digests(self, stream: dict[str, Any]) -> list[str]:
+        """Names (without extension) of the files of a stream; [] = its samples have no file of their own. Reads and keeps only the names."""
+        tkey = (stream["sample_type"], stream["sample_schema_hash"])
+        column = next((c for start, c in _FILE_COLUMN.items() if tkey[0].startswith(start)), "")
+        if not column:
+            return []
+        if tkey not in self._digests:
+            path = self._tables.get(("sample", *tkey))
+            if path is None:
+                raise CatalogError(f"table sample_{tkey[0]} not found")
+            groups: dict[str, list[str]] = {}
+            for r in delta.read_rows(path, ["processor_hash", column]):
+                if r[column]:
+                    groups.setdefault(r["processor_hash"], []).append(str(r[column]["digest"]))
+            self._digests[tkey] = groups
+        return self._digests[tkey].get(stream["processor_hash"], [])
 
     @staticmethod
     def _find_dataset(split_root: Path, split: str, name: str, version: int) -> Path | None:
