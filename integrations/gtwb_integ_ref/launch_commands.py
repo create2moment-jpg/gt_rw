@@ -6,11 +6,13 @@ The mechanism that checks and starts them (gates, process runner, form memory) s
 
 Contract read by the launcher: ``CATALOG``, ``BY_ID``, ``FIXED_SOURCE``, ``SOURCE_NAMES``, ``VALIDATION_CAPTURES``,
 ``CAPTURE_PREFERENCE``, ``DATA_SOURCE_SCRIPT``, ``DATA_SOURCE_TAG``, ``PARAM_SETTINGS``, ``VALUE_CHECKS`` (kind ->
-check of a value: raises ``ValueError``, returns the cleaned text) and ``RUN_FACTS``, ``RUN_FACTS_LINE``, ``written_store`` (optional).
+check of a value: raises ``ValueError``, returns the cleaned text) and ``RUN_FACTS``, ``RUN_FACTS_LINE``, ``written_store``, ``results_folder`` (optional).
 """
 from __future__ import annotations
 
+import importlib.util
 import re
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -473,11 +475,15 @@ CATALOG: tuple[Command, ...] = (
                    labels=("Rehearse (a few recordings, own folders)", "Night (all recordings)", "Only the checks and the estimate")),
              Param("NIGHT_DATA", "Dataset folder", "dir", "", required=True, role="data_root",
                    help="the local Loomy folder (read only)"),
-             Param("NIGHT_STORE", "Results store folder", "path", "", required=True, browse="dirs", role="store",
-                   help="with 'Sensor state, read-only': a folder of its own for this model, its last part is the name of the model; delete the folder to delete the model. "
-                        "Without: new, or the store of your scene facts: they are found and not computed again (same data, split, name and version). The tables are in its export folder; the rehearsal uses <folder>_rehearsal"),
+             Param("NIGHT_STORE", "Results folder", "path", "", required=True, browse="dirs", role="store",
+                   help="Every run makes a folder in it, named by date and time; delete that folder to delete the run. The scene facts are computed once, in its folder scene_facts, "
+                        "and shared by all runs. Is it the store of your scene facts: they are used, and the runs go to <folder>_results. The rehearsal uses <folder>_rehearsal"),
+             Param("NIGHT_RUNS", "Earlier runs", "choice", "resume", role="runs", choices=("resume", "new"),
+                   labels=("Go on with a stopped run of the same settings", "Start from the beginning"),
+                   help="Go on: the newest run that was not finished, when model, data and options are the same; else a new folder. From the beginning: always a new folder, everything is evaluated "
+                        "again. The scene facts stay in both cases"),
              Param("NIGHT_BASE", "Sensor state, read-only", "dir", "",
-                   help="the store of a finished 'Build scene facts'. It is only read, and the results of this model go into their own folder. Empty = facts and results share one store"),
+                   help="the store of a finished 'Build scene facts'. It is only read. Empty = the facts belong to the results folder and are computed there when they are missing"),
              Param("NIGHT_CONFIG", "Config", "config", CONFIGS[0], choices=CONFIGS, role="config"),
              Param("NIGHT_SPLIT", "Split", "split", "TEST", choices=SPLITS, role="split"),
              Param("NIGHT_CHECKPOINT", "Checkpoint", "file", "", role="checkpoint",
@@ -714,7 +720,7 @@ BY_ID = {c.id: c for c in CATALOG}
 RUN_FACTS = {"scene_facts": {"mode": "FACTS_MODE", "store": "FACTS_STORE", "data": "FACTS_DATA", "split": "FACTS_SPLIT",
                              "sequences": "FACTS_SEQUENCES", "name": "FACTS_DATASET_NAME", "version": "FACTS_DATASET_VERSION", "labels": "FACTS_LABELS"},
              "overnight": {"mode": "NIGHT_MODE", "store": "NIGHT_STORE", "data": "NIGHT_DATA", "split": "NIGHT_SPLIT",
-                           "name": "NIGHT_DATASET_NAME", "version": "NIGHT_DATASET_VERSION", "labels": "NIGHT_LABELS", "run": "NIGHT_RUN_NAME", "base": "NIGHT_BASE"},
+                           "name": "NIGHT_DATASET_NAME", "version": "NIGHT_DATASET_VERSION", "labels": "NIGHT_LABELS", "run": "NIGHT_RUN_NAME", "base": "NIGHT_BASE", "runs": "NIGHT_RUNS"},
              "take_run": {"mode": "TAKE_MODE", "from": "TAKE_FROM", "store": "TAKE_STORE", "run": "TAKE_RUN", "base": "TAKE_BASE"}}
 # the same names from command.txt of a run started in a terminal: the command line of 64_scene_facts.sh (in its order), and the
 # "# NIGHT_..." lines 63_overnight.sh writes there (its settings are environment variables, not arguments)
@@ -722,9 +728,26 @@ RUN_FACTS_LINE = {
     "scene_facts": re.compile(
         r"scene_facts\.py --mode (?P<mode>check|try|build) --data (?P<data>.+?) --store (?P<store>.+?) --split (?P<split>\S+) "
         r"--dataset-name (?P<name>.*?) --dataset-version (?P<version>.*?) (?:--labels (?P<labels>\S+) )?--sequences (?P<sequences>.*?) ?--groups "),
-    "overnight": re.compile("".join(rf"(?:^# {n}=(?P<{g}>.*)\n)?" if g in ("labels", "base") else rf"^# {n}=(?P<{g}>.*)\n" for g, n in RUN_FACTS["overnight"].items()), re.M),
+    "overnight": re.compile("".join(rf"(?:^# {n}=(?P<{g}>.*)\n)?" if g in ("labels", "base", "runs") else rf"^# {n}=(?P<{g}>.*)\n" for g, n in RUN_FACTS["overnight"].items()), re.M),
     "take_run": re.compile(r"take_run\.py --mode (?P<mode>take|match) --run (?P<run>\S+) --store (?P<store>.+?) --base (?P<base>.+?) --from (?P<from>.*?) ?--python "),
 }
+
+
+def results_folder(command: str, env: dict[str, str]) -> dict[str, str]:
+    """Which folder a run with these options would write to, in words ({} = nothing to say): the forecast of tools/sensor_state/run_folder.py."""
+    if command != "overnight":
+        return {}
+    path = Path(__file__).resolve().parents[2] / "tools" / "sensor_state" / "run_folder.py"
+    name = "gtwb_run_folder"
+    mod = sys.modules.get(name)
+    if mod is None:
+        spec = importlib.util.spec_from_file_location(name, path)
+        if spec is None or spec.loader is None or not path.is_file():
+            return {}
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[name] = mod
+        spec.loader.exec_module(mod)
+    return mod.forecast(env)
 
 
 def written_store(command: str, facts: dict[str, str]) -> str:
@@ -734,6 +757,9 @@ def written_store(command: str, facts: dict[str, str]) -> str:
     if not store or command not in RUN_FACTS or mode == "status" or (command == "scene_facts" and mode not in ("try", "build")):
         return ""
     if command == "scene_facts":
+        bare = store.rstrip("/\\")
+        if mode == "build" and re.search(r"[/\\]scene_facts$", bare):   # the shared facts of a results folder: a night on that folder may write them too
+            return bare[:-len("/scene_facts")] or "/"
         return store + ("_rehearsal" if mode == "try" else "")
     if command == "take_run":
         return store.rstrip("/\\") or "/"

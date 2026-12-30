@@ -116,7 +116,7 @@ export function runRows(cmd, v) {
       const line = p.role === 'config' ? config : p.role === 'mode' ? mode : checkpoint;
       if (!line.params.length) line.label = p.label;
       line.params.push(p);
-    } else if (p.role === 'store') store.params.push(p);
+    } else if (p.role === 'store' || p.role === 'runs') store.params.push(p);
     else if (DATA_ROLES.has(p.role)) data.params.push(p);
     else if (plain && (p.kind === 'sequences' || (p.kind === 'int' && /_(FRAMES|SEQUENCES)$/.test(p.name)))) amount.params.push(p);
     else if (plain && p.kind !== 'bool' && isMainField(p)) own.push({ key: `p:${p.name}`, label: p.label, params: [p] });
@@ -192,7 +192,11 @@ export function rowText(cmd, row, v, warns = {}) {
     text = few ? 'a few sequences' : seq.length === 1 && ps.length <= 2 ? amountText(val(seq[0]), frames ? val(frames) : undefined) : foldSummary(cmd, ps, v, { all: true, max: 3 });
     title = every();
   } else if (row.key === 'options') { text = foldSummary(cmd, ps, v, { max: 3 }) || 'Defaults'; title = foldSummary(cmd, ps, v, { max: 99 }); }
-  else { text = ownText(first, x); title = x; }
+  else {
+    const runs = ps.find((p) => p.role === 'runs');   // said only when it is not the usual one
+    text = [ownText(first, x), runs && val(runs) && val(runs) !== runs.default ? ownText(runs, val(runs)) : ''].filter(Boolean).join(' · ');
+    title = x;
+  }
   return { text, title, warn };
 }
 

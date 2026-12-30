@@ -29,11 +29,11 @@ export function problemBox(ctx, problem, reload) {
     problem.action === 'folder' ? button('Check its folder', () => openPaths(ctx)) : null, button('Try again', reload));
 }
 
-/** The form of "a model over the whole dataset" with the folders of the facts that are shown. @param {AppContext} ctx @param {any} settings @param {any} facts @param {any[]} rows the runs table: a results folder in use is not proposed */
-function runModel(ctx, settings, facts, rows) {
+/** The form of "a model over the whole dataset" with the folders of the facts that are shown. @param {AppContext} ctx @param {any} settings @param {any} facts */
+function runModel(ctx, settings, facts) {
   /** @type {Record<string, string>} */ const values = {};
   const put = (/** @type {string} */ k, /** @type {string | undefined} */ v) => { if (v) values[k] = v; };
-  if (settings.store_folder) Object.assign(values, modelFolders(settings.store_folder, '', rows));
+  if (settings.store_folder) Object.assign(values, modelFolders(settings.store_folder));
   put('NIGHT_DATA', settings.dataset_folder);
   put('NIGHT_SPLIT', formSplit(settings.split || ''));
   put('NIGHT_DATASET_NAME', facts && facts.dataset_name);
@@ -59,7 +59,7 @@ export function drawStore(host, o) {
     page.append(h('section', { class: 'ov-card' }, h('p', { class: 'ov-lead' }, factsLine(catalogue)),
       facts.complete === false ? h('p', { class: 'ov-warn' }, 'Not complete: some sequences were left out') : null,
       h('p', null, all.length ? 'No model is ready to show yet.' : 'No model has been evaluated on them yet.'),
-      h('div', { class: 'ov-actions' }, button('Run a model over the dataset', () => runModel(ctx, settings, facts, input.rows || []), true),
+      h('div', { class: 'ov-actions' }, button('Run a model over the dataset', () => runModel(ctx, settings, facts), true),
         button('Look at the scenes', () => { showRecording(ctx); }), button('Add results from a folder', () => ctx.navigate('storage')))), ...late());
     return { unmount() {} };
   }

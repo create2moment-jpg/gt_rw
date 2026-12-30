@@ -728,6 +728,7 @@ export function mount(root, ctx) {
     paintMissing();
     training.sync();
     paintStart();
+    paintFolder();
     formHost.querySelectorAll('.lc-foldbox').forEach((el) => /** @type {any} */ (el)._sync(v));
     paintRecentOn();
   };
@@ -956,6 +957,29 @@ export function mount(root, ctx) {
 
   const previewHost = h('div', { class: 'lc-preview' });
 
+  // which folder this start would use (commands with a "runs" field: every run has a folder of its own)
+  const folderHost = h('div', { class: 'lc-folder', role: 'status', hidden: true });
+  /** @type {ReturnType<typeof setTimeout> | null} */ let folderTimer = null;
+  let folderSeq = 0, folderKey = '';
+  /** Asked again a moment after the last change; ``force``: a run began or ended, the folders are others now. @param {boolean} [force] */
+  const paintFolder = (force = false) => {
+    const c = selected(), v = c ? ts.values[c.id] || {} : {};
+    const key = c && cat && cat.can_launch && c.params.some((p) => /** @type {any} */ (p).role === 'runs') && v[(roleOf('store') || {}).name] ? JSON.stringify([c.id, v]) : '';
+    if (key === folderKey && !force) return;
+    folderKey = key;
+    const seq = ++folderSeq;
+    if (folderTimer) clearTimeout(folderTimer);
+    if (!key || !c) { folderHost.hidden = true; return; }
+    folderTimer = setTimeout(async () => {
+      /** @type {any} */ let got;
+      try { got = await api.resultsFolder(c.id, v); } catch { got = null; }   // a value that is not valid yet: Start says what is wrong
+      if (disposed || seq !== folderSeq) return;
+      folderHost.hidden = !(got && got.text);
+      folderHost.textContent = (got && got.text) || '';
+      folderHost.classList.toggle('lc-warn', !!got && got.kind === 'problem');
+    }, 400);
+  };
+
   const gpuHost = h('div', { class: 'lc-gpu' });
   /**
    * Above Start: what runs now, with Stop. "GPU busy" when the chosen command needs it; another run only while the log shows something else.
@@ -969,6 +993,7 @@ export function mount(root, ctx) {
     const sig = show.map((r) => [r.name, r.status, r.title, r === busy, r.name === ts.run].join()).join(';');
     if (gpuHost.dataset.sig === sig) return;
     gpuHost.dataset.sig = sig;
+    paintFolder(true);
     clear(gpuHost);
     for (const r of show) {
       put(gpuHost, h('div', { class: `lc-live ${r === busy ? 'lc-warn' : ''}` },
@@ -1038,7 +1063,7 @@ export function mount(root, ctx) {
       cat.can_launch ? null : h('div', { class: 'lc-off-note' }, `Starting is switched off here: ${cat.reason}`),
       previewHost,
       c.given && c.given.length ? h('div', { class: 'lc-given dim' }, `Also given from Settings: ${c.given.join(', ')}`) : null,
-      h('div', { class: 'lc-row lc-startbar' }, startBtn,
+      h('div', { class: 'lc-row lc-startbar' }, folderHost, startBtn,
         h('button', { id: `lc-${c.id}-reset`, type: 'button', class: 'lc-more', title: 'back to the defaults (Settings / env.local.sh / built in), not the last run\'s values', onclick: () => { ts.values[c.id] = defaultValues(c); ts.touched[c.id] = true; delete ts.recentNote[c.id]; renderForm(); } }, 'Reset'),
         h('button', { type: 'button', class: 'lc-more', title: 'the same run as a terminal command (also checks the options)', onclick: () => preview(c, v) }, 'Terminal command')));
     paintGpu();
@@ -1485,7 +1510,7 @@ export function mount(root, ctx) {
 
   // ------------------------------------------------------------------ the next step after "Build scene facts" and after a night
   const steps = createNextSteps(ctx, { canStart: () => ({ ok: !!(cat && cat.can_launch), why: cat ? cat.reason : '' }), build: (r) => buildFacts(r),
-    addModel: (r, use) => addModel(r, use), night: (r, mode) => startNight(r, mode), showLine: (text) => showLogLine(text),
+    addModel: (r, use) => addModel(r, use), night: (r, mode, goOn) => startNight(r, mode, goOn), showLine: (text) => showLogLine(text),
     logText: async (name) => (await api.log(name, -1)).text || '' });
 
   /** Show a command's form with these values; nothing is started. @param {string} id @param {(c: LCommand) => Record<string, string>} values @returns {LCommand | null} */
@@ -1507,7 +1532,7 @@ export function mount(root, ctx) {
   const addModel = (r, use) => {
     /** @type {string[]} */ let missing = [];
     const c = fillForm(NIGHT_COMMAND, (cmd) => {
-      const m = modelValues(initialValues(cmd, ts.values[cmd.id]), r.facts, use, allRows());
+      const m = modelValues(initialValues(cmd, ts.values[cmd.id]), r.facts, use);
       missing = m.missing;
       return m.values;
     });
@@ -1519,11 +1544,11 @@ export function mount(root, ctx) {
   };
 
   /** The command of that run (the night, or taking a run over) once more, in this mode, through the form's own Start (its checks and questions). @param {any} r @param {string} mode */
-  const startNight = async (r, mode) => {
+  const startNight = async (r, mode, goOn = false) => {
     /** @type {any} */ let got;
     try { got = await api.runValues(r.name); } catch (err) { toast(/** @type {any} */ (err).message || String(err), 'error'); return; }
     const take = r.command === TAKE_COMMAND;
-    const c = fillForm(take ? TAKE_COMMAND : NIGHT_COMMAND, (cmd) => valuesOfRun(defaultValues(cmd), got.values, { [take ? 'TAKE_MODE' : 'NIGHT_MODE']: mode }));
+    const c = fillForm(take ? TAKE_COMMAND : NIGHT_COMMAND, (cmd) => valuesOfRun(defaultValues(cmd), got.values, { [take ? 'TAKE_MODE' : 'NIGHT_MODE']: mode, ...(goOn && !take ? { NIGHT_RUNS: 'resume' } : {}) }));
     if (!c) return;
     const asked = JSON.stringify(ts.values[c.id]), why = await training.ready();   // after a reload nothing is known about its training run yet
     if (disposed) return;
@@ -1648,6 +1673,7 @@ export function mount(root, ctx) {
       browseClose();
       noFullText();
       if (srcTimer) clearTimeout(srcTimer);
+      if (folderTimer) clearTimeout(folderTimer);
       if (runsTimer) clearTimeout(runsTimer);
       if (logTimer) clearTimeout(logTimer);
       if (logCtl) logCtl.abort();

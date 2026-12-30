@@ -150,7 +150,7 @@ RECENT_MAX = M.RECENT_MAX
 # Recent setups (owner request 2026-12-06: "store recent config / checkpoints / database path (local / azure) .. to load
 # the last one"): a setup is the combination of these roles of a command's parameters, recorded at every Start.
 SETUP_ROLES = ("config", "checkpoint", "source", "split", "data_root", "split_sha", "scene_file")
-CARD_ROLES = ("mode", "store", "training_run")   # roles that are not part of a setup: "What to do", the results store and the training run of the run card
+CARD_ROLES = ("mode", "store", "runs", "training_run")   # roles that are not part of a setup: "What to do", the results store, what happens to earlier runs in it, and the training run
 
 
 
@@ -817,6 +817,12 @@ class Launcher:
         c, argv, env = self.build(command_id, values)
         return {"command": c.id, "terminal": shell_line(c.script, argv, {**self._extra_env(c, env), **env})}
 
+    def results_folder(self, command_id: str, values: dict) -> dict[str, str]:
+        """Which folder a run with these options would write to, in words (``results_folder`` of the command table); {} = nothing to say."""
+        c, _argv, env = self.build(command_id, values)
+        ask = getattr(commands_data(), "results_folder", None)
+        return ask(c.id, env) if ask is not None else {}
+
     def _extra_env(self, c: Command, env: dict[str, str]) -> dict[str, str]:
         """The own variables that are no field of this form. The launch record keeps their names (``extra``), not values."""
         bools = {p.name for x in commands_data().CATALOG for p in x.params if p.kind == "bool"}
@@ -1002,7 +1008,7 @@ class Launcher:
         row["rerun"] = bool(rec and row["command"] in commands_data().BY_ID)
         facts = self._run_facts(row["command"], rec) or self._line_facts(row["command"], d)
         if facts is not None:
-            row["facts"] = facts
+            row["facts"] = {**facts, **self._own_folder(d)}
         rep = os.path.join(d, "report")
         files = []
         if os.path.isdir(rep):
@@ -1070,6 +1076,16 @@ class Launcher:
         if not names or not isinstance(params, dict):
             return None
         return {k: str(params.get(p) or "") for k, p in names.items()}
+
+    @staticmethod
+    def _own_folder(d: str) -> dict[str, str]:
+        """Where the run itself says it writes (``results_folder.json`` in its run folder: a folder below the chosen one); {} when it says nothing."""
+        try:
+            doc = json.loads(_read_head(os.path.join(d, "results_folder.json")) or "{}")
+        except ValueError:   # being written just now, or damaged
+            return {}
+        store, base = (doc.get("store"), doc.get("base")) if isinstance(doc, dict) else (None, None)
+        return {"folder": store, "folder_base": base if isinstance(base, str) else ""} if isinstance(store, str) and store else {}
 
     @staticmethod
     def _line_facts(command: str | None, d: str) -> dict[str, str] | None:

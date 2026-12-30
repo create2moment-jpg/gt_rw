@@ -46,7 +46,7 @@ export async function register(base) {
   });
 
   describe('overview.run a model', () => {
-    it('a results folder that a run used is not proposed again', async () => {
+    it('the results go beside the facts, every run into a folder of its own', async () => {
       const { drawStore } = await import(base + 'js/tabs/overview_store.js');
       const proposed = (/** @type {any[]} */ rows) => {
         const host = document.createElement('div'), states = /** @type {any} */ ({});
@@ -54,9 +54,10 @@ export async function register(base) {
         const i = input({ rows });
         drawStore(host, { ctx, view: O.overviewState(i), input: i, choose: () => {}, reload: () => {} });
         /** @type {HTMLButtonElement} */ ([...host.querySelectorAll('button')].find((b) => b.textContent === 'Run a model over the dataset')).click();
-        return states.launcher.values.overnight.NIGHT_STORE;
+        const v = states.launcher.values.overnight;
+        return `${v.NIGHT_BASE}|${v.NIGHT_STORE}|${v.NIGHT_RUNS}`;
       };
-      expect([proposed([]), proposed([{ facts: { store: '/s_results/model_1' } }])]).toEqual(['/s_results/model_1', '/s_results/model_2']);
+      expect(proposed([])).toBe('/s|/s_results|resume');
     });
   });
 

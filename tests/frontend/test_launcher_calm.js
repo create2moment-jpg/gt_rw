@@ -100,6 +100,10 @@ export async function register(base) {
       expect(says(c, 'amount', { FACTS_SEQUENCES: '7' }).text).toBe('7 sequences');
       const n = cmd('overnight', { params: [P({ name: 'C', label: 'Config', kind: 'config', role: 'config' }), ...c.params] });
       expect(keys(C.runRows(n, vals(n)))).toBe('mode,config,data,store,amount,options');
+      // what happens to earlier runs belongs to the results store; the closed line says it only when it is not the usual one
+      const r = cmd('overnight', { params: [...n.params, P({ name: 'NIGHT_RUNS', label: 'Earlier runs', kind: 'choice', role: 'runs', choices: ['resume', 'new'], labels: ['Go on', 'Start from the beginning'], default: 'resume' })] });
+      expect(rowOf(r, vals(r), 'store').params.map((/** @type {any} */ p) => p.name).join()).toBe('FACTS_STORE,NIGHT_RUNS');
+      expect(['resume', 'new'].map((NIGHT_RUNS) => says(r, 'store', { ...v, NIGHT_RUNS }).text).join('|')).toBe('store|store · Start from the beginning');
     });
     it('config, checkpoint, data, amount, options in this order', () => {
       expect(keys(C.runRows(EVAL, vals(EVAL)))).toBe('config,checkpoint,data,amount,options');

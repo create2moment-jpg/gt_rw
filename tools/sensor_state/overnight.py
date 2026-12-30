@@ -24,15 +24,17 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I leaves the folder of the script out
 import eval_range  # pyrefly: ignore[missing-import]
+import run_folder as RF  # pyrefly: ignore[missing-import]
 
 WS = Path(__file__).resolve().parents[2]
 SS_SRC = WS / "modules" / "sensor_state" / "src"
@@ -71,6 +73,8 @@ class Settings:
     batch: int = 8
     workers: str = "auto"
     run_name: str = "night"
+    runs: str = ""  # one folder per run (run_folder.py): resume | new; "" = NIGHT_STORE is the folder itself
+    dated: bool = False  # ``store`` is such a folder, chosen by ``own_folder``
     parallel: bool = False
     chunk_timeout_s: int = 7200
     progress_s: int = 60  # seconds between the progress lines while the facts are built
@@ -131,6 +135,9 @@ def settings_from_env(rehearse: bool) -> Settings:
     s.batch = _int("NIGHT_BATCH", s.batch)
     s.workers = _env("NIGHT_WORKERS", "auto") or "auto"
     s.run_name = _env("NIGHT_RUN_NAME", s.run_name)
+    s.runs = _env("NIGHT_RUNS")
+    if s.runs not in ("", "resume", "new"):
+        raise SystemExit("NIGHT_RUNS must be resume, new or empty")
     s.parallel = _env("NIGHT_PARALLEL", "0") in ("1", "yes", "on")
     s.chunk_timeout_s = _int("NIGHT_CHUNK_TIMEOUT_S", s.chunk_timeout_s)
     s.progress_s = max(1, _int("NIGHT_PROGRESS_S", s.progress_s))
@@ -224,6 +231,10 @@ class Night:
         self.frame_times: dict[str, list[int]] | None = None
         self.facts_thread: threading.Thread | None = None  # builds the scene facts beside the GPU (NIGHT_PARALLEL)
         self.facts_note = ""  # what the summary says about the scene facts of NIGHT_BASE
+        self.temporary = False  # the work folder is removed at the end of the checks
+        self.checked: tuple[list[str], list[str]] | None = None  # result of ``run_check``, when ``own_folder`` did it
+        self.version = ""  # the version of the scene facts to use, when it is known already
+        self.shas: dict[str, str] = {}
         self.same_name = ""  # another checkpoint with the same training run id and file name has results
 
     # -- output
@@ -989,6 +1000,8 @@ def run_check(n: Night) -> tuple[list[str], list[str]]:
     if not ok:
         bad.append("no GPU visible to the model python" if "torch" in text and "False" in text else text)
     for label, path in (("store", s.store), ("work folder", s.work)):
+        if n.temporary and path == s.work:
+            continue
         n.say(f"check free disk at the {label}: {free_gb(path):.0f} GB")
     check_range(n)
     hashes: list[str] = []
@@ -1609,6 +1622,14 @@ def late_text(rec: dict[str, Any]) -> str:
     return f"the evaluator failed (exit {rec['exit']}) after all predictions were written, probably in the project's own metrics; the predictions are used"
 
 
+def signature(s: Settings, hashes: list[str], shas: dict[str, str]) -> dict[str, Any]:
+    """The settings a run must keep when it goes on."""
+    return {"data": s.data, "config": s.config, "hashes": hashlib.sha256("\n".join(hashes).encode()).hexdigest(), "batch": s.batch, "cameras": s.cameras,
+            "chunk": s.chunk, "split": s.split, "version": s.dataset_version, "ckpts": [[name, shas[name]] for name, _path in s.checkpoints],
+            **({} if s.labels == "auto" else {"labels": s.labels}),  # only when chosen: a night started before this setting goes on
+            **({"asked": asked_key(s), "environment": s.environment, "input": s.input_folder, "max_boxes": s.max_boxes} if s.runs else {})}
+
+
 def write_summary(n: Night, extra: dict[str, Any], ended: bool = True) -> None:
     """``ended`` False: a stopped run, what has no result yet did not fail."""
     st = n.state
@@ -1654,10 +1675,11 @@ def write_summary(n: Night, extra: dict[str, Any], ended: bool = True) -> None:
 # ------------------------------------------------------------------------------------------------ the night
 def main_run(n: Night, args: argparse.Namespace) -> int:
     s = n.s
-    n.say(f"workbench version {version_text()}")
-    problems, hashes = run_check(n)
-    version, todo = "", hashes[:max(2, s.batch)] if s.rehearse else hashes
-    if s.base and hashes and not problems:
+    if n.checked is None:
+        n.say(f"workbench version {version_text()}")
+    problems, hashes = n.checked or run_check(n)
+    version, todo = n.version, hashes[:max(2, s.batch)] if s.rehearse else hashes
+    if s.base and hashes and not problems and not version:
         groups, why = night_groups(n, hashes)
         if not why:
             version, why, n.facts_note = pick_version(s, todo, groups)
@@ -1670,7 +1692,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
         for p in problems:
             n.say("CHECK FAILED: " + p, warn=True)
         return 2
-    shas = {name: sha256_file(path) for name, path in s.checkpoints} if s.training_run or not args.check else {}
+    shas = n.shas or ({name: sha256_file(path) for name, path in s.checkpoints} if s.training_run or not args.check else {})
     n.same_name = same_name_text(s, shas)
     if n.same_name:
         n.say("note: " + n.same_name)
@@ -1681,9 +1703,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
         return 0
     hashes = todo
     n.load()
-    sig = {"data": s.data, "config": s.config, "hashes": hashlib.sha256("\n".join(hashes).encode()).hexdigest(), "batch": s.batch, "cameras": s.cameras,
-           "chunk": s.chunk, "split": s.split, "version": s.dataset_version, "ckpts": [[name, shas[name]] for name, _path in s.checkpoints],
-           **({} if s.labels == "auto" else {"labels": s.labels})}  # only when chosen: a night started before this setting goes on
+    sig = n.state["sig"] if s.dated and n.state.get("sig") else signature(s if s.dated else replace(s, runs=""), hashes, shas)  # dated: compared before
     if s.rehearse and n.state.get("sig") and n.state["sig"] != sig:
         n.say("the settings changed since the last rehearsal: it starts clean")
         clear_rehearsal(n)
@@ -1945,6 +1965,132 @@ def stopped(n: Night) -> int:
     return 130
 
 
+def in_folder(s: Settings, folder: Path, facts: str) -> Settings:
+    """The settings of the run in this run folder. It keeps the name it got at its first start; that is the name of the folder when none was given."""
+    ckpts = RF.read_json(folder / "night" / "state.json").get("sig", {}).get("ckpts") or []
+    out = replace(s, store=str(folder), base=facts, work=str(folder / "night"), dated=True, parallel=False)
+    if s.run_name == Settings.run_name or s.run_name == _slug(Path(s.store).name):
+        out.run_name = folder.name
+    if len(s.checkpoints) == 1:
+        out.run_name = str(ckpts[0][0]) if len(ckpts) == 1 else _slug(out.run_name)
+        out.checkpoints = [(out.run_name, s.checkpoints[0][1])]
+    return out
+
+
+def shared_facts(n: Night, hashes: list[str], facts: str) -> int:
+    """Compute what the shared store lacks of the scene facts of this run, and note the version to use. 0 = go on."""
+    if n.state.get("facts_version"):
+        n.version = n.state["facts_version"]
+        return 0
+    b = Night(replace(n.s, store=facts, base=""))
+    b.warnings = n.warnings
+    n.status("facts: building")
+    workers = facts_workers(n.s)
+    n.say(f"facts: shared by all runs, in {facts}; {workers} processes on the CPU, the GPU is not used yet; looking for what is there already")
+    rc = 1
+    for last in (False, True):
+        with facts_progress(b, facts_plan(b, hashes), n.s.progress_s):
+            rc = build_facts(b, hashes, workers)
+        n.version = str((RF.read_json(n.work / "ss_build.json").get("result") or {}).get("dataset_version") or "")
+        if STOP.is_set():
+            return stopped(n)
+        if rc in (0, 1) and n.version:
+            break
+        n.say(f"facts failed (exit {rc}), see {n.work / 'logs' / 'build.log'}" + ("" if last else "; one more try"), warn=True)
+    if rc not in (0, 1) or not n.version:
+        n.status("stopped: the scene facts could not be built. Nothing was evaluated; start it again to continue")
+        write_summary(n, {}, ended=False)
+        return 1
+    if rc == 1:
+        n.say("facts: some recordings or groups are incomplete (see logs/build.log); the run goes on", warn=True)
+    n.state["facts_version"] = n.version
+    n.save()
+    return 0
+
+
+def tell_run_control(s: Settings) -> None:
+    """Where this run writes, for the Runs table: the form only knows the folder above it."""
+    if run_dir := _env("RUN_DIR"):
+        with contextlib.suppress(OSError):
+            (Path(run_dir) / "results_folder.json").write_text(json.dumps({"store": s.store, "base": s.base}), encoding="utf-8")
+
+
+def own_folder(s: Settings, args: argparse.Namespace, track: Callable[[Night], None]) -> int:
+    """The run in a folder of its own (NIGHT_RUNS): check, choose the folder, compute the shared facts, then the night as with NIGHT_BASE.
+    Nothing is written before the checks passed. ``track`` is told which ``Night`` is at work."""
+    p = RF.places(s.store, s.base)
+    if not p.runs:  # the folder of one run was chosen itself
+        n = Night(s)
+        track(n)
+        tell_run_control(s)
+        return main_run(n, args)
+    if args.export:
+        found = RF.runs_of(p.runs)
+        if not found:
+            raise RF.FolderProblem(f"no run in {p.runs} yet")
+        n = Night(in_folder(s, found[0][0], p.facts))
+        track(n)
+        n.version = linked_version(n.s.store)
+        return main_run(n, args)
+    with tempfile.TemporaryDirectory(prefix="overnight_check_") as tmp:
+        c = Night(replace(s, work=tmp))
+        c.temporary = True
+        track(c)
+        c.say(f"workbench version {version_text()}")
+        problems, hashes = run_check(c)
+        labels = {"label_stream": c.s.label_stream, "label_order": c.s.label_order}
+        s = replace(s, **labels)
+        version = note = ""
+        shas = {} if problems else {name: sha256_file(path) for name, path in s.checkpoints}
+        choice, old = RF.Choice(None, ""), False
+        if not problems:
+            sig = signature(s, hashes, shas)
+            old = s.runs == "resume" and not s.base and RF.old_run(s.work, sig, s.eval_range)
+            choice = RF.choose(p, s.runs, sig, s.eval_range)
+            if s.base:
+                groups, why = night_groups(c, hashes)
+                if not why:
+                    version, why, note = pick_version(replace(s, store=str(choice.folder or Path(p.runs) / "new")), hashes, groups)
+                problems += [why] if why else []
+        if problems:
+            for x in problems:
+                c.say("CHECK FAILED: " + x, warn=True)
+            return 2
+        if old:
+            c.say(f"goes on with the run started before there were run folders: facts and results together in {s.store}")
+        elif choice.folder:
+            c.say(f"goes on in {choice.folder} ({choice.done[0]} chunks done): {choice.reason}")
+        else:
+            c.say(f"a new folder in {p.runs}: {choice.reason}")
+        if args.check:
+            c.say("check passed")
+            return 0
+        said, warnings = c.log.read_text(encoding="utf-8"), c.warnings
+    if old:
+        n = Night(s)
+    else:
+        n = Night(in_folder(s, choice.folder or RF.create(p.runs), p.facts))
+        n.version, n.facts_note = version, note
+    track(n)
+    with n.log.open("a", encoding="utf-8") as fh:
+        fh.write(said)
+    n.warnings, n.checked = warnings, ([], hashes)
+    n.shas = {name: sha for (name, _), sha in zip(n.s.checkpoints, shas.values(), strict=True)}
+    tell_run_control(n.s)
+    if not old:
+        n.load()
+        n.state.setdefault("sig", signature(n.s, hashes, n.shas))
+        n.state["checkpoint_path"] = s.checkpoints[0][1]  # for the forecast of the form
+        n.save()  # from here on a stopped run finds its folder again
+        n.say(f"results folder: {n.s.store}")
+        if p.build and (rc := shared_facts(n, hashes, p.facts)):
+            return rc
+        if s.eval_range:
+            n.state["range"] = s.eval_range
+        n.save()
+    return main_run(n, args)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="overnight", description=__doc__.split("\n")[0])
     ap.add_argument("--rehearse", action="store_true", help="the same on a few recordings, into <store>_rehearsal")
@@ -1954,13 +2100,26 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     s = settings_from_env(a.rehearse)
     if a.status:
+        if s.runs and (found := RF.runs_of(RF.places(s.store, s.base).runs or s.store)):
+            s.work = str(found[0][1])
         f = Path(s.work) / "status.txt"
         print(f.read_text(encoding="utf-8").strip() if f.is_file() else "no status yet")
         return 0
+    own = bool(s.runs and s.store and not s.rehearse)
+    if own and s.base and Path(s.base).resolve() == (Path(s.store) / RF.FACTS).resolve():
+        s.base = ""  # the facts this results folder has itself
     if why := place_problem(s):
         print("CHECK FAILED: " + why, flush=True)
         return 2
-    n = Night(s)
+    try:
+        n = None if own and RF.places(s.store, s.base).runs else Night(s)
+    except RF.FolderProblem as exc:
+        print(f"CHECK FAILED: {exc}", flush=True)
+        return 2
+
+    def track(now: Night) -> None:
+        nonlocal n
+        n = now
 
     def handler(signum: int, _frame: Any) -> None:
         STOP.set()  # ``run_proc`` sees it within a moment and ends its child; not here: a second signal would interrupt that
@@ -1968,8 +2127,15 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGINT, handler)
     signal.signal(signal.SIGTERM, handler)
     try:
+        if own:
+            return own_folder(s, a, track)
+        assert n is not None
         return main_run(n, a)
+    except RF.FolderProblem as exc:
+        show(f"CHECK FAILED: {exc}")
+        return 2
     except CheckpointChanged as exc:
+        assert n is not None
         STOP.set()  # also ends a build of the scene facts beside it; the next start goes on with it
         if n.facts_thread is not None:
             n.facts_thread.join(timeout=60)
@@ -1979,6 +2145,9 @@ def main(argv: list[str] | None = None) -> int:
         write_summary(n, {}, ended=False)
         return 1
     except Exception as exc:  # the night never ends with a traceback that hides what was done
+        if n is None or n.temporary:
+            show(f"CHECK FAILED: unexpected error: {type(exc).__name__}: {exc}; nothing was evaluated")
+            return 3
         n.say(f"unexpected error: {type(exc).__name__}: {exc}; finished work is kept, run again to continue", warn=True)
         n.save()
         return 3

@@ -301,7 +301,7 @@ details > summary { cursor: pointer; }
 .lc-fold-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 4px 0 10px; }
 /* the run card: one line per thing a run is about; a click opens its editor. Below about 320 px the value wraps under its label */
 .lc-commands, .lc-form .lc-field:not(.lc-wide), .lc-form .lc-about { max-width: 640px; }   /* a path field takes the whole width of the form */
-.lc-rowbox { scroll-margin-bottom: 64px; padding-top: 0; }                    /* the sticky bar must not cover an opened line */
+.lc-rowbox { scroll-margin-bottom: 104px; padding-top: 0; }                    /* the sticky bar must not cover an opened line */
 .lc-rows > :first-child, .lc-rows > [hidden]:first-child + .lc-rowbox { border-top: 0; }
 .lc-rowbox > summary { flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 9px 0 9px 20px; }
 .lc-rowbox > summary::before { margin-left: -20px; }                         /* so that a wrapped value stands under its label */
@@ -331,6 +331,8 @@ details > summary { cursor: pointer; }
 .lc-ck-dir { color: var(--text-dim); font-size: var(--fs-xs); }
 .lc-err { color: var(--err); font-size: var(--fs-xs); }
 .lc-form [aria-invalid="true"] { outline: 1px solid var(--err); }
+.lc-folder { flex: 1 0 100%; color: var(--text-dim); font-size: var(--fs-sm); overflow-wrap: anywhere; }   /* a line of its own above Start, always in view */
+.lc-folder.lc-warn { color: var(--warn); }
 .lc-live { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: var(--fs-sm); }
 .lc-live + .lc-live { margin-top: 4px; }
 .lc-live-t { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }

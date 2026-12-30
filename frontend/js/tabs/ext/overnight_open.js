@@ -20,7 +20,7 @@ const TITLES = { night: 'Starts the night with the options of this rehearsal, on
 
 /**
  * @param {import('../registry.js').AppContext} ctx
- * @param {{canStart: () => {ok: boolean, why: string}, night: (run: any, mode: string) => Promise<void>, showLine: (text: string) => void,
+ * @param {{canStart: () => {ok: boolean, why: string}, night: (run: any, mode: string, goOn: boolean) => Promise<void>, showLine: (text: string) => void,
  *   logText: (name: string) => Promise<string>}} host Run Control: may commands be
  * started, start the command of a run again in another mode, bring a line of the log into view, and read the end of a log
  * @param {SensorStateApi} [api]
@@ -51,7 +51,7 @@ export function createNightNext(ctx, host, api = new SensorStateApi(ctx.client.b
           ? [h('button', { type: 'button', class: 'btn btn-primary', title: 'Opens the situations that cost this model the most, in Weak spots & queries', onclick: () => open(/** @type {NightUse} */ (next.open)) }, label),
             reportOf(run, /** @type {NightUse} */ (next.open))]
           : h('button', { type: 'button', class: `btn ${i ? '' : 'btn-primary'}`, disabled: !can.ok, title: can.ok ? TITLES[step] : can.why,
-            onclick: () => once(() => host.night(run, step === 'continue' ? next.mode : step)) }, label))),
+            onclick: () => once(() => host.night(run, step === 'continue' ? next.mode : step, step === 'continue')) }, label))),
         ...(next.hint ? [h('span', { class: 'lc-why' }, next.hint)] : []),
         ...(next.problem ? [h('button', { type: 'button', class: 'lc-more lc-problem', title: 'Show this line in the log', onclick: () => host.showLine(next.problem) }, `First problem: ${next.problem.replace(/^WARNING /, '')}`)] : [])];
     },

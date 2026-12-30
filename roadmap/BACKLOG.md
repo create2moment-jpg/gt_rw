@@ -111,11 +111,11 @@ below).
 
 ## Now (next work items)
 
-### W63. The overnight run is easy to follow, repeat and stop ⬜ (owner request 2026-12-29, from the first run of 340 recordings on the A6000)
+### W63. The overnight run is easy to follow, repeat and stop ✅ (to be seen on the A6000) (owner request 2026-12-29, from the first run of 340 recordings on the A6000)
 - ✅ **Follow:** progress while the scene facts are built (v5.361, v5.363; to be seen on the A6000).
 - ✅ **Long paths readable** (2026-12-30: `components/fullText.js`, hover and keyboard focus, fields and closed lines). The Checkpoint field cuts a long path. Hover (and keyboard focus) shows the full path, and the box uses the free width.
   The same for every path field of Run Control. *Done when:* a path of 200 characters can be read completely without copying it, also in the summary line.
-- ⬜ **Every start has its own results folder.** Below the chosen results folder: one folder per run with date and time (`20261229_213204`). A start
+- ✅ **Every start has its own results folder** (2026-12-30: `tools/sensor_state/run_folder.py`, plan and review in `worklog/run_folders.md`; tested with a stand-in evaluator, to be seen on the A6000). Below the chosen results folder: one folder per run with date and time (`20261229_213204`). A start
   goes on with the newest unfinished one **if model, data and options are the same**; the form has "Start from the beginning" for a new one.
   The scene facts are **not** in it: they do not depend on the checkpoint, take over an hour and are shared.
   *Done when:* stop and start goes on in the same folder; "from the beginning" evaluates everything again in a new one; another checkpoint never goes on in

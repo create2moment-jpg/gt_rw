@@ -12,6 +12,9 @@
 #   NIGHT_STORE           NEW result folder (state and chunks: <NIGHT_STORE>.night)
 #   NIGHT_BASE            optional: the store with the finished scene facts (64_scene_facts.sh). It is only read; NIGHT_STORE is then the
 #                         results folder of this one model (its name is the run name) and holds everything of it, also the work files
+#   NIGHT_RUNS            optional: every run gets a folder of its own below NIGHT_STORE, named by date and time; the scene facts are shared (NIGHT_BASE, or
+#                         NIGHT_STORE/scene_facts, computed once). resume: goes on with the newest unfinished run of the same settings. new: from the beginning.
+#                         Empty (default here; Run Control sends resume): NIGHT_STORE is the folder of the run itself
 #   NIGHT_CHECKPOINT      default TRIFOCAL_CHECKPOINT_PATH / GT_CHECKPOINT_PATH by NIGHT_CONFIG (as 25_eval_capture.sh)
 #   NIGHT_TRAINING_RUN    optional: the id of the training run NIGHT_CHECKPOINT is from. It is noted with the results (id and file name)
 #   NIGHT_CHECKPOINTS     several models one after another: "name=path;name=path" (replaces NIGHT_CHECKPOINT)
@@ -90,8 +93,8 @@ start_run
 case "$_flag" in "") _what=night ;; *) _what="${_flag#--}" ;; esac
 {
   printf '# NIGHT_MODE=%s\n# NIGHT_STORE=%s\n# NIGHT_DATA=%s\n# NIGHT_SPLIT=%s\n' "$_what" "$NIGHT_STORE" "$NIGHT_DATA" "${NIGHT_SPLIT:-TEST}"
-  printf '# NIGHT_DATASET_NAME=%s\n# NIGHT_DATASET_VERSION=%s\n# NIGHT_LABELS=%s\n# NIGHT_RUN_NAME=%s\n# NIGHT_BASE=%s\n' \
-    "${NIGHT_DATASET_NAME:-dyo_ground_truth}" "${NIGHT_DATASET_VERSION:-14}" "${NIGHT_LABELS:-auto}" "${NIGHT_RUN_NAME:-night}" "${NIGHT_BASE:-}"
+  printf '# NIGHT_DATASET_NAME=%s\n# NIGHT_DATASET_VERSION=%s\n# NIGHT_LABELS=%s\n# NIGHT_RUN_NAME=%s\n# NIGHT_BASE=%s\n# NIGHT_RUNS=%s\n' \
+    "${NIGHT_DATASET_NAME:-dyo_ground_truth}" "${NIGHT_DATASET_VERSION:-14}" "${NIGHT_LABELS:-auto}" "${NIGHT_RUN_NAME:-night}" "${NIGHT_BASE:-}" "${NIGHT_RUNS:-}"
 } >> "$RUN_DIR/command.txt"
 echo "+ python tools/sensor_state/overnight.py $_flag" | tee -a "$LOG"
 logged "$SS_PY" -I -B "$WS/tools/sensor_state/overnight.py" $_flag

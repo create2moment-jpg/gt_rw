@@ -32,8 +32,8 @@ night: `overnight_{logic,open}.js`).
   store runs, a check or a try offers no second build and names the running one; after it, the check says so and offers Open in player. A run
   started in a terminal has no saved options: its row knows the mode and the store from its command line, and the text says what to set in the form.
 - **From the facts to the model**: a finished build also offers **Add a model**. It opens "Overnight" with the data folder, split, dataset
-  name and version of that build, its store as **Sensor state, read-only** and `<store>_results/model_1` (the next free number, or the run name typed before) as
-  the results folder of the new model, set to Rehearse, and starts nothing: choose the config and the checkpoint, then Start. What an old run does not say is
+  name and version of that build, its store as **Sensor state, read-only** and `<store>_results` as
+  the results folder (every run makes a folder of its own in it, named by date and time), set to Rehearse, and starts nothing: choose the config and the checkpoint, then Start. What an old run does not say is
   named above the form.
 - **Checkpoint by training run id** (Overnight): type the **Training run id** and the form takes `last.ckpt` of that training, or another checkpoint of it that you
   choose. Not on this machine yet: **Download checkpoint** (only the checkpoint; "Another checkpoint ..." lists the others), with progress and Cancel; the form is

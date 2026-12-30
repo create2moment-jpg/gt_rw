@@ -51,6 +51,8 @@ export class LauncherApi {
   file(run, path) { return this.call('GET', 'file', undefined, { q: { run, path }, text: true }); }
   /** @param {string} command @param {Record<string, string>} params */
   preview(command, params) { return this.call('POST', 'preview', { command, params }); }
+  /** Which folder a run with these options would write to, in words. @param {string} command @param {Record<string, string>} params */
+  resultsFolder(command, params) { return this.call('POST', 'results_folder', { command, params }); }
   /** @param {string} command @param {Record<string, string>} params @param {boolean} [force] */
   start(command, params, force = false) { return this.call('POST', 'start', { command, params, force }); }
   /** @param {string} run */

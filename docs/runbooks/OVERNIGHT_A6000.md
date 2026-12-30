@@ -102,6 +102,19 @@ dataset keys, `loomy_data_config.recordings={Usage.TEST: [hashes]}` (the chunk; 
 the saver (`prediction_saver_callback_config.enabled/confidence_threshold/dump_dir`). Extra overrides: `NIGHT_OVERRIDES="key=value;key=value"`
 (they come last and win).
 
+## One folder per run
+From Run Control every start has a folder of its own below the chosen **Results folder**, named by date and time. The line above Start says which one it will be.
+```
+results/scene_facts/       computed once, shared by all runs
+results/20261229_213204/   one run: boxes, matches, tables (export/), logs (night/)
+```
+- **Earlier runs: "Go on with a stopped run of the same settings"** (default): the newest run that is not finished goes on when checkpoint (its content), data and
+  options are the same. Else a new folder is made, and the log says what is different.
+- **"Start from the beginning"**: always a new folder; everything is evaluated again, the scene facts are not.
+- A folder from before this version (facts and results together): a stopped run in it goes on there as before; new runs use its facts and go to `<folder>_results`.
+- **Sensor state, read-only** set: that store holds the facts and is never written.
+- In a terminal: `export NIGHT_RUNS=resume` (or `new`). Without it `NIGHT_STORE` is the folder of the run itself, as described below.
+
 ## Several models on the same scene facts: one folder per model
 Build the scene facts once (Run Control: "Build scene facts", or `64_scene_facts.sh`). Then every model gets its own results folder, and the store with the
 scene facts is only read:

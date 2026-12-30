@@ -260,6 +260,9 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
     b = _body(body)
     if route == "preview":
         return lc.preview(str(b.get("command") or ""), b.get("params") or {})
+    if route == "results_folder":   # names folders of the model machine: the same gate as the file browser
+        ok, why = browse_allowed(app)
+        return lc.results_folder(str(b.get("command") or ""), b.get("params") or {}) if ok else {}
     if route == "delete":   # files only: no POSIX needed, but only on a loopback-bound server (or explicitly allowed)
         if not _bound_loopback(app) and os.environ.get("GTWB_ALLOW_LAUNCH") != "1":
             raise Forbidden("deleting runs needs a loopback-bound workbench (or GTWB_ALLOW_LAUNCH=1)")
