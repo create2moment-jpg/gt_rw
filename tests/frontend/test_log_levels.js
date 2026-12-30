@@ -41,7 +41,7 @@ export async function register(base) {
       expect(t.shown()).toBe(5);
       expect(t.state.logLevels).toEqual(['debug', 'error']);
       expect(['All', 'Debug', 'Info', 'Warnings', 'Errors'].map((x) => t.chip(x).getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false', 'false', 'true']);
-      expect([...t.pre.children].filter((x) => getComputedStyle(x).display !== 'none').length).toBe(5);
+      expect(t.pre.className).toBe('lc-log no-info no-warn');   // tabs.css hides by these; this page has no stylesheet
       t.add(['09:14:00 plain', '09:14:01 ERROR late']);
       expect(t.shown()).toBe(6);
       t.chip('Info').click(); expect(t.shown()).toBe(9);
