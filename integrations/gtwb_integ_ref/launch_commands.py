@@ -717,6 +717,14 @@ CATALOG: tuple[Command, ...] = (
             (), "seconds", daily=True,
             goal="The reason why the last overnight run failed, in seconds",
             keywords="debug error exit code log failed problem why overnight rehearsal"),
+    Command("debug_what_now", "debug/02_what_is_it_doing.sh", "What is it doing now? (overnight)", "Debug",
+            "Looks into the overnight run or rehearsal that is running: load of the processor and the GPU, when its log and its predictions were last "
+            "written, a verdict (working, busy but silent, probably hanging) and the end of the evaluator's own log. It only reads; the run goes on. "
+            "Press Start without filling in anything.",
+            (Param("DEBUG_LINES", "Lines of the log", "int", "40", advanced=True),),
+            (), "seconds", daily=True,
+            goal="Is the running overnight job working or hanging?",
+            keywords="debug progress stuck hang silent log running overnight rehearsal status"),
     Command("list_stages", "90_list_stages.sh", "List validation stages", "Setup and checks",
             "The validation stages, their checks and time estimates.", (_P_HB,), (), "seconds",
             goal="The list of validation stages with their checks and times",

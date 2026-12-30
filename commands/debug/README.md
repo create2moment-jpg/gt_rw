@@ -6,5 +6,6 @@ In the workbench: Run Control, group *Debug*. In a terminal: `sh commands/debug/
 | Command | Question |
 |---|---|
 | `01_why_did_it_fail.sh` | Why did the newest overnight run or rehearsal fail? |
+| `02_what_is_it_doing.sh` | Is the running overnight job working, busy but silent, or hanging? |
 
 A new question gets a new numbered file here and an entry in `integrations/gtwb_integ_ref/launch_commands.py`.
